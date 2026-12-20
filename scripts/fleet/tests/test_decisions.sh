@@ -20,6 +20,16 @@
 #     awaiting (informational below); feedback cue flips to OVERDUE when the
 #     .last-reviewed marker is >= 14 days old or absent (informational when
 #     fresh) — both arms of each threshold exercised
+#   - auto-merge lane reading: where the lane serves a repo, a PR it takes
+#     is listed under "auto-merging" and leaves the headline count; one it
+#     leaves alone (another account, a fork, an unreadable author, smoke
+#     owed under FLEET_AUTOMERGE_SMOKE_DEBT=wait, red master) stays ready
+#     with the reason; a kill switch or a repo outside the opt-in prints no
+#     reading
+#   - outside pull requests: one opened by another account or from a fork is
+#     listed apart and counted, lane or no lane
+#   - auto-merged section: touched areas, the by-area roll-up and the
+#     fleet-control / instructions call-outs
 #   - merge queue split: an approved PR with no hold is listed under the
 #     ready section, one with a hold under the held section with its hold
 #     lines, and the headline gives the two counts
@@ -2003,6 +2013,134 @@ assert_contains "$(cat "$TMP/out.txt")" "## Auto-merged since last digest (2)" "
 rm -f "$AM_LEDGER" "$AM_CURSOR"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "Auto-merged since last digest" "no ledger, no section"
+
+# --- auto-merged section: what each merge touched --------------------------------
+
+mkdir -p "$(dirname "$AM_LEDGER")" "$(dirname "$AM_CURSOR")"
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T12:00:00Z","event":"merge","repo":"jakildev/IrredenEngine","pr":311,"class":"all","title":"render: trim a pass","provenance":{"review_author":"jakildev"},"files":4,"areas":["engine/render","test"],"flags":[]}
+{"ts":"2026-10-21T12:05:00Z","event":"merge","repo":"jakildev/IrredenEngine","pr":312,"class":"all","title":"fleet: tune a lane","provenance":{"review_author":"jakildev"},"files":3,"areas":["scripts/fleet","docs/agents"],"flags":["fleet-control"]}
+{"ts":"2026-10-21T12:10:00Z","event":"merge","repo":"jakildev/IrredenEngine","pr":313,"class":"all","title":"render: note a pattern","provenance":{"review_author":"jakildev"},"files":2,"areas":["engine/render"],"flags":["instructions"]}
+{"ts":"2026-10-21T12:11:00Z","event":"merge-pending","repo":"jakildev/IrredenEngine","pr":314,"class":"all","title":"stack bottom"}
+EOF
+rm -f "$AM_CURSOR"
+run_decisions --repo=engine > /dev/null
+section=$(am_section "$(cat "$TMP/out.txt")")
+assert_contains "$(cat "$TMP/out.txt")" "## Auto-merged since last digest (3)" "a merge still in flight is not a merge yet"
+assert_contains "$section" "by area: engine/render 2 · scripts/fleet 1" "merges roll up by their largest area"
+assert_contains "$section" "touching fleet-control: #312" "a merge into the fleet's own tooling is called out"
+assert_contains "$section" "touching instructions: #313" "a merge into an agent-instruction file is called out"
+assert_contains "$section" "touched: 4 file(s) in engine/render, test" "each merge names its file count and areas"
+assert_contains "$section" "touched: 3 file(s) in scripts/fleet, docs/agents  [fleet-control]" "flags ride on the touched line"
+assert_absent "$section" "#314" "the pending request renders nowhere"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
+
+# --- auto-merge lane reading and outside pull requests -------------------------------
+
+# Every fixture PR shares the head of the default fixture's clean approved
+# PR, which the default API fixtures read as green on every gate, so no CI
+# hold stands between a row and the lane reading under test.
+LANE_CONF="$TMP/fleet-home/fleet-up.conf"
+cat > "$TMP/lane-prs.json" << 'EOF'
+[
+  {"number": 401, "title": "render: lane takes this", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "JakilDev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}]},
+  {"number": 402, "title": "render: smoke still owed", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}, {"name": "fleet:needs-windows-smoke"}]},
+  {"number": 403, "title": "docs: a stranger's fix", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "stranger"}, "isCrossRepository": true,
+   "labels": [{"name": "fleet:approved"}]},
+  {"number": 404, "title": "docs: a stranger's draft", "url": "u", "baseRefName": "master",
+   "author": {"login": "other-person"}, "isCrossRepository": false, "labels": []},
+  {"number": 405, "title": "engine: author field missing", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "labels": [{"name": "fleet:approved"}]},
+  {"number": 406, "title": "engine: stack child", "url": "u", "baseRefName": "claude/400-parent",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}]}
+]
+EOF
+printf '[]\n' > "$TMP/lane-issues.json"
+run_lane() {
+    GH_STUB_ENGINE_PRS="$TMP/lane-prs.json" GH_STUB_ENGINE_ISSUES="${LANE_ISSUES:-$TMP/lane-issues.json}" \
+        run_decisions --repo=engine > /dev/null
+    cat "$TMP/out.txt"
+}
+section_of() {
+    printf '%s\n' "$1" | awk -v head="$2" 'index($0, head) == 1 {p=1; print; next} /^## /{p=0} p'
+}
+
+rm -f "$LANE_CONF"
+out=$(run_lane)
+assert_absent "$out" "auto-merge lane" "with the lane off no PR carries a lane reading"
+assert_absent "$out" "auto-merging" "with the lane off nothing is listed as auto-merging"
+assert_contains "$out" "(5 ready to merge, 0 held)" "with the lane off every approved PR is the human's"
+assert_contains "$out" "## Outside pull requests (2)" "outside pull requests are listed with the lane off"
+outside=$(section_of "$out" "## Outside pull requests")
+assert_contains "$outside" "engine PR #403  docs: a stranger's fix  [opened by stranger, from a fork]" "a fork PR names its author and origin"
+assert_contains "$outside" "engine PR #404  docs: a stranger's draft  [opened by other-person, from a branch of this repository]" "another account's branch PR is outside too, approved or not"
+assert_contains "$outside" "no fleet lane merges it: review and merge it yourself, or close it" "the outside row says whose move it is"
+assert_absent "$outside" "#401" "the owner's PR, in any letter case, is not outside"
+assert_absent "$outside" "#405" "a PR whose author this digest cannot read is not called outside"
+lane_off_total=$(printf '%s\n' "$out" | head -1 | awk '{print $2}')
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(3 ready to merge, 0 held, 2 auto-merging)" "smoke debt does not keep a PR from the lane by default"
+assert_absent "$out" "FLEET_AUTOMERGE_SMOKE_DEBT" "by default the lane names no smoke hold"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_SMOKE_DEBT=wait\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(4 ready to merge, 0 held, 1 auto-merging)" "the headline splits off what the lane takes"
+assert_eq "$(printf '%s\n' "$out" | head -1 | awk '{print $2}')" "$((lane_off_total - 1))" "a PR the lane takes is not waiting on the human"
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "## Merge queue: auto-merging (1)" "the auto-merging section carries its count"
+assert_contains "$taking" "engine PR #401" "the owner's clean approved PR is the lane's"
+assert_contains "$taking" "note: the auto-merge lane merges this once every check on the head is green" "the lane's row says when it merges"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_absent "$ready_section" "#401" "a PR the lane takes leaves the ready section"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: smoke still owed (fleet:needs-windows-smoke; FLEET_AUTOMERGE_SMOKE_DEBT=wait)" "owed smoke is the lane's reason where it waits"
+assert_contains "$ready_section" "note: fleet:needs-windows-smoke rides onto the merged PR as smoke debt (not a gate)" "the human's merge is still not gated on smoke"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: opened by stranger, not a lane account (FLEET_AUTOMERGE_AUTHORS)" "another account is the lane's reason"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: PR author unreadable" "an unreadable author is never the lane's"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: base claude/400-parent (it waits for the retarget to master)" "a stack child waits for its retarget"
+
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_absent "$out" "auto-merging" "without the all class this digest cannot say the lane takes a PR"
+assert_contains "$out" "the auto-merge lane leaves this to you: opened by stranger" "a narrower lane still names what it leaves alone"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_AUTHORS="stranger"\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "the auto-merge lane leaves this to you: opened by JakilDev, not a lane account" "configured accounts replace the owner"
+assert_contains "$out" "the auto-merge lane leaves this to you: head branch is in a fork" "a lane account's fork PR is still left alone"
+assert_absent "$out" "auto-merging" "nothing is the lane's when the owner is not a lane account"
+outside=$(section_of "$out" "## Outside pull requests")
+assert_absent "$outside" "#401" "the repository owner is never outside, whatever the lane accounts"
+assert_contains "$outside" "engine PR #403" "a lane account's fork PR is still outside"
+assert_contains "$out" "## Outside pull requests (2)" "the lane accounts widen who is inside, never narrow it"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-red-issues.json"
+out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
+assert_absent "$out" "auto-merging" "a red master pauses the lane"
+assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
+
+touch "$TMP/fleet-home/automerge.off"
+out=$(run_lane)
+assert_absent "$out" "auto-merge lane" "the kill switch silences every lane reading"
+rm -f "$TMP/fleet-home/automerge.off"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_REPOS=game\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_absent "$out" "auto-merge lane" "a repo outside the opt-in carries no lane reading"
+rm -f "$LANE_CONF"
 
 cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" <<'EOF'
 {"id":"fix-901","source_pass":"pass-a","outcome":"propose","proposal":"owner must choose a rule","tracking_issue":null}

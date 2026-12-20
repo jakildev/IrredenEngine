@@ -1,12 +1,14 @@
 # Tier-0 auto-merge lane
 
-**Status:** shipped dormant; first wave (`rebless`, engine repo) enabled by
-the human after the operator dry-run; the game repo is a per-host opt-in
-(`FLEET_AUTOMERGE_REPOS`); `docs` waits for the one-week reading.
+**Status:** shipped dormant; each host's human enables classes and repos in
+`fleet-up.conf`. `rebless` and `docs` are the narrow classes; `all` is every
+path, the human's call that the fleet's approval is the merge decision for
+the lane accounts' own pull requests.
 
 The fleet's merge authority has exactly two holders: the human's click, and
 `scripts/fleet/fleet-automerge`, a deterministic script with a fixed
 predicate that the dispatcher runs as the first rung of the merger ladder.
+It makes no model call: a merge costs GitHub requests, never tokens.
 No LLM role merges: `gh pr merge` and every spelling of the executor are
 forbidden for every role in both runtime adapters (Claude `deny` list,
 generated Codex `forbidden` rules). A role reads the lane's partition through
@@ -19,27 +21,40 @@ pin every arm.
 ## Path classes
 
 A PR's **complete** live changed-file set (`pulls/<N>/files`, paginated, and
-its count checked against `changedFiles`) classifies as one of
-`auto:rebless`, `auto:docs`, `auto:mixed`, `human`:
+its count checked against `changedFiles`) classifies as the narrowest of
+`auto:rebless`, `auto:docs`, `auto:mixed`, `auto:all`; an empty set is
+`human` and never merges:
 
-| class | every path matches | status |
-|---|---|---|
-| `rebless` | `**/test/references/**` not nested inside another `test/` or `tests/` tree (a test fixture's own references), `docs/pr-screenshots/**` | first wave |
-| `docs` | `*.md`, excluding `.claude/**`, `docs/agents/**`, `docs/design/objectives/**` and every `CLAUDE.md` basename | dormant |
+| class | every path matches |
+|---|---|
+| `rebless` | `**/test/references/**` not nested inside another `test/` or `tests/` tree (a test fixture's own references), `docs/pr-screenshots/**` |
+| `docs` | `*.md`, excluding `.claude/**`, `docs/agents/**`, `docs/design/objectives/**` and every `CLAUDE.md` basename |
+| `all` | any path: engine and creation code, tests, CI workflows, `scripts/fleet/**`, `.claude/**`, every instruction file |
 
-One path outside the union is `human`; a set drawing on both classes is
-`auto:mixed` and needs both enabled. A non-Markdown file under
-`docs/design/**` is never `docs`. The dormant class stays represented in the
-fixture so enabling it is a configuration change, not a code change. The
-`rebless` rule names no repo's layout, so it holds in every enabled repo; the
-`docs` exclusions are the engine's instruction tiers, so enabling `docs` in
-another repo first confirms that repo's tiers are covered.
+A set drawing on `rebless` and `docs` is `auto:mixed` and needs both enabled
+(or `all`); one path outside their union makes the set `auto:all`, which only
+`all` grants. Enabling `all` grants every non-empty set, and the ledger still
+records the narrowest class. A non-Markdown file under `docs/design/**` is
+never `docs`. The `rebless` rule names no repo's layout, so it holds in every
+enabled repo; the `docs` exclusions are the engine's instruction tiers, so
+enabling `docs` in another repo first confirms that repo's tiers are covered.
+
+`all` has no carve-out for the fleet's own control surface: a change to the
+lane's predicate, a reviewer's instructions or a CI workflow merges on the
+same approval as any other. The ledger flags those merges (`fleet-control`,
+`instructions`) and the digest calls them out; `human:hold` on a PR and the
+narrower classes are the ways to keep one for a human click.
 
 ## Gates (all live, all required, read immediately before the merge)
 
 1. Open, not a draft, base exactly `master` (stacked children wait for the
    server-side retarget), `mergeable == MERGEABLE`.
-2. The canonical label predicate (`label_block_reason`): `fleet:approved`
+2. A lane account opened it, from a branch of the repository itself
+   (`author_block_reason`). The repository is public: a pull request from any
+   other account, or from a fork, is never the lane's, whatever its labels.
+   The lane accounts are `FLEET_AUTOMERGE_AUTHORS`, else the repository's
+   owner; logins compare case-insensitively.
+3. The canonical label predicate (`label_block_reason`): `fleet:approved`
    present; refuses every `human:*` label (`human:hold` included), every
    `fleet:design-*`, every live `fleet:claim-*` / `fleet:amending-*` /
    `fleet:resolving-*` / `fleet:reviewing-*` claim, and the exact set that
@@ -49,22 +64,33 @@ another repo first confirms that repo's tiers are covered.
    `fleet:changes-made`, `fleet:awaiting-upstream-review`,
    `fleet:human-amending`, `fleet:stalled`, `fleet:merger-cooldown`,
    `fleet:sweep-cooldown`, `fleet:auto-merged`). A drift test fails when
-   either existing park set gains a label the predicate lacks. Smoke debt
-   (`fleet:needs-*-smoke`) and `fleet:human-deferred` do not block.
-3. A non-empty check rollup with every `CheckRun` `COMPLETED` and `SUCCESS`
+   either existing park set gains a label the predicate lacks.
+   `fleet:human-deferred` does not block. Smoke debt (`fleet:needs-*-smoke`)
+   does not block either, the ledger rule of
+   [`FLEET-CROSS-HOST-SMOKE.md`](../agents/FLEET-CROSS-HOST-SMOKE.md), unless
+   the host sets `FLEET_AUTOMERGE_SMOKE_DEBT=wait`: then the lane leaves a PR
+   alone while such a label is live, and it merges on the tick after the
+   smoke lane clears it or on the human's click.
+4. A non-empty check rollup with every `CheckRun` `COMPLETED` and `SUCCESS`
    or `SKIPPED` and every `StatusContext` `SUCCESS`; `NEUTRAL`, pending and
    failed refuse. This is the full live rollup, not the scout's reduced
    human-facing signal.
-4. The path class is enabled (above).
-5. Approval provenance: a non-empty review on the current head, or a
-   completed `Auto re-review` workflow run on the head while `fleet:approved`
-   is still live (the mechanical-rebase and docs-only pushes that workflow
-   keeps the label across), plus the newest non-empty review.
-6. The hold window: `fleet:approved`'s newest `labeled` event is at least
+5. The path class is enabled (above).
+6. Approval provenance: a lane account's non-empty review on the current
+   head, or a completed `Auto re-review` workflow run on the head while
+   `fleet:approved` is still live (the mechanical-rebase and docs-only pushes
+   that workflow keeps the label across), plus the newest such review.
+   Another account's review never counts.
+7. Master is green, or the PR closes the red: with an open `fleet:master-red`
+   tracker in the repository, only a PR whose closing references name one of
+   the open trackers merges (`master_red_block_reason`). The tracker list is
+   read once a run, and only when a PR has passed every gate above; an
+   unreadable list refuses.
+8. The hold window: `fleet:approved`'s newest `labeled` event is at least
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
-7. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
-   `human:hold` on the PR (covered by gate 2; never removed by an agent).
+9. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
+   `human:hold` on the PR (covered by gate 3; never removed by an agent).
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
 decisive reason and the class; `--dry-run` prints the same partition for the
@@ -74,14 +100,18 @@ merges nothing and exits 1.
 
 ## Enablement
 
-`FLEET_AUTOMERGE_CLASSES`, `FLEET_AUTOMERGE_REPOS` and
+`FLEET_AUTOMERGE_CLASSES`, `FLEET_AUTOMERGE_REPOS`,
+`FLEET_AUTOMERGE_AUTHORS`, `FLEET_AUTOMERGE_SMOKE_DEBT` and
 `FLEET_AUTOMERGE_HOLD_SECS` in `~/.fleet/fleet-up.conf` are the only inputs.
 The executor parses the file itself; it reads no environment variable and
 takes no class or repo flag that enables anything, and an unknown class, an
-unknown repo key, a malformed hold, or a knob value that is not one quoted or
-bare shell word (an unterminated quote, text glued to a closing quote, a
-second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
-(`engine`, `game`); unset or empty means `engine` alone. The dispatcher spawns
+unknown repo key, a token that is not an account login, a smoke-debt policy
+other than `merge` or `wait`, a malformed hold, or a knob value that is not
+one quoted or bare shell word (an unterminated quote, text glued to a closing
+quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
+(`engine`, `game`); unset or empty means `engine` alone. The class list is one
+list for every enabled repo, so a repo the human merges by hand stays out of
+`FLEET_AUTOMERGE_REPOS`. The dispatcher spawns
 `fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
 `fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
 disabled lane or repo outside the opt-in still hands the tick to tier-0's
@@ -93,8 +123,24 @@ refuses its candidates as `repo not in FLEET_AUTOMERGE_REPOS`.
 ## Merge and audit
 
 The merge is `gh pr merge --squash --delete-branch --match-head-commit
-<classified head> --subject <PR title> --body-file <PR body>`; at most one
-per run. On success the lane appends a `merge` event to
+<classified head> --subject "<PR title> (#<N>)" --body-file <PR body>`, the
+subject GitHub's own merge button writes; at most one per run.
+
+GitHub refuses that call for a member of a stack. The lane then requests the
+same squash (head, subject, body, `merge_action: direct_merge`) through
+`PUT /repos/<slug>/pulls/<N>/merge-async`, the endpoint a stack member
+requires, and reads the PR until it is `MERGED` (90 s). The base gate keeps
+this to one PR: a master-based stack member is the stack's bottom, so the
+request has no downstack to carry along. The asynchronous path leaves the
+head branch in place, since the stack's retarget is GitHub's to finish. A
+request still in flight when the wait ends is a `merge-pending` event, the
+run's one merge attempt; the next run settles it before anything else: the PR
+`MERGED` at the requested head is the lane's `merge` (audit included), a
+failed request or a PR closed or merged at another head is a `merge-failed`,
+and one unsettled after 30 minutes is a `merge-failed` the next tick may
+retry. A PR with a request in flight is skipped, never requested twice.
+
+On success the lane appends a `merge` event to
 `~/.fleet/logs/automerge-audit.log` **before** any audit step, then stamps
 `fleet:auto-merged`, posts one comment (`Auto-merged (class=…): approved by
 <login> on <sha>[, auto-rereview kept fleet:approved on <head>], checks
@@ -119,11 +165,16 @@ completes a merge in the repository, or the record file is deleted; each
 clear logs one line, and the alert is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
-`pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`),
-`audit-complete` (`steps`, `nit_closed`), `audit-error` (`step`, `attempt`,
-`error`), `merge-failed`, `rollback` (`pr`, `revert_pr`, `merge_sha`,
-`revert_merge_sha`), `rollback-scan-incomplete` (`query`, `read`,
-`recorded`).
+`pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
+`files`, `areas`, `flags`), `merge-pending` (the same fields less
+`merge_sha`, plus the request `uuid`), `audit-complete` (`steps`,
+`nit_closed`), `audit-error` (`step`, `attempt`, `error`), `merge-failed`,
+`rollback` (`pr`, `revert_pr`, `merge_sha`, `revert_merge_sha`),
+`rollback-scan-incomplete` (`query`, `read`, `recorded`). `areas` is the
+change's top areas by file count (`engine/<module>`, `scripts/fleet`, …, at
+most four); `flags` holds `fleet-control` when a path is under `.claude/`,
+`.github/`, `scripts/fleet/`, `docs/agents/` or `docs/design/objectives/`,
+and `instructions` when a `CLAUDE.md` or `AGENTS.md` changed.
 
 ## Rollback oracle
 
@@ -145,7 +196,21 @@ end, runs
 `fleet-decisions` (which renders `## Auto-merged since last digest` from the
 tick's cursor to that end and moves nothing), and advances
 `~/.fleet/digest/automerge-cursor` only after the digest lands, so every
-merge and rollback renders in exactly one successful digest. `fleet-health`
+merge and rollback renders in exactly one successful digest. The section
+rolls the merges up by largest area, names the ones flagged `fleet-control`
+or `instructions`, and gives each merge's file count and areas.
+
+Where the lane serves a repo, `fleet-decisions` also reads each approved PR
+against the lane's account and label predicates: one the lane takes is listed
+under `## Merge queue: auto-merging` and leaves the count of decisions
+waiting; one it leaves alone stays in the queue with the reason (another
+account, a fork, smoke owed under `wait`, an open red-master tracker). That
+reading names a PR as the lane's only under `all`, since the digest reads no
+paths; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
+state, a PR opened by another account or from a fork is listed under
+`## Outside pull requests` and counted as waiting: no fleet lane merges it.
+On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
+made. `fleet-health`
 reports `enabled`, `repos`, runs, refusals, merges, rollbacks and partial
 audits for its window (audit events pair per repo and PR) and warns on a
 rollback, an incomplete audit, or a rollback scan that hit the search ceiling
@@ -159,12 +224,14 @@ the dispatcher's identity, the fleet's GitHub App where one is configured
 the first enablement the App needs **Contents: read & write** (the squash
 merge and the branch delete); without it every attempt lands as a
 `merge-failed` event and nothing merges. The human reviews the operator
-dry-run, then sets `FLEET_AUTOMERGE_CLASSES="rebless"`. After one enabled
-week, `fleet-health --since 7d` must read zero rollbacks, zero partial
-audits and no incomplete rollback scan before `docs` is considered; `docs`
-additionally needs the instruction-tier exclusions above re-confirmed. The
-labels are `fleet:auto-merged` (permanent audit trail; refuses a second pass)
-and `human:hold`.
+dry-run (`fleet-merge-preview`), then sets `FLEET_AUTOMERGE_CLASSES`. A
+host widening one class at a time reads `fleet-health --since 7d` between
+steps: zero rollbacks, zero partial audits and no incomplete rollback scan.
+A host that sets `all` has made the review verdict the merge decision for
+every path at once; its checks afterwards are the digest's auto-merged
+section and the same `fleet-health` reading. The labels are
+`fleet:auto-merged` (permanent audit trail; refuses a second pass) and
+`human:hold`.
 
 Opting the game repo in is the human's call on each host: run `fleet-labels`
 (it syncs both repos, so the game repo gains the two labels; without

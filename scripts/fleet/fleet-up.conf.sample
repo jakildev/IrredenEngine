@@ -557,24 +557,33 @@
 
 # --- Tier-0 auto-merge lane (default OFF) -----------------------------------
 #
-# fleet-automerge squash-merges an approved, all-green, master-based PR whose
-# every changed file falls in an enabled class, with no human click
+# fleet-automerge squash-merges an approved, all-green, master-based PR in an
+# enabled class, with no human click and no model call
 # (docs/agents/FLEET.md "Who merges"). This conf is the ONLY enablement
 # input: the executor ignores its environment and takes no class flag, and a
 # malformed value enables nothing. Classes: `rebless` (reference re-blesses
-# and PR screenshots; the first wave), `docs` (Markdown outside the
-# instruction tiers; keep off until a week of rebless merges reads zero
-# rollbacks in `fleet-health --since 7d`). Review the operator dry-run
+# and PR screenshots), `docs` (Markdown outside the instruction tiers), `all`
+# (every path, the fleet's own tooling, CI and instructions included: the
+# review verdict becomes the merge decision). Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
 # enablement, and grant the fleet's GitHub App "Contents: read & write"
 # first: the lane merges as the App, and a read-only App turns every attempt
 # into a merge-failed event.
 # FLEET_AUTOMERGE_CLASSES="rebless"
 # Repo keys the lane may merge in (engine, game); unset or empty = engine
-# only. Before adding game, run `fleet-labels` so that repo has
-# fleet:auto-merged and human:hold, and review
+# only. The class list above applies to every repo named here, so leave out
+# a repo you merge by hand. Before adding game, run `fleet-labels` so that
+# repo has fleet:auto-merged and human:hold, and review
 # `fleet-merge-preview --repo game`.
 # FLEET_AUTOMERGE_REPOS="engine game"
+# Accounts whose pull requests the lane merges and whose reviews it accepts
+# as the approval; unset or empty = the repository's owner. A PR opened by
+# anyone else, or from a fork, is never auto-merged. Add the fleet's App
+# (`app/<slug>`) only if the fleet opens its PRs as the App.
+# FLEET_AUTOMERGE_AUTHORS="your-login"
+# `merge` (default): a fleet:needs-<host>-smoke label is debt that rides onto
+# the merged PR. `wait`: the lane leaves a PR alone while one is live.
+# FLEET_AUTOMERGE_SMOKE_DEBT="merge"
 # Seconds a PR must have carried fleet:approved before it merges (the human's
 # veto window; 0 = merge on the first tick). `human:hold` on a PR and
 # ~/.fleet/automerge.off on a host stop the lane regardless.
