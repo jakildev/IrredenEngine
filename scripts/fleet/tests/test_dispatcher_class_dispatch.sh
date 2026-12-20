@@ -1108,6 +1108,8 @@ write_slice sonnet-reviewer '{"candidate_prs":[{"number":3074,"repo":"engine","l
 out=$(tick sonnet-reviewer 1 FLEET_USAGE_NOW="$RETEST_NOW")
 assert_contains "$(cat "$SEND_LOG")" 'claude-opus-4-8\[1m\]' \
     "review class routing selects the Opus model"
+assert_contains "$out" "stamp=opus class=opus target=review:engine:3074" \
+    "review dispatch names the stamp it read and the class it runs"
 assert_contains "$(<"$FLEET_STATE_DIR/dispatch/pane-1.json")" \
     '"usage_retest_record":"seven_day_opus.rejected.json"' \
     "the launch-boundary gate acquires the routed model's retest"

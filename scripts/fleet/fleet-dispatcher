@@ -3512,6 +3512,7 @@ assign_for_pane() {
     reset_claim_walk_refusals
     ASSIGNMENT=""
     ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
+    ASSIGN_REVIEW_STAMP=""
     ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
     [[ "$DISPATCH_MODE" == "live" ]] || return 1
     [[ -n "${ROLE_TARGET_BOUND[$role]+x}" ]] || return 1
@@ -3585,7 +3586,8 @@ assign_for_pane() {
             python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || route_codex_gate="closed"
             route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
-                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate" "$route_codex_gate") || route_rc=$?
+                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate" \
+                "$route_codex_gate" --explain) || route_rc=$?
             if (( route_rc != 0 )); then
                     (( route_rc == 3 )) && continue
                     if [[ "$role" == "merger" ]]; then
@@ -3599,7 +3601,8 @@ assign_for_pane() {
                     ASSIGN_BLOCK_REASON="route-failed"; runtime_blocked=1; continue;
             fi
             route="${route//$'\r'/}"
-            read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT <<< "$route"
+            read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT \
+                ASSIGN_REVIEW_STAMP <<< "$route"
             if [[ "$ASSIGN_RUNTIME" == claude ]]; then
                 if [[ -z "$claude_gate" || "$claude_gate_model" != "$ASSIGN_MODEL" ]]; then
                     claude_gate=$(usage_gate_status claude "$ASSIGN_MODEL")
@@ -4498,6 +4501,9 @@ dispatch_role() {
         local launch_note=""
         if [[ -n "$DISPATCH_CLASS" ]]; then
             launch_note="class=$DISPATCH_CLASS effort=$DISPATCH_EFFORT"
+        fi
+        if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_STAMP" ]]; then
+            launch_note="${launch_note:+$launch_note }stamp=$ASSIGN_REVIEW_STAMP class=$ASSIGN_CLASS"
         fi
         if [[ -n "$target_arg" ]]; then
             launch_note="${launch_note:+$launch_note }target=$target_arg"
