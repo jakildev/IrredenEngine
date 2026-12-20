@@ -242,8 +242,20 @@ class StandingPendingReviews(TransactionCase):
         self.assertEqual(self.recover(), 3)
         self.assertEqual(self.state["reviews"][0]["body"], "my own notes")
 
-    def test_a_journal_of_an_older_head_is_replaced_by_a_new_review(self):
-        self.stand(commit=NEXT_HEAD)
+    def test_another_dispatchs_journal_of_an_older_head_is_never_deleted(self):
+        for over in ({}, {"agent": "pool-1", "host": "mac"}, {"phase": "edge-proven"}):
+            with self.subTest(over):
+                self.setUp()
+                self.stand(commit=NEXT_HEAD, **over)
+                before = json.dumps(self.state["reviews"])
+                for dry_run in (True, False):
+                    self.assertEqual(self.submit(dry_run=dry_run), 7)
+                self.assertIn("must submit or discard it", self.said.getvalue())
+                self.assertEqual(json.dumps(self.state["reviews"]), before)
+                self.assertEqual((self.state["log"], self.transitions), ([], []))
+
+    def test_a_dispatch_replaces_its_own_draft_of_an_older_head(self):
+        self.stand(commit=NEXT_HEAD, dispatch="d1", agent="pool-1")
         self.assertEqual(self.submit(), 0)
         self.assertLanded()
 

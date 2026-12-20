@@ -344,16 +344,20 @@ def submit(args, sleep=time.sleep):
                 and found["edge"] == args.edge
                 and replay.journal_text(review.get("body")) == text):
             journal, review_id = found, review["id"]
-        elif not mine and found["head"] == head:
-            raise Stop(PENDING_STANDS, f"an interrupted review of this head stands on "
-                                       f"#{args.pr}; its verdict-replay finishes it")
+        elif not mine:
+            if found["head"] == review.get("commit_id") == head:
+                raise Stop(PENDING_STANDS, f"an interrupted review of this head stands on "
+                                           f"#{args.pr}; its verdict-replay finishes it")
+            raise Stop(PENDING_STANDS, f"dispatch {found['dispatch']} ({found['agent']}) left "
+                                       f"unpublished review {review['id']} of {found['head']} on "
+                                       f"#{args.pr}, which is now at {head}. Nothing replays or "
+                                       f"deletes it: {login} must submit or discard it on GitHub "
+                                       "before another review can be written")
         elif args.dry_run:
             say(f"(dry-run) would withdraw pending review {review['id']} on #{args.pr}.")
         else:
-            # The review claim is exclusive and held, so no other transaction
-            # is running: this is the caller's own earlier draft, or one left
-            # on a head that has since moved. GitHub allows a login a single
-            # pending review per PR, so leaving it would block every review.
+            # This dispatch's own earlier draft. GitHub allows a login a single
+            # pending review per PR, so it has to go before the new one.
             cancel(pull, review["id"], found, "it was replaced by a new review")
     if args.dry_run:
         say(f"(dry-run) would publish this review on #{args.pr} with {args.edge}.")
