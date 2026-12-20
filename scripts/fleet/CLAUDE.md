@@ -66,9 +66,9 @@ subjects; `ctest` never sees them. Validator index: [`VALIDATION.md`](../../docs
   `tests/test_suite_tally_forms.sh` ratchets this; its `OWN_TALLY_BASELINE`
   is shrink-only.
 - **Positive-control a new suite with `fleet-positive-control`, never by
-  hand**: it stages the whole directory, dispatches as `run_all.sh` does, and
-  reads tallies through the `--parse-tally` grammar shared with
-  `tests/test_positive_control.sh` and `tests/test_suite_tally_forms.sh`.
+  hand**: it runs the suite on the whole tree at the ref and on the working
+  tree, as `run_all.sh` does, and counts the cases that fail only at the ref.
+  Tallies go through the `--parse-tally` grammar `tests/test_suite_tally_forms.sh` shares.
   Report coverage beside any before/after drift count. Prove an exclusion
   assertion by mutation instead: delete the exclusion and watch it go red
   ([`CODE-CONVENTIONS.md`](../../docs/agents/CODE-CONVENTIONS.md) §"Encode contracts in code, not in comments").
