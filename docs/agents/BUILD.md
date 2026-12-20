@@ -378,8 +378,10 @@ The archive holds one `<target>/` folder — the executable, its `data/`,
 `shaders/`, `scripts/` (the exe-relative layout `IREngine::init` resolves
 via `current_path(exeDir)`), and the platform runtime libraries — so it
 runs by double-click on a clean box. `IRShapeDebug` is the reference.
-**No archive is cleared for public distribution:** each bundles GPL and LGPL
-libraries without their source or an offer of it (#6158).
+**These archives are internal:** each bundles GPL and LGPL libraries without
+their source or an offer of it, so none leaves the project. Before a first public
+release the owner must choose: publish the source with each release, ship a written
+offer, or bundle an LGPL-only FFmpeg (no x264/x265; needs another H.264 encoder).
 
 - **Linux** — `cmake/linux_bundle_so.cmake` copies the exe's transitive ELF
   closure (FFmpeg, its codecs) next to it with `RUNPATH=$ORIGIN`, except the
