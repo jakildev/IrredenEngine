@@ -120,6 +120,23 @@ rebase pass; a state-dir lock serializes runs. A disabled lane logs once
 opt-in logs once per repo (`.automerge-repo-off-logged.*`), and `--dry-run`
 refuses its candidates as `repo not in FLEET_AUTOMERGE_REPOS`.
 
+## When the lane runs
+
+The lane runs on the merger tick, which the scout arms from its merger
+projection (`project_merger` in `fleet-state-scout`). Where the lane is
+enabled for `all` in a repo and not stopped on the host, that projection
+carries one `auto-merge` row for each PR the lane's account and label
+predicates admit on a green, mergeable, master-based head. A PR turning
+ready therefore wakes tier-0, and each merge wakes it again for the next PR,
+since the lane merges one a run. The scout reads the host's own conf and
+kill switch every tick and spends no GitHub request on it.
+
+A row the lane refuses on a gate the scout cannot read (the changed-file
+read, approval provenance, a red master) arms nothing further; the scout's
+stalled-projection re-arm (30 minutes by default) retries it. Under a
+narrower class the scout adds no row, because the class is decided on changed
+paths: the lane then runs only on the ticks other merger work arms.
+
 ## Merge and audit
 
 The merge is `gh pr merge --squash --delete-branch --match-head-commit

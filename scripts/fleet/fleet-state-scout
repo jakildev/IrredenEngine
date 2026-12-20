@@ -54,6 +54,7 @@ import fleet_feedback_review
 import fleet_gh_fallback
 import fleet_github
 import fleet_master_ci
+import fleet_merge_class
 import fleet_not_started
 import fleet_poll_topology
 import fleet_review_replay
@@ -137,6 +138,8 @@ ISSUES_DIR = STATE_DIR / "issues"
 PID_FILE = STATE_DIR / "scout.pid"
 STATE_FILE = STATE_DIR / "state.json"
 SHUTDOWN_FLAG = Path.home() / ".fleet" / "shutdown-in-progress"
+AUTOMERGE_CONF = Path.home() / ".fleet" / "fleet-up.conf"
+AUTOMERGE_KILL_SWITCH = Path.home() / ".fleet" / "automerge.off"
 
 # Residual blocker/epic references are not bounded by the list-shaped state
 # slices. Their conditional REST bodies therefore have their own lifecycle:
@@ -4194,6 +4197,8 @@ def _merger_action_signal(labels, mergeable, base_ref, checks=None):
     human's merge click (FLEET.md § Who merges): the merger has no action
     on it, so project_merger leaves it out of the trigger hash — its
     appearance, and the merge that removes it, must never arm the lane.
+    The one exception is a PR the auto-merge lane takes (`_automerge_takes`),
+    which project_merger rows on its own.
     The slice still carries it for the role to read. `checks-red` and
     `checks-unread` are the same non-action with the reading the human
     merges against: a PR whose head has a failed or unconcluded check is
@@ -4266,6 +4271,44 @@ def _merger_action_signal(labels, mergeable, base_ref, checks=None):
 # is merger-set state and must not move its hash.
 _MERGER_LLM_SKIP_LABELS = frozenset({"fleet:semantic-conflict"})
 _MERGER_LLM_SKIP_PREFIXES = ("fleet:amending-", "fleet:claim-")
+def _automerge_lane():
+    """{repo key: {"authors": [...], "smoke_waits": bool}} for each repo
+    whose every approved PR the auto-merge lane may take: the lane enabled
+    for the `all` class there and not stopped on this host. A narrower class
+    is granted on changed paths, which no PR record carries, so it wakes
+    nothing and is served by the ticks other merger work arms."""
+    if AUTOMERGE_KILL_SWITCH.exists():
+        return {}
+    lane = fleet_merge_class.read_enablement(AUTOMERGE_CONF)
+    if not lane.enabled or fleet_merge_class.ALL_CLASS not in lane.classes:
+        return {}
+    return {repo: {"authors": sorted(fleet_merge_class.lane_authors(lane, slug)),
+                   "smoke_waits": lane.smoke_waits}
+            for repo, slug in REPO_SWEEP_SLUGS.items() if repo in lane.repos}
+
+
+def _automerge_takes(lane, pr, labels):
+    """True when nothing a PR record carries stands between `pr` and the
+    auto-merge lane: tier-0's first rung merges it on the next merger tick.
+
+    Account and labels are the lane's own predicates. The lane's remaining
+    gates (changed files read, approval provenance, a red master) are its own
+    to read: a row it refuses stays put, arms nothing further, and is retried
+    by the stalled-projection re-arm. A merger-set label that refuses the lane
+    removes the row, and tier-0 only ever takes such a label off a mergeable
+    PR, so the row cannot re-arm itself. A record with no `checks` reading
+    wakes nothing."""
+    if not lane:
+        return False
+    if (pr.get("isDraft") or pr.get("baseRefName", "master") != "master"
+            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != "green"):
+        return False
+    if fleet_merge_class.author_block_reason(pr.get("author"), False,
+                                             frozenset(lane["authors"])):
+        return False
+    return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"]) is None
+
+
 def project_merger(state):
     """Stable hash-input rows that represent work requiring a merger tick.
 
@@ -4274,8 +4317,14 @@ def project_merger(state):
     by a push-before-retarget. Two unapproved conflicts also wake tier-0 so it
     can route the PR to the LLM pass: a conflicting native-stack root, and a
     conflicting stacked child whose open upstream is approved. Merger-toggled
-    labels remain outside every row predicate.
+    labels remain outside every one of those row predicates.
+
+    Where the auto-merge lane takes every approved PR of a repo
+    (`state["automerge_lane"]`), a PR it can merge is a row too: its
+    appearance wakes tier-0 to merge it, and the merge that removes it wakes
+    tier-0 for the next one, since the lane merges one PR a run.
     """
+    lanes = state.get("automerge_lane") or {}
     items = []
     for repo, repo_state in state["repos"].items():
         repo_prs = repo_state.get("prs", [])
@@ -4360,6 +4409,8 @@ def project_merger(state):
                         pr, repo_prs, _MERGER_PROJECTION_SKIP_LABELS,
                         open_parent_heads):
                     signal = "orphan-check"
+                elif _automerge_takes(lanes.get(repo), pr, labels):
+                    signal = "auto-merge"
                 else:
                     continue
             items.append({"repo": repo, "pr": pr["number"], "signal": signal})
@@ -6756,6 +6807,12 @@ def tick_once():
     # it raised or cleared moves the queue-manager hash on the same tick.
     # state.json was emitted above and never carries it.
     state["master_ci_red"] = _master_ci_red_workflows()
+    # Projection input only, read from the host's own conf every tick: the
+    # lane's enablement is this host's, never a leader's.
+    try:
+        state["automerge_lane"] = _automerge_lane()
+    except Exception as e:
+        log(f"auto-merge lane reading failed: {e}")
 
     triggers_fired = []
     for role, projector in PROJECTORS.items():
