@@ -110,6 +110,11 @@
 #   - a wrapped declaration whose head line carries a trailing comment with
 #     a paren in it                                 → exit 1 (the comment's
 #     `(` must not read as a function-declaration guard hit)
+#   - a non-inline namespace-scope `const std::vector` → exit 1, file named
+#   - `inline const std::vector` and a const-container function declaration
+#                                                    → exit 0
+#   - a wrapped const container                     → exit 1
+#   - an indented const container local             → exit 0
 #
 #   - more than 10 `//`-only lines in a .hpp        → exit 1, names the path
 #   - more than 10 `#`-only lines in a CMakeLists   → exit 1, names the path
@@ -2157,6 +2162,84 @@ assert_eq "1" "$parencomment_rc" \
     "a paren inside a wrapped head line's trailing comment does not exempt the global"
 assert_contains "$parencomment_out" "g_parenCommentRegistry" \
     "failure names the paren-comment-wrapped declaration"
+
+# --- const std containers need one program-wide definition -----------------
+CONST_CONTAINER="$TMPROOT/const-container"
+make_fixture "$CONST_CONTAINER"
+cat > "$CONST_CONTAINER/engine/include/irreden/const_container.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+const std::vector<int> kX = {1};
+}
+EOF
+const_container_out=$(run_checker "$CONST_CONTAINER")
+const_container_rc=$?
+assert_eq "1" "$const_container_rc" "non-inline const std container exits 1"
+assert_contains "$const_container_out" "const_container.hpp" \
+    "const-container failure names its header"
+assert_contains "$const_container_out" "kX" \
+    "const-container failure names its declaration"
+
+CONST_CONTAINER_INLINE="$TMPROOT/const-container-inline"
+make_fixture "$CONST_CONTAINER_INLINE"
+cat > "$CONST_CONTAINER_INLINE/engine/include/irreden/const_container_inline.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+inline const std::vector<int> kX = {1};
+}
+EOF
+const_container_inline_out=$(run_checker "$CONST_CONTAINER_INLINE")
+const_container_inline_rc=$?
+assert_eq "0" "$const_container_inline_rc" "inline const std container stays allowed"
+assert_contains "$const_container_inline_out" "scanned 9 header file(s)" \
+    "inline const container header entered the scan"
+
+CONST_CONTAINER_FUNCTION="$TMPROOT/const-container-function"
+make_fixture "$CONST_CONTAINER_FUNCTION"
+cat > "$CONST_CONTAINER_FUNCTION/engine/include/irreden/const_container_function.hpp" <<'EOF'
+#pragma once
+#include <string>
+namespace IRFixture {
+const std::string &f();
+}
+EOF
+const_container_function_out=$(run_checker "$CONST_CONTAINER_FUNCTION")
+const_container_function_rc=$?
+assert_eq "0" "$const_container_function_rc" \
+    "const std container function declaration stays allowed"
+
+CONST_CONTAINER_WRAPPED="$TMPROOT/const-container-wrapped"
+make_fixture "$CONST_CONTAINER_WRAPPED"
+cat > "$CONST_CONTAINER_WRAPPED/engine/include/irreden/const_container_wrapped.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+const std::vector<int>
+    kWrapped = {1};
+}
+EOF
+const_container_wrapped_out=$(run_checker "$CONST_CONTAINER_WRAPPED")
+const_container_wrapped_rc=$?
+assert_eq "1" "$const_container_wrapped_rc" "wrapped const std container exits 1"
+assert_contains "$const_container_wrapped_out" "kWrapped" \
+    "wrapped const-container failure names its declaration"
+
+CONST_CONTAINER_LOCAL="$TMPROOT/const-container-local"
+make_fixture "$CONST_CONTAINER_LOCAL"
+cat > "$CONST_CONTAINER_LOCAL/engine/include/irreden/const_container_local.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+inline void f() {
+    const std::vector<int> local = {1};
+}
+}
+EOF
+const_container_local_out=$(run_checker "$CONST_CONTAINER_LOCAL")
+const_container_local_rc=$?
+assert_eq "0" "$const_container_local_rc" "indented const std container local stays allowed"
 
 # --- mutable function-local statics are a site-keyed ratchet ----------------
 FUNCTION_STATIC_DIRTY="$TMPROOT/function-static-dirty"
