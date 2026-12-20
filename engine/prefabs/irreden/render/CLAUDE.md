@@ -13,16 +13,16 @@ Prefab-wide rules: [`engine/prefabs/CLAUDE.md`](../../CLAUDE.md). Rationale: [`d
 
 ## GPU resource ownership
 
-- `C_TriangleCanvasTextures` (color / distance / entity-id + Hi-Z chain),
-  `C_TrixelCanvasFramebuffer`, and `C_SpriteSheet`'s atlas are created in the
+- `engine/render`'s `C_TriangleCanvasTextures` and `C_TrixelCanvasFramebuffer`,
+  and `C_SpriteSheet`'s atlas, are created in the
   ctor and released by their owner: never `destroyResource` a component-owned handle
   externally or destroy a still-referenced canvas mid-frame. Main-canvas backing
   growth runs before producer pointers are acquired and resizes color, depth,
   entity-id, Hi-Z and optional AO/shadow textures together; `TRIXEL_GLITCH`'s images drop and return lazily. Logical viewport size
   remains independent of this retained physical capacity; see
   [canvas coverage](../../../../docs/design/trixel-canvas-coverage.md).
-- New canvas textures allocate through `detail::makeCanvas*Texture` in
-  `component_triangle_canvas_textures.hpp`; the format triple has one owner. A
+- New canvas textures allocate through `detail::makeCanvas*Texture`
+  (`engine/render`); the format triple has one owner. A
   canvas with no explicit parent renders to the engine's main framebuffer.
 - `C_PerAxisTrixelCanvases` rides every voxel-pool canvas inert;
   `VOXEL_TO_TRIXEL_STAGE_1::beginTick` allocates it at non-cardinal camera yaw,

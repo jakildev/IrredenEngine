@@ -6,7 +6,7 @@
 #include <irreden/ir_time.hpp>
 #include <irreden/math/easing_functions.hpp>
 #include <irreden/math/random.hpp>
-#include "component_triangle_canvas_textures.hpp"
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <cmath>
 #include <glm/gtc/constants.hpp>
 

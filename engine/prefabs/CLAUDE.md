@@ -43,7 +43,7 @@ before adding or modifying.
 | Lua binding | `<domain>/components/component_<name>_lua.hpp` | `component_velocity_3d_lua.hpp` |
 | System      | `<domain>/systems/system_<name>.hpp`         | `system_velocity_drag.hpp`   |
 | Command     | `<domain>/commands/command_<name>.hpp`       | `command_zoom_in.hpp`        |
-| Entity      | `<domain>/entities/entity_<name>.hpp`        | `entity_trixel_canvas.hpp`  |
+| Entity      | `<domain>/entities/entity_<name>.hpp`        | `entity_sprite_sheet.hpp`   |
 
 Exceptions exist (e.g. `engine/prefabs/irreden/spatial/spatial_query.hpp`
 lives directly in the domain root because it's a set of free functions, not a
@@ -93,7 +93,7 @@ a system (per-frame work) or one of:
 
 - **Entity builder** — `template <> struct IREntity::Prefab<NAME>` with a
   `create()` that wires up the entity bundle. Example:
-  `engine/prefabs/irreden/render/entities/entity_trixel_canvas.hpp`.
+  `engine/prefabs/irreden/render/entities/entity_voxel_pool_canvas.hpp`.
 - **Prefab-scoped namespace** — a sibling `<feature>.hpp` exposing a
   `namespace IRPrefab::Foo` with free functions. The namespace owns the
   entity-lookup logic; callers don't carry the entity id. Example:
@@ -125,9 +125,9 @@ are worse:
   splitting allocation into a system makes the lifetime contract harder
   to enforce. Release runs from `onDestroy()`, which the ECS invokes on
   destroy, not from a C++ destructor, so a `C_*` never attached to an
-  entity leaks its resource. Examples: `C_TriangleCanvasTextures`,
-  `C_TrixelCanvasFramebuffer`, `C_CanvasFogOfWar`, `C_CanvasSunShadow`,
-  `C_CanvasAOTexture`, `C_CanvasLightVolume`.
+  entity leaks its resource. Examples: `C_CanvasFogOfWar`,
+  `C_CanvasSunShadow`, `C_CanvasAOTexture`, `C_CanvasLightVolume`,
+  `C_SpriteSheet`.
 - **`onDestroy()` IO cleanup.** A component that hooks the entity's
   destroy event to flush an external side effect (e.g.,
   `C_MidiNote::onDestroy()` sending NOTE_OFF) is fine when the cleanup

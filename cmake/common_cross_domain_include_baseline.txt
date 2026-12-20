@@ -4,6 +4,6 @@
 # A file may leave this list or lower its count, never join it or raise it.
 engine/prefabs/irreden/common/command_suite_camera.hpp 4
 engine/prefabs/irreden/common/command_suite_capture.hpp 3
-engine/prefabs/irreden/common/rotation_mode.hpp 10
+engine/prefabs/irreden/common/rotation_mode.hpp 9
 engine/prefabs/irreden/common/static_audit.hpp 7
 engine/prefabs/irreden/common/static_residents.hpp 6
