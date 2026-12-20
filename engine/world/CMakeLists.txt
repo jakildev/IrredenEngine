@@ -30,6 +30,7 @@ target_link_libraries(IrredenEngineWorld PUBLIC
     IrredenEngineCommand
     IrredenEngineAsset
     IrredenEngineUtility
+    IrredenEnginePrefabs
 )
 
 target_include_directories(IrredenEngineWorld PUBLIC
