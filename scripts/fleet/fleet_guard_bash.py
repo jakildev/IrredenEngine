@@ -63,6 +63,11 @@ COMMIT_REASON = (
     "Commit on a feature branch and open a PR through the commit-and-push skill instead; "
     + _ASK_HUMAN
 )
+LEAVE_WORKTREE_REASON = (
+    "fleet-guard-bash: this moves the session out of the pane's worktree to %s, where every "
+    "later call would run. Use `git -C <path>`, an absolute path, or a subshell "
+    "`(cd <dir> && ...)` instead."
+)
 
 
 # ----------------------------------------------------------------------
@@ -84,6 +89,26 @@ _ANSI_C_ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", "'": "'", '"': '"'}
 
 _MAX_NESTING = 8
 
+_COMPOUND_OPENERS = frozenset({"{", "case", "for", "if", "select", "until", "while"})
+_COMPOUND_CLOSERS = frozenset({"}", "done", "esac", "fi"})
+_COMPOUND_JOINTS = frozenset({"!", "do", "elif", "else", "then"})
+
+
+class _Scope:
+    """Where the command list being read stands, for telling which commands run in a subshell.
+
+    A `|` or `&` after a compound command, and a `&` after an `&&`/`||` list,
+    put commands already recorded into a subshell, so the scope remembers
+    where each began: the index of its first command and the directory there.
+    """
+
+    __slots__ = ("top_level", "and_or", "compounds")
+
+    def __init__(self, top_level, index, cwd):
+        self.top_level = top_level
+        self.and_or = (index, cwd)
+        self.compounds = []  # (index, cwd, separator before it, enclosing and_or)
+
 
 class _Splitter:
     """Splits one shell command line into simple commands.
@@ -99,7 +124,9 @@ class _Splitter:
         self.text = text
         self.end = len(text)
         self.pos = 0
-        self.commands = []  # (words, directory), substitutions before their command
+        # [words, directory, whether it runs in the shell that reads the line],
+        # substitutions before their command
+        self.commands = []
         self.heredocs = []  # (delimiter, strip_tabs) still waiting for a body
 
     def split(self, cwd):
@@ -122,18 +149,19 @@ class _Splitter:
 
     def _list(self, cwd, closer):
         """Read commands up to `closer` (`)`, a backtick, or None for the end of the text)."""
-        words, before = [], ""
+        words, before, grouped = [], "", False
+        scope = _Scope(closer is None, len(self.commands), cwd)
         while True:
             self._blanks()
             ch = self._peek()
             if not ch:
                 if closer:
                     raise Unparseable("unterminated " + closer)
-                self._finish(words, before, "", cwd)
+                self._finish(words, before, "", cwd, scope)
                 return
             if ch == closer:
                 self.pos += 1
-                self._finish(words, before, "", cwd)
+                self._finish(words, before, "", cwd, scope)
                 return
             if ch == "#":
                 newline = self.text.find("\n", self.pos)
@@ -141,14 +169,17 @@ class _Splitter:
                 continue
             after = self._separator()
             if after:
-                cwd = self._finish(words, before, after, cwd)
-                words, before = [], after
+                # A newline right after an operator continues the list.
+                if words or grouped or after != "\n":
+                    cwd = self._finish(words, before, after, cwd, scope)
+                    words, before, grouped = [], after, False
                 if after == "\n":
                     self._heredoc_bodies()
                 continue
             if ch == "(":
                 self.pos += 1
                 self._list(cwd, ")")
+                grouped = True
                 continue
             if self._redirection(cwd, closer):
                 continue
@@ -175,14 +206,38 @@ class _Splitter:
             return "||" if following == "|" else "|"
         return ""
 
-    def _finish(self, words, before, after, cwd):
+    def _finish(self, words, before, after, cwd, scope):
         """Record one simple command; return the directory the commands after it run in."""
-        if not words:
-            return cwd
-        self.commands.append((words, cwd))
-        if "|" in (before, after) or after == "&":
-            return cwd  # runs in a subshell, so its `cd` does not carry over
-        return _directory_after(words, cwd)
+        for word in words:
+            if word in _COMPOUND_OPENERS:
+                here = (len(self.commands), cwd)
+                scope.compounds.append((*here, before, scope.and_or))
+                scope.and_or = here
+                before = ""
+            elif word in _COMPOUND_CLOSERS and scope.compounds:
+                start, outside, before, scope.and_or = scope.compounds.pop()
+                if "|" in (before, after):
+                    self._detach(start)
+                    cwd = outside
+            elif word not in _COMPOUND_JOINTS:
+                break
+        if words:
+            piped = "|" in (before, after)
+            # At the top level a `)` ends a `case` pattern, which runs nothing.
+            self.commands.append([words, cwd, scope.top_level and not piped and after != ")"])
+            if not piped:
+                cwd = _directory_after(words, cwd)
+        if after == "&":
+            start, cwd = scope.and_or
+            self._detach(start)
+        if after not in ("&&", "||", "|"):
+            scope.and_or = (len(self.commands), cwd)
+        return cwd
+
+    def _detach(self, start):
+        """Mark the commands recorded since `start` as run in a subshell."""
+        for command in self.commands[start:]:
+            command[2] = False
 
     def _heredoc_bodies(self):
         """Skip the bodies of the here-documents opened on the line just ended.
@@ -533,10 +588,18 @@ def _unwrap(words, cwd):
                     cwd = _resolve_dir(cwd, given[flag])
 
 
+def _directory_builtin(words):
+    """The `cd`, `pushd` or `popd` call that `words` makes in its own shell, or None."""
+    argv, _ = _strip_prefix(words)
+    while argv and argv[0] in ("builtin", "command", "time"):
+        argv = argv[1:]
+    return argv if argv and argv[0] in ("cd", "pushd", "popd") else None
+
+
 def _directory_after(words, cwd):
     """The shell's working directory once the simple command `words` has run."""
-    argv, _ = _strip_prefix(words)
-    if not argv or argv[0] not in ("cd", "pushd", "popd"):
+    argv = _directory_builtin(words)
+    if argv is None:
         return cwd
     targets = [arg for arg in argv[1:] if arg == "-" or not arg.startswith("-")]
     if argv[0] == "popd" or (targets and targets[0] == "-"):
@@ -624,37 +687,45 @@ def _git_call(argv, assignments, cwd):
 class _Command:
     """One simple command, reduced to the program it runs."""
 
-    __slots__ = ("name", "argv", "cwd", "git")
+    __slots__ = ("name", "argv", "cwd", "git", "moves_to")
 
-    def __init__(self, argv, assignments, cwd):
+    def __init__(self, argv, assignments, cwd, moves_to):
         self.name = _program(argv[0])
         self.argv = argv
         self.cwd = cwd
+        # The directory this command leaves the session in; None when it does
+        # not move the session, or when the target cannot be read.
+        self.moves_to = moves_to
         self.git = _git_call(argv, assignments, cwd) if self.name == "git" else None
 
 
-def simple_commands(line, cwd, depth=0):
+def simple_commands(line, cwd, depth=0, in_session=True):
     """Yield a _Command for each simple command `line` runs, in execution order.
 
     The string handed to `sh -c` or `eval` is split in turn, so its commands
-    are yielded in place of the shell that runs them.
+    are yielded in place of the shell that runs them. `in_session` is False
+    when `line` runs in a child shell.
     """
     if depth > _MAX_NESTING:
         raise Unparseable("shells nested too deep")
-    for words, directory in _Splitter(line).split(cwd):
+    for words, directory, top_level in _Splitter(line).split(cwd):
+        persists = in_session and top_level
+        moves = persists and _directory_builtin(words) is not None
+        moves_to = _directory_after(words, directory) if moves else None
         argv, assignments, directory = _unwrap(words, directory)
         if not argv:
             continue
-        command = _Command(argv, assignments, directory)
+        command = _Command(argv, assignments, directory, moves_to)
         script = None
         if command.name in _SHELLS:
             script = _dash_c_script(argv[1:])
+            persists = False
         elif command.name == "eval":
             script = " ".join(argv[1:])
         if script is None:
             yield command
         else:
-            yield from simple_commands(script, directory, depth + 1)
+            yield from simple_commands(script, directory, depth + 1, persists)
 
 
 # ----------------------------------------------------------------------
@@ -880,11 +951,34 @@ def _rule_commit_protected(command, settled):
     return COMMIT_REASON if url is not None and _names_fleet_repo(url) else None
 
 
+def _in_pane_worktree(path, name):
+    """Whether `path` is in a worktree called `name`, in any repository.
+
+    The same test as `fleet-guard-worktree-edit`: a pane's two worktrees, one
+    per repository, share a basename.
+    """
+    parts = path.replace("\\", "/").split("/")
+    return any(parts[at:at + 3] == [".claude", "worktrees", name] for at in range(len(parts)))
+
+
+def _rule_leave_worktree(command, settled):
+    target = command.moves_to
+    if target is None:
+        return None
+    assigned = os.environ.get("FLEET_ASSIGNED_WORKTREE", "").replace("\\", "/").rstrip("/")
+    name = assigned.rsplit("/", 1)[-1]
+    # An assignment that is not itself a fleet worktree names no pane to stay in.
+    if not _in_pane_worktree(assigned, name) or _in_pane_worktree(target, name):
+        return None
+    return LEAVE_WORKTREE_REASON % " ".join(target.replace("\\", "/").split())
+
+
 RULES = (
     ("push-protected", _rule_push_protected),
     ("merge", _rule_merge),
     ("skip-hooks", _rule_skip_hooks),
     ("commit-protected", _rule_commit_protected),
+    ("leave-worktree", _rule_leave_worktree),
 )
 
 

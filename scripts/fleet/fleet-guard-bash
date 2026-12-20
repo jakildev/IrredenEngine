@@ -2,10 +2,12 @@
 # fleet-guard-bash — PreToolUse hook for Bash.
 #
 # Denies a command line that pushes to a protected branch of a fleet
-# repository, merges a pull request, skips git hooks, or commits on a
-# protected branch. The policy lives in fleet_guard_bash.py beside this file.
-# This shim exists so that a Bash call the policy cannot match never starts
-# Python, and so that a missing or failing interpreter never blocks a call.
+# repository, merges a pull request, skips git hooks, commits on a protected
+# branch, or moves the session out of the worktree FLEET_ASSIGNED_WORKTREE
+# names (no check when that is unset). The policy lives in fleet_guard_bash.py
+# beside this file. This shim exists so that a Bash call the policy cannot
+# match never starts Python, and so that a missing or failing interpreter
+# never blocks a call.
 #
 # Contract: reads the PreToolUse JSON on stdin. A deny is the
 # hookSpecificOutput JSON on stdout with exit 0. Every other outcome is exit 0
@@ -30,8 +32,10 @@ fi
 # Every policy match needs one of these words somewhere in the command, so
 # hook input without any of them is allowed here. Matched case-insensitively
 # against the raw JSON. tests/test_fleet_guard_bash.py fails when a command
-# the policy denies carries none of them.
-TRIGGER_RE='push|commit|merge|updateref|protection|heads'
+# the policy denies carries none of them. `cd` needs the separator after it:
+# the hexadecimal ids in every hook input spell it often. What precedes it
+# proves nothing, because a newline in the JSON is a backslash and an `n`.
+TRIGGER_RE='push|commit|merge|updateref|protection|heads|cd[^a-z0-9_-]'
 
 # Best effort, and built from builtins where bash allows: this runs when
 # python3 is missing, which is also when PATH is least trustworthy.

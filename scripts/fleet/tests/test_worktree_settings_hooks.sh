@@ -25,7 +25,10 @@
 #     and both keys carry the same preservation contract: hand-added env
 #     entries + non-fleet PreToolUse groups survive regeneration, a stale
 #     fleet guard-hook variant is replaced not duplicated, and fleet wins
-#     only on its own env key
+#     only on its own env keys
+#   - the CLAUDE_CODE_SHELL env key is written, replaced when stale, and absent
+#     when no usable bash is given; worktree_tool_shell offers none on native
+#     Windows or under a bash older than 4
 
 set -euo pipefail
 
@@ -49,6 +52,12 @@ PASS=0
 FAIL=0
 TMPROOT=""
 
+TOOL_SHELL_SRC=$(sed -n '/^worktree_tool_shell() {$/,/^}$/p' "$FLEET_UP")
+if [[ -z "$TOOL_SHELL_SRC" ]]; then
+    echo "test setup: could not extract worktree_tool_shell from fleet-up" >&2
+    exit 1
+fi
+
 cleanup() {
     [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"
 }
@@ -70,13 +79,14 @@ TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/fleet-settings-hooks.XXXXXX")
 # Regenerate <settings-file> the way fleet-up does. repo_root is inert here;
 # the worktree (argv[3], → FLEET_ASSIGNED_WORKTREE) and engine root (argv[4], →
 # guard hook path) default to sandbox stand-ins so existing single-arg callers
-# keep working. Pass args 2/3 to override for the env/guard-path assertions.
-#   regen <settings-file> [worktree] [engine-root]
+# keep working. Pass args 2/3 to override for the env/guard-path assertions,
+# and arg 4 for the tool shell (argv[5]; empty means no usable bash).
+#   regen <settings-file> [worktree] [engine-root] [tool-shell]
 DEFAULT_WT="$TMPROOT/eng/.claude/worktrees/worker-9"
 DEFAULT_ENG="$TMPROOT/eng"
 regen() {
     printf '%s\n' "$PY_SRC" | python3 - "$1" "$TMPROOT/repo" \
-        "${2:-$DEFAULT_WT}" "${3:-$DEFAULT_ENG}"
+        "${2:-$DEFAULT_WT}" "${3:-$DEFAULT_ENG}" "${4-/fixture/bin/bash}"
 }
 
 # q <settings-file> <python expr over parsed dict d> — prints the expr value.
@@ -240,6 +250,46 @@ feature_output=$(printf '%s\n' "$feature_input" | bash -c "$bash_guard_cmd")
 assert_eq "$(python3 -c 'import json,sys; text=sys.stdin.read().strip(); print(json.loads(text)["hookSpecificOutput"]["permissionDecision"] if text else "")' <<<"$protected_output")" \
     "deny" "generated command denies a protected-branch push"
 assert_eq "$feature_output" "" "generated command allows a feature-branch push"
+
+echo "T10: the tool shell key is fleet-owned and hand-added env survives beside it"
+F10="$TMPROOT/t10/settings.local.json"; mkdir -p "$TMPROOT/t10"
+regen "$F10"
+assert_eq "$(q "$F10" "d['env']['CLAUDE_CODE_SHELL']")" "/fixture/bin/bash" \
+    "fresh write carries the tool shell"
+python3 - "$F10" <<'SEED'
+import json, sys
+json.dump({"env": {"MY_TOKEN": "keep-me", "CLAUDE_CODE_SHELL": "/stale/zsh"}},
+          open(sys.argv[1], "w"))
+SEED
+regen "$F10"
+assert_eq "$(q "$F10" "d['env']['CLAUDE_CODE_SHELL']")" "/fixture/bin/bash" \
+    "a stale tool shell is replaced"
+assert_eq "$(q "$F10" "d['env']['MY_TOKEN']")" "keep-me" \
+    "a hand-added env entry survives beside it"
+regen "$F10" "" "" ""
+assert_eq "$(q "$F10" "'CLAUDE_CODE_SHELL' in d['env']")" "False" \
+    "no usable bash removes the key"
+assert_eq "$(q "$F10" "d['env']['MY_TOKEN']")" "keep-me" \
+    "removing the key keeps the hand-added env entry"
+
+echo "T11: worktree_tool_shell offers only a usable bash"
+# tool_shell_under <bash> <uname -s answer>
+tool_shell_under() {
+    "$1" -c "uname() { echo '$2'; }
+$TOOL_SHELL_SRC
+worktree_tool_shell" | tr -d '\r'
+}
+for candidate in "$BASH" /bin/bash; do
+    [[ -x "$candidate" ]] || continue
+    offered=$(tool_shell_under "$candidate" Linux)
+    if "$candidate" -c '(( BASH_VERSINFO[0] >= 4 ))'; then
+        assert_eq "$offered" "$("$candidate" -c 'echo "$BASH"')" "$candidate is offered by absolute path"
+    else
+        assert_eq "$offered" "" "$candidate is older than 4 and is not offered"
+    fi
+    assert_eq "$(tool_shell_under "$candidate" MINGW64_NT-10.0)" "" \
+        "$candidate is not offered on native Windows"
+done
 
 echo
 echo "passed: $PASS  failed: $FAIL"

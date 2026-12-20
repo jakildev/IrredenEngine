@@ -534,7 +534,8 @@ Parallel-agent fleet (tmux + Claude)
                                  line that pushes to master/main of a fleet
                                  repository, merges a PR (gh pr merge, the
                                  merge API, fleet-automerge), skips git hooks,
-                                 or commits on master/main; fails open on
+                                 commits on master/main, or moves a pane's
+                                 session out of its worktree; fails open on
                                  anything else (reads JSON on stdin, logs
                                  failures to ~/.fleet/logs/guard-bash.log)
   fleet-worktree-busy-branches [--exclude <path>] [--repo <path>]...

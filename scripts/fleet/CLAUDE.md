@@ -124,7 +124,8 @@ subjects; `ctest` never sees them. Validator index: [`VALIDATION.md`](../../docs
   `fleet-guard-worktree-edit` and `fleet-edit` allow a mutation only inside that
   worktree (engine or game, by basename) or an allowlist mirroring the settings'
   `additionalDirectories` (extend both together); unset means legacy cwd-derived
-  behavior. Mutating git wrappers call `fleet-assert-worktree`; scout, ingest,
+  behavior. `fleet-guard-bash` refuses a session `cd` out of it (no allowlist;
+  unset: off). Mutating git wrappers call `fleet-assert-worktree`; scout, ingest,
   claim and rebase run unasserted from the main clone by design.
 - **Config-file generators preserve hand-edits under every emitted key**
   (`fleet-up`'s `write_worktree_settings`); a new key extends the

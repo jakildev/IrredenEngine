@@ -4,16 +4,20 @@
     rule that stops firing turns its own table red even where another rule
     still denies the line.
   * One allow table.
-  * `RuleMutation` drops each rule in turn: the other three tables stay
+  * `RuleMutation` drops each rule in turn: the other tables stay
     attributed, and the dropped rule's leading case is allowed outright.
   * The repository lookups run against fixture repositories under a temp
     directory (fake remotes, no network); a failing, a hung and an absent
     `git` are driven through the module's lookup seam.
   * The shim end to end, under every bash on the host.
 
-`@name@` in a command is replaced by that fixture repository's path.
+`@name@` in a command is replaced by that fixture's path. The `pane*` fixtures
+are directories of one assigned worktree, or where its session has drifted:
+a case run from one has FLEET_ASSIGNED_WORKTREE set, and every other case has
+it unset.
 """
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -76,7 +80,7 @@ def setUpModule():
         "GIT_CONFIG_NOSYSTEM": "1",
     })
     env.start()
-    for name in ("GIT_DIR", "GIT_WORK_TREE"):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "FLEET_ASSIGNED_WORKTREE"):
         os.environ.pop(name, None)
     _STATE.update(tmp=tmp, root=root, env=env, log=home / ".fleet" / "logs" / "guard-bash.log")
 
@@ -101,6 +105,20 @@ def setUpModule():
     _git("-C", str(base), "worktree", "add", "-q", "-b", "main", str(worktree))
     REPOS["fleet_worktree_main"] = str(worktree)
 
+    # Never created: the worktree rule reads paths, not the filesystem.
+    clone = root / "clone"
+    worktrees = clone / ".claude" / "worktrees"
+    REPOS.update({name: str(path) for name, path in {
+        "home": home,
+        "pane": worktrees / "pool-1",
+        "pane_subdir": worktrees / "pool-1" / "engine" / "render",
+        "pane_drifted": clone,
+        "main_clone": clone,
+        "sibling": worktrees / "pool-2",
+        "sibling_prefix": worktrees / "pool-10",
+        "second_repo": clone / "creations" / "game" / ".claude" / "worktrees" / "pool-1",
+    }.items()})
+
 
 def tearDownModule():
     _STATE["env"].stop()
@@ -113,9 +131,20 @@ def expand(command):
     return command
 
 
+def pane_env(where):
+    """The environment a case run from fixture `where` adds to the suite's own."""
+    return {"FLEET_ASSIGNED_WORKTREE": REPOS["pane"]} if where.startswith("pane") else {}
+
+
+def verdict_for(command, where="fleet_feature"):
+    """The guard's (rule name, reason) for `command` run from fixture `where`, or None."""
+    with mock.patch.dict(os.environ, pane_env(where)):
+        return guard.evaluate(expand(command), REPOS[where])
+
+
 def rule_for(command, where="fleet_feature"):
     """The name of the rule that denies `command` run from fixture `where`, or None."""
-    verdict = guard.evaluate(expand(command), REPOS[where])
+    verdict = verdict_for(command, where)
     return verdict[0] if verdict else None
 
 
@@ -547,6 +576,117 @@ DENY["commit-protected"] = cases(
     "(git commit -m wip)",
 )
 
+# (command, the directory its refusal names[, fixture]), run from the pane's
+# worktree unless a fixture is given.
+LEAVES = [
+    # Absolute targets.
+    ("cd /tmp", "/tmp"),
+    ("cd @main_clone@", "@main_clone@"),
+    ("cd @sibling@", "@sibling@"),
+    ("cd @sibling_prefix@", "@sibling_prefix@"),
+    ("cd @sibling@/engine", "@sibling@/engine"),
+    ("cd @pane@/../..", "@main_clone@/.claude"),
+    ("cd /tmp/@second_repo@/../../x", "/tmp@main_clone@/creations/game/.claude/x"),
+    ("cd ~/.fleet", "@home@/.fleet"),
+    ("cd", "@home@"),
+    ("cd;", "@home@"),
+    ("cd && ls", "@home@"),
+    # Relative targets.
+    ("cd ../pool-2", "@sibling@"),
+    ("cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine && cd ../..", "@main_clone@/.claude/worktrees"),
+    ("cd ../../../..", "@main_clone@/.claude", "pane_subdir"),
+    ("cd engine", "@main_clone@/engine", "pane_drifted"),
+    # Spellings of the call.
+    ("pushd /tmp", "/tmp"),
+    ("cd -P /tmp", "/tmp"),
+    ("cd -- /tmp", "/tmp"),
+    ("cd '/tmp/a b'", "/tmp/a b"),
+    ("cd $'/tmp/a\\nb'", "/tmp/a b"),
+    ("command cd /tmp", "/tmp"),
+    ("builtin cd /tmp", "/tmp"),
+    ("X=1 cd /tmp", "/tmp"),
+    ("cd /tmp 2>/dev/null", "/tmp"),
+    ('eval "cd /tmp"', "/tmp"),
+    # Anywhere on the line.
+    ("git status\ncd /tmp\nls", "/tmp"),
+    ("cd /tmp && git status", "/tmp"),
+    ("git status; cd /tmp", "/tmp"),
+    ("cd /tmp && ls | head", "/tmp"),
+    ("ls | head; cd /tmp", "/tmp"),
+    ("sleep 1 & cd /tmp", "/tmp"),
+    ("(ls) && cd /tmp", "/tmp"),
+    ("ls | (cat)\ncd /tmp", "/tmp"),
+    ("cd /tmp && ls && cd @pane@", "/tmp"),
+    ("if true; then cd /tmp; fi", "/tmp"),
+    ("{ ls; cd /tmp; }", "/tmp"),
+    ("ls | while read f; do echo $f; done; cd /tmp", "/tmp"),
+    ("case x in x) cd /tmp ;; esac", "/tmp"),
+]
+
+DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
+
+STAYS = cases(
+    "pane",
+    # Inside the pane's own worktree, in either repository.
+    "cd @pane@",
+    "cd @pane@/",
+    "cd engine/render",
+    "cd ./engine && cd ..",
+    "cd @second_repo@",
+    "cd @second_repo@/engine && git status",
+    "cd /tmp/../@pane@/docs",
+    ("cd ../..", "pane_subdir"),
+    ("cd @pane@", "pane_drifted"),
+    ("cd .claude/worktrees/pool-1", "pane_drifted"),
+    ("ls", "pane_drifted"),
+    # Run in a subshell.
+    "(cd /tmp && ls)",
+    "(cd /tmp; ls) && git status",
+    "( (cd /tmp) )",
+    "echo $(cd /tmp && pwd)",
+    'x="$(cd /tmp && pwd)"',
+    "echo `cd /tmp`",
+    "diff <(cd /tmp && ls) <(ls)",
+    "cd /tmp | cat",
+    "ls | cd /tmp",
+    "ls |\n  cd /tmp",
+    "cd /tmp &",
+    "cd /tmp && sleep 1 &",
+    "cd /tmp &&\n  sleep 1 &",
+    "{ cd /tmp; ls; } | head",
+    "{ cd /tmp; ls; } &",
+    "ls | while read f; do echo $f; cd /tmp; done",
+    "for d in a b; do cd /tmp; ls; done | sort",
+    "if true; then ls; cd /tmp; fi | { cat; cd /tmp; }",
+    "cd /tmp && ls & cd engine",
+    # Run by a child shell or another program.
+    "bash -c 'cd /tmp && ls'",
+    "sh -c 'cd /tmp && ls'",
+    "zsh -c 'cd /tmp && ls'",
+    "bash -c \"eval 'cd /tmp'\"",
+    "env -C /tmp ls",
+    "git -C /tmp status",
+    "command -v cd",
+    # A target only the shell knows.
+    'cd "$D"',
+    'cd "$D" && cd ..',
+    "cd $(mktemp -d)",
+    "cd -",
+    "popd",
+    "pushd",
+    # Text, not a command.
+    "echo 'cd /tmp'",
+    'echo "run cd /tmp first"',
+    "echo cd /tmp",
+    "# cd /tmp",
+    "cat <<'EOF'\ncd /tmp\nEOF",
+    "bash <<EOF\ncd /tmp\nEOF",
+    "case $1 in pushd) ls ;; cd) ls ;; esac",
+    # A line the splitter cannot read.
+    "cd /tmp && echo 'open",
+)
+
 ALLOW = cases(
     "fleet_feature",
     # Pushing a feature branch.
@@ -921,6 +1061,56 @@ class DenyTables(unittest.TestCase):
         self.assertEqual(set(DENY), {name for name, _ in guard.RULES})
 
 
+class LeaveWorktree(unittest.TestCase):
+    def test_leaving_the_worktree(self):
+        self.assertGreater(len(LEAVES), 20)
+        for (command, target, *_), (_, where) in zip(LEAVES, DENY["leave-worktree"]):
+            with self.subTest(command=command, where=where):
+                name, reason = verdict_for(command, where) or (None, "")
+                self.assertEqual(name, "leave-worktree")
+                self.assertNotIn("\n", reason)
+                self.assertIn(" to %s, " % expand(target), reason)
+                for form in ("`git -C <path>`", "an absolute path", "`(cd <dir> && ...)`"):
+                    self.assertIn(form, reason)
+
+    def test_staying_in_the_worktree(self):
+        self.assertGreater(len(STAYS), 30)
+        for command, where in STAYS:
+            with self.subTest(command=command, where=where):
+                self.assertIsNone(rule_for(command, where))
+
+    def test_an_unknown_directory_leaves_a_relative_target_unread(self):
+        with mock.patch.dict(os.environ, pane_env("pane")):
+            self.assertIsNone(guard.evaluate("cd ..", None))
+            self.assertEqual(guard.evaluate("cd /tmp", None)[0], "leave-worktree")
+
+    def test_no_usable_assignment_turns_the_rule_off(self):
+        for command, where in DENY["leave-worktree"]:
+            with self.subTest(command=command):
+                self.assertNotIn("FLEET_ASSIGNED_WORKTREE", os.environ)
+                self.assertIsNone(guard.evaluate(expand(command), REPOS[where]))
+        for assigned in ("", "/", ".", "..", "/somewhere/else", "/x/.claude/worktrees/"):
+            with self.subTest(assigned=assigned), \
+                    mock.patch.dict(os.environ, {"FLEET_ASSIGNED_WORKTREE": assigned}):
+                self.assertIsNone(guard.evaluate("cd /tmp", REPOS["pane"]))
+
+    def test_native_windows_spellings(self):
+        pane = "C:\\src\\Engine\\.claude\\worktrees\\pool-1"
+        for assigned in (pane, "/c/src/Engine/.claude/worktrees/pool-1"):
+            with mock.patch.object(os, "path", ntpath), \
+                    mock.patch.dict(os.environ, {"FLEET_ASSIGNED_WORKTREE": assigned}):
+                for command, refused in (
+                        ("cd /c/src/Engine/.claude/worktrees/pool-1/engine", False),
+                        ("cd C:/src/Engine/.claude/worktrees/pool-1", False),
+                        ("cd engine", False),
+                        ("cd ../pool-2", True),
+                        ("cd C:/src/Engine", True),
+                        ("cd /tmp", True),
+                ):
+                    with self.subTest(assigned=assigned, command=command):
+                        self.assertEqual(bool(guard.evaluate(command, pane)), refused)
+
+
 class AllowTable(unittest.TestCase):
     def test_allowed(self):
         self.assertGreater(len(ALLOW), 200)
@@ -932,7 +1122,7 @@ class AllowTable(unittest.TestCase):
 class RuleMutation(unittest.TestCase):
     """Each rule alone carries its table.
 
-    With one rule dropped, the other three tables stay attributed case for
+    With one rule dropped, the other tables stay attributed case for
     case, and the dropped rule's leading case is allowed outright: no other
     rule was shadowing it. That its whole table then fails `DenyTables`
     follows from the attribution those tests assert.
@@ -1245,6 +1435,14 @@ class PolicyProcess(unittest.TestCase):
 
 
 class Shim(unittest.TestCase):
+    def deny_reason(self, done):
+        """The reason in the shim's output, after checking the document around it."""
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        hook = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(hook["hookEventName"], "PreToolUse")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        return hook["permissionDecisionReason"]
+
     def shim(self, bash, raw, env=None):
         return subprocess.run([bash, str(SHIM)], input=raw.encode("utf-8"),
                               capture_output=True, env=env, timeout=60)
@@ -1267,15 +1465,19 @@ class Shim(unittest.TestCase):
 
     def test_one_case_from_each_rule_is_denied_with_its_reason(self):
         for bash in BASHES:
-            for rule, table in DENY.items():
-                command, where = table[0]
+            for rule, reasons in REASONS.items():
+                command, where = DENY[rule][0]
                 with self.subTest(bash=bash, rule=rule):
                     done = self.shim(bash, self.payload(expand(command), where))
-                    self.assertEqual((done.returncode, done.stderr), (0, b""))
-                    hook = json.loads(done.stdout)["hookSpecificOutput"]
-                    self.assertEqual(hook["hookEventName"], "PreToolUse")
-                    self.assertEqual(hook["permissionDecision"], "deny")
-                    self.assertIn(hook["permissionDecisionReason"], REASONS[rule])
+                    self.assertIn(self.deny_reason(done), reasons)
+
+    def test_every_way_out_of_the_worktree_is_refused_through_the_shim(self):
+        for bash in BASHES:
+            for command, where in DENY["leave-worktree"]:
+                with self.subTest(bash=bash, command=command):
+                    done = self.shim(bash, self.payload(expand(command), where),
+                                     dict(os.environ, **pane_env(where)))
+                    self.assertIn("out of the pane's worktree", self.deny_reason(done))
 
     def test_an_allowed_command_prints_nothing(self):
         for bash in BASHES:
