@@ -533,15 +533,15 @@ def confirm(repo, number, sig_json):
     context = master_context(repo)
     if context is None:
         return 1
+    try:
+        if fleet_review_transaction.live_pending(repo, number):
+            return 1
+    except fleet_review_transaction.Stop:
+        return 1
     live = live_read(repo, number)
     if live is None:
         return 1
-    if signature(live, *context) != expected:
-        return 1
-    try:
-        return 1 if fleet_review_transaction.live_pending(repo, number) else 0
-    except fleet_review_transaction.Stop:
-        return 1
+    return 0 if signature(live, *context) == expected else 1
 
 
 def _run_lines(runs):

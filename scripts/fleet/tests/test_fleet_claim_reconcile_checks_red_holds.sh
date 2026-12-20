@@ -53,19 +53,6 @@ out=$(reconcile --apply)
 assert_contains "$out" "$R12_REMOVE: head 222222222 was never handed off" "a new red head is not read as an interrupted handoff"
 assert_eq "$(removed)/$(writes)" "1/1" "the label is the one write"
 
-echo "=== 1c. an unpublished review the snapshot predates ==="
-pending_review() { pending_review_json "$1" > "$STUB_DATA/reviews.json"; }
-arm "fleet:approved" red "$H1"
-live "fleet:approved" "$H1" "$RED_BUILD"
-pending_review "$H1"
-reconcile --apply >/dev/null
-assert_eq "$(edits)" "0" "the verdict is not moved"
-break_gh reviews-fail; reconcile --apply >/dev/null
-assert_eq "$(edits)" "0" "nor when the reviews cannot be read"
-mend_gh reviews-fail
-pending_review "$H2"; reconcile --apply >/dev/null
-assert_eq "$(edits)" "1" "control: an older head's journal does not hold it"
-
 echo "=== 2a. not its own: the workflow has a master-CI alert ==="
 arm "fleet:approved" red "$H1"
 live "fleet:approved" "$H1" "$RED_BUILD"
@@ -257,5 +244,18 @@ assert_eq "$(grep -c '^pr view 5101' "$CALLS" || true)" 0 "and it costs no live 
 ARM_REPO_KEY=game arm "fleet:approved,fleet:checks-red" green "$H1"
 live "fleet:approved,fleet:checks-red" "$H1" "$GREEN_SET"
 RECONCILE_SLUG="$GAME_SLUG" assert_quiet "a labeled game PR"
+
+echo "=== 9. an unpublished review the snapshot predates ==="
+pending_review() { pending_review_json "$1" > "$STUB_DATA/reviews.json"; }
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+pending_review "$H1"
+reconcile --apply >/dev/null
+assert_eq "$(edits)" "0" "the verdict is not moved"
+break_gh reviews-fail; reconcile --apply >/dev/null
+assert_eq "$(edits)" "0" "nor when the reviews cannot be read"
+mend_gh reviews-fail
+pending_review "$H2"; reconcile --apply >/dev/null
+assert_eq "$(edits)" "1" "control: an older head's journal does not hold it"
 
 summarize "reconcile R12 holds"
