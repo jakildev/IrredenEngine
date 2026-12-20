@@ -18,7 +18,7 @@ from fleet_codex_usage import closed as codex_closed
 RUNTIMES = ("claude", "codex")
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
 CODEX_MODELS = {"fable": "gpt-6-astra", "opus": "gpt-5.6-sol", "sonnet": "gpt-5.6-terra"}
-BATCH_ROLES = ("epic-steward", "design-answerer")
+BATCH_ROLES = ("epic-steward", "design-answerer", "feedback-review")
 ROLE_CLASSES = {"sonnet-reviewer": "sonnet", "opus-reviewer": "opus", "smoke-worker": "sonnet"}
 # A review's class follows the PR, not the lane. The scout stamps each
 # first-pass candidate with `review_class` from its changed paths (a core-area

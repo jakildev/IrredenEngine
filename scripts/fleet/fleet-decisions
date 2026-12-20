@@ -217,6 +217,7 @@ PYTHONIOENCODING=utf-8 python3 - "$manifest" "$workdir" "$feedback_f" "$marker_a
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -768,6 +769,24 @@ closes_marker = os.path.join(reconcile_dir, ".decisions-seen")
 auto_closed, closes_advanced = read_unseen(
     os.path.join(reconcile_dir, "closed-delivered.jsonl"), closes_marker)
 
+feedback_root = Path(os.environ.get("FLEET_HOME", str(Path.home() / ".fleet"))) / "feedback"
+weekly_rows = []
+fix_log = feedback_root / ".fix-log.jsonl"
+if fix_log.exists():
+    for line in fix_log.read_text(errors="replace").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row.get("source_pass"):
+            weekly_rows.append(row)
+owner_proposals = [row for row in weekly_rows
+                   if row.get("outcome") == "propose" and not row.get("tracking_issue")]
+filed_marker = feedback_root / ".weekly-filed-seen"
+filed_rows, filed_advanced = read_unseen(feedback_root / ".weekly-filed.jsonl",
+                                         filed_marker)
+filed_feedback = {row.get("url"): row for _, row in filed_rows if row.get("url")}
+
 # Auto-merge ledger (FLEET.md § Who merges), each merge and rollback seen in
 # exactly one SUCCESSFUL digest. This digest is stateless about it: the
 # cursor (a byte offset) is written by fleet-digest-tick after the digest
@@ -809,6 +828,7 @@ total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red) + l
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
+total += len(owner_proposals)
 print(f"fleet-decisions: {total} decision(s) waiting "
       f"({len(ready)} ready to merge, {len(held)} held)   [{scope}]")
 
@@ -964,6 +984,14 @@ if cues:
     print("\n## Cues")
     for cue in cues:
         print(f"  {cue}")
+
+if owner_proposals or filed_feedback:
+    print("\n## Weekly feedback review")
+    for row in owner_proposals:
+        print(f"  proposal {row.get('id')}: {row.get('proposal') or row.get('signature')}")
+    for url, row in sorted(filed_feedback.items()):
+        print(f"  filed {row.get('row')}: {url}")
+mark_seen(filed_marker, filed_advanced, filed_feedback)
 
 print("\n## Status")
 for repo, open_prs, queued, needs_plan in status:

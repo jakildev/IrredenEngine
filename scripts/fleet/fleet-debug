@@ -107,6 +107,7 @@ CANONICAL = [
     "smoke-worker",
     "epic-steward",
     "design-answerer",
+    "feedback-review",
     "queue-manager",
     "queue-manager-ingest",
 ]

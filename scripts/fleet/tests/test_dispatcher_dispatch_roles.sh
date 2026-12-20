@@ -134,6 +134,11 @@ printf 'FLEET_EPIC_STEWARD=1\nFLEET_DESIGN_ANSWERER=1\n' > "$FLEET_CONF"
 assert_eq "$(roles_field)" "merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer" \
     "FLEET_DESIGN_ANSWERER appends its role in canonical order"
 
+echo "T1d: FLEET_FEEDBACK_REVIEW appends the weekly batch lane"
+printf 'FLEET_FEEDBACK_REVIEW=1\n' > "$FLEET_CONF"
+assert_eq "$(roles_field)" "merger sonnet-reviewer opus-reviewer worker smoke-worker feedback-review" \
+    "FLEET_FEEDBACK_REVIEW appends its role in canonical order"
+
 echo "T2: FLEET_DISPATCH_ROLES is the exact served set, in canonical order"
 printf 'FLEET_DISPATCH_ROLES="worker, smoke-worker"\n' > "$FLEET_CONF"
 assert_eq "$(roles_field)" "worker smoke-worker" "comma/space list, canonical order, no opt-in flag needed"

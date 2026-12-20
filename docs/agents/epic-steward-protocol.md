@@ -123,7 +123,9 @@ umbrella bodies, the `## Steward ledger` and `## Plan corrections` comments.
    umbrella edited in place; a plan amendment is a `## Plan corrections`
    comment on the child. Label flips, comments, and closes are immediate.
 4. **Shutdown** per [`FLEET-RUNTIME.md § Per-iteration shutdown`](FLEET-RUNTIME.md#per-iteration-shutdown--final-step):
-   release steward claims, summary, feedback entry to **feedback-file**.
+   release steward claims and write the iteration summary. Append to
+   **feedback-file** only when something impeded the pass, and state what would
+   fix it; the summary and steward ledger already carry routine work records.
 
 **Iteration budget:** at most 2 epics, 3 triaged design-blocked PRs, and 1
 proposal package; leftover triggers re-fire next iteration.

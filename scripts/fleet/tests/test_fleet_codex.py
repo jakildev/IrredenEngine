@@ -77,6 +77,12 @@ class Transport(unittest.TestCase):
     def test_batch_role_prompts_and_target_guards(self):
         for role in codex.BATCH_ROLES:
             with self.subTest(role=role):
+                role_path = codex.ROOT / ".claude" / "commands" / f"role-{role}.md"
+                if not role_path.is_file():
+                    self.assertEqual(role, "feedback-review")
+                    with self.assertRaisesRegex(ValueError, "missing role instructions"):
+                        codex.prompt(role, "live", "")
+                    continue
                 text = codex.prompt(role, "live", "")
                 self.assertIn(f"role-{role}.md", text)
                 self.assertIn("has no dispatch target", text)

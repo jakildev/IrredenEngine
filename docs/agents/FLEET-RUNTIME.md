@@ -6,6 +6,9 @@ here. The architect (`role-opus-architect.md`) is interactive and skips
 the loop ceremonies (heartbeat, reservation check, per-iteration
 shutdown) but shares the cache read and the feedback file.
 
+The target-less `feedback-review` batch role follows the same ceremonies; its
+host-local weekly pass is defined in [feedback-review-protocol.md](feedback-review-protocol.md).
+
 ---
 
 ## The dispatch target — one item per launch

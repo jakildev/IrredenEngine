@@ -2004,4 +2004,25 @@ rm -f "$AM_LEDGER" "$AM_CURSOR"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "Auto-merged since last digest" "no ledger, no section"
 
+cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" <<'EOF'
+{"id":"fix-901","source_pass":"pass-a","outcome":"propose","proposal":"owner must choose a rule","tracking_issue":null}
+{"id":"fix-902","source_pass":"pass-a","outcome":"carried","proposal":"over-cap defect","tracking_issue":null}
+{"id":"fix-903","source_pass":"pass-a","outcome":"file","proposal":"filed defect","tracking_issue":"https://example.test/issues/903"}
+{"id":"fix-904","source_pass":"pass-b","outcome":"file","proposal":"same issue","tracking_issue":"https://example.test/issues/903"}
+EOF
+cat > "$TMP/fleet-home/feedback/.weekly-filed.jsonl" <<'EOF'
+{"pass_id":"pass-a","row":"feedback-a","repo":"engine","url":"https://example.test/issues/903"}
+{"pass_id":"pass-b","row":"feedback-b","repo":"engine","url":"https://example.test/issues/903"}
+EOF
+status=$(run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "weekly-feedback rows run exits 0"
+assert_contains "$out" "11 decision(s) waiting" "standing owner proposal is counted"
+assert_contains "$out" "proposal fix-901: owner must choose a rule" "standing proposal is listed"
+assert_absent "$out" "over-cap defect" "carried rows are not owner decisions"
+filed_count=$(grep -c 'https://example.test/issues/903' "$TMP/out.txt")
+assert_eq "$filed_count" "1" "a filed issue is shown once"
+run_decisions --repo=engine > /dev/null
+assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
+
 summarize "fleet-decisions tests"
