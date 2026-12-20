@@ -24,6 +24,8 @@ struct TargetState {
     std::string name_;
     std::string display_;
     bool built_ = false;
+    /// A local build input is newer than the executable or a staged Lua copy.
+    bool rebuildSuggested_ = false;
     std::string exePath_;
     double mtime_ = 0.0;
     std::optional<RunVerdict> lastRun_;

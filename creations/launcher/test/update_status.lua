@@ -49,4 +49,7 @@ assert(status.poll(banner, 0, false, function() return nil end) == nil and banne
     "without a status file the banner stands")
 assert(status.poll(banner, 1, false, read).state == "current" and banner.row == nil,
     "the status file outranks the banner")
+text = "mode=windows\nstate=current\nreason=Pulled master to abc1234.\n"
+local windows = status.poll(poller, 14.0, true, read)
+assert(poller.windowsShortcut and not poller.row and windows.reason == "Pulled master to abc1234.")
 print("update_status: ok")

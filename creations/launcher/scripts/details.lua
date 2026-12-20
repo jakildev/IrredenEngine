@@ -62,6 +62,9 @@ local function builtText(target)
     if not target.built then
         return "Build on first run"
     end
+    if target.rebuildSuggested then
+        return "Rebuild suggested"
+    end
     return "Built " .. IRLauncher.formatTime(target.mtime)
 end
 
@@ -164,10 +167,12 @@ local function drawTargets(app, d)
         local y = r.y + (slot-1)*24
         local selected = index == app.selectedTarget
         local title = target.display ~= "" and target.display or target.name
-        label(d.rows, r.x, y+3, (selected and "> " or "  ") .. title, w-55,
+        local status = target.rebuildSuggested and "Rebuild" or (target.built and "Built" or "Unbuilt")
+        local statusWidth = target.rebuildSuggested and 68 or 50
+        label(d.rows, r.x, y+3, (selected and "> " or "  ") .. title, w-statusWidth-5,
             selected and L.accent or nil, L.body)
-        label(d.rows, r.x+w-50, y+4, target.built and "Built" or "Unbuilt", 50,
-            target.built and L.muted or L.warning)
+        label(d.rows, r.x+w-statusWidth, y+4, status, statusWidth,
+            target.built and not target.rebuildSuggested and L.muted or L.warning)
         add(d.rows, IRGui.makeHitRegion(r.x, y, w, 23, { onClick = function()
             app.selectTarget(index)
             app.refreshDetails()
@@ -245,7 +250,9 @@ local function controls(app, d, creation)
     end
     add(ids, IRGui.makeButton(left, y, x+w-left, 28, "Run", function() app.run(index) end, L.heading))
     local status = builtText(target) .. "   " .. verdictText(target)
-    if manifest.package and target.packagePath ~= "" then status = packageText(target, l.cols) end
+    if not target.rebuildSuggested and manifest.package and target.packagePath ~= "" then
+        status = packageText(target, l.cols)
+    end
     d.lastStatus = nil
     d.statusText = L.fit(status, w, SMALL)
     d.status = label(ids, x, y-22, d.problem and "" or status, w, L.muted)
