@@ -2538,7 +2538,7 @@ cmd_release() {
                         echo "fleet-claim release: REFUSING to release #${issue_num}: open PR #${pr_num} still has fleet:wip." >&2
                         echo "Finalize it first: fleet-transition hand-to-review ${pr_num} --repo ${repo}" >&2
                     done <<< "$wip_pr_numbers"
-                    echo "Pass --wip-ok only when the PR is genuinely still mid-task." >&2
+                    echo "Pass --wip-ok when the PR is genuinely still mid-task, or when it is parked fleet:awaiting-infra (that park keeps fleet:wip and releases the claim)." >&2
                     return 1
                 fi
             fi
@@ -7335,7 +7335,8 @@ commands:
                                 sweep in `cleanup --gh` is the TTL
                                 safety net. Refuses release while a
                                 matching open PR has `fleet:wip`; pass
-                                --wip-ok to override for unfinished work.
+                                --wip-ok to override for unfinished work
+                                or a fleet:awaiting-infra park.
   check <issue-number>          check if free (exit 0=free, 1=taken).
   list                          list all active claims.
   host [uname-string]           print this host's canonical key

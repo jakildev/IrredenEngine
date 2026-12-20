@@ -79,6 +79,7 @@ make_exe sleeper 'sleep 30'
 # exec so the watchdog's kill lands on the sleep itself, not a parent shell.
 make_exe hang 'exec sleep 30'
 make_exe short-run 'sleep 1; exit 0'
+make_exe ran-marker 'touch "$IR_STUB_DIR/ran-marker.ran"'
 make_exe breach-hold 'touch "$IR_BREACH_STARTED"; while [[ ! -f "$IR_BREACH_RELEASE" ]]; do sleep .02; done'
 # The status both Windows bashes report for a hang-closed process.
 make_exe exit127 'exit 127'
@@ -378,6 +379,23 @@ assert_contains "$OUT" "timeout waiting for lock lock (gpu, 1s)" \
 assert_contains "$OUT" "RESULT=LOCK-FAILED exe=short-run" \
     "LOCK-FAILED verdict, not a watchdog verdict"
 assert_absent "$OUT" "ALIVE-TIMEOUT" "lock failure is not reported as ALIVE-TIMEOUT"
+
+echo "a self-terminating run that never gets its lock reports LOCK-FAILED:"
+rm -f "$FAKE_BUILD/ran-marker.ran"
+hold_gpu_lock 8
+OUT="$(IR_QUEUE_TIMEOUT=1 "$IR_RUN" --build-dir "$FAKE_BUILD" \
+    ran-marker --auto-screenshot 1 2>&1)"
+RC=$?
+release_holder
+assert_eq "$RC" "1" "no-timeout run whose lock is never granted exits 1"
+assert_contains "$OUT" "RESULT=LOCK-FAILED exe=ran-marker" \
+    "no-timeout lock failure reports LOCK-FAILED"
+assert_absent "$OUT" "RESULT=CRASH" "no-timeout lock failure is not reported as a crash"
+if [[ -e "$FAKE_BUILD/ran-marker.ran" ]]; then
+    bad "the exe never ran when its lock was not granted"
+else
+    ok "the exe never ran when its lock was not granted"
+fi
 
 echo "a quiet-window park does not consume the lock wait's bound:"
 sleep 30 &

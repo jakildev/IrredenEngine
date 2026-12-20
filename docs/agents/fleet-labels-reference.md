@@ -317,7 +317,9 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
   dropping a blocker means deleting its marker; the other fleet repo's issue
   is `IrredenEngine#N` / `irreden#N`, checked there — a park, never a
   `declined:` exit; marker grammar: FLEET-FEEDBACK-HANDLING.md § PARK),
-  comment the rationale, keep `fleet:wip`, release the claim.
+  comment the rationale, keep `fleet:wip`, release the claim with
+  `fleet-claim release <N> --wip-ok` (a bare `release` refuses a PR that still
+  carries `fleet:wip`).
   Never park on a smoke label or a host-only verification child
   ([`FLEET-CROSS-HOST-SMOKE.md § Ledger, not a gate`](FLEET-CROSS-HOST-SMOKE.md)).
   Reconcile R7/R2 skip it; R8 removes it when the blocker closes, after
