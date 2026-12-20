@@ -91,8 +91,11 @@ lint output as the gaps; exit 0 → judge the `## Plan` (`fleet-issue view <N>`)
 state actually verified (real code path; negative claims checked across the full set),
 locked decisions right (no live fork handed to the implementer), sibling / in-flight
 reconciliation right, required cross-system audit complete, no unmeasured mechanism
-assumed, acceptance tests positive-fire. Re-run cheap load-bearing measurements (a grep
-census, a symbol count) rather than reading them for plausibility; a plan is not
+assumed, acceptance tests positive-fire. Re-run the plan's recorded sub-minute
+acceptance commands (PLANNING-PROTOCOL.md step 4): rebuild and inspect the argv, never
+evaluate pasted Markdown; a command that mutates, uses the network, needs another host
+or is owner-only keeps its named route. Re-run other cheap load-bearing measurements (a
+grep census, a symbol count) rather than reading them for plausibility; a plan is not
 unsound for lacking a step-by-step Approach. Drift is not a bounce: a moved symbol, a
 PR that merged or opened on the same surface, or a dependency whose shape is still
 unlanded is a `## Plan corrections` note or nothing (the worker absorbs it at pickup);
