@@ -21,6 +21,7 @@ import re
 import sys
 import threading
 import time
+from collections import namedtuple
 
 PROTECTED_BRANCHES = frozenset({"master", "main"})
 
@@ -107,20 +108,25 @@ class _Word(str):
     reserved = False
 
 
+# What decides where `cd` goes: the working directory, and the two variables it
+# reads. None is an unknown directory or an unset variable.
+_Shell = namedtuple("_Shell", "cwd home cdpath")
+
+
 class _Scope:
     """Where the command list being read stands, for telling which commands run in a subshell.
 
     A `|` or `&` after a compound command, and a `&` after an `&&`/`||` list,
     put commands already recorded into a subshell, so the scope remembers
-    where each began: the index of its first command and the directory there.
+    where each began: the index of its first command and the shell's state there.
     """
 
     __slots__ = ("top_level", "and_or", "compounds")
 
-    def __init__(self, top_level, index, cwd):
+    def __init__(self, top_level, index, shell):
         self.top_level = top_level
-        self.and_or = (index, cwd)
-        self.compounds = []  # (index, cwd, separator before it, enclosing and_or)
+        self.and_or = (index, shell)
+        self.compounds = []  # (index, shell, separator before it, enclosing and_or)
 
 
 class _Splitter:
@@ -137,13 +143,14 @@ class _Splitter:
         self.text = text
         self.end = len(text)
         self.pos = 0
-        # [words, directory, whether it runs in the shell that reads the line],
+        # [words, _Shell it runs in, whether that is the shell that reads the line],
         # substitutions before their command
         self.commands = []
+        self.after = None  # the _Shell the line leaves behind
         self.heredocs = []  # (delimiter, strip_tabs) still waiting for a body
 
-    def split(self, cwd):
-        self._list(cwd, None)
+    def split(self, shell):
+        self.after = self._list(shell, None)
         return self.commands
 
     def _peek(self, offset=0):
@@ -160,22 +167,23 @@ class _Splitter:
             else:
                 return
 
-    def _list(self, cwd, closer):
-        """Read commands up to `closer` (`)`, a backtick, or None for the end of the text)."""
+    def _list(self, shell, closer):
+        """Read commands up to `closer` (`)`, a backtick, or None for the end of the text).
+
+        Returns the _Shell they leave behind.
+        """
         words, before, grouped, keywords = [], "", False, True
-        scope = _Scope(closer is None, len(self.commands), cwd)
+        scope = _Scope(closer is None, len(self.commands), shell)
         while True:
             self._blanks()
             ch = self._peek()
             if not ch:
                 if closer:
                     raise Unparseable("unterminated " + closer)
-                self._finish(words, before, "", cwd, scope)
-                return
+                return self._finish(words, before, "", shell, scope)
             if ch == closer:
                 self.pos += 1
-                self._finish(words, before, "", cwd, scope)
-                return
+                return self._finish(words, before, "", shell, scope)
             if ch == "#":
                 newline = self.text.find("\n", self.pos)
                 self.pos = self.end if newline < 0 else newline
@@ -184,20 +192,20 @@ class _Splitter:
             if after:
                 # A newline right after an operator continues the list.
                 if words or grouped or after != "\n":
-                    cwd = self._finish(words, before, after, cwd, scope)
+                    shell = self._finish(words, before, after, shell, scope)
                     words, before, grouped, keywords = [], after, False, True
                 if after == "\n":
                     self._heredoc_bodies()
                 continue
             if ch == "(":
                 self.pos += 1
-                self._list(cwd, ")")
+                self._list(shell, ")")
                 grouped = True
                 continue
-            if self._redirection(cwd, closer):
+            if self._redirection(shell, closer):
                 keywords = False
                 continue
-            word = self._word(cwd, closer)
+            word = self._word(shell, closer)
             if word is None:
                 raise Unparseable("unexpected " + repr(ch))
             if word.isdigit() and self._peek() in ("<", ">"):
@@ -222,13 +230,13 @@ class _Splitter:
             return "||" if following == "|" else "|"
         return ""
 
-    def _finish(self, words, before, after, cwd, scope):
-        """Record one simple command; return the directory the commands after it run in."""
+    def _finish(self, words, before, after, shell, scope):
+        """Record one simple command; return the _Shell the commands after it run in."""
         for word in words:
             if not word.reserved:
                 break
             if word in _COMPOUND_OPENERS:
-                here = (len(self.commands), cwd)
+                here = (len(self.commands), shell)
                 scope.compounds.append((*here, before, scope.and_or))
                 scope.and_or = here
                 before = ""
@@ -236,21 +244,21 @@ class _Splitter:
                 start, outside, before, scope.and_or = scope.compounds.pop()
                 if "|" in (before, after):
                     self._detach(start)
-                    cwd = outside
+                    shell = outside
             elif word not in _COMPOUND_JOINTS:
                 break
         if words:
             piped = "|" in (before, after)
             # At the top level a `)` ends a `case` pattern, which runs nothing.
-            self.commands.append([words, cwd, scope.top_level and not piped and after != ")"])
+            self.commands.append([words, shell, scope.top_level and not piped and after != ")"])
             if not piped:
-                cwd = _directory_after(words, cwd)
+                shell = _shell_after(words, shell)
         if after == "&":
-            start, cwd = scope.and_or
+            start, shell = scope.and_or
             self._detach(start)
         if after not in ("&&", "||", "|"):
-            scope.and_or = (len(self.commands), cwd)
-        return cwd
+            scope.and_or = (len(self.commands), shell)
+        return shell
 
     def _detach(self, start):
         """Mark the commands recorded since `start` as run in a subshell."""
@@ -273,7 +281,7 @@ class _Splitter:
                     break
         self.heredocs = []
 
-    def _redirection(self, cwd, closer):
+    def _redirection(self, shell, closer):
         """Consume a redirection and its target at the cursor; False when there is none."""
         text, pos = self.text, self.pos
         if text.startswith(("<(", ">("), pos):
@@ -288,7 +296,7 @@ class _Splitter:
             if strip_tabs:
                 self.pos += 1
             self._blanks()
-            delimiter = self._word(cwd, closer)
+            delimiter = self._word(shell, closer)
             if not delimiter or _DYN in delimiter:
                 raise Unparseable("here-document delimiter")
             self.heredocs.append((delimiter, strip_tabs))
@@ -300,10 +308,10 @@ class _Splitter:
         else:
             return False
         self._blanks()
-        self._word(cwd, closer)
+        self._word(shell, closer)
         return True
 
-    def _word(self, cwd, closer):
+    def _word(self, shell, closer):
         """Read one word as a _Word; None when the cursor is not on one."""
         text, start = self.text, self.pos
         parts, bare, all_bare = [], 0, True
@@ -315,14 +323,14 @@ class _Splitter:
                 if not text.startswith("(", self.pos + 1):
                     break
                 self.pos += 2
-                self._list(cwd, ")")
+                self._list(shell, ")")
                 parts.append(_DYN)
             elif ch == "(":
                 if not (parts and parts[-1].endswith("=")):
                     break
                 self.pos += 1
                 kept, self.commands = self.commands, []
-                self._list(cwd, ")")
+                self._list(shell, ")")
                 self.commands = kept
                 parts.append(_DYN)
             elif ch == "\\":
@@ -338,13 +346,13 @@ class _Splitter:
                 self.pos = close + 1
             elif ch == '"':
                 self.pos += 1
-                parts.append(self._double_quoted(cwd))
+                parts.append(self._double_quoted(shell))
             elif ch == "`":
                 self.pos += 1
-                self._list(cwd, "`")
+                self._list(shell, "`")
                 parts.append(_DYN)
             elif ch == "$":
-                parts.append(self._dollar(cwd, False))
+                parts.append(self._dollar(shell, False))
             else:
                 plain = _PLAIN_RE.match(text, self.pos)
                 parts.append(plain.group())
@@ -358,14 +366,13 @@ class _Splitter:
         if self.pos == start:
             return None
         word = "".join(parts)
-        if text[start] == "~" and (word == "~" or word.startswith("~/")):
-            word = (os.environ.get("HOME") or _DYN) + word[1:]
-            bare = 0
+        if text[start] == "~":
+            word, bare = _tilde(word, shell), 0
         word = _Word(word)
         word.bare = bare
         return word
 
-    def _double_quoted(self, cwd):
+    def _double_quoted(self, shell):
         """Read to the closing double quote; the cursor starts just past the opening one."""
         parts = []
         while True:
@@ -389,12 +396,12 @@ class _Splitter:
                 self.pos += 2
             elif ch == "`":
                 self.pos += 1
-                self._list(cwd, "`")
+                self._list(shell, "`")
                 parts.append(_DYN)
             else:
-                parts.append(self._dollar(cwd, True))
+                parts.append(self._dollar(shell, True))
 
-    def _dollar(self, cwd, quoted):
+    def _dollar(self, shell, quoted):
         """Consume the expansion at a `$` and return what it adds to the word."""
         text, following = self.text, self._peek(1)
         if following == "(":
@@ -402,18 +409,18 @@ class _Splitter:
                 self._arithmetic()
             else:
                 self.pos += 2
-                self._list(cwd, ")")
+                self._list(shell, ")")
             return _DYN
         if following == "{":
             self.pos += 2
-            self._braces(cwd, quoted)
+            self._braces(shell, quoted)
             return _DYN
         if following == "'" and not quoted:
             self.pos += 2
             return self._ansi_c()
         if following == '"' and not quoted:
             self.pos += 2
-            return self._double_quoted(cwd)
+            return self._double_quoted(shell)
         name = _NAME_RE.match(text, self.pos + 1)
         if name:
             self.pos = name.end()
@@ -437,7 +444,7 @@ class _Splitter:
                     return
         raise Unparseable("unterminated $((")
 
-    def _braces(self, cwd, quoted):
+    def _braces(self, shell, quoted):
         """Skip a `${...}` expansion; the cursor starts just past the `${`."""
         text = self.text
         while self.pos < self.end:
@@ -448,13 +455,13 @@ class _Splitter:
             if ch == "\\":
                 self.pos += 2
             elif ch == "$":
-                self._dollar(cwd, True)
+                self._dollar(shell, True)
             elif ch == "`":
                 self.pos += 1
-                self._list(cwd, "`")
+                self._list(shell, "`")
             elif ch == '"':
                 self.pos += 1
-                self._double_quoted(cwd)
+                self._double_quoted(shell)
             elif ch == "'" and not quoted:
                 close = text.find("'", self.pos + 1)
                 if close < 0:
@@ -490,6 +497,18 @@ def _resolve_dir(base, path):
     if base is None:
         return None
     return os.path.normpath(os.path.join(base, path))
+
+
+def _tilde(word, shell):
+    """`word` with a leading `~` expanded.
+
+    Bash versions disagree on which home that is once the line has changed
+    HOME, so it is then text only the shell knows.
+    """
+    if word != "~" and not word.startswith("~/"):
+        return word
+    known = shell.home if shell.home == os.environ.get("HOME") else None
+    return (known or _DYN) + word[1:]
 
 
 def _options(args, short_valued="", long_valued=(), short_optional="", leading_only=False):
@@ -589,13 +608,12 @@ def _strip_prefix(words, wrapped=False):
     With `wrapped`, the words are a wrapper's arguments, whose quoting the
     shell has already removed: `env "A=1" x` sets A.
     """
-    assignments = {}
+    assignments = []
     index = 0
     while index < len(words):
         word = words[index]
-        assignment = _ASSIGNMENT_RE.match(word) if wrapped else _assignment(word)
-        if assignment:
-            assignments[assignment.group(1)] = word[assignment.end():]
+        if _ASSIGNMENT_RE.match(word) if wrapped else _assignment(word):
+            assignments.append(word)
         elif word not in _KEYWORDS or not (wrapped or word.reserved):
             break
         index += 1
@@ -623,7 +641,7 @@ def _unwrap(words, cwd):
                 if flag in given:
                     cwd = _resolve_dir(cwd, given[flag])
         rest, more = _strip_prefix(rest, wrapped=True)
-        assignments.update(more)
+        assignments += more
 
 
 def _past_time(argv):
@@ -653,35 +671,92 @@ def _peel(argv):
 def _own_call(words):
     """The call `words` makes in its own shell, past `time`, `builtin` and `command`.
 
-    Only a builtin called this way can move the session. Any other wrapper
-    runs a separate program, and so does `time` where it is not a keyword:
-    quoted, or after an assignment, a redirection, `builtin` or `command`.
+    Returns (argv, assignments before it). Only a builtin called this way can
+    move the session. Any other wrapper runs a separate program, and so does
+    `time` where it is not a keyword: quoted, or after an assignment, a
+    redirection, `builtin` or `command`.
     """
-    argv, _ = _strip_prefix(words)
+    argv, assignments = _strip_prefix(words)
     while argv and argv[0] == "time" and argv[0].reserved:
-        argv, _ = _strip_prefix(_past_time(argv))
+        argv, more = _strip_prefix(_past_time(argv))
+        assignments += more
     while argv and argv[0] in ("builtin", "command"):
         argv = _peel(argv)
-    return argv
+    return argv, assignments
 
 
-def _directory_builtin(words):
-    """The `cd`, `pushd` or `popd` call that `words` makes in its own shell, or None."""
-    argv = _own_call(words)
-    return argv if argv and argv[0] in ("cd", "pushd", "popd") else None
+_MOVERS = frozenset({"cd", "pushd", "popd"})
+_DECLARERS = frozenset({"declare", "export", "readonly", "typeset"})
+# Set the variables they name to something the command line does not show.
+_FILLERS = frozenset({"for", "mapfile", "printf", "read", "readarray", "select"})
+_TRACKED = {"HOME": "home", "CDPATH": "cdpath"}
 
 
-def _directory_after(words, cwd):
-    """The shell's working directory once the simple command `words` has run."""
-    argv = _directory_builtin(words)
-    if argv is None:
-        return cwd
+def _assigned(shell, words):
+    """`shell` once the `NAME=value` words among `words` have taken effect."""
+    for word in words:
+        match = _ASSIGNMENT_RE.match(word)
+        field = _TRACKED.get(match.group(1)) if match else None
+        if field is None:
+            continue
+        value = word[match.end():]
+        if word.bare > match.end():
+            value = _tilde(value, shell)
+        if match.group().endswith("+="):
+            value = (getattr(shell, field) or "") + value
+        shell = shell._replace(**{field: value})
+    return shell
+
+
+def _named(shell, names, value):
+    """`shell` with each tracked variable in `names` set to `value`."""
+    return shell._replace(**{_TRACKED[name]: value for name in names if name in _TRACKED})
+
+
+def _cd_target(shell, path):
+    """Where `cd <path>` goes: into the first CDPATH entry that has `path`, else from here."""
+    if shell.cdpath and path.split("/", 1)[0] not in ("", ".", ".."):
+        for entry in shell.cdpath.split(":"):
+            base = _resolve_dir(shell.cwd, _tilde(entry, shell) or ".")
+            found = _resolve_dir(base, path)
+            if found is None:
+                return None
+            if os.path.isdir(found):
+                return found
+    return _resolve_dir(shell.cwd, path)
+
+
+def _moved_to(argv, shell):
+    """The directory the `cd`, `pushd` or `popd` call `argv` leaves `shell` in."""
     targets = [arg for arg in argv[1:] if arg == "-" or not arg.startswith("-")]
     if argv[0] == "popd" or (targets and targets[0] == "-"):
         return None
     if not targets:
-        return os.environ.get("HOME") if argv[0] == "cd" else None
-    return _resolve_dir(cwd, targets[0])
+        return _cd_target(shell, shell.home) if argv[0] == "cd" and shell.home else None
+    return _cd_target(shell, targets[0])
+
+
+def _shell_after(words, shell):
+    """The _Shell once the simple command `words` has run in it."""
+    argv, assignments = _own_call(words)
+    # Assignments before a command last only as long as it runs.
+    during = _assigned(shell, assignments)
+    if not argv:
+        return during
+    name, args = argv[0], argv[1:]
+    if name in _MOVERS:
+        return shell._replace(cwd=_moved_to(argv, during))
+    if name == "eval":
+        script = _Splitter(_eval_script(args))
+        script.split(during)
+        return shell._replace(cwd=script.after.cwd) if assignments else script.after
+    if name in _DECLARERS:
+        return _assigned(shell, args)
+    if name == "unset" and "-f" not in args:
+        return _named(shell, args, None)
+    if name in _FILLERS:
+        return _named(shell, args, _DYN)
+    return shell
 
 
 _SHELLS = frozenset({"bash", "sh", "zsh"})
@@ -693,6 +768,11 @@ def _dash_c_script(args):
     if "-c" not in dict(options) or not positionals:
         return None
     return positionals[0]
+
+
+def _eval_script(args):
+    """The command line `eval` runs."""
+    return " ".join(args[1:] if args[:1] == ["--"] else args)
 
 
 class _Git:
@@ -736,7 +816,8 @@ _GIT_OPTIONS = {
 
 def _git_call(argv, assignments, cwd):
     """Read git's global options off `argv`; None when no subcommand follows them."""
-    relocated = "GIT_DIR" in assignments or "GIT_WORK_TREE" in assignments
+    names = {_ASSIGNMENT_RE.match(word).group(1) for word in assignments}
+    relocated = bool(names & {"GIT_DIR", "GIT_WORK_TREE"})
     config = []
     index = 1
     while index < len(argv):
@@ -774,7 +855,7 @@ class _Command:
         self.git = _git_call(argv, assignments, cwd) if self.name == "git" else None
 
 
-def simple_commands(line, cwd, depth=0, in_session=True):
+def simple_commands(line, shell, depth=0, in_session=True):
     """Yield a _Command for each simple command `line` runs, in execution order.
 
     The string handed to `sh -c` or `eval` is split in turn, so its commands
@@ -783,11 +864,12 @@ def simple_commands(line, cwd, depth=0, in_session=True):
     """
     if depth > _MAX_NESTING:
         raise Unparseable("shells nested too deep")
-    for words, directory, top_level in _Splitter(line).split(cwd):
+    for words, before, top_level in _Splitter(line).split(shell):
         persists = in_session and top_level
-        moves = persists and _directory_builtin(words) is not None
-        moves_to = _directory_after(words, directory) if moves else None
-        argv, assignments, directory = _unwrap(words, directory)
+        own = _own_call(words)[0][:1]
+        moves = persists and own and own[0] in _MOVERS
+        moves_to = _shell_after(words, before).cwd if moves else None
+        argv, assignments, directory = _unwrap(words, before.cwd)
         if not argv:
             continue
         command = _Command(argv, assignments, directory, moves_to)
@@ -796,12 +878,13 @@ def simple_commands(line, cwd, depth=0, in_session=True):
             script = _dash_c_script(argv[1:])
             persists = False
         elif command.name == "eval":
-            script = " ".join(argv[2:] if argv[1:2] == ["--"] else argv[1:])
-            persists = persists and _own_call(words)[:1] == ["eval"]
+            script = _eval_script(argv[1:])
+            persists = persists and own == ["eval"]
         if script is None:
             yield command
         else:
-            yield from simple_commands(script, directory, depth + 1, persists)
+            inside = _assigned(before, assignments)._replace(cwd=directory)
+            yield from simple_commands(script, inside, depth + 1, persists)
 
 
 # ----------------------------------------------------------------------
@@ -1063,7 +1146,8 @@ def evaluate(command, cwd):
     if _DYN in command:
         return None
     try:
-        commands = list(simple_commands(command, cwd))
+        shell = _Shell(cwd, os.environ.get("HOME"), os.environ.get("CDPATH"))
+        commands = list(simple_commands(command, shell))
     except (Unparseable, RecursionError) as error:
         _log("command not split, allowed: %s" % error)
         return None

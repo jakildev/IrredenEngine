@@ -80,7 +80,7 @@ def setUpModule():
         "GIT_CONFIG_NOSYSTEM": "1",
     })
     env.start()
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "FLEET_ASSIGNED_WORKTREE"):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "FLEET_ASSIGNED_WORKTREE", "CDPATH"):
         os.environ.pop(name, None)
     _STATE.update(tmp=tmp, root=root, env=env, log=home / ".fleet" / "logs" / "guard-bash.log")
 
@@ -105,7 +105,8 @@ def setUpModule():
     _git("-C", str(base), "worktree", "add", "-q", "-b", "main", str(worktree))
     REPOS["fleet_worktree_main"] = str(worktree)
 
-    # Never created: the worktree rule reads paths, not the filesystem.
+    # Mostly never created: the worktree rule reads paths, not the filesystem,
+    # except to find a directory through CDPATH.
     clone = root / "clone"
     worktrees = clone / ".claude" / "worktrees"
     REPOS.update({name: str(path) for name, path in {
@@ -117,7 +118,11 @@ def setUpModule():
         "sibling": worktrees / "pool-2",
         "sibling_prefix": worktrees / "pool-10",
         "second_repo": clone / "creations" / "game" / ".claude" / "worktrees" / "pool-1",
+        "shelf": root / "shelf",
     }.items()})
+    for name, child in (("pane", "engine"), ("pane", "tools"), ("shelf", "tools"),
+                        ("home", "nook")):
+        Path(REPOS[name], child).mkdir(parents=True)
 
 
 def tearDownModule():
@@ -151,6 +156,11 @@ def rule_for(command, where="fleet_feature"):
 def log_text():
     log = _STATE["log"]
     return log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+def commands_from_base(line):
+    """The commands `line` runs when its shell starts in `/base`."""
+    return guard.simple_commands(line, guard._Shell("/base", os.environ.get("HOME"), None))
 
 
 def cases(default, *rows):
@@ -674,6 +684,60 @@ LEAVES = [
     ("case x in x) cd /tmp ;; esac", "/tmp"),
 ]
 
+# (command, the directory it leaves a session in that starts in the pane's
+# worktree). `cd` reads HOME and CDPATH, which the line itself may set.
+VARIABLES = [
+    # CDPATH before the command, for that command only.
+    ("CDPATH=@shelf@ cd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@ pushd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@ command -p cd tools", "@shelf@/tools"),
+    ("time CDPATH=@shelf@ cd tools", "@shelf@/tools"),
+    ('CDPATH=@shelf@ eval "cd tools"', "@shelf@/tools"),
+    ("CDPATH=@shelf@ true; cd tools", "@pane@/tools"),
+    ('CDPATH=@shelf@ eval "cd engine"; cd ../tools', "@pane@/tools"),
+    # Which entry wins, and the names it does not apply to.
+    ("CDPATH=@shelf@/none:@shelf@ cd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@ cd engine", "@pane@/engine"),
+    ("CDPATH=:@shelf@ cd tools", "@pane@/tools"),
+    ("CDPATH=@shelf@ cd ./tools", "@pane@/tools"),
+    ("CDPATH=@shelf@ cd @pane@/tools", "@pane@/tools"),
+    ("CDPATH=.. cd pool-1", "@pane@"),
+    ("CDPATH=~ cd nook", "@home@/nook"),
+    ('CDPATH="@shelf@/none:~" cd nook', "@home@/nook"),
+    # CDPATH set earlier on the line.
+    ("CDPATH=@shelf@; cd tools", "@shelf@/tools"),
+    ("export CDPATH=@shelf@ && cd tools", "@shelf@/tools"),
+    ('builtin declare -x "CDPATH=@shelf@"; cd tools', "@shelf@/tools"),
+    ("CDPATH=@shelf@/none; CDPATH+=:@shelf@; cd tools", "@shelf@/tools"),
+    ('eval "CDPATH=@shelf@"; cd tools', "@shelf@/tools"),
+    ("CDPATH=@shelf@; unset -f CDPATH; cd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@; unset CDPATH; cd tools", "@pane@/tools"),
+    ("(CDPATH=@shelf@); cd tools", "@pane@/tools"),
+    ("CDPATH=@shelf@ | true; cd tools", "@pane@/tools"),
+    # HOME.
+    ("HOME=/tmp cd", "/tmp"),
+    ("HOME=/tmp; cd", "/tmp"),
+    ("export HOME=/tmp; cd", "/tmp"),
+    ("HOME=~/nook cd", "@home@/nook"),
+    ("HOME=@pane@ true; cd", "@home@"),
+    ("HOME=@pane@/tools cd ~", "@home@"),
+    ("HOME=@pane@/tools cd; cd", "@home@"),
+    ('HOME=@pane@/tools eval "cd"; cd', "@home@"),
+    ("HOME=@pane@/tools cd", "@pane@/tools"),
+    ("HOME=@pane@/tools; cd", "@pane@/tools"),
+    ("export HOME=@pane@/tools; cd", "@pane@/tools"),
+    ('HOME=@pane@/tools eval "cd"', "@pane@/tools"),
+    ("HOME=tools cd", "@pane@/tools"),
+    ("unset HOME; cd", "@pane@"),
+    # Values the line does not show.
+    ("printf -v HOME %s @pane@/tools; cd", "@pane@/tools"),
+    ("for HOME in @pane@/tools; do cd; done", "@pane@/tools"),
+    ('D=@pane@/tools; HOME="$D" cd', "@pane@/tools"),
+    # A directory `eval` moved to is where the next command starts.
+    ('eval "cd engine"; cd ..', "@pane@"),
+]
+LEAVES += [row for row in VARIABLES if not row[1].startswith("@pane@")]
+
 DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
 
 # Each looks like a keyword or an assignment before `cd`, but the shell reads it
@@ -704,8 +768,11 @@ NOT_SYNTAX = [
     "X\\=1 cd /tmp",
 ]
 
+STAYS_BY_VARIABLE = [command for command, target in VARIABLES if target.startswith("@pane@")]
+
 STAYS = cases(
     "pane",
+    *STAYS_BY_VARIABLE,
     # Inside the pane's own worktree, in either repository.
     "cd @pane@",
     "cd @pane@/",
@@ -757,6 +824,12 @@ STAYS = cases(
     # A target only the shell knows.
     'cd "$D"',
     'cd "$D" && cd ..',
+    'CDPATH="$D" cd tools',
+    'CDPATH="$D:@shelf@" cd tools',
+    "HOME=$(mktemp -d) cd",
+    "read HOME; cd",
+    "HOME=@pane@; cd ~/engine",
+    "HOME=/tmp; cd ~",
     "cd $(mktemp -d)",
     "cd -",
     "popd",
@@ -1177,6 +1250,29 @@ class LeaveWorktree(unittest.TestCase):
                     self.assertEqual(done.stdout.strip(),
                                      "moved" if command in moving else "stayed")
 
+    def test_the_shell_itself_goes_where_the_variables_send_it(self):
+        probe = 'eval "$1" >/dev/null; printf %s "$PWD"'
+        for bash in BASHES:
+            for command, target in VARIABLES:
+                with self.subTest(bash=bash, command=command):
+                    done = subprocess.run(
+                        [bash, "--norc", "-c", probe, "probe", expand(command)],
+                        cwd=REPOS["pane"], stdin=subprocess.DEVNULL, capture_output=True,
+                        text=True, timeout=60)
+                    self.assertEqual(os.path.realpath(done.stdout),
+                                     os.path.realpath(expand(target)))
+
+    def test_inherited_variables_count(self):
+        for name, value, command, refused in (
+                ("CDPATH", "@shelf@", "cd tools", True),
+                ("CDPATH", "@shelf@", "CDPATH= cd tools", False),
+                ("HOME", "@pane@/engine", "cd", False),
+                ("HOME", "@pane@/engine", "cd ~/..", False),
+        ):
+            with self.subTest(name=name, command=command), \
+                    mock.patch.dict(os.environ, {name: expand(value)}):
+                self.assertEqual(rule_for(command, "pane"), "leave-worktree" if refused else None)
+
     def test_an_unknown_directory_leaves_a_relative_target_unread(self):
         with mock.patch.dict(os.environ, pane_env("pane")):
             self.assertIsNone(guard.evaluate("cd ..", None))
@@ -1314,7 +1410,7 @@ class LookupSeam(unittest.TestCase):
 class Splitting(unittest.TestCase):
     def split(self, line):
         return [(command.name, command.argv[1:], command.cwd)
-                for command in guard.simple_commands(line, "/base")]
+                for command in commands_from_base(line)]
 
     def test_words_lose_their_quoting(self):
         self.assertEqual(
@@ -1381,7 +1477,7 @@ class Splitting(unittest.TestCase):
                 ("env GIT_WORK_TREE=/x git status", None),
         ):
             with self.subTest(line=line):
-                last = list(guard.simple_commands(line, "/base"))[-1]
+                last = list(commands_from_base(line))[-1]
                 self.assertEqual(last.git.sub, "status")
                 self.assertEqual(last.git.cwd, expected)
 
@@ -1390,7 +1486,7 @@ class Splitting(unittest.TestCase):
                      "echo $((open", "echo $'open", "(echo open", "cat << $X"):
             with self.subTest(line=line):
                 with self.assertRaises(guard.Unparseable):
-                    list(guard.simple_commands(line, "/base"))
+                    list(commands_from_base(line))
 
 
 class FleetRepoUrls(unittest.TestCase):
@@ -1577,12 +1673,12 @@ class Shim(unittest.TestCase):
                                      dict(os.environ, **pane_env(where)))
                     self.assertIn("out of the pane's worktree", self.deny_reason(done))
 
-    def test_what_is_not_syntax_is_allowed_through_the_shim(self):
+    def test_what_only_looks_like_leaving_is_allowed_through_the_shim(self):
         env = dict(os.environ, **pane_env("pane"))
         for bash in BASHES:
-            for command in NOT_SYNTAX:
+            for command in (*NOT_SYNTAX, *STAYS_BY_VARIABLE):
                 with self.subTest(bash=bash, command=command):
-                    done = self.shim(bash, self.payload(command, "pane"), env)
+                    done = self.shim(bash, self.payload(expand(command), "pane"), env)
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
     def test_an_allowed_command_prints_nothing(self):
