@@ -478,9 +478,10 @@ is the right guard for whatever stays twinned, and not an answer.
 **(b) Shared dialect for everything.** Feasible for pure code, as the tiers
 show. The cost is the resource model: every resource-touching helper needs
 macro-carried parameter lists, or a Metal context struct whose members see
-resources as bare names. The tree already keeps textures and device pointers
-in a struct (`engine/render/src/shaders/metal/c_trixel_glitch.metal:33`), but
-no Metal struct in it has a member function, so that half is **unverified**.
+resources as bare names. The measured tree kept textures and device pointers
+in one struct (`GlitchFrame` in the hand-written `c_trixel_glitch` twin, since
+replaced by generated MSL), but no Metal struct in it had a member function, so
+that half is **unverified**.
 It adds no tool and keeps both sides readable, at the price of a house
 dialect every author must write correctly and a reshaped Metal kernel.
 
