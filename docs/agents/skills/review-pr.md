@@ -230,6 +230,12 @@ merging is the human's call.
 🤖 Reviewed by Claude <model> (review-pr skill)
 ```
 
+The author test plan names only suites implicated by the diff. A requested
+check expected to outlive the tool window uses `fleet-jobs` and cites the
+terminal wait contract in
+[`FLEET-RUNTIME.md`](../FLEET-RUNTIME.md#long-running-jobs), never a whole-suite
+request by default.
+
 Cite `file:line` and a concrete fix for every issue; drop empty sections.
 The `**Verdict:**` line carries the verdict word alone (the verdict wrapper
 parses it); the reason goes on the line below. A review does not restate
@@ -241,12 +247,6 @@ no findings is the verdict, its sentence, the acceptance count and
 The `fleet-review` marker is written only when `FLEET_DISPATCH_ID` is set
 (a dispatched fleet reviewer); an interactive human drops it. It lets the
 verdict wrapper recognise this dispatch's own review after a swept claim.
-The author test plan names only suites implicated by the diff. A requested
-check expected to outlive the tool window uses `fleet-jobs` and cites the
-terminal wait contract in
-[`FLEET-RUNTIME.md`](../FLEET-RUNTIME.md#long-running-jobs), never a whole-suite
-request by default.
-
 **The bright line:** a Nit is truly optional. Anything phrased "must
 resolve before merge", "the comment and code must agree", "needs to be
 reconciled" is needs-fix — move it and drop the verdict. "Approve, but fix
