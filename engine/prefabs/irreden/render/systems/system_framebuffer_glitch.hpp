@@ -139,6 +139,9 @@ class GlitchEncoder {
     virtual void copyHistory() = 0;
     virtual void bindAndClearOutput() = 0;
     virtual void drawOutput(const FrameDataFramebufferGlitch &frameData) = 0;
+    // The colour of the output `drawOutput` drew, which the pass publishes as
+    // the presented image.
+    virtual const IRRender::Texture2D *outputColorOrNull() const = 0;
 
   protected:
     ~GlitchEncoder() = default;
@@ -208,6 +211,10 @@ class GlitchGpuEncoder final : public GlitchEncoder {
         m_history.second->bind(2);
         IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
+    }
+
+    const IRRender::Texture2D *outputColorOrNull() const override {
+        return m_output.second != nullptr ? &m_output.second->getTextureColor() : nullptr;
     }
 
   private:
@@ -324,7 +331,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
         ++frameDraws_;
         ++drawCount_;
         publication_.publish();
-        IRRender::publishPresentedMainColor(outputColorOrNull());
+        IRRender::publishPresentedMainColor(encoder.outputColorOrNull());
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {

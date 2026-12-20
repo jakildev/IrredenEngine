@@ -110,6 +110,9 @@ class PostEffectsEncoder {
     virtual void uploadFrameData(const FrameDataPostEffects &frameData) = 0;
     virtual void
     drawPass(PostEffectsPass pass, int level, const IRPrefab::PostEffects::FramePlan &plan) = 0;
+    // The colour of the output `RESOLVE` drew, which the pass publishes as the
+    // presented image.
+    virtual const IRRender::Texture2D *outputColorOrNull() const = 0;
 
   protected:
     ~PostEffectsEncoder() = default;
@@ -166,6 +169,11 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
         for (auto &image : m_images.bloomUp_) {
             destroy(image);
         }
+    }
+
+    const IRRender::Texture2D *outputColorOrNull() const override {
+        return m_images.output_.second != nullptr ? &m_images.output_.second->getTextureColor()
+                                                  : nullptr;
     }
 
     void createOutput(IRMath::ivec2 size) override {
@@ -400,7 +408,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
         }
         ++frameCount_;
         publication_.publish();
-        IRRender::publishPresentedMainColor(outputColorOrNull());
+        IRRender::publishPresentedMainColor(encoder.outputColorOrNull());
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {
