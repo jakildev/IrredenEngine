@@ -37,6 +37,7 @@
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/post_effects.hpp>
 #include <irreden/render/presented_frame.hpp>
+#include <irreden/render/presented_main_color.hpp>
 #include <irreden/render/render_device.hpp>
 #include <irreden/render/settings_menu.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
@@ -952,6 +953,106 @@ TEST_F(PostEffectsScheduleProbeTest, RunsAfterTheGlitchAndIsTheImagePresented) {
     EXPECT_EQ(m_blit->presented_.source_, IRPrefab::PresentedFrame::Source::GLITCH);
     EXPECT_EQ(m_blit->glitchOutputBlitCount_, 1u);
     EXPECT_EQ(m_blit->postEffectsOutputBlitCount_, 1u);
+}
+
+// ---- Presented main colour slot -----------------------------------------------
+//
+// The slot the recorder reads and `PresentedFrame::mainColor()` are two
+// readings of one fact; these cases hold them equal across the passes.
+
+// A framebuffer no backend made. The passes and the slot only pass its colour
+// attachment's address along, so nothing here reads through it.
+class StandInFramebuffer {
+  public:
+    IRRender::Framebuffer *get() {
+        return reinterpret_cast<IRRender::Framebuffer *>(m_storage);
+    }
+    const IRRender::Texture2D *color() {
+        return &get()->getTextureColor();
+    }
+
+  private:
+    alignas(IRRender::Framebuffer) std::byte m_storage[sizeof(IRRender::Framebuffer)]{};
+};
+
+class PresentedMainColorSlotTest : public PostEffectsScheduleProbeTest {
+  protected:
+    PresentedMainColorSlotTest() {
+        IRRender::setHeadlessPresentedMainColorSlot(&m_slot);
+        m_glitch->output_.second = m_glitchOutput.get();
+        m_post->images_.output_.second = m_postOutput.get();
+    }
+    ~PresentedMainColorSlotTest() override {
+        IRRender::setHeadlessPresentedMainColorSlot(nullptr);
+    }
+
+    void expectPresented(const IRRender::Texture2D *color) {
+        EXPECT_EQ(IRRender::presentedMainColorOrNull(), color);
+        EXPECT_EQ(IRPrefab::PresentedFrame::mainColor().color_, color);
+    }
+
+    IRRender::PresentedMainColorSlot m_slot;
+    StandInFramebuffer m_glitchOutput;
+    StandInFramebuffer m_postOutput;
+};
+
+TEST_F(PresentedMainColorSlotTest, CompositeFrameReadsNull) {
+    renderPostFrame();
+    expectPresented(nullptr);
+}
+
+TEST_F(PresentedMainColorSlotTest, GlitchFrameReadsTheGlitchOutput) {
+    enableHoldGlitch();
+    renderPostFrame();
+    expectPresented(m_glitchOutput.color());
+}
+
+TEST_F(PresentedMainColorSlotTest, PostEffectsFrameReadsThePostEffectsOutput) {
+    state().gradeEnabled_ = true;
+    renderPostFrame();
+    expectPresented(m_postOutput.color());
+}
+
+TEST_F(PresentedMainColorSlotTest, TheLastPassToDrawInATickOwnsTheSlot) {
+    auto &glitchState = enableHoldGlitch();
+    state().gradeEnabled_ = true;
+    renderPostFrame();
+    expectPresented(m_postOutput.color());
+
+    state().gradeEnabled_ = false;
+    renderPostFrame();
+    expectPresented(m_glitchOutput.color());
+
+    glitchState.intensity_ = 0.0f;
+    renderPostFrame();
+    expectPresented(nullptr);
+}
+
+TEST_F(PresentedMainColorSlotTest, APublishHoldsForItsOwnRenderTickOnly) {
+    enableHoldGlitch();
+    renderPostFrame();
+    expectPresented(m_glitchOutput.color());
+    advanceRenderTick();
+    expectPresented(nullptr);
+}
+
+// A resize inside a tick the glitch already published on republishes the
+// replacement image.
+TEST_F(PresentedMainColorSlotTest, AResizedPassPublishesItsReplacementImage) {
+    enableHoldGlitch();
+    renderPostFrame();
+    StandInFramebuffer replacement;
+    m_glitch->output_.second = replacement.get();
+    m_glitch->encodeFrame(m_encoder, kProbeFramebufferSize * 2, kProbeTrixelStep);
+    expectPresented(replacement.color());
+}
+
+TEST_F(PresentedMainColorSlotTest, WithNoSlotAPublishIsDroppedAndTheReadIsNull) {
+    IRRender::setHeadlessPresentedMainColorSlot(nullptr);
+    ASSERT_EQ(IRRender::g_renderManager, nullptr);
+    enableHoldGlitch();
+    renderPostFrame();
+    EXPECT_EQ(IRRender::presentedMainColorOrNull(), nullptr);
 }
 
 // ---- TRIXEL_GLITCH ------------------------------------------------------------

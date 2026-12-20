@@ -302,7 +302,7 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
 // Bloom, blur and a colour grade over the image presented for the main
 // framebuffer, drawn into an output image of the same size on enabled
 // frames. `FRAMEBUFFER_TO_SCREEN` then presents the output and the recorder
-// reads it (`IRPrefab::PresentedFrame::mainColor`). Off frames encode no GPU
+// reads it (`IRRender::presentedMainColorOrNull`). Off frames encode no GPU
 // work. Contract: docs/design/post-effects.md.
 template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
     IRRender::Buffer *frameDataBuf_ = nullptr;
@@ -400,6 +400,7 @@ template <> struct System<FRAMEBUFFER_POST_EFFECTS> {
         }
         ++frameCount_;
         publication_.publish();
+        IRRender::publishPresentedMainColor(outputColorOrNull());
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {

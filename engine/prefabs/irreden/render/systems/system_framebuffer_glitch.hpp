@@ -223,9 +223,9 @@ class GlitchGpuEncoder final : public GlitchEncoder {
 // size on enabled frames: one fullscreen fragment reads the composed main
 // colour, its depth attachment and a history snapshot. `FRAMEBUFFER_TO_SCREEN`
 // then presents the output in place of the composite, and the recorder reads
-// the same output, so a clip carries what the screen showed
-// (`IRPrefab::Glitch::presentedMainColorOrNull`). Owns two images, the history
-// texture and the output framebuffer. Off frames encode no GPU work.
+// the same output (`IRRender::presentedMainColorOrNull`), so a clip carries
+// what the screen showed. Owns two images, the history texture and the output
+// framebuffer. Off frames encode no GPU work.
 template <> struct System<FRAMEBUFFER_GLITCH> {
     IRRender::Buffer *frameDataBuf_ = nullptr;
     IRRender::ShaderProgram *program_ = nullptr;
@@ -324,6 +324,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
         ++frameDraws_;
         ++drawCount_;
         publication_.publish();
+        IRRender::publishPresentedMainColor(outputColorOrNull());
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {

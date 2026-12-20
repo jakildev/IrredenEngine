@@ -106,7 +106,8 @@ framebuffer with the blit's own placement, in place of the composite, so the
 screen target is still cleared and drawn exactly once per frame by the blit.
 `IRPrefab::Glitch::presentedMainColorOrNull()` names this pass's output.
 `IRPrefab::PresentedFrame::mainColor()` names the image actually presented,
-for the blit, the recorder and any other reader: when
+for the blit and any other prefab reader (the recorder reads the same image from
+`IRRender::presentedMainColorOrNull()`): when
 [`FRAMEBUFFER_POST_EFFECTS`](post-effects.md) runs after this pass it draws
 its own output from this one, and that is presented instead (see
 [Recording](#recording)).
@@ -136,7 +137,7 @@ proves the off path byte-identical against the standing references.
 
 A recording reads the presented image, not the composite: on a tick the pass
 drew its output, `VideoManager` captures that output (through
-`IRPrefab::PresentedFrame::mainColor`, or the post-effects output drawn from
+`IRRender::presentedMainColorOrNull`, or the post-effects output drawn from
 it), and on every other tick the composite, both at the framebuffer's size. Canvas screenshots (`requestCanvasScreenshot`) read
 the same way; a default-framebuffer screenshot already read the screen. The
 config key `video_capture_post_effects` (default `true`) opts a creation out:
