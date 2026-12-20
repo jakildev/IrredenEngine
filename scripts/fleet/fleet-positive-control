@@ -412,7 +412,8 @@ stage_working_tree() {
         fi
     done < "$WORK/changed"
 
-    git -C "$REPO_ROOT" diff-index --cached --raw -z HEAD > "$WORK/staged"
+    # A rename record would carry two paths, and the loop reads one.
+    git -C "$REPO_ROOT" diff-index --cached --raw --no-renames -z HEAD > "$WORK/staged"
     while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
         read -r -a fields <<< "$meta"
         printf '%s %s\t%s\0' "${fields[1]}" "${fields[3]}" "$path"

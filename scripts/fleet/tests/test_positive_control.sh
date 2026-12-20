@@ -942,6 +942,26 @@ assert_contains "$OUT" "MEANINGFUL: 3 of 4 cases fail only at HEAD" "deletion, m
 fix_git rm -q -f docs/added
 fix_git checkout -q HEAD -- .
 
+echo "--- a staged rename reaches the working-tree stage's index ---"
+fix_git config diff.renames copies
+fix_git mv scripts/subject.py docs/renamed.py
+assert_contains "$(fix_git status --short)" "R  scripts/subject.py -> docs/renamed.py" "git reads the fixture as a rename"
+RENAME_SUITE=$(new_suite test_zz_rename.sh <<FIXTURE
+$FIXTURE_HEAD
+if [[ -e "\$ROOT/scripts/subject.py" ]]; then bad "the old path is gone"; else ok "the old path is gone"; fi
+if [[ -f "\$ROOT/docs/renamed.py" ]]; then ok "the new path is there"; else bad "the new path is there"; fi
+assert_eq "\$(git -C "\$ROOT" ls-files -s)" "$(fix_git ls-files -s)" "the index is the caller's"
+assert_eq "kept" "kept" "holds on both"
+summarize
+FIXTURE
+)
+control "$RENAME_SUITE" HEAD
+assert_eq "$RC" "0" "a suite green only on the staged rename is meaningful"
+assert_contains "$OUT" "MEANINGFUL: 3 of 4 cases fail only at HEAD" "both paths and the whole index reach the stage"
+fix_git config --unset diff.renames
+fix_git rm -q -f docs/renamed.py
+fix_git checkout -q HEAD -- .
+
 echo "--- a depth-1 clone can be controlled ---"
 git clone -q --depth 1 "file://$FIX" "$TMPROOT/shallow"
 cp "$READS_SUITE" "$TMPROOT/shallow/scripts/fleet/tests/"
