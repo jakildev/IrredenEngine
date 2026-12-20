@@ -74,9 +74,11 @@ def rules(worktree, role):
     settings = json.loads(settings_path.read_text())
     # fleet-jobs launches a child, so a bare ["fleet-jobs"] allow would carry
     # every profile outside the sandbox; only the display profiles get rules.
+    # fleet-luajit execs an interpreter, so an allow would run any Lua file
+    # outside the sandbox; it gets no rule and runs inside it.
     excluded = {"fleet-up", "fleet-down", "fleet-dispatcher", "fleet-babysit", "fleet-rebase",
                 "fleet-automerge", "fleet-dispatch-wrap", "fleet-state-scout",
-                "fleet-claude-stream", "fleet-runtime", "fleet-jobs"}
+                "fleet-claude-stream", "fleet-runtime", "fleet-jobs", "fleet-luajit"}
     for entry in settings.get("permissions", {}).get("allow", []):
         if entry.startswith("Bash(fleet-") and entry.endswith(":*)"):
             name = entry[5:-3]
