@@ -239,11 +239,43 @@ inline void noteContactChange(IRComponents::C_ColliderIndex &index, IREntity::En
     index.contactChanged_.push_back(entity & IREntity::IR_ENTITY_ID_BITS);
 }
 
+inline void addSleeperLayer(IRComponents::C_ColliderIndex &index, std::uint32_t layer) {
+    for (std::uint32_t bit = 0; bit < index.sleeperLayerCounts_.size(); ++bit) {
+        const std::uint32_t layerBit = 1u << bit;
+        if ((layer & layerBit) == 0u) {
+            continue;
+        }
+        ++index.sleeperLayerCounts_[bit];
+        index.sleeperLayerMask_ |= layerBit;
+    }
+}
+
+inline void removeSleeperLayer(IRComponents::C_ColliderIndex &index, std::uint32_t layer) {
+    for (std::uint32_t bit = 0; bit < index.sleeperLayerCounts_.size(); ++bit) {
+        const std::uint32_t layerBit = 1u << bit;
+        if ((layer & layerBit) == 0u) {
+            continue;
+        }
+        IR_ASSERT(index.sleeperLayerCounts_[bit] > 0u, "Sleeper layer count underflow");
+        if (--index.sleeperLayerCounts_[bit] == 0u) {
+            index.sleeperLayerMask_ &= ~layerBit;
+        }
+    }
+}
+
 inline void unlinkSleeper(IRComponents::C_ColliderIndex &index, IREntity::EntityId sleeper) {
     const auto found = index.sleeperSupports_.find(sleeper);
     if (found == index.sleeperSupports_.end()) {
         return;
     }
+    const auto membership =
+        IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(sleeper);
+    IR_ASSERT(membership.has_value(), "Tracked sleeper lacks index membership");
+    IR_ASSERT(
+        (membership.value()->filedFlags_ & kSleeper) != 0u,
+        "Tracked sleeper membership lacks sleeper flag"
+    );
+    removeSleeperLayer(index, membership.value()->filedLayer_);
     for (IREntity::EntityId support : found->second) {
         auto reverse = index.supportSleepers_.find(support);
         if (reverse == index.supportSleepers_.end()) {
@@ -1239,6 +1271,7 @@ class SleepAttachKeyOwner {
         if ((membership.filedFlags_ & ColliderIndex::kListener) != 0u) {
             ++index.staticListenerCount_;
         }
+        ColliderIndex::detail::addSleeperLayer(index, membership.filedLayer_);
         const auto evidence = index.sleepEvidence_.find(entity);
         if (evidence != index.sleepEvidence_.end()) {
             index.sleeperSupports_[entity] = evidence->second.supports_;
@@ -1479,8 +1512,8 @@ inline void wake(IREntity::EntityId entity) {
             IR_ASSERT(index->staticListenerCount_ > 0, "Sleeper listener count underflow");
             --index->staticListenerCount_;
         }
-        membership.value()->filedFlags_ &= ~(ColliderIndex::kSleeper | ColliderIndex::kListener);
         ColliderIndex::detail::unlinkSleeper(*index, entity);
+        membership.value()->filedFlags_ &= ~(ColliderIndex::kSleeper | ColliderIndex::kListener);
         // Whatever sleeps on this body loses its support.
         const auto dependents = index->supportSleepers_.find(entity);
         if (dependents != index->supportSleepers_.end()) {

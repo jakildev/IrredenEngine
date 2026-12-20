@@ -149,6 +149,8 @@ struct C_ColliderIndex {
     std::unordered_map<IREntity::EntityId, CollisionSleepEvidence> sleepEvidence_;
     std::unordered_map<IREntity::EntityId, std::vector<IREntity::EntityId>> supportSleepers_;
     std::unordered_map<IREntity::EntityId, std::vector<IREntity::EntityId>> sleeperSupports_;
+    std::array<std::uint32_t, 32> sleeperLayerCounts_{};
+    std::uint32_t sleeperLayerMask_ = 0u;
     std::unordered_set<IREntity::EntityId> queuedWakes_;
     // Filing transitions consumed by collision detection to end or resume
     // held contacts without scanning dormant pairs on quiet updates.
