@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex_usage as usage
@@ -40,16 +41,37 @@ class CodexUsageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             state, alerts = Path(temp) / "state", Path(temp) / "alerts"
             state.mkdir()
-            os.environ["FLEET_ALERTS_DIR"] = str(alerts)
-            (state / "codex-usage-wall.json").write_text("{}")
-            for index in range(6):
-                usage.probe(state, now=1000 + index * 300, force=True,
-                            transport=lambda _timeout: self.response(96))
-            self.assertTrue((alerts / "codex-usage-gate").is_file())
-            usage.probe(state, now=3000, force=True,
-                        transport=lambda _timeout: self.response(1))
-            self.assertFalse((alerts / "codex-usage-gate").exists())
-            self.assertFalse((state / "codex-usage-wall.json").exists())
+            with patch.dict(os.environ, {"FLEET_ALERTS_DIR": str(alerts)}):
+                (state / "codex-usage-wall.json").write_text("{}")
+                for index in range(6):
+                    usage.probe(state, now=1000 + index * 300, force=True,
+                                transport=lambda _timeout: self.response(96))
+                self.assertTrue((alerts / "codex-usage-gate").is_file())
+                usage.probe(state, now=3000, force=True,
+                            transport=lambda _timeout: self.response(1))
+                self.assertFalse((alerts / "codex-usage-gate").exists())
+                self.assertFalse((state / "codex-usage-wall.json").exists())
+
+    def test_closed_combines_latch_snapshot_and_injected_clock_cooldown(self):
+        cases = (
+            ("clear", False, False, None, False),
+            ("latch", True, False, None, True),
+            ("snapshot", False, True, None, True),
+            ("active cooldown", False, False, 101, True),
+            ("expired cooldown", False, False, 100, False),
+        )
+        for name, latch, reached, until, expected in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                state = Path(temp)
+                (state / "codex-rate-limits.json").write_text(
+                    '{"limit_reached":' + str(reached).lower() + "}")
+                if latch:
+                    (state / "codex-usage-wall.json").write_text("{}")
+                if until is not None:
+                    cooldown = state / "runtime-cooldown/codex.json"
+                    cooldown.parent.mkdir()
+                    cooldown.write_text('{"until":' + str(until) + "}")
+                self.assertEqual(usage.closed(state, now=100), expected)
 
 
 if __name__ == "__main__":

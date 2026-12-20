@@ -147,4 +147,15 @@ assert_eq "$(ident github_pat_synthetic-fine-grained)" "user user" "fine-grained
 assert_eq "$(ident - "$APP_TOKEN")" "app app" "GITHUB_TOKEN is gh's fallback when GH_TOKEN is unset"
 assert_eq "$(ident ghp_synthetic-classic-pat "$APP_TOKEN")" "user user" "GH_TOKEN outranks GITHUB_TOKEN, as in gh"
 
+echo "T7: Codex usage state is visible in text and JSON"
+cat > "$FLEET_STATE_DIR/codex-rate-limits.json" <<EOF
+{"windows":{"primary":{"used_percent":96,"window_minutes":10080,"resets_at":$RESET}},"limit_reached":true,"observed_at":$NOW,"last_probe_at":$NOW}
+EOF
+out=$(GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "Codex usage gate: CLOSED; threshold=95%; last probe=" "text names the closed Codex gate"
+assert_contains "$out" "primary: 96% / 10080m; reset=$RESET" "text prints the Codex window"
+json=$(GATE_UNCONFIGURED=1 status --json)
+assert_eq "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1])["codex_usage"]; print(d["limit_reached"], d["windows"]["primary"]["used_percent"])' "$json")" \
+    "True 96" "JSON carries the Codex gate reading"
+
 summarize "fleet-gate-status identity labelling"

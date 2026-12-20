@@ -438,19 +438,33 @@ class Transport(unittest.TestCase):
         drivers.add("scripts/perf/cross_axis_contact_ao_timing.py")
         self.assertEqual(drivers, set(policy.DISPLAY_VALIDATORS))
 
-    def test_stderr_quota_and_stdout_notice(self):
-        for rc, error in ((1, "rate limit exceeded"), (0, "startup warning")):
-            with self.subTest(rc=rc), tempfile.TemporaryDirectory() as temp:
+    def test_run_classifies_only_failed_explicit_limit_events(self):
+        cases = (
+            ("stderr usage wall", 1, "You've hit your usage limit", (), 1,
+             "usage", True),
+            ("stderr 429", 1, "429 Too Many Requests", (), 1, "429", False),
+            ("failed event", 1, "", ({"type": "turn.failed",
+                                      "error": {"message": "quota exceeded"}},),
+             1, "usage", True),
+            ("generic rate limit", 1, "rate limit exceeded", (), 1, None, False),
+            ("completed after error", 0, "", (
+                {"type": "error", "message": "You've hit your usage limit"},
+                {"type": "turn.completed"}), 1, None, False),
+        )
+        for name, rc, error, events, expected_rc, kind, wall in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp).resolve()
                 worktree = root / ".claude/worktrees/pool-1"
                 state = root / "state"
+                quota_flag = root / "quota.flag"
                 args = SimpleNamespace(prepare=False, check=False, doctor=False, role="worker",
                                        model="gpt-6-astra", effort="xhigh", mode="live",
                                        resume="", interactive=False, print_launch=False)
 
                 def launch(*_args, **kwargs):
                     kwargs["stderr"].write(error)
-                    return Mock(stdout=iter(['notice\n', '{"type":"turn.completed"}\n']),
+                    stdout = [json.dumps(event) + "\n" for event in events]
+                    return Mock(stdout=iter(stdout),
                                 wait=Mock(return_value=rc), poll=Mock(return_value=rc))
 
                 with patch.object(codex.Path, "cwd", return_value=worktree), \
@@ -461,11 +475,16 @@ class Transport(unittest.TestCase):
                         patch.object(codex.subprocess, "Popen", side_effect=launch), \
                         patch.object(codex.sys, "stderr", io.StringIO()), \
                         patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(state),
+                                                      "FLEET_QUOTA_FLAG": str(quota_flag),
                                                       "FLEET_DISPATCH_TARGET": "task:engine:901"},
                                    clear=True):
-                    self.assertEqual(codex.run(args), rc)
-                # A completed turn is never classified from incidental stderr.
-                self.assertFalse((state / "runtime-cooldown/codex.json").exists())
+                    self.assertEqual(codex.run(args), expected_rc)
+                cooldown = state / "runtime-cooldown/codex.json"
+                self.assertEqual(cooldown.exists(), kind is not None)
+                self.assertEqual(quota_flag.exists(), kind is not None)
+                if kind is not None:
+                    self.assertEqual(json.loads(cooldown.read_text())["kind"], kind)
+                self.assertEqual((state / "codex-usage-wall.json").exists(), wall)
 
     def test_write_roots_cover_claim_lifecycle_without_main_source(self):
         with tempfile.TemporaryDirectory() as temp:
