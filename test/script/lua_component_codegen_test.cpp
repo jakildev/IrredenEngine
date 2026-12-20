@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/utility/file_utils.hpp>
@@ -27,6 +29,7 @@
 #include "lua_component_codegen_second_tu.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -65,13 +68,13 @@ struct CodegenRunResult {
     int status_;
     std::string output_;
     std::filesystem::path outputPath_;
+    std::unique_ptr<IRTest::ScopedTempDir> dir_;
 };
 
 CodegenRunResult runCodegenSource(const std::string &stem, const std::string &source) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path();
-    const std::filesystem::path sourcePath = dir / (stem + ".lua");
-    const std::filesystem::path outputPath = dir / (stem + ".hpp");
-    std::filesystem::remove(outputPath);
+    auto dir = std::make_unique<IRTest::ScopedTempDir>("lua-codegen");
+    const std::filesystem::path sourcePath = *dir / (stem + ".lua");
+    const std::filesystem::path outputPath = *dir / (stem + ".hpp");
     {
         std::ofstream sourceFile{sourcePath};
         sourceFile << source;
@@ -80,7 +83,7 @@ CodegenRunResult runCodegenSource(const std::string &stem, const std::string &so
                                 outputPath.string() + " " + sourcePath.string() + " 2>&1";
     FILE *pipe = ir_popen(command.c_str(), "r");
     if (pipe == nullptr) {
-        return {-1, "failed to spawn ir_lua_codegen", outputPath};
+        return {-1, "failed to spawn ir_lua_codegen", outputPath, std::move(dir)};
     }
     std::string output;
     char buffer[256];
@@ -88,8 +91,7 @@ CodegenRunResult runCodegenSource(const std::string &stem, const std::string &so
         output += buffer;
     }
     const int status = ir_pclose(pipe);
-    std::filesystem::remove(sourcePath);
-    return {status, output, outputPath};
+    return {status, output, outputPath, std::move(dir)};
 }
 
 // ---- Type inference (compile-time + default value checks) ------------------
@@ -464,10 +466,7 @@ TEST(LuaComponentCodegenTwoTu, ValuesBuiltInTheOtherTuReadBackHere) {
 // `deriveClaimsCppPath` fallback the CMake helper's explicit flag normally
 // masks.
 TEST(LuaComponentCodegenTwoTu, ClaimDefinitionsAreEmittedIntoTheCompanionCpp) {
-    const std::filesystem::path dir =
-        std::filesystem::temp_directory_path() / "ir_lua_codegen_3091";
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
+    const IRTest::ScopedTempDir dir("lua-codegen-claims");
     const std::filesystem::path hppPath = dir / "claims_probe.hpp";
     const std::filesystem::path cppPath = dir / "claims_probe_claims.cpp";
 
@@ -501,8 +500,6 @@ TEST(LuaComponentCodegenTwoTu, ClaimDefinitionsAreEmittedIntoTheCompanionCpp) {
         << "companion .cpp should hold the single definition";
     EXPECT_NE(cpp.find("#include \"claims_probe.hpp\""), std::string::npos)
         << "companion .cpp should include its header so decl/def are checked";
-
-    std::filesystem::remove_all(dir);
 }
 
 // Runs the codegen binary on a fixture that uses the explicit
@@ -510,9 +507,8 @@ TEST(LuaComponentCodegenTwoTu, ClaimDefinitionsAreEmittedIntoTheCompanionCpp) {
 // errors out with a clear diagnostic instead of silently truncating. The
 // short-form path's matching guard is exercised by the rest of this suite.
 TEST(LuaComponentCodegenSchemaError, ExplicitInt32OverflowRaisesError) {
-    const std::filesystem::path outPath =
-        std::filesystem::temp_directory_path() / "ir_lua_codegen_overflow.hpp";
-    std::filesystem::remove(outPath);
+    const IRTest::ScopedTempDir dir("lua-codegen-overflow");
+    const std::filesystem::path outPath = dir / "overflow.hpp";
 
     const std::string cmd = std::string{IR_LUA_CODEGEN_BINARY} + " --out " + outPath.string() +
                             " " + IR_LUA_CODEGEN_OVERFLOW_FIXTURE + " 2>&1";
@@ -576,9 +572,8 @@ TEST(LuaComponentCodegenSchemaError, UnknownTagStillReportsUnknown) {
 // non-string member must abort the tool with the same diagnostic the EVAL
 // path raises (shared detail::buildLuaEnumTable), and no header is written.
 TEST(LuaEnumCodegenSchemaError, NonStringMemberRaisesError) {
-    const std::filesystem::path outPath =
-        std::filesystem::temp_directory_path() / "ir_lua_codegen_enum_error.hpp";
-    std::filesystem::remove(outPath);
+    const IRTest::ScopedTempDir dir("lua-codegen-enum-error");
+    const std::filesystem::path outPath = dir / "enum_error.hpp";
 
     const std::string cmd = std::string{IR_LUA_CODEGEN_BINARY} + " --out " + outPath.string() +
                             " " + IR_LUA_CODEGEN_ENUM_ERROR_FIXTURE + " 2>&1";

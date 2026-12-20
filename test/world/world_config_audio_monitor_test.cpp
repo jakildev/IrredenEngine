@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/world/config.hpp>
 
 #include <filesystem>
@@ -11,22 +13,8 @@ namespace {
 class WorldConfigAudioMonitorTest : public testing::Test {
   protected:
     void SetUp() override {
-        const std::string testName = testing::UnitTest::GetInstance()->current_test_info()->name();
-        const std::filesystem::path tempDirectory = std::filesystem::temp_directory_path();
-        for (unsigned int suffix = 0;; ++suffix) {
-            m_directory = tempDirectory /
-                          ("ir_world_audio_monitor_" + testName + "_" + std::to_string(suffix));
-            if (std::filesystem::create_directory(m_directory)) {
-                break;
-            }
-        }
         m_configFile = m_directory / "config.lua";
         m_presetFile = m_directory / "preset.lua";
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_directory, error);
     }
 
     const char *
@@ -37,7 +25,8 @@ class WorldConfigAudioMonitorTest : public testing::Test {
         return pathStorage.c_str();
     }
 
-    std::filesystem::path m_directory;
+    IRTest::ScopedTempDir m_tempDir{"world-audio-monitor"};
+    const std::filesystem::path &m_directory = m_tempDir.path();
     std::filesystem::path m_configFile;
     std::filesystem::path m_presetFile;
     std::string m_configPath;

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/script/lua_persistence_bindings.hpp>
@@ -7,7 +9,6 @@
 
 #include <sol/sol.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <string>
 
@@ -127,11 +128,8 @@ TEST_F(LuaPersistenceTest, NestedListIsRejected) {
 }
 
 TEST_F(LuaPersistenceTest, BindLuaSaveRootsStoresInTheGivenDirectory) {
-    const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() /
-        ("ir_lua_save_" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())) /
-        "save_files";
+    const IRTest::ScopedTempDir tempDir("lua-save");
+    const std::filesystem::path directory = tempDir / "save_files";
     m_lua.bindLuaSave(directory);
     ASSERT_TRUE(m_lua.lua()
                     .safe_script(
@@ -149,8 +147,6 @@ TEST_F(LuaPersistenceTest, BindLuaSaveRootsStoresInTheGivenDirectory) {
     EXPECT_TRUE(std::filesystem::is_regular_file(directory / "settings.irkv"));
     EXPECT_TRUE(evalTrue("IRSave.get('settings', 'editor') == 'code'"));
     EXPECT_TRUE(evalTrue("IRSave.get('settings', 'favourites')[1] == 'creations/demos/a'"));
-    std::error_code error;
-    std::filesystem::remove_all(directory.parent_path(), error);
 }
 
 } // namespace

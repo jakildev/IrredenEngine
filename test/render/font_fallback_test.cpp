@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/render/text.hpp>
 
@@ -7,7 +9,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -19,14 +20,6 @@ const std::filesystem::path kBitmapFontRoot = IR_TEST_FONT_DATA_DIR;
 class FontFallback : public testing::Test {
   protected:
     void SetUp() override {
-        // ctest runs each case in its own process, in parallel, and the temp directory is shared
-        // across worktrees — a fixed path would let sibling cases overwrite or delete each other's
-        // manifests.
-        m_directory = std::filesystem::temp_directory_path() /
-                      (std::string("irreden-font-fallback-") +
-                       testing::UnitTest::GetInstance()->current_test_info()->name() + "-" +
-                       std::to_string(std::random_device{}()));
-        std::filesystem::create_directories(m_directory);
         m_manifest = m_directory / "manifest.irfont";
         std::ofstream stream(m_manifest);
         stream << "{\n"
@@ -41,13 +34,9 @@ class FontFallback : public testing::Test {
         m_font = IRPrefab::Text::loadFont(m_manifest.string(), m_error);
     }
 
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_directory, error);
-    }
-
     IREntity::EntityManager m_entities;
-    std::filesystem::path m_directory;
+    IRTest::ScopedTempDir m_tempDir{"font-fallback"};
+    const std::filesystem::path &m_directory = m_tempDir.path();
     std::filesystem::path m_manifest;
     std::string m_error;
     IRRender::FontId m_font = IRRender::kInvalidFontId;

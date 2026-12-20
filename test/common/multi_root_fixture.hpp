@@ -2,6 +2,7 @@
 #define TEST_MULTI_ROOT_FIXTURE_H
 
 #include "executable_file.hpp"
+#include "scoped_temp_dir.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -18,10 +19,10 @@ namespace IRTest {
 /// worktree nested inside `second`.
 class MultiRootFixture {
   public:
-    explicit MultiRootFixture(const std::string &name)
-        : m_base(std::filesystem::temp_directory_path() / name) {
+    explicit MultiRootFixture(const std::string &label)
+        : m_dir(label)
+        , m_base(m_dir.path()) {
         std::error_code error;
-        std::filesystem::remove_all(m_base, error);
         writeRoot(m_base, "Base same", "base", "CLEAN");
         m_second = m_base / ".claude/worktrees/second";
         writeRoot(m_second, "Second same", "second", "CRASH");
@@ -37,11 +38,6 @@ class MultiRootFixture {
         std::filesystem::create_directory_symlink(m_second, worktrees / "link", error);
         m_symlinksAvailable = !error;
         std::filesystem::create_symlink(m_second / ".git", worktrees / "linkmarker/.git", error);
-    }
-
-    ~MultiRootFixture() {
-        std::error_code error;
-        std::filesystem::remove_all(m_base, error);
     }
 
     MultiRootFixture(const MultiRootFixture &) = delete;
@@ -84,6 +80,7 @@ class MultiRootFixture {
         writeText(root / "build/IRSameTarget-os-arch.zip", "zip");
     }
 
+    ScopedTempDir m_dir;
     std::filesystem::path m_base;
     std::filesystem::path m_second;
     bool m_symlinksAvailable = false;

@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+
+#include "common/scoped_temp_dir.hpp"
 #include <irreden/world/config.hpp>
 
 #include <filesystem>
@@ -9,12 +11,6 @@ namespace {
 
 class WorldConfigSubdivisionTest : public testing::Test {
   protected:
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove(m_configFile, error);
-        std::filesystem::remove(m_presetFile, error);
-    }
-
     const char *writeConfig(const std::string &body) {
         return writeFile(m_configFile, m_configPath, "ir_world_config_subdivision.lua", body);
     }
@@ -26,15 +22,14 @@ class WorldConfigSubdivisionTest : public testing::Test {
     const char *writeFile(
         std::filesystem::path &file, std::string &path, const char *name, const std::string &body
     ) {
-        file = std::filesystem::temp_directory_path() /
-               (std::string{name} + "_" +
-                testing::UnitTest::GetInstance()->current_test_info()->name());
+        file = m_tempDir / name;
         std::ofstream out{file};
         out << "config = {\n" << body << "\n}\n";
         path = file.string();
         return path.c_str();
     }
 
+    IRTest::ScopedTempDir m_tempDir{"world-config-subdivision"};
     std::filesystem::path m_configFile;
     std::filesystem::path m_presetFile;
     std::string m_configPath;

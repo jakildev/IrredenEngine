@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include "../common/env_var.hpp"
 
 #include <functional>
@@ -202,11 +204,9 @@ TEST(HandOffControllerTest, RunWithoutLeaseStillDrainsAndLaunchesThroughTheWrapp
 }
 
 TEST(HandOffTest, FixedBuildDirArgv) {
-    const std::filesystem::path rawRoot =
-        std::filesystem::temp_directory_path() / "ir_handoff_build_dir";
-    std::filesystem::remove_all(rawRoot);
+    const IRTest::ScopedTempDir rawRoot("handoff-build-dir");
     std::filesystem::create_directories(rawRoot / "build");
-    const std::filesystem::path root = std::filesystem::weakly_canonical(rawRoot);
+    const std::filesystem::path root = std::filesystem::weakly_canonical(rawRoot.path());
     IRTest::ScopedEnv parentBuildDir("IRREDEN_BUILD_DIR", "/different/parent/build");
     StubPlatform platform;
     platform.childHook_ = [](const std::vector<std::string> &argv) {
@@ -237,19 +237,13 @@ TEST(HandOffTest, FixedBuildDirArgv) {
     );
     ASSERT_TRUE(outcome.result_.verdict_.has_value());
     EXPECT_EQ(*outcome.result_.verdict_, "CLEAN");
-    std::filesystem::remove_all(rawRoot);
 }
 
 TEST(HandOffTest, DoesNotReuseAStaleResult) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "ir_handoff_stale_result";
-    const std::filesystem::path result = root / "build" / "ir-run-results" / "IRDemo.last.json";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(result.parent_path());
-    {
-        std::ofstream output(result);
-        output << R"({"verdict":"CLEAN"})";
-    }
+    const IRTest::ScopedTempDir rootDir("handoff-stale-result");
+    const std::filesystem::path root = rootDir.path();
+    const std::filesystem::path result =
+        rootDir.write("build/ir-run-results/IRDemo.last.json", R"({"verdict":"CLEAN"})");
     StubPlatform platform;
     const HandOffOutcome outcome =
         runHandOff(HandOffRequest{{"IRDemo"}}, wrapperOnly(), platform, root);
@@ -257,13 +251,11 @@ TEST(HandOffTest, DoesNotReuseAStaleResult) {
     EXPECT_TRUE(outcome.result_.ok_);
     EXPECT_FALSE(outcome.result_.verdict_.has_value());
     EXPECT_FALSE(std::filesystem::exists(result));
-    std::filesystem::remove_all(root);
 }
 
 TEST(HandOffTest, OversizedResultFileYieldsNoVerdict) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "ir_handoff_oversized_result";
-    std::filesystem::remove_all(root);
+    const IRTest::ScopedTempDir rootDir("handoff-oversized-result");
+    const std::filesystem::path root = rootDir.path();
     std::filesystem::create_directories(root / "build");
     StubPlatform platform;
     platform.childHook_ = [](const std::vector<std::string> &argv) {
@@ -281,7 +273,6 @@ TEST(HandOffTest, OversizedResultFileYieldsNoVerdict) {
     ASSERT_TRUE(outcome.result_.exitCode_.has_value());
     EXPECT_EQ(*outcome.result_.exitCode_, 0);
     EXPECT_FALSE(outcome.result_.verdict_.has_value());
-    std::filesystem::remove_all(root);
 }
 
 TEST(HandOffTest, WithoutToolRootUsesNoBuildDirOrResultFile) {

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/render/shader_sources.hpp>
 #if defined(IR_GRAPHICS_OPENGL)
 #include <irreden/render/opengl/opengl_shader.hpp>
@@ -18,21 +20,6 @@ using IRRender::detail::ShaderSources;
 
 class GlslIncludeResolver : public ::testing::Test {
   protected:
-    void SetUp() override {
-        // Per-test directory: gtest_discover_tests registers each test with
-        // CTest individually, so a shared fixture dir would race under
-        // `ctest -j`.
-        m_dir = std::filesystem::temp_directory_path() /
-                (std::string{"ir_glsl_include_resolver_test_"} +
-                 ::testing::UnitTest::GetInstance()->current_test_info()->name());
-        std::filesystem::remove_all(m_dir);
-        std::filesystem::create_directories(m_dir);
-    }
-
-    void TearDown() override {
-        std::filesystem::remove_all(m_dir);
-    }
-
     // Writes `contents` to `relativePath` under the fixture dir, creating any
     // intermediate directories so nested-include cases can use subdirs.
     void writeShader(const std::string &relativePath, const std::string &contents) {
@@ -67,7 +54,8 @@ class GlslIncludeResolver : public ::testing::Test {
         return count;
     }
 
-    std::filesystem::path m_dir;
+    IRTest::ScopedTempDir m_tempDir{"glsl-include-resolver"};
+    const std::filesystem::path &m_dir = m_tempDir.path();
 };
 
 TEST_F(GlslIncludeResolver, SharedSourcesKeepIncludeOrderAndCyclesLocalToEachStage) {

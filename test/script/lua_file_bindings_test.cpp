@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -82,13 +84,12 @@ TEST(LuaFileBindingRegistrationTest, RejectsNonTableCollision) {
 }
 
 TEST(LuaFileBindingRegistrationTest, RootedOverloadContainsEveryOperation) {
-    const std::filesystem::path base =
-        std::filesystem::temp_directory_path() / "ir_lua_file_rooted_binding_test";
+    const IRTest::ScopedTempDir baseDir("lua-file-rooted-binding");
+    const std::filesystem::path base = baseDir.path();
     const std::filesystem::path root = base / "root";
     const std::filesystem::path outside = base / "outside.txt";
     const std::filesystem::path cwdProbe = std::filesystem::current_path() / "rooted_binding_probe";
     std::error_code error;
-    std::filesystem::remove_all(base, error);
     std::filesystem::remove_all(cwdProbe, error);
     std::filesystem::create_directories(root);
     std::ofstream(outside) << "outside";

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
 #include "common/voxel_fixtures.hpp"
 
 #include <irreden/asset/binary_io.hpp>
@@ -7,7 +8,6 @@
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/math/sdf.hpp>
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -59,13 +59,9 @@ std::vector<std::uint8_t> readFileBytes(const std::string &path) {
     return bytes;
 }
 
-std::filesystem::path uniqueTestRoot(const std::string &name) {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    return std::filesystem::temp_directory_path() / (name + "_" + std::to_string(stamp));
-}
-
 TEST(VoxelSetFormat, AtomicChunkSaveCreatesParentsAndReplacesExistingFile) {
-    const std::filesystem::path root = uniqueTestRoot("ir_chunk_atomic_success");
+    const IRTest::ScopedTempDir tempDir("chunk-atomic-success");
+    const std::filesystem::path root = tempDir.path();
     const std::filesystem::path target = root / "missing" / "asset.bin";
     std::vector<ChunkPayload> chunks = {{makeTag("DATA"), {1, 2, 3}}};
 
@@ -87,14 +83,11 @@ TEST(VoxelSetFormat, AtomicChunkSaveCreatesParentsAndReplacesExistingFile) {
         EXPECT_EQ(loaded.value_[0].data_, chunks[0].data_);
     }
 
-    std::error_code error;
-    std::filesystem::remove_all(root, error);
-    EXPECT_FALSE(error) << error.message();
 }
 
 TEST(VoxelSetFormat, AtomicChunkSaveReportsRegularFileParentAsOpenFailure) {
-    const std::filesystem::path root = uniqueTestRoot("ir_chunk_parent_file");
-    ASSERT_TRUE(std::filesystem::create_directories(root));
+    const IRTest::ScopedTempDir tempDir("chunk-parent-file");
+    const std::filesystem::path root = tempDir.path();
     const std::filesystem::path blocker = root / "blocker";
     FileBinaryWriter blockerWriter(blocker.string());
     ASSERT_TRUE(blockerWriter.ok());
@@ -107,17 +100,14 @@ TEST(VoxelSetFormat, AtomicChunkSaveReportsRegularFileParentAsOpenFailure) {
     EXPECT_EQ(status.code_, BinaryIOError::OpenFailed);
     EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
 
-    std::error_code error;
-    std::filesystem::remove_all(root, error);
-    EXPECT_FALSE(error) << error.message();
 }
 
 TEST(VoxelSetFormat, FailedAtomicSaveKeepsOldFileAndSuppressesSidecar) {
 #if defined(_WIN32)
     GTEST_SKIP() << "directory write permissions do not block file creation on Windows";
 #else
-    const std::filesystem::path root = uniqueTestRoot("ir_chunk_atomic_failure");
-    ASSERT_TRUE(std::filesystem::create_directories(root));
+    const IRTest::ScopedTempDir tempDir("chunk-atomic-failure");
+    const std::filesystem::path root = tempDir.path();
     const std::filesystem::path target = root / "asset.vxs";
     const std::vector<ShapeRecord> initial = makeFivePrimitiveGroup();
     ASSERT_TRUE(saveShapeGroup(target.string(), initial).ok());
@@ -141,8 +131,6 @@ TEST(VoxelSetFormat, FailedAtomicSaveKeepsOldFileAndSuppressesSidecar) {
     EXPECT_FALSE(std::filesystem::exists(target.string() + ".tmp"));
     EXPECT_FALSE(std::filesystem::exists(target.string() + ".json"));
 
-    std::filesystem::remove_all(root, error);
-    EXPECT_FALSE(error) << error.message();
 #endif
 }
 

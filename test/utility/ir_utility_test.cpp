@@ -2,6 +2,7 @@
 #include <irreden/ir_utility.hpp>
 
 #include "../common/env_var.hpp"
+#include "../common/scoped_temp_dir.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -153,58 +154,40 @@ TEST(FormatNumberedFilenameTest, SingleDigitIndexWithWidth1) {
 // ─────────────────────────────────────────────
 
 TEST(ReadFileTest, ReturnsNulloptForMissingFile) {
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "ir_utility_test_missing_file";
-    std::filesystem::remove(path);
+    const IRTest::ScopedTempDir dir("utility-read-missing");
 
-    EXPECT_FALSE(IRUtility::readFile(path).has_value());
+    EXPECT_FALSE(IRUtility::readFile(dir / "missing_file").has_value());
 }
 
 TEST(ReadFileTest, ReturnsNulloptForDirectory) {
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "ir_utility_test_directory";
-    std::filesystem::remove_all(path);
-    std::filesystem::create_directory(path);
+    const IRTest::ScopedTempDir dir("utility-read-directory");
 
-    EXPECT_FALSE(IRUtility::readFile(path).has_value());
-    std::filesystem::remove(path);
+    EXPECT_FALSE(IRUtility::readFile(dir.path()).has_value());
 }
 
 TEST(ReadFileTest, ReadsBinaryBytesUnchanged) {
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "ir_utility_test_binary_file";
+    const IRTest::ScopedTempDir dir("utility-read-binary");
     const std::string expected{"first\0second\n", 13};
-    {
-        std::ofstream out(path, std::ios::binary);
-        out.write(expected.data(), static_cast<std::streamsize>(expected.size()));
-    }
+    const std::filesystem::path path = dir.write("binary_file", expected);
 
     const std::optional<std::string> result = IRUtility::readFile(path);
-    std::filesystem::remove(path);
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, expected);
 }
 
 TEST(ReadFileAsStringTest, ReadsExistingFileContent) {
-    const std::filesystem::path tmp =
-        std::filesystem::temp_directory_path() / "ir_utility_test_read.txt";
+    const IRTest::ScopedTempDir dir("utility-read-string");
     const std::string expected = "hello utility\nline two\n";
-    {
-        std::ofstream out(tmp);
-        out << expected;
-    }
-    std::string result = IRUtility::readFileAsString(tmp.string());
-    std::filesystem::remove(tmp);
-    EXPECT_EQ(result, expected);
+    const std::filesystem::path tmp = dir.write("read.txt", expected);
+
+    EXPECT_EQ(IRUtility::readFileAsString(tmp.string()), expected);
 }
 
 TEST(ReadFileAsStringTest, ReadsEmptyFile) {
-    const std::filesystem::path tmp =
-        std::filesystem::temp_directory_path() / "ir_utility_test_empty.txt";
-    { std::ofstream out(tmp); }
-    std::string result = IRUtility::readFileAsString(tmp.string());
-    std::filesystem::remove(tmp);
-    EXPECT_EQ(result, "");
+    const IRTest::ScopedTempDir dir("utility-read-empty");
+    const std::filesystem::path tmp = dir.write("empty.txt", "");
+
+    EXPECT_EQ(IRUtility::readFileAsString(tmp.string()), "");
 }
 
 } // namespace

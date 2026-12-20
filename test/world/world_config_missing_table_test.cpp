@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/world/config.hpp>
 
 #include <filesystem>
@@ -16,18 +18,10 @@ namespace {
 class WorldConfigMissingTableTest : public testing::Test {
   protected:
     void SetUp() override {
-        m_configFile =
-            std::filesystem::temp_directory_path() / "ir_world_config_no_config_table.lua";
-        m_presetFile =
-            std::filesystem::temp_directory_path() / "ir_world_config_preset_no_config_table.lua";
+        m_configFile = m_tempDir / "no_config_table.lua";
+        m_presetFile = m_tempDir / "preset_no_config_table.lua";
         std::ofstream out{m_configFile};
         out << "-- Declares no `config` global.\nunrelated = { init_window_width = 640 }\n";
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove(m_configFile, error);
-        std::filesystem::remove(m_presetFile, error);
     }
 
     void expectPresetFailureNamesPath(const std::filesystem::path &presetFile) const {
@@ -42,6 +36,7 @@ class WorldConfigMissingTableTest : public testing::Test {
         }
     }
 
+    IRTest::ScopedTempDir m_tempDir{"world-config-missing-table"};
     std::filesystem::path m_configFile;
     std::filesystem::path m_presetFile;
 };
@@ -65,8 +60,7 @@ TEST_F(WorldConfigMissingTableTest, PresetWithoutConfigTableLoads) {
 }
 
 TEST_F(WorldConfigMissingTableTest, MissingPresetFailsWithItsPath) {
-    const std::filesystem::path missingPreset =
-        std::filesystem::temp_directory_path() / "ir_world_config_missing_preset.lua";
+    const std::filesystem::path missingPreset = m_tempDir / "missing_preset.lua";
 
     expectPresetFailureNamesPath(missingPreset);
 }

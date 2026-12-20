@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -19,8 +21,9 @@ using IRWindow::FileDialogResult;
 using IRWindow::FileDialogStatus;
 using IRWindow::WindowMode;
 
+// Never touched on disk: the cases only need a path that is absolute on the host.
 std::string absolutePath(const char *name) {
-    return (std::filesystem::temp_directory_path() / name).string();
+    return std::filesystem::absolute(name).string();
 }
 
 // A panel that records what it was asked and answers with a fixed result.
@@ -380,9 +383,9 @@ TEST(FileDialogBackendArguments, NewlinesInsideAPathNeverSplitIt) {
 // existing absolute path grants that file and nothing else.
 TEST(FileDialogBackendArguments, ANewlineBearingPickGrantsOnlyItself) {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / "ir_file_dialog_newline_pick";
+    const IRTest::ScopedTempDir rootDir("file-dialog-newline-pick");
+    const fs::path root = rootDir.path();
     std::error_code error;
-    fs::remove_all(root, error);
     const fs::path outside = root / "outside.png";
     const std::string outsideText = outside.string();
     // <root>/picked/name\n<outside> — the directory "name\n" mirrors the
@@ -405,8 +408,6 @@ TEST(FileDialogBackendArguments, ANewlineBearingPickGrantsOnlyItself) {
     EXPECT_EQ(grants.size(), 1u);
     EXPECT_TRUE(grants.resolve(picked.string()).has_value());
     EXPECT_FALSE(grants.resolve(outsideText).has_value());
-
-    fs::remove_all(root, error);
 }
 
 } // namespace

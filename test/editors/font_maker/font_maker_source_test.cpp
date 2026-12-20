@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <font_maker/font_source.hpp>
 #include <irreden/render/trixel_font.hpp>
 
@@ -78,15 +80,7 @@ constexpr ShippedHeader kShipped[] = {
 class FontMakerSource : public testing::Test {
   protected:
     void SetUp() override {
-        const testing::TestInfo *info = testing::UnitTest::GetInstance()->current_test_info();
-        m_dir = fs::temp_directory_path() / (std::string("font_maker_source_") + info->name());
-        fs::remove_all(m_dir);
         fs::create_directories(m_dir / "irreden" / "render");
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        fs::remove_all(m_dir, error);
     }
 
     // A copy of a shipped header at the include path it is reached by, so a
@@ -97,7 +91,8 @@ class FontMakerSource : public testing::Test {
         return target;
     }
 
-    fs::path m_dir;
+    IRTest::ScopedTempDir m_scoped{"font-maker-source"};
+    const fs::path &m_dir = m_scoped.path();
 };
 
 // The byte range two texts differ over: [first, end) in `a`.

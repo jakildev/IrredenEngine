@@ -2,7 +2,8 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
+#include "common/scoped_temp_dir.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -14,23 +15,14 @@ using IRVoxelEditor::NavigationScrollMode;
 
 class VoxelEditorNavigationPreferences : public testing::Test {
   protected:
-    void SetUp() override {
-        m_directory = std::filesystem::temp_directory_path() /
-                      ("ir-navigation-" +
-                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        m_path = m_directory / "preferences" / "navigation.cfg";
-    }
-    void TearDown() override {
-        std::error_code ignored;
-        std::filesystem::remove_all(m_directory, ignored);
-    }
     void write(const std::string &text) {
         std::filesystem::create_directories(m_path.parent_path());
         std::ofstream stream(m_path);
         stream << text;
     }
-    std::filesystem::path m_directory;
-    std::filesystem::path m_path;
+    IRTest::ScopedTempDir m_tempDir{"navigation"};
+    const std::filesystem::path &m_directory = m_tempDir.path();
+    std::filesystem::path m_path = m_directory / "preferences" / "navigation.cfg";
 };
 
 TEST_F(VoxelEditorNavigationPreferences, DefaultsAndMissingFileHaveNoFilesystemSideEffects) {
@@ -45,7 +37,7 @@ TEST_F(VoxelEditorNavigationPreferences, DefaultsAndMissingFileHaveNoFilesystemS
     EXPECT_EQ(preferences.scrollMode_, NavigationScrollMode::AUTO);
     EXPECT_FALSE(preferences.load(m_path));
     EXPECT_FALSE(preferences.save({}));
-    EXPECT_FALSE(std::filesystem::exists(m_directory));
+    EXPECT_TRUE(std::filesystem::is_empty(m_directory));
 }
 
 TEST_F(VoxelEditorNavigationPreferences, RoundTripPreservesEverySettingAndReplacesPreviousFile) {

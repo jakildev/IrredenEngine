@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/profile/profile_report.hpp>
 #include <irreden/utility/file_utils.hpp>
@@ -17,18 +19,15 @@
 
 namespace {
 
-// One directory per test: CTest registers each test separately and may run two
-// of them at once. The read stream is closed before remove_all because Windows
+// The read stream is closed before the directory is removed because Windows
 // refuses to delete a file that still has an open handle.
 std::string writeAndRead(const IRProfile::ProfileReport &report) {
-    const std::string test = testing::UnitTest::GetInstance()->current_test_info()->name();
-    const auto path = std::filesystem::temp_directory_path() / ("ir_profile_report_" + test) /
-                      "profile_report.txt";
+    const IRTest::ScopedTempDir directory("profile-report");
+    const auto path = directory / "profile_report.txt";
     IRProfile::writeProfileReport(report, path.string().c_str());
     std::string text = IRUtility::readFile(path).value_or(std::string{});
     // The byte reader preserves Windows CRLF, while the assertions expect logical lines.
     std::erase(text, '\r');
-    std::filesystem::remove_all(path.parent_path());
     return text;
 }
 

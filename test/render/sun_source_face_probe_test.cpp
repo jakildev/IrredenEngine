@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include "common/headless_gpu.hpp"
 
 #include <irreden/entity/entity_manager.hpp>
@@ -16,7 +18,6 @@
 #include <irreden/render/sun_shadow_probe.hpp>
 
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -32,18 +33,6 @@ struct C_SunProbeFixture {};
 
 class SunProbeFixture {
   public:
-    SunProbeFixture()
-        : path_(
-              std::filesystem::temp_directory_path() /
-              ("ir-sun-index-" +
-               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".csv")
-          ) {}
-
-    ~SunProbeFixture() {
-        std::error_code error;
-        std::filesystem::remove(path_, error);
-    }
-
     IRSystem::System<IRSystem::BAKE_SUN_SHADOW_MAP> &registerBake() {
         const auto id =
             IRSystem::createSystem<C_SunProbeFixture>("SunProbeFixture", [](C_SunProbeFixture &) {
@@ -66,7 +55,8 @@ class SunProbeFixture {
         std::ofstream(path_) << "# active=1\n";
     }
 
-    const std::filesystem::path path_;
+    IRTest::ScopedTempDir dir_{"sun-index"};
+    const std::filesystem::path path_ = dir_ / "index.csv";
 
   private:
     IREntity::EntityManager m_entities;

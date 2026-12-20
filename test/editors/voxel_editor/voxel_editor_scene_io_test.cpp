@@ -1,9 +1,10 @@
 #include <voxel_editor/scene_io.hpp>
 
 #include <gtest/gtest.h>
+
+#include "common/scoped_temp_dir.hpp"
 #include <irreden/utility/file_utils.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -14,23 +15,12 @@ using namespace IRVoxelEditor;
 class VoxelEditorSceneIO : public testing::Test {
   protected:
     void SetUp() override {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        m_directory =
-            std::filesystem::temp_directory_path() / ("ir_scene_io_" + std::to_string(stamp));
-        m_owned = std::filesystem::create_directory(m_directory);
-        ASSERT_TRUE(m_owned);
         m_animation.frames_.resize(2);
         m_animation.activeFrame_ = 1;
         m_frames = {
             {IRComponents::C_Voxel{IRMath::Color{20, 30, 40, 255}}},
             {IRComponents::C_Voxel{IRMath::Color{60, 70, 80, 255}}}
         };
-    }
-    void TearDown() override {
-        if (m_owned) {
-            std::error_code error;
-            std::filesystem::remove_all(m_directory, error);
-        }
     }
     SaveResult save(const IRAsset::Rig *rig = nullptr) {
         return saveEditorScene(
@@ -67,8 +57,8 @@ class VoxelEditorSceneIO : public testing::Test {
         }
         FAIL() << "Missing metadata " << key;
     }
-    std::filesystem::path m_directory;
-    bool m_owned = false;
+    IRTest::ScopedTempDir m_tempDir{"scene-io"};
+    const std::filesystem::path &m_directory = m_tempDir.path();
     AnimationState m_animation;
     EditorLayerManager m_layers;
     SymmetryState m_symmetry;
