@@ -170,8 +170,15 @@ def dump_reviewed(path: Path, identities: Iterable[str]) -> None:
     temp.replace(path)
 
 
-def pass_id(marker_text: str, entries: Iterable[FeedbackEntry]) -> str:
-    payload = marker_text + "\0" + "\0".join(entry.identity for entry in entries)
+def pass_id(marker_text: str) -> str:
+    return hashlib.sha256((marker_text or "cold-start").encode()).hexdigest()[:16]
+
+
+def cluster_id(pass_identifier: str, row: dict) -> str:
+    name = row.get("name")
+    if not name:
+        name = json.dumps(row, sort_keys=True, separators=(",", ":"))
+    payload = pass_identifier + "\0" + name
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 

@@ -13,9 +13,9 @@ Subcommands:
                      .last-reviewed (with a 90d cap and a 7d default).
   apply <file.json>  Mutate .fix-log.jsonl per the decisions in <file.json>.
                      Schema: see `apply --schema`.
-  bump               Write current UTC timestamp to .last-reviewed.
-                     Run only after the digest is complete; records every
-                     entry the digest could have read in the reviewed set.
+  bump --digest FILE Record FILE's entry identities and write the current UTC
+                     timestamp to .last-reviewed. Run only after that digest
+                     is complete.
   weekly-snapshot     Snapshot unread entries into bounded whole-entry slices.
   weekly-apply        Validate and commit one weekly pass in fail-closed order.
   file-tasks         File a GitHub issue (human:approved) per proposed-status
@@ -306,8 +306,8 @@ def parse_role_file(path: Path) -> list[Entry]:
     return entries
 
 
-def read_entries(since_hours: int) -> list[Entry]:
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=since_hours)
+def read_entries(since_hours: int, now: datetime | None = None) -> list[Entry]:
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=since_hours)
     out: list[Entry] = []
     for p in role_files():
         for e in parse_role_file(p):
@@ -586,10 +586,15 @@ def cmd_digest(args: argparse.Namespace) -> int:
             since_hours = MAX_SINCE_HOURS
             marker_note = f"marker >90d stale; capped at {MAX_SINCE_HOURS}h"
 
-    entries = read_entries(since_hours)
+    now = datetime.now(timezone.utc)
+    entries = read_entries(since_hours, now)
+    cutoff = now - timedelta(hours=since_hours)
+    reviewed_entry_ids = [
+        entry.identity for entry in weekly.read_entries(FEEDBACK_DIR)
+        if entry.sort_key[0] >= cutoff
+    ]
     clusters = cluster_entries(entries)
     rows = load_fix_log()
-    now = datetime.now(timezone.utc)
     recurring, still_proposed, closed, fresh, singletons, mutations = cross_reference(
         clusters, rows, now
     )
@@ -605,6 +610,7 @@ def cmd_digest(args: argparse.Namespace) -> int:
         "marker_note": marker_note,
         "now": now.strftime("%Y-%m-%dT%H:%M:%S"),
         "total_entries": len(entries),
+        "reviewed_entry_ids": reviewed_entry_ids,
         "clusters": [
             c.to_dict() for c in clusters
             if c.signature != "uncategorized"
@@ -756,7 +762,12 @@ def cmd_bump(args: argparse.Namespace) -> int:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     MARKER.parent.mkdir(parents=True, exist_ok=True)
     reviewed = weekly.load_reviewed(REVIEWED)
-    reviewed.update(entry.identity for entry in weekly.read_entries(FEEDBACK_DIR))
+    digest = json.loads(Path(args.digest).read_text())
+    entry_ids = digest.get("reviewed_entry_ids")
+    if not isinstance(entry_ids, list) or not all(isinstance(item, str) for item in entry_ids):
+        print("error: digest has no complete reviewed_entry_ids list", file=sys.stderr)
+        return 2
+    reviewed.update(entry_ids)
     weekly.dump_reviewed(REVIEWED, reviewed)
     MARKER.write_text(ts + "\n")
     print(ts)
@@ -795,7 +806,7 @@ def cmd_weekly_snapshot(args: argparse.Namespace) -> int:
         int(os.environ.get("FLEET_FEEDBACK_REVIEW_MAX_SLICES", "6")),
     )
     selected = [entry for group in slices for entry in group]
-    pid = weekly.pass_id(marker_text, selected)
+    pid = weekly.pass_id(marker_text)
     output_dir = Path(args.output_dir) if args.output_dir else FEEDBACK_DIR / ".weekly-review" / pid
     output_dir.mkdir(parents=True, exist_ok=True)
     for index, group in enumerate(slices, 1):
@@ -878,18 +889,28 @@ def cmd_weekly_apply(args: argparse.Namespace) -> int:
     maximum = int(os.environ.get("FLEET_FEEDBACK_REVIEW_MAX_ISSUES", "5"))
     file_count = 0
     output = []
+    manifest_incidents = {entry.get("id") for entry in manifest.get("entries", [])}
+    carried_by_id = {row.get("id"): row for row in manifest.get("carried", [])}
     for index, row in enumerate(rows, 1):
         error = weekly.validate_decision(row)
         if row.get("outcome") == "file" and not error:
-            public, reason = _public_text_ok(row)
-            if not _cross_repo_quote_ok(row, manifest):
+            allowed_incidents = set(manifest_incidents)
+            carried = carried_by_id.get(row.get("carry_id"))
+            if carried:
+                allowed_incidents.update(carried.get("incident_entries") or [])
+            incidents = set(row.get("incident_entries") or [])
+            if not incidents.issubset(allowed_incidents):
+                error = "incident_entries must reference this snapshot or the carried row"
+            if not error and not _cross_repo_quote_ok(row, manifest):
                 error = "cross-repository feedback may be cited only by role and date"
-            elif not public:
-                error = "public-text check failed: " + reason
-            elif file_count >= maximum:
-                error = "per-pass filing cap reached"
-            else:
-                file_count += 1
+            if not error:
+                public, reason = _public_text_ok(row)
+                if not public:
+                    error = "public-text check failed: " + reason
+                elif file_count >= maximum:
+                    error = "per-pass filing cap reached"
+                else:
+                    file_count += 1
         effective = "carried" if error == "per-pass filing cap reached" else (
             "propose" if error else row.get("outcome")
         )
@@ -912,7 +933,7 @@ def cmd_weekly_apply(args: argparse.Namespace) -> int:
         try:
             for index, (row, verdict) in enumerate(zip(rows, output), 1):
                 effective = verdict["effective"]
-                signature = row.get("name") or f"weekly-{manifest['pass_id']}-{index}"
+                signature = row.get("name") or weekly.cluster_id(manifest["pass_id"], row)
                 carried = next((candidate for candidate in fix_rows
                                 if candidate.get("id") == row.get("carry_id")), None)
                 if carried:
@@ -939,10 +960,13 @@ def cmd_weekly_apply(args: argparse.Namespace) -> int:
                     "model": row.get("model"),
                     "notes": verdict.get("reason"),
                 })
+                if fix_row["status"] == "applied":
+                    fix_row["applied_at"] = manifest["snapshot_at"]
                 if effective == "covered":
                     fix_row["tracking_issue"] = row.get("issue")
                     if row.get("issue_state") == "closed":
                         fix_row["status"] = "applied"
+                        fix_row["applied_at"] = manifest["snapshot_at"]
                 fix_rows.append(fix_row)
             write_fix_log(fix_rows)
             if os.environ.get("FLEET_FEEDBACK_REVIEW_STOP_AFTER") == "fix-log":
@@ -950,15 +974,15 @@ def cmd_weekly_apply(args: argparse.Namespace) -> int:
             for index, (row, verdict) in enumerate(zip(rows, output), 1):
                 if verdict["effective"] != "file":
                     continue
-                row_id = f"feedback-{manifest['pass_id']}-{index}"
+                row_id = f"feedback-{weekly.cluster_id(manifest['pass_id'], row)}"
                 url = _file_weekly_issue(row, row_id)
                 if os.environ.get("FLEET_FEEDBACK_REVIEW_STOP_AFTER") == "issue-create":
                     os._exit(92)
                 ledger.write(json.dumps({"pass_id": manifest["pass_id"], "row": row_id,
-                                         "url": url}) + "\n")
+                                         "repo": row["target_repo"], "url": url}) + "\n")
                 ledger.flush()
                 os.fsync(ledger.fileno())
-                signature = row.get("name") or f"weekly-{manifest['pass_id']}-{index}"
+                signature = row.get("name") or weekly.cluster_id(manifest["pass_id"], row)
                 for fix_row in fix_rows:
                     if (fix_row.get("id") == row.get("carry_id")
                             or (fix_row.get("source_pass") == manifest["pass_id"]
@@ -1213,8 +1237,10 @@ def main() -> int:
     apply.add_argument("--schema", action="store_true",
                        help="Print the decisions-JSON schema and exit.")
 
-    sub.add_parser("bump",
-                   help="Write current UTC timestamp to .last-reviewed.")
+    bump = sub.add_parser("bump",
+                          help="Record the digest's entries and advance .last-reviewed.")
+    bump.add_argument("--digest", required=True,
+                      help="Digest JSON whose reviewed_entry_ids are complete.")
 
     snapshot = sub.add_parser("weekly-snapshot",
                               help="Write bounded unread-entry slices and a manifest.")

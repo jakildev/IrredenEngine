@@ -1972,6 +1972,10 @@ cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" <<'EOF'
 {"id":"fix-903","source_pass":"pass-a","outcome":"file","proposal":"filed defect","tracking_issue":"https://example.test/issues/903"}
 {"id":"fix-904","source_pass":"pass-b","outcome":"file","proposal":"same issue","tracking_issue":"https://example.test/issues/903"}
 EOF
+cat > "$TMP/fleet-home/feedback/.weekly-filed.jsonl" <<'EOF'
+{"pass_id":"pass-a","row":"feedback-a","repo":"engine","url":"https://example.test/issues/903"}
+{"pass_id":"pass-b","row":"feedback-b","repo":"engine","url":"https://example.test/issues/903"}
+EOF
 status=$(run_decisions --repo=engine)
 out=$(cat "$TMP/out.txt")
 assert_eq "$status" "0" "weekly-feedback rows run exits 0"
@@ -1980,5 +1984,7 @@ assert_contains "$out" "proposal fix-901: owner must choose a rule" "standing pr
 assert_absent "$out" "over-cap defect" "carried rows are not owner decisions"
 filed_count=$(grep -c 'https://example.test/issues/903' "$TMP/out.txt")
 assert_eq "$filed_count" "1" "a filed issue is shown once"
+run_decisions --repo=engine > /dev/null
+assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
 
 summarize "fleet-decisions tests"

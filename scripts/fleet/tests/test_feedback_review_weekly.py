@@ -129,9 +129,20 @@ class WeeklyFeedbackTest(unittest.TestCase):
             self.assertEqual(91, stopped.returncode)
             self.assertEqual("2026-12-13T12:00:00",
                              (feedback / ".last-reviewed").read_text().strip())
+            original_pass = json.loads(manifest.read_text())["pass_id"]
+            with (feedback / "pool.md").open("a") as stream:
+                stream.write("## 2026-12-20 — arrived during retry\nnew snag\n")
+            retry_output = root / "snapshot-retry"
+            subprocess.run(
+                [sys.executable, str(ROOT / "review-fleet-feedback"),
+                 "weekly-snapshot", "--output-dir", str(retry_output)],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            retry_manifest = retry_output / "manifest.json"
+            self.assertEqual(original_pass, json.loads(retry_manifest.read_text())["pass_id"])
             subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
-                 "--manifest", str(manifest), "--decisions", str(decisions)],
+                 "--manifest", str(retry_manifest), "--decisions", str(decisions)],
                 env=env, capture_output=True, text=True, check=True,
             )
             self.assertEqual(1, len((feedback / ".fix-log.jsonl").read_text().splitlines()))
@@ -142,10 +153,11 @@ class WeeklyFeedbackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             feedback, manifest, env = self._cli_fixture(root)
+            incident = json.loads(manifest.read_text())["entries"][0]["id"]
             decisions = root / "decisions.json"
             decisions.write_text(json.dumps({"clusters": [{
                 "outcome": "file", "kind": "defect", "name": "broken-lane",
-                "incident_entries": ["incident"], "master_commit": "deadbeef",
+                "incident_entries": [incident], "master_commit": "deadbeef",
                 "master_check": "reproduced", "issue_search": "none",
                 "target_repo": "engine", "model": "opus", "title": "broken lane",
                 "body": "Observed failure on master.", "paths": ["scripts/fleet/tool"],
@@ -157,11 +169,22 @@ class WeeklyFeedbackTest(unittest.TestCase):
             gh.write_text(
                 "#!/usr/bin/env bash\n"
                 "if [[ \" $* \" == *\" issue list \"* ]]; then\n"
-                "  [[ -f \"$GH_STATE\" ]] && printf 'https://example.test/issues/1\\n'\n"
+                "  search=''\n"
+                "  while (( $# )); do\n"
+                "    [[ \"$1\" == '--search' ]] && search=\"$2\"\n"
+                "    shift\n"
+                "  done\n"
+                "  [[ -f \"$GH_STATE\" ]] && grep -Fq \"$search\" \"$GH_STATE\" && "
+                "printf 'https://example.test/issues/1\\n'\n"
                 "  exit 0\n"
                 "fi\n"
                 "if [[ \" $* \" == *\" issue create \"* ]]; then\n"
-                "  printf 'created\\n' >> \"$GH_STATE\"\n"
+                "  body=''\n"
+                "  while (( $# )); do\n"
+                "    [[ \"$1\" == '--body' ]] && body=\"$2\"\n"
+                "    shift\n"
+                "  done\n"
+                "  printf '%s\\n' \"$body\" > \"$GH_STATE\"\n"
                 "  printf 'https://example.test/issues/1\\n'\n"
                 "  exit 0\n"
                 "fi\n"
@@ -176,13 +199,105 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 env={**run_env, "FLEET_FEEDBACK_REVIEW_STOP_AFTER": "issue-create"},
             )
             self.assertEqual(92, stopped.returncode)
+            with (feedback / "pool.md").open("a") as stream:
+                stream.write("## 2026-12-20 — later entry\nsecond incident\n")
+            retry_output = root / "snapshot-retry"
+            subprocess.run(
+                [sys.executable, str(ROOT / "review-fleet-feedback"),
+                 "weekly-snapshot", "--output-dir", str(retry_output)],
+                env=run_env, capture_output=True, text=True, check=True,
+            )
+            subprocess.run(
+                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                 "--manifest", str(retry_output / "manifest.json"),
+                 "--decisions", str(decisions)],
+                env=run_env, capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(1, state.read_text().count("Feedback review row:"))
+            self.assertEqual(1, len((feedback / ".fix-log.jsonl").read_text().splitlines()))
+
+    def test_file_incidents_must_belong_to_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({
+                "pass_id": "pass", "snapshot_at": "2026-12-20T00:00:00",
+                "marker": None, "entries": [], "carried": [],
+            }))
+            decisions = root / "decisions.json"
+            decisions.write_text(json.dumps({"clusters": [{
+                "outcome": "file", "kind": "defect", "name": "unbacked",
+                "incident_entries": ["missing"], "master_commit": "deadbeef",
+                "master_check": "failed", "issue_search": "none",
+                "target_repo": "engine", "model": "opus", "title": "failure",
+                "body": "Observed failure on master.",
+            }]}))
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                 "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
+                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                check=True,
+            )
+            verdict = json.loads(result.stdout)["decisions"][0]
+            self.assertEqual("propose", verdict["effective"])
+            self.assertIn("this snapshot", verdict["reason"])
+
+    def test_gone_and_closed_covered_rows_record_applied_at(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            feedback = root / ".fleet" / "feedback"
+            feedback.mkdir(parents=True)
+            manifest = root / "manifest.json"
+            snapshot_at = "2026-12-20T00:00:00"
+            manifest.write_text(json.dumps({
+                "pass_id": "pass", "snapshot_at": snapshot_at, "marker": None,
+                "entries": [], "seed_reviewed": [], "remaining": 0,
+            }))
+            decisions = root / "decisions.json"
+            decisions.write_text(json.dumps({"clusters": [
+                {"outcome": "gone", "name": "gone", "master_commit": "deadbeef",
+                 "master_check": "does not reproduce"},
+                {"outcome": "covered", "name": "covered", "issue": "#1",
+                 "issue_state": "closed"},
+            ]}))
             subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions)],
-                env=run_env, capture_output=True, text=True, check=True,
+                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                check=True,
             )
-            self.assertEqual(["created"], state.read_text().splitlines())
-            self.assertEqual(1, len((feedback / ".fix-log.jsonl").read_text().splitlines()))
+            rows = [json.loads(line) for line in
+                    (feedback / ".fix-log.jsonl").read_text().splitlines()]
+            self.assertEqual([snapshot_at, snapshot_at], [row["applied_at"] for row in rows])
+
+    def test_bump_records_only_entries_emitted_by_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            feedback = root / ".fleet" / "feedback"
+            feedback.mkdir(parents=True)
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+            path = feedback / "pool.md"
+            path.write_text(f"## {today} — first\nfirst body\n")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "review-fleet-feedback"), "digest"],
+                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                check=True,
+            )
+            digest = root / "digest.json"
+            digest.write_text(result.stdout)
+            first_id = json.loads(result.stdout)["reviewed_entry_ids"][0]
+            with path.open("a") as stream:
+                stream.write(f"## {today} — second\nsecond body\n")
+            subprocess.run(
+                [sys.executable, str(ROOT / "review-fleet-feedback"), "bump",
+                 "--digest", str(digest)],
+                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                check=True,
+            )
+            reviewed = MODULE.load_reviewed(feedback / ".reviewed-entries")
+            all_ids = {entry.identity for entry in MODULE.read_entries(feedback)}
+            self.assertEqual({first_id}, reviewed)
+            self.assertEqual(2, len(all_ids))
 
     def test_cluster_assignments_recur_and_close_only_on_complete_read(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -265,7 +380,8 @@ class WeeklyFeedbackTest(unittest.TestCase):
             manifest = root / "manifest.json"
             manifest.write_text(json.dumps({
                 "pass_id": "pass", "snapshot_at": "2026-12-20T00:00:00",
-                "marker": None, "entries": [], "seed_reviewed": [], "remaining": 0,
+                "marker": None, "entries": [{"id": "incident", "text": "incident"}],
+                "seed_reviewed": [], "remaining": 0,
             }))
             row = {
                 "outcome": "file", "kind": "defect", "incident_entries": ["incident"],

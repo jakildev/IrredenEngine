@@ -744,8 +744,10 @@ if fix_log.exists():
             weekly_rows.append(row)
 owner_proposals = [row for row in weekly_rows
                    if row.get("outcome") == "propose" and not row.get("tracking_issue")]
-filed_feedback = {row.get("tracking_issue"): row for row in weekly_rows
-                  if row.get("outcome") == "file" and row.get("tracking_issue")}
+filed_marker = feedback_root / ".weekly-filed-seen"
+filed_rows, filed_advanced = read_unseen(feedback_root / ".weekly-filed.jsonl",
+                                         filed_marker)
+filed_feedback = {row.get("url"): row for _, row in filed_rows if row.get("url")}
 
 # Auto-merge ledger (FLEET.md § Who merges), each merge and rollback seen in
 # exactly one SUCCESSFUL digest. This digest is stateless about it: the
@@ -941,7 +943,8 @@ if owner_proposals or filed_feedback:
     for row in owner_proposals:
         print(f"  proposal {row.get('id')}: {row.get('proposal') or row.get('signature')}")
     for url, row in sorted(filed_feedback.items()):
-        print(f"  filed {row.get('id')}: {url}")
+        print(f"  filed {row.get('row')}: {url}")
+mark_seen(filed_marker, filed_advanced, filed_feedback)
 
 print("\n## Status")
 for repo, open_prs, queued, needs_plan in status:
