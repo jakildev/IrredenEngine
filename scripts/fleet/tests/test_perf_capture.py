@@ -263,6 +263,26 @@ class RequestParserTests(unittest.TestCase):
                     )
                     self.assertTrue(native)
 
+    def test_each_allowlisted_tool_loads_in_a_fresh_process(self):
+        for tool in (
+            "scripts/perf/stage_capture.py",
+            "scripts/perf/collider_controls.py",
+            "scripts/perf/repeat_profile.py",
+        ):
+            with self.subTest(tool=tool):
+                program = (
+                    "import sys; from pathlib import Path; "
+                    f"sys.path.insert(0, {str(FLEET)!r}); "
+                    "from fleet_perf_capture import TOOL_REGISTRY, _load_tool; "
+                    f"_load_tool(Path({str(ROOT)!r}), TOOL_REGISTRY[{tool!r}])"
+                )
+                subprocess.run(
+                    [sys.executable, "-I", "-c", program],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
 
 class ReachabilityTests(unittest.TestCase):
     def run_git(self, root, *args):
@@ -425,6 +445,7 @@ class StateAndReportTests(unittest.TestCase):
             parts = report_parts(
                 report * 20,
                 request_hash="f" * 64,
+                label_event="e" * 16,
                 attempt=1,
                 host_lines=["- CPU busy 10%"],
                 limit=300,
@@ -497,7 +518,8 @@ class StateAndReportTests(unittest.TestCase):
             )
 
             def complete_without_witnesses(*_args, **_kwargs):
-                output = root / "attempt-1" / "output"
+                event = RUNNER.label_event_id(candidate.label_applied_at)
+                output = root / f"event-{event}" / "attempt-1" / "output"
                 output.mkdir(parents=True, exist_ok=True)
                 (output / "rule4.md").write_text("measured fail\n")
                 return 2
@@ -519,7 +541,7 @@ class StateAndReportTests(unittest.TestCase):
             )
             visible = []
             parts = report_parts(
-                "report\n", request_hash="f" * 64, attempt=1,
+                "report\n", request_hash="f" * 64, label_event="e" * 16, attempt=1,
                 host_lines=["- runs: 1"], limit=200
             )
 
@@ -580,6 +602,145 @@ class StateAndReportTests(unittest.TestCase):
             finished = json.loads(request_state.read_text())
             self.assertEqual(finished["status"], "clean")
             self.assertTrue(finished["terminal"])
+
+    def test_real_attempt_reruns_for_each_label_event(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            captures = root / "captures"
+            state_dir = root / "state"
+            state_dir.mkdir()
+            first = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            second = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T04:00:01Z", (LABEL,), "master"
+            )
+            tool_runs = []
+            visible = []
+            lock = mock.Mock()
+            lock.acquire.return_value = True
+
+            def run_tool(request, _argv, output, witness, *_args):
+                output.mkdir(parents=True, exist_ok=False)
+                (output / "summary.md").write_text(f"run {len(tool_runs) + 1}\n")
+                witness.write_text(json.dumps({
+                    "run_id": f"run-{len(tool_runs) + 1}",
+                    "cpu": {"busy_percent": 0},
+                    "dispatch_before": [],
+                    "dispatch_after": [],
+                    "overlap": [],
+                }) + "\n")
+                tool_runs.append(output)
+                return 0
+
+            def publish(_repo, _candidate, part, _state_dir):
+                visible.append(part)
+
+            with mock.patch.object(RUNNER, "AdmissionLock", return_value=lock), mock.patch.object(
+                RUNNER, "reread_candidate", side_effect=lambda _r, candidate, _q: candidate
+            ), mock.patch.object(RUNNER, "build_checkouts"), mock.patch.object(
+                RUNNER, "validate_tool_args", return_value=[]
+            ), mock.patch.object(RUNNER, "run_tool", side_effect=run_tool), mock.patch.object(
+                RUNNER, "existing_comments", side_effect=lambda *_args: list(visible)
+            ), mock.patch.object(RUNNER, "write_comment", side_effect=publish), mock.patch.object(
+                RUNNER, "remove_label"
+            ):
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", first, captures, state_dir
+                ))
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", second, captures, state_dir
+                ))
+
+            self.assertEqual(len(tool_runs), 2)
+            self.assertNotEqual(tool_runs[0].parents[1], tool_runs[1].parents[1])
+            markers = [part.splitlines()[0] for part in visible]
+            self.assertEqual(len(markers), 2)
+            self.assertNotEqual(markers[0], markers[1])
+
+    def test_interrupted_attempt_clears_partial_artifacts_before_resume(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            captures = root / "captures"
+            state_dir = root / "state"
+            state_dir.mkdir()
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            request = parse_request(candidate.body)
+            request_root = captures / "owed" / "pr-1" / request.request_hash
+            state_path = request_root / "state.json"
+            state_path.parent.mkdir(parents=True)
+            state_path.write_text(json.dumps({
+                "attempt": 1,
+                "resume_attempt": 1,
+                "status": "interrupted",
+                "terminal": False,
+                "label_applied_at": candidate.label_applied_at,
+            }))
+            event = RUNNER.label_event_id(candidate.label_applied_at)
+            output = request_root / f"event-{event}" / "attempt-1" / "output"
+            output.mkdir(parents=True)
+            (output / "partial").write_text("stale")
+            lock = mock.Mock()
+            lock.acquire.return_value = True
+            visible = []
+
+            def run_tool(_request, _argv, output_dir, witness, *_args):
+                output_dir.mkdir(parents=True, exist_ok=False)
+                (output_dir / "summary.md").write_text("resumed\n")
+                witness.write_text(json.dumps({
+                    "run_id": "resumed", "cpu": {"busy_percent": 0},
+                    "dispatch_before": [], "dispatch_after": [], "overlap": [],
+                }) + "\n")
+                return 0
+
+            with mock.patch.object(RUNNER, "AdmissionLock", return_value=lock), mock.patch.object(
+                RUNNER, "reread_candidate", side_effect=lambda _r, item, _q: item
+            ), mock.patch.object(RUNNER, "build_checkouts"), mock.patch.object(
+                RUNNER, "validate_tool_args", return_value=[]
+            ), mock.patch.object(RUNNER, "run_tool", side_effect=run_tool), mock.patch.object(
+                RUNNER, "existing_comments", side_effect=lambda *_args: list(visible)
+            ), mock.patch.object(
+                RUNNER, "write_comment", side_effect=lambda _r, _c, part, _s: visible.append(part)
+            ), mock.patch.object(RUNNER, "remove_label"):
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+            finished = json.loads(state_path.read_text())
+            self.assertEqual(finished["status"], "clean")
+            self.assertEqual(finished["attempt"], 1)
+
+    def test_unexpected_pipeline_error_posts_diagnostic_and_terminates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            captures = root / "captures"
+            state_dir = root / "state"
+            state_dir.mkdir()
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T03:00:01Z", (LABEL,), "master"
+            )
+            request = parse_request(candidate.body)
+            state_path = captures / "owed" / "pr-1" / request.request_hash / "state.json"
+            lock = mock.Mock()
+            lock.acquire.return_value = True
+            diagnostic = mock.Mock()
+            with mock.patch.object(RUNNER, "AdmissionLock", return_value=lock), mock.patch.object(
+                RUNNER, "reread_candidate", side_effect=lambda _r, item, _q: item
+            ), mock.patch.object(
+                RUNNER, "perform_attempt", side_effect=RuntimeError("unexpected tool import")
+            ), mock.patch.object(RUNNER, "diagnostic_once", diagnostic):
+                self.assertTrue(RUNNER.process_candidate(
+                    "jakildev/IrredenEngine", candidate, captures, state_dir
+                ))
+            failed = json.loads(state_path.read_text())
+            self.assertEqual(failed["status"], "failed")
+            self.assertTrue(failed["terminal"])
+            diagnostic.assert_called_once()
 
     def test_disturbance_retries_once_then_stops(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -702,6 +863,17 @@ class StateAndReportTests(unittest.TestCase):
             state_dir.mkdir()
             active = state_dir / "perf-capture-active.json"
             state_path = root / "request-state.json"
+            build = root / "build"
+            build.mkdir()
+            engine_pid = root / "engine.pid"
+            executable = build / "IRNested"
+            executable.write_text(
+                "#!/usr/bin/env bash\n"
+                f"echo $$ > {str(engine_pid)!r}\n"
+                "trap 'exit 0' TERM INT\n"
+                "while :; do sleep 1; done\n"
+            )
+            executable.chmod(0o755)
             code = f"""
 import importlib.machinery, importlib.util, json, os, signal, sys
 from pathlib import Path
@@ -723,7 +895,8 @@ module.atomic_json(active, {{
     'state_path': str(state_path), 'label_applied_at': 'event',
 }})
 module.run_attempt_process(
-    [sys.executable, '-c', 'import time; time.sleep(60)'],
+    [{str(ROOT / 'engine/tools/bin/ir-run')!r}, '--build-dir', {str(build)!r},
+     '--timeout', '60', 'IRNested'],
     active=active, state_path=state_path, request_hash=request_hash,
     cwd=Path.cwd(), env=os.environ.copy(), timeout=60, check=False,
 )
@@ -738,6 +911,10 @@ module.run_attempt_process(
                     time.sleep(0.05)
                 else:
                     self.fail("runner did not publish its child process group")
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not engine_pid.exists():
+                    time.sleep(0.05)
+                self.assertTrue(engine_pid.exists())
                 runner.terminate()
                 runner.wait(timeout=10)
             finally:
@@ -748,6 +925,9 @@ module.run_attempt_process(
             interrupted = json.loads(state_path.read_text())
             self.assertEqual(interrupted["status"], "interrupted")
             self.assertEqual(interrupted["resume_attempt"], 1)
+            pid = int(engine_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
 
     def test_dead_owner_recovery_marks_running_attempt_interrupted(self):
         with tempfile.TemporaryDirectory() as temporary:

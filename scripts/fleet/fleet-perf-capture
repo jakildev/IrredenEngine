@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -382,10 +383,23 @@ def cleanup_worktrees(roots: dict[str, dict[str, Path]]) -> None:
 
 
 def cleanup_request_trees(root: Path) -> None:
-    for path in root.glob("attempt-*/worktrees"):
+    for path in root.glob("event-*/attempt-*/worktrees"):
         shutil.rmtree(path, ignore_errors=True)
-    for path in root.glob("attempt-*/builds"):
+    for path in root.glob("event-*/attempt-*/builds"):
         shutil.rmtree(path, ignore_errors=True)
+
+
+def label_event_id(label_applied_at: str) -> str:
+    return hashlib.sha256(label_applied_at.encode()).hexdigest()[:16]
+
+
+def prepare_attempt(
+    attempt_root: Path, roots: dict[str, dict[str, Path]], witness: Path
+) -> None:
+    cleanup_worktrees(roots)
+    for name in ("worktrees", "builds", "output"):
+        shutil.rmtree(attempt_root / name, ignore_errors=True)
+    witness.unlink(missing_ok=True)
 
 
 def process_group_alive(process_group: int) -> bool:
@@ -574,7 +588,8 @@ def perform_attempt(
     active: Path,
     state_path: Path,
 ) -> str:
-    attempt_root = root / f"attempt-{attempt}"
+    event_id = label_event_id(candidate.label_applied_at)
+    attempt_root = root / f"event-{event_id}" / f"attempt-{attempt}"
     output_dir = attempt_root / "output"
     witness = attempt_root / "witness.jsonl"
     bundle_path = attempt_root / "comments.json"
@@ -587,6 +602,7 @@ def perform_attempt(
         }
         for checkout in request.checkouts
     }
+    prepare_attempt(attempt_root, roots, witness)
     try:
         # Native parsers must accept the fully substituted argv before the
         # runner creates a worktree or starts a build.
@@ -632,6 +648,7 @@ def perform_attempt(
         parts = report_parts(
             report,
             request_hash=request.request_hash,
+            label_event=event_id,
             attempt=attempt,
             host_lines=host_lines,
         )
@@ -786,7 +803,7 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
             },
         )
         return True
-    except (OSError, RequestError, subprocess.SubprocessError) as error:
+    except Exception as error:
         diagnostic_once(
             repo,
             candidate,

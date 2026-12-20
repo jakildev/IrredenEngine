@@ -315,7 +315,11 @@ def substitute_args(request: CaptureRequest, roots: dict[str, dict[str, Path]]) 
 
 
 def _load_tool(engine_root: Path, spec: ToolSpec) -> Any:
-    path = engine_root / "scripts" / "perf" / f"{spec.module_name}.py"
+    perf_dir = engine_root / "scripts" / "perf"
+    path = perf_dir / f"{spec.module_name}.py"
+    perf_path = str(perf_dir)
+    if perf_path not in sys.path:
+        sys.path.insert(0, perf_path)
     module_spec = importlib.util.spec_from_file_location(f"fleet_capture_{spec.module_name}", path)
     if module_spec is None or module_spec.loader is None:
         raise RequestError(f"cannot load trusted parser for {spec.module_name}")
@@ -429,12 +433,14 @@ def report_parts(
     report: str,
     *,
     request_hash: str,
+    label_event: str,
     attempt: int,
     host_lines: Sequence[str],
     limit: int = REPORT_PART_BYTES,
 ) -> list[str]:
     prefix = [
-        f"<!-- fleet-perf-capture:{request_hash}:attempt-{attempt}:part-{{part}} -->",
+        f"<!-- fleet-perf-capture:{request_hash}:event-{label_event}:"
+        f"attempt-{attempt}:part-{{part}} -->",
         f"Performance capture `{request_hash[:12]}` attempt {attempt}.",
         *host_lines,
         "",
@@ -467,7 +473,9 @@ def report_parts(
 def comment_marker(body: str) -> str:
     first = body.splitlines()[0] if body else ""
     if not re.fullmatch(
-        r"<!-- fleet-perf-capture:[0-9a-f]+:attempt-[12]:part-[1-9][0-9]* -->", first
+        r"<!-- fleet-perf-capture:[0-9a-f]+:event-[0-9a-f]+:"
+        r"attempt-[12]:part-[1-9][0-9]* -->",
+        first,
     ):
         raise RequestError("capture comment has no valid idempotency marker")
     return first

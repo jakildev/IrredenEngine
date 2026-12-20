@@ -3975,12 +3975,14 @@ count_panes_reserved_for_other_roles() {
 }
 
 release_unlaunched_assignment() {
-    local target_arg="$1" pane_basename="$2" reason="$3"
+    local target_arg="$1" pane_basename="$2" reason="$3" keep_pinned="${4:-}"
     if [[ -n "$USAGE_RETEST_RECORD" ]]; then
         usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
             "$USAGE_RETEST_TOKEN" || true
     fi
-    if [[ -n "$ASSIGN_PINNED" ]]; then
+    if [[ -n "$ASSIGN_PINNED" && "$keep_pinned" == "keep-pinned" ]]; then
+        return
+    elif [[ -n "$ASSIGN_PINNED" ]]; then
         abandon_release "$target_arg" "$pane_basename" "$reason"
     elif [[ -n "$target_arg" ]]; then
         fleet_release_assignment "$target_arg" "$pane_basename"
@@ -4542,7 +4544,7 @@ dispatch_role() {
             ASSIGN_BLOCK_REASON="capture-admission-lock-held"
             assign_budget_hit=1
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "capture admission lock held before launch"
+                "capture admission lock held before launch" keep-pinned
             break
         fi
         local admission_token
@@ -4552,7 +4554,7 @@ dispatch_role() {
             ASSIGN_BLOCK_REASON="performance-capture-active"
             assign_budget_hit=1
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "performance capture won admission before launch"
+                "performance capture won admission before launch" keep-pinned
             break
         fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
@@ -4563,7 +4565,7 @@ dispatch_role() {
             ASSIGN_BLOCK_REASON="capture-admission-release-failed"
             assign_budget_hit=1
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "capture admission lock release failed before launch"
+                "capture admission lock release failed before launch" keep-pinned
             break
         }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then

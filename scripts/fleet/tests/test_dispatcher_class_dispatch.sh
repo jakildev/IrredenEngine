@@ -1241,4 +1241,23 @@ out=$(tick worker 1)
     || bad "published capture gate claimed, launched, or consumed the edge"
 rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
 
+echo "T40c: a capture lock race preserves a pinned resume"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+: > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"; : > "$FLEET_STATE_DIR/triggers/worker"
+write_slice worker "$OWNED_SLICE"
+printf '{"task":"#10","role":"worker"}\n' > "$FLEET_RESERVATIONS_DIR/pool-2.json"
+ADMISSION_LOCK="$FLEET_STATE_DIR/dispatch-admission.lock.d"
+bash -c 'source "$1"; fleet_pid_lock_acquire "$2" "$3"' \
+    capture-lock "$SCRIPT_DIR/fleet-common.sh" "$ADMISSION_LOCK" "$$"
+ADMISSION_TOKEN=$(cat "$ADMISSION_LOCK/token")
+out=$(STUB_RESERVATION_ROLE=worker tick worker 1)
+[[ -f "$FLEET_RESERVATIONS_DIR/pool-2.json" && ! -s "$SEND_LOG" ]] \
+    && ok "capture lock contention keeps the pinned session and sends no model" \
+    || bad "capture lock contention abandoned the pin or launched a model"
+assert_absent "$(cat "$FLEET_CLAIM_LOG")" "abandon" \
+    "a transient capture race does not abandon pinned work"
+bash -c 'source "$1"; fleet_pid_lock_release "$2" "$3"' \
+    capture-unlock "$SCRIPT_DIR/fleet-common.sh" "$ADMISSION_LOCK" "$ADMISSION_TOKEN"
+rm -f "$FLEET_RESERVATIONS_DIR/pool-2.json"
+
 summarize "fleet-dispatcher class-dispatch tests"
