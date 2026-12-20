@@ -349,7 +349,7 @@ GATED_AFFECTED = GOOD.replace(
     "### Affected files\n"
     "- `.claude/commands/role-worker.md` - one sentence\n"
     "- `.claude/agents/foo.md` - one sentence\n"
-    "- `.claude/skills/render-verify/SKILL.md` - one sentence\n"
+    "- `.claude/skills/foo/SKILL.md` - one sentence\n"
     "- `foo.cpp`")
 GATED_UNNORMALIZED = GOOD.replace(
     "### Affected files\n- foo.cpp",
@@ -634,7 +634,7 @@ case "$evidence_scope_out" in *"no tracked source"*) bad "plan title or workflow
 # the owner route and the partly-gated pointer) and never changes the exit code.
 "$LINT" 147 >/dev/null 2>&1; assert_exit $? 0 "gated Affected files -> exit 0 (warn only)"
 gated_out=$("$LINT" 147 2>&1 || true)
-for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/render-verify/SKILL.md; do
+for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/foo/SKILL.md; do
     case "$gated_out" in
         *"gated self-config $gated_path: no dispatched role may edit it"*) ok "gated-path warning names $gated_path";;
         *) bad "gated-path warning absent for $gated_path: [$gated_out]";;
