@@ -2741,7 +2741,7 @@ _cross_lane_precheck() {
 AMEND_HUMAN_FEEDBACK_LABELS="human:needs-fix human:blocker fleet:human-amending"
 AMEND_FLEET_FEEDBACK_LABELS="fleet:needs-fix fleet:has-nits fleet:design-unblocked"
 AMEND_ABSOLUTE_PARK_LABELS="human:wip fleet:gated"
-AMEND_SUPPRESSIBLE_PARK_LABELS="fleet:needs-opus-recheck fleet:design-blocked fleet:design-proposed fleet:awaiting-infra fleet:needs-human"
+AMEND_SUPPRESSIBLE_PARK_LABELS="fleet:needs-opus-recheck fleet:design-blocked fleet:design-proposed fleet:awaiting-infra fleet:needs-human fleet:needs-perf-capture"
 
 # _amend_live_feedback_gate <pr>
 #   Refuse a stale amend dispatch before it acquires the amend lock or mutates

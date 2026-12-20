@@ -265,18 +265,7 @@ parks every leased dispatch until quiet (exit 0 `QUIET=guarded` = covered, 75 = 
 measurement subtree and sub-sample Windows children stay outside it. The host kill switch over every guard is
 `ir-acquire --quiet-disable [reason]`; tuning: [`engine/tools/README.md`](../../engine/tools/README.md).
 
-An engine PR or issue can owe a no-model idle capture by carrying
-`fleet:needs-perf-capture` and one strict JSON `fleet-perf-capture` fence. The
-macOS `fleet-perf-capture` daemon accepts only its three registered `scripts/perf/`
-tools, verifies the live label was applied after the body revision and each
-declared commit is reachable from its declared engine ref, then waits for 15
-continuous agent-free minutes in the 00:00–07:00 window. A shared admission
-lock makes the capture record and dispatcher record mutually exclusive; the
-label independently parks every task, feedback, review, conflict, rebase, and
-merge lane. The tool keeps its native benchmark acquisition layer, every engine
-run records CPU and live-dispatch witnesses, and a disturbed attempt retries
-once at the next idle window. Only a clean, sanitized, fully posted report
-removes the label. This admission lane never enables the quiet guard.
+An engine PR or issue can owe a no-model macOS idle capture through `fleet:needs-perf-capture` and one authorized JSON `fleet-perf-capture` fence. The daemon waits for 15 agent-free minutes in the 00:00–07:00 window, admits only registered tools and reachable engine refs, and uses a shared lock to exclude dispatcher admission while the label parks every fleet lane. Tools keep their native benchmark acquisition and record per-run CPU/dispatch witnesses. One disturbed attempt retries; only a clean, sanitized, fully posted report removes the label. This lane never enables the quiet guard.
 
 ### Window mode
 

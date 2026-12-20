@@ -121,15 +121,8 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   parent cannot be repaired), **reconcile R12** (a PR's later red head), or **dispatcher** at
   the per-target cap. Keeps `human:approved`; ingest, both planning projections, `fleet-claim
   planning-claim`, and (on a PR) the merger's own skip sets skip it too.
-- `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR
-  whose body has one authorized `fleet-perf-capture` JSON fence. It is a hard
-  park across task, feedback, review/smoke, conflict, rebase, and merge lanes.
-  The no-model macOS capture daemon removes only this label after every report
-  part is visible and clean; an edited body requires label removal and
-  reapplication. Disturbance keeps it through one automatic idle-window retry.
-- `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references
-  #N, so the scope landed elsewhere. Set with a comment citing the PR;
-  ingest skips it; the human closes after verifying coverage.
+- `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
+- `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
 - `fleet:coding-improvement` — **anyone**, only for a validator-shaped
   improvement (a check, ratchet, lint, or test) with the incident that
   fired; prose-rule proposals are not filed (FLEET.md §"Improvement
