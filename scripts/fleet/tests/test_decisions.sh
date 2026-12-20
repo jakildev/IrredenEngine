@@ -59,7 +59,9 @@
 #     Update-branch advice, and BLOCKED with no carry adds none; a wrong-app,
 #     malformed or failed marker never substitutes, a partial source leaves
 #     the gate it lacks held, and the head's own completed run supersedes a
-#     carried one
+#     carried one; with every gate finished, a path-filtered workflow still
+#     running on the head is read from the old head, and is held when no head
+#     in the chain finished it
 #   - jobs GitHub never started: one uncounted repo line above the merge
 #     queue and no failed / later-failure / missing-run holds, read from every
 #     PR's runs (an unapproved PR's refused run included) whatever the order,
@@ -1096,7 +1098,10 @@ assert_eq "$stale_lines" "1" "only the head whose green predates master's failur
 # 6d.. (BLOCKED), 6e.. (UNKNOWN) and 6f.. (CLEAN) carry from 61..: the merge
 # box still holds the first two, the third reads as UNSTABLE does. 71.. walks
 # five markers (71 -> 72 -> 73 -> 74 -> 75 -> 61). 76.. is BLOCKED with runs
-# of its own and no marker. 77.. and 78.. name each other.
+# of its own and no marker. 77.. and 78.. name each other. 79.., 7a.. and 7b..
+# have finished both gates while path-filtered workflows still run: 79.. reads
+# engine-tests from 81.., 7a.. reads 82..'s engine-tests failure, and 7b.. also
+# runs perf-gate, which 81.. never finished. 7c.. is 79.. without a marker.
 
 python3 - "$TMP/api-carry.json" "$TMP/engine-prs-carry.json" << 'PYEOF'
 import json
@@ -1109,11 +1114,22 @@ PART_OLD, PART_NEW, FRESH, CHAIN, HOP = "68" * 20, "69" * 20, "6a" * 20, "6b" * 
 BLOCKED, UNKNOWN, CLEAN = "6d" * 20, "6e" * 20, "6f" * 20
 LONG = [f"{n}" * 20 for n in range(71, 76)]
 OWN_BLOCKED, LOOP_A, LOOP_B = "76" * 20, "77" * 20, "78" * 20
+LATE, LATE_RED, LATE_UNREAD, LATE_BARE = "79" * 20, "7a" * 20, "7b" * 20, "7c" * 20
+LATE_OLD, LATE_RED_OLD = "81" * 20, "82" * 20
+filtered = "on:\n  pull_request:\n    paths:\n      - 'engine/**'\n"
 
 
 def run(i, name, conclusion):
     return {"id": i, "path": f".github/workflows/{name}", "status": "completed",
             "conclusion": conclusion, "created_at": "2026-03-01T00:00:00Z"}
+
+
+def running(i, name):
+    return {**run(i, name, None), "status": "in_progress"}
+
+
+def own_gates(i):
+    return [run(i, "comment-refs.yml", "success"), run(i + 1, "instruction-size.yml", "success")]
 
 
 def marker(source, app=15368, conclusion="success", run_id=7000):
@@ -1122,8 +1138,10 @@ def marker(source, app=15368, conclusion="success", run_id=7000):
 
 
 spec = {
-    "workflows": {"comment-refs.yml": unfiltered, "instruction-size.yml": unfiltered},
-    "master": {"comment-refs.yml": "success", "instruction-size.yml": "success"},
+    "workflows": {"comment-refs.yml": unfiltered, "instruction-size.yml": unfiltered,
+                  "engine-tests.yml": filtered, "perf-gate.yml": filtered},
+    "master": {"comment-refs.yml": "success", "instruction-size.yml": "success",
+               "engine-tests.yml": "success"},
     "runs": {
         OLD: [run(61, "comment-refs.yml", "success"), run(62, "instruction-size.yml", "success")],
         FAIL_OLD: [run(63, "comment-refs.yml", "failure"),
@@ -1132,6 +1150,14 @@ spec = {
         FRESH: [run(69, "instruction-size.yml", "failure")],
         OWN_BLOCKED: [run(76, "comment-refs.yml", "success"),
                       run(77, "instruction-size.yml", "success")],
+        LATE_OLD: own_gates(810) + [run(812, "engine-tests.yml", "success"),
+                                    running(813, "perf-gate.yml")],
+        LATE_RED_OLD: own_gates(820) + [run(822, "engine-tests.yml", "failure")],
+        LATE: own_gates(790) + [running(792, "engine-tests.yml")],
+        LATE_RED: own_gates(794) + [running(796, "engine-tests.yml")],
+        LATE_UNREAD: own_gates(800) + [running(802, "engine-tests.yml"),
+                                       running(803, "perf-gate.yml")],
+        LATE_BARE: own_gates(805) + [running(807, "engine-tests.yml")],
     },
     "carry_checks": {
         NEW: [{"id": 6999, "name": "restack-carry", "app": {"id": 15368}, "status": "completed",
@@ -1151,13 +1177,18 @@ spec = {
         **{head: marker(source) for head, source in zip(LONG, [*LONG[1:], OLD])},
         LOOP_A: marker(LOOP_B),
         LOOP_B: marker(LOOP_A),
+        LATE: marker(LATE_OLD),
+        LATE_RED: marker(LATE_RED_OLD),
+        LATE_UNREAD: marker(LATE_OLD),
     },
 }
 titles = {NEW: "carried green", FAIL_NEW: "carried red", WRONG_APP: "wrong-app marker",
           MALFORMED: "malformed marker", MARKER_FAILED: "failed marker",
           PART_NEW: "partial carry", FRESH: "fresh run wins", CHAIN: "two-hop carry",
           BLOCKED: "blocked carry", UNKNOWN: "unknown carry", CLEAN: "clean carry",
-          LONG[0]: "five-hop carry", OWN_BLOCKED: "blocked own runs", LOOP_A: "marker cycle"}
+          LONG[0]: "five-hop carry", OWN_BLOCKED: "blocked own runs", LOOP_A: "marker cycle",
+          LATE: "late filtered run", LATE_RED: "late filtered red",
+          LATE_UNREAD: "late filtered unread", LATE_BARE: "late filtered no marker"}
 states = {BLOCKED: "BLOCKED", UNKNOWN: "UNKNOWN", CLEAN: "CLEAN", OWN_BLOCKED: "BLOCKED",
           LOOP_A: "CLEAN"}
 prs = [{"number": 750 + i, "title": f"engine: {title}", "url": "u", "headRefOid": sha,
@@ -1227,8 +1258,21 @@ assert_contains "$out" \
     "hold: .github/workflows/comment-refs.yml has no completed run on head 777777777 — Update branch to trigger it" \
     "a cycle of markers carries nothing"
 unstable_lines=$(grep -c "mergeStateStatus UNSTABLE" "$TMP/out.txt")
-assert_eq "$unstable_lines" "3" \
-    "a carry note accounts for UNSTABLE; only the three untrusted-marker heads keep the unread hold"
+assert_eq "$unstable_lines" "4" \
+    "a carry note accounts for UNSTABLE; only the four heads without a trusted marker keep the unread hold"
+assert_contains "$out" \
+    "note: 1 workflow reading(s) carried from 818181818: a restack-carry check on head 797979797" \
+    "with every gate finished, a filtered workflow still running is read from the old head"
+assert_absent "$out" "still running on head 797979797" \
+    "a running workflow the old head finished is not held"
+assert_contains "$out" \
+    "hold: .github/workflows/engine-tests.yml failed on head 7a7a7a7a7 (carried from 828282828) (master: success)" \
+    "a filtered workflow's old-head failure is carried as a failure"
+assert_contains "$out" \
+    "hold: .github/workflows/perf-gate.yml is still running on head 7b7b7b7b7 and no carried head finished it — nothing to trigger" \
+    "a running workflow no carried head finished keeps a hold beside the carry note"
+assert_absent "$out" "a restack-carry check on head 7c7c7c7c7" \
+    "a running workflow without a marker is not carried"
 
 # --- master's reading steps over skipped-job greens -------------------------
 #
