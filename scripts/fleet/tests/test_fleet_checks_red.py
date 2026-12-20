@@ -201,6 +201,13 @@ class Waiting(unittest.TestCase):
             with self.subTest(mergeable=mergeable):
                 self.assert_waits([subject.APPROVED], "not mergeable", mergeable=mergeable)
 
+    def test_an_interrupted_review_is_not_a_candidate(self):
+        record = {"number": 1, "labels": ["fleet:approved"], "checks": "red", "headRefOid": H1,
+                  "baseRefName": "master"}
+        self.assertIsNotNone(subject.cached_candidate(record))
+        record["pending_fleet_review"] = {"head": H1}
+        self.assertIsNone(subject.cached_candidate(record))
+
     def test_a_head_with_only_a_running_check_is_left_alone(self):
         unread_checks = {"labels": [subject.APPROVED], "checks": "unread"}
         self.assertIsNone(subject.cached_candidate(unread_checks))

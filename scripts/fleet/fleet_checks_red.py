@@ -57,6 +57,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
+import fleet_review_replay  # noqa: E402
+import fleet_review_transaction  # noqa: E402
 from fleet_checks_aggregate import CONTEXT as AGGREGATE_CONTEXT  # noqa: E402
 from fleet_gate_reader import (  # noqa: E402
     CLAIM_PREFIXES,
@@ -250,6 +252,8 @@ def cached_candidate(record, live_labels=None, master_red=frozenset()):
     """Why a cached PR record is worth a live read, or None. The reconcile
     pass's own PR list supplies fresher labels when it has them. The cache
     carries no per-check names, so the live rollup decides."""
+    if fleet_review_replay.transaction_pending(record):
+        return None
     labels = live_labels if live_labels is not None else label_names(record)
     red = record.get("checks") == "red" and not record.get("not_started")
     if APPROVED in labels and red:
@@ -518,7 +522,10 @@ def master_context(repo):
 
 
 def confirm(repo, number, sig_json):
-    """Exit 0 when the live labels, head and rollup still give `sig_json`."""
+    """Exit 0 when the live labels, head and rollup still give `sig_json` and
+    no interrupted review transaction stands on the head. The snapshot that
+    nominated the PR can predate the transaction, so this reads it live; a
+    read that fails refuses."""
     try:
         expected = json.loads(sig_json)
     except ValueError:
@@ -529,7 +536,12 @@ def confirm(repo, number, sig_json):
     live = live_read(repo, number)
     if live is None:
         return 1
-    return 0 if signature(live, *context) == expected else 1
+    if signature(live, *context) != expected:
+        return 1
+    try:
+        return 1 if fleet_review_transaction.live_pending(repo, number) else 0
+    except fleet_review_transaction.Stop:
+        return 1
 
 
 def _run_lines(runs):

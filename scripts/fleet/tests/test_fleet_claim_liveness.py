@@ -1,6 +1,5 @@
 """Table tests for fleet_claim_liveness.verdict — the one keep/reap predicate
-every sweep of a fleet:amending-*, fleet:claim-*, or fleet:planning-* label
-consults.
+every sweep of a fleet:<kind>-<host>-<agent> claim label consults.
 
 Every arm is driven from temp directories and an injected ``now``, so no case
 depends on the wall clock or the live ~/.fleet. Each keep case is paired with
@@ -48,8 +47,10 @@ class _Fixture:
     def current(self, agent, dispatch_id):
         (self.root / "state" / "dispatch-current" / agent).write_text(dispatch_id + "\n")
 
-    def dispatch(self, pane, agent, target):
-        rec = {"role": "worker", "pane": pane, "target": target, "agent": agent}
+    def dispatch(self, pane, agent, target, role="worker"):
+        rec = {"role": role, "pane": pane, "agent": agent}
+        if target:
+            rec["target"] = target
         (self.root / "state" / "dispatch" / f"pane-{pane}.json").write_text(json.dumps(rec))
 
     def reserve(self, agent, task_id):
@@ -67,6 +68,12 @@ class _Fixture:
         (Path(self.dirs["amend_snapshots"]) / f"{pr}.json").write_text(json.dumps(
             {"pr": pr, "agent": agent, "dispatch_id": dispatch_id, "acquired_epoch": epoch}))
 
+    def steward_stamp(self, number, agent, dispatch_id, ns="engine", override=None):
+        rec = {"umbrella": number, "repo": ns, "agent": agent,
+               "dispatch_id": dispatch_id, **(override or {})}
+        Path(lv.steward_stamp_path(self.dirs["claims"], agent, ns, number)).write_text(
+            json.dumps(rec))
+
     def verdict(self, label, number, ns="engine", ttl=TTL, host=HOST):
         return lv.verdict(label, ns, number, this_host=host, ttl=ttl, now=NOW,
                           dirs=self.dirs)
@@ -79,9 +86,12 @@ class ParseLabel(unittest.TestCase):
                          ("amending", "windows", "opus-worker-2"))
         self.assertEqual(lv.parse_claim_label("fleet:planning-linux-opus-worker-3"),
                          ("planning", "linux", "opus-worker-3"))
+        for kind in ("reviewing", "resolving", "stewarding"):
+            self.assertEqual(lv.parse_claim_label(f"fleet:{kind}-mac-pool-1"),
+                             (kind, "mac", "pool-1"))
 
     def test_rejects_other_prefixes_and_unknown_hosts(self):
-        for label in ("fleet:reviewing-mac-pool-1", "fleet:claim-bsd-pool-1",
+        for label in ("fleet:approved", "fleet:claim-bsd-pool-1",
                       "fleet:claim-mac-", "fleet:sweep-cooldown"):
             self.assertIsNone(lv.parse_claim_label(label), label)
 
@@ -244,6 +254,134 @@ class PlanningVerdicts(unittest.TestCase):
         self.fx.claim_lock("500", "pool-9", "D1")
         code, detail = self.fx.verdict("fleet:planning-mac-pool-9", 500)
         self.assertEqual((code, detail["arm"]), (lv.CANNOT_VOUCH, "no-dispatch"))
+
+
+class ReviewAndResolveVerdicts(unittest.TestCase):
+    """fleet:reviewing-* and fleet:resolving-*: the exact dispatch record only."""
+
+    VOUCHERS = {"reviewing": ("review", "smoke", "planreview", "verdict-replay"),
+                "resolving": ("conflict",)}
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fx = _Fixture(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_each_holding_dispatch_kind_vouches_in_both_repos(self):
+        for lane, kinds in self.VOUCHERS.items():
+            for kind in kinds:
+                for ns in ("engine", "game"):
+                    target = f"{kind}:{ns}:500"
+                    with self.subTest(lane=lane, target=target):
+                        self.fx.dispatch(2, "pool-9", target)
+                        code, detail = self.fx.verdict(f"fleet:{lane}-mac-pool-9", 500, ns=ns)
+                        self.assertEqual((code, detail["arm"], detail["target"]),
+                                         (lv.LIVE, "dispatch", target))
+
+    def test_wrong_kind_item_repo_or_agent_cannot_vouch(self):
+        wrong = {"reviewing": ("conflict:engine:500", "feedback:engine:500"),
+                 "resolving": ("review:engine:500", "feedback:engine:500")}
+        for lane, kinds in self.VOUCHERS.items():
+            records = [("pool-9", t) for t in wrong[lane]]
+            records += [("pool-9", f"{kinds[0]}:engine:501"), ("pool-9", f"{kinds[0]}:game:500"),
+                        ("pool-8", f"{kinds[0]}:engine:500")]
+            for agent, target in records:
+                with self.subTest(lane=lane, agent=agent, target=target):
+                    self.fx.dispatch(2, agent, target)
+                    code, detail = self.fx.verdict(f"fleet:{lane}-mac-pool-9", 500)
+                    self.assertEqual((code, detail["arm"]), (lv.CANNOT_VOUCH, "no-dispatch"))
+
+    def test_heartbeat_marker_and_pin_never_vouch(self):
+        self.fx.heartbeat("pool-9", 5)
+        self.fx.current("pool-9", "D1")
+        self.fx.reserve("pool-9", 500)
+        pins = self.fx.root / "state" / "abandon-pin"
+        pins.mkdir()
+        for lane, kinds in self.VOUCHERS.items():
+            (Path(self.fx.dirs["claims"]) / f"_prlabel-{lane}-pool-9").write_text("500\n")
+            (pins / "pool-9").write_text(f"{kinds[0]}:engine:500\n{NOW}\nworker\n")
+            self.assertEqual(self.fx.verdict(f"fleet:{lane}-mac-pool-9", 500)[0],
+                             lv.CANNOT_VOUCH, lane)
+
+    def test_another_hosts_label_is_not_judged(self):
+        self.fx.dispatch(2, "pool-9", "review:engine:500")
+        self.fx.dispatch(3, "pool-9", "conflict:engine:500")
+        for lane in self.VOUCHERS:
+            code, detail = self.fx.verdict(f"fleet:{lane}-windows-pool-9", 500)
+            self.assertEqual((code, detail["arm"]), (lv.CANNOT_VOUCH, "cross-host"))
+
+
+class StewardVerdicts(unittest.TestCase):
+    """fleet:stewarding-*: the claim's stamp, the pane's current id and a live
+    record in a steward-claiming role must all agree."""
+
+    LABEL = "fleet:stewarding-mac-pool-9"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fx = _Fixture(self._tmp.name)
+        self.fx.steward_stamp(70, "pool-9", "D1")
+        self.fx.current("pool-9", "D1")
+        self.fx.dispatch(2, "pool-9", "", role="epic-steward")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def assert_dead(self, arm, number=70, ns="engine", label=LABEL):
+        code, detail = self.fx.verdict(label, number, ns=ns)
+        self.assertEqual((code, detail["arm"]), (lv.CANNOT_VOUCH, arm))
+
+    def test_matching_stamp_id_and_record_is_live(self):
+        code, detail = self.fx.verdict(self.LABEL, 70)
+        self.assertEqual((code, detail["arm"]), (lv.LIVE, "steward-dispatch"))
+
+    def test_a_design_answerer_holding_the_umbrella_is_live(self):
+        self.fx.dispatch(2, "pool-9", "", role="design-answerer")
+        self.assertEqual(self.fx.verdict(self.LABEL, 70)[0], lv.LIVE)
+
+    def test_one_pass_holds_two_umbrellas(self):
+        self.fx.steward_stamp(45, "pool-9", "D1", ns="game")
+        self.assertEqual(self.fx.verdict(self.LABEL, 45, ns="game")[0], lv.LIVE)
+        self.assertEqual(self.fx.verdict(self.LABEL, 70)[0], lv.LIVE)
+
+    def test_a_later_steward_pass_in_the_pane_does_not_vouch(self):
+        self.fx.current("pool-9", "D2")
+        self.assert_dead("identity-mismatch")
+
+    def test_no_current_id_does_not_vouch(self):
+        (self.fx.root / "state" / "dispatch-current" / "pool-9").unlink()
+        self.assert_dead("identity-mismatch")
+
+    def test_an_ended_dispatch_does_not_vouch(self):
+        (self.fx.root / "state" / "dispatch" / "pane-2.json").unlink()
+        self.fx.heartbeat("pool-9", 5)
+        self.assert_dead("no-dispatch")
+
+    def test_a_record_in_another_role_or_for_another_agent_does_not_vouch(self):
+        self.fx.dispatch(2, "pool-9", "task:engine:70", role="worker")
+        self.fx.dispatch(3, "pool-8", "", role="epic-steward")
+        self.assert_dead("no-dispatch")
+
+    def test_another_item_repo_or_host_does_not_vouch(self):
+        self.assert_dead("no-stamp", number=71)
+        self.assert_dead("no-stamp", ns="game")
+        self.assert_dead("cross-host", label="fleet:stewarding-linux-pool-9")
+
+    def test_a_malformed_or_missing_stamp_does_not_vouch(self):
+        path = Path(lv.steward_stamp_path(self.fx.dirs["claims"], "pool-9", "engine", 70))
+        for override in ({"dispatch_id": ""}, {"dispatch_id": None}, {"umbrella": 71},
+                         {"repo": "game"}, {"agent": "pool-8"}):
+            with self.subTest(override=override):
+                self.fx.steward_stamp(70, "pool-9", "D1", override=override)
+                self.assert_dead("no-stamp")
+        for text in ("", "70\n", "[]", '{"umbrella":70'):
+            with self.subTest(text=text):
+                path.write_text(text)
+                self.assert_dead("no-stamp")
+        path.unlink()
+        self.assert_dead("no-stamp")
 
 
 class AmendingVerdicts(unittest.TestCase):

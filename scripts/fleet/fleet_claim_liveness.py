@@ -1,9 +1,9 @@
 """fleet_claim_liveness.py — keep/reap verdict for the owner of a claim label.
 
-Every sweep that removes a ``fleet:amending-<host>-<agent>``,
-``fleet:claim-<host>-<agent>``, or ``fleet:planning-<host>-<agent>`` label
-asks this one predicate whether the owner is still working: ``fleet-claim
-cleanup --gh`` (PR-label, issue-claim, and planning passes),
+Every sweep that removes a ``fleet:<kind>-<host>-<agent>`` label, for the six
+kinds in ``_DISPATCH_KINDS`` and ``stewarding``, asks this one predicate
+whether the owner is still working: ``fleet-claim cleanup --gh`` (PR-label,
+issue-claim, steward, and planning passes),
 ``_acquire_label_on``'s force-sweep, and ``reconcile`` R1. Bash reaches it
 through the CLI arm (``verdict``); reconcile's heredoc imports it.
 
@@ -15,7 +15,7 @@ Verdicts are data, not errors:
                      the caller may apply its short orphan grace.
 
 Every input is host-local — heartbeats, dispatch records, reservations, the
-amend snapshot, the FS claim lock — so a label naming another host is always
+amend snapshot, the FS claim lock, the steward stamp — so a label naming another host is always
 ``CANNOT VOUCH``: only the owning host can judge its own claims. A pane's
 branch or HEAD is never an input; a detached worktree is judged exactly like
 one on a feature branch.
@@ -28,8 +28,16 @@ Arms, first match wins:
   (iii) a live dispatch record names this owner and item
         (``task|stack:<ns>:<N>`` for a claim,
         ``feedback:<ns>:<N>`` for an amend,
-        ``plan:<ns>:<N>`` for planning)                      → 0
-  (iii-p) planning without that exact dispatch record         → 1
+        ``plan:<ns>:<N>`` for planning,
+        ``conflict:<ns>:<N>`` for resolving,
+        ``review|smoke|planreview|verdict-replay:<ns>:<N>``
+        for reviewing)                                       → 0
+  (iii-p) planning, reviewing or resolving without that exact
+        dispatch record                                      → 1
+  (iii-s) stewarding: the claim's stamp names this umbrella and
+        a dispatch id that is still the pane's current one, and
+        a live record puts the owner in a steward-claiming role → 0,
+        otherwise                                            → 1
   (iii′) the owner's abandon pin names this item: the dispatcher
         holds the pane for one resume of it                  → 0
   (iv)  amending: the stamped dispatch id has been superseded
@@ -47,6 +55,11 @@ worktree reservation names this item — a reserved pane is dispatched only
 into the worker lane, to resume that item. The pre-claim sentinel is a
 stamped id that matches no dispatch, so past its grace it needs the dispatch
 record, a reservation, or the pane's current id being absent.
+
+A steward dispatch carries no target, so the record alone cannot tie it to an
+umbrella: the stamp ``steward-claim`` writes does. The id comparison is what
+keeps a later steward pass in the same pane from vouching for an umbrella an
+earlier pass left claimed.
 
 A superseded id is proof of death only for an amend: a task claim legitimately
 outlives its first dispatch (abandon retry, reservation resume), so arm (iv)
@@ -72,16 +85,24 @@ _DISPATCH_KINDS = {
     "claim": ("task", "stack"),
     "amending": ("feedback",),
     "planning": ("plan",),
+    "reviewing": ("review", "smoke", "planreview", "verdict-replay"),
+    "resolving": ("conflict",),
 }
+# Kinds nothing but the exact dispatch record vouches for.
+_DISPATCH_ONLY = frozenset({"planning", "reviewing", "resolving"})
 
-_TARGET_RE = re.compile(r"^([a-z]+):([a-z]+):(\d+)(?::|$)")
+# The roles that take a steward-claim: the steward on its umbrellas, the design
+# answerer on the umbrella whose proposal it answers.
+STEWARD_CLAIM_ROLES = frozenset({"epic-steward", "design-answerer"})
+
+_TARGET_RE = re.compile(r"^([a-z-]+):([a-z]+):(\d+)(?::|$)")
 
 
 def parse_claim_label(label):
     """``(kind, host, agent)`` for a claim label understood by this
     predicate, else None. The host is one of HOSTS; the agent is everything
     after it and may itself contain dashes."""
-    for kind in ("amending", "claim", "planning"):
+    for kind in (*_DISPATCH_KINDS, "stewarding"):
         prefix = f"fleet:{kind}-"
         if not label.startswith(prefix):
             continue
@@ -122,19 +143,25 @@ def _mtime(path):
         return 0
 
 
-def live_dispatch_target(dispatch_dir, agent, kinds, ns, number):
-    """The target of a live dispatch record owned by ``agent`` that names this
-    item, or "". A record exists only while its pane is occupied."""
+def _dispatch_records(dispatch_dir, agent):
+    """Every live dispatch record owned by ``agent``. A record exists only
+    while its pane is occupied."""
     try:
         names = sorted(os.listdir(dispatch_dir))
     except OSError:
-        return ""
+        return
     for name in names:
         if not name.endswith(".json"):
             continue
         rec = _read_json(os.path.join(dispatch_dir, name))
-        if (rec.get("agent") or "") != agent:
-            continue
+        if (rec.get("agent") or "") == agent:
+            yield rec
+
+
+def live_dispatch_target(dispatch_dir, agent, kinds, ns, number):
+    """The target of a live dispatch record owned by ``agent`` that names this
+    item, or ""."""
+    for rec in _dispatch_records(dispatch_dir, agent):
         target = rec.get("target") or ""
         if _target_names_item(target, kinds, ns, number):
             return target
@@ -144,6 +171,31 @@ def live_dispatch_target(dispatch_dir, agent, kinds, ns, number):
 def _target_names_item(target, kinds, ns, number):
     m = _TARGET_RE.match(target)
     return bool(m and m.group(1) in kinds and m.group(2) == ns and int(m.group(3)) == number)
+
+
+def steward_stamp_path(claims_dir, agent, ns, number):
+    """keep in sync with fleet-claim's _steward_stamp_path"""
+    return os.path.join(claims_dir, f"_steward-{ns}-{number}-{agent}.json")
+
+
+def _steward_verdict(agent, ns, number, dirs):
+    stamp = _read_json(steward_stamp_path(dirs["claims"], agent, ns, number))
+    stamped = stamp.get("dispatch_id")
+    if (stamp.get("agent") != agent or stamp.get("repo") != ns
+            or stamp.get("umbrella") != number
+            or not isinstance(stamped, str) or not stamped):
+        return CANNOT_VOUCH, {"arm": "no-stamp", "agent": agent}
+    if _current_dispatch(dirs, agent) != stamped:
+        return CANNOT_VOUCH, {"arm": "identity-mismatch", "agent": agent}
+    for rec in _dispatch_records(os.path.join(dirs["state"], "dispatch"), agent):
+        if rec.get("role") in STEWARD_CLAIM_ROLES:
+            return LIVE, {"arm": "steward-dispatch", "agent": agent}
+    return CANNOT_VOUCH, {"arm": "no-dispatch", "agent": agent}
+
+
+def _current_dispatch(dirs, agent):
+    text = _read_text(os.path.join(dirs["state"], "dispatch-current", agent))
+    return text.splitlines()[0].strip() if text else ""
 
 
 def _stamped_identity(kind, agent, ns, number, dirs):
@@ -196,6 +248,8 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
     if host != this_host:
         return CANNOT_VOUCH, {"arm": "cross-host", "host": host}
     number = int(number)
+    if kind == "stewarding":
+        return _steward_verdict(agent, ns, number, dirs)
 
     stamped = ""
     if kind == "amending":
@@ -208,7 +262,7 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
                                   agent, _DISPATCH_KINDS[kind], ns, number)
     if target:
         return LIVE, {"arm": "dispatch", "target": target, "agent": agent}
-    if kind == "planning":
+    if kind in _DISPATCH_ONLY:
         return CANNOT_VOUCH, {"arm": "no-dispatch", "agent": agent}
 
     if kind == "claim":
@@ -217,8 +271,7 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
     if target:
         return LIVE, {"arm": "abandon-pin", "target": target, "agent": agent}
 
-    current = _read_text(os.path.join(dirs["state"], "dispatch-current", agent))
-    current = current.splitlines()[0].strip() if current else ""
+    current = _current_dispatch(dirs, agent)
     if (kind == "amending" and stamped and stamped != preclaim_id
             and current and current != stamped):
         return DEAD, {"arm": "superseded", "owner_dispatch": stamped,

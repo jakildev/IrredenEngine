@@ -119,6 +119,10 @@ def api(path):
         fail("gh: Bad Gateway (HTTP 502)")
     if path == SLUG:
         return {"default_branch": "master"}
+    match = re.match(SLUG + r"/pulls/(\d+)$", path)
+    if match:
+        read = live(match.group(1), advance=False)
+        return {"head": {"sha": read["headRefOid"]}, "labels": read["labels"]}
     match = re.match(SLUG + r"/actions/runs\?head_sha=(\w+)&per_page=100$", path)
     if match:
         return {"workflow_runs": head_runs(match.group(1))}
@@ -190,6 +194,11 @@ elif argv[:1] == ["api"] and "/comments?per_page=100" in argv[1] and "--slurp" i
         fail("gh: Bad Gateway (HTTP 502)")
     n = argv[1].split("/issues/")[1].split("/")[0]
     print(json.dumps([load("comments.json", {}).get(n, [])]))
+elif len(argv) == 3 and argv[2] == "--paginate" and re.match(
+        SLUG + r"/pulls/\d+/reviews\?per_page=100$", argv[1]):
+    if flag_file("reviews-fail"):
+        fail("gh: Bad Gateway (HTTP 502)")
+    print(json.dumps(load("reviews.json", [])))
 elif argv[:2] == ["api", "--paginate"] and "labels=fleet:state-drift" in argv[2]:
     pass  # no open drift tracker
 elif argv[:1] == ["repo"]:

@@ -119,6 +119,21 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(verdict, fc.VERDICT_ABANDONED)
         self.assertIn(LABEL, detail)
 
+    def test_this_panes_unpublished_review_is_a_handoff(self):
+        pending = {"host": "mac", "agent": "pool-3", "edge": "verdict-approve",
+                   "phase": "edge-proven", "head": "a" * 40, "dispatch": "d1"}
+        for labels in ([LABEL], []):
+            verdict, detail = fc.assess(LABEL, labels, [], HOST_AGENT, DISPATCHED, timeline=[],
+                                        pending_review=pending)
+            self.assertEqual(verdict, fc.VERDICT_HANDOFF)
+            self.assertIn("verdict-approve edge-proven", detail)
+        declined = [comment("declined: worker/opus @mac-pool-3 no")]
+        self.assertEqual(fc.assess(LABEL, [LABEL], declined, HOST_AGENT, DISPATCHED,
+                                   pending_review=pending)[0], fc.VERDICT_DECLINED)
+        for other in (None, {**pending, "agent": "pool-4"}, {**pending, "host": "linux"}):
+            self.assertEqual(fc.assess(LABEL, [LABEL], [], HOST_AGENT, DISPATCHED,
+                                       pending_review=other)[0], fc.VERDICT_ABANDONED)
+
     def test_decline_wins_over_the_standing_label(self):
         verdict, detail = fc.assess(
             LABEL, [LABEL], [comment("declined: worker/opus @mac-pool-3 needs mac")],

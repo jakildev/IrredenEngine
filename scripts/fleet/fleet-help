@@ -560,7 +560,17 @@ Meta / housekeeping
                                  apply a named label transition atomically/
                                  idempotently, from the edge table in
                                  docs/agents/fleet-state-machine.json
+  fleet-review-verdict --submit <verdict-transition> <pr> --head <oid> --body-file <f> --agent <name> [--repo …]
+                                 publish a dispatched review and its verdict
+                                 edge as one transaction: claim, pending
+                                 review, edge, proof, submit. Rerun it after
+                                 exit 1: it resumes, never duplicates
+  fleet-review-verdict --replay <pr> --agent <name> [--repo …]
+                                 finish or withdraw an interrupted --submit
+                                 (no label write), or apply the edge a review
+                                 posted without one names
   fleet-review-verdict <verdict-transition> <pr> [--agent <name>] [--repo …] [--dry-run]
+                                 label-only form (smoke, interactive): a
                                  guard in front of fleet-transition for the
                                  reviewer verdict lane: with --agent, refuses
                                  to apply a verdict unless this agent holds the

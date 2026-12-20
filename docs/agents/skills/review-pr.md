@@ -173,16 +173,20 @@ when there is no grader, no `Closes #N`, or no planned criteria.
 
 ### 5. Post the review
 
-Post and label as one indivisible action: the review comment, then the
-verdict label as the very next bash call. Write the body to
+Post and label as one indivisible action. Write the body to
 `.review-body.md` in the worktree root (gitignored; not `/tmp/`). A
 dispatched iteration starts without one — `fleet-dispatch-wrap` removes
 stale scratch bodies before a fresh launch; in an interactive session
-overwrite any previous one rather than `rm -f`-ing it first. Then:
+overwrite any previous one rather than `rm -f`-ing it first. With
+`FLEET_DISPATCH_ID` set, one command publishes the body and the verdict
+(step 5b names `<edge>`; `--head` is the `headRefOid` you reviewed):
 
 ```bash
-gh pr review <N> --comment --body-file .review-body.md
+fleet-review-verdict --submit <edge> <N> --head <oid> --body-file .review-body.md --agent <worktree-basename>
 ```
+
+An interactive human runs `gh pr review <N> --comment --body-file
+.review-body.md`, then step 5b's label-only call.
 
 Never `--body "$(cat <<'EOF'…)"` or any `$(...)` (the security gate trips
 on backticks). Never `--approve` / `--request-changes` — every fleet agent
@@ -233,8 +237,8 @@ criterion that is met, no account of how the review went. An approve with
 no findings is the verdict, its sentence, the acceptance count and
 `### Checked` — about ten lines.
 The `fleet-review` marker is written only when `FLEET_DISPATCH_ID` is set
-(a dispatched fleet reviewer); an interactive human drops it. It lets the
-verdict wrapper recognise this dispatch's own review after a swept claim.
+(a dispatched fleet reviewer); an interactive human drops it. `--submit`
+refuses a body without it.
 
 **The bright line:** a Nit is truly optional. Anything phrased "must
 resolve before merge", "the comment and code must agree", "needs to be
@@ -245,11 +249,13 @@ blocking by definition.
 
 ### 5b. Set the verdict label
 
-Immediately after `gh pr review`, apply the named edge with
-`fleet-review-verdict` (the wrapper lists the commands). Fleet reviewers
-pass `--agent <worktree-basename>`; an interactive human omits it. The tool
-verifies the reviewing claim and a review pinned to the current head, then
-delegates the swap to `fleet-transition`. A PR carries exactly one of
+The edges are `verdict-approve`, `verdict-approve-nits` (a non-empty
+`### Nits`), `verdict-needs-fix`, and `verdict-needs-opus-recheck` (sonnet
+class, approve pending an Opus recheck). `--submit` already applied yours;
+do not apply it again. An interactive human runs `fleet-review-verdict <edge>
+<N>` right after `gh pr review`, without `--agent`: the tool verifies a
+review pinned to the current head, then delegates the swap to
+`fleet-transition`. A PR carries exactly one of
 `fleet:approved` / `fleet:needs-fix`; `fleet:has-nits`
 rides on top of `fleet:approved` and covers only `### Nits` (amend-worthy)
 — `### Nits (follow-up)` sets no label and rides the author's next PR

@@ -624,7 +624,9 @@ ensure_scratch() {
 # Live re-verify immediately before a force-push: the slice is one scout
 # tick old, and labels/state can change in that window (approval revoked,
 # fleet:wip added, PR closed). Refuses unless the PR is still OPEN, still
-# based where we rebased onto, and still skip-label-free.
+# based where we rebased onto, and still skip-label-free. The `all` scope, for
+# a push that only refreshes checks, also leaves alone a head under review: one
+# with a claim, or one an interrupted review is pinned to.
 preflight_pr() {
     local repo_slug="$1" pr="$2" expected_base="$3" claim_scope="${4:-shared}"
     local tsv state base labels
@@ -639,9 +641,12 @@ preflight_pr() {
     if printf '%s' "$labels" | grep -qE "$SKIP_LABEL_RE"; then
         return 1
     fi
-    if [[ "$claim_scope" == "all" ]] \
-            && printf '%s' "$labels" | grep -qE '(^|,)fleet:(resolving|reviewing)-'; then
-        return 1
+    if [[ "$claim_scope" == "all" ]]; then
+        if printf '%s' "$labels" | grep -qE '(^|,)fleet:(resolving|reviewing)-'; then
+            return 1
+        fi
+        [[ "$(python3 "$FLEET_LIB_DIR/fleet_review_transaction.py" pending \
+            --repo "$repo_slug" --pr "$pr" 2>/dev/null | tr -d '\r')" == null ]] || return 1
     fi
     return 0
 }

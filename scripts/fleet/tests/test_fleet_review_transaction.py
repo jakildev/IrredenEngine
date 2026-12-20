@@ -1,0 +1,394 @@
+"""Tests for fleet_review_transaction.py against a stateful fake GitHub.
+
+Every arm asserts what the PR carries afterwards: reviews, labels, and the
+writes made. The edge itself is applied by a stand-in for fleet-transition
+that edits the fake's labels from the same state-machine file.
+"""
+import argparse
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+if not (HERE.parent / "fleet_review_transaction.py").exists():
+    print("SKIP: fleet_review_transaction.py missing", file=sys.stderr)
+    sys.exit(3)
+
+import fake_review_github as fake  # noqa: E402
+import fleet_review_replay as replay  # noqa: E402
+import fleet_review_transaction as tx  # noqa: E402
+
+HEAD, NEXT_HEAD = "a" * 40, "b" * 40
+CLAIM = "fleet:reviewing-mac-pool-1"
+EDGE = "verdict-needs-fix"
+TEXT = ("## Review\n\n**Verdict:** needs-fix\n\nBroken.\n\n"
+        "<!-- fleet-review dispatch=d1 agent=pool-1 -->\nReviewed by Claude")
+
+
+class Died(BaseException):
+    """The pane's process ending at this point."""
+
+
+class TransactionCase(unittest.TestCase):
+    def setUp(self):
+        self.state = fake.new_state(
+            head=HEAD, labels=["fleet:changes-made", "fleet:needs-opus-recheck", CLAIM])
+        for name in ("fleet:changes-made", "fleet:needs-opus-recheck"):
+            self.state["events"].append({"id": len(self.state["events"]) + 1, "event": "labeled",
+                                         "label": {"name": name}})
+        self.transitions = []
+        self.die_at = None
+        self.beside = lambda: None
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.body = Path(tmp.name) / "body.md"
+        self.body.write_text(TEXT, encoding="utf-8")
+        for target, value in ((tx.fleet_github, self.gh), (tx.subprocess, self.transition)):
+            patcher = mock.patch.object(target, "run", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def gh(self, args, env=None, input=None, **_kw):
+        self.assertEqual(env["FLEET_GH_IDENTITY"], "user", "read outside the user identity")
+        self.assertNotIn("GH_TOKEN", env)
+        code, out, err = fake.call(self.state, list(args), input)
+        self._maybe_die("gh", args)
+        return subprocess.CompletedProcess(args, code, out, err)
+
+    def transition(self, argv, **_kw):
+        self.transitions.append(argv[2])
+        self._maybe_die("before-edge", argv)
+        add, remove = tx.edge_labels(argv[2])
+        for name in sorted(remove):
+            fake.set_label(self.state, name, False)
+        for name in sorted(add):
+            fake.set_label(self.state, name)
+        self._maybe_die("after-edge", argv)
+        self.beside()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def _maybe_die(self, point, args):
+        if self.die_at and self.die_at(point, args):
+            self.die_at = None
+            raise Died
+
+    def submit(self, **over):
+        args = argparse.Namespace(**{**dict(
+            repo=fake.REPO, pr=7, head=HEAD, edge=EDGE, body_file=str(self.body), dispatch="d1",
+            agent="pool-1", host="mac", transition_bin="fleet-transition", dry_run=False), **over})
+        return self._run(tx.submit, args)
+
+    def recover(self, dry_run=False):
+        return self._run(tx.recover, argparse.Namespace(repo=fake.REPO, pr=7, dry_run=dry_run))
+
+    def _run(self, function, args):
+        self.said = io.StringIO()
+        with contextlib.redirect_stderr(self.said):
+            try:
+                return function(args, sleep=lambda _s: None)
+            except tx.Stop as stop:
+                print(stop, file=self.said)
+                return stop.code
+
+    def pending(self):
+        return [r for r in self.state["reviews"] if r["state"] == "PENDING"]
+
+    def published(self):
+        return [r for r in self.state["reviews"] if r["state"] != "PENDING"]
+
+    def edge_events(self):
+        return [(e["event"], e["label"]["name"]) for e in self.state["events"]
+                if e["id"] > 100 and e["label"]["name"] != CLAIM]
+
+    def assertLanded(self, transitions=1):
+        self.assertEqual(self.pending(), [])
+        self.assertEqual([r["state"] for r in self.published()], ["COMMENTED"])
+        self.assertEqual(replay.journal_text(self.published()[0]["body"]), TEXT)
+        self.assertEqual(len(self.transitions), transitions)
+        self.assertIn("fleet:needs-fix", self.state["labels"])
+        self.assertEqual(sorted(self.edge_events()),
+                         [("labeled", "fleet:needs-fix"), ("unlabeled", "fleet:changes-made"),
+                          ("unlabeled", "fleet:needs-opus-recheck")])
+
+    def interrupt(self, point):
+        """Run submit until `point` and end the process there."""
+        self.die_at = point
+        with self.assertRaises(Died):
+            self.submit()
+        self.assertEqual(self.published(), [], "nothing public before the edge is proved")
+
+
+def writes(method, suffix=""):
+    """Matches the gh write `method .../reviews<suffix>` once it has happened."""
+    return lambda point, args: (point == "gh" and args[:3] == ["api", "-X", method]
+                                and (args[3].endswith(suffix) if suffix
+                                     else not args[3].endswith("/events")))
+
+
+class Submit(TransactionCase):
+    def test_one_review_one_edge_published_last(self):
+        self.assertEqual(self.submit(), 0)
+        self.assertLanded()
+        self.assertEqual(self.state["log"], ["POST reviews", "PUT reviews", "POST reviews"])
+        journal = replay.parse_journal(self.published()[0]["body"])
+        self.assertEqual((journal["phase"], journal["cursor"]), ("edge-proven", {"id": 2, "n": 2}))
+        self.assertEqual(len(journal["suffix"]), 3)
+
+    def test_the_edge_is_applied_only_under_a_standing_pending_review(self):
+        self.die_at = lambda point, _a: point == "before-edge"
+        with self.assertRaises(Died):
+            self.submit()
+        self.assertEqual(replay.parse_journal(self.pending()[0]["body"])["phase"], "prepared")
+
+    def test_without_the_claim_no_edge_lands(self):
+        fake.set_label(self.state, CLAIM, False)
+        self.assertEqual(self.submit(), 1)
+        self.assertEqual((self.transitions, self.published()), ([], []))
+
+    def test_a_failed_create_leaves_neither_review_nor_edge(self):
+        self.state["faults"] = [{"match": "POST reviews", "mode": "fail"}]
+        self.assertEqual(self.submit(), 1)
+        self.assertEqual((self.state["reviews"], self.transitions), ([], []))
+
+    def test_a_lost_answer_is_reconciled_to_one_review_and_one_edge(self):
+        for lost in ("POST reviews", "PUT reviews", "EVENTS"):
+            with self.subTest(lost):
+                self.setUp()
+                if lost == "EVENTS":
+                    self.state["faults"] = [{"match": "POST reviews", "mode": "ok"},
+                                            {"match": "POST reviews", "mode": "lost"}]
+                else:
+                    self.state["faults"] = [{"match": lost, "mode": "lost"}]
+                self.assertEqual(self.submit(), 0)
+                self.assertLanded()
+
+    def test_a_failed_later_write_resumes_without_a_second_edge(self):
+        for fault in ([{"match": "PUT reviews", "mode": "fail"}],
+                      [{"match": "POST reviews", "mode": "ok"},
+                       {"match": "POST reviews", "mode": "fail"}]):
+            with self.subTest(fault[-1]["match"]):
+                self.setUp()
+                self.state["faults"] = fault
+                self.assertEqual(self.submit(), 1)
+                self.assertEqual(self.published(), [])
+                self.assertEqual(self.submit(), 0)
+                self.assertLanded()
+
+    def test_a_second_submit_after_success_writes_nothing(self):
+        self.submit()
+        self.state["log"] = []
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual(self.state["log"], [])
+        self.assertLanded()
+
+    def test_another_verdict_beside_the_edge_withdraws_the_review(self):
+        self.beside = lambda: fake.set_label(self.state, "fleet:approved")
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual(self.state["reviews"], [])
+        self.assertIn("fleet:approved", self.state["labels"])
+
+    def test_a_moved_head_publishes_nothing(self):
+        self.state["head"] = NEXT_HEAD
+        self.assertEqual(self.submit(), 6)
+        self.assertEqual((self.state["reviews"], self.transitions), ([], []))
+
+    def test_a_head_that_moves_after_the_edge_stays_unpublished(self):
+        self.state["faults"] = [{"match": "PUT reviews", "mode": "ok",
+                                 "then": [["head", NEXT_HEAD]]}]
+        self.assertEqual(self.submit(), 6)
+        self.assertEqual(self.published(), [])
+
+    def test_dry_run_writes_nothing(self):
+        self.assertEqual(self.submit(dry_run=True), 0)
+        self.assertEqual((self.state["log"], self.transitions), ([], []))
+
+    def test_the_body_must_be_this_dispatchs_review_of_this_edge(self):
+        for text in (TEXT.replace("needs-fix", "approve"), TEXT.replace("d1", "d2"),
+                     TEXT.replace("Reviewed by", "by"),
+                     replay.render_journal({"v": 1}, TEXT)):
+            self.body.write_text(text, encoding="utf-8")
+            self.assertEqual(self.submit(), 2)
+        self.assertEqual(self.state["log"], [])
+
+
+class StandingPendingReviews(TransactionCase):
+    def stand(self, login="jakildev", commit=HEAD, **over):
+        journal = {"v": 1, "dispatch": "d0", "agent": "pool-9", "host": "linux", "head": commit,
+                   "edge": EDGE, "cursor": {"id": 0, "n": 0}, "labels": [], "phase": "prepared",
+                   "suffix": [], **over}
+        self.state["reviews"].append(
+            {"id": 50, "user": {"login": login}, "state": "PENDING", "commit_id": commit,
+             "body": replay.render_journal(journal, TEXT)})
+
+    def test_another_dispatchs_journal_of_this_head_is_left_to_its_replay(self):
+        self.stand()
+        self.assertEqual(self.submit(), 7)
+        self.assertEqual([r["id"] for r in self.pending()], [50])
+        self.assertEqual(self.transitions, [])
+
+    def test_a_draft_without_a_journal_is_never_touched(self):
+        self.stand()
+        self.state["reviews"][0]["body"] = "my own notes"
+        self.assertEqual(self.submit(), 7)
+        self.assertEqual(self.recover(), 3)
+        self.assertEqual(self.state["reviews"][0]["body"], "my own notes")
+
+    def test_a_journal_of_an_older_head_is_replaced_by_a_new_review(self):
+        self.stand(commit=NEXT_HEAD)
+        self.assertEqual(self.submit(), 0)
+        self.assertLanded()
+
+    def test_recovery_adopts_no_stale_foreign_or_ambiguous_journal(self):
+        self.stand(commit=NEXT_HEAD)
+        self.assertEqual(self.recover(), 3)
+        self.state["viewer"] = "someone-else"
+        self.state["reviews"] = []
+        self.stand(login="someone-else")
+        self.assertEqual(tx.live_pending(fake.REPO, 7), None)
+        self.state["viewer"] = "jakildev"
+        self.state["reviews"] = []
+        self.stand()
+        self.stand()
+        self.assertEqual(self.recover(), 3)
+        self.assertEqual((len(self.pending()), self.state["log"]), (2, []))
+
+
+class Recover(TransactionCase):
+    def recover_writes_no_label(self, expect=0):
+        labels, transitions = list(self.state["labels"]), list(self.transitions)
+        events = len(self.state["events"])
+        self.assertEqual(self.recover(), expect)
+        self.assertEqual((self.state["labels"], self.transitions, len(self.state["events"])),
+                         (labels, transitions, events))
+
+    def test_interrupted_after_the_proof_is_published_once(self):
+        self.interrupt(writes("PUT"))
+        self.recover_writes_no_label()
+        self.assertLanded()
+
+    def test_interrupted_between_the_edge_and_its_record_is_proved_and_published(self):
+        self.interrupt(lambda point, _a: point == "after-edge")
+        self.assertEqual(replay.parse_journal(self.pending()[0]["body"])["phase"], "prepared")
+        self.recover_writes_no_label()
+        self.assertLanded()
+
+    def test_interrupted_before_the_edge_is_withdrawn(self):
+        self.interrupt(writes("POST"))
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["reviews"], [])
+
+    def test_a_half_applied_edge_is_withdrawn_and_labels_kept(self):
+        self.interrupt(writes("POST"))
+        fake.set_label(self.state, "fleet:changes-made", False)
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["reviews"], [])
+
+    def test_a_published_review_is_terminal(self):
+        self.die_at = writes("POST", "/events")
+        with self.assertRaises(Died):
+            self.submit()
+        self.assertEqual(len(self.published()), 1)
+        self.state["log"] = []
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["log"], [])
+
+    def test_a_newer_verdict_withdraws_a_proved_review(self):
+        self.interrupt(writes("PUT"))
+        fake.set_label(self.state, "fleet:needs-fix", False)
+        fake.set_label(self.state, "fleet:approved")
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["reviews"], [])
+
+    def test_events_that_restore_the_same_labels_still_withdraw(self):
+        self.interrupt(writes("PUT"))
+        before = set(self.state["labels"])
+        fake.set_label(self.state, "fleet:needs-fix", False)
+        fake.set_label(self.state, "fleet:needs-fix")
+        self.assertEqual(set(self.state["labels"]), before)
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["reviews"], [])
+
+    def test_a_verdict_after_the_last_check_survives_every_later_cycle(self):
+        self.interrupt(writes("PUT"))
+        self.state["faults"] = [{"match": "GET events", "mode": "ok",
+                                 "then": [["unlabel", "fleet:needs-fix"],
+                                          ["label", "fleet:approved"]]}]
+        self.assertEqual(self.recover(), 0)
+        self.assertEqual(len(self.published()), 1)
+        self.state["log"] = []
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["log"], [])
+        self.assertIn("fleet:approved", self.state["labels"])
+        record = {"reviews": self.published(), "headRefOid": HEAD}
+        self.assertEqual(replay.fleet_review_at(record["reviews"], HEAD), "")
+
+    def test_a_cursor_that_no_longer_matches_withdraws(self):
+        self.interrupt(writes("PUT"))
+        del self.state["events"][0]
+        self.recover_writes_no_label()
+        self.assertEqual(self.state["reviews"], [])
+
+    def test_an_unreadable_event_list_changes_nothing(self):
+        self.interrupt(writes("PUT"))
+        self.state["faults"] = [{"match": "GET events", "mode": "fail"}]
+        self.recover_writes_no_label(expect=1)
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_a_failed_withdrawal_is_reported(self):
+        self.interrupt(writes("POST"))
+        self.state["faults"] = [{"match": "DELETE reviews", "mode": "fail"}]
+        self.recover_writes_no_label(expect=1)
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_dry_run_and_no_journal(self):
+        self.assertEqual(self.recover(), 3)
+        self.interrupt(writes("PUT"))
+        self.state["log"] = []
+        self.assertEqual(self.recover(dry_run=True), 0)
+        self.assertEqual(self.state["log"], [])
+
+
+class Signals(TransactionCase):
+    def test_the_pending_summary_is_bounded_and_reaches_both_readers(self):
+        self.interrupt(writes("PUT"))
+        expected = {"dispatch": "d1", "agent": "pool-1", "host": "mac", "head": HEAD,
+                    "edge": EDGE, "phase": "edge-proven"}
+        self.assertEqual(tx.live_pending(fake.REPO, 7), expected)
+        self.assertEqual(tx.open_pending(fake.REPO), {7: expected})
+        self.assertLess(len(json.dumps(expected)), 300)
+        self.state["head"] = NEXT_HEAD
+        self.assertEqual((tx.live_pending(fake.REPO, 7), tx.open_pending(fake.REPO)), (None, {}))
+
+    def test_another_viewer_sees_nothing(self):
+        self.interrupt(writes("PUT"))
+        self.state["viewer"] = "evin-app[bot]"
+        self.assertEqual(tx.open_pending(fake.REPO), {})
+
+    def test_state_line(self):
+        args = argparse.Namespace(repo=fake.REPO, pr=7, dispatch="d1")
+        self.assertEqual(tx.state_line(args), "none")
+        self.interrupt(writes("PUT"))
+        self.assertEqual(tx.state_line(args), "pending")
+        self.recover()
+        self.assertEqual(tx.state_line(args), f"landed {EDGE}")
+        args.dispatch = "d2"
+        self.assertEqual(tx.state_line(args), "none")
+
+    def test_a_failed_listing_raises(self):
+        self.state["faults"] = [{"match": "GET graphql", "mode": "fail"}]
+        with self.assertRaises(tx.Stop):
+            tx.open_pending(fake.REPO)
+
+
+if __name__ == "__main__":
+    os.environ.pop("FLEET_REVIEW_ACTORS", None)
+    unittest.main()

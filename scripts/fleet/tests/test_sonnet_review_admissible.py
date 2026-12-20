@@ -22,8 +22,10 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SCRIPT = Path(__file__).parent.parent / "fleet-state-scout"
 _loader = importlib.machinery.SourceFileLoader("fleet_state_scout", str(_SCRIPT))
@@ -202,6 +204,139 @@ def _gh_pr(number, labels, reviews):
             "headRefOid": HEAD, "baseRefName": "master", "author": {"login": "jakildev"},
             "labels": [{"name": n} for n in labels], "mergeable": "MERGEABLE",
             "isDraft": False, "reviews": reviews, "updatedAt": STAMP, "body": ""}
+
+
+class InterruptedTransactionOwnsThePr(unittest.TestCase):
+    """While a current-head journal stands, `verdict-replay` is the PR's only
+    target in any lane."""
+    PENDING = {"dispatch": "d1", "agent": "pool-1", "host": "mac", "head": HEAD,
+               "edge": "verdict-approve", "phase": "edge-proven"}
+    LANES = ("worker", "sonnet-reviewer", "opus-reviewer", "smoke-worker", "merger",
+             "queue-manager")
+
+    def _state(self, pending=True, labels=(), **over):
+        pr = {**_pr(7, labels), "headRefOid": HEAD, "checks": "green", **over}
+        if pending:
+            pr["pending_fleet_review"] = dict(self.PENDING)
+        return {"generated_at": "2026-12-19T00:00:00Z", "master_ci_red": [],
+                "repos": {"engine": {"prs": [pr], "plan_review": [], "needs_plan": [],
+                                     "tasks": {"open": [], "in_progress": [], "done": []}}}}
+
+    def _lanes(self, state):
+        """The lanes whose projection mentions the PR."""
+        return {lane for lane in self.LANES
+                if '"7"' in json.dumps(_scout.PROJECTORS[lane](state)).replace(": 7", ': "7"')}
+
+    SHAPES = (
+        (["fleet:needs-fix"], {}),
+        (["fleet:approved", "fleet:has-nits"], {}),
+        (["fleet:needs-opus-recheck"], {}),
+        (["fleet:approved", "fleet:needs-macos-smoke"], {}),
+        (["fleet:semantic-conflict"], {"mergeable": "CONFLICTING"}),
+        (["fleet:approved"], {"mergeable": "CONFLICTING"}),
+        (["fleet:approved"], {"checks": "red"}),
+        ([], {}),
+    )
+
+    def test_only_the_sonnet_replay_is_projected(self):
+        for labels, over in self.SHAPES:
+            with self.subTest(labels=labels, **over):
+                state = self._state(labels=labels, **over)
+                self.assertEqual(self._lanes(state), {"sonnet-reviewer"})
+                record = slice_sonnet_reviewer(state)["candidate_prs"][0]
+                self.assertTrue(record["verdict_replay"])
+                worker = _scout.slice_worker(state)
+                self.assertEqual(worker["feedback_prs"] + worker["semantic_conflict_prs"], [])
+                self.assertEqual(slice_opus_reviewer(state)["flagged_prs"], [])
+                self.assertEqual(_scout.slice_smoke_worker(state)["smoke_pending_prs"], [])
+                self.assertEqual(_scout.slice_merger(state), {"prs": [], "merger_candidates": []})
+
+    def test_control_the_same_prs_without_it_reach_other_lanes(self):
+        reached = set()
+        for labels, over in self.SHAPES:
+            reached |= self._lanes(self._state(False, labels, **over))
+        self.assertEqual(reached, set(self.LANES))
+
+    def test_the_resolver_names_one_replay_target(self):
+        sliced = slice_sonnet_reviewer(self._state(labels=["fleet:needs-fix"]))
+        targets = fleet_task_class.pick_role(json.loads(json.dumps(sliced)), "sonnet-reviewer")
+        self.assertEqual(targets, ["verdict-replay:engine:7"])
+
+    def test_a_live_claim_still_holds_it(self):
+        for claim in ("reviewing", "amending", "resolving"):
+            state = self._state(labels=[f"fleet:{claim}-mac-pool-2"])
+            self.assertEqual(slice_sonnet_reviewer(state)["candidate_prs"], [])
+
+
+class PendingReviewsAreStamped(unittest.TestCase):
+    def setUp(self):
+        self.reads = 0
+        self.answer = {7: dict(InterruptedTransactionOwnsThePr.PENDING)}
+        for memo in (_scout._pending_review_memo, _scout._spawn_fail_streak):
+            memo.clear()
+            self.addCleanup(memo.clear)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.alert = Path(tmp.name) / "state-scout-pending-reviews-engine"
+        alerts = mock.patch.object(_scout, "_alerts_dir", lambda: Path(tmp.name))
+        alerts.start()
+        self.addCleanup(alerts.stop)
+        self.clock = 1000.0
+        self._real = (_scout.fleet_review_transaction.open_pending, _scout.time, _scout.log)
+        self.addCleanup(self._restore)
+        _scout.fleet_review_transaction.open_pending = self._read
+        _scout.time = types.SimpleNamespace(monotonic=lambda: self.clock)
+        self.logs = []
+        _scout.log = self.logs.append
+
+    def _restore(self):
+        _scout.fleet_review_transaction.open_pending, _scout.time, _scout.log = self._real
+
+    def _read(self, slug):
+        self.reads += 1
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def _tick(self, updated="t1", head=HEAD):
+        pr = {**_pr(7, []), "updatedAt": updated, "headRefOid": head}
+        _scout.enrich_pending_reviews(_state(pr))
+        return pr.get("pending_fleet_review")
+
+    def test_stamped_for_the_head_it_pins_only(self):
+        self.assertEqual(self._tick(), self.answer[7])
+        self.assertIsNone(self._tick(updated="t2", head="d" * 40))
+
+    def test_an_unchanged_list_with_no_signal_is_not_read_again(self):
+        self.answer = {}
+        self._tick()
+        self._tick()
+        self.assertEqual(self.reads, 1)
+        self._tick(updated="t2")
+        self.assertEqual(self.reads, 2)
+        self.clock += _scout.PENDING_REVIEW_REREAD_SECS
+        self._tick(updated="t2")
+        self.assertEqual(self.reads, 3)
+
+    def test_a_standing_signal_is_read_every_tick_and_clears(self):
+        self._tick()
+        self.answer = {}
+        self.assertIsNone(self._tick())
+        self.assertEqual(self.reads, 2)
+
+    def test_a_failed_read_keeps_the_last_answer_then_escalates_and_goes_quiet(self):
+        expected = dict(self.answer[7])
+        self._tick()
+        self.answer = _scout.fleet_review_transaction.Stop(1, "HTTP 502")
+        for _ in range(_scout.SPAWN_FAIL_ESCALATE_N):
+            self.assertEqual(self._tick(updated="t2"), expected)
+        self.assertTrue(self.alert.exists())
+        logged = len(self.logs)
+        self.assertEqual(self._tick(updated="t2"), expected)
+        self.assertEqual(len(self.logs), logged)
+        self.answer = {}
+        self.assertIsNone(self._tick(updated="t2"))
+        self.assertFalse(self.alert.exists())
 
 
 class StrandedReviewIsReplayed(unittest.TestCase):

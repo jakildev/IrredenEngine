@@ -147,7 +147,7 @@ unset _fleet_claim_self
 # python3's ModuleNotFoundError propagating through a pipefail command substitution.
 # A missing module would otherwise fail OPEN in the --stackable-on guard below
 # (empty reason -> claim proceeds), so fail loud here instead.
-for _fleet_lib in fleet_branch_match.py fleet_stack_base.py fleet_blocked_by.py fleet_model_field.py fleet_claim_liveness.py fleet_checks_red.py fleet_checks_aggregate.py fleet_gate_reader.py fleet_not_started.py fleet_close_delivered.py fleet_public_text.py fleet_github.py fleet-common.sh; do
+for _fleet_lib in fleet_branch_match.py fleet_stack_base.py fleet_blocked_by.py fleet_model_field.py fleet_claim_liveness.py fleet_checks_red.py fleet_checks_aggregate.py fleet_gate_reader.py fleet_not_started.py fleet_close_delivered.py fleet_public_text.py fleet_github.py fleet_review_replay.py fleet_review_transaction.py fleet-common.sh; do
     if [[ ! -f "$FLEET_LIB_DIR/$_fleet_lib" ]]; then
         echo "fleet-claim: $_fleet_lib not found in FLEET_LIB_DIR=$FLEET_LIB_DIR" >&2
         echo "             Ensure fleet-claim's real script dir is scripts/fleet/ in the engine repo." >&2
@@ -760,13 +760,14 @@ _write_amend_ownership() {
 }
 
 # _claim_owner_live <label> <ns> <number> <ttl-secs>
-#   The one keep/reap predicate for a fleet:amending-*, fleet:claim-*, or
-#   fleet:planning-* label's owner, shared by every sweep that removes one:
+#   The one keep/reap predicate for the owner of a fleet:amending-*,
+#   fleet:claim-*, fleet:planning-*, fleet:reviewing-*, fleet:resolving-* or
+#   fleet:stewarding-* label, shared by every sweep that removes one:
 #   fleet_claim_liveness.py (its docstring holds the arms and why a heartbeat
-#   never vouches alone). <ns> is engine|game, <number> the PR (amending) or
-#   issue (claim/planning), and <ttl-secs> the CALLING sweep's TTL — the window
-#   the heartbeat must fall in. Planning is vouched for only by its exact live
-#   dispatch record.
+#   never vouches alone). <ns> is engine|game, <number> the PR or issue the
+#   label is on, and <ttl-secs> the CALLING sweep's TTL — the window the
+#   heartbeat must fall in. Planning, reviewing and resolving are vouched for
+#   only by their exact live dispatch record, stewarding by its claim stamp.
 #
 #     0  LIVE          — the owner is working; never sweep.
 #     1  CANNOT VOUCH  — fall through to the caller's age rule. Also what a
@@ -2584,9 +2585,31 @@ cmd_release() {
 #   avoid 100% structural duplication. PRs and issues share GitHub's
 #   labels endpoint, so the target may be either; <target-word>
 #   (default "PR") only adjusts the messages.
+# keep in sync with fleet_claim_liveness.py steward_stamp_path
+_steward_stamp_path() {
+    printf '%s\n' "$CLAIMS_DIR/_steward-$(_ns_of_repo "$(repo_from_ns)")-$1-$2.json"
+}
+
 _stamp_label_claim_liveness() {
     local prefix="$1" target="$2" agent="$3"
     case "$prefix" in
+        fleet:stewarding-)
+            # A steward dispatch has no target, so this stamp is the only tie
+            # between the umbrella and the iteration holding it. Without an id
+            # a stamp could vouch for nothing; drop any earlier pass's.
+            local stamp staged
+            stamp=$(_steward_stamp_path "$target" "$agent")
+            mkdir -p "$CLAIMS_DIR"
+            if [[ -z "${FLEET_DISPATCH_ID:-}" ]]; then
+                rm -f "$stamp" 2>/dev/null || true
+                return 0
+            fi
+            staged="$stamp.$$"
+            printf '{"umbrella":%s,"repo":"%s","agent":"%s","dispatch_id":"%s"}\n' \
+                "$target" "$(_ns_of_repo "$(repo_from_ns)")" "$agent" "$FLEET_DISPATCH_ID" \
+                > "$staged" 2>/dev/null && mv -f "$staged" "$stamp" 2>/dev/null \
+                || rm -f "$staged" "$stamp" 2>/dev/null || true
+            ;;
         fleet:amending-)
             # Written only by the lock's current owner (see _amend_lock_acquire):
             # a holder that resumed after a steal would overwrite the record a
@@ -2644,9 +2667,8 @@ _cmd_pr_label_claim() {
     # _write_amend_ownership). Planning is here
     # because it is sole-holder over a fleet:needs-plan issue: without a marker an
     # orphaned label strands that issue for every planner on every host, and the
-    # leak is indistinguishable from a live claim. stewarding stays out of
-    # scope — it runs one pane per host, so the label itself is the cross-host
-    # signal and there is no second local claimant to vouch against.
+    # leak is indistinguishable from a live claim. Stewarding writes its
+    # dispatch id instead of a marker, since no target names its umbrella.
     _stamp_label_claim_liveness "$prefix" "$pr" "$agent" || return 1
 
     echo "${cmd_name} acquired: $repo ${target_word}#$pr ($agent)"
@@ -2799,6 +2821,9 @@ _cmd_pr_label_release() {
         fleet:reviewing-|fleet:resolving-|fleet:planning-)
             local _tag="${prefix#fleet:}"; _tag="${_tag%-}"
             rm -f "$CLAIMS_DIR/_prlabel-${_tag}-${agent}" 2>/dev/null || true
+            ;;
+        fleet:stewarding-)
+            rm -f "$(_steward_stamp_path "$pr" "$agent")" 2>/dev/null || true
             ;;
     esac
 
@@ -3480,17 +3505,14 @@ _cleanup_sweep_label() {
 
     local age=$(( now - added_epoch ))
 
-    # Amend liveness, resolved once per label: 0 = live owner, 1 = cannot
+    # Owner liveness, resolved once per label: 0 = live owner, 1 = cannot
     # vouch (fall through to the age rule), 2 = the owning iteration is
-    # provably gone. Non-amending labels take no verdict at all (1), so
-    # neither branch below fires for them.
-    local _amend_rc=1 _amend_owner="" _amend_superseded=""
-    if [[ "$label_name" == fleet:amending-* ]]; then
-        _amend_rc=0
-        _amending_owner_live "$label_name" "$target_num" "$repo" || _amend_rc=$?
-        _amend_owner="$_AMENDING_OWNER_DISPATCH"
-        _amend_superseded="$_AMENDING_SUPERSEDED_BY"
-    fi
+    # provably gone (amending only).
+    local _live_rc=0 _amend_owner="" _amend_superseded=""
+    _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" "$target_num" \
+        "$stale_secs" || _live_rc=$?
+    _amend_owner="$_AMENDING_OWNER_DISPATCH"
+    _amend_superseded="$_AMENDING_SUPERSEDED_BY"
 
     # Another host's amending label: this host cannot judge its owner, so it
     # waits out the cross-host backstop rather than the PR-label TTL.
@@ -3517,7 +3539,7 @@ _cleanup_sweep_label() {
     local prlabel_orphan=0
     case "$label_name" in
         fleet:amending-*)
-            (( _amend_rc == 2 )) && prlabel_orphan=1
+            (( _live_rc == 2 )) && prlabel_orphan=1
             ;;
         fleet:reviewing-*|fleet:resolving-*)
             local _rest="${label_name#fleet:}"        # <tag>-<host>-<agent>
@@ -3525,7 +3547,9 @@ _cleanup_sweep_label() {
             local _ha="${_rest#*-}"                   # <host>-<agent>
             local _chost="${_ha%%-*}"                 # <host>
             local _cagent="${_ha#*-}"                 # <agent>
-            if [[ "$_chost" == "$this_host" ]]; then
+            # A live dispatch outranks a missing marker: fleet-down and a
+            # claim wipe remove markers without ending the iteration.
+            if [[ "$_chost" == "$this_host" ]] && (( _live_rc != 0 )); then
                 local _marker="$CLAIMS_DIR/_prlabel-${_tag}-${_cagent}"
                 if [[ ! -f "$_marker" || "$(cat "$_marker" 2>/dev/null)" != "$target_num" ]]; then
                     prlabel_orphan=1
@@ -3541,12 +3565,13 @@ _cleanup_sweep_label() {
         return 0
     fi
 
-    # For amending claims: skip the sweep while the owner is LIVE —
-    # TTL-sweeping an active amend causes duplicate dispatch by
-    # triggering the R7 heal. Only a same-host label can read LIVE:
-    # heartbeats and dispatch records are host-local, and a same-basename
-    # local worker's heartbeat must never vouch for another host's claim.
-    if (( _amend_rc == 0 )); then
+    # Skip the sweep while the owner is LIVE — TTL-sweeping an active amend
+    # causes duplicate dispatch by triggering the R7 heal, and an active
+    # review or resolve then writes without its claim. Only a same-host
+    # label can read LIVE: heartbeats and dispatch records are host-local,
+    # and a same-basename local worker's heartbeat must never vouch for
+    # another host's claim.
+    if (( _live_rc == 0 )); then
         echo "cleanup --gh: skipping '$label_name' on $repo $target_surface#$target_num — same-host owning dispatch still live (owner live: ${_OWNER_LIVE_ARM:-?}${_OWNER_LIVE_TARGET:+ $_OWNER_LIVE_TARGET})"
         return 0
     fi
@@ -3575,7 +3600,7 @@ _cleanup_sweep_label() {
             # fleet:design-unblocked on the next tick instead of waiting out
             # 2xTTL. On the legacy TTL path the snapshot STAYS — liveness is
             # unknown there, which is exactly when the deferral earns its keep.
-            (( _amend_rc == 2 )) && rm -f "$(_amend_snapshot_path "$target_num")" 2>/dev/null || true
+            (( _live_rc == 2 )) && rm -f "$(_amend_snapshot_path "$target_num")" 2>/dev/null || true
             # A removal on age alone may have taken a live owner's claim, so
             # the dispatcher holds the PR's feedback/conflict target off for
             # a cooldown. A provably dead owner (superseded dispatch, missing
@@ -3934,6 +3959,11 @@ for issue in issues:
 
             local age=$(( now - added_epoch ))
             [[ $age -lt $steward_stale_secs ]] && continue
+            if _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
+                    "$issue_num" "$steward_stale_secs"; then
+                echo "cleanup --gh: skipping '$label_name' on $repo issue#$issue_num — same-host owning dispatch still live (owner live: ${_OWNER_LIVE_ARM:-?})"
+                continue
+            fi
 
             if gh issue edit "$issue_num" --repo "$repo" \
                     --remove-label "$label_name" >/dev/null 2>&1; then
@@ -7359,10 +7389,15 @@ commands:
   cleanup [--repo o/r] [--gh [--own-host]] ...
                                 Remove claims whose linked issue is
                                 CLOSED. With --gh also runs five
-                                GitHub sweeps. Liveness of an
-                                amending/claim owner comes from one
-                                predicate (fleet_claim_liveness.py),
-                                judged on the owning host only:
+                                GitHub sweeps. Whether an owner is
+                                live comes from one predicate for all
+                                six claim lanes
+                                (fleet_claim_liveness.py), judged on
+                                the owning host only and asked before
+                                any orphan or age rule. A reviewing/
+                                resolving/planning owner is live only
+                                while its dispatch record names this
+                                target:
                                 (1) stale fleet:reviewing-* labels off
                                     open PRs and fleet:plan-review
                                     issues; stale fleet:resolving-* and
@@ -7435,7 +7470,10 @@ commands:
                                 (3) stale fleet:stewarding-* labels off
                                     open fleet:epic issues (age >
                                     FLEET_CLAIM_STALE_SECS_STEWARD,
-                                    default 3600s),
+                                    default 3600s), unless the steward
+                                    or design-answerer dispatch that
+                                    stamped the claim still holds its
+                                    pane,
                                 (4) stale fleet:planning-* labels off
                                     open fleet:needs-plan issues (age >
                                     FLEET_CLAIM_STALE_SECS_PLANNING,

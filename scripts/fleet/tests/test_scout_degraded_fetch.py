@@ -510,6 +510,8 @@ class _ScoutTickHarness:
                        "resolve_needs_plan_blocked_by", "resolve_epic_children",
                        "enrich_inflight_pr_tasks", "enrich_stackable_blocker_prs"):
                 p(patch.object(_mod, fn))
+            # Its own suite drives it; here it would reach the real gh.
+            p(patch.object(_mod, "enrich_pending_reviews", create=True))
             _mod.tick_once()
 
     @staticmethod

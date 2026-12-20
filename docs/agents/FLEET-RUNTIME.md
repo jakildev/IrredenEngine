@@ -51,8 +51,9 @@ record counts as abandoned ([`FLEET.md § How a launch ends`](FLEET.md)).
 The completion verdict is `finished` when the target shows progress (or a
 task/stack has an open PR), `noop` when a released claim left only claim-label
 churn on the target, `declined` for the explicit record above, `abandoned` for
-a standing claim with no record, and `unknown` when the timeline cannot be
-read. Noop, declined, and abandoned exits count as empty for lane backoff.
+a standing claim with no record, `handoff` when a `review` left its unpublished
+review on the head (the claim is released and a `verdict-replay` finishes it),
+and `unknown` when the timeline cannot be read. Noop, declined, and abandoned exits count as empty for lane backoff.
 
 A provider usage-wall death is folded before those target verdicts for both
 Claude and Codex. It returns the dispatch grant and leaves lane backoff and
@@ -71,13 +72,12 @@ gate reopens.
 | `verdict-replay` | `review-claim <N> <basename>` | `review-release <N> <basename> --require-verdict` |
 | `merge` | nothing — claimless; the PR is one tier-0 (`fleet-rebase`) classified as needing the LLM merger pass | nothing; the merger's own mark on the PR (a `— fleet merger` comment, `fleet:merger-cooldown` or a durable handoff label) is the completion record |
 
-A `verdict-replay` target (sonnet-reviewer lane) is a PR whose newest
-current-head review is a fleet review newer than every verdict-label event:
-the body landed, the edge did not. Run `fleet-review-verdict --replay <N>
---agent <basename>` (`--repo <game-slug>` for game), which reads the edge from
-that body and swaps the labels, then release. Never run `review-pr`, never
-`gh pr review`: the review already exists. Exit 6 (no fleet review on the
-head, an ambiguous verdict, the head moved) is a `decline`.
+A `verdict-replay` target (sonnet-reviewer lane) is a PR whose review was
+interrupted between its body and its edge. Run `fleet-review-verdict --replay
+<N> --agent <basename>` (`--repo <game-slug>` for game), then release: it
+publishes or withdraws a pending review without a label write, or applies the
+edge a published one names. Never run `review-pr`, never `gh pr review`. Exit 6
+(no fleet review, an ambiguous verdict, the head moved) is a `decline`.
 
 Add `--repo game` before the subcommand when `FLEET_DISPATCH_REPO` is
 `game`. The definition is `FLEET_TARGET_CLAIM` / `FLEET_TARGET_RELEASE` in

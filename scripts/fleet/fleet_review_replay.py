@@ -20,6 +20,13 @@ fleet-review-verdict's `--replay` mode:
   replay pending the head review is a fleet review submitted strictly after
                  the newest verdict event (or there is none). A verdict event
                  at the same second suppresses it.
+  journal        the first line of a review body written by the pending-review
+                 transaction (fleet_review_transaction.py). While the review
+                 is PENDING it says how far the transaction got. Once the
+                 review is submitted it says the edge was proved before
+                 publication, so a journaled review is never replay pending,
+                 whatever its `submitted_at` says: GitHub stamps that at
+                 publication, which can be after a newer verdict event.
 
 Review records arrive in two spellings — the GraphQL list the scout fetches
 (`author.login`, `commit.oid`, `submittedAt`) and the REST reviews endpoint
@@ -57,10 +64,20 @@ HEADING_RE = re.compile(r"^#{1,6}[ \t]", re.MULTILINE)
 PROVENANCE_RE = re.compile(
     r"<!--[ \t]*fleet-review[ \t]+dispatch=(?P<dispatch>\S+)[ \t]+agent=(?P<agent>\S+)[ \t]*-->")
 
+JOURNAL_VERSION = 1
+PHASE_PREPARED = "prepared"
+PHASE_EDGE_PROVEN = "edge-proven"
+# Anchored at the body's start: a review that quotes the marker is not one.
+JOURNAL_MARK_RE = re.compile(r"\s*<!-- fleet-review-journal\b")
+JOURNAL_RE = re.compile(r"\s*<!-- fleet-review-journal (?P<json>\{[^\n]*\}) -->[ \t]*(?:\r?\n|$)")
+
 EDGE_APPROVE = "verdict-approve"
 EDGE_APPROVE_NITS = "verdict-approve-nits"
 EDGE_NEEDS_FIX = "verdict-needs-fix"
 EDGE_OPUS_RECHECK = "verdict-needs-opus-recheck"
+
+
+VERDICT_EDGES = frozenset({EDGE_APPROVE, EDGE_APPROVE_NITS, EDGE_NEEDS_FIX, EDGE_OPUS_RECHECK})
 
 
 def review_actors(env=None):
@@ -153,6 +170,80 @@ def provenance(body):
     return {"dispatch": match.group("dispatch"), "agent": match.group("agent")}
 
 
+def has_journal(body):
+    """True for a body the transaction wrote, readable journal or not."""
+    return bool(JOURNAL_MARK_RE.match(body or ""))
+
+
+def _is_id(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def parse_journal(body):
+    """The journal dict, or None when there is none or any field is off."""
+    match = JOURNAL_RE.match(body or "")
+    if match is None:
+        return None
+    try:
+        data = json.loads(match.group("json"))
+    except ValueError:
+        return None
+    cursor, labels, suffix = data.get("cursor"), data.get("labels"), data.get("suffix")
+    if (data.get("v") != JOURNAL_VERSION
+            or any(not isinstance(data.get(k), str) or not data[k]
+                   for k in ("dispatch", "agent", "host", "head"))
+            or data.get("edge") not in VERDICT_EDGES
+            or not isinstance(cursor, dict) or not _is_id(cursor.get("id"))
+            or not _is_id(cursor.get("n")) or bool(cursor["id"]) != bool(cursor["n"])
+            or not isinstance(labels, list) or any(not isinstance(x, str) for x in labels)
+            or not isinstance(suffix, list) or any(not _is_id(x) for x in suffix)
+            or data.get("phase") not in (PHASE_PREPARED, PHASE_EDGE_PROVEN)
+            or (data["phase"] == PHASE_PREPARED and suffix)):
+        return None
+    return data
+
+
+def render_journal(journal, text):
+    """`text` as a review body carrying `journal` on its first line."""
+    line = json.dumps(journal, sort_keys=True, separators=(",", ":")).replace(">", "\\u003e")
+    return f"<!-- fleet-review-journal {line} -->\n{text}"
+
+
+def journal_text(body):
+    """The review text under a journal line, in the spelling GitHub's round
+    trip preserves."""
+    match = JOURNAL_RE.match(body or "")
+    text = (body or "")[match.end():] if match else (body or "")
+    return text.replace("\r\n", "\n").strip()
+
+
+def pending_journal(reviews, head_oid, actors=None):
+    """The journal of the one adoptable pending review on `head_oid`, or None.
+    Two pending reviews, another login's, an unreadable journal, and one
+    pinned to an older head are all None: nothing acts on those."""
+    actors = actors or review_actors()
+    pending = [rev for rev in reviews or () if _fields(rev)[3] == "PENDING"]
+    if not head_oid or len(pending) != 1:
+        return None
+    author, commit, _submitted, _state, body = _fields(pending[0])
+    journal = parse_journal(body)
+    if (journal is None or author not in actors
+            or commit != head_oid or journal["head"] != head_oid):
+        return None
+    return journal
+
+
+def transaction_pending(pr):
+    """True for a scout PR record whose head carries an interrupted review
+    transaction. Only its `verdict-replay` may act on the PR until then."""
+    return bool(pr.get("pending_fleet_review"))
+
+
+def owes_replay(pr):
+    """True when the PR's one review target is `verdict-replay`."""
+    return transaction_pending(pr) or replay_pending(pr)
+
+
 def newest_verdict_event(events):
     """The newest verdict-label event's `created_at`, "" when there is none."""
     newest = ""
@@ -165,9 +256,13 @@ def newest_verdict_event(events):
 
 
 def fleet_review_at(reviews, head_oid, actors=None):
-    """The head review's `submittedAt` when it is a fleet review, else ""."""
+    """The head review's `submittedAt` when it is a fleet review whose edge can
+    still be owed, else "". A journaled review owes none."""
     review = head_review(reviews, head_oid)
-    return _fields(review)[2] if is_fleet_review(review, actors) else ""
+    if not is_fleet_review(review, actors):
+        return ""
+    fields = _fields(review)
+    return "" if has_journal(fields[4]) else fields[2]
 
 
 def replay_pending(pr):
