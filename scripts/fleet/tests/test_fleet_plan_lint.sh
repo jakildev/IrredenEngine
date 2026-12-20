@@ -344,6 +344,19 @@ EVIDENCE_SCOPE_QUIET = GOOD.replace(
     "## Plan: good", "## Plan: validate acceptance commands with fleet-lint").replace(
     "### Acceptance criteria\nbuilds + tests",
     "### Acceptance criteria\n- CI runs through `.github/workflows/fleet-tests.yml`")
+GATED_AFFECTED = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n"
+    "- `.claude/commands/role-worker.md` - one sentence\n"
+    "- `.claude/agents/foo.md` - one sentence\n"
+    "- `.claude/skills/render-verify/SKILL.md` - one sentence\n"
+    "- `foo.cpp`")
+NON_GATED_CLAUDE = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `.claude/rules/comments.md` - one sentence\n- `foo.cpp`")
+GATED_IN_PROSE = GOOD.replace(
+    "### Gotchas\nnone",
+    "### Gotchas\nDo not touch .claude/commands/role-worker.md.")
 F = {
   "100": {"title": "sound task", "comments": [{"body": GOOD}]},
   "101": {"title": "defer task", "comments": [{"body": DEFER}]},
@@ -393,6 +406,9 @@ F = {
   "144": {"title": "fenced command shapes task", "comments": [{"body": FENCED_COMMAND_SHAPES}]},
   "145": {"title": "rejected command shapes task", "comments": [{"body": REJECTED_COMMAND_SHAPES}]},
   "146": {"title": "command evidence scope task", "comments": [{"body": EVIDENCE_SCOPE_QUIET}]},
+  "147": {"title": "gated affected files task", "comments": [{"body": GATED_AFFECTED}]},
+  "148": {"title": "non-gated claude path task", "comments": [{"body": NON_GATED_CLAUDE}]},
+  "149": {"title": "gated path in prose task", "comments": [{"body": GATED_IN_PROSE}]},
 }
 print(json.dumps(F.get(num, {"title": "missing", "comments": []})))
 PYEOF
@@ -605,6 +621,37 @@ for excluded_issue in 144 145; do
 done
 evidence_scope_out=$("$LINT" 146 2>&1 || true)
 case "$evidence_scope_out" in *"no tracked source"*) bad "plan title or workflow filename treated as a command: [$evidence_scope_out]";; *) ok "command checks stay scoped to acceptance evidence, not titles or workflow filenames";; esac
+
+# Gated self-config named in Affected files warns (one line per path, naming
+# the owner route and the partly-gated pointer) and never changes the exit code.
+"$LINT" 147 >/dev/null 2>&1; assert_exit $? 0 "gated Affected files -> exit 0 (warn only)"
+gated_out=$("$LINT" 147 2>&1 || true)
+for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/render-verify/SKILL.md; do
+    case "$gated_out" in
+        *"gated self-config $gated_path: no dispatched role may edit it"*) ok "gated-path warning names $gated_path";;
+        *) bad "gated-path warning absent for $gated_path: [$gated_out]";;
+    esac
+done
+case "$gated_out" in
+    *"owner or a session the owner is driving"*"Owner action"*"fleet:gated"*"FLEET-FEEDBACK-HANDLING.md"*) ok "gated-path warning carries the owner route and the partly-gated pointer";;
+    *) bad "gated-path warning lacks the owner route or pointer: [$gated_out]";;
+esac
+case "$gated_out" in *"gated self-config foo.cpp"*) bad "non-gated foo.cpp flagged: [$gated_out]";; *) ok "gated-path warning skips the non-gated sibling";; esac
+non_gated_out=$("$LINT" 148 2>&1 || true)
+case "$non_gated_out" in *"gated self-config"*) bad "non-gated .claude/rules path false-fired: [$non_gated_out]";; *) ok "non-gated .claude/rules/comments.md stays quiet";; esac
+prose_out=$("$LINT" 149 2>&1 || true)
+case "$prose_out" in *"gated self-config"*) bad "gated path in prose outside Affected files fired: [$prose_out]";; *) ok "gated path outside Affected files stays quiet";; esac
+
+# The scout and the lint read one definition: neither carries a gate-pattern
+# literal, both import the shared module, and the shared module owns the set.
+SHARED="$SCRIPT_DIR/fleet_gated_self_config.py"
+SCOUT="$SCRIPT_DIR/fleet-state-scout"
+for consumer in "$LINT" "$SCOUT"; do
+    name=$(basename "$consumer")
+    if grep -q "from fleet_gated_self_config import" "$consumer"; then ok "$name imports the shared gated-self-config predicate"; else bad "$name does not import fleet_gated_self_config"; fi
+    if grep -v -E '^[[:space:]]*#' "$consumer" | grep -q -E 'role-\*\.md|\.claude/agents/|/SKILL\.md'; then bad "$name carries its own gate-pattern literal"; else ok "$name carries no gate-pattern literal"; fi
+done
+if grep -q -E 'role-\*\.md' "$SHARED" && grep -q '\.claude/agents/' "$SHARED" && grep -q '/SKILL\.md' "$SHARED"; then ok "shared module owns all three gate shapes"; else bad "shared module is missing a gate shape"; fi
 set -e
 
 echo "================================"

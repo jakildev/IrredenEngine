@@ -286,8 +286,8 @@ checkouts go inside its tree or under a path the task's close-out removes (`flee
 
 ### Editing `.claude/` paths in headless mode (`fleet-edit`)
 
-Gated self-config is exactly what `_is_gated_self_config` in
-`scripts/fleet/fleet-state-scout` returns; no dispatched role may edit a path
+Gated self-config is exactly what `is_gated_self_config` in
+`scripts/fleet/fleet_gated_self_config.py` returns; no dispatched role may edit a path
 in that set. Comment the exact change and park it for a human. For other
 `.claude/` paths in a human-cued session, use `fleet-edit <file> <old-text-file>
 <new-text-file>` with Write-tool scratch files; use

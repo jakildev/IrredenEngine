@@ -172,7 +172,7 @@ this: an approved issue with no `## Plan` comment bounces to
 "investigation spike").
 
 **Fleet self-config changes are human-only.** Gated self-config is exactly
-what `_is_gated_self_config` in `scripts/fleet/fleet-state-scout` returns.
+what `is_gated_self_config` in `scripts/fleet/fleet_gated_self_config.py` returns.
 A queue worker cannot apply those edits, so apply them in this interactive
 session or write them up for the human; never file them `human:approved`.
 
