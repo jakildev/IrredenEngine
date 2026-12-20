@@ -623,6 +623,7 @@ LEAVES = [
     ("cd engine && cd ../..", "@main_clone@/.claude/worktrees"),
     ("cd ../../../..", "@main_clone@/.claude", "pane_subdir"),
     ("cd engine", "@main_clone@/engine", "pane_drifted"),
+    ("cd /tmp $NONE", "/tmp"),
     # Spellings of the call.
     ("pushd /tmp", "/tmp"),
     ("cd -P /tmp", "/tmp"),
@@ -906,12 +907,60 @@ SCOPE_OPTIONS = [
      "HOME=/tmp; f; cd", "/tmp"),
     ("shopt -s localvar_unset; f() { unset HOME; cd; }; HOME=/tmp; HOME=@pane@ f", "/tmp"),
 ]
+# The same, for calls bash rejects and calls that only edit the directory stack.
+# The shell stays where it is, so a relative `cd` after one starts from there.
+UNMOVED = [
+    ("unset HOME; cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; cd -P; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; CDPATH=@shelf@; cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("HOME=; cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("HOME= cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; command -p cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; eval cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("f() { local HOME; cd; }; f; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine; unset HOME; cd; cd ../..", "@main_clone@/.claude/worktrees"),
+    ("cd ''; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd ''; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd -z engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd -Lz engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd -P engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd -n engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd +1; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd -- -1; cd ..", "@main_clone@/.claude/worktrees"),
+    ("popd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("(pushd engine); popd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine; popd; cd ../..", "@main_clone@/.claude/worktrees"),
+    ("pushd; popd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; cd", "@pane@"),
+    ("unset HOME; cd; cd engine; cd ..", "@pane@"),
+    ("cd engine; unset HOME; cd; cd ..", "@pane@"),
+    ("cd ''", "@pane@"),
+    ("cd -z", "@pane@"),
+    ("cd -z /tmp", "@pane@"),
+    ("pushd -P /tmp", "@pane@"),
+    ("pushd -n /tmp", "@pane@"),
+    ("pushd engine; popd", "@pane@"),
+    ("pushd engine; pushd", "@pane@"),
+    ("pushd -n engine; popd; cd ..", "@pane@"),
+    ("pushd engine; pushd +1", "@pane@"),
+]
+# The same, for a second argument, which bash ignores before 4.4.
+EXTRA_ARGUMENTS = [
+    ("cd engine tools; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine ''; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd engine tools; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd /tmp x", "@pane@"),
+    ("cd -- /tmp x", "@pane@"),
+    ("cd engine $NONE; cd ..", "@pane@"),
+]
 # Each table that needs a newer bash, with a command only such a bash accepts.
 NEEDS_BASH = [
+    ("! cd / /", EXTRA_ARGUMENTS),
     ("declare -g X=1", GLOBAL_WRITES),
     ("shopt -s localvar_inherit localvar_unset && f() { local -I X; } && f", SCOPE_OPTIONS),
 ]
-MOVES = VARIABLES + FUNCTIONS + GLOBAL_WRITES + SCOPE_OPTIONS
+MOVES = VARIABLES + FUNCTIONS + GLOBAL_WRITES + SCOPE_OPTIONS + UNMOVED + EXTRA_ARGUMENTS
 LEAVES += [row for row in MOVES if not row[1].startswith("@pane@")]
 
 DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
@@ -961,6 +1010,8 @@ STAYS = cases(
     ("cd @pane@", "pane_drifted"),
     ("cd .claude/worktrees/pool-1", "pane_drifted"),
     ("ls", "pane_drifted"),
+    ("unset HOME; cd", "pane_drifted"),
+    ("popd", "pane_drifted"),
     # Run in a subshell.
     "(cd /tmp && ls)",
     "(cd /tmp; ls) && git status",
@@ -1664,7 +1715,12 @@ class Splitting(unittest.TestCase):
                 ('cd "$X" && git status', None),
                 ('cd "$X" && git -C /abs status', "/abs"),
                 ("cd - && git status", None),
-                ("popd && git status", None),
+                ("popd; git status", "/base"),
+                ("pushd a; popd; git status", None),
+                ("pushd a; pushd; git status", None),
+                ("cd -$X a; git status", None),
+                ("CDPATH=/x; cd ''; git status", None),
+                ('cd "$X"; popd; git status', None),
                 ('git -C "$X" status', None),
                 ("git --git-dir=/x/.git status", None),
                 ("git --work-tree /x status", None),

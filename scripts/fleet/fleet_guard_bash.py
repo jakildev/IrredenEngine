@@ -118,7 +118,7 @@ class _Word(str):
 _Layer = namedtuple("_Layer", "values of_call")
 
 
-class _Shell(namedtuple("_Shell", "cwd layers functions exported running options")):
+class _Shell(namedtuple("_Shell", "cwd layers functions exported running options stacked")):
     """What decides where `cd` goes; every change makes a new one.
 
     `cwd` is None when unknown. `layers` holds the two variables `cd` reads, the
@@ -126,6 +126,8 @@ class _Shell(namedtuple("_Shell", "cwd layers functions exported running options
     that has it. `functions` maps a name to its source, and `exported` holds the
     names child shells inherit. `running` is the source of every function being
     called, outermost first. `options` holds the `_SCOPE_OPTIONS` that are on.
+    `stacked` is whether the line may have put an entry on the directory stack,
+    which is empty when a shell starts.
     """
 
     __slots__ = ()
@@ -133,7 +135,7 @@ class _Shell(namedtuple("_Shell", "cwd layers functions exported running options
     @classmethod
     def fresh(cls, cwd, home, cdpath):
         return cls(cwd, (_Layer({"HOME": home, "CDPATH": cdpath}, False),), {}, frozenset(), (),
-                   frozenset())
+                   frozenset(), False)
 
     def holder(self, name):
         """The index of the layer `name` is read from and written to."""
@@ -868,15 +870,40 @@ def _cd_target(shell, path):
     return _resolve_dir(shell.cwd, path)
 
 
-def _moved_to(argv, shell):
-    """The directory the `cd`, `pushd` or `popd` call `argv` leaves `shell` in."""
-    targets = [arg for arg in argv[1:] if arg == "-" or not arg.startswith("-")]
-    if argv[0] == "popd" or (targets and targets[0] == "-"):
+# What `_destination` returns for a call that leaves the shell where it is.
+_STAYS = "."
+
+
+def _destination(argv, shell):
+    """The directory the `cd`, `pushd` or `popd` call `argv` takes `shell` to.
+
+    None when that cannot be read. _STAYS when the call cannot move the shell:
+    bash rejects it, or it only edits the directory stack. A directory that does
+    not exist is not such a case, since the line may create it first.
+    """
+    name = argv[0]
+    if name == "popd":
+        return None if shell.stacked else _STAYS
+    options, targets = _options(argv[1:], leading_only=True)
+    flags = {flag for flag, _ in options}
+    if any(_DYN in flag for flag in flags):
         return None
-    if not targets:
-        home = shell.value("HOME")
-        return _cd_target(shell, home) if argv[0] == "cd" and home else None
-    return _cd_target(shell, targets[0])
+    if name == "pushd":
+        rotates = re.fullmatch(r"[-+][0-9]+", next((arg for arg in argv[1:] if arg != "--"), ""))
+        if rotates or not (flags or targets):
+            return None if shell.stacked else _STAYS
+    if flags - ({"-L", "-P", "-e", "-@"} if name == "cd" else set()):
+        return _STAYS
+    # A word that is only an expansion may stand for no argument at all.
+    if sum(1 for target in targets if not target or target.strip(_DYN)) > 1:
+        return _STAYS
+    path = targets[0] if targets else shell.value("HOME")
+    if path is None:
+        return _STAYS
+    if not path:
+        # Bash versions disagree on whether CDPATH applies to an empty name.
+        return None if shell.value("CDPATH") else _STAYS
+    return None if targets and path == "-" else _cd_target(shell, path)
 
 
 def _function_call(words, shell):
@@ -966,7 +993,9 @@ def _shell_after(words, shell):
         return shell._replace(functions={**shell.functions, argv[0]: argv[0].body})
     name, args = argv[0], argv[1:]
     if name in _MOVERS:
-        return shell._replace(cwd=_moved_to(argv, during))
+        target = _destination(argv, during)
+        return shell._replace(cwd=shell.cwd if target == _STAYS else target,
+                              stacked=shell.stacked or name == "pushd" and bool(args))
     if name == "eval":
         return _leaves_behind(_eval_script(args), during).leave_to(shell)
     if name in _DECLARERS:
@@ -1108,11 +1137,13 @@ def simple_commands(line, shell, depth=0, in_session=True):
         if call:
             yield from simple_commands(*call, depth + 1, persists)
             continue
-        own = _own_call(words)[0][:1]
+        own, own_assignments = _own_call(words)
         if own and own[0].body is not None:
             continue
-        moves = persists and own and own[0] in _MOVERS
-        moves_to = _shell_after(words, before).cwd if moves else None
+        moves_to = None
+        if persists and own and own[0] in _MOVERS:
+            target = _destination(own, _during(before, own_assignments))
+            moves_to = None if target == _STAYS else target
         argv, assignments, directory = _unwrap(words, before.cwd)
         if not argv:
             continue
@@ -1123,7 +1154,7 @@ def simple_commands(line, shell, depth=0, in_session=True):
             persists = False
         elif command.name == "eval":
             script = _eval_script(argv[1:])
-            persists = persists and own == ["eval"]
+            persists = persists and own[:1] == ["eval"]
         if script is None:
             yield command
         else:
