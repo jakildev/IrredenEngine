@@ -294,8 +294,17 @@ Claims stay the cross-host authority; provider choice precedes claim and
 launch. Reservations resume the original Codex target, model, effort, and
 class; no target-bearing projection means no fresh live worker. GitHub
 quota gates both providers, Claude usage gates only Claude, Codex
-quota/rate failures start a 15-minute host-local cooldown, and model/auth
-failures use the existing dispatch-failure and target circuit breakers.
+usage is polled from the model-free `account/rateLimits/read` app-server
+method every five minutes by the dispatcher. At 95 percent, or when ordinary
+usage is refused, Codex routing closes; unfixed choices fall over to Claude,
+while runtime pins and cross-provider reviews wait. A below-threshold probe
+reopens routing without restarting `fleet-up`. Codex quota/rate deaths are
+provider events: they do not consume a target dispatch grant or create an
+abandon handoff, and a mid-task session remains resumable. Ambiguous 429s
+also receive the provider-event fold but keep the 15-minute transient
+cooldown. `fleet-gate-status` shows the latest windows and probe time.
+Model and authentication failures use the existing dispatch-failure and
+target circuit breakers.
 Host identities are OS keys; two machines with the same OS need a
 separate stable machine identity (claims, cleanup, heartbeats,
 reservations together) before that topology is safe — never repurpose

@@ -80,6 +80,18 @@ export FLEET_STATE_DIR="$STATE_DIR"
 TRIGGERS_DIR="$STATE_DIR/triggers"
 DISPATCH_DIR="$STATE_DIR/dispatch"
 RATE_LIMIT_DIR="$STATE_DIR/rate-limit"
+
+# Poll the supported model-free Codex account endpoint from the dispatcher,
+# which runs outside agent sandboxes. The helper self-throttles host-wide.
+codex_usage_probe() {
+    [[ "${FLEET_RUNTIMES:-claude}" == *codex* ]] || return 0
+    # Hermetic dispatcher suites set FLEET_DISPATCHER_TEST_* seams; they must
+    # never fall through to the host account transport.
+    if compgen -A variable FLEET_DISPATCHER_TEST_ | grep -q .; then
+        return 0
+    fi
+    python3 "$FLEET_LIB_DIR/fleet_codex_usage.py" probe "$STATE_DIR" >/dev/null 2>&1 || true
+}
 USAGE_DIR="$STATE_DIR/usage"
 RESERVATIONS_DIR="${FLEET_RESERVATIONS_DIR:-$HOME/.fleet/reservations}"
 LOG_FILE="$HOME/.fleet/logs/dispatcher.log"
@@ -1950,8 +1962,9 @@ abandon_release() {
 # True when the pane's dispatch ended on the usage wall: the marker exists
 # and is no older than the dispatch. $1 = pane id, $2 = dispatched_epoch.
 dispatch_hit_usage_limit() {
-    local ts_file ts
-    ts_file="$RATE_LIMIT_DIR/$(pane_id_to_key "$1").ts"
+    local ts_file ts runtime="${3:-claude}" suffix=""
+    [[ "$runtime" == codex ]] && suffix=".codex"
+    ts_file="$RATE_LIMIT_DIR/$(pane_id_to_key "$1")${suffix}.ts"
     [[ -f "$ts_file" ]] || return 1
     ts=$(cat "$ts_file" 2>/dev/null || printf '0')
     [[ "$ts" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] || return 1
@@ -2173,7 +2186,7 @@ cleanup_stale_dispatches() {
         shadow=$(sed -n 's/.*"shadow_merged_pr":\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)
         consume_launch_gate "$agent" "$wrapper_pid" "$dispatched_epoch"
         # A usage wall comes after the gate, so it outranks a refusal.
-        if [[ "${runtime:-claude}" == claude ]] && dispatch_hit_usage_limit "$pane" "$dispatched_epoch"; then
+        if dispatch_hit_usage_limit "$pane" "$dispatched_epoch" "${runtime:-claude}"; then
             # Provider event: neither productive nor empty for the lane's
             # backoff, and not the target's fault (see handle_quota_target).
             verdict=quota
@@ -3444,6 +3457,7 @@ assign_pinned_target() {
         class="$ASSIGN_CLASS"
     elif (( rc == 2 )); then
         ASSIGN_PIN_MODEL=$(reserved_claude_model "$sidecar" worker)
+        codex_usage_probe
         if [[ "${FLEET_RUNTIMES:-claude}" == *codex* ]]; then
             gate=$(usage_gate_status claude "$ASSIGN_PIN_MODEL")
         else
@@ -3567,9 +3581,11 @@ assign_for_pane() {
         if [[ -n "${FLEET_RUNTIMES:-}" ]]; then
             local route
             local route_rc=0
+            local route_codex_gate="open"
+            python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || route_codex_gate="closed"
             route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
-                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate") || route_rc=$?
+                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate" "$route_codex_gate") || route_rc=$?
             if (( route_rc != 0 )); then
                     (( route_rc == 3 )) && continue
                     if [[ "$role" == "merger" ]]; then
@@ -4404,8 +4420,9 @@ dispatch_role() {
                     && resume_rc=0 || resume_rc=$?
                 if (( resume_rc == 0 )); then
                     read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT target_arg <<< "$resume_route"
-                    if ! command -v codex >/dev/null 2>&1                         || ! python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR"; then
-                        ASSIGN_BLOCK_REASON="codex-unavailable"; assign_budget_hit=1; break
+                    if ! command -v codex >/dev/null 2>&1 \
+                        || ! python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR"; then
+                        ASSIGN_BLOCK_REASON="codex-unavailable"; reserved_held=1; continue
                     fi
                 elif (( resume_rc == 2 )); then
                     claude_resume=1
@@ -4421,9 +4438,11 @@ dispatch_role() {
                 local batch_route
                 batch_claude_gate=$(usage_gate_status claude "${ROLE_MODEL[$role]}")
                 usage_gate_route_open "$batch_claude_gate" && batch_route_claude_gate="open"
+                local batch_codex_gate="open"
+                python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || batch_codex_gate="closed"
                 batch_route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route-role \
                     "$role" "$(class_of_model "${ROLE_MODEL[$role]}")" \
-                    "${ROLE_MODEL[$role]}" "${ROLE_EFFORT[$role]}" "$batch_route_claude_gate") || {
+                    "${ROLE_MODEL[$role]}" "${ROLE_EFFORT[$role]}" "$batch_route_claude_gate" "$batch_codex_gate") || {
                         ASSIGN_BLOCK_REASON="route-failed"; assign_budget_hit=1; break;
                     }
                 batch_route="${batch_route//$'\r'/}"
@@ -5340,6 +5359,7 @@ case "${1:-}" in
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
         for (( _tick = 0; _tick < ${2:-1}; _tick++ )); do
+            codex_usage_probe
             for _role in "${DISPATCHED_ROLES[@]}"; do
                 dispatch_role "$_role"
             done

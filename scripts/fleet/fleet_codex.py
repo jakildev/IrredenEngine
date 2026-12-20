@@ -207,9 +207,6 @@ def observe(event, sidecar, state, model):
         detail = event.get("error", event.get("message", event))
         message = json.dumps(detail)
         print(f"codex: {message}", file=sys.stderr, flush=True)
-        if re.search(r"usage.limit|quota|rate.limit|429", message, re.I):
-            atomic_json(state / "runtime-cooldown" / "codex.json",
-                        {"until": int(time.time()) + 900, "reason": message})
         return True
     return False
 
@@ -281,6 +278,7 @@ def run(args):
     log_dir.mkdir(parents=True, exist_ok=True)
     failed = False
     completed = False
+    failure_messages = []
     with (log_dir / f"{sidecar.stem}-{time.time_ns()}.jsonl").open("w") as log, \
             tempfile.TemporaryFile(mode="w+") as errors:
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
@@ -294,6 +292,9 @@ def run(args):
                     print(line, end="", file=sys.stderr)
                     continue
                 completed = completed or event.get("type") == "turn.completed"
+                if event.get("type") in ("error", "turn.failed"):
+                    detail = event.get("error", event.get("message", event))
+                    failure_messages.append(json.dumps(detail))
                 failed = observe(event, sidecar, state, args.model) or failed
             rc = proc.wait()
             errors.seek(0)
@@ -301,6 +302,7 @@ def run(args):
             if stderr:
                 print(stderr, end="", file=sys.stderr)
                 if rc:
+                    failure_messages.append(stderr)
                     failed = observe({"type": "error", "message": stderr},
                                      sidecar, state, args.model) or failed
         finally:
@@ -311,6 +313,23 @@ def run(args):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+    ended_failed = bool(rc or (failed and not completed))
+    if not completed and ended_failed:
+        message = "\n".join(failure_messages)
+        explicit = re.search(r"(?:hit|reached|exceeded).{0,40}(?:usage|rate)[ _-]?limit|"
+                             r"usage limit|quota (?:exceeded|blocked|limit)",
+                             message, re.I)
+        throttle = re.search(r"(?:last status:\s*)?429 Too Many Requests", message, re.I)
+        if explicit or throttle:
+            quota_flag = os.environ.get("FLEET_QUOTA_FLAG")
+            if quota_flag:
+                Path(quota_flag).touch()
+            atomic_json(state / "runtime-cooldown" / "codex.json",
+                        {"until": int(time.time()) + 900,
+                         "kind": "usage" if explicit else "429", "reason": message})
+            if explicit:
+                atomic_json(state / "codex-usage-wall.json",
+                            {"observed_at": int(time.time()), "reason": "explicit-refusal"})
     return rc or int(failed or not completed)
 
 

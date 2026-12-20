@@ -464,7 +464,8 @@ class Transport(unittest.TestCase):
                                                       "FLEET_DISPATCH_TARGET": "task:engine:901"},
                                    clear=True):
                     self.assertEqual(codex.run(args), rc)
-                self.assertEqual((state / "runtime-cooldown/codex.json").exists(), bool(rc))
+                # A completed turn is never classified from incidental stderr.
+                self.assertFalse((state / "runtime-cooldown/codex.json").exists())
 
     def test_write_roots_cover_claim_lifecycle_without_main_source(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -655,7 +656,9 @@ class Transport(unittest.TestCase):
             event = {"type": "turn.failed", "error": {"message": "quota exceeded"}}
             self.assertTrue(codex.observe(event,
                                          sidecar, state, "gpt-6-astra"))
-            self.assertTrue((state / "runtime-cooldown/codex.json").is_file())
+            # Classification happens after the stream ends, so an error event
+            # followed by turn.completed cannot close the provider.
+            self.assertFalse((state / "runtime-cooldown/codex.json").exists())
 
     def test_unknown_effort_and_role_rejected(self):
         with self.assertRaises(ValueError):
