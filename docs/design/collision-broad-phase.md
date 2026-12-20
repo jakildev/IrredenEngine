@@ -587,5 +587,5 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 | Question for the owner | What bears on it |
 |---|---|
 | **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | The tag is decided; slice 9a answers these. Until sleep lands every resting body is an awake mover |
-| **How exact must a contact between cadence classes be?** | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
+| **How exact must a contact between cadence classes be?** Answered on 2026-12-20: within k × v × dt, the slow body's travel over its interval ([`cadence-classes.md`](cadence-classes.md#the-owners-answer)) | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
 | **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |

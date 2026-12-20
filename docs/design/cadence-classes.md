@@ -3,8 +3,9 @@
 **Status:** design note for slices 10a and 10b of
 [`collision-broad-phase.md`](collision-broad-phase.md). The repository owner
 decides it by merging this page: a merge accepts the scheduler shape, the
-names and the rules below. One question stays open with the owner, in
-[§ The owner's open question](#the-owners-open-question). Both slices are in
+names and the rules below. The owner set the tolerance of a contact between
+classes on 2026-12-20, in
+[§ The owner's answer](#the-owners-answer). Both slices are in
 the tree; [§ As built](#as-built-slice-10b) states what slice 10b settled that
 the rules below leave open.
 
@@ -34,7 +35,7 @@ running build does is read from source. **NP** is
 | Who owns a class's clock | The class, on each event's tick count. Not each system | this page |
 | The scheduler's names | [§ The scheduler surface](#the-scheduler-surface-slice-10a) | this page |
 | The per-chunk call, its default and the class-change rules | [§ The per-chunk API](#the-per-chunk-api-slice-10b) | this page |
-| How exact a contact between classes must be | Open. [§ The error of a contact between classes](#the-error-of-a-contact-between-classes) gives the numbers | the owner |
+| How exact a contact between classes must be | Within k × v × dt, the slow collider's travel over its interval. [§ The error of a contact between classes](#the-error-of-a-contact-between-classes) gives the numbers | the owner, 2026-12-20 |
 
 ## The two scheduler shapes
 
@@ -404,7 +405,7 @@ recommendation.
 | Build | `fleet-build --target IrredenEngineTest`, `fleet-build --target IRCollisionOverlapDemo`, the same with `--release`, and `fleet-build --target prefab-header-compile` green |
 | Unit tests, existing | `ctest -R 'SystemCadence\|CollisionResponse\|CollisionContactTrace\|Save\|ChunkMembershipMigration'` passes with no existing case edited |
 | Unit tests, one class | A body in a chunk set to cadence 4 lands on the same face, at the same resting translation, as the same body at cadence 1 |
-| Unit tests, two classes | A fast mover in a class-0 chunk meets a slow one in a cadence-4 chunk. Both contacts are in the buffer with times in updates, the earlier is the primary, and the contact's position is within the tolerance the owner's answer sets: k × v × dt under the pair rule above |
+| Unit tests, two classes | A fast mover in a class-0 chunk meets a slow one in a cadence-4 chunk. Both contacts are in the buffer with times in updates, the earlier is the primary, and the contact's position is within the tolerance the owner set on 2026-12-20: k × v × dt under the pair rule above |
 | Unit tests, no collision | A chunk whose class skips collision yields no contact for its movers, and a listener there keeps its last event |
 | Unit tests, events | A listener at cadence 4 that enters a contact reads `entered_` on one update and `touching_` on the four of its interval, and an unclassed consumer of it fires once. A slow listener hit by a fast mover on an update its class is not due reads that contact in that update |
 | Unit tests, assignment | Adopt, cross, chunk change and static each tag the rows the table of [§ How an entity takes its class](#how-an-entity-takes-its-class) names and no others. A chunk change moves no static row. An entity without `C_ChunkMembership` is never tagged |
@@ -441,8 +442,8 @@ of master.
 | More than four classes | `kCadenceClassCount` is a constant; each class adds one tag probe per matched node of a classed system |
 | Sleep | Slices 9a and 9b |
 
-## The owner's open question
+## The owner's answer
 
-| Question for the owner | What bears on it |
+| Question for the owner | Answer, 2026-12-20 |
 |---|---|
-| **How exact must a contact between cadence classes be?** | Under the pair rule the error is the slow collider's travel over its interval: 0.033 blocks at cadence 4 for a body drifting at 0.5 blocks/s, 0.53 blocks at 8 blocks/s, and a miss only above 30 blocks/s for unit boxes. [§ The error of a contact between classes](#the-error-of-a-contact-between-classes) lists the two levers that tighten it and what each costs. The answer sets the tolerance of slice 10b's two-class case; with no answer, that case asserts the bound of the rule as written |
+| **How exact must a contact between cadence classes be?** | Within k × v × dt, the bound of the pair rule as written. A contact agrees with where the slow body stands, and the creation chooses which chunks are slow. Under the pair rule the error is the slow collider's travel over its interval: 0.033 blocks at cadence 4 for a body drifting at 0.5 blocks/s, 0.53 blocks at 8 blocks/s, and a miss only above 30 blocks/s for unit boxes. [§ The error of a contact between classes](#the-error-of-a-contact-between-classes) lists the two levers that tighten it and what each costs; neither is adopted. Slice 10b's two-class case asserts this tolerance |
