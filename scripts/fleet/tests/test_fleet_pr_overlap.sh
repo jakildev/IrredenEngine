@@ -593,6 +593,12 @@ run_tool --pr-json "$TMP/prs-7.json" --base master
 assert_rc 2 "T7b the accidental-fork condition exits 2"
 assert_contains "$ERR" "#201 (p) is in HEAD but not in --base master; pass --base p or rebase" "T7b the error names the parent and its branch"
 assert_absent "$OUT" "VERDICT:" "T7b no verdict"
+run_tool --pr-json "$TMP/prs-7.json" --base origin/master
+assert_rc 2 "T7f a remote-qualified default base exits as the bare form does"
+assert_contains "$ERR" "#201 (p) is in HEAD but not in --base master; pass --base p or rebase" "T7f the qualified base reads as the bare branch"
+run_tool --pr-json "$TMP/prs-7.json" --base origin/p
+assert_rc 3 "T7f a remote-qualified parent base matches the bare result"
+assert_contains "$OUT" "#201 docs/agents/VALIDATION.md upstream" "T7f the qualified parent base grades the same rows"
 echo "--- 7 (stale default ref): the widening merge-base uses the fetched default tip ---"
 branch_from r2 master
 write_file src/v.txt "v line 1 r2"

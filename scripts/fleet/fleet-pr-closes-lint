@@ -108,6 +108,7 @@ def run(cmd):
 
 def base_commits(base):
     git = shutil.which("git") or "git"
+    base = base.removeprefix("origin/")
     fork = run([git, "merge-base", "HEAD", f"origin/{base}"]).strip()
     out = run([git, "log", "--reverse", "--format=%H%x00%B%x1e", f"{fork}..HEAD"])
     commits = []
@@ -211,7 +212,9 @@ def main(argv=None):
         description="Fail when a PR's merge would close an undeclared issue.")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--messages-file", help="JSON array of commit messages")
-    source.add_argument("--base", help="scan <merge-base with origin/BASE>..HEAD")
+    source.add_argument(
+        "--base", help="scan <merge-base with origin/BASE>..HEAD (BASE may be origin/-qualified)"
+    )
     source.add_argument("--pr", type=int, help="fetch title, body and commits by REST")
     parser.add_argument("--repo", default="engine",
                         help="engine, game, or owner/repo (default engine)")

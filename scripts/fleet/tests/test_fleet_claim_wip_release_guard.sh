@@ -80,7 +80,34 @@ assert_contains "$guard_output" 'fleet-transition hand-to-review 800 --repo jaki
     && ok "failed release leaves issue labels untouched" \
     || bad "failed release changed issue labels"
 
+assert_contains "$guard_output" "fleet:awaiting-infra" \
+    "refusal names the awaiting-infra park as a --wip-ok case"
+
+echo "== awaiting-infra park =="
+make_claim 702
+cat > "$PRS_JSON" <<'JSON'
+[
+  {"number":802,"headRefName":"claude/702-parked-pr","labels":[{"name":"fleet:wip"},{"name":"fleet:awaiting-infra"}]}
+]
+JSON
+set +e
+infra_output=$("$FLEET_CLAIM" release 702 2>&1)
+infra_rc=$?
+set -e
+assert_eq "$infra_rc" "1" "bare release of an awaiting-infra WIP PR is refused"
+assert_contains "$infra_output" "--wip-ok" "refusal names the --wip-ok override"
+"$FLEET_CLAIM" release 702 --wip-ok >/dev/null
+[[ ! -d "$FLEET_CLAIMS_DIR/702" ]] \
+    && ok "--wip-ok releases an awaiting-infra parked PR" \
+    || bad "--wip-ok did not release the awaiting-infra parked PR"
+
 echo "== explicit WIP opt-out =="
+cat > "$PRS_JSON" <<'JSON'
+[
+  {"number":800,"headRefName":"claude/700-release-guard","labels":[{"name":"fleet:wip"}]}
+]
+JSON
+make_claim 700
 "$FLEET_CLAIM" release 700 --wip-ok >/dev/null
 [[ ! -d "$FLEET_CLAIMS_DIR/700" ]] \
     && ok "--wip-ok releases the claim" \

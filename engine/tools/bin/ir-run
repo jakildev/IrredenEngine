@@ -1124,6 +1124,22 @@ ir_report_result() {
          "§\"Clean-exit policy\")." >&2
 }
 
+# A run whose launch shim never published its pid never got its lock: the
+# exe never ran, whatever status ir-acquire gave up with. Callers check the
+# pid file; exit 75/76 are quiet-window verdicts and keep their own result.
+ir_report_lock_failed() {
+    local rc="$1"
+    if [[ $rc -eq 75 || $rc -eq 76 ]]; then
+        ir_report_result "$rc"
+        exit "$rc"
+    fi
+    echo "ir-run: RESULT=LOCK-FAILED exe=$EXE_NAME exit=$rc" \
+         "— ir-acquire ${acquire_verb} did not grant its lock" \
+         "(see its message above); the exe never ran" >&2
+    ir_write_result "LOCK-FAILED" "$rc"
+    exit 1
+}
+
 # --- Display session (macOS capture runs) ----------------------------------
 # A display that idled to sleep reads awake=0 and the engine discovers 0
 # monitors. Before a capture verb launches, the shared helper wakes the
@@ -1187,6 +1203,9 @@ if [[ -z "$TIMEOUT" ]]; then
         rc=$?
         set -e
         ir_launch_end
+        if (( ${#acquire_prefix[@]} > 0 )) && [[ -n "$LAUNCH_DIR" && ! -s "$LAUNCH_DIR/pid" ]]; then
+            ir_report_lock_failed "$rc"
+        fi
         ir_report_result "$rc"
         exit "$rc"
     fi
@@ -1272,16 +1291,7 @@ while true; do
         ir_launch_end
         ir_finish_scan
         if [[ -n "$READY_FILE" && ! -s "$READY_FILE" ]]; then
-            if [[ $exit_code -eq 75 || $exit_code -eq 76 ]]; then
-                ir_report_result "$exit_code"
-                exit "$exit_code"
-            fi
-            # ir-acquire gave up on the lock; the exe never started.
-            echo "ir-run: RESULT=LOCK-FAILED exe=$EXE_NAME exit=$exit_code" \
-                 "— ir-acquire ${acquire_verb} did not grant its lock" \
-                 "(see its message above); the exe never ran" >&2
-            ir_write_result "LOCK-FAILED" "$exit_code"
-            exit 1
+            ir_report_lock_failed "$exit_code"
         fi
         if [[ $exit_code -eq 0 ]]; then
             echo "ir-run: $EXE_NAME exited cleanly after ${elapsed}s"

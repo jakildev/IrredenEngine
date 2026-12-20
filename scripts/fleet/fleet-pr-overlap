@@ -738,7 +738,7 @@ def grade(args):
     master_red = live_master_red({
         number: opening_issues[number] for number in self_issues
     })
-    base = args.base or (self_inputs["base"] if self_inputs else default)
+    base = (args.base or (self_inputs["base"] if self_inputs else default)).removeprefix("origin/")
 
     default_tip = fetch_branch_tip(default)
     base_tip = default_tip if base == default else fetch_branch_tip(base)
@@ -839,7 +839,10 @@ def main():
     parser = argparse.ArgumentParser(
         description="Grade this branch against every open PR: shared paths, trial merge, verdict."
     )
-    parser.add_argument("--base", help="branch on origin the PR targets (default: self PR's base)")
+    parser.add_argument(
+        "--base",
+        help="branch on origin the PR targets, bare or origin/-qualified (default: self PR's base)",
+    )
     parser.add_argument("--repo", help="engine|game|owner/repo; must match origin")
     parser.add_argument(
         "--limit", type=int, default=DEFAULT_LIMIT,
