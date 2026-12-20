@@ -95,6 +95,18 @@ _COMPOUND_CLOSERS = frozenset({"}", "done", "esac", "fi"})
 _COMPOUND_JOINTS = frozenset({"!", "do", "elif", "else", "then", "time", "-p", "--"})
 
 
+class _Word(str):
+    """One shell word with its quoting removed, and what the quoting said about it.
+
+    `bare` counts the leading characters written without quotes or expansions.
+    `reserved` is whether the shell would look the word up as a keyword: it is
+    all bare, and no assignment or redirection precedes it in its command.
+    """
+
+    bare = 0
+    reserved = False
+
+
 class _Scope:
     """Where the command list being read stands, for telling which commands run in a subshell.
 
@@ -150,7 +162,7 @@ class _Splitter:
 
     def _list(self, cwd, closer):
         """Read commands up to `closer` (`)`, a backtick, or None for the end of the text)."""
-        words, before, grouped = [], "", False
+        words, before, grouped, keywords = [], "", False, True
         scope = _Scope(closer is None, len(self.commands), cwd)
         while True:
             self._blanks()
@@ -173,7 +185,7 @@ class _Splitter:
                 # A newline right after an operator continues the list.
                 if words or grouped or after != "\n":
                     cwd = self._finish(words, before, after, cwd, scope)
-                    words, before, grouped = [], after, False
+                    words, before, grouped, keywords = [], after, False, True
                 if after == "\n":
                     self._heredoc_bodies()
                 continue
@@ -183,12 +195,15 @@ class _Splitter:
                 grouped = True
                 continue
             if self._redirection(cwd, closer):
+                keywords = False
                 continue
             word = self._word(cwd, closer)
             if word is None:
                 raise Unparseable("unexpected " + repr(ch))
             if word.isdigit() and self._peek() in ("<", ">"):
                 continue  # the descriptor number of a redirection
+            word.reserved = keywords and word.bare == len(word)
+            keywords = keywords and not _assignment(word)
             words.append(word)
 
     def _separator(self):
@@ -210,6 +225,8 @@ class _Splitter:
     def _finish(self, words, before, after, cwd, scope):
         """Record one simple command; return the directory the commands after it run in."""
         for word in words:
+            if not word.reserved:
+                break
             if word in _COMPOUND_OPENERS:
                 here = (len(self.commands), cwd)
                 scope.compounds.append((*here, before, scope.and_or))
@@ -287,9 +304,9 @@ class _Splitter:
         return True
 
     def _word(self, cwd, closer):
-        """Read one word with its quoting removed; None when the cursor is not on one."""
+        """Read one word as a _Word; None when the cursor is not on one."""
         text, start = self.text, self.pos
-        parts = []
+        parts, bare, all_bare = [], 0, True
         while self.pos < self.end:
             ch = text[self.pos]
             if ch in " \t\r\n;|&)" or ch == closer:
@@ -332,11 +349,20 @@ class _Splitter:
                 plain = _PLAIN_RE.match(text, self.pos)
                 parts.append(plain.group())
                 self.pos = plain.end()
+                if all_bare:
+                    bare += len(plain.group())
+                continue
+            # An escaped newline vanishes before the shell looks at the word.
+            if ch != "\\" or following != "\n":
+                all_bare = False
         if self.pos == start:
             return None
         word = "".join(parts)
         if text[start] == "~" and (word == "~" or word.startswith("~/")):
             word = (os.environ.get("HOME") or _DYN) + word[1:]
+            bare = 0
+        word = _Word(word)
+        word.bare = bare
         return word
 
     def _double_quoted(self, cwd):
@@ -551,15 +577,26 @@ _WRAPPERS = {
 }
 
 
-def _strip_prefix(words):
-    """Drop leading shell keywords and assignments; return (rest, assignments)."""
+def _assignment(word):
+    """The match of the `NAME=` the shell reads at the start of `word`, or None."""
+    match = _ASSIGNMENT_RE.match(word)
+    return match if match and match.end() <= word.bare else None
+
+
+def _strip_prefix(words, wrapped=False):
+    """Drop leading shell keywords and assignments; return (rest, assignments).
+
+    With `wrapped`, the words are a wrapper's arguments, whose quoting the
+    shell has already removed: `env "A=1" x` sets A.
+    """
     assignments = {}
     index = 0
     while index < len(words):
-        assignment = _ASSIGNMENT_RE.match(words[index])
+        word = words[index]
+        assignment = _ASSIGNMENT_RE.match(word) if wrapped else _assignment(word)
         if assignment:
-            assignments[assignment.group(1)] = words[index][assignment.end():]
-        elif words[index] not in _KEYWORDS:
+            assignments[assignment.group(1)] = word[assignment.end():]
+        elif word not in _KEYWORDS or not (wrapped or word.reserved):
             break
         index += 1
     return words[index:], assignments
@@ -570,11 +607,8 @@ def _unwrap(words, cwd):
 
     Returns (argv, assignments, directory); argv is empty when nothing runs.
     """
-    assignments = {}
-    rest = words
+    rest, assignments = _strip_prefix(words)
     while True:
-        rest, more = _strip_prefix(rest)
-        assignments.update(more)
         name = _program(rest[0]) if rest else ""
         if name not in _WRAPPERS:
             return rest, assignments, cwd
@@ -588,12 +622,28 @@ def _unwrap(words, cwd):
             for flag in ("-C", "--chdir"):
                 if flag in given:
                     cwd = _resolve_dir(cwd, given[flag])
+        rest, more = _strip_prefix(rest, wrapped=True)
+        assignments.update(more)
+
+
+def _past_time(argv):
+    """What the keyword `time` at the start of `argv` times.
+
+    It takes one `-p` and then one `--`, both unquoted. Anything else after it
+    is the command, even one that looks like an option.
+    """
+    rest = argv[1:]
+    for option in ("-p", "--"):
+        if rest and rest[0] == option and rest[0].reserved:
+            rest = rest[1:]
+    return rest
 
 
 def _peel(argv):
-    """Drop the wrapper `argv` starts with and its options; [] when one stops it running the rest.
+    """Drop the `builtin` or `command` that `argv` starts with, and its options.
 
-    `time` and `command` still run what follows with `-p`; `builtin` has no options.
+    Returns [] when an option stops it running the rest: `command` still runs
+    it with `-p`, and `builtin` has no options.
     """
     options, rest = _options(argv[1:], leading_only=True)
     harmless = () if argv[0] == "builtin" else ("-p",)
@@ -603,12 +653,13 @@ def _peel(argv):
 def _own_call(words):
     """The call `words` makes in its own shell, past `time`, `builtin` and `command`.
 
-    Only a builtin called this way can move the session: after any other
-    wrapper, or a `time` that follows one of these, a separate program runs.
+    Only a builtin called this way can move the session. Any other wrapper
+    runs a separate program, and so does `time` where it is not a keyword:
+    quoted, or after an assignment, a redirection, `builtin` or `command`.
     """
     argv, _ = _strip_prefix(words)
-    while argv and argv[0] == "time":
-        argv, _ = _strip_prefix(_peel(argv))
+    while argv and argv[0] == "time" and argv[0].reserved:
+        argv, _ = _strip_prefix(_past_time(argv))
     while argv and argv[0] in ("builtin", "command"):
         argv = _peel(argv)
     return argv

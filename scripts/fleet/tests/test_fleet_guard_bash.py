@@ -225,6 +225,9 @@ DENY["push-protected"] = cases(
     "env GIT_TRACE=1 git push origin master",
     "env -i PATH=/usr/bin git push origin master",
     "env -u GIT_TRACE git push origin master",
+    'env "GIT_TRACE=1" git push origin master',
+    "\\time git push origin master",
+    "X=1 time git push origin master",
     "command git push origin master",
     "exec git push origin master",
     "nohup git push origin master",
@@ -632,6 +635,15 @@ LEAVES = [
     ('builtin -- eval "cd /tmp"', "/tmp"),
     ('command -p eval "cd /tmp"', "/tmp"),
     ('time -p eval "cd /tmp"', "/tmp"),
+    # Quoting a builtin's name, an assigned value or an option changes nothing.
+    ("\\builtin cd /tmp", "/tmp"),
+    ('"command" "-p" cd /tmp', "/tmp"),
+    ('X="1" cd /tmp', "/tmp"),
+    ("ti\\\nme cd /tmp", "/tmp"),
+    ("time >/dev/null cd /tmp", "/tmp"),
+    (">/dev/null X=1 cd /tmp", "/tmp"),
+    # Quoted braces group nothing, so the pipe takes only the last command.
+    ('"{" x; cd /tmp; "}" | cat', "/tmp"),
     # Quoting inside the command word.
     ("c\\d /tmp", "/tmp"),
     ("\\c\\d /tmp", "/tmp"),
@@ -663,6 +675,34 @@ LEAVES = [
 ]
 
 DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
+
+# Each looks like a keyword or an assignment before `cd`, but the shell reads it
+# as the name of a program, which then gets `cd` as an argument.
+NOT_SYNTAX = [
+    "\\time cd /tmp",
+    '"time" cd /tmp',
+    "'time' -p cd /tmp",
+    't""ime cd /tmp',
+    "\\time pushd /tmp",
+    '\\time eval "cd /tmp"',
+    'eval "\\time cd /tmp"',
+    "{ \\time cd /tmp; }",
+    "if \\time cd /tmp; then :; fi",
+    "X=1 time cd /tmp",
+    "time X=1 time cd /tmp",
+    ">/dev/null time cd /tmp",
+    "time 2>/dev/null time cd /tmp",
+    'time "-p" cd /tmp',
+    "time \\-- cd /tmp",
+    "time -p -p cd /tmp",
+    "\\! cd /tmp",
+    "X=1 ! cd /tmp",
+    '"{" cd /tmp',
+    "\\if cd /tmp",
+    "'then' cd /tmp",
+    '"X=1" cd /tmp',
+    "X\\=1 cd /tmp",
+]
 
 STAYS = cases(
     "pane",
@@ -713,6 +753,7 @@ STAYS = cases(
     "time { ls; cd /tmp; } | cat",
     "time -p { ls; cd /tmp; } &",
     "time -p ls /tmp",
+    *NOT_SYNTAX,
     # A target only the shell knows.
     'cd "$D"',
     'cd "$D" && cd ..',
@@ -1124,6 +1165,18 @@ class LeaveWorktree(unittest.TestCase):
             with self.subTest(command=command, where=where):
                 self.assertIsNone(rule_for(command, where))
 
+    def test_the_shell_itself_does_not_move_on_what_is_not_syntax(self):
+        probe = 'cd / && eval "$1" >/dev/null 2>&1; [ "$PWD" = / ] && echo stayed || echo moved'
+        moving = ("cd /tmp", "time cd /tmp", "{ time -p cd /tmp; }", '"{" x; cd /tmp; "}" | cat')
+        for bash in BASHES:
+            for command in (*moving, *NOT_SYNTAX):
+                with self.subTest(bash=bash, command=command):
+                    done = subprocess.run([bash, "--norc", "-c", probe, "probe", command],
+                                          stdin=subprocess.DEVNULL, capture_output=True,
+                                          text=True, timeout=60)
+                    self.assertEqual(done.stdout.strip(),
+                                     "moved" if command in moving else "stayed")
+
     def test_an_unknown_directory_leaves_a_relative_target_unread(self):
         with mock.patch.dict(os.environ, pane_env("pane")):
             self.assertIsNone(guard.evaluate("cd ..", None))
@@ -1523,6 +1576,14 @@ class Shim(unittest.TestCase):
                     done = self.shim(bash, self.payload(expand(command), where),
                                      dict(os.environ, **pane_env(where)))
                     self.assertIn("out of the pane's worktree", self.deny_reason(done))
+
+    def test_what_is_not_syntax_is_allowed_through_the_shim(self):
+        env = dict(os.environ, **pane_env("pane"))
+        for bash in BASHES:
+            for command in NOT_SYNTAX:
+                with self.subTest(bash=bash, command=command):
+                    done = self.shim(bash, self.payload(command, "pane"), env)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
     def test_an_allowed_command_prints_nothing(self):
         for bash in BASHES:
