@@ -290,6 +290,14 @@ DENY["push-protected"] = cases(
     "bash -o pipefail -c 'git fetch | cat; git push origin master'",
     "bash -c \"bash -c 'git push origin master'\"",
     "env bash -c 'git push origin master'",
+    # In a function the line calls.
+    "f() { git push origin master; }; f",
+    "f() {\n  git push origin master\n}\nf | tail -1",
+    "(f() { case x in x) git push origin master ;; esac; }; f)",
+    "x=`f() { git push origin master; }; f`",
+    "x=`f() { :; }`; git push origin master",
+    "f() { git push origin master; }; export -f f; bash -c f",
+    "f() { git push origin master; }; declare -fx f; timeout 60 bash -c f",
     'eval "git push origin master"',
     "eval git push origin master",
     # Quoting.
@@ -574,6 +582,8 @@ DENY["commit-protected"] = cases(
     "git commit -m \"$(printf 'subject\\n\\nbody')\"",
     ("git commit -m wip", "game_main"),
     ("git commit -m wip", "fleet_worktree_main"),
+    "f() { git commit -m wip; }; f",
+    "f() { git checkout claude/x; }; git commit -m wip",
     'git add -A && git commit -m "wip"',
     "git add src && git status && git commit -m wip",
     "git add -A; git commit -m wip; git push",
@@ -736,7 +746,94 @@ VARIABLES = [
     # A directory `eval` moved to is where the next command starts.
     ('eval "cd engine"; cd ..', "@pane@"),
 ]
-LEAVES += [row for row in VARIABLES if not row[1].startswith("@pane@")]
+
+# (command, the directory it leaves that session in). A function runs in the
+# shell that calls it, so a `cd` in its body moves that shell.
+FUNCTIONS = [
+    # Every way to write the definition.
+    ("f() { cd /tmp; }; f", "/tmp"),
+    ("f () { cd /tmp; }\nf", "/tmp"),
+    ("f ( )\n\n# body\n{\n  cd /tmp\n}\nf", "/tmp"),
+    ("function f { cd /tmp; }; f", "/tmp"),
+    ("function f() { cd /tmp; }; f", "/tmp"),
+    ("function f\n{ cd /tmp; }; f", "/tmp"),
+    ("f() if true; then cd /tmp; fi; f", "/tmp"),
+    ("f() { cd /tmp; } >/dev/null; f", "/tmp"),
+    ("my-go.to() { cd /tmp; }; my-go.to", "/tmp"),
+    ("f() { if true; then { cd /tmp; }; fi; }; f", "/tmp"),
+    ("f() { case x in y) ;; x) cd /tmp ;; esac; }; f", "/tmp"),
+    ("f() { cat <<EOF\n}\nEOF\ncd /tmp; }; f", "/tmp"),
+    ("f() { pushd /tmp; }; f", "/tmp"),
+    ("if true; then f() { cd /tmp; }; fi; f", "/tmp"),
+    ("{ f() { cd /tmp; }; f; }", "/tmp"),
+    ("true && f() { cd /tmp; } && f", "/tmp"),
+    ('eval "f() { cd /tmp; }"; f', "/tmp"),
+    # Every way to call it in the same shell.
+    ("f() { cd /tmp; }; f one two", "/tmp"),
+    ("f() { cd /tmp; }; X=1 f >/dev/null", "/tmp"),
+    ("f() { cd /tmp; }; time -p f", "/tmp"),
+    ("f() { cd /tmp; }; ! f", "/tmp"),
+    ('f() { cd /tmp; }; eval "f"', "/tmp"),
+    ('f() { cd /tmp; }; \\f; ""f', "/tmp"),
+    ("f() { cd /tmp; }; if f; then :; fi", "/tmp"),
+    ("g() { f; }; f() { cd /tmp; }; g", "/tmp"),
+    ("f() { g() { cd /tmp; }; }; f; g", "/tmp"),
+    ("f() { f() { cd /tmp; }; f; }; f", "/tmp"),
+    ("f() { [ -n \"$1\" ] || { cd /tmp; f x; }; }; f", "/tmp"),
+    # Where the body starts, and where the caller goes on from.
+    ("f() { cd tools; }; f", "@pane@/tools"),
+    ("f() { cd ..; }; f", "@main_clone@/.claude/worktrees"),
+    ("f() { cd ..; }; cd engine; f", "@pane@"),
+    ("f() { cd engine; }; f; cd ..", "@pane@"),
+    ("f() { cd engine; }; f; cd ../..", "@main_clone@/.claude/worktrees"),
+    # Which definition is in effect.
+    ("f() { cd engine; }; f() { cd tools; }; f", "@pane@/tools"),
+    ("f() { cd engine; }; f() { cd /tmp; }; f", "/tmp"),
+    ("f() { cd /tmp; }; f() { :; }; f", "@pane@"),
+    ("cd() { :; }; cd /tmp", "@pane@"),
+    ("cd() { :; }; builtin cd /tmp", "/tmp"),
+    ("cd() { :; }; command cd /tmp", "/tmp"),
+    ("cd() { :; }; unset -f cd; cd /tmp", "/tmp"),
+    ("f() { cd /tmp; }; unset -v f; f", "/tmp"),
+    ("f() { cd /tmp; }; unset -f f; f", "@pane@"),
+    ("f() { cd /tmp; }; unset f; f", "@pane@"),
+    # Defined but not called, or not in this shell.
+    ("f() { cd /tmp; }", "@pane@"),
+    ("f() {\n  cd /tmp\n}\ncd engine", "@pane@/engine"),
+    ("f() { cd /tmp; }; command f", "@pane@"),
+    ("f() { cd /tmp; }; env f", "@pane@"),
+    ("f() { cd /tmp; }; \\time f", "@pane@"),
+    ("f() { cd /tmp; }; (f)", "@pane@"),
+    ("f() { cd /tmp; }; f | cat", "@pane@"),
+    ("f() { cd /tmp; }; f & wait", "@pane@"),
+    ('f() { cd /tmp; }; x="$(f)"', "@pane@"),
+    ("f() { cd /tmp; }; export -f f; bash -c f", "@pane@"),
+    ("f() (cd /tmp); f", "@pane@"),
+    ("f() { (cd /tmp); }; f", "@pane@"),
+    ('"f"() { cd /tmp; }; f', "@pane@"),
+    ("f() { cd /tmp; } | cat; f", "@pane@"),
+    ("f() { cd /tmp; } & wait; f", "@pane@"),
+    ("(f() { cd /tmp; }); f", "@pane@"),
+    ("x=`f() { cd /tmp; }; f`", "@pane@"),
+    # HOME and CDPATH around a call.
+    ("f() { cd tools; }; CDPATH=@shelf@ f", "@shelf@/tools"),
+    ("f() { cd; }; HOME=@pane@/tools f", "@pane@/tools"),
+    ("f() { :; }; HOME=@pane@ f; cd", "@home@"),
+    ("f() { HOME=@pane@/tools; }; f; cd", "@pane@/tools"),
+    ("f() { HOME=@pane@/tools; }; HOME=/ f; cd", "@home@"),
+    ("f() { local HOME=@pane@/tools; cd; }; f", "@pane@/tools"),
+    ("f() { local HOME=@pane@/tools; }; f; cd", "@home@"),
+    ("f() { declare HOME=@pane@; HOME=@pane@/tools; }; f; cd", "@home@"),
+    ("f() { export HOME=@pane@/tools; }; f; cd", "@pane@/tools"),
+    ("g() { HOME=@pane@/tools; }; f() { local HOME=/; g; cd; }; f", "@pane@/tools"),
+    ("g() { HOME=@pane@/tools; }; f() { local HOME=/; g; }; f; cd", "@home@"),
+    ("f() { local CDPATH; cd tools; }; CDPATH=@shelf@; f", "@pane@/tools"),
+    ("f() { local HOME=/; local HOME=@pane@; }; f; cd", "@home@"),
+    ("f() { declare -p HOME; cd; }; HOME=/tmp; f", "/tmp"),
+    ("local HOME=/tmp; cd", "@home@"),
+]
+MOVES = VARIABLES + FUNCTIONS
+LEAVES += [row for row in MOVES if not row[1].startswith("@pane@")]
 
 DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
 
@@ -768,11 +865,11 @@ NOT_SYNTAX = [
     "X\\=1 cd /tmp",
 ]
 
-STAYS_BY_VARIABLE = [command for command, target in VARIABLES if target.startswith("@pane@")]
+MOVES_INSIDE = [command for command, target in MOVES if target.startswith("@pane@")]
 
 STAYS = cases(
     "pane",
-    *STAYS_BY_VARIABLE,
+    *MOVES_INSIDE,
     # Inside the pane's own worktree, in either repository.
     "cd @pane@",
     "cd @pane@/",
@@ -831,6 +928,8 @@ STAYS = cases(
     "HOME=@pane@; cd ~/engine",
     "HOME=/tmp; cd ~",
     "cd $(mktemp -d)",
+    'go() { cd "$1"; }; go /tmp',
+    'cd() { builtin cd "$@"; }; cd /tmp',
     "cd -",
     "popd",
     "pushd",
@@ -859,6 +958,11 @@ ALLOW = cases(
     "git push origin HEAD:claude/feature",
     "git push origin HEAD:refs/heads/claude/feature",
     "git push origin claude/feature:claude/feature",
+    # In a function the line does not call, or that the called shell may not have.
+    "f() {\n  git push origin master\n}",
+    "f() { git push origin master; }; bash -c f",
+    "f() { git push origin master; }; export -f f; zsh -c f",
+    ("f() { git checkout claude/x; }; f; git commit -m wip", "fleet_master"),
     "git push --force-with-lease origin claude/feature",
     "git push --force-with-lease",
     "git push --force-with-lease=claude/feature origin claude/feature",
@@ -1250,10 +1354,10 @@ class LeaveWorktree(unittest.TestCase):
                     self.assertEqual(done.stdout.strip(),
                                      "moved" if command in moving else "stayed")
 
-    def test_the_shell_itself_goes_where_the_variables_send_it(self):
+    def test_the_shell_itself_goes_where_the_tables_say(self):
         probe = 'eval "$1" >/dev/null; printf %s "$PWD"'
         for bash in BASHES:
-            for command, target in VARIABLES:
+            for command, target in MOVES:
                 with self.subTest(bash=bash, command=command):
                     done = subprocess.run(
                         [bash, "--norc", "-c", probe, "probe", expand(command)],
@@ -1456,6 +1560,8 @@ class Splitting(unittest.TestCase):
                 ("cd ~/x && git status", home + "/x"),
                 ("cd && git status", home),
                 ("pushd a && git status", "/base/a"),
+                ("f() { cd a; }; f && git status", "/base/a"),
+                ("f() { declare -g HOME=/h; }; f; cd; git status", "/h"),
                 ("(cd a && true); git status", "/base"),
                 ("(cd a && git status)", "/base/a"),
                 ("echo $(cd a && true) && git status", "/base"),
@@ -1483,7 +1589,8 @@ class Splitting(unittest.TestCase):
 
     def test_unbalanced_lines_raise(self):
         for line in ('echo "open', "echo 'open", "echo $(open", "echo `open", "echo ${open",
-                     "echo $((open", "echo $'open", "(echo open", "cat << $X"):
+                     "echo $((open", "echo $'open", "(echo open", "cat << $X",
+                     "f() { echo open"):
             with self.subTest(line=line):
                 with self.assertRaises(guard.Unparseable):
                     list(commands_from_base(line))
@@ -1676,7 +1783,7 @@ class Shim(unittest.TestCase):
     def test_what_only_looks_like_leaving_is_allowed_through_the_shim(self):
         env = dict(os.environ, **pane_env("pane"))
         for bash in BASHES:
-            for command in (*NOT_SYNTAX, *STAYS_BY_VARIABLE):
+            for command in (*NOT_SYNTAX, *MOVES_INSIDE):
                 with self.subTest(bash=bash, command=command):
                     done = self.shim(bash, self.payload(expand(command), "pane"), env)
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))

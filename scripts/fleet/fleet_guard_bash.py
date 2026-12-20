@@ -85,6 +85,7 @@ _DYN = "\0"
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
 _PLAIN_RE = re.compile(r"""[^ \t\r\n;|&()<>\\'"`$]+""")
+_PARENS_RE = re.compile(r"(?:[ \t\r]|\\\n)*\([ \t\r]*\)")
 _DQ_STOP_RE = re.compile(r'["\\`$]')
 _ANSI_C_ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", "'": "'", '"': '"'}
 
@@ -102,15 +103,24 @@ class _Word(str):
     `bare` counts the leading characters written without quotes or expansions.
     `reserved` is whether the shell would look the word up as a keyword: it is
     all bare, and no assignment or redirection precedes it in its command.
+    `body` is set on the word that stands for a whole function definition: the
+    source of the function it names.
     """
 
     bare = 0
     reserved = False
+    body = None
 
 
-# What decides where `cd` goes: the working directory, and the two variables it
-# reads. None is an unknown directory or an unset variable.
-_Shell = namedtuple("_Shell", "cwd home cdpath")
+# What decides where `cd` goes: the working directory, the two variables it
+# reads, and the functions that may call it. None is an unknown directory or an
+# unset variable. `functions` maps a name to its source, and `exported` holds
+# the names child shells inherit. `running` is the source of every function
+# being called, outermost first; `hidden` is what `home` and `cdpath` go back
+# to when the innermost returns. The mappings are replaced, never changed.
+_Shell = namedtuple(
+    "_Shell", "cwd home cdpath functions exported running hidden",
+    defaults=({}, frozenset(), (), {}))
 
 
 class _Scope:
@@ -167,32 +177,39 @@ class _Splitter:
             else:
                 return
 
-    def _list(self, shell, closer):
+    def _list(self, shell, closer, one_compound=False):
         """Read commands up to `closer` (`)`, a backtick, or None for the end of the text).
 
-        Returns the _Shell they leave behind.
+        Returns the _Shell they leave behind. With `one_compound`, stops after
+        the first compound command instead, at whatever follows it.
         """
         words, before, grouped, keywords = [], "", False, True
         scope = _Scope(closer is None, len(self.commands), shell)
         while True:
             self._blanks()
             ch = self._peek()
-            if not ch:
-                if closer:
+            if not ch or ch == closer:
+                if closer and not ch:
                     raise Unparseable("unterminated " + closer)
-                return self._finish(words, before, "", shell, scope)
-            if ch == closer:
-                self.pos += 1
-                return self._finish(words, before, "", shell, scope)
+                shell = self._finish(words, before, "", shell, scope)
+                if not one_compound:
+                    self.pos += len(ch)
+                elif scope.compounds:
+                    raise Unparseable("unterminated function body")
+                return shell
             if ch == "#":
                 newline = self.text.find("\n", self.pos)
                 self.pos = self.end if newline < 0 else newline
                 continue
+            follows = self.pos
             after = self._separator()
             if after:
                 # A newline right after an operator continues the list.
                 if words or grouped or after != "\n":
                     shell = self._finish(words, before, after, shell, scope)
+                    if one_compound and not scope.compounds:
+                        self.pos = follows
+                        return shell
                     words, before, grouped, keywords = [], after, False, True
                 if after == "\n":
                     self._heredoc_bodies()
@@ -213,6 +230,38 @@ class _Splitter:
             word.reserved = keywords and word.bare == len(word)
             keywords = keywords and not _assignment(word)
             words.append(word)
+            name = self._function_header(words)
+            if name:
+                del words[-2 if words[-2:-1] == ["function"] else -1:]
+                words.append(self._definition(name, shell, closer))
+
+    def _function_header(self, words):
+        """The name of the function whose definition `words` starts, or None.
+
+        Consumes the parentheses after the name. The shell wants the name bare.
+        """
+        parens = _PARENS_RE.match(self.text, self.pos)
+        if not parens and words[-2:-1] != ["function"]:
+            return None
+        rest, assignments = _strip_prefix(words)
+        if rest[:1] == ["function"] and rest[0].reserved:
+            rest = rest[1:]
+        if assignments or len(rest) != 1 or rest[0].bare < len(rest[0]):
+            return None
+        if parens:
+            self.pos = parens.end()
+        return rest[0]
+
+    def _definition(self, name, shell, closer):
+        """Read a function's body, which runs nothing yet; return the word for the definition."""
+        start = self.pos
+        kept, self.commands = self.commands, []
+        # Only a backtick can end the text around the body; a `)` in it may end a `case` pattern.
+        self._list(shell, closer if closer == "`" else None, one_compound=True)
+        self.commands = kept
+        definition = _Word(name)
+        definition.body = self.text[start:self.pos]
+        return definition
 
     def _separator(self):
         """Consume the command separator at the cursor and return it, or "" for none."""
@@ -668,25 +717,36 @@ def _peel(argv):
     return rest if all(name in harmless for name, _ in options) else []
 
 
-def _own_call(words):
-    """The call `words` makes in its own shell, past `time`, `builtin` and `command`.
+def _timed_call(words):
+    """The call `words` makes past keywords, `time` included: (argv, assignments before it).
 
-    Returns (argv, assignments before it). Only a builtin called this way can
-    move the session. Any other wrapper runs a separate program, and so does
-    `time` where it is not a keyword: quoted, or after an assignment, a
-    redirection, `builtin` or `command`.
+    `time` is a program where it is not a keyword: quoted, or after an
+    assignment, a redirection, `builtin` or `command`.
     """
     argv, assignments = _strip_prefix(words)
     while argv and argv[0] == "time" and argv[0].reserved:
         argv, more = _strip_prefix(_past_time(argv))
         assignments += more
+    return argv, assignments
+
+
+def _own_call(words):
+    """The call `words` makes in its own shell, past `time`, `builtin` and `command`.
+
+    Returns (argv, assignments before it). Only a builtin called this way, or a
+    function called without `builtin` and `command`, can move the session. Any
+    other wrapper runs a separate program.
+    """
+    argv, assignments = _timed_call(words)
     while argv and argv[0] in ("builtin", "command"):
         argv = _peel(argv)
     return argv, assignments
 
 
 _MOVERS = frozenset({"cd", "pushd", "popd"})
-_DECLARERS = frozenset({"declare", "export", "readonly", "typeset"})
+_DECLARERS = frozenset({"declare", "export", "local", "readonly", "typeset"})
+# In a function, the variables these set last until it returns.
+_LOCALIZERS = frozenset({"declare", "local", "typeset"})
 # Set the variables they name to something the command line does not show.
 _FILLERS = frozenset({"for", "mapfile", "printf", "read", "readarray", "select"})
 _TRACKED = {"HOME": "home", "CDPATH": "cdpath"}
@@ -736,30 +796,88 @@ def _moved_to(argv, shell):
     return _cd_target(shell, targets[0])
 
 
+def _saved(shell, words):
+    """The fields of the tracked variables `words` name or assign, as they are in `shell`."""
+    names = {word.partition("=")[0].rstrip("+") for word in words}
+    return {field: getattr(shell, field) for name, field in _TRACKED.items() if name in names}
+
+
+def _function_call(words, shell):
+    """(source, the _Shell it starts in) of the function `words` calls; None when it calls none.
+
+    A call from within the same function is not followed: it would not end here.
+    """
+    argv, assignments = _timed_call(words)
+    calls = argv and argv[0].body is None
+    body = shell.functions.get(argv[0]) if calls else None
+    if body is None or body in shell.running:
+        return None
+    return body, _assigned(shell, assignments)._replace(
+        running=(*shell.running, body), hidden=_saved(shell, assignments))
+
+
+def _leaves_behind(script, shell):
+    """The _Shell once the command line `script` has run in it."""
+    splitter = _Splitter(script)
+    splitter.split(shell)
+    return splitter.after
+
+
+def _declared(name, args, shell):
+    """The _Shell once the declaration builtin `name` has run in it."""
+    flags = {letter for arg in args if arg.startswith("-") for letter in arg}
+    if "f" in flags:
+        exports = name == "export" or "x" in flags
+        return shell._replace(exported=shell.exported.union(args)) if exports else shell
+    if name in _LOCALIZERS and shell.running and not flags & {"g", "p"}:
+        hidden = {**_saved(shell, args), **shell.hidden}
+        shell = _named(shell, args, None)._replace(hidden=hidden)
+    elif name == "local":
+        return shell
+    return _assigned(shell, args)
+
+
 def _shell_after(words, shell):
     """The _Shell once the simple command `words` has run in it."""
+    call = _function_call(words, shell)
+    if call:
+        after = _leaves_behind(*call)
+        return after._replace(running=shell.running, hidden=shell.hidden, **after.hidden)
     argv, assignments = _own_call(words)
     # Assignments before a command last only as long as it runs.
     during = _assigned(shell, assignments)
     if not argv:
         return during
+    if argv[0].body is not None:
+        return shell._replace(functions={**shell.functions, argv[0]: argv[0].body})
     name, args = argv[0], argv[1:]
     if name in _MOVERS:
         return shell._replace(cwd=_moved_to(argv, during))
     if name == "eval":
-        script = _Splitter(_eval_script(args))
-        script.split(during)
-        return shell._replace(cwd=script.after.cwd) if assignments else script.after
+        return _leaves_behind(_eval_script(args), during)._replace(**_saved(shell, assignments))
     if name in _DECLARERS:
-        return _assigned(shell, args)
-    if name == "unset" and "-f" not in args:
-        return _named(shell, args, None)
+        return _declared(name, args, shell)
+    if name == "unset":
+        if "-v" not in args:
+            kept = {known: body for known, body in shell.functions.items() if known not in args}
+            shell = shell._replace(functions=kept)
+        return shell if "-f" in args else _named(shell, args, None)
     if name in _FILLERS:
         return _named(shell, args, _DYN)
     return shell
 
 
 _SHELLS = frozenset({"bash", "sh", "zsh"})
+
+
+def _child(shell, program):
+    """`shell` as a child shell started from it sees it.
+
+    Only bash is sure to inherit exported functions; `sh` does on some hosts.
+    """
+    inherited = shell.exported if program == "bash" else ()
+    functions = {name: body for name, body in shell.functions.items() if name in inherited}
+    return shell._replace(functions=functions, running=(), hidden={})
 
 
 def _dash_c_script(args):
@@ -858,15 +976,22 @@ class _Command:
 def simple_commands(line, shell, depth=0, in_session=True):
     """Yield a _Command for each simple command `line` runs, in execution order.
 
-    The string handed to `sh -c` or `eval` is split in turn, so its commands
-    are yielded in place of the shell that runs them. `in_session` is False
-    when `line` runs in a child shell.
+    The string handed to `sh -c` or `eval` and the body of a function are split
+    in turn, so their commands are yielded in place of the call that runs them.
+    Defining a function yields nothing. `in_session` is False when `line` runs
+    in a child shell.
     """
     if depth > _MAX_NESTING:
         raise Unparseable("shells nested too deep")
     for words, before, top_level in _Splitter(line).split(shell):
         persists = in_session and top_level
+        call = _function_call(words, before)
+        if call:
+            yield from simple_commands(*call, depth + 1, persists)
+            continue
         own = _own_call(words)[0][:1]
+        if own and own[0].body is not None:
+            continue
         moves = persists and own and own[0] in _MOVERS
         moves_to = _shell_after(words, before).cwd if moves else None
         argv, assignments, directory = _unwrap(words, before.cwd)
@@ -877,6 +1002,7 @@ def simple_commands(line, shell, depth=0, in_session=True):
         if command.name in _SHELLS:
             script = _dash_c_script(argv[1:])
             persists = False
+            before = _child(before, command.name)
         elif command.name == "eval":
             script = _eval_script(argv[1:])
             persists = persists and own == ["eval"]
