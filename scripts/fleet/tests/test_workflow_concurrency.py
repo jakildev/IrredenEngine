@@ -16,12 +16,13 @@ BRANCH_REPLACE = "branch-replace"
 ALL_CHECKS = "all-checks"
 FLEET_TESTS = "fleet-tests"
 SERIAL = "serial"
+SERIAL_JOB = "serial-job"
 
 POLICY = {
     "all-checks.yml": ALL_CHECKS,
     "auto-rereview.yml": NO_GROUP,
     "baseline-edits.yml": SERIAL,
-    "baseline-edits-label.yml": SERIAL,
+    "baseline-edits-label.yml": SERIAL_JOB,
     "comment-refs.yml": PR_REPLACE,
     "creation-pipelines.yml": PR_REPLACE,
     "creation-size.yml": PR_REPLACE,
@@ -59,6 +60,14 @@ _FLEET_JOB_RE = re.compile(
     r"^  fleet-tests:\n"
     r"    needs: changes\n"
     r"    if: needs\.changes\.outputs\.covered == 'true'\n"
+    r"    concurrency:\n"
+    r"      group: (?P<group>.+)\n"
+    r"      cancel-in-progress: (?P<cancel>.+)$",
+    re.MULTILINE,
+)
+_SERIAL_JOB_RE = re.compile(
+    r"^  grade:\n"
+    r"    if: .+\n"
     r"    concurrency:\n"
     r"      group: (?P<group>.+)\n"
     r"      cancel-in-progress: (?P<cancel>.+)$",
@@ -144,6 +153,15 @@ def policy_errors(name: str, text: str) -> list[str]:
     if mode == NO_GROUP:
         if _TOP_CONCURRENCY_RE.search(text):
             errors.append("retained no-group exception unexpectedly defines concurrency")
+        return errors
+    if mode == SERIAL_JOB:
+        if _TOP_CONCURRENCY_RE.search(text):
+            return ["label-only grader must not join concurrency before job admission"]
+        match = _SERIAL_JOB_RE.search(text)
+        if not match:
+            return ["expected one admitted-job concurrency block"]
+        if match.group("group") != "baseline-edits-grader" or match.group("cancel") != "false":
+            errors.append("serial grader must share one non-cancelling group")
         return errors
     try:
         group, cancel = _top_policy(text)
@@ -289,6 +307,21 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "no-group exception unexpectedly defines concurrency",
             "\n".join(policy_errors("auto-rereview.yml", auto_rereview)),
         )
+
+        label_grader = self.workflow("baseline-edits-label.yml").replace(
+            "    concurrency:\n", "concurrency:\n", 1
+        ).replace("      group:", "  group:", 1).replace(
+            "      cancel-in-progress:", "  cancel-in-progress:", 1
+        )
+        self.assertIn(
+            "must not join concurrency before job admission",
+            "\n".join(policy_errors("baseline-edits-label.yml", label_grader)),
+        )
+
+    def test_label_grader_uses_pull_request_events(self):
+        text = self.workflow("baseline-edits-label.yml")
+        self.assertRegex(text, r"(?m)^  pull_request:\n    types: \[labeled, unlabeled\]$")
+        self.assertNotRegex(text, r"(?m)^  issues:")
 
 
 if __name__ == "__main__":

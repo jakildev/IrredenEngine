@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -364,6 +365,59 @@ class CreationSizeTest(unittest.TestCase):
         data = json.loads(self.baseline.read_text())
         self.assertEqual(data["flags"], {root: 1})
         self.assertEqual(data["files"], {rel: 1101})
+
+    def test_at_wall_update_keeps_in_band_entries_and_lowers_others(self):
+        counts = {
+            "files": {
+                "creations/demos/held/main.cpp": 1005,
+                "creations/demos/lowered/main.cpp": 1050,
+            },
+            "directories": {
+                "creations/demos/held": 1005,
+                "creations/demos/lowered": 1050,
+            },
+            "flags": {},
+        }
+        prior = {
+            "files": {
+                "creations/demos/held/main.cpp": 1000,
+                "creations/demos/lowered/main.cpp": 1100,
+            },
+            "directories": {
+                "creations/demos/held": 1000,
+                "creations/demos/lowered": 1100,
+            },
+            "flags": {},
+        }
+        self.baseline.write_text(json.dumps(prior))
+        self.assertEqual(lint.write_baseline(counts, prior, at_wall=True), 0)
+        updated = json.loads(self.baseline.read_text())
+        self.assertEqual(updated["files"]["creations/demos/held/main.cpp"], 1000)
+        self.assertEqual(updated["directories"]["creations/demos/held"], 1000)
+        self.assertEqual(updated["files"]["creations/demos/lowered/main.cpp"], 1050)
+
+    def test_owner_label_allows_flag_raise_against_base(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("a", "b"))
+        self.seed(flags={self.ROOT: 2})
+        counts = lint.scan_tree()
+        baseline = lint.load_baseline()
+        current = lint.budgets(counts, baseline)
+        base_counts = {
+            "files": counts["files"],
+            "directories": counts["directories"],
+            "flags": {self.ROOT: 1},
+            "flag_names": {self.ROOT: ["--a"]},
+        }
+        with patch.object(
+            lint,
+            "scan_ref",
+            return_value=(
+                base_counts,
+                current,
+                {"files": {}, "directories": {}, "flags": {self.ROOT: 1}},
+            ),
+        ), patch.dict(os.environ, {"RATCHET_ALLOW_BASELINE_RAISE": "1"}):
+            self.assertEqual(lint.report_against("base", counts, current, baseline), 0)
 
     def test_against_prints_flag_baseline_raise(self):
         self.add_text(f"{self.ROOT}/main.cpp", self.declare("a", "b"))

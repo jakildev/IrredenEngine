@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "fleet"))
 
+import check_cmake_ratchets_against as cmake_against  # noqa: E402
 import check_ratchet_baseline_edits as edits  # noqa: E402
 import fleet_baseline_status as status  # noqa: E402
 import ratchet_against  # noqa: E402
@@ -44,6 +46,22 @@ class RegistryPolicy(unittest.TestCase):
         set_path = "cmake/include_resolution_baseline.txt"
         self.assertTrue(ratchet_registry.lowers_only(set_path, "a\nb\n", "a\n")[0])
         self.assertFalse(ratchet_registry.lowers_only(set_path, "a\n", "a\nb\n")[0])
+
+
+class CMakeOwnerRaise(unittest.TestCase):
+    def test_owner_label_grades_against_the_head_baseline(self):
+        calls = []
+
+        def run(argv, **_kwargs):
+            calls.append(argv)
+            return type("Result", (), {"returncode": 0})()
+
+        with mock.patch.object(cmake_against.subprocess, "run", side_effect=run), mock.patch.dict(
+            os.environ, {"RATCHET_ALLOW_BASELINE_RAISE": "1"}
+        ):
+            self.assertEqual(cmake_against.main(["--against", "origin/master"]), 0)
+        self.assertEqual(len(calls), len(cmake_against.CHECKS))
+        self.assertTrue(all("RATCHET_BASELINE_ROOT" not in " ".join(call) for call in calls))
 
 
 class EditFixture(unittest.TestCase):
@@ -94,6 +112,24 @@ class EditFixture(unittest.TestCase):
         self.assertIn("git restore --source", verdict.restore)
         self.assertTrue(self.grade(allow=True).ok)
 
+    def test_baseline_only_added_entry_fails(self):
+        self.write(self.BASELINE, '{"docs/a.md": 4, "docs/new.md": 1}\n')
+        self.commit("add entry")
+        verdict = self.grade()
+        self.assertFalse(verdict.ok)
+        self.assertIn("adds docs/new.md", verdict.reason)
+
+    def test_added_declaration_row_is_reviewed_as_a_declaration(self):
+        declaration = "engine/render/src/shaders/parity_allowlist.json"
+        self.write(
+            declaration,
+            '{"entries": [{"path": "fixture", "reason": "test"}], "twins": []}\n',
+        )
+        self.commit("add declaration")
+        verdict = self.grade()
+        self.assertTrue(verdict.ok)
+        self.assertIn("reviewed as declarations", verdict.reason)
+
     def test_mixed_source_and_baseline_edit_fails(self):
         self.write(self.BASELINE, '{"docs/a.md": 3}\n')
         self.write("source.txt", "changed\n")
@@ -101,6 +137,30 @@ class EditFixture(unittest.TestCase):
         verdict = self.grade()
         self.assertFalse(verdict.ok)
         self.assertIn("ordinary PR", verdict.reason)
+
+    def test_head_that_merged_a_tightened_master_is_clean(self):
+        self.git("branch", "-M", "master")
+        self.git("checkout", "-qb", "feature")
+        self.write("source.txt", "feature\n")
+        self.commit("feature")
+        self.git("checkout", "-q", "master")
+        self.write(self.BASELINE, '{"docs/a.md": 3}\n')
+        self.commit("tighten master")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-qm", "merge tightened master", "master")
+        verdict = edits.grade(self.root, "HEAD", "master", "master")
+        self.assertTrue(verdict.ok)
+        self.assertEqual(verdict.reason, "no registered ratchet baseline edited")
+
+    def test_printed_restore_command_makes_the_next_commit_green(self):
+        self.write(self.BASELINE, '{"docs/a.md": 5}\n')
+        self.commit("raise")
+        verdict = self.grade()
+        self.assertFalse(verdict.ok)
+        command = shlex.split(verdict.restore)
+        subprocess.run(command, cwd=self.root, check=True, capture_output=True, text=True)
+        self.commit("restore baseline")
+        self.assertTrue(self.grade().ok)
 
 
 class FreshnessPolicy(unittest.TestCase):

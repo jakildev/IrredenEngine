@@ -52,7 +52,7 @@ STACK_REFUSAL = ("GraphQL: This pull request is part of a stack and must be merg
                  "asynchronous merge REST API. (mergePullRequest)")
 
 GH_STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import base64, json, os, sys
 
 def load():
     with open(os.environ["GH_STUB_STATE"], encoding="utf-8") as f:
@@ -227,12 +227,18 @@ def main():
         if len(parts) == 6 and parts[3] == "commits" and parts[5] == "status":
             rec = next((row for row in state["pulls"].values()
                         if row["head"] == parts[4]), None) or die("no head " + parts[4], 1)
-            print(json.dumps({"statuses": [rec["baseline_status"]]})); return
+            answer = rec.get("baseline_status")
+            print(json.dumps({"statuses": [answer] if answer is not None else []})); return
         if len(parts) >= 5 and parts[3] == "contents":
             rel = "/".join(parts[4:])
             oid = state.get("rule_oids", {}).get(rel)
-            if not oid: die("no content " + rel, 1)
-            print(json.dumps({"sha": oid})); return
+            if oid:
+                print(json.dumps({"sha": oid})); return
+            ref = next((value[4:] for value in argv if value.startswith("ref=")), None)
+            content = state.get("contents", {}).get(f"{ref}:{rel}")
+            if content is None: die("no content " + rel + " at " + str(ref), 1)
+            encoded = base64.b64encode(content.encode()).decode()
+            print(json.dumps({"content": encoded})); return
         num = parts[4]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         if parts[3] == "pulls" and parts[5:6] == ["merge-async"]:
             if parts[6:] != ["uuid-" + num]: die("gh: Not Found (HTTP 404)", 1)
@@ -568,6 +574,36 @@ class Gates(AutomergeCase):
             with self.subTest(fragment=fragment):
                 self.gh_log.write_text("")
                 self.mutate(rollup=rollup)
+                self.assert_refused(fragment)
+
+    def test_missing_red_or_pending_baseline_answer_refuses(self):
+        for answer, fragment in (
+            (None, "baseline-edits has no answer"),
+            ({"context": "baseline-edits", "state": "FAILURE",
+              "description": f"b:master;l:0;r:{REGISTRY_OID};c:{CHECKER_OID}"},
+             "baseline-edits is current and red"),
+            ({"context": "baseline-edits", "state": "PENDING",
+              "description": f"b:master;l:0;r:{REGISTRY_OID};c:{CHECKER_OID}"},
+             "baseline-edits is PENDING"),
+        ):
+            with self.subTest(fragment=fragment):
+                self.gh_log.write_text("")
+                self.mutate(baseline_status=answer)
+                self.assert_refused(fragment)
+
+    def test_changed_rules_or_label_hold_an_old_green(self):
+        cases = (
+            ({"context": "baseline-edits", "state": "SUCCESS",
+              "description": f"b:master;l:0;r:{'e' * 40};c:{CHECKER_OID}"},
+             ["fleet:approved"], "registry input changed"),
+            ({"context": "baseline-edits", "state": "SUCCESS",
+              "description": f"b:master;l:1;r:{REGISTRY_OID};c:{CHECKER_OID}"},
+             ["fleet:approved"], "label input changed"),
+        )
+        for answer, labels, fragment in cases:
+            with self.subTest(labels=labels, description=answer["description"]):
+                self.gh_log.write_text("")
+                self.mutate(baseline_status=answer, labels=labels)
                 self.assert_refused(fragment)
 
     def test_non_required_check_red_or_running_refuses(self):
@@ -1334,6 +1370,58 @@ class PositiveFire(AutomergeCase):
         self.assertIn("3 candidate(s), 1 would merge, 0 writes", result.stdout)
         self.assert_no_writes()
         self.assertFalse(self.ledger.exists())
+
+
+class RatchetContent(AutomergeCase):
+    PATH = "scripts/lint_instruction_size_baseline.json"
+
+    def setUp(self):
+        super().setUp()
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=ratchet\n")
+
+    def ratchet_pr(self):
+        return eligible_pr(10, HEAD_A, files=[self.PATH])
+
+    def test_raise_is_refused(self):
+        self.set_state(
+            {"10": self.ratchet_pr()},
+            contents={
+                f"master:{self.PATH}": '{"a": 1}',
+                f"{HEAD_A}:{self.PATH}": '{"a": 2}',
+            },
+        )
+        self.assert_refused("raises a")
+
+    def test_added_entry_is_refused(self):
+        self.set_state(
+            {"10": self.ratchet_pr()},
+            contents={
+                f"master:{self.PATH}": '{"a": 1}',
+                f"{HEAD_A}:{self.PATH}": '{"a": 1, "b": 1}',
+            },
+        )
+        self.assert_refused("adds b")
+
+    def test_unreadable_content_is_refused(self):
+        self.set_state(
+            {"10": self.ratchet_pr()},
+            contents={f"master:{self.PATH}": '{"a": 1}'},
+        )
+        self.assert_refused("unreadable")
+
+    def test_other_repository_is_refused(self):
+        game = REPO_SLUGS["game"]
+        self.write_conf(
+            'FLEET_AUTOMERGE_CLASSES=ratchet\nFLEET_AUTOMERGE_REPOS="game"\n'
+        )
+        self.set_state({"10": self.ratchet_pr()})
+        state = json.loads(self.state_file.read_text())
+        state["repo"] = game
+        self.state_file.write_text(json.dumps(state))
+        result = self.run_tool("--auto", "--repo", game)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ratchet class is engine-only", result.stderr)
+        self.assert_no_writes()
 
     def test_engine_namespace_resolves(self):
         result = self.run_tool("--dry-run", "--repo", "engine")

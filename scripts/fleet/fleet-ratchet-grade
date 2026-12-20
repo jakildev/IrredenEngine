@@ -71,12 +71,21 @@ def post(head, state, description, target_url):
         raise RuntimeError(proc.stderr.strip() or "status write failed")
 
 
+def status_matches(current, state_name, description):
+    return (
+        current is not None
+        and current.get("state", "").lower() == state_name
+        and current.get("description") == description
+    )
+
+
 def grade_pr(pr, rules, target_url):
     head = pr["headRefOid"]
     labelled = any(label.get("name") == status.OWNER_LABEL for label in pr.get("labels", []))
     base = base_tip(pr["baseRefName"])
+    previous = current_status(head)
     reading = status.read(
-        current_status(head),
+        previous,
         base=base,
         labelled=labelled,
         registry_oid=rules[0],
@@ -119,6 +128,8 @@ def grade_pr(pr, rules, target_url):
         "success" if proc.returncode == 0 else ("failure" if proc.returncode == 1 else "pending")
     )
     desc = status.description(base, labelled, *rules)
+    if status_matches(previous, state_name, desc):
+        return False
     post(head, state_name, desc, target_url)
     print(
         f"baseline-edits PR #{pr['number']} {head[:9]}: {state_name} — {payload.get('reason', '')}"

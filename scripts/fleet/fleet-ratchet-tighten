@@ -28,7 +28,7 @@ FLAT_CHECKS = (
     ("python3", "scripts/lint_creation_size.py"),
     ("python3", "scripts/lint_creation_pipelines.py"),
     ("python3", "scripts/lint_instruction_refs.py"),
-    ("python3", "scripts/lint_instruction_size.py"),
+    ("python3", "scripts/lint_instruction_size.py", "--at-wall"),
     ("python3", "scripts/fleet/lint_tick_singletons.py"),
     ("python3", "scripts/shader_parity_audit.py"),
     ("cmake", "-DPROJECT_ROOT=.", "-P", "cmake/run_header_using_directive_check.cmake"),
@@ -66,24 +66,76 @@ def existing_pr():
             "--head",
             BRANCH,
             "--json",
-            "number,headRefOid,mergeable,statusCheckRollup",
+            "number,headRefOid,baseRefOid,mergeable,statusCheckRollup",
         ]
     )
     return rows[0] if rows else None
 
 
-def healthy(pr):
+def refresh_reason(pr, master_oid):
+    """Why an existing PR may be rebuilt, or None when it must be left alone."""
+    if pr.get("baseRefOid") == master_oid:
+        return None
+    if pr.get("mergeable") == "CONFLICTING":
+        return "conflicting after master moved"
     if pr.get("mergeable") != "MERGEABLE":
-        return False
+        return None
     rollup = pr.get("statusCheckRollup") or []
-    return bool(rollup) and all(
-        (
-            row.get("conclusion") in ("SUCCESS", "SKIPPED")
-            if row.get("__typename") == "CheckRun"
-            else row.get("state") == "SUCCESS"
+    for row in rollup:
+        if row.get("__typename") == "CheckRun":
+            if row.get("status") != "COMPLETED":
+                return None
+            if row.get("conclusion") not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+                return f"check {row.get('name') or '?'} failed after master moved"
+        elif row.get("__typename") == "StatusContext":
+            if row.get("state") == "PENDING":
+                return None
+            if row.get("state") != "SUCCESS":
+                return f"status {row.get('context') or '?'} failed after master moved"
+        else:
+            return None
+    return None
+
+
+def tighten_worktree(scratch):
+    for command in FLAT_CHECKS:
+        checked = run(list(command), cwd=scratch)
+        if checked.returncode:
+            print(
+                f"fleet-ratchet-tighten: master is red: {' '.join(command)}",
+                file=sys.stderr,
+            )
+            return checked.returncode, []
+    commands = []
+    for entry in ratchet_registry.RATCHETS:
+        if entry.updater and entry.updater not in commands:
+            commands.append(entry.updater)
+    for command in commands:
+        argv = list(command)
+        if argv[1:3] in (
+            ["scripts/lint_instruction_size.py", "--update-baseline"],
+            ["scripts/lint_creation_size.py", "--update-baseline"],
+        ):
+            argv.append("--at-wall")
+        updated = run(argv, cwd=scratch)
+        if updated.returncode:
+            return updated.returncode, []
+    changed = run(
+        ["git", "diff", "--name-only"], cwd=scratch, capture_output=True
+    ).stdout.splitlines()
+    if any(path not in ratchet_registry.BY_PATH for path in changed):
+        print("fleet-ratchet-tighten: updater changed a non-registry file", file=sys.stderr)
+        return 1, []
+    for path in changed:
+        before = subprocess.check_output(
+            ["git", "-C", str(scratch), "show", f"HEAD:./{path}"], text=True
         )
-        for row in rollup
-    )
+        after = (scratch / path).read_text()
+        ok, reason = ratchet_registry.lowers_only(path, before, after)
+        if not ok:
+            print(f"fleet-ratchet-tighten: {path} {reason}", file=sys.stderr)
+            return 1, []
+    return 0, changed
 
 
 def main():
@@ -103,8 +155,11 @@ def main():
         if fetch.returncode:
             print(fetch.stderr, file=sys.stderr)
             return 1
+        master_oid = run(
+            ["git", "rev-parse", "origin/master"], capture_output=True
+        ).stdout.strip()
         pr = existing_pr()
-        if pr and healthy(pr):
+        if pr and refresh_reason(pr, master_oid) is None:
             return 0
         add = run(
             ["git", "worktree", "add", "--detach", str(scratch), "origin/master"],
@@ -114,36 +169,11 @@ def main():
             print(add.stderr, file=sys.stderr)
             return 1
         attached = True
-        for command in FLAT_CHECKS:
-            checked = run(list(command), cwd=scratch)
-            if checked.returncode:
-                print(f"fleet-ratchet-tighten: master is red: {' '.join(command)}", file=sys.stderr)
-                return 1
-        commands = []
-        for entry in ratchet_registry.RATCHETS:
-            if entry.updater and entry.updater not in commands:
-                commands.append(entry.updater)
-        for command in commands:
-            updated = run(list(command), cwd=scratch)
-            if updated.returncode:
-                return updated.returncode
-        changed = run(
-            ["git", "diff", "--name-only"], cwd=scratch, capture_output=True
-        ).stdout.splitlines()
+        update_rc, changed = tighten_worktree(scratch)
+        if update_rc:
+            return update_rc
         if not changed:
             return 0
-        if any(path not in ratchet_registry.BY_PATH for path in changed):
-            print("fleet-ratchet-tighten: updater changed a non-registry file", file=sys.stderr)
-            return 1
-        for path in changed:
-            before = subprocess.check_output(
-                ["git", "-C", str(scratch), "show", f"origin/master:./{path}"], text=True
-            )
-            after = (scratch / path).read_text()
-            ok, reason = ratchet_registry.lowers_only(path, before, after)
-            if not ok:
-                print(f"fleet-ratchet-tighten: {path} {reason}", file=sys.stderr)
-                return 1
         run(["git", "add", *changed], cwd=scratch)
         committed = run(["git", "commit", "-m", TITLE], cwd=scratch, capture_output=True)
         if committed.returncode:

@@ -259,7 +259,7 @@ def _reading(status, conclusion):
     return "pending"
 
 
-def verdict(check_runs, workflow_runs, always_run):
+def verdict(check_runs, workflow_runs, always_run, statuses=None):
     """`(state, description)` for one head."""
     own_suites = {r.get("check_suite_id") for r in workflow_runs
                   if _workflow_path(r) == OWN_WORKFLOW}
@@ -272,6 +272,16 @@ def verdict(check_runs, workflow_runs, always_run):
     runs = _newest(workflow_runs, key=_workflow_path)
 
     readings = {"failure": [], "pending": []}
+    if statuses is not None:
+        baseline = next(
+            (row for row in statuses if row.get("context") == "baseline-edits"), None
+        )
+        if baseline is None:
+            readings["pending"].append("baseline-edits")
+        elif baseline.get("state", "").lower() == "failure":
+            readings["failure"].append("baseline-edits")
+        elif baseline.get("state", "").lower() != "success":
+            readings["pending"].append("baseline-edits")
     for name, check in checks.items():
         reading = _reading(check.get("status"), check.get("conclusion"))
         if reading != "success":
@@ -299,9 +309,13 @@ def verdict(check_runs, workflow_runs, always_run):
 # ----------------------------------------------------------------------
 # Status read and write
 # ----------------------------------------------------------------------
-def current_status(api, repo, sha):
+def commit_statuses(api, repo, sha):
+    return list_all(api, f"repos/{repo}/commits/{sha}/status", "statuses")
+
+
+def current_status(api, repo, sha, statuses=None):
     """`(state, description)` of this head's `all-checks` status, or None."""
-    for status in list_all(api, f"repos/{repo}/commits/{sha}/status", "statuses"):
+    for status in commit_statuses(api, repo, sha) if statuses is None else statuses:
         if status.get("context") == CONTEXT:
             return status.get("state"), status.get("description") or ""
     return None
@@ -317,7 +331,8 @@ def write_status(api, repo, sha, state, description, target_url):
 def reconcile(api, repo, sha, root, target_url=None):
     """Compute and post the verdict for `sha`. Returns the posted-or-kept
     `(state, description)`."""
-    current = current_status(api, repo, sha)
+    statuses = commit_statuses(api, repo, sha)
+    current = current_status(api, repo, sha, statuses)
     if current and current[0] == "success":
         current = ("pending", "recomputing")
         write_status(api, repo, sha, *current, target_url)
@@ -325,7 +340,7 @@ def reconcile(api, repo, sha, root, target_url=None):
                           "check_runs")
     workflow_runs = list_all(api, f"repos/{repo}/actions/runs?head_sha={sha}",
                              "workflow_runs")
-    computed = verdict(check_runs, workflow_runs, always_run_workflows(root))
+    computed = verdict(check_runs, workflow_runs, always_run_workflows(root), statuses)
     if computed != current:
         write_status(api, repo, sha, *computed, target_url)
     return computed

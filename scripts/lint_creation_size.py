@@ -5,6 +5,7 @@ per-creation count of IRArgs argument declarations."""
 import argparse
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -163,12 +164,13 @@ def scan_ref(repo, ref):
     return counts, budgets(counts, baseline), baseline
 
 
-def write_baseline(counts, prior, path=None):
+def write_baseline(counts, prior, path=None, at_wall=False):
     path = BASELINE if path is None else path
     baseline_exists = path.is_file()
-    oversized = {
+    measured_oversized = {
         rel: lines for rel, lines in counts["files"].items() if lines > FILE_CAP
     }
+    oversized = dict(measured_oversized)
     raised = []
     flag_totals = dict(sorted(counts.get("flags", {}).items()))
     if baseline_has_flags(path):
@@ -176,15 +178,21 @@ def write_baseline(counts, prior, path=None):
             prior_count = prior.get("flags", {}).get(root, 0)
             if count > prior_count:
                 raised.append(("flags", root, prior_count, count))
-    for rel, lines in oversized.items():
+    for rel, lines in measured_oversized.items():
         prior_budget = prior["files"].get(rel, FILE_CAP)
         if baseline_exists and lines > prior_budget:
-            raised.append(("file", rel, prior_budget, lines))
+            if at_wall and rel in prior["files"] and lines <= prior_budget + WARN_BAND:
+                oversized[rel] = prior_budget
+            else:
+                raised.append(("file", rel, prior_budget, lines))
     roots = sorted({creation_root(rel) for rel in oversized})
     directory_totals = {root: counts["directories"][root] for root in roots}
     for root, lines in directory_totals.items():
         if root in prior["directories"] and lines > prior["directories"][root]:
-            raised.append(("directory", root, prior["directories"][root], lines))
+            if at_wall and lines <= prior["directories"][root] + WARN_BAND:
+                directory_totals[root] = prior["directories"][root]
+            else:
+                raised.append(("directory", root, prior["directories"][root], lines))
     if raised:
         for kind, name, before, after in raised:
             print(
@@ -311,16 +319,18 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
     flag_blocking = []
     base_flags = base_counts.get("flags", {})
     base_names = base_counts.get("flag_names", {})
+    allow_raise = os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") == "1"
     for root, count in sorted(counts.get("flags", {}).items()):
         before = base_flags.get(root, 0)
-        if count > before:
+        budget = baseline.get("flags", {}).get(root, before) if allow_raise else before
+        if count > budget:
             added = list(counts.get("flag_names", {}).get(root, []))
             for old in base_names.get(root, []):
                 if old in added:
                     added.remove(old)
             print(
                 f"::error file={root}::creation {root}: {count} argument "
-                f"declaration(s), {before} at {ref} (+{count - before}); "
+                f"declaration(s), budget {budget} at {ref} (+{count - budget}); "
                 f"new: {', '.join(added) or 'none named'}"
             )
             flag_blocking.append(root)
@@ -342,13 +352,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--against", metavar="REF")
     parser.add_argument("--update-baseline", action="store_true")
+    parser.add_argument("--at-wall", action="store_true")
     args = parser.parse_args(argv)
     if args.against and args.update_baseline:
         parser.error("--against does not combine with --update-baseline")
+    if args.at_wall and not args.update_baseline:
+        parser.error("--at-wall requires --update-baseline")
     counts = scan_tree()
     baseline = load_baseline()
     if args.update_baseline:
-        return write_baseline(counts, baseline)
+        return write_baseline(counts, baseline, at_wall=args.at_wall)
     errors = baseline_errors(baseline, counts)
     if errors:
         for error in errors:

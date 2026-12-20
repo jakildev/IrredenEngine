@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,8 @@ def main(argv=None):
     mode.add_argument("--against")
     mode.add_argument("--flat", action="store_true")
     args = parser.parse_args(argv)
-    if args.flat:
+    allow_raise = os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") == "1"
+    if args.flat or allow_raise:
         for name in CHECKS:
             checked = subprocess.run(
                 ["cmake", f"-DPROJECT_ROOT={ROOT}", "-P", str(ROOT / "cmake" / name)],

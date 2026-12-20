@@ -263,9 +263,9 @@ def main(argv):
         BYTE_BASELINE = REPO / "scripts" / BYTE_BASELINE.name
     if args.against and args.update_baseline:
         ap.error("--against does not combine with --update-baseline")
-    if args.at_wall and (args.against or args.update_baseline):
+    if args.at_wall and args.against:
         ap.error(
-            "--at-wall grades a flat run; it does not combine with --against or --update-baseline"
+            "--at-wall grades a flat run; it does not combine with --against"
         )
 
     counts, caps = scan_tree()
@@ -277,8 +277,12 @@ def main(argv):
 
     if args.update_baseline:
         raised = []
-        merged = update_baseline(counts, budgets, raised, "lines")
-        byte_merged = update_baseline(byte_counts, byte_budgets, raised, "bytes")
+        line_band = args.warn_band if args.at_wall else 0
+        byte_band = BYTE_WARN_BAND if args.at_wall else 0
+        merged = update_baseline(counts, budgets, raised, "lines", line_band)
+        byte_merged = update_baseline(
+            byte_counts, byte_budgets, raised, "bytes", byte_band
+        )
         write_baseline(merged)
         write_baseline(byte_merged, BYTE_BASELINE, class_byte_cap)
         if raised:
@@ -343,11 +347,13 @@ def flat_offenders(counts, budgets, unit, band):
     return past
 
 
-def update_baseline(counts, budgets, raised, unit):
+def update_baseline(counts, budgets, raised, unit, band=0):
     merged = {}
     for rel, n in counts.items():
-        if n > budgets[rel]:
+        if n > budgets[rel] + band:
             raised.append((rel, budgets[rel], n, unit))
+            merged[rel] = budgets[rel]
+        elif n > budgets[rel]:
             merged[rel] = budgets[rel]
         else:
             merged[rel] = n

@@ -204,6 +204,17 @@ class Scanning(TempTree):
         rc, _, _ = self.run_main()
         self.assertEqual(rc, 0, "and passes on the cap alone")
 
+    def test_at_wall_update_keeps_in_band_entry_and_lowers_others(self):
+        self.add("engine/CLAUDE.md", 305)
+        self.add("docs/agents/FLEET.md", 450)
+        self.seed({"engine/CLAUDE.md": 300, "docs/agents/FLEET.md": 500})
+        rc, _, err = self.run_main("--update-baseline", "--at-wall")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            self.read_baseline(),
+            {"docs/agents/FLEET.md": 450, "engine/CLAUDE.md": 300},
+        )
+
     def test_no_flag_can_raise_a_budget(self):
         self.add("engine/CLAUDE.md", 201)
         rc, _, _ = self.run_main("--update-baseline")
@@ -473,11 +484,10 @@ class AgainstRef(unittest.TestCase):
                 self.assertEqual("band)" in out, expected == 0, out)
                 self.assertEqual(self.run_main()[0], 1, "without the flag the budget is the limit")
 
-    def test_at_wall_is_a_flat_reading_only(self):
-        for other in (("--against", "HEAD"), ("--update-baseline",)):
-            with self.subTest(other=other), self.assertRaises(SystemExit) as raised:
-                self.run_main("--at-wall", *other)
-            self.assertEqual(raised.exception.code, 2)
+    def test_at_wall_does_not_combine_with_against(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main("--at-wall", "--against", "HEAD")
+        self.assertEqual(raised.exception.code, 2)
 
     def test_a_budget_raise_is_printed_and_is_not_an_offender(self):
         base = self.commit_base({self.FLEET: 480}, {self.FLEET: 464})

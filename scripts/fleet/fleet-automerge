@@ -325,6 +325,8 @@ def baseline_block_reason(slug, view, labels):
 
 
 def ratchet_content_block_reason(slug, head, files):
+    if slug != "jakildev/IrredenEngine":
+        return "ratchet class is engine-only"
     for path in files:
         rows = []
         for ref in ("master", head):

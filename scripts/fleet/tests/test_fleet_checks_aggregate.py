@@ -55,6 +55,8 @@ def wrun(id_, name, conclusion="success", status="completed", suite=1, path=None
 
 
 class Verdict(unittest.TestCase):
+    BASELINE_GREEN = [{"context": "baseline-edits", "state": "success"}]
+
     def test_all_green_is_success(self):
         state, _ = agg.verdict([check(1, "lint"), check(2, "build")],
                                [wrun(10, "Always")], ALWAYS)
@@ -67,6 +69,31 @@ class Verdict(unittest.TestCase):
         self.assertEqual(state, "failure")
         self.assertIn("linux-build", description)
         self.assertNotIn("lint,", description)
+
+    def test_baseline_status_failure_is_counted(self):
+        state, description = agg.verdict(
+            [check(1, "lint")],
+            [wrun(10, "Always")],
+            ALWAYS,
+            [{"context": "baseline-edits", "state": "failure"}],
+        )
+        self.assertEqual(state, "failure")
+        self.assertIn("baseline-edits", description)
+
+    def test_missing_or_pending_baseline_status_is_pending(self):
+        for statuses in ([], [{"context": "baseline-edits", "state": "pending"}]):
+            with self.subTest(statuses=statuses):
+                state, description = agg.verdict(
+                    [check(1, "lint")], [wrun(10, "Always")], ALWAYS, statuses
+                )
+                self.assertEqual(state, "pending")
+                self.assertIn("baseline-edits", description)
+
+    def test_green_baseline_status_preserves_success(self):
+        state, _ = agg.verdict(
+            [check(1, "lint")], [wrun(10, "Always")], ALWAYS, self.BASELINE_GREEN
+        )
+        self.assertEqual(state, "success")
 
     def test_every_failed_class_is_failure(self):
         for conclusion in ("failure", "timed_out", "startup_failure", "action_required"):
@@ -224,10 +251,13 @@ RUNS_PATH = f"repos/{REPO}/actions/runs?head_sha={SHA}"
 POST_PATH = f"repos/{REPO}/statuses/{SHA}"
 
 
-def head(current=None, checks=None, runs=None):
-    statuses = [] if current is None else [
-        {"context": "lint", "state": "success", "description": "other context"},
-        {"context": agg.CONTEXT, "state": current[0], "description": current[1]}]
+def head(current=None, checks=None, runs=None, baseline="success"):
+    statuses = [{"context": "baseline-edits", "state": baseline}]
+    if current is not None:
+        statuses.extend([
+            {"context": "lint", "state": "success", "description": "other context"},
+            {"context": agg.CONTEXT, "state": current[0], "description": current[1]},
+        ])
     return {
         page(STATUS_PATH, 1): {"state": "pending", "statuses": statuses},
         page(CHECKS_PATH, 1): {"total_count": 0,
