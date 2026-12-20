@@ -379,11 +379,9 @@ The archive holds one `<target>/` folder — the executable, its `data/`,
 via `current_path(exeDir)`), and the platform runtime libraries — so it
 runs by double-click on a clean box. `IRShapeDebug` is the reference.
 **These archives are internal:** each bundles GPL and LGPL libraries without
-their source or an offer of it, so nothing is published or given to anyone
-outside the project. That holds until the owner takes the question up again
-before a first public release, which must choose one of: publish the source
-packages with each release, ship a written offer for the source, or bundle an
-LGPL-only FFmpeg (no x264/x265, so recording needs another H.264 encoder).
+their source or an offer of it, so none leaves the project. Before a first public
+release the owner must choose: publish the source with each release, ship a written
+offer, or bundle an LGPL-only FFmpeg (no x264/x265; needs another H.264 encoder).
 
 - **Linux** — `cmake/linux_bundle_so.cmake` copies the exe's transitive ELF
   closure (FFmpeg, its codecs) next to it with `RUNPATH=$ORIGIN`, except the
