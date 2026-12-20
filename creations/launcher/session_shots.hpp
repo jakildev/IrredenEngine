@@ -11,7 +11,6 @@
 #include <irreden/ir_video.hpp>
 
 #include <cstddef>
-#include <span>
 
 namespace IRLauncher {
 
@@ -317,34 +316,6 @@ constexpr SessionShot kMultiRootShots[] = {
     shot("multi_root_vanished", kMultiVanishedEvents),
 };
 constexpr int kMultiRootVanishedShot = 6;
-
-inline std::span<const SessionShot> sessionShots(Session session) {
-    switch (session) {
-    case Session::CATALOG_TREE:
-        return kCatalogTreeShots;
-    case Session::DETAILS_BUILD:
-        return kDetailsBuildShots;
-    case Session::DETAILS_PACKAGE:
-        return kDetailsPackageShots;
-    case Session::RUN_HAND_OFF:
-        return kRunHandOffShots;
-    case Session::SETTINGS_ROUNDTRIP:
-        return kSettingsShots;
-    case Session::ASSET_PREVIEW:
-        return kAssetPreviewShots;
-    case Session::THUMBNAIL_CHAIN:
-        return kThumbnailShots;
-    case Session::DOCKSPACE_ROUNDTRIP:
-        return kDockspaceShots;
-    case Session::UPDATE_STATUS:
-        return kUpdateStatusShots;
-    case Session::MULTI_ROOT:
-        return kMultiRootShots;
-    case Session::NONE:
-        break;
-    }
-    return kMainShots;
-}
 
 } // namespace IRLauncher
 
