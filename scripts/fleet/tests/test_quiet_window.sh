@@ -614,8 +614,9 @@ assert_eq "$BENCH_RC" "0" "budget fixture benchmark exits guarded"
 assert_eq "$RC" "1" "pre-window plus post-window contention reaches one budget"
 assert_contains "$(cat "$TMP_ROOT/budget-waiter.out")" \
     "timeout waiting for lock lock (gpu, 4s)" "combined eligible contention names the timeout"
-assert_eq "$(( POST_ELAPSED < 4 ))" "1" \
-    "pre-window contention is retained after the window (${POST_ELAPSED}s < 4s)"
+# A waiter that forgot its pre-window contention would read at least 5 here.
+assert_eq "$(( POST_ELAPSED < 5 ))" "1" \
+    "pre-window contention is retained after the window (${POST_ELAPSED}s < 5s)"
 assert_eq "$(( TOTAL_ELAPSED > 4 ))" "1" \
     "quiet time extends wall wait beyond the eligible budget (${TOTAL_ELAPSED}s > 4s)"
 touch "$TMP_ROOT/budget-holder-b.release"

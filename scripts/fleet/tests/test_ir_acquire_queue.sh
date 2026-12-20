@@ -201,4 +201,39 @@ sleeper_left=false
 [[ -z "$sleeper" ]] || wait_for 1 sh -c '! kill -0 "$1"' _ "$sleeper" || sleeper_left=true
 assert_eq "$sleeper_left" "false" "the hold leaves no sleep child behind"
 
+# bound_case <stamp> <wait...> — runs <wait> with a 1 s bound against a lock
+# another process holds. The clock reads 100 once, then <stamp>; the first retry
+# sleep frees the lock. Prints `granted` or `expired`.
+bound_case() {
+    local stamp="$1"; shift
+    bash -c '
+        source "$1"; stamp="$2"; shift 2
+        export IR_CPU_BUDGET=1 IR_QUEUE_TIMEOUT=1
+        clock="$IR_LOCK_ROOT/clock-read"
+        contended="$IR_LOCK_ROOT/gpu/lock"
+        [[ "$1" != ir_acquire_cpu ]] || contended="$IR_LOCK_ROOT/cpu/slot-1"
+        mkdir -p "${contended%/*}"
+        _ir_try_lock "$contended" "$PPID" "$(ir_owner_token_for_pid "$PPID")" || exit 9
+        if [[ "$1" == _ir_lease_reacquire ]]; then
+            lease="$(_ir_lease_dir "$(ir_gpu_lease_create)")"
+            mkdir "$lease/released"
+            set -- "$1" "$lease" 1
+        fi
+        date() { if [[ -e "$clock" ]]; then echo "$stamp"; else : > "$clock"; echo 100; fi; }
+        sleep() { _ir_lock_detach "$contended"; }
+        "$@" 2>/dev/null && echo granted || echo expired
+    ' _ "$HELPERS" "$stamp" "$@"
+}
+
+echo "== a second boundary does not end a wait before its bound"
+for wait_call in "ir_acquire_exclusive lock gpu" "ir_acquire_cpu 1" "_ir_lease_reacquire"; do
+    name="${wait_call%% *}"
+    case_root "bound-early-$name"
+    # shellcheck disable=SC2086
+    assert_eq "$(bound_case 101 $wait_call)" "granted" "$name: one boundary inside a 1 s bound keeps waiting"
+    case_root "bound-late-$name"
+    # shellcheck disable=SC2086
+    assert_eq "$(bound_case 102 $wait_call)" "expired" "$name: a reading above the bound gives up"
+done
+
 summarize "ir-acquire queue tests"

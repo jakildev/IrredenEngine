@@ -23,7 +23,8 @@
 #
 # Flags (before the resource verb):
 #   --nonblock        fail fast if any required lock is contended
-#   --timeout SECS    wait at most SECS of eligible contention for each lock
+#   --timeout SECS    give up after SECS of eligible contention for each lock,
+#                     or up to a second later: the clock reads whole seconds
 #                     (default: IR_QUEUE_TIMEOUT → host.toml →
 #                     concurrency.toml, 600). Time parked behind a benchmark
 #                     quiet window does not consume this bound.
