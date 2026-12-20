@@ -134,6 +134,9 @@ def api(path):
         return {"sha": "2" * 40}
     match = re.match(SLUG + r"/commits/(\w+)/status$", path)
     if match:
+        override = load("baseline-status.json", None)
+        if override is not None:
+            return override
         reads = load("live-5101.json", [])
         row = next((read for read in reversed(reads)
                     if read.get("headRefOid") == match.group(1)), {})
@@ -383,6 +386,14 @@ EOF
 }
 master_run() {  # <workflow file> <conclusion> <created_at>
     printf '{"%s": {"conclusion": "%s", "created_at": "%s"}}\n' "$1" "$2" "$3" > "$STUB_DATA/master.json"
+}
+baseline_status() {  # <state> <description>
+    python3 - "$1" "$2" "$STUB_DATA/baseline-status.json" <<'PY'
+import json, sys
+state, description, path = sys.argv[1:]
+json.dump({"statuses": [{"context": "baseline-edits", "state": state,
+                          "description": description}]}, open(path, "w"))
+PY
 }
 MASTER_RUN=9001  # the stub's id for master's newest run of every workflow
 failed_suites() {  # <run id> <annotation message>; empty removes the annotation

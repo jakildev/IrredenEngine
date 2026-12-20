@@ -61,6 +61,98 @@ class RatchetTightenTest(unittest.TestCase):
         green = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}
         self.assertIsNone(MODULE.refresh_reason(self.pr(self.OLD, rollup=[green]), self.MASTER))
 
+    def test_remote_branch_oid_distinguishes_absent_leftover_and_error(self):
+        with mock.patch.object(
+            MODULE, "run", return_value=subprocess.CompletedProcess([], 2, "", "")
+        ):
+            self.assertEqual(MODULE.remote_branch_oid(), "")
+        with mock.patch.object(
+            MODULE,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                [], 0, f"{self.OLD}\trefs/heads/{MODULE.BRANCH}\n", ""
+            ),
+        ):
+            self.assertEqual(MODULE.remote_branch_oid(), self.OLD)
+        with mock.patch.object(
+            MODULE,
+            "run",
+            return_value=subprocess.CompletedProcess([], 1, "", "network down"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "network down"):
+                MODULE.remote_branch_oid()
+
+
+class MainPolicyTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.state = Path(self.temp.name) / "state"
+        self.env = mock.patch.dict("os.environ", {"FLEET_STATE_DIR": str(self.state)})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.temp.cleanup()
+
+    def main_run(self, *, update=(0, ["baseline.json"]), push_rc=0):
+        calls = []
+
+        def fake_run(argv, cwd=MODULE.ENGINE, **kwargs):
+            calls.append(list(argv))
+            if argv[:2] == ["git", "rev-parse"]:
+                return subprocess.CompletedProcess(argv, 0, "a" * 40 + "\n", "")
+            if argv[:2] == ["git", "push"]:
+                return subprocess.CompletedProcess(argv, push_rc, "", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        patches = (
+            mock.patch.object(MODULE, "enabled", return_value=True),
+            mock.patch.object(MODULE, "existing_pr", return_value=None),
+            mock.patch.object(MODULE, "remote_branch_oid", return_value="b" * 40),
+            mock.patch.object(MODULE, "tighten_worktree", return_value=update),
+            mock.patch.object(MODULE, "run", side_effect=fake_run),
+            mock.patch.object(
+                MODULE.fleet_github,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, "https://example.invalid/pr/1\n", ""
+                ),
+            ),
+        )
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            result = MODULE.main()
+            gh_calls = list(MODULE.fleet_github.run.call_args_list)
+        return result, calls, gh_calls
+
+    def test_disabled_class_exits_before_git_or_github(self):
+        with mock.patch.object(MODULE, "enabled", return_value=False), mock.patch.object(
+            MODULE, "run"
+        ) as run_mock, mock.patch.object(MODULE.fleet_github, "run") as gh_mock:
+            self.assertEqual(MODULE.main(), 0)
+        run_mock.assert_not_called()
+        gh_mock.assert_not_called()
+
+    def test_leftover_branch_is_the_push_lease_and_pr_is_opened(self):
+        result, calls, gh_calls = self.main_run()
+        self.assertEqual(result, 0)
+        push = next(argv for argv in calls if argv[:2] == ["git", "push"])
+        self.assertIn(
+            f"--force-with-lease=refs/heads/{MODULE.BRANCH}:{'b' * 40}", push
+        )
+        self.assertEqual(len(gh_calls), 1)
+        self.assertEqual(gh_calls[0].args[0][:2], ["pr", "create"])
+
+    def test_lost_push_lease_exits_cleanly_without_opening_pr(self):
+        result, _calls, gh_calls = self.main_run(push_rc=1)
+        self.assertEqual(result, 0)
+        self.assertEqual(gh_calls, [])
+
+    def test_worse_tree_exits_nonzero_without_opening_pr(self):
+        result, calls, gh_calls = self.main_run(update=(1, []))
+        self.assertEqual(result, 1)
+        self.assertFalse(any(argv[:2] == ["git", "push"] for argv in calls))
+        self.assertEqual(gh_calls, [])
+
 
 class TightenFixture(unittest.TestCase):
     BASELINE = "scripts/lint_instruction_size_baseline.json"

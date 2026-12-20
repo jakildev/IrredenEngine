@@ -72,6 +72,18 @@ def existing_pr():
     return rows[0] if rows else None
 
 
+def remote_branch_oid():
+    proc = run(
+        ["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{BRANCH}"],
+        capture_output=True,
+    )
+    if proc.returncode == 2:
+        return ""
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or "git ls-remote failed")
+    return proc.stdout.split(maxsplit=1)[0]
+
+
 def refresh_reason(pr, master_oid):
     """Why an existing PR may be rebuilt, or None when it must be left alone."""
     if pr.get("baseRefOid") == master_oid:
@@ -179,7 +191,7 @@ def main():
         if committed.returncode:
             print(committed.stderr, file=sys.stderr)
             return 1
-        old = pr.get("headRefOid") if pr else ""
+        old = pr.get("headRefOid") if pr else remote_branch_oid()
         lease = f"--force-with-lease=refs/heads/{BRANCH}:{old}"
         pushed = run(
             ["git", "push", lease, "origin", f"HEAD:refs/heads/{BRANCH}"],

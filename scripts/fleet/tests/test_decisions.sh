@@ -200,9 +200,10 @@ put(f"repos/{slug}/contents/scripts/check_ratchet_baseline_edits.py?ref=master",
     {"sha": checker_oid})
 for sha, runs in spec["runs"].items():
     put_list(f"repos/{slug}/actions/runs?head_sha={sha}&per_page=100", runs, "workflow_runs")
-    put(f"repos/{slug}/commits/{sha}/status", {"statuses": [{
+    status = spec.get("statuses", {}).get(sha, {
         "context": "baseline-edits", "state": "SUCCESS",
-        "description": f"b:master;l:0;r:{registry_oid};c:{checker_oid}"}]})
+        "description": f"b:master;l:0;r:{registry_oid};c:{checker_oid}"})
+    put(f"repos/{slug}/commits/{sha}/status", {"statuses": [status]})
 default_ids = iter(range(80000, 90000))
 for name, value in spec.get("master", {}).items():
     runs = [{"id": next(default_ids), **(run if isinstance(run, dict) else {"conclusion": run})}
@@ -435,6 +436,50 @@ assert_absent  "$out" "has no completed run" "every gate ran on every approved h
 assert_absent  "$out" "failed on head" \
     "a failed run superseded by a later success on the same head is no hold"
 assert_absent  "$out" "gate coverage unreadable" "a readable coverage answer prints no unreadable hold"
+
+# --- baseline-edits ready-list holds ---------------------------------------
+
+python3 - "$TMP/api-default.json" "$TMP/api-baseline.json" "$TMP/engine-prs-baseline.json" <<'PYEOF'
+import json
+import sys
+
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+red_head = "b" * 40
+held_head = "c" * 40
+gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
+spec["runs"] = {
+    head: [
+        {"id": index + 1, "path": f".github/workflows/{name}",
+         "status": "completed", "conclusion": "success",
+         "created_at": "2026-01-02T00:00:00Z"}
+        for index, name in enumerate(gates)
+    ]
+    for head in (red_head, held_head)
+}
+spec["statuses"] = {
+    red_head: {"context": "baseline-edits", "state": "FAILURE",
+               "description": f"b:master;l:0;r:{'1' * 40};c:{'2' * 40}"},
+    held_head: {"context": "baseline-edits", "state": "SUCCESS",
+                "description": f"b:master;l:0;r:{'3' * 40};c:{'2' * 40}"},
+}
+json.dump(spec, open(sys.argv[2], "w", encoding="utf-8"))
+json.dump([
+    {"number": 1101, "title": "red baseline answer", "url": "u",
+     "headRefOid": red_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+    {"number": 1102, "title": "held baseline answer", "url": "u",
+     "headRefOid": held_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+], open(sys.argv[3], "w", encoding="utf-8"))
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-baseline" "$TMP/api-baseline.json"
+status=$(GH_STUB_API="$TMP/api-baseline" GH_STUB_ENGINE_PRS="$TMP/engine-prs-baseline.json" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "baseline-answer ready-list fixture exits 0"
+assert_contains "$out" "baseline-edits is current and red" "a red baseline answer holds the ready list"
+assert_contains "$out" "baseline-edits registry input changed" "a held baseline answer names its stale input"
+assert_contains "$out" "(0 ready to merge, 2 held)" "neither red nor held baseline answer is ready"
 
 decisions_source=$(cat "$FLEET_DECISIONS")
 assert_contains "$decisions_source" 'survey_args=(--state "$FLEET_HOME/state/state.json" --json --require-fresh)' \
