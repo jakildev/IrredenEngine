@@ -47,11 +47,11 @@ is kept.
 
 Tracked metadata comes from `git ls-files -z` in the supplied root, or from an
 explicit `--manifest` file (or `$FLEET_TEST_SUBJECTS_MANIFEST`). The manifest
-seam exists for positive controls:
-`fleet-positive-control` stages via `git archive`, so the stage has no `.git`
-and a control must pin the manifest to the control commit rather than silently
-borrow the caller's index. A missing, unreadable, or empty input is a setup
-error (exit 2), never a pass.
+seam exists for a tree with no index of its own, such as one unpacked by hand
+from `git archive`: pin the manifest to that tree's commit rather than silently
+borrow the caller's index. `fleet-positive-control` stages are git repositories
+and need no manifest. A missing, unreadable, or empty input is a setup error
+(exit 2), never a pass.
 """
 import argparse
 import os

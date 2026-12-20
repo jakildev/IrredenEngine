@@ -57,9 +57,30 @@ would have gone red on the bug. Hand-staging that control is unreliable
 because the wrappers dispatch to the `fleet_*.py` modules beside them: a
 partial stage aborts every invocation on the lib-dir preflight, the suite
 scores those aborts as ordinary assertion failures, and the result is a
-plausible but wrong tally rather than an error. `fleet-positive-control`
-stages the whole directory and dispatches on the file extension exactly as
-`run_all.sh` does, because neither suite type carries a shebang.
+plausible but wrong tally rather than an error. Staging only `scripts/fleet`
+has the same flaw one level out: a suite that reads a document, a workflow or
+a `scripts/` subject fails for want of the file, and such a read is often
+transitive (`fleet-transition` and its edge table), so neither a list kept in
+the suite nor a scan of its source finds them all. `fleet-positive-control`
+therefore stages the whole tracked tree, in a git repository of its own
+because a suite may ask `git ls-files`, and dispatches on the file extension
+exactly as `run_all.sh` does, because neither suite type carries a shebang.
+
+It also runs the suite on the working tree, staged the same way, and counts
+only the cases that fail at the ref and not there. Building both sides alike
+makes a staging artefact cancel even when nothing in the output names it. The
+counts are kept apart because only the first is evidence: cases that fail only
+at the ref, cases that fail on both, cases that could not run, and skips.
+A run whose total falls short of the other's is missing cases. When it is the
+working tree, some of the ref's failures may be cases it never ran (a suite's
+`setup || bad "fixture"` reports only on failure), so each one comes off the
+first count; when none is left, the control is a setup failure.
+Equal totals do not prove the same cases ran: unittest leaves the tests behind
+a setup fixture that raised out of its total, so those are also found by name.
+`--minimal` is the one mode that can leave a file off the stage, so a failing
+ref run whose output names a path the ref has and the stage lacks is refused
+there rather than scored.
+
 `lib_preflight.sh` is the backstop for controls still run by hand, and its
 adoption is ratcheted tree-wide rather than remembered: a guard scoped to
 the file it lives in left more than half the hazard-bearing suites

@@ -11,11 +11,10 @@
 #
 # Enumerates tracked files via `git ls-files` rather than a filesystem walk —
 # a pool worktree nests other checkouts and a find-style walk picks them up.
-# That enumeration needs a git working tree, which `fleet-positive-control`'s
-# git-archive staging deliberately does not provide; falling back to a
-# `find -maxdepth 1` scoped to scripts/fleet/ itself is safe there because the
-# walk never descends into a subdirectory, so it cannot cross into a nested
-# checkout.
+# That enumeration needs a git working tree, which a tree unpacked by hand from
+# `git archive` lacks; falling back to a `find -maxdepth 1` scoped to
+# scripts/fleet/ itself is safe there because the walk never descends into a
+# subdirectory, so it cannot cross into a nested checkout.
 
 set -euo pipefail
 
@@ -66,7 +65,7 @@ tracked_top_level() {
                 echo "$rel"
             done
     else
-        # No .git here (fleet-positive-control's staged tree) — find is safe
+        # No .git here (a hand-unpacked archive) — find is safe
         # because it never recurses past $dir itself.
         find "$REPO_ROOT/$dir" -maxdepth 1 -type f -perm -u+x \
             | while IFS= read -r p; do basename "$p"; done

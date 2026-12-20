@@ -569,11 +569,14 @@ Meta / housekeeping
                                  fleet:reviewing-<host>-<agent> claim on the PR
                                  (misroute guard); omit --agent for interactive
                                  human review
-  fleet-positive-control <test-file> <ref> [--include <pathspec>]...
-                                 stage <ref>'s scripts/fleet with git archive,
-                                 run your working-tree suite against it, and
-                                 report MEANINGFUL vs VACUOUS. Use this instead
-                                 of hand-staging a positive control: a partial
+  fleet-positive-control <test-file> <ref> [--minimal [--include <pathspec>]...]
+                                 run your working-tree suite on a stage of the
+                                 whole tree at <ref> and on a stage of the
+                                 working tree, and report MEANINGFUL vs VACUOUS
+                                 with the count of cases that fail only at
+                                 <ref>. --minimal stages scripts/fleet plus
+                                 each --include. Use this instead of
+                                 hand-staging a positive control: a partial
                                  stage prints a plausible-but-wrong tally
                                  rather than an error (#2713)
   fleet-positive-control --parse-tally <file>

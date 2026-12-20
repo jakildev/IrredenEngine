@@ -3,18 +3,18 @@
 Index of repository validators. Acceptance criteria name one here or on an area
 page; PR evidence records each run. A criterion without one is not done.
 
-Cross-cutting validators, which most tasks run:
+Cross-cutting validators, run by most tasks:
 
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos |
 | Unit tests | engine behaviour under `test/`, `LuaIntrinsicParity` (codegen/EVAL) | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
-| Whitespace | no added-line whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
+| Whitespace | no added whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
 | No plan files | no committed plans or PR screenshots | none | required no-plan-files.yml |
 | Fleet tool tests | fleet scripts/workflows and shell-suite reachability, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` and `test/**/*_test.sh` |
-| Positive control | a new fleet suite fails before its fix | `fleet-positive-control <test-file> <pre-fix-ref>` | authoring-time |
-| Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and in both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
+| Positive control | a new fleet suite fails before its fix; paste the count that fails only at the ref | `fleet-positive-control <test-file> <pre-fix-ref>` | authoring-time |
+| Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
 | Header conventions | header-global and function-local-static bans, non-inline namespace-scope `const std::` containers, anonymous and `*Detail` namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers, save-inventory completeness and consumer census, every tracked `test/**/*.cpp` listed in `IrredenEngineTest`, no fully commented-out source file (shrink-only `cmake/commented_file_baseline.txt`), no new cross-domain prefab include from `prefabs/irreden/common/` (shrink-only `cmake/common_cross_domain_include_baseline.txt`), file-scope `using IR...` ratchet | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |
 | Include layering | module edges, orphan engine headers, private includes | `python3 scripts/lint_include_layering.py [--against <ref>]` | include-layering.yml |
 | Python lint | ruff rules over `scripts/` | `ruff check scripts/` | python-lint.yml |
@@ -43,9 +43,9 @@ Cross-cutting validators, which most tasks run:
 
 ## Area pages
 
-Every other validator lives on its area's page beside this file. Open a page
-when the change touches its area, or when an issue or plan cites a validator
-listed on its line.
+Every other validator is on its area's page beside this file. Open a page
+when the change touches its area, or an issue or plan cites a validator on its
+line.
 
 | Page | Read when the change touches | Validators |
 |---|---|---|
@@ -60,8 +60,8 @@ When citing a validator:
 - Use its first-column name and the reading proving it fired (for example,
   "`cull-verify` reports 12/12 PASS"), never "nothing broke".
 - Name the host for host-only validators and in the PR evidence.
-- Run validators with no CI at authoring time, record their output, and expect
-  the reviewer to re-run them.
+- Run validators with no CI at authoring time and record their output; the
+  reviewer re-runs them.
 - Create any fixture or scene the criterion needs.
 - For `lint_instruction_size.py`, `lint_instruction_refs.py` and
   `lint_comment_refs.py`, a plan criterion is `--against origin/master` exit 0
@@ -80,5 +80,5 @@ proves only that OFF is a no-op. Read [the rule](VALIDATION-RENDER.md#default-of
 
 Add cross-cutting validators here and others to their area page, copying each
 first-column name into its area-table row. `test_validation_index.py` enforces
-the match. Fleet tools also need a neighbouring `tests/test_<name>` suite;
-merge gates need a CI workflow.
+the match. Fleet tools need a neighbouring `tests/test_<name>` suite;
+gates need a CI workflow.
