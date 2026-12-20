@@ -118,21 +118,22 @@ class _Word(str):
 _Layer = namedtuple("_Layer", "values of_call")
 
 
-class _Shell(namedtuple("_Shell", "cwd layers functions exported running")):
+class _Shell(namedtuple("_Shell", "cwd layers functions exported running options")):
     """What decides where `cd` goes; every change makes a new one.
 
     `cwd` is None when unknown. `layers` holds the two variables `cd` reads, the
     shell's own first and the innermost scope last: a name means the last layer
     that has it. `functions` maps a name to its source, and `exported` holds the
     names child shells inherit. `running` is the source of every function being
-    called, outermost first.
+    called, outermost first. `options` holds the `_SCOPE_OPTIONS` that are on.
     """
 
     __slots__ = ()
 
     @classmethod
     def fresh(cls, cwd, home, cdpath):
-        return cls(cwd, (_Layer({"HOME": home, "CDPATH": cdpath}, False),), {}, frozenset(), ())
+        return cls(cwd, (_Layer({"HOME": home, "CDPATH": cdpath}, False),), {}, frozenset(), (),
+                   frozenset())
 
     def holder(self, name):
         """The index of the layer `name` is read from and written to."""
@@ -156,9 +157,14 @@ class _Shell(namedtuple("_Shell", "cwd layers functions exported running")):
         return self._with_values(at, {key: values[key] for key in values if key != name})
 
     def unset(self, name):
-        """Unset `name` where it is held: a local stays unset until its own function returns."""
+        """Unset `name` where it is held.
+
+        A local stays unset until its function returns. A caller's local does
+        so only under `localvar_unset`; without it, the value under it shows.
+        """
         at = self.holder(name)
-        if at in (0, self.call_layer()):
+        stays = "localvar_unset" in self.options and self.layers[at].of_call
+        if stays or at in (0, self.call_layer()):
             return self.put(name, None, at)
         return self.drop(name, at)
 
@@ -804,6 +810,8 @@ _LOCALIZERS = frozenset({"declare", "local", "typeset"})
 # Set the variables they name to something the command line does not show.
 _FILLERS = frozenset({"for", "mapfile", "printf", "read", "readarray", "select"})
 _TRACKED = frozenset({"HOME", "CDPATH"})
+# The `shopt` options that change what a local variable holds.
+_SCOPE_OPTIONS = frozenset({"localvar_inherit", "localvar_unset"})
 
 
 def _assigned(shell, words, at=None):
@@ -905,6 +913,9 @@ def _declared(name, args, assignments, shell):
     # An assignment before the builtin gives its value to a variable named without one.
     given = _during(shell, assignments).layers[-1].values
     own = shell.call_layer()
+    # `+I` inherits as `-I` does.
+    inherits = ("I" in flags or any(arg.startswith("+") and "I" in arg for arg in args)
+                or "localvar_inherit" in shell.options)
     for arg in args:
         variable = _assigned_name(arg)
         if variable not in _TRACKED:
@@ -916,9 +927,10 @@ def _declared(name, args, assignments, shell):
                 shell = shell.put(variable, _DYN, layer)
             continue
         if name in _LOCALIZERS and own and at < own:
-            # A new local starts from an assignment before a call, else unset.
-            inherited = None if shell.layers[at].of_call or not at else shell.value(variable)
-            shell = shell.drop(variable, own - 1).put(variable, inherited, own)
+            # A new local starts unset unless it inherits or an assignment precedes the call.
+            before_call = at and not shell.layers[at].of_call
+            start = shell.value(variable) if inherits or before_call else None
+            shell = shell.drop(variable, own - 1).put(variable, start, own)
             at = own
         if variable in given:
             if name in _LOCALIZERS and not own and "x" not in flags:
@@ -927,6 +939,17 @@ def _declared(name, args, assignments, shell):
             shell = shell.put(variable, None if appends else given[variable], at)
         shell = _assigned(shell, [arg], at)
     return shell
+
+
+def _with_options(args, shell):
+    """The _Shell once `shopt` has run in it with `args`."""
+    flags, names = _options(args, leading_only=True)
+    flags = {name for name, _ in flags}
+    changed = _SCOPE_OPTIONS.intersection(names)
+    if "-o" in flags or ("-s" in flags) == ("-u" in flags):
+        return shell
+    return shell._replace(
+        options=shell.options | changed if "-s" in flags else shell.options - changed)
 
 
 def _shell_after(words, shell):
@@ -948,6 +971,8 @@ def _shell_after(words, shell):
         return _leaves_behind(_eval_script(args), during).leave_to(shell)
     if name in _DECLARERS:
         return _declared(name, args, assignments, shell)
+    if name == "shopt":
+        return _with_options(args, shell)
     if name == "unset":
         if "-v" not in args:
             kept = {known: body for known, body in shell.functions.items() if known not in args}

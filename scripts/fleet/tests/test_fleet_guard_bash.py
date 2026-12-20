@@ -869,7 +869,49 @@ GLOBAL_WRITES = [
     ("f() { local HOME=@pane@/tools; declare -g HOME=/tmp; cd; }; f", "@pane@/tools"),
     ("f() { local HOME=/tmp; declare -g HOME; }; HOME=@pane@/tools; f; cd", "@pane@/tools"),
 ]
-MOVES = VARIABLES + FUNCTIONS + GLOBAL_WRITES
+
+# The same, for a local that starts from the value it hides, and for `unset` of
+# a caller's local, which need bash 5.0.
+SCOPE_OPTIONS = [
+    ("HOME=/tmp; f() { local -I HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { declare -I HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { typeset -xI HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { local -x -I -- HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { local +I HOME; cd; }; f", "/tmp"),
+    ("HOME=/; f() { local -I HOME+=tmp; cd; }; f", "/tmp"),
+    ("CDPATH=@shelf@; f() { local -I CDPATH; cd tools; }; f", "@shelf@/tools"),
+    ("g() { local -I HOME; cd; }; f() { local HOME=/tmp; g; }; f", "/tmp"),
+    ("g() { local -I HOME; cd; }; f() { local HOME=/; HOME=/tmp g; }; f", "/tmp"),
+    ("f() { HOME=/tmp local -I HOME; cd; }; f", "/tmp"),
+    ("f() { local -I HOME; HOME=@pane@; }; HOME=/tmp; f; cd", "/tmp"),
+    ("HOME=@pane@/tools; f() { local -I HOME; cd; }; f", "@pane@/tools"),
+    ("HOME=/tmp; f() { local -I HOME=@pane@/tools; cd; }; f", "@pane@/tools"),
+    ("HOME=/tmp; f() { local HOME; local -I HOME; cd; }; f", "@pane@"),
+    ("HOME=/tmp; f() { local -I HOME; unset HOME; cd; }; f", "@pane@"),
+    ("f() { local -I HOME; HOME=/tmp; }; HOME=@pane@/tools; f; cd", "@pane@/tools"),
+    ("shopt -s localvar_inherit; HOME=/tmp; f() { local HOME; cd; }; f", "/tmp"),
+    ("g() { shopt -qs nullglob localvar_inherit; }; g; HOME=/tmp; f() { local HOME; cd; }; f",
+     "/tmp"),
+    ("shopt -s localvar_inherit; shopt -u localvar_inherit; HOME=/tmp; f() { local HOME; cd; }; f",
+     "@pane@"),
+    ("(shopt -s localvar_inherit); HOME=/tmp; f() { local HOME; cd; }; f", "@pane@"),
+    ("shopt -s nullglob; HOME=/tmp; f() { local HOME; cd; }; f", "@pane@"),
+    ("shopt -s localvar_inherit; shopt -q localvar_inherit; HOME=/tmp; f() { local HOME; cd; }; f",
+     "/tmp"),
+    ("shopt -s localvar_unset; g() { unset HOME; HOME=/tmp; }; f() { local HOME=/; g; cd; }; f",
+     "/tmp"),
+    ("shopt -s localvar_unset; g() { unset HOME; cd; }; f() { local HOME=/; g; }; HOME=/tmp; f",
+     "@pane@"),
+    ("shopt -s localvar_unset; g() { unset HOME; HOME=@pane@; }; f() { local HOME=/; g; }; "
+     "HOME=/tmp; f; cd", "/tmp"),
+    ("shopt -s localvar_unset; f() { unset HOME; cd; }; HOME=/tmp; HOME=@pane@ f", "/tmp"),
+]
+# Each table that needs a newer bash, with a command only such a bash accepts.
+NEEDS_BASH = [
+    ("declare -g X=1", GLOBAL_WRITES),
+    ("shopt -s localvar_inherit localvar_unset && f() { local -I X; } && f", SCOPE_OPTIONS),
+]
+MOVES = VARIABLES + FUNCTIONS + GLOBAL_WRITES + SCOPE_OPTIONS
 LEAVES += [row for row in MOVES if not row[1].startswith("@pane@")]
 
 DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
@@ -1394,11 +1436,13 @@ class LeaveWorktree(unittest.TestCase):
     def test_the_shell_itself_goes_where_the_tables_say(self):
         probe = 'eval "$1" >/dev/null; printf %s "$PWD"'
         for bash in BASHES:
-            has_global_writes = subprocess.run(
-                [bash, "--norc", "-c", "declare -g X=1"], stdin=subprocess.DEVNULL,
-                capture_output=True, timeout=60).returncode == 0
+            unsupported = []
+            for needs, table in NEEDS_BASH:
+                done = subprocess.run([bash, "--norc", "-c", needs], stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=60)
+                unsupported += table if done.returncode else []
             for command, target in MOVES:
-                if not has_global_writes and (command, target) in GLOBAL_WRITES:
+                if (command, target) in unsupported:
                     continue
                 with self.subTest(bash=bash, command=command):
                     done = subprocess.run(
