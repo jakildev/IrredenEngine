@@ -3,8 +3,6 @@
 Index of repository validators. Acceptance criteria name one here or on an area
 page; PR evidence records each run. A criterion without one is not done.
 
-Cross-cutting validators, run by most tasks:
-
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos |
@@ -12,7 +10,7 @@ Cross-cutting validators, run by most tasks:
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
 | Whitespace | no added whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
 | No plan files | no committed plans or PR screenshots | none | required no-plan-files.yml |
-| Fleet tool tests | fleet scripts/workflows and shell-suite reachability, hermetically | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` | fleet-tests.yml on `scripts/**` and `test/**/*_test.sh` |
+| Fleet tool tests | fleet scripts/workflows | focused: `bash scripts/fleet/tests/run_all.sh --only <substring>`; long: `fleet-jobs start fleet-tests [--only <substring>]`, then terminal [wait](FLEET-RUNTIME.md#long-running-jobs) | fleet-tests.yml |
 | Positive control | a new fleet suite fails before its fix; paste the count that fails only at the ref | `fleet-positive-control <test-file> <pre-fix-ref>` | authoring-time |
 | Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
 | Header conventions | header-global and function-local-static bans, non-inline namespace-scope `const std::` containers, anonymous and `*Detail` namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers, save-inventory completeness and consumer census, every tracked `test/**/*.cpp` listed in `IrredenEngineTest`, no fully commented-out source file (shrink-only `cmake/commented_file_baseline.txt`), no new cross-domain prefab include from `prefabs/irreden/common/` (shrink-only `cmake/common_cross_domain_include_baseline.txt`), file-scope `using IR...` ratchet | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |

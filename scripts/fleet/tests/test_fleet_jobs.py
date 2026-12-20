@@ -339,6 +339,9 @@ class Lifecycle(JobsCase):
              "render-verify --target IRAnalyticOracle --no-build --warmup=3 "
              "--demo-arg --occlusion-cull --json-out build/records/run.json "
              "--record-control --against-control --tracker=4986"),
+            (["render-verify", "--", "--target", "IRAnalyticOracle",
+              "--extra-run", "compare", "--no-build"], 3,
+             "render-verify --target IRAnalyticOracle --extra-run compare --no-build"),
             (["light-verify", "--", "--if-changed", "--no-build", "--warmup=3",
               "--against", "origin/master", "--target=IRLighting"], 3,
              "light-verify --if-changed --no-build --warmup=3 --against origin/master "
@@ -1199,6 +1202,8 @@ class ProfileBoundary(JobsCase):
         ["start", "render-verify", "--", "--build-dir=/tmp"],
         ["start", "render-verify", "--", "--target", "../x"],
         ["start", "render-verify", "--", "--target"],
+        ["start", "render-verify", "--", "--extra-run", "../x"],
+        ["start", "render-verify", "--", "--extra-run="],
         ["start", "render-verify", "--", "--json-out", "/tmp/result.json"],
         ["start", "render-verify", "--", "--json-out", "build/../result.json"],
         ["start", "render-verify", "--", "--tracker", "not-a-number"],

@@ -1,7 +1,7 @@
 # scripts/fleet/ — fleet tooling
 
-Bash + Python tooling for the autonomous fleet (scout, dispatcher, claim,
-install, per-tool wrappers) and its tests under `tests/`. Style and comments:
+Fleet tooling (scout, dispatcher, claims, install, wrappers) and its tests
+under `tests/`. Style and comments:
 [`CODE-CONVENTIONS.md`](../../docs/agents/CODE-CONVENTIONS.md) §Style,
 [`.claude/rules/comments.md`](../../.claude/rules/comments.md). Rationale the code cannot
 show: [`docs/design/fleet-tooling-contracts.md`](../../docs/design/fleet-tooling-contracts.md).
@@ -10,15 +10,15 @@ show: [`docs/design/fleet-tooling-contracts.md`](../../docs/design/fleet-tooling
 
 | Check | Run |
 |---|---|
-| Whole fleet suite | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` |
+| Long fleet suite | `fleet-jobs start fleet-tests [--only <substring>]` |
 | Positive control for a new suite | `fleet-positive-control <test-file> <pre-fix-ref>` |
 | Python lint | `ruff check scripts/` |
 | `state.json` mtime ratchet | `python3 scripts/fleet/lint_state_mtime.py` |
 | CRLF-producer ratchet (native-tool stdout feeding Bash text consumers) | `python3 scripts/fleet/lint_crlf_producers.py` |
 
-Suites are glob-discovered (no registration) and run only by
-`fleet-tests.yml`, path-filtered to `scripts/**` plus its listed out-of-tree
-subjects; `ctest` never sees them. Validator index: [`VALIDATION.md`](../../docs/agents/VALIDATION.md).
+Focused: `bash scripts/fleet/tests/run_all.sh --only <substring>`; long jobs use the terminal [wait contract](../../docs/agents/FLEET-RUNTIME.md#long-running-jobs).
+Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
+[`VALIDATION.md`](../../docs/agents/VALIDATION.md).
 
 ## Test conventions
 
