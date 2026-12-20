@@ -125,6 +125,19 @@ class TestPrRecord(_ReadingCase):
         self.assertNotIn("not_started", prs[0])
         self.assertEqual([p for p in gh.paths if "annotations" in p], [])
 
+    def test_a_red_head_says_whether_a_check_is_still_running(self):
+        """Read by the queue-manager projection: reconcile R12 waits for it."""
+        api = {_job_path(555): {"id": 555, "conclusion": "failure",
+                                "steps": [{"name": "build"}]}}
+        running = {"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": None,
+                   "detailsUrl": f"https://github.com/{REPO}/actions/runs/9/job/7"}
+        pending = {"__typename": "StatusContext", "context": "all-checks", "state": "PENDING"}
+        prs, _ = self.fetch([_pr(1, [_check(555), running])], api)
+        self.assertEqual((prs[0]["checks"], prs[0]["checks_running"]), ("red", True))
+        prs, _ = self.fetch([_pr(1, [_check(555), pending])], api)
+        self.assertEqual(prs[0]["checks"], "red")
+        self.assertNotIn("checks_running", prs[0])
+
     def test_green_pr_reads_no_job(self):
         green = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS",
                  "detailsUrl": f"https://github.com/{REPO}/actions/runs/9/job/7"}

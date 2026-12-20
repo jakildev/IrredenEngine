@@ -27,6 +27,12 @@
 #     re-review run is unfinished or ended neither success nor skipped, ready
 #     with no such run or a kept one, and the hold survives a stale-check
 #     rewrite
+#   - a red head reconcile R12 routed: the first one is in no held row and is
+#     admitted by the author lane, a parked one is a decision, and a routed
+#     head approved again while still red is a decision, not a hold; with no
+#     marker for the head it stays held, and an unreadable ledger is a hold
+#   - a red stack child stays held even with a marker, and its first hold names
+#     the parent PR it waits on, or says that its base has no open PR
 #   - headline decision count = merge queue + decisions
 #   - unreachable repo is skipped with a warning, not fatal
 #   - both repos reachable at once: each repo's manifest-indexed artifacts
@@ -792,6 +798,124 @@ assert_eq "$status" "0" "claimed stale-head control exits 0"
 assert_contains "$out" \
     "hold: .github/workflows/instruction-size.yml failed on head fffffffff (master: success)" \
     "an uncovered red head keeps the pre-fix hold text"
+
+# --- red heads reconcile R12 routed -------------------------------------------
+#
+# Every head failed a gate that is green on master and not stale. 4301 is the
+# author's (first red head), 4302 a human's (a later one). 4303 to 4305 are
+# approved: 4303's head is in the ledger, 4304 has an entry for an earlier head
+# only, and 4305 has none. 4308 and 4309 are approved, in the ledger and without
+# the label: only 4308's was added after its entry, so 4309 was not sent back
+# yet. 4306 is an approved child of 4305 whose head is in the
+# ledger, and 4307 a child of a branch with no open PR. 4310 and 4311 match 4303
+# and 4308, but a stranger posted their entries. A fleet App posted 4308's.
+
+python3 - "$TMP/api-default.json" "$TMP/api-routed.json" "$TMP/engine-prs-routed.json" << 'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    spec = json.load(f)
+labels = {4301: ["fleet:needs-fix", "fleet:checks-red"],
+          4302: ["fleet:needs-human", "fleet:checks-red"],
+          4303: ["fleet:approved", "fleet:checks-red"],
+          4304: ["fleet:approved"], 4305: ["fleet:approved"],
+          4306: ["fleet:approved", "fleet:checks-red"], 4307: ["fleet:approved"],
+          4308: ["fleet:approved"], 4309: ["fleet:approved"],
+          4310: ["fleet:approved", "fleet:checks-red"], 4311: ["fleet:approved"]}
+bases = {4306: "feature-4305", 4307: "feature-gone"}
+heads = {number: f"{number}" * 10 for number in labels}
+gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
+for number, head in heads.items():
+    spec["runs"][head] = [
+        {"id": number * 10 + i, "path": f".github/workflows/{name}", "status": "completed",
+         "conclusion": "failure" if i == 0 else "success",
+         "created_at": "2026-01-02T00:00:00Z"} for i, name in enumerate(gates)]
+spec["master"] = {name: {"conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}
+                  for name in gates}
+spec["events"] = {number: [{"event": "labeled", "label": {"name": "fleet:checks-red"},
+                            "created_at": at}]
+                  for number, at in ((4308, "2026-01-02T02:00:00Z"),
+                                     (4311, "2026-01-02T02:00:00Z"),
+                                     (4309, "2026-01-01T00:00:00Z"))}
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    json.dump([{"number": number, "title": f"engine: red {number}", "url": "u",
+                "headRefOid": heads[number], "headRefName": f"feature-{number}",
+                "baseRefName": bases.get(number, "master"), "mergeable": "MERGEABLE",
+                "mergeStateStatus": "UNSTABLE",
+                "labels": [{"name": name} for name in labels[number]]}
+               for number in labels], f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-routed" "$TMP/api-routed.json"
+PYTHONPATH="$SCRIPT_DIR" python3 - "$TMP/api-routed" << 'PYEOF'
+import json
+import sys
+from pathlib import Path
+
+import fleet_checks_red
+
+owner = {"user": {"login": "jakildev", "type": "User"}, "performed_via_github_app": None}
+app = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+       "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+stranger = {"user": {"login": "stranger", "type": "User"}, "performed_via_github_app": None}
+for number, head, author in (
+        (4303, "4303" * 10, owner), (4304, "a" * 40, owner), (4306, "4306" * 10, owner),
+        (4308, "4308" * 10, app), (4309, "4309" * 10, owner),
+        (4310, "4310" * 10, stranger), (4311, "4311" * 10, stranger)):
+    body = fleet_checks_red.evidence_body(
+        {"route": "author", "head": head, "runs": [["comment-refs", "u"]]})
+    (Path(sys.argv[1]) / f"repos_jakildev_IrredenEngine_issues_{number}_comments_per_page_100"
+     ).write_text(json.dumps([{**author, "body": body, "created_at": "2026-01-02T01:00:00Z"}]))
+PYEOF
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "routed-head reading exits 0"
+held_section=$(awk '/^## Merge queue: held/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+decision_section=$(awk '/^## Decisions/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+assert_absent "$out" "PR #4301" "a first red head is the author's, so the digest does not list it"
+owned=$(python3 - "$SCRIPT_DIR" "$TMP/engine-prs-routed.json" << 'PYEOF'
+import importlib.machinery
+import importlib.util
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("scout", sys.argv[1] + "/fleet-state-scout")
+scout = importlib.util.module_from_spec(importlib.util.spec_from_loader("scout", loader))
+loader.exec_module(scout)
+print(" ".join(str(pr["number"]) for pr in json.load(open(sys.argv[2], encoding="utf-8"))
+               if scout.worker_feedback_labels({label["name"] for label in pr["labels"]})))
+PYEOF
+)
+assert_eq "$owned" "4301" "the author lane admits the first red head and only that one"
+assert_contains "$decision_section" "engine PR #4302  engine: red 4302  [needs human]" \
+    "a later red head is a human decision"
+assert_contains "$decision_section" \
+    "engine PR #4303  engine: red 4303  [approved again with checks still red" \
+    "a routed head approved again while red is a human decision"
+assert_absent "$held_section" "#4303" "and is not a held row"
+assert_contains "$decision_section" "engine PR #4308  engine: red 4308  [approved again" \
+    "a routed head whose label came off since is still a human decision"
+for number in 4304 4305 4309 4310 4311; do
+    assert_contains "$held_section" "engine PR #$number" "unrouted red head $number stays held"
+    assert_absent "$decision_section" "#$number" "unrouted red head $number is no decision"
+done
+first_hold() { grep -A1 "engine PR #$1 " <<< "$held_section" | tail -1; }
+assert_contains "$(first_hold 4306)" "hold: waits on parent PR #4305 (feature-4305)" \
+    "a red stack child's first hold names its parent PR"
+assert_absent "$decision_section" "#4306" "a stack child in the ledger is no decision"
+assert_contains "$(first_hold 4307)" "hold: its base feature-gone has no open PR" \
+    "a red child of a branch with no open PR says so"
+assert_absent "$(first_hold 4305)" "waits on" "a red head on master names no parent"
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
+    GH_STUB_API_FAIL_PATH="repos_jakildev_IrredenEngine_issues_4303_comments_per_page_100" \
+    run_decisions --repo=engine)
+held_section=$(awk '/^## Merge queue: held/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+assert_contains "$held_section" "hold: red-head handoffs unreadable" \
+    "an unreadable ledger keeps the row held and says so"
 
 # --- re-review of the pushed head: held until it settles ---------------------
 #

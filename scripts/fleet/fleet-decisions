@@ -73,6 +73,13 @@
 # merge queue instead, uncounted; a run that cannot be read fully stays an
 # ordinary failure.
 #
+# An approved PR on master whose own checks are red is normally not here at all:
+# reconcile R12 moves it to the author lane, or to a human (`fleet:needs-human`,
+# a decision) on a later head. R12 routes each head once, so a head it already
+# sent back that is approved again and still red is listed as a decision instead
+# of a hold. A red stack child keeps its approval and stays held; its first hold
+# names the parent PR it waits on.
+#
 # Read-only on GitHub: changes no labels. The only state it writes is its own
 # seen markers, so each line of a host-local log renders in exactly one digest:
 # ~/.fleet/triage/.decisions-seen for the fleet:agent-approved stamps in
@@ -215,6 +222,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_checks_red  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
@@ -425,6 +433,50 @@ def stale_refresh_holds(reader, pr, prs, reading):
     )
 
 
+def red_head(pr, gate):
+    """Whether an approved head has a failed check no refresh will clear."""
+    return any(" failed on head " in hold for hold in gate) or (
+        fleet_checks_red.LABEL in names(pr) and pr.get("mergeStateStatus") == "UNSTABLE"
+        and not any(hold.startswith("stale failed checks:") for hold in gate)
+    )
+
+
+def red_stack_child_holds(pr, prs, gate):
+    """What a red stack child waits on: its base branch's PR."""
+    base = fleet_checks_red.stack_base(pr)
+    if not base or not red_head(pr, gate):
+        return []
+    parent = next((row for row in prs if row.get("headRefName") == base), None)
+    if parent is None:
+        return [f"its base {base} has no open PR, and a failed check here can come from "
+                "that branch: tier-0 replays this PR onto master if that branch merged, "
+                "otherwise retarget it"]
+    return [f"waits on parent PR #{parent['number']} ({base}): a failed check here can "
+            "come from that branch, and this PR is replayed onto master once the parent "
+            "merges"]
+
+
+def routed_red_head(reader, pr, gate):
+    """`(routed, holds)`: whether reconcile R12 already sent this approved,
+    still-red head back, and the hold an unreadable ledger leaves. A ledger
+    entry R12 has not acted on yet is not a handoff. A stack child is never
+    routed, so its ledger is not read."""
+    if (not red_head(pr, gate) or fleet_checks_red.stack_base(pr)
+            or reader.slug != fleet_checks_red.ENGINE_SLUG):
+        return False, []
+    issue = f"repos/{reader.slug}/issues/{pr['number']}"
+    try:
+        entries = [entry for entry
+                   in fleet_checks_red.routed_heads(gh_api_list(f"{issue}/comments"))
+                   if entry["head"] == pr.get("headRefOid")]
+        if not entries or fleet_checks_red.LABEL in names(pr):
+            return bool(entries), []
+        events = gh_api_list(f"{issue}/events")
+    except Unreadable as exc:
+        return False, [f"red-head handoffs unreadable ({exc})"]
+    return any(fleet_checks_red.was_sent_back(entry, events) for entry in entries), []
+
+
 def observe_runs(reader, pr):
     """Feed `pr`'s runs to the repo-level reading. An unreadable answer is
     dropped: an unapproved PR has no merge-queue row to carry the hold."""
@@ -507,6 +559,7 @@ for repo, prs, issues, reader in repos:
     approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip)
     for pr in prs:
         labels = names(pr)
+        tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
         if "fleet:approved" in labels:
             gate, notes, awaiting, head_not_started, carried = stale_refresh_holds(
                 reader, pr, prs, gate_holds(reader, pr, prs, repo)
@@ -520,11 +573,19 @@ for repo, prs, issues, reader in repos:
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
             gate = rereview_hold_reasons(reader, pr) + gate
-            approved.append((pr, "fleet:has-nits" in labels, gate, notes, awaiting,
-                             head_not_started, carried, smoke_debt, wip_mismatch))
+            gate = red_stack_child_holds(pr, prs, gate) + gate
+            routed, unread = routed_red_head(reader, pr, gate)
+            if routed:
+                tags.append(
+                    "approved again with checks still red: merge it as it is, or "
+                    "replace fleet:approved with fleet:needs-fix"
+                )
+            else:
+                approved.append((pr, "fleet:has-nits" in labels, gate + unread, notes,
+                                 awaiting, head_not_started, carried, smoke_debt,
+                                 wip_mismatch))
         else:
             observe_runs(reader, pr)
-        tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
         owner_labels = [label for label in labels if label.startswith("fleet:claim-")]
         owner_verdicts = sorted(OWNER_VERDICT_LABELS & set(labels))
         if owner_labels and owner_verdicts:

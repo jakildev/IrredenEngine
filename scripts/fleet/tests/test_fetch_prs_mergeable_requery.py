@@ -384,6 +384,17 @@ class CheckStateOnReuse(unittest.TestCase):
                          sorted((sha, surface) for sha in polled
                                 for surface in ("check-runs", "status")))
 
+    def test_an_approved_head_reconcile_could_route_is_polled(self):
+        fake = FakeChecks([1, 2, 3, 4])
+        prev = [_approved(1, "unread", labels=("fleet:approved", "fleet:needs-macos-smoke")),
+                dict(_approved(2, "unread"), baseRefName="claude/parent"),
+                dict(_approved(3, "unread", labels=("fleet:approved", "fleet:needs-fix")),
+                     baseRefName="claude/parent"),
+                dict(_approved(4, "unread", labels=()), baseRefName="claude/parent")]
+        self._tick(fake, prev, prev)
+        self.assertEqual({sha for sha, _surface in fake.surfaces},
+                         {f"{1:040d}"})
+
     def test_a_poll_error_reads_as_moved(self):
         fake = FakeChecks([1])
         prev = [_approved(1, "green")]

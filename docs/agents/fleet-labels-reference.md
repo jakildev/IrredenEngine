@@ -118,8 +118,8 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   planner can plan — premise refuted, target code absent, parent design-blocked,
   direction needs a human: comment, add this, **keep** `fleet:needs-plan`, release
   the planning claim), **tier-0** (an approved child orphaned from a merged
-  parent cannot be repaired), or **dispatcher** at the per-target cap. Keeps `human:approved`;
-  ingest, both planning projections, `fleet-claim
+  parent cannot be repaired), **reconcile R12** (a PR's later red head), or **dispatcher** at
+  the per-target cap. Keeps `human:approved`; ingest, both planning projections, `fleet-claim
   planning-claim`, and (on a PR) the merger's own skip sets skip it too.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references
   #N, so the scope landed elsewhere. Set with a comment citing the PR;
@@ -244,8 +244,9 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
   never removed by an agent ([`auto-merge-lane.md`](../design/auto-merge-lane.md)).
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
-- `fleet:checks-red` — **reconcile R12** records an approved engine PR's red head; tier-0
-  refreshes an idle mergeable branch when every failed run is stale relative to master.
+- `fleet:checks-red` — **reconcile R12** handed an approved master-based engine PR's own red head to
+  `fleet:needs-fix` (first) or `fleet:needs-human` (later); its comment names the runs. Not for one red
+  on master, never started, or stale (tier-0). A stack child keeps `fleet:approved` and waits on its parent.
 - `fleet:merger-cooldown` — **merger** touched the PR; skip until the next
   iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's
@@ -415,8 +416,8 @@ vouches for — after the drift-tick threshold; skips `fleet:blocked`,
 backing issue to `fleet:opus` while any of its PRs carries a design-lane label, so the
 opus+-only resume tier has a class to dispatch), R10 (remove this host's `fleet:amending-*`
 label whose owner is dead or unvouched past the TTL, through `cleanup --gh`'s locked sweep),
-R12 (`fleet:checks-red`, live-confirmed, engine PRs only, on the host whose master-CI watch
-is fresh), R13 (close a queued issue whose worker decline and branch match name one merged PR),
+R12 (hand off an approved engine PR's own red checks, on the host whose master-CI watch is
+fresh), R13 (close a queued issue whose worker decline and branch match name one merged PR),
 R14 (drop a PR's host pin under a feedback tier applied after it), and R15 (mark ready a
 fleet-labelled draft without `fleet:wip` / `human:wip`; failing repairs join the drift tracker).
 R2 (same claim reading on a wip PR), R6, and R11 (a same-repo `Blocked by:` ref that 404s) stay

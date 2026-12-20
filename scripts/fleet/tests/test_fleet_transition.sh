@@ -27,6 +27,8 @@
 #   T13b: the retired severity verdict is rejected as an unknown edge,
 #        with no gh I/O and no surviving node/transition reference
 #   T16: hand-to-review marks a draft ready before it drops fleet:wip
+#   T17: reconcile R12's two edges (checks-red-needs-fix / -needs-human) each
+#        clear every stale verdict and host pin in one edit, then are no-ops
 #   T14: design-block clears a live fleet verdict tier (needs-fix/has-nits)
 #        regardless of which lane parked the PR
 
@@ -448,6 +450,28 @@ grep -q "mark ready for review" "$TMPROOT/out" && \
 SEED_DRAFT=1 throttle_arm 0 verdict-approve pr 311 fleet:needs-fix >/dev/null
 assert_eq "$(stub_calls 'isDraft|^pr ready ')" "0" "T16 a verdict edge makes no draft read"
 assert_eq "$(cat "$GH_STUB_MISSES")" "" "T15/T16 every stub invocation was modeled"
+
+# === T17: reconcile R12's edges ===========================================
+echo "T17: a red approved head → its author, then a human"
+STALE=(fleet:approved fleet:has-nits fleet:needs-opus-recheck fleet:awaiting-upstream-review
+       fleet:changes-made human:re-review fleet:needs-gl-host fleet:needs-macos-host)
+for arm in "checks-red-needs-fix 120 fleet:needs-fix" "checks-red-needs-human 121 fleet:needs-human"; do
+    read -r edge num owner <<<"$arm"
+    reset_log
+    set_labels pr "$num" "${STALE[@]}" fleet:needs-macos-smoke
+    assert_eq "$(run "$edge" "$num")" "0" "T17 $edge exits 0"
+    assert_eq "$(get_labels pr "$num")" "fleet:checks-red $owner fleet:needs-macos-smoke" \
+        "T17 $edge leaves the owner, the evidence label and the smoke debt"
+    assert_eq "$(edit_calls)" "1" "T17 $edge is one edit call"
+    reset_log
+    assert_eq "$(run "$edge" "$num")" "0" "T17 $edge re-apply exits 0"
+    assert_eq "$(edit_calls)" "0" "T17 $edge re-apply made ZERO edit calls"
+done
+reset_log
+set_labels pr 122 fleet:needs-fix fleet:checks-red
+assert_eq "$(run checks-red-needs-human 122)" "0" "T17 the human edge exits 0 on an author-owned PR"
+assert_eq "$(get_labels pr 122)" "fleet:checks-red fleet:needs-human" \
+    "T17 the human edge leaves no autonomous author dispatch"
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

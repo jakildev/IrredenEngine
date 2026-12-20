@@ -49,6 +49,7 @@ if sys.platform == "win32" and not os.environ.get("PYTHONUTF8"):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fleet_alerts
 import fleet_checks_aggregate
+import fleet_checks_red
 import fleet_gh_fallback
 import fleet_github
 import fleet_master_ci
@@ -725,7 +726,11 @@ def derive_closes_refs(body, repo):
 # 9 -> 10: host_field_keys added. Worker feedback slicing reads it after the
 # PR body is stripped, and a schema-9 record would leave explicit PR host pins
 # invisible until the next ETag flip.
-PR_RECORD_SCHEMA = 10
+#
+# 10 -> 11: checks_running added (key omitted when false). The queue-manager
+# projection reads it; a schema-10 record would read a red head whose other
+# checks still run as settled.
+PR_RECORD_SCHEMA = 11
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -975,6 +980,8 @@ def _fetch_prs_graphql(repo, keep=None):
         else:
             rollup = pr.pop("statusCheckRollup", None)
             pr["checks"] = _reduce_checks(rollup)
+        if fleet_checks_red.checks_running(rollup):
+            pr["checks_running"] = True
         if pr["checks"] == "red":
             not_started = _not_started_reading(repo, rollup)
             if not_started:
@@ -1107,11 +1114,20 @@ HEAD_CHECKS_MAX_PAGES = 3
 _CHECK_READ_SIGNALS = frozenset({"merge-ready", "checks-red", "checks-unread"})
 
 
-def _check_reading_prs(prs):
-    return [pr for pr in prs if _merger_action_signal(
-        set(pr.get("labels") or ()), pr.get("mergeable"),
-        pr.get("baseRefName", "master"), pr.get("checks"),
-    ) in _CHECK_READ_SIGNALS]
+def _check_reading_prs(repo, prs):
+    """The PRs whose `checks` some lane acts on: the merger signal's, and
+    every approved engine head reconcile R12 could route, pending smoke or
+    not."""
+    def read(pr):
+        labels = set(pr.get("labels") or ())
+        if _merger_action_signal(labels, pr.get("mergeable"),
+                                 pr.get("baseRefName", "master"),
+                                 pr.get("checks")) in _CHECK_READ_SIGNALS:
+            return True
+        return (repo == fleet_checks_red.ENGINE_SLUG and "fleet:approved" in labels
+                and not fleet_checks_red.wait_reason(
+                    labels, pr.get("mergeable"), False, fleet_checks_red.stack_base(pr)))
+    return [pr for pr in prs if read(pr)]
 
 
 def _rest_check_as_rollup_node(surface, item):
@@ -1173,7 +1189,7 @@ def _check_state_moved(repo, prs, keep):
     the shas polled. A record with no head sha reads as moved."""
     moved = False
     polled = set()
-    for pr in _check_reading_prs(prs):
+    for pr in _check_reading_prs(repo, prs):
         sha = pr.get("headRefOid")
         if not sha:
             moved = True
@@ -1190,7 +1206,7 @@ def _prime_fetched_heads(repo, fresh, polled, keep):
     two reads would leave its ETag ahead of the record; its REST reading must
     therefore agree with the record's `checks`, and a disagreement bypasses
     the next reuse, whose pre-fetch poll then covers the head."""
-    for pr in _check_reading_prs(fresh):
+    for pr in _check_reading_prs(repo, fresh):
         sha = pr.get("headRefOid")
         if not sha or sha in polled:
             continue
@@ -3964,20 +3980,38 @@ def project_opus_reviewer(state):
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 
-def _checks_red_edge_items(repo, repo_state, master_ci_red):
-    """Reconcile R12's edges: an approved head turning red, the end of it,
-    and, while any such head exists, a master-CI alert raised or cleared (it
-    moves which of those failures are the PR's own).
+# How often reconcile looks again at an approved red head it could have routed
+# and did not: a run GitHub still lists as running after its last job ended, a
+# failed read or write, or a refresh tier-0 has not made.
+CHECKS_RED_RECHECK_SECONDS = 600
 
-    Reads fleet:approved and the checks reading, never the fleet:checks-red
-    label R12 writes, so its own write cannot re-fire it. R12 covers the
-    engine repo only, the one whose master the alerts describe."""
+
+def _checks_red_edge_items(repo, repo_state, master_ci_red, generated_at=None):
+    """Reconcile R12's edges: an approved head turning red, the end of it, the
+    end of whatever R12 waits for on it (`waiting`: a stack parent, a running
+    check, a claim, mergeability), and, while any such head exists, a
+    master-CI alert raised or cleared (it moves which of those failures are
+    the PR's own). A head with nothing to wait for also changes once per
+    recheck period.
+
+    Never reads the fleet:checks-red label R12 writes. Its handoff removes
+    fleet:approved, so it ends the item: one more pass, which finds the
+    handoff done. An interrupted one leaves the approval, so the recheck
+    period retries it. R12 covers the engine repo only, the one
+    whose master the alerts describe."""
     approved_red = [pr for pr in repo_state.get("prs", [])
                     if "fleet:approved" in (pr.get("labels") or ())
                     and pr.get("checks") == "red" and not pr.get("not_started")]
-    items = [{"kind": "approved_red", "repo": repo,
-              "pr": pr.get("number"), "head": pr.get("headRefOid", "")}
-             for pr in approved_red]
+    period = int(fleet_poll_topology.parse_generated_at(generated_at)
+                 or 0) // CHECKS_RED_RECHECK_SECONDS
+    items = []
+    for pr in approved_red:
+        waiting = fleet_checks_red.wait_reason(
+            pr.get("labels") or (), pr.get("mergeable"), pr.get("checks_running"),
+            fleet_checks_red.stack_base(pr))
+        items.append({"kind": "approved_red", "repo": repo,
+                      "pr": pr.get("number"), "head": pr.get("headRefOid", ""),
+                      "waiting": waiting, "recheck": 0 if waiting else period})
     if approved_red:
         items.append({"kind": "master_red", "repo": repo,
                       "workflows": list(master_ci_red or ())})
@@ -4001,7 +4035,8 @@ def project_queue_manager(state):
                           "pr": pr["number"],
                           "base": pr.get("baseRefName", "")})
         if repo == "engine":
-            items += _checks_red_edge_items(repo, repo_state, state.get("master_ci_red"))
+            items += _checks_red_edge_items(repo, repo_state, state.get("master_ci_red"),
+                                            state.get("generated_at"))
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 
