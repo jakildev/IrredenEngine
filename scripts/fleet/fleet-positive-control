@@ -77,7 +77,9 @@
 # they migrate, never grow.
 #
 # The result lists each kind of case separately: fails only at <ref>, fails on
-# the working tree too, could not run, skipped, passes. A meaningful run ends
+# the working tree too, could not run at <ref>, did not run on the working
+# tree, skipped, passes. Each case the working tree did not run comes off the
+# first kind, since a failure at <ref> may be that case. A meaningful run ends
 # with a copy-pasteable line for the PR body's test plan, and the count in it
 # is the first kind alone.
 #
@@ -88,7 +90,7 @@
 #   2  usage error, bad ref, unsupported suite type, or a setup failure: no
 #      tally or zero cases on either stage, failures that cannot be matched by
 #      name, a path the ref run needed left off a --minimal stage, or cases
-#      that could not run with none failing only on the old code
+#      that could not run on either stage with none failing only on the old code
 
 set -euo pipefail
 
@@ -595,8 +597,9 @@ REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
     echo "  working tree first." >&2
     exit 2
 }
-read -r ONLY BOTH UNRUN SKIPPED PASSED <<< "$REPORT"
-TOTAL=$((ONLY + BOTH + UNRUN + SKIPPED + PASSED))
+read -r ONLY BOTH UNRUN TREE_UNRUN SKIPPED PASSED <<< "$REPORT"
+ALL_UNRUN=$((UNRUN + TREE_UNRUN))
+TOTAL=$((ONLY + BOTH + ALL_UNRUN + SKIPPED + PASSED))
 
 names_of() { sed -n "s/^$1 /        /p" <<< "$REPORT"; }
 
@@ -607,6 +610,7 @@ names_of only
 echo "  fails on the working tree too: $BOTH"
 names_of both
 echo "  could not run at $REF_LABEL: $UNRUN"
+echo "  did not run on the working tree: $TREE_UNRUN"
 echo "  skipped at $REF_LABEL: $SKIPPED"
 echo "  passes at $REF_LABEL: $PASSED"
 echo ""
@@ -615,6 +619,12 @@ if [[ "$ONLY" -eq 0 && "$UNRUN" -gt 0 ]]; then
     echo "fleet-positive-control: no case fails only at $REF_LABEL, and $UNRUN could not run there." >&2
     echo "  Treat this as a setup failure, not a result: read the first run's output" >&2
     echo "  for the fixture or import that failed." >&2
+    exit 2
+fi
+if [[ "$ONLY" -eq 0 && "$TREE_UNRUN" -gt 0 ]]; then
+    echo "fleet-positive-control: the working tree ran $TREE_UNRUN fewer case(s) than $REF_LABEL, so no" >&2
+    echo "  failure there is known to be fixed. Treat this as a setup failure, not a" >&2
+    echo "  result: have the suite report each case whether it passes or fails." >&2
     exit 2
 fi
 
@@ -629,5 +639,5 @@ echo ""
 echo "For the PR body's test plan:"
 echo "- [x] **Positive control**: \`$TEST_REL\` fails **$ONLY** of $TOTAL cases at the pre-fix"
 echo "      \`$REF\` (\`$REF_SHA\`) and not on $TREE_LABEL."
-echo "      Not coverage: $BOTH fail on both, $UNRUN could not run, $SKIPPED skipped, $PASSED pass."
-echo "      ($ONLY + $BOTH + $UNRUN + $SKIPPED + $PASSED = $TOTAL, the full suite.)"
+echo "      Not coverage: $BOTH fail on both, $ALL_UNRUN could not run, $SKIPPED skipped, $PASSED pass."
+echo "      ($ONLY + $BOTH + $ALL_UNRUN + $SKIPPED + $PASSED = $TOTAL, the full suite.)"

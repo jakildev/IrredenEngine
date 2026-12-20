@@ -19,6 +19,11 @@ not coverage even when the two failures differ in their reason.
 
 A class or module fixture that raises, and a module the loader could not
 import, are not cases: the tests behind them never ran.
+
+A total that differs between the runs means one of them ran fewer cases. When
+it is the working tree, a case that failed at the ref may be one the tree never
+ran, such as a suite's `setup || bad "fixture"`, which reports only on failure.
+The tally does not say which, so that many cases come off the ref-only count.
 """
 import argparse
 import os
@@ -144,15 +149,19 @@ def unittest_failures(text, reported):
     return Counter(cases), fixtures, modules
 
 
+def not_run(total, other_total, fixtures, modules):
+    """Cases one run is missing: the other ran more, or a fixture or import failed."""
+    return max(max(0, other_total - total) + len(modules), len(fixtures))
+
+
 def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally):
     """Sort the ref run's cases into kinds. Each tally is (total, failed, skipped)."""
     old_total, old_failed, skipped = old_tally
     new_total, new_failed, _ = new_tally
-    unloaded = fixture_failures = 0
+    fixtures = modules = new_fixtures = new_modules = frozenset()
     if kind == "python":
         old_cases, fixtures, modules = unittest_failures(old_text, old_failed)
-        new_cases, _, _ = unittest_failures(new_text, new_failed)
-        unloaded, fixture_failures = len(modules), len(fixtures)
+        new_cases, new_fixtures, new_modules = unittest_failures(new_text, new_failed)
         only = old_cases - new_cases
         only_count = sum(only.values())
         both = old_cases & new_cases
@@ -180,12 +189,18 @@ def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally
             only_count, both = old_failed, Counter()
 
     both_count = sum(both.values())
-    passed = max(0, old_total - only_count - both_count - unloaded - skipped)
-    could_not_run = max(max(0, new_total - old_total) + unloaded, fixture_failures)
+    could_not_run = not_run(old_total, new_total, fixtures, modules)
+    tree_not_run = not_run(new_total, old_total, new_fixtures, new_modules)
+    if tree_not_run:
+        only_count, only = max(0, only_count - tree_not_run), Counter()
+    passed = max(
+        0, old_total - only_count - both_count - tree_not_run - len(modules) - skipped
+    )
     return {
         "only": only_count,
         "both": both_count,
         "could_not_run": could_not_run,
+        "tree_not_run": tree_not_run,
         "skipped": skipped,
         "passed": passed,
         "only_names": sorted(only.elements()),
@@ -241,7 +256,7 @@ def main(argv=None):
     except CompareError as error:
         print(error, file=sys.stderr)
         return 2
-    kinds = ("only", "both", "could_not_run", "skipped", "passed")
+    kinds = ("only", "both", "could_not_run", "tree_not_run", "skipped", "passed")
     print(*(result[kind] for kind in kinds))
     for kind in ("only", "both"):
         for name in result[f"{kind}_names"]:

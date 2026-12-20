@@ -706,6 +706,65 @@ control "$UNNAMED_SUITE" HEAD
 assert_eq "$RC" "2" "failures that cannot be matched by name are a setup failure"
 assert_contains "$OUT" "cannot be matched by name" "... that says so"
 
+FEWER_SUITE=$(new_suite test_zz_fewer.sh <<FIXTURE
+$FIXTURE_HEAD
+ok "kept"
+[[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]] || bad "reported only when it fails"
+summarize
+FIXTURE
+)
+control "$FEWER_SUITE" HEAD
+assert_eq "$RC" "2" "a failure the working tree never ran is a setup failure"
+assert_contains "$OUT" "did not run on the working tree: 1" "... under its own heading"
+assert_contains "$OUT" "the working tree ran 1 fewer case(s) than HEAD" "... and the diagnostic says why"
+assert_absent "$OUT" "For the PR body" "... with no line to paste"
+
+FEWER_MIXED=$(new_suite test_zz_fewer_mixed.sh <<FIXTURE
+$FIXTURE_HEAD
+planted "the fix is present"
+planted "the fix is present here too"
+[[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]] || bad "reported only when it fails"
+summarize
+FIXTURE
+)
+control "$FEWER_MIXED" HEAD
+assert_eq "$RC" "0" "failures beyond the cases the working tree did not run are coverage"
+assert_contains "$OUT" "MEANINGFUL: 2 of 3 cases fail only at HEAD" "... and only those are counted"
+assert_contains "$OUT" "(2 + 0 + 1 + 0 + 0 = 3, the full suite.)" "... with the missing case in the arithmetic"
+
+FEWER_CLASS=$(new_suite test_zz_fewer_class.py <<'FIXTURE'
+import unittest
+from pathlib import Path
+
+FIXED = (Path(__file__).parent.parent / "fleet-zz-tmp-fixed").is_file()
+
+
+class BreaksWithTheFix(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if FIXED:
+            raise RuntimeError("nothing to load")
+
+    def test_one(self):
+        self.fail("at the ref")
+
+    def test_two(self):
+        self.fail("at the ref")
+
+
+class Control(unittest.TestCase):
+    def test_passes(self):
+        pass
+
+
+unittest.main()
+FIXTURE
+)
+control "$FEWER_CLASS" HEAD
+assert_eq "$RC" "2" "a class fixture that raises on the working tree is a setup failure"
+assert_contains "$OUT" "did not run on the working tree: 2" "... for each case behind it"
+assert_absent "$OUT" "For the PR body" "... with no line to paste"
+
 NEWTALLY_SUITE=$(new_suite test_zz_newtally.sh <<FIXTURE
 $FIXTURE_HEAD
 if [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]]; then echo "stopping early"; exit 3; fi

@@ -71,6 +71,10 @@ only the cases that fail at the ref and not there. Building both sides alike
 makes a staging artefact cancel even when nothing in the output names it. The
 counts are kept apart because only the first is evidence: cases that fail only
 at the ref, cases that fail on both, cases that could not run, and skips.
+A run whose total falls short of the other's is missing cases. When it is the
+working tree, some of the ref's failures may be cases it never ran (a suite's
+`setup || bad "fixture"` reports only on failure), so each one comes off the
+first count; when none is left, the control is a setup failure.
 `--minimal` is the one mode that can leave a file off the stage, so a failing
 ref run whose output names a path the ref has and the stage lacks is refused
 there rather than scored.
