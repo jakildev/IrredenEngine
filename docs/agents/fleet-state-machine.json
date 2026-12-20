@@ -312,7 +312,7 @@
       "name": "fleet:checks-red",
       "scope": "pr",
       "color": "e99695",
-      "description": "Evidence, not an owner: fleet-claim reconcile R12 took fleet:approved off this PR, based on master, because its head has a completed, failed check of its own (not red on master, not a job GitHub never started, not stale runs tier-0 refreshes). The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. A stack child keeps fleet:approved and waits on its parent PR. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
+      "description": "Evidence, not an owner: fleet-claim reconcile R12 took fleet:approved off this PR, based on master, because its head has a completed, failed check of its own (not one whose failed suites all fail on master too, not a job GitHub never started, not stale runs tier-0 refreshes). The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. A stack child keeps fleet:approved and waits on its parent PR. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
     },
     {
       "name": "fleet:human-deferred",

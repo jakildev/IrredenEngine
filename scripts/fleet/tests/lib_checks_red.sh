@@ -137,8 +137,11 @@ def api(path):
         return {"jobs": [job]}
     match = re.match(SLUG + r"/check-runs/(\d+)/annotations\?per_page=100$", path)
     if match:
-        never = str(int(match.group(1)) // 10) in load("never-started.json", [])
-        return [{"annotation_level": "failure", "message": "spending limit"}] if never else []
+        run = str(int(match.group(1)) // 10)
+        if run in load("never-started.json", []):
+            return [{"annotation_level": "failure", "message": "spending limit"}]
+        suites = load("suites.json", {}).get(run)
+        return [{"title": "fleet-tests failed suites", "message": suites}] if suites else []
     if path.startswith(SLUG + "/compare/master..."):
         return {"status": "ahead", "total_commits": 1, "commits": [{"parents": [{}]}]}
     return None
@@ -363,6 +366,16 @@ EOF
 }
 master_run() {  # <workflow file> <conclusion> <created_at>
     printf '{"%s": {"conclusion": "%s", "created_at": "%s"}}\n' "$1" "$2" "$3" > "$STUB_DATA/master.json"
+}
+MASTER_RUN=9001  # the stub's id for master's newest run of every workflow
+failed_suites() {  # <run id> <annotation message>; empty removes the annotation
+    python3 - "$1" "$2" "$STUB_DATA/suites.json" <<'PY'
+import json, os, sys
+run, message, path = sys.argv[1:]
+data = json.load(open(path)) if os.path.exists(path) else {}
+data[run] = message
+json.dump(data, open(path, "w"))
+PY
 }
 reconcile() { "$FLEET_CLAIM" reconcile "$@" --repo "${RECONCILE_SLUG:-$SLUG}" 2>&1 || true; }
 writes() { grep -cE '^(issue|pr) (edit|comment)|^api .*-X' "$CALLS" || true; }

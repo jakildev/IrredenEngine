@@ -13,6 +13,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECT = ROOT / "fleet" / "fleet_master_ci.py"
 sys.path.insert(0, str(SUBJECT.parent))
+import fleet_gate_reader  # noqa: E402
+
 SPEC = importlib.util.spec_from_file_location("fleet_master_ci_subject", SUBJECT)
 if SUBJECT.exists():
     tracker = importlib.util.module_from_spec(SPEC)
@@ -161,6 +163,27 @@ class TrackerCase(unittest.TestCase):
         fake = FakeGitHub()
         with patch.object(tracker.fleet_github, "run", fake):
             self.assertEqual(tracker.failed_run_details(700), DETAILS)
+
+    def test_inherited_evidence_lists_shared_and_head_only_suites(self):
+        reader = fleet_gate_reader.GateReader(tracker.ENGINE_REPO)
+
+        def gh_api(path):
+            if "/jobs" in path:
+                return {"jobs": [{"id": int(path.split("/runs/")[1].split("/")[0])}]}
+            job = int(path.split("/check-runs/")[1].split("/")[0])
+            return [{"title": tracker.SUITES_ANNOTATION_TITLE, "message": messages[job]}]
+
+        for head, master, expected in (
+                ("test_one.py@1 test_two.sh@2", "test_one.py@9",
+                 ["  - Also red on master: `test_one.py@1`",
+                  "  - Red only on this head: `test_two.sh@2`"]),
+                ("test_one.py@1", "test_one.py@1",
+                 ["  - Also red on master: `test_one.py@1`", "  - Red only on this head: none"])):
+            messages = {1: head, 2: master}
+            reader.suites.clear()
+            with self.subTest(head=head), patch.object(fleet_gate_reader, "gh_api", gh_api):
+                split = reader.suite_split({"id": 1}, {"id": 2})
+                self.assertEqual(tracker.suite_split_lines(*split), expected)
 
 
 if __name__ == "__main__":

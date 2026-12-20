@@ -19,12 +19,19 @@ public PR, so a marker counts only in a comment the fleet posted
 (`from_fleet`). `fleet:checks-red` names no owner, and it comes off when the
 head moves or has no failed check of its own.
 
-Not its own: a job GitHub never started, a workflow red on master (the
-scout's master-CI alert, or master's newest completed run), a run a later one
-of the same workflow replaced, and the `all-checks` commit status, which
-fails whenever any other check does. Required and non-required checks count
-alike. Any open PR whose failures are all in master-red workflows gets one
-comment per head and tracker set instead.
+Not its own: a job GitHub never started, a run a later one of the same
+workflow replaced, the `all-checks` commit status, which fails whenever any
+other check does, and an inherited failure. Required and non-required checks
+count alike.
+
+A failure is inherited when master's newest completed run of its workflow,
+cancelled runs aside, is red and fails every suite the head's run fails, by suite name. One suite
+master does not fail makes it the PR's own. Suite names come from the runs'
+failed-suite annotations (`GateReader.suite_split`). When both runs are red
+and either has no readable list, the failure is unread: it neither routes the
+PR, nor settles it, nor reports it as inherited. Any open PR whose failures
+are all inherited from tracked workflows gets one comment per head, tracker
+set and suite split instead.
 
 A stack child is never routed. Its red can come from its parent's branch,
 which can lack a fix master already has, and tier-0 replays a child whose
@@ -46,6 +53,7 @@ another repo an inherited master red would read as the PR's own.
 
 Source of truth: scripts/fleet/fleet_checks_red.py in the engine repo.
 """
+import hashlib
 import json
 import os
 import re
@@ -62,6 +70,7 @@ from fleet_gate_reader import (  # noqa: E402
     CLAIM_PREFIXES,
     FAILED,
     REBASE_SKIP_LABEL_RE,
+    GateReader,
     Unreadable,
     check_run_unfinished,
     classify_pr,
@@ -209,11 +218,63 @@ def wait_reason(labels, mergeable, running, stacked_on=""):
     return ""
 
 
-def own_failures(rollup, master_red, by_name):
-    """The failed checks whose workflow is not red on master. An unmapped
-    workflow name is the PR's own."""
-    return sorted(f for f in failed_checks(rollup)
-                  if not (f[1] and by_name.get(f[1]) in master_red))
+def run_id_of(url):
+    """The workflow run id in a check's URL, as a string, or ""."""
+    match = _RUN_URL_RE.search(url or "")
+    return match.group(1) if match else ""
+
+
+def suite_reading(reader, head, run_id):
+    """How one failed run on `head` relates to master's newest completed run of
+    its workflow, cancelled runs aside: `{master_red, shared, head_only}`, or
+    None when both are red and their suites cannot be compared. `master_red` is
+    None when master has no such run. A run that is not the newest of its
+    workflow reads as not red on master, and `gate_reading` drops it."""
+    reader.load_branch()
+    for path, run in reader.latest_runs(head).items():
+        if run["id"] == run_id:
+            break
+    else:
+        return {"master_red": False, "shared": [], "head_only": []}
+    master = reader.master_run(path, skip_cancelled=True)
+    if master is None:
+        return {"master_red": None, "shared": [], "head_only": []}
+    if master.get("conclusion") not in FAILED or reader.never_started(master):
+        return {"master_red": False, "shared": [], "head_only": []}
+    split = reader.suite_split(run, master)
+    if split is None:
+        return None
+    return {"master_red": True, "shared": split[0], "head_only": split[1]}
+
+
+def attach_suite_readings(reader, live):
+    """Store a `suite_reading` for each failed run of a live read under
+    `suiteReadings`, keyed by run id. A failed read is None."""
+    readings = {}
+    for _name, workflow, _completed_at, url in failed_checks(live.get("statusCheckRollup")):
+        run_id = run_id_of(url)
+        if not workflow or not run_id or run_id in readings:
+            continue
+        try:
+            readings[run_id] = suite_reading(reader, live["headRefOid"], int(run_id))
+        except (Unreadable, KeyError, TypeError, ValueError):
+            readings[run_id] = None
+    live["suiteReadings"] = readings
+    return live
+
+
+def relation(failure, readings, master_red, by_name):
+    """`own`, `inherited` or `unread` for one failed check. Where the readings
+    do not say whether master is red, the workflow's master-CI alert does."""
+    _name, workflow, _completed_at, url = failure
+    if not workflow:
+        return "own"
+    reading = readings.get(run_id_of(url), {"master_red": None})
+    if reading is None:
+        return "unread"
+    if reading["master_red"] is None:
+        return "unread" if by_name.get(workflow) in master_red else "own"
+    return "inherited" if reading["master_red"] and not reading["head_only"] else "own"
 
 
 def label_names(obj):
@@ -224,17 +285,22 @@ def label_names(obj):
 
 
 def signature(live, master_red, by_name, issue_by_file=None):
-    """What a write depends on; the apply arm writes only while it holds."""
+    """What a write depends on; the apply arm writes only while it holds.
+    `live` carries its suite readings (`attach_suite_readings`)."""
     labels = label_names(live)
     issue_by_file = issue_by_file or {}
     rollup = live.get("statusCheckRollup")
     failures = failed_checks(rollup)
-    inherited = []
-    for name, workflow_name, completed_at, _url in failures:
-        workflow = by_name.get(workflow_name) if workflow_name else None
+    readings = live.get("suiteReadings") or {}
+    related = {"own": [], "inherited": [], "unread": []}
+    for failure in sorted(failures, key=lambda f: (f[0], f[1] or "", *f[2:])):
+        related[relation(failure, readings, master_red, by_name)].append(failure)
+    tracked = []
+    for name, workflow_name, completed_at, url in related["inherited"]:
+        workflow = by_name.get(workflow_name)
         issue = issue_by_file.get(workflow)
         if issue:
-            inherited.append([name, workflow, issue, completed_at])
+            tracked.append([name, workflow, issue, completed_at, run_id_of(url)])
     return {"head": live.get("headRefOid") or "",
             "open": (live.get("state") or "OPEN") == "OPEN",
             "approved": APPROVED in labels,
@@ -242,8 +308,12 @@ def signature(live, master_red, by_name, issue_by_file=None):
             "stacked_on": stack_base(live),
             "wait": wait_reason(labels, live.get("mergeable"), checks_running(rollup),
                                 stack_base(live)),
-            "own": [list(f) for f in own_failures(rollup, master_red, by_name)],
-            "inherited": inherited if failures and len(inherited) == len(failures) else []}
+            "own": [list(f) for f in related["own"]],
+            "unread": [f[0] for f in related["unread"]],
+            "suites": {run_id: {"shared": reading["shared"], "head_only": reading["head_only"]}
+                       for run_id, reading in readings.items()
+                       if reading and reading["master_red"]},
+            "inherited": tracked if failures and len(tracked) == len(failures) else []}
 
 
 def cached_candidate(record, live_labels=None, master_red=frozenset()):
@@ -261,10 +331,17 @@ def cached_candidate(record, live_labels=None, master_red=frozenset()):
     return None
 
 
-def route_marker(route, head, runs):
+def ledger_key(entry):
+    """The part of a route's evidence its ledger entry records and a retry is
+    matched by. An entry without `suites` compared none."""
+    return {"head": entry.get("head"), "route": entry.get("route"),
+            "runs": entry.get("runs"), "suites": entry.get("suites") or {}}
+
+
+def route_marker(evidence):
     """The ledger entry that opens an evidence comment. `--` would end an HTML
     comment early, so it is written as a JSON escape."""
-    entry = json.dumps({"head": head, "route": route, "runs": runs}, sort_keys=True)
+    entry = json.dumps(ledger_key(evidence), sort_keys=True)
     return "<!-- fleet-checks-red %s -->" % entry.replace("--", "-\\u002d")
 
 
@@ -328,24 +405,15 @@ def gate_reading(reader, live, open_prs, own):
         return "wait", "a workflow run on the head is still in flight", []
     reader.load_branch()
     known = {run["id"] for run in reader.all_runs(head)}
-    latest = {run["id"]: (path, run) for path, run in reader.latest_runs(head).items()}
+    latest = {run["id"]: run for run in reader.latest_runs(head).values()}
     runs = []
     for name, _workflow, _completed_at, url in own:
-        match = _RUN_URL_RE.search(url)
-        run_id = int(match.group(1)) if match else None
-        if run_id in known:
-            if run_id not in latest:
-                continue
-            path, run = latest[run_id]
-            if reader.never_started(run):
-                continue
-            master = reader.master_run(path)
-            if (master is not None and master.get("conclusion") in FAILED
-                    and not reader.never_started(master)):
-                continue
+        run_id = int(run_id_of(url) or 0)
+        if run_id in known and (run_id not in latest or reader.never_started(latest[run_id])):
+            continue
         runs.append([name, url])
     if not runs:
-        return "excluded", "every failure never started, was replaced, or is red on master", []
+        return "excluded", "every failure of its own never started or was replaced", []
     verdict = classify_pr(reader, live, open_prs)
     if verdict["eligible"]:
         return "refresh", "every failed run is stale and tier-0 refreshes the branch", []
@@ -360,8 +428,10 @@ def rebased_at(events):
 
 def inherited_marker(sig):
     issues = sorted({row[2] for row in sig.get("inherited") or []})
-    return "<!-- fleet-master-ci inherited head=%s issues=%s -->" % (
-        sig.get("head") or "", ",".join(str(issue) for issue in issues)
+    split = json.dumps(sig.get("suites") or {}, sort_keys=True).encode()
+    return "<!-- fleet-master-ci inherited head=%s issues=%s suites=%s -->" % (
+        sig.get("head") or "", ",".join(str(issue) for issue in issues),
+        hashlib.sha256(split).hexdigest()[:12]
     )
 
 
@@ -389,6 +459,8 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
             why = "the PR is no longer open"
         elif never_started:
             why = "its failures are jobs GitHub never started"
+        elif sig["unread"]:
+            return None, unread_reason(sig), sig, None
         else:
             why = "head %s has no failed check of its own" % sig["head"][:9]
         return "remove", why, sig, None
@@ -399,10 +471,21 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
         if inherited_reported(comments, inherited_marker(sig)):
             return None, "", sig, None
         issues = sorted({row[2] for row in sig["inherited"]})
-        return "comment", "all failed workflows are red on master; tracker%s %s" % (
+        return "comment", "every failed suite is red on master too; tracker%s %s" % (
             "s" if len(issues) != 1 else "", ", ".join(f"#{issue}" for issue in issues)
         ), sig, None
+    if sig["open"] and not sig["own"] and not never_started:
+        if sig["unread"]:
+            return None, unread_reason(sig), sig, None
+        if sig["suites"]:
+            return None, ("every failed suite is red on master too, and a failed "
+                          "workflow has no tracker yet"), sig, None
     return None, "", sig, None
+
+
+def unread_reason(sig):
+    return ("the suites behind %s could not be read on both the head and master, so "
+            "whether the failure is inherited is unknown" % ", ".join(sig["unread"]))
 
 
 def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reader):
@@ -442,10 +525,16 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
         return None, why, None
     if rebased_at(events) >= max(failure[2] for failure in sig["own"]):
         return None, "its failed checks ran on the base it was retargeted from", None
+    run_ids = {run_id_of(url) for _name, url in runs}
+    suites = {run_id: split for run_id, split in sig["suites"].items() if run_id in run_ids}
     evidence = {"route": "human" if sent_back else "author", "head": sig["head"],
-                "runs": runs, "prior": sent_back[-1] if sent_back else None}
-    return "route", "head %s failed %s" % (
-        sig["head"][:9], ", ".join(name for name, _url in runs)), evidence
+                "runs": runs, "suites": suites, "prior": sent_back[-1] if sent_back else None}
+    why = "head %s failed %s" % (sig["head"][:9], ", ".join(name for name, _url in runs))
+    head_only = sorted({token.partition("@")[0]
+                        for split in suites.values() for token in split["head_only"]})
+    if head_only:
+        why += "; not red on master: " + ", ".join(head_only)
+    return "route", why, evidence
 
 
 def _gh_json(args):
@@ -529,32 +618,41 @@ def confirm(repo, number, sig_json):
     live = live_read(repo, number)
     if live is None:
         return 1
+    attach_suite_readings(GateReader(repo), live)
     return 0 if signature(live, *context) == expected else 1
 
 
-def _run_lines(runs):
-    return ["- `%s`: %s" % (name.replace("`", "'"), url or "(no run link)")
-            for name, url in runs]
+def _run_lines(entry):
+    """One item per failed check, a compared run's suite split under the first
+    check of that run."""
+    lines = []
+    suites = dict(entry.get("suites") or {})
+    for name, url in entry.get("runs") or []:
+        lines.append("- `%s`: %s" % (name.replace("`", "'"), url or "(no run link)"))
+        split = suites.pop(run_id_of(url), None)
+        if split:
+            lines += fleet_master_ci.suite_split_lines(split["shared"], split["head_only"])
+    return lines
 
 
 def evidence_body(evidence):
     """The comment one route leaves on the PR, opening with its ledger entry."""
     head = evidence["head"][:9]
-    lines = [route_marker(evidence["route"], evidence["head"], evidence["runs"]), ""]
+    lines = [route_marker(evidence), ""]
     if evidence["route"] == "author":
         lines += [f"The approved head `{head}` has failed checks of its own, so this pull "
                   f"request goes back to its author (`{AUTHOR_LABEL}`):", "",
-                  *_run_lines(evidence["runs"]), "",
+                  *_run_lines(evidence), "",
                   "Fix them on this pull request. If a failure is expected, say why in a "
                   "comment before handing it back. A later head that fails goes to a human."]
     else:
         lines += [f"The approved head `{head}` has failed checks of its own after an "
                   "earlier head was already sent back for the same reason, so a human "
-                  f"decides (`{HUMAN_LABEL}`):", "", *_run_lines(evidence["runs"])]
+                  f"decides (`{HUMAN_LABEL}`):", "", *_run_lines(evidence)]
         prior = evidence.get("prior")
         if prior:
             lines += ["", f"The earlier head `{prior['head'][:9]}` failed:", "",
-                      *_run_lines(prior.get("runs") or [])]
+                      *_run_lines(prior)]
         lines += ["", f"To return it to the author, replace `{HUMAN_LABEL}` with "
                   f"`{AUTHOR_LABEL}`. To return it to review, remove `{HUMAN_LABEL}`."]
     return "\n".join([*lines, ""])
@@ -572,8 +670,7 @@ def post_evidence(repo, number, evidence_json):
     comments = read_comments(repo, number)
     if comments is None:
         return 1
-    if any(all(entry.get(key) == evidence[key] for key in ("head", "route", "runs"))
-           for entry in routed_heads(comments)):
+    if any(ledger_key(entry) == ledger_key(evidence) for entry in routed_heads(comments)):
         return 0
     try:
         fleet_master_ci.post_public_comment(
@@ -583,6 +680,23 @@ def post_evidence(repo, number, evidence_json):
         print(f"fleet_checks_red: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def inherited_body(sig):
+    """The inherited report: each tracked workflow's failed checks and the
+    suite split of each of its runs."""
+    rows = {}
+    for name, workflow, issue, _completed_at, run_id in sig["inherited"]:
+        rows.setdefault((issue, workflow, run_id), []).append(name)
+    lines = [inherited_marker(sig), "",
+             "Every suite that failed on this head is also red on master:", ""]
+    for (issue, workflow, run_id), names in sorted(rows.items()):
+        lines.append("- `%s`: %s — tracked by #%s" % (
+            workflow, ", ".join("`%s`" % name.replace("`", "'") for name in names), issue))
+        split = sig["suites"][run_id]
+        lines += fleet_master_ci.suite_split_lines(split["shared"], split["head_only"])
+    return "\n".join([*lines, "", "These failures are inherited and are not this pull "
+                      "request's to fix.", ""])
 
 
 def comment(repo, number, sig_json):
@@ -597,27 +711,18 @@ def comment(repo, number, sig_json):
     live = live_read(repo, number)
     if live is None:
         return 1
+    attach_suite_readings(GateReader(repo), live)
     sig = signature(live, *context)
     if sig != expected or not sig.get("inherited") or sig.get("own"):
         return 1
     comments = read_comments(repo, number)
     if comments is None:
         return 1
-    marker = inherited_marker(sig)
-    if inherited_reported(comments, marker):
+    if inherited_reported(comments, inherited_marker(sig)):
         return 0
-    issue_rows = {}
-    for name, workflow, issue, _completed_at in sig["inherited"]:
-        issue_rows.setdefault(issue, []).append((workflow, name))
-    lines = [marker, "", "Every failed workflow on this head is also red on master:", ""]
-    for issue, rows in sorted(issue_rows.items()):
-        names = ", ".join(f"`{name}`" for _workflow, name in rows)
-        workflows = ", ".join(sorted({f"`{workflow}`" for workflow, _name in rows}))
-        lines.append(f"- {workflows}: {names} — tracked by #{issue}")
-    lines += ["", "These failures are inherited and are not this pull request's to fix.", ""]
     try:
         fleet_master_ci.post_public_comment(
-            int(number), "\n".join(lines), default_workflows_dir().parent.parent
+            int(number), inherited_body(sig), default_workflows_dir().parent.parent
         )
     except fleet_master_ci.MasterCiError:
         return 1
