@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fleet-plan-lint — deterministic structural lint for an issue's `## Plan`
+# fleet-plan-lint — deterministic structural and static-command lint for a `## Plan`
 # comment. The CHEAP first half of the plan-review (PLANNING-PROTOCOL.md step 4):
 # it mechanically catches the structural failures a plan-review verdict would
 # otherwise spend an Opus invocation on, so the reviewer reserves the LLM pass
@@ -49,6 +49,8 @@
 #   - pickup choreography in a Decisions/Approach/Gotchas section ("pickup
 #     recheck", "release the claim", "needs-human"): a scripted park over
 #     surface movement, which the worker absorbs at pickup instead
+#   - acceptance commands without tracked sources, flat green ratchet promises,
+#     misplaced --record-control, and green workflows excluded by Affected files
 #
 # Source of truth: scripts/fleet/fleet-plan-lint in the engine repo.
 set -euo pipefail
@@ -58,8 +60,10 @@ while [[ -L "$_plan_lint_self" ]]; do _plan_lint_self="$(readlink "$_plan_lint_s
 FLEET_LIB_DIR="$(cd "$(dirname "$_plan_lint_self")" && pwd)"
 export FLEET_LIB_DIR
 exec python3 - "$@" <<'PY'
+import fnmatch
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -84,7 +88,7 @@ while i < len(args):
     if a in ("-h", "--help"):
         print(
             "fleet-plan-lint <issue-number> [--repo engine|game]\n"
-            "Deterministic structural lint of the issue's ## Plan comment.\n"
+            "Deterministic structural and static-command lint of the issue's ## Plan comment.\n"
             "  exit 0 = structure sound (warnings allowed) -> proceed to judgment\n"
             "  exit 1 = hard structural fail -> bounce to fleet:needs-plan\n"
             "  exit 2 = usage / fetch error"
@@ -185,6 +189,98 @@ def strip_code(text):
 
 prose = strip_code(plan)
 prose_low = prose.lower()
+
+
+def named_section(text, keyword):
+    return "\n".join(body for heading, body in sections(text)
+                     if heading.lower().startswith(keyword))
+
+
+def criterion_blocks(text):
+    """Group wrapped Markdown criterion lines without executing their contents."""
+    blocks = []
+    current = []
+    for line in text.splitlines():
+        if re.match(r"^\s*(?:[-*+] |\d+[.)] )", line) and current:
+            blocks.append("\n".join(current))
+            current = []
+        if line.strip():
+            current.append(line)
+    if current:
+        blocks.append("\n".join(current))
+    return blocks
+
+
+def command_evidence(text):
+    """Return acceptance prose eligible for static command-shape checks."""
+    unfenced = FENCE_RE.sub(" ", text)
+    eligible = [block for block in criterion_blocks(unfenced)
+                if "rejected alternative" not in block.lower()]
+    return re.sub(r"`+", "", "\n".join(eligible))
+
+
+def tracked_paths():
+    root = Path(os.environ["FLEET_LIB_DIR"]).resolve().parents[1]
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files"],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        return root, set()
+    return root, set(result.stdout.splitlines())
+
+
+def pull_request_paths(workflow):
+    """Read a simple pull_request.paths list; dynamic YAML stays judgment-side."""
+    lines = workflow.read_text(encoding="utf-8").splitlines()
+    pull_index = None
+    pull_indent = 0
+    for index, line in enumerate(lines):
+        match = re.match(r"^(\s*)pull_request\s*:\s*(?:#.*)?$", line)
+        if match:
+            pull_index = index
+            pull_indent = len(match.group(1))
+            break
+    if pull_index is None:
+        return None
+    paths_index = None
+    paths_indent = 0
+    for index in range(pull_index + 1, len(lines)):
+        line = lines[index]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= pull_indent:
+            break
+        match = re.match(r"^\s*paths\s*:\s*(?:#.*)?$", line)
+        if match:
+            paths_index = index
+            paths_indent = indent
+            break
+    if paths_index is None:
+        return None
+    paths = []
+    for line in lines[paths_index + 1:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= paths_indent:
+            break
+        match = re.match(r"^\s*-\s*['\"]?([^'\"#]+?)['\"]?\s*$", line)
+        if not match or "${{" in line:
+            return None
+        paths.append(match.group(1).strip())
+    return paths or None
+
+
+def path_filter_matches(path, patterns):
+    matched = False
+    for pattern in patterns:
+        negative = pattern.startswith("!")
+        candidate = pattern[1:] if negative else pattern
+        if fnmatch.fnmatchcase(path, candidate):
+            matched = not negative
+    return matched
 
 # Core sections (heading at any depth, case-insensitive), matched by CONCEPT
 # rather than requiring the heading to *begin* with the literal token — a
@@ -300,6 +396,95 @@ if not any(k in low for k in (
     warn.append("no verified-current-state / repro signal")
 if "**model:**" not in low and not re.search(r"(?im)^\s*-?\s*\*\*model", plan):
     warn.append("no '**Model:**' tag")
+
+# Acceptance-command checks are deliberately static and warning-only. Markdown
+# is evidence to inspect, never a shell program to evaluate.
+acceptance = named_section(plan, "acceptance")
+acceptance_commands = command_evidence(acceptance)
+blocks = criterion_blocks(acceptance_commands)
+repo_root, tracked = tracked_paths()
+if tracked:
+    script_commands = {
+        token.rstrip(".,:;)")
+        for token in re.findall(r"(?<![\w./-])(scripts/[A-Za-z0-9_./-]+)",
+                                acceptance_commands)
+    }
+    fleet_commands = set(re.findall(
+        r"(?<![\w./-])(fleet-[A-Za-z0-9][A-Za-z0-9_-]*)(?![A-Za-z0-9_.-])",
+        acceptance_commands,
+    ))
+    for command in sorted(script_commands):
+        if command not in tracked:
+            warn.append(f"acceptance command has no tracked source: {command}")
+    for command in sorted(fleet_commands):
+        if f"scripts/fleet/{command}" not in tracked:
+            warn.append(f"acceptance command has no tracked source: {command}")
+
+    for block in blocks:
+        block_low = block.lower()
+        ratchets = re.findall(r"scripts/lint_[A-Za-z0-9_./-]+\.py", block)
+        promises_green = (re.search(r"\bpasses?\b", block_low) is not None
+                          or re.search(r"\bexits?\s+0\b", block_low) is not None)
+        if ratchets and promises_green and "--against" not in block:
+            for ratchet in sorted(set(ratchets)):
+                warn.append(f"ratchet promised green without --against: {ratchet}")
+        if "--record-control" in block and "render-verify" in block_low:
+            master_after_merge = re.search(
+                r"\bmaster\b.{0,80}\bafter\s+(?:the\s+)?merge\b",
+                block_low,
+                re.DOTALL,
+            )
+            if not master_after_merge:
+                warn.append("--record-control lacks an explicit master-after-merge route")
+
+    affected_text = named_section(plan, "affected files")
+    affected = []
+    for line in affected_text.splitlines():
+        code_paths = re.findall(r"`([^`]+)`", line)
+        if code_paths:
+            affected.extend(path.strip() for path in code_paths)
+            continue
+        match = re.match(r"^\s*[-*+]\s+([^\s—–-]+)", line)
+        if match:
+            affected.append(match.group(1).strip("`"))
+    affected = [path for path in affected
+                if "/" in path or "." in Path(path).name]
+
+    workflows = {}
+    for path in sorted(tracked):
+        if not re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path):
+            continue
+        workflow = repo_root / path
+        filters = pull_request_paths(workflow)
+        if filters is None:
+            continue
+        display = ""
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^name:\s*['\"]?(.+?)['\"]?\s*$", line)
+            if match:
+                display = match.group(1)
+                break
+        aliases = {workflow.stem.lower()}
+        if display:
+            aliases.add(display.lower())
+        for alias in aliases:
+            workflows.setdefault(alias, []).append((path, filters))
+
+    for block in blocks:
+        block_low = block.lower()
+        if "green" not in block_low:
+            continue
+        for alias, matches in workflows.items():
+            if len(matches) != 1 or alias not in block_low:
+                continue
+            workflow_path, filters = matches[0]
+            if affected and not any(path_filter_matches(path, filters)
+                                    for path in affected):
+                warn.append(
+                    f"workflow promised green but its pull-request paths match no "
+                    f"Affected files: {workflow_path}"
+                )
+            break
 
 # Mechanism-lever language resting on an unmeasured premise:
 # a plan that leans on a cost / path-dominance / stage-fires claim but cites no

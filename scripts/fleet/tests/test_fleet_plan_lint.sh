@@ -300,6 +300,50 @@ PARK_IN_GOTCHAS = GOOD.replace(
 PARK_IN_PHASE0 = GOOD.replace(
     "### Gotchas\nnone",
     "### Gotchas\nnone\n\n### Phase 0\nBail: comment the reading, release the claim, and add `fleet:needs-human`.")
+MISSING_COMMANDS = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `fleet-does-not-exist` and `scripts/does_not_exist.py` report clean")
+TRACKED_COMMANDS = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `fleet-plan-lint` checks `scripts/fleet/fleet-plan-lint`")
+FLAT_RATCHET = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `python3 scripts/lint_instruction_size.py` passes")
+AGAINST_RATCHET = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `python3 scripts/lint_instruction_size.py --against origin/master` passes")
+MISPLACED_CONTROL = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `render-verify --all --record-control` passes on the PR head")
+ROUTED_CONTROL = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `render-verify --all --record-control` runs on master after the merge")
+EXCLUDED_WORKFLOW = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `docs/agents/PLANNING-PROTOCOL.md`").replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- The Perf Gate workflow is green")
+MATCHED_WORKFLOW = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `engine/render/src/example.cpp`").replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- The Perf Gate workflow is green")
+FENCED_COMMAND_SHAPES = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\nCommands rejected from this plan:\n\n"
+    "```\nfleet-does-not-exist\npython3 scripts/lint_instruction_size.py passes\n"
+    "render-verify --record-control\nThe Perf Gate workflow is green\n```")
+REJECTED_COMMAND_SHAPES = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n"
+    "- Rejected alternative:\n  `fleet-does-not-exist`\n"
+    "- Rejected alternative: `python3 scripts/lint_instruction_size.py` passes\n"
+    "- Rejected alternative: `render-verify --record-control`\n"
+    "- Rejected alternative: the Perf Gate workflow is green")
+EVIDENCE_SCOPE_QUIET = GOOD.replace(
+    "## Plan: good", "## Plan: validate acceptance commands with fleet-lint").replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- CI runs through `.github/workflows/fleet-tests.yml`")
 F = {
   "100": {"title": "sound task", "comments": [{"body": GOOD}]},
   "101": {"title": "defer task", "comments": [{"body": DEFER}]},
@@ -338,6 +382,17 @@ F = {
   "133": {"title": "long plan task", "comments": [{"body": LONG_PLAN}]},
   "134": {"title": "park in gotchas task", "comments": [{"body": PARK_IN_GOTCHAS}]},
   "135": {"title": "park in phase 0 task", "comments": [{"body": PARK_IN_PHASE0}]},
+  "136": {"title": "missing commands task", "comments": [{"body": MISSING_COMMANDS}]},
+  "137": {"title": "tracked commands task", "comments": [{"body": TRACKED_COMMANDS}]},
+  "138": {"title": "flat ratchet task", "comments": [{"body": FLAT_RATCHET}]},
+  "139": {"title": "against ratchet task", "comments": [{"body": AGAINST_RATCHET}]},
+  "140": {"title": "misplaced control task", "comments": [{"body": MISPLACED_CONTROL}]},
+  "141": {"title": "routed control task", "comments": [{"body": ROUTED_CONTROL}]},
+  "142": {"title": "excluded workflow task", "comments": [{"body": EXCLUDED_WORKFLOW}]},
+  "143": {"title": "matched workflow task", "comments": [{"body": MATCHED_WORKFLOW}]},
+  "144": {"title": "fenced command shapes task", "comments": [{"body": FENCED_COMMAND_SHAPES}]},
+  "145": {"title": "rejected command shapes task", "comments": [{"body": REJECTED_COMMAND_SHAPES}]},
+  "146": {"title": "command evidence scope task", "comments": [{"body": EVIDENCE_SCOPE_QUIET}]},
 }
 print(json.dumps(F.get(num, {"title": "missing", "comments": []})))
 PYEOF
@@ -507,6 +562,49 @@ case "$park_out" in *"pickup choreography in 'Gotchas'"*) ok "pickup-choreograph
 "$LINT" 135 >/dev/null 2>&1; assert_exit $? 0 "phase-0 bail path -> exit 0"
 phase0_out=$("$LINT" 135 2>&1 || true)
 case "$phase0_out" in *"pickup choreography"*) bad "pickup-choreography warn fired on a phase-0 bail path: [$phase0_out]";; *) ok "phase-0 bail path does not fire the pickup-choreography warn";; esac
+
+# Static acceptance-command warnings remain advisory (exit 0), with a
+# firing and quiet twin for each detector.
+"$LINT" 136 >/dev/null 2>&1; assert_exit $? 0 "missing tracked command sources -> exit 0 (warn only)"
+missing_commands_out=$("$LINT" 136 2>&1 || true)
+case "$missing_commands_out" in
+    *"no tracked source: fleet-does-not-exist"*)
+        case "$missing_commands_out" in *"no tracked source: scripts/does_not_exist.py"*) ok "missing fleet and scripts command warnings fire";; *) bad "missing scripts command warning absent: [$missing_commands_out]";; esac;;
+    *) bad "missing fleet command warning absent: [$missing_commands_out]";;
+esac
+tracked_commands_out=$("$LINT" 137 2>&1 || true)
+case "$tracked_commands_out" in *"no tracked source"*) bad "tracked command source false-fired: [$tracked_commands_out]";; *) ok "tracked fleet and scripts commands stay quiet";; esac
+
+"$LINT" 138 >/dev/null 2>&1; assert_exit $? 0 "flat ratchet promised green -> exit 0 (warn only)"
+flat_ratchet_out=$("$LINT" 138 2>&1 || true)
+case "$flat_ratchet_out" in *"ratchet promised green without --against"*) ok "flat ratchet warning fires";; *) bad "flat ratchet warning absent: [$flat_ratchet_out]";; esac
+against_ratchet_out=$("$LINT" 139 2>&1 || true)
+case "$against_ratchet_out" in *"ratchet promised green"*) bad "against ratchet false-fired: [$against_ratchet_out]";; *) ok "ratchet with --against stays quiet";; esac
+
+"$LINT" 140 >/dev/null 2>&1; assert_exit $? 0 "misplaced record-control -> exit 0 (warn only)"
+misplaced_control_out=$("$LINT" 140 2>&1 || true)
+case "$misplaced_control_out" in *"--record-control lacks an explicit master-after-merge route"*) ok "record-control route warning fires";; *) bad "record-control route warning absent: [$misplaced_control_out]";; esac
+routed_control_out=$("$LINT" 141 2>&1 || true)
+case "$routed_control_out" in *"master-after-merge route"*) bad "routed record-control false-fired: [$routed_control_out]";; *) ok "master-after-merge record-control stays quiet";; esac
+
+"$LINT" 142 >/dev/null 2>&1; assert_exit $? 0 "path-excluded green workflow -> exit 0 (warn only)"
+excluded_workflow_out=$("$LINT" 142 2>&1 || true)
+case "$excluded_workflow_out" in *"pull-request paths match no Affected files"*"perf-gate.yml"*) ok "workflow path-filter warning fires";; *) bad "workflow path-filter warning absent: [$excluded_workflow_out]";; esac
+matched_workflow_out=$("$LINT" 143 2>&1 || true)
+case "$matched_workflow_out" in *"pull-request paths match no Affected files"*) bad "matched workflow false-fired: [$matched_workflow_out]";; *) ok "workflow with a matching Affected file stays quiet";; esac
+
+# Commands inside examples or explicitly rejected alternatives are evidence
+# exclusions, not runnable criteria.
+for excluded_issue in 144 145; do
+    excluded_out=$("$LINT" "$excluded_issue" 2>&1 || true)
+    case "$excluded_out" in
+        *"no tracked source"*|*"ratchet promised green"*|*"master-after-merge route"*|*"pull-request paths match no Affected files"*)
+            bad "excluded command shape warned for issue $excluded_issue: [$excluded_out]";;
+        *) ok "excluded command shapes stay quiet for issue $excluded_issue";;
+    esac
+done
+evidence_scope_out=$("$LINT" 146 2>&1 || true)
+case "$evidence_scope_out" in *"no tracked source"*) bad "plan title or workflow filename treated as a command: [$evidence_scope_out]";; *) ok "command checks stay scoped to acceptance evidence, not titles or workflow filenames";; esac
 set -e
 
 echo "================================"

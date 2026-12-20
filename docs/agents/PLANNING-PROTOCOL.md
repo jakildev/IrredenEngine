@@ -98,7 +98,8 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      a DOMAIN-STATE log) or name a cheap **phase 0** probe: what the
      implementer runs, the reading that confirms the premise, and the bail
      path (stop, comment the measurement, design-block or flag for re-plan).
-     Dependent phases never build on a refuted premise.
+     A Decision depending on this proof makes it deliverable zero, names the
+     Affected files that wait, and never starts dependent edits first.
    - **Decisions locked; the path belongs to the implementer.** Lock every
      load-bearing decision — public names and surfaces, formats, ownership
      boundaries, architectural splits, what is out of scope — with rejected
@@ -129,14 +130,16 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      other carve-offs and every open PR on the same surface; a plan that
      duplicates or contradicts one wastes a worker round. Reconcile by
      ownership, never by sequencing (§ "Plans are lightweight").
-   - **One task or a stack**, with a model tag (`[fable]` / `[opus]` /
-     `[sonnet]`) per piece — FLEET.md §"Model split".
+   - **One task or a stack**, with a model tag per piece — FLEET.md §"Model split".
    - **Acceptance criteria** — the definition of done. Each criterion names
-     the validator that proves it ([`VALIDATION.md`](VALIDATION.md)) and the
-     reading it must show, and at least one is **positive-fire**: it
-     observably fires with the feature ON (a count > 0, an asserted probe
-     reading, a visible delta) — a gate that passes on byte-identical output
-     proves only that the OFF path is a no-op. The criterion names the fixture
+     the validator ([`VALIDATION.md`](VALIDATION.md)) and required reading.
+     The planner inspects its argv (never `eval` or blindly pastes Markdown), runs
+     each safe command once on plan-time master, and records `Plan-time: <reading>;
+     <elapsed or <1m>`. An unavailable command names why and who runs it; mutation,
+     network, unavailable-host and owner-only effects keep that route. Say whether a
+     failure must change or pass stay green. At least one is **positive-fire** with
+     the feature ON (count > 0, asserted reading, visible delta) — byte-identical
+     output proves only that OFF is a no-op. Name the fixture
      or scene it fires on, and that fixture exists, or creating it is part of
      this plan, or it is filed as a blocker first. A speed criterion gives the
      worker no local frame-time or stage threshold; it names the configurations
@@ -158,12 +161,9 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      direction, old in new, to see it). A change that re-samples a shading
      factor (sun visibility, ambient occlusion, light falloff) takes the
      [shade-factor clause](VALIDATION-RENDER-FEATURES.md#shade-factor-re-bless-clause).
-     Never write a face-colour-equality clause ("new colour equals the
-     adjacent lit face") — it fails on the merged reference's own changed
-     pixels. The first host to capture runs the check and records the
-     readings with the script; a pixel-level clause is never left as a
-     prediction for the cross-host twin. Executor and "old" source per
-     [`AUTHOR-PIPELINE.md`](AUTHOR-PIPELINE.md) §"Render-verify and light-verify rows".
+     Never use face-colour equality ("new equals adjacent lit face"): it fails on
+     the merged reference. The first capture host records scripted readings; never
+     leave pixel evidence as a prediction for its twin. Executor and "old" source: `AUTHOR-PIPELINE.md` §"Render-verify and light-verify rows".
    - **Gotchas** — invariants the implementation must not violate.
    - **Cross-system audit** when deleting or migrating a shared resource
      (component, SSBO, GPU buffer, system, coordinate convention): every
@@ -192,7 +192,7 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
    - `path/to/file.hpp` — <what changes>  (best-known set, not a contract)
 
    ### Acceptance criteria
-   <runnable, positive-fire checks naming their validators>
+   <runnable, positive-fire checks naming validators and compact `Plan-time:` readings>
 
    ### Gotchas
    <invariants; pitfalls>
@@ -229,11 +229,11 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
    skips the issue. A plan reviewer (the architect, or the opus reviewer
    loop) judges the `## Plan` comment against step 2 — verified current
    state, every load-bearing decision locked, sibling/in-flight
-   reconciliation, a cross-system audit where required, no unmeasured
-   premise, positive-fire acceptance criteria — re-running the plan's cheap
-   measurements (a grep census, a symbol count, a config read) rather than
-   reading them for plausibility; `fleet-plan-lint <N>` is the structural
-   half.
+   reconciliation, required audits, measured premises and positive-fire criteria. Inspect
+   argv, never evaluate pasted Markdown; re-run acceptance commands recorded under one
+   minute and other cheap measurements. Failures must match their recorded failure;
+   mutation, network, host and owner routes stay named.
+   `fleet-plan-lint <N>` is the structural and static-command half.
 
    **Drift is not a bounce.** A moved symbol, a neighbour PR merged or open
    on the same surface, or an unlanded dependency's shape is at most a
