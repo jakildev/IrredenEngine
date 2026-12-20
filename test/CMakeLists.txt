@@ -177,6 +177,7 @@ add_executable(IrredenEngineTest
   render/offscreen_frame_pacer_test.cpp
   render/gpu_encoder_intervals_test.cpp
   render/gpu_timestamp_poll_test.cpp
+  render/gpu_stage_registry_test.cpp
   render/glyph_atlas_test.cpp
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
@@ -443,6 +444,7 @@ target_link_libraries(IrredenEngineTest PUBLIC
 # the engine shaders it includes by relative path from this directory.
 target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
+    IR_TEST_ENGINE_DIR="${CMAKE_SOURCE_DIR}/engine"
     IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
     IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
     IR_TEST_OUTLINE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/proggy_clean"
