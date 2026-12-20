@@ -418,8 +418,8 @@ for line in affected_text.splitlines():
 affected = [path for path in affected
             if "/" in path or "." in Path(path).name]
 
-for path in dict.fromkeys(affected):
-    if is_gated_self_config(path.removeprefix("./")):
+for path in dict.fromkeys(os.path.normpath(path) for path in affected):
+    if is_gated_self_config(path):
         warn.append(
             f"Affected files names gated self-config {path}: no dispatched role "
             "may edit it, so the change needs the owner or a session the owner is "

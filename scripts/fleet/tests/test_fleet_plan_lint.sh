@@ -351,6 +351,13 @@ GATED_AFFECTED = GOOD.replace(
     "- `.claude/agents/foo.md` - one sentence\n"
     "- `.claude/skills/render-verify/SKILL.md` - one sentence\n"
     "- `foo.cpp`")
+GATED_UNNORMALIZED = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n"
+    "- `.claude/commands/../commands/role-worker.md` - one sentence\n"
+    "- `./.claude/commands/role-worker.md` - the same file again\n"
+    "- `docs/../.claude//agents/foo.md` - one sentence\n"
+    "- `.claude/agents/../rules/comments.md` - resolves outside the gate")
 NON_GATED_CLAUDE = GOOD.replace(
     "### Affected files\n- foo.cpp",
     "### Affected files\n- `.claude/rules/comments.md` - one sentence\n- `foo.cpp`")
@@ -409,6 +416,7 @@ F = {
   "147": {"title": "gated affected files task", "comments": [{"body": GATED_AFFECTED}]},
   "148": {"title": "non-gated claude path task", "comments": [{"body": NON_GATED_CLAUDE}]},
   "149": {"title": "gated path in prose task", "comments": [{"body": GATED_IN_PROSE}]},
+  "150": {"title": "unnormalized gated path task", "comments": [{"body": GATED_UNNORMALIZED}]},
 }
 print(json.dumps(F.get(num, {"title": "missing", "comments": []})))
 PYEOF
@@ -637,6 +645,11 @@ case "$gated_out" in
     *) bad "gated-path warning lacks the owner route or pointer: [$gated_out]";;
 esac
 case "$gated_out" in *"gated self-config foo.cpp"*) bad "non-gated foo.cpp flagged: [$gated_out]";; *) ok "gated-path warning skips the non-gated sibling";; esac
+unnormalized_out=$("$LINT" 150 2>&1 || true)
+unnormalized_count=$(printf '%s\n' "$unnormalized_out" | grep -c "gated self-config .claude/commands/role-worker.md:" || true)
+if [ "$unnormalized_count" = 1 ]; then ok "two spellings of one gated path warn once, under its normalized name"; else bad "expected one role-worker.md warning, got $unnormalized_count: [$unnormalized_out]"; fi
+case "$unnormalized_out" in *"gated self-config .claude/agents/foo.md:"*) ok "gated path behind .. and // still warns";; *) bad "unnormalized .claude/agents path evaded the warning: [$unnormalized_out]";; esac
+case "$unnormalized_out" in *"comments.md"*) bad "path that resolves outside the gate was flagged: [$unnormalized_out]";; *) ok "path that resolves outside the gate stays quiet";; esac
 non_gated_out=$("$LINT" 148 2>&1 || true)
 case "$non_gated_out" in *"gated self-config"*) bad "non-gated .claude/rules path false-fired: [$non_gated_out]";; *) ok "non-gated .claude/rules/comments.md stays quiet";; esac
 prose_out=$("$LINT" 149 2>&1 || true)
