@@ -271,7 +271,7 @@ def review_class(role, cls, record, env):
     if policy != "auto":
         return policy
     stamped = record.get("review_class")
-    return stamped if stamped in ("sonnet", "opus") else cls
+    return stamped if stamped in ("sonnet", "opus") else "opus"
 
 
 def route(data, target, role, cls, model, effort, env, claude_gate="open", codex_gate="open"):
@@ -289,10 +289,12 @@ def route(data, target, role, cls, model, effort, env, claude_gate="open", codex
             # Codex resolves its model from the class; Claude's model is the
             # lane's, so the class's own model knob must name a replacement.
             class_model = env.get(f"FLEET_MODEL_{routed.upper()}", "")
-            if runtime == "codex" or class_model:
-                cls = routed
-                if runtime == "claude":
-                    model = class_model
+            if runtime == "claude" and not class_model:
+                raise ValueError(
+                    f"FLEET_MODEL_{routed.upper()} is required for {routed}-class review")
+            cls = routed
+            if runtime == "claude":
+                model = class_model
     return resolve_assignment(runtime, role, cls, model, effort, env, record.get("effort"))
 
 
@@ -406,6 +408,7 @@ def main(argv=None):
         p.add_argument(name)
     p.add_argument("claude_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("codex_gate", nargs="?", choices=("open", "closed"), default="open")
+    p.add_argument("--explain", action="store_true")
     p = subs.add_parser("route-role", help="select a provider for a target-less batch role")
     for name in ("role", "cls", "model", "effort", "claude_gate"):
         p.add_argument(name)
@@ -452,12 +455,17 @@ def main(argv=None):
             print(" ".join(result))
         else:
             data = json.loads(Path(args.slice).read_text())
+            kind, record = target_record(data, args.target)
             result = route(data, args.target, args.role, args.cls,
                            args.model, args.effort, os.environ, args.claude_gate,
                            args.codex_gate)
             if state:
                 routing_problem(state, key)
-            print(" ".join(result))
+            explanation = []
+            if args.explain:
+                raw_stamp = record.get("review_class", "missing") if kind == "review" else "na"
+                explanation.append(str(raw_stamp))
+            print(" ".join((*result, *explanation)))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         if state and args.command in ("route", "route-role", "resume-route"):
             try:

@@ -4831,10 +4831,10 @@ def review_class_for_paths(paths):
 
 
 def _review_class(repo_key, pr):
-    """The slice's `review_class` for a PR from its cached file list, or None
-    on a detail-cache miss (the router then keeps the lane's class)."""
+    """The slice's `review_class` from cached files, defaulting to opus when
+    the detail cache cannot prove the PR is outside every core path."""
     paths = _blocker_pr_files(repo_key, pr.get("number"))
-    return review_class_for_paths(paths) if paths else None
+    return review_class_for_paths(paths) if paths else "opus"
 
 
 def slice_sonnet_reviewer(state):
@@ -4849,9 +4849,7 @@ def slice_sonnet_reviewer(state):
                     # fleet_task_class.pick_role emits `verdict-replay:` for it.
                     record["verdict_replay"] = True
                 else:
-                    review_cls = _review_class(repo_key, pr)
-                    if review_cls is not None:
-                        record["review_class"] = review_cls
+                    record["review_class"] = _review_class(repo_key, pr)
                 out["candidate_prs"].append(record)
     return out
 
