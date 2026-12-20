@@ -731,6 +731,22 @@ closes_marker = os.path.join(reconcile_dir, ".decisions-seen")
 auto_closed, closes_advanced = read_unseen(
     os.path.join(reconcile_dir, "closed-delivered.jsonl"), closes_marker)
 
+feedback_root = Path(os.environ.get("FLEET_HOME", str(Path.home() / ".fleet"))) / "feedback"
+weekly_rows = []
+fix_log = feedback_root / ".fix-log.jsonl"
+if fix_log.exists():
+    for line in fix_log.read_text(errors="replace").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row.get("source_pass"):
+            weekly_rows.append(row)
+owner_proposals = [row for row in weekly_rows
+                   if row.get("outcome") == "propose" and not row.get("tracking_issue")]
+filed_feedback = {row.get("tracking_issue"): row for row in weekly_rows
+                  if row.get("outcome") == "file" and row.get("tracking_issue")}
+
 # Auto-merge ledger (FLEET.md § Who merges), each merge and rollback seen in
 # exactly one SUCCESSFUL digest. This digest is stateless about it: the
 # cursor (a byte offset) is written by fleet-digest-tick after the digest
@@ -768,27 +784,11 @@ for raw in am_bytes[am_start:am_end].split(b"\n"):
     if repo in in_scope and entry.get("event") in ("merge", "rollback", "merge-failed"):
         automerges.append((repo, entry))
 
-feedback_root = Path(os.environ.get("FLEET_HOME", str(Path.home() / ".fleet"))) / "feedback"
-weekly_rows = []
-fix_log = feedback_root / ".fix-log.jsonl"
-if fix_log.exists():
-    for line in fix_log.read_text(errors="replace").splitlines():
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if row.get("source_pass"):
-            weekly_rows.append(row)
-owner_proposals = [row for row in weekly_rows
-                   if row.get("outcome") == "propose" and not row.get("tracking_issue")]
-filed_feedback = {row.get("tracking_issue"): row for row in weekly_rows
-                  if row.get("outcome") == "file" and row.get("tracking_issue")}
-
-total = (len(merge_queue) + len(decisions) + len(closeouts) + len(master_red)
-         + len(owner_proposals))
+total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red)
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
+total += len(owner_proposals)
 print(f"fleet-decisions: {total} decision(s) waiting "
       f"({len(ready)} ready to merge, {len(held)} held)   [{scope}]")
 
