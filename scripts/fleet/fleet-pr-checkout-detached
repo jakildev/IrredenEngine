@@ -38,6 +38,16 @@
 # safe to drop) or the commit exists nowhere else. `--discard` is the
 # opt-out for the former.
 #
+# Pull requests from forks
+# ------------------------
+# A pull request whose head branch is in a fork is refused before anything
+# is fetched: its commits come from an account with no write access to the
+# repository, and a fleet worktree builds and runs what it checks out. The
+# refusal is fail-closed — an answer that is not a plain `false` (a failed
+# read included) refuses too. A human reads a fork's pull request; to hand
+# the work to the fleet, the owner pushes its commits to a branch in the
+# repository and opens a pull request from that branch.
+#
 # Usage
 # -----
 #   fleet-pr-checkout-detached <pr-number> [--repo <slug>] [--discard]
@@ -49,8 +59,7 @@
 #                naming work you have not pushed.
 #
 # Side effects in CWD:
-#   - fetches origin/<head-ref> (or `pull/<N>/head` if the head ref is
-#     unavailable as a remote branch — happens for fork PRs)
+#   - fetches origin/<head-ref>
 #   - `git checkout --detach origin/<head-ref>`
 #   - fetches origin/<base-ref> and writes `.git/fleet-amend-ref` with the
 #     head ref name, the head SHA, and the base ref + old merge-base (the
@@ -58,8 +67,8 @@
 #
 # Exit status:
 #   0  on success
-#   1  on resolution / fetch / checkout failure, or an orphan-guard
-#      refusal (HEAD unmoved)
+#   1  on resolution / fetch / checkout failure, a pull request from a
+#      fork, or an orphan-guard refusal (HEAD unmoved)
 #   2  on usage error
 #
 # Source of truth: scripts/fleet/fleet-pr-checkout-detached in the
@@ -145,6 +154,22 @@ if [[ -n "$repo_slug" ]]; then
     repo_args=(--repo "$repo_slug")
 fi
 
+# Fork gate, above every fetch. `origin/<head-ref>` would not even name a
+# fork's commits: it resolves in the repository itself, so a fork branch
+# that shares a name with one there would check out the wrong code silently.
+cross_repository=$(gh pr view "$pr_number" ${repo_args[@]+"${repo_args[@]}"} --json isCrossRepository -q '.isCrossRepository' 2>/dev/null || true)
+cross_repository="${cross_repository//$'\r'/}"
+if [[ "$cross_repository" == "true" ]]; then
+    echo "fleet-pr-checkout-detached: REFUSING — PR #$pr_number has its head branch in a fork." >&2
+    echo "  The fleet does not check out, build or amend a fork's code; a human reads it." >&2
+    echo "  To hand it to the fleet, push its commits to a branch in the repository and open a pull request from that branch." >&2
+    exit 1
+fi
+if [[ "$cross_repository" != "false" ]]; then
+    echo "fleet-pr-checkout-detached: REFUSING — could not read whether PR #$pr_number comes from a fork (got '${cross_repository}')." >&2
+    exit 1
+fi
+
 # Resolve the PR's head ref name. `gh pr view` queries the local
 # remote config first, so we keep the --repo argument optional for
 # the common case where the CWD's `origin` matches the PR's repo.
@@ -154,11 +179,9 @@ if [[ -z "$head_ref" ]]; then
     exit 1
 fi
 
-# Fetch the PR's head ref. For same-repo PRs this is the branch name
-# under refs/heads/; for fork PRs we'd need pull/<N>/head — but the
-# fleet currently only opens same-repo PRs (the bot uses jakildev's
-# account), so refs/heads/<head> is sufficient. If that ever changes,
-# add a fallback to `pull/<N>/head` here.
+# Fetch the PR's head ref: a branch under refs/heads/ of the repository,
+# which the fork gate has established. Never `pull/<N>/head` — that ref
+# also serves a fork's commits.
 if ! git fetch origin "$head_ref" >/dev/null 2>&1; then
     echo "fleet-pr-checkout-detached: git fetch origin $head_ref failed" >&2
     exit 1

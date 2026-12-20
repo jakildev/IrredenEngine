@@ -433,7 +433,8 @@ Parallel-agent fleet (tmux + Claude)
                                  Refuses before moving HEAD when the current
                                  HEAD carries commits no ref reaches (#2734);
                                  --discard is the opt-out for commits it
-                                 reports as already merged/superseded
+                                 reports as already merged/superseded.
+                                 Refuses a PR whose head is in a fork
   fleet-pr-amend-push [--continue]
                                  push a detached-HEAD amendment (from
                                  fleet-pr-checkout-detached) back to the PR's

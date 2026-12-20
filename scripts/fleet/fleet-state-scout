@@ -738,7 +738,11 @@ def derive_closes_refs(body, repo):
 # 11 -> 12: isCrossRepository added. The auto-merge lane's wake predicate
 # reads it; a schema-11 record lacks it and would refuse every PR as a fork
 # until the next ETag flip.
-PR_RECORD_SCHEMA = 12
+#
+# 12 -> 13: no record is emitted for a pull request whose head is in a fork
+# (_drop_fork_prs). A schema-12 list can carry one, and the reuse path would
+# serve it to every lane until the next ETag flip.
+PR_RECORD_SCHEMA = 13
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -948,6 +952,34 @@ def _verdict_event_at(repo, pr):
     return fleet_review_replay.newest_verdict_event(events)
 
 
+# (repo, number) of every open fork pull request the log already names.
+_fork_prs_logged = set()
+
+
+def _drop_fork_prs(repo, prs):
+    """`prs` minus every pull request whose head branch is in a fork.
+
+    A branch in the repository itself takes write access to push; a fork's
+    head is code and text from an account the owner never admitted. It gets
+    no record, so no lane is dispatched for it, nothing polls its checks and
+    nothing caches its diff: a human reads it, and `fleet-decisions` lists
+    it. Only an explicit True drops a row. An unreadable field keeps it,
+    because an emptied list reads as every pull request having closed, and
+    the wrappers that act on a pull request read the field live."""
+    forks = {(repo, pr.get("number")): pr for pr in prs
+             if pr.get("isCrossRepository") is True}
+    for key in sorted(forks.keys() - _fork_prs_logged, key=lambda k: k[1] or 0):
+        login = (forks[key].get("author") or {}).get("login") or "an unreadable account"
+        log(f"{repo}: PR #{key[1]} has its head in a fork (opened by {login}) "
+            f"— left to a human; no fleet lane sees it")
+    _fork_prs_logged.difference_update(
+        {key for key in _fork_prs_logged if key[0] == repo} - forks.keys())
+    _fork_prs_logged.update(forks)
+    if not forks:
+        return prs
+    return [pr for pr in prs if pr.get("isCrossRepository") is not True]
+
+
 def _fetch_prs_graphql(repo, keep=None):
     global _last_capture_stderr
     denied = _rollup_denied(repo)
@@ -980,6 +1012,7 @@ def _fetch_prs_graphql(repo, keep=None):
         log(f"gh pr list {repo}: returned {len(prs)} PRs at the "
             f"{OPEN_PR_FETCH_LIMIT} cap — open-PR list may be truncated; "
             f"raise OPEN_PR_FETCH_LIMIT")
+    prs = _drop_fork_prs(repo, prs)
     for pr in prs:
         pr["labels"] = sorted(label["name"] for label in pr.get("labels", []))
         pr["author"] = pr.get("author", {}).get("login", "")

@@ -485,3 +485,40 @@ not path-skipped.
 - It never makes a carried failure a stale-refresh candidate. Tier-0's
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.
+
+## Pull requests from forks
+
+The repository is public, so anyone can open a pull request from a fork.
+Pushing a branch to the repository itself takes write access; a fork's head
+is code and text from an account the owner never admitted. The fleet takes
+no action on one, and a human reads it:
+
+- **No record.** `_drop_fork_prs` removes it from the scout's open list
+  before anything is derived, so no lane is dispatched for it, nothing polls
+  its checks and nothing caches its diff. It cannot mark a queued task in
+  flight either: an outside account does not park the queue by opening a
+  pull request that names an issue. Only an explicit `isCrossRepository:
+  true` drops a row. An unreadable field keeps it, because an emptied list
+  reads as every pull request having closed.
+- **No checkout.** `fleet-pr-checkout-detached` refuses unless GitHub
+  answers a plain `false`, before any fetch. `origin/<head-ref>` would not
+  name a fork's commits in any case: it resolves in the repository, so a
+  fork branch that shares a name with one there would check out the wrong
+  code silently.
+- **No capture.** `fleet-perf-capture` parks a request declared on a fork's
+  pull request, and one an issue declares against it. `refs/pull/<N>/head`
+  serves a fork's commits like any other, and a capture builds and runs
+  what it fetches.
+- **No merge.** The auto-merge lane refuses it, and counts only a lane
+  account's review as an approval ([`auto-merge-lane.md`](auto-merge-lane.md)).
+
+The label-gated lanes need no gate of their own. Applying a label takes
+triage permission, so a `fleet:*` label on a pull request is the act of an
+account the owner admitted; what an outside account controls is the head
+branch, the title, the body and its own comments.
+
+`fleet-decisions` lists every open fork pull request under "Outside pull
+requests". To hand one to the fleet, the owner pushes its commits to a
+branch in the repository and opens a pull request from that branch: the push
+is the act of admitting the code. A human-cued review stops at the
+`review-pr` bail check.

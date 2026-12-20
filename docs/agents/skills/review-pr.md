@@ -63,7 +63,7 @@ Read author and human comments before the diff — they mark deliberate
 scope and pre-flagged concerns.
 
 ```bash
-gh pr view <N> --json number,title,body,headRefName,baseRefName,author,files,additions,deletions,commits,mergeable,mergeStateStatus,statusCheckRollup,comments,reviews,labels
+gh pr view <N> --json number,title,body,headRefName,baseRefName,isCrossRepository,author,files,additions,deletions,commits,mergeable,mergeStateStatus,statusCheckRollup,comments,reviews,labels
 gh api repos/<repo>/pulls/<N>/comments
 ```
 
@@ -82,6 +82,11 @@ without fetching the diff or posting.
 ```bash
 <claim-tool> review-release <N> <your-worktree-name>
 ```
+
+`isCrossRepository: true` means the head is in a fork: release and skip the
+same way, and tell the human. The fleet does not review, label or check out
+a fork's pull request
+([`fleet-tooling-contracts.md` § Pull requests from forks](../../design/fleet-tooling-contracts.md#pull-requests-from-forks)).
 
 Otherwise `gh pr diff <N>`.
 

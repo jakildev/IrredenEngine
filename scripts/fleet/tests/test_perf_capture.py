@@ -956,6 +956,112 @@ module.run_attempt_process(
             self.assertEqual(interrupted["resume_attempt"], 1)
 
 
+class ForkPullRequestTests(unittest.TestCase):
+    """A fork's commits are never fetched for a capture."""
+
+    REPO = "example/repo"
+
+    @staticmethod
+    def completed(payload):
+        return subprocess.CompletedProcess([], 0, stdout=json.dumps(payload), stderr="")
+
+    def candidates(self, pull_nodes):
+        page = {"hasNextPage": False, "endCursor": None}
+        payload = {"data": {"repository": {
+            "issues": {"nodes": [], "pageInfo": page},
+            "pullRequests": {"nodes": pull_nodes, "pageInfo": page},
+        }}}
+
+        def fake_gh(args, **_kwargs):
+            if args[:2] != ["api", "graphql"]:
+                raise AssertionError(f"unmodelled gh call: {args!r}")
+            query = next(arg for arg in args if arg.startswith("query="))
+            if "isCrossRepository" not in query:
+                raise AssertionError("the candidate query no longer asks for isCrossRepository")
+            return self.completed(payload)
+
+        with mock.patch.object(RUNNER, "gh", side_effect=fake_gh):
+            return RUNNER.fetch_candidates(self.REPO)
+
+    @staticmethod
+    def pull_node(number, **extra):
+        return {
+            "number": number,
+            "body": "",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "lastEditedAt": None,
+            "baseRefName": "master",
+            "labels": {"nodes": [{"name": LABEL}]},
+            "timelineItems": {"nodes": [
+                {"createdAt": "2026-01-01T00:00:01Z", "label": {"name": LABEL}},
+            ]},
+            **extra,
+        }
+
+    def test_only_a_plain_false_reads_as_the_repository_itself(self):
+        found = self.candidates([
+            self.pull_node(1, isCrossRepository=False),
+            self.pull_node(2, isCrossRepository=True),
+            self.pull_node(3),
+            self.pull_node(4, isCrossRepository=None),
+        ])
+        self.assertEqual(
+            {candidate.number: candidate.from_fork for candidate in found},
+            {1: False, 2: True, 3: True, 4: True},
+        )
+
+    def test_a_declaring_pr_from_a_fork_has_no_trusted_ref(self):
+        fork, own = self.candidates([
+            self.pull_node(2, isCrossRepository=True),
+            self.pull_node(1, isCrossRepository=False),
+        ])
+        self.assertEqual((own.number, fork.number), (1, 2))
+        for selector in ("pr-head", "pr-base"):
+            with self.subTest(selector=selector):
+                with self.assertRaisesRegex(RequestError, "head branch in a fork"):
+                    RUNNER.trusted_ref(fork, selector, self.REPO)
+        self.assertEqual(RUNNER.trusted_ref(own, "pr-head", self.REPO), "refs/pull/1/head")
+        self.assertEqual(RUNNER.trusted_ref(own, "pr-base", self.REPO), "refs/heads/master")
+
+    def issue_ref(self, selector, pull):
+        issue = RUNNER.Candidate(
+            "issue", 5, "", "2026-01-01T00:00:00Z", None, "2026-01-01T00:00:01Z", (LABEL,)
+        )
+
+        def fake_gh(args, **_kwargs):
+            if args != ["api", f"repos/{self.REPO}/pulls/9"]:
+                raise AssertionError(f"unmodelled gh call: {args!r}")
+            return self.completed(pull)
+
+        with mock.patch.object(RUNNER, "gh", side_effect=fake_gh):
+            return RUNNER.trusted_ref(issue, selector, self.REPO)
+
+    def pull(self, head_repo):
+        return {
+            "state": "open",
+            "base": {"ref": "master", "repo": {"full_name": self.REPO}},
+            "head": {"repo": head_repo},
+        }
+
+    def test_an_issue_cannot_name_a_fork_pull_request(self):
+        heads = (
+            {"full_name": "outside/repo"},
+            # A deleted fork leaves no head repository at all.
+            None,
+            {},
+        )
+        for head_repo in heads:
+            for selector in ("pr:9:head", "pr:9:base"):
+                with self.subTest(head_repo=head_repo, selector=selector):
+                    with self.assertRaisesRegex(RequestError, "PR 9 has its head branch in a fork"):
+                        self.issue_ref(selector, self.pull(head_repo))
+
+    def test_an_issue_can_name_a_pull_request_from_the_repository(self):
+        pull = self.pull({"full_name": self.REPO})
+        self.assertEqual(self.issue_ref("pr:9:head", pull), "refs/pull/9/head")
+        self.assertEqual(self.issue_ref("pr:9:base", pull), "refs/heads/master")
+
+
 class LaneParkMatrixTests(unittest.TestCase):
     def test_every_projection_and_live_gate_names_the_park(self):
         subjects = {
