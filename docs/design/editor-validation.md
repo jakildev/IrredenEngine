@@ -44,6 +44,10 @@
   not teach the model a rule the pick does not have.
 - A segment's assertions evaluate once, after all of its events. Arm a
   pre-click check in its own segment.
+- A predicate lives in `session_checks/` and takes the editor from its context:
+  `boundCheck<T>(context)` yields the editor and the check, `boundEditor(context)`
+  the editor alone. `bindSessionChecks` wraps every predicate context once the
+  recipe is built, so a cast of the raw context reads the wrapper.
 - Entity sessions author on a bare stage. A session enters transform mode
   (`toggleTransformMode`) only around its gizmo drags and leaves it before
   painting: the model does not know where handles are drawn.

@@ -3,6 +3,7 @@
 
 #include "palette.hpp"
 #include "session_builder.hpp"
+#include "session_checks/session_check_binding.hpp"
 
 #include <irreden/ir_platform.hpp>
 #include <irreden/render/camera.hpp>
@@ -24,13 +25,13 @@ inline float viewportScrollYaw(int shot) {
     return IRMath::radians(shot < 6 ? 30.0f : 67.0f);
 }
 
-bool viewportPlaneWitness(int phase, std::string &actual);
-bool viewportHomeWitness(std::string &actual);
+bool viewportPlaneWitness(const EditorState &editor, int phase, std::string &actual);
+bool viewportHomeWitness(const EditorState &editor, std::string &actual);
 
 inline bool evaluateViewportScroll(const void *context, std::string &actual) {
-    const int shot = *static_cast<const int *>(context);
+    const auto [editor, shot] = boundCheck<int>(context);
     if (shot >= 12)
-        return viewportHomeWitness(actual);
+        return viewportHomeWitness(editor, actual);
     const int phase = shot % 6;
     const float yaw = IRPrefab::Camera::getYaw();
     const float zoom = IRRender::getCameraZoom().x;
@@ -46,7 +47,7 @@ inline bool evaluateViewportScroll(const void *context, std::string &actual) {
                              : phase == 4 ? IRRender::LodLevel::LOD_3
                                           : IRRender::LodLevel::LOD_2;
     std::string plane;
-    const bool markerMatches = viewportPlaneWitness(phase, plane);
+    const bool markerMatches = viewportPlaneWitness(editor, phase, plane);
     actual = "yaw=" + std::to_string(yaw) + " expectedYaw=" + std::to_string(expectedYaw) +
              " zoom=" + std::to_string(zoom) + " expectedZoom=" + std::to_string(expectedZoom) +
              " lod=" + std::to_string(static_cast<int>(activeLod)) +
