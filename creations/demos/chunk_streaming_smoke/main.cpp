@@ -19,6 +19,7 @@
 // COMPONENTS
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/voxel/voxel_pool_api.hpp>
 
 // SYSTEMS
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -101,10 +102,10 @@ void runChunkSmokeTest() {
     IRWorld::ChunkResidencyManager::Config cfg{};
     cfg.voxelsPerChunk_ = kVolumeSize;
     cfg.poolAllocator_ = [](unsigned int size) -> IRRender::VoxelPoolAllocation {
-        return IRRender::allocateVoxels(size, "main");
+        return IRPrefab::VoxelPool::allocate(size, "main");
     };
     cfg.poolDeallocator_ = [](const IRRender::VoxelPoolAllocation &alloc) {
-        IRRender::deallocateVoxels(alloc.startIndex_, alloc.voxels_.size(), "main");
+        IRPrefab::VoxelPool::deallocate(alloc.startIndex_, alloc.voxels_.size(), "main");
     };
     cfg.persistence_ = &persistence;
 

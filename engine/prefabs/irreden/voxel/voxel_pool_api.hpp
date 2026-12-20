@@ -6,8 +6,8 @@
 // Pool-owning components (notably `C_VoxelSetNew`) reach the pool through
 // `IRPrefab::VoxelPool::*` instead of `<irreden/ir_render.hpp>` /
 // `<irreden/render/texture.hpp>`, so the public component header stays
-// render-neutral. The forwarders are inline and route into `IRRender::*`
-// directly: one canvas-map lookup per call, no virtual indirection.
+// render-neutral. Every pool op resolves its canvas to a `C_VoxelPool` and
+// runs on that component directly.
 //
 // `engine/script/` consumers (prefab_api.cpp et al.) transitively include
 // this header through component_voxel_set.hpp; keeping
@@ -16,6 +16,7 @@
 
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_profile.hpp>
 #include <irreden/render/active_canvas.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
@@ -41,55 +42,6 @@ inline IREntity::EntityId activeCanvasEntityOrNull() {
     return IRRender::getActiveCanvasEntityOrNull();
 }
 
-// Allocate a contiguous span of @p size voxels from the named canvas pool.
-// The returned `VoxelPoolAllocation::startIndex_` is the source of truth
-// for the span's position inside the pool's underlying voxel arrays —
-// never recompute it from `positions.data() - basePtr`.
-inline IRRender::VoxelPoolAllocation
-allocate(unsigned int size, const std::string &canvasName = "main") {
-    return IRRender::allocateVoxels(size, canvasName);
-}
-
-// Release a previously-allocated voxel span back to the pool. Pass the
-// start index returned by `allocate` and the same size.
-inline void
-deallocate(std::size_t startIndex, std::size_t size, const std::string &canvasName = "main") {
-    IRRender::deallocateVoxels(startIndex, size, canvasName);
-}
-
-// Push-at-mutation routes that keep the GPU active-slot bitmask
-// (`C_VoxelPool::m_activeMask` — read by `c_voxel_visibility_compact`)
-// in sync with the color span the caller just wrote. `C_VoxelSetNew`'s
-// span-direct mutators (ctors, `changeVoxelColor`, `deactivateAll`,
-// `activateAll`, `fillPlane`, `reshape`) call into these immediately
-// after the color write so the next render-frame upload sees a
-// consistent mask without any dirty flag.
-inline void
-markRangeActive(std::size_t startIndex, std::size_t count, const std::string &canvasName = "main") {
-    IRRender::markVoxelPoolRangeActive(startIndex, count, canvasName);
-}
-
-inline void markRangeInactive(
-    std::size_t startIndex, std::size_t count, const std::string &canvasName = "main"
-) {
-    IRRender::markVoxelPoolRangeInactive(startIndex, count, canvasName);
-}
-
-inline void markVoxelActive(
-    std::size_t startIndex,
-    std::size_t voxelIdx,
-    bool active,
-    const std::string &canvasName = "main"
-) {
-    IRRender::markVoxelPoolVoxelActive(startIndex + voxelIdx, active, canvasName);
-}
-
-inline void resyncRangeFromColors(
-    std::size_t startIndex, std::size_t count, const std::string &canvasName = "main"
-) {
-    IRRender::resyncVoxelPoolRangeFromColors(startIndex, count, canvasName);
-}
-
 namespace detail {
 
 // Resolve the C_VoxelPool owned by a canvas entity, or nullptr when the
@@ -105,7 +57,83 @@ inline IRComponents::C_VoxelPool *poolForCanvas(IREntity::EntityId canvasEntity)
     return poolOpt.has_value() ? poolOpt.value() : nullptr;
 }
 
+// The same for a canvas registered by name. `hasCanvas` comes first because
+// `getCanvas` inserts an entry for a name it does not know.
+inline IRComponents::C_VoxelPool *poolForNamedCanvas(const std::string &canvasName) {
+    if (!IRRender::hasCanvas(canvasName)) {
+        return nullptr;
+    }
+    return poolForCanvas(IRRender::getCanvas(canvasName));
+}
+
 } // namespace detail
+
+// Allocate a contiguous span of @p size voxels from the named canvas pool.
+// The returned `VoxelPoolAllocation::startIndex_` is the source of truth
+// for the span's position inside the pool's underlying voxel arrays —
+// never recompute it from `positions.data() - basePtr`. The canvas must exist
+// and own a pool; the other by-name ops do nothing when it does not.
+inline IRRender::VoxelPoolAllocation
+allocate(unsigned int size, const std::string &canvasName = "main") {
+    IR_ASSERT(IRRender::hasCanvas(canvasName), "Canvas not found: {}", canvasName);
+    auto *pool = detail::poolForNamedCanvas(canvasName);
+    IR_ASSERT(pool != nullptr, "Canvas has no VoxelPool: {}", canvasName);
+    return pool->allocateVoxels(size);
+}
+
+// Release a previously-allocated voxel span back to the pool. Pass the
+// start index returned by `allocate` and the same size.
+inline void
+deallocate(std::size_t startIndex, std::size_t size, const std::string &canvasName = "main") {
+    if (auto *pool = detail::poolForNamedCanvas(canvasName)) {
+        pool->deallocateVoxels(startIndex, size);
+    }
+}
+
+// Push-at-mutation routes that keep the GPU active-slot bitmask
+// (`C_VoxelPool::m_activeMask` — read by `c_voxel_visibility_compact`)
+// in sync with the color span the caller just wrote. `C_VoxelSetNew`'s
+// span-direct mutators (ctors, `changeVoxelColor`, `deactivateAll`,
+// `activateAll`, `fillPlane`, `reshape`) call into these immediately
+// after the color write so the next render-frame upload sees a
+// consistent mask without any dirty flag.
+inline void
+markRangeActive(std::size_t startIndex, std::size_t count, const std::string &canvasName = "main") {
+    if (auto *pool = detail::poolForNamedCanvas(canvasName)) {
+        pool->setActiveMaskRange(startIndex, count);
+    }
+}
+
+inline void markRangeInactive(
+    std::size_t startIndex, std::size_t count, const std::string &canvasName = "main"
+) {
+    if (auto *pool = detail::poolForNamedCanvas(canvasName)) {
+        pool->clearActiveMaskRange(startIndex, count);
+    }
+}
+
+inline void markVoxelActive(
+    std::size_t startIndex,
+    std::size_t voxelIdx,
+    bool active,
+    const std::string &canvasName = "main"
+) {
+    if (auto *pool = detail::poolForNamedCanvas(canvasName)) {
+        if (active) {
+            pool->setActiveBit(startIndex + voxelIdx);
+        } else {
+            pool->clearActiveBit(startIndex + voxelIdx);
+        }
+    }
+}
+
+inline void resyncRangeFromColors(
+    std::size_t startIndex, std::size_t count, const std::string &canvasName = "main"
+) {
+    if (auto *pool = detail::poolForNamedCanvas(canvasName)) {
+        pool->resyncActiveMaskFromColors(startIndex, count);
+    }
+}
 
 // Entity-keyed pool ops. The name-keyed forms resolve through
 // RenderManager's canvas-name map, which only carries the ctor-time

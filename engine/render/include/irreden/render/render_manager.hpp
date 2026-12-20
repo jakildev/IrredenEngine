@@ -27,9 +27,20 @@ using namespace IREntity;
 
 namespace IRRender {
 
+/// Builds a canvas entity that owns a voxel pool and parents it to
+/// @p framebuffer. The pool is a prefab component, so the layer that constructs
+/// the manager supplies the builder. The manager's constructor calls it before
+/// `g_renderManager` is set: it may use the ECS and the render device only.
+using VoxelPoolCanvasFactory =
+    EntityId (*)(std::string name, ivec3 voxelPoolSize, ivec2 trixelSize, EntityId framebuffer);
+
 class RenderManager {
   public:
-    RenderManager(ivec2 gameResolution, FitMode fitMode = FitMode::FIT);
+    RenderManager(
+        ivec2 gameResolution,
+        VoxelPoolCanvasFactory voxelPoolCanvasFactory,
+        FitMode fitMode = FitMode::FIT
+    );
     ~RenderManager();
 
     // Physical framebuffer extent of the screen target, in pixels.
@@ -165,6 +176,8 @@ class RenderManager {
     // A higher layer decides whether framebuffer targets follow the window
     // and owns any prefab resources that must follow the same resize.
     void beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2));
+    // `rectangularGuiDisplay` is re-applied every frame, and the shorter
+    // overloads apply false: a caller that wants it passes it each frame.
     void
     beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2), bool rectangularGuiDisplay);
     void renderFrame();
@@ -177,14 +190,32 @@ class RenderManager {
     void updateDefaultRotationPivotFocus();
     void printRenderInfo();
 
+    // The six voxel-pool members are defined in engine/world, above the prefab
+    // layer that owns the pool.
+
+    // DEPRECATED — use IRPrefab::VoxelPool::allocate instead.
+    // Remove once the module-layering forwarding window closes.
     VoxelPoolAllocation allocateVoxels(unsigned int size, std::string canvasName = "main");
 
+    // DEPRECATED — use IRPrefab::VoxelPool::deallocate instead.
+    // Remove once the module-layering forwarding window closes.
     void deallocateVoxels(size_t startIndex, size_t size, std::string canvasName = "main");
 
+    // DEPRECATED — use IRPrefab::VoxelPool::markRangeActive instead.
+    // Remove once the module-layering forwarding window closes.
     void markVoxelPoolRangeActive(size_t startIndex, size_t count, std::string canvasName = "main");
+
+    // DEPRECATED — use IRPrefab::VoxelPool::markRangeInactive instead.
+    // Remove once the module-layering forwarding window closes.
     void
     markVoxelPoolRangeInactive(size_t startIndex, size_t count, std::string canvasName = "main");
+
+    // DEPRECATED — use IRPrefab::VoxelPool::markVoxelActive instead.
+    // Remove once the module-layering forwarding window closes.
     void markVoxelPoolVoxelActive(size_t voxelIndex, bool active, std::string canvasName = "main");
+
+    // DEPRECATED — use IRPrefab::VoxelPool::resyncRangeFromColors instead.
+    // Remove once the module-layering forwarding window closes.
     void resyncVoxelPoolRangeFromColors(
         size_t startIndex, size_t count, std::string canvasName = "main"
     );
@@ -204,6 +235,7 @@ class RenderManager {
 
   private:
     std::unique_ptr<RenderImpl> m_renderImpl;
+    VoxelPoolCanvasFactory m_voxelPoolCanvasFactory;
     // tmp
     GlobalConstantsGLSL m_globalConstantsGLSL;
     Buffer m_bufferUniformConstantsGLSL;

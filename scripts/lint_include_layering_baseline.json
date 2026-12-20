@@ -1,7 +1,5 @@
 {
-  "violations": {
-    "engine/render -> engine/prefabs/irreden/render": 1
-  },
+  "violations": {},
   "orphans": [
     "engine/prefabs/irreden/audio/entities/entity_midi_device.hpp",
     "engine/prefabs/irreden/demo/entities/entity_example.hpp",

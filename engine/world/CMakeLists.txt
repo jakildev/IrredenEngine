@@ -1,6 +1,7 @@
 add_library(IrredenEngineWorld STATIC
     src/world.cpp
     src/command_prefab_dispatch.cpp
+    src/render_manager_voxel_pool.cpp
     src/run_verdict.cpp
     src/run_verdict_lua.cpp
     src/chunk_residency.cpp
