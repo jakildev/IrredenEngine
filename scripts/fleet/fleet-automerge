@@ -87,6 +87,11 @@ ASYNC_WAIT_SECS = 90
 # An asynchronous merge unsettled this long is recorded as failed, so the PR
 # is assessed afresh instead of waiting on a request GitHub has dropped.
 ASYNC_PENDING_MAX_SECS = 1800
+# The asynchronous request the lane makes; `bypass_rules` is left at GitHub's
+# default of false.
+ASYNC_OPTIONS = {"merge_method": "squash", "merge_action": "direct_merge"}
+# GitHub's `enqueued` is final: the PR joined a merge queue and is not merged.
+ASYNC_ENQUEUED = "asynchronous merge: the PR was added to a merge queue, not merged directly"
 AUDIT_LABEL = "fleet:auto-merged"
 AUDIT_COMMENT_PREFIX = "Auto-merged (class="
 AUDIT_STEPS = ("label", "comment", "nit-close")
@@ -613,6 +618,16 @@ def async_result(slug, number, uuid):
     return data.get("status"), str(details.get("message") or "")
 
 
+def foreign_async_options(details):
+    """How an in-flight request's options differ from the lane's own
+    squash + direct merge without a rule bypass; "" when they match."""
+    differs = [f"{key} {details.get(key)!r}" for key, want in ASYNC_OPTIONS.items()
+               if details.get(key) != want]
+    if details.get("bypass_rules", False) is not False:
+        differs.append(f"bypass_rules {details.get('bypass_rules')!r}")
+    return ", ".join(differs)
+
+
 def async_wait_secs():
     raw = os.environ.get("FLEET_AUTOMERGE_ASYNC_WAIT_SECS", "")
     return int(raw) if raw.isdigit() else ASYNC_WAIT_SECS
@@ -622,7 +637,7 @@ def merge_async(slug, assessment):
     """Request a squash of the classified head through the asynchronous merge
     endpoint and wait for the PR to read MERGED at that head. Returns ("merged", ""),
     ("failed", message) or ("pending", request uuid or "")."""
-    request = {"sha": assessment.head, "merge_method": "squash", "merge_action": "direct_merge",
+    request = {"sha": assessment.head, **ASYNC_OPTIONS,
                "commit_title": squash_subject(assessment), "commit_message": assessment.body}
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
         json.dump(request, f)
@@ -640,9 +655,11 @@ def merge_async(slug, assessment):
     details = data.get("details") if isinstance(data, dict) else None
     details = details if isinstance(details, dict) else {}
     uuid = str(details.get("uuid") or "")
-    # HTTP 409 names a request already in flight for this PR. Waiting on it is
-    # this merge only when it carries the classified head: an older request
-    # would merge a head nobody assessed.
+    # HTTP 409 names a request already in flight for this PR, with that
+    # request's own options. Waiting on it is this merge only when it is the
+    # request this lane would have made: another head would merge code nobody
+    # assessed, and another method, action or rule bypass is not the squash
+    # the lane classified.
     if rc != 0:
         if not ("HTTP 409" in err and uuid):
             return "failed", (err.strip() or out.strip())[:300]
@@ -650,10 +667,23 @@ def merge_async(slug, assessment):
         if expected != assessment.head:
             return "failed", ("an asynchronous merge request for head "
                               f"{expected[:9] or '(unnamed)'} is already in flight")
-    if isinstance(data, dict) and data.get("status") == "failed":
+        mismatch = foreign_async_options(details)
+        if mismatch:
+            return "failed", f"an asynchronous merge request with {mismatch} is already in flight"
+    status = data.get("status") if isinstance(data, dict) else None
+    if status == "failed":
         return "failed", str(details.get("message") or "asynchronous merge failed")[:300]
+    if status == "enqueued":
+        return "failed", ASYNC_ENQUEUED
     deadline = time.monotonic() + async_wait_secs()
     while True:
+        # The request's result is read before the PR: a queue that later merges
+        # an enqueued PR at this head is still not the lane's direct merge.
+        status, message = async_result(slug, assessment.number, uuid)
+        if status == "failed":
+            return "failed", (message or "asynchronous merge failed")[:300]
+        if status == "enqueued":
+            return "failed", ASYNC_ENQUEUED
         try:
             post = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
                             "--json", "state,headRefOid"])
@@ -663,9 +693,6 @@ def merge_async(slug, assessment):
                 return "failed", "asynchronous merge: the PR is MERGED at another head"
         except GhError:
             pass
-        status, message = async_result(slug, assessment.number, uuid)
-        if status == "failed":
-            return "failed", (message or "asynchronous merge failed")[:300]
         if time.monotonic() >= deadline:
             return "pending", uuid
         time.sleep(ASYNC_POLL_SECS)
@@ -767,11 +794,14 @@ def settle_pending(paths, slug, now):
             in_flight.add(pr)
             continue
         state = post.get("state")
+        status, message = async_result(slug, pr, req.get("uuid"))
+        if status == "enqueued":
+            record_refusal(paths, slug, stub, ASYNC_ENQUEUED)
+            continue
         if state == "MERGED" and post.get("headRefOid") == req.get("head"):
             record_merge(paths, slug, stub, req.get("hold_secs", 0),
                          (post.get("mergeCommit") or {}).get("oid"))
             continue
-        status, message = async_result(slug, pr, req.get("uuid"))
         requested = parse_ts(req.get("ts"))
         age = (now - requested).total_seconds() if requested else ASYNC_PENDING_MAX_SECS
         if state != "OPEN":

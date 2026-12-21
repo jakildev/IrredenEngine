@@ -149,9 +149,14 @@ same squash (head, subject, body, `merge_action: direct_merge`) through
 `PUT /repos/<slug>/pulls/<N>/merge-async`, the endpoint a stack member
 requires, and reads the PR until it is `MERGED` at that head (90 s); a PR
 merged at another head is a `merge-failed`. A `409` naming a request already in
-flight is waited on only when its `expected_head_sha` is the classified head;
-any other is a `merge-failed`, since it would merge a head the lane never
-assessed. The base gate keeps
+flight is waited on only when it is the request the lane would have made: its
+`expected_head_sha` the classified head, `merge_method: squash`,
+`merge_action: direct_merge`, and no `bypass_rules`. Any other is a
+`merge-failed`, since it would merge a head the lane never assessed, or merge
+it some other way than the classified squash. An `enqueued` result, from the
+request or a later read of it, is a `merge-failed` too: GitHub's `enqueued` is
+final and means the PR joined a merge queue, so even a queue that later merges
+it at the classified head is not the lane's merge. The base gate keeps
 this to one PR: a master-based stack member is the stack's bottom, so the
 request has no downstack to carry along. The asynchronous path leaves the
 head branch in place, since the stack's retarget is GitHub's to finish. A

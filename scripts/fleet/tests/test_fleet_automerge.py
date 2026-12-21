@@ -173,7 +173,12 @@ def main():
         if inflight:
             # A request already in flight: 409 naming it. `completes` merges the
             # PR at that request's head, as GitHub would finish it.
-            details = {"uuid": "uuid-" + num}
+            # GitHub returns that request's options, which may differ from
+            # the ones this call asked for.
+            details = {"uuid": "uuid-" + num,
+                       "merge_method": inflight.get("merge_method", "squash"),
+                       "merge_action": inflight.get("merge_action", "direct_merge"),
+                       "bypass_rules": inflight.get("bypass_rules", False)}
             if inflight.get("head"):
                 details["expected_head_sha"] = inflight["head"]
             if inflight.get("completes"):
@@ -191,6 +196,14 @@ def main():
             state["merges"] = state.get("merges", 0) + 1
         if mode == "merged_elsewhere":
             rec.update(state="MERGED", head="b" * 40, merge_sha="e" * 40)
+        if mode == "already_enqueued":
+            # 200: the PR is already in a merge queue; `enqueued` is final.
+            save(state)
+            print(json.dumps({"status": "enqueued",
+                              "details": {"message": "already in a merge queue"}}))
+            return
+        if mode == "enqueued" and rec.get("queue_merges"):
+            rec.update(state="MERGED", merge_sha="q" * 40)
         save(state)
         print(json.dumps({"status": "pending", "details": {
             "message": "queued", "uuid": "uuid-" + num, "merge_method": "squash",
@@ -202,9 +215,10 @@ def main():
         num = parts[4]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         if parts[3] == "pulls" and parts[5:6] == ["merge-async"]:
             if parts[6:] != ["uuid-" + num]: die("gh: Not Found (HTTP 404)", 1)
-            failed = rec.get("async") == "failed"
-            print(json.dumps({"status": "failed" if failed else "pending",
-                              "details": {"message": "merge conflict" if failed else "queued"}}))
+            status = {"failed": "failed", "enqueued": "enqueued"}.get(rec.get("async"), "pending")
+            message = {"failed": "merge conflict", "enqueued": "added to a merge queue"}
+            print(json.dumps({"status": status,
+                              "details": {"message": message.get(status, "queued")}}))
             return
         if parts[3] == "pulls" and parts[5] == "files":
             if jq != ".[].filename": die("unmodeled jq " + str(jq))
@@ -874,6 +888,39 @@ class StackMember(AutomergeCase):
         self.assertEqual([e["event"] for e in self.events()], ["merge", "audit-complete"])
         self.assertEqual(self.events("merge")[0]["head"], HEAD_A)
 
+    def test_an_in_flight_request_with_other_options_is_not_this_merge(self):
+        for option, value in (("merge_method", "merge"), ("merge_method", "rebase"),
+                              ("merge_action", "merge_queue"), ("merge_action", "default"),
+                              ("bypass_rules", True)):
+            for completes in (False, True):
+                with self.subTest(option=option, value=value, completes=completes):
+                    self.ledger.unlink(missing_ok=True)
+                    self.stack(inflight={"head": HEAD_A, "completes": completes, option: value})
+                    result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                    self.assertIn("merged=0", result.stderr)
+                    self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+                    self.assertIn(f"with {option} {value!r} is already in flight",
+                                  self.events("merge-failed")[0]["error"])
+                    self.assertNotIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
+
+    def test_an_already_enqueued_pr_is_not_this_merge(self):
+        self.stack(**{"async": "already_enqueued"})
+        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.assertIn("merged=0", result.stderr)
+        self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+        self.assertIn("added to a merge queue", self.events("merge-failed")[0]["error"])
+
+    def test_a_request_enqueued_while_polling_is_not_this_merge(self):
+        for queue_merges in (False, True):
+            with self.subTest(queue_merges=queue_merges):
+                self.ledger.unlink(missing_ok=True)
+                self.stack(**{"async": "enqueued", "queue_merges": queue_merges})
+                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                self.assertIn("merged=0", result.stderr)
+                self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+                self.assertIn("added to a merge queue", self.events("merge-failed")[0]["error"])
+                self.assertNotIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
+
     def test_a_merge_at_another_head_while_polling_is_not_this_merge(self):
         self.stack(**{"async": "merged_elsewhere"})
         result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
@@ -948,6 +995,29 @@ class StackMember(AutomergeCase):
         self.assertIn("the PR is MERGED at another head", result.stderr)
         self.assertEqual(self.events("merge"), [])
         self.assertEqual(self.gh_calls("pr edit"), [])
+
+    def test_a_request_enqueued_by_a_later_run_is_not_the_lanes_merge(self):
+        for queue_merged in (False, True):
+            with self.subTest(queue_merged=queue_merged):
+                self.ledger.unlink(missing_ok=True)
+                self.stack(**{"async": "pending"})
+                self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                state = self.state()
+                state["pulls"]["10"]["async"] = "enqueued"
+                if queue_merged:
+                    state["pulls"]["10"].update(state="MERGED", merge_sha="q" * 40)
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                self.assertIn("added to a merge queue", result.stderr)
+                # A PR still open is assessed afresh, and that run's request
+                # reads enqueued too; a merged one is no longer a candidate.
+                failures = 1 if queue_merged else 2
+                self.assertEqual([e["event"] for e in self.events()],
+                                 ["merge-pending"] + ["merge-failed"] * failures)
+                for failed in self.events("merge-failed"):
+                    self.assertIn("added to a merge queue", failed["error"])
+                self.assertEqual(self.events("merge"), [])
+                self.assertNotIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
 
     def test_a_pr_closed_while_in_flight_is_a_merge_failure(self):
         self.stack(**{"async": "pending"})
