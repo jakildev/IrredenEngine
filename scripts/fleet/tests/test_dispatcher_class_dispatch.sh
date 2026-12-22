@@ -1119,6 +1119,14 @@ assert_contains "$(<"$FLEET_STATE_DIR/dispatch/pane-1.json")" \
 rm -f "$FLEET_STATE_DIR/usage/seven_day_opus.rejected.json"
 rm -rf "$FLEET_STATE_DIR/usage/.retest"
 
+echo "T36b.1: empty fleet-up overrides preserve the alias model for routing"
+write_slice sonnet-reviewer '{"candidate_prs":[{"number":3074,"repo":"engine","labels":["fleet:author-codex"],"review_class":"opus"}]}'
+out=$(tick sonnet-reviewer 1 FLEET_ENV_OVERRIDES=)
+assert_contains "$(cat "$SEND_LOG")" 'opus\[1m\]' \
+    "empty fleet-up overrides route reviews with the Opus alias"
+assert_contains "$out" "stamp=opus class=opus target=review:engine:3074" \
+    "empty fleet-up overrides still dispatch the stamped review"
+
 echo "T36c: account retest on a Claude-only host claims only the launched target"
 unset FLEET_RUNTIMES
 printf '{"rateLimitType":"seven_day","utilization":1,"resetsAt":%s,"observed_at":%s,"status":"rejected"}\n' \

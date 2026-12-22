@@ -3600,7 +3600,8 @@ assign_for_pane() {
             local route_rc=0
             local route_codex_gate="open"
             python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || route_codex_gate="closed"
-            route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
+            route=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
+                python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
                 "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate" \
                 "$route_codex_gate" --explain) || route_rc=$?
