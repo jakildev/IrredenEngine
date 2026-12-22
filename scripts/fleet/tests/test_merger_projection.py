@@ -946,6 +946,28 @@ class ReduceChecks(unittest.TestCase):
         rollup = [self._run("COMPLETED", c) for c in ("SUCCESS", "NEUTRAL", "SKIPPED")]
         self.assertEqual(_mod._reduce_checks(rollup), "green")
 
+    @staticmethod
+    def _timed(conclusion, started):
+        return {"__typename": "CheckRun", "name": "c", "workflowName": "w",
+                "status": "COMPLETED", "conclusion": conclusion, "startedAt": started}
+
+    def test_a_cancelled_run_a_later_green_run_replaced_is_no_reading(self):
+        for conclusion in ("SUCCESS", "NEUTRAL", "SKIPPED"):
+            with self.subTest(conclusion=conclusion):
+                rollup = [self._timed("CANCELLED", "2026-01-01T00:00:01Z"),
+                          self._timed(conclusion, "2026-01-01T00:00:02Z")]
+                self.assertEqual(_mod._reduce_checks(rollup), "green")
+
+    def test_a_cancelled_run_that_is_the_newest_is_unread(self):
+        rollup = [self._timed("SUCCESS", "2026-01-01T00:00:01Z"),
+                  self._timed("CANCELLED", "2026-01-01T00:00:02Z")]
+        self.assertEqual(_mod._reduce_checks(rollup), "unread")
+
+    def test_a_failure_stays_red_whatever_ran_after_it(self):
+        rollup = [self._timed("FAILURE", "2026-01-01T00:00:01Z"),
+                  self._timed("SUCCESS", "2026-01-01T00:00:02Z")]
+        self.assertEqual(_mod._reduce_checks(rollup), "red")
+
     def test_status_contexts(self):
         for state, reading in (("FAILURE", "red"), ("ERROR", "red"),
                                ("PENDING", "unread"), ("EXPECTED", "unread"),

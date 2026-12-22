@@ -567,6 +567,30 @@ class Gates(AutomergeCase):
                 self.mutate(rollup=required + [extra])
                 self.assert_refused(fragment)
 
+    def test_a_cancelled_run_a_later_green_run_replaced_does_not_refuse(self):
+        """A body edit landing on a push cancels the first run of a check and
+        GitHub lists both on the head."""
+        cancelled = dict(GREEN[1], conclusion="CANCELLED", startedAt="2026-01-01T00:00:01Z",
+                         detailsUrl="https://x/c")
+        rerun = dict(GREEN[1], conclusion="SUCCESS", startedAt="2026-01-01T00:00:02Z")
+        self.mutate(rollup=[GREEN[0], cancelled, rerun])
+        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn("1 candidate(s), 1 would merge, 0 writes", dry.stdout)
+
+    def test_a_cancelled_run_nothing_green_replaced_refuses(self):
+        cancelled = dict(GREEN[1], conclusion="CANCELLED", startedAt="2026-01-01T00:00:02Z")
+        earlier = dict(GREEN[1], conclusion="SUCCESS", startedAt="2026-01-01T00:00:01Z")
+        failed = dict(GREEN[1], conclusion="FAILURE", startedAt="2026-01-01T00:00:01Z")
+        later = dict(GREEN[1], conclusion="SUCCESS", startedAt="2026-01-01T00:00:03Z")
+        for rollup, fragment in (
+                ([GREEN[0], cancelled], "check closes-lint is COMPLETED/CANCELLED"),
+                ([GREEN[0], earlier, cancelled], "check closes-lint is COMPLETED/CANCELLED"),
+                ([GREEN[0], failed, later], "check closes-lint is COMPLETED/FAILURE")):
+            with self.subTest(fragment=fragment, runs=len(rollup)):
+                self.gh_log.write_text("")
+                self.mutate(rollup=rollup)
+                self.assert_refused(fragment)
+
     def test_one_code_file_needs_the_all_class(self):
         self.mutate(files=REBLESS_FILES + ["engine/render/src/trixel.cpp"])
         result = self.assert_refused("engine/render/src/trixel.cpp is outside the rebless and "

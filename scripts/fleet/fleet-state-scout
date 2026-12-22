@@ -742,7 +742,11 @@ def derive_closes_refs(body, repo):
 # 12 -> 13: no record is emitted for a pull request whose head is in a fork
 # (_drop_fork_prs). A schema-12 list can carry one, and the reuse path would
 # serve it to every lane until the next ETag flip.
-PR_RECORD_SCHEMA = 13
+#
+# 13 -> 14: checks narrowed. A cancelled run that a later green run of the
+# same check replaced is no longer a reading, so a schema-13 record can carry
+# `unread` for a head that reads `green`, and would until the next ETag flip.
+PR_RECORD_SCHEMA = 14
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -756,9 +760,11 @@ _STATUS_CONTEXT_RED = frozenset({"FAILURE", "ERROR"})
 def _reduce_checks(rollup):
     """"red" when any check on the head failed, else "unread" when any has
     not concluded green (queued, running, cancelled, a status still
-    EXPECTED), else "green" — a head with no checks included."""
+    EXPECTED), else "green" — a head with no checks included. A cancelled
+    run that a later green run of the same check replaced is not counted,
+    as in the auto-merge lane's own gate."""
     reading = "green"
-    for check in rollup or ():
+    for check in fleet_merge_class.drop_superseded_cancelled(rollup, _CHECK_RUN_GREEN):
         if check.get("__typename") == "StatusContext":
             state = check.get("state")
             red, green = state in _STATUS_CONTEXT_RED, state == "SUCCESS"

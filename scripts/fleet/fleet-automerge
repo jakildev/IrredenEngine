@@ -277,7 +277,7 @@ def pr_files(slug, number):
 def check_block_reason(rollup):
     if not isinstance(rollup, list) or not rollup:
         return "no checks on the head"
-    for item in rollup:
+    for item in mc.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
         if not isinstance(item, dict):
             return "unreadable check entry"
         kind = item.get("__typename")

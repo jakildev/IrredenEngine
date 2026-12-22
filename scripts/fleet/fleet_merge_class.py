@@ -251,6 +251,47 @@ def master_red_block_reason(open_trackers, closes):
             "only a PR that closes it merges")
 
 
+def _check_run_start(item):
+    """A check run's start time, "" when it has none to order by. GitHub
+    writes year 1 for a run that never started."""
+    if not isinstance(item, dict) or item.get("__typename") != "CheckRun":
+        return ""
+    started = item.get("startedAt")
+    if not isinstance(started, str) or started.startswith("0001-"):
+        return ""
+    return started
+
+
+def drop_superseded_cancelled(rollup, green):
+    """`rollup` without each cancelled check run that a later run of the same
+    workflow and name replaced with a conclusion in `green`.
+
+    GitHub lists every run of a check on the head, so a run that a second
+    event cancelled (a body edit landing on a push) stays in the rollup
+    beside the run that replaced it, while the merge box shows only the
+    later one. A cancelled run carries no verdict, so dropping it hides
+    nothing. Nothing else is superseded: a failure stays whatever ran after
+    it, and a cancelled run with no later green run of its own check stays.
+    An entry that is not a check run, or has no start time to order by,
+    passes through untouched."""
+    entries = list(rollup or ())
+    newest_green = {}
+    for item in entries:
+        started = _check_run_start(item)
+        if started and item.get("status") == "COMPLETED" and item.get("conclusion") in green:
+            key = (item.get("workflowName"), item.get("name"))
+            newest_green[key] = max(newest_green.get(key, ""), started)
+
+    def superseded(item):
+        started = _check_run_start(item)
+        return bool(started and item.get("status") == "COMPLETED"
+                    and item.get("conclusion") == "CANCELLED"
+                    and started < newest_green.get(
+                        (item.get("workflowName"), item.get("name")), ""))
+
+    return [item for item in entries if not superseded(item)]
+
+
 def is_smoke_debt(label):
     return bool(_SMOKE_DEBT_RE.fullmatch(label))
 

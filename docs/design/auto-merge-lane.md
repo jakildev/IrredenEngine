@@ -76,7 +76,12 @@ narrower classes are the ways to keep one for a human click.
 4. A non-empty check rollup with every `CheckRun` `COMPLETED` and `SUCCESS`
    or `SKIPPED` and every `StatusContext` `SUCCESS`; `NEUTRAL`, pending and
    failed refuse. This is the full live rollup, not the scout's reduced
-   human-facing signal.
+   human-facing signal. One entry is not counted: a cancelled run that a
+   later green run of the same workflow and check replaced
+   (`drop_superseded_cancelled`). GitHub lists both on the head when a body
+   edit lands on a push, and the merge box shows only the later one. A
+   cancelled run with nothing green after it still refuses, and so does a
+   failure whatever ran after it.
 5. The path class is enabled (above).
 6. Approval provenance: a lane account's non-empty review on the current
    head, or a completed `Auto re-review` workflow run on the head while
