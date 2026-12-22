@@ -107,9 +107,11 @@ class InsiderComments(unittest.TestCase):
                 rest_row("d", "COLLABORATOR")]
         self.assertEqual([r["node_id"] for r in fleet_trust.insider_rows(rows)], ["a", "d"])
 
-    def test_a_row_without_an_association_is_kept(self):
-        rows = [{"body": "## Plan"}, gh_comment("b", "NONE")]
-        self.assertEqual(fleet_trust.insider_rows(rows), [{"body": "## Plan"}])
+    def test_a_row_without_an_association_is_dropped(self):
+        rows = [{"body": "## Plan"}, {"body": "## Plan", "authorAssociation": None},
+                {"body": "## Plan", "author_association": None}, "not a row",
+                gh_comment("e", "OWNER")]
+        self.assertEqual([r["id"] for r in fleet_trust.insider_rows(rows)], ["e"])
 
     def test_no_list_is_no_comments(self):
         self.assertEqual(fleet_trust.insider_rows(None), [])

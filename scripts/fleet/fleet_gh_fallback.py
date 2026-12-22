@@ -129,7 +129,7 @@ _JQ_STRING = r'"(?:[^"\\]|\\[^(])*"'
 _BODY_TEST = r"\.body\s*\|\s*test\(\s*" + _JQ_STRING + r"\s*\)"
 COMMENTS_CENSUS_RE = re.compile(
     r"\[\s*\.comments\[\]\s*\|\s*"
-    r'(?:select\(\s*\(\.authorAssociation // "OWNER"\)\s*\|\s*'
+    r'(?:select\(\s*\.authorAssociation\s*\|\s*'
     r'IN\("[A-Z_]+"(?:,\s*"[A-Z_]+")*\)\s*\)\s*\|\s*)?'
     r"select\(\s*(?:" + _BODY_TEST
     + r'|\.authorAssociation == "[A-Z_]+" and \(\s*' + _BODY_TEST + r"\s*\))\s*\)"

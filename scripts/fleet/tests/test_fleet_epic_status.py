@@ -45,7 +45,8 @@ class _GhStub:
         number = int(argv[3])
         if number not in self.comments:
             raise AssertionError(f"fixture has no comments for #{number}")
-        payload = {"comments": [{"body": b} for b in self.comments[number]]}
+        payload = {"comments": [{"body": b, "authorAssociation": "OWNER"}
+                                for b in self.comments[number]]}
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(payload), stderr="")
 
 

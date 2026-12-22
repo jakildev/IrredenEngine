@@ -57,7 +57,7 @@ if args[:2] == ["issue", "view"]:
     if n == "710":
         print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"human:owned"}]}')
     elif n == "711":
-        print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}')
+        print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}')
     else:
         print('{"body":"","labels":[]}')
 elif args[:2] == ["issue", "edit"]:

@@ -87,14 +87,21 @@ class PrBodyLint(unittest.TestCase):
         self.assertEqual(source, "plan")
         self.assertNotIn("OUTSIDE_CRITERION", dumped)
 
+    def test_a_plan_that_names_no_association_is_not(self):
+        for row in ({"body": _THEIRS}, {"body": _THEIRS, "author_association": None}):
+            dumped, source = self.criteria([row])
+            self.assertEqual(source, "none")
+            self.assertNotIn("OUTSIDE_CRITERION", dumped)
+
     def test_an_outside_issues_body_sets_no_criteria(self):
         body = "## Acceptance criteria\n\n- BODY_CRITERION holds\n"
         dumped, source = self.criteria([], body=body)
         self.assertEqual(source, "issue body")
         self.assertIn("BODY_CRITERION", dumped)
-        dumped, source = self.criteria([], association="NONE", body=body)
-        self.assertEqual(source, "none")
-        self.assertNotIn("BODY_CRITERION", dumped)
+        for association in ("NONE", None):
+            dumped, source = self.criteria([], association=association, body=body)
+            self.assertEqual(source, "none")
+            self.assertNotIn("BODY_CRITERION", dumped)
 
 
 class EpicStatus(unittest.TestCase):
@@ -111,6 +118,7 @@ class EpicStatus(unittest.TestCase):
         self.assertTrue(self.exists([_comment(_OURS, "COLLABORATOR")]))
         self.assertFalse(self.exists([_comment(_THEIRS, "NONE")]))
         self.assertFalse(self.exists([_comment(_THEIRS, "FIRST_TIME_CONTRIBUTOR")]))
+        self.assertFalse(self.exists([_comment(_THEIRS)]))
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
@@ -142,6 +150,11 @@ class ClaimPlanProbe(unittest.TestCase):
         self.assertEqual(self.count([_comment(_THEIRS, "NONE")]), 0)
         self.assertEqual(
             self.count([_comment(_THEIRS, "CONTRIBUTOR"), _comment(_OURS, "OWNER")]), 1)
+
+    def test_a_plan_that_names_no_association_is_not_counted(self):
+        null = dict(_comment(_THEIRS), authorAssociation=None)
+        self.assertEqual(self.count([_comment(_THEIRS), null]), 0)
+        self.assertEqual(self.count([_comment(_THEIRS), null, _comment(_OURS, "OWNER")]), 1)
 
     def test_a_comment_that_is_no_plan_is_not_counted(self):
         self.assertEqual(self.count([_comment("just a note", "OWNER")]), 0)

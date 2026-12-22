@@ -550,7 +550,8 @@ account and is settled the same way (`unvouched_rows`).
   (`discover_children`) leave out an outside account's issue, because anyone
   can write the line that names the epic; one whose author cannot be read
   stays, without its text, because a missing child reads as delivered.
-  `fleet-pr-body-lint` takes no criteria from an outside issue's body.
+  `fleet-pr-body-lint` takes criteria only from a trusted account's issue
+  body.
 - **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
   the owner or a bot opened, and names the others by number alone.
 - **No standing in a live list.** A tool that lists issues itself does not
@@ -582,7 +583,8 @@ account and is settled the same way (`unvouched_rows`).
 - **No plan.** A `## Plan` or `## Plan corrections` comment counts only when
   the repository's own people wrote it, in every reader: queue ingest,
   `fleet-plan-lint`, `fleet-pr-body-lint`, the planner's claim and
-  `fleet-epic-status`.
+  `fleet-epic-status`. A plan or a review that names no association counts as
+  an outside account's (`insider_rows`).
 - **No ledger.** An umbrella's `## Steward ledger` counts only when the fleet
   itself wrote it (`is_steward_ledger`). The steward finds it with
   `fleet-issue ledger`, which prints the comment's id for the in-place edit.

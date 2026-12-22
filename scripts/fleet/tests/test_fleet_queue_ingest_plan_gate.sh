@@ -79,14 +79,14 @@ if args[:2] == ["issue", "view"]:
     bodies = {
         "740": '{"title":"render: fix residual","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}]}',
         "743": '{"title":"render: probe the culling path","body":"**Model:** opus\\n**Blocked by:** (none)\\n\\nExplicit investigation spike: report findings, no fix expected.","labels":[{"name":"human:approved"}]}',
-        "745": '{"title":"render: planned via comment","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: do the thing\\n\\nstep one"}]}',
+        "745": '{"title":"render: planned via comment","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: do the thing\\n\\nstep one"}]}',
         "746": '{"title":"render: tiny tweak [no-plan]","body":"**Model:** sonnet\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}]}',
         "747": '{"title":"render: human said skip","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"human:no-plan"}]}',
         "748": '{"title":"render: plan under review","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:plan-review"}]}',
         "749": '{"title":"render: stale baseline follow-up","body":"**Model:** sonnet\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:no-plan"}]}',
         "750": '{"title":"render: verified defect, fix unknown","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"}]}',
-        "751": '{"title":"render: follow-up filed with plan","body":"**Model:** sonnet\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:plan-review"}],"comments":[{"body":"## Plan: filed by the finder\\n\\nstep one"}]}',
-        "752": '{"title":"perf: measure the grid on windows","body":"Run the parity measurement.","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:sonnet"},{"name":"fleet:no-plan"}],"comments":[{"body":"## Triage\\n\\n**Verdict:** recommend-approve\\n**Class:** verification-run"}]}',
+        "751": '{"title":"render: follow-up filed with plan","body":"**Model:** sonnet\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:plan-review"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: filed by the finder\\n\\nstep one"}]}',
+        "752": '{"title":"perf: measure the grid on windows","body":"Run the parity measurement.","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:sonnet"},{"name":"fleet:no-plan"}],"comments":[{"authorAssociation":"OWNER","body":"## Triage\\n\\n**Verdict:** recommend-approve\\n**Class:** verification-run"}]}',
         "753": '{"title":"render: plan posted by an outside account","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"NONE","body":"## Plan: do the thing\\n\\nstep one"}]}',
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[]}'))

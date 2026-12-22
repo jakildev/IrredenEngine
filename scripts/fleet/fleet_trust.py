@@ -89,19 +89,14 @@ def is_steward_ledger(row):
 
 
 def insider_rows(rows):
-    """Comments or reviews, in either spelling, minus each one GitHub marks as
-    written by someone who is not the owner, a member or a collaborator. The
-    readers that pick the text steering work (a plan, a ruling, a verdict) use
-    this. A bot's row goes too: its association reads CONTRIBUTOR or NONE, and
-    no fleet daemon writes a plan or a review. A row with no association,
-    which GitHub never sends, is kept."""
-    def outside(row):
-        if not isinstance(row, dict):
-            return False
-        association = row.get("authorAssociation", row.get("author_association"))
-        return isinstance(association, str) and not association_trusted(association)
-
-    return [row for row in rows or () if not outside(row)]
+    """The comments or reviews, in either spelling, whose association says the
+    owner, a member or a collaborator wrote them. The readers that pick the
+    text steering work (a plan, a ruling, a verdict) use this. A bot's row
+    goes: its association reads CONTRIBUTOR or NONE, and no fleet daemon
+    writes a plan or a review. So does a row with no association, which names
+    nobody the text could be taken from."""
+    return [row for row in rows or () if isinstance(row, dict)
+            and association_trusted(row.get("authorAssociation", row.get("author_association")))]
 
 
 def author_trusted(author, slug):

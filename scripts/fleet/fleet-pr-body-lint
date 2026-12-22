@@ -364,13 +364,13 @@ def fetch_issue(issue_number, repo, issue):
         pages = json.loads(comments_result.stdout)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         raise LintInputError(f"GitHub issue fetch failed: {exc}") from exc
-    # REST sends an empty body as null. An outside account's body sets no
+    # REST sends an empty body as null. Only a trusted account's body sets
     # criteria.
     body = issue.get("body")
     data = {
         "number": issue.get("number"),
         "title": issue.get("title"),
-        "body": "" if body is None or fleet_trust.rest_outside(issue) else body,
+        "body": body if body is not None and fleet_trust.rest_trusted(issue) is True else "",
     }
     if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
         raise LintInputError("GitHub comments pagination returned an invalid shape")

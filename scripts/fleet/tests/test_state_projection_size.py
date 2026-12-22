@@ -72,6 +72,7 @@ def _body(with_phrase: bool) -> str:
 def _review(day: int, with_phrase: bool = False, author: str = "jakildev") -> dict:
     return {
         "author": {"login": author},
+        "authorAssociation": "OWNER",
         "body": _body(with_phrase),
         "state": "COMMENTED",
         "submittedAt": f"2026-08-{day:02d}T00:00:00Z",

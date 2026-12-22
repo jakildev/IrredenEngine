@@ -20,12 +20,17 @@ PLAN = "## Plan: fixture\n\n### Acceptance criteria\n\n" + "\n".join(
 )
 
 
+def owned(comments):
+    """The rows as GitHub sends them for comments the owner wrote."""
+    return [{"author_association": "OWNER", **row} for row in comments]
+
+
 def snapshot(number=ISSUE, body="", comments=None, complete=True):
     return {
         "number": number,
         "title": "Fixture issue",
         "body": body,
-        "comments": comments if comments is not None else [{"body": PLAN}],
+        "comments": owned(comments if comments is not None else [{"body": PLAN}]),
         "comments_complete": complete,
     }
 
@@ -74,7 +79,7 @@ class FleetPrBodyLintTests(unittest.TestCase):
         # https://github.com/jakildev/IrredenEngine/pull/2897
         for number in (2488, 2563):
             issue = snapshot(number=number)
-            issue["comments"] = [{"body": PLAN}]
+            issue["comments"] = owned([{"body": PLAN}])
             result = self.run_lint(
                 f"Claiming issue. Work in progress.\n\nCloses #{number}\n",
                 issue=issue,
@@ -545,7 +550,7 @@ class FleetPrBodyLintTests(unittest.TestCase):
             temp_path = Path(temp)
             calls = temp_path / "calls"
             gh = temp_path / "gh"
-            late_plan = json.dumps([[{"body": "ordinary"}], [{"body": PLAN}]])
+            late_plan = json.dumps([[{"body": "ordinary"}], owned([{"body": PLAN}])])
             issue_route = f"repos/jakildev/IrredenEngine/issues/{ISSUE}"
             gh.write_text(
                 "#!/usr/bin/env python3\n"
@@ -694,7 +699,8 @@ class FleetPrBodyLintTests(unittest.TestCase):
             bin_path = temp_path / "bin"
             bin_path.mkdir()
             (temp_path / ".pr-body.md").write_text(evidence_body(rows), encoding="utf-8")
-            (temp_path / "comments.json").write_text(json.dumps([comments]), encoding="utf-8")
+            pages = json.dumps([owned(comments)])
+            (temp_path / "comments.json").write_text(pages, encoding="utf-8")
 
             lint_link = bin_path / "fleet-pr-body-lint"
             lint_link.symlink_to(LINT)

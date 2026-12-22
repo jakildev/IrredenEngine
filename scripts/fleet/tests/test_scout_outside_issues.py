@@ -307,14 +307,14 @@ class PullRequestRecords(_Logged):
         self.assertEqual(record["reviews"][0]["body"], "OUR_VERDICT")
         self.assertNotIn("OUTSIDE_REVIEW", json.dumps(record))
 
-    def test_a_collaborators_review_and_an_unannotated_one_are_kept(self):
+    def test_a_collaborators_review_is_kept_and_an_unannotated_one_is_not(self):
         record = self.record([
             _review("a-collaborator", "COLLABORATOR", "2026-01-01T00:00:00Z", "THEIRS"),
             _review("unannotated", None, "2026-01-02T00:00:00Z", "LATEST"),
         ])
-        self.assertEqual([r["author"] for r in record["reviews"]],
-                         ["a-collaborator", "unannotated"])
-        self.assertEqual(record["reviews"][1]["body"], "LATEST")
+        self.assertEqual([r["author"] for r in record["reviews"]], ["a-collaborator"])
+        self.assertEqual(record["reviews"][0]["body"], "THEIRS")
+        self.assertNotIn("LATEST", json.dumps(record))
 
     def test_the_list_asks_for_reviews(self):
         self.assertIn("reviews", _mod._PR_LIST_FIELDS.split(","))

@@ -56,9 +56,9 @@ args = sys.argv[1:]
 if args[:2] == ["issue", "view"]:
     n = args[2] if len(args) > 2 else ""
     if n == "820":
-        print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"human:review-plan"}],"comments":[{"body":"## Plan\\nstep 1"}]}')
+        print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"human:review-plan"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\nstep 1"}]}')
     elif n == "821":
-        print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan\\nstep 1"}]}')
+        print('{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\nstep 1"}]}')
     else:
         print('{"body":"","labels":[],"comments":[]}')
 elif args[:2] == ["issue", "edit"]:

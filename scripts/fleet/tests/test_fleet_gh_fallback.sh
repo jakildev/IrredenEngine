@@ -262,6 +262,7 @@ for prog in '.comments[0].includesCreatedEdit' '.comments' '.comments[0] | tojso
     '.comments[0] | keys | join(",")' \
     '[.comments[] | select(.body | test("x\(.isMinimized)"))] | length' \
     '[.comments[] | select(.isMinimized == "OWNER" and (.body | test("x")))] | length' \
+    '[.comments[] | select((.authorAssociation // "OWNER") | IN("OWNER")) | select(.body | test("x"))] | length' \
     '[.comments[] | select(.body | test("Plan"))] | last'; do
     refused_verbatim "comments --jq outside the census: '$prog'" issue view 131 --json comments --jq "$prog"
 done

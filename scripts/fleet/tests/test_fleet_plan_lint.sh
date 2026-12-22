@@ -48,6 +48,7 @@ builds + tests
 none'
 
 # PATH-shim fake gh: emits {"title":...,"comments":[{"body":...}]} per issue.
+# A fixture comment that names no association is sent as the owner's.
 # The fixture is read from $GOOD_PLAN at runtime (quoted heredoc — no expansion).
 export GOOD_PLAN
 mkdir -p "$TMPROOT/bin"
@@ -427,7 +428,10 @@ F = {
   "150": {"title": "unnormalized gated path task", "comments": [{"body": GATED_UNNORMALIZED}]},
   "151": {"title": "backslash gated path task", "comments": [{"body": GATED_BACKSLASH}]},
 }
-print(json.dumps(F.get(num, {"title": "missing", "comments": []})))
+view = F.get(num, {"title": "missing", "comments": []})
+for comment in view["comments"]:
+    comment.setdefault("authorAssociation", "OWNER")
+print(json.dumps(view))
 PYEOF
 chmod +x "$TMPROOT/bin/gh"
 # Native-Windows twin: fleet-plan-lint invokes `gh` from PYTHON (subprocess),

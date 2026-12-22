@@ -60,9 +60,9 @@ args = sys.argv[1:]
 if args[:2] == ["issue", "view"]:
     n = args[2] if len(args) > 2 else ""
     if n == "830":
-        print('{"title":"t","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:task"},{"name":"human:approved"},{"name":"fleet:plan-review"},{"name":"human:revise-plan"}],"comments":[{"body":"## Plan\\nstep 1"}]}')
+        print('{"title":"t","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:task"},{"name":"human:approved"},{"name":"fleet:plan-review"},{"name":"human:revise-plan"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\nstep 1"}]}')
     elif n == "831":
-        print('{"title":"t","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan\\nstep 1"}]}')
+        print('{"title":"t","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\nstep 1"}]}')
     else:
         print('{"title":"","body":"","labels":[],"comments":[]}')
 elif args[:2] == ["issue", "edit"]:
