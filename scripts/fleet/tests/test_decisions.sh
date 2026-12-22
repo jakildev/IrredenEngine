@@ -2196,7 +2196,7 @@ assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: 
 assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: base claude/400-parent (it waits for the retarget to master)" "a stack child waits for its retarget"
 
 cat > "$AM_LEDGER" << 'EOF'
-{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: workflow update due to timeout; workflows scope may be required"}
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: workflow update due to timeout;\nworkflows scope may be required"}
 {"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"HTTP 502: upstream unavailable"}
 EOF
 printf '0\n' > "$AM_CURSOR"

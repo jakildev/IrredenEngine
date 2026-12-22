@@ -207,9 +207,11 @@ a counting head as mergeable, and lists a held head as refused with its count
 and start time.
 
 Rate limits, HTTP 5xx responses, requests that never received an answer
-(`Post "https://…`, `error connecting to`) and GitHub's instruction to try the
-merge again are transient failures: they neither increment nor reset the
-count. Every other error is a refusal. The record and any hold clear when the
+(`Get`, `Post`, `Put`, `Patch` or `Delete` against an HTTP(S) URL, or
+`error connecting to`) and GitHub's instruction to try the merge again are
+transient failures: they neither increment nor reset the count. This includes
+transport failures from a stack member's asynchronous `PUT` request. Every
+other error is a refusal. The record and any hold clear when the
 PR's head changes, the PR is no longer an open approved PR (including a merge
 by hand), that PR merges through the lane, or the record is deleted. One alert
 per repo, `~/.fleet/alerts/fleet-automerge-refused-<owner_repo>`, lists only

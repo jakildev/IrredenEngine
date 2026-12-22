@@ -54,6 +54,8 @@ class MergeRefusal(unittest.TestCase):
             "GraphQL: Pull request is not mergeable (mergePullRequest)",
             "GraphQL: Unable to determine if workflow can be created or updated due to timeout; "
             "workflows scope may be required. (mergePullRequest)",
+            "GraphQL: This pull request is part of a stack and must be merged using the "
+            "asynchronous merge REST API. (mergePullRequest)",
             "asynchronous merge unsettled after 300s",
         ):
             with self.subTest(error=error):
@@ -63,7 +65,10 @@ class MergeRefusal(unittest.TestCase):
         for error in (
             "HTTP 403: API rate limit exceeded for installation",
             "HTTP 502: upstream unavailable",
-            'Post "https://api.github.com/graphql": EOF',
+            'Post "https://api.github.com/graphql": read tcp '
+            '10.0.0.94:54971->172.182.252.137:443: read: operation timed out',
+            'Put "https://api.github.com/repos/example/project/pulls/10/merge-async": '
+            'context deadline exceeded',
             "error connecting to api.github.com",
             "GitHub could not update the pull request. Please try the merge again.",
         ):

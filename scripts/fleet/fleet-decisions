@@ -628,7 +628,7 @@ def current_merge_refusal(slug, pr):
             continue
         event = entry.get("event")
         if event == "merge-failed" and fleet_merge_class.is_merge_refusal(entry.get("error")):
-            refusal = str(entry.get("error") or "merge refused")
+            refusal = " ".join(str(entry.get("error") or "merge refused").split())
         elif event in ("merge-pending", "merge"):
             refusal = None
     return refusal

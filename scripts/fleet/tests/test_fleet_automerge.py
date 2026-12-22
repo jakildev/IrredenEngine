@@ -50,6 +50,8 @@ TRACKER_READ = f"api repos/{SLUG}/issues?state=open&labels=fleet:master-red"
 ASYNC_PUT = "api -X PUT"
 STACK_REFUSAL = ("GraphQL: This pull request is part of a stack and must be merged using the "
                  "asynchronous merge REST API. (mergePullRequest)")
+ASYNC_PUT_TIMEOUT = ('Put "https://api.github.com/repos/jakildev/IrredenEngine/'
+                     'pulls/10/merge-async": context deadline exceeded')
 
 GH_STUB = r'''#!/usr/bin/env python3
 import base64, json, os, sys
@@ -166,6 +168,9 @@ def main():
         with open(argv[5], encoding="utf-8") as f:
             body = json.load(f)
         rec.setdefault("async_requests", []).append(body)
+        if rec.get("async_fail"):
+            save(state)
+            die(rec["async_fail"], 1)
         mode = rec.get("async", "merged")
         if mode == "refuse":
             save(state)
@@ -967,6 +972,21 @@ class StackMember(AutomergeCase):
         self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertEqual(self.events("merge-failed")[0]["error"], "merge conflict")
+
+    def test_a_transport_failure_on_the_put_is_retried_and_never_held(self):
+        self.stack(async_fail=ASYNC_PUT_TIMEOUT)
+        attempts = 0
+        for _ in range(4):
+            result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            attempts += len(self.gh_calls(ASYNC_PUT))
+            self.gh_log.write_text("")
+        latch = self.state_dir / "automerge-latch" / "jakildev_IrredenEngine.10.json"
+        alert = self.home / ".fleet" / "alerts" / "fleet-automerge-refused-jakildev_IrredenEngine"
+        self.assertEqual(attempts, 4)
+        self.assertEqual(len(self.events("merge-failed")), 4)
+        self.assertFalse(latch.exists())
+        self.assertFalse(alert.exists())
 
     def test_an_in_flight_request_for_another_head_is_not_this_merge(self):
         for completes in (False, True):
