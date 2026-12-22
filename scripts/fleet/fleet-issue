@@ -38,9 +38,10 @@ set-field policy:
   body. The result is accepted only when the readers dispatch uses
   (`fleet_blocked_by`, `fleet_issue_fields`) read back exactly the requested
   value, every blocker reference resolves on GitHub, and the issue is open,
-  not `human:owned` and opened by a trusted account (`fleet_trust`). The record comment is posted before the body, so a
-  failure between the two leaves a record and a re-run finishes the edit. A
-  change that already holds writes nothing. The comment carries only the
+  not `human:owned` and opened by a trusted account (`fleet_trust`). The
+  record comment is posted before the body, so a failure between the two
+  leaves a record and a re-run finishes the edit. A change that already
+  holds writes nothing. The comment carries only the
   caller's reason, the two line values and the caller's fleet identity: the
   engine repository is public.
 
