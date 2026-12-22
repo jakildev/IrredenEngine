@@ -177,7 +177,7 @@ def classify_paths(paths):
         elif is_docs_path(path):
             used.add("docs")
         else:
-            return Verdict("auto:all", f"{path} is outside the narrow path classes",
+            return Verdict("auto:all", f"{path} is outside the rebless and docs classes",
                            frozenset({ALL_CLASS}))
     if used == {"rebless"}:
         return Verdict(
