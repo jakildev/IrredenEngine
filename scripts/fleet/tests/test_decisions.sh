@@ -247,7 +247,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-default" "$TMP/api-default.json"
 cat > "$TMP/api-default/repos_jakildev_IrredenEngine_issues_209_comments_per_page_100" <<'EOF'
-[{"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."}]
+[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."},
+ {"user":{"login":"someone-else","type":"User"},"author_association":"COLLABORATOR","body":"<!-- fleet-master-ci run=799 conclusion=red -->"}]
 EOF
 
 # --- gh stub (fails closed) -------------------------------------------------

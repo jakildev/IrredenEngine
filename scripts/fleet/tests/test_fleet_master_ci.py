@@ -38,6 +38,12 @@ DETAILS = {
 }
 
 
+# The scout's App: a comment names the App's owner, an issue does not.
+FLEET_APP = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+             "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+OPENED_BY_APP = {"user": FLEET_APP["user"], "performed_via_github_app": None}
+
+
 def _done(stdout="", returncode=0, stderr=""):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
@@ -83,7 +89,7 @@ class FakeGitHub:
             number = int(args[2])
             body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
             self.sent.append(("comment", body, list(args)))
-            self.comments.setdefault(number, []).append({"body": body})
+            self.comments.setdefault(number, []).append({"body": body, **FLEET_APP})
             return _done("https://example.invalid/comment\n")
         raise AssertionError(f"unexpected call: {args}")
 
@@ -93,6 +99,7 @@ def issue(number=900, state="open", body=None):
         "number": number,
         "state": state,
         "body": body or tracker._workflow_marker("fleet-tests.yml"),
+        **OPENED_BY_APP,
     }
 
 
@@ -186,19 +193,47 @@ class TrackerCase(unittest.TestCase):
                 self.assertEqual(tracker.suite_split_lines(*split), expected)
 
 
-class OutsideAccounts(unittest.TestCase):
+class MarkerAuthors(unittest.TestCase):
+    """The lane reads its state only from what the fleet wrote."""
+
     MARKER = "<!-- fleet-master-ci run=77 conclusion=green -->"
+    OWNER = {"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
 
-    def row(self, association, kind="User"):
-        return {"body": self.MARKER, "author_association": association,
-                "user": {"login": "x", "type": kind}}
+    @staticmethod
+    def person(association):
+        return {"user": {"login": "someone-else", "type": "User"},
+                "author_association": association}
 
-    def test_a_run_marker_from_an_outside_account_is_no_event(self):
-        self.assertEqual(tracker._events({"body": ""}, [self.row("NONE")]), [])
+    def others(self):
+        return [self.person("NONE"), self.person("MEMBER"), self.person("COLLABORATOR"),
+                {}, {"user": None}]
 
-    def test_the_fleets_own_marker_is(self):
-        for row in (self.row("OWNER"), self.row("NONE", kind="Bot"), {"body": self.MARKER}):
-            self.assertEqual(tracker._events({"body": ""}, [row]), [(77, "green")])
+    def test_a_run_marker_counts_only_from_the_fleet(self):
+        def events(author):
+            return tracker._events({"body": ""}, [{"body": self.MARKER, **author}])
+
+        for author in (self.OWNER, FLEET_APP):
+            with self.subTest(author=author):
+                self.assertEqual(events(author), [(77, "green")])
+        actions = {"user": {"login": "github-actions[bot]", "type": "Bot"},
+                   "performed_via_github_app": {"owner": {"login": "github"}}}
+        for author in [*self.others(), actions]:
+            with self.subTest(author=author):
+                self.assertEqual(events(author), [])
+
+    def test_only_an_issue_the_fleet_opened_is_a_tracker(self):
+        def found(author):
+            row = {"number": 5, "state": "open",
+                   "body": tracker._workflow_marker("fleet-tests.yml"), **author}
+            with patch.object(tracker, "_rest_list", return_value=[row]):
+                return [item["number"] for item in tracker._trackers("fleet-tests.yml")]
+
+        for author in (self.OWNER, OPENED_BY_APP):
+            with self.subTest(author=author):
+                self.assertEqual(found(author), [5])
+        for author in self.others():
+            with self.subTest(author=author):
+                self.assertEqual(found(author), [])
 
 
 if __name__ == "__main__":

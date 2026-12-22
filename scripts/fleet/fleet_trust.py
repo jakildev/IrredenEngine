@@ -14,7 +14,12 @@ Two spellings reach the fleet. A REST row carries `user.type` and
 `author_association`. A `gh --json` row carries `authorAssociation` and a
 login with no account type, so a bot reads there like any outside account
 and is settled by its REST row, matched on the node id both spellings share.
+
+A marker that moves fleet state takes more than a trusted author: only the
+fleet's own accounts write one (`from_fleet`, `opened_by_fleet`).
 """
+
+FLEET_OWNER = "jakildev"
 
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
@@ -46,6 +51,30 @@ def rest_outside(row):
     list that drops unreadable rows reads as every one of them having closed,
     so a reader that elects work drops only on this."""
     return rest_trusted(row) is False
+
+
+def from_fleet(row):
+    """Whether the fleet wrote a REST comment row: the account that owns the
+    fleet's repositories, directly or through a GitHub App it owns. Each host
+    posts as its own App, so the App is recognized by its owner, not by this
+    host's configured id. A person posting through an App is judged by their
+    own account. A row that names no author is not the fleet's."""
+    if not isinstance(row, dict):
+        return False
+    author = row.get("user") or {}
+    if author.get("type") == "Bot":
+        author = (row.get("performed_via_github_app") or {}).get("owner") or {}
+    return author.get("login") == FLEET_OWNER
+
+
+def opened_by_fleet(issue):
+    """`from_fleet` for a REST issue row. GitHub leaves
+    `performed_via_github_app` null on an issue an App opened, so a bot is
+    taken as the fleet's: its owner cannot be read here."""
+    if not isinstance(issue, dict):
+        return False
+    author = issue.get("user") or {}
+    return author.get("type") == "Bot" or author.get("login") == FLEET_OWNER
 
 
 def insider_rows(rows):

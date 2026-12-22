@@ -16,8 +16,8 @@ after it (`was_sent_back`). Such a head is never routed again. An entry that
 was not acted on is an interrupted handoff: the next pass moves the verdict,
 and until then the head does not count as sent back. Anyone can comment on a
 public PR, so a marker counts only in a comment the fleet posted
-(`from_fleet`). `fleet:checks-red` names no owner, and it comes off when the
-head moves or has no failed check of its own.
+(`fleet_trust.from_fleet`). `fleet:checks-red` names no owner, and it comes off
+when the head moves or has no failed check of its own.
 
 Not its own: a job GitHub never started, a run a later one of the same
 workflow replaced, the `all-checks` commit status, which fails whenever any
@@ -65,6 +65,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_checks_aggregate import CONTEXT as AGGREGATE_CONTEXT  # noqa: E402
 from fleet_gate_reader import (  # noqa: E402
     CLAIM_PREFIXES,
@@ -345,24 +346,13 @@ def route_marker(evidence):
     return "<!-- fleet-checks-red %s -->" % entry.replace("--", "-\\u002d")
 
 
-def from_fleet(row):
-    """Whether the engine repo's owner is behind a REST comment, directly or
-    through a GitHub App they own. Each host posts as its own App, so the App is
-    recognized by its owner, not by this host's configured id. A person posting
-    through an App is judged by their own account."""
-    author = row.get("user") or {}
-    if author.get("type") == "Bot":
-        author = (row.get("performed_via_github_app") or {}).get("owner") or {}
-    return author.get("login") == ENGINE_SLUG.split("/")[0]
-
-
 def routed_heads(comments):
     """The ledger entries the fleet posted with `route_marker`, oldest first,
     each with the time its comment was posted as `at`. Only a marker that opens
     its comment counts, so a quoted one does not."""
     entries = []
     for row in comments or ():
-        if not from_fleet(row):
+        if not fleet_trust.from_fleet(row):
             continue
         match = _ROUTE_RE.match(str(row.get("body") or ""))
         if not match:
@@ -436,7 +426,8 @@ def inherited_marker(sig):
 
 
 def inherited_reported(comments, marker):
-    return any(from_fleet(row) and marker in str(row.get("body") or "") for row in comments)
+    return any(fleet_trust.from_fleet(row) and marker in str(row.get("body") or "")
+               for row in comments)
 
 
 def decide(record, live, events_reader, comments_reader, gates_reader, master_red,

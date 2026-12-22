@@ -260,7 +260,8 @@ def _trackers(workflow: str) -> list[dict]:
     marker = _workflow_marker(workflow)
     return [
         issue for issue in _rest_list(endpoint)
-        if "pull_request" not in issue and marker in str(issue.get("body") or "")
+        if "pull_request" not in issue and fleet_trust.opened_by_fleet(issue)
+        and marker in str(issue.get("body") or "")
     ]
 
 
@@ -274,7 +275,7 @@ def _events(issue: dict, comments: list[dict]) -> list[tuple[int, str]]:
     events = []
     texts = [str(issue.get("body") or "")]
     texts.extend(str(comment.get("body") or "") for comment in comments
-                 if not fleet_trust.rest_outside(comment))
+                 if fleet_trust.from_fleet(comment))
     for text in texts:
         events.extend((int(run_id), conclusion)
                       for run_id, conclusion in RUN_MARKER_RE.findall(text))

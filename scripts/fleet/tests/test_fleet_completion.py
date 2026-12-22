@@ -20,7 +20,9 @@ TIMELINE_UNSET = object()
 
 
 def comment(body, created="2026-09-06T18:00:00Z"):
-    return {"created_at": created, "body": body}
+    """A REST comment row as a pane posts it, under the owner's login."""
+    return {"created_at": created, "body": body,
+            "user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
 
 
 def event(kind, created="2026-09-06T18:00:00Z", **fields):
@@ -55,14 +57,9 @@ class DeclineGrammar(unittest.TestCase):
                                        "2026-09-06T16:00:00Z")],
                               HOST_AGENT, DISPATCHED))
 
-    def test_camel_case_created_at_and_unparseable_stamps(self):
-        self.assertEqual(
-            fc.declined_since([{"createdAt": "2026-09-06T18:00:00Z",
-                                "body": "declined: a/b @mac-pool-3 ok"}],
-                              HOST_AGENT, DISPATCHED),
-            "ok")
+    def test_an_unparseable_stamp_does_not_count(self):
         self.assertIsNone(
-            fc.declined_since([{"createdAt": "garbage", "body": "declined: a/b @mac-pool-3 ok"}],
+            fc.declined_since([comment("declined: a/b @mac-pool-3 ok", "garbage")],
                               HOST_AGENT, DISPATCHED))
 
 
@@ -268,34 +265,49 @@ class Cli(unittest.TestCase):
                          "finished")
 
 
-def outside(body, created="2026-09-06T18:00:00Z"):
-    """A REST comment row from an account with no standing in the repository."""
-    return {"created_at": created, "body": body,
-            "user": {"login": "someone-else", "type": "User"},
-            "author_association": "NONE"}
+class MarkerAuthors(unittest.TestCase):
+    """A marker counts only from the fleet's own accounts."""
 
-
-class OutsideAccounts(unittest.TestCase):
     DECLINE = "declined: worker/opus @mac-pool-3 not today"
+    SIGNOFF = "Merger: resolved. " + fc.MERGER_SIGNOFF
 
-    def test_a_decline_line_from_an_outside_account_is_not_a_decline(self):
-        self.assertIsNone(fc.declined_since([outside(self.DECLINE)], HOST_AGENT, DISPATCHED))
+    @staticmethod
+    def app(login, owner):
+        return {"user": {"login": login, "type": "Bot"}, "author_association": "CONTRIBUTOR",
+                "performed_via_github_app": {"owner": {"login": owner}}}
 
-    def test_the_same_line_from_the_owner_or_a_bot_is(self):
-        owner = dict(outside(self.DECLINE), author_association="OWNER")
-        bot = dict(outside(self.DECLINE), user={"login": "fleet-app[bot]", "type": "Bot"})
-        for row in (owner, bot):
-            self.assertEqual(fc.declined_since([row], HOST_AGENT, DISPATCHED), "not today")
+    def rows(self, body):
+        def person(association):
+            return dict(comment(body), user={"login": "someone-else", "type": "User"},
+                        author_association=association)
 
-    def test_a_merger_signoff_from_an_outside_account_finishes_nothing(self):
-        body = "Merger: resolved. " + fc.MERGER_SIGNOFF
-        ours = dict(outside(body), author_association="OWNER")
-        self.assertEqual(
-            fc.assess_merge([], [outside(body)], HOST_AGENT, DISPATCHED, mergeable=False)[0],
-            fc.VERDICT_ABANDONED)
-        self.assertEqual(
-            fc.assess_merge([], [ours], HOST_AGENT, DISPATCHED, mergeable=False)[0],
-            fc.VERDICT_FINISHED)
+        ours = [comment(body), dict(comment(body), **self.app("fleet-mac[bot]", "jakildev"))]
+        others = [person("NONE"), person("MEMBER"), person("COLLABORATOR"),
+                  dict(comment(body), **self.app("github-actions[bot]", "github")),
+                  {"created_at": "2026-09-06T18:00:00Z", "body": body},
+                  dict(comment(body), user=None)]
+        return ours, others
+
+    def test_only_the_fleet_declines(self):
+        ours, others = self.rows(self.DECLINE)
+        for row in ours:
+            with self.subTest(user=row["user"]):
+                self.assertEqual(fc.declined_since([row], HOST_AGENT, DISPATCHED), "not today")
+        for row in others:
+            with self.subTest(row=row):
+                self.assertIsNone(fc.declined_since([row], HOST_AGENT, DISPATCHED))
+
+    def test_only_the_fleets_merger_signoff_finishes(self):
+        def verdict(row):
+            return fc.assess_merge([], [row], HOST_AGENT, DISPATCHED, mergeable=False)[0]
+
+        ours, others = self.rows(self.SIGNOFF)
+        for row in ours:
+            with self.subTest(user=row["user"]):
+                self.assertEqual(verdict(row), fc.VERDICT_FINISHED)
+        for row in others:
+            with self.subTest(row=row):
+                self.assertEqual(verdict(row), fc.VERDICT_ABANDONED)
 
 
 if __name__ == "__main__":

@@ -74,19 +74,18 @@ DECLINE_RE = re.compile(
 
 
 def fleet_comments(comments):
-    """`comments` minus each REST row GitHub marks as an outside account's. A
-    `declined:` line or a merger signoff is the fleet's word only when the
-    fleet wrote it."""
-    return [comment for comment in comments or []
-            if not fleet_trust.rest_outside(comment)]
+    """The REST comment rows the fleet wrote. A `declined:` line or a merger
+    signoff from any other account, a collaborator's included, is not the
+    iteration's record."""
+    return [comment for comment in comments or [] if fleet_trust.from_fleet(comment)]
 
 
 def declined_since(comments, host_agent, since_epoch):
     """The reason of a `declined:` comment from `@<host_agent>` created at or
-    after `since_epoch`, else None. Comments are `{createdAt|created_at, body}`
-    records (either GitHub spelling)."""
+    after `since_epoch`, else None. Comments are REST rows: the author fields
+    decide whether one counts."""
     for comment in fleet_comments(comments):
-        created = comment.get("createdAt") or comment.get("created_at") or ""
+        created = comment.get("created_at") or ""
         if (parse_generated_at(created) or 0) < since_epoch:
             continue
         match = DECLINE_RE.search(strip_code_spans(comment.get("body") or ""))
@@ -155,7 +154,7 @@ def assess_merge(labels, comments, host_agent, since_epoch, updated_at="",
     if merged or (state or "open") != "open":
         return VERDICT_FINISHED, "PR closed or merged"
     for comment in fleet_comments(comments):
-        created = comment.get("createdAt") or comment.get("created_at") or ""
+        created = comment.get("created_at") or ""
         if ((parse_generated_at(created) or 0) >= since_epoch
                 and MERGER_SIGNOFF in (comment.get("body") or "")):
             return VERDICT_FINISHED, "merger commented this iteration"
@@ -222,7 +221,7 @@ def main(argv):
                    help="the REST issue object (labels + updated_at), "
                         "or a JSON array of labels")
     a.add_argument("--comments-json", required=True,
-                   help="a JSON array of {created_at|createdAt, body}")
+                   help="a JSON array of REST comment rows")
     a.add_argument("--timeline-json", default=None,
                    help="the paginated REST issue timeline, or JSON null when unavailable")
     a.add_argument("--prs-json", default=None,

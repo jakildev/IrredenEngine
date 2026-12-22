@@ -237,6 +237,7 @@ import fleet_checks_red  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_perf_capture import LABEL as PERF_CAPTURE_LABEL  # noqa: E402
 
 SHORT = {"jakildev/IrredenEngine": "engine", "jakildev/irreden": "game"}
@@ -716,7 +717,7 @@ for repo, prs, issues, reader in repos:
                     f"repos/{reader.slug}/issues/{issue['number']}/comments"
                 )
                 events = MASTER_RED_RUN_RE.findall(str(issue.get("body") or ""))
-                for comment in comments:
+                for comment in filter(fleet_trust.from_fleet, comments):
                     events.extend(MASTER_RED_RUN_RE.findall(str(comment.get("body") or "")))
                 event = (f"{events[-1][1]} run {events[-1][0]}" if events
                          else "unreadable: no lane event marker")
