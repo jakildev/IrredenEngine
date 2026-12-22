@@ -16,6 +16,9 @@ This harness locks in the behavior:
   - Merge-ready churn does not: an approved MERGEABLE PR appearing, or
     leaving the list when the human merges it, is not merger work and
     must never arm the lane.
+  - Where the auto-merge lane takes every approved PR of a repo, a PR it
+    can merge is merger work: its appearance and its merge both flip the
+    hash, and the lane's own account and label rules decide the row.
   - Skip-labels (wip, blocker, etc.) drop a PR from the projection
     entirely so the merger isn't woken to find nothing to do.
   - A pending cross-host smoke label never hides a conflict: the human
@@ -26,8 +29,10 @@ This harness locks in the behavior:
 """
 import importlib.machinery
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SCRIPT = Path(__file__).parent.parent / "fleet-state-scout"
 _loader = importlib.machinery.SourceFileLoader("fleet_state_scout", str(_SCRIPT))
@@ -309,6 +314,146 @@ class MergeReadyChurnDoesNotArm(unittest.TestCase):
         out = slice_merger(_state([_pr(101, labels=["fleet:approved"])]))
         self.assertEqual([pr["number"] for pr in out["prs"]], [101])
         self.assertEqual(out["merger_candidates"], [])
+
+
+LANE = {"engine": {"authors": ["owner"], "smoke_waits": False}}
+
+
+def _lane_state(prs, lane=None, game_prs=()):
+    state = _state_eng_game(prs, list(game_prs))
+    state["automerge_lane"] = LANE if lane is None else lane
+    return state
+
+
+def _ready(num, **over):
+    fork = over.pop("isCrossRepository", False)
+    fields = {"labels": ["fleet:approved"], "author": "owner", "checks": "green"}
+    fields.update(over)
+    pr = _pr(num, **fields)
+    if fork is not None:
+        pr["isCrossRepository"] = fork
+    return pr
+
+
+def _signals(state):
+    return {(row["repo"], row["pr"]): row["signal"] for row in project_merger(state)}
+
+
+class AutoMergeLaneWake(unittest.TestCase):
+    """A PR the auto-merge lane takes is tier-0 work; the lane merges one a
+    run, so the merge that removes a row must wake the next."""
+
+    def test_a_pr_the_lane_takes_is_a_row(self):
+        self.assertEqual(project_merger(_lane_state([_ready(1)])),
+                         [{"repo": "engine", "pr": 1, "signal": "auto-merge"}])
+
+    def test_appearing_and_merging_both_flip_the_hash(self):
+        none, one, two = (_lane_state(prs) for prs in
+                          ([], [_ready(1)], [_ready(1), _ready(2)]))
+        self.assertNotEqual(_hash(none), _hash(one))
+        self.assertNotEqual(_hash(one), _hash(two))
+
+    def test_without_the_lane_the_same_pr_arms_nothing(self):
+        for state in (_state([_ready(1)]), _lane_state([_ready(1)], lane={}),
+                      _lane_state([_ready(1)], lane={"game": LANE["engine"]})):
+            self.assertEqual(project_merger(state), [])
+
+    def test_only_the_served_repo_wakes(self):
+        state = _lane_state([_ready(1)], game_prs=[_ready(2)])
+        self.assertEqual(_signals(state), {("engine", 1): "auto-merge"})
+
+    def test_another_account_or_an_unread_author_is_not_a_row(self):
+        for author in ("stranger", "", None):
+            with self.subTest(author=author):
+                self.assertEqual(project_merger(_lane_state([_ready(1, author=author)])), [])
+        self.assertEqual(_signals(_lane_state([_ready(1, author="OWNER")])),
+                         {("engine", 1): "auto-merge"})
+
+    def test_a_lane_account_fork_or_an_unread_fork_field_is_not_a_row(self):
+        for fork in (True, None):
+            with self.subTest(isCrossRepository=fork):
+                pr = _ready(1, isCrossRepository=fork)
+                self.assertEqual(project_merger(_lane_state([pr])), [])
+                self.assertFalse(_mod._automerge_takes(LANE["engine"], pr, set(pr["labels"])))
+
+    def test_the_pr_list_requests_the_fork_field(self):
+        self.assertIn("isCrossRepository", _mod._PR_LIST_FIELDS.split(","))
+
+    def test_a_label_the_lane_refuses_is_not_a_row(self):
+        for label in ("human:hold", "fleet:has-nits", "fleet:auto-merged", "fleet:changes-made",
+                      "fleet:merger-cooldown", "fleet:claim-pool-1", "fleet:needs-opus-recheck"):
+            with self.subTest(label=label):
+                pr = _ready(1, labels=["fleet:approved", label])
+                self.assertEqual(project_merger(_lane_state([pr])), [])
+        self.assertEqual(project_merger(_lane_state([_ready(1, labels=[])])), [])
+
+    def test_smoke_debt_follows_the_lanes_policy(self):
+        pr = _ready(1, labels=["fleet:approved", "fleet:needs-windows-smoke"])
+        self.assertEqual(_signals(_lane_state([pr])), {("engine", 1): "auto-merge"})
+        waits = {"engine": {"authors": ["owner"], "smoke_waits": True}}
+        self.assertEqual(project_merger(_lane_state([pr], lane=waits)), [])
+
+    def test_only_a_green_mergeable_master_head_wakes(self):
+        for over in ({"checks": None}, {"mergeable": "UNKNOWN"}, {"base": "claude/parent"}):
+            with self.subTest(over=over):
+                signals = _signals(_lane_state([_ready(1, **over)]))
+                self.assertNotIn("auto-merge", signals.values())
+        draft = _ready(1)
+        draft["isDraft"] = True
+        self.assertEqual(project_merger(_lane_state([draft])), [])
+
+    def test_other_tier_zero_work_keeps_its_own_signal(self):
+        state = _lane_state([_ready(1, checks="unread"), _ready(2, checks="red"),
+                             _ready(3, mergeable="CONFLICTING")])
+        self.assertEqual(_signals(state), {("engine", 1): "stranded-workflow-repair",
+                                           ("engine", 2): "stale-check-refresh",
+                                           ("engine", 3): "needs-resolve"})
+
+    def test_the_row_predicate_needs_a_lane(self):
+        pr = _ready(1)
+        labels = set(pr["labels"])
+        self.assertTrue(_mod._automerge_takes(LANE["engine"], pr, labels))
+        for lane in (None, {}):
+            self.assertFalse(_mod._automerge_takes(lane, pr, labels))
+
+    def test_checks_turning_green_hands_the_row_to_the_lane(self):
+        running, green = (_lane_state([_ready(1, checks=c)]) for c in ("unread", "green"))
+        self.assertNotEqual(_hash(running), _hash(green))
+
+
+class AutoMergeLaneReading(unittest.TestCase):
+    """The lane's enablement as the projection reads it from the host conf."""
+
+    def read(self, conf, kill=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf_path, kill_path = Path(tmp) / "fleet-up.conf", Path(tmp) / "automerge.off"
+            if conf is not None:
+                conf_path.write_text(conf, encoding="utf-8")
+            if kill:
+                kill_path.touch()
+            with mock.patch.object(_mod, "AUTOMERGE_CONF", conf_path), \
+                    mock.patch.object(_mod, "AUTOMERGE_KILL_SWITCH", kill_path):
+                return _mod._automerge_lane()
+
+    def test_all_class_serves_the_enabled_repos_for_the_owner(self):
+        self.assertEqual(self.read("FLEET_AUTOMERGE_CLASSES=all\n"),
+                         {"engine": {"authors": ["jakildev"], "smoke_waits": False}})
+        both = self.read('FLEET_AUTOMERGE_CLASSES="all"\nFLEET_AUTOMERGE_REPOS="engine game"\n'
+                         'FLEET_AUTOMERGE_AUTHORS="app/fleet-app Lead"\n'
+                         "FLEET_AUTOMERGE_SMOKE_DEBT=wait\n")
+        self.assertEqual(both, {repo: {"authors": ["app/fleet-app", "lead"], "smoke_waits": True}
+                                for repo in ("engine", "game")})
+
+    def test_nothing_is_served_when_the_lane_cannot_take_every_pr(self):
+        for conf in (None, "", "FLEET_AUTOMERGE_CLASSES=rebless\n",
+                     'FLEET_AUTOMERGE_CLASSES="rebless docs"\n',
+                     "FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_HOLD_SECS=soon\n",
+                     "FLEET_AUTOMERGE_CLASSES=everything\n"):
+            with self.subTest(conf=conf):
+                self.assertEqual(self.read(conf), {})
+
+    def test_the_kill_switch_stops_the_wake(self):
+        self.assertEqual(self.read("FLEET_AUTOMERGE_CLASSES=all\n", kill=True), {})
 
 
 class SkipLabelsRemovedFromProjection(unittest.TestCase):

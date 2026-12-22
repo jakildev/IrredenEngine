@@ -36,8 +36,8 @@ sessions alike. This file is the overview; each mechanism has one owner:
 ### Who merges
 
 The human merges, and so does `fleet-automerge`, the merger ladder's first
-rung, for an approved, all-green, master-based PR whose every file is in a
-class enabled in `fleet-up.conf` (default none), in an enabled repo (default engine): [`docs/design/auto-merge-lane.md`](../design/auto-merge-lane.md).
+rung, for an approved, all-green, master-based PR a lane account opened (default the repo owner; never a fork), in a
+class enabled in `fleet-up.conf` (default none; `all` is every path), in an enabled repo (default engine): [`docs/design/auto-merge-lane.md`](../design/auto-merge-lane.md).
 `fleet-rebase` only rebases and re-arms the LLM merger pass; no LLM role merges; roles read the lane's partition with `fleet-merge-preview`. Branch protection requires only the lint contexts, so reconcile R12 takes `fleet:approved` off a master-based PR whose head fails a check of its own: `fleet:needs-fix` the first time, `fleet:needs-human` on a later head; a stack child keeps it ([`fleet:checks-red`](fleet-labels-reference.md)).
 
 ### Claims

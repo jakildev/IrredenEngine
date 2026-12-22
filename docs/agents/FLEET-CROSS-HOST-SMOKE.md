@@ -89,6 +89,10 @@ onto the merged PR, and the debt is repaid later by the smoke lane or
   host-only verification child.
 - `fleet-decisions` lists the label on an approved PR as a note, not a
   hold.
+- The auto-merge lane merges through the label too. A host that sets
+  `FLEET_AUTOMERGE_SMOKE_DEBT=wait` has its lane leave such a PR alone until
+  the label clears; the human's own merge is never held
+  ([`auto-merge-lane.md`](../design/auto-merge-lane.md)).
 - An epic's close-out criterion of the form "every render child carries
   `fleet:verified-<host>` for both backends" is discharged on what the
   fleet executes today (CI parity arms, perf-gate's Mesa GLSL compile, the

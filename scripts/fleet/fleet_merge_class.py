@@ -1,19 +1,28 @@
 """Pure decision core for the tier-0 auto-merge lane.
 
-Three functions carry the whole merge-authority contract, each a pure function
+These functions carry the whole merge-authority contract, each a pure function
 of its inputs so the hermetic suite pins every arm:
 
-- `classify_paths` maps a PR's complete changed-file set to a path class
-  (`auto:rebless`, `auto:docs`, `auto:mixed`, `human`); `grant` says whether
-  that class is enabled by the human-owned configuration.
+- `classify_paths` maps a PR's complete changed-file set to the narrowest path
+  class that holds it (`auto:rebless`, `auto:docs`, `auto:mixed`, `auto:all`;
+  `human` for an empty set); `grant` says whether that class is enabled by the
+  human-owned configuration.
+- `author_block_reason` admits only a PR opened by a lane account from a
+  branch of the repository itself. The repository is public: a pull request
+  from anyone else, or from a fork, is never the lane's to merge.
 - `label_block_reason` is the one canonical label predicate: `fleet:approved`
   is required, and every label the merger ladder parks on (plus the lane's own
-  additions) refuses. `covers` lets a drift test prove it stays a superset of
-  the scout's and `fleet-rebase`'s park sets.
+  additions) refuses. Smoke debt refuses only where the configuration says
+  the lane waits for it. `covers` lets a drift test prove the predicate stays
+  a superset of the scout's and `fleet-rebase`'s park sets.
+- `master_red_block_reason` holds the lane while a red-master tracker is open,
+  for every PR except one that closes it (`closing_numbers` reads which).
 - `read_enablement` parses `~/.fleet/fleet-up.conf` for the enabled classes,
-  the repos the lane may merge in, and the hold window. It is the only
-  enablement input: no CLI flag and no environment variable can turn a class
-  or a repo on, and anything malformed means an empty enabled set.
+  the repos the lane may merge in, the lane accounts, the smoke-debt policy,
+  and the hold window. It
+  is the only enablement input: no CLI flag and no environment variable can
+  turn a class or a repo on, and anything malformed means an empty enabled set.
+- `summarize_paths` is what a merge touched, for the ledger and the digest.
 
 `profile_class` is the historical eight-row profile from the lane's design
 issue; it exists for the checked-in fixture and never grants a merge.
@@ -23,16 +32,30 @@ import os
 import re
 from dataclasses import dataclass, field
 
-KNOWN_CLASSES = ("rebless", "docs")
+ALL_CLASS = "all"
+KNOWN_CLASSES = ("rebless", "docs", ALL_CLASS)
 KNOWN_REPOS = ("engine", "game")
 DEFAULT_REPOS = frozenset({"engine"})
 REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
+MASTER_RED_LABEL = "fleet:master-red"
+SMOKE_DEBT_POLICIES = ("merge", "wait")
 
 _REFERENCES_RE = re.compile(r"(?:^|/)test/references/")
 _SCREENSHOTS_PREFIX = "docs/pr-screenshots/"
 _DOCS_EXCLUDED_PREFIXES = (".claude/", "docs/design/objectives/", "docs/agents/")
 _DOCS_EXCLUDED_BASENAME = "CLAUDE.md"
+_SMOKE_DEBT_RE = re.compile(r"fleet:needs-[a-z0-9]+-smoke")
+# A bare account, a `name[bot]` actor, or gh's `app/<slug>` spelling of an App.
+_LOGIN_RE = re.compile(r"(?:app/)?[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?")
+
+# The trees a digest reader scans an auto-merge for: the fleet's own tooling,
+# checks and instructions, and any agent-instruction file.
+_CONTROL_PREFIXES = (".claude/", ".github/", "scripts/fleet/", "docs/agents/",
+                     "docs/design/objectives/")
+_INSTRUCTION_BASENAMES = ("CLAUDE.md", "AGENTS.md")
+_TWO_SEGMENT_AREAS = ("engine", "creations", "docs", "scripts")
+MAX_AREAS = 4
 
 # Exact labels that refuse a grant. The first group mirrors
 # fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS, the second
@@ -107,7 +130,7 @@ def is_docs_path(path):
 
 @dataclass(frozen=True)
 class Verdict:
-    kind: str                 # auto:rebless | auto:docs | auto:mixed | human
+    kind: str                 # auto:rebless | auto:docs | auto:mixed | auto:all | human
     reason: str
     classes: frozenset = field(default_factory=frozenset)  # the classes the set draws on
 
@@ -117,7 +140,9 @@ class Verdict:
 
 
 def classify_paths(paths):
-    """The path class of a complete changed-file set."""
+    """The narrowest path class that holds a complete changed-file set. `all`
+    holds any path, so one path outside rebless and docs makes the set
+    `auto:all`; an empty set belongs to no class."""
     paths = list(paths)
     if not paths:
         return Verdict("human", "no changed files")
@@ -128,7 +153,8 @@ def classify_paths(paths):
         elif is_docs_path(path):
             used.add("docs")
         else:
-            return Verdict("human", f"{path} is outside every auto class")
+            return Verdict("auto:all", f"{path} is outside the rebless and docs classes",
+                           frozenset({ALL_CLASS}))
     if used == {"rebless"}:
         return Verdict("auto:rebless", f"{len(paths)} reference/screenshot file(s)",
                        frozenset(used))
@@ -139,17 +165,94 @@ def classify_paths(paths):
 
 
 def grant(verdict, enabled):
-    """(eligible, reason): an auto verdict is a grant only when every class it
-    draws on is in the enabled set."""
+    """(eligible, reason): an auto verdict is a grant when `all` is enabled or
+    every class it draws on is."""
     enabled = frozenset(enabled)
     if not verdict.is_auto:
         return False, verdict.reason
+    if ALL_CLASS in enabled:
+        return True, verdict.kind
     missing = sorted(verdict.classes - enabled)
     if missing:
         if not enabled:
             return False, f"{verdict.kind}: lane disabled (no class enabled)"
+        if verdict.classes == {ALL_CLASS}:
+            return False, f"{verdict.reason}; class all not enabled"
         return False, f"{verdict.kind}: class {','.join(missing)} not enabled"
     return True, verdict.kind
+
+
+def path_area(path):
+    parts = path.split("/")
+    if len(parts) == 1:
+        return "(root)"
+    if parts[0] in _TWO_SEGMENT_AREAS and len(parts) > 2:
+        return "/".join(parts[:2])
+    return parts[0]
+
+
+def summarize_paths(paths):
+    """What a change touched: its file count, its areas by file count (largest
+    first, at most MAX_AREAS) and the flags `fleet-control` and
+    `instructions`."""
+    paths = list(paths)
+    counts = {}
+    for path in paths:
+        area = path_area(path)
+        counts[area] = counts.get(area, 0) + 1
+    areas = [area for area, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    flags = []
+    if any(path.startswith(_CONTROL_PREFIXES) for path in paths):
+        flags.append("fleet-control")
+    if any(os.path.basename(path) in _INSTRUCTION_BASENAMES for path in paths):
+        flags.append("instructions")
+    return {"files": len(paths), "areas": areas[:MAX_AREAS], "flags": flags}
+
+
+def lane_authors(enablement, slug):
+    """The accounts whose pull requests and reviews the lane accepts in `slug`:
+    FLEET_AUTOMERGE_AUTHORS, else the repository's owner."""
+    return enablement.authors or frozenset({slug.split("/", 1)[0].lower()})
+
+
+def author_block_reason(login, cross_repository, authors):
+    """None when a lane account opened the PR from a branch of the repository
+    itself. Logins compare case-insensitively; an unreadable field refuses."""
+    if not login:
+        return "PR author unreadable"
+    if str(login).lower() not in authors:
+        return f"opened by {login}, not a lane account (FLEET_AUTOMERGE_AUTHORS)"
+    if cross_repository is not False:
+        return "head branch is in a fork"
+    return None
+
+
+def closing_numbers(pr, slug):
+    """The issues of `slug` a PR record's `closingIssuesReferences` closes on
+    merge; a reference into another repository is not one of them."""
+    numbers = set()
+    for ref in pr.get("closingIssuesReferences") or []:
+        if not isinstance(ref, dict) or not isinstance(ref.get("number"), int):
+            continue
+        repo = ref.get("repository") or {}
+        owner = (repo.get("owner") or {}).get("login")
+        if owner and repo.get("name") and f"{owner}/{repo['name']}".lower() != slug.lower():
+            continue
+        numbers.add(ref["number"])
+    return numbers
+
+
+def master_red_block_reason(open_trackers, closes):
+    """None when no red-master tracker is open or the PR closes one of them."""
+    trackers = sorted(set(open_trackers))
+    if not trackers or set(closes) & set(trackers):
+        return None
+    return (f"master is red ({', '.join(f'#{n}' for n in trackers)}): "
+            "only a PR that closes it merges")
+
+
+def is_smoke_debt(label):
+    return bool(_SMOKE_DEBT_RE.fullmatch(label))
 
 
 _PROFILE_TEST_RE = re.compile(r"^(?:test/|creations/demos/[^/]+/test/|scripts/(?:[^/]+/)*tests/)")
@@ -189,8 +292,10 @@ def covers(label):
     return label in BLOCKING_EXACT or label.startswith(BLOCKING_PREFIXES)
 
 
-def label_block_reason(labels):
-    """None when the label set admits a grant, else the first refusing reason."""
+def label_block_reason(labels, smoke_waits=False):
+    """None when the label set admits a grant, else the first refusing reason.
+    A `fleet:needs-<host>-smoke` label is debt that rides onto the merged PR
+    unless `smoke_waits`, the lane's opt-in to leave such a PR alone."""
     names = [str(x) for x in labels]
     if REQUIRED_LABEL not in names:
         return f"missing {REQUIRED_LABEL}"
@@ -201,6 +306,8 @@ def label_block_reason(labels):
             return f"blocked by label {name}"
         if name.startswith(BLOCKING_PREFIXES):
             return f"blocked by label {name}"
+        if smoke_waits and is_smoke_debt(name):
+            return f"smoke still owed ({name}; FLEET_AUTOMERGE_SMOKE_DEBT=wait)"
     return None
 
 
@@ -210,6 +317,8 @@ class Enablement:
     hold_secs: int
     problems: tuple
     repos: frozenset = frozenset()  # repo keys (engine | game) the lane may merge in
+    authors: frozenset = frozenset()  # lower-cased lane accounts; empty = the repo owner
+    smoke_waits: bool = False       # the lane leaves a PR alone while smoke is owed
 
     @property
     def enabled(self):
@@ -247,11 +356,25 @@ def _tokens(values, name, noun, known, problems):
     return tokens
 
 
+def _logins(values, name, problems):
+    raw = values.get(name, "")
+    if raw is None:
+        problems.append(f"{name} is malformed (not one quoted or bare word)")
+        return set()
+    tokens = {t for t in re.split(r"[,\s]+", raw) if t}
+    for token in sorted(t for t in tokens if not _LOGIN_RE.fullmatch(t)):
+        problems.append(f"{name} names {token!r}, which is not an account login")
+    return {t.lower() for t in tokens}
+
+
 def read_enablement(conf_path):
     """The lane's configuration from the daemon's conf file alone. A missing,
-    unreadable or malformed file enables nothing; a malformed hold or repo
-    list also enables nothing, because the knobs are read as one contract.
-    `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo alone."""
+    unreadable or malformed file enables nothing; a malformed hold, repo list
+    or account list also enables nothing, because the knobs are read as one
+    contract. `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo
+    alone; `FLEET_AUTOMERGE_AUTHORS` unset or empty means each repository's
+    owner (`lane_authors`); `FLEET_AUTOMERGE_SMOKE_DEBT` is `merge` (the
+    default: smoke debt never holds a merge) or `wait`."""
     problems = []
     try:
         with open(conf_path, encoding="utf-8") as f:
@@ -260,6 +383,12 @@ def read_enablement(conf_path):
         return Enablement(frozenset(), 0, (f"conf unreadable: {exc.strerror or exc}",))
     classes = _tokens(values, "FLEET_AUTOMERGE_CLASSES", "class", KNOWN_CLASSES, problems)
     repos = _tokens(values, "FLEET_AUTOMERGE_REPOS", "repo", KNOWN_REPOS, problems)
+    authors = _logins(values, "FLEET_AUTOMERGE_AUTHORS", problems)
+    smoke_raw = values.get("FLEET_AUTOMERGE_SMOKE_DEBT", "")
+    if smoke_raw is None:
+        problems.append("FLEET_AUTOMERGE_SMOKE_DEBT is malformed (not one quoted or bare word)")
+    elif smoke_raw not in ("", *SMOKE_DEBT_POLICIES):
+        problems.append(f"FLEET_AUTOMERGE_SMOKE_DEBT is not merge or wait: {smoke_raw!r}")
     hold_raw = values.get("FLEET_AUTOMERGE_HOLD_SECS", "0")
     hold_raw = "0" if hold_raw == "" else hold_raw
     hold = 0
@@ -271,4 +400,5 @@ def read_enablement(conf_path):
         problems.append(f"FLEET_AUTOMERGE_HOLD_SECS is not a non-negative integer: {hold_raw!r}")
     if problems:
         return Enablement(frozenset(), 0, tuple(problems))
-    return Enablement(frozenset(classes), hold, (), frozenset(repos) or DEFAULT_REPOS)
+    return Enablement(frozenset(classes), hold, (), frozenset(repos) or DEFAULT_REPOS,
+                      frozenset(authors), smoke_raw == "wait")

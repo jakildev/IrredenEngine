@@ -2,7 +2,8 @@
 # fleet-decisions — everything currently waiting on the human, in one read.
 #
 # Consolidates the fleet's human-pull surfaces into a single decision-first
-# report: the merge queue (verdict labels + CI holds; smoke debt as notes), parked decisions
+# report: the merge queue (verdict labels + CI holds; smoke debt as notes), pull
+# requests from outside the lane accounts, parked decisions
 # (fleet:needs-human, fleet:gated, fleet:design-blocked, fleet:steward-proposal,
 # fleet:state-drift), backlog cues
 # (fleet:coding-improvement, untriaged issues), and unread feedback-channel
@@ -80,6 +81,15 @@
 # of a hold. A red stack child keeps its approval and stays held; its first hold
 # names the parent PR it waits on.
 #
+# Where the auto-merge lane serves a repo (docs/design/auto-merge-lane.md), each
+# approved PR carries what the lane does with it. One the lane takes as soon as
+# its checks are green is listed under "auto-merging" and is not counted as
+# waiting; one it leaves alone names the reason. The reading uses the lane's
+# own account and label predicates over this digest's PR list, so it never
+# reads paths, reviews or the hold window: the lane's own partition is
+# `fleet-merge-preview`. A PR opened by any other account, or from a fork, is
+# listed apart whatever its labels: no fleet lane merges it.
+#
 # Read-only on GitHub: changes no labels. The only state it writes is its own
 # seen markers, so each line of a host-local log renders in exactly one digest:
 # ~/.fleet/triage/.decisions-seen for the fleet:agent-approved stamps in
@@ -145,7 +155,7 @@ for repo in "${REPOS[@]}"; do
     prs_f="$workdir/$idx-prs.json"
     issues_f="$workdir/$idx-issues.json"
     if gh pr list --repo "$repo" --state open \
-            --json number,title,labels,url,headRefOid,mergeable,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft --limit 200 > "$prs_f" 2>/dev/null \
+            --json number,title,labels,url,headRefOid,mergeable,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft,author,isCrossRepository,closingIssuesReferences --limit 200 > "$prs_f" 2>/dev/null \
         && gh issue list --repo "$repo" --state open \
             --json number,title,labels,url,body,createdAt,updatedAt --limit 200 > "$issues_f" 2>/dev/null; then
         # Only the repo slug and artifact index go in the manifest — never a
@@ -550,6 +560,42 @@ def names(item):
 
 
 merge_queue = []   # (repo, item, has_nits, holds, notes, wip_title_mismatch)
+auto_merging = []  # same row shape: approved PRs the auto-merge lane takes
+outside_prs = []   # (repo, pr, login, from_fork)
+
+lane = fleet_merge_class.read_enablement(os.path.join(os.environ["FLEET_HOME"], "fleet-up.conf"))
+lane_stopped = os.path.exists(os.path.join(os.environ["FLEET_HOME"], "automerge.off"))
+
+
+def pr_login(pr):
+    author = pr.get("author")
+    return str(author.get("login") or "") if isinstance(author, dict) else ""
+
+
+def lane_reading(repo, slug, pr, labels, red_trackers):
+    """(note, takes): what the auto-merge lane does with an approved PR in a
+    repo it serves. `takes` is True only when nothing this digest can read
+    stands between the PR and the lane."""
+    if not lane.enabled or lane_stopped or repo not in lane.repos:
+        return None, False
+    reason = (fleet_merge_class.author_block_reason(
+                  pr_login(pr), pr.get("isCrossRepository"),
+                  fleet_merge_class.lane_authors(lane, slug))
+              or fleet_merge_class.label_block_reason(labels, lane.smoke_waits))
+    if reason is None and pr.get("isDraft"):
+        reason = "draft"
+    if reason is None and pr.get("baseRefName") != "master":
+        reason = f"base {pr.get('baseRefName')} (it waits for the retarget to master)"
+    if reason:
+        return f"the auto-merge lane leaves this to you: {reason}", False
+    if fleet_merge_class.master_red_block_reason(
+            red_trackers, fleet_merge_class.closing_numbers(pr, slug)):
+        numbers = ", ".join(f"#{n}" for n in sorted(red_trackers))
+        return (f"the auto-merge lane is paused while master is red ({numbers}); "
+                "a PR that closes it still merges"), False
+    if fleet_merge_class.ALL_CLASS not in lane.classes:
+        return None, False
+    return "the auto-merge lane merges this once every check on the head is green", True
 decisions = []     # (repo, kind, item, tags)
 not_starting = []  # (repo, first created_at, annotation)
 coding_improvements = 0
@@ -589,10 +635,18 @@ def capture_age(reader, kind, item):
 
 for repo, prs, issues, reader in repos:
     queued = needs_plan = 0
-    approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip)
+    approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip, takes)
+    red_trackers = [issue["number"] for issue in issues if "fleet:master-red" in names(issue)]
+    # The repository's owner is never an outside account, whatever the lane's
+    # account list says.
+    known_accounts = (fleet_merge_class.lane_authors(lane, reader.slug)
+                      | {reader.slug.split("/")[0].lower()})
     for pr in prs:
         labels = names(pr)
         tags = [DECISION_TAGS[label] for label in labels if label in DECISION_TAGS]
+        login = pr_login(pr)
+        if login and (login.lower() not in known_accounts or pr.get("isCrossRepository")):
+            outside_prs.append((repo, pr, login, bool(pr.get("isCrossRepository"))))
         if PERF_CAPTURE_LABEL in labels:
             perf_captures.append((repo, "PR", pr, capture_age(reader, "pr", pr),
                                   capture_state("pr", pr["number"])))
@@ -617,9 +671,11 @@ for repo, prs, issues, reader in repos:
                     "replace fleet:approved with fleet:needs-fix"
                 )
             else:
+                lane_note, takes = lane_reading(repo, reader.slug, pr, labels, red_trackers)
                 approved.append((pr, "fleet:has-nits" in labels, gate + unread, notes,
-                                 awaiting, head_not_started, carried, smoke_debt,
-                                 wip_mismatch))
+                                 awaiting, head_not_started, carried,
+                                 smoke_debt + ([lane_note] if lane_note else []),
+                                 wip_mismatch, takes))
         else:
             observe_runs(reader, pr)
         owner_labels = [label for label in labels if label.startswith("fleet:claim-")]
@@ -639,13 +695,16 @@ for repo, prs, issues, reader in repos:
     if first_not_started:
         not_starting.append((repo, *first_not_started))
     for (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt,
-         wip_mismatch) in approved:
+         wip_mismatch, takes) in approved:
         holds = (gate if first_not_started else awaiting + gate)
         # A run that never started, or one the repo cannot start, is what
         # GitHub's UNSTABLE is reporting.
         refused = head_not_started or bool(first_not_started and awaiting)
         holds += merge_box_holds(pr, holds, notes, refused, carried)
-        merge_queue.append((repo, pr, has_nits, holds, list(notes) + smoke_debt, wip_mismatch))
+        row = (repo, pr, has_nits, holds, list(notes) + smoke_debt, wip_mismatch)
+        # A held PR stays in the queue: the lane waits on the same checks, and
+        # a hold that never clears is the human's to read.
+        (auto_merging if takes and not holds else merge_queue).append(row)
     for issue in issues:
         labels = names(issue)
         if PERF_CAPTURE_LABEL in labels:
@@ -828,9 +887,10 @@ total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red) + l
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
-total += len(owner_proposals)
+total += len(owner_proposals) + len(outside_prs)
+lane_count = f", {len(auto_merging)} auto-merging" if auto_merging else ""
 print(f"fleet-decisions: {total} decision(s) waiting "
-      f"({len(ready)} ready to merge, {len(held)} held)   [{scope}]")
+      f"({len(ready)} ready to merge, {len(held)} held{lane_count})   [{scope}]")
 
 if not_starting:
     print()
@@ -867,6 +927,16 @@ if ready:
 if held:
     print(f"\n## Merge queue: held ({len(held)})")
     print_merge_rows(held)
+if auto_merging:
+    print(f"\n## Merge queue: auto-merging ({len(auto_merging)})")
+    print_merge_rows(auto_merging)
+
+if outside_prs:
+    print(f"\n## Outside pull requests ({len(outside_prs)})")
+    for repo, pr, login, from_fork in outside_prs:
+        origin = "from a fork" if from_fork else "from a branch of this repository"
+        print(f"  {repo} PR #{pr['number']}  {pr['title']}  [opened by {login}, {origin}]")
+        print("      no fleet lane merges it: review and merge it yourself, or close it")
 
 if decisions:
     print(f"\n## Decisions ({len(decisions)})")
@@ -920,6 +990,19 @@ mark_seen(closes_marker, closes_advanced, auto_closed)
 
 if automerges:
     print(f"\n## Auto-merged since last digest ({len(automerges)})")
+    merged_entries = [entry for _, entry in automerges if entry.get("event") == "merge"]
+    by_area = {}
+    for entry in merged_entries:
+        for area in (entry.get("areas") or [])[:1]:
+            by_area[area] = by_area.get(area, 0) + 1
+    if len(merged_entries) > 1 and by_area:
+        ranked = sorted(by_area.items(), key=lambda kv: (-kv[1], kv[0]))
+        print("  by area: " + " · ".join(f"{area} {count}" for area, count in ranked))
+    for flag in ("fleet-control", "instructions"):
+        flagged = [f"#{entry.get('pr')}" for entry in merged_entries
+                   if flag in (entry.get("flags") or [])]
+        if flagged:
+            print(f"  touching {flag}: {', '.join(flagged)}")
     for repo, entry in automerges:
         kind = entry.get("event")
         if kind == "merge":
@@ -927,6 +1010,11 @@ if automerges:
             print(f"  {repo} PR #{entry.get('pr')}  {entry.get('title') or ''}  "
                   f"[auto-merged class={entry.get('class') or '?'}, approved by {who}, "
                   f"{entry.get('ts') or '?'}]")
+            if entry.get("areas"):
+                flags = entry.get("flags") or []
+                print(f"      touched: {entry.get('files') or '?'} file(s) in "
+                      f"{', '.join(entry['areas'])}"
+                      + (f"  [{', '.join(flags)}]" if flags else ""))
         elif kind == "rollback":
             print(f"  {repo} PR #{entry.get('pr')}  ROLLED BACK by revert PR "
                   f"#{entry.get('revert_pr')}  [{entry.get('ts') or '?'}] — hold the lane's "
