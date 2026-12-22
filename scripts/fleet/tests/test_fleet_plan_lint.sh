@@ -379,6 +379,9 @@ F = {
   "9903": {"title": "a collaborator's plan", "comments": [{"body": GOOD, "authorAssociation": "COLLABORATOR"}]},
   "103": {"title": "skeletal", "comments": [{"body": "## Plan: skeletal\n\nwe should do it somehow"}]},
   "104": {"title": "investigation spike for X", "comments": [{"body": SPIKE}]},
+  "9904": {"title": "investigation spike for X", "author": {"login": "jakildev"}, "comments": [{"body": DEFER}]},
+  "9905": {"title": "investigation spike for X", "author": {"login": "someone-else"}, "comments": [{"body": DEFER}]},
+  "9906": {"title": "investigation spike for X", "comments": [{"body": DEFER}]},
   "105": {"title": "tbd task", "comments": [{"body": GOOD + "\n\nopen question: TBD"}]},
   "106": {"title": "lever task", "comments": [{"body": LEVER}]},
   "107": {"title": "lever cited task", "comments": [{"body": LEVER_CITED}]},
@@ -459,6 +462,9 @@ set +e
 "$LINT" 9903 >/dev/null 2>&1; assert_exit $? 0 "a collaborator's plan counts -> exit 0"
 "$LINT" 103 >/dev/null 2>&1; assert_exit $? 1 "skeletal (missing core sections) -> hard fail"
 "$LINT" 104 >/dev/null 2>&1; assert_exit $? 0 "investigation spike: defer phrase downgraded to warn -> exit 0"
+"$LINT" 9904 >/dev/null 2>&1; assert_exit $? 0 "investigation spike named only in the owner's title still downgrades -> exit 0"
+"$LINT" 9905 >/dev/null 2>&1; assert_exit $? 1 "an outside account's title downgrades nothing -> exit 1"
+"$LINT" 9906 >/dev/null 2>&1; assert_exit $? 1 "a title with no author downgrades nothing -> exit 1"
 "$LINT" 105 >/dev/null 2>&1; assert_exit $? 1 "TBD in plan -> hard fail"
 pass_out=$("$LINT" 100 2>&1 || true)
 case "$pass_out" in *"PASS #100"*) ok "sound plan prints PASS line";; *) bad "sound PASS line missing: [$pass_out]";; esac

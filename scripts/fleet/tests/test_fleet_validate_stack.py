@@ -533,6 +533,29 @@ class Cli(unittest.TestCase):
         self.assertTrue(all("state" in c[c.index("--json") + 1].split(",")
                             for c in views))
 
+    def test_children_path_withholds_an_outside_accounts_issue(self):
+        outside = {**_issue(7201, "**Model:** opus\n**Part of epic:** #7200\n"),
+                   "author": {"login": "someone-else", "is_bot": False}}
+        ours = {**_issue(7202, "**Model:** opus\n**Part of epic:** #7200\n"),
+                "author": {"login": "o", "is_bot": False}}
+        code, out, calls = self._run([outside, ours], "7200", "--children", "7201", "7202",
+                                     associations={7201: "NONE"})
+        self.assertNotIn("child 7201", out)
+        self.assertIn("child 7202", out)
+        views = [c for c in calls if c[:3] == ["gh", "issue", "view"]]
+        self.assertTrue(all("author" in c[c.index("--json") + 1].split(",") for c in views))
+
+    def test_an_outside_accounts_umbrella_checklist_is_not_read(self):
+        def umbrella(login):
+            return [{**ALL_CLOSED[0], "body": "## Children\n- [x] #7201\n- [x] #7999\n",
+                     "author": {"login": login, "is_bot": False}}, *ALL_CLOSED[1:]]
+
+        _code, ours, _calls = self._run(umbrella("o"), "7200", "--check-checklist")
+        self.assertIn("7999", ours)
+        _code, theirs, _calls = self._run(umbrella("someone-else"), "7200", "--check-checklist",
+                                          associations={7200: "NONE"})
+        self.assertNotIn("7999", theirs)
+
     def test_open_variant_child_fails_the_stack(self):
         issues = ALL_CLOSED + [_issue(7205, "**Model:** opus\n"
                                             "- Parent epic: #7200\n",

@@ -111,10 +111,36 @@ def timeline_event_epoch(event):
     return 0
 
 
-def timeline_progress_since(timeline, since_epoch):
+# Timeline events an account with no write access can put on a thread. A
+# subscription or a mention is nobody's progress. A comment, a review or a
+# cross-reference is progress only from an account GitHub does not mark as
+# outside; an association is relative to the repository its row lives in, so
+# a cross-reference from another repository says nothing about its author
+# here.
+_BYSTANDER_EVENTS = frozenset({"mentioned", "subscribed", "unsubscribed"})
+_GROUPED_COMMENT_EVENTS = frozenset({"line-commented", "commit-commented"})
+
+
+def _bystander_event(event, home):
+    kind = event.get("event")
+    if kind in _BYSTANDER_EVENTS:
+        return True
+    if kind == "cross-referenced":
+        source = (event.get("source") or {}).get("issue")
+        if not isinstance(source, dict) or not home:
+            return True
+        return source.get("repository_url") != home or fleet_trust.rest_outside(source)
+    if kind in _GROUPED_COMMENT_EVENTS:
+        rows = event.get("comments")
+        return bool(rows) and all(fleet_trust.rest_outside(row) for row in rows)
+    return fleet_trust.rest_outside(event)
+
+
+def timeline_progress_since(timeline, since_epoch, home=None):
     """Return the first progress event since dispatch, or None. Claim-label
     add/remove events from every lane and host are coordination churn, not
-    progress on the target."""
+    progress on the target, and neither is an event only a bystander made.
+    `home` is the target's REST `repository_url`."""
     if not isinstance(timeline, list):
         return _TIMELINE_UNREADABLE
     for event in timeline:
@@ -128,6 +154,8 @@ def timeline_progress_since(timeline, since_epoch):
         kind = event.get("event") or "unknown"
         label = (event.get("label") or {}).get("name") or ""
         if kind in {"labeled", "unlabeled"} and CLAIM_LABEL_RE.match(label):
+            continue
+        if _bystander_event(event, home):
             continue
         return kind
     return None
@@ -167,7 +195,8 @@ def assess_merge(labels, comments, host_agent, since_epoch, updated_at="",
 
 
 def assess(claim_label, labels, comments, host_agent, since_epoch,
-           open_prs=None, number=None, repo="engine", timeline=_TIMELINE_UNSET):
+           open_prs=None, number=None, repo="engine", timeline=_TIMELINE_UNSET,
+           home=None):
     """(verdict, detail) for one target at exit. `claim_label` is the lane
     claim the dispatcher took for this pane (`<prefix><host>-<agent>`),
     `labels` the target's current label names, `comments` its comments since
@@ -186,7 +215,7 @@ def assess(claim_label, labels, comments, host_agent, since_epoch,
         return VERDICT_FINISHED, f"{claim_label} released"
     if timeline is None:
         return VERDICT_UNKNOWN, "target timeline unavailable"
-    progress = timeline_progress_since(timeline, since_epoch)
+    progress = timeline_progress_since(timeline, since_epoch, home)
     if progress is _TIMELINE_UNREADABLE:
         return VERDICT_UNKNOWN, "target timeline unreadable"
     if progress is not None:
@@ -238,8 +267,10 @@ def main(argv):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(newline="\n")
     issue = _load(args.issue_json)
+    home = None
     if isinstance(issue, dict):
         labels, updated = issue.get("labels"), issue.get("updated_at") or ""
+        home = issue.get("repository_url")
     else:
         labels, updated = issue, ""
     if args.kind == "merge":
@@ -255,7 +286,7 @@ def main(argv):
         verdict, detail = assess(
             args.claim_label, label_names(labels), _load(args.comments_json) or [],
             args.host_agent, args.since, open_prs=_load(args.prs_json),
-            number=args.number, repo=args.repo, timeline=timeline)
+            number=args.number, repo=args.repo, timeline=timeline, home=home)
     print(f"{verdict}\t{updated}\t{detail}")
     return 0
 

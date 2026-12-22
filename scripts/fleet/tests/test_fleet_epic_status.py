@@ -12,7 +12,7 @@ import io
 import json
 import subprocess
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -143,6 +143,48 @@ class Dashboard(unittest.TestCase):
         self.stub.comments[UMBRELLA] = ["## Steward ledger\n\nreconciled-through: 2026-09-11"]
         rc, out = self.run_main("--json")
         self.assertFalse(json.loads(out)["umbrella"]["has_plan"])
+
+
+class UmbrellaAuthor(unittest.TestCase):
+    """The umbrella's title and checklist are read only from a trusted account."""
+
+    def fetch(self, login, rest_row=None):
+        view = {"number": UMBRELLA, "title": "epic: real", "body": "- [ ] #1662\n",
+                "state": "OPEN", "labels": [], "author": {"login": login, "is_bot": False}}
+        asked = []
+
+        def gh_json(args):
+            asked.append(args[args.index("--json") + 1].split(","))
+            return dict(view)
+
+        with patch.object(mod, "_gh_json", gh_json), \
+                patch.object(mod.fleet_github, "rest_reader",
+                             lambda slug: lambda path: rest_row), \
+                redirect_stderr(io.StringIO()):
+            detail = mod.fetch_issue(SLUG, UMBRELLA)
+        self.assertIn("author", asked[0])
+        return detail
+
+    @staticmethod
+    def rest(association):
+        return {"number": UMBRELLA, "user": {"login": "someone-else", "type": "User"},
+                "author_association": association}
+
+    def test_the_owners_umbrella_is_read(self):
+        detail = self.fetch("jakildev")
+        self.assertEqual((detail["title"], detail["body"]), ("epic: real", "- [ ] #1662\n"))
+
+    def test_a_members_umbrella_is_read(self):
+        self.assertEqual(self.fetch("a-member", self.rest("MEMBER"))["title"], "epic: real")
+
+    def test_an_outside_accounts_umbrella_is_withheld(self):
+        detail = self.fetch("someone-else", self.rest("NONE"))
+        self.assertEqual(detail["title"], "(withheld)")
+        self.assertNotIn("#1662", detail["body"])
+        self.assertEqual(detail["state"], "OPEN")
+
+    def test_an_umbrella_whose_author_cannot_be_read_is_withheld(self):
+        self.assertEqual(self.fetch("someone-else")["title"], "(withheld)")
 
 
 if __name__ == "__main__":

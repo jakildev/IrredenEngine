@@ -250,6 +250,16 @@ class Cli(unittest.TestCase):
         self.assertEqual(self._run(issue, [], timeline=[])[0], "noop")
         self.assertEqual(self._run(issue, [], timeline=None)[0], "unknown")
 
+    def test_an_outside_comment_leaves_a_released_claim_a_noop(self):
+        issue = {"labels": [], "updated_at": "2026-09-06T18:30:00Z",
+                 "repository_url": "https://api.github.com/repos/jakildev/IrredenEngine"}
+        outside = event("commented", user={"login": "someone-else", "type": "User"},
+                        author_association="NONE")
+        ours = event("commented", user={"login": "jakildev", "type": "User"},
+                     author_association="OWNER")
+        self.assertEqual(self._run(issue, [], timeline=[outside])[0], "noop")
+        self.assertEqual(self._run(issue, [], timeline=[outside, ours])[0], "finished")
+
     def test_kind_merge_selects_the_claimless_contract(self):
         issue = {"labels": [], "updated_at": "2026-09-06T16:00:00Z"}
         self.assertEqual(self._run(issue, [], kind="merge",
@@ -263,6 +273,54 @@ class Cli(unittest.TestCase):
         self.assertEqual(self._run({"labels": ["fleet:merger-cooldown"],
                                     "updated_at": "2026-09-06T17:30:00Z"}, [], kind="merge")[0],
                          "finished")
+
+
+class TimelineAuthors(unittest.TestCase):
+    """An event only a bystander made is not progress on the target."""
+
+    HOME = "https://api.github.com/repos/jakildev/IrredenEngine"
+    OWNER = {"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
+    OUTSIDE = {"user": {"login": "someone-else", "type": "User"}, "author_association": "NONE"}
+
+    def progress(self, *events, home=HOME):
+        return fc.timeline_progress_since(list(events), DISPATCHED, home)
+
+    def test_an_outside_comment_or_review_is_not_progress(self):
+        for kind in ("commented", "reviewed"):
+            self.assertIsNone(self.progress(event(kind, **self.OUTSIDE)), kind)
+            self.assertEqual(self.progress(event(kind, **self.OWNER)), kind)
+
+    def test_a_subscription_or_a_mention_is_nobodys_progress(self):
+        for kind in ("mentioned", "subscribed", "unsubscribed"):
+            self.assertIsNone(self.progress(event(kind, actor={"login": "jakildev"})), kind)
+
+    def test_a_cross_reference_counts_only_from_an_insider_in_this_repository(self):
+        def reference(repository_url, author):
+            return event("cross-referenced",
+                         source={"issue": dict(author, repository_url=repository_url)})
+
+        self.assertEqual(self.progress(reference(self.HOME, self.OWNER)), "cross-referenced")
+        self.assertIsNone(self.progress(reference(self.HOME, self.OUTSIDE)))
+        # The owner of another repository is not this one's.
+        elsewhere = "https://api.github.com/repos/someone-else/fork"
+        self.assertIsNone(self.progress(reference(elsewhere, self.OWNER)))
+        self.assertIsNone(self.progress(reference(self.HOME, self.OWNER), home=None))
+        self.assertIsNone(self.progress(event("cross-referenced")))
+
+    def test_grouped_inline_comments_count_unless_every_one_is_outside(self):
+        self.assertIsNone(self.progress(event("line-commented", comments=[self.OUTSIDE])))
+        self.assertEqual(
+            self.progress(event("line-commented", comments=[self.OUTSIDE, self.OWNER])),
+            "line-commented")
+
+    def test_an_event_that_takes_write_access_still_counts(self):
+        self.assertEqual(self.progress(event("labeled", label={"name": "fleet:needs-plan"})),
+                         "labeled")
+        self.assertEqual(self.progress(event("committed")), "committed")
+
+    def test_an_insider_event_is_found_past_an_outside_one(self):
+        self.assertEqual(
+            self.progress(event("commented", **self.OUTSIDE), event("closed")), "closed")
 
 
 class MarkerAuthors(unittest.TestCase):

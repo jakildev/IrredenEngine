@@ -116,10 +116,16 @@ def load_state_cache():
 
 
 def fetch_issue(slug, number):
-    return _gh_json([
+    """The umbrella's view. Its title is printed and its body checklist is
+    parsed, so both are withheld unless a trusted account opened it."""
+    detail = _gh_json([
         "issue", "view", str(number), "--repo", slug,
-        "--json", "number,title,body,state,labels",
+        "--json", "number,title,body,state,labels,author",
     ])
+    if fleet_trust.screen_issue(detail, slug, fleet_github.rest_reader(slug)):
+        warn("umbrella #%s was not opened by a trusted account; its title "
+             "and body are withheld" % number)
+    return detail
 
 
 def label_names(labels):

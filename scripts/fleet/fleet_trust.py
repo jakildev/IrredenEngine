@@ -197,6 +197,18 @@ def unvouched_rows(rows, slug, rest, listing=None):
             if settled.get(number) is not True}
 
 
+def screen_issue(row, slug, rest):
+    """Withhold the title and body of a `gh issue view --json
+    number,...,author` row unless a trusted account is known to have opened it
+    (`unvouched_rows`). True when it withheld them."""
+    if not isinstance(row, dict) or "number" not in row:
+        return False
+    if row["number"] not in unvouched_rows([row], slug, rest):
+        return False
+    withhold_issue(row)
+    return True
+
+
 def withhold_listing(rows, slug, rest):
     """The rows of a `gh issue list --state open --json ...,author`, with the
     title and body withheld on each one no trusted account is known to have

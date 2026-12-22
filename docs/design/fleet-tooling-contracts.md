@@ -565,6 +565,20 @@ account and is settled the same way (`unvouched_rows`).
   These readers take a member's or a collaborator's issue as the owner's. When
   the read that would settle an author fails, the queue list leaves the issue
   out and says so, and the other two withhold its text.
+- **No text read by number.** A tool handed an issue's number settles its
+  author before it reads the title or the body (`screen_issue`).
+  `fleet-epic-status` withholds such an umbrella's title and checklist,
+  `fleet-validate-stack` a named child's text and the umbrella's checklist,
+  and `fleet-pr-overlap` follows no `Blocked by:` line out of it.
+  `fleet-pr-body-lint` stores neither the title nor a comment of anyone else
+  in the snapshot the publishing agent reads back. `fleet-plan-lint` lets a
+  title relax a check only on an issue the owner or a bot opened. A read that
+  cannot settle the author withholds.
+- **No progress.** A dispatch that left nothing on its target but a
+  bystander's comment, review, cross-reference, mention or subscription made
+  no progress (`timeline_progress_since`). A cross-reference counts only from
+  this repository, because an association is relative to the repository its
+  row lives in.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
   `fleet-pr comments` withhold what an outside account wrote: the comment,
   review or inline note keeps its place and its body is replaced. The scout

@@ -291,5 +291,32 @@ class Listing(unittest.TestCase):
         self.assertEqual((rows[0]["title"], rows[0]["body"]), ("(withheld)", fleet_trust.WITHHELD))
 
 
+class OneIssue(unittest.TestCase):
+    """`screen_issue`: one `gh issue view` row, settled by its own REST row."""
+
+    def test_an_outside_accounts_view_loses_its_title_and_body(self):
+        row = listed(4, dict(OUTSIDER))
+        reader = Reader({"issues/4": rest_issue(4, "NONE")})
+        self.assertTrue(fleet_trust.screen_issue(row, SLUG, reader))
+        self.assertEqual((row["title"], row["body"]), ("(withheld)", fleet_trust.WITHHELD))
+        self.assertEqual(reader.paths, ["issues/4"])
+
+    def test_a_view_whose_author_cannot_be_read_is_withheld(self):
+        row = listed(4, dict(OUTSIDER))
+        self.assertTrue(fleet_trust.screen_issue(row, SLUG, Reader()))
+        self.assertEqual(row["title"], "(withheld)")
+
+    def test_an_insiders_view_is_left_alone(self):
+        for author, reader in ((dict(OWNER), forbidden), (dict(BOT), forbidden),
+                               (dict(OUTSIDER), Reader({"issues/2": rest_issue(2, "MEMBER")}))):
+            row = listed(2, author)
+            self.assertFalse(fleet_trust.screen_issue(row, SLUG, reader))
+            self.assertEqual((row["title"], row["body"]), ("t2", "text"))
+
+    def test_a_failed_view_is_not_a_row(self):
+        self.assertFalse(fleet_trust.screen_issue(None, SLUG, forbidden))
+        self.assertFalse(fleet_trust.screen_issue({"body": "x"}, SLUG, forbidden))
+
+
 if __name__ == "__main__":
     unittest.main()
