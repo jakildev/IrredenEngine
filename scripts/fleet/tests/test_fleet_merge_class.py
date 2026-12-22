@@ -299,6 +299,88 @@ class ClosingNumbers(unittest.TestCase):
         self.assertEqual(mc.closing_numbers({}, self.SLUG), set())
 
 
+class DropSupersededCancelled(unittest.TestCase):
+    GREEN = ("SUCCESS", "SKIPPED")
+
+    @staticmethod
+    def run_(conclusion, started, name="lint", workflow="Lint", status="COMPLETED"):
+        return {"__typename": "CheckRun", "name": name, "workflowName": workflow,
+                "status": status, "conclusion": conclusion, "startedAt": started}
+
+    def kept(self, rollup):
+        return [(r.get("conclusion"), r.get("startedAt"))
+                for r in mc.drop_superseded_cancelled(rollup, self.GREEN)]
+
+    def test_a_cancelled_run_a_later_green_run_replaced_is_dropped(self):
+        for conclusion in self.GREEN:
+            with self.subTest(conclusion=conclusion):
+                rollup = [self.run_("CANCELLED", "2026-01-01T00:00:01Z"),
+                          self.run_(conclusion, "2026-01-01T00:00:02Z")]
+                self.assertEqual(self.kept(rollup), [(conclusion, "2026-01-01T00:00:02Z")])
+
+    def test_listing_order_does_not_matter(self):
+        rollup = [self.run_("SUCCESS", "2026-01-01T00:00:02Z"),
+                  self.run_("CANCELLED", "2026-01-01T00:00:01Z")]
+        self.assertEqual(self.kept(rollup), [("SUCCESS", "2026-01-01T00:00:02Z")])
+
+    def test_a_cancelled_run_that_is_the_newest_stays(self):
+        rollup = [self.run_("SUCCESS", "2026-01-01T00:00:01Z"),
+                  self.run_("CANCELLED", "2026-01-01T00:00:02Z")]
+        self.assertEqual(len(self.kept(rollup)), 2)
+        same_second = [self.run_("SUCCESS", "2026-01-01T00:00:01Z"),
+                       self.run_("CANCELLED", "2026-01-01T00:00:01Z")]
+        self.assertEqual(len(self.kept(same_second)), 2)
+
+    def test_only_a_green_successor_supersedes(self):
+        for conclusion in ("FAILURE", "NEUTRAL", "CANCELLED", "TIMED_OUT", None):
+            with self.subTest(conclusion=conclusion):
+                rollup = [self.run_("CANCELLED", "2026-01-01T00:00:01Z"),
+                          self.run_(conclusion, "2026-01-01T00:00:02Z")]
+                self.assertEqual(len(self.kept(rollup)), 2)
+        running = [self.run_("CANCELLED", "2026-01-01T00:00:01Z"),
+                   self.run_("SUCCESS", "2026-01-01T00:00:02Z", status="IN_PROGRESS")]
+        self.assertEqual(len(self.kept(running)), 2)
+
+    def test_nothing_but_a_cancelled_run_is_ever_dropped(self):
+        for conclusion in ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED",
+                           "STALE", "NEUTRAL"):
+            with self.subTest(conclusion=conclusion):
+                rollup = [self.run_(conclusion, "2026-01-01T00:00:01Z"),
+                          self.run_("SUCCESS", "2026-01-01T00:00:02Z")]
+                self.assertEqual(len(self.kept(rollup)), 2)
+        unfinished = [self.run_("CANCELLED", "2026-01-01T00:00:01Z", status="IN_PROGRESS"),
+                      self.run_("SUCCESS", "2026-01-01T00:00:02Z")]
+        self.assertEqual(len(self.kept(unfinished)), 2)
+
+    def test_another_check_or_workflow_supersedes_nothing(self):
+        cancelled = self.run_("CANCELLED", "2026-01-01T00:00:01Z")
+        for other in (self.run_("SUCCESS", "2026-01-01T00:00:02Z", name="build"),
+                      self.run_("SUCCESS", "2026-01-01T00:00:02Z", workflow="Other")):
+            with self.subTest(other=(other["name"], other["workflowName"])):
+                self.assertEqual(len(self.kept([cancelled, other])), 2)
+
+    def test_a_run_with_no_start_time_is_never_ordered(self):
+        green = self.run_("SUCCESS", "2026-01-01T00:00:02Z")
+        for started in (None, "", "0001-01-01T00:00:00Z", 5):
+            with self.subTest(started=started):
+                self.assertEqual(len(self.kept([self.run_("CANCELLED", started), green])), 2)
+        cancelled = self.run_("CANCELLED", "2026-01-01T00:00:01Z")
+        for started in (None, "", "0001-01-01T00:00:00Z"):
+            with self.subTest(green_started=started):
+                self.assertEqual(len(self.kept([cancelled, self.run_("SUCCESS", started)])), 2)
+
+    def test_other_entries_pass_through_in_order(self):
+        status = {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS"}
+        untyped = {"name": "lint", "workflowName": "Lint", "status": "COMPLETED",
+                   "conclusion": "CANCELLED", "startedAt": "2026-01-01T00:00:01Z"}
+        rollup = ["junk", status, untyped, self.run_("SUCCESS", "2026-01-01T00:00:02Z")]
+        self.assertEqual(mc.drop_superseded_cancelled(rollup, self.GREEN), rollup)
+
+    def test_an_empty_or_missing_rollup_is_an_empty_list(self):
+        self.assertEqual(mc.drop_superseded_cancelled(None, self.GREEN), [])
+        self.assertEqual(mc.drop_superseded_cancelled([], self.GREEN), [])
+
+
 class SummarizePaths(unittest.TestCase):
     def test_areas_order_by_file_count_and_cap(self):
         paths = (["engine/render/src/a.cpp", "engine/render/src/b.cpp", "engine/render/c.hpp",
