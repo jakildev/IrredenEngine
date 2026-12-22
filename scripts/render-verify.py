@@ -1629,6 +1629,8 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             ]
             rows.extend(extra_rows)
             header_printed = _print_result_rows(extra_rows, header=header_printed)
+            if selected_extra is not None:
+                return tally(2, skipped=len(extra_rows), rows=rows)
             continue
         print(f"[render-verify] extra run '{extra['name']}': "
               f"{' '.join(extra['demo_args'])}")

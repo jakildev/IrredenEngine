@@ -230,6 +230,12 @@ merging is the human's call.
 🤖 Reviewed by Claude <model> (review-pr skill)
 ```
 
+The author test plan names only suites implicated by the diff. A requested
+check expected to outlive the tool window uses `fleet-jobs` and cites the
+terminal wait contract in
+[`FLEET-RUNTIME.md`](../FLEET-RUNTIME.md#long-running-jobs), never a whole-suite
+request by default.
+
 Cite `file:line` and a concrete fix for every issue; drop empty sections.
 The `**Verdict:**` line carries the verdict word alone (the verdict wrapper
 parses it); the reason goes on the line below. A review does not restate
@@ -267,12 +273,6 @@ in the same swap.
 
 If the diff touches paths the **smoke procedure** covers, apply it after
 the verdict label (it subtracts the author's host).
-
-The author test plan names only suites implicated by the diff. A requested
-check expected to outlive the tool window uses `fleet-jobs` and cites the
-terminal wait contract in
-[`FLEET-RUNTIME.md`](../FLEET-RUNTIME.md#long-running-jobs), never a whole-suite
-request by default.
 
 ### 6. Report
 

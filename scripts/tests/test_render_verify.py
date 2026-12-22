@@ -1030,10 +1030,10 @@ class HostClosedRetry(unittest.TestCase):
             {"name": "sibling", "demo_args": ["--only", "sibling"], "shots": ["c"]},
         ])
         tally, _, _ = self._run(
-            [(0, self.CLEAN_OUT, BLACK)], extra_run="compare")
-        self.assertEqual([row["label"] for row in tally["rows"]], ["compare:b"])
+            [(0, self.CLEAN_OUT, BLACK)], extra_run="sibling")
+        self.assertEqual([row["label"] for row in tally["rows"]], ["sibling:c"])
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][-2:], ["--only", "compare"])
+        self.assertEqual(self.calls[0][-2:], ["--only", "sibling"])
 
     def test_unknown_named_pass_fails_before_launch_and_lists_choices(self):
         self._extra_manifest()
@@ -1757,6 +1757,13 @@ class ExtraPassSkipPredicate(unittest.TestCase):
         self.assertIn("extra run 'gated' skipped", out)
         self.assertRegex(out, r"gated:g\s+SKIP")
         self.assertEqual(tally["rc"], 0)
+
+    def test_selected_pass_without_reference_fails_before_capture(self):
+        self._extra_pass_manifest(structural=False)
+        tally, out, _ = self._run([], extra_run="gated")
+        self.assertEqual(self.calls, [])
+        self.assertIn("extra run 'gated' skipped", out)
+        self.assertEqual((tally["rc"], tally["skipped"]), (2, 1))
 
 
 class SweepSummary(unittest.TestCase):
