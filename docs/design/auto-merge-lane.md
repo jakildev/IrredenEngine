@@ -194,17 +194,26 @@ the `hold_secs` recorded on the `merge` event, not the current conf. Three
 failed passes, however many steps each failed, leave the audit to a human. A
 refusal by GitHub appends `merge-failed` and is not retried that run.
 
-A refusal whose error contains `Resource not accessible by` is a permission
-refusal, which no retry can change. It latches the PR head: one record per
-PR at `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`, plus one
-alert `~/.fleet/alerts/fleet-automerge-refused-<owner_repo>` (first line
-`repo= reason=permission since= count=`, then one line per held PR). Later
-`--auto` runs skip a latched head after assessment and before the merge call,
-silently, and `--dry-run` lists it as refused with the hold's start time.
-Other refusals (not mergeable, rate limit) are never latched. The hold clears
-when the PR's head changes, the PR is no longer an open approved PR, the lane
-completes a merge in the repository, or the record file is deleted; each
-clear logs one line, and the alert is removed once no hold stands.
+The lane counts GitHub refusals per PR head in one record per PR at
+`$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
+holds the head, so GitHub's timeout wording receives two more attempts but an
+unknown standing refusal cannot loop forever. A permission refusal whose
+error contains `Resource not accessible by` holds immediately. Another merge
+in the repository releases that immediate permission hold, because it may
+prove the App's access changed, but preserves its count; a three-refusal hold
+is never released by another PR's merge. Later `--auto` runs silently skip a
+held head after assessment and before the merge call. `--dry-run` still lists
+a counting head as mergeable, and lists a held head as refused with its count
+and start time.
+
+Rate limits, HTTP 5xx responses, requests that never received an answer
+(`Post "https://…`, `error connecting to`) and GitHub's instruction to try the
+merge again are transient failures: they neither increment nor reset the
+count. Every other error is a refusal. The record and any hold clear when the
+PR's head changes, the PR is no longer an open approved PR (including a merge
+by hand), that PR merges through the lane, or the record is deleted. One alert
+per repo, `~/.fleet/alerts/fleet-automerge-refused-<owner_repo>`, lists only
+held heads and their latest refusal text; it is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
@@ -247,7 +256,12 @@ against the lane's account, label and red-master predicates: one the lane
 takes is listed under `## Merge queue: auto-merging` and leaves the count of
 decisions waiting; one it leaves alone stays in the queue with the reason
 (another account, a fork, smoke owed under `wait`, an open red-master tracker
-the PR does not close). That
+the PR does not close). It reads the complete ledger independently of the
+digest cursor. When the newest current-head lane event, ignoring transient
+failures, is a `merge-failed` refusal, the PR instead returns to the owner's
+ready count with GitHub's text; a later `merge-pending` makes it the lane's
+again. This applies under a red master and a narrower enabled class, while a
+lane that is off, stopped or not serving the repo changes nothing. That
 reading names a PR as the lane's only under `all`, since the digest reads no
 paths; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
 state, a PR opened by another account or from a fork is listed under

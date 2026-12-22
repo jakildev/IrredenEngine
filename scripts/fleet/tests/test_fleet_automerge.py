@@ -1001,6 +1001,8 @@ class StackMember(AutomergeCase):
             for completes in (False, True):
                 with self.subTest(option=option, value=value, completes=completes):
                     self.ledger.unlink(missing_ok=True)
+                    (self.state_dir / "automerge-latch" /
+                     "jakildev_IrredenEngine.10.json").unlink(missing_ok=True)
                     self.stack(inflight={"head": HEAD_A, "completes": completes, option: value})
                     result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                     self.assertIn("merged=0", result.stderr)
@@ -1198,8 +1200,8 @@ NOT_MERGEABLE = "GraphQL: Pull request is not mergeable (mergePullRequest)"
 RATE_LIMIT = "HTTP 403: API rate limit exceeded for installation (https://api.github.com/graphql)"
 
 
-class PermissionLatch(AutomergeCase):
-    """A permission refusal holds the PR head: no further merge call, one alert."""
+class RefusalRecord(AutomergeCase):
+    """GitHub refusals are counted per head and held after a bounded retry."""
 
     def setUp(self):
         super().setUp()
@@ -1221,10 +1223,10 @@ class PermissionLatch(AutomergeCase):
         self.assertEqual(len(self.gh_calls("pr merge")), 1)
         self.assertEqual(json.loads(self.latch.read_text())["head"], HEAD_A)
         head_line = self.alert.read_text().splitlines()[0]
-        self.assertEqual(head_line.split()[:2], [f"repo={SLUG}", "reason=permission"])
+        self.assertEqual(head_line.split()[:2], [f"repo={SLUG}", "reason=merge-refusal"])
         self.assertIn("since=", head_line)
         self.assertIn("count=1", head_line)
-        self.assertIn(f"PR #10 head={HEAD_A} error=", self.alert.read_text())
+        self.assertIn(f"PR #10 head={HEAD_A} refusals=1 error=", self.alert.read_text())
         self.assertIn("Resource not accessible by", self.alert.read_text())
         self.assertEqual(len(self.events("merge-failed")), 1)
 
@@ -1244,7 +1246,7 @@ class PermissionLatch(AutomergeCase):
         self.assertEqual([m.split()[2] for m in merges], ["10", "11"], result.stderr)
         self.assertEqual(self.state()["pulls"]["11"]["state"], "MERGED")
 
-    def test_a_completed_merge_clears_every_latch_and_the_alert(self):
+    def test_another_merge_releases_only_the_permission_hold_and_keeps_the_count(self):
         self.refuse()
         self.assertTrue(self.alert.exists())
         pulls = self.state()["pulls"]
@@ -1252,9 +1254,18 @@ class PermissionLatch(AutomergeCase):
         self.set_state(pulls)
         result = self.rerun()
         self.assertEqual(self.state()["pulls"]["11"]["state"], "MERGED", result.stderr)
+        record = json.loads(self.latch.read_text())
+        self.assertEqual(record["count"], 1)
+        self.assertFalse(record["permission_hold"])
+        self.assertFalse(self.alert.exists())
+        self.assertIn("permission hold released after another merge", result.stderr)
+
+        self.gh_log.write_text("")
+        self.set_state({"10": eligible_pr(10, HEAD_A)})
+        merged = self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED", merged.stderr)
         self.assertFalse(self.latch.exists())
         self.assertFalse(self.alert.exists())
-        self.assertIn("permission hold cleared", result.stderr)
 
     def test_a_new_head_is_attempted_again(self):
         self.refuse()
@@ -1263,24 +1274,46 @@ class PermissionLatch(AutomergeCase):
         self.assertIn("the head changed", result.stderr)
         self.assertEqual(json.loads(self.latch.read_text())["head"], HEAD_B)
 
-    def test_non_permission_refusals_leave_no_latch(self):
-        for error in (NOT_MERGEABLE, RATE_LIMIT):
+    def test_incident_refusal_is_attempted_three_times_then_stays_quiet(self):
+        incident = ("GraphQL: Unable to determine if workflow can be created or updated "
+                    "due to timeout; workflows scope may be required. (mergePullRequest)")
+        attempts = 0
+        for run in range(5):
+            result = self.refuse(error=incident) if run == 0 else self.rerun()
+            attempts += len(self.gh_calls("pr merge"))
+            if run >= 3:
+                self.assertNotIn("PR #10", result.stderr)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(len(self.events("merge-failed")), 3)
+        self.assertEqual(json.loads(self.latch.read_text())["count"], 3)
+        self.assertIn("PR #10", self.alert.read_text())
+        self.assertIn("workflows scope may be required", self.alert.read_text())
+
+    def test_transient_failures_are_attempted_every_run_and_never_held(self):
+        for error in (RATE_LIMIT, "HTTP 502: upstream unavailable",
+                      'Post "https://api.github.com/graphql": EOF'):
             with self.subTest(error=error):
+                self.latch.unlink(missing_ok=True)
+                self.alert.unlink(missing_ok=True)
                 self.gh_log.write_text("")
-                self.refuse(error=error)
+                attempts = 0
+                for run in range(4):
+                    result = self.refuse(error=error) if run == 0 else self.rerun()
+                    attempts += len(self.gh_calls("pr merge"))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(attempts, 4)
                 self.assertFalse(self.latch.exists())
                 self.assertFalse(self.alert.exists())
-                self.gh_log.write_text("")
-                self.run_tool("--auto", "--repo", SLUG)
-                self.assertEqual(len(self.gh_calls("pr merge")), 1)
 
     def test_dry_run_lists_the_hold_and_writes_nothing(self):
-        self.refuse()
+        for _ in range(3):
+            self.refuse(error=NOT_MERGEABLE)
         before = (self.latch.read_text(), self.alert.read_text(), self.ledger.read_text())
         self.gh_log.write_text("")
         dry = self.run_tool("--dry-run", "--repo", SLUG)
         self.assertIn("PR #10  human", dry.stdout)
-        self.assertIn("permission refusal held since 2026-10-20T12:00:00Z", dry.stdout)
+        self.assertIn("merge refusal held after 3 attempt(s) since 2026-10-20T12:00:00Z",
+                      dry.stdout)
         self.assertIn("0 would merge", dry.stdout)
         self.assert_no_writes()
         self.assertEqual(before, (self.latch.read_text(), self.alert.read_text(),
@@ -1301,6 +1334,28 @@ class PermissionLatch(AutomergeCase):
         self.assertFalse(self.alert.exists())
         self.assertIn("no longer an open approved PR", pruned.stderr)
         self.assertEqual(self.gh_calls("pr merge"), [])
+
+    def test_counting_record_is_still_mergeable_in_dry_run(self):
+        self.refuse(error=NOT_MERGEABLE)
+        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn("PR #10  auto:rebless", dry.stdout)
+        self.assertIn("1 would merge", dry.stdout)
+
+    def test_three_permission_refusals_survive_other_merges(self):
+        pulls = {"10": eligible_pr(10, HEAD_A, merge_fail=PERMISSION)}
+        attempts = 0
+        for number in range(11, 16):
+            pulls[str(number)] = eligible_pr(number, HEAD_B[:-2] + f"{number:02d}")
+            self.set_state(pulls)
+            result = self.run_tool("--auto", "--repo", SLUG)
+            attempts += len([call for call in self.gh_calls("pr merge")
+                             if call.split()[2] == "10"])
+            pulls = self.state()["pulls"]
+            self.gh_log.write_text("")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(json.loads(self.latch.read_text())["count"], 3)
+        self.assertTrue(self.alert.exists())
 
 
 class PositiveFire(AutomergeCase):
