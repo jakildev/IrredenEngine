@@ -9,11 +9,20 @@ of every tool under `scripts/fleet/` and compares them with `READS`: the
 number of fetches per file and how each is screened.
 
 A new fetch changes a count and fails here. Settle its author, then update the
-entry. A `--json` field list held in a variable is looked up in the same file.
-A `--json` whose field list the source does not show counts as a fetch, a
-tool's own valueless flag included when nothing beside it says so: list that
-one with the reason. The detector reads source text, so it proves that a read
-was looked at, not that its guard is right: each guard has its own suite.
+entry. What the source does not show counts as a fetch:
+
+- an `issue` or `pr` `view`, `list` or `status` with no `--json` in the same
+  statement, whether the flag is built elsewhere or left out (`gh` then prints
+  the title and body);
+- a `--json` whose field list is not a plain one, looked up in the same file
+  when it is a variable. A tool's own valueless flag is included when nothing
+  beside it says so: list that one with the reason;
+- every GraphQL call, whatever its query asks for.
+
+The detector reads source text for calls written the way tools write them. It
+does not find a read whose command words are themselves assembled from pieces,
+and it proves that a read was looked at, not that its guard is right: each
+guard has its own suite.
 """
 import ast
 import re
@@ -46,6 +55,18 @@ PY_STRING = re.compile(r"""[rbfRBF]{0,2}("[^"]*"|'[^']*')""")
 REFERENCE = re.compile(r"""\$\{?(\w+)[^}\s"',]*\}?|\{(\w*)[^}]*\}|\$\(|%s""")
 # The object of the `gh` call a `--json` belongs to: `issue view`, `pr list`.
 GH_CALL = re.compile(r"""\b(\w+)[\]})"',\s]+(?:view|list|checks|status)\b""")
+# A `gh` call that prints or returns an issue's or a pull request's text, in a
+# command line or as argv elements.
+TEXT_CALL = re.compile(
+    r"""(?<![\w-])(?:issue|pr)\b([\]})"',\s]+)(?:view|list|status)\b(?!-)""")
+# A message that names the call: it opens the string a print or a log takes.
+MESSAGE = re.compile(
+    r"""(?:\b(?:log|warn|print|write|raise\s+\w+)\(\s*f?["'][^"'\n]*|\becho\s+["'][^"'$`\n]*)$""")
+# `"issue view"|`: a case label, not a call.
+CALL_LABEL = re.compile(r"""["']\s*[|)]""")
+# What ends a command that goes on over continued lines.
+COMMAND_END = re.compile(r"""(?<!\\)\n|[;|&]""")
+GRAPHQL = re.compile(r"""\bapi["',\s]+graphql\b|["']graphql["']\s*,\s*["']-""")
 # The REST thread reads: an issue's comments or timeline, a pull request's
 # reviews or inline comments.
 REST_THREAD = re.compile(
@@ -89,7 +110,9 @@ READS = {
     "fleet-jobs": (2, "no fetch: its own --json, named to its flag parser"),
     "fleet-migrate-plan-files": (1, "is_steward_ledger and from_fleet"),
     "fleet-nit-close-for-pr": (1, "acts only on an issue the owner or a bot opened"),
-    "fleet-perf-capture": (1, "existing_comments keeps only from_fleet rows"),
+    "fleet-perf-capture": (
+        2, "existing_comments keeps only from_fleet rows; opened_by_trusted settles each "
+           "item of the GraphQL candidate list before its request is read"),
     "fleet-plan-lint": (
         1, "insider_rows on the comments; the title counts only from the owner or a bot"),
     "fleet-pr": (
@@ -98,7 +121,11 @@ READS = {
     "fleet-pr-body-lint": (
         2, "the snapshot keeps insider_rows only, beside a title and body withheld "
            "unless rest_trusted"),
-    "fleet-pr-overlap": (1, "screen_issue before the Blocked-by line is read"),
+    "fleet-pr-closes-lint": (
+        1, "the GraphQL query asks for issue numbers, states and repository names only"),
+    "fleet-pr-overlap": (
+        2, "screen_issue before the Blocked-by line is read; the GraphQL query asks for "
+           "a count only"),
     "fleet-queue-backfill-model-labels": (
         1, "labels only an issue the owner or a bot opened"),
     "fleet-queue-ingest": (
@@ -113,9 +140,10 @@ READS = {
     "fleet-start-next-task": (
         1, "the --jq program selects on the author before it takes the title"),
     "fleet-state-scout": (
-        10, "screens each thread before caching it (_screen_cached_thread); the open-PR "
+        11, "screens each thread before caching it (_screen_cached_thread); the open-PR "
             "list keeps insider_rows of its reviews; the issue lists pass through "
-            "_drop_outside_issues; a blocker's own row gives its state only"),
+            "_drop_outside_issues; a blocker's own row gives its state only; the GraphQL "
+            "query asks for the rate limit only"),
     "fleet-survey": (
         1, "withhold_listing keeps the row and withholds an outside title and body"),
     "fleet-triage-sweep": (
@@ -127,15 +155,18 @@ READS = {
         1, "the title goes into the ledger of an issue the scout's screened task "
            "list named; no role reads it back"),
     "fleet_codex.py": (1, "no fetch: the Codex CLI's own --json"),
+    "fleet_codex_policy.py": (1, "no fetch: a command its policy check is asked about"),
     "fleet_gh_fallback.py": (
-        3, "a transport: of a thread it serves only the comment census, and projects "
+        4, "a transport: of a thread it serves only the comment census, and projects "
            "the association that census selects on; an issue's text goes to a caller "
-           "listed here; one is an error message"),
+           "listed here; one is an error message and one a comment"),
     "fleet_master_ci.py": (
         2, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
     "fleet_pr_stamp.py": (
         1, "_pr_fields takes its field list as an argument; its callers ask for a pull "
            "request's labels, draft state and head only"),
+    "fleet_restack_carry.py": (
+        1, "the GraphQL queries ask for branch names and commit ids only"),
     "fleet_trust.py": (
         5, "its own reads of the REST rows that settle an issue (unvouched_rows, "
            "item_trusted) or a thread (screen_thread)"),
@@ -162,8 +193,10 @@ def code_only(text):
     return "\n".join("" if line.lstrip().startswith("#") else line for line in lines)
 
 
-def python_value(text, start):
-    """The expression at `start`, up to the comma or bracket that ends it."""
+def python_value(text, start, whole_list=False):
+    """The expression at `start`, up to the comma or bracket that ends it.
+
+    With `whole_list`, the rest of the list `start` is in."""
     depth, at = 0, start
     while at < len(text):
         string = PY_STRING.match(text, at)
@@ -171,7 +204,8 @@ def python_value(text, start):
             at = string.end()
             continue
         char = text[at]
-        if depth == 0 and (char in ",)]};" or (char == "\n" and text[start:at].strip())):
+        if depth == 0 and (char in ")]}" or (not whole_list and (
+                char in ",;" or (char == "\n" and text[start:at].strip())))):
             break
         depth += (char in "([{") - (char in ")]}")
         at += 1
@@ -247,6 +281,19 @@ def json_fields(text, flag):
             ) or {UNKNOWN}
 
 
+def shows_json(text, call):
+    """Whether the statement a `TEXT_CALL` is in has a `--json` after it.
+
+    One that has is judged by its field list."""
+    if "," in call.group(1):
+        # The match ends inside the quotes of an argv element.
+        rest = python_value(text, call.end() + 1, whole_list=True)
+    else:
+        end = COMMAND_END.search(text, call.end())
+        rest = text[call.end():end.start() if end else len(text)]
+    return bool(JSON_FLAG.search(rest))
+
+
 def fetches(text):
     """Line numbers of the fetches of outside-writable text in `text`."""
     text = code_only(text)
@@ -261,6 +308,11 @@ def fetches(text):
         pull = bool(calls) and calls[-1] == "pr"
         if fields & (THREAD_FIELDS | {UNKNOWN}) or (fields & ISSUE_TEXT_FIELDS and not pull):
             found.append(line_of(flag.start()))
+    for call in TEXT_CALL.finditer(text):
+        if not (MESSAGE.search(text[max(0, call.start() - 200):call.start()])
+                or CALL_LABEL.match(text, call.end()) or shows_json(text, call)):
+            found.append(line_of(call.start()))
+    found.extend(line_of(call.start()) for call in GRAPHQL.finditer(text))
     for pattern in (REST_THREAD, REST_ISSUE):
         for match in pattern.finditer(text):
             nearby = text[max(0, match.start() - 60):match.end() + 160]
@@ -288,7 +340,7 @@ class Detector(unittest.TestCase):
         self.assertEqual(fetches('gh issue view "$n" --repo "$r" \\\n  --json state,body\n'), [2])
         self.assertEqual(fetches('["issue", "list", "--json", "number,title"]\n'), [1])
         self.assertEqual(fetches('gh pr view 7 --json comments,reviews\n'), [1])
-        self.assertEqual(fetches('args=(--json title,body)\ngh issue list "${args[@]}"\n'), [1])
+        self.assertEqual(fetches('args=(--json title,body)\ngh issue list "${args[@]}"\n'), [1, 2])
 
     def test_a_field_list_in_a_variable_is_looked_up(self):
         for source in (
@@ -328,9 +380,7 @@ class Detector(unittest.TestCase):
         call = 'gh "${args[@]}"\n'
         for source in (
             'args=(issue view "$n" --json)\nargs+=("$FIELDS")\n' + call,
-            'args=(issue view "$n")\nargs+=(--json)\nargs+=("$FIELDS")\n' + call,
             'args=(issue view "$n" "--json")\nargs+=("$FIELDS")\n' + call,
-            'args=(\n  issue view "$n"\n  --json\n)\nargs+=("$FIELDS")\n' + call,
             'args=(issue view "$n" "--json" "$FIELDS")\n' + call,
             'args=(issue view "$n" "--json=$FIELDS")\n' + call,
             'flag=--json\ngh issue view "$n" "$flag" "$FIELDS"\n',
@@ -340,7 +390,7 @@ class Detector(unittest.TestCase):
             'set -- issue view "$n" --json\ngh "$@" "$FIELDS"\n',
             'set -- issue view "$n" --json; gh "$@" "$FIELDS"\n',
         ):
-            self.assertEqual(len(fetches(fields + source)), 1, source)
+            self.assertTrue(fetches(fields + source), source)
         for source in (
             'args = ["issue", "view", n, "--json"]\nargs.append(FIELDS)\n',
             'args.append("--json")\nargs.append(FIELDS)\n',
@@ -348,6 +398,38 @@ class Detector(unittest.TestCase):
             'args += ("--json",)\nargs += (FIELDS,)\n',
         ):
             self.assertEqual(len(fetches('FIELDS = "title,body"\n' + source)), 1, source)
+
+    def test_a_call_with_no_json_flag_in_sight_is_found(self):
+        for source in (
+            'flag="--""json"\ngh issue view 1 "$flag" title,body\n',
+            'flag=--js; flag+=on\ngh issue view 1 "$flag" title,body\n',
+            'gh issue view 1 --"json" title,body\n',
+            'gh issue view 1 "$flag" title,body\nfleet-survey --json | jq .\n',
+            'gh pr view 7 \\\n  "$flag" comments\n',
+            'args=(issue view "$n")\nargs+=("$flag" "$FIELDS")\ngh "${args[@]}"\n',
+            'gh issue view "$n" --comments\n',
+            'body=$(gh issue view "$n")\n',
+            'echo "$(gh issue view "$n")"\n',
+            'gh issue status\n',
+            'FLAG = "--" + "json"\ngh(["issue", "view", n, FLAG, "title,body"])\n',
+            'gh(["issue", "list",\n    "--repo", slug])\n',
+            'subprocess.Popen(f"gh issue view {n}", shell=True)\n',
+        ):
+            self.assertTrue(fetches(source), source)
+        # A call and a flag on a later line of shell are counted apart.
+        for source, lines in (
+            ('args=(issue view "$n")\nargs+=(--json)\nargs+=("$F")\ngh "${args[@]}"\n', [1, 2]),
+            ('args=(\n  issue view "$n"\n  --json\n)\nargs+=("$F")\ngh "${args[@]}"\n', [2, 3]),
+        ):
+            self.assertEqual(fetches(source), lines, source)
+
+    def test_a_graphql_call_is_found(self):
+        for source in (
+            'gh api graphql -f query="$QUERY"\n',
+            'gh([\n    "api",\n    "graphql",\n    "-f", f"query={QUERY}"])\n',
+            'args = ["graphql", "-f", f"query={query}"]\n',
+        ):
+            self.assertEqual(len(fetches(source)), 1, source)
 
     def test_a_rest_issue_read_is_found(self):
         for source in (
@@ -384,6 +466,14 @@ class Detector(unittest.TestCase):
             'gh api "repos/$slug/issues/$n/labels"\n',
             'gh api -X PATCH "repos/$slug/issues/$n" -f state=closed\n',
             'url = f"https://github.com/{slug}/issues/new"\n',
+            'gh(["issue", "view", n, "--repo", slug,\n    "--json", "state"])\n',
+            'gh issue view "$n" --repo "$r" \\\n    --json state\n',
+            'log(f"gh issue view {n}: bad JSON: {e}")\n',
+            'raise Unreadable("gh pr list: not JSON")\n',
+            'echo "gh issue list failed" >&2\n',
+            'case "$1 $2" in\n    "issue view"|"issue list") return 0 ;;\nesac\n',
+            'echo "  fleet-issue view <N>"\n',
+            'POOLS = ("core", "graphql")\n',
         ):
             self.assertEqual(fetches(source), [], source)
 
