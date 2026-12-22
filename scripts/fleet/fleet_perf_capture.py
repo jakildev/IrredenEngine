@@ -194,23 +194,22 @@ def parse_github_time(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def authorize_request(
-    request: CaptureRequest,
+def authorize_revision(
     *,
     created_at: str,
     last_edited_at: str | None,
     label_applied_at: str,
     labels: Sequence[str],
-    observed_hash: str | None = None,
 ) -> None:
+    """Whether the label was applied to the body as it now stands. Settled
+    before the body is parsed: a parse error quotes the body in the fleet's own
+    comment."""
     if LABEL not in labels:
         raise RequestError(f"{LABEL} is no longer present")
     revision = parse_github_time(last_edited_at or created_at)
     applied = parse_github_time(label_applied_at)
     if applied <= revision:
         raise RequestError("capture label must be removed and reapplied after the latest body edit")
-    if observed_hash is not None and observed_hash != request.request_hash:
-        raise RequestError("capture request changed during the attempt")
 
 
 def validate_ref_selector(

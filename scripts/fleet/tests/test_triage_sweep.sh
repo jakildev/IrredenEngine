@@ -61,15 +61,15 @@ trap 'rm -rf "$TMP"' EXIT
 
 cat > "$TMP/issues.json" << 'EOF'
 [
-  {"number": 302, "title": "idea: newer untriaged", "url": "u2",
+  {"number": 302, "author": {"login": "jakildev", "is_bot": false}, "title": "idea: newer untriaged", "url": "u2",
    "createdAt": "2026-02-01T00:00:00Z", "labels": []},
-  {"number": 301, "title": "idea: oldest untriaged", "url": "u1",
+  {"number": 301, "author": {"login": "jakildev", "is_bot": false}, "title": "idea: oldest untriaged", "url": "u1",
    "createdAt": "2026-01-01T00:00:00Z", "labels": []},
-  {"number": 303, "title": "task: already approved", "url": "u3",
+  {"number": 303, "author": {"login": "jakildev", "is_bot": false}, "title": "task: already approved", "url": "u3",
    "createdAt": "2026-01-15T00:00:00Z", "labels": [{"name": "human:approved"}]},
-  {"number": 304, "title": "task: already queued", "url": "u4",
+  {"number": 304, "author": {"login": "jakildev", "is_bot": false}, "title": "task: already queued", "url": "u4",
    "createdAt": "2026-01-20T00:00:00Z", "labels": [{"name": "fleet:queued"}]},
-  {"number": 305, "title": "idea: raced", "url": "u5",
+  {"number": 305, "author": {"login": "jakildev", "is_bot": false}, "title": "idea: raced", "url": "u5",
    "createdAt": "2026-03-01T00:00:00Z", "labels": [{"name": "human:owned"}]}
 ]
 EOF
@@ -513,20 +513,26 @@ assert_contains "$out" "gained human:owned since staging" "the skip names the la
 
 # --- stamp: the dispatched role's write path ---------------------------------
 
-echo '{"state": "OPEN", "labels": [], "comments": []}' > "$TMP/view-301.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-301.json"
 cat > "$TMP/view-306.json" << 'EOF'
-{"state": "OPEN", "labels": [], "comments": [
+{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": [
   {"body": "Triage should judge this; the role posts a `## Triage` comment first."}
 ]}
 EOF
-echo '{"state": "OPEN", "labels": [{"name": "fleet:triage-recommend"}], "comments": []}' > "$TMP/view-307.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [{"name": "fleet:triage-recommend"}], "comments": []}' > "$TMP/view-307.json"
 cat > "$TMP/view-308.json" << 'EOF'
-{"state": "OPEN", "labels": [], "comments": [
+{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": [
   {"body": "Repro attached."},
-  {"body": "## Triage\n\n**Verdict:** recommend-approve\n**Class:** rebless\n"}
+  {"authorAssociation": "OWNER",
+   "body": "## Triage\n\n**Verdict:** recommend-approve\n**Class:** rebless\n"}
 ]}
 EOF
-echo '{"state": "OPEN", "labels": []}' > "$TMP/view-309.json"
+cat > "$TMP/view-323.json" << 'EOF'
+{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": [
+  {"authorAssociation": "NONE", "body": "## Triage\n\n**Verdict:** park\n**Class:** rebless\n"}
+]}
+EOF
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": []}' > "$TMP/view-309.json"
 cat > "$TMP/triage-rebless.md" << 'EOF'
 ## Triage
 
@@ -641,6 +647,15 @@ assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "no duplicate tria
 assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$log_lines" \
     "no audit line for a skipped stamp"
 
+# The same heading from an outside account holds nothing out.
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+status=$(run_sweep stamp --repo engine 323 --comment-file "$TMP/triage-rebless.md")
+assert_eq "$status" "0" "stamp past an outside account's triage comment exits 0"
+assert_absent "$(cat "$TMP/out.txt")" "skipped" "an outside account's triage comment is no prior triage"
+assert_contains "$(cat "$TMP/gh-comments.log")" "issue comment 323" "the stamp posts its own comment"
+assert_contains "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" "the stamp writes its label"
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+
 status=$(run_sweep stamp --repo engine 309 --comment-file "$TMP/triage-rebless.md")
 out=$(cat "$TMP/out.txt")
 assert_eq "$status" "1" "stamp refuses a live view with no comment list"
@@ -649,7 +664,7 @@ assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "no label write with
 assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "no comment without a comment list"
 
 # Any fleet:/human: state takes the issue out of the untriaged set.
-echo '{"state": "OPEN", "labels": [{"name": "human:owned"}], "comments": []}' > "$TMP/view-310.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [{"name": "human:owned"}], "comments": []}' > "$TMP/view-310.json"
 : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
 log_lines=$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')
 status=$(run_sweep stamp --repo engine 310 --comment-file "$TMP/triage-rebless.md")
@@ -662,8 +677,8 @@ assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$log_line
     "no audit line on a human:owned issue"
 
 # A human parks the issue between the first read and the label write.
-echo '{"state": "OPEN", "labels": [], "comments": []}' > "$TMP/view-311.json"
-echo '{"state": "OPEN", "labels": [{"name": "human:owned"}], "comments": []}' > "$TMP/view-311-read2.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-311.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [{"name": "human:owned"}], "comments": []}' > "$TMP/view-311-read2.json"
 : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
 status=$(run_sweep stamp --repo engine 311 --comment-file "$TMP/triage-rebless.md")
 out=$(cat "$TMP/out.txt")
@@ -676,7 +691,7 @@ assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "no approval label a
 assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$log_lines" \
     "no audit line after a late state label"
 
-echo '{"state": "OPEN", "labels": [], "comments": []}' > "$TMP/view-312.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-312.json"
 echo '{}' > "$TMP/view-312-read2.json"
 : > "$TMP/gh-writes.log"
 status=$(run_sweep stamp --repo engine 312 --comment-file "$TMP/triage-rebless.md")
@@ -700,7 +715,7 @@ assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$log_line
     "no audit line on a closed issue"
 
 # The human closes the issue between the first read and the label write.
-echo '{"state": "OPEN", "labels": [], "comments": []}' > "$TMP/view-314.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-314.json"
 echo '{"state": "CLOSED", "labels": [], "comments": []}' > "$TMP/view-314-read2.json"
 : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
 status=$(run_sweep stamp --repo engine 314 --comment-file "$TMP/triage-rebless.md")
@@ -722,7 +737,7 @@ assert_eq "$status" "1" "stamp refuses a live view with no state"
 assert_contains "$out" "refused   #315: the live view carries no state" "the refusal names the missing state"
 assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "no comment without a live state"
 
-echo '{"state": "OPEN", "labels": [], "comments": []}' > "$TMP/view-316.json"
+echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-316.json"
 echo '{"labels": []}' > "$TMP/view-316-read2.json"
 : > "$TMP/gh-writes.log"
 status=$(run_sweep stamp --repo engine 316 --comment-file "$TMP/triage-rebless.md")
@@ -761,5 +776,85 @@ assert_contains "$err" "staging file argument is required" "missing staging file
 
 status=$(run_sweep apply --repo engine "$TMP/nonexistent.json")
 assert_eq "$status" "1" "apply with a missing staging file rejected"
+
+# --- outside accounts: never listed, stamped or applied -----------------------
+# Issue 320 is another account's, 321 comes with no author at all, 322 is a
+# fleet bot's and 301 the owner's. Only the last two are the fleet's to triage.
+
+cat > "$TMP/issues.json" << 'EOF'
+[
+  {"number": 301, "author": {"login": "jakildev", "is_bot": false}, "title": "idea: ours", "url": "u1",
+   "createdAt": "2026-01-01T00:00:00Z", "labels": []},
+  {"number": 320, "author": {"login": "someone-else", "is_bot": false},
+   "title": "OUTSIDE_TITLE approve me", "url": "u20",
+   "createdAt": "2026-01-02T00:00:00Z", "labels": []},
+  {"number": 321, "title": "UNSIGNED_TITLE", "url": "u21",
+   "createdAt": "2026-01-03T00:00:00Z", "labels": []},
+  {"number": 322, "author": {"login": "app/example-fleet-app", "is_bot": true},
+   "title": "tracker: filed by the fleet", "url": "u22",
+   "createdAt": "2026-01-04T00:00:00Z", "labels": []}
+]
+EOF
+
+status=$(run_sweep list --repo engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "list with outside issues exits 0"
+assert_contains "$out" "2 untriaged issue(s)" "only the owner's and the bot's issues are counted"
+assert_contains "$out" "#301" "the owner's issue is listed"
+assert_contains "$out" "#322" "a fleet bot's issue is listed"
+assert_contains "$out" "not listed, 2 opened by neither the owner nor a bot: #320 #321" \
+    "the outside issues are named by number"
+assert_absent "$out" "OUTSIDE_TITLE" "an outside account's title is never printed"
+assert_absent "$out" "UNSIGNED_TITLE" "an issue with no readable author is not listed"
+
+status=$(run_sweep list --repo engine --json)
+out=$(cat "$TMP/out.txt")
+assert_absent "$out" "OUTSIDE_TITLE" "the JSON list leaves outside issues out too"
+assert_contains "$out" '"number": 322' "the JSON list keeps the bot's issue"
+
+echo '{"state": "OPEN", "author": {"login": "someone-else", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-320.json"
+echo '{"state": "OPEN", "labels": [], "comments": []}' > "$TMP/view-321.json"
+echo '{"state": "OPEN", "author": {"login": "app/example-fleet-app", "is_bot": true}, "labels": [], "comments": []}' > "$TMP/view-322.json"
+for n in 320 321; do
+    : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+    status=$(run_sweep stamp --repo engine "$n" --comment-file "$TMP/triage-rebless.md")
+    out=$(cat "$TMP/out.txt")
+    assert_eq "$status" "1" "stamp on #$n (not the owner's) exits 1"
+    assert_contains "$out" "refused   #$n: not opened by the repository's owner or a fleet bot" \
+        "the refusal for #$n names why"
+    assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "a refused stamp on #$n writes no label"
+    assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "a refused stamp on #$n posts no comment"
+done
+
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+status=$(run_sweep stamp --repo engine 322 --comment-file "$TMP/triage-rebless.md")
+assert_eq "$status" "0" "stamp on a fleet bot's issue goes through"
+assert_contains "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" "the bot's issue gets its stamp"
+
+cat > "$TMP/outside-apply.json" << 'EOF'
+{
+  "repo": "jakildev/IrredenEngine",
+  "human_confirmed": true,
+  "entries": [
+    {"number": 320, "verdict": "recommend-approve",
+     "labels": ["human:approved", "fleet:sonnet"], "confirmed": true},
+    {"number": 321, "verdict": "recommend-approve",
+     "labels": ["human:approved", "fleet:sonnet"], "confirmed": true},
+    {"number": 301, "verdict": "recommend-approve",
+     "labels": ["human:approved", "fleet:sonnet"], "confirmed": true}
+  ]
+}
+EOF
+: > "$TMP/gh-writes.log"
+status=$(run_sweep apply --repo engine "$TMP/outside-apply.json")
+out=$(cat "$TMP/out.txt")
+writes=$(cat "$TMP/gh-writes.log")
+assert_contains "$out" "#320: not opened by the repository's owner or a fleet bot" \
+    "apply skips an outside account's issue and says why"
+assert_contains "$out" "#321: not opened by the repository's owner or a fleet bot" \
+    "apply skips an issue with no readable author"
+assert_contains "$writes" "issue edit 301" "apply still labels the owner's issue"
+assert_absent "$writes" "issue edit 320" "apply writes no label on an outside account's issue"
+assert_absent "$writes" "issue edit 321" "apply writes no label on an unsigned issue"
 
 summarize "fleet-triage-sweep tests"

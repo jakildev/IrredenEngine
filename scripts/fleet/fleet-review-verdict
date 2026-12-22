@@ -75,7 +75,8 @@
 #   4  MISROUTE GUARD: --agent given but this agent does not hold the
 #      reviewing claim on the PR — no writes performed
 #   5  REVIEW-BODY GUARD: no submitted review pins the PR's current head —
-#      no writes performed
+#      no writes performed. With --agent only a review from a
+#      FLEET_REVIEW_ACTORS login counts; without it, a trusted account's.
 #   6  REPLAY GUARD: --replay found no fleet review on the current head, its
 #      body names no unambiguous verdict, or the head moved — no writes
 #
@@ -217,6 +218,12 @@ repo_args=()
 reviews_path="repos/{owner}/{repo}/pulls/${number}/reviews"
 [[ -n "$repo_slug" ]] && reviews_path="repos/${repo_slug}/pulls/${number}/reviews"
 
+# fetch_reviews <file> — the PR's whole REST review list, whoever wrote it;
+# fleet_review_replay.py decides which rows count.
+fetch_reviews() {
+    gh api "$reviews_path" --paginate >"$1" 2>/dev/null
+}
+
 # read_head_review — describe the newest submitted review on the current head
 # (fleet_review_replay.py inspect). Sets HR_HEAD, HR_AUTHOR, HR_FLEET (0|1),
 # HR_EDGE and HR_REASON, HR_DISPATCH and HR_AGENT ("-" when absent).
@@ -229,7 +236,7 @@ read_head_review() {
         return 1
     fi
     reviews_file="$(mktemp "${TMPDIR:-/tmp}/fleet-review-verdict.XXXXXX")" || return 1
-    if ! gh api "$reviews_path" --paginate >"$reviews_file" 2>/dev/null; then
+    if ! fetch_reviews "$reviews_file"; then
         rm -f "$reviews_file"
         echo "$PROG: could not read the reviews of PR #$number." >&2
         return 1
@@ -363,22 +370,36 @@ if [[ "$review_check" -eq 1 ]]; then
         exit 1
     fi
 
-    submitted_commits=""
+    # Anyone can review a public pull request, so the review must be the
+    # fleet's own under --agent and a trusted account's otherwise.
+    pinned_args=(--head "$head_oid")
+    pinned_by="a trusted account"
+    if [[ -n "$agent" ]]; then
+        pinned_args+=(--fleet)
+        pinned_by="the fleet"
+    fi
+    pinned_rc=1
     for attempt in 1 2; do
-        if ! submitted_commits="$(gh api "$reviews_path" --paginate --jq '.[] | select(.state != "PENDING") | .commit_id' 2>/dev/null)"; then
-            echo "$PROG: could not verify submitted reviews for PR #$number (gh/auth error)." >&2
-            exit 1
+        reviews_file="$(mktemp "${TMPDIR:-/tmp}/fleet-review-verdict.XXXXXX")" || exit 1
+        pinned_rc=0
+        fetch_reviews "$reviews_file" || pinned_rc=2
+        if [[ "$pinned_rc" -eq 0 ]]; then
+            python3 "$runtime_dir/fleet_review_replay.py" pinned \
+                --reviews "$reviews_file" "${pinned_args[@]}" || pinned_rc=$?
         fi
-        if printf '%s\n' "$submitted_commits" | grep -Fxq -- "$head_oid"; then
-            break
-        fi
+        rm -f "$reviews_file"
+        if [[ "$pinned_rc" -ne 1 ]]; then break; fi
         if [[ "$attempt" -eq 1 ]]; then
             sleep 2
         fi
     done
 
-    if ! printf '%s\n' "$submitted_commits" | grep -Fxq -- "$head_oid"; then
-        echo "$PROG: refusing verdict '$transition' on #$number: no submitted review pins current head $head_oid." >&2
+    if [[ "$pinned_rc" -gt 1 ]]; then
+        echo "$PROG: could not verify submitted reviews for PR #$number (gh/auth error)." >&2
+        exit 1
+    fi
+    if [[ "$pinned_rc" -ne 0 ]]; then
+        echo "$PROG: refusing verdict '$transition' on #$number: no submitted review by $pinned_by pins current head $head_oid." >&2
         echo "$PROG: (review-body guard) post the review body for the current head, then retry the verdict." >&2
         exit 5
     fi

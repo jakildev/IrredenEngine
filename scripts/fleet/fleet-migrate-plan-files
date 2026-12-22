@@ -11,7 +11,7 @@ Per plan file:
 
 * a ``## Steward ledger`` section, when the issue is OPEN and labelled
   ``fleet:epic``, is posted verbatim as a comment — unless the umbrella
-  already carries a comment starting with ``## Steward ledger``;
+  already carries the fleet's own ``## Steward ledger`` comment;
 * an ``## Amendments`` section, when the issue is OPEN, is posted as a
   comment whose first line is ``## Plan corrections`` followed by the
   amendments text — unless a comment with that exact body already exists.
@@ -36,9 +36,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 
 DEFAULT_REPO = "jakildev/IrredenEngine"
-LEDGER_HEADING = "## Steward ledger"
+LEDGER_HEADING = fleet_trust.STEWARD_LEDGER_HEADING
 AMENDMENTS_HEADING = "## Amendments"
 CORRECTIONS_HEADING = "## Plan corrections"
 EPIC_LABEL = "fleet:epic"
@@ -85,20 +86,6 @@ def normalize(body):
     return body.replace("\r\n", "\n").strip()
 
 
-def parse_json_stream(text):
-    """Every JSON document in `text`, in order (`gh api --paginate` emits one per page)."""
-    decoder = json.JSONDecoder()
-    docs = []
-    idx = 0
-    while True:
-        while idx < len(text) and text[idx].isspace():
-            idx += 1
-        if idx >= len(text):
-            return docs
-        doc, idx = decoder.raw_decode(text, idx)
-        docs.append(doc)
-
-
 def open_issues(repo):
     """{number: set-of-label-names} for every open issue in `repo`."""
     out = gh(["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
@@ -107,9 +94,9 @@ def open_issues(repo):
             for row in json.loads(out)}
 
 
-def issue_comment_bodies(repo, number):
+def issue_comments(repo, number):
     out = gh(["api", "--paginate", f"repos/{repo}/issues/{number}/comments?per_page=100"])
-    return [comment["body"] for page in parse_json_stream(out) for comment in page]
+    return fleet_github.load_pages(out)
 
 
 def post_comment(repo, number, body):
@@ -168,13 +155,13 @@ def migrate(repo, plans_dir, dry_run, out=sys.stdout):
                     tally.record(kind, "closed")
             print(f"#{number} ({path.name}): issue not open — skip", file=out)
             continue
-        existing = [normalize(body) for body in issue_comment_bodies(repo, number)]
+        comments = issue_comments(repo, number)
         if ledger is not None:
             if EPIC_LABEL not in labels:
                 tally.record("ledgers", "not-epic")
                 print(f"#{number} ({path.name}): {LEDGER_HEADING} section but no "
                       f"{EPIC_LABEL} label — skip", file=out)
-            elif any(body.startswith(LEDGER_HEADING) for body in existing):
+            elif any(fleet_trust.is_steward_ledger(comment) for comment in comments):
                 tally.record("ledgers", "present")
                 print(f"#{number} ({path.name}): {LEDGER_HEADING} comment already present — skip",
                       file=out)
@@ -186,7 +173,8 @@ def migrate(repo, plans_dir, dry_run, out=sys.stdout):
                     post_comment(repo, number, ledger)
         if amendments is not None:
             body = corrections_body(amendments)
-            if normalize(body) in existing:
+            if normalize(body) in [normalize(comment["body"]) for comment in comments
+                                   if fleet_trust.from_fleet(comment)]:
                 tally.record("corrections", "present")
                 print(f"#{number} ({path.name}): identical {CORRECTIONS_HEADING} comment "
                       f"already present — skip", file=out)

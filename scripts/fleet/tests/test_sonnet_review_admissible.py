@@ -193,8 +193,8 @@ ESCALATION_BODY = (
 
 
 def _gh_review(body=ESCALATION_BODY, commit=HEAD, at="2026-10-17T20:02:57Z", author="jakildev"):
-    return {"author": {"login": author}, "body": body, "commit": {"oid": commit},
-            "state": "COMMENTED", "submittedAt": at}
+    return {"author": {"login": author}, "authorAssociation": "OWNER", "body": body,
+            "commit": {"oid": commit}, "state": "COMMENTED", "submittedAt": at}
 
 
 def _gh_pr(number, labels, reviews):

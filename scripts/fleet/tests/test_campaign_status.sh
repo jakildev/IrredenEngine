@@ -814,6 +814,16 @@ cat > "$PRJSON_ISSUES" <<JSON
             {"number": 3602, "title": "a PR on the issues endpoint", "body": "engine/fixture/config_read.cpp",
              "pull_request": {"url": "x"}}]}
 JSON
+PRJSON_OUTSIDE="$TMPROOT/pr-issues-outside.json"
+python3 - "$PRJSON_ISSUES" "$PRJSON_OUTSIDE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for row in data["issues"]:
+    row["author_association"] = "NONE"
+json.dump(data, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+run_pr "$WT23" "$PRJSON_OUTSIDE"
+assert_eq "$RC" "0" "an outside account's issue leaves nothing to reconcile"
 run_pr "$WT23" "$PRJSON_ISSUES" --json
 assert_eq "$(echo "$OUT" | jq_py '[r["number"] for r in d["resync"]["issues"]["rows"]]')" "[3600]" \
     "exactly the full-path issue is listed"

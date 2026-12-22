@@ -359,7 +359,8 @@ class _GitHub(test_fleet_master_ci.FakeGitHub):
         result = super().__call__(args, **kwargs)
         if args[:2] == ["issue", "create"]:
             self.issues.append({"number": 900, "state": "open", "body": self.sent[-1][1],
-                                "title": args[args.index("--title") + 1]})
+                                "title": args[args.index("--title") + 1],
+                                **test_fleet_master_ci.OPENED_BY_APP})
         return result
 
 

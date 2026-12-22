@@ -89,6 +89,7 @@ cat >"$STUB_DIR/gh" <<'GHSTUB'
 #   gh issue view <N> --repo R --json state,labels,body         -> full info
 #   gh issue view <N> --repo R --json state --jq .state         -> state only
 #   gh pr view <N> --repo R --json state --jq .state            -> state only
+#   gh api repos/.../issues/N                                   -> author row
 #   gh pr list --repo R --state open --json ... --jq ...        -> no output
 #   gh api repos/.../issues/N/labels --method POST -f labels[]= -> echo back
 #   gh issue edit ... / gh label ...                            -> no-op
@@ -99,6 +100,7 @@ cat >"$STUB_DIR/gh" <<'GHSTUB'
 # `gh issue view --repo R N ...`) - otherwise the stub silently falls
 # through to the default `OPEN` branch and the tests pass for the wrong
 # reason.
+import json
 import os
 import re
 import sys
@@ -220,6 +222,17 @@ if verb == "pr list":
     # Open-PR sanity check after the blocker gate clears. The caller passes
     # `--jq ".[] | select(...) | .number" | head -1`; an empty array
     # filtered by that jq produces no output, so emit nothing.
+    sys.exit(0)
+if args[:1] == ["api"] and re.fullmatch(r"repos/[^/]+/[^/]+/issues/[0-9]+", args[1]):
+    # The issue's REST row, which names who opened it. STUB_AUTHOR replaces the
+    # association; `null` leaves it out and `fail` fails the read.
+    author = os.environ.get("STUB_AUTHOR", "OWNER")
+    if author == "fail":
+        sys.exit(1)
+    row = {"user": {"login": "someone", "type": "User"}}
+    if author != "null":
+        row["author_association"] = author
+    emit(json.dumps(row))
     sys.exit(0)
 if args[:1] == ["api"]:
     # Cross-host claim-label acquire - echo back the requested label so the
@@ -396,6 +409,29 @@ echo "T22: '#100 (… the files for #2023)' on issue 2023 — #100 CLOSED → cl
 actual=0; "$FLEET_CLAIM" claim 2023 test-agent 2>/dev/null || actual=$?
 assert_exit "$actual" 0 "own-number prose ref ignored → exit 0"
 release_quiet 2023
+
+# --- T23: a body is read only when a trusted account opened the issue --------
+# An outside account's own `(none)` would clear the gate and a blocker it names
+# would hold the task, so each is refused for its author and neither is parsed.
+echo "T23: Blocked-by of an issue no trusted account is known to have opened"
+refused_unread() {  # <author> <what> <command...>
+    local author="$1" what="$2" rc=0 err
+    shift 2
+    err=$(STUB_AUTHOR=$author "$FLEET_CLAIM" "$@" 2>&1 >/dev/null) || rc=$?
+    assert_exit "$rc" 1 "author $author: $what → exit 1"
+    assert_exit "$([[ "$err" == *"its text is not read"* ]]; echo $?)" 0 "author $author: $what is refused for its author"
+    assert_exit "$([[ "$err" != *"#101"* ]]; echo $?)" 0 "author $author: $what names no blocker"
+}
+for author in NONE CONTRIBUTOR null fail; do
+    refused_unread "$author" "claim with (none)" claim 2003 test-agent
+    refused_unread "$author" "claim with an open blocker" claim 2006 test-agent
+    refused_unread "$author" "stack with a (none) member" stack 2003 test-agent
+done
+for author in OWNER MEMBER COLLABORATOR; do
+    actual=0; STUB_AUTHOR=$author "$FLEET_CLAIM" claim 2003 test-agent 2>/dev/null || actual=$?
+    assert_exit "$actual" 0 "author $author: claim with (none) → exit 0"
+    release_quiet 2003
+done
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -35,7 +36,7 @@ from fleet_perf_capture import (  # noqa: E402
     LABEL,
     RequestError,
     acquisition_layer,
-    authorize_request,
+    authorize_revision,
     fetch_reachable_commit,
     idle_ready,
     live_dispatches,
@@ -123,19 +124,17 @@ class RequestParserTests(unittest.TestCase):
             parse_request(body(request_data(args=["../../private-input"])))
 
     def test_body_edit_requires_label_reapplication(self):
-        request = parse_request(body())
         common = dict(
-            request=request,
             created_at="2026-12-19T01:00:00Z",
             labels=[LABEL],
         )
         with self.assertRaises(RequestError):
-            authorize_request(
+            authorize_revision(
                 **common,
                 last_edited_at="2026-12-19T03:00:00Z",
                 label_applied_at="2026-12-19T02:00:00Z",
             )
-        authorize_request(
+        authorize_revision(
             **common,
             last_edited_at="2026-12-19T03:00:00Z",
             label_applied_at="2026-12-19T03:00:01Z",
@@ -558,6 +557,24 @@ class StateAndReportTests(unittest.TestCase):
             self.assertEqual(outcome, "clean")
             self.assertEqual(visible, parts)
 
+    def test_only_the_fleets_own_comments_are_posted_parts(self):
+        def row(text, login, kind="User", app_owner=None):
+            app = {"owner": {"login": app_owner}} if app_owner else None
+            return {"body": text, "user": {"login": login, "type": kind},
+                    "performed_via_github_app": app}
+
+        candidate = RUNNER.Candidate(
+            "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+            "2026-12-19T00:00:01Z", (LABEL,), "master"
+        )
+        pages = [[row("ours", "jakildev"), row("copied", "someone-else")],
+                 [row("our app's", "fleet[bot]", "Bot", "jakildev"),
+                  row("a workflow's", "github-actions[bot]", "Bot", "github")]]
+        reply = subprocess.CompletedProcess(["gh"], 0, json.dumps(pages), "")
+        with mock.patch.object(RUNNER, "gh", return_value=reply):
+            self.assertEqual(RUNNER.existing_comments("jakildev/IrredenEngine", candidate),
+                             ["ours", "our app's"])
+
     def test_reapplied_label_rearms_terminal_state_and_cleanup_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -956,19 +973,17 @@ module.run_attempt_process(
             self.assertEqual(interrupted["resume_attempt"], 1)
 
 
-class ForkPullRequestTests(unittest.TestCase):
-    """A fork's commits are never fetched for a capture."""
-
+class CandidateQueryCase(unittest.TestCase):
     REPO = "example/repo"
 
     @staticmethod
     def completed(payload):
         return subprocess.CompletedProcess([], 0, stdout=json.dumps(payload), stderr="")
 
-    def candidates(self, pull_nodes):
+    def candidates(self, pull_nodes, issue_nodes=()):
         page = {"hasNextPage": False, "endCursor": None}
         payload = {"data": {"repository": {
-            "issues": {"nodes": [], "pageInfo": page},
+            "issues": {"nodes": list(issue_nodes), "pageInfo": page},
             "pullRequests": {"nodes": pull_nodes, "pageInfo": page},
         }}}
 
@@ -976,8 +991,10 @@ class ForkPullRequestTests(unittest.TestCase):
             if args[:2] != ["api", "graphql"]:
                 raise AssertionError(f"unmodelled gh call: {args!r}")
             query = next(arg for arg in args if arg.startswith("query="))
-            if "isCrossRepository" not in query:
-                raise AssertionError("the candidate query no longer asks for isCrossRepository")
+            for field, times in (("isCrossRepository", 1), ("authorAssociation", 2),
+                                 ("author{__typename login}", 2)):
+                if query.count(field) != times:
+                    raise AssertionError(f"the candidate query does not ask for {field}")
             return self.completed(payload)
 
         with mock.patch.object(RUNNER, "gh", side_effect=fake_gh):
@@ -990,6 +1007,8 @@ class ForkPullRequestTests(unittest.TestCase):
             "body": "",
             "createdAt": "2026-01-01T00:00:00Z",
             "lastEditedAt": None,
+            "authorAssociation": "OWNER",
+            "author": {"__typename": "User", "login": "example"},
             "baseRefName": "master",
             "labels": {"nodes": [{"name": LABEL}]},
             "timelineItems": {"nodes": [
@@ -997,6 +1016,10 @@ class ForkPullRequestTests(unittest.TestCase):
             ]},
             **extra,
         }
+
+
+class ForkPullRequestTests(CandidateQueryCase):
+    """A fork's commits are never fetched for a capture."""
 
     def test_only_a_plain_false_reads_as_the_repository_itself(self):
         found = self.candidates([
@@ -1060,6 +1083,108 @@ class ForkPullRequestTests(unittest.TestCase):
         pull = self.pull({"full_name": self.REPO})
         self.assertEqual(self.issue_ref("pr:9:head", pull), "refs/pull/9/head")
         self.assertEqual(self.issue_ref("pr:9:base", pull), "refs/heads/master")
+
+
+class RequestAuthorTests(CandidateQueryCase):
+    """The text of a request reaches nothing before its author and its label
+    are settled."""
+
+    def setUp(self):
+        RUNNER._outside_items_logged.clear()
+        self.stderr = io.StringIO()
+        patcher = mock.patch.object(sys, "stderr", self.stderr)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_a_trusted_accounts_item_is_a_candidate(self):
+        def user(login):
+            return {"__typename": "User", "login": login}
+
+        authors = {
+            1: ("OWNER", user("a")),
+            2: ("MEMBER", user("b")),
+            3: ("COLLABORATOR", user("c")),
+            4: ("NONE", {"__typename": "Bot", "login": "d"}),
+            5: ("NONE", user("outside-five")),
+            6: ("CONTRIBUTOR", user("outside-six")),
+            7: (None, user("outside-seven")),
+            8: ("NONE", None),
+        }
+        nodes = [
+            self.pull_node(number, authorAssociation=association, author=author,
+                           isCrossRepository=False, body="OUTSIDE_TEXT")
+            for number, (association, author) in authors.items()
+        ]
+        for _tick in range(2):
+            found = self.candidates(nodes, issue_nodes=nodes)
+            for kind in ("pr", "issue"):
+                self.assertEqual(
+                    sorted(item.number for item in found if item.kind == kind), [1, 2, 3, 4])
+        lines = self.stderr.getvalue().splitlines()
+        self.assertEqual(len(lines), 8, lines)
+        self.assertIn("outside-five", self.stderr.getvalue())
+        self.assertNotIn("OUTSIDE_TEXT", self.stderr.getvalue())
+
+    def test_a_row_without_the_author_fields_is_no_candidate(self):
+        node = self.pull_node(1, isCrossRepository=False)
+        del node["author"], node["authorAssociation"]
+        self.assertEqual(self.candidates([node]), [])
+
+    def posted(self, text, last_edited_at, first=None):
+        """What `process_candidate` posts for a body carrying `text` as its
+        tool, or for `first` when that body appears only on the second read."""
+        candidate = RUNNER.Candidate(
+            "issue", 5, body(request_data(tool=text)), "2026-01-01T00:00:00Z",
+            last_edited_at, "2026-01-01T00:00:10Z", (LABEL,),
+        )
+        comments = []
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(
+            RUNNER, "fetch_candidates", return_value=[candidate]
+        ), mock.patch.object(
+            RUNNER, "write_comment",
+            side_effect=lambda _repo, _item, comment, _state: comments.append(comment),
+        ):
+            root = Path(temporary)
+            self.assertFalse(RUNNER.process_candidate(self.REPO, first or candidate, root, root))
+        self.assertEqual(len(comments), 1)
+        return comments[0]
+
+    def test_a_body_edited_after_the_label_is_not_quoted(self):
+        comment = self.posted("LATE_TEXT", "2026-01-01T00:00:20Z")
+        self.assertIn("reapplied after the latest body edit", comment)
+        self.assertNotIn("LATE_TEXT", comment)
+
+    def test_a_body_edited_between_the_two_reads_is_not_quoted(self):
+        first = RUNNER.Candidate(
+            "issue", 5, body(), "2026-01-01T00:00:00Z", None,
+            "2026-01-01T00:00:10Z", (LABEL,),
+        )
+        comment = self.posted("LATE_TEXT", "2026-01-01T00:00:20Z", first=first)
+        self.assertIn("reapplied after the latest body edit", comment)
+        self.assertNotIn("LATE_TEXT", comment)
+
+    def test_a_labeled_body_still_gets_its_parse_error(self):
+        self.assertIn("LABELED_TEXT", self.posted("LABELED_TEXT", None))
+
+    def test_a_body_edited_after_the_label_is_not_parsed(self):
+        candidate = RUNNER.Candidate(
+            "issue", 5, body(), "2026-01-01T00:00:00Z", "2026-01-01T00:00:20Z",
+            "2026-01-01T00:00:10Z", (LABEL,),
+        )
+        with mock.patch.object(RUNNER, "parse_request") as parse:
+            with self.assertRaises(RequestError):
+                RUNNER.read_request(candidate)
+        parse.assert_not_called()
+
+    def test_a_request_changed_between_the_two_reads_is_refused(self):
+        first, second = (
+            RUNNER.Candidate("issue", 5, body(request_data(timeout_seconds=seconds)),
+                             "2026-01-01T00:00:00Z", None, "2026-01-01T00:00:10Z", (LABEL,))
+            for seconds in (600, 601)
+        )
+        with mock.patch.object(RUNNER, "fetch_candidates", return_value=[second]):
+            with self.assertRaisesRegex(RequestError, "changed during the attempt"):
+                RUNNER.reread_candidate(self.REPO, first, RUNNER.read_request(first))
 
 
 class LaneParkMatrixTests(unittest.TestCase):

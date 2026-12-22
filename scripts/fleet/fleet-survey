@@ -49,10 +49,11 @@ import fleet_merge_class  # noqa: E402
 import fleet_poll_topology  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_task_class  # noqa: E402
+import fleet_trust  # noqa: E402
 import fleet_validate_stack  # noqa: E402
 
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
-ISSUE_FIELDS = "number,title,labels,body,createdAt,updatedAt"
+ISSUE_FIELDS = "number,title,labels,body,createdAt,updatedAt,author"
 PR_FIELDS = "number,title,labels,body,mergeable,updatedAt,headRefName,baseRefName,isDraft"
 ISSUE_LIMIT, PR_LIMIT = "300", "100"
 LOG_TAIL_LINES = 4000
@@ -328,7 +329,7 @@ def approval_section(open_issues):
     for num, issue in sorted(open_issues.items()):
         labels = label_set(issue)
         decided = APPROVAL_LABELS | PARK_LABELS | SKIP_TASK_LABELS
-        if "fleet:task" not in labels or labels & decided:
+        if "fleet:task" not in labels or labels & decided or issue.get("withheld"):
             continue
         parents = fleet_epic_membership.canonical_epic_refs(issue.get("body") or "")
         rows.append({"issue": num, "title": issue.get("title"),
@@ -364,7 +365,8 @@ def epics_section(open_issues, ghosts, prs_by_issue):
 
 def untriaged_section(open_issues):
     return [num for num, issue in sorted(open_issues.items())
-            if not any(lab.startswith(("fleet:", "human:")) for lab in label_set(issue))]
+            if not issue.get("withheld")
+            and not any(lab.startswith(("fleet:", "human:")) for lab in label_set(issue))]
 
 
 def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
@@ -382,7 +384,9 @@ def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
     for key, repo_state in state.get("repos", {}).items():
         if key not in issues_by_repo:
             continue
-        open_issues = {int(i["number"]): i for i in issues_by_repo[key]}
+        slug = REPO_SLUGS[key]
+        open_issues = {int(i["number"]): i for i in fleet_trust.withhold_listing(
+            issues_by_repo[key], slug, fleet_github.rest_reader(slug))}
         prs = prs_by_repo.get(key, [])
         queue = queue_section(key, repo_state, host, runtime_env)
         ghosts = {int(str(r["id"]).lstrip("#")): r["shadow_pr"] for r in queue["ghost"]}

@@ -105,7 +105,7 @@ assert_contains "$(cat "$TMPROOT/out")" "declined: task#42 (worker/opus @mac-poo
 echo "T3: the posted comment round-trips through the reader"
 body=$(sed -n 's/.*-f body=//p' "$GH_LOG" | head -n 1)
 printf '["fleet:claim-mac-pool-3"]\n' > "$TMPROOT/labels.json"
-printf '[{"created_at":"2026-09-06T17:26:19Z","body":"%s"}]\n' "$body" > "$TMPROOT/comments.json"
+printf '[{"created_at":"2026-09-06T17:26:19Z","user":{"login":"jakildev","type":"User"},"body":"%s"}]\n' "$body" > "$TMPROOT/comments.json"
 verdict=$(python3 "$SCRIPT_DIR/fleet_completion.py" assess --claim-label fleet:claim-mac-pool-3 \
     --host-agent mac-pool-3 --since 0 --issue-json "$TMPROOT/labels.json" \
     --comments-json "$TMPROOT/comments.json" | cut -f1 | tr -d '\r' || true)

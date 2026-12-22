@@ -35,6 +35,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_poll_topology import state_age_seconds  # noqa: E402
 from fleet_validate_stack import discover_children, validate_stack  # noqa: E402
 
@@ -115,10 +116,16 @@ def load_state_cache():
 
 
 def fetch_issue(slug, number):
-    return _gh_json([
+    """The umbrella's view. Its title is printed and its body checklist is
+    parsed, so both are withheld unless a trusted account opened it."""
+    detail = _gh_json([
         "issue", "view", str(number), "--repo", slug,
-        "--json", "number,title,body,state,labels",
+        "--json", "number,title,body,state,labels,author",
     ])
+    if fleet_trust.screen_issue(detail, slug, fleet_github.rest_reader(slug)):
+        warn("umbrella #%s was not opened by a trusted account; its title "
+             "and body are withheld" % number)
+    return detail
 
 
 def label_names(labels):
@@ -194,7 +201,7 @@ def plan_comment_exists(slug, number):
         "issue", "view", str(number), "--repo", slug,
         "--json", "comments",
     ]) or {}
-    for c in data.get("comments", []) or []:
+    for c in fleet_trust.insider_rows(data.get("comments")):
         body = c.get("body", "") if isinstance(c, dict) else ""
         if body and PLAN_COMMENT_RE.search(body):
             return True

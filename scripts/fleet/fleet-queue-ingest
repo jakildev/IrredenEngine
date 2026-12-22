@@ -244,6 +244,7 @@ import json, os, re, sys
 # scripts/fleet dir the module ships in (same pattern as the SCOPE_PY block).
 sys.path.insert(0, os.path.dirname(os.path.realpath(os.environ['INGEST_SELF'])))
 import fleet_github
+import fleet_trust
 from fleet_blocked_by import blocker_ref_records, has_blocked_by_field
 from fleet_model_field import declared_class
 
@@ -295,9 +296,10 @@ def _blocker_open(repo, ref, cache, requires_merge=False):
 
 
 def _has_plan_comment(comments):
-    """True when any issue comment is a `## Plan` comment. `comments` is the
-    list returned by `gh issue view --json comments` (dicts carrying 'body')."""
-    for c in comments or []:
+    """True when an issue comment the repository's own people wrote is a
+    `## Plan` comment. `comments` is the list returned by
+    `gh issue view --json comments` (dicts carrying 'body')."""
+    for c in fleet_trust.insider_rows(comments):
         body = c.get('body', '') if isinstance(c, dict) else ''
         if body and PLAN_COMMENT_RE.search(body):
             return True

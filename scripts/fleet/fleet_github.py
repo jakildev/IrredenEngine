@@ -1,4 +1,5 @@
-"""The fleet's one way to launch the GitHub CLI, and per-attempt accounting.
+"""The fleet's one way to launch the GitHub CLI, per-attempt accounting, and
+the reader for paginated output (`load_pages`).
 
 Every fleet Python caller builds its `gh` argv here (`argv()` / `run()`),
 and every shell caller reaches the same resolver through the
@@ -362,6 +363,41 @@ def argv(args, override_var=None, env=None):
 def run(args, override_var=None, env=None, **kwargs):
     """`subprocess.run` of `gh <args>` through the resolver."""
     return subprocess.run(argv(args, override_var, env), **kwargs)
+
+
+def load_pages(text):
+    """The JSON a `gh api --paginate` read printed. gh either merges an
+    endpoint's array pages into one document or prints one document per page,
+    depending on its version; both come back as the one flat list. A lone
+    document is returned as it is. Raises ValueError on anything else."""
+    decoder = json.JSONDecoder()
+    docs, pos = [], 0
+    text = text.strip()
+    while pos < len(text):
+        doc, pos = decoder.raw_decode(text, pos)
+        docs.append(doc)
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    if len(docs) == 1:
+        return docs[0]
+    if not docs or not all(isinstance(doc, list) for doc in docs):
+        raise ValueError(f"expected one JSON document or array pages, got {len(docs)} documents")
+    return [row for page in docs for row in page]
+
+
+def rest_reader(slug):
+    """`read(path)`: `repos/<slug>/<path>`, every page, as parsed JSON. None
+    when the read fails, so a caller tells it from an empty list."""
+    def read(path):
+        result = run(["api", f"repos/{slug}/{path}", "--paginate"],
+                     capture_output=True, text=True, encoding="utf-8")
+        if result.returncode != 0:
+            return None
+        try:
+            return load_pages(result.stdout)
+        except ValueError:
+            return None
+    return read
 
 
 def _launch_depth(env):

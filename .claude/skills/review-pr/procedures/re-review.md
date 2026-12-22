@@ -8,9 +8,7 @@ standard flow instead.
 1. Check the new head out detached again (`docs/agents/skills/review-pr.md` step 2).
 2. Verify the previously-flagged items **before** the checklist:
    ```bash
-   gh pr view <N> --comments
-   gh api repos/jakildev/IrredenEngine/pulls/<N>/comments \
-       --jq '.[] | "[\(.path):\(.line // .original_line)] \(.body)"'
+   fleet-pr comments <N>
    git rev-parse --short HEAD
    ```
    Find this fleet's prior review (`## Review —` header, `🤖 Reviewed by`

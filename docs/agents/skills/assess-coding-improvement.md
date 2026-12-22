@@ -79,8 +79,12 @@ the one-line rule.
 
 ```
 gh issue list --repo <repo> --label fleet:coding-improvement --state open \
-  --json number,title,body
+  --json number
 ```
+
+Read each one with `fleet-issue view <M>` (`--repo game` for game), which
+withholds what an outside account wrote; a ticket whose body is withheld is not
+a match.
 
 - **Open ticket targets the same artifact/rule** → add an occurrence:
   ```

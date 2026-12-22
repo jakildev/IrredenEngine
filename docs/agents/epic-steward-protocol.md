@@ -269,8 +269,9 @@ child's state.
 ## The Steward ledger
 
 One `## Steward ledger` comment on the umbrella, posted on first need and
-edited in place (find it by heading in `gh issue view <U> --json comments`;
-never post a second):
+edited in place. `fleet-issue ledger <U>` finds it: it prints
+`comment-id: <id>` and the body, or `comment-id: none`, and counts only the
+fleet's own comment. Never post a second, and post nothing when the read fails:
 
 ```
 gh api -X PATCH repos/<slug>/issues/comments/<comment-id> -F body=@<file>

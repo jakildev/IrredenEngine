@@ -522,3 +522,119 @@ requests". To hand one to the fleet, the owner pushes its commits to a
 branch in the repository and opens a pull request from that branch: the push
 is the act of admitting the code. A human-cued review stops at the
 `review-pr` bail check.
+
+## Text from outside accounts
+
+Anyone can also open an issue, comment on any thread and submit a review.
+None of that takes a label, and an issue's author can rewrite its body after
+a label lands, so a label vouches for the moment it was applied and not for
+the text under it. The fleet reads an issue, a comment or a review only when
+GitHub says a trusted account wrote it (`fleet_trust.py`):
+
+- the repository's owner, a member or a collaborator, by the association
+  GitHub computes for every author; or
+- a bot, which writes to a repository only through an App its owner
+  installed there or through one of the repository's own workflows.
+
+`gh --json` gives a comment's association and a login with no account type,
+so a bot reads there like any outside account. Its REST row settles it,
+matched on the node id both spellings carry; a login alone never does, since
+a person can register a bot's bare name. `gh issue list --json` gives no
+association at all, so a member or a collaborator reads there like an outside
+account and is settled the same way (`unvouched_rows`).
+
+- **No record of the issue.** `_drop_outside_issues` removes an outside
+  account's issue from every REST issue list the scout reads, so it is in no
+  queue, no epic and no untriaged count, whatever labels it carries. As with
+  a fork, only a row GitHub marks as outside is dropped. An epic's children
+  (`discover_children`) leave out an outside account's issue, because anyone
+  can write the line that names the epic; one whose author cannot be read
+  stays, without its text, because a missing child reads as delivered.
+  `fleet-pr-body-lint` takes criteria only from a trusted account's issue
+  body.
+- **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
+  the owner or a bot opened, and names the others by number alone.
+- **No standing in a live list.** A tool that lists issues itself does not
+  pass through the scout. `fleet-nit-close-for-pr` and
+  `fleet-queue-backfill-model-labels` write from an issue's body, so they
+  touch only an issue the owner or a bot opened. `fleet-queue-list` drops an
+  outside account's and names it on stderr, and `fleet-campaign-status` does
+  not count it. `fleet-survey` and `fleet-decisions` keep the row and withhold
+  its title and body (`withhold_listing`), because an issue missing from an
+  open list reads as closed; the survey offers none for approval or triage.
+  These readers take a member's or a collaborator's issue as the owner's. When
+  the read that would settle an author fails, the queue list leaves the issue
+  out and says so, and the other two withhold its text.
+- **No text read by number.** A tool handed an issue's number settles its
+  author before it reads the title or the body (`screen_issue`).
+  `fleet-epic-status` withholds such an umbrella's title and checklist,
+  `fleet-validate-stack` a named child's text and the umbrella's checklist,
+  and `fleet-pr-overlap` follows no `Blocked by:` line out of it.
+  `fleet-pr-body-lint` stores neither the title nor a comment of anyone else
+  in the snapshot the publishing agent reads back. `fleet-plan-lint` lets a
+  title relax a check only on an issue the owner or a bot opened. A read that
+  cannot settle the author withholds.
+- **No say in a claim.** `fleet-claim` settles the author before it acts on a
+  body (`_issue_author_vouched`). A claim that needs `Blocked by:`, `Model:`,
+  the cited shader files or a pull request's `Host:` is refused when no trusted
+  account is known to have opened the item: read as absent, the field would
+  clear the gate it feeds. Labels are read whoever opened it. `fleet-issue
+  set-field` refuses such an issue, and `fleet-start-next-task` takes no branch
+  name from its title.
+- **No progress.** A dispatch that left nothing on its target but a
+  bystander's comment, review, cross-reference, mention or subscription made
+  no progress (`timeline_progress_since`), and text whose author cannot be
+  settled is a bystander's. A cross-reference counts only when the account
+  that made it and the one that opened the thread it was made in are both
+  trusted, and only from this repository, because an association is relative
+  to the repository its row lives in. A commit's reference counts only from
+  this repository too: anyone can push one to a fork.
+- **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
+  `fleet-pr comments` withhold what an outside account wrote: the comment,
+  review or inline note keeps its place and its body is replaced. The scout
+  screens a thread the same way before caching it and stamps the record
+  `_screened`. A record without the current stamp is fetched again by the
+  scout and never printed by a viewer, not even when GitHub cannot be read. A
+  read that cannot settle an author withholds.
+- **No review in a record.** The scout leaves an outside account's review
+  out of a pull request's record, so its body is in no state file and it
+  never stands in for the fleet's latest review.
+- **No text carried forward.** A state snapshot is stamped with the version
+  of these rules it was read under (`STATE_SCREEN`). When a fetch fails or
+  answers empty, the scout republishes the last snapshot's section only when
+  the stamp is current, since a section does not say who wrote its text. An
+  open pull request list GitHub reports as unchanged is reused only under a
+  current stamp too, and fetched again otherwise. A follower refuses a
+  leader's bundle by the same test.
+- **No say in a verdict.** The replay of a review whose verdict label never
+  landed passes over an outside account's review (`head_review`), so a later
+  one does not hide the fleet's. `fleet-review-verdict` stamps an agent's
+  verdict only over a review from a `FLEET_REVIEW_ACTORS` login, and a
+  person's only over a trusted account's.
+- **No plan.** A `## Plan` or `## Plan corrections` comment counts only when
+  the repository's own people wrote it, in every reader: queue ingest,
+  `fleet-plan-lint`, `fleet-pr-body-lint`, the planner's claim and
+  `fleet-epic-status`. A plan or a review that names no association counts as
+  an outside account's (`insider_rows`).
+- **No ledger.** An umbrella's `## Steward ledger` counts only when the fleet
+  itself wrote it (`is_steward_ledger`). The steward finds it with
+  `fleet-issue ledger`, which prints the comment's id for the in-place edit.
+- **No marker.** A `declined:` line, a merger signoff, a master-CI run marker
+  and a checks-red ledger entry are read only from the fleet's own comments
+  (`from_fleet`): the owner's, or those of an App the owner owns. A member's,
+  a collaborator's, a workflow's and one that names no author do not count. A
+  master-CI tracker is an issue the owner or a bot opened (`opened_by_fleet`),
+  because GitHub does not name the App on an issue row; `fleet-render-watch`
+  holds its own tracker to the same.
+- **No capture request.** `fleet-perf-capture` takes a request only from an
+  item a trusted account opened. It parses the body only once the label is
+  known to cover the last edit, because its parked-request comment quotes a
+  parse error.
+- **No false "already done".** A tool that skips a write because its comment
+  is already on the thread looks only at comments the fleet could have
+  written: the triage stamp (`insider_rows`), and the plan-file migration, the
+  auto-merge audit and the performance-capture report (`from_fleet`).
+
+A role reads a thread through those wrappers, never `gh pr view --comments`
+or `gh issue view --comments`, which print every account's text. To take up
+what an outside account reported, the owner opens an issue of their own.

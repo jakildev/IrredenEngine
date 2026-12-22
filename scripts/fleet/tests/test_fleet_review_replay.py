@@ -65,14 +65,16 @@ Opus recheck not required (reviewed at opus class).
 """
 
 
-def _gql(body, commit=HEAD, at="2026-10-17T20:02:57Z", author="jakildev", state="COMMENTED"):
-    return {"author": {"login": author}, "body": body, "commit": {"oid": commit},
-            "state": state, "submittedAt": at}
+def _gql(body, commit=HEAD, at="2026-10-17T20:02:57Z", author="jakildev", state="COMMENTED",
+         association="OWNER"):
+    return {"author": {"login": author}, "authorAssociation": association, "body": body,
+            "commit": {"oid": commit}, "state": state, "submittedAt": at}
 
 
-def _rest(body, commit=HEAD, at="2026-10-17T20:02:57Z", author="jakildev", state="COMMENTED"):
-    return {"user": {"login": author}, "body": body, "commit_id": commit,
-            "state": state, "submitted_at": at}
+def _rest(body, commit=HEAD, at="2026-10-17T20:02:57Z", author="jakildev", state="COMMENTED",
+          association="OWNER"):
+    return {"user": {"login": author, "type": "User"}, "author_association": association,
+            "body": body, "commit_id": commit, "state": state, "submitted_at": at}
 
 
 class VerdictEdge(unittest.TestCase):
@@ -148,6 +150,50 @@ class FleetReviewEligibility(unittest.TestCase):
         self.assertEqual(replay.fleet_review_at([_gql(OPUS_APPROVE)], ""), "")
 
 
+class OutsideReviews(unittest.TestCase):
+    LATER = "2026-10-18T00:00:00Z"
+
+    def test_an_outside_review_does_not_hide_the_fleet_review(self):
+        for spelling in (_gql, _rest):
+            for association in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"):
+                with self.subTest(spelling=spelling.__name__, association=association):
+                    fleet = spelling(OPUS_NEEDS_FIX)
+                    outside = spelling(OPUS_APPROVE, author="stranger", at=self.LATER,
+                                       association=association)
+                    self.assertIs(replay.head_review([fleet, outside], HEAD), fleet)
+                    self.assertEqual(replay.fleet_review_at([fleet, outside], HEAD),
+                                     "2026-10-17T20:02:57Z")
+                    self.assertIsNone(replay.head_review([outside], HEAD))
+
+    def test_a_later_insider_review_still_means_a_human_is_in_the_loop(self):
+        for spelling in (_gql, _rest):
+            for association in ("MEMBER", "COLLABORATOR"):
+                with self.subTest(spelling=spelling.__name__, association=association):
+                    later = spelling("hold on", author="teammate", at=self.LATER,
+                                     association=association)
+                    self.assertEqual(
+                        replay.fleet_review_at([spelling(OPUS_APPROVE), later], HEAD), "")
+
+    def test_head_pinned(self):
+        cases = [
+            ("fleet", _rest("a smoke note"), True, True),
+            ("fleet, no body", _rest(""), False, True),
+            ("collaborator", _rest("lgtm", author="x", association="COLLABORATOR"), False, True),
+            ("outside", _rest(OPUS_APPROVE, author="x", association="NONE"), False, False),
+            ("pending", _rest("draft", state="PENDING"), False, False),
+            ("dismissed", _rest(OPUS_APPROVE, state="DISMISSED"), False, False),
+            ("old head", _rest("a smoke note", commit=OLD), False, False),
+        ]
+        for name, review, fleet, trusted in cases:
+            with self.subTest(name):
+                self.assertEqual(replay.head_pinned([review], HEAD, fleet=True), fleet)
+                self.assertEqual(replay.head_pinned([review], HEAD), trusted)
+        self.assertFalse(replay.head_pinned([], HEAD))
+        self.assertTrue(replay.head_pinned([_gql(OPUS_APPROVE)], HEAD, fleet=True))
+        dismissed = _gql(OPUS_APPROVE, state="DISMISSED")
+        self.assertFalse(replay.head_pinned([dismissed], HEAD, fleet=True))
+
+
 class ReplayPending(unittest.TestCase):
     EVENTS = [
         {"event": "labeled", "label": {"name": "fleet:reviewing-mac-pool-2"},
@@ -186,12 +232,12 @@ class ReplayPending(unittest.TestCase):
 
 
 class InspectCli(unittest.TestCase):
-    def _inspect(self, reviews, head=HEAD):
+    def _inspect(self, reviews, head=HEAD, cmd="inspect", extra=()):
         text = reviews if isinstance(reviews, str) else json.dumps(reviews)
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "reviews.json")
             Path(path).write_text(text)
-            argv = [sys.executable, str(_CLI), "inspect", "--reviews", path, "--head", head]
+            argv = [sys.executable, str(_CLI), cmd, "--reviews", path, "--head", head, *extra]
             return subprocess.run(argv,
                                   capture_output=True, text=True, timeout=30)
 
@@ -203,10 +249,22 @@ class InspectCli(unittest.TestCase):
         self.assertEqual(fields[4:], ["0f1e2d3c", "pool-2"])
 
     def test_nested_pages_and_a_foreign_review(self):
-        later = _rest("hm", author="x", at="2026-10-18T00:00:00Z")
+        later = _rest("hm", author="x", at="2026-10-18T00:00:00Z", association="COLLABORATOR")
         proc = self._inspect([[_rest(OPUS_APPROVE)], [later]])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.split("\t")[:3], ["x", "0", "-"])
+
+    def test_an_outside_head_review_is_passed_over(self):
+        later = _rest("hm", author="x", at="2026-10-18T00:00:00Z", association="NONE")
+        proc = self._inspect([_rest(OPUS_APPROVE), later])
+        self.assertEqual(proc.stdout.split("\t")[:3], ["jakildev", "1", replay.EDGE_APPROVE])
+        self.assertEqual(self._inspect([later]).returncode, 1)
+
+    def test_pinned_exit_codes(self):
+        lgtm = [_rest("lgtm", author="x", association="COLLABORATOR")]
+        self.assertEqual(self._inspect(lgtm, cmd="pinned").returncode, 0)
+        self.assertEqual(self._inspect(lgtm, cmd="pinned", extra=["--fleet"]).returncode, 1)
+        self.assertEqual(self._inspect('{"message": "x"}', cmd="pinned").returncode, 2)
 
     def test_no_head_review_exits_1(self):
         self.assertEqual(self._inspect([_rest(OPUS_APPROVE, commit=OLD)]).returncode, 1)

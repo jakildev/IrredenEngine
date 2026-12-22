@@ -73,6 +73,7 @@ import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_gated_self_config import is_gated_self_config  # noqa: E402
 
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
@@ -114,7 +115,7 @@ repo = REPO_SLUGS[repo_ns]
 
 try:
     out = fleet_github.run(
-        ["issue", "view", issue, "--repo", repo, "--json", "comments,title"],
+        ["issue", "view", issue, "--repo", repo, "--json", "comments,title,author"],
         capture_output=True, text=True, check=True,
     ).stdout
 except subprocess.CalledProcessError as e:
@@ -122,7 +123,10 @@ except subprocess.CalledProcessError as e:
     sys.exit(2)
 
 data = json.loads(out)
-title = data.get("title", "")
+# The title can relax a check, so it counts only from the owner or a bot.
+# Anyone else's issue says so in the plan itself, which an insider wrote.
+title = (data.get("title", "")
+         if fleet_trust.author_trusted(data.get("author"), repo) is True else "")
 
 
 def sections(body):
@@ -154,8 +158,9 @@ def is_plan_heading(body):
     return re.match(r"^##\s+Plan\s*(:|$)", first_line) is not None
 
 
-# Most-recent `## Plan` comment (a re-plan posts a fresh one).
-plans = [c.get("body", "") for c in data.get("comments", [])
+# Most-recent `## Plan` comment (a re-plan posts a fresh one), among the
+# comments the repository's own people wrote.
+plans = [c.get("body", "") for c in fleet_trust.insider_rows(data.get("comments", []))
          if is_plan_heading(c.get("body", ""))]
 
 hard, warn = [], []

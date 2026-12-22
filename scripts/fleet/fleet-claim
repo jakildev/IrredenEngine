@@ -147,7 +147,7 @@ unset _fleet_claim_self
 # python3's ModuleNotFoundError propagating through a pipefail command substitution.
 # A missing module would otherwise fail OPEN in the --stackable-on guard below
 # (empty reason -> claim proceeds), so fail loud here instead.
-for _fleet_lib in fleet_branch_match.py fleet_stack_base.py fleet_blocked_by.py fleet_model_field.py fleet_claim_liveness.py fleet_checks_red.py fleet_checks_aggregate.py fleet_gate_reader.py fleet_not_started.py fleet_close_delivered.py fleet_public_text.py fleet_github.py fleet-common.sh; do
+for _fleet_lib in fleet_branch_match.py fleet_stack_base.py fleet_blocked_by.py fleet_model_field.py fleet_claim_liveness.py fleet_checks_red.py fleet_checks_aggregate.py fleet_gate_reader.py fleet_not_started.py fleet_close_delivered.py fleet_public_text.py fleet_github.py fleet_trust.py fleet-common.sh; do
     if [[ ! -f "$FLEET_LIB_DIR/$_fleet_lib" ]]; then
         echo "fleet-claim: $_fleet_lib not found in FLEET_LIB_DIR=$FLEET_LIB_DIR" >&2
         echo "             Ensure fleet-claim's real script dir is scripts/fleet/ in the engine repo." >&2
@@ -1279,6 +1279,42 @@ if (isinstance(raw_state, str) and raw_state
 ' | tr -d '\r'
 }
 
+# _issue_author_vouched <number> [repo]
+#   True when GitHub says a trusted account opened the issue or pull request
+#   (`fleet_trust.rest_trusted`). A label is the owner's word and the body under
+#   it is not, so a gate asks this before it acts on a body, and one that gets
+#   no yes refuses instead of reading the field as absent. The reason goes to
+#   stderr. An author never changes, so a yes holds for the whole process.
+declare -A _VOUCHED_AUTHORS=()
+_issue_author_vouched() {
+    local num="$1" repo="${2:-$(repo_from_ns)}" row verdict
+    [[ -n "${_VOUCHED_AUTHORS["$repo#$num"]:-}" ]] && return 0
+    row=$(gh api "repos/${repo}/issues/${num}" 2>/dev/null) || row=""
+    verdict=$(printf '%s' "$row" | python3 -c '
+import json, os, sys
+sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_trust
+try:
+    trusted = fleet_trust.rest_trusted(json.load(sys.stdin))
+except ValueError:
+    trusted = None
+print({True: "trusted", False: "outside"}.get(trusted, "unread"))
+' | tr -d '\r')
+    case "$verdict" in
+        trusted)
+            _VOUCHED_AUTHORS["$repo#$num"]=1
+            return 0
+            ;;
+        outside)
+            echo "fleet-claim: #${num} was opened by an account outside ${repo}; its text is not read" >&2
+            ;;
+        *)
+            echo "fleet-claim: could not read who opened #${num} in ${repo}; its text is not read" >&2
+            ;;
+    esac
+    return 1
+}
+
 # --- dependency checking --------------------------------------------------
 
 check_blockers() {
@@ -1293,7 +1329,8 @@ check_blockers() {
     #
     # Returns 0 = clear; 1 = blocked (with stderr diagnostic).
     # Soft no-op (return 0) when gh is unavailable or the issue can't be
-    # fetched — gracefully degrade (return 0) so claim proceeds.
+    # fetched — gracefully degrade (return 0) so claim proceeds. A body that
+    # was fetched but whose author no read vouches for refuses the claim.
     local issue_num="$1"
     local skip_ids="${2:-}"
 
@@ -1311,6 +1348,7 @@ check_blockers() {
     if [[ -z "$body_b64" ]]; then
         return 0
     fi
+    _issue_author_vouched "$issue_num" || return 1
 
     BODY_B64="$body_b64" SKIP_IDS="$skip_ids" REPO=$(repo_from_ns) ISSUE_NUM="$issue_num" \
     python3 <<'PYEOF'
@@ -1384,6 +1422,8 @@ check_model_tag() {
     # Gate is opt-in: no-op when FLEET_ROLE_MODEL is unset/empty, when the
     # issue has neither label nor body field, or when the issue can't be
     # fetched.
+    # The body is read only when a trusted account opened the issue; without
+    # that and without a class label the claim is refused.
     local issue_num="$1"
     local role_model="${FLEET_ROLE_MODEL:-}"
 
@@ -1411,6 +1451,7 @@ check_model_tag() {
     esac
 
     if [[ -z "$task_model" && -n "$body_b64" ]]; then
+        _issue_author_vouched "$issue_num" || return 1
         task_model=$(BODY_B64="$body_b64" python3 <<'PYEOF'
 import base64, os
 import sys
@@ -1569,6 +1610,7 @@ check_host_capability() {
     esac
     if [[ "$context" == "pr" && "$gl_residual" -eq 1 && -n "$body_b64" ]]; then
         local body_host parse_status script_dir
+        _issue_author_vouched "$issue_num" || return 1
         script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
         body_host=$(printf '%s' "$body_b64" | python3 -c '
 import base64, os, sys
@@ -1603,7 +1645,7 @@ if len(hosts) == 1:
     esac
 
     if [[ "$context" == "issue" && "$host" == "mac" ]] \
-        && backend_symmetric_issue "$labels" "$body_b64"; then
+        && backend_symmetric_issue "$issue_num" "$labels" "$body_b64"; then
         return 0
     fi
 
@@ -1674,13 +1716,14 @@ backend_symmetric_issue() {
     # `fleet-state-scout` — a bash/python implementation pair for one predicate
     # is a drift risk, so the suites pin BOTH layers against the
     # same fixture body text.
-    local labels="$1" body_b64="$2"
+    local issue_num="$1" labels="$2" body_b64="$3"
 
     case " $labels " in
         *" fleet:backend-symmetric "*) return 0 ;;
     esac
 
     [[ -z "$body_b64" ]] && return 1
+    _issue_author_vouched "$issue_num" || return 1
 
     printf '%s' "$body_b64" | python3 -c '
 import base64, re, sys
@@ -2228,6 +2271,7 @@ cmd_find_stackable_blockers() {
     repo=$(repo_from_ns)
     [[ -z "$repo" ]] && return 0
     command -v gh >/dev/null 2>&1 || return 0
+    _issue_author_vouched "$issue_num" || return 0
 
     local blocker
     blocker=$(BODY_B64="$body_b64" REPO="$repo" python3 <<'PYEOF'
@@ -3051,11 +3095,16 @@ cmd_steward_release() { _cmd_pr_label_release "fleet:stewarding-" "steward-relea
 # double-plan race. Same labels endpoint + tie-break as steward-claim;
 # targets the issue, label-only. The cheap already-planned early-out is "a
 # `## Plan` comment already exists": if planning already happened on a prior
-# tick, no claim is needed (return 3).
+# tick, no claim is needed (return 3). Only a comment the repository's own
+# people wrote counts (`fleet_trust.insider_rows` is the same rule): a plan
+# heading from an outside account, or from one GitHub names no association
+# for, plans nothing.
 _issue_has_plan_comment() {
     local repo="$1" issue="$2" cnt
     cnt=$(gh issue view "$issue" --repo "$repo" --json comments \
-        --jq '[.comments[] | select(.body | test("(?m)^#{2,} +Plan\\b"))] | length' \
+        --jq '[.comments[]
+               | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
+               | select(.body | test("(?m)^#{2,} +Plan\\b"))] | length' \
         2>/dev/null || echo 0)
     [[ "${cnt:-0}" =~ ^[0-9]+$ && "${cnt:-0}" -gt 0 ]]
 }
@@ -6987,8 +7036,12 @@ if "fleet:sonnet" in labels:
 body = d.get("body", "") or ""
 model = declared_class(body)
 if model:
-    print(model)
+    print("body:" + model)
 ' | tr -d '\r')
+        if [[ "$model" == body:* ]]; then
+            _issue_author_vouched "$issue_num" "$repo" || model=""
+            model="${model#body:}"
+        fi
         [[ -n "$model" ]] && break
     done
 

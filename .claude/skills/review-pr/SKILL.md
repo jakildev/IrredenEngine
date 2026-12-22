@@ -21,7 +21,7 @@ step N" means step N of the shared flow.
 
 | Delta key | Engine value |
 |---|---|
-| **repo** | `jakildev/IrredenEngine` (inline comments: `gh api repos/jakildev/IrredenEngine/pulls/<N>/comments`) |
+| **repo** | `jakildev/IrredenEngine` (thread, reviews and inline comments: `fleet-pr comments <N>`) |
 | **claim tool** | `fleet-claim` (bail release: `fleet-claim review-release <N> <worktree>`) |
 | **default branch** | `master` |
 | **review checklist** | the engine checklist below |

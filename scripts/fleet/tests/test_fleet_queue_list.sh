@@ -28,6 +28,11 @@ if [[ "$1 $2" == "issue list" ]]; then
     printf '%s\n' "$QUEUE_RAW"
     exit 0
 fi
+if [[ "$1" == "api" && "$2" == "repos/jakildev/IrredenEngine/issues?labels=fleet:queued&state=open&per_page=100" \
+        && "$3" == "--paginate" && $# -eq 3 && -n "${QUEUE_REST:-}" ]]; then
+    printf '%s\n' "$QUEUE_REST"
+    exit 0
+fi
 echo "unexpected gh call: $*" >&2
 exit 99
 EOF
@@ -52,6 +57,31 @@ assert_absent "$available" "#   10" "compound task is absent from Available"
 
 json_out=$($FLEET_QUEUE_LIST --repo engine --json)
 assert_eq "$json_out" "$RAW" "--json remains the raw GitHub payload"
+
+row() {  # <number> <author json>
+    printf '{"number":%s,"title":"row %s","labels":[{"name":"fleet:queued"}],"body":"**Model:** opus","author":%s}' "$1" "$1" "$2"
+}
+person() { row "$1" '{"login":"'"$2"'","is_bot":false}'; }
+export QUEUE_RAW="[$(person 20 jakildev),$(row 21 '{"login":"app/fleet","is_bot":true}'),$(person 22 stranger),$(person 23 a-member),$(person 24 a-collaborator)]"
+export QUEUE_REST='[{"number":22,"user":{"login":"stranger","type":"User"},"author_association":"NONE"},{"number":23,"user":{"login":"a-member","type":"User"},"author_association":"MEMBER"}]
+[{"number":24,"user":{"login":"a-collaborator","type":"User"},"author_association":"COLLABORATOR"}]'
+out=$($FLEET_QUEUE_LIST --repo engine 2>"$TMP/outside.err")
+assert_contains "$out" "4 queued issue(s)" "an outside account's issue is not counted"
+assert_absent "$out" "row 22" "an outside account's issue is not listed"
+assert_contains "$out" "row 21" "a bot's issue is listed"
+assert_contains "$out" "row 23" "a member's issue is listed"
+assert_contains "$out" "row 24" "a collaborator's issue is listed"
+assert_eq "$(grep 'not listed' "$TMP/outside.err")" "fleet-queue-list: not listed, from outside accounts: #22" \
+    "only the outside account's issue is dropped, by number"
+json_out=$($FLEET_QUEUE_LIST --repo engine --json 2>/dev/null)
+assert_eq "$(printf '%s' "$json_out" | python3 -c 'import json,sys; print([r["number"] for r in json.load(sys.stdin)])')" \
+    "[20, 21, 23, 24]" "--json drops an outside account's issue too"
+unset QUEUE_REST
+out=$($FLEET_QUEUE_LIST --repo engine 2>"$TMP/unread.err")
+assert_contains "$out" "2 queued issue(s)" "a failed author read lists only the owner's and the bot's issues"
+assert_contains "$(<"$TMP/unread.err")" "author could not be read: #22 #23 #24" \
+    "an issue whose author could not be read is not called an outside account's"
+export QUEUE_RAW="$RAW"
 
 mv "$TMP/fleet/state/state.json" "$TMP/fleet/state/state.missing"
 out=$($FLEET_QUEUE_LIST --repo engine 2>"$TMP/missing.err")

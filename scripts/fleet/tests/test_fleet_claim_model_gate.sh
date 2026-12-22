@@ -76,7 +76,18 @@ cat >"$STUB_DIR/gh" <<'GHSTUB'
 #       → emulate the cross-host fleet:claim-* lock acquire: echo the
 #         requested label as a single-element JSON array so _acquire_label_on
 #         sees it as the lex-min winner.
+#   gh api repos/.../issues/<N>                       → author row.
 #   gh issue edit ... (--add-label / --remove-label)  → no-op success.
+if [[ "$1" == "api" && "$2" =~ ^repos/[^/]+/[^/]+/issues/[0-9]+$ ]]; then
+    # The item's REST row, which names who opened it. STUB_AUTHOR replaces the
+    # association; `null` leaves it out and `fail` fails the read.
+    case "${STUB_AUTHOR:-OWNER}" in
+        fail) exit 1 ;;
+        null) echo '{"user":{"login":"someone","type":"User"}}' ;;
+        *) echo '{"user":{"login":"someone","type":"User"},"author_association":"'"${STUB_AUTHOR:-OWNER}"'"}' ;;
+    esac
+    exit 0
+fi
 case "$1 $2" in
     "issue view")
         issue_num="$3"
@@ -228,6 +239,29 @@ else
     echo "  FAIL: bracketed body model did not map reservation to worker"
     echo "        actual role: $actual_role"
 fi
+
+# --- T14: a body model counts only on a trusted account's issue ------------
+echo "T14: body model of an issue no trusted account is known to have opened"
+for author in NONE CONTRIBUTOR null fail; do
+    actual=0
+    err=$(STUB_AUTHOR=$author FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" claim 1003 test-agent 2>&1 >/dev/null) || actual=$?
+    assert_exit "$actual" 1 "author $author: body **Model:** opus, opus role → exit 1"
+    assert_exit "$([[ "$err" == *"its text is not read"* ]]; echo $?)" 0 "author $author: the refusal names the author"
+    release_quiet 1003
+    actual_role=$(STUB_AUTHOR=$author "$FLEET_CLAIM" reservation-role test-agent 2>/dev/null)
+    assert_exit "$([[ -z "$actual_role" ]]; echo $?)" 0 "author $author: body model maps no reservation"
+done
+for author in OWNER MEMBER COLLABORATOR; do
+    actual=0; STUB_AUTHOR=$author FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" claim 1003 test-agent 2>/dev/null || actual=$?
+    assert_exit "$actual" 0 "author $author: body **Model:** opus, opus role → exit 0"
+    release_quiet 1003
+done
+
+# --- T15: a class label needs no word from the body ------------------------
+echo "T15: a labeled issue with an empty body reads no author"
+actual=0; STUB_AUTHOR=fail FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" claim 1001 test-agent 2>/dev/null || actual=$?
+assert_exit "$actual" 0 "label class, unreadable author → exit 0"
+release_quiet 1001
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

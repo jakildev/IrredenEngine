@@ -247,7 +247,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-default" "$TMP/api-default.json"
 cat > "$TMP/api-default/repos_jakildev_IrredenEngine_issues_209_comments_per_page_100" <<'EOF'
-[{"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."}]
+[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."},
+ {"user":{"login":"someone-else","type":"User"},"author_association":"COLLABORATOR","body":"<!-- fleet-master-ci run=799 conclusion=red -->"}]
 EOF
 
 # --- gh stub (fails closed) -------------------------------------------------
@@ -271,6 +272,14 @@ for arg in args:
     if prev == "--repo":
         repo = arg
     prev = arg
+
+if args[:1] == ["api"] and args[2:] == ["--paginate"] and args[1].endswith("/issues?state=open&per_page=100"):
+    rows = os.environ.get("GH_STUB_OPEN_ISSUES_REST")
+    if not rows:
+        sys.stderr.write("gh: Bad Gateway (HTTP 502)\n")
+        sys.exit(1)
+    sys.stdout.write(rows)
+    sys.exit(0)
 
 if args[:1] == ["api"]:
     # `gh api <path>`: a GET with no flags. Anything else is a call this stub
@@ -2131,6 +2140,24 @@ printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "
 out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 assert_absent "$out" "auto-merging" "a red master pauses the lane"
 assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
+
+# An outside account's issue keeps its row and loses its text. The gh stub
+# ignores --json, so the field request is pinned on the source as well.
+printf '%s\n' '[{"number": 491, "title": "INJECTED title", "url": "u", "body": "INJECTED body", "author": {"login": "stranger", "is_bot": false}, "labels": [{"name": "fleet:needs-human"}]}]' > "$TMP/outside-issues.json"
+opened_by() {  # <association>
+    printf '[{"number": 491, "user": {"login": "stranger", "type": "User"}, "author_association": "%s"}]' "$1"
+}
+out=$(GH_STUB_OPEN_ISSUES_REST=$(opened_by NONE) LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+assert_absent "$out" "INJECTED" "an outside account's issue title is not printed"
+assert_contains "$out" "issue #491  (withheld)" "the withheld issue keeps its row"
+out=$(LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+assert_contains "$out" "issue #491  (withheld)" "an issue whose author cannot be read is withheld"
+for association in MEMBER COLLABORATOR; do
+    out=$(GH_STUB_OPEN_ISSUES_REST=$(opened_by "$association") LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+    assert_contains "$out" "issue #491  INJECTED title" "a $association's issue is printed"
+done
+assert_contains "$(<"$FLEET_DECISIONS")" "url,body,createdAt,updatedAt,author --limit 200" \
+    "the issue query asks for the author"
 
 # The lane exempts a PR that closes the tracker (the shared
 # master_red_block_reason), so the digest lists it as the lane's. The gh stub

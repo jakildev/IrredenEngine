@@ -22,13 +22,14 @@ ENGINE_ROOT = SCRIPT_DIR.parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_perf_capture import (  # noqa: E402
     LABEL,
     CaptureRequest,
     RequestError,
     acquisition_layer,
     atomic_json,
-    authorize_request,
+    authorize_revision,
     fetch_reachable_commit,
     idle_ready,
     live_dispatches,
@@ -56,7 +57,8 @@ query($owner:String!,$name:String!,$label:String!,$issueAfter:String,$prAfter:St
   repository(owner:$owner,name:$name) {
     issues(first:50,after:$issueAfter,states:OPEN,labels:[$label],
            orderBy:{field:CREATED_AT,direction:ASC}) {
-      nodes { number body createdAt lastEditedAt labels(first:100){nodes{name}}
+      nodes { number body createdAt lastEditedAt authorAssociation author{__typename login}
+        labels(first:100){nodes{name}}
         timelineItems(last:100,itemTypes:[LABELED_EVENT]) { nodes {
           ... on LabeledEvent { createdAt label { name } }
         } }
@@ -65,7 +67,8 @@ query($owner:String!,$name:String!,$label:String!,$issueAfter:String,$prAfter:St
     }
     pullRequests(first:50,after:$prAfter,states:OPEN,labels:[$label],
                  orderBy:{field:CREATED_AT,direction:ASC}) {
-      nodes { number body createdAt lastEditedAt baseRefName headRefOid isCrossRepository
+      nodes { number body createdAt lastEditedAt authorAssociation author{__typename login}
+        baseRefName headRefOid isCrossRepository
         labels(first:100){nodes{name}}
         timelineItems(last:100,itemTypes:[LABELED_EVENT]) { nodes {
           ... on LabeledEvent { createdAt label { name } }
@@ -98,7 +101,33 @@ def gh(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[st
     return fleet_github.run(args, check=check, capture_output=True, text=True, timeout=30)
 
 
+_outside_items_logged: set[tuple[str, int]] = set()
+
+
+def opened_by_trusted(kind: str, node: dict) -> bool:
+    """Whether GitHub says a trusted account opened a candidate node. Logs the
+    first refusal of each item."""
+    author = node.get("author") or {}
+    if fleet_trust.rest_trusted({
+        "user": {"type": author.get("__typename")},
+        "author_association": node.get("authorAssociation"),
+    }) is True:
+        return True
+    key = (kind, int(node["number"]))
+    if key not in _outside_items_logged:
+        _outside_items_logged.add(key)
+        print(
+            f"fleet-perf-capture: {kind} #{key[1]} was opened by "
+            f"{author.get('login') or 'an unreadable account'}, not known to be one of the "
+            "repository's own accounts; its request is not read",
+            file=sys.stderr,
+            flush=True,
+        )
+    return False
+
+
 def fetch_candidates(repo: str) -> list[Candidate]:
+    """The open items carrying the capture label that a trusted account opened."""
     owner, name = repo.split("/", 1)
     candidates_by_key: dict[tuple[str, int], Candidate] = {}
     issue_cursor = None
@@ -129,7 +158,7 @@ def fetch_candidates(repo: str) -> list[Candidate]:
                     for event in node["timelineItems"]["nodes"]
                     if event.get("label", {}).get("name") == LABEL
                 ]
-                if not events:
+                if not events or not opened_by_trusted(kind, node):
                     continue
                 candidate = Candidate(
                     kind,
@@ -256,6 +285,8 @@ def write_comment(repo: str, candidate: Candidate, body: str, state_dir: Path) -
 
 
 def existing_comments(repo: str, candidate: Candidate) -> list[str]:
+    """Bodies of the fleet's own comments: another account's copy of a report
+    part must not read as that part already posted."""
     result = gh(
         [
             "api",
@@ -265,7 +296,8 @@ def existing_comments(repo: str, candidate: Candidate) -> list[str]:
         ]
     )
     pages = json.loads(result.stdout)
-    return [str(comment.get("body") or "") for page in pages for comment in page]
+    return [str(comment.get("body") or "") for page in pages for comment in page
+            if fleet_trust.from_fleet(comment)]
 
 
 def publish_report(
@@ -674,6 +706,16 @@ def perform_attempt(
         cleanup_worktrees(roots)
 
 
+def read_request(candidate: Candidate) -> CaptureRequest:
+    authorize_revision(
+        created_at=candidate.created_at,
+        last_edited_at=candidate.last_edited_at,
+        label_applied_at=candidate.label_applied_at,
+        labels=candidate.labels,
+    )
+    return parse_request(candidate.body)
+
+
 def reread_candidate(repo: str, candidate: Candidate, request: CaptureRequest) -> Candidate:
     matches = [
         item
@@ -683,28 +725,14 @@ def reread_candidate(repo: str, candidate: Candidate, request: CaptureRequest) -
     if len(matches) != 1:
         raise RequestError("declaring item or capture label changed during the attempt")
     current = matches[0]
-    current_request = parse_request(current.body)
-    authorize_request(
-        current_request,
-        created_at=current.created_at,
-        last_edited_at=current.last_edited_at,
-        label_applied_at=current.label_applied_at,
-        labels=current.labels,
-        observed_hash=request.request_hash,
-    )
+    if read_request(current).request_hash != request.request_hash:
+        raise RequestError("capture request changed during the attempt")
     return current
 
 
 def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state_dir: Path) -> bool:
     try:
-        request = parse_request(candidate.body)
-        authorize_request(
-            request,
-            created_at=candidate.created_at,
-            last_edited_at=candidate.last_edited_at,
-            label_applied_at=candidate.label_applied_at,
-            labels=candidate.labels,
-        )
+        request = read_request(candidate)
         candidate = reread_candidate(repo, candidate, request)
     except RequestError as error:
         fallback_hash = "invalid"
@@ -884,7 +912,7 @@ def tick(args: argparse.Namespace) -> bool:
         return False
     for candidate in candidates:
         try:
-            request = parse_request(candidate.body)
+            request = read_request(candidate)
         except RequestError:
             request = None
         timeout = request.timeout_seconds if request else 1

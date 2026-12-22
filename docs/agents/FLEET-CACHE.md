@@ -10,9 +10,9 @@ of running its own `gh` / `git` list queries.
 |---|---|---|---|
 | `state.json` | scout | every role | open PRs (labels, reviews, mergeable), needs-plan / approved issues, open `fleet:queued` rows; compact JSON, under 256 KB (below); per-section field sets and caps in "`state.json` sections" |
 | `projections/<role>.json` | scout | the named role | pre-filtered per-role slice, ~5 KB; prefer it over `state.json` |
-| `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail; refreshed when the list's `updatedAt` advances |
+| `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail, with what an outside account wrote withheld ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)); refreshed when the list's `updatedAt` advances or the file predates the screen |
 | `diffs/<repo>/<N>-<sha>.diff` | scout | `fleet-pr diff` | raw diff keyed by head SHA; old SHAs GC'd |
-| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues; resilience only |
+| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues, screened the same way; resilience only |
 | `repos.json` | `fleet-up` | reviewer / merger | `{"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}` |
 | `triggers/<role>` | scout | `fleet-babysit` | touched when the role's projection changed |
 | `seen-hashes/<role>` | scout | scout, `fleet-debug triggers` | last-projection fingerprint: a bare 16-hex hash, or `{"fmt":2,"kinds":{…}}` for `PER_KIND_TRIGGER_ROLES` (`worker`); an unparseable file reads as all-new and fires once |
@@ -69,17 +69,19 @@ section grows a field — that is the omission this table exists to close.
 
 | Wrapper | Policy | Replaces |
 |---|---|---|
-| `fleet-pr view <N> [--repo engine\|game]` | snapshot (stamp on stderr; `cache miss … falling back to gh` on a miss) | `gh pr view <N> --comments` |
+| `fleet-pr view <N> [--repo engine\|game]` | snapshot (stamp on stderr; a miss is read live and screened) | `gh pr view <N> --comments` |
 | `fleet-pr diff <N> [--repo engine\|game]` | snapshot | `gh pr diff <N>` |
 | `fleet-pr comments <N> [--repo engine\|game]` | live-first | `gh pr view --json comments,reviews` + the review-comments API |
 | `fleet-pr fork-of <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | the merger's per-PR `git merge-base --is-ancestor` loop + `gh api repos/<slug>/commits/<sha>/pulls` |
 | `fleet-issue view <N> [--repo engine\|game]` | live-first | `gh issue view --json number,title,state,labels,body,comments` |
+| `fleet-issue ledger <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | finding `## Steward ledger` in `gh issue view --json comments` |
 
 Live-first exists because those callers were woken by the very item they
 need (the verdict review that stamped a label, the `## Plan` comment),
 which postdates the snapshot. On a `gh` failure they serve the cached
 record with `serving cached snapshot from <_cached_at>; newer
-comments/reviews may be missing` on stderr — one attempt, no retry loop.
+comments/reviews may be missing` on stderr — one attempt, no retry loop. A
+record without the current `_screened` stamp counts as no record.
 The two scripts share no code; `test_fleet_cache_reader_freshness.sh` pins
 the mirrored wording. Stays direct: all writes, `gh pr diff --name-only`,
 `gh pr list --state merged`, and the issue timeline API.
@@ -197,6 +199,13 @@ tick stale (rely on `fleet-claim`'s live duplicate-PR backstop for
 pickup; flagged PRs surface next tick) and never read a degraded snapshot
 as "no work". Ingest and `reconcile --apply` are suppressed during
 degraded ticks.
+
+A snapshot whose top-level `_screened` is not the scout's current
+`fleet_trust.STATE_SCREEN` was read before the fleet checked who wrote its
+text, so neither this arm nor the next one republishes a section of it: the
+section is empty and listed in `degraded`. An unchanged (304) open-PR list is
+fetched again instead of reused. A follower self-polls instead of taking such
+a bundle.
 
 A label-filtered list that answers `200 []` while the previous snapshot
 held rows takes the same arm for one tick (GitHub's label-filtered

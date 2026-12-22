@@ -44,6 +44,7 @@ import sys
 
 import fleet_blocked_by
 import fleet_github
+import fleet_trust
 from fleet_epic_membership import (
     canonical_epic_refs,
     epic_refs,
@@ -265,14 +266,17 @@ def discover_children(slug, umbrella, state="all"):
     ``"all"`` includes closed children, which a close-out audit needs.
     Returns a list of dicts with ``number``, ``title``, ``body``, ``state``,
     ``labels`` keys as returned by ``gh issue list --json``. The umbrella
-    itself is never its own child.
+    itself is never its own child, and neither is an issue GitHub marks as
+    opened by an outside account: anyone can write the membership line. A
+    child whose author cannot be read keeps its place with its title and body
+    withheld, because a missing child reads as delivered.
     """
     n = int(umbrella)
     candidates = _run_gh_json([
         "issue", "list", "--repo", slug,
         "--search", "in:body #%d" % n, "--state", state,
         "--limit", str(DISCOVERY_LIMIT),
-        "--json", "number,title,body,state,labels",
+        "--json", "number,title,body,state,labels,author",
     ])
     if candidates is None:
         return []
@@ -280,8 +284,16 @@ def discover_children(slug, umbrella, state="all"):
         print("fleet_validate_stack: candidate search for #%d filled --limit "
               "%d; the child list may be truncated" % (n, DISCOVERY_LIMIT),
               file=sys.stderr)
-    return [c for c in candidates
-            if c.get("number") != n and is_epic_child(c.get("body", ""), n)]
+    children = [c for c in candidates
+                if c.get("number") != n and is_epic_child(c.get("body", ""), n)]
+    unvouched = fleet_trust.unvouched_rows(children, slug, fleet_github.rest_reader(slug))
+    unread = [c for c in children if unvouched.get(c["number"], True) is None]
+    for child in unread:
+        fleet_trust.withhold_issue(child)
+    if unread:
+        print("fleet_validate_stack: withheld, author could not be read: %s"
+              % " ".join("#%d" % c["number"] for c in unread), file=sys.stderr)
+    return [c for c in children if unvouched.get(c["number"]) is not False]
 
 
 # ---------------------------------------------------------------------------

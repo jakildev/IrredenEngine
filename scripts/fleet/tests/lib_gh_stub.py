@@ -20,7 +20,8 @@ State:
    "issues": {"<N>": {"title", "body": str|null, "state": "open"|"closed",
                       "labels": [names], "created_at", "updated_at",
                       "comments": [{"id", "body", "user", "created_at",
-                                    optional "minimized_reason"}]}},
+                                    optional "minimized_reason",
+                                    optional "association" (else OWNER)}]}},
    "pulls":  {"<N>": issue keys plus "head", "sha", "base", "draft",
                      "merged_at": str|null, "mergeable": bool|null},
    "reviews": {"<N>": [{"commit_id", "state"}]}}
@@ -145,7 +146,8 @@ def comment_url(state, number, c):
 
 def comment_rest(state, number, c):
     return {"id": c["id"], "node_id": f"IC_{c['id']}", "user": {"login": c["user"]},
-            "author_association": "OWNER", "body": c["body"], "created_at": c["created_at"],
+            "author_association": c.get("association", "OWNER"), "body": c["body"],
+            "created_at": c["created_at"],
             "html_url": comment_url(state, number, c)}
 
 
@@ -188,7 +190,8 @@ def gh_object(state, kind, number):
            "createdAt": rec["created_at"], "updatedAt": rec["updated_at"],
            "author": {"id": "U_1", "is_bot": False, "login": "someone", "name": "Some One"},
            "comments": [{"id": f"IC_{c['id']}", "author": {"login": c["user"]},
-                         "authorAssociation": "OWNER", "body": c["body"],
+                         "authorAssociation": c.get("association", "OWNER"),
+                         "body": c["body"],
                          "createdAt": c["created_at"], "includesCreatedEdit": False,
                          "isMinimized": bool(c.get("minimized_reason")),
                          "minimizedReason": c.get("minimized_reason", ""),

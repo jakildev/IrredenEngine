@@ -104,9 +104,12 @@ if [[ "$1 $2" == "pr list" ]]; then
     [[ -n "${STUB_PR_NUMBER:-}" ]] && echo "PR #$STUB_PR_NUMBER https://example.invalid/pull/$STUB_PR_NUMBER"
     exit 0
 fi
-if [[ "$1 $2" == "issue view" ]]; then
-    [[ "$4 $5 $6 $7" == "--json title --jq .title" && "$3" =~ ^[0-9]+$ && $# -eq 7 ]] || { echo "bad issue view args" >&2; exit 64; }
-    printf '%s\n' "${STUB_ISSUE_TITLE:-Untitled}"
+if [[ "$1" == "api" ]]; then
+    [[ "$2" =~ ^repos/\{owner\}/\{repo\}/issues/[0-9]+$ && "$3" == "--jq" && $# -eq 4 ]] || { echo "bad api args" >&2; exit 64; }
+    jq -n --arg title "${STUB_ISSUE_TITLE:-Untitled}" --arg by "${STUB_ISSUE_AUTHOR:-OWNER}" \
+        '{title: $title} + if $by == "Bot" then {user: {type: "Bot"}, author_association: "NONE"}
+         elif $by == "null" then {user: {type: "User"}}
+         else {user: {type: "User"}, author_association: $by} end' | jq -r "$4"
     exit 0
 fi
 echo "unsupported gh call: $*" >&2; exit 64
@@ -166,6 +169,14 @@ assert_eq "$(branch_of "$WT")" "claude/456-add-foo-bar-baz-phase-2" "T4: claude/
 assert_eq "$(git -C "$WT" rev-parse HEAD)" "$old_sha" "T4: based on the old branch head, not origin/master"
 assert_contains "$OUT" "mode:       fleet-stack" "T4: reports fleet-stack mode"
 assert_contains "$OUT" "base:       claude/125-first" "T4: names the upstream branch as base"
+
+echo "T4b: only a trusted account's title names the branch"
+for author in NONE CONTRIBUTOR null MEMBER Bot; do
+    task_branch "claude/125-by-$author"
+    want=next; [[ "$author" == MEMBER || "$author" == Bot ]] && want=take-this-name
+    STUB_MOLECULE=456 STUB_ISSUE_TITLE="Take this name" STUB_ISSUE_AUTHOR=$author STUB_PR_NUMBER=9 run_tool --dry-run
+    assert_contains "$OUT" "new branch: claude/456-$want" "T4b: author $author → claude/456-$want"
+done
 
 echo "T5: fleet-stack refuses when the molecule still names the current branch's issue"
 task_branch claude/456-same
@@ -246,7 +257,7 @@ assert_eq "$(branch_of "$WT")" "claude/133-fault" "T14: branch unchanged"
 echo "T15: stub fidelity — the gh stub rejects a flag the real binary rejects"
 "$BIN/gh" pr list --head x --state open --json number,url --jq . --limit 5 >/dev/null 2>&1; RC=$?
 assert_eq "$RC" "64" "T15: unknown pr-list flag rejected"
-"$BIN/gh" issue view 12 --json title --jq .title --repo x >/dev/null 2>&1; RC=$?
-assert_eq "$RC" "64" "T15: extra issue-view flag rejected"
+"$BIN/gh" api "repos/{owner}/{repo}/issues/12" --jq .title --repo x >/dev/null 2>&1; RC=$?
+assert_eq "$RC" "64" "T15: a flag gh api does not take is rejected"
 
 summarize "fleet-start-next-task tests"

@@ -46,6 +46,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fleet_trust  # noqa: E402
 from fleet_branch_match import issue_pr_state  # noqa: E402
 from fleet_poll_topology import parse_generated_at  # noqa: E402
 from fleet_scope_shipped import strip_code_spans  # noqa: E402
@@ -72,12 +73,19 @@ DECLINE_RE = re.compile(
 )
 
 
+def fleet_comments(comments):
+    """The REST comment rows the fleet wrote. A `declined:` line or a merger
+    signoff from any other account, a collaborator's included, is not the
+    iteration's record."""
+    return [comment for comment in comments or [] if fleet_trust.from_fleet(comment)]
+
+
 def declined_since(comments, host_agent, since_epoch):
     """The reason of a `declined:` comment from `@<host_agent>` created at or
-    after `since_epoch`, else None. Comments are `{createdAt|created_at, body}`
-    records (either GitHub spelling)."""
-    for comment in comments or []:
-        created = comment.get("createdAt") or comment.get("created_at") or ""
+    after `since_epoch`, else None. Comments are REST rows: the author fields
+    decide whether one counts."""
+    for comment in fleet_comments(comments):
+        created = comment.get("created_at") or ""
         if (parse_generated_at(created) or 0) < since_epoch:
             continue
         match = DECLINE_RE.search(strip_code_spans(comment.get("body") or ""))
@@ -103,10 +111,59 @@ def timeline_event_epoch(event):
     return 0
 
 
-def timeline_progress_since(timeline, since_epoch):
+# Timeline events an account with no write access can put on a thread. A
+# subscription or a mention is nobody's progress. A comment or a review is
+# progress only when its row says a trusted account wrote it. A
+# cross-reference carries two accounts: `actor` made it, and `source.issue`
+# names whoever opened the thread it was made in, which any account can
+# comment on. Both must be trusted. An association is relative to the
+# repository its row lives in, so a reference made in another repository, by
+# an issue or by a fork's commit, says nothing about its author here.
+# Labels, this repository's commits and the rest take write access, and count.
+_BYSTANDER_EVENTS = frozenset({"mentioned", "subscribed", "unsubscribed"})
+_TEXT_EVENTS = frozenset({"commented", "reviewed"})
+_GROUPED_COMMENT_EVENTS = frozenset({"line-commented", "commit-commented"})
+
+
+def _actor_trusted(actor, source, home):
+    """Whether a cross-reference's `actor` is a trusted account. An actor
+    carries no association: the owner and a bot are known by themselves, a
+    member or a collaborator only when they also opened `source`, whose
+    association has already been found trusted."""
+    if not isinstance(actor, dict):
+        return False
+    slug = home.partition("/repos/")[2]
+    if (fleet_trust.rest_trusted({"user": actor}) is True
+            or fleet_trust.author_trusted(actor, slug) is True):
+        return True
+    login = actor.get("login")
+    return bool(login) and login == (source.get("user") or {}).get("login")
+
+
+def _bystander_event(event, home):
+    kind = event.get("event")
+    if kind in _BYSTANDER_EVENTS:
+        return True
+    if kind == "cross-referenced":
+        source = (event.get("source") or {}).get("issue")
+        if not isinstance(source, dict) or not home:
+            return True
+        return (source.get("repository_url") != home
+                or fleet_trust.rest_trusted(source) is not True
+                or not _actor_trusted(event.get("actor"), source, home))
+    if kind == "referenced":
+        return not home or not str(event.get("commit_url") or "").startswith(f"{home}/commits/")
+    if kind in _GROUPED_COMMENT_EVENTS:
+        return not any(fleet_trust.rest_trusted(row) is True
+                       for row in event.get("comments") or ())
+    return kind in _TEXT_EVENTS and fleet_trust.rest_trusted(event) is not True
+
+
+def timeline_progress_since(timeline, since_epoch, home=None):
     """Return the first progress event since dispatch, or None. Claim-label
     add/remove events from every lane and host are coordination churn, not
-    progress on the target."""
+    progress on the target, and neither is an event only a bystander made.
+    `home` is the target's REST `repository_url`."""
     if not isinstance(timeline, list):
         return _TIMELINE_UNREADABLE
     for event in timeline:
@@ -120,6 +177,8 @@ def timeline_progress_since(timeline, since_epoch):
         kind = event.get("event") or "unknown"
         label = (event.get("label") or {}).get("name") or ""
         if kind in {"labeled", "unlabeled"} and CLAIM_LABEL_RE.match(label):
+            continue
+        if _bystander_event(event, home):
             continue
         return kind
     return None
@@ -145,8 +204,8 @@ def assess_merge(labels, comments, host_agent, since_epoch, updated_at="",
         return VERDICT_DECLINED, f"declined this iteration: {reason}"
     if merged or (state or "open") != "open":
         return VERDICT_FINISHED, "PR closed or merged"
-    for comment in comments or []:
-        created = comment.get("createdAt") or comment.get("created_at") or ""
+    for comment in fleet_comments(comments):
+        created = comment.get("created_at") or ""
         if ((parse_generated_at(created) or 0) >= since_epoch
                 and MERGER_SIGNOFF in (comment.get("body") or "")):
             return VERDICT_FINISHED, "merger commented this iteration"
@@ -159,7 +218,8 @@ def assess_merge(labels, comments, host_agent, since_epoch, updated_at="",
 
 
 def assess(claim_label, labels, comments, host_agent, since_epoch,
-           open_prs=None, number=None, repo="engine", timeline=_TIMELINE_UNSET):
+           open_prs=None, number=None, repo="engine", timeline=_TIMELINE_UNSET,
+           home=None):
     """(verdict, detail) for one target at exit. `claim_label` is the lane
     claim the dispatcher took for this pane (`<prefix><host>-<agent>`),
     `labels` the target's current label names, `comments` its comments since
@@ -178,7 +238,7 @@ def assess(claim_label, labels, comments, host_agent, since_epoch,
         return VERDICT_FINISHED, f"{claim_label} released"
     if timeline is None:
         return VERDICT_UNKNOWN, "target timeline unavailable"
-    progress = timeline_progress_since(timeline, since_epoch)
+    progress = timeline_progress_since(timeline, since_epoch, home)
     if progress is _TIMELINE_UNREADABLE:
         return VERDICT_UNKNOWN, "target timeline unreadable"
     if progress is not None:
@@ -213,7 +273,7 @@ def main(argv):
                    help="the REST issue object (labels + updated_at), "
                         "or a JSON array of labels")
     a.add_argument("--comments-json", required=True,
-                   help="a JSON array of {created_at|createdAt, body}")
+                   help="a JSON array of REST comment rows")
     a.add_argument("--timeline-json", default=None,
                    help="the paginated REST issue timeline, or JSON null when unavailable")
     a.add_argument("--prs-json", default=None,
@@ -230,8 +290,10 @@ def main(argv):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(newline="\n")
     issue = _load(args.issue_json)
+    home = None
     if isinstance(issue, dict):
         labels, updated = issue.get("labels"), issue.get("updated_at") or ""
+        home = issue.get("repository_url")
     else:
         labels, updated = issue, ""
     if args.kind == "merge":
@@ -247,7 +309,7 @@ def main(argv):
         verdict, detail = assess(
             args.claim_label, label_names(labels), _load(args.comments_json) or [],
             args.host_agent, args.since, open_prs=_load(args.prs_json),
-            number=args.number, repo=args.repo, timeline=timeline)
+            number=args.number, repo=args.repo, timeline=timeline, home=home)
     print(f"{verdict}\t{updated}\t{detail}")
     return 0
 

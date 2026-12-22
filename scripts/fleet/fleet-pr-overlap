@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_blocked_by import blocker_ref_records  # noqa: E402
 from fleet_branch_match import (  # noqa: E402
     body_would_close_refs,
@@ -58,7 +59,7 @@ TOTAL_COUNT_QUERY = (
     "query($owner:String!,$name:String!){repository(owner:$owner,name:$name)"
     "{pullRequests(states:OPEN){totalCount}}}"
 )
-ISSUE_FIELDS = "number,state,labels,body"
+ISSUE_FIELDS = "number,state,labels,body,author"
 MASTER_RED_LABEL = "fleet:master-red"
 APPROVED_LABEL = "fleet:approved"
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -201,6 +202,9 @@ class Gh:
         issue = self.call(
             "issue", "view", str(number), "--repo", self.slug, "--json", ISSUE_FIELDS,
         )
+        # The body's `Blocked by:` line is followed from issue to issue, so
+        # only a trusted account's body is read.
+        fleet_trust.screen_issue(issue, self.slug, fleet_github.rest_reader(self.slug))
         try:
             state = issue["state"]
             labels = {str(label["name"]) for label in issue["labels"]}
