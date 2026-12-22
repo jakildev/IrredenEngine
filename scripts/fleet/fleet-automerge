@@ -44,9 +44,9 @@
 # appends `rollback-scan-incomplete` and exits 1. fleet-digest-tick runs it,
 # fleet-decisions and fleet-health read the ledger.
 #
-# A merge call GitHub refuses for a permission reason ("Resource not accessible
-# by …") latches that PR head: later --auto runs skip it before the merge call
-# and one alert file per repo names what is held. See docs/design/auto-merge-lane.md.
+# A GitHub refusal is counted per PR head. The third refusal holds that head;
+# permission refusals hold immediately. One alert file per repo names only the
+# heads currently held. See docs/design/auto-merge-lane.md.
 #
 # Usage:
 #   fleet-automerge --auto      [--repo engine|game|owner/name]   at most one merge
@@ -106,6 +106,7 @@ AUDIT_LABEL = "fleet:auto-merged"
 AUDIT_COMMENT_PREFIX = "Auto-merged (class="
 AUDIT_STEPS = ("label", "comment", "nit-close")
 MAX_AUDIT_ATTEMPTS = 3
+MAX_MERGE_REFUSALS = 3
 REVERT_TITLE_PREFIX = 'Revert "'
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
@@ -607,7 +608,7 @@ def recover_partial_audits(paths, slug):
                   attempts + 1)
 
 
-# --- permission latch ------------------------------------------------------------------
+# --- refusal records --------------------------------------------------------------------
 #
 # One JSON record per refused PR head under the state dir, plus one alert file per
 # repo listing what is held. Both are written atomically: --dry-run and other panes
@@ -632,38 +633,71 @@ def read_latches(paths, slug):
     for path in sorted(paths.latch_dir.glob(f"{repo_key(slug)}.*.json")):
         try:
             rec = json.loads(path.read_text(encoding="utf-8"))
+            if "count" not in rec:
+                rec["count"] = 1
+                rec["permission_hold"] = True
             latches[int(rec["pr"])] = rec
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return latches
 
 
+def refusal_held(record):
+    return int(record.get("count") or 0) >= MAX_MERGE_REFUSALS or bool(
+        record.get("permission_hold"))
+
+
 def sync_alert(paths, slug):
-    """Rewrite the repo's alert from the standing latches; remove it when none stand."""
-    latches = read_latches(paths, slug)
+    """Rewrite the repo alert from held records; remove it when none stand."""
+    latches = {number: rec for number, rec in read_latches(paths, slug).items()
+               if refusal_held(rec)}
     alert = paths.alert_path(slug)
     if not latches:
         alert.unlink(missing_ok=True)
         return
     since = min(rec["since"] for rec in latches.values())
-    lines = [f"repo={slug} reason=permission since={since} count={len(latches)}"]
+    lines = [f"repo={slug} reason=merge-refusal since={since} count={len(latches)}"]
     for number, rec in sorted(latches.items()):
-        lines.append(f"PR #{number} head={rec['head']} error={rec['error']}")
+        lines.append(f"PR #{number} head={rec['head']} refusals={rec['count']} "
+                     f"error={rec['error']}")
     write_atomic(alert, "\n".join(lines) + "\n")
 
 
-def set_latch(paths, slug, assessment, error):
+def record_refusal_count(paths, slug, assessment, error):
+    prior = read_latches(paths, slug).get(assessment.number, {})
+    same_head = prior.get("head") == assessment.head
+    count = int(prior.get("count") or 0) + 1 if same_head else 1
+    permission_hold = bool(same_head and prior.get("permission_hold"))
+    permission_hold = permission_hold or PERMISSION_REFUSAL in error
     rec = {"repo": slug, "pr": assessment.number, "head": assessment.head,
-           "error": error, "since": now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")}
+           "error": error, "count": count, "permission_hold": permission_hold,
+           "since": (prior.get("since") if same_head else None)
+                    or now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")}
     write_atomic(paths.latch_path(slug, assessment.number), json.dumps(rec, sort_keys=True) + "\n")
-    log(f"PR #{assessment.number}: merge refused for permission; holding head "
-        f"{assessment.head[:9]} until the head changes, the PR closes, a merge completes, "
-        f"or {paths.latch_path(slug, assessment.number)} is removed")
+    if refusal_held(rec) and not refusal_held(prior):
+        reason = "permission refusal" if permission_hold and count < MAX_MERGE_REFUSALS else (
+            f"{count} refusals")
+        log(f"PR #{assessment.number}: {reason}; holding head {assessment.head[:9]} until "
+            f"the head changes, the PR closes or merges, or "
+            f"{paths.latch_path(slug, assessment.number)} is removed")
 
 
 def clear_latch(paths, slug, number, why):
     paths.latch_path(slug, number).unlink(missing_ok=True)
-    log(f"PR #{number}: permission hold cleared ({why})")
+    log(f"PR #{number}: refusal record cleared ({why})")
+
+
+def release_permission_holds(paths, slug, merged_number):
+    for number, rec in read_latches(paths, slug).items():
+        if number == merged_number:
+            clear_latch(paths, slug, number, "that PR merged")
+            continue
+        if not rec.get("permission_hold") or int(rec.get("count") or 0) >= MAX_MERGE_REFUSALS:
+            continue
+        rec["permission_hold"] = False
+        write_atomic(paths.latch_path(slug, number), json.dumps(rec, sort_keys=True) + "\n")
+        log(f"PR #{number}: permission hold released after another merge; "
+            f"refusal count remains {rec.get('count')}")
 
 
 # --- merge -------------------------------------------------------------------------------
@@ -806,8 +840,7 @@ def record_merge(paths, slug, assessment, hold_secs, merge_sha=None):
                  merge_sha=merge_sha, **merge_fields(assessment, hold_secs))
     log(f"PR #{assessment.number}: merged ({assessment.kind}) head={assessment.head[:9]} "
         f"merge={str(merge_sha)[:9]}")
-    for number in read_latches(paths, slug):
-        clear_latch(paths, slug, number, "a merge completed in this repository")
+    release_permission_holds(paths, slug, assessment.number)
     sync_alert(paths, slug)
     run_audit(paths, slug, assessment.number, audit_comment(assessment, hold_secs), set(), 1)
 
@@ -817,8 +850,9 @@ def record_refusal(paths, slug, assessment, error):
     log(f"PR #{assessment.number}: merge refused by GitHub: {error[:200]}")
     append_event(paths.ledger, event="merge-failed", repo=slug, pr=assessment.number,
                  head=assessment.head, error=error[:300])
-    if PERMISSION_REFUSAL in error:
-        set_latch(paths, slug, assessment, error[:300].replace("\n", " "))
+    if mc.is_merge_refusal(error):
+        record_refusal_count(paths, slug, assessment, error[:300].replace("\n", " "))
+        sync_alert(paths, slug)
 
 
 def merge_one(paths, slug, assessment, hold_secs):
@@ -1014,8 +1048,9 @@ def mode_dry_run(paths, slug):
             continue
         held = latches.get(number)
         flying = in_flight.get(number)
-        if a.eligible and held and held.get("head") == a.head:
-            why = f"permission refusal held since {held.get('since')}: {held.get('error')}"
+        if a.eligible and held and held.get("head") == a.head and refusal_held(held):
+            why = (f"merge refusal held after {held.get('count')} attempt(s) since "
+                   f"{held.get('since')}: {held.get('error')}")
             a = Assessment(number, a.title, a.kind, why, False, a.head, a.body)
         elif a.eligible and flying and flying.get("head") == a.head:
             why = f"asynchronous merge in flight since {flying.get('ts')}"
@@ -1081,7 +1116,7 @@ def mode_auto(paths, slug):
             held = latches.get(number)
             if held and held.get("head") != a.head:
                 clear_latch(paths, slug, number, "the head changed")
-            elif held and a.eligible:
+            elif held and a.eligible and refusal_held(held):
                 continue
             if not a.eligible:
                 log(f"PR #{number}: refused: {a.reason}" + (f" (class={a.kind})"

@@ -23,6 +23,8 @@ of its inputs so the hermetic suite pins every arm:
   is the only enablement input: no CLI flag and no environment variable can
   turn a class or a repo on, and anything malformed means an empty enabled set.
 - `summarize_paths` is what a merge touched, for the ledger and the digest.
+- `is_merge_refusal` separates a GitHub answer from a request that never
+  received one, so the lane and digest apply the same retry policy.
 
 `profile_class` is the historical eight-row profile from the lane's design
 issue; it exists for the checked-in fixture and never grants a merge.
@@ -58,7 +60,6 @@ _INSTRUCTION_BASENAMES = ("CLAUDE.md", "AGENTS.md")
 _TWO_SEGMENT_AREAS = ("engine", "creations", "docs", "scripts")
 MAX_AREAS = 4
 
-
 def _ratchet_paths():
     """Load the canonical registry only when path classification needs it.
 
@@ -73,6 +74,15 @@ def _ratchet_paths():
 
     return ratchet_registry.BY_PATH
 
+
+_TRANSIENT_MERGE_FAILURES = (
+    "api rate limit",
+    "rate limit exceeded",
+    "secondary rate limit",
+    "error connecting to",
+    "try the merge again",
+)
+_TRANSPORT_REQUEST_RE = re.compile(r'\b(?:get|post|put|patch|delete) "https?://')
 
 # Exact labels that refuse a grant. The first group mirrors
 # fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS, the second
@@ -128,6 +138,20 @@ def rereview_holds(state):
 def rereview_vouches(state):
     """The run looked at the pushed head and kept the approval."""
     return state == "kept"
+
+
+def is_merge_refusal(error):
+    """True when GitHub answered the merge request and refused it.
+
+    Transport, server and rate-limit failures say nothing about whether the
+    requested merge was acceptable. Every other response is a refusal so an
+    unfamiliar GitHub error eventually becomes visible instead of looping.
+    """
+    text = str(error or "").lower()
+    if (_TRANSPORT_REQUEST_RE.search(text)
+            or any(fragment in text for fragment in _TRANSIENT_MERGE_FAILURES)):
+        return False
+    return re.search(r"\bhttp\s+5\d\d\b", text) is None
 
 
 def is_rebless_path(path):

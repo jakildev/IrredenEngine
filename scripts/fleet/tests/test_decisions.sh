@@ -2195,6 +2195,42 @@ assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: 
 assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: PR author unreadable" "an unreadable author is never the lane's"
 assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: base claude/400-parent (it waits for the retarget to master)" "a stack child waits for its retarget"
 
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: workflow update due to timeout;\nworkflows scope may be required"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"HTTP 502: upstream unavailable"}
+EOF
+printf '0\n' > "$AM_CURSOR"
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(4 ready to merge, 0 held, 1 auto-merging)" "a refused head returns to the owner's headline count"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_contains "$ready_section" "engine PR #401" "a refused head is ready for the owner"
+assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: workflow update due to timeout; workflows scope may be required; merge this yourself" "the ready row carries GitHub's refusal text"
+assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#401" "a refused head is absent from auto-merging"
+wc -c < "$AM_LEDGER" | tr -d ' ' > "$AM_CURSOR"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: ready")" "GitHub refused the auto-merge lane" "the refusal reading ignores the digest cursor"
+
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "GitHub refused the auto-merge lane" "a narrower lane still returns a refused PR to the owner"
+
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"bbbbbbbbb1010000000000000000000000000000","error":"older head refused"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"Post \"https://api.github.com/graphql\": EOF"}
+EOF
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "an older-head refusal and a lone transport failure do not displace the lane"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:02:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"current head refused"}
+{"ts":"2026-10-21T14:03:00Z","event":"merge-pending","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000"}
+EOF
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "merge-pending after a refusal says the lane is working again"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
+
 printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
 out=$(run_lane)
 assert_absent "$out" "auto-merging" "without the all class this digest cannot say the lane takes a PR"
@@ -2255,6 +2291,9 @@ cat > "$TMP/lane-red-prs.json" << 'EOF'
    "labels": [{"name": "fleet:approved"}]}
 ]
 EOF
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T15:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":413,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: current head refused"}
+EOF
 out=$(LANE_PRS="$TMP/lane-red-prs.json" LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 taking=$(section_of "$out" "## Merge queue: auto-merging")
 assert_contains "$taking" "## Merge queue: auto-merging (1)" "only the tracker-closing PR is the lane's while master is red"
@@ -2263,8 +2302,11 @@ ready_section=$(section_of "$out" "## Merge queue: ready")
 assert_absent "$ready_section" "#411" "the tracker-closing PR is not put back in the human queue"
 assert_contains "$ready_section" "engine PR #412" "closing another repository's issue of the same number is no exemption"
 assert_contains "$ready_section" "engine PR #413" "a PR that closes nothing stays paused"
+assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: current head refused" "a refused PR keeps GitHub's text while master is red"
+assert_contains "$ready_section" "the auto-merge lane is paused while master is red" "the red-master reason stays beside the refusal"
 assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
     "the PR list requests the closing references the red-master exemption reads"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
 
 touch "$TMP/fleet-home/automerge.off"
 out=$(run_lane)

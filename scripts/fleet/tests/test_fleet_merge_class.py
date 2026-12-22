@@ -47,6 +47,35 @@ def load_fixture():
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
+class MergeRefusal(unittest.TestCase):
+    def test_github_answers_are_refusals(self):
+        for error in (
+            "GraphQL: Resource not accessible by integration (mergePullRequest)",
+            "GraphQL: Pull request is not mergeable (mergePullRequest)",
+            "GraphQL: Unable to determine if workflow can be created or updated due to timeout; "
+            "workflows scope may be required. (mergePullRequest)",
+            "GraphQL: This pull request is part of a stack and must be merged using the "
+            "asynchronous merge REST API. (mergePullRequest)",
+            "asynchronous merge unsettled after 300s",
+        ):
+            with self.subTest(error=error):
+                self.assertTrue(mc.is_merge_refusal(error))
+
+    def test_failures_without_a_github_answer_are_transient(self):
+        for error in (
+            "HTTP 403: API rate limit exceeded for installation",
+            "HTTP 502: upstream unavailable",
+            'Post "https://api.github.com/graphql": read tcp '
+            '10.0.0.94:54971->172.182.252.137:443: read: operation timed out',
+            'Put "https://api.github.com/repos/example/project/pulls/10/merge-async": '
+            'context deadline exceeded',
+            "error connecting to api.github.com",
+            "GitHub could not update the pull request. Please try the merge again.",
+        ):
+            with self.subTest(error=error):
+                self.assertFalse(mc.is_merge_refusal(error))
+
+
 class ProfileFixture(unittest.TestCase):
     def test_fixture_shape(self):
         fx = load_fixture()
