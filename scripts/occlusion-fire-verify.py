@@ -122,19 +122,22 @@ def verdict(chunk_only: float, chunk_pv: float, marginal: float,
     return True
 
 
-def arm_command(*, fleet_run: str, arm: str, frames: int, timeout: int,
+def arm_command(*, fleet_run: str, build_dir: Path | None, arm: str, frames: int, timeout: int,
                 extra: list[str], mode: str) -> list[str]:
     """The wrapper argv for one arm: a counts-only ``--auto-profile`` launch."""
-    return [fleet_run, "--counts-only", "--timeout", str(timeout), TARGET,
-            "--auto-profile", str(frames)] + arm_args(arm, extra, mode)
+    cmd = [fleet_run]
+    if build_dir is not None:
+        cmd.extend(["--build-dir", str(build_dir.resolve())])
+    return cmd + ["--counts-only", "--timeout", str(timeout), TARGET,
+                  "--auto-profile", str(frames)] + arm_args(arm, extra, mode)
 
 
-def _run_arm(*, fleet_run: str, arm: str, worktree: Path, report: Path,
+def _run_arm(*, fleet_run: str, build_dir: Path | None, arm: str, worktree: Path, report: Path,
              dest: Path, frames: int, timeout: int, extra: list[str],
              mode: str) -> None:
     if report.exists():
         report.unlink()
-    cmd = arm_command(fleet_run=fleet_run, arm=arm, frames=frames,
+    cmd = arm_command(fleet_run=fleet_run, build_dir=build_dir, arm=arm, frames=frames,
                       timeout=timeout, extra=extra, mode=mode)
     rc = verify_common.run(cmd, cwd=worktree, check=False)
     if rc != 0:
@@ -191,7 +194,9 @@ def main(argv: list[str] | None = None) -> int:
         for mode in modes:
             print(f"[occlusion-fire-verify] subdivision={mode}")
             for arm, dest in dests.items():
-                _run_arm(fleet_run=fleet_run, arm=arm, worktree=worktree,
+                _run_arm(fleet_run=fleet_run,
+                         build_dir=Path(args.build_dir) if args.build_dir else None,
+                         arm=arm, worktree=worktree,
                          report=report, dest=dest,
                          frames=args.frames, timeout=args.timeout,
                          extra=args.demo_arg, mode=mode)
