@@ -94,7 +94,8 @@ class TestLaunchArgv(unittest.TestCase):
                 patch.object(_cv.verify_common, "find_exe", return_value=exe), \
                 patch.object(_cv.verify_common, "run_pass", return_value=(1, "", [])) as run, \
                 patch.object(_cv, "_collect_shots", return_value=[]), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(_cv.main(argv), 1)
         return run.call_args.args[0]
 
