@@ -84,9 +84,12 @@ PERMISSION_REFUSAL = "Resource not accessible by"
 STACK_REFUSAL = "asynchronous merge REST API"
 ASYNC_POLL_SECS = 3
 ASYNC_WAIT_SECS = 90
-# An asynchronous merge unsettled this long is recorded as failed, so the PR
-# is assessed afresh instead of waiting on a request GitHub has dropped.
+# An asynchronous merge unsettled this long with its PR still open is recorded
+# as failed, so the PR is assessed afresh instead of waiting on a request
+# GitHub has dropped.
 ASYNC_PENDING_MAX_SECS = 1800
+# GitHub keeps a request's result readable this long after its last update.
+ASYNC_RESULT_RETENTION_SECS = 24 * 3600
 # The asynchronous request the lane makes; `bypass_rules` is left at GitHub's
 # default of false.
 ASYNC_OPTIONS = {"merge_method": "squash", "merge_action": "direct_merge"}
@@ -618,6 +621,36 @@ def async_result(slug, number, uuid):
     return data.get("status"), str(details.get("message") or "")
 
 
+def async_outcome(slug, number, head, uuid):
+    """What an asynchronous merge request of `head` came to: ("merged", merge
+    commit), ("failed", message), or ("pending", PR state or "" when unread).
+
+    Only the request's own `merged` result makes the merge this lane's. A PR
+    that reads MERGED while its request is pending, failed, enqueued or
+    unreadable may have been merged by anyone. The result is read before the
+    PR, so a `merged` result is never paired with an older PR state."""
+    status, message = async_result(slug, number, uuid)
+    if status == "failed":
+        return "failed", (message or "asynchronous merge failed")[:300]
+    if status == "enqueued":
+        return "failed", ASYNC_ENQUEUED
+    try:
+        post = gh_json(["pr", "view", str(number), "--repo", slug,
+                        "--json", "state,mergeCommit,headRefOid"])
+    except GhError as exc:
+        log(f"PR #{number}: asynchronous merge unread ({exc}); still in flight")
+        return "pending", ""
+    state = str(post.get("state") or "")
+    if state == "CLOSED":
+        return "failed", "asynchronous merge: the PR is CLOSED"
+    if state == "MERGED":
+        if post.get("headRefOid") != head:
+            return "failed", "asynchronous merge: the PR is MERGED at another head"
+        if status == "merged":
+            return "merged", (post.get("mergeCommit") or {}).get("oid")
+    return "pending", state
+
+
 def foreign_async_options(details):
     """How an in-flight request's options differ from the lane's own
     squash + direct merge without a rule bypass; "" when they match."""
@@ -635,7 +668,7 @@ def async_wait_secs():
 
 def merge_async(slug, assessment):
     """Request a squash of the classified head through the asynchronous merge
-    endpoint and wait for the PR to read MERGED at that head. Returns ("merged", ""),
+    endpoint and wait for that request's result. Returns ("merged", merge commit),
     ("failed", message) or ("pending", request uuid or "")."""
     request = {"sha": assessment.head, **ASYNC_OPTIONS,
                "commit_title": squash_subject(assessment), "commit_message": assessment.body}
@@ -675,24 +708,13 @@ def merge_async(slug, assessment):
         return "failed", str(details.get("message") or "asynchronous merge failed")[:300]
     if status == "enqueued":
         return "failed", ASYNC_ENQUEUED
+    if status == "merged":
+        return "failed", "asynchronous merge: the PR was already merged when it was requested"
     deadline = time.monotonic() + async_wait_secs()
     while True:
-        # The request's result is read before the PR: a queue that later merges
-        # an enqueued PR at this head is still not the lane's direct merge.
-        status, message = async_result(slug, assessment.number, uuid)
-        if status == "failed":
-            return "failed", (message or "asynchronous merge failed")[:300]
-        if status == "enqueued":
-            return "failed", ASYNC_ENQUEUED
-        try:
-            post = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
-                            "--json", "state,headRefOid"])
-            if post.get("state") == "MERGED":
-                if post.get("headRefOid") == assessment.head:
-                    return "merged", ""
-                return "failed", "asynchronous merge: the PR is MERGED at another head"
-        except GhError:
-            pass
+        outcome, detail = async_outcome(slug, assessment.number, assessment.head, uuid)
+        if outcome != "pending":
+            return outcome, detail
         if time.monotonic() >= deadline:
             return "pending", uuid
         time.sleep(ASYNC_POLL_SECS)
@@ -745,6 +767,7 @@ def merge_one(paths, slug, assessment, hold_secs):
                          "--subject", squash_subject(assessment), "--body-file", body_path])
     finally:
         os.unlink(body_path)
+    merge_sha = None
     if rc != 0 and STACK_REFUSAL in err:
         log(f"PR #{assessment.number}: a stack member; merging through the asynchronous endpoint")
         status, detail = merge_async(slug, assessment)
@@ -754,11 +777,14 @@ def merge_one(paths, slug, assessment, hold_secs):
             log(f"PR #{assessment.number}: asynchronous merge still in flight; "
                 "the next run settles it")
             return "pending"
-        rc, err = (0, "") if status == "merged" else (1, detail)
+        if status == "merged":
+            rc, merge_sha = 0, detail
+        else:
+            err = detail
     if rc != 0:
         record_refusal(paths, slug, assessment, err)
         return "failed"
-    record_merge(paths, slug, assessment, hold_secs)
+    record_merge(paths, slug, assessment, hold_secs, merge_sha)
     return "merged"
 
 
@@ -786,30 +812,21 @@ def settle_pending(paths, slug, now):
         stub = Assessment(pr, req.get("title") or "", f"auto:{req.get('class')}", "", True,
                           req.get("head") or "", "", req.get("provenance") or {},
                           {k: req[k] for k in ("files", "areas", "flags") if k in req})
-        try:
-            post = gh_json(["pr", "view", str(pr), "--repo", slug,
-                            "--json", "state,mergeCommit,headRefOid"])
-        except GhError as exc:
-            log(f"PR #{pr}: asynchronous merge unread ({exc}); still in flight")
-            in_flight.add(pr)
+        outcome, detail = async_outcome(slug, pr, stub.head, req.get("uuid"))
+        if outcome == "merged":
+            record_merge(paths, slug, stub, req.get("hold_secs", 0), detail)
             continue
-        state = post.get("state")
-        status, message = async_result(slug, pr, req.get("uuid"))
-        if status == "enqueued":
-            record_refusal(paths, slug, stub, ASYNC_ENQUEUED)
-            continue
-        if state == "MERGED" and post.get("headRefOid") == req.get("head"):
-            record_merge(paths, slug, stub, req.get("hold_secs", 0),
-                         (post.get("mergeCommit") or {}).get("oid"))
+        if outcome == "failed":
+            record_refusal(paths, slug, stub, detail)
             continue
         requested = parse_ts(req.get("ts"))
-        age = (now - requested).total_seconds() if requested else ASYNC_PENDING_MAX_SECS
-        if state != "OPEN":
-            record_refusal(paths, slug, stub, "asynchronous merge: the PR is "
-                           + ("MERGED at another head" if state == "MERGED" else str(state)))
-        elif status == "failed":
-            record_refusal(paths, slug, stub, message or "asynchronous merge failed")
-        elif age >= ASYNC_PENDING_MAX_SECS:
+        age = (now - requested).total_seconds() if requested else ASYNC_RESULT_RETENTION_SECS
+        # A merged PR has nothing to retry, so its request keeps the whole
+        # retention window to report whether the merge was its own.
+        if detail == "MERGED" and age >= ASYNC_RESULT_RETENTION_SECS:
+            record_refusal(paths, slug, stub, "asynchronous merge: the PR is MERGED, but its "
+                           "request never reported the merge as its own")
+        elif detail == "OPEN" and age >= ASYNC_PENDING_MAX_SECS:
             record_refusal(paths, slug, stub, f"asynchronous merge unsettled after {int(age)}s")
         else:
             in_flight.add(pr)

@@ -202,6 +202,16 @@ def main():
             print(json.dumps({"status": "enqueued",
                               "details": {"message": "already in a merge queue"}}))
             return
+        if mode == "already_merged":
+            # 200: somebody merged the PR before this request.
+            rec.update(state="MERGED", merge_sha="e" * 40)
+            save(state)
+            print(json.dumps({"status": "merged",
+                              "details": {"message": "already merged", "sha": "e" * 40}}))
+            return
+        if rec.get("merged_by_other"):
+            # Somebody else merges the same head while the request is in flight.
+            rec.update(state="MERGED", merge_sha="e" * 40)
         if mode == "enqueued" and rec.get("queue_merges"):
             rec.update(state="MERGED", merge_sha="q" * 40)
         save(state)
@@ -215,10 +225,15 @@ def main():
         num = parts[4]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         if parts[3] == "pulls" and parts[5:6] == ["merge-async"]:
             if parts[6:] != ["uuid-" + num]: die("gh: Not Found (HTTP 404)", 1)
-            status = {"failed": "failed", "enqueued": "enqueued"}.get(rec.get("async"), "pending")
+            if rec.get("async") == "expired": die("gh: Not Found (HTTP 404)", 1)
+            status = rec.get("async", "merged")
+            if rec.get("inflight"):
+                status = "merged" if rec["inflight"].get("completes") else "pending"
+            if status not in ("merged", "failed", "enqueued"): status = "pending"
             message = {"failed": "merge conflict", "enqueued": "added to a merge queue"}
-            print(json.dumps({"status": status,
-                              "details": {"message": message.get(status, "queued")}}))
+            details = {"message": message.get(status, status)}
+            if status == "merged": details["sha"] = rec["merge_sha"]
+            print(json.dumps({"status": status, "details": details}))
             return
         if parts[3] == "pulls" and parts[5] == "files":
             if jq != ".[].filename": die("unmodeled jq " + str(jq))
@@ -928,6 +943,61 @@ class StackMember(AutomergeCase):
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertIn("MERGED at another head", self.events("merge-failed")[0]["error"])
 
+    def test_a_pr_already_merged_at_the_request_is_not_this_merge(self):
+        self.stack(**{"async": "already_merged"})
+        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.assertIn("merged=0", result.stderr)
+        self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
+        self.assertIn("already merged when it was requested",
+                      self.events("merge-failed")[0]["error"])
+        self.assertNotIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
+
+    def test_a_merge_by_somebody_else_while_polling_is_not_this_merge(self):
+        for mode, event in (("failed", "merge-failed"), ("pending", "merge-pending"),
+                            ("expired", "merge-pending")):
+            with self.subTest(mode=mode):
+                self.ledger.unlink(missing_ok=True)
+                self.stack(**{"async": mode, "merged_by_other": True})
+                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED")
+                self.assertIn("merged=0", result.stderr)
+                self.assertEqual([e["event"] for e in self.events()], [event])
+                self.assertNotIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
+
+    def settle_merged(self, mode, now):
+        """The run at `now`, of a request left in flight at 12:00 whose PR has
+        since merged at the requested head and whose result reads `mode`."""
+        self.ledger.unlink(missing_ok=True)
+        self.stack(**{"async": "pending"})
+        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        state = self.state()
+        state["pulls"]["10"].update(state="MERGED", merge_sha="e" * 40, **{"async": mode})
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        return self.run_tool("--auto", "--repo", SLUG,
+                             env_extra={**self.WAIT_NONE, "FLEET_AUTOMERGE_NOW": now})
+
+    def test_a_failed_request_whose_pr_somebody_else_merged_is_a_merge_failure(self):
+        self.settle_merged("failed", "2026-10-20T12:01:00Z")
+        self.assertEqual([e["event"] for e in self.events()], ["merge-pending", "merge-failed"])
+        self.assertEqual(self.events("merge-failed")[0]["error"], "merge conflict")
+        self.assertEqual(self.gh_calls("pr edit"), [])
+        self.assertEqual(self.gh_calls("pr comment"), [])
+
+    def test_a_merged_pr_waits_for_its_request_to_claim_the_merge(self):
+        for mode in ("pending", "expired"):
+            with self.subTest(mode=mode):
+                self.settle_merged(mode, "2026-10-21T11:59:59Z")
+                self.assertEqual([e["event"] for e in self.events()], ["merge-pending"])
+                self.settle_merged(mode, "2026-10-21T12:00:00Z")
+                self.assertEqual([e["event"] for e in self.events()],
+                                 ["merge-pending", "merge-failed"])
+                self.assertIn("never reported the merge as its own",
+                              self.events("merge-failed")[0]["error"])
+                self.assertEqual(self.gh_calls("pr edit"), [])
+        self.settle_merged("merged", "2026-10-21T11:59:59Z")
+        self.assertEqual([e["event"] for e in self.events()],
+                         ["merge-pending", "merge", "audit-complete"])
+
     def test_a_request_in_flight_is_settled_by_a_later_run(self):
         self.set_state({"10": eligible_pr(10, HEAD_A, stack=True, **{"async": "pending"}),
                         "11": eligible_pr(11, HEAD_B)})
@@ -950,7 +1020,7 @@ class StackMember(AutomergeCase):
         self.assertEqual([m.split()[2] for m in self.gh_calls("pr merge")], ["11"])
 
         state = self.state()
-        state["pulls"]["10"].update(state="MERGED", merge_sha="f" * 40)
+        state["pulls"]["10"].update(state="MERGED", merge_sha="f" * 40, **{"async": "merged"})
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
         self.gh_log.write_text("")
         third = self.run_tool("--auto", "--repo", SLUG, env_extra={**self.WAIT_NONE,

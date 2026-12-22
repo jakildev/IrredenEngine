@@ -147,9 +147,12 @@ subject GitHub's own merge button writes; at most one per run.
 GitHub refuses that call for a member of a stack. The lane then requests the
 same squash (head, subject, body, `merge_action: direct_merge`) through
 `PUT /repos/<slug>/pulls/<N>/merge-async`, the endpoint a stack member
-requires, and reads the PR until it is `MERGED` at that head (90 s); a PR
-merged at another head is a `merge-failed`. A `409` naming a request already in
-flight is waited on only when it is the request the lane would have made: its
+requires, and reads that request's result until it is final (90 s). Only the
+request's own `merged` result, with the PR `MERGED` at that head, is the lane's
+merge: a `MERGED` PR alone may be anyone's, so one whose request failed, or
+that was already merged when the lane asked, is a `merge-failed`, as is a PR
+merged at another head. A `409` naming a request already in flight is waited
+on only when it is the request the lane would have made: its
 `expected_head_sha` the classified head, `merge_method: squash`,
 `merge_action: direct_merge`, and no `bypass_rules`. Any other is a
 `merge-failed`, since it would merge a head the lane never assessed, or merge
@@ -161,11 +164,12 @@ this to one PR: a master-based stack member is the stack's bottom, so the
 request has no downstack to carry along. The asynchronous path leaves the
 head branch in place, since the stack's retarget is GitHub's to finish. A
 request still in flight when the wait ends is a `merge-pending` event, the
-run's one merge attempt; the next run settles it before anything else: the PR
-`MERGED` at the requested head is the lane's `merge` (audit included), a
-failed request or a PR closed or merged at another head is a `merge-failed`,
-and one unsettled after 30 minutes is a `merge-failed` the next tick may
-retry. A PR with a request in flight is skipped, never requested twice.
+run's one merge attempt; the next run settles it before anything else, by the
+same rule (audit included). A request whose PR is still open after 30 minutes
+is a `merge-failed` the next tick may retry. One whose PR is `MERGED` with no
+result to say by whom stays in flight for the 24 hours GitHub keeps a result,
+then is a `merge-failed`. A PR with a request in flight is skipped, never
+requested twice.
 
 On success the lane appends a `merge` event to
 `~/.fleet/logs/automerge-audit.log` **before** any audit step, then stamps
