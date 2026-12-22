@@ -8,14 +8,12 @@
 
 ### Name identifiers after the rendering effect, not the caller
 
-- Names describe rendering effects, never the first feature or caller.
 - System registration, ordering, and tick contracts live in [`engine/system/CLAUDE.md`](../system/CLAUDE.md).
 - Current feature-API exceptions are tracked in
   [`.fleet/status/render-api-relocations.md`](../../.fleet/status/render-api-relocations.md); feature PRs do not edit that register.
 
 Commands and validators: [render validators](../../docs/agents/VALIDATION-RENDER.md); per-feature ones in [VALIDATION-RENDER-FEATURES.md](../../docs/agents/VALIDATION-RENDER-FEATURES.md).
-Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.md#rendering-conversations).
-Changes without a visual effect need no captures.
+Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.md#rendering-conversations). Changes without a visual effect need no captures.
 
 ### The pipeline, one frame
 
@@ -196,5 +194,7 @@ Changes without a visual effect need no captures.
 ## Deprecated
 
 - `ir_render.hpp` re-exporting `shader_names.hpp`, `shapes_2d.hpp`, `shader.hpp`, `vao.hpp`, `image_data.hpp`:
-  include `<irreden/render/ir_render_internal.hpp>` (or the specific header) where you use them.
-  Define `IR_RENDER_STRICT_UMBRELLA` to find dependents; every first-party target defines it. #5537.
+  include `<irreden/render/ir_render_internal.hpp>` (or the specific header) where you use them. Define `IR_RENDER_STRICT_UMBRELLA` to find dependents; every first-party target defines it. #5537.
+- `allocateVoxels`, `deallocateVoxels`, `markVoxelPoolRangeActive`, `markVoxelPoolRangeInactive`, `markVoxelPoolVoxelActive` and `resyncVoxelPoolRangeFromColors`, as `IRRender::` functions and as `RenderManager` members:
+  call `IRPrefab::VoxelPool::` `allocate`, `deallocate`, `markRangeActive`, `markRangeInactive`, `markVoxelActive` and `resyncRangeFromColors` (`voxel/voxel_pool_api.hpp`).
+  `engine/world/src/render_manager_voxel_pool.cpp` defines the members. Epic #5698.

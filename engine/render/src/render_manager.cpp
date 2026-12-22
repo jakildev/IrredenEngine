@@ -4,10 +4,10 @@
 #include <irreden/ir_window.hpp>
 
 #include <irreden/render/render_manager.hpp>
+#include <irreden/render/shapes_2d.hpp>
 #include <irreden/render/vao.hpp>
 #include <irreden/render/vertex_attributes.hpp>
 
-#include <irreden/render/entities/entity_voxel_pool_canvas.hpp>
 #include <irreden/render/entities/entity_trixel_canvas.hpp>
 #include <irreden/render/entities/entity_framebuffer.hpp>
 
@@ -30,9 +30,11 @@ namespace IRRender {
 
 RenderManager::RenderManager(
         ivec2 gameResolution,
+        VoxelPoolCanvasFactory voxelPoolCanvasFactory,
         FitMode fitMode
     )
     :   m_renderImpl{createRenderer()}
+    ,   m_voxelPoolCanvasFactory{voxelPoolCanvasFactory}
     ,   m_globalConstantsGLSL{
 
         }
@@ -51,7 +53,7 @@ RenderManager::RenderManager(
             )
         }
     ,   m_mainCanvas{
-            IREntity::createEntity<kVoxelPoolCanvas>(
+            m_voxelPoolCanvasFactory(
                 "main",
                 IRRender::VoxelPoolConfig::getSize(),
                 IRMath::gameResolutionToSize2DIso(
@@ -414,14 +416,6 @@ void RenderManager::presentFrame() {
     IRRender::device()->present();
 }
 
-VoxelPoolAllocation RenderManager::allocateVoxels(unsigned int numVoxels, std::string canvasName) {
-    auto it = m_canvasMap.find(canvasName);
-    IR_ASSERT(it != m_canvasMap.end(), "Canvas not found: {}", canvasName);
-    auto poolOpt = IREntity::getComponentOptional<C_VoxelPool>(it->second);
-    IR_ASSERT(poolOpt.has_value(), "Canvas has no VoxelPool: {}", canvasName);
-    return (*poolOpt.value()).allocateVoxels(numVoxels);
-}
-
 vec2 RenderManager::getCameraPosition2DIso() const {
     return IREntity::getComponent<C_Position2DIso>(m_camera).pos_;
 }
@@ -669,76 +663,6 @@ void RenderManager::zoomMainBackgroundPatternOut() {
     (*zoomLevel.value()).zoomOut();
 }
 
-void RenderManager::deallocateVoxels(size_t startIndex, size_t size, std::string canvasName) {
-    auto it = m_canvasMap.find(canvasName);
-    if (it == m_canvasMap.end()) {
-        return;
-    }
-    if (!IREntity::entityExists(it->second)) {
-        return;
-    }
-    auto poolOpt = IREntity::getComponentOptional<C_VoxelPool>(it->second);
-    if (!poolOpt.has_value()) {
-        return;
-    }
-    (*poolOpt.value()).deallocateVoxels(startIndex, size);
-}
-
-namespace {
-// Shared lookup for the active-mask routes below — same shape as
-// deallocateVoxels but returning the pool so the call site can route
-// to whichever mask helper it needs.
-C_VoxelPool *lookupPoolForMaskOp(
-    const std::unordered_map<std::string, EntityId> &canvasMap, const std::string &canvasName
-) {
-    auto it = canvasMap.find(canvasName);
-    if (it == canvasMap.end() || !IREntity::entityExists(it->second)) {
-        return nullptr;
-    }
-    auto poolOpt = IREntity::getComponentOptional<C_VoxelPool>(it->second);
-    if (!poolOpt.has_value()) {
-        return nullptr;
-    }
-    return &(*poolOpt.value());
-}
-} // namespace
-
-void RenderManager::markVoxelPoolRangeActive(
-    size_t startIndex, size_t count, std::string canvasName
-) {
-    if (auto *pool = lookupPoolForMaskOp(m_canvasMap, canvasName)) {
-        pool->setActiveMaskRange(startIndex, count);
-    }
-}
-
-void RenderManager::markVoxelPoolRangeInactive(
-    size_t startIndex, size_t count, std::string canvasName
-) {
-    if (auto *pool = lookupPoolForMaskOp(m_canvasMap, canvasName)) {
-        pool->clearActiveMaskRange(startIndex, count);
-    }
-}
-
-void RenderManager::markVoxelPoolVoxelActive(
-    size_t voxelIndex, bool active, std::string canvasName
-) {
-    if (auto *pool = lookupPoolForMaskOp(m_canvasMap, canvasName)) {
-        if (active) {
-            pool->setActiveBit(voxelIndex);
-        } else {
-            pool->clearActiveBit(voxelIndex);
-        }
-    }
-}
-
-void RenderManager::resyncVoxelPoolRangeFromColors(
-    size_t startIndex, size_t count, std::string canvasName
-) {
-    if (auto *pool = lookupPoolForMaskOp(m_canvasMap, canvasName)) {
-        pool->resyncActiveMaskFromColors(startIndex, count);
-    }
-}
-
 EntityId RenderManager::getCanvas(std::string canvasName) {
     return m_canvasMap[canvasName];
 }
@@ -750,7 +674,7 @@ EntityId RenderManager::createCanvas(
     if (fb == EntityId{}) {
         fb = m_mainFramebuffer;
     }
-    EntityId canvas = IREntity::createEntity<kVoxelPoolCanvas>(name, voxelPoolSize, trixelSize, fb);
+    EntityId canvas = m_voxelPoolCanvasFactory(name, voxelPoolSize, trixelSize, fb);
     m_canvasMap[name] = canvas;
     return canvas;
 }

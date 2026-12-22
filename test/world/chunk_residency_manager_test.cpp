@@ -183,7 +183,7 @@ TEST(ChunkResidencyManagerTest, BeginFrameAdvancesTouchFrame) {
 TEST(ChunkResidencyManagerTest, PoolAllocatorReceivesPerChunkRequest) {
     // Acceptance criterion (2): "Per-chunk voxel sub-pool allocated
     // from the global pool." Verified via an injected fake allocator —
-    // production wires this to IRRender::allocateVoxels.
+    // production wires this to IRPrefab::VoxelPool::allocate.
     int callCount = 0;
     unsigned int lastRequestedSize = 0;
     ChunkResidencyManager::Config cfg;

@@ -6,7 +6,8 @@ API contracts; this file owns cross-header and pipeline constraints.
 
 - A `C_VoxelPool` belongs only on a canvas entity, one pool per canvas; each `C_VoxelSetNew` owns one
   contiguous span and captures its target canvas at construction. Detached entity canvases, absent
-  from the named-canvas map, use the entity-keyed `IRPrefab::VoxelPool` facade. Set mutators reach
+  from the named-canvas map, use the entity-keyed `IRPrefab::VoxelPool` facade; its by-name forms own the
+  named-canvas pool work, and the `RenderManager` members of that work only call them. Set mutators reach
   the pool only through that facade keyed by `canvasEntity_`: the "span handle into an owner
   resource" exception in [`../../CLAUDE.md`](../../CLAUDE.md) § "Documented exceptions".
 - `canAllocateVoxels` is a non-mutating query following the exact freed-span-or-tail policy (a larger

@@ -1,7 +1,7 @@
 # engine/world/ — the runtime root
 
 `World` (`include/irreden/world.hpp`) owns every manager, runs the loop, tears
-everything down, and hosts prefab-binding composition such as command dispatch.
+everything down, and hosts prefab-binding composition: command dispatch, and the `RenderManager` constructor and members that build or read a voxel pool.
 Only `IREngine::init()` constructs it. Rationale for
 the persistence rules below:
 [`docs/design/world-snapshot-persistence.md`](../../docs/design/world-snapshot-persistence.md);
