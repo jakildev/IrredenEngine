@@ -120,10 +120,9 @@ desktop (no build-only downgrade) and MSYS2 ships `/usr/bin/timeout`.
   (`RESULT=ALIVE-TIMEOUT`, child waited for); never advance to the next
   target until the active `fleet-run` has returned. Keep the 30 s budget,
   one 300 s retry for `ALIVE-TIMEOUT`, and the one re-run for `HOST-CLOSED`.
-- One Bash tool call is capped below a full cohort under one hold, so the
-  phase runs as **one background command** whose loop carries its own
-  wall-clock guard: past the budget it schedules no new target and reports
-  each one left `UNSTARTED`. The tool timeout never kills the phase.
+- Run the phase as one background command and poll it through completion.
+  If a tool wait expires, resume waiting on the same job. Starting a second
+  batch would queue behind the first and repeat completed work.
 - `RESULT=CRASH exe=<name> exit=127 signal=none` is graded as a crash, like
   every other CRASH. A Not Responding window that someone closed while the
   demo was inside a driver compile is reported by `ir-run` as
@@ -266,11 +265,10 @@ IR_QUEUE_TIMEOUT=3600 ir-acquire gpu -- bash <run-phase.sh> <log-dir>
 
 `<run-phase.sh>` exports `IR_RUN_GL_EXCLUSIVE=0`, then per target runs
 `fleet-run --timeout <budget> <target> --auto-screenshot 30 > <log-dir>/<target>.log 2>&1`,
-classifies the `ir-run: RESULT=` line, applies the retry rules, and stops
-scheduling targets once its wall-clock guard trips; step 6b follows in the
-same script. A nested `fleet-run` under the hold runs inside it
-(`ir_inherited_lock_covers`), so the phase log shows one `gpu` acquisition
-and no `LOCK-FAILED`.
+classifies each `ir-run: RESULT=` and applies the retry rules. After all
+eligible targets, run step 6b in the same script. A nested `fleet-run`
+inherits the hold via `ir_inherited_lock_covers`, so the phase log shows
+one `gpu` acquisition and no `LOCK-FAILED`.
 
 Pass criteria, all required:
 
@@ -433,7 +431,7 @@ platform-catchup: <repo> on <host-tag>
   outcome: <green | partial-runtime | partial-build | red>
   swept:   <N> PRs (fleet:needs-<label-host-tag>-smoke → fleet:verified-<label-host-tag>)
   held:    <N> PRs (touched <held-paths>; will sweep after <PR/issue> resolves)
-  unstarted: <targets the wall guard left unscheduled, windows-x86_64 only>
+  unstarted: <remaining targets and reason if interrupted>
   filed:   <N> parity-fix issue(s): <#issue-list>
   fix PR:  #<N> (if step 8c opened one)
   marker:  ~/.fleet/platform-catchup/<repo>-<host-tag>.json
@@ -443,11 +441,13 @@ platform-catchup: <repo> on <host-tag>
 
 - Fixes go on a fresh branch off `origin/master`. `git pull --ff-only` only;
   never `--rebase` or `--force`.
-- Hard budget 60 minutes, enforced by the Bash tool's `timeout` parameter;
-  emit the report when it expires, even mid walk-back. On `windows-x86_64`
-  the run phase is a background command whose wall guard lives inside its
-  loop (Native Windows delta); the tool timeout never kills it, and the
-  report names every target the guard left unstarted.
+- On `windows-x86_64`, run the selected backlog through verification,
+  any required walk-back and reporting without an overall deadline.
+  `IR_QUEUE_TIMEOUT` bounds lock acquisition only. Keep per-target
+  watchdogs and retries. If interrupted, report unfinished checks and
+  leave their verification pending.
+- On other hosts, keep the 60-minute Bash tool timeout and report at
+  expiry, even mid walk-back.
 - Walk-back is linear newest-first; move to `git bisect run` only if backlogs
   routinely exceed 30 PRs.
 - GitHub labels are the shared state; there is no cross-host ledger. The
