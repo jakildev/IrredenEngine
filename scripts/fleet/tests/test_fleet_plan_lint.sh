@@ -671,7 +671,7 @@ windows_path.__dict__.update(os.path.__dict__)
 windows_path.normpath = ntpath.normpath
 os.path = windows_path
 PYEOF
-winpath_probe=$(PYTHONPATH="$WINPATH_SHIM" python3 -c 'import os; print(os.path.normpath("a/b"))')
+winpath_probe=$(PYTHONPATH="$WINPATH_SHIM" python3 -c 'import os; print(os.path.normpath("a/b"))' | tr -d '\r')
 if [ "$winpath_probe" = 'a\b' ]; then ok "Windows normpath shim is active"; else bad "Windows normpath shim inactive: [$winpath_probe]"; fi
 winpath_out=$(PYTHONPATH="$WINPATH_SHIM" "$LINT" 147 2>&1 || true)
 for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/foo/SKILL.md; do
