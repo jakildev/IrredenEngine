@@ -47,6 +47,7 @@ mkdir -p "$FAKE_HOME/.fleet/state/prs/engine" \
          "$SHIM_BIN"
 
 STAMP="2026-08-04T05:44:25Z"
+SCREEN=$(PYTHONPATH="$SCRIPT_DIR" python3 -c 'import fleet_trust; print(fleet_trust.THREAD_SCREEN)' | tr -d '\r')
 
 # ----------------------------------------------------------------------
 # Fixtures. The cached records carry ONLY the pre-verdict material, exactly
@@ -55,6 +56,7 @@ STAMP="2026-08-04T05:44:25Z"
 cat > "$FAKE_HOME/.fleet/state/prs/engine/2683.json" <<EOF
 {
   "_cached_at": "$STAMP",
+  "_screened": $SCREEN,
   "number": 2683,
   "title": "cached title",
   "body": "cached body",
@@ -76,6 +78,7 @@ EOF
 cat > "$FAKE_HOME/.fleet/state/issues/engine/2565.json" <<EOF
 {
   "_cached_at": "$STAMP",
+  "_screened": $SCREEN,
   "number": 2565,
   "title": "cached issue title",
   "state": "OPEN",
@@ -212,7 +215,7 @@ err=$(cat "$ERRFILE")
 assert_eq "$rc" "0" "comments exits 0 when only the inline endpoint fails"
 assert_contains "$out" "LIVE_TRIGGERING_REVIEW" \
     "the fresh conversation still renders with no cached record to fall back on"
-assert_contains "$err" "no cached record exists" \
+assert_contains "$err" "no usable cached record exists" \
     "the no-cache inline degradation says the cache is absent"
 assert_absent "$err" "cached snapshot (unknown)" \
     "it does not report an unresolved snapshot timestamp for a cache that does not exist"

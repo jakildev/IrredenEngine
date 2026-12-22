@@ -2650,11 +2650,6 @@ def fetch_issue_detail(repo_slug, issue_number):
     return detail
 
 
-# Bumped when the screen below withholds something it used to pass, so every
-# cached thread is fetched and screened again.
-THREAD_SCREEN = 1
-
-
 def _screen_cached_thread(repo_slug, detail):
     """Withhold what an outside account wrote in a thread about to be cached
     (`fleet_trust.screen_thread`), so no role reads it from the cache."""
@@ -2672,7 +2667,7 @@ def _screen_cached_thread(repo_slug, detail):
     if withheld:
         log(f"{repo_slug}#{detail.get('number')}: withheld {withheld} text(s) "
             f"an outside account wrote")
-    detail["_screened"] = THREAD_SCREEN
+    fleet_trust.mark_screened(detail)
 
 
 def _read_cached_updated_at(path):
@@ -2686,7 +2681,7 @@ def _read_cached_updated_at(path):
         cached = json.loads(text)
     except json.JSONDecodeError:
         return None
-    if cached.get("_screened") != THREAD_SCREEN:
+    if not fleet_trust.is_screened(cached):
         return None
     return cached.get("updatedAt") or None
 

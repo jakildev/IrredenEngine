@@ -77,6 +77,17 @@ def opened_by_fleet(issue):
     return author.get("type") == "Bot" or author.get("login") == FLEET_OWNER
 
 
+STEWARD_LEDGER_HEADING = "## Steward ledger"
+
+
+def is_steward_ledger(row):
+    """Whether a REST comment row is an umbrella's steward ledger: the
+    heading, on a comment the fleet itself wrote. The steward resumes from
+    the ledger and rewrites it in place, so another account's is not one."""
+    return (from_fleet(row)
+            and str(row.get("body") or "").lstrip().startswith(STEWARD_LEDGER_HEADING))
+
+
 def insider_rows(rows):
     """`gh --json` comments or reviews minus each one GitHub marks as written
     by someone who is not the owner, a member or a collaborator. The readers
@@ -112,6 +123,20 @@ def item_trusted(detail, slug, fetch=None):
     if author_trusted(detail.get("author"), slug) is True:
         return True
     return rest_trusted(fetch() if fetch else None) is True
+
+
+# Bumped when `screen_thread` withholds something it used to pass. A cached
+# thread carries the version it was screened at, and one without the current
+# version is neither reused by the scout nor printed by a viewer.
+THREAD_SCREEN = 1
+
+
+def mark_screened(detail):
+    detail["_screened"] = THREAD_SCREEN
+
+
+def is_screened(detail):
+    return isinstance(detail, dict) and detail.get("_screened") == THREAD_SCREEN
 
 
 def _withhold(row):

@@ -199,4 +199,101 @@ out=$(run_reader "$FLEET_ISSUE" view 603)
 assert_contains "$out" "BOT_TRACKER_BODY" "a bot's issue is printed"
 assert_eq "$(calls '^api ')" "0" "and no REST row is read for it"
 
+# ----------------------------------------------------------------------
+echo "cached threads — one written before the screen is never printed"
+# ----------------------------------------------------------------------
+# No fixture serves threads 700 and 701, so every live read of them fails, as in an
+# outage. The records are what the scout cached before it screened threads.
+SCREEN=$(PYTHONPATH="$SCRIPT_DIR" python3 -c 'import fleet_trust; print(fleet_trust.THREAD_SCREEN)' | tr -d '\r')
+STATE="$FAKE_HOME/.fleet/state"
+mkdir -p "$STATE/prs/engine" "$STATE/issues/engine"
+write_cached() {  # <path> <number> <extra top-level members>
+    cat > "$1" <<JSON
+{"_cached_at": "2026-08-04T05:44:25Z", $3 "number": $2, "title": "cached", "state": "OPEN",
+ "labels": [], "body": "CACHED_BODY",
+ "comments": [{"id": "C_out", "author": {"login": "someone-else"}, "authorAssociation": "NONE",
+               "createdAt": "2026-08-04T05:01:00Z", "body": "UNSCREENED_COMMENT"}],
+ "reviews": [{"id": "R_out", "author": {"login": "someone-else"}, "authorAssociation": "NONE",
+              "state": "APPROVED", "submittedAt": "2026-08-04T05:05:00Z", "body": "UNSCREENED_REVIEW"}],
+ "inlineComments": [{"path": "a.py", "line": 9, "user": {"login": "someone-else", "type": "User"},
+                     "author_association": "NONE", "body": "UNSCREENED_INLINE"}]}
+JSON
+}
+for stamp in "" "\"_screened\": $((SCREEN - 1)),"; do
+    write_cached "$STATE/prs/engine/700.json" 700 "$stamp"
+    write_cached "$STATE/issues/engine/701.json" 701 "$stamp"
+    what="${stamp:-no stamp}"
+    for call in "$FLEET_PR comments 700" "$FLEET_PR view 700" "$FLEET_ISSUE view 701"; do
+        read -r exe sub number <<< "$call"
+        out=$(run_reader "$exe" "$sub" "$number")
+        rc=$?
+        name="$(basename "$exe") $sub ($what)"
+        assert_eq "$rc" "1" "$name fails when only an unscreened record is left"
+        assert_eq "$out" "" "$name prints none of it"
+        assert_contains "$(cat "$ERRFILE")" "does not carry the current outside-text screen" \
+            "$name says why the record is not served"
+    done
+done
+
+echo "cached threads — a live conversation takes no inline note from an unscreened record"
+cat > "$FIX/pr-702.json" <<'JSON'
+{"number": 702, "comments": [], "reviews": [
+  {"id": "R1", "author": {"login": "jakildev"}, "authorAssociation": "OWNER", "state": "COMMENTED",
+   "submittedAt": "2026-08-04T05:04:00Z", "body": "OUR_LIVE_REVIEW"}]}
+JSON
+write_cached "$STATE/prs/engine/702.json" 702 ""
+out=$(run_reader "$FLEET_PR" comments 702)
+assert_contains "$out" "OUR_LIVE_REVIEW" "the live review is printed"
+assert_absent "$out" "UNSCREENED_INLINE" "the unscreened record's inline note is not"
+
+echo "cached threads — a record at the current screen is still served"
+write_cached "$STATE/prs/engine/700.json" 700 "\"_screened\": $SCREEN,"
+write_cached "$STATE/issues/engine/701.json" 701 "\"_screened\": $SCREEN,"
+assert_contains "$(run_reader "$FLEET_PR" comments 700)" "[comment " "fleet-pr comments serves it"
+assert_contains "$(run_reader "$FLEET_PR" view 700)" "CACHED_BODY" "fleet-pr view serves it"
+assert_contains "$(run_reader "$FLEET_ISSUE" view 701)" "CACHED_BODY" "fleet-issue view serves it"
+
+# ----------------------------------------------------------------------
+echo "fleet-issue ledger — only the fleet's own steward ledger counts"
+# ----------------------------------------------------------------------
+ledger_row() {  # <id> <login> <type> <association> <marker>
+    printf '{"id": %s, "user": {"login": "%s", "type": "%s"}, "author_association": "%s", "body": "## Steward ledger\\n\\nreconciled-through: %s"}' "$@"
+}
+printf '[%s,%s,%s,%s,{"id": 5, "user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER", "body": "see the ## Steward ledger"}]\n' \
+    "$(ledger_row 1 jakildev User OWNER OUR_LEDGER)" \
+    "$(ledger_row 2 someone-else User NONE OUTSIDE_LEDGER)" \
+    "$(ledger_row 3 a-collaborator User COLLABORATOR COLLABORATOR_LEDGER)" \
+    "$(ledger_row 4 'other-app[bot]' Bot NONE OTHER_BOT_LEDGER)" \
+    > "$FIX/api/issues_800_comments_per_page_100.json"
+out=$(run_reader "$FLEET_ISSUE" ledger 800)
+rc=$?
+assert_eq "$rc" "0" "ledger exits 0"
+assert_eq "$(printf '%s\n' "$out" | head -1)" "comment-id: 1" "the owner's ledger is found, with the id to edit"
+assert_contains "$out" "OUR_LEDGER" "and its body is printed"
+for other in OUTSIDE_LEDGER COLLABORATOR_LEDGER OTHER_BOT_LEDGER; do
+    assert_absent "$out" "$other" "$other, posted later, is not read"
+done
+
+echo "fleet-issue ledger — an umbrella with only an outside ledger has none"
+printf '[%s]\n' "$(ledger_row 2 someone-else User NONE OUTSIDE_LEDGER)" \
+    > "$FIX/api/issues_801_comments_per_page_100.json"
+out=$(run_reader "$FLEET_ISSUE" ledger 801)
+rc=$?
+assert_eq "$rc" "0" "ledger exits 0 when there is none"
+assert_eq "$out" "comment-id: none" "and says there is none"
+
+echo "fleet-issue ledger — a failed read is not an umbrella with no ledger"
+out=$(run_reader "$FLEET_ISSUE" ledger 802)
+rc=$?
+assert_eq "$rc" "1" "a failed read exits nonzero"
+assert_eq "$out" "" "and prints nothing"
+
+echo "fleet-issue ledger — two of the fleet's own"
+printf '[%s,%s]\n' "$(ledger_row 1 jakildev User OWNER FIRST_LEDGER)" \
+    "$(ledger_row 6 jakildev User OWNER SECOND_LEDGER)" \
+    > "$FIX/api/issues_803_comments_per_page_100.json"
+out=$(run_reader "$FLEET_ISSUE" ledger 803)
+assert_contains "$out" "comment-id: 6" "the newest is printed"
+assert_contains "$(cat "$ERRFILE")" "not 1" "and the other is named"
+
 summarize "fleet viewers: text from outside accounts"

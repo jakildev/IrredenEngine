@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""fleet-issue — live-first issue reads, and the validated routing-line write.
+"""fleet-issue — live-first issue reads, the steward ledger, and the validated routing-line write.
 
 Subcommands:
   view <N>       full issue body + comments + labels + state, with what an
                  account outside the repository wrote withheld (fleet_trust.py)
+  ledger <N>     the umbrella's `## Steward ledger` comment: `comment-id: <id>`,
+                 a blank line and the body, or `comment-id: none`. Only a
+                 comment the fleet's own accounts wrote counts. Live only;
+                 a failed read exits non-zero with empty stdout, so it is
+                 never taken for an umbrella with no ledger
   set-field <N>  (--blocked-by <ref>... | --host <os>) --reason <text> [--dry-run]
                  write the issue's standalone `**Blocked by:**` or `**Host:**`
                  line(s) and record the change in an issue comment
@@ -22,6 +27,7 @@ Cache policy (#2837):
   On a `gh` failure the cached record is served with a loud stderr warning
   naming the snapshot time. One live attempt, never a retry loop (#1394). The
   per-issue cache is therefore a resilience layer, not the primary reader.
+  A cached record the current screen did not pass counts as no record.
 
 Keep the cache-fallback wording in sync with fleet-pr: the two scripts are
 standalone by install design and share no code, so the policy is mirrored and
@@ -98,12 +104,17 @@ def snapshot_stamp(detail):
 def read_cached_issue(repo_key, issue_number):
     path = ISSUES_DIR / repo_key / f"{issue_number}.json"
     try:
-        return json.loads(path.read_text())
+        detail = json.loads(path.read_text())
     except FileNotFoundError:
         return None
     except json.JSONDecodeError as e:
         warn(f"cache file {path} is corrupt: {e}")
         return None
+    if not fleet_trust.is_screened(detail):
+        warn(f"cache file {path} does not carry the current outside-text "
+             f"screen; not serving it")
+        return None
+    return detail
 
 
 def rest_reader(slug):
@@ -171,7 +182,7 @@ def cmd_view(args):
         detail = read_cached_issue(args.repo, args.issue_number)
         if detail is None:
             warn(
-                f"live fetch failed and no cached record for "
+                f"live fetch failed and no usable cached record for "
                 f"{args.repo}#{args.issue_number}"
             )
             return 1
@@ -190,6 +201,28 @@ def cmd_view(args):
         author = (c.get("author") or {}).get("login", "?")
         print(f"\n## {author} at {c.get('createdAt', '')}")
         print(c.get("body", ""))
+    return 0
+
+
+def cmd_ledger(args):
+    slug = repo_slug(args.repo)
+    if slug is None:
+        warn(f"unknown repo key: {args.repo}")
+        return 2
+    rows = rest_reader(slug)(f"issues/{args.issue_number}/comments?per_page=100")
+    if not isinstance(rows, list):
+        warn(f"ledger: could not read the comments of {args.repo}#{args.issue_number}")
+        return 1
+    found = [row for row in rows if fleet_trust.is_steward_ledger(row)]
+    if not found:
+        print("comment-id: none")
+        return 0
+    if len(found) > 1:
+        others = ", ".join(str(row["id"]) for row in found[:-1])
+        warn(f"ledger: #{args.issue_number} has {len(found)} ledgers; "
+             f"printing the newest, not {others}")
+    print(f"comment-id: {found[-1]['id']}\n")
+    print(found[-1]["body"])
     return 0
 
 
@@ -373,7 +406,7 @@ def cmd_set_field(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Live-first issue reads, scout cache as fallback; "
+        description="Live-first issue reads, scout cache as fallback; the steward ledger; "
                     "validated routing-line writes.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -383,6 +416,11 @@ def main():
         "--repo", default="engine", choices=["engine", "game"],
         help="Which repo to read (default: engine).",
     )
+    lp = sub.add_parser(
+        "ledger", help="Print the fleet's steward ledger comment and its id.")
+    lp.add_argument("issue_number", type=int)
+    lp.add_argument("--repo", default="engine", choices=["engine", "game"],
+                    help="Which repo the umbrella is in (default: engine).")
     sf = sub.add_parser(
         "set-field",
         help="Write an issue's **Blocked by:** or **Host:** line, recorded in a comment.",
@@ -401,7 +439,8 @@ def main():
     sf.add_argument("--dry-run", action="store_true",
                     help="Print the old line, the new line and the comment; write nothing.")
     args = parser.parse_args()
-    sys.exit(cmd_set_field(args) if args.cmd == "set-field" else cmd_view(args))
+    handlers = {"view": cmd_view, "ledger": cmd_ledger, "set-field": cmd_set_field}
+    sys.exit(handlers[args.cmd](args))
 
 
 if __name__ == "__main__":

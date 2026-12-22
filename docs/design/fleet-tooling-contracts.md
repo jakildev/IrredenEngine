@@ -550,9 +550,10 @@ a person can register a bot's bare name.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
   `fleet-pr comments` withhold what an outside account wrote: the comment,
   review or inline note keeps its place and its body is replaced. The scout
-  screens a thread the same way before caching it, and fetches again any
-  cached thread that was written unscreened. A read that cannot settle an
-  author withholds.
+  screens a thread the same way before caching it and stamps the record
+  `_screened`. A record without the current stamp is fetched again by the
+  scout and never printed by a viewer, not even when GitHub cannot be read. A
+  read that cannot settle an author withholds.
 - **No review in a record.** The scout leaves an outside account's review
   out of a pull request's record, so its body is in no state file and it
   never stands in for the fleet's latest review.
@@ -560,6 +561,9 @@ a person can register a bot's bare name.
   the repository's own people wrote it, in every reader: queue ingest,
   `fleet-plan-lint`, `fleet-pr-body-lint`, the planner's claim and
   `fleet-epic-status`.
+- **No ledger.** An umbrella's `## Steward ledger` counts only when the fleet
+  itself wrote it (`is_steward_ledger`). The steward finds it with
+  `fleet-issue ledger`, which prints the comment's id for the in-place edit.
 - **No marker.** A `declined:` line, a merger signoff, a master-CI run marker
   and a checks-red ledger entry are read only from the fleet's own comments
   (`from_fleet`): the owner's, or those of an App the owner owns. A member's,

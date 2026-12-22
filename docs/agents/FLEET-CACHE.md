@@ -74,12 +74,14 @@ section grows a field — that is the omission this table exists to close.
 | `fleet-pr comments <N> [--repo engine\|game]` | live-first | `gh pr view --json comments,reviews` + the review-comments API |
 | `fleet-pr fork-of <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | the merger's per-PR `git merge-base --is-ancestor` loop + `gh api repos/<slug>/commits/<sha>/pulls` |
 | `fleet-issue view <N> [--repo engine\|game]` | live-first | `gh issue view --json number,title,state,labels,body,comments` |
+| `fleet-issue ledger <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | finding `## Steward ledger` in `gh issue view --json comments` |
 
 Live-first exists because those callers were woken by the very item they
 need (the verdict review that stamped a label, the `## Plan` comment),
 which postdates the snapshot. On a `gh` failure they serve the cached
 record with `serving cached snapshot from <_cached_at>; newer
-comments/reviews may be missing` on stderr — one attempt, no retry loop.
+comments/reviews may be missing` on stderr — one attempt, no retry loop. A
+record without the current `_screened` stamp counts as no record.
 The two scripts share no code; `test_fleet_cache_reader_freshness.sh` pins
 the mirrored wording. Stays direct: all writes, `gh pr diff --name-only`,
 `gh pr list --state merged`, and the issue timeline API.

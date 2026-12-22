@@ -184,7 +184,7 @@ class CachedThreads(_Logged):
         self.assertIn("OUR_COMMENT", text)
         self.assertIn("BOT_NOTE", text)
         self.assertNotIn("OUTSIDE_COMMENT", text)
-        self.assertEqual(self.cached_issue()["_screened"], _mod.THREAD_SCREEN)
+        self.assertEqual(self.cached_issue()["_screened"], _mod.fleet_trust.THREAD_SCREEN)
         self.assertTrue(any("withheld 1 text(s)" in line for line in self.lines), self.lines)
 
     def test_the_issue_view_asks_for_the_author(self):

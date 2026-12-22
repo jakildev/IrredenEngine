@@ -42,7 +42,8 @@ TAIL = "## References\n\n- none\n"
 class GhStub:
     """In-memory GitHub behind the script's single gh() seam."""
 
-    def __init__(self, open_issues, comments=None):
+    def __init__(self, open_issues, comments=None, commenter="jakildev"):
+        self.commenter = commenter
         self.open_issues = open_issues
         self.comments = {n: list(v) for n, v in (comments or {}).items()}
         self.posted = []
@@ -61,7 +62,8 @@ class GhStub:
             number = int(suffix.split("/")[0])
             if prefix != f"repos/{REPO}" or not suffix.endswith("/comments?per_page=100"):
                 raise AssertionError(f"unmodelled gh api endpoint: {endpoint}")
-            pages = [json.dumps([{"body": b} for b in self.comments.get(number, [])])]
+            pages = [json.dumps([{"body": b, "user": {"login": self.commenter, "type": "User"}}
+                                 for b in self.comments.get(number, [])])]
             return "\n".join(pages)
         if args[:2] == ["issue", "comment"]:
             number = int(args[2])
@@ -110,6 +112,12 @@ class MigrateCase(unittest.TestCase):
         self.assertEqual(len(stub.posted), 1, "second run must not repost the ledger")
         self.assertEqual(tally2.counts["ledgers"]["present"], 1)
         self.assertIn("already present — skip", out2)
+
+    def test_another_accounts_ledger_does_not_stand_in_for_the_fleets(self):
+        self.write_plan(11, LEDGER)
+        stub = GhStub({11: {"fleet:epic"}}, comments={11: [LEDGER]}, commenter="someone-else")
+        self.run_migrate(stub)
+        self.assertEqual(stub.posted, [(11, LEDGER)])
 
     def test_amendments_posted_once_as_plan_corrections(self):
         self.write_plan(20, AMENDMENTS, TAIL)
