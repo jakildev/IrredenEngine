@@ -87,7 +87,15 @@ class MainPolicyTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.state = Path(self.temp.name) / "state"
-        self.env = mock.patch.dict("os.environ", {"FLEET_STATE_DIR": str(self.state)})
+        self.env = mock.patch.dict(
+            "os.environ",
+            {
+                "FLEET_STATE_DIR": str(self.state),
+                "FLEET_GH_IDENTITY": "app",
+                "GH_TOKEN": "app-token",
+                "GITHUB_TOKEN": "app-token",
+            },
+        )
         self.env.start()
 
     def tearDown(self):
@@ -113,16 +121,22 @@ class MainPolicyTest(unittest.TestCase):
             mock.patch.object(MODULE, "run", side_effect=fake_run),
             mock.patch.object(
                 MODULE.fleet_github,
+                "argv",
+                side_effect=lambda args, **_kwargs: ["gh", *args],
+            ),
+            mock.patch.object(
+                MODULE.subprocess,
                 "run",
                 return_value=subprocess.CompletedProcess(
                     [], 0, "https://example.invalid/pr/1\n", ""
                 ),
             ),
         )
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
             result = MODULE.main()
-            gh_calls = list(MODULE.fleet_github.run.call_args_list)
-        return result, calls, gh_calls
+            gh_calls = list(MODULE.subprocess.run.call_args_list)
+            argv_calls = list(MODULE.fleet_github.argv.call_args_list)
+        return result, calls, gh_calls, argv_calls
 
     def test_disabled_class_exits_before_git_or_github(self):
         with mock.patch.object(MODULE, "enabled", return_value=False), mock.patch.object(
@@ -133,25 +147,32 @@ class MainPolicyTest(unittest.TestCase):
         gh_mock.assert_not_called()
 
     def test_leftover_branch_is_the_push_lease_and_pr_is_opened(self):
-        result, calls, gh_calls = self.main_run()
+        result, calls, gh_calls, argv_calls = self.main_run()
         self.assertEqual(result, 0)
         push = next(argv for argv in calls if argv[:2] == ["git", "push"])
         self.assertIn(
             f"--force-with-lease=refs/heads/{MODULE.BRANCH}:{'b' * 40}", push
         )
         self.assertEqual(len(gh_calls), 1)
-        self.assertEqual(gh_calls[0].args[0][:2], ["pr", "create"])
+        self.assertEqual(gh_calls[0].args[0][:3], ["gh", "pr", "create"])
+        self.assertEqual(argv_calls[0].kwargs["env"]["FLEET_GH_IDENTITY"], "user")
+        create_env = gh_calls[0].kwargs["env"]
+        self.assertEqual(create_env["FLEET_GH_IDENTITY"], "user")
+        self.assertNotIn("GH_TOKEN", create_env)
+        self.assertNotIn("GITHUB_TOKEN", create_env)
 
     def test_lost_push_lease_exits_cleanly_without_opening_pr(self):
-        result, _calls, gh_calls = self.main_run(push_rc=1)
+        result, _calls, gh_calls, argv_calls = self.main_run(push_rc=1)
         self.assertEqual(result, 0)
         self.assertEqual(gh_calls, [])
+        self.assertEqual(argv_calls, [])
 
     def test_worse_tree_exits_nonzero_without_opening_pr(self):
-        result, calls, gh_calls = self.main_run(update=(1, []))
+        result, calls, gh_calls, argv_calls = self.main_run(update=(1, []))
         self.assertEqual(result, 1)
         self.assertFalse(any(argv[:2] == ["git", "push"] for argv in calls))
         self.assertEqual(gh_calls, [])
+        self.assertEqual(argv_calls, [])
 
 
 class TightenFixture(unittest.TestCase):

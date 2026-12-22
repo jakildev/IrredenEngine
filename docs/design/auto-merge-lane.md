@@ -92,7 +92,7 @@ narrower classes are the ways to keep one for a human click.
    `fleet:approved` is still live (the mechanical-rebase and docs-only pushes
    that workflow keeps the label across), plus the newest such review.
    Another account's review never counts, nor does a dismissed one.
-7. Master is green, or the PR closes the red: with an open `fleet:master-red`
+8. Master is green, or the PR closes the red: with an open `fleet:master-red`
    tracker in the repository, only a PR whose closing references name one of
    the open trackers merges (`master_red_block_reason`). The tracker list is
    read once a run, and only when a PR has passed every gate above; an

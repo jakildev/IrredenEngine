@@ -242,7 +242,8 @@ def run(i, name, conclusion, created="2026-01-02T00:00:00Z"):
 
 runs = {sha: [run(i, name, "success") for i, name in enumerate(gates)]
         for sha in ("aaaaaaaaa1010000000000000000000000000000",
-                    "aaaaaaaaa1060000000000000000000000000000")}
+                    "aaaaaaaaa1060000000000000000000000000000",
+                    "aaaaaaaaa4060000000000000000000000000000")}
 runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(1, "comment-refs.yml", "failure", "2026-01-01T00:00:00Z"),
     run(2, "comment-refs.yml", "success", "2026-01-02T00:00:00Z"),
@@ -250,7 +251,14 @@ runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(4, "no-plan-files.yml", "success")]
 spec = {"workflows": {**{name: unfiltered for name in gates},
                       "format-check.yml": filtered, "header-checks.yml": filtered},
-        "runs": runs}
+        "runs": runs,
+        "statuses": {
+            "aaaaaaaaa4060000000000000000000000000000": {
+                "context": "baseline-edits",
+                "state": "SUCCESS",
+                "description": f"b:{'9' * 40};l:0;r:{'1' * 40};c:{'2' * 40}",
+            }
+        }}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 PYEOF
@@ -2137,7 +2145,7 @@ cat > "$TMP/lane-prs.json" << 'EOF'
    "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
    "labels": [{"name": "fleet:approved"}]},
   {"number": 406, "title": "engine: stack child", "url": "u", "baseRefName": "claude/400-parent",
-   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "headRefOid": "aaaaaaaaa4060000000000000000000000000000",
    "author": {"login": "jakildev"}, "isCrossRepository": false,
    "labels": [{"name": "fleet:approved"}]}
 ]

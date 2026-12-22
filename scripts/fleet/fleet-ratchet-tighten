@@ -211,9 +211,14 @@ def main():
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as file:
                 file.write(body)
                 body_path = file.name
+            user_env = os.environ.copy()
+            user_env["FLEET_GH_IDENTITY"] = "user"
+            user_env.pop("GH_TOKEN", None)
+            user_env.pop("GITHUB_TOKEN", None)
             try:
-                created = fleet_github.run(
-                    [
+                created = subprocess.run(
+                    fleet_github.argv(
+                        [
                         "pr",
                         "create",
                         "--repo",
@@ -226,7 +231,10 @@ def main():
                         TITLE,
                         "--body-file",
                         body_path,
-                    ],
+                        ],
+                        env=user_env,
+                    ),
+                    env=user_env,
                     capture_output=True,
                     text=True,
                 )
