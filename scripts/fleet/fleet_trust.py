@@ -108,7 +108,8 @@ def author_trusted(author, slug):
     """What a `gh --json` `author` object says alone: True for the
     repository's owner or a bot, False for any other login, None when it
     carries no login. A member or collaborator reads False here, because the
-    object has no association; `item_trusted` settles one by its REST row."""
+    object has no association; its REST row settles it (`item_trusted`, and
+    `unvouched_rows` for a list)."""
     if not isinstance(author, dict):
         return None
     if author.get("is_bot") is True:
@@ -147,6 +148,12 @@ def _withhold(row):
     row["withheld"] = True
 
 
+def withhold_issue(row):
+    """Withhold an issue row's title and body and keep the row."""
+    row["title"] = "(withheld)"
+    _withhold(row)
+
+
 def _screen_rows(rows, fetch):
     """Withhold each `gh --json` row no trusted account wrote. `fetch` returns
     the same list's REST rows; it is called at most once, and only when an
@@ -169,14 +176,41 @@ def _screen_rows(rows, fetch):
     return withheld
 
 
-def withhold_listing(rows, slug):
-    """The rows of a `gh issue list --json ...,author`, with the title and body
-    of each one an outside account opened withheld. The row itself stays: a
-    reader takes an issue missing from an open list as closed."""
+OPEN_ISSUES = "issues?state=open&per_page=100"
+
+
+def unvouched_rows(rows, slug, rest, listing=None):
+    """`{number: verdict}` for the rows of a `gh issue list --json
+    number,...,author` that no trusted account is known to have opened: False
+    where GitHub marks the author as outside, None where the REST row that
+    would say could not be read. A member's or a collaborator's row is left out,
+    and a row whose author was not requested is not judged.
+
+    `rest(path)` is `screen_thread`'s reader. It is called only when the owner
+    or a bot did not open every row: once for `listing`, a REST issue list
+    covering the rows, or once per unsettled row without one."""
+    pending = [row["number"] for row in rows
+               if "author" in row and author_trusted(row["author"], slug) is not True]
+    if not pending:
+        return {}
+    if listing:
+        found = rest(listing) or ()
+    else:
+        found = [rest(f"issues/{number}") for number in pending]
+    settled = {row.get("number"): rest_trusted(row) for row in found if isinstance(row, dict)}
+    return {number: settled.get(number) for number in pending
+            if settled.get(number) is not True}
+
+
+def withhold_listing(rows, slug, rest):
+    """The rows of a `gh issue list --state open --json ...,author`, with the
+    title and body withheld on each one no trusted account is known to have
+    opened (`unvouched_rows`). The row itself stays: a reader takes an issue
+    missing from an open list as closed."""
+    unvouched = unvouched_rows(rows, slug, rest, OPEN_ISSUES)
     for row in rows:
-        if author_trusted(row.get("author"), slug) is False:
-            row["title"] = "(withheld)"
-            _withhold(row)
+        if row["number"] in unvouched:
+            withhold_issue(row)
     return rows
 
 

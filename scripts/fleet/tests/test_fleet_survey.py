@@ -665,11 +665,24 @@ class Untriaged(FleetSurveyFixture):
 class OutsideAccounts(FleetSurveyFixture):
     OUTSIDER = {"login": "stranger", "is_bot": False}
 
-    def survey_with(self, *numbers):
+    def survey_with(self, *numbers, association="NONE"):
         issues = [dict(issue, author=self.OUTSIDER) if issue["number"] in numbers else issue
                   for issue in copy.deepcopy(ISSUES)]
-        with mock.patch.object(sys.modules[__name__], "ISSUES", issues):
+        rest = [{"number": n, "user": {"login": "stranger", "type": "User"},
+                 "author_association": association} for n in numbers]
+
+        def reader(slug):
+            self.assertEqual(slug, "jakildev/IrredenEngine")
+            return {_mod.fleet_trust.OPEN_ISSUES: rest}.__getitem__
+
+        with mock.patch.object(sys.modules[__name__], "ISSUES", issues), \
+                mock.patch.object(_mod.fleet_github, "rest_reader", reader):
             return self.run_survey()
+
+    def test_a_members_or_collaborators_issue_reads_as_the_owners(self):
+        expected = self.run_survey()
+        for association in ("MEMBER", "COLLABORATOR"):
+            self.assertEqual(self.survey_with(202, 301, 400, association=association), expected)
 
     def test_an_outside_issue_is_neither_approvable_nor_untriaged(self):
         report = self.survey_with(202, 400)

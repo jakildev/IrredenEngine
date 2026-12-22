@@ -273,6 +273,14 @@ for arg in args:
         repo = arg
     prev = arg
 
+if args[:1] == ["api"] and args[2:] == ["--paginate"] and args[1].endswith("/issues?state=open&per_page=100"):
+    rows = os.environ.get("GH_STUB_OPEN_ISSUES_REST")
+    if not rows:
+        sys.stderr.write("gh: Bad Gateway (HTTP 502)\n")
+        sys.exit(1)
+    sys.stdout.write(rows)
+    sys.exit(0)
+
 if args[:1] == ["api"]:
     # `gh api <path>`: a GET with no flags. Anything else is a call this stub
     # does not model, so it fails closed.
@@ -2136,9 +2144,18 @@ assert_contains "$out" "note: the auto-merge lane is paused while master is red 
 # An outside account's issue keeps its row and loses its text. The gh stub
 # ignores --json, so the field request is pinned on the source as well.
 printf '%s\n' '[{"number": 491, "title": "INJECTED title", "url": "u", "body": "INJECTED body", "author": {"login": "stranger", "is_bot": false}, "labels": [{"name": "fleet:needs-human"}]}]' > "$TMP/outside-issues.json"
-out=$(LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+opened_by() {  # <association>
+    printf '[{"number": 491, "user": {"login": "stranger", "type": "User"}, "author_association": "%s"}]' "$1"
+}
+out=$(GH_STUB_OPEN_ISSUES_REST=$(opened_by NONE) LANE_ISSUES="$TMP/outside-issues.json" run_lane)
 assert_absent "$out" "INJECTED" "an outside account's issue title is not printed"
 assert_contains "$out" "issue #491  (withheld)" "the withheld issue keeps its row"
+out=$(LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+assert_contains "$out" "issue #491  (withheld)" "an issue whose author cannot be read is withheld"
+for association in MEMBER COLLABORATOR; do
+    out=$(GH_STUB_OPEN_ISSUES_REST=$(opened_by "$association") LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+    assert_contains "$out" "issue #491  INJECTED title" "a $association's issue is printed"
+done
 assert_contains "$(<"$FLEET_DECISIONS")" "url,body,createdAt,updatedAt,author --limit 200" \
     "the issue query asks for the author"
 

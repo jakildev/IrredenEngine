@@ -539,14 +539,17 @@ GitHub says a trusted account wrote it (`fleet_trust.py`):
 `gh --json` gives a comment's association and a login with no account type,
 so a bot reads there like any outside account. Its REST row settles it,
 matched on the node id both spellings carry; a login alone never does, since
-a person can register a bot's bare name.
+a person can register a bot's bare name. `gh issue list --json` gives no
+association at all, so a member or a collaborator reads there like an outside
+account and is settled the same way (`unvouched_rows`).
 
 - **No record of the issue.** `_drop_outside_issues` removes an outside
   account's issue from every REST issue list the scout reads, so it is in no
   queue, no epic and no untriaged count, whatever labels it carries. As with
   a fork, only a row GitHub marks as outside is dropped. An epic's children
-  (`discover_children`) leave out an issue neither the owner nor a bot opened,
-  because anyone can write the line that names the epic, and
+  (`discover_children`) leave out an outside account's issue, because anyone
+  can write the line that names the epic; one whose author cannot be read
+  stays, without its text, because a missing child reads as delivered.
   `fleet-pr-body-lint` takes no criteria from an outside issue's body.
 - **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
   the owner or a bot opened, and names the others by number alone.
@@ -558,6 +561,9 @@ a person can register a bot's bare name.
   not count it. `fleet-survey` and `fleet-decisions` keep the row and withhold
   its title and body (`withhold_listing`), because an issue missing from an
   open list reads as closed; the survey offers none for approval or triage.
+  These readers take a member's or a collaborator's issue as the owner's. When
+  the read that would settle an author fails, the queue list leaves the issue
+  out and says so, and the other two withhold its text.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
   `fleet-pr comments` withhold what an outside account wrote: the comment,
   review or inline note keeps its place and its body is replaced. The scout

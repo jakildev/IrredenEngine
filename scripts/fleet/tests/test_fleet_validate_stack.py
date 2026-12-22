@@ -371,8 +371,9 @@ class _GhIssueStub:
                    "--state", "-t", "--template", "-R", "--repo"}
     _VIEW_FLAGS = {"-q", "--jq", "--json", "-t", "--template", "-R", "--repo"}
 
-    def __init__(self, issues):
+    def __init__(self, issues, associations=None):
         self.issues = issues
+        self.associations = associations or {}
         self.calls = []
 
     @staticmethod
@@ -431,6 +432,13 @@ class _GhIssueStub:
             row = {k: v for k, v in match[0].items() if k in fields}
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(row),
                                                stderr="")
+        if argv[:2] == ["gh", "api"] and argv[3:] == ["--paginate"]:
+            number = int(argv[2].removeprefix("repos/o/r/issues/"))
+            if number not in self.associations:
+                return self._fail(argv, "gh: Bad Gateway (HTTP 502)")
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(
+                {"number": number, "user": {"login": "someone-else", "type": "User"},
+                 "author_association": self.associations[number]}), stderr="")
         raise AssertionError("unmodeled gh invocation: %r" % (argv,))
 
 
@@ -451,8 +459,8 @@ ALL_CLOSED = [
 
 
 class Cli(unittest.TestCase):
-    def _run(self, issues, *argv):
-        stub = _GhIssueStub(issues)
+    def _run(self, issues, *argv, associations=None):
+        stub = _GhIssueStub(issues, associations)
         out, err = io.StringIO(), io.StringIO()
         with patch.object(subprocess, "run", stub), \
                 patch.object(_cli, "repo_slug", return_value="o/r"), \
@@ -489,14 +497,24 @@ class Cli(unittest.TestCase):
         claim = "**Model:** opus\n**Part of epic:** #7200\n"
         issues = [by(row, "o") for row in ALL_CLOSED] + [
             by(_issue(7205, claim, state="OPEN"), "someone-else"),
-            by(_issue(7206, claim), "app/example-fleet-app", is_bot=True)]
-        code, out, calls = self._run(issues, "7200")
+            by(_issue(7206, claim), "app/example-fleet-app", is_bot=True),
+            by(_issue(7207, claim), "a-member"), by(_issue(7208, claim), "a-collaborator")]
+        code, out, calls = self._run(issues, "7200", associations={
+            7205: "NONE", 7207: "MEMBER", 7208: "COLLABORATOR"})
         self.assertEqual(code, 0, out)
-        self.assertIn("5 child issue(s) (0 open, 5 closed)", out)
+        self.assertIn("7 child issue(s) (0 open, 7 closed)", out)
         self.assertNotIn("#7205", out)
-        self.assertIn("#7206", out)
+        for number in ("#7206", "#7207", "#7208"):
+            self.assertIn(number, out)
         listing = next(c for c in calls if c[:3] == ["gh", "issue", "list"])
         self.assertIn("author", listing[listing.index("--json") + 1].split(","))
+
+    def test_a_child_whose_author_cannot_be_read_is_kept_without_its_text(self):
+        row = {**_issue(7205, "**Model:** opus\n**Part of epic:** #7200\n", state="OPEN"),
+               "author": {"login": "someone-else", "is_bot": False}}
+        _code, out, _calls = self._run([*ALL_CLOSED, row], "7200")
+        self.assertIn("5 child issue(s) (1 open, 4 closed)", out)
+        self.assertNotIn("child 7205", out)
 
     def test_open_filter_on_all_closed_epic_names_the_filter(self):
         code, out, _calls = self._run(ALL_CLOSED, "7200", "--state", "open")

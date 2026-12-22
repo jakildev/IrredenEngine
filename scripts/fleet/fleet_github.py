@@ -385,6 +385,21 @@ def load_pages(text):
     return [row for page in docs for row in page]
 
 
+def rest_reader(slug):
+    """`read(path)`: `repos/<slug>/<path>`, every page, as parsed JSON. None
+    when the read fails, so a caller tells it from an empty list."""
+    def read(path):
+        result = run(["api", f"repos/{slug}/{path}", "--paginate"],
+                     capture_output=True, text=True, encoding="utf-8")
+        if result.returncode != 0:
+            return None
+        try:
+            return load_pages(result.stdout)
+        except ValueError:
+            return None
+    return read
+
+
 def _launch_depth(env):
     try:
         return max(0, int(env.get(LAUNCH_DEPTH_VAR) or 0))

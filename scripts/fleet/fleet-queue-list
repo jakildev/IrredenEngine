@@ -56,15 +56,19 @@ raw=$(gh issue list --repo "$REPO" --label "fleet:queued" --state open \
 raw=$(printf '%s' "$raw" | FLEET_LIB_DIR="$FLEET_LIB_DIR" PYTHONIOENCODING=utf-8 python3 -c '
 import json, os, sys
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
-import fleet_trust
+import fleet_github, fleet_trust
+slug = sys.argv[1]
 text = sys.stdin.buffer.read().decode("utf-8")
 rows = json.loads(text)
-kept = [row for row in rows
-        if fleet_trust.author_trusted(row.get("author"), sys.argv[1]) is not False]
-if len(kept) < len(rows):
-    numbers = " ".join("#%d" % row["number"] for row in rows if row not in kept)
-    print("fleet-queue-list: not listed, from outside accounts: " + numbers, file=sys.stderr)
-    text = json.dumps(kept)
+unvouched = fleet_trust.unvouched_rows(
+    rows, slug, fleet_github.rest_reader(slug),
+    "issues?labels=fleet:queued&state=open&per_page=100")
+for verdict, why in ((False, "from outside accounts"), (None, "author could not be read")):
+    numbers = " ".join("#%d" % n for n in sorted(unvouched) if unvouched[n] is verdict)
+    if numbers:
+        print("fleet-queue-list: not listed, %s: %s" % (why, numbers), file=sys.stderr)
+if unvouched:
+    text = json.dumps([row for row in rows if row["number"] not in unvouched])
 print(text)
 ' "$REPO" | tr -d '\r') || {
     echo "fleet-queue-list: could not read the issue list" >&2

@@ -135,26 +135,9 @@ def run_gh_json(cmd):
         return None
 
 
-def rest_reader(slug):
-    """`fleet_trust.screen_thread`'s REST reader: `repos/<slug>/<path>` as
-    parsed JSON, None when the read fails."""
-    def read(path):
-        result = fleet_github.run(
-            ["api", f"repos/{slug}/{path}", "--paginate"],
-            capture_output=True, text=True,
-        )
-        if result.returncode != 0:
-            return None
-        try:
-            return fleet_github.load_pages(result.stdout)
-        except ValueError:
-            return None
-    return read
-
-
 def screen(slug, detail):
     """Withhold what an outside account wrote before any of it is printed."""
-    withheld = fleet_trust.screen_thread(detail, slug, rest_reader(slug))
+    withheld = fleet_trust.screen_thread(detail, slug, fleet_github.rest_reader(slug))
     if withheld:
         warn(f"withheld {withheld} text(s) an outside account wrote on "
              f"#{detail.get('number')}; a human reads those on GitHub")

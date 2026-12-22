@@ -384,8 +384,9 @@ def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
     for key, repo_state in state.get("repos", {}).items():
         if key not in issues_by_repo:
             continue
+        slug = REPO_SLUGS[key]
         open_issues = {int(i["number"]): i for i in fleet_trust.withhold_listing(
-            issues_by_repo[key], REPO_SLUGS[key])}
+            issues_by_repo[key], slug, fleet_github.rest_reader(slug))}
         prs = prs_by_repo.get(key, [])
         queue = queue_section(key, repo_state, host, runtime_env)
         ghosts = {int(str(r["id"]).lstrip("#")): r["shadow_pr"] for r in queue["ghost"]}

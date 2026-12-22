@@ -802,7 +802,7 @@ assert_eq "$status" "0" "list with outside issues exits 0"
 assert_contains "$out" "2 untriaged issue(s)" "only the owner's and the bot's issues are counted"
 assert_contains "$out" "#301" "the owner's issue is listed"
 assert_contains "$out" "#322" "a fleet bot's issue is listed"
-assert_contains "$out" "not listed, 2 from outside accounts: #320 #321" \
+assert_contains "$out" "not listed, 2 opened by neither the owner nor a bot: #320 #321" \
     "the outside issues are named by number"
 assert_absent "$out" "OUTSIDE_TITLE" "an outside account's title is never printed"
 assert_absent "$out" "UNSIGNED_TITLE" "an issue with no readable author is not listed"

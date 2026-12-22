@@ -541,7 +541,8 @@ with open(sys.argv[1], encoding="utf-8") as manifest_file:
         with open(os.path.join(workdir, f"{idx}-prs.json"), encoding="utf-8") as f:
             prs = json.load(f)
         with open(os.path.join(workdir, f"{idx}-issues.json"), encoding="utf-8") as f:
-            issues = fleet_trust.withhold_listing(json.load(f), slug)
+            issues = fleet_trust.withhold_listing(
+                json.load(f), slug, fleet_github.rest_reader(slug))
         repos.append((SHORT.get(slug, slug), prs, issues, GateReader(slug)))
 
 with open(sys.argv[3], encoding="utf-8") as f:

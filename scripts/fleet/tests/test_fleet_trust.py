@@ -228,16 +228,65 @@ class ScreenThread(unittest.TestCase):
         self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 0)
         self.assertEqual(detail, once)
 
-    def test_a_listing_keeps_an_outside_row_and_withholds_its_text(self):
-        rows = [{"number": 1, "title": "a", "body": "ours",
-                 "author": {"login": "example-owner", "is_bot": False}},
-                {"number": 2, "title": "b", "body": "theirs", "author": dict(OUTSIDER)},
-                {"number": 3, "title": "c", "body": "bot",
-                 "author": {"login": "app/x", "is_bot": True}}]
-        fleet_trust.withhold_listing(rows, SLUG)
-        self.assertEqual([(r["number"], r["title"], r["body"]) for r in rows],
-                         [(1, "a", "ours"), (2, "(withheld)", fleet_trust.WITHHELD),
-                          (3, "c", "bot")])
+
+def listed(number, author, body="text"):
+    return {"number": number, "title": f"t{number}", "body": body, "author": author}
+
+
+def rest_issue(number, association):
+    return {**rest_row(f"n{number}", association), "number": number}
+
+
+class Listing(unittest.TestCase):
+    PEOPLE = [rest_issue(2, "MEMBER"), rest_issue(3, "COLLABORATOR"),
+              rest_issue(4, "NONE"), rest_issue(5, "CONTRIBUTOR")]
+
+    def people(self):
+        return [listed(n, dict(OUTSIDER)) for n in (2, 3, 4, 5)]
+
+    def test_only_a_row_github_marks_outside_is_unvouched(self):
+        reader = Reader({"list": self.PEOPLE})
+        self.assertEqual(fleet_trust.unvouched_rows(self.people(), SLUG, reader, "list"),
+                         {4: False, 5: False})
+        self.assertEqual(reader.paths, ["list"])
+
+    def test_without_a_listing_each_unsettled_row_is_read(self):
+        reader = Reader({f"issues/{row['number']}": row for row in self.PEOPLE})
+        rows = [listed(1, dict(OWNER)), *self.people()]
+        self.assertEqual(fleet_trust.unvouched_rows(rows, SLUG, reader), {4: False, 5: False})
+        self.assertEqual(reader.paths, [f"issues/{n}" for n in (2, 3, 4, 5)])
+
+    def test_the_owners_and_a_bots_rows_cost_no_read(self):
+        rows = [listed(1, dict(OWNER)), listed(2, dict(BOT)), {"number": 3, "body": "no author"}]
+        self.assertEqual(fleet_trust.unvouched_rows(rows, SLUG, forbidden, "list"), {})
+
+    def test_a_failed_read_settles_nobody(self):
+        self.assertEqual(fleet_trust.unvouched_rows(self.people()[:1], SLUG, Reader(), "list"),
+                         {2: None})
+        self.assertEqual(fleet_trust.unvouched_rows(self.people()[:1], SLUG, Reader()), {2: None})
+
+    def test_a_row_the_rest_list_lacks_is_unread(self):
+        reader = Reader({"list": self.PEOPLE[1:]})
+        self.assertEqual(fleet_trust.unvouched_rows(self.people()[:2], SLUG, reader, "list"),
+                         {2: None})
+
+    def test_a_deleted_accounts_row_is_settled_by_rest(self):
+        reader = Reader({"list": [rest_issue(4, "NONE")]})
+        rows = [listed(4, {"login": "", "is_bot": False})]
+        self.assertEqual(fleet_trust.unvouched_rows(rows, SLUG, reader, "list"), {4: False})
+
+    def test_withholding_keeps_the_row_and_a_members_text(self):
+        rows = [listed(1, dict(OWNER)), *self.people()]
+        fleet_trust.withhold_listing(rows, SLUG, Reader({fleet_trust.OPEN_ISSUES: self.PEOPLE}))
+        self.assertEqual([(r["number"], r["title"]) for r in rows],
+                         [(1, "t1"), (2, "t2"), (3, "t3"), (4, "(withheld)"), (5, "(withheld)")])
+        self.assertEqual([r["body"] for r in rows],
+                         ["text"] * 3 + [fleet_trust.WITHHELD] * 2)
+
+    def test_withholding_covers_a_row_that_could_not_be_read(self):
+        rows = self.people()[:1]
+        fleet_trust.withhold_listing(rows, SLUG, Reader())
+        self.assertEqual((rows[0]["title"], rows[0]["body"]), ("(withheld)", fleet_trust.WITHHELD))
 
 
 if __name__ == "__main__":

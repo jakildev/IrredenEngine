@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 FLEET_DIR = Path(__file__).resolve().parent.parent
@@ -410,6 +411,20 @@ class LoadPages(unittest.TestCase):
         for text in ("", " \n", "[1][2", "[1] oops", '{"id": 1}{"id": 2}', '[1]{"id": 2}'):
             with self.assertRaises(ValueError, msg=text):
                 fleet_github.load_pages(text)
+
+    def test_the_reader_tells_a_failed_read_from_an_empty_list(self):
+        def read(returncode, stdout):
+            done = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+            with unittest.mock.patch.object(fleet_github, "run", return_value=done) as run:
+                rows = fleet_github.rest_reader("o/r")("issues?state=open")
+            self.assertEqual(run.call_args.args[0],
+                             ["api", "repos/o/r/issues?state=open", "--paginate"])
+            return rows
+
+        self.assertEqual(read(0, "[]"), [])
+        self.assertEqual(read(0, '[{"id": 1}][{"id": 2}]'), [{"id": 1}, {"id": 2}])
+        self.assertIsNone(read(1, "[]"))
+        self.assertIsNone(read(0, "not json"))
 
 
 if __name__ == "__main__":

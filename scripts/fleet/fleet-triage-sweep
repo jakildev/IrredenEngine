@@ -194,7 +194,7 @@ if as_json == "1":
 
 print(f"fleet-triage-sweep: {len(rows)} untriaged issue(s) in {repo}")
 if outside:
-    print(f"  not listed, {len(outside)} from outside accounts: "
+    print(f"  not listed, {len(outside)} opened by neither the owner nor a bot: "
           + " ".join(f"#{n}" for n in outside)
           + " — read on GitHub; to take one up, open an issue of your own")
 if not rows:
