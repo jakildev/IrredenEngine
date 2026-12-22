@@ -129,8 +129,8 @@ at fable class; when the call is architectural, escalate with
 
 `--agent` is the basename you gave `review-claim`: the wrapper refuses
 unless you hold `fleet:reviewing-<host>-<agent>` on that PR, refuses with
-exit 5 unless a submitted review pins the PR's current `headRefOid` (post
-the body first), then delegates to `fleet-transition`, which computes the
+exit 5 unless the fleet's own submitted review pins the PR's current
+`headRefOid` (post the body first), then delegates to `fleet-transition`, which computes the
 delta against the live label set, writes it in one `gh pr edit`, verifies,
 and retries once. Every edge also removes `fleet:awaiting-upstream-review`
 and `fleet:needs-opus-recheck` and consumes the re-review triggers

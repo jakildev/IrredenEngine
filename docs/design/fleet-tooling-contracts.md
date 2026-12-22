@@ -574,6 +574,11 @@ account and is settled the same way (`unvouched_rows`).
 - **No review in a record.** The scout leaves an outside account's review
   out of a pull request's record, so its body is in no state file and it
   never stands in for the fleet's latest review.
+- **No say in a verdict.** The replay of a review whose verdict label never
+  landed passes over an outside account's review (`head_review`), so a later
+  one does not hide the fleet's. `fleet-review-verdict` stamps an agent's
+  verdict only over a review from a `FLEET_REVIEW_ACTORS` login, and a
+  person's only over a trusted account's.
 - **No plan.** A `## Plan` or `## Plan corrections` comment counts only when
   the repository's own people wrote it, in every reader: queue ingest,
   `fleet-plan-lint`, `fleet-pr-body-lint`, the planner's claim and
