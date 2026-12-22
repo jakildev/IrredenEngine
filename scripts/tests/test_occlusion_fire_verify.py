@@ -226,7 +226,7 @@ class MainExitCode(unittest.TestCase):
     def _run_main(self, reports: dict[str | tuple[str, str], str], argv: list[str]) -> int:
         modes_seen = set()
 
-        def fake_run_arm(*, fleet_run, arm, worktree, report, dest, frames, timeout,
+        def fake_run_arm(*, fleet_run, build_dir, arm, worktree, report, dest, frames, timeout,
                          extra, mode):
             modes_seen.add(mode)
             dest.write_text(reports.get((mode, arm), reports[arm]))

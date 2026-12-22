@@ -459,7 +459,8 @@ def main(argv: list[str] | None = None) -> int:
     shots_dir = exe.parent / SCREENSHOT_SUBDIR
 
     run_cmd = [
-        "fleet-run", "--timeout", str(args.timeout), TARGET,
+        "fleet-run", "--build-dir", str(build_dir.resolve()),
+        "--timeout", str(args.timeout), TARGET,
         "--cull-validate", "--auto-screenshot", str(args.warmup),
     ]
     # run_pass clears shots_dir itself and streams the demo's output instead of

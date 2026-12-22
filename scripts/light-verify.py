@@ -276,7 +276,7 @@ def _check_expected_states(
 
 
 def _verify_per_light_falloff_pair(
-    target: str, worktree: Path, shots_dir: Path, warmup: int, timeout: int
+    target: str, worktree: Path, build_dir: Path, shots_dir: Path, warmup: int, timeout: int
 ) -> int:
     """Compare the mixed-radius fixture with its wide-light control removed."""
     from render_metric_util import read_png
@@ -295,7 +295,8 @@ def _verify_per_light_falloff_pair(
     ):
         print(f"\n[light-verify] === per-light-falloff pair: {label} ===")
         cmd = [
-            "fleet-run", "--timeout", str(timeout), target, *extra,
+            "fleet-run", "--build-dir", str(build_dir.resolve()),
+            "--timeout", str(timeout), target, *extra,
             "--auto-screenshot", str(warmup),
         ]
         rc, output, images = verify_common.run_pass(
@@ -617,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.target == PER_LIGHT_FALLOFF_TARGET:
         return _verify_per_light_falloff_pair(
-            args.target, worktree, shots_dir, args.warmup, args.timeout
+            args.target, worktree, build_dir, shots_dir, args.warmup, args.timeout
         )
 
     # shots_dir is shared and wiped by every run_pass, including a concurrent
@@ -628,13 +629,14 @@ def main(argv: list[str] | None = None) -> int:
         prefix="light_verify_frames-", dir=shots_dir.parent
     ) as frames_root:
         return _run_passes(
-            args, worktree, backend, demo_dir, shots_dir, diff_root, Path(frames_root)
+            args, worktree, build_dir, backend, demo_dir, shots_dir, diff_root, Path(frames_root)
         )
 
 
 def _run_passes(
     args: argparse.Namespace,
     worktree: Path,
+    build_dir: Path,
     backend: str,
     demo_dir: Path,
     shots_dir: Path,
@@ -659,7 +661,8 @@ def _run_passes(
     for flag in PASSES:
         print(f"\n[light-verify] === pass: --{flag} ===")
         run_cmd = [
-            "fleet-run", "--timeout", str(args.timeout), args.target,
+            "fleet-run", "--build-dir", str(build_dir.resolve()),
+            "--timeout", str(args.timeout), args.target,
             f"--{flag}", "--auto-screenshot", str(args.warmup),
         ]
         rc, output, images = verify_common.run_pass(

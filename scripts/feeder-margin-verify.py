@@ -262,6 +262,7 @@ def check_shot_labels(records: list[dict[str, object]]) -> str | None:
 
 def _run_arm(
     worktree: Path,
+    build_dir: Path,
     shots_dir: Path,
     pad: int,
     warmup: int,
@@ -279,7 +280,7 @@ def _run_arm(
     arm's ``run_pass`` would wipe (the #2356 hazard its docstring names).
     """
     cmd = [
-        "fleet-run", "--timeout", str(timeout), TARGET,
+        "fleet-run", "--build-dir", str(build_dir.resolve()), "--timeout", str(timeout), TARGET,
         "--mode", "voxel_set",
         "--no-overlay",
         "--subdivision-mode", subdivision_mode,
@@ -362,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         ("liveness", args.liveness_pad),
     ):
         shots, output, rc = _run_arm(
-            worktree, shots_dir, pad, args.warmup, args.timeout, args.subdivision_mode
+            worktree, build_dir, shots_dir, pad, args.warmup, args.timeout, args.subdivision_mode
         )
         if rc != 0:
             print(

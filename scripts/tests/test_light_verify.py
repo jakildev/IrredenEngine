@@ -52,7 +52,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
 
     def drive(self, *, token=CLEAN, rc=0, empty=False, omit_domains=False,
               baselines=False, update=False, compare_results=None,
-              lose_first_frame=False):
+              lose_first_frame=False, build_dir=None):
         def run_pass(command, worktree, shots_dir, timeout):
             flag = next(flag for flag in lv.PASSES if f"--{flag}" in command)
             log = self.logs[flag]
@@ -73,7 +73,9 @@ class LightVerifyCompletionTest(unittest.TestCase):
                 images[0].unlink()
             return rc, ("" if omit_domains else log) + token, images
 
-        argv = ["--no-build"] + (["--update-baselines", "--force"] if update else [])
+        argv = ["--no-build"] + (["--build-dir", str(build_dir)] if build_dir else []) + (
+            ["--update-baselines", "--force"] if update else []
+        )
         out, err = io.StringIO(), io.StringIO()
         compare_kwargs = (
             {"return_value": {"pass": True}}
@@ -82,6 +84,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
         )
         with patch.object(lv.verify_common, "detect_worktree_root", return_value=self.root), \
                 patch.object(lv.verify_common, "detect_backend", return_value="test"), \
+                patch.object(lv.verify_common, "display_preflight", return_value=None), \
                 patch.object(lv.verify_common, "find_exe", return_value=self.exe), \
                 patch.object(lv.verify_common, "run_pass", side_effect=run_pass) as runner, \
                 patch.object(lv.verify_common, "compare", **compare_kwargs) as compare, \
@@ -97,6 +100,14 @@ class LightVerifyCompletionTest(unittest.TestCase):
         result, out, _, compared = self.drive(baselines=True)
         self.assertEqual((result, compared), (0, 6))
         self.assertIn("all checks PASS", out)
+
+    def test_build_dir_is_forwarded_to_every_capture_pass(self):
+        build_dir = self.root / "second-build"
+        result, _, _, _ = self.drive(build_dir=build_dir)
+
+        self.assertEqual(result, 0)
+        expected = ["--build-dir", str(build_dir.resolve())]
+        self.assertTrue(all(expected == call.args[0][1:3] for call in self.runner.call_args_list))
 
     def test_difference_classes_are_requested_and_printed_for_failures(self):
         failures = [
@@ -364,6 +375,7 @@ class LightVerifyChangedGateTest(unittest.TestCase):
         out = io.StringIO()
         with patch.object(lv.verify_common, "detect_worktree_root", return_value=self.root), \
                 patch.object(lv.verify_common, "detect_backend", return_value="test"), \
+                patch.object(lv.verify_common, "display_preflight", return_value=None), \
                 patch.object(lv.verify_common, "find_exe", return_value=self.root / "fake"), \
                 patch.object(lv.verify_common, "run_pass", return_value=(1, "", [])) as run_pass, \
                 redirect_stdout(out):
