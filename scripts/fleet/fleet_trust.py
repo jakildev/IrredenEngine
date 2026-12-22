@@ -138,6 +138,21 @@ def is_screened(detail):
     return isinstance(detail, dict) and detail.get("_screened") == THREAD_SCREEN
 
 
+# Bumped when the scout's issue lists or pull request records drop something
+# they used to keep. A state snapshot carries the version its sections were
+# read at, and the scout republishes no section of one without the current
+# version.
+STATE_SCREEN = 1
+
+
+def mark_state_screened(state):
+    state["_screened"] = STATE_SCREEN
+
+
+def is_state_screened(state):
+    return isinstance(state, dict) and state.get("_screened") == STATE_SCREEN
+
+
 def _withhold(row):
     row["body"] = WITHHELD
     row["withheld"] = True

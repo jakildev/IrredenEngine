@@ -6526,6 +6526,10 @@ def collect_state():
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     _prev_repos = _prev_state.get("repos", {})
+    # A section read before the current screen may hold an outside account's
+    # text and does not say whose it is, so a fetch that fails over one
+    # publishes an empty section, still degraded.
+    _prev_screened = fleet_trust.is_state_screened(_prev_state)
     # Slices the PREVIOUS tick held as a suspected transient empty; the same
     # empty answer this tick confirms it and is written through.
     _prev_held = set(_prev_state.get("held_empty", []))
@@ -6600,10 +6604,13 @@ def collect_state():
             key = f"{repo_key}.{field}"
             prev_value = _prev_repos.get(repo_key, {}).get(field)
             if result is None:
-                if prev_value is not None:
+                if prev_value is not None and _prev_screened:
                     log(f"degraded: preserving last-known-good for {key}")
                     repos[repo_key][field] = prev_value
                 else:
+                    if prev_value is not None:
+                        log(f"degraded: {key} is empty this tick (the last "
+                            f"snapshot was read before the current author screen)")
                     repos[repo_key][field] = (
                         {"open": [], "in_progress": [], "done": [],
                          "plan_gated": []}
@@ -6623,9 +6630,14 @@ def collect_state():
                     and key not in _prev_held
                     and _slice_is_empty(field, result)
                     and not _slice_is_empty(field, prev_value)):
-                log(f"degraded: preserving last-known-good for {key} "
-                    f"(200 [] over a populated slice; confirming next tick)")
-                repos[repo_key][field] = prev_value
+                if _prev_screened:
+                    log(f"degraded: preserving last-known-good for {key} "
+                        f"(200 [] over a populated slice; confirming next tick)")
+                    repos[repo_key][field] = prev_value
+                else:
+                    log(f"degraded: {key} is empty this tick (200 [] over a slice "
+                        f"read before the current author screen; confirming next tick)")
+                    repos[repo_key][field] = result
                 _degraded.append(key)
                 _held_empty.append(key)
                 continue
@@ -6657,6 +6669,7 @@ def collect_state():
         # + parsers live). rev-parse only, no fetch.
         "clone_freshness": clone_freshness(ENGINE),
     }
+    fleet_trust.mark_state_screened(state)
     if _degraded:
         state["degraded"] = sorted(_degraded)
     if _held_empty:
@@ -6707,8 +6720,9 @@ def build_state():
 def _fetch_follower_state(cfg):
     """Consume the leader's bundle → its resolved state overlaid with THIS
     host's local fields, or None to signal the caller should self-poll (leader
-    unreachable, its generated_at stale, a malformed bundle, or no prior state
-    to reuse on a 304)."""
+    unreachable, its generated_at stale, a malformed bundle, one whose text was
+    read without this scout's author screen, or no prior state to reuse on a
+    304)."""
     now = fleet_poll_topology.now_epoch()
     status, etag, files = fleet_poll_topology.fetch_from_leader(
         cfg, _FOLLOWER_ETAG["value"])
@@ -6727,6 +6741,10 @@ def _fetch_follower_state(cfg):
         if fleet_poll_topology.is_stale(
                 leader_state.get("generated_at"), now, cfg.leader_stale_seconds):
             log("poll: leader bundle generated_at is stale — self-polling")
+            return None
+        if not fleet_trust.is_state_screened(leader_state):
+            log("poll: leader bundle was read without the current author screen "
+                "— self-polling")
             return None
         # Mirror the leader's prs/ diffs/ issues/ caches so follower fleet-pr /
         # fleet-issue drill-ins hit the cache, never a live gh call.

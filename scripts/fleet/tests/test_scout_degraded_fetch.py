@@ -4,6 +4,7 @@ Covers: failed fetch → last-known-good preserved + degraded marker;
 clean empty fetch → not degraded; no-previous-state first-run fallback;
 a `200 []` over a populated label-filtered slice held for one tick and
 written through only when the next tick repeats it;
+a snapshot read before the current author screen republished by neither arm;
 the degraded SKIP in the scout-spawned lanes leaving pending work intact;
 and periodic claim cleanup independent of queue projection changes.
 """
@@ -65,6 +66,7 @@ class TestScoutDegradedFetch(unittest.TestCase):
         """Write a minimal previous state.json for fallback tests."""
         state = {
             "generated_at": "2026-06-11T19:00:00Z",
+            "_screened": _mod.fleet_trust.STATE_SCREEN,
             "repos": {
                 "engine": {
                     "path": str(Path.home() / "src" / "IrredenEngine"),
@@ -236,22 +238,12 @@ _CLEAN_FETCHERS = {
 }
 
 
-class TestTransientEmptyHold(unittest.TestCase):
-    """A `200 []` over a populated slice is held for one tick.
-
-    `_rest_list` returns None only on a poll failure, so a label-filtered list
-    that answers `200 []` while the last snapshot held rows was written through
-    as a clean empty — purging the umbrellas' detail caches and firing the
-    epic-steward edge on a snapshot that had not changed. The only signal that
-    separates that transient from a genuinely emptied label set is the
-    non-empty → empty transition itself, so collect_state holds last-known-good
-    for that tick and accepts the empty when the next tick repeats it.
-    """
-
+class _CollectHarness(unittest.TestCase):
     def setUp(self):
-        patcher = patch.object(_mod, "fetch_plan_review", return_value=[])
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (patch.object(_mod, "fetch_plan_review", return_value=[]),
+                        patch.object(_mod, "FETCH_SUBMIT_GAP_SECONDS", 0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _prev_state(self, tmp, held_empty=None, **fields):
         repo = {
@@ -267,7 +259,8 @@ class TestTransientEmptyHold(unittest.TestCase):
             "epic_backrefs": [],
         }
         repo.update(fields)
-        state = {"generated_at": "2026-09-16T14:00:00Z", "repos": {"engine": repo}}
+        state = {"generated_at": "2026-09-16T14:00:00Z", "repos": {"engine": repo},
+                 "_screened": _mod.fleet_trust.STATE_SCREEN}
         if held_empty:
             state["held_empty"] = list(held_empty)
         state_file = Path(tmp) / "state.json"
@@ -287,6 +280,19 @@ class TestTransientEmptyHold(unittest.TestCase):
                 es.enter_context(patch.object(
                     _mod, "log", lambda msg, *a, **kw: logs.append(str(msg))))
             return collect_state()
+
+
+class TestTransientEmptyHold(_CollectHarness):
+    """A `200 []` over a populated slice is held for one tick.
+
+    `_rest_list` returns None only on a poll failure, so a label-filtered list
+    that answers `200 []` while the last snapshot held rows was written through
+    as a clean empty — purging the umbrellas' detail caches and firing the
+    epic-steward edge on a snapshot that had not changed. The only signal that
+    separates that transient from a genuinely emptied label set is the
+    non-empty → empty transition itself, so collect_state holds last-known-good
+    for that tick and accepts the empty when the next tick repeats it.
+    """
 
     def test_slice_is_empty_shapes(self):
         empty_tasks = {"open": [], "in_progress": [], "done": [], "plan_gated": []}
@@ -418,6 +424,70 @@ class TestTransientEmptyHold(unittest.TestCase):
 
         self.assertEqual(state["repos"]["engine"]["prs"], [])
         self.assertNotIn("degraded", state)
+
+
+class TestSnapshotFromBeforeTheScreen(_CollectHarness):
+    """A section carries no word on who wrote its text, so one read before the
+    current author screen is never republished."""
+
+    _TEXT = "OUTSIDE_TEXT"
+    _ISSUE = {"number": 8, "title": _TEXT, "body": _TEXT, "labels": []}
+    _EMPTY_TASKS = {"open": [], "in_progress": [], "done": [], "plan_gated": []}
+    _FETCHER = {"prs": "fetch_prs", "tasks": "fetch_task_queue",
+                "needs_plan": "fetch_needs_plan", "plan_review": "fetch_plan_review",
+                "human_approved": "fetch_human_approved",
+                "closed_fleet_queued": "fetch_closed_fleet_queued",
+                "recent_merged_prs": "fetch_recent_merged_prs",
+                "epics": "fetch_epics", "epic_backrefs": "fetch_epic_backrefs"}
+
+    def _populated(self, field):
+        if field == "tasks":
+            return dict(self._EMPTY_TASKS, open=[{"id": "#8", "title": self._TEXT}])
+        if field == "prs":
+            return [dict(_SAMPLE_PR, reviews=[{"author": "x", "body": self._TEXT}])]
+        return [self._ISSUE]
+
+    def _empty(self, field):
+        return self._EMPTY_TASKS if field == "tasks" else []
+
+    def _restamp(self, prev, stamp):
+        state = json.loads(prev.read_text())
+        state.pop("_screened")
+        if stamp is not None:
+            state["_screened"] = stamp
+        prev.write_text(json.dumps(state))
+
+    def _tick(self, field, result, stamp=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = self._prev_state(tmp, **{field: self._populated(field)})
+            self._restamp(prev, stamp)
+            state = self._collect(prev, logs=[], **{self._FETCHER[field]: result})
+            prev.write_text(json.dumps(state))
+            following = self._collect(prev, logs=[], **{self._FETCHER[field]: result})
+        return state, following
+
+    def test_a_failed_fetch_publishes_an_empty_degraded_section(self):
+        for field in self._FETCHER:
+            for stamp in (None, _mod.fleet_trust.STATE_SCREEN - 1):
+                with self.subTest(field=field, stamp=stamp):
+                    state, _ = self._tick(field, None, stamp)
+                    self.assertNotIn(self._TEXT, json.dumps(state))
+                    self.assertEqual(state["repos"]["engine"][field], self._empty(field))
+                    self.assertEqual(state["degraded"], [f"engine.{field}"])
+
+    def test_an_unconfirmed_empty_is_degraded_for_one_tick(self):
+        for field in _mod.HOLD_EMPTY_FIELDS:
+            with self.subTest(field=field):
+                state, following = self._tick(field, self._empty(field))
+                self.assertNotIn(self._TEXT, json.dumps(state))
+                self.assertEqual(state["degraded"], [f"engine.{field}"])
+                self.assertEqual(state["held_empty"], [f"engine.{field}"])
+                self.assertNotIn("degraded", following)
+
+    def test_every_snapshot_is_stamped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self._collect(self._prev_state(tmp))
+        self.assertTrue(_mod.fleet_trust.is_state_screened(state))
 
 
 class _ScoutTickHarness:

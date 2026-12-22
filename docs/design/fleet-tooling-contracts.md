@@ -596,6 +596,11 @@ account and is settled the same way (`unvouched_rows`).
 - **No review in a record.** The scout leaves an outside account's review
   out of a pull request's record, so its body is in no state file and it
   never stands in for the fleet's latest review.
+- **No text carried forward.** A state snapshot is stamped with the version
+  of these rules it was read under (`STATE_SCREEN`). When a fetch fails or
+  answers empty, the scout republishes the last snapshot's section only when
+  the stamp is current, since a section does not say who wrote its text. A
+  follower refuses a leader's bundle by the same test.
 - **No say in a verdict.** The replay of a review whose verdict label never
   landed passes over an outside account's review (`head_review`), so a later
   one does not hide the fleet's. `fleet-review-verdict` stamps an agent's
@@ -616,6 +621,10 @@ account and is settled the same way (`unvouched_rows`).
   master-CI tracker is an issue the owner or a bot opened (`opened_by_fleet`),
   because GitHub does not name the App on an issue row; `fleet-render-watch`
   holds its own tracker to the same.
+- **No capture request.** `fleet-perf-capture` takes a request only from an
+  item a trusted account opened. It parses the body only once the label is
+  known to cover the last edit, because its parked-request comment quotes a
+  parse error.
 - **No false "already done".** A tool that skips a write because its comment
   is already on the thread looks only at comments the fleet could have
   written: the triage stamp (`insider_rows`), and the plan-file migration, the
