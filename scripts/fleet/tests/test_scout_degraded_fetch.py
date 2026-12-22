@@ -484,6 +484,50 @@ class TestSnapshotFromBeforeTheScreen(_CollectHarness):
                 self.assertEqual(state["held_empty"], [f"engine.{field}"])
                 self.assertNotIn("degraded", following)
 
+    def _unchanged_pr_tick(self, stamp, fresh):
+        """One tick whose open-PR change-detector answers 304, over a snapshot
+        of current-schema PR records stamped `stamp`. `fresh` is what the
+        GraphQL list returns. Returns the state and the GraphQL call count."""
+        prior = [dict(row, schema=_mod.PR_RECORD_SCHEMA) for row in self._populated("prs")]
+        calls = []
+
+        def graphql(repo, keep=None):
+            calls.append(repo)
+            return fresh
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(_mod, "conditional_get", return_value=(False, None)), \
+             patch.object(_mod, "_fetch_prs_graphql", graphql), \
+             patch.object(_mod, "_prs_refetch_pending", set()), \
+             patch.object(_mod, "_mergeable_requery_ticks", {}), \
+             patch.dict(_CLEAN_FETCHERS):
+            del _CLEAN_FETCHERS["fetch_prs"]
+            prev = self._prev_state(tmp, prs=prior)
+            self._restamp(prev, stamp)
+            state = self._collect(prev, logs=[])
+        return state, len(calls)
+
+    def test_an_unchanged_pr_list_is_fetched_again(self):
+        fresh = [dict(_SAMPLE_PR, schema=_mod.PR_RECORD_SCHEMA)]
+        for stamp in (None, _mod.fleet_trust.STATE_SCREEN - 1):
+            with self.subTest(stamp=stamp):
+                state, calls = self._unchanged_pr_tick(stamp, fresh)
+                self.assertEqual(calls, 1)
+                self.assertNotIn(self._TEXT, json.dumps(state))
+                self.assertEqual([pr["number"] for pr in state["repos"]["engine"]["prs"]], [42])
+                self.assertNotIn("degraded", state)
+
+    def test_an_unchanged_pr_list_that_cannot_be_fetched_is_empty_and_degraded(self):
+        state, calls = self._unchanged_pr_tick(None, None)
+        self.assertEqual(calls, 1)
+        self.assertEqual(state["repos"]["engine"]["prs"], [])
+        self.assertEqual(state["degraded"], ["engine.prs"])
+
+    def test_an_unchanged_pr_list_from_a_screened_snapshot_is_reused(self):
+        state, calls = self._unchanged_pr_tick(_mod.fleet_trust.STATE_SCREEN, None)
+        self.assertEqual(calls, 0)
+        self.assertIn(self._TEXT, json.dumps(state))
+
     def test_every_snapshot_is_stamped(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = self._collect(self._prev_state(tmp))

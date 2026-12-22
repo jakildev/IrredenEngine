@@ -6528,7 +6528,8 @@ def collect_state():
     _prev_repos = _prev_state.get("repos", {})
     # A section read before the current screen may hold an outside account's
     # text and does not say whose it is, so a fetch that fails over one
-    # publishes an empty section, still degraded.
+    # publishes an empty section, still degraded, and an unchanged PR list
+    # is fetched again rather than reused.
     _prev_screened = fleet_trust.is_state_screened(_prev_state)
     # Slices the PREVIOUS tick held as a suspected transient empty; the same
     # empty answer this tick confirms it and is written through.
@@ -6538,11 +6539,12 @@ def collect_state():
     if (GAME / ".git").exists():
         repos["game"] = {"path": str(GAME)}
 
-    def _prev(repo_key, field):
-        # Prior parsed value for fetch_prs's 304-reuse fast path (skip the
+    def _prev_prs(repo_key):
+        # Prior parsed list for fetch_prs's 304-reuse fast path (skip the
         # GraphQL query when the open-PR list is unchanged). None on first run /
-        # ETag-cache desync → fetch_prs falls through to a live GraphQL fetch.
-        return _prev_repos.get(repo_key, {}).get(field)
+        # ETag-cache desync / a snapshot from before the current screen →
+        # fetch_prs falls through to a live GraphQL fetch.
+        return _prev_repos.get(repo_key, {}).get("prs") if _prev_screened else None
 
     # What two fetchers below learn beyond their own section; merged_refs is
     # built from the pair once both have returned.
@@ -6553,7 +6555,7 @@ def collect_state():
     if "engine" in repos:
         fetch_specs += [
             ("engine", "prs",
-             lambda: fetch_prs("jakildev/IrredenEngine", prev=_prev("engine", "prs"))),
+             lambda: fetch_prs("jakildev/IrredenEngine", prev=_prev_prs("engine"))),
             ("engine", "needs_plan", lambda: fetch_needs_plan("jakildev/IrredenEngine")),
             ("engine", "plan_review", lambda: fetch_plan_review("jakildev/IrredenEngine")),
             ("engine", "human_approved", lambda: fetch_human_approved("jakildev/IrredenEngine")),
@@ -6571,7 +6573,7 @@ def collect_state():
     if "game" in repos:
         fetch_specs += [
             ("game", "prs",
-             lambda: fetch_prs("jakildev/irreden", prev=_prev("game", "prs"))),
+             lambda: fetch_prs("jakildev/irreden", prev=_prev_prs("game"))),
             ("game", "needs_plan", lambda: fetch_needs_plan("jakildev/irreden")),
             ("game", "plan_review", lambda: fetch_plan_review("jakildev/irreden")),
             ("game", "human_approved", lambda: fetch_human_approved("jakildev/irreden")),
@@ -6651,7 +6653,7 @@ def collect_state():
         closed = (frozenset() if f"{repo_key}.closed_fleet_queued" in _degraded
                   else _closed_issue_numbers(repo_state))
         rows, truncated = build_merged_refs(
-            _prev(repo_key, "merged_refs") or [],
+            _prev_repos.get(repo_key, {}).get("merged_refs") or [],
             refs_scans[repo_key].get("by_pr"), open_scan,
             {int(number) for number in closed})
         repo_state["merged_refs"] = rows

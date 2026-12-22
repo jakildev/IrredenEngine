@@ -203,8 +203,9 @@ degraded ticks.
 A snapshot whose top-level `_screened` is not the scout's current
 `fleet_trust.STATE_SCREEN` was read before the fleet checked who wrote its
 text, so neither this arm nor the next one republishes a section of it: the
-section is empty and listed in `degraded`. A follower self-polls instead of
-taking such a bundle.
+section is empty and listed in `degraded`. An unchanged (304) open-PR list is
+fetched again instead of reused. A follower self-polls instead of taking such
+a bundle.
 
 A label-filtered list that answers `200 []` while the previous snapshot
 held rows takes the same arm for one tick (GitHub's label-filtered

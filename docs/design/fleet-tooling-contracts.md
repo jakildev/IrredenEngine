@@ -583,9 +583,10 @@ account and is settled the same way (`unvouched_rows`).
   name from its title.
 - **No progress.** A dispatch that left nothing on its target but a
   bystander's comment, review, cross-reference, mention or subscription made
-  no progress (`timeline_progress_since`). A cross-reference counts only from
-  this repository, because an association is relative to the repository its
-  row lives in.
+  no progress (`timeline_progress_since`), and text whose author cannot be
+  settled is a bystander's. A cross-reference counts only from this
+  repository, because an association is relative to the repository its row
+  lives in.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
   `fleet-pr comments` withhold what an outside account wrote: the comment,
   review or inline note keeps its place and its body is replaced. The scout
@@ -599,8 +600,10 @@ account and is settled the same way (`unvouched_rows`).
 - **No text carried forward.** A state snapshot is stamped with the version
   of these rules it was read under (`STATE_SCREEN`). When a fetch fails or
   answers empty, the scout republishes the last snapshot's section only when
-  the stamp is current, since a section does not say who wrote its text. A
-  follower refuses a leader's bundle by the same test.
+  the stamp is current, since a section does not say who wrote its text. An
+  open pull request list GitHub reports as unchanged is reused only under a
+  current stamp too, and fetched again otherwise. A follower refuses a
+  leader's bundle by the same test.
 - **No say in a verdict.** The replay of a review whose verdict label never
   landed passes over an outside account's review (`head_review`), so a later
   one does not hide the fleet's. `fleet-review-verdict` stamps an agent's

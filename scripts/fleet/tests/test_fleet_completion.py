@@ -82,9 +82,11 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(detail, "claim released without target progress")
 
     def test_progress_event_since_dispatch_is_finished(self):
+        owner = {"user": {"login": "jakildev", "type": "User"},
+                 "author_association": "OWNER"}
         progress = [
-            event("commented"),
-            {"event": "reviewed", "submitted_at": "2026-09-06T18:00:00Z"},
+            event("commented", **owner),
+            {"event": "reviewed", "submitted_at": "2026-09-06T18:00:00Z", **owner},
             event("labeled", label={"name": "fleet:approved"}),
             event("head_ref_force_pushed"),
             {"event": "committed", "committer": {"date": "2026-09-06T18:00:00Z"}},
@@ -99,7 +101,8 @@ class Verdicts(unittest.TestCase):
     def test_progress_before_dispatch_does_not_count(self):
         self.assertEqual(
             fc.assess(LABEL, [], [], HOST_AGENT, DISPATCHED,
-                      timeline=[event("commented", "2026-09-06T16:00:00Z")])[0],
+                      timeline=[event("head_ref_force_pushed",
+                                      "2026-09-06T16:00:00Z")])[0],
             fc.VERDICT_NOOP)
 
     def test_unavailable_timeline_is_unknown(self):
@@ -281,6 +284,11 @@ class TimelineAuthors(unittest.TestCase):
     HOME = "https://api.github.com/repos/jakildev/IrredenEngine"
     OWNER = {"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
     OUTSIDE = {"user": {"login": "someone-else", "type": "User"}, "author_association": "NONE"}
+    BOT = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+           "author_association": "CONTRIBUTOR"}
+    # Rows that do not say who wrote them.
+    UNSETTLED = ({}, {"user": None, "author_association": None},
+                 {"user": {"login": "jakildev", "type": "User"}})
 
     def progress(self, *events, home=HOME):
         return fc.timeline_progress_since(list(events), DISPATCHED, home)
@@ -289,6 +297,20 @@ class TimelineAuthors(unittest.TestCase):
         for kind in ("commented", "reviewed"):
             self.assertIsNone(self.progress(event(kind, **self.OUTSIDE)), kind)
             self.assertEqual(self.progress(event(kind, **self.OWNER)), kind)
+            self.assertEqual(self.progress(event(kind, **self.BOT)), kind)
+
+    def test_text_whose_author_cannot_be_settled_is_not_progress(self):
+        for author in self.UNSETTLED:
+            source = {"issue": dict(author, repository_url=self.HOME)}
+            for row in (event("commented", **author), event("reviewed", **author),
+                        event("cross-referenced", source=source),
+                        event("line-commented", comments=[author]),
+                        event("commit-commented", comments=[author, self.OUTSIDE])):
+                with self.subTest(event=row["event"], author=author):
+                    self.assertIsNone(self.progress(row))
+        for comments in ({}, {"comments": None}, {"comments": []}):
+            with self.subTest(comments=comments):
+                self.assertIsNone(self.progress(event("line-commented", **comments)))
 
     def test_a_subscription_or_a_mention_is_nobodys_progress(self):
         for kind in ("mentioned", "subscribed", "unsubscribed"):
@@ -307,7 +329,7 @@ class TimelineAuthors(unittest.TestCase):
         self.assertIsNone(self.progress(reference(self.HOME, self.OWNER), home=None))
         self.assertIsNone(self.progress(event("cross-referenced")))
 
-    def test_grouped_inline_comments_count_unless_every_one_is_outside(self):
+    def test_grouped_inline_comments_count_when_an_insider_wrote_one(self):
         self.assertIsNone(self.progress(event("line-commented", comments=[self.OUTSIDE])))
         self.assertEqual(
             self.progress(event("line-commented", comments=[self.OUTSIDE, self.OWNER])),

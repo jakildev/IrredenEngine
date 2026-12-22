@@ -95,7 +95,7 @@ comments() { printf '%s\n' "$1" > "$FIX/comments.json"; }
 timeline() { printf '%s\n' "$1" > "$FIX/timeline.json"; }
 prs()      { printf '%s\n' "$1" > "$FIX/prs.json"; }
 pull()     { printf '%s\n' "$1" > "$FIX/pull.json"; }
-issue ''; comments '[]'; timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'; prs '[]'
+issue ''; comments '[]'; timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'; prs '[]'
 DISPATCHED=$(python3 -c 'import calendar,time;print(calendar.timegm(time.strptime("2026-09-06T17:00:00Z","%Y-%m-%dT%H:%M:%SZ")))')
 BY_OWNER='"user":{"login":"jakildev","type":"User"}'
 DECLINE_BODY='declined: worker/opus @mac-pool-3 needs a mac host'
@@ -111,7 +111,7 @@ assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "finished" "claim labe
 timeline '[{"event":"labeled","created_at":"2026-09-06T17:01:00Z","label":{"name":"fleet:reviewing-mac-pool-4"}},{"event":"unlabeled","created_at":"2026-09-06T17:02:00Z","label":{"name":"fleet:reviewing-mac-pool-4"}}]'
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "noop" \
     "released claim with only foreign claim-label churn -> noop"
-timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 issue "$CLAIM,{\"name\":\"fleet:queued\"}"
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "abandoned" "label standing, no PR, no record -> abandoned"
 prs '[{"number":50,"headRefName":"claude/42-fix","body":""}]'
@@ -184,7 +184,7 @@ assert_eq "$(STUB_TIMELINE_DOWN=1 assess task:engine:42 pool-3 "$DISPATCHED")" "
     "unreadable timeline -> unknown"
 printf '{' > "$FIX/timeline.json"
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "unknown" "truncated timeline JSON -> unknown"
-timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 assert_eq "$(assess bogus:engine:42 pool-3 "$DISPATCHED")" "unknown" "unknown kind -> unknown"
 assert_eq "$(cat "$GH_LOG")" "" "a malformed target never reaches gh"
 
@@ -478,7 +478,7 @@ out=$(complete)
 assert_contains "$out" "outcome=no, target=review:engine:42, verdict=noop" \
     "noop is logged as non-productive"
 assert_eq "$(cat "$COUNTS_DIR/review-engine-42")" "1" "noop keeps the dispatch counter"
-timeline '[{"event":"reviewed","submitted_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"reviewed","submitted_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 printf '2' > "$COUNTS_DIR/review-engine-42"
 record 1 review:engine:42
 out=$(complete)
@@ -488,7 +488,7 @@ assert_contains "$out" "outcome=yes, target=review:engine:42, verdict=finished" 
     && ok "progress clears the dispatch counter" || bad "progress left the dispatch counter"
 
 echo "T8c: five temporary declines park task, feedback, and review targets with the last reason"
-timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 for target_kind in task feedback review; do
     target="$target_kind:engine:42"
     counter="$COUNTS_DIR/${target//:/-}"

@@ -113,11 +113,12 @@ def timeline_event_epoch(event):
 
 # Timeline events an account with no write access can put on a thread. A
 # subscription or a mention is nobody's progress. A comment, a review or a
-# cross-reference is progress only from an account GitHub does not mark as
-# outside; an association is relative to the repository its row lives in, so
-# a cross-reference from another repository says nothing about its author
-# here.
+# cross-reference is progress only when its row says a trusted account wrote
+# it; an association is relative to the repository its row lives in, so a
+# cross-reference from another repository says nothing about its author here.
+# Labels, commits and the rest name an actor and no association, and count.
 _BYSTANDER_EVENTS = frozenset({"mentioned", "subscribed", "unsubscribed"})
+_TEXT_EVENTS = frozenset({"commented", "reviewed"})
 _GROUPED_COMMENT_EVENTS = frozenset({"line-commented", "commit-commented"})
 
 
@@ -129,11 +130,12 @@ def _bystander_event(event, home):
         source = (event.get("source") or {}).get("issue")
         if not isinstance(source, dict) or not home:
             return True
-        return source.get("repository_url") != home or fleet_trust.rest_outside(source)
+        return (source.get("repository_url") != home
+                or fleet_trust.rest_trusted(source) is not True)
     if kind in _GROUPED_COMMENT_EVENTS:
-        rows = event.get("comments")
-        return bool(rows) and all(fleet_trust.rest_outside(row) for row in rows)
-    return fleet_trust.rest_outside(event)
+        return not any(fleet_trust.rest_trusted(row) is True
+                       for row in event.get("comments") or ())
+    return kind in _TEXT_EVENTS and fleet_trust.rest_trusted(event) is not True
 
 
 def timeline_progress_since(timeline, since_epoch, home=None):
