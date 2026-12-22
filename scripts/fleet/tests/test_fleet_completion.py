@@ -302,8 +302,9 @@ class TimelineAuthors(unittest.TestCase):
     def test_text_whose_author_cannot_be_settled_is_not_progress(self):
         for author in self.UNSETTLED:
             source = {"issue": dict(author, repository_url=self.HOME)}
+            owner = self.OWNER["user"]
             for row in (event("commented", **author), event("reviewed", **author),
-                        event("cross-referenced", source=source),
+                        event("cross-referenced", actor=owner, source=source),
                         event("line-commented", comments=[author]),
                         event("commit-commented", comments=[author, self.OUTSIDE])):
                 with self.subTest(event=row["event"], author=author):
@@ -316,18 +317,47 @@ class TimelineAuthors(unittest.TestCase):
         for kind in ("mentioned", "subscribed", "unsubscribed"):
             self.assertIsNone(self.progress(event(kind, actor={"login": "jakildev"})), kind)
 
-    def test_a_cross_reference_counts_only_from_an_insider_in_this_repository(self):
-        def reference(repository_url, author):
-            return event("cross-referenced",
-                         source={"issue": dict(author, repository_url=repository_url)})
+    def reference(self, actor, author, repository_url=HOME):
+        return event("cross-referenced", actor=actor,
+                     source={"issue": dict(author, repository_url=repository_url)})
 
-        self.assertEqual(self.progress(reference(self.HOME, self.OWNER)), "cross-referenced")
-        self.assertIsNone(self.progress(reference(self.HOME, self.OUTSIDE)))
+    def test_a_cross_reference_counts_only_from_an_insider_in_this_repository(self):
+        owner = self.OWNER["user"]
+        self.assertEqual(self.progress(self.reference(owner, self.OWNER)), "cross-referenced")
+        self.assertIsNone(self.progress(self.reference(owner, self.OUTSIDE)))
         # The owner of another repository is not this one's.
         elsewhere = "https://api.github.com/repos/someone-else/fork"
-        self.assertIsNone(self.progress(reference(elsewhere, self.OWNER)))
-        self.assertIsNone(self.progress(reference(self.HOME, self.OWNER), home=None))
-        self.assertIsNone(self.progress(event("cross-referenced")))
+        self.assertIsNone(self.progress(self.reference(owner, self.OWNER, elsewhere)))
+        self.assertIsNone(self.progress(self.reference(owner, self.OWNER), home=None))
+        self.assertIsNone(self.progress(event("cross-referenced", actor=owner)))
+
+    def test_a_cross_reference_is_judged_by_who_made_it(self):
+        """Any account can comment on the owner's issue; the source issue
+        still reads OWNER."""
+        member = {"user": {"login": "a-member", "type": "User"},
+                  "author_association": "MEMBER"}
+        for actor in (self.OUTSIDE["user"], None, {}, {"type": "User"}, member["user"]):
+            with self.subTest(actor=actor):
+                self.assertIsNone(self.progress(self.reference(actor, self.OWNER)))
+        nameless = dict(self.OWNER, user=None)
+        self.assertIsNone(self.progress(self.reference({"type": "User"}, nameless)))
+        for actor, author in ((self.BOT["user"], self.OWNER), (self.OWNER["user"], self.BOT),
+                              (member["user"], member)):
+            with self.subTest(actor=actor):
+                self.assertEqual(self.progress(self.reference(actor, author)),
+                                 "cross-referenced")
+
+    def test_a_commit_reference_counts_only_from_this_repository(self):
+        """A commit pushed to anyone's fork puts `referenced` on the thread."""
+        def commit(url, home=self.HOME):
+            return self.progress(event("referenced", actor=self.OWNER["user"], commit_url=url),
+                                 home=home)
+
+        self.assertEqual(commit(f"{self.HOME}/commits/abc"), "referenced")
+        self.assertIsNone(commit("https://api.github.com/repos/someone-else/IrredenEngine/commits/abc"))
+        self.assertIsNone(commit(f"{self.HOME}-fork/commits/abc"))
+        self.assertIsNone(commit(None))
+        self.assertIsNone(commit(f"{self.HOME}/commits/abc", home=None))
 
     def test_grouped_inline_comments_count_when_an_insider_wrote_one(self):
         self.assertIsNone(self.progress(event("line-commented", comments=[self.OUTSIDE])))

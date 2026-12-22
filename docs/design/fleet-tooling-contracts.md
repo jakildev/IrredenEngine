@@ -584,9 +584,11 @@ account and is settled the same way (`unvouched_rows`).
 - **No progress.** A dispatch that left nothing on its target but a
   bystander's comment, review, cross-reference, mention or subscription made
   no progress (`timeline_progress_since`), and text whose author cannot be
-  settled is a bystander's. A cross-reference counts only from this
-  repository, because an association is relative to the repository its row
-  lives in.
+  settled is a bystander's. A cross-reference counts only when the account
+  that made it and the one that opened the thread it was made in are both
+  trusted, and only from this repository, because an association is relative
+  to the repository its row lives in. A commit's reference counts only from
+  this repository too: anyone can push one to a fork.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
   `fleet-pr comments` withhold what an outside account wrote: the comment,
   review or inline note keeps its place and its body is replaced. The scout

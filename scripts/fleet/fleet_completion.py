@@ -112,14 +112,32 @@ def timeline_event_epoch(event):
 
 
 # Timeline events an account with no write access can put on a thread. A
-# subscription or a mention is nobody's progress. A comment, a review or a
-# cross-reference is progress only when its row says a trusted account wrote
-# it; an association is relative to the repository its row lives in, so a
-# cross-reference from another repository says nothing about its author here.
-# Labels, commits and the rest name an actor and no association, and count.
+# subscription or a mention is nobody's progress. A comment or a review is
+# progress only when its row says a trusted account wrote it. A
+# cross-reference carries two accounts: `actor` made it, and `source.issue`
+# names whoever opened the thread it was made in, which any account can
+# comment on. Both must be trusted. An association is relative to the
+# repository its row lives in, so a reference made in another repository, by
+# an issue or by a fork's commit, says nothing about its author here.
+# Labels, this repository's commits and the rest take write access, and count.
 _BYSTANDER_EVENTS = frozenset({"mentioned", "subscribed", "unsubscribed"})
 _TEXT_EVENTS = frozenset({"commented", "reviewed"})
 _GROUPED_COMMENT_EVENTS = frozenset({"line-commented", "commit-commented"})
+
+
+def _actor_trusted(actor, source, home):
+    """Whether a cross-reference's `actor` is a trusted account. An actor
+    carries no association: the owner and a bot are known by themselves, a
+    member or a collaborator only when they also opened `source`, whose
+    association has already been found trusted."""
+    if not isinstance(actor, dict):
+        return False
+    slug = home.partition("/repos/")[2]
+    if (fleet_trust.rest_trusted({"user": actor}) is True
+            or fleet_trust.author_trusted(actor, slug) is True):
+        return True
+    login = actor.get("login")
+    return bool(login) and login == (source.get("user") or {}).get("login")
 
 
 def _bystander_event(event, home):
@@ -131,7 +149,10 @@ def _bystander_event(event, home):
         if not isinstance(source, dict) or not home:
             return True
         return (source.get("repository_url") != home
-                or fleet_trust.rest_trusted(source) is not True)
+                or fleet_trust.rest_trusted(source) is not True
+                or not _actor_trusted(event.get("actor"), source, home))
+    if kind == "referenced":
+        return not home or not str(event.get("commit_url") or "").startswith(f"{home}/commits/")
     if kind in _GROUPED_COMMENT_EVENTS:
         return not any(fleet_trust.rest_trusted(row) is True
                        for row in event.get("comments") or ())
