@@ -129,8 +129,8 @@ def run_gh_json(cmd):
         sys.stderr.write(result.stderr)
         return None
     try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError as e:
+        return fleet_github.load_pages(result.stdout)
+    except ValueError as e:
         warn(f"gh json output is corrupt: {e}")
         return None
 
@@ -146,8 +146,8 @@ def rest_reader(slug):
         if result.returncode != 0:
             return None
         try:
-            return json.loads(result.stdout)
-        except json.JSONDecodeError:
+            return fleet_github.load_pages(result.stdout)
+        except ValueError:
             return None
     return read
 
@@ -183,9 +183,7 @@ def fetch_live_pr(slug, pr_number, fields="number,comments,reviews"):
     #
     # per_page=100 + --paginate, not the REST default of 30: a truncated inline
     # list is the same silent drop this script exists to prevent.
-    # `gh --paginate` merges JSON array pages into one array, so
-    # run_gh_json still parses a single document. Keep in sync with the scout's
-    # fetch_pr_inline_comments.
+    # Keep in sync with the scout's fetch_pr_inline_comments.
     inline = run_gh_json([
         "api", f"repos/{slug}/pulls/{pr_number}/comments?per_page=100",
         "--paginate",
@@ -367,8 +365,6 @@ def gh_json_or_fail(cmd, what):
 
 def fork_of_verdict(slug, pr_number):
     """Return the two output lines, or raise ForkOfError."""
-    # `gh --paginate` merges JSON array pages into one array; `--slurp` would
-    # nest them instead.
     open_prs = gh_json_or_fail(
         ["api", f"repos/{slug}/pulls?state=open&per_page=100", "--paginate"],
         "open-PR list",

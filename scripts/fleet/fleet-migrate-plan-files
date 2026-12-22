@@ -86,20 +86,6 @@ def normalize(body):
     return body.replace("\r\n", "\n").strip()
 
 
-def parse_json_stream(text):
-    """Every JSON document in `text`, in order (`gh api --paginate` emits one per page)."""
-    decoder = json.JSONDecoder()
-    docs = []
-    idx = 0
-    while True:
-        while idx < len(text) and text[idx].isspace():
-            idx += 1
-        if idx >= len(text):
-            return docs
-        doc, idx = decoder.raw_decode(text, idx)
-        docs.append(doc)
-
-
 def open_issues(repo):
     """{number: set-of-label-names} for every open issue in `repo`."""
     out = gh(["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
@@ -110,7 +96,7 @@ def open_issues(repo):
 
 def issue_comments(repo, number):
     out = gh(["api", "--paginate", f"repos/{repo}/issues/{number}/comments?per_page=100"])
-    return [comment for page in parse_json_stream(out) for comment in page]
+    return fleet_github.load_pages(out)
 
 
 def post_comment(repo, number, body):

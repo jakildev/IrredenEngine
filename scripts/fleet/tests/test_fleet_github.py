@@ -396,5 +396,21 @@ class Launcher(Base):
         self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": "5"}), 5)
 
 
+class LoadPages(unittest.TestCase):
+    def test_merged_and_separate_array_pages_read_the_same(self):
+        for text in ('[{"id": 1}, {"id": 2}]', '[{"id": 1}][{"id": 2}]',
+                     '[{"id": 1}]\n[{"id": 2}]\r\n', '[{"id": 1}]\n[]\n[{"id": 2}]'):
+            self.assertEqual(fleet_github.load_pages(text), [{"id": 1}, {"id": 2}], text)
+
+    def test_a_lone_document_is_returned_as_it_is(self):
+        self.assertEqual(fleet_github.load_pages('{"id": 1}\n'), {"id": 1})
+        self.assertEqual(fleet_github.load_pages("[]"), [])
+
+    def test_anything_else_is_refused(self):
+        for text in ("", " \n", "[1][2", "[1] oops", '{"id": 1}{"id": 2}', '[1]{"id": 2}'):
+            with self.assertRaises(ValueError, msg=text):
+                fleet_github.load_pages(text)
+
+
 if __name__ == "__main__":
     unittest.main()

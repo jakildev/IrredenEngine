@@ -2622,8 +2622,8 @@ def fetch_pr_inline_comments(repo_slug, pr_number):
     if out is None:
         return []
     try:
-        return json.loads(out)
-    except json.JSONDecodeError as e:
+        return fleet_github.load_pages(out)
+    except ValueError as e:
         log(f"gh api .../pulls/{pr_number}/comments: bad JSON: {e}")
         return []
 
@@ -2658,8 +2658,8 @@ def _screen_cached_thread(repo_slug, detail):
         if out is None:
             return None
         try:
-            return json.loads(out)
-        except json.JSONDecodeError as e:
+            return fleet_github.load_pages(out)
+        except ValueError as e:
             log(f"gh api repos/{repo_slug}/{path}: bad JSON: {e}")
             return None
 

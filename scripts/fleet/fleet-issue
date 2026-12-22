@@ -128,8 +128,8 @@ def rest_reader(slug):
         if result.returncode != 0:
             return None
         try:
-            return json.loads(result.stdout)
-        except json.JSONDecodeError:
+            return fleet_github.load_pages(result.stdout)
+        except ValueError:
             return None
     return read
 

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SUBJECT = Path(__file__).resolve().parents[1] / "fleet-migrate-plan-files"
 if not SUBJECT.is_file():
@@ -189,8 +190,9 @@ class MigrateCase(unittest.TestCase):
 
     def test_paginated_comment_stream_is_flattened(self):
         pages = json.dumps([{"body": "a"}]) + "\n" + json.dumps([{"body": "b"}])
-        self.assertEqual([c["body"] for page in migrate.parse_json_stream(pages) for c in page],
-                         ["a", "b"])
+        with patch.object(migrate, "gh", return_value=pages):
+            comments = migrate.issue_comments("owner/repo", 1)
+        self.assertEqual([c["body"] for c in comments], ["a", "b"])
 
 
 if __name__ == "__main__":

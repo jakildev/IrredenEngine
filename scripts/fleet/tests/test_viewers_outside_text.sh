@@ -296,4 +296,61 @@ out=$(run_reader "$FLEET_ISSUE" ledger 803)
 assert_contains "$out" "comment-id: 6" "the newest is printed"
 assert_contains "$(cat "$ERRFILE")" "not 1" "and the other is named"
 
+# ----------------------------------------------------------------------
+echo "threads past one REST page — gh may print each page as its own document"
+# ----------------------------------------------------------------------
+# The row that settles each author is on the second page.
+cat > "$FIX/pr-900.json" <<'JSON'
+{"number": 900,
+ "comments": [
+   {"id": "C_out", "author": {"login": "someone-else"}, "authorAssociation": "NONE",
+    "createdAt": "2026-08-04T05:01:00Z", "body": "OUTSIDE_COMMENT"},
+   {"id": "C_bot", "author": {"login": "example-fleet-app"}, "authorAssociation": "CONTRIBUTOR",
+    "createdAt": "2026-08-04T05:02:00Z", "body": "LATER_PAGE_BOT_COMMENT"}],
+ "reviews": [
+   {"id": "R_out", "author": {"login": "someone-else"}, "authorAssociation": "NONE",
+    "state": "APPROVED", "submittedAt": "2026-08-04T05:05:00Z", "body": "OUTSIDE_REVIEW"},
+   {"id": "R_bot", "author": {"login": "example-fleet-app"}, "authorAssociation": "CONTRIBUTOR",
+    "state": "COMMENTED", "submittedAt": "2026-08-04T05:06:00Z", "body": "LATER_PAGE_BOT_REVIEW"}]}
+JSON
+rest_pages() {  # <id prefix>
+    printf '[{"node_id": "%s_out", "user": {"login": "someone-else", "type": "User"}, "author_association": "NONE"}]\n' "$1"
+    printf '[{"node_id": "%s_bot", "user": {"login": "example-fleet-app[bot]", "type": "Bot"}, "author_association": "CONTRIBUTOR"}]\n' "$1"
+}
+rest_pages C > "$FIX/api/issues_900_comments_per_page_100.json"
+rest_pages R > "$FIX/api/pulls_900_reviews_per_page_100.json"
+cat > "$FIX/api/pulls_900_comments_per_page_100.json" <<'JSON'
+[{"path": "a.py", "line": 9, "user": {"login": "someone-else", "type": "User"}, "author_association": "NONE", "body": "OUTSIDE_INLINE"}]
+[{"path": "a.py", "line": 3, "user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER", "body": "LATER_PAGE_INLINE"}]
+JSON
+out=$(run_reader "$FLEET_PR" comments 900)
+for text in LATER_PAGE_BOT_COMMENT LATER_PAGE_BOT_REVIEW LATER_PAGE_INLINE; do
+    assert_contains "$out" "$text" "fleet-pr comments prints $text"
+done
+for text in OUTSIDE_COMMENT OUTSIDE_REVIEW OUTSIDE_INLINE; do
+    assert_absent "$out" "$text" "fleet-pr comments still withholds $text"
+done
+
+cat > "$FIX/issue-901.json" <<'JSON'
+{"number": 901, "title": "our issue", "state": "OPEN", "labels": [],
+ "author": {"login": "jakildev", "is_bot": false}, "body": "OUR_ISSUE_BODY",
+ "comments": [
+   {"id": "C_out", "author": {"login": "someone-else"}, "authorAssociation": "NONE",
+    "createdAt": "2026-08-04T05:01:00Z", "body": "OUTSIDE_COMMENT"},
+   {"id": "C_bot", "author": {"login": "example-fleet-app"}, "authorAssociation": "CONTRIBUTOR",
+    "createdAt": "2026-08-04T05:02:00Z", "body": "LATER_PAGE_BOT_COMMENT"}]}
+JSON
+rest_pages C > "$FIX/api/issues_901_comments_per_page_100.json"
+out=$(run_reader "$FLEET_ISSUE" view 901)
+assert_contains "$out" "LATER_PAGE_BOT_COMMENT" "fleet-issue view prints a bot's comment settled on a later page"
+assert_absent "$out" "OUTSIDE_COMMENT" "fleet-issue view still withholds the outside comment"
+
+printf '[%s]\n[%s]\n' "$(ledger_row 2 someone-else User NONE OUTSIDE_LEDGER)" \
+    "$(ledger_row 7 jakildev User OWNER LATER_PAGE_LEDGER)" \
+    > "$FIX/api/issues_902_comments_per_page_100.json"
+out=$(run_reader "$FLEET_ISSUE" ledger 902)
+rc=$?
+assert_eq "$rc" "0" "ledger exits 0 on a thread of two pages"
+assert_contains "$out" "comment-id: 7" "the ledger on the later page is found"
+
 summarize "fleet viewers: text from outside accounts"

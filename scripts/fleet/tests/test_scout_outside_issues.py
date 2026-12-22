@@ -153,13 +153,14 @@ class CachedThreads(_Logged):
         self.argvs = []
 
     def gh(self, routes):
+        """`run_capture` over `routes`; a str value is printed as it is."""
         def fake(argv, cwd=None):
             self.argvs.append(argv)
             key = " ".join(argv[1:4])
             if key not in routes:
                 raise AssertionError(f"unmodelled command: {argv!r}")
             value = routes[key]
-            return None if value is None else json.dumps(value)
+            return value if value is None or isinstance(value, str) else json.dumps(value)
         return patch.object(_mod, "run_capture", fake)
 
     def issue_view(self, comments, author=None):
@@ -242,6 +243,32 @@ class CachedThreads(_Logged):
             self.assertNotIn(withheld, text)
         for kept in ("OUR_PR_BODY", "OUR_INLINE"):
             self.assertIn(kept, text)
+
+    def test_a_thread_past_one_rest_page_keeps_what_later_pages_settle(self):
+        def bot(node):
+            return {"node_id": node, "user": {"type": "Bot"}, "author_association": "CONTRIBUTOR"}
+
+        def pages(*rows):
+            return "".join(json.dumps([row]) + "\n" for row in rows)
+
+        view = {"number": 9, "headRefOid": "", "body": "",
+                "author": {"login": "example-owner", "is_bot": False},
+                "comments": [_gh_comment("C1", "CONTRIBUTOR", "BOT_ONE"),
+                             _gh_comment("C2", "CONTRIBUTOR", "BOT_TWO")],
+                "reviews": [], "files": [], "updatedAt": "u"}
+        inline = pages({"path": "a.py", "body": "OUTSIDE_INLINE",
+                        "user": {"type": "User"}, "author_association": "NONE"},
+                       {"path": "a.py", "body": "OUR_INLINE",
+                        "user": {"type": "User"}, "author_association": "OWNER"})
+        with self.gh({"pr view 9": view,
+                      f"api repos/{_REPO}/pulls/9/comments?per_page=100 --paginate": inline,
+                      f"api repos/{_REPO}/issues/9/comments?per_page=100 --paginate":
+                          pages(bot("C1"), bot("C2"))}):
+            _mod.refresh_pr_detail("engine", {"number": 9, "updatedAt": "u"})
+        text = (_mod.PRS_DIR / "engine" / "9.json").read_text()
+        for kept in ("BOT_ONE", "BOT_TWO", "OUR_INLINE"):
+            self.assertIn(kept, text)
+        self.assertNotIn("OUTSIDE_INLINE", text)
 
 
 def _review(login, association, submitted, body):
