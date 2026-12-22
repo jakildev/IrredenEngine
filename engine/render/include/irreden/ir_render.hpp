@@ -76,66 +76,6 @@ template <typename T> T *getNamedResourceOrNull(std::string resourceName) {
 /// @}
 
 /// @{
-/// @name Voxel pool
-/// Allocate / release contiguous spans of voxel component arrays from the named canvas
-/// pool. The four spans returned by @c allocateVoxels are co-indexed — element [i] of
-/// each span belongs to voxel i — and @c VoxelPoolAllocation::startIndex_ is the offset
-/// of those spans inside the pool's underlying voxel arrays. Pass that index back to
-/// @c deallocateVoxels (and to @c C_VoxelPool::setEntityIdForRange); never recompute it
-/// from `positions.data() - basePtr` against a separately-cached @c C_VoxelPool*, since
-/// a canvas archetype mutation can leave such a cache pointing at a different pool.
-/// @param size        Number of voxels to allocate.
-/// @param canvasName  Canvas pool to allocate from (default @c "main").
-// DEPRECATED — use IRPrefab::VoxelPool::allocate instead.
-// Remove once the module-layering forwarding window closes.
-inline VoxelPoolAllocation allocateVoxels(unsigned int size, std::string canvasName = "main") {
-    return getRenderManager().allocateVoxels(size, canvasName);
-}
-
-/// Release a previously-allocated voxel span back to the pool. Pass the start index
-/// returned by @c allocateVoxels and the same size used to allocate.
-// DEPRECATED — use IRPrefab::VoxelPool::deallocate instead.
-// Remove once the module-layering forwarding window closes.
-inline void deallocateVoxels(size_t startIndex, size_t size, std::string canvasName = "main") {
-    getRenderManager().deallocateVoxels(startIndex, size, canvasName);
-}
-
-/// Push-at-mutation accessors for the per-slot active-mask owned by
-/// @c C_VoxelPool. Callers that wrote into the color span via
-/// @c VoxelPoolAllocation must follow up with one of these so the GPU
-/// compact shader (`c_voxel_visibility_compact`) sees the same active
-/// set as the CPU. See @c engine/prefabs/irreden/voxel/components/component_voxel_pool.hpp
-/// "Active-slot mask" for the bit semantics.
-// DEPRECATED — use IRPrefab::VoxelPool::markRangeActive instead.
-// Remove once the module-layering forwarding window closes.
-inline void
-markVoxelPoolRangeActive(size_t startIndex, size_t count, std::string canvasName = "main") {
-    getRenderManager().markVoxelPoolRangeActive(startIndex, count, canvasName);
-}
-
-// DEPRECATED — use IRPrefab::VoxelPool::markRangeInactive instead.
-// Remove once the module-layering forwarding window closes.
-inline void
-markVoxelPoolRangeInactive(size_t startIndex, size_t count, std::string canvasName = "main") {
-    getRenderManager().markVoxelPoolRangeInactive(startIndex, count, canvasName);
-}
-
-// DEPRECATED — use IRPrefab::VoxelPool::markVoxelActive instead.
-// Remove once the module-layering forwarding window closes.
-inline void
-markVoxelPoolVoxelActive(size_t voxelIndex, bool active, std::string canvasName = "main") {
-    getRenderManager().markVoxelPoolVoxelActive(voxelIndex, active, canvasName);
-}
-
-// DEPRECATED — use IRPrefab::VoxelPool::resyncRangeFromColors instead.
-// Remove once the module-layering forwarding window closes.
-inline void
-resyncVoxelPoolRangeFromColors(size_t startIndex, size_t count, std::string canvasName = "main") {
-    getRenderManager().resyncVoxelPoolRangeFromColors(startIndex, count, canvasName);
-}
-/// @}
-
-/// @{
 /// @name Canvas management
 /// Each canvas is an ECS entity that owns three GPU textures (color RGBA8,
 /// distance R32I, entity-id RG32UI) and is rendered in registration order.

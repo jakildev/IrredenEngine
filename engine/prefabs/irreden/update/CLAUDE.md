@@ -186,5 +186,3 @@ in the `UPDATE` pipeline unless explicitly noted.
   owner-approved removal is tracked by issue #5289.
 - `C_OverlapContactBatch` and `ContactPair` — use `C_ContactBuffer`; removal
   remains owner-gated and is tracked by issue #5686.
-- `components/component_velocity_2d_iso.hpp` forwards to
-  `engine/render/include/irreden/render/components/component_velocity_2d_iso.hpp` during the module-layering migration (epic #5698).
