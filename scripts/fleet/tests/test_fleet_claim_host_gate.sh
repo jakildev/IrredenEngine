@@ -140,6 +140,16 @@ cat >"$STUB_DIR/gh" <<'GHSTUB'
 # A number with a file under $LABEL_STORE is stateful: one label per line,
 # read by `issue view` (fetch_issue_info) and `pr view --json labels`
 # (fleet-transition), written by `pr edit --add-label/--remove-label`.
+if [[ "$1" == "api" && "$2" =~ ^repos/[^/]+/[^/]+/issues/[0-9]+$ ]]; then
+    # The item's REST row, which names who opened it. STUB_AUTHOR replaces the
+    # association; `null` leaves it out and `fail` fails the read.
+    case "${STUB_AUTHOR:-OWNER}" in
+        fail) exit 1 ;;
+        null) echo '{"user":{"login":"someone","type":"User"}}' ;;
+        *) echo '{"user":{"login":"someone","type":"User"},"author_association":"'"${STUB_AUTHOR:-OWNER}"'"}' ;;
+    esac
+    exit 0
+fi
 store="${LABEL_STORE:-/nonexistent}/${3:-}"
 if [[ -n "${3:-}" && -f "$store" ]]; then
     case "$1 $2" in
@@ -403,6 +413,15 @@ echo "T8c: host field no longer gates ordinary feedback"
 actual=0; FLEET_TEST_HOST=windows FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3009 test-agent 2>/dev/null || actual=$?
 assert_exit "$actual" 0 "windows + needs-fix + Host linux without needs-gl-host → exit 0"
 
+echo "T8d: the body of a gl-host PR is read only for a trusted author"
+for author in NONE null fail; do
+    : > "$GH_POST_LOG"
+    actual=0; output=$(STUB_AUTHOR=$author FLEET_TEST_HOST=linux FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" amending-claim 3007 test-agent 2>&1) || actual=$?
+    assert_exit "$actual" 1 "author $author: linux + PR **Host:** linux → amending-claim exit 1"
+    assert_contains "$output" "its text is not read" "author $author: the refusal names the author"
+    assert_no_label_post "author $author: the refusal POSTed no label"
+done
+
 # --- T10: another agent's same-host review claim refuses the amend ----------
 echo "T10: amending-claim refused under another agent's fleet:reviewing-*"
 : > "$GH_POST_LOG"
@@ -471,6 +490,19 @@ echo "T17: mac host claims on the body backstop alone (no discriminator label)"
 actual=0; FLEET_TEST_HOST=mac FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" claim 2005 test-agent 2>/dev/null || actual=$?
 assert_exit "$actual" 0 "mac + gl-host + body cites .glsl and .metal → exit 0"
 release_quiet 2005
+
+echo "T17b: the body backstop takes no outside account's word"
+for author in NONE null fail; do
+    actual=0; STUB_AUTHOR=$author FLEET_TEST_HOST=mac FLEET_ROLE_MODEL=opus "$FLEET_CLAIM" claim 2005 test-agent 2>/dev/null || actual=$?
+    assert_exit "$actual" 1 "author $author: mac + gl-host + body cites .glsl and .metal → exit 1"
+    release_quiet 2005
+done
+actual=0; FLEET_CLAIM_LIB=1 bash -c '
+    source "$1"
+    gh() { echo "{\"author_association\":\"NONE\"}"; }
+    backend_symmetric_issue 2005 "" "$2"
+' _ "$FLEET_CLAIM" "$(printf %s "$SYMMETRIC_BODY" | base64 | tr -d '\n')" 2>/dev/null || actual=$?
+assert_exit "$actual" 1 "backend_symmetric_issue alone refuses an outside body"
 
 # --- T12: opposite-direction lock at the claim layer --------------------------
 # The false-negative direction must not reopen: a body naming a

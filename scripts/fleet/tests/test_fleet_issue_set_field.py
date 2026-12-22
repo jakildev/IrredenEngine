@@ -1,10 +1,11 @@
 """Hermetic tests for `fleet-issue set-field`, the validated routing-line write.
 
 `gh` is a fail-closed PATH stub (plus a `gh.bat` twin) over one JSON state
-file. It models exactly the four calls the verb issues — the live issue read,
-the reference lookup, the record comment and the body edit — records every
-write to a JSON-lines log, and exits 2 on anything else. HOME is a temp dir and
-the real gh's credentials are poisoned, so an escaped call cannot reach GitHub.
+file. It models exactly the five calls the verb issues — the live issue read,
+its REST row (who opened it), the reference lookup, the record comment and the
+body edit — records every write to a JSON-lines log, and exits 2 on anything
+else. HOME is a temp dir and the real gh's credentials are poisoned, so an
+escaped call cannot reach GitHub.
 """
 
 import importlib.machinery
@@ -34,6 +35,8 @@ ISSUE = 900001
 BLOCKER_A = 900010
 BLOCKER_B = 900011
 MISSING = 900099
+REST_PATH = f"repos/{SLUG}/issues/{ISSUE}"
+REST_ROW = {"number": ISSUE, "user": {"login": "someone", "type": "User"}}
 
 GH_STUB = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -76,6 +79,12 @@ def main(argv):
         shaped = dict(rec, number=int(argv[2]),
                       labels=[{"name": n} for n in rec["labels"]])
         print(json.dumps({k: shaped[k] for k in fields}))
+        return
+    if argv[:1] == ["api"] and argv[2:] == ["--paginate"]:
+        rows = state.get("rest", {})
+        if argv[1] not in rows:
+            die("Not Found (HTTP 404)", 1)
+        print(json.dumps(rows[argv[1]]))
         return
     if argv[:1] == ["api"] and len(argv) == 4 and argv[2:4] == ["--jq", ".number"]:
         parts = argv[1].split("/")
@@ -166,6 +175,7 @@ class SetFieldCase(unittest.TestCase):
         data = {
             "issues": {f"{SLUG}#{ISSUE}": {"state": state, "labels": list(labels),
                                            "body": body}},
+            "rest": {REST_PATH: dict(REST_ROW, author_association="OWNER")},
             "exists": [f"{SLUG}#{ISSUE}", f"{SLUG}#{BLOCKER_A}", f"{SLUG}#{BLOCKER_B}",
                        f"{GAME_SLUG}#{BLOCKER_A}"],
         }
@@ -303,6 +313,22 @@ class Refusals(SetFieldCase):
 
     def test_blank_reason(self):
         self.assert_refused(self.run_tool("--host", "macos", "--reason", "   "))
+
+    def test_issue_no_trusted_account_is_known_to_have_opened(self):
+        for name, rest in (("outside", {REST_PATH: dict(REST_ROW, author_association="NONE")}),
+                           ("no association", {REST_PATH: REST_ROW}), ("unreadable", {})):
+            with self.subTest(name):
+                self.set_issue(LF_BODY, extra={"rest": rest})
+                result = self.run_tool("--host", "macos", "--reason", "r")
+                self.assert_refused(result)
+                self.assertIn("no trusted account", result.stderr)
+                self.assertEqual(self.body(), LF_BODY)
+
+    def test_a_members_issue_is_edited(self):
+        self.set_issue(LF_BODY, extra={"rest": {
+            REST_PATH: dict(REST_ROW, author_association="MEMBER")}})
+        result = self.run_tool("--host", "macos", "--reason", "r")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_closed_issue(self):
         self.set_issue(LF_BODY, state="CLOSED")

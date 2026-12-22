@@ -37,8 +37,8 @@ set-field policy:
   It never falls back to the cache: the edit is composed against the live
   body. The result is accepted only when the readers dispatch uses
   (`fleet_blocked_by`, `fleet_issue_fields`) read back exactly the requested
-  value, every blocker reference resolves on GitHub, and the issue is open and
-  not `human:owned`. The record comment is posted before the body, so a
+  value, every blocker reference resolves on GitHub, and the issue is open,
+  not `human:owned` and opened by a trusted account (`fleet_trust`). The record comment is posted before the body, so a
   failure between the two leaves a record and a re-run finishes the edit. A
   change that already holds writes nothing. The comment carries only the
   caller's reason, the two line values and the caller's fleet identity: the
@@ -328,6 +328,10 @@ def cmd_set_field(args):
     labels = [(la["name"] if isinstance(la, dict) else la) for la in issue.get("labels", [])]
     if "human:owned" in labels:
         return refuse("issue carries human:owned")
+    opened = fleet_github.rest_reader(slug)(f"issues/{args.issue_number}")
+    if fleet_trust.rest_trusted(opened) is not True:
+        return refuse("no trusted account is known to have opened it, and the edit "
+                      "would republish its text under the fleet's name")
 
     body = issue.get("body") or ""
     if args.host is not None:

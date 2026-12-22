@@ -108,11 +108,13 @@ cat >"$STUB_DIR/gh" <<'GHSTUB'
 # Recognized invocations:
 #   gh issue view N --json state,labels,body             -> full issue info
 #   gh issue view N --repo R --json state --jq .state    -> state only
+#   gh api repos/.../issues/N                            -> author row
 #   gh pr list --state merged --limit 30 --json headRefName --jq ...
 #   gh pr list --state open --json url,headRefName,author,number,body --limit 200
 #   gh pr list --state open --json ... --jq ... (claim side)
 #   gh pr view N / gh pr diff N                          -> --stackable-on re-verify
 #   gh api .../labels ... / gh issue edit ... / gh label ...  -> no-op
+import json
 import os
 import re
 import sys
@@ -230,6 +232,17 @@ if verb == "pr diff":
     else:
         emit("engine/x.cpp\n")
     sys.exit(0)
+if args[:1] == ["api"] and re.fullmatch(r"repos/[^/]+/[^/]+/issues/[0-9]+", args[1]):
+    # The issue's REST row, which names who opened it. STUB_AUTHOR replaces the
+    # association; `null` leaves it out and `fail` fails the read.
+    author = os.environ.get("STUB_AUTHOR", "OWNER")
+    if author == "fail":
+        sys.exit(1)
+    row = {"user": {"login": "someone", "type": "User"}}
+    if author != "null":
+        row["author_association"] = author
+    emit(json.dumps(row))
+    sys.exit(0)
 if args[:1] == ["api"]:
     label = ""
     i = 0
@@ -334,6 +347,14 @@ else
     FAIL=$((FAIL + 1))
     echo "  FAIL: finder did not return the residual tracker's open PR"
 fi
+
+echo "T13: no trusted account is known to have opened the issue → its blocker is not followed"
+for author in NONE CONTRIBUTOR null fail; do
+    result=$(STUB_AUTHOR=$author "$FLEET_CLAIM" find-stackable-blockers 3001 2>/dev/null || true)
+    assert_output "$result" "" "author $author → empty"
+done
+result=$(STUB_AUTHOR=MEMBER "$FLEET_CLAIM" find-stackable-blockers 3001 2>/dev/null || true)
+assert_nonempty "$result" "author MEMBER → the PR line"
 
 # --- claim --stackable-on rejects an OPEN-but-unsafe base ------------------
 # The base re-verify runs before any blocker/model/reservation gate, so an

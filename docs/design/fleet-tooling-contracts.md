@@ -574,6 +574,13 @@ account and is settled the same way (`unvouched_rows`).
   in the snapshot the publishing agent reads back. `fleet-plan-lint` lets a
   title relax a check only on an issue the owner or a bot opened. A read that
   cannot settle the author withholds.
+- **No say in a claim.** `fleet-claim` settles the author before it acts on a
+  body (`_issue_author_vouched`). A claim that needs `Blocked by:`, `Model:`,
+  the cited shader files or a pull request's `Host:` is refused when no trusted
+  account is known to have opened the item: read as absent, the field would
+  clear the gate it feeds. Labels are read whoever opened it. `fleet-issue
+  set-field` refuses such an issue, and `fleet-start-next-task` takes no branch
+  name from its title.
 - **No progress.** A dispatch that left nothing on its target but a
   bystander's comment, review, cross-reference, mention or subscription made
   no progress (`timeline_progress_since`). A cross-reference counts only from
