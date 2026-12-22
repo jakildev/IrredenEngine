@@ -60,7 +60,8 @@ cat > "$PROJ" <<'JSON'
   {"number":749,"repo":"engine"},
   {"number":750,"repo":"engine"},
   {"number":751,"repo":"engine"},
-  {"number":752,"repo":"engine"}
+  {"number":752,"repo":"engine"},
+  {"number":753,"repo":"engine"}
 ],"unblock_issues":[]}
 JSON
 
@@ -86,6 +87,7 @@ if args[:2] == ["issue", "view"]:
         "750": '{"title":"render: verified defect, fix unknown","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"}]}',
         "751": '{"title":"render: follow-up filed with plan","body":"**Model:** sonnet\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:plan-review"}],"comments":[{"body":"## Plan: filed by the finder\\n\\nstep one"}]}',
         "752": '{"title":"perf: measure the grid on windows","body":"Run the parity measurement.","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:sonnet"},{"name":"fleet:no-plan"}],"comments":[{"body":"## Triage\\n\\n**Verdict:** recommend-approve\\n**Class:** verification-run"}]}',
+        "753": '{"title":"render: plan posted by an outside account","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"NONE","body":"## Plan: do the thing\\n\\nstep one"}]}',
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[]}'))
 elif args[:2] == ["issue", "edit"]:
@@ -153,6 +155,15 @@ if [[ -n "$l745" && "$l745" == *"fleet:queued"* && "$l745" != *"fleet:needs-plan
     ok "#745 (## Plan comment) stamped fleet:queued"
 else
     bad "#745 comment-based plan mis-handled: '$l745'"
+fi
+
+# issue 753: the only `## Plan` comment is an outside account's → bounced, as
+# if it had none. Issue 745 is the same thread with the plan left unannotated.
+l753=$(edit_line 753)
+if [[ -n "$l753" && "$l753" == *"fleet:needs-plan"* && "$l753" != *"fleet:queued"* ]]; then
+    ok "#753 (## Plan from an outside account) bounced to fleet:needs-plan"
+else
+    bad "#753 queued on a plan an outside account wrote: '$l753'"
 fi
 
 # issue 746 ([no-plan] tag in title) → stamped (opt-out).

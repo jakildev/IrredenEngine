@@ -57,6 +57,7 @@ import fleet_merge_class
 import fleet_not_started
 import fleet_poll_topology
 import fleet_review_replay
+import fleet_trust
 from fleet_blocked_by import (
     is_no_blocker_value,
     parse_blocked_by,
@@ -648,6 +649,31 @@ def _rest_issue_summary(issue, with_body=False, with_created_at=False):
     return summary
 
 
+_outside_issues_logged = set()
+
+
+def _drop_outside_issues(repo, rows):
+    """`rows` of a REST issue list minus every one an outside account opened.
+
+    Anyone can open an issue on a public repository and rewrite its body
+    later, so a label on one does not make its text the owner's. Such a row
+    gets no record: no lane is elected for it, no projection carries its
+    title and nothing caches its thread. A human reads it, and takes it up by
+    opening an issue of their own. Only a row GitHub marks as an outside
+    account's is dropped (`fleet_trust.rest_outside`): an emptied list reads
+    as every issue having closed."""
+    outside = {(repo, row.get("number")): row
+               for row in rows if fleet_trust.rest_outside(row)}
+    for key in sorted(outside.keys() - _outside_issues_logged, key=lambda k: k[1] or 0):
+        login = (outside[key].get("user") or {}).get("login") or "an unreadable account"
+        log(f"{repo}: #{key[1]} was opened by {login}, an account outside the "
+            f"repository — left to a human; no fleet lane sees it")
+    _outside_issues_logged.update(outside)
+    if not outside:
+        return rows
+    return [row for row in rows if not fleet_trust.rest_outside(row)]
+
+
 def _is_pull_request(issue):
     # REST GET /issues returns PRs too (they carry a `pull_request` key); the
     # GraphQL issue list did not, so drop them or PRs leak into
@@ -746,7 +772,11 @@ def derive_closes_refs(body, repo):
 # 13 -> 14: checks narrowed. A cancelled run that a later green run of the
 # same check replaced is no longer a reading, so a schema-13 record can carry
 # `unread` for a head that reads `green`, and would until the next ETag flip.
-PR_RECORD_SCHEMA = 14
+#
+# 14 -> 15: reviews narrowed. A review an outside account submitted is no
+# longer in the record, so a schema-14 record can carry one, body included,
+# and the reuse path would serve it to every role until the next ETag flip.
+PR_RECORD_SCHEMA = 15
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -1041,7 +1071,10 @@ def _fetch_prs_graphql(repo, keep=None):
         # state.json — enough to push the file past the 256 KB Read-tool cap that
         # every role hits at startup. The schema is unchanged (older entries keep
         # the key, valued ""), so neither predicate moves.
-        raw_reviews = pr.get("reviews", []) or []
+        # Anyone can submit a review on an open pull request. An outside
+        # account's never reaches the record: its body would be read by every
+        # role, and as the newest review it would stand in for the fleet's.
+        raw_reviews = fleet_trust.insider_rows(pr.get("reviews"))
         # Derived while every review body is live; see _verdict_event_at.
         pr["fleet_review_at"] = fleet_review_replay.fleet_review_at(
             raw_reviews, pr.get("headRefOid"))
@@ -1718,6 +1751,7 @@ def fetch_issues_by_label(repo, filter_label, exclude_labels=None,
                      per_page=per_page, max_pages=max_pages)
     if raw is None:
         return None
+    raw = _drop_outside_issues(repo, raw)
     issues = [
         _rest_issue_summary(i, with_body=with_body,
                             with_created_at=with_created_at)
@@ -1824,6 +1858,7 @@ def fetch_epic_backrefs(repo, open_scan=None):
     if raw is None:
         return None
     complete = len(raw) < EPIC_BACKREFS_PER_PAGE * EPIC_BACKREFS_MAX_PAGES
+    raw = _drop_outside_issues(repo, raw)
     _note_page_cap(
         "epic_backrefs", "epic-backrefs", _epic_backrefs_truncated_streak,
         repo, complete, EPIC_BACKREFS_MAX_PAGES)
@@ -1913,7 +1948,7 @@ def fetch_closed_fleet_queued(repo, limit=100):
     if raw is None:
         return None
     issues = []
-    for issue in raw:
+    for issue in _drop_outside_issues(repo, raw):
         if _is_pull_request(issue):
             continue
         record = {"number": issue.get("number", 0)}
@@ -2359,7 +2394,8 @@ def fetch_task_queue(repo_slug):
     if issues is None:
         return None
     # REST /issues returns PRs too — drop them (the GraphQL issue list did not).
-    issues = [i for i in issues if not _is_pull_request(i)]
+    issues = [i for i in _drop_outside_issues(repo_slug, issues)
+              if not _is_pull_request(i)]
 
     # `plan_gated` is NOT a task section — it is a flat list of issue numbers
     # feeding the ingest retract round-trip. It is captured inside this
@@ -2560,7 +2596,7 @@ def _populate_tasks_done(repo_state):
 def fetch_pr_view(repo_slug, pr_number):
     out = run_capture([
         "gh", "pr", "view", str(pr_number), "--repo", repo_slug,
-        "--json", "number,headRefOid,body,comments,reviews,files,updatedAt",
+        "--json", "number,headRefOid,author,body,comments,reviews,files,updatedAt",
     ])
     if out is None:
         return None
@@ -2601,7 +2637,7 @@ def fetch_pr_diff(repo_slug, pr_number):
 def fetch_issue_detail(repo_slug, issue_number):
     out = run_capture([
         "gh", "issue", "view", str(issue_number), "--repo", repo_slug,
-        "--json", "number,title,body,comments,labels,updatedAt,state",
+        "--json", "number,title,author,body,comments,labels,updatedAt,state",
     ])
     if out is None:
         return None
@@ -2614,15 +2650,45 @@ def fetch_issue_detail(repo_slug, issue_number):
     return detail
 
 
+# Bumped when the screen below withholds something it used to pass, so every
+# cached thread is fetched and screened again.
+THREAD_SCREEN = 1
+
+
+def _screen_cached_thread(repo_slug, detail):
+    """Withhold what an outside account wrote in a thread about to be cached
+    (`fleet_trust.screen_thread`), so no role reads it from the cache."""
+    def rest(path):
+        out = run_capture(["gh", "api", f"repos/{repo_slug}/{path}", "--paginate"])
+        if out is None:
+            return None
+        try:
+            return json.loads(out)
+        except json.JSONDecodeError as e:
+            log(f"gh api repos/{repo_slug}/{path}: bad JSON: {e}")
+            return None
+
+    withheld = fleet_trust.screen_thread(detail, repo_slug, rest)
+    if withheld:
+        log(f"{repo_slug}#{detail.get('number')}: withheld {withheld} text(s) "
+            f"an outside account wrote")
+    detail["_screened"] = THREAD_SCREEN
+
+
 def _read_cached_updated_at(path):
+    """The `updatedAt` a cached thread was fetched at; None, which refetches
+    it, for a missing or unreadable file and for one cached unscreened."""
     try:
         text = path.read_text()
     except FileNotFoundError:
         return None
     try:
-        return json.loads(text).get("updatedAt") or None
+        cached = json.loads(text)
     except json.JSONDecodeError:
         return None
+    if cached.get("_screened") != THREAD_SCREEN:
+        return None
+    return cached.get("updatedAt") or None
 
 
 def refresh_pr_detail(repo_key, pr_summary):
@@ -2643,6 +2709,7 @@ def refresh_pr_detail(repo_key, pr_summary):
         view = fetch_pr_view(repo_slug, pr_number)
         if view is not None:
             view["inlineComments"] = fetch_pr_inline_comments(repo_slug, pr_number)
+            _screen_cached_thread(repo_slug, view)
             view["_cached_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             pr_dir.mkdir(parents=True, exist_ok=True)
             write_atomic(pr_path, json.dumps(view, indent=2, sort_keys=True) + "\n")
@@ -2682,6 +2749,7 @@ def refresh_issue_detail(repo_key, issue_summary):
     detail = fetch_issue_detail(repo_slug, issue_number)
     if detail is None:
         return False
+    _screen_cached_thread(repo_slug, detail)
     detail["_cached_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     issue_dir.mkdir(parents=True, exist_ok=True)
     write_atomic(issue_path, json.dumps(detail, indent=2, sort_keys=True) + "\n")

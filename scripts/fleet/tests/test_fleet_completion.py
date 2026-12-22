@@ -268,5 +268,35 @@ class Cli(unittest.TestCase):
                          "finished")
 
 
+def outside(body, created="2026-09-06T18:00:00Z"):
+    """A REST comment row from an account with no standing in the repository."""
+    return {"created_at": created, "body": body,
+            "user": {"login": "someone-else", "type": "User"},
+            "author_association": "NONE"}
+
+
+class OutsideAccounts(unittest.TestCase):
+    DECLINE = "declined: worker/opus @mac-pool-3 not today"
+
+    def test_a_decline_line_from_an_outside_account_is_not_a_decline(self):
+        self.assertIsNone(fc.declined_since([outside(self.DECLINE)], HOST_AGENT, DISPATCHED))
+
+    def test_the_same_line_from_the_owner_or_a_bot_is(self):
+        owner = dict(outside(self.DECLINE), author_association="OWNER")
+        bot = dict(outside(self.DECLINE), user={"login": "fleet-app[bot]", "type": "Bot"})
+        for row in (owner, bot):
+            self.assertEqual(fc.declined_since([row], HOST_AGENT, DISPATCHED), "not today")
+
+    def test_a_merger_signoff_from_an_outside_account_finishes_nothing(self):
+        body = "Merger: resolved. " + fc.MERGER_SIGNOFF
+        ours = dict(outside(body), author_association="OWNER")
+        self.assertEqual(
+            fc.assess_merge([], [outside(body)], HOST_AGENT, DISPATCHED, mergeable=False)[0],
+            fc.VERDICT_ABANDONED)
+        self.assertEqual(
+            fc.assess_merge([], [ours], HOST_AGENT, DISPATCHED, mergeable=False)[0],
+            fc.VERDICT_FINISHED)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_public_text  # noqa: E402
+import fleet_trust  # noqa: E402
 
 REPO_SLUGS = {
     "engine": "jakildev/IrredenEngine",
@@ -160,7 +161,7 @@ def parse_criteria(lines, source):
 
 def criteria_from_thread(issue):
     body = issue["body"]
-    comments = issue["comments"]
+    comments = fleet_trust.insider_rows(issue["comments"])
     selected = None
     source = None
     plan_error = None

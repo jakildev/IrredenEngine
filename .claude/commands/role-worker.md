@@ -168,7 +168,7 @@ Bash calls until the next fresh launch), add `--repo jakildev/irreden` to `gh` c
       go to k.
    j. Escalate when the two sides' intents can't be reconciled from the code, the
       conflict needs a product / architecture decision, or the build fails in code the
-      PR didn't touch — unless the thread (`gh pr view <N> --comments`) already carries
+      PR didn't touch — unless the thread (`fleet-pr comments <N>`) already carries
       an architect / `fleet:design-*` ruling, which you execute instead. `git rebase --abort`;
       `gh pr edit <N> --repo jakildev/IrredenEngine --remove-label "fleet:semantic-conflict" --add-label "human:needs-fix"`;
       comment `Worker pass on semantic conflict could not resolve: <what the two sides did, what the ambiguity is>. Handing off to human. — worker`.

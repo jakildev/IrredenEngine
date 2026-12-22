@@ -3051,11 +3051,15 @@ cmd_steward_release() { _cmd_pr_label_release "fleet:stewarding-" "steward-relea
 # double-plan race. Same labels endpoint + tie-break as steward-claim;
 # targets the issue, label-only. The cheap already-planned early-out is "a
 # `## Plan` comment already exists": if planning already happened on a prior
-# tick, no claim is needed (return 3).
+# tick, no claim is needed (return 3). Only a comment the repository's own
+# people wrote counts (`fleet_trust.insider_rows` is the same rule): a
+# plan heading from an outside account plans nothing.
 _issue_has_plan_comment() {
     local repo="$1" issue="$2" cnt
     cnt=$(gh issue view "$issue" --repo "$repo" --json comments \
-        --jq '[.comments[] | select(.body | test("(?m)^#{2,} +Plan\\b"))] | length' \
+        --jq '[.comments[]
+               | select((.authorAssociation // "OWNER") | IN("OWNER", "MEMBER", "COLLABORATOR"))
+               | select(.body | test("(?m)^#{2,} +Plan\\b"))] | length' \
         2>/dev/null || echo 0)
     [[ "${cnt:-0}" =~ ^[0-9]+$ && "${cnt:-0}" -gt 0 ]]
 }

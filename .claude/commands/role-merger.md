@@ -156,7 +156,7 @@ One iteration per invocation:
       `fleet:semantic-conflict` is already in the cached labels, compare
       `git rev-parse origin/master` and `git rev-parse origin/<headRefName>` against the
       `SHA pair:` line of the last merger comment
-      (`gh pr view <N> --json comments --jq '[.comments[] | select(.body | test("— fleet merger"))] | last | .body'`;
+      (`gh pr view <N> --json comments --jq '[.comments[] | select(.authorAssociation == "OWNER" and (.body | test("— fleet merger")))] | last | .body'`;
       null = no prior comment). Both unchanged: re-add only `fleet:merger-cooldown`, log
       `[<timestamp>] PR #<N> <headRefName>: recurring semantic-conflict — sha pair unchanged, comment skipped`,
       jump to f. Otherwise describe the conflict — per file

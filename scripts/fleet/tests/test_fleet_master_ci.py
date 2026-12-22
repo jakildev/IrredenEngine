@@ -186,5 +186,20 @@ class TrackerCase(unittest.TestCase):
                 self.assertEqual(tracker.suite_split_lines(*split), expected)
 
 
+class OutsideAccounts(unittest.TestCase):
+    MARKER = "<!-- fleet-master-ci run=77 conclusion=green -->"
+
+    def row(self, association, kind="User"):
+        return {"body": self.MARKER, "author_association": association,
+                "user": {"login": "x", "type": kind}}
+
+    def test_a_run_marker_from_an_outside_account_is_no_event(self):
+        self.assertEqual(tracker._events({"body": ""}, [self.row("NONE")]), [])
+
+    def test_the_fleets_own_marker_is(self):
+        for row in (self.row("OWNER"), self.row("NONE", kind="Bot"), {"body": self.MARKER}):
+            self.assertEqual(tracker._events({"body": ""}, [row]), [(77, "green")])
+
+
 if __name__ == "__main__":
     unittest.main()

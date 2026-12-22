@@ -10,9 +10,9 @@ of running its own `gh` / `git` list queries.
 |---|---|---|---|
 | `state.json` | scout | every role | open PRs (labels, reviews, mergeable), needs-plan / approved issues, open `fleet:queued` rows; compact JSON, under 256 KB (below); per-section field sets and caps in "`state.json` sections" |
 | `projections/<role>.json` | scout | the named role | pre-filtered per-role slice, ~5 KB; prefer it over `state.json` |
-| `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail; refreshed when the list's `updatedAt` advances |
+| `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail, with what an outside account wrote withheld ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)); refreshed when the list's `updatedAt` advances or the file predates the screen |
 | `diffs/<repo>/<N>-<sha>.diff` | scout | `fleet-pr diff` | raw diff keyed by head SHA; old SHAs GC'd |
-| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues; resilience only |
+| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues, screened the same way; resilience only |
 | `repos.json` | `fleet-up` | reviewer / merger | `{"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}` |
 | `triggers/<role>` | scout | `fleet-babysit` | touched when the role's projection changed |
 | `seen-hashes/<role>` | scout | scout, `fleet-debug triggers` | last-projection fingerprint: a bare 16-hex hash, or `{"fmt":2,"kinds":{…}}` for `PER_KIND_TRIGGER_ROLES` (`worker`); an unparseable file reads as all-new and fires once |
@@ -69,7 +69,7 @@ section grows a field — that is the omission this table exists to close.
 
 | Wrapper | Policy | Replaces |
 |---|---|---|
-| `fleet-pr view <N> [--repo engine\|game]` | snapshot (stamp on stderr; `cache miss … falling back to gh` on a miss) | `gh pr view <N> --comments` |
+| `fleet-pr view <N> [--repo engine\|game]` | snapshot (stamp on stderr; a miss is read live and screened) | `gh pr view <N> --comments` |
 | `fleet-pr diff <N> [--repo engine\|game]` | snapshot | `gh pr diff <N>` |
 | `fleet-pr comments <N> [--repo engine\|game]` | live-first | `gh pr view --json comments,reviews` + the review-comments API |
 | `fleet-pr fork-of <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | the merger's per-PR `git merge-base --is-ancestor` loop + `gh api repos/<slug>/commits/<sha>/pulls` |

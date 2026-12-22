@@ -63,7 +63,10 @@ classification reference is **objectives-path**.
 1. Every `Status: active` objective under **objectives-path**. A repo with
    no objectives degrades to defect-shaped / park classification and says so.
 2. The untriaged set (the predicate `fleet-decisions` surfaces as the
-   untriaged cue), minus the mode's idempotency skips.
+   untriaged cue), minus the mode's idempotency skips. An issue the owner or
+   a fleet bot did not open is never in it: `fleet-triage-sweep` names those
+   by number and refuses to stamp or apply one
+   ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)).
 3. The issue thread in full — body and comments.
 4. [`TASK-FILING.md`](TASK-FILING.md) (the structured-body bar) and
    [`fleet-labels-reference.md`](fleet-labels-reference.md).

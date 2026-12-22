@@ -16,6 +16,11 @@ Subcommands:
 Repo selection:
   --repo {engine,game}  default: engine
 
+Outside accounts:
+  `view` and `comments` withhold every comment, review and inline note an
+  account outside the repository wrote (fleet_trust.py). The entry keeps its
+  place in the output with its body replaced; a human reads it on GitHub.
+
 Cache policy:
   `comments` fetches from GitHub at invocation. Its consumer — the feedback
   lane's "one item per output line, none may be dropped" checklist — is woken
@@ -29,7 +34,7 @@ Cache policy:
 
   `view` and `diff` stay snapshot reads — their callers want the cheap cached
   record — and each prints its snapshot stamp to stderr so a stale read is
-  never silent.
+  never silent. A `view` with no cached record reads the PR live.
 
 Keep the cache-fallback wording in sync with fleet-issue: the two scripts are
 standalone by install design and share no code, so the policy is mirrored and
@@ -48,6 +53,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 
 STATE_DIR = Path.home() / ".fleet" / "state"
 PRS_DIR = STATE_DIR / "prs"
@@ -122,8 +128,34 @@ def run_gh_json(cmd):
         return None
 
 
-def fetch_live_pr(slug, pr_number):
-    """Fetch conversation + reviews + inline threads, shaped like the cache.
+def rest_reader(slug):
+    """`fleet_trust.screen_thread`'s REST reader: `repos/<slug>/<path>` as
+    parsed JSON, None when the read fails."""
+    def read(path):
+        result = fleet_github.run(
+            ["api", f"repos/{slug}/{path}", "--paginate"],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            return None
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return None
+    return read
+
+
+def screen(slug, detail):
+    """Withhold what an outside account wrote before any of it is printed."""
+    withheld = fleet_trust.screen_thread(detail, slug, rest_reader(slug))
+    if withheld:
+        warn(f"withheld {withheld} text(s) an outside account wrote on "
+             f"#{detail.get('number')}; a human reads those on GitHub")
+
+
+def fetch_live_pr(slug, pr_number, fields="number,comments,reviews"):
+    """Fetch conversation + reviews + inline threads, shaped like the cache,
+    with what an outside account wrote withheld.
 
     Returns None when the conversation fetch itself fails, so the caller can
     degrade to the snapshot. A failure of the inline endpoint alone is marked
@@ -132,7 +164,7 @@ def fetch_live_pr(slug, pr_number):
     """
     detail = run_gh_json([
         "pr", "view", str(pr_number), "--repo", slug,
-        "--json", "number,comments,reviews",
+        "--json", fields,
     ])
     if detail is None:
         return None
@@ -156,18 +188,27 @@ def fetch_live_pr(slug, pr_number):
         detail["_inline_unavailable"] = True
     else:
         detail["inlineComments"] = inline
+    screen(slug, detail)
     return detail
 
 
 def cmd_view(args):
     detail = read_cached_pr(args.repo, args.pr_number)
     if detail is None:
-        warn(f"cache miss for {args.repo}#{args.pr_number}; falling back to gh")
-        return fallback_gh(args, [
-            "pr", "view", str(args.pr_number), "--comments",
-        ])
-
-    warn(f"snapshot as of {snapshot_stamp(detail)}; {SNAPSHOT_HINT}")
+        # The cache is screened where it is written; a miss is read live and
+        # screened here, never handed to `gh pr view --comments` as it comes.
+        slug = repo_slug(args.repo)
+        if slug is None:
+            warn(f"unknown repo key: {args.repo}")
+            return 2
+        warn(f"cache miss for {args.repo}#{args.pr_number}; reading it live")
+        detail = fetch_live_pr(slug, args.pr_number,
+                               fields="number,title,author,body,comments,reviews")
+        if detail is None:
+            return 1
+        detail.pop("_inline_unavailable", None)
+    else:
+        warn(f"snapshot as of {snapshot_stamp(detail)}; {SNAPSHOT_HINT}")
 
     print(f"# PR #{detail['number']}: {detail.get('title', '')}")
     print()

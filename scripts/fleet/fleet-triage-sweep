@@ -21,6 +21,10 @@
 #          graduated class with its bar cited, fleet:triage-recommend for
 #          everything else.
 #
+# All three act only on an issue the repository's owner or a bot opened.
+# `list` names the rest by number, `stamp` refuses one and `apply` skips it:
+# an outside account can rewrite its issue after any verdict.
+#
 # Usage:
 #   fleet-triage-sweep list --repo engine
 #   fleet-triage-sweep list --repo game --json
@@ -118,7 +122,7 @@ if [[ "$SUBCMD" == "list" ]]; then
     trap 'rm -f "$issues_f"' EXIT
 
     if ! gh issue list --repo "$REPO" --state open \
-            --json number,title,labels,url,createdAt --limit 200 > "$issues_f" 2>/dev/null; then
+            --json number,title,labels,url,createdAt,author --limit 200 > "$issues_f" 2>/dev/null; then
         echo "fleet-triage-sweep: could not list issues for $REPO" >&2
         exit 1
     fi
@@ -127,6 +131,9 @@ if [[ "$SUBCMD" == "list" ]]; then
 import json
 import os
 import sys
+
+sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_trust  # noqa: E402
 
 issues_path, triage_dir, repo, as_json = sys.argv[1:5]
 
@@ -162,10 +169,14 @@ if os.path.isdir(triage_dir):
             if number is not None:
                 prior[number] = (entry.get("verdict", "?"), stamp)
 
+# An issue the owner or a fleet bot did not open is never triaged: its author
+# can rewrite it after any verdict. A human reads it on GitHub.
+candidates = [i for i in issues if untriaged(i)]
 rows = sorted(
-    (i for i in issues if untriaged(i)),
+    (i for i in candidates if fleet_trust.author_trusted(i.get("author"), repo) is True),
     key=lambda i: (i.get("createdAt", ""), i["number"]),
 )
+outside = sorted(i["number"] for i in candidates if i not in rows)
 
 if as_json == "1":
     print(json.dumps([
@@ -182,6 +193,10 @@ if as_json == "1":
     sys.exit(0)
 
 print(f"fleet-triage-sweep: {len(rows)} untriaged issue(s) in {repo}")
+if outside:
+    print(f"  not listed, {len(outside)} from outside accounts: "
+          + " ".join(f"#{n}" for n in outside)
+          + " — read on GitHub; to take one up, open an issue of your own")
 if not rows:
     print("\n  nothing untriaged — the backlog is clear.")
     sys.exit(0)
@@ -224,20 +239,21 @@ if [[ "$SUBCMD" == "stamp" ]]; then
     view_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-view.XXXXXX")
     plan_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-stamp.XXXXXX")
     trap 'rm -f "$view_f" "$plan_f"' EXIT
-    if ! gh issue view "$ISSUE" --repo "$REPO" --json state,labels,comments > "$view_f" 2>/dev/null; then
+    if ! gh issue view "$ISSUE" --repo "$REPO" --json state,labels,comments,author > "$view_f" 2>/dev/null; then
         echo "fleet-triage-sweep stamp: could not read #$ISSUE in $REPO" >&2
         exit 1
     fi
     rc=0
-    PYTHONIOENCODING=utf-8 python3 - "$COMMENT_FILE" "$view_f" "$plan_f" "$ISSUE" << 'PYEOF' || rc=$?
+    PYTHONIOENCODING=utf-8 python3 - "$COMMENT_FILE" "$view_f" "$plan_f" "$ISSUE" "$REPO" << 'PYEOF' || rc=$?
 import json
 import os
 import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_triage_class as triage_class  # noqa: E402
+import fleet_trust  # noqa: E402
 
-comment_path, view_path, plan_path, issue = sys.argv[1:5]
+comment_path, view_path, plan_path, issue, repo = sys.argv[1:6]
 with open(comment_path, encoding="utf-8") as f:
     text = f.read()
 with open(view_path, encoding="utf-8") as f:
@@ -260,6 +276,9 @@ if held:
 if any(triage_class.has_triage_heading(c.get("body")) for c in view["comments"]):
     print(f"  skipped   #{issue}: already has a `## Triage` comment")
     sys.exit(3)
+if fleet_trust.author_trusted(view.get("author"), repo) is not True:
+    print(f"  refused   #{issue}: not opened by the repository's owner or a fleet bot; a stamp would approve text its author can rewrite")
+    sys.exit(2)
 if not triage_class.has_triage_heading(text):
     print(f"  refused   #{issue}: the comment file has no `## Triage` heading")
     sys.exit(2)
@@ -400,21 +419,22 @@ close_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-close.XXXXXX")
 trap 'rm -f "$live_f" "$plan_f" "$close_f"' EXIT
 
 if ! gh issue list --repo "$REPO" --state open \
-        --json number,labels --limit 200 > "$live_f" 2>/dev/null; then
+        --json number,labels,author --limit 200 > "$live_f" 2>/dev/null; then
     echo "fleet-triage-sweep apply: could not re-fetch live labels for $REPO" >&2
     exit 1
 fi
 
 rc=0
-PYTHONIOENCODING=utf-8 python3 - "$STAGING_FILE" "$live_f" "$plan_f" "$close_f" << 'PYEOF' || rc=$?
+PYTHONIOENCODING=utf-8 python3 - "$STAGING_FILE" "$live_f" "$plan_f" "$close_f" "$REPO" << 'PYEOF' || rc=$?
 import json
 import os
 import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_triage_class as triage_class  # noqa: E402
+import fleet_trust  # noqa: E402
 
-staged_path, live_path, plan_path, close_path = sys.argv[1:5]
+staged_path, live_path, plan_path, close_path, repo = sys.argv[1:6]
 
 # Deliberately narrow. fleet:queued / fleet:task / verdict labels are
 # scout- and ingest-owned; pre-applying them is the anti-pattern
@@ -438,6 +458,8 @@ live_labels = {
     i["number"]: [label["name"] for label in i.get("labels", [])]
     for i in live
 }
+outside = {i["number"] for i in live
+           if fleet_trust.author_trusted(i.get("author"), repo) is not True}
 
 plan = []
 closes = []
@@ -486,6 +508,9 @@ for entry in staged.get("entries", []):
 
     if number not in live_labels:
         skipped.append((number, "no longer open (or not found)"))
+        continue
+    if number in outside:
+        skipped.append((number, "not opened by the repository's owner or a fleet bot"))
         continue
 
     # A label the issue already carried when staged is not a race.

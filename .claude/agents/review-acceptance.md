@@ -15,7 +15,7 @@ not review code quality.
 
 1. Criteria: the issue's newest `## Plan` comment's `### Acceptance criteria`
    as amended by any later `## Plan corrections` comment
-   (`gh issue view <N> --repo jakildev/IrredenEngine --comments`); for a
+   (`fleet-issue view <N>`, never `gh issue view --comments`); for a
    no-plan issue, the `**Acceptance criteria**` block in the body. Also the
    plan's `### Scope`.
 2. The PR body (`gh pr view <N> --json body,title`), specifically its

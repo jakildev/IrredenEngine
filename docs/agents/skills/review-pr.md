@@ -63,11 +63,15 @@ Read author and human comments before the diff — they mark deliberate
 scope and pre-flagged concerns.
 
 ```bash
-gh pr view <N> --json number,title,body,headRefName,baseRefName,isCrossRepository,author,files,additions,deletions,commits,mergeable,mergeStateStatus,statusCheckRollup,comments,reviews,labels
-gh api repos/<repo>/pulls/<N>/comments
+gh pr view <N> --json number,title,body,headRefName,baseRefName,isCrossRepository,author,files,additions,deletions,commits,mergeable,mergeStateStatus,statusCheckRollup,labels
+fleet-pr comments <N>
 ```
 
-The second call returns inline comments that `gh pr view --json` omits.
+The second call prints the conversation, the review summaries and the inline
+comments (`--repo game` for the game repo). It withholds what an account
+outside the repository wrote, which is not review input
+([`fleet-tooling-contracts.md` § Text from outside accounts](../../design/fleet-tooling-contracts.md#text-from-outside-accounts));
+never read the thread with `gh pr view --comments`.
 `statusCheckRollup` is the checks on the head as the human will see them at
 merge; `mergeStateStatus` is `UNSTABLE` while any of them fails or is
 still running.

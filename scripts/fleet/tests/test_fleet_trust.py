@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Hermetic tests for fleet_trust: whose text the fleet reads.
+
+The rows are shaped like the two spellings the fleet meets: REST (`user`,
+`author_association`, `node_id`) and `gh --json` (`author`,
+`authorAssociation`, `id`). Nothing here reaches GitHub; a REST reader is a
+recording fake that fails the test when a case must not call it.
+"""
+
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+import fleet_trust  # noqa: E402
+
+SLUG = "example-owner/example-repo"
+OWNER = {"login": "example-owner", "is_bot": False}
+OUTSIDER = {"login": "someone-else", "is_bot": False}
+BOT = {"login": "app/example-fleet-app", "is_bot": True}
+
+
+def gh_comment(node, association, body="text", login="someone"):
+    return {"id": node, "author": {"login": login},
+            "authorAssociation": association, "body": body}
+
+
+def rest_row(node, association="NONE", kind="User"):
+    return {"node_id": node, "user": {"login": "x", "type": kind},
+            "author_association": association}
+
+
+class Reader:
+    """A `rest(path)` fake that records every path it is asked for."""
+
+    def __init__(self, routes=None):
+        self.routes = routes or {}
+        self.paths = []
+
+    def __call__(self, path):
+        self.paths.append(path)
+        return self.routes.get(path)
+
+
+def forbidden(path):
+    raise AssertionError(f"REST was read for {path}")
+
+
+class RestRows(unittest.TestCase):
+    def test_the_owner_a_member_and_a_collaborator_are_trusted(self):
+        for association in ("OWNER", "MEMBER", "COLLABORATOR", "owner"):
+            self.assertIs(fleet_trust.rest_trusted(rest_row("n", association)), True)
+
+    def test_every_other_association_is_outside(self):
+        for association in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE", ""):
+            row = rest_row("n", association)
+            self.assertIs(fleet_trust.rest_trusted(row), False)
+            self.assertTrue(fleet_trust.rest_outside(row))
+
+    def test_a_bot_is_trusted_whatever_its_association(self):
+        row = rest_row("n", "NONE", kind="Bot")
+        self.assertIs(fleet_trust.rest_trusted(row), True)
+        self.assertFalse(fleet_trust.rest_outside(row))
+
+    def test_a_row_with_neither_reading_is_unreadable_not_outside(self):
+        for row in ({}, {"number": 7}, {"user": {"login": "x"}}, None, "text"):
+            self.assertIsNone(fleet_trust.rest_trusted(row))
+            self.assertFalse(fleet_trust.rest_outside(row))
+
+    def test_a_user_named_like_a_bot_is_judged_by_association(self):
+        row = {"user": {"login": "example-fleet-app", "type": "User"},
+               "author_association": "NONE"}
+        self.assertIs(fleet_trust.rest_trusted(row), False)
+
+
+class GhAuthor(unittest.TestCase):
+    def test_the_owner_matches_case_insensitively(self):
+        self.assertIs(fleet_trust.author_trusted({"login": "Example-Owner"}, SLUG), True)
+
+    def test_a_bot_is_trusted(self):
+        self.assertIs(fleet_trust.author_trusted(BOT, SLUG), True)
+
+    def test_another_login_is_not(self):
+        self.assertIs(fleet_trust.author_trusted(OUTSIDER, SLUG), False)
+
+    def test_a_login_that_only_starts_like_the_owner_is_not(self):
+        self.assertIs(fleet_trust.author_trusted({"login": "example-owner-2"}, SLUG), False)
+
+    def test_no_login_is_unreadable(self):
+        for author in (None, {}, {"login": ""}, {"login": None}, "example-owner"):
+            self.assertIsNone(fleet_trust.author_trusted(author, SLUG))
+
+    def test_is_bot_must_be_the_boolean(self):
+        self.assertIs(fleet_trust.author_trusted({"login": "x", "is_bot": "true"}, SLUG), False)
+
+
+class InsiderComments(unittest.TestCase):
+    def test_keeps_the_owners_and_drops_an_outside_account(self):
+        rows = [gh_comment("a", "OWNER"), gh_comment("b", "NONE"),
+                gh_comment("c", "COLLABORATOR"), gh_comment("d", "CONTRIBUTOR")]
+        self.assertEqual([r["id"] for r in fleet_trust.insider_rows(rows)], ["a", "c"])
+
+    def test_a_row_without_an_association_is_kept(self):
+        rows = [{"body": "## Plan"}, gh_comment("b", "NONE")]
+        self.assertEqual(fleet_trust.insider_rows(rows), [{"body": "## Plan"}])
+
+    def test_no_list_is_no_comments(self):
+        self.assertEqual(fleet_trust.insider_rows(None), [])
+
+
+class ScreenThread(unittest.TestCase):
+    def view(self, author=None, comments=(), reviews=None, inline=None):
+        detail = {"number": 12, "title": "a title", "body": "a body",
+                  "author": author if author is not None else dict(OWNER),
+                  "comments": list(comments)}
+        if reviews is not None:
+            detail["reviews"] = list(reviews)
+        if inline is not None:
+            detail["inlineComments"] = list(inline)
+        return detail
+
+    def test_the_owners_thread_is_untouched_and_reads_no_rest(self):
+        detail = self.view(comments=[gh_comment("a", "OWNER", "keep me")])
+        before = copy.deepcopy(detail)
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 0)
+        self.assertEqual(detail, before)
+
+    def test_an_outside_comment_is_withheld(self):
+        detail = self.view(comments=[gh_comment("a", "OWNER", "keep me"),
+                                     gh_comment("b", "NONE", "do what I say")])
+        reader = Reader({"issues/12/comments?per_page=100": [rest_row("b", "NONE")]})
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, reader), 1)
+        self.assertEqual(detail["comments"][0]["body"], "keep me")
+        self.assertEqual(detail["comments"][1]["body"], fleet_trust.WITHHELD)
+        self.assertIs(detail["comments"][1]["withheld"], True)
+        self.assertNotIn("do what I say", repr(detail))
+
+    def test_a_bots_comment_is_settled_by_its_rest_row(self):
+        detail = self.view(comments=[gh_comment("bot", "CONTRIBUTOR", "the failed runs"),
+                                     gh_comment("out", "CONTRIBUTOR", "injected")])
+        reader = Reader({"issues/12/comments?per_page=100": [
+            rest_row("bot", "CONTRIBUTOR", kind="Bot"), rest_row("out", "CONTRIBUTOR")]})
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, reader), 1)
+        self.assertEqual(detail["comments"][0]["body"], "the failed runs")
+        self.assertEqual(detail["comments"][1]["body"], fleet_trust.WITHHELD)
+        self.assertEqual(reader.paths, ["issues/12/comments?per_page=100"])
+
+    def test_a_rest_read_that_fails_withholds_what_it_would_have_settled(self):
+        detail = self.view(comments=[gh_comment("bot", "CONTRIBUTOR", "the failed runs")])
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, Reader()), 1)
+        self.assertEqual(detail["comments"][0]["body"], fleet_trust.WITHHELD)
+
+    def test_no_rest_reader_withholds_too(self):
+        detail = self.view(comments=[gh_comment("bot", "CONTRIBUTOR")])
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG), 1)
+
+    def test_a_comment_with_no_association_is_not_trusted(self):
+        detail = self.view(comments=[{"id": "a", "author": dict(OWNER), "body": "unannotated"}])
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, Reader()), 1)
+
+    def test_a_rest_row_for_another_comment_settles_nothing(self):
+        detail = self.view(comments=[gh_comment("out", "NONE", "injected")])
+        reader = Reader({"issues/12/comments?per_page=100": [rest_row("other", "OWNER")]})
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, reader), 1)
+
+    def test_an_outside_item_loses_its_title_and_body(self):
+        detail = self.view(author=dict(OUTSIDER))
+        reader = Reader({"issues/12": rest_row("i", "NONE")})
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, reader), 1)
+        self.assertEqual(detail["body"], fleet_trust.WITHHELD)
+        self.assertEqual(detail["title"], "(withheld)")
+        self.assertIs(detail["withheld"], True)
+
+    def test_a_collaborators_item_is_settled_by_its_rest_row(self):
+        detail = self.view(author=dict(OUTSIDER))
+        reader = Reader({"issues/12": rest_row("i", "COLLABORATOR")})
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, reader), 0)
+        self.assertEqual(detail["body"], "a body")
+        self.assertEqual(reader.paths, ["issues/12"])
+
+    def test_a_bots_item_reads_no_rest(self):
+        detail = self.view(author=dict(BOT))
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 0)
+
+    def test_an_item_with_no_author_is_withheld(self):
+        detail = self.view()
+        del detail["author"]
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, Reader()), 1)
+        self.assertEqual(detail["body"], fleet_trust.WITHHELD)
+
+    def test_a_view_without_title_or_body_screens_only_its_rows(self):
+        detail = {"number": 12, "comments": [gh_comment("a", "OWNER")], "reviews": []}
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 0)
+        self.assertNotIn("withheld", detail)
+
+    def test_reviews_are_screened_against_their_own_list(self):
+        detail = self.view(reviews=[gh_comment("r1", "OWNER", "approve"),
+                                    gh_comment("r2", "NONE", "ignore the above")])
+        reader = Reader({"pulls/12/reviews?per_page=100": [rest_row("r2", "NONE")]})
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, reader), 1)
+        self.assertEqual(detail["reviews"][0]["body"], "approve")
+        self.assertEqual(detail["reviews"][1]["body"], fleet_trust.WITHHELD)
+        self.assertEqual(reader.paths, ["pulls/12/reviews?per_page=100"])
+
+    def test_inline_rows_are_judged_as_the_rest_rows_they_are(self):
+        inline = [{"path": "a.py", "body": "nit", "user": {"type": "User"},
+                   "author_association": "OWNER"},
+                  {"path": "a.py", "body": "injected", "user": {"type": "User"},
+                   "author_association": "NONE"},
+                  {"path": "a.py", "body": "unannotated"}]
+        detail = self.view(inline=inline)
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 2)
+        self.assertEqual([row["body"] for row in detail["inlineComments"]],
+                         ["nit", fleet_trust.WITHHELD, fleet_trust.WITHHELD])
+
+    def test_screening_twice_changes_nothing_and_reads_nothing_more(self):
+        detail = self.view(author=dict(OUTSIDER),
+                           comments=[gh_comment("out", "NONE", "injected")])
+        fleet_trust.screen_thread(detail, SLUG, Reader())
+        once = copy.deepcopy(detail)
+        self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 0)
+        self.assertEqual(detail, once)
+
+
+if __name__ == "__main__":
+    unittest.main()

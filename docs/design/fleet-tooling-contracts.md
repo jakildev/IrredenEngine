@@ -522,3 +522,47 @@ requests". To hand one to the fleet, the owner pushes its commits to a
 branch in the repository and opens a pull request from that branch: the push
 is the act of admitting the code. A human-cued review stops at the
 `review-pr` bail check.
+
+## Text from outside accounts
+
+Anyone can also open an issue, comment on any thread and submit a review.
+None of that takes a label, and an issue's author can rewrite its body after
+a label lands, so a label vouches for the moment it was applied and not for
+the text under it. The fleet reads an issue, a comment or a review only when
+GitHub says a trusted account wrote it (`fleet_trust.py`):
+
+- the repository's owner, a member or a collaborator, by the association
+  GitHub computes for every author; or
+- a bot, which writes to a repository only through an App its owner
+  installed there or through one of the repository's own workflows.
+
+`gh --json` gives a comment's association and a login with no account type,
+so a bot reads there like any outside account. Its REST row settles it,
+matched on the node id both spellings carry; a login alone never does, since
+a person can register a bot's bare name.
+
+- **No record of the issue.** `_drop_outside_issues` removes an outside
+  account's issue from every REST issue list the scout reads, so it is in no
+  queue, no epic and no untriaged count, whatever labels it carries. As with
+  a fork, only a row GitHub marks as outside is dropped.
+- **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
+  the owner or a bot opened, and names the others by number alone.
+- **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
+  `fleet-pr comments` withhold what an outside account wrote: the comment,
+  review or inline note keeps its place and its body is replaced. The scout
+  screens a thread the same way before caching it, and fetches again any
+  cached thread that was written unscreened. A read that cannot settle an
+  author withholds.
+- **No review in a record.** The scout leaves an outside account's review
+  out of a pull request's record, so its body is in no state file and it
+  never stands in for the fleet's latest review.
+- **No plan.** A `## Plan` or `## Plan corrections` comment counts only when
+  the repository's own people wrote it, in every reader: queue ingest,
+  `fleet-plan-lint`, `fleet-pr-body-lint`, the planner's claim and
+  `fleet-epic-status`.
+- **No marker.** A `declined:` line, a merger signoff and a master-CI run
+  marker are read only from the fleet's own comments.
+
+A role reads a thread through those wrappers, never `gh pr view --comments`
+or `gh issue view --comments`, which print every account's text. To take up
+what an outside account reported, the owner opens an issue of their own.

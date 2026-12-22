@@ -46,6 +46,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fleet_trust  # noqa: E402
 from fleet_branch_match import issue_pr_state  # noqa: E402
 from fleet_poll_topology import parse_generated_at  # noqa: E402
 from fleet_scope_shipped import strip_code_spans  # noqa: E402
@@ -72,11 +73,19 @@ DECLINE_RE = re.compile(
 )
 
 
+def fleet_comments(comments):
+    """`comments` minus each REST row GitHub marks as an outside account's. A
+    `declined:` line or a merger signoff is the fleet's word only when the
+    fleet wrote it."""
+    return [comment for comment in comments or []
+            if not fleet_trust.rest_outside(comment)]
+
+
 def declined_since(comments, host_agent, since_epoch):
     """The reason of a `declined:` comment from `@<host_agent>` created at or
     after `since_epoch`, else None. Comments are `{createdAt|created_at, body}`
     records (either GitHub spelling)."""
-    for comment in comments or []:
+    for comment in fleet_comments(comments):
         created = comment.get("createdAt") or comment.get("created_at") or ""
         if (parse_generated_at(created) or 0) < since_epoch:
             continue
@@ -145,7 +154,7 @@ def assess_merge(labels, comments, host_agent, since_epoch, updated_at="",
         return VERDICT_DECLINED, f"declined this iteration: {reason}"
     if merged or (state or "open") != "open":
         return VERDICT_FINISHED, "PR closed or merged"
-    for comment in comments or []:
+    for comment in fleet_comments(comments):
         created = comment.get("createdAt") or comment.get("created_at") or ""
         if ((parse_generated_at(created) or 0) >= since_epoch
                 and MERGER_SIGNOFF in (comment.get("body") or "")):

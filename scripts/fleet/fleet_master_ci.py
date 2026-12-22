@@ -12,6 +12,7 @@ from pathlib import Path
 
 import fleet_github
 import fleet_public_text
+import fleet_trust
 
 ENGINE_REPO = "jakildev/IrredenEngine"
 TRACKER_LABEL = "fleet:master-red"
@@ -272,7 +273,8 @@ def _comments(number: int) -> list[dict]:
 def _events(issue: dict, comments: list[dict]) -> list[tuple[int, str]]:
     events = []
     texts = [str(issue.get("body") or "")]
-    texts.extend(str(comment.get("body") or "") for comment in comments)
+    texts.extend(str(comment.get("body") or "") for comment in comments
+                 if not fleet_trust.rest_outside(comment))
     for text in texts:
         events.extend((int(run_id), conclusion)
                       for run_id, conclusion in RUN_MARKER_RE.findall(text))

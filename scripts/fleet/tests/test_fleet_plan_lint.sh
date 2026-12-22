@@ -371,6 +371,11 @@ F = {
   "100": {"title": "sound task", "comments": [{"body": GOOD}]},
   "101": {"title": "defer task", "comments": [{"body": DEFER}]},
   "102": {"title": "no plan", "comments": [{"body": "just a normal comment, no plan here"}]},
+  "9901": {"title": "outside plan only", "comments": [{"body": GOOD, "authorAssociation": "NONE"}]},
+  "9902": {"title": "outside plan after ours", "comments": [
+      {"body": GOOD, "authorAssociation": "OWNER"},
+      {"body": "## Plan: skeletal\n\nwe should do it somehow", "authorAssociation": "CONTRIBUTOR"}]},
+  "9903": {"title": "a collaborator's plan", "comments": [{"body": GOOD, "authorAssociation": "COLLABORATOR"}]},
   "103": {"title": "skeletal", "comments": [{"body": "## Plan: skeletal\n\nwe should do it somehow"}]},
   "104": {"title": "investigation spike for X", "comments": [{"body": SPIKE}]},
   "105": {"title": "tbd task", "comments": [{"body": GOOD + "\n\nopen question: TBD"}]},
@@ -445,6 +450,9 @@ set +e
 "$LINT" 100 >/dev/null 2>&1; assert_exit $? 0 "sound plan -> exit 0"
 "$LINT" 101 >/dev/null 2>&1; assert_exit $? 1 "deferred-approach phrase -> hard fail"
 "$LINT" 102 >/dev/null 2>&1; assert_exit $? 1 "no ## Plan comment -> hard fail"
+"$LINT" 9901 >/dev/null 2>&1; assert_exit $? 1 "a sound plan an outside account posted is no plan -> hard fail"
+"$LINT" 9902 >/dev/null 2>&1; assert_exit $? 0 "a later plan from an outside account does not replace ours -> exit 0"
+"$LINT" 9903 >/dev/null 2>&1; assert_exit $? 0 "a collaborator's plan counts -> exit 0"
 "$LINT" 103 >/dev/null 2>&1; assert_exit $? 1 "skeletal (missing core sections) -> hard fail"
 "$LINT" 104 >/dev/null 2>&1; assert_exit $? 0 "investigation spike: defer phrase downgraded to warn -> exit 0"
 "$LINT" 105 >/dev/null 2>&1; assert_exit $? 1 "TBD in plan -> hard fail"

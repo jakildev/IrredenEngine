@@ -2,7 +2,8 @@
 """fleet-issue — live-first issue reads, and the validated routing-line write.
 
 Subcommands:
-  view <N>       full issue body + comments + labels + state
+  view <N>       full issue body + comments + labels + state, with what an
+                 account outside the repository wrote withheld (fleet_trust.py)
   set-field <N>  (--blocked-by <ref>... | --host <os>) --reason <text> [--dry-run]
                  write the issue's standalone `**Blocked by:**` or `**Host:**`
                  line(s) and record the change in an issue comment
@@ -53,6 +54,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
 import fleet_public_text  # noqa: E402
 import fleet_task_class  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_blocked_by import blocker_refs, has_blocked_by_field  # noqa: E402
 from fleet_issue_fields import (  # noqa: E402
     HOST_KEYS,
@@ -104,12 +106,37 @@ def read_cached_issue(repo_key, issue_number):
         return None
 
 
+def rest_reader(slug):
+    """`fleet_trust.screen_thread`'s REST reader: `repos/<slug>/<path>` as
+    parsed JSON, None when the read fails."""
+    def read(path):
+        result = fleet_github.run(
+            ["api", f"repos/{slug}/{path}", "--paginate"],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            return None
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return None
+    return read
+
+
+def screen(slug, detail):
+    """Withhold what an outside account wrote before any of it is printed."""
+    withheld = fleet_trust.screen_thread(detail, slug, rest_reader(slug))
+    if withheld:
+        warn(f"withheld {withheld} text(s) an outside account wrote on "
+             f"#{detail.get('number')}; a human reads those on GitHub")
+
+
 def fetch_live_issue(slug, issue_number):
     result = fleet_github.run(
         [
             "issue", "view", str(issue_number),
             "--repo", slug,
-            "--json", "number,title,state,labels,body,comments",
+            "--json", "number,title,state,labels,author,body,comments",
         ],
         capture_output=True, text=True,
     )
@@ -121,6 +148,7 @@ def fetch_live_issue(slug, issue_number):
     except json.JSONDecodeError as e:
         warn(f"gh json output is corrupt: {e}")
         return None
+    screen(slug, detail)
     # gh returns labels as [{name, color, ...}]; normalize to strings so both
     # paths render identically (the scout already stores them as strings).
     detail["labels"] = [

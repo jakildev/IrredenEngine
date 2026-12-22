@@ -73,6 +73,7 @@ import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_gated_self_config import is_gated_self_config  # noqa: E402
 
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
@@ -154,8 +155,9 @@ def is_plan_heading(body):
     return re.match(r"^##\s+Plan\s*(:|$)", first_line) is not None
 
 
-# Most-recent `## Plan` comment (a re-plan posts a fresh one).
-plans = [c.get("body", "") for c in data.get("comments", [])
+# Most-recent `## Plan` comment (a re-plan posts a fresh one), among the
+# comments the repository's own people wrote.
+plans = [c.get("body", "") for c in fleet_trust.insider_rows(data.get("comments", []))
          if is_plan_heading(c.get("body", ""))]
 
 hard, warn = [], []
