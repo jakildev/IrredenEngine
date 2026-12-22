@@ -543,6 +543,11 @@ a person can register a bot's bare name. `gh issue list --json` gives no
 association at all, so a member or a collaborator reads there like an outside
 account and is settled the same way (`unvouched_rows`).
 
+`scripts/fleet/tests/test_outside_text_readers.py` finds every fetch of an
+issue's title or body, a comment or a review in the tools' source and holds
+the count per file to a list that says how each is screened. A new fetch
+fails there until its author is settled and the list updated.
+
 - **No record of the issue.** `_drop_outside_issues` removes an outside
   account's issue from every REST issue list the scout reads, so it is in no
   queue, no epic and no untriaged count, whatever labels it carries. As with
