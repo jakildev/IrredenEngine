@@ -76,6 +76,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
 PROG = "fleet-automerge"
@@ -456,9 +457,15 @@ def label_present(slug, number):
 
 
 def comment_present(slug, number):
-    bodies = gh_lines(["api", f"repos/{slug}/issues/{number}/comments", "--paginate",
-                       "--jq", ".[].body | split(\"\\n\")[0]"])
-    return any(b.startswith(AUDIT_COMMENT_PREFIX) for b in bodies)
+    rows = gh_lines(["api", f"repos/{slug}/issues/{number}/comments", "--paginate",
+                     "--jq", ".[] | {body, user, performed_via_github_app} | tojson"])
+    try:
+        comments = [json.loads(row) for row in rows]
+    except ValueError as exc:
+        raise GhError(f"comment list returned no JSON: {exc}") from exc
+    return any(fleet_trust.from_fleet(c)
+               and str(c.get("body") or "").startswith(AUDIT_COMMENT_PREFIX)
+               for c in comments)
 
 
 def run_nit_close(slug):

@@ -544,7 +544,10 @@ a person can register a bot's bare name.
 - **No record of the issue.** `_drop_outside_issues` removes an outside
   account's issue from every REST issue list the scout reads, so it is in no
   queue, no epic and no untriaged count, whatever labels it carries. As with
-  a fork, only a row GitHub marks as outside is dropped.
+  a fork, only a row GitHub marks as outside is dropped. An epic's children
+  (`discover_children`) leave out an issue neither the owner nor a bot opened,
+  because anyone can write the line that names the epic, and
+  `fleet-pr-body-lint` takes no criteria from an outside issue's body.
 - **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
   the owner or a bot opened, and names the others by number alone.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
@@ -569,7 +572,12 @@ a person can register a bot's bare name.
   (`from_fleet`): the owner's, or those of an App the owner owns. A member's,
   a collaborator's, a workflow's and one that names no author do not count. A
   master-CI tracker is an issue the owner or a bot opened (`opened_by_fleet`),
-  because GitHub does not name the App on an issue row.
+  because GitHub does not name the App on an issue row; `fleet-render-watch`
+  holds its own tracker to the same.
+- **No false "already done".** A tool that skips a write because its comment
+  is already on the thread looks only at comments the fleet could have
+  written: the triage stamp (`insider_rows`), and the plan-file migration, the
+  auto-merge audit and the performance-capture report (`from_fleet`).
 
 A role reads a thread through those wrappers, never `gh pr view --comments`
 or `gh issue view --comments`, which print every account's text. To take up

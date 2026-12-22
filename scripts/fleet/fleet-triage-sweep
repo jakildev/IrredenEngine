@@ -273,7 +273,9 @@ if held:
     print(f"  skipped   #{issue}: already carries {', '.join(held)}")
     sys.exit(3)
 # An interrupted stamp can post its comment and die before the label write.
-if any(triage_class.has_triage_heading(c.get("body")) for c in view["comments"]):
+# An outside account's `## Triage` holds nothing out.
+if any(triage_class.has_triage_heading(c.get("body"))
+       for c in fleet_trust.insider_rows(view["comments"])):
     print(f"  skipped   #{issue}: already has a `## Triage` comment")
     sys.exit(3)
 if fleet_trust.author_trusted(view.get("author"), repo) is not True:

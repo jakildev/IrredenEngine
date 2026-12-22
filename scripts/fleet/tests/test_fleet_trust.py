@@ -102,6 +102,11 @@ class InsiderComments(unittest.TestCase):
                 gh_comment("c", "COLLABORATOR"), gh_comment("d", "CONTRIBUTOR")]
         self.assertEqual([r["id"] for r in fleet_trust.insider_rows(rows)], ["a", "c"])
 
+    def test_the_rest_spelling_is_read_too(self):
+        rows = [rest_row("a", "OWNER"), rest_row("b", "NONE"), rest_row("c", "CONTRIBUTOR"),
+                rest_row("d", "COLLABORATOR")]
+        self.assertEqual([r["node_id"] for r in fleet_trust.insider_rows(rows)], ["a", "d"])
+
     def test_a_row_without_an_association_is_kept(self):
         rows = [{"body": "## Plan"}, gh_comment("b", "NONE")]
         self.assertEqual(fleet_trust.insider_rows(rows), [{"body": "## Plan"}])

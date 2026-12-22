@@ -482,6 +482,22 @@ class Cli(unittest.TestCase):
         for n in (7201, 7202, 7203, 7204):
             self.assertIn("#%d" % n, out)
 
+    def test_an_outside_accounts_issue_is_no_child(self):
+        def by(row, login, is_bot=False):
+            return {**row, "author": {"login": login, "is_bot": is_bot}}
+
+        claim = "**Model:** opus\n**Part of epic:** #7200\n"
+        issues = [by(row, "o") for row in ALL_CLOSED] + [
+            by(_issue(7205, claim, state="OPEN"), "someone-else"),
+            by(_issue(7206, claim), "app/example-fleet-app", is_bot=True)]
+        code, out, calls = self._run(issues, "7200")
+        self.assertEqual(code, 0, out)
+        self.assertIn("5 child issue(s) (0 open, 5 closed)", out)
+        self.assertNotIn("#7205", out)
+        self.assertIn("#7206", out)
+        listing = next(c for c in calls if c[:3] == ["gh", "issue", "list"])
+        self.assertIn("author", listing[listing.index("--json") + 1].split(","))
+
     def test_open_filter_on_all_closed_epic_names_the_filter(self):
         code, out, _calls = self._run(ALL_CLOSED, "7200", "--state", "open")
         self.assertEqual(code, 0)

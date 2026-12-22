@@ -145,6 +145,14 @@ class MigrateCase(unittest.TestCase):
         self.assertEqual(stub.posted, [])
         self.assertEqual(tally.counts["corrections"]["present"], 1)
 
+    def test_another_accounts_copy_of_the_corrections_does_not_stand_in(self):
+        self.write_plan(22, AMENDMENTS)
+        body = migrate.corrections_body(AMENDMENTS)
+        stub = GhStub({22: set()}, comments={22: [body]}, commenter="someone-else")
+        tally, _ = self.run_migrate(stub)
+        self.assertEqual([number for number, _ in stub.posted], [22])
+        self.assertEqual(tally.counts["corrections"]["present"], 0)
+
     def test_closed_issue_skipped_without_reading_its_thread(self):
         self.write_plan(30, AMENDMENTS, LEDGER)
         stub = GhStub({99: {"fleet:epic"}})

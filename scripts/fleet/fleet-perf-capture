@@ -22,6 +22,7 @@ ENGINE_ROOT = SCRIPT_DIR.parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_perf_capture import (  # noqa: E402
     LABEL,
     CaptureRequest,
@@ -256,6 +257,8 @@ def write_comment(repo: str, candidate: Candidate, body: str, state_dir: Path) -
 
 
 def existing_comments(repo: str, candidate: Candidate) -> list[str]:
+    """Bodies of the fleet's own comments: another account's copy of a report
+    part must not read as that part already posted."""
     result = gh(
         [
             "api",
@@ -265,7 +268,8 @@ def existing_comments(repo: str, candidate: Candidate) -> list[str]:
         ]
     )
     pages = json.loads(result.stdout)
-    return [str(comment.get("body") or "") for page in pages for comment in page]
+    return [str(comment.get("body") or "") for page in pages for comment in page
+            if fleet_trust.from_fleet(comment)]
 
 
 def publish_report(

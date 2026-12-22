@@ -173,7 +173,8 @@ def migrate(repo, plans_dir, dry_run, out=sys.stdout):
                     post_comment(repo, number, ledger)
         if amendments is not None:
             body = corrections_body(amendments)
-            if normalize(body) in [normalize(comment["body"]) for comment in comments]:
+            if normalize(body) in [normalize(comment["body"]) for comment in comments
+                                   if fleet_trust.from_fleet(comment)]:
                 tally.record("corrections", "present")
                 print(f"#{number} ({path.name}): identical {CORRECTIONS_HEADING} comment "
                       f"already present — skip", file=out)

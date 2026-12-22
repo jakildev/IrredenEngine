@@ -241,10 +241,13 @@ def main():
         if parts[3] == "issues" and parts[5] == "events":
             print(json.dumps(rec.get("events", []))); return
         if parts[3] == "issues" and parts[5] == "comments":
-            # The subject passes a literal backslash-n to jq; this file is
-            # written from a raw string, so the escape below survives as one.
-            if jq != '.[].body | split("\\n")[0]': die("unmodeled jq " + str(jq))
-            print("\n".join(c.split("\n")[0] for c in rec.get("comments", []))); return
+            if jq != ".[] | {body, user, performed_via_github_app} | tojson":
+                die("unmodeled jq " + str(jq))
+            for key, login in (("comments", "jakildev"), ("outside_comments", "someone-else")):
+                for c in rec.get(key, []):
+                    print(json.dumps({"body": c, "user": {"login": login, "type": "User"},
+                                      "performed_via_github_app": None}))
+            return
         die("unmodeled api " + path)
     if argv[:2] == ["pr", "merge"]:
         num = argv[2]; rec = state["pulls"][num]
@@ -1394,6 +1397,25 @@ class AuditRecovery(AutomergeCase):
         self.assertNotIn("completing the audit", third.stderr)
         self.assertEqual(self.gh_calls("pr comment"), [])
         self.assertEqual(len(self.events()), 3)
+
+    def recover_beside(self, key):
+        """Audit comments posted when recovery finds one already in `key`."""
+        self.set_state({"10": eligible_pr(10, HEAD_A)}, comment_fail=True)
+        self.run_tool("--auto", "--repo", SLUG)
+        state = self.state()
+        state["comment_fail"] = False
+        state["pulls"]["10"][key] = ["Auto-merged (class=rebless): approved by someone"]
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.gh_log.write_text("")
+        self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(len(self.events("audit-complete")), 1)
+        return len(self.gh_calls("pr comment"))
+
+    def test_recovery_does_not_repost_its_own_audit_comment(self):
+        self.assertEqual(self.recover_beside("comments"), 0)
+
+    def test_an_outside_audit_comment_does_not_stand_in(self):
+        self.assertEqual(self.recover_beside("outside_comments"), 1)
 
     def fail_every_step(self, failing):
         state = self.state()

@@ -108,8 +108,8 @@ verdict in a graduated class whose bar is cited (§ Graduation),
 - **Singleton by designation:** runs only on the host carrying the
   **singleton-env** flag (the `FLEET_EPIC_STEWARD` pattern).
 - **Idempotent by guard:** skip any issue that already carries a `fleet:`
-  or `human:` label, or has a `## Triage` comment; `stamp` refuses those
-  and closed issues too, and re-reads state and labels before its label
+  or `human:` label, or has a `## Triage` comment from the repository's own
+  people; `stamp` refuses those and closed issues too, and re-reads state and labels before its label
   write so a close or state label that lands mid-stamp still wins.
 
 ```markdown

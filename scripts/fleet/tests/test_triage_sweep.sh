@@ -523,7 +523,13 @@ echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "label
 cat > "$TMP/view-308.json" << 'EOF'
 {"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": [
   {"body": "Repro attached."},
-  {"body": "## Triage\n\n**Verdict:** recommend-approve\n**Class:** rebless\n"}
+  {"authorAssociation": "OWNER",
+   "body": "## Triage\n\n**Verdict:** recommend-approve\n**Class:** rebless\n"}
+]}
+EOF
+cat > "$TMP/view-323.json" << 'EOF'
+{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": [], "comments": [
+  {"authorAssociation": "NONE", "body": "## Triage\n\n**Verdict:** park\n**Class:** rebless\n"}
 ]}
 EOF
 echo '{"state": "OPEN", "author": {"login": "jakildev", "is_bot": false}, "labels": []}' > "$TMP/view-309.json"
@@ -640,6 +646,15 @@ assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "no label write afte
 assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "no duplicate triage comment"
 assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$log_lines" \
     "no audit line for a skipped stamp"
+
+# The same heading from an outside account holds nothing out.
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+status=$(run_sweep stamp --repo engine 323 --comment-file "$TMP/triage-rebless.md")
+assert_eq "$status" "0" "stamp past an outside account's triage comment exits 0"
+assert_absent "$(cat "$TMP/out.txt")" "skipped" "an outside account's triage comment is no prior triage"
+assert_contains "$(cat "$TMP/gh-comments.log")" "issue comment 323" "the stamp posts its own comment"
+assert_contains "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" "the stamp writes its label"
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
 
 status=$(run_sweep stamp --repo engine 309 --comment-file "$TMP/triage-rebless.md")
 out=$(cat "$TMP/out.txt")

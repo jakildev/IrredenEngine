@@ -44,6 +44,7 @@ import sys
 
 import fleet_blocked_by
 import fleet_github
+import fleet_trust
 from fleet_epic_membership import (
     canonical_epic_refs,
     epic_refs,
@@ -265,14 +266,16 @@ def discover_children(slug, umbrella, state="all"):
     ``"all"`` includes closed children, which a close-out audit needs.
     Returns a list of dicts with ``number``, ``title``, ``body``, ``state``,
     ``labels`` keys as returned by ``gh issue list --json``. The umbrella
-    itself is never its own child.
+    itself is never its own child, and neither is an issue GitHub names
+    another account than the owner or a bot as having opened: anyone can
+    write the membership line.
     """
     n = int(umbrella)
     candidates = _run_gh_json([
         "issue", "list", "--repo", slug,
         "--search", "in:body #%d" % n, "--state", state,
         "--limit", str(DISCOVERY_LIMIT),
-        "--json", "number,title,body,state,labels",
+        "--json", "number,title,body,state,labels,author",
     ])
     if candidates is None:
         return []
@@ -281,7 +284,8 @@ def discover_children(slug, umbrella, state="all"):
               "%d; the child list may be truncated" % (n, DISCOVERY_LIMIT),
               file=sys.stderr)
     return [c for c in candidates
-            if c.get("number") != n and is_epic_child(c.get("body", ""), n)]
+            if c.get("number") != n and is_epic_child(c.get("body", ""), n)
+            and fleet_trust.author_trusted(c.get("author"), slug) is not False]
 
 
 # ---------------------------------------------------------------------------

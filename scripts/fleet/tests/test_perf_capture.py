@@ -558,6 +558,24 @@ class StateAndReportTests(unittest.TestCase):
             self.assertEqual(outcome, "clean")
             self.assertEqual(visible, parts)
 
+    def test_only_the_fleets_own_comments_are_posted_parts(self):
+        def row(text, login, kind="User", app_owner=None):
+            app = {"owner": {"login": app_owner}} if app_owner else None
+            return {"body": text, "user": {"login": login, "type": kind},
+                    "performed_via_github_app": app}
+
+        candidate = RUNNER.Candidate(
+            "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+            "2026-12-19T00:00:01Z", (LABEL,), "master"
+        )
+        pages = [[row("ours", "jakildev"), row("copied", "someone-else")],
+                 [row("our app's", "fleet[bot]", "Bot", "jakildev"),
+                  row("a workflow's", "github-actions[bot]", "Bot", "github")]]
+        reply = subprocess.CompletedProcess(["gh"], 0, json.dumps(pages), "")
+        with mock.patch.object(RUNNER, "gh", return_value=reply):
+            self.assertEqual(RUNNER.existing_comments("jakildev/IrredenEngine", candidate),
+                             ["ours", "our app's"])
+
     def test_reapplied_label_rearms_terminal_state_and_cleanup_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

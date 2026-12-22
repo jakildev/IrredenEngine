@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 
 ENGINE_REPO = "jakildev/IrredenEngine"
 TRACKER_PREFIX = "render watch: macOS master reference sweep"
@@ -289,7 +290,7 @@ def _tracker_lookup(preset: str) -> int | None:
     result = fleet_github.run(
         ["issue", "list", "--repo", ENGINE_REPO, "--state", "open",
          "--search", f"{TRACKER_PREFIX} in:title", "--limit", "100",
-         "--json", "number,title,body"],
+         "--json", "number,title,body,author"],
         capture_output=True, text=True, timeout=30,
     )
     if result.returncode != 0:
@@ -301,7 +302,9 @@ def _tracker_lookup(preset: str) -> int | None:
     if not isinstance(rows, list):
         raise WatchError("tracker lookup returned an unexpected shape")
     marker = TRACKER_MARKER.format(preset=preset)
+    # Anyone can open an issue carrying the marker; only the fleet's is edited.
     matches = [row for row in rows if isinstance(row, dict)
+               and fleet_trust.author_trusted(row.get("author"), ENGINE_REPO) is True
                and row.get("title") == _tracker_title(preset)
                and marker in str(row.get("body") or "")]
     if len(matches) > 1:

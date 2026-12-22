@@ -43,38 +43,58 @@ def _comment(body, association=None):
     return row
 
 
+def _rest_comment(body, association):
+    return {"body": body, "author_association": association,
+            "user": {"login": "someone", "type": "User"}}
+
+
 class PrBodyLint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lint = _load("fleet-pr-body-lint")
 
-    def criteria(self, comments):
-        issue = {"number": 5, "body": "no criteria in the body", "comments": comments}
-        selected, source = self.lint.criteria_from_thread(issue)
+    def criteria(self, comments, association="OWNER", body="no criteria in the body"):
+        """Through the live fetch, whose rows are REST's, over two pages."""
+        issue = {"number": 5, "title": "t", "body": body, "author_association": association}
+        done = subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps([comments[:1], comments[1:]]), stderr="")
+        with patch.object(self.lint.subprocess, "run", return_value=done):
+            thread = self.lint.fetch_issue(5, "example-owner/example-repo", issue)
+        selected, source = self.lint.criteria_from_thread(thread)
         return json.dumps(selected), source
 
     def test_our_plan_is_the_source(self):
-        dumped, source = self.criteria([_comment(_OURS, "OWNER")])
+        dumped, source = self.criteria([_rest_comment(_OURS, "OWNER")])
         self.assertEqual(source, "plan")
         self.assertIn("OUR_CRITERION", dumped)
 
     def test_an_outside_plan_is_not(self):
-        dumped, source = self.criteria([_comment(_THEIRS, "NONE")])
+        dumped, source = self.criteria([_rest_comment(_THEIRS, "NONE")])
         self.assertEqual(source, "none")
         self.assertNotIn("OUTSIDE_CRITERION", dumped)
 
     def test_a_later_outside_plan_does_not_replace_ours(self):
-        dumped, source = self.criteria([_comment(_OURS, "OWNER"), _comment(_THEIRS, "NONE")])
+        dumped, source = self.criteria([_rest_comment(_OURS, "OWNER"),
+                                        _rest_comment(_THEIRS, "NONE")])
         self.assertEqual(source, "plan")
         self.assertIn("OUR_CRITERION", dumped)
         self.assertNotIn("OUTSIDE_CRITERION", dumped)
 
     def test_an_outside_correction_does_not_amend_ours(self):
         correction = "## Plan corrections\n\n### Acceptance criteria\n\n- OUTSIDE_CRITERION holds\n"
-        dumped, source = self.criteria([_comment(_OURS, "OWNER"),
-                                        _comment(correction, "CONTRIBUTOR")])
+        dumped, source = self.criteria([_rest_comment(_OURS, "OWNER"),
+                                        _rest_comment(correction, "CONTRIBUTOR")])
         self.assertEqual(source, "plan")
         self.assertNotIn("OUTSIDE_CRITERION", dumped)
+
+    def test_an_outside_issues_body_sets_no_criteria(self):
+        body = "## Acceptance criteria\n\n- BODY_CRITERION holds\n"
+        dumped, source = self.criteria([], body=body)
+        self.assertEqual(source, "issue body")
+        self.assertIn("BODY_CRITERION", dumped)
+        dumped, source = self.criteria([], association="NONE", body=body)
+        self.assertEqual(source, "none")
+        self.assertNotIn("BODY_CRITERION", dumped)
 
 
 class EpicStatus(unittest.TestCase):
