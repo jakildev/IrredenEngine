@@ -51,6 +51,8 @@
 #     surface movement, which the worker absorbs at pickup instead
 #   - acceptance commands without tracked sources, flat green ratchet promises,
 #     misplaced --record-control, and green workflows excluded by Affected files
+#   - a gated self-config path named in Affected files
+#     (fleet_gated_self_config.py)
 #
 # Source of truth: scripts/fleet/fleet-plan-lint in the engine repo.
 set -euo pipefail
@@ -64,12 +66,14 @@ import fnmatch
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github  # noqa: E402
+from fleet_gated_self_config import is_gated_self_config  # noqa: E402
 
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
 
@@ -402,6 +406,34 @@ if "**model:**" not in low and not re.search(r"(?im)^\s*-?\s*\*\*model", plan):
 acceptance = named_section(plan, "acceptance")
 acceptance_commands = command_evidence(acceptance)
 blocks = criterion_blocks(acceptance_commands)
+# Affected-files paths are read from the section text alone, so the gated
+# check below does not depend on a tracked-file list being available.
+affected_text = named_section(plan, "affected files")
+affected = []
+for line in affected_text.splitlines():
+    code_paths = re.findall(r"`([^`]+)`", line)
+    if code_paths:
+        affected.extend(path.strip() for path in code_paths)
+        continue
+    match = re.match(r"^\s*[-*+]\s+([^\s—–-]+)", line)
+    if match:
+        affected.append(match.group(1).strip("`"))
+affected = [path for path in affected
+            if "/" in path or "." in Path(path).name]
+
+# Repository paths use "/" on every host; os.path.normpath would emit "\" on
+# native Windows and miss the gate.
+for path in dict.fromkeys(
+        posixpath.normpath(path.replace("\\", "/")) for path in affected):
+    if is_gated_self_config(path):
+        warn.append(
+            f"Affected files names gated self-config {path}: no dispatched role "
+            "may edit it, so the change needs the owner or a session the owner is "
+            "driving. Move it to an '### Owner action' section with the exact "
+            "change; the rest of the task is still workable and a partly gated "
+            "implementation parks its PR fleet:gated "
+            "(docs/agents/FLEET-FEEDBACK-HANDLING.md § DEFER (gated-self-config))")
+
 repo_root, tracked = tracked_paths()
 if tracked:
     script_commands = {
@@ -436,19 +468,6 @@ if tracked:
             )
             if not master_after_merge:
                 warn.append("--record-control lacks an explicit master-after-merge route")
-
-    affected_text = named_section(plan, "affected files")
-    affected = []
-    for line in affected_text.splitlines():
-        code_paths = re.findall(r"`([^`]+)`", line)
-        if code_paths:
-            affected.extend(path.strip() for path in code_paths)
-            continue
-        match = re.match(r"^\s*[-*+]\s+([^\s—–-]+)", line)
-        if match:
-            affected.append(match.group(1).strip("`"))
-    affected = [path for path in affected
-                if "/" in path or "." in Path(path).name]
 
     workflows = {}
     for path in sorted(tracked):

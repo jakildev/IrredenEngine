@@ -131,6 +131,10 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      duplicates or contradicts one wastes a worker round. Reconcile by
      ownership, never by sequencing (§ "Plans are lightweight").
    - **One task or a stack**, with a model tag per piece — FLEET.md §"Model split".
+   - **Gated self-config stays out of Affected files** (`fleet-plan-lint` warns).
+     Write its exact change under `### Owner action`; the rest is still workable,
+     and a partly gated PR parks `fleet:gated`
+     ([`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md) § DEFER).
    - **Acceptance criteria** — the definition of done. Each criterion names
      the validator ([`VALIDATION.md`](VALIDATION.md)) and required reading.
      The planner inspects its argv (never `eval` or blindly pastes Markdown), runs

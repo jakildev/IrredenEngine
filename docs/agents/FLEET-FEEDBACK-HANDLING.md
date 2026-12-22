@@ -207,7 +207,7 @@ always AMEND, except the DEFER case.
 ### DEFER (gated-self-config) — fleet:needs-fix only
 
 When a `fleet:needs-fix` PR's entire changed-file set is gated self-config
-as defined by `_is_gated_self_config` in `scripts/fleet/fleet-state-scout`,
+as defined by `is_gated_self_config` in `scripts/fleet/fleet_gated_self_config.py`,
 no class can amend it. The gate is also
 content-based — an edit granting a fleet role a new review bypass (a
 `fleet-state-machine.json` transition letting a class self-approve its
