@@ -550,6 +550,14 @@ a person can register a bot's bare name.
   `fleet-pr-body-lint` takes no criteria from an outside issue's body.
 - **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
   the owner or a bot opened, and names the others by number alone.
+- **No standing in a live list.** A tool that lists issues itself does not
+  pass through the scout. `fleet-nit-close-for-pr` and
+  `fleet-queue-backfill-model-labels` write from an issue's body, so they
+  touch only an issue the owner or a bot opened. `fleet-queue-list` drops an
+  outside account's and names it on stderr, and `fleet-campaign-status` does
+  not count it. `fleet-survey` and `fleet-decisions` keep the row and withhold
+  its title and body (`withhold_listing`), because an issue missing from an
+  open list reads as closed; the survey offers none for approval or triage.
 - **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
   `fleet-pr comments` withhold what an outside account wrote: the comment,
   review or inline note keeps its place and its body is replaced. The scout

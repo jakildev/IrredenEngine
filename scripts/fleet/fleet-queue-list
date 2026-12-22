@@ -46,8 +46,28 @@ while [[ $# -gt 0 ]]; do
 done
 
 raw=$(gh issue list --repo "$REPO" --label "fleet:queued" --state open \
-    --json number,title,labels,body --limit 200 2>/dev/null) || {
+    --json number,title,labels,body,author --limit 200 2>/dev/null) || {
     echo "fleet-queue-list: failed to query GitHub issues" >&2
+    exit 1
+}
+
+# An outside account's issue is in no queue, whatever labels it carries: its
+# author can rewrite it after the label lands.
+raw=$(printf '%s' "$raw" | FLEET_LIB_DIR="$FLEET_LIB_DIR" PYTHONIOENCODING=utf-8 python3 -c '
+import json, os, sys
+sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_trust
+text = sys.stdin.buffer.read().decode("utf-8")
+rows = json.loads(text)
+kept = [row for row in rows
+        if fleet_trust.author_trusted(row.get("author"), sys.argv[1]) is not False]
+if len(kept) < len(rows):
+    numbers = " ".join("#%d" % row["number"] for row in rows if row not in kept)
+    print("fleet-queue-list: not listed, from outside accounts: " + numbers, file=sys.stderr)
+    text = json.dumps(kept)
+print(text)
+' "$REPO" | tr -d '\r') || {
+    echo "fleet-queue-list: could not read the issue list" >&2
     exit 1
 }
 

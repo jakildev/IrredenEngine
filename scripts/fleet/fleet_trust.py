@@ -169,6 +169,17 @@ def _screen_rows(rows, fetch):
     return withheld
 
 
+def withhold_listing(rows, slug):
+    """The rows of a `gh issue list --json ...,author`, with the title and body
+    of each one an outside account opened withheld. The row itself stays: a
+    reader takes an issue missing from an open list as closed."""
+    for row in rows:
+        if author_trusted(row.get("author"), slug) is False:
+            row["title"] = "(withheld)"
+            _withhold(row)
+    return rows
+
+
 def screen_thread(detail, slug, rest=None):
     """Replace, in place, every text of a `gh --json` issue or pull request
     view that no trusted account wrote, and return how many were replaced.

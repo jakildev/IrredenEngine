@@ -53,6 +53,20 @@ assert_absent "$available" "#   10" "compound task is absent from Available"
 json_out=$($FLEET_QUEUE_LIST --repo engine --json)
 assert_eq "$json_out" "$RAW" "--json remains the raw GitHub payload"
 
+row() {  # <number> <author json>
+    printf '{"number":%s,"title":"row %s","labels":[{"name":"fleet:queued"}],"body":"**Model:** opus","author":%s}' "$1" "$1" "$2"
+}
+export QUEUE_RAW="[$(row 20 '{"login":"jakildev","is_bot":false}'),$(row 21 '{"login":"app/fleet","is_bot":true}'),$(row 22 '{"login":"stranger","is_bot":false}')]"
+out=$($FLEET_QUEUE_LIST --repo engine 2>"$TMP/outside.err")
+assert_contains "$out" "2 queued issue(s)" "an outside account's issue is not counted"
+assert_absent "$out" "row 22" "an outside account's issue is not listed"
+assert_contains "$out" "row 21" "a bot's issue is listed"
+assert_contains "$(<"$TMP/outside.err")" "from outside accounts: #22" "the dropped issue is named by number"
+json_out=$($FLEET_QUEUE_LIST --repo engine --json 2>/dev/null)
+assert_eq "$(printf '%s' "$json_out" | python3 -c 'import json,sys; print([r["number"] for r in json.load(sys.stdin)])')" \
+    "[20, 21]" "--json drops an outside account's issue too"
+export QUEUE_RAW="$RAW"
+
 mv "$TMP/fleet/state/state.json" "$TMP/fleet/state/state.missing"
 out=$($FLEET_QUEUE_LIST --repo engine 2>"$TMP/missing.err")
 assert_contains "$out" "#   10" "missing state preserves live Available rows"

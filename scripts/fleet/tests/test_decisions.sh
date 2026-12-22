@@ -2133,6 +2133,15 @@ out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 assert_absent "$out" "auto-merging" "a red master pauses the lane"
 assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
 
+# An outside account's issue keeps its row and loses its text. The gh stub
+# ignores --json, so the field request is pinned on the source as well.
+printf '%s\n' '[{"number": 491, "title": "INJECTED title", "url": "u", "body": "INJECTED body", "author": {"login": "stranger", "is_bot": false}, "labels": [{"name": "fleet:needs-human"}]}]' > "$TMP/outside-issues.json"
+out=$(LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+assert_absent "$out" "INJECTED" "an outside account's issue title is not printed"
+assert_contains "$out" "issue #491  (withheld)" "the withheld issue keeps its row"
+assert_contains "$(<"$FLEET_DECISIONS")" "url,body,createdAt,updatedAt,author --limit 200" \
+    "the issue query asks for the author"
+
 # The lane exempts a PR that closes the tracker (the shared
 # master_red_block_reason), so the digest lists it as the lane's. The gh stub
 # ignores --json, so the field request is pinned on the source as well.

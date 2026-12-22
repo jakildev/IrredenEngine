@@ -228,6 +228,17 @@ class ScreenThread(unittest.TestCase):
         self.assertEqual(fleet_trust.screen_thread(detail, SLUG, forbidden), 0)
         self.assertEqual(detail, once)
 
+    def test_a_listing_keeps_an_outside_row_and_withholds_its_text(self):
+        rows = [{"number": 1, "title": "a", "body": "ours",
+                 "author": {"login": "example-owner", "is_bot": False}},
+                {"number": 2, "title": "b", "body": "theirs", "author": dict(OUTSIDER)},
+                {"number": 3, "title": "c", "body": "bot",
+                 "author": {"login": "app/x", "is_bot": True}}]
+        fleet_trust.withhold_listing(rows, SLUG)
+        self.assertEqual([(r["number"], r["title"], r["body"]) for r in rows],
+                         [(1, "a", "ours"), (2, "(withheld)", fleet_trust.WITHHELD),
+                          (3, "c", "bot")])
+
 
 if __name__ == "__main__":
     unittest.main()

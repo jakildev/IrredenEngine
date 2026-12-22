@@ -157,7 +157,7 @@ for repo in "${REPOS[@]}"; do
     if gh pr list --repo "$repo" --state open \
             --json number,title,labels,url,headRefOid,mergeable,mergeStateStatus,body,updatedAt,headRefName,baseRefName,isDraft,author,isCrossRepository,closingIssuesReferences --limit 200 > "$prs_f" 2>/dev/null \
         && gh issue list --repo "$repo" --state open \
-            --json number,title,labels,url,body,createdAt,updatedAt --limit 200 > "$issues_f" 2>/dev/null; then
+            --json number,title,labels,url,body,createdAt,updatedAt,author --limit 200 > "$issues_f" 2>/dev/null; then
         # Only the repo slug and artifact index go in the manifest — never a
         # host absolute path. MSYS translates a POSIX path handed to a native
         # Windows python3 process at the argv/env boundary, never inside data
@@ -541,7 +541,7 @@ with open(sys.argv[1], encoding="utf-8") as manifest_file:
         with open(os.path.join(workdir, f"{idx}-prs.json"), encoding="utf-8") as f:
             prs = json.load(f)
         with open(os.path.join(workdir, f"{idx}-issues.json"), encoding="utf-8") as f:
-            issues = json.load(f)
+            issues = fleet_trust.withhold_listing(json.load(f), slug)
         repos.append((SHORT.get(slug, slug), prs, issues, GateReader(slug)))
 
 with open(sys.argv[3], encoding="utf-8") as f:
