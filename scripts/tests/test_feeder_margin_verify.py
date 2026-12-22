@@ -12,6 +12,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS))
@@ -216,6 +217,23 @@ class TestHarnessConstants(unittest.TestCase):
         # this demo, so an identity claim over them would be noise.
         for label in ("zoom1_rot", "zoom4_rot", "zoom4_rot_pan"):
             self.assertNotIn(SHOT_LABELS.index(label), COMPARED_INDICES)
+
+
+class TestLaunchArgv(unittest.TestCase):
+    def test_build_dir_is_forwarded_only_when_selected(self):
+        worktree = Path("/tmp/worktree")
+        build_dir = worktree / "second-build"
+        for selected, expected in (
+            (None, []),
+            (build_dir, ["--build-dir", str(build_dir.resolve())]),
+        ):
+            with self.subTest(selected=selected), \
+                    patch.object(_mod.verify_common, "run_pass", return_value=([], "", 1)) as run:
+                _mod._run_arm(worktree, selected, worktree / "shots", 0, 1, 2, "none")
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[1:3] if selected else [], expected)
+            if selected is None:
+                self.assertNotIn("--build-dir", cmd)
 
 
 if __name__ == "__main__":

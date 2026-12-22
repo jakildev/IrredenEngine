@@ -204,6 +204,20 @@ class ArmLaunch(unittest.TestCase):
                 modes.append(cmd[cmd.index("--subdivision-mode") + 1])
         self.assertEqual(sorted(set(modes)), ["full", "none", "position_only"])
 
+    def test_default_launch_does_not_override_fleet_run_build_dir(self):
+        launches = self._launches(["--subdivision-mode", "none"], env_fleet_run=None)
+        self.assertTrue(all("--build-dir" not in cmd for cmd in launches))
+
+    def test_selected_build_dir_is_forwarded(self):
+        with tempfile.TemporaryDirectory() as td:
+            build_dir = Path(td) / "second-build"
+            launches = self._launches(
+                ["--subdivision-mode", "none", "--build-dir", str(build_dir)],
+                env_fleet_run=None,
+            )
+        expected = ["--build-dir", str(build_dir.resolve())]
+        self.assertTrue(all(cmd[1:3] == expected for cmd in launches))
+
     def test_fleet_run_env_overrides_the_wrapper(self):
         with tempfile.TemporaryDirectory() as td:
             stub = Path(td) / "fleet-run"

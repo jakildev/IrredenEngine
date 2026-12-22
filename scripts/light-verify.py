@@ -276,7 +276,12 @@ def _check_expected_states(
 
 
 def _verify_per_light_falloff_pair(
-    target: str, worktree: Path, build_dir: Path, shots_dir: Path, warmup: int, timeout: int
+    target: str,
+    worktree: Path,
+    launch_build_dir: Path | None,
+    shots_dir: Path,
+    warmup: int,
+    timeout: int,
 ) -> int:
     """Compare the mixed-radius fixture with its wide-light control removed."""
     from render_metric_util import read_png
@@ -294,11 +299,13 @@ def _verify_per_light_falloff_pair(
         ("unlit", ["--no-local-lights"]),
     ):
         print(f"\n[light-verify] === per-light-falloff pair: {label} ===")
-        cmd = [
-            "fleet-run", "--build-dir", str(build_dir.resolve()),
+        cmd = ["fleet-run"]
+        if launch_build_dir is not None:
+            cmd.extend(["--build-dir", str(launch_build_dir.resolve())])
+        cmd.extend([
             "--timeout", str(timeout), target, *extra,
             "--auto-screenshot", str(warmup),
-        ]
+        ])
         rc, output, images = verify_common.run_pass(
             cmd, worktree, shots_dir, timeout=timeout + 30
         )
@@ -618,7 +625,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.target == PER_LIGHT_FALLOFF_TARGET:
         return _verify_per_light_falloff_pair(
-            args.target, worktree, build_dir, shots_dir, args.warmup, args.timeout
+            args.target,
+            worktree,
+            Path(args.build_dir) if args.build_dir else None,
+            shots_dir,
+            args.warmup,
+            args.timeout,
         )
 
     # shots_dir is shared and wiped by every run_pass, including a concurrent
@@ -629,14 +641,21 @@ def main(argv: list[str] | None = None) -> int:
         prefix="light_verify_frames-", dir=shots_dir.parent
     ) as frames_root:
         return _run_passes(
-            args, worktree, build_dir, backend, demo_dir, shots_dir, diff_root, Path(frames_root)
+            args,
+            worktree,
+            Path(args.build_dir) if args.build_dir else None,
+            backend,
+            demo_dir,
+            shots_dir,
+            diff_root,
+            Path(frames_root),
         )
 
 
 def _run_passes(
     args: argparse.Namespace,
     worktree: Path,
-    build_dir: Path,
+    launch_build_dir: Path | None,
     backend: str,
     demo_dir: Path,
     shots_dir: Path,
@@ -660,11 +679,13 @@ def _run_passes(
 
     for flag in PASSES:
         print(f"\n[light-verify] === pass: --{flag} ===")
-        run_cmd = [
-            "fleet-run", "--build-dir", str(build_dir.resolve()),
+        run_cmd = ["fleet-run"]
+        if launch_build_dir is not None:
+            run_cmd.extend(["--build-dir", str(launch_build_dir.resolve())])
+        run_cmd.extend([
             "--timeout", str(args.timeout), args.target,
             f"--{flag}", "--auto-screenshot", str(args.warmup),
-        ]
+        ])
         rc, output, images = verify_common.run_pass(
             run_cmd, worktree, shots_dir, timeout=args.timeout + 30
         )

@@ -22,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SCRIPTS = Path(__file__).resolve().parent.parent
 _REPO = _SCRIPTS.parent
@@ -79,6 +80,31 @@ class TestNoCommittedReferenceSet(unittest.TestCase):
                  f"For absolute coverage of a cull pose, add the shot to "
                  f"{_cv.DEMO_NAME}'s render-verify manifest instead. Found: {found}"),
         )
+
+
+class TestLaunchArgv(unittest.TestCase):
+    def _command(self, build_dir: Path | None) -> list[str]:
+        worktree = Path("/tmp/worktree")
+        exe = worktree / "build" / "IRPerfGrid"
+        argv = ["--no-build"]
+        if build_dir is not None:
+            argv.extend(["--build-dir", str(build_dir)])
+        with patch.object(_cv.verify_common, "detect_worktree_root", return_value=worktree), \
+                patch.object(_cv.verify_common, "detect_backend", return_value="test"), \
+                patch.object(_cv.verify_common, "find_exe", return_value=exe), \
+                patch.object(_cv.verify_common, "run_pass", return_value=(1, "", [])) as run, \
+                patch.object(_cv, "_collect_shots", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(_cv.main(argv), 1)
+        return run.call_args.args[0]
+
+    def test_build_dir_is_forwarded_only_when_selected(self):
+        default_cmd = self._command(None)
+        self.assertNotIn("--build-dir", default_cmd)
+
+        build_dir = Path("/tmp/worktree/second-build")
+        selected_cmd = self._command(build_dir)
+        self.assertEqual(selected_cmd[1:3], ["--build-dir", str(build_dir.resolve())])
 
 
 if __name__ == "__main__":

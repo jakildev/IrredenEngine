@@ -109,6 +109,34 @@ class LightVerifyCompletionTest(unittest.TestCase):
         expected = ["--build-dir", str(build_dir.resolve())]
         self.assertTrue(all(expected == call.args[0][1:3] for call in self.runner.call_args_list))
 
+    def test_default_capture_argv_does_not_override_fleet_run(self):
+        result, _, _, _ = self.drive()
+
+        self.assertEqual(result, 0)
+        self.assertTrue(all("--build-dir" not in call.args[0]
+                            for call in self.runner.call_args_list))
+
+    def test_per_light_pair_forwards_build_dir(self):
+        build_dir = self.root / "second-build"
+        shots_dir = self.root / "shots"
+        shots_dir.mkdir()
+        with patch.object(lv.verify_common, "run_pass", return_value=(1, "", [])) as runner, \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            result = lv._verify_per_light_falloff_pair(
+                lv.PER_LIGHT_FALLOFF_TARGET,
+                self.root,
+                build_dir,
+                shots_dir,
+                1,
+                1,
+            )
+
+        self.assertEqual(result, 1)
+        self.assertEqual(
+            runner.call_args.args[0][1:3],
+            ["--build-dir", str(build_dir.resolve())],
+        )
+
     def test_difference_classes_are_requested_and_printed_for_failures(self):
         failures = [
             {"pass": False, "match_pct": 90.0, "max_delta": 20, "psnr_db": 20.0,

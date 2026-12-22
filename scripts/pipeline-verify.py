@@ -186,9 +186,11 @@ def print_results(label: str, results: list[EventResult]) -> str:
 
 
 def run_target(*, fleet_run: str, target: str, config: str, timeout: int,
-               demo_args: list[str], worktree: Path, build_dir: Path) -> str:
-    cmd = [fleet_run, "--build-dir", str(build_dir.resolve()), "--timeout", str(timeout),
-           target, *CONFIGS[config], *demo_args]
+               demo_args: list[str], worktree: Path, build_dir: Path | None) -> str:
+    cmd = [fleet_run]
+    if build_dir is not None:
+        cmd.extend(["--build-dir", str(build_dir.resolve())])
+    cmd.extend(["--timeout", str(timeout), target, *CONFIGS[config], *demo_args])
     rc, output = verify_common.run_capture(cmd, cwd=worktree)
     if rc != 0:
         raise SystemExit(f"{PREFIX} {target} {config}: fleet-run exited {rc}")
@@ -260,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_USAGE
         output = run_target(fleet_run=fleet_run, target=args.target, config=config,
                             timeout=args.timeout, demo_args=args.demo_arg, worktree=worktree,
-                            build_dir=build_dir)
+                            build_dir=Path(args.build_dir) if args.build_dir else None)
         current = parse_listing(output)
         warnings = lit_canvas_warning_count(output)
         if not current:

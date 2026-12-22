@@ -262,7 +262,7 @@ def check_shot_labels(records: list[dict[str, object]]) -> str | None:
 
 def _run_arm(
     worktree: Path,
-    build_dir: Path,
+    launch_build_dir: Path | None,
     shots_dir: Path,
     pad: int,
     warmup: int,
@@ -279,8 +279,11 @@ def _run_arm(
     sibling directory afterwards — never under ``shots_dir``, which the next
     arm's ``run_pass`` would wipe (the #2356 hazard its docstring names).
     """
-    cmd = [
-        "fleet-run", "--build-dir", str(build_dir.resolve()), "--timeout", str(timeout), TARGET,
+    cmd = ["fleet-run"]
+    if launch_build_dir is not None:
+        cmd.extend(["--build-dir", str(launch_build_dir.resolve())])
+    cmd.extend([
+        "--timeout", str(timeout), TARGET,
         "--mode", "voxel_set",
         "--no-overlay",
         "--subdivision-mode", subdivision_mode,
@@ -295,7 +298,7 @@ def _run_arm(
         "--legacy-depth-shadows",
         "--feeder-classify-pad", str(pad),
         "--auto-screenshot", str(warmup),
-    ]
+    ])
     rc, output, shots = verify_common.run_pass(cmd, cwd=worktree, shots_dir=shots_dir)
     return shots, output, rc
 
@@ -363,7 +366,13 @@ def main(argv: list[str] | None = None) -> int:
         ("liveness", args.liveness_pad),
     ):
         shots, output, rc = _run_arm(
-            worktree, build_dir, shots_dir, pad, args.warmup, args.timeout, args.subdivision_mode
+            worktree,
+            Path(args.build_dir) if args.build_dir else None,
+            shots_dir,
+            pad,
+            args.warmup,
+            args.timeout,
+            args.subdivision_mode,
         )
         if rc != 0:
             print(
