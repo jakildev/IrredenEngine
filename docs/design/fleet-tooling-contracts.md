@@ -546,7 +546,8 @@ account and is settled the same way (`unvouched_rows`).
 `scripts/fleet/tests/test_outside_text_readers.py` finds every fetch of an
 issue's title or body, a comment or a review in the tools' source and holds
 the count per file to a list that says how each is screened. A new fetch
-fails there until its author is settled and the list updated.
+fails there until its author is settled and the list updated. A `--json` whose
+field list the source does not show counts as a fetch.
 
 - **No record of the issue.** `_drop_outside_issues` removes an outside
   account's issue from every REST issue list the scout reads, so it is in no
