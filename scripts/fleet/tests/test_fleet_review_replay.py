@@ -181,6 +181,7 @@ class OutsideReviews(unittest.TestCase):
             ("collaborator", _rest("lgtm", author="x", association="COLLABORATOR"), False, True),
             ("outside", _rest(OPUS_APPROVE, author="x", association="NONE"), False, False),
             ("pending", _rest("draft", state="PENDING"), False, False),
+            ("dismissed", _rest(OPUS_APPROVE, state="DISMISSED"), False, False),
             ("old head", _rest("a smoke note", commit=OLD), False, False),
         ]
         for name, review, fleet, trusted in cases:
@@ -188,6 +189,9 @@ class OutsideReviews(unittest.TestCase):
                 self.assertEqual(replay.head_pinned([review], HEAD, fleet=True), fleet)
                 self.assertEqual(replay.head_pinned([review], HEAD), trusted)
         self.assertFalse(replay.head_pinned([], HEAD))
+        self.assertTrue(replay.head_pinned([_gql(OPUS_APPROVE)], HEAD, fleet=True))
+        dismissed = _gql(OPUS_APPROVE, state="DISMISSED")
+        self.assertFalse(replay.head_pinned([dismissed], HEAD, fleet=True))
 
 
 class ReplayPending(unittest.TestCase):

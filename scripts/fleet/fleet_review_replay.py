@@ -126,7 +126,7 @@ def head_pinned(reviews, head_oid, fleet=False):
     another way (`**Verdict: approve.**`)."""
     for review in reviews:
         author, commit, _submitted, state, body = _fields(review)
-        if commit != head_oid or state == "PENDING":
+        if commit != head_oid or state in UNSUBMITTED_STATES:
             continue
         if fleet:
             if author in review_actors() and body.strip():

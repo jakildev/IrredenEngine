@@ -76,6 +76,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import fleet_review_replay  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -299,9 +300,11 @@ def provenance_of(view, head, authors):
     """The approval chain: the newest non-empty review on the current head,
     or the newest non-empty review plus an auto-rereview run on the head that
     kept the label. Only a lane account's review counts: anyone may review a
-    public repository's pull request. None when neither holds."""
+    public repository's pull request, and a dismissed one was withdrawn. None
+    when neither holds."""
     reviews = [r for r in (view.get("reviews") or []) if isinstance(r, dict)
                and (r.get("body") or "").strip()
+               and r.get("state") not in fleet_review_replay.UNSUBMITTED_STATES
                and str((r.get("author") or {}).get("login") or "").lower() in authors]
     reviews.sort(key=lambda r: r.get("submittedAt") or "")
     on_head = [r for r in reviews if ((r.get("commit") or {}).get("oid")) == head]

@@ -45,7 +45,8 @@
 #   T26: an outside account's later review neither hides a stranded verdict
 #        from --replay nor blocks a swept-claim re-take; a collaborator's does
 #   T27: the review-body guard takes the fleet's review under --agent, a
-#        trusted account's without it, and an outside account's never
+#        trusted account's without it, an outside account's never, and a
+#        dismissed review never
 
 set -euo pipefail
 
@@ -209,14 +210,15 @@ reset_logs() {
     rm -f "$FLEET_CLAIMS_DIR/_review-verdict-worker-2"
 }
 # add_review <N> <author> <association> <body> — append a later review of
-# the PR's current head.
+# the PR's current head, in REVIEW_STATE (default COMMENTED).
 add_review() {
-    python3 - "$STORE/reviews-json-$1" "$(cat "$STORE/head-$1")" "${@:2}" <<'PY'
+    python3 - "$STORE/reviews-json-$1" "$(cat "$STORE/head-$1")" "${REVIEW_STATE:-COMMENTED}" \
+        "${@:2}" <<'PY'
 import json, sys
-path, head, author, association, body = sys.argv[1:]
+path, head, state, author, association, body = sys.argv[1:]
 rows = json.load(open(path))
 rows.append({"user": {"login": author, "type": "User"}, "author_association": association,
-             "body": body, "commit_id": head, "state": "COMMENTED",
+             "body": body, "commit_id": head, "state": state,
              "submitted_at": "2026-10-19T00:00:00Z"})
 json.dump(rows, open(path, "w"))
 PY
@@ -744,6 +746,7 @@ guard_arm "the fleet's review" jakildev OWNER "a smoke note" 0 0
 guard_arm "a collaborator's review" teammate COLLABORATOR "lgtm" 5 0
 guard_arm "an outside account's review" stranger NONE "$(cat "$BODIES/approve")" 5 5
 guard_arm "the fleet's review with no body" jakildev OWNER "" 5 0
+REVIEW_STATE=DISMISSED guard_arm "the fleet's dismissed review" jakildev OWNER "$(cat "$BODIES/approve")" 5 5
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

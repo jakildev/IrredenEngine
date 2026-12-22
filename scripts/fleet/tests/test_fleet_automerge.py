@@ -787,6 +787,16 @@ class LaneAccounts(AutomergeCase):
                               "submittedAt": "2026-10-20T11:30:00Z"}])
         self.assert_refused("no review on the current head by a lane account")
 
+    def test_a_dismissed_review_is_not_provenance(self):
+        dismissed = {"author": {"login": "jakildev"}, "body": "approve",
+                     "commit": {"oid": HEAD_A}, "state": "DISMISSED",
+                     "submittedAt": "2026-10-20T11:30:00Z"}
+        for rollup in (GREEN, GREEN + [REREVIEW_GREEN]):
+            with self.subTest(checks=len(rollup)):
+                self.gh_log.write_text("")
+                self.mutate(reviews=[dismissed], rollup=rollup)
+                self.assert_refused("no review on the current head by a lane account")
+
 
 class SmokeDebt(AutomergeCase):
     """Smoke debt rides onto the merged PR unless the conf says the lane waits."""
