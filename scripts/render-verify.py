@@ -1334,6 +1334,27 @@ def _write_references(*, captured: list[Path], shot_labels: list[str],
             print(f"[render-verify] updated {dest}")
 
 
+def _print_result_rows(rows: list[dict[str, Any]], *, header: bool) -> bool:
+    if not rows:
+        return header
+    if not header:
+        print()
+        print(f"{'shot':40} {'result':8} {'match%':>8} {'max_d':>6} {'psnr':>8}")
+        print("-" * 76)
+        header = True
+    for row in rows:
+        verdict = _row_verdict(row)
+        result = row.get("result")
+        if row["kind"] in ("frame", "crop") and result and "match_pct" in result:
+            print(f"{row['label']:40} {verdict:8} {result['match_pct']:>8} "
+                  f"{result['max_delta']:>6} {result['psnr_db']:>8}")
+        else:
+            reason = row.get("reason") or (result.get("reason") if result else "") or ""
+            print(f"{row['label']:40} {verdict:8} {reason}")
+    sys.stdout.flush()
+    return header
+
+
 def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 backend: str, target: str, demo_dir: Path) -> dict[str, Any]:
     """Build, capture, and gate one target; return its tally.
@@ -1372,6 +1393,17 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # reference subset (e.g. canvas_stress `--only compare`). Empty for a
     # single-pass manifest, so the default path is untouched.
     extra_runs = _parse_extra_runs(manifest)
+    selected_extra = getattr(args, "extra_run", None)
+    run_default = selected_extra is None
+    if selected_extra is not None:
+        matches = [run for run in extra_runs if run["name"] == selected_extra]
+        if not matches:
+            available = ", ".join(run["name"] for run in extra_runs) or "(none)"
+            raise SystemExit(
+                f"unknown --extra-run '{selected_extra}'; available extra runs: "
+                f"{available}"
+            )
+        extra_runs = matches
     # Only --all consults the scope, but a malformed one fails every run.
     _parse_sweep_backends(manifest)
     screenshot_subdir = manifest.get("screenshot_subdir", "save_files/screenshots")
@@ -1392,8 +1424,9 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         f"[render-verify] target={target} demo={demo_name} "
         f"backend={backend} warmup={warmup}"
     )
-    print(f"[render-verify] {len(shot_labels)} shots: {', '.join(shot_labels)}")
-    if default_demo_args:
+    if run_default:
+        print(f"[render-verify] {len(shot_labels)} shots: {', '.join(shot_labels)}")
+    if run_default and default_demo_args:
         print(f"[render-verify] default pass demo args: "
               f"{' '.join(default_demo_args)}")
 
@@ -1445,18 +1478,24 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # Complete screenshots do not prove normal shutdown: a watchdog kill or
     # teardown crash must still block a passing verdict and reference updates.
     crashes: list[tuple[int, str]] = []
-    main_outcome = _capture_pass(
-        worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
-        warmup=warmup, timeout=args.timeout, demo_args=default_demo_args,
-        pass_label="default", capture_dir=capture_dir)
-    if main_outcome is not None and main_outcome[2] == verify_common.NO_DISPLAY:
-        verify_common.report_no_display("[render-verify] ")
-        return tally(verify_common.EXIT_ENV_FAIL)
-    main_row = _outcome_row("default", main_outcome, args.timeout)
-    main_closed = main_row is not None and main_row["kind"] == "host-closed"
-    if main_outcome is not None and main_row is None:
-        crashes.append(main_outcome[:2])
-    captured = None if main_row is not None else _collect_shots(shots_dir, len(shot_labels))
+    main_outcome = None
+    main_row = None
+    main_closed = False
+    captured = None
+    if run_default:
+        main_outcome = _capture_pass(
+            worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
+            warmup=warmup, timeout=args.timeout, demo_args=default_demo_args,
+            pass_label="default", capture_dir=capture_dir)
+        if main_outcome is not None and main_outcome[2] == verify_common.NO_DISPLAY:
+            verify_common.report_no_display("[render-verify] ")
+            return tally(verify_common.EXIT_ENV_FAIL)
+        main_row = _outcome_row("default", main_outcome, args.timeout)
+        main_closed = main_row is not None and main_row["kind"] == "host-closed"
+        if main_outcome is not None and main_row is None:
+            crashes.append(main_outcome[:2])
+        captured = (None if main_row is not None
+                    else _collect_shots(shots_dir, len(shot_labels)))
 
     if args.update_references:
         if main_outcome is not None and not main_closed:
@@ -1524,7 +1563,9 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # An all-structural-only manifest (a pure analytic oracle) is backend-
     # agnostic and commits no reference PNGs, so the missing-reference guard
     # must not fire for it.
-    has_pixel_diff_shot = any(label not in structural_only for label in shot_labels)
+    has_pixel_diff_shot = run_default and any(
+        label not in structural_only for label in shot_labels
+    )
     if has_pixel_diff_shot and (
         not ref_dir.exists() or not any(ref_dir.glob("*.png"))
     ):
@@ -1535,16 +1576,21 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         )
         return tally(2)
 
-    rows = [main_row] if main_row is not None else evaluate_shots(
-        captured=captured,
-        shot_labels=shot_labels,
-        ref_dir=ref_dir,
-        diff_dir=diff_dir,
-        thresholds=thresholds,
-        crops=crops_block,
-        structural=structural_block,
-        structural_only=structural_only,
-    )
+    rows: list[dict[str, Any]] = []
+    header_printed = False
+    if run_default:
+        default_rows = [main_row] if main_row is not None else evaluate_shots(
+            captured=captured,
+            shot_labels=shot_labels,
+            ref_dir=ref_dir,
+            diff_dir=diff_dir,
+            thresholds=thresholds,
+            crops=crops_block,
+            structural=structural_block,
+            structural_only=structural_only,
+        )
+        rows.extend(default_rows)
+        header_printed = _print_result_rows(default_rows, header=header_printed)
 
     # ── Extra passes ──────────────────────────────────────────────────────
     # Each is a separate capture with its own demo args (e.g. `--only compare`)
@@ -1560,10 +1606,12 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         if "expected_exit" in extra:
             print(f"[render-verify] extra run '{extra['name']}' (expects exit "
                   f"{extra['expected_exit']}): {' '.join(extra['demo_args'])}")
-            rows.append(_expected_exit_row(
+            extra_rows = [_expected_exit_row(
                 worktree=worktree, target=target, build_dir=build_dir,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
-                timeout=args.timeout, extra=extra))
+                timeout=args.timeout, extra=extra)]
+            rows.extend(extra_rows)
+            header_printed = _print_result_rows(extra_rows, header=header_printed)
             continue
         gated = extra["shots"]
         pixel_shots = [s for s in gated if s not in extra["structural_only"]]
@@ -1574,10 +1622,15 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             print(f"[render-verify] extra run '{extra['name']}' skipped — no "
                   f"{backend} references for {', '.join(pixel_shots)} yet "
                   f"(bless with --update-references on this host).")
-            for s in pixel_shots:
-                rows.append({"label": f"{extra['name']}:{s}", "kind": "skip",
-                             "pass": True,
-                             "reason": f"no {backend} reference yet"})
+            extra_rows = [
+                {"label": f"{extra['name']}:{s}", "kind": "skip", "pass": True,
+                 "reason": f"no {backend} reference yet"}
+                for s in pixel_shots
+            ]
+            rows.extend(extra_rows)
+            header_printed = _print_result_rows(extra_rows, header=header_printed)
+            if selected_extra is not None:
+                return tally(2, skipped=len(extra_rows), rows=rows)
             continue
         print(f"[render-verify] extra run '{extra['name']}': "
               f"{' '.join(extra['demo_args'])}")
@@ -1589,6 +1642,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         extra_row = _outcome_row(extra["name"], outcome, args.timeout)
         if extra_row is not None:
             rows.append(extra_row)
+            header_printed = _print_result_rows([extra_row], header=header_printed)
             continue
         if outcome is not None:
             crashes.append(outcome[:2])
@@ -1612,27 +1666,15 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         for r in extra_rows:
             r["label"] = f"{extra['name']}:{r['label']}"
         rows.extend(extra_rows)
+        header_printed = _print_result_rows(extra_rows, header=header_printed)
 
     # ── Report ────────────────────────────────────────────────────────────
-    print()
-    print(f"{'shot':40} {'result':8} {'match%':>8} {'max_d':>6} {'psnr':>8}")
-    print("-" * 76)
     failures: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     host_closed: list[dict[str, Any]] = []
     timed_out: list[dict[str, Any]] = []
     lock_failed: list[dict[str, Any]] = []
     for row in rows:
-        verdict = _row_verdict(row)
-        result = row.get("result")
-        if row["kind"] in ("frame", "crop") and result and "match_pct" in result:
-            print(f"{row['label']:40} {verdict:8} {result['match_pct']:>8} "
-                  f"{result['max_delta']:>6} {result['psnr_db']:>8}")
-        else:
-            # SKIP / MISSING / not-captured rows and structural gates have no
-            # pixel-diff numbers — show the reason in the wide column.
-            reason = row.get("reason") or (result.get("reason") if result else "") or ""
-            print(f"{row['label']:40} {verdict:8} {reason}")
         if row["kind"] == "skip":
             skipped.append(row)
         elif row["kind"] == "host-closed":
@@ -1783,6 +1825,9 @@ def main(argv: list[str] | None = None) -> int:
                          "falling back to the name inferred from the target by "
                          "stripping 'IR' and snake_casing, so IRShapeDebug → "
                          "shape_debug. Override when neither holds).")
+    ap.add_argument("--extra-run", default=None, metavar="NAME",
+                    help="Run exactly one named manifest extra_runs pass for a "
+                         "single target; skips the default and sibling passes.")
     ap.add_argument("--build-dir", default=None,
                     help="CMake build dir (default: <repo>/build).")
     ap.add_argument("--warmup", type=int, default=None,
@@ -1818,6 +1863,22 @@ def main(argv: list[str] | None = None) -> int:
                          "occlusion cull renders bit-identical to the cull-off "
                          "baseline (#1294 child 3/3).")
     args = ap.parse_args(argv)
+
+    if args.extra_run is not None:
+        incompatible = []
+        for enabled, option in (
+            (args.all, "--all"),
+            (bool(args.demo_arg), "--demo-arg"),
+            (args.update_references, "--update-references"),
+            (args.record_control, "--record-control"),
+            (args.against_control, "--against-control"),
+        ):
+            if enabled:
+                incompatible.append(option)
+        if incompatible:
+            raise SystemExit(
+                f"--extra-run cannot be combined with {', '.join(incompatible)}"
+            )
 
     if args.all and args.demo:
         raise SystemExit(

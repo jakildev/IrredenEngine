@@ -239,8 +239,9 @@ Bash calls until the next fresh launch), add `--repo jakildev/irreden` to `gh` c
 
 6. **Work it.** Read every `CLAUDE.md` on the path to the files you touch.
 
-7. **Build and run** per [AUTHOR-PIPELINE.md](../../docs/agents/AUTHOR-PIPELINE.md)
-   § "Build and run". Re-touch the heartbeat first.
+7. **Build and run** per [AUTHOR-PIPELINE.md](../../docs/agents/AUTHOR-PIPELINE.md) § "Build and run";
+   long work follows [FLEET-RUNTIME.md § "Long-running jobs"](../../docs/agents/FLEET-RUNTIME.md#long-running-jobs).
+   Re-touch the heartbeat first.
 
 8. **Escalate when the task outgrows the iteration.**
    (a) *Re-tag one class up* (`fleet:sonnet` → `fleet:opus` → `fleet:fable`) when a
@@ -275,10 +276,8 @@ Bash calls until the next fresh launch), add `--repo jakildev/irreden` to `gh` c
    output". Sonnet: if `render-debug-loop` surfaces something subtler than a known
    symptom or a fix touching core render code, stop and escalate per 8a.
 
-10. **Optimize before commit** per AUTHOR-PIPELINE.md § "Optimize before commit" —
-    opus+: almost always (skip for pure docs / mechanical refactors); sonnet: only when
-    the change touches a system tick, render stage, shader, audio/video, or math hot
-    path. `commit-and-push` runs `simplify`; don't invoke it separately.
+10. **Optimize before commit** per [AUTHOR-PIPELINE.md](../../docs/agents/AUTHOR-PIPELINE.md)
+    § "Optimize before commit"; its class rules apply, and `commit-and-push` runs `simplify`.
 
 11. **Finalize** per AUTHOR-PIPELINE.md § "Finalize the PR": `commit-and-push` → remove
     `fleet:wip` → `fleet-claim release` (game: `--repo jakildev/irreden` on `gh`,

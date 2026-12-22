@@ -67,6 +67,12 @@ one reference set, three passes).
 
 ## Running
 
+Long runs use `fleet-jobs start render-verify -- --target IRShapeDebug` and a
+terminal [wait](../../../docs/agents/FLEET-RUNTIME.md#long-running-jobs).
+Re-run exactly one manifest `extra_runs` pass with `--extra-run <name>`; it
+skips the default and sibling passes and supports screenshots and expected
+exits. For a short foreground check:
+
 ```
 python3 scripts/render-verify.py --target IRShapeDebug
 ```

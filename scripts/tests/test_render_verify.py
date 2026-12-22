@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -874,7 +875,7 @@ class HostClosedRetry(unittest.TestCase):
         path = self.demo_dir / "test" / "references" / "manifest.json"
         path.write_text(json.dumps({**self.manifest, **extra}))
 
-    def _run(self, attempts, update_references=False):
+    def _run(self, attempts, update_references=False, extra_run=None):
         """Run ``_verify_one`` with each fleet-run call taking the next
         ``(rc, output, colour)`` of ``attempts``; returns (tally, stdout, stderr)."""
         script = list(attempts)
@@ -890,7 +891,8 @@ class HostClosedRetry(unittest.TestCase):
 
         args = _rv.argparse.Namespace(
             no_build=True, warmup=None, timeout=60, demo_arg=[],
-            update_references=update_references, force=True)
+            update_references=update_references, force=True,
+            extra_run=extra_run)
         out, err = io.StringIO(), io.StringIO()
         with patch.object(_rv, "_run_pass_process", side_effect=fake_pass), \
                 patch.object(_rv.verify_common, "find_exe", return_value=self.exe), \
@@ -1019,6 +1021,26 @@ class HostClosedRetry(unittest.TestCase):
         _write(self.refs / "b.png", 16, 16, lambda x, y: BLACK)
         self._manifest(extra_runs=[{"name": "compare", "demo_args": ["--only", "compare"],
                                     "shots": ["b"]}])
+
+    def test_named_screenshot_pass_skips_default_and_siblings(self):
+        _write(self.refs / "b.png", 16, 16, lambda x, y: BLACK)
+        _write(self.refs / "c.png", 16, 16, lambda x, y: BLACK)
+        self._manifest(extra_runs=[
+            {"name": "compare", "demo_args": ["--only", "compare"], "shots": ["b"]},
+            {"name": "sibling", "demo_args": ["--only", "sibling"], "shots": ["c"]},
+        ])
+        tally, _, _ = self._run(
+            [(0, self.CLEAN_OUT, BLACK)], extra_run="sibling")
+        self.assertEqual([row["label"] for row in tally["rows"]], ["sibling:c"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][-2:], ["--only", "sibling"])
+
+    def test_unknown_named_pass_fails_before_launch_and_lists_choices(self):
+        self._extra_manifest()
+        with self.assertRaisesRegex(
+                SystemExit, "unknown --extra-run 'missing'.*compare"):
+            self._run([], extra_run="missing")
+        self.assertEqual(self.calls, [])
 
     def test_extra_pass_shares_the_one_retry_cap(self):
         self._extra_manifest()
@@ -1177,6 +1199,15 @@ class ExpectedExitPass(unittest.TestCase):
         self.assertRegex(out, r"conflict\s+PASS\s+exit 2, expected exit 2")
         self.assertNotIn("crashed at shutdown", err)
 
+    def test_named_expected_exit_pass_skips_default(self):
+        self._conflict_manifest()
+        (self.refs / "a.png").unlink()
+        tally, _, _ = self._run(
+            [(1, self.EXIT_2, None)], extra_run="conflict")
+        self.assertEqual([row["label"] for row in tally["rows"]], ["conflict"])
+        self.assertEqual((tally["rc"], tally["checked"], len(self.calls)), (0, 1, 1))
+        self.assertEqual(self.calls[0][-4:], ["--auto-screenshot", "10", "--a", "--b"])
+
     def test_mutated_exit_fails(self):
         self._conflict_manifest()
         tally, out, err = self._run([
@@ -1291,6 +1322,102 @@ class ExpectedExitPass(unittest.TestCase):
                                   update_references=True)
         self.assertEqual(tally["rc"], 1)
         self.assertIn("expected-failure pass 'conflict' did not hold", err)
+
+
+_STREAMING_CHILD = r"""
+import argparse
+import importlib.machinery
+import importlib.util
+import shutil
+import sys
+import time
+from pathlib import Path
+
+scripts, root, marker, frame = map(Path, sys.argv[1:])
+sys.path.insert(0, str(scripts))
+loader = importlib.machinery.SourceFileLoader(
+    "streaming_render_verify", str(scripts / "render-verify.py"))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+rv = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = rv
+loader.exec_module(rv)
+demo_dir = root / "creations" / "demos" / "fake"
+exe = root / "build" / "fake" / "IRFake"
+
+def capture_pass(*, shots_dir, pass_label, **_kwargs):
+    if pass_label == "default":
+        shots_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(frame, shots_dir / "screenshot_000000.png")
+        return None
+    marker.write_text("started")
+    while True:
+        time.sleep(1)
+
+rv._capture_pass = capture_pass
+rv.verify_common.find_exe = lambda *_args: exe
+rv.verify_common.display_preflight = lambda _prefix: None
+args = argparse.Namespace(no_build=True, warmup=None, timeout=60, demo_arg=[],
+                          update_references=False, force=True, extra_run=None)
+rv._verify_one(args=args, worktree=root, build_dir=root / "build",
+               backend="linux-debug", target="IRFake", demo_dir=demo_dir)
+"""
+
+
+class StreamingRows(unittest.TestCase):
+    def test_result_row_printer_emits_one_header(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            header = _rv._print_result_rows(
+                [{"label": "first", "kind": "exit", "pass": True,
+                  "reason": "expected exit"}], header=False)
+            _rv._print_result_rows(
+                [{"label": "second", "kind": "skip", "pass": True,
+                  "reason": "pending"}], header=header)
+        self.assertEqual(out.getvalue().count("shot"), 1)
+        self.assertRegex(out.getvalue(), r"(?m)^first\s+PASS")
+        self.assertRegex(out.getvalue(), r"(?m)^second\s+SKIP")
+
+    def test_completed_pass_row_survives_interruption_of_next_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            refs = root / "creations" / "demos" / "fake" / "test" / "references"
+            backend_refs = refs / "linux-debug"
+            backend_refs.mkdir(parents=True)
+            frame = root / "frame.png"
+            _write(frame, 16, 16, lambda x, y: BLACK)
+            shutil.copy2(frame, backend_refs / "a.png")
+            shutil.copy2(frame, backend_refs / "b.png")
+            (refs / "manifest.json").write_text(json.dumps({
+                "target": "IRFake",
+                "shots": ["a"],
+                "extra_runs": [
+                    {"name": "slow", "demo_args": ["--slow"], "shots": ["b"]},
+                ],
+            }))
+            exe = root / "build" / "fake" / "IRFake"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            marker = root / "slow.started"
+            log_path = root / "verify.log"
+            with log_path.open("w") as log:
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", _STREAMING_CHILD, str(_SCRIPTS),
+                     str(root), str(marker), str(frame)],
+                    stdout=log, stderr=subprocess.STDOUT,
+                )
+                deadline = time.monotonic() + 15
+                while not marker.exists() and proc.poll() is None \
+                        and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                try:
+                    self.assertTrue(marker.exists(), log_path.read_text())
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    proc.wait(timeout=10)
+            output = log_path.read_text()
+            self.assertRegex(output, r"(?m)^a\s+PASS")
+            self.assertNotRegex(output, r"(?m)^slow:b\s+")
 
 
 class PassBackstopBound(unittest.TestCase):
@@ -1631,6 +1758,13 @@ class ExtraPassSkipPredicate(unittest.TestCase):
         self.assertRegex(out, r"gated:g\s+SKIP")
         self.assertEqual(tally["rc"], 0)
 
+    def test_selected_pass_without_reference_fails_before_capture(self):
+        self._extra_pass_manifest(structural=False)
+        tally, out, _ = self._run([], extra_run="gated")
+        self.assertEqual(self.calls, [])
+        self.assertIn("extra run 'gated' skipped", out)
+        self.assertEqual((tally["rc"], tally["skipped"]), (2, 1))
+
 
 class SweepSummary(unittest.TestCase):
     def _summary(self, results):
@@ -1738,6 +1872,21 @@ class ParseSweepBackends(unittest.TestCase):
         self.assertFalse(_rv._sweep_excludes(manifest, "macos-debug"))
         self.assertFalse(_rv._sweep_excludes(manifest, "freebsd-debug"))
         self.assertFalse(_rv._sweep_excludes({}, "windows-debug"))
+
+
+class ExtraRunCli(unittest.TestCase):
+    def test_incompatible_options_fail_before_worktree_detection(self):
+        cases = (
+            ["--all"],
+            ["--demo-arg=--fixture"],
+            ["--update-references"],
+            ["--record-control"],
+            ["--against-control"],
+        )
+        for option in cases:
+            with self.subTest(option=option), self.assertRaisesRegex(
+                    SystemExit, "--extra-run cannot be combined"):
+                _rv.main(["--extra-run", "compare", *option])
 
 
 class SweepScope(unittest.TestCase):
