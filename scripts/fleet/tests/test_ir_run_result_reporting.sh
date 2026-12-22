@@ -159,6 +159,20 @@ assert_contains "$OUT" "RESULT=CLEAN exe=clean-exit exit=0" "CLEAN verdict line"
 assert_contains "$OUT" "ir-run: run clock started" \
     "a no-acquire launch emits the run-clock marker"
 
+SLOW_SHIM="$FAKE_BUILD/slow-shim.sh"
+printf '[[ "$0" == ir-run-launch ]] && sleep 1.5\n' > "$SLOW_SHIM"
+echo "unlocked slow launch with the host-closed check:"
+export BASH_ENV="$SLOW_SHIM"
+run_ir --timeout 10 clean-exit
+unset BASH_ENV
+assert_eq "$RC" "0" "slow unlocked launch propagates rc 0"
+assert_contains "$OUT" "RESULT=CLEAN exe=clean-exit exit=0" \
+    "slow unlocked launch reports CLEAN"
+assert_absent "$OUT" "queued on the" \
+    "slow unlocked launch does not report lock contention"
+assert_absent "$OUT" "unbound variable" \
+    "slow unlocked launch does not read an unset lock bound"
+
 echo "guarded benchmark result:"
 run_ir clean-exit --auto-profile 1
 assert_eq "$RC" "0" "guarded auto-profile exits cleanly"
