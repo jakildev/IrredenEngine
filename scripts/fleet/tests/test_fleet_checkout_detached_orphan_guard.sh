@@ -35,7 +35,9 @@ mkdir -p "$BIN"
 cat >"$BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 # Minimal `gh` stub: models `gh pr view <N> [--repo <slug>] --json <field>
-# -q .<field>` for headRefName and baseRefName, and nothing else. Unmodelled commands, flags and field selections
+# -q .<field>` for headRefName, baseRefName and isCrossRepository, and nothing
+# else. FAKE_CROSS_REPOSITORY=unreadable fails that read the way a refused
+# query does. Unmodelled commands, flags and field selections
 # exit 1 with a message on stderr, mirroring how the real binary rejects them,
 # so a wrapper edit that starts passing something gh would refuse fails here
 # instead of being silently certified.
@@ -56,6 +58,10 @@ done
 case "$json" in
     headRefName) fake="${FAKE_HEAD_REF:-feature-b}" ;;
     baseRefName) fake="${FAKE_BASE_REF-master}" ;;
+    isCrossRepository)
+        fake="${FAKE_CROSS_REPOSITORY-false}"
+        [[ "$fake" != unreadable ]] || { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
+        ;;
     *) echo "unmodelled --json '$json'" >&2; exit 1 ;;
 esac
 [[ "$jq_expr" == ".$json" ]] || { echo "unmodelled -q '$jq_expr'" >&2; exit 1; }
@@ -74,6 +80,10 @@ rc=$( "$BIN/gh" pr view 7 --json baseRefName -q .baseRefName >/dev/null 2>&1; ec
 assert_eq "$rc" "0" "stub answers the base-ref call the wrapper makes"
 rc=$( "$BIN/gh" pr view 7 --json baseRefName -q .headRefName >/dev/null 2>&1; echo "$?" )
 assert_eq "$rc" "1" "stub rejects a field/expression mismatch"
+assert_eq "$("$BIN/gh" pr view 7 --json isCrossRepository -q .isCrossRepository 2>/dev/null)" "false" \
+    "stub answers the fork read the wrapper makes, same-repository by default"
+rc=$( FAKE_CROSS_REPOSITORY=unreadable "$BIN/gh" pr view 7 --json isCrossRepository -q .isCrossRepository >/dev/null 2>&1; echo "$?" )
+assert_eq "$rc" "1" "stub can fail the fork read"
 
 # ----------------------------------------------------------------------
 # Sandbox: bare origin + a worktree-shaped clone with branches A and B.
@@ -231,5 +241,46 @@ assert_eq "$(wc -l < "$WT/.git/fleet-amend-ref" | tr -d ' ')" "2" \
     "sentinel keeps the two-line shape"
 assert_contains "$(cat "$TMPROOT/err")" "could not record the PR base ref" \
     "the fallback is announced rather than silent"
+
+# ----------------------------------------------------------------------
+# Fork gate. `fork-probe` exists in origin with no remote-tracking ref here,
+# so the ref appearing is the evidence that the wrapper fetched.
+# ----------------------------------------------------------------------
+git -C "$WT" push -q origin HEAD:refs/heads/fork-probe
+git -C "$WT" update-ref -d refs/remotes/origin/fork-probe
+probe_fetched() { git -C "$WT" rev-parse --verify -q refs/remotes/origin/fork-probe >/dev/null; }
+# fork_detach <isCrossRepository answer> → exit code; stderr in $TMPROOT/err.
+fork_detach() {
+    ( cd "$WT" && PATH="$BIN:$PATH" FAKE_HEAD_REF=fork-probe FAKE_CROSS_REPOSITORY="$1" \
+        "$WRAPPER" 48 >/dev/null 2>"$TMPROOT/err"; echo "$?" )
+}
+head_before=$(git -C "$WT" rev-parse HEAD)
+sentinel_before=$(cat "$WT/.git/fleet-amend-ref")
+
+echo "fork gate: a pull request from a fork is refused before anything is fetched"
+rc=$(fork_detach true)
+assert_eq "$rc" "1" "a fork's pull request is refused"
+assert_contains "$(cat "$TMPROOT/err")" "head branch in a fork" "the refusal says why"
+assert_contains "$(cat "$TMPROOT/err")" "push its commits to a branch in the repository" \
+    "the refusal names how to hand the work to the fleet"
+assert_eq "$(git -C "$WT" rev-parse HEAD)" "$head_before" "HEAD is unmoved by the fork refusal"
+assert_eq "$(cat "$WT/.git/fleet-amend-ref")" "$sentinel_before" "the amend sentinel is untouched"
+if probe_fetched; then bad "nothing is fetched for a fork"; else ok "nothing is fetched for a fork"; fi
+
+echo "fork gate: an answer that is not a plain false refuses too"
+for answer in unreadable "" null True; do
+    rc=$(fork_detach "$answer")
+    assert_eq "$rc" "1" "refuses on the answer '${answer}'"
+    assert_contains "$(cat "$TMPROOT/err")" "could not read whether PR #48 comes from a fork" \
+        "says the fork reading failed on '${answer}'"
+    assert_eq "$(git -C "$WT" rev-parse HEAD)" "$head_before" "HEAD is unmoved on '${answer}'"
+    if probe_fetched; then bad "nothing is fetched on '${answer}'"; else ok "nothing is fetched on '${answer}'"; fi
+done
+
+echo "fork gate control: the same pull request from the repository itself checks out"
+rc=$(fork_detach false)
+assert_eq "$rc" "0" "a same-repository answer proceeds"
+if probe_fetched; then ok "the probe branch is fetched once the gate passes"; else bad "the probe branch is fetched once the gate passes"; fi
+assert_eq "$(sed -n '1p' "$WT/.git/fleet-amend-ref")" "fork-probe" "sentinel names the probe head ref"
 
 summarize "fleet-pr-checkout-detached orphan-guard tests (#2734)"

@@ -65,7 +65,7 @@ query($owner:String!,$name:String!,$label:String!,$issueAfter:String,$prAfter:St
     }
     pullRequests(first:50,after:$prAfter,states:OPEN,labels:[$label],
                  orderBy:{field:CREATED_AT,direction:ASC}) {
-      nodes { number body createdAt lastEditedAt baseRefName headRefOid
+      nodes { number body createdAt lastEditedAt baseRefName headRefOid isCrossRepository
         labels(first:100){nodes{name}}
         timelineItems(last:100,itemTypes:[LABELED_EVENT]) { nodes {
           ... on LabeledEvent { createdAt label { name } }
@@ -88,6 +88,10 @@ class Candidate:
     label_applied_at: str
     labels: tuple[str, ...]
     base_ref: str | None = None
+    # A pull request whose head branch is in a fork. `refs/pull/<N>/head`
+    # serves a fork's commits like any other, and a capture builds and runs
+    # what it fetches.
+    from_fork: bool = False
 
 
 def gh(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -136,6 +140,8 @@ def fetch_candidates(repo: str) -> list[Candidate]:
                     max(events),
                     tuple(label["name"] for label in node["labels"]["nodes"]),
                     node.get("baseRefName"),
+                    # Anything but a plain false reads as a fork.
+                    kind == "pr" and node.get("isCrossRepository") is not False,
                 )
                 candidates_by_key[(kind, candidate.number)] = candidate
         issue_page = repository["issues"]["pageInfo"]
@@ -190,6 +196,11 @@ class AdmissionLock:
 
 def trusted_ref(candidate: Candidate, checkout_ref: str, repo: str) -> str:
     if candidate.kind == "pr":
+        if candidate.from_fork:
+            raise RequestError(
+                "declaring PR has its head branch in a fork, and a fork's code is never captured"
+            )
+
         def declaring_base(_number: int) -> str:
             if not candidate.base_ref:
                 raise RequestError("declaring PR has no resolved base branch")
@@ -209,6 +220,11 @@ def trusted_ref(candidate: Candidate, checkout_ref: str, repo: str) -> str:
             or pull.get("base", {}).get("repo", {}).get("full_name") != repo
         ):
             raise RequestError(f"declared PR {pr_number} is not an open engine PR")
+        if ((pull.get("head") or {}).get("repo") or {}).get("full_name") != repo:
+            raise RequestError(
+                f"declared PR {pr_number} has its head branch in a fork, "
+                "and a fork's code is never captured"
+            )
         return pull["base"]["ref"]
 
     return validate_ref_selector(

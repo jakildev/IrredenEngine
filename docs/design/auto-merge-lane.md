@@ -53,7 +53,9 @@ narrower classes are the ways to keep one for a human click.
    (`author_block_reason`). The repository is public: a pull request from any
    other account, or from a fork, is never the lane's, whatever its labels.
    The lane accounts are `FLEET_AUTOMERGE_AUTHORS`, else the repository's
-   owner; logins compare case-insensitively.
+   owner; logins compare case-insensitively. Every other lane leaves a
+   fork's pull request alone too
+   ([`fleet-tooling-contracts.md` § Pull requests from forks](fleet-tooling-contracts.md#pull-requests-from-forks)).
 3. The canonical label predicate (`label_block_reason`): `fleet:approved`
    present; refuses every `human:*` label (`human:hold` included), every
    `fleet:design-*`, every live `fleet:claim-*` / `fleet:amending-*` /
