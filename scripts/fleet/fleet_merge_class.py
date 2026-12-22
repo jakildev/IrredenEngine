@@ -31,9 +31,10 @@ issue; it exists for the checked-in fixture and never grants a merge.
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 ALL_CLASS = "all"
-KNOWN_CLASSES = ("rebless", "docs", ALL_CLASS)
+KNOWN_CLASSES = ("rebless", "docs", "ratchet", ALL_CLASS)
 KNOWN_REPOS = ("engine", "game")
 DEFAULT_REPOS = frozenset({"engine"})
 REQUIRED_LABEL = "fleet:approved"
@@ -57,6 +58,22 @@ _INSTRUCTION_BASENAMES = ("CLAUDE.md", "AGENTS.md")
 _TWO_SEGMENT_AREAS = ("engine", "creations", "docs", "scripts")
 MAX_AREAS = 4
 
+
+def _ratchet_paths():
+    """Load the canonical registry only when path classification needs it.
+
+    Most Fleet readers install this module's pure label/config helpers without
+    the engine source tree. Ratchet classification runs from that tree, where
+    the canonical registry is available one directory above this module.
+    """
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import ratchet_registry
+
+    return ratchet_registry.BY_PATH
+
+
 # Exact labels that refuse a grant. The first group mirrors
 # fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS, the second
 # fleet-rebase::SKIP_LABEL_RE, the third the lane's own holds; the drift test
@@ -74,8 +91,14 @@ BLOCKING_EXACT = frozenset({
 })
 # Prefixes that refuse a grant: every human-owned label (human:hold included),
 # every design state, and every live claim lane.
-BLOCKING_PREFIXES = ("human:", "fleet:design-", "fleet:claim-", "fleet:amending-",
-                     "fleet:resolving-", "fleet:reviewing-")
+BLOCKING_PREFIXES = (
+    "human:",
+    "fleet:design-",
+    "fleet:claim-",
+    "fleet:amending-",
+    "fleet:resolving-",
+    "fleet:reviewing-",
+)
 
 
 def rereview_state(workflow_name, status, conclusion):
@@ -93,8 +116,7 @@ def rereview_state(workflow_name, status, conclusion):
         return None
     if str(status or "").lower() != "completed":
         return "pending"
-    return {"success": "kept", "skipped": "skipped"}.get(
-        str(conclusion or "").lower(), "unsettled")
+    return {"success": "kept", "skipped": "skipped"}.get(str(conclusion or "").lower(), "unsettled")
 
 
 def rereview_holds(state):
@@ -117,7 +139,7 @@ def is_rebless_path(path):
     m = _REFERENCES_RE.search(path)
     if not m:
         return False
-    return not any(seg in ("test", "tests") for seg in path[:m.start()].split("/"))
+    return not any(seg in ("test", "tests") for seg in path[: m.start()].split("/"))
 
 
 def is_docs_path(path):
@@ -130,7 +152,7 @@ def is_docs_path(path):
 
 @dataclass(frozen=True)
 class Verdict:
-    kind: str                 # auto:rebless | auto:docs | auto:mixed | auto:all | human
+    kind: str  # auto:rebless | auto:docs | auto:ratchet | auto:mixed | auto:all | human
     reason: str
     classes: frozenset = field(default_factory=frozenset)  # the classes the set draws on
 
@@ -141,14 +163,16 @@ class Verdict:
 
 def classify_paths(paths):
     """The narrowest path class that holds a complete changed-file set. `all`
-    holds any path, so one path outside rebless and docs makes the set
+    holds any path, so one path outside rebless, docs, and ratchet makes the set
     `auto:all`; an empty set belongs to no class."""
     paths = list(paths)
     if not paths:
         return Verdict("human", "no changed files")
     used = set()
     for path in paths:
-        if is_rebless_path(path):
+        if path in _ratchet_paths():
+            used.add("ratchet")
+        elif is_rebless_path(path):
             used.add("rebless")
         elif is_docs_path(path):
             used.add("docs")
@@ -156,12 +180,22 @@ def classify_paths(paths):
             return Verdict("auto:all", f"{path} is outside the rebless and docs classes",
                            frozenset({ALL_CLASS}))
     if used == {"rebless"}:
-        return Verdict("auto:rebless", f"{len(paths)} reference/screenshot file(s)",
-                       frozenset(used))
+        return Verdict(
+            "auto:rebless", f"{len(paths)} reference/screenshot file(s)", frozenset(used)
+        )
     if used == {"docs"}:
-        return Verdict("auto:docs", f"{len(paths)} markdown file(s) outside the instruction tiers",
-                       frozenset(used))
-    return Verdict("auto:mixed", f"{len(paths)} file(s) across rebless and docs", frozenset(used))
+        return Verdict(
+            "auto:docs",
+            f"{len(paths)} markdown file(s) outside the instruction tiers",
+            frozenset(used),
+        )
+    if used == {"ratchet"}:
+        return Verdict(
+            "auto:ratchet", f"{len(paths)} registered ratchet baseline file(s)", frozenset(used)
+        )
+    return Verdict(
+        "auto:mixed", f"{len(paths)} file(s) across {', '.join(sorted(used))}", frozenset(used)
+    )
 
 
 def grant(verdict, enabled):
@@ -319,8 +353,10 @@ def profile_class(paths):
         return "docs-agents" if any(p.startswith("docs/agents/") for p in paths) else "docs"
     if all(_PROFILE_TEST_RE.match(p) or p.endswith(".md") for p in paths):
         return "test"
-    if all(_PROFILE_TOOLING_RE.match(p) or _PROFILE_TEST_RE.match(p) or p.endswith(".md")
-           for p in paths):
+    if all(
+        _PROFILE_TOOLING_RE.match(p) or _PROFILE_TEST_RE.match(p) or p.endswith(".md")
+        for p in paths
+    ):
         return "fleet-tooling"
     return "code"
 

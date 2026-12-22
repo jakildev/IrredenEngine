@@ -239,8 +239,8 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
   MERGEABLE again. No lane touches it while the upstream is unapproved.
 - `human:re-review` — **human** pushed commits and wants a re-review;
   cleared by the verdict edge.
-- `human:hold` — **human**, on a PR: `fleet-automerge` never merges it;
-  never removed by an agent ([`auto-merge-lane.md`](../design/auto-merge-lane.md)).
+- `human:hold` — **human**: `fleet-automerge` never merges it; agents never remove it ([lane](../design/auto-merge-lane.md)).
+- `human:baseline-raise` — **repository owner**: permits baseline growth; agents never apply or remove it, and Fleet holds until `baseline-edits` is current.
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
 - `fleet:checks-red` — **reconcile R12** handed an approved master-based engine PR's own red head to

@@ -193,8 +193,17 @@ put(f"repos/{slug}/contents/.github/workflows?ref=master", [
 for name, text in spec["workflows"].items():
     put(f"repos/{slug}/contents/.github/workflows/{name}?ref=master",
         {"content": base64.b64encode(text.encode()).decode()})
+registry_oid = "1" * 40
+checker_oid = "2" * 40
+put(f"repos/{slug}/contents/scripts/ratchet_registry.py?ref=master", {"sha": registry_oid})
+put(f"repos/{slug}/contents/scripts/check_ratchet_baseline_edits.py?ref=master",
+    {"sha": checker_oid})
 for sha, runs in spec["runs"].items():
     put_list(f"repos/{slug}/actions/runs?head_sha={sha}&per_page=100", runs, "workflow_runs")
+    status = spec.get("statuses", {}).get(sha, {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:0;r:{registry_oid};c:{checker_oid}"})
+    put(f"repos/{slug}/commits/{sha}/status", {"statuses": [status]})
 default_ids = iter(range(80000, 90000))
 for name, value in spec.get("master", {}).items():
     runs = [{"id": next(default_ids), **(run if isinstance(run, dict) else {"conclusion": run})}
@@ -233,7 +242,8 @@ def run(i, name, conclusion, created="2026-01-02T00:00:00Z"):
 
 runs = {sha: [run(i, name, "success") for i, name in enumerate(gates)]
         for sha in ("aaaaaaaaa1010000000000000000000000000000",
-                    "aaaaaaaaa1060000000000000000000000000000")}
+                    "aaaaaaaaa1060000000000000000000000000000",
+                    "aaaaaaaaa4060000000000000000000000000000")}
 runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(1, "comment-refs.yml", "failure", "2026-01-01T00:00:00Z"),
     run(2, "comment-refs.yml", "success", "2026-01-02T00:00:00Z"),
@@ -241,7 +251,14 @@ runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(4, "no-plan-files.yml", "success")]
 spec = {"workflows": {**{name: unfiltered for name in gates},
                       "format-check.yml": filtered, "header-checks.yml": filtered},
-        "runs": runs}
+        "runs": runs,
+        "statuses": {
+            "aaaaaaaaa4060000000000000000000000000000": {
+                "context": "baseline-edits",
+                "state": "SUCCESS",
+                "description": f"b:{'9' * 40};l:0;r:{'1' * 40};c:{'2' * 40}",
+            }
+        }}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 PYEOF
@@ -262,7 +279,7 @@ mkdir -p "$TMP/bin"
 export FIXTURES_DIR="$TMP"
 cat > "$TMP/bin/gh" << 'PYEOF'
 #!/usr/bin/env python3
-import os, sys
+import json, os, re, sys
 
 FIXTURES = os.environ["FIXTURES_DIR"]
 args = sys.argv[1:]
@@ -301,6 +318,20 @@ if args[:1] == ["api"]:
     if os.path.isfile(f):
         with open(f, "r", encoding="utf-8") as fh:
             sys.stdout.write(fh.read())
+        sys.exit(0)
+    if re.fullmatch(r"repos_jakildev_IrredenEngine_commits_[0-9a-f]+_status", translated):
+        registry_oid, checker_oid = "1" * 40, "2" * 40
+        head = translated.removeprefix("repos_jakildev_IrredenEngine_commits_").removesuffix("_status")
+        prs_path = os.environ.get("GH_STUB_ENGINE_PRS") or os.path.join(FIXTURES, "engine-prs.json")
+        with open(prs_path, encoding="utf-8") as fh:
+            pr = next((row for row in json.load(fh) if row.get("headRefOid") == head), {})
+        base = "9" * 40 if pr.get("baseRefName", "master") != "master" else "master"
+        sys.stdout.write(json.dumps({"statuses": [{
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:{base};l:0;r:{registry_oid};c:{checker_oid}"}]}))
+        sys.exit(0)
+    if translated.startswith("repos_jakildev_IrredenEngine_git_ref_heads_"):
+        sys.stdout.write(json.dumps({"object": {"sha": "9" * 40}}))
         sys.exit(0)
     sys.stderr.write("gh: Not Found (HTTP 404)\n")
     sys.exit(1)
@@ -413,6 +444,50 @@ assert_absent  "$out" "has no completed run" "every gate ran on every approved h
 assert_absent  "$out" "failed on head" \
     "a failed run superseded by a later success on the same head is no hold"
 assert_absent  "$out" "gate coverage unreadable" "a readable coverage answer prints no unreadable hold"
+
+# --- baseline-edits ready-list holds ---------------------------------------
+
+python3 - "$TMP/api-default.json" "$TMP/api-baseline.json" "$TMP/engine-prs-baseline.json" <<'PYEOF'
+import json
+import sys
+
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+red_head = "b" * 40
+held_head = "c" * 40
+gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
+spec["runs"] = {
+    head: [
+        {"id": index + 1, "path": f".github/workflows/{name}",
+         "status": "completed", "conclusion": "success",
+         "created_at": "2026-01-02T00:00:00Z"}
+        for index, name in enumerate(gates)
+    ]
+    for head in (red_head, held_head)
+}
+spec["statuses"] = {
+    red_head: {"context": "baseline-edits", "state": "FAILURE",
+               "description": f"b:master;l:0;r:{'1' * 40};c:{'2' * 40}"},
+    held_head: {"context": "baseline-edits", "state": "SUCCESS",
+                "description": f"b:master;l:0;r:{'3' * 40};c:{'2' * 40}"},
+}
+json.dump(spec, open(sys.argv[2], "w", encoding="utf-8"))
+json.dump([
+    {"number": 1101, "title": "red baseline answer", "url": "u",
+     "headRefOid": red_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+    {"number": 1102, "title": "held baseline answer", "url": "u",
+     "headRefOid": held_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+], open(sys.argv[3], "w", encoding="utf-8"))
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-baseline" "$TMP/api-baseline.json"
+status=$(GH_STUB_API="$TMP/api-baseline" GH_STUB_ENGINE_PRS="$TMP/engine-prs-baseline.json" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "baseline-answer ready-list fixture exits 0"
+assert_contains "$out" "baseline-edits is current and red" "a red baseline answer holds the ready list"
+assert_contains "$out" "baseline-edits registry input changed" "a held baseline answer names its stale input"
+assert_contains "$out" "(0 ready to merge, 2 held)" "neither red nor held baseline answer is ready"
 
 decisions_source=$(cat "$FLEET_DECISIONS")
 assert_contains "$decisions_source" 'survey_args=(--state "$FLEET_HOME/state/state.json" --json --require-fresh)' \
@@ -2070,7 +2145,7 @@ cat > "$TMP/lane-prs.json" << 'EOF'
    "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
    "labels": [{"name": "fleet:approved"}]},
   {"number": 406, "title": "engine: stack child", "url": "u", "baseRefName": "claude/400-parent",
-   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "headRefOid": "aaaaaaaaa4060000000000000000000000000000",
    "author": {"login": "jakildev"}, "isCrossRepository": false,
    "labels": [{"name": "fleet:approved"}]}
 ]

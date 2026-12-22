@@ -79,6 +79,13 @@ class ProfileFixture(unittest.TestCase):
 
 
 class ClassifyPaths(unittest.TestCase):
+    RATCHET = ["scripts/lint_instruction_size_baseline.json"]
+
+    def test_registered_ratchet_path_has_its_own_class(self):
+        verdict = mc.classify_paths(self.RATCHET)
+        self.assertEqual(verdict.kind, "auto:ratchet")
+        self.assertEqual(verdict.classes, frozenset({"ratchet"}))
+
     def test_rebless_set(self):
         v = mc.classify_paths(REBLESS_SET)
         self.assertEqual(v.kind, "auto:rebless")
@@ -140,6 +147,11 @@ class Grant(unittest.TestCase):
         ok, reason = mc.grant(mc.classify_paths(REBLESS_SET), {"rebless"})
         self.assertTrue(ok)
         self.assertEqual(reason, "auto:rebless")
+
+    def test_ratchet_class_is_disabled_until_explicitly_enabled(self):
+        verdict = mc.classify_paths(["scripts/lint_instruction_size_baseline.json"])
+        self.assertFalse(mc.grant(verdict, {"rebless"})[0])
+        self.assertTrue(mc.grant(verdict, {"ratchet"})[0])
 
     def test_docs_needs_its_own_class(self):
         ok, reason = mc.grant(mc.classify_paths(DOCS_SET), {"rebless"})

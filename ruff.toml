@@ -52,6 +52,8 @@ extend-include = [
     "scripts/fleet/fleet-pr-body-lint",
     "scripts/fleet/fleet-pr-closes-lint",
     "scripts/fleet/fleet-pr-overlap",
+    "scripts/fleet/fleet-ratchet-grade",
+    "scripts/fleet/fleet-ratchet-tighten",
     "scripts/fleet/fleet-reconcile-amendments",
     "scripts/fleet/fleet-render-watch",
     "scripts/fleet/fleet-rules-sweep",

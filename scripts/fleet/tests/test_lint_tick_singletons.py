@@ -188,13 +188,13 @@ inline C_Queue *queueOrNull() {
                                       prologue="namespace L = IRPrefab::Layout;"))
         self.assertEqual(self.run_lint()[0], 1)
 
-    def test_stale_baseline_entry_fails(self):
+    def test_stale_baseline_entry_is_a_notice(self):
         self.write(SYSTEM, system_src(begin="        IRPrefab::Layout::getLayout();"))
         self.set_baseline({SYSTEM: {"count": 1, "sites": {}}})
         rc, out, err = self.run_lint()
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 0, out)
         self.assertIn(f"{SYSTEM}: stale baseline entry, budget 1 but 0 call(s) found", out)
-        self.assertIn("--update-baseline", err)
+        self.assertIn("master tightening will remove", out)
 
 
 class Exclusions(Fixture):
@@ -318,7 +318,7 @@ class Against(Fixture):
         base = self.commit()
         self.write(SYSTEM, system_src())
         rc, out, _ = self.run_lint("--against", base)
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 0, out)
         self.assertIn("stale baseline entry", out)
         stale_base = self.commit()
         rc, out, _ = self.run_lint("--against", stale_base)

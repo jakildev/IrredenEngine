@@ -231,9 +231,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_checks_red  # noqa: E402
+import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
@@ -420,6 +422,32 @@ def rereview_hold_reasons(reader, pr):
                 "so fleet:approved may predate this push"]
     return [f"re-review still owed on head {sha[:9]}: its run ended "
             f"{run.get('conclusion')} — re-run it before merging"]
+
+
+def baseline_edit_holds(reader, pr):
+    """The engine-only hold from the current baseline-edits answer."""
+    if reader.slug != fleet_checks_red.ENGINE_SLUG:
+        return []
+    try:
+        payload = gh_api(f"repos/{reader.slug}/commits/{pr['headRefOid']}/status")
+        rules = []
+        for path in fleet_baseline_status.RULE_PATHS:
+            row = gh_api(f"repos/{reader.slug}/contents/{path}?ref=master")
+            if not isinstance(row, dict) or not row.get("sha"):
+                return ["baseline-edits rules are unreadable"]
+            rules.append(row["sha"])
+        base = pr.get("baseRefName") or "master"
+        if base != "master":
+            ref = gh_api(f"repos/{reader.slug}/git/ref/heads/{quote(base, safe='')}")
+            base = ((ref.get("object") or {}).get("sha")) or ""
+        reading = fleet_baseline_status.read(
+            fleet_baseline_status.latest_status(payload), base=base,
+            labelled=fleet_baseline_status.OWNER_LABEL in names(pr),
+            registry_oid=rules[0], check_oid=rules[1],
+        )
+        return [] if reading.state == "green" else [reading.reason]
+    except (Unreadable, KeyError, TypeError, ValueError):
+        return ["baseline-edits state is unreadable"]
 
 
 def stale_refresh_holds(reader, pr, prs, reading):
@@ -664,7 +692,7 @@ for repo, prs, issues, reader in repos:
                 if label.startswith("fleet:needs-") and label.endswith("-smoke")
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
-            gate = rereview_hold_reasons(reader, pr) + gate
+            gate = baseline_edit_holds(reader, pr) + rereview_hold_reasons(reader, pr) + gate
             gate = red_stack_child_holds(pr, prs, gate) + gate
             routed, unread = routed_red_head(reader, pr, gate)
             if routed:

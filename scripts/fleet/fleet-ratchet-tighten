@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Open or refresh the single lowers-only ratchet tightening PR."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ENGINE = Path(os.environ.get("FLEET_ENGINE_ROOT") or HERE.parent.parent).resolve()
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ENGINE / "scripts"))
+import fleet_github  # noqa: E402
+import fleet_merge_class  # noqa: E402
+import ratchet_registry  # noqa: E402
+
+BRANCH = "fleet/ratchet-tighten"
+TITLE = "build: tighten ratchet baselines"
+REPO = "jakildev/IrredenEngine"
+FLAT_CHECKS = (
+    ("python3", "scripts/lint_include_layering.py"),
+    ("python3", "scripts/lint_duplicate_functions.py"),
+    ("python3", "scripts/lint_creation_size.py"),
+    ("python3", "scripts/lint_creation_pipelines.py"),
+    ("python3", "scripts/lint_instruction_refs.py"),
+    ("python3", "scripts/lint_instruction_size.py", "--at-wall"),
+    ("python3", "scripts/fleet/lint_tick_singletons.py"),
+    ("python3", "scripts/shader_parity_audit.py"),
+    ("cmake", "-DPROJECT_ROOT=.", "-P", "cmake/run_header_using_directive_check.cmake"),
+    ("cmake", "-DPROJECT_ROOT=.", "-P", "cmake/run_common_cross_domain_include_check.cmake"),
+    ("cmake", "-DPROJECT_ROOT=.", "-P", "cmake/run_include_resolution_check.cmake"),
+    ("cmake", "-DPROJECT_ROOT=.", "-P", "cmake/run_commented_file_check.cmake"),
+)
+
+
+def run(argv, cwd=ENGINE, **kwargs):
+    return subprocess.run(argv, cwd=cwd, text=True, check=False, **kwargs)
+
+
+def gh_json(argv):
+    proc = fleet_github.run(argv, capture_output=True, text=True)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or f"gh {' '.join(argv)} failed")
+    return json.loads(proc.stdout)
+
+
+def enabled():
+    conf = Path.home() / ".fleet" / "fleet-up.conf"
+    return "ratchet" in fleet_merge_class.read_enablement(conf).classes
+
+
+def existing_pr():
+    rows = gh_json(
+        [
+            "pr",
+            "list",
+            "--repo",
+            REPO,
+            "--state",
+            "open",
+            "--head",
+            BRANCH,
+            "--json",
+            "number,headRefOid,baseRefOid,mergeable,statusCheckRollup",
+        ]
+    )
+    return rows[0] if rows else None
+
+
+def remote_branch_oid():
+    proc = run(
+        ["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{BRANCH}"],
+        capture_output=True,
+    )
+    if proc.returncode == 2:
+        return ""
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or "git ls-remote failed")
+    return proc.stdout.split(maxsplit=1)[0]
+
+
+def refresh_reason(pr, master_oid):
+    """Why an existing PR may be rebuilt, or None when it must be left alone."""
+    if pr.get("baseRefOid") == master_oid:
+        return None
+    if pr.get("mergeable") == "CONFLICTING":
+        return "conflicting after master moved"
+    if pr.get("mergeable") != "MERGEABLE":
+        return None
+    rollup = pr.get("statusCheckRollup") or []
+    for row in rollup:
+        if row.get("__typename") == "CheckRun":
+            if row.get("status") != "COMPLETED":
+                return None
+            if row.get("conclusion") not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+                return f"check {row.get('name') or '?'} failed after master moved"
+        elif row.get("__typename") == "StatusContext":
+            if row.get("state") == "PENDING":
+                return None
+            if row.get("state") != "SUCCESS":
+                return f"status {row.get('context') or '?'} failed after master moved"
+        else:
+            return None
+    return None
+
+
+def tighten_worktree(scratch):
+    for command in FLAT_CHECKS:
+        checked = run(list(command), cwd=scratch)
+        if checked.returncode:
+            print(
+                f"fleet-ratchet-tighten: master is red: {' '.join(command)}",
+                file=sys.stderr,
+            )
+            return checked.returncode, []
+    commands = []
+    for entry in ratchet_registry.RATCHETS:
+        if entry.updater and entry.updater not in commands:
+            commands.append(entry.updater)
+    for command in commands:
+        argv = list(command)
+        if argv[1:3] in (
+            ["scripts/lint_instruction_size.py", "--update-baseline"],
+            ["scripts/lint_creation_size.py", "--update-baseline"],
+        ):
+            argv.append("--at-wall")
+        updated = run(argv, cwd=scratch)
+        if updated.returncode:
+            return updated.returncode, []
+    changed = run(
+        ["git", "diff", "--name-only"], cwd=scratch, capture_output=True
+    ).stdout.splitlines()
+    if any(path not in ratchet_registry.BY_PATH for path in changed):
+        print("fleet-ratchet-tighten: updater changed a non-registry file", file=sys.stderr)
+        return 1, []
+    for path in changed:
+        before = subprocess.check_output(
+            ["git", "-C", str(scratch), "show", f"HEAD:./{path}"], text=True
+        )
+        after = (scratch / path).read_text()
+        ok, reason = ratchet_registry.lowers_only(path, before, after)
+        if not ok:
+            print(f"fleet-ratchet-tighten: {path} {reason}", file=sys.stderr)
+            return 1, []
+    return 0, changed
+
+
+def main():
+    if not enabled():
+        return 0
+    state = Path(os.environ.get("FLEET_STATE_DIR") or Path.home() / ".fleet" / "state")
+    lock = state / "ratchet-tighten.lock.d"
+    try:
+        lock.mkdir(parents=True)
+    except FileExistsError:
+        return 0
+    scratch_parent = Path(tempfile.mkdtemp(prefix="fleet-ratchet-tighten."))
+    scratch = scratch_parent / "worktree"
+    attached = False
+    try:
+        fetch = run(["git", "fetch", "origin", "master"], capture_output=True)
+        if fetch.returncode:
+            print(fetch.stderr, file=sys.stderr)
+            return 1
+        master_oid = run(
+            ["git", "rev-parse", "origin/master"], capture_output=True
+        ).stdout.strip()
+        pr = existing_pr()
+        if pr and refresh_reason(pr, master_oid) is None:
+            return 0
+        add = run(
+            ["git", "worktree", "add", "--detach", str(scratch), "origin/master"],
+            capture_output=True,
+        )
+        if add.returncode:
+            print(add.stderr, file=sys.stderr)
+            return 1
+        attached = True
+        update_rc, changed = tighten_worktree(scratch)
+        if update_rc:
+            return update_rc
+        if not changed:
+            return 0
+        run(["git", "add", *changed], cwd=scratch)
+        committed = run(["git", "commit", "-m", TITLE], cwd=scratch, capture_output=True)
+        if committed.returncode:
+            print(committed.stderr, file=sys.stderr)
+            return 1
+        old = pr.get("headRefOid") if pr else remote_branch_oid()
+        lease = f"--force-with-lease=refs/heads/{BRANCH}:{old}"
+        pushed = run(
+            ["git", "push", lease, "origin", f"HEAD:refs/heads/{BRANCH}"],
+            cwd=scratch,
+            capture_output=True,
+        )
+        if pushed.returncode:
+            print("fleet-ratchet-tighten: lost push lease; another host won", file=sys.stderr)
+            return 0
+        if not pr:
+            body = (
+                "## Summary\n\nTighten registered ratchet debt baselines to the tree "
+                "currently on master. Every changed entry only lowers or disappears.\n\n"
+                "## Test plan\n\n- Every registered ratchet ran green before the update.\n"
+                "- The registry verified that every diff only lowers or drops entries.\n"
+            )
+            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as file:
+                file.write(body)
+                body_path = file.name
+            user_env = os.environ.copy()
+            user_env["FLEET_GH_IDENTITY"] = "user"
+            user_env.pop("GH_TOKEN", None)
+            user_env.pop("GITHUB_TOKEN", None)
+            try:
+                created = subprocess.run(
+                    fleet_github.argv(
+                        [
+                        "pr",
+                        "create",
+                        "--repo",
+                        REPO,
+                        "--base",
+                        "master",
+                        "--head",
+                        BRANCH,
+                        "--title",
+                        TITLE,
+                        "--body-file",
+                        body_path,
+                        ],
+                        env=user_env,
+                    ),
+                    env=user_env,
+                    capture_output=True,
+                    text=True,
+                )
+            finally:
+                os.unlink(body_path)
+            if created.returncode:
+                print(created.stderr, file=sys.stderr)
+                return 1
+        return 0
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"fleet-ratchet-tighten: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if attached:
+            run(["git", "worktree", "remove", "--force", str(scratch)], capture_output=True)
+        shutil.rmtree(scratch_parent, ignore_errors=True)
+        try:
+            lock.rmdir()
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

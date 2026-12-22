@@ -6,6 +6,7 @@ since the base side is read from a ref's tree."""
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -76,7 +77,8 @@ class TempTree(unittest.TestCase):
 
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        env = {"RATCHET_TIGHT_BASE": "0", "RATCHET_ALLOW_BASELINE_RAISE": "0"}
+        with patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
             rc = lint.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
@@ -153,8 +155,8 @@ class Scanning(TempTree):
         rc, out, err = self.run_main()
         self.assertEqual(rc, 1)
         self.assertIn(".claude/agents/review-new.md: 121 lines, budget 120", out)
-        self.assertIn("by hand", err)
-        self.assertIn("lint_instruction_size_baseline.json", err)
+        self.assertIn("human:baseline-raise", err)
+        self.assertIn("repository owner", err)
 
     def test_over_budget_fails_and_names_only_the_offender(self):
         self.add("docs/agents/FLEET.md", 1000)
@@ -201,6 +203,17 @@ class Scanning(TempTree):
                          "a file back at its cap leaves the baseline")
         rc, _, _ = self.run_main()
         self.assertEqual(rc, 0, "and passes on the cap alone")
+
+    def test_at_wall_update_keeps_in_band_entry_and_lowers_others(self):
+        self.add("engine/CLAUDE.md", 305)
+        self.add("docs/agents/FLEET.md", 450)
+        self.seed({"engine/CLAUDE.md": 300, "docs/agents/FLEET.md": 500})
+        rc, _, err = self.run_main("--update-baseline", "--at-wall")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            self.read_baseline(),
+            {"docs/agents/FLEET.md": 450, "engine/CLAUDE.md": 300},
+        )
 
     def test_no_flag_can_raise_a_budget(self):
         self.add("engine/CLAUDE.md", 201)
@@ -315,7 +328,8 @@ class AgainstRef(unittest.TestCase):
 
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        env = {"RATCHET_TIGHT_BASE": "0", "RATCHET_ALLOW_BASELINE_RAISE": "0"}
+        with patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
             rc = lint.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
@@ -470,11 +484,10 @@ class AgainstRef(unittest.TestCase):
                 self.assertEqual("band)" in out, expected == 0, out)
                 self.assertEqual(self.run_main()[0], 1, "without the flag the budget is the limit")
 
-    def test_at_wall_is_a_flat_reading_only(self):
-        for other in (("--against", "HEAD"), ("--update-baseline",)):
-            with self.subTest(other=other), self.assertRaises(SystemExit) as raised:
-                self.run_main("--at-wall", *other)
-            self.assertEqual(raised.exception.code, 2)
+    def test_at_wall_does_not_combine_with_against(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main("--at-wall", "--against", "HEAD")
+        self.assertEqual(raised.exception.code, 2)
 
     def test_a_budget_raise_is_printed_and_is_not_an_offender(self):
         base = self.commit_base({self.FLEET: 480}, {self.FLEET: 464})
@@ -563,8 +576,11 @@ class RootFlag(unittest.TestCase):
         self.git("commit", "-qm", "head")
 
     def run_lint(self, *argv):
+        env = os.environ.copy()
+        env["RATCHET_TIGHT_BASE"] = "0"
+        env["RATCHET_ALLOW_BASELINE_RAISE"] = "0"
         proc = subprocess.run([sys.executable, str(SUBJECT), "--root", str(self.root), *argv],
-                              cwd=SUBJECT.parent, capture_output=True, text=True)
+                              cwd=SUBJECT.parent, capture_output=True, text=True, env=env)
         return proc.returncode, proc.stdout, proc.stderr
 
     @staticmethod

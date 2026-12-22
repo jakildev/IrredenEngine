@@ -103,7 +103,9 @@ component params), and both fire on an empty archetype — `endTick` indexing
 Wrapper calls in prefab system `tick`/`endTick` bodies, per header with its
 count; `scripts/fleet/lint_tick_singletons_baseline.json` names each site.
 A header may leave this list or lower its count, never join or grow it;
-update both together (`--update-baseline` rewrites the JSON).
+the master-side ratchet job runs `--update-baseline` after debt disappears.
+Ordinary changes leave the JSON untouched; a raise requires the owner override
+label.
 
 - `engine/prefabs/irreden/render/systems/system_layout_compute.hpp`: 1
 - `engine/prefabs/irreden/render/systems/system_widget_input_panel_drag.hpp`: 3

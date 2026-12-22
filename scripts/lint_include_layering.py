@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Ratchet first-party include layering and unreachable engine headers.
 
-`--against` also prints a `::notice` for every baseline entry the head adds or
-raises over the ref's baseline, so a hand edit of the JSON is read, not merely
-diffed.
+`--against` prints a `::notice` for every baseline entry the head adds or
+raises over the ref's baseline. Such growth requires the repository owner's
+`human:baseline-raise` label.
 """
 
 import argparse
@@ -58,7 +58,8 @@ class Scan:
 def git_files():
     result = subprocess.run(
         ["git", "-C", str(REPO), "ls-files", "-z"],
-        capture_output=True, check=True,
+        capture_output=True,
+        check=True,
     )
     return [path.decode() for path in result.stdout.split(b"\0") if path]
 
@@ -74,8 +75,7 @@ def strip_comments(text):
 
 
 def includes(text):
-    return [(match.group(1), match.group(2))
-            for match in INCLUDE_RE.finditer(strip_comments(text))]
+    return [(match.group(1), match.group(2)) for match in INCLUDE_RE.finditer(strip_comments(text))]
 
 
 def _validate_layers(data):
@@ -84,9 +84,12 @@ def _validate_layers(data):
     names = set()
     modules = set()
     for layer in data["layers"]:
-        if (not isinstance(layer, dict) or not isinstance(layer.get("name"), str)
-                or not isinstance(layer.get("ordered"), bool)
-                or not isinstance(layer.get("modules"), list)):
+        if (
+            not isinstance(layer, dict)
+            or not isinstance(layer.get("name"), str)
+            or not isinstance(layer.get("ordered"), bool)
+            or not isinstance(layer.get("modules"), list)
+        ):
             raise ConfigError("each layer needs name, ordered and modules")
         if layer["name"] in names or not all(isinstance(x, str) for x in layer["modules"]):
             raise ConfigError("layer and module names must be unique strings")
@@ -96,8 +99,11 @@ def _validate_layers(data):
                 raise ConfigError(f"module appears twice: {module}")
             modules.add(module)
     for override in data.get("overrides", []):
-        if (not isinstance(override, dict) or override.get("module") not in modules
-                or not isinstance(override.get("globs"), list)):
+        if (
+            not isinstance(override, dict)
+            or override.get("module") not in modules
+            or not isinstance(override.get("globs"), list)
+        ):
             raise ConfigError("override names an unknown module or malformed globs")
     return data
 
@@ -110,8 +116,9 @@ def load_layers():
 
 
 def _glob(path, pattern):
-    return (fnmatch.fnmatchcase(path, pattern)
-            or fnmatch.fnmatchcase(path, pattern.replace("/**/", "/")))
+    return fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(
+        path, pattern.replace("/**/", "/")
+    )
 
 
 class LayerMap:
@@ -163,7 +170,8 @@ class LayerMap:
         source_layer, source_order, ordered = self.position(source)
         target_layer, target_order, _ = self.position(target)
         return target_layer > source_layer or (
-            source_layer == target_layer and ordered and target_order > source_order)
+            source_layer == target_layer and ordered and target_order > source_order
+        )
 
 
 def _roots(paths):
@@ -206,8 +214,13 @@ def scan(texts, layer_map, forward_spellings=None):
     result = Scan()
     paths = set(texts)
     roots = _roots(paths)
-    cpp = sorted(path for path in paths if Path(path).suffix in CPP_SUFFIXES
-                 and path.startswith(SCOPES) and not path.startswith(EXCLUDED))
+    cpp = sorted(
+        path
+        for path in paths
+        if Path(path).suffix in CPP_SUFFIXES
+        and path.startswith(SCOPES)
+        and not path.startswith(EXCLUDED)
+    )
     result.files = len(cpp)
     if not cpp:
         raise ConfigError("zero including files in scope")
@@ -235,8 +248,11 @@ def scan(texts, layer_map, forward_spellings=None):
         result.forwarders.add(path)
         forward_targets[path] = target
         source_module, target_module = modules[path], modules.get(target)
-        if (source_module is None or target_module is None
-                or not layer_map.violates(target_module, source_module)):
+        if (
+            source_module is None
+            or target_module is None
+            or not layer_map.violates(target_module, source_module)
+        ):
             result.hard.add(f"forwarding header must target a lower layer: {path} -> {target}")
 
     if forward_spellings is None:
@@ -267,8 +283,9 @@ def scan(texts, layer_map, forward_spellings=None):
             target_module = modules.get(target)
             if source_module and target_module and layer_map.violates(source_module, target_module):
                 result.violations[f"{source_module} -> {target_module}"] += 1
-            restricted_source = (source.startswith("creations/")
-                                 or source.startswith("engine/prefabs/"))
+            restricted_source = source.startswith("creations/") or source.startswith(
+                "engine/prefabs/"
+            )
             backend = re.search(r"^engine/[^/]+/include/irreden/[^/]+/(opengl|metal)/", target)
             private = re.match(r"^engine/[^/]+/src/", target)
             if restricted_source and (backend or private):
@@ -282,8 +299,13 @@ def scan(texts, layer_map, forward_spellings=None):
             continue
         reached.add(path)
         queue.extend(graph[path] - reached)
-    candidates = {path for path in cpp if path.startswith("engine/")
-                  and Path(path).suffix in HEADER_SUFFIXES and path not in result.forwarders}
+    candidates = {
+        path
+        for path in cpp
+        if path.startswith("engine/")
+        and Path(path).suffix in HEADER_SUFFIXES
+        and path not in result.forwarders
+    }
     result.orphans = candidates - reached
     return result, forward_spellings
 
@@ -298,8 +320,11 @@ def working_texts():
 
 
 def ref_texts(ref):
-    files = {path: oid for path, oid in ratchet_against.ref_files(REPO, ref).items()
-             if Path(path).suffix in CPP_SUFFIXES}
+    files = {
+        path: oid
+        for path, oid in ratchet_against.ref_files(REPO, ref).items()
+        if Path(path).suffix in CPP_SUFFIXES
+    }
     blobs = ratchet_against.read_blobs(REPO, files.values())
     return {path: ratchet_against.decode(blobs[oid]) for path, oid in files.items()}
 
@@ -314,21 +339,23 @@ def load_baseline(text=None):
     return data
 
 
-def findings(scan_result, baseline, include_forwarding=False):
+def findings(scan_result, baseline, include_forwarding=False, include_stale=True):
     items = {}
     for pair, count in scan_result.violations.items():
         budget = baseline["violations"].get(pair, 0)
         items[f"edge: {pair}"] = (count, budget)
-    for pair, budget in baseline["violations"].items():
-        count = scan_result.violations.get(pair, 0)
-        if count < budget:
-            items[f"stale edge: {pair}"] = (1, 0)
+    if include_stale:
+        for pair, budget in baseline["violations"].items():
+            count = scan_result.violations.get(pair, 0)
+            if count < budget:
+                items[f"stale edge: {pair}"] = (1, 0)
     current_orphans = set(scan_result.orphans)
     baseline_orphans = set(baseline["orphans"])
     for path in current_orphans:
         items[f"orphan: {path}"] = (1, 1 if path in baseline_orphans else 0)
-    for path in baseline_orphans - current_orphans:
-        items[f"stale orphan: {path}"] = (1, 0)
+    if include_stale:
+        for path in baseline_orphans - current_orphans:
+            items[f"stale orphan: {path}"] = (1, 0)
     for item in scan_result.hard:
         items[f"hard: {item}"] = (1, 0)
     if include_forwarding:
@@ -338,17 +365,23 @@ def findings(scan_result, baseline, include_forwarding=False):
 
 
 def print_summary(result):
-    print(f"files: {result.files}; resolved includes: {result.resolved}; "
-          f"unresolved includes: {result.unresolved}")
-    print(f"violating module edges: {len(result.violations)} pair(s), "
-          f"{sum(result.violations.values())} line(s)")
-    print(f"orphan headers: {len(result.orphans)}; "
-          f"forwarding headers: {len(result.forwarders)}")
+    print(
+        f"files: {result.files}; resolved includes: {result.resolved}; "
+        f"unresolved includes: {result.unresolved}"
+    )
+    print(
+        f"violating module edges: {len(result.violations)} pair(s), "
+        f"{sum(result.violations.values())} line(s)"
+    )
+    print(f"orphan headers: {len(result.orphans)}; forwarding headers: {len(result.forwarders)}")
 
 
 def report_flat(result, baseline):
     print_summary(result)
-    bad = findings(result, baseline)
+    bad = findings(result, baseline, include_stale=False)
+    all_findings = findings(result, baseline, include_stale=True)
+    for key in sorted(set(all_findings) - set(bad)):
+        print(f"notice: {key}; master tightening will remove it")
     offenders = [(key, count, budget) for key, (count, budget) in bad.items() if count > budget]
     for key, count, budget in sorted(offenders):
         if key.startswith("edge: "):
@@ -356,8 +389,7 @@ def report_flat(result, baseline):
         else:
             print(key)
     if offenders:
-        print("include layering findings; lower stale entries with --update-baseline",
-              file=sys.stderr)
+        print("include layering findings; debt baselines are tightened on master", file=sys.stderr)
         return 1
     return 0
 
@@ -377,8 +409,9 @@ def update_baseline(result, baseline):
     new_orphans = sorted(result.orphans)
     refused.extend(f"orphan {path}" for path in new_orphans if path not in old_orphans)
     safe_orphans = [path for path in new_orphans if path in old_orphans]
-    BASELINE.write_text(json.dumps(
-        {"violations": updated_edges, "orphans": safe_orphans}, indent=2) + "\n")
+    BASELINE.write_text(
+        json.dumps({"violations": updated_edges, "orphans": safe_orphans}, indent=2) + "\n"
+    )
     print_summary(result)
     if refused:
         print("refused to add or raise baseline entries:", file=sys.stderr)
@@ -397,8 +430,11 @@ def added_baseline_notices(rel, baseline, base_baseline):
         if count > old:
             notices.append(f"::notice file={rel}::baseline raised: {pair}: {old} -> {count}")
     base_orphans = set(base_baseline["orphans"])
-    notices.extend(f"::notice file={rel}::baseline orphan added: {path}"
-                   for path in baseline["orphans"] if path not in base_orphans)
+    notices.extend(
+        f"::notice file={rel}::baseline orphan added: {path}"
+        for path in baseline["orphans"]
+        if path not in base_orphans
+    )
     return sorted(notices)
 
 
@@ -406,8 +442,9 @@ def report_against(ref, head, baseline, layer_map, spellings):
     baseline_rel = BASELINE.resolve().relative_to(REPO.resolve()).as_posix()
     try:
         base_text = ratchet_against.ref_text(REPO, ref, baseline_rel)
-        base_baseline = (load_baseline(base_text) if base_text is not None
-                         else {"violations": {}, "orphans": []})
+        base_baseline = (
+            load_baseline(base_text) if base_text is not None else {"violations": {}, "orphans": []}
+        )
         base, _ = scan(ref_texts(ref), layer_map, spellings)
     except (ratchet_against.RefError, ConfigError) as exc:
         print(f"cannot measure {ref}: {exc}", file=sys.stderr)
@@ -415,8 +452,8 @@ def report_against(ref, head, baseline, layer_map, spellings):
     print_summary(head)
     for notice in added_baseline_notices(baseline_rel, baseline, base_baseline):
         print(notice)
-    head_items = findings(head, baseline, include_forwarding=True)
-    base_items = findings(base, base_baseline, include_forwarding=True)
+    head_items = findings(head, baseline, include_forwarding=True, include_stale=False)
+    base_items = findings(base, base_baseline, include_forwarding=True, include_stale=False)
     introduced, inherited = ratchet_against.split(head_items, base_items)
     for heading, keys in (("introduced:", introduced), ("inherited:", inherited)):
         print(heading)

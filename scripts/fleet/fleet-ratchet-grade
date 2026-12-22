@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Grade every open engine PR with master's ratchet edit policy."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "scripts"))
+import fleet_baseline_status as status  # noqa: E402
+import fleet_github  # noqa: E402
+
+REPO = "jakildev/IrredenEngine"
+
+
+def run(argv, **kwargs):
+    return fleet_github.run(argv, capture_output=True, text=True, **kwargs)
+
+
+def gh_json(argv):
+    proc = run(argv)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or f"gh {' '.join(argv)} failed")
+    return json.loads(proc.stdout)
+
+
+def git(*argv):
+    proc = subprocess.run(
+        ["git", "-C", str(ROOT), *argv], capture_output=True, text=True, check=False
+    )
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or f"git {' '.join(argv)} failed")
+    return proc.stdout.strip()
+
+
+def base_tip(base_ref):
+    if base_ref == "master":
+        return "master"
+    data = gh_json(["api", f"repos/{REPO}/git/ref/heads/{quote(base_ref, safe='')}"])
+    return data["object"]["sha"]
+
+
+def current_status(head):
+    return status.latest_status(gh_json(["api", f"repos/{REPO}/commits/{head}/status"]))
+
+
+def post(head, state, description, target_url):
+    argv = [
+        "api",
+        f"repos/{REPO}/statuses/{head}",
+        "--method",
+        "POST",
+        "-f",
+        f"state={state}",
+        "-f",
+        f"context={status.CONTEXT}",
+        "-f",
+        f"description={description}",
+    ]
+    if target_url:
+        argv += ["-f", f"target_url={target_url}"]
+    proc = run(argv)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or "status write failed")
+
+
+def status_matches(current, state_name, description):
+    return (
+        current is not None
+        and current.get("state", "").lower() == state_name
+        and current.get("description") == description
+    )
+
+
+def grade_pr(pr, rules, target_url):
+    head = pr["headRefOid"]
+    labelled = any(label.get("name") == status.OWNER_LABEL for label in pr.get("labels", []))
+    base = base_tip(pr["baseRefName"])
+    previous = current_status(head)
+    reading = status.read(
+        previous,
+        base=base,
+        labelled=labelled,
+        registry_oid=rules[0],
+        check_oid=rules[1],
+    )
+    if reading.state == "green":
+        return False
+    ref = f"refs/fleet-ratchet-grade/{pr['number']}"
+    git(
+        "fetch",
+        "origin",
+        f"+refs/pull/{pr['number']}/head:{ref}",
+        f"+refs/heads/{pr['baseRefName']}:refs/fleet-ratchet-grade/base-{pr['number']}",
+    )
+    checker = ROOT / "scripts" / "check_ratchet_baseline_edits.py"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(checker),
+            "--root",
+            str(ROOT),
+            "--head",
+            ref,
+            "--base",
+            f"refs/fleet-ratchet-grade/base-{pr['number']}",
+            "--master",
+            "HEAD",
+            "--json",
+            *(["--allow-baseline-raise"] if labelled else []),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        payload = {"reason": proc.stderr.strip() or "baseline edit check was unreadable"}
+    state_name = (
+        "success" if proc.returncode == 0 else ("failure" if proc.returncode == 1 else "pending")
+    )
+    desc = status.description(base, labelled, *rules)
+    if status_matches(previous, state_name, desc):
+        return False
+    post(head, state_name, desc, target_url)
+    print(
+        f"baseline-edits PR #{pr['number']} {head[:9]}: {state_name} — {payload.get('reason', '')}"
+    )
+    aggregate = subprocess.run(
+        [
+            sys.executable,
+            str(HERE / "fleet_checks_aggregate.py"),
+            "--repo",
+            REPO,
+            "--sha",
+            head,
+            "--root",
+            str(ROOT),
+            "--target-url",
+            target_url,
+        ],
+        check=False,
+    )
+    if aggregate.returncode:
+        raise RuntimeError(f"all-checks recompute failed for {head[:9]}")
+    return True
+
+
+def main():
+    rules = status.rule_oids(ROOT, "HEAD")
+    if rules is None:
+        print("baseline-edits: cannot read master's grading rules", file=sys.stderr)
+        return 1
+    target_url = os.environ.get("FLEET_RATCHET_GRADE_URL", "")
+    try:
+        prs = gh_json(
+            [
+                "pr",
+                "list",
+                "--repo",
+                REPO,
+                "--state",
+                "open",
+                "--limit",
+                "200",
+                "--json",
+                "number,headRefOid,baseRefName,labels",
+            ]
+        )
+        failures = 0
+        for pr in prs:
+            try:
+                grade_pr(pr, rules, target_url)
+            except (KeyError, RuntimeError, ValueError) as exc:
+                failures += 1
+                print(f"baseline-edits: PR #{pr.get('number', '?')}: {exc}", file=sys.stderr)
+        return 1 if failures else 0
+    except (json.JSONDecodeError, RuntimeError) as exc:
+        print(f"baseline-edits: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -238,7 +238,7 @@ class IncludeLayeringTest(unittest.TestCase):
     def test_against_hand_added_orphan_prints_notice(self):
         self.write_baseline({}, ["engine/high/include/irreden/ghost.hpp"])
         rc, out = self.run_lint("--against", "HEAD")
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 0, out)
         notices = self.notices(out)
         self.assertEqual(len(notices), 1, out)
         self.assertIn("engine/high/include/irreden/ghost.hpp", notices[0])
@@ -295,7 +295,7 @@ class IncludeLayeringTest(unittest.TestCase):
             "orphans": ["engine/high/include/irreden/gone.hpp"]}))
         self.track()
         rc, out = self.run_lint()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0)
         self.assertIn("stale edge", out)
         self.assertIn("stale orphan", out)
         rc, out = self.run_lint("--update-baseline")

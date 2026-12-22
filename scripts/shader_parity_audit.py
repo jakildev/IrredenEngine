@@ -501,6 +501,8 @@ def main(argv=None):
     parser.add_argument("--against", metavar="REF",
                         help="fail a twin the ref's tree does not hold unless its blocker "
                              "is confirmed")
+    parser.add_argument("--update-baseline", action="store_true",
+                        help="drop stale declaration rows; never add one")
     args = parser.parse_args(argv)
     try:
         base = twins_at_ref(args.shader_root, args.against) if args.against else None
@@ -508,7 +510,33 @@ def main(argv=None):
     except (FileNotFoundError, ratchet_against.RefError, ValueError) as err:
         print(f"shader_parity_audit: {err}", file=sys.stderr)
         return 2
-    for line in failures + counts["added"]:
+    stale = [line for line in failures
+             if line.startswith("stale allowlist entry") or line.startswith("stale twins entry")]
+    failures = [line for line in failures if line not in stale]
+    if args.update_baseline:
+        if failures:
+            for line in failures:
+                print(line)
+            return 1
+        data = json.loads(Path(args.allowlist).read_text())
+        stale_entries = set()
+        stale_twins = set()
+        for line in stale:
+            match = re.match(r"stale allowlist entry ([^:]+):([^:]+):", line)
+            if match:
+                stale_entries.add((match.group(1), match.group(2)))
+            match = re.match(r"stale twins entry ([^:]+):", line)
+            if match:
+                stale_twins.add(match.group(1))
+        data["entries"] = [row for row in data.get("entries", [])
+                           if (row.get("side"), row.get("stem")) not in stale_entries]
+        data["twins"] = [row for row in data.get("twins", [])
+                         if row.get("stem") not in stale_twins]
+        Path(args.allowlist).write_text(json.dumps(data, indent=2) + "\n")
+        print(f"baseline updated: dropped {len(stale_entries) + len(stale_twins)} stale row(s)")
+        return 0
+    for line in failures + [f"notice: {line}; master tightening owns stale entries"
+                            for line in stale] + counts["added"]:
         print(line)
     if failures:
         print(

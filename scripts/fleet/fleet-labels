@@ -162,6 +162,7 @@ LABELS=(
     "human:needs-fix|d4c5f9|Human flagged a fix request; agent should address"
     "human:blocker|d4c5f9|Human flagged a blocker; do not merge"
     "human:re-review|5319e7|Human pushed changes; reviewer agent should re-review"
+    "human:baseline-raise|5319e7|Owner permits this PR to raise a registered ratchet baseline; agents never apply or remove"
     "human:hold|5319e7|Human hold: fleet-automerge never merges this PR; never removed by an agent"
     # NOTE: fleet:reviewing-<host>-<agent> is dynamic — it encodes host +
     # agent identity, and there's a combinatorial explosion of valid names

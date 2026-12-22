@@ -61,8 +61,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -97,8 +99,7 @@ CHECK_RUN_RED = frozenset({"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"})
 STATUS_CONTEXT_RED = frozenset({"FAILURE", "ERROR"})
 
 ENGINE_SLUG = "jakildev/IrredenEngine"
-LIVE_FIELDS = ("number,state,headRefOid,headRefName,baseRefName,mergeable,labels,"
-               "statusCheckRollup")
+LIVE_FIELDS = "number,state,headRefOid,headRefName,baseRefName,mergeable,labels,statusCheckRollup"
 GH_TIMEOUT = 60
 
 _RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
@@ -119,8 +120,11 @@ def workflow_files_by_name(workflows_dir):
     top-level `name:` is named by its path, as GitHub names it."""
     out = {}
     try:
-        paths = sorted(p for p in Path(workflows_dir).iterdir()
-                       if p.is_file() and p.suffix in (".yml", ".yaml"))
+        paths = sorted(
+            p
+            for p in Path(workflows_dir).iterdir()
+            if p.is_file() and p.suffix in (".yml", ".yaml")
+        )
     except OSError:
         return out
     for path in paths:
@@ -140,8 +144,10 @@ def workflow_files_by_name(workflows_dir):
 def master_red_files():
     """Workflow file names with a standing master-CI alert."""
     try:
-        return {p.name[len(MASTER_CI_ALERT_PREFIX):]
-                for p in alerts_dir().glob(MASTER_CI_ALERT_PREFIX + "*")}
+        return {
+            p.name[len(MASTER_CI_ALERT_PREFIX) :]
+            for p in alerts_dir().glob(MASTER_CI_ALERT_PREFIX + "*")
+        }
     except OSError:
         return set()
 
@@ -180,14 +186,24 @@ def failed_checks(rollup):
         if not isinstance(node, dict):
             continue
         if node.get("__typename") == "StatusContext":
-            if (node.get("state") in STATUS_CONTEXT_RED
-                    and node.get("context") != AGGREGATE_CONTEXT):
-                out.append((node.get("context") or "?", None,
-                            node.get("startedAt") or node.get("createdAt") or "",
-                            node.get("targetUrl") or ""))
+            if node.get("state") in STATUS_CONTEXT_RED and node.get("context") != AGGREGATE_CONTEXT:
+                out.append(
+                    (
+                        node.get("context") or "?",
+                        None,
+                        node.get("startedAt") or node.get("createdAt") or "",
+                        node.get("targetUrl") or "",
+                    )
+                )
         elif node.get("status") == "COMPLETED" and node.get("conclusion") in CHECK_RUN_RED:
-            out.append((node.get("name") or "?", node.get("workflowName"),
-                        node.get("completedAt") or "", node.get("detailsUrl") or ""))
+            out.append(
+                (
+                    node.get("name") or "?",
+                    node.get("workflowName"),
+                    node.get("completedAt") or "",
+                    node.get("detailsUrl") or "",
+                )
+            )
     return out
 
 
@@ -291,6 +307,31 @@ def signature(live, master_red, by_name, issue_by_file=None):
     labels = label_names(live)
     issue_by_file = issue_by_file or {}
     rollup = live.get("statusCheckRollup")
+    baseline_reading = None
+    if live.get("_baseline_status_checked"):
+        rules = live.get("_baseline_rules")
+        if rules:
+            baseline_reading = fleet_baseline_status.read(
+                live.get("_baseline_status"),
+                base=live.get("_baseline_base_tip") or DEFAULT_BRANCH,
+                labelled=fleet_baseline_status.OWNER_LABEL in labels,
+                registry_oid=rules[0],
+                check_oid=rules[1],
+            )
+        else:
+            baseline_reading = fleet_baseline_status.Reading(
+                "held", "baseline-edits rules are unreadable"
+            )
+        if baseline_reading.state != "red":
+            rollup = [
+                node
+                for node in (rollup or ())
+                if not (
+                    isinstance(node, dict)
+                    and node.get("__typename") == "StatusContext"
+                    and node.get("context") == fleet_baseline_status.CONTEXT
+                )
+            ]
     failures = failed_checks(rollup)
     readings = live.get("suiteReadings") or {}
     related = {"own": [], "inherited": [], "unread": []}
@@ -309,6 +350,8 @@ def signature(live, master_red, by_name, issue_by_file=None):
             "stacked_on": stack_base(live),
             "wait": wait_reason(labels, live.get("mergeable"), checks_running(rollup),
                                 stack_base(live)),
+            "baseline_held": (baseline_reading.reason
+                              if baseline_reading and baseline_reading.state == "held" else ""),
             "own": [list(f) for f in related["own"]],
             "unread": [f[0] for f in related["unread"]],
             "suites": {run_id: {"shared": reading["shared"], "head_only": reading["head_only"]}
@@ -369,20 +412,30 @@ def routed_heads(comments):
 def was_sent_back(entry, events):
     """Whether the verdict moved after this ledger entry was posted. Only the
     two routing edges add `fleet:checks-red`."""
-    return any(isinstance(e, dict) and e.get("event") == "labeled"
-               and (e.get("label") or {}).get("name") == LABEL
-               and (e.get("created_at") or "") >= entry["at"] for e in events or ())
+    return any(
+        isinstance(e, dict)
+        and e.get("event") == "labeled"
+        and (e.get("label") or {}).get("name") == LABEL
+        and (e.get("created_at") or "") >= entry["at"]
+        for e in events or ()
+    )
 
 
 def approval_listed(events):
     """Whether the events account for the approval an approved PR carries now.
     The list can lag the labels; one that does not show the approval may lack
     the handoff before it too."""
-    newest = max((e for e in events or ()
-                  if isinstance(e, dict) and e.get("event") in ("labeled", "unlabeled")
-                  and (e.get("label") or {}).get("name") == APPROVED),
-                 key=lambda e: (e.get("created_at") or "", e["event"] == "labeled"),
-                 default={})
+    newest = max(
+        (
+            e
+            for e in events or ()
+            if isinstance(e, dict)
+            and e.get("event") in ("labeled", "unlabeled")
+            and (e.get("label") or {}).get("name") == APPROVED
+        ),
+        key=lambda e: (e.get("created_at") or "", e["event"] == "labeled"),
+        default={},
+    )
     return newest.get("event") == "labeled"
 
 
@@ -412,8 +465,14 @@ def gate_reading(reader, live, open_prs, own):
 
 def rebased_at(events):
     """When the PR last changed base, or ""."""
-    return max((e.get("created_at") or "" for e in events or ()
-                if isinstance(e, dict) and e.get("event") == "base_ref_changed"), default="")
+    return max(
+        (
+            e.get("created_at") or ""
+            for e in events or ()
+            if isinstance(e, dict) and e.get("event") == "base_ref_changed"
+        ),
+        default="",
+    )
 
 
 def inherited_marker(sig):
@@ -430,8 +489,9 @@ def inherited_reported(comments, marker):
                for row in comments)
 
 
-def decide(record, live, events_reader, comments_reader, gates_reader, master_red,
-           by_name, issue_by_file):
+def decide(
+    record, live, events_reader, comments_reader, gates_reader, master_red, by_name, issue_by_file
+):
     """(op, reason, sig, evidence) for one cached candidate after its live
     read; op is None when nothing is written. `events_reader()` and
     `comments_reader()` return None, and `gates_reader(own)` raises
@@ -440,11 +500,13 @@ def decide(record, live, events_reader, comments_reader, gates_reader, master_re
     sig = signature(live, master_red, by_name, issue_by_file)
     cached_head = record.get("headRefOid") or ""
     never_started = bool(record.get("not_started")) and sig["head"] == cached_head
-    if (sig["open"] and sig["own"] and not never_started
-            and (sig["approved"] or sig["labeled"])):
+    if sig["open"] and sig["own"] and not never_started and (sig["approved"] or sig["labeled"]):
         op, why, evidence = _decide_failed_head(
-            sig, record, events_reader, comments_reader, gates_reader)
+            sig, record, events_reader, comments_reader, gates_reader
+        )
         return op, why, sig, evidence
+    if sig["labeled"] and sig.get("baseline_held") and not sig["own"]:
+        return None, sig["baseline_held"], sig, None
     if sig["labeled"]:
         if not sig["open"]:
             why = "the PR is no longer open"
@@ -532,8 +594,9 @@ def _gh_json(args):
     try:
         proc = fleet_github.run(args, capture_output=True, text=True, timeout=GH_TIMEOUT)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        print(f"fleet_checks_red: gh {' '.join(args[:2])}: {type(e).__name__}: {e}",
-              file=sys.stderr)
+        print(
+            f"fleet_checks_red: gh {' '.join(args[:2])}: {type(e).__name__}: {e}", file=sys.stderr
+        )
         return None
     if proc.returncode != 0:
         return None
@@ -545,7 +608,28 @@ def _gh_json(args):
 
 def live_read(repo, number):
     found = _gh_json(["pr", "view", str(number), "--repo", repo, "--json", LIVE_FIELDS])
-    return found if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return None
+    if repo != ENGINE_SLUG:
+        return found
+    found["_baseline_status_checked"] = True
+    payload = _gh_json(["api", f"repos/{repo}/commits/{found.get('headRefOid')}/status"])
+    found["_baseline_status"] = fleet_baseline_status.latest_status(payload or {})
+    rules = []
+    for path in fleet_baseline_status.RULE_PATHS:
+        row = _gh_json(["api", f"repos/{repo}/contents/{path}?ref={DEFAULT_BRANCH}"])
+        if not isinstance(row, dict) or not row.get("sha"):
+            rules = []
+            break
+        rules.append(row["sha"])
+    found["_baseline_rules"] = tuple(rules) if rules else None
+    base = found.get("baseRefName") or DEFAULT_BRANCH
+    if base == DEFAULT_BRANCH:
+        found["_baseline_base_tip"] = DEFAULT_BRANCH
+    else:
+        ref = _gh_json(["api", f"repos/{repo}/git/ref/heads/{quote(base, safe='')}"])
+        found["_baseline_base_tip"] = ((ref or {}).get("object") or {}).get("sha")
+    return found
 
 
 def read_events(repo, number):
@@ -553,10 +637,18 @@ def read_events(repo, number):
     label events, or None."""
     try:
         proc = fleet_github.run(
-            ["api", f"repos/{repo}/issues/{number}/events", "--paginate",
-             "--jq", '.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
-             'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED)],
-            capture_output=True, text=True, timeout=GH_TIMEOUT)
+            [
+                "api",
+                f"repos/{repo}/issues/{number}/events",
+                "--paginate",
+                "--jq",
+                '.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
+                'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT,
+        )
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -574,10 +666,14 @@ def read_events(repo, number):
 
 
 def read_comments(repo, number):
-    found = _gh_json([
-        "api", f"repos/{repo}/issues/{number}/comments?per_page=100",
-        "--paginate", "--slurp",
-    ])
+    found = _gh_json(
+        [
+            "api",
+            f"repos/{repo}/issues/{number}/comments?per_page=100",
+            "--paginate",
+            "--slurp",
+        ]
+    )
     if not isinstance(found, list):
         return None
     comments = []
@@ -593,8 +689,11 @@ def master_context(repo):
     watches its master and R12 cannot tell an inherited red from its own."""
     if repo != ENGINE_SLUG:
         return None
-    return (master_red_files(), workflow_files_by_name(default_workflows_dir()),
-            master_red_issues())
+    return (
+        master_red_files(),
+        workflow_files_by_name(default_workflows_dir()),
+        master_red_issues(),
+    )
 
 
 def confirm(repo, number, sig_json):
@@ -727,7 +826,9 @@ if __name__ == "__main__":
         sys.exit(comment(sys.argv[2], sys.argv[3], sys.argv[4]))
     if len(sys.argv) == 5 and sys.argv[1] == "evidence":
         sys.exit(post_evidence(sys.argv[2], sys.argv[3], sys.argv[4]))
-    print("usage: fleet_checks_red.py confirm|comment <repo> <pr> <signature-json>\n"
-          "       fleet_checks_red.py evidence <repo> <pr> <evidence-json>",
-          file=sys.stderr)
+    print(
+        "usage: fleet_checks_red.py confirm|comment <repo> <pr> <signature-json>\n"
+        "       fleet_checks_red.py evidence <repo> <pr> <evidence-json>",
+        file=sys.stderr,
+    )
     sys.exit(2)

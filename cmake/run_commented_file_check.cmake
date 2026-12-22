@@ -32,8 +32,12 @@ set(PROJECT_SOURCE_DIR "${PROJECT_ROOT}")
 include("${CMAKE_CURRENT_LIST_DIR}/ir_quality_tools.cmake")
 
 set(commented_file_min_lines 10)
+set(ratchet_baseline_root "${PROJECT_ROOT}")
+if(DEFINED RATCHET_BASELINE_ROOT AND NOT RATCHET_BASELINE_ROOT STREQUAL "")
+    set(ratchet_baseline_root "${RATCHET_BASELINE_ROOT}")
+endif()
 set(commented_file_baseline_path
-    "${PROJECT_ROOT}/cmake/commented_file_baseline.txt")
+    "${ratchet_baseline_root}/cmake/commented_file_baseline.txt")
 
 if(NOT EXISTS "${commented_file_baseline_path}")
     message(FATAL_ERROR
@@ -110,15 +114,21 @@ foreach(offender IN LISTS commented_offenders)
             "${offender}: every non-blank line is a comment (more than ${commented_file_min_lines}). Delete the file, or restore live code; do not add it to the baseline.")
     endif()
 endforeach()
+set(commented_stale "")
 foreach(entry IN LISTS commented_baseline)
     if(NOT EXISTS "${PROJECT_ROOT}/${entry}")
-        list(APPEND commented_failures
+        list(APPEND commented_stale
             "${entry}: stale baseline entry, the file no longer exists. Remove the line from cmake/commented_file_baseline.txt.")
     elseif(NOT entry IN_LIST commented_offenders)
-        list(APPEND commented_failures
+        list(APPEND commented_stale
             "${entry}: stale baseline entry, the file is no longer entirely comments. Remove the line from cmake/commented_file_baseline.txt.")
     endif()
 endforeach()
+
+if(commented_stale)
+    list(JOIN commented_stale "\n" commented_stale_joined)
+    message(STATUS "Stale commented-file baseline entries; master tightening will remove them:\n${commented_stale_joined}")
+endif()
 
 list(LENGTH commented_offenders commented_offender_count)
 list(LENGTH commented_baseline commented_baseline_count)
@@ -133,4 +143,13 @@ if(commented_failures)
         "Fully commented-out source files are ratcheted: the baseline may "
         "only shrink.\n${commented_failures_joined}"
     )
+endif()
+
+if(UPDATE_RATCHET_BASELINES)
+    list(SORT commented_offenders)
+    string(JOIN "\n" tightened_body ${commented_offenders})
+    file(WRITE "${commented_file_baseline_path}"
+        "# Fully commented-out source files tolerated by run_commented_file_check.cmake.\n"
+        "# One repo-relative path per line. The list may only shrink.\n"
+        "${tightened_body}\n")
 endif()

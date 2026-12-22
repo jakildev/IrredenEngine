@@ -41,28 +41,26 @@ the number of sites it may carry (`count`) and which they are (`sites`, a
 `<system>::<tick> -> <wrapper>` string to its multiplicity). A header absent
 from it has a budget of 0.
 
-Exit 0: every system header is at its budget. Exit 1: a header is above its
-budget (each of its sites prints as `path:line: System<X>::tick calls W`,
-with `via` naming the direct wrapper behind a forwarding one), or the baseline
-is stale — an entry above the header's current count, which a fix must lower
-in the same change (`--update-baseline`). Exit 2: the scan found no wrapper or
-no system header (it read nothing, so a pass would mean nothing), or the
-`--against` ref cannot be read.
+Exit 0: every system header is at its budget; stale entries are notices for the
+master-side tightener. Exit 1: a header is above its budget (each site prints
+as `path:line: System<X>::tick calls W`, with `via` naming the direct wrapper
+behind a forwarding one). Exit 2: the scan found no wrapper or no system header
+(it read nothing, so a pass would mean nothing), or the `--against` ref cannot
+be read.
 
 `--update-baseline` rewrites entries at or below the current count and drops
 cleared ones; it refuses (exit 1) to raise an entry or add a new nonzero one.
-A baseline rebuilt for a change to the scan rules is written from a Python
-prompt with `write_baseline(scan_tree()[0])` in the same change; a deliberate
-raise is a hand edit of the JSON, so it shows in the PR diff.
+The master-side ratchet job owns that update. A deliberate raise requires the
+repository owner's `human:baseline-raise` label.
 
 `--against <ref>` also scans `ref`'s tree against the baseline committed at
 `ref` and splits the over-budget headers with `ratchet_against.split` into
-the ones this tree introduced and the ones it inherited; a stale entry is
-introduced unless the same header was already stale at `ref`. The run exits
-1 only on an introduced finding.
+the ones this tree introduced and the ones it inherited. The run exits 1 only
+on an introduced finding.
 
 Every run prints how many headers, wrappers and system headers it read.
 """
+
 import argparse
 import json
 import re
@@ -80,7 +78,8 @@ SCAN_ROOT = "engine/prefabs/"
 TICK_NAMES = ("tick", "endTick")
 
 SINGLETON_RE = re.compile(
-    r"\bIREntity\s*::\s*(?:singleton(?:OrNull|Entity|EntityOrNull)?|findSingleton)\s*<")
+    r"\bIREntity\s*::\s*(?:singleton(?:OrNull|Entity|EntityOrNull)?|findSingleton)\s*<"
+)
 RETURN_BODY_RE = re.compile(r"\s*return\b(.*);\s*", re.DOTALL)
 CALL_RE = re.compile(r"(?<![\w.:])(?<!->)((?:\w+\s*::\s*)*)(\w+)\s*\(")
 USING_NS_RE = re.compile(r"\busing\s+namespace\s+((?:\w+\s*::\s*)*\w+)\s*;")
@@ -89,9 +88,11 @@ USING_DECL_RE = re.compile(r"\busing\s+((?:\w+\s*::\s*)+)(\w+)\s*;")
 NAMESPACE_RE = re.compile(r"(?:inline\s+)?namespace\s*((?:\w+\s*::\s*)*\w+)?")
 ACCESS_RE = re.compile(r"^(?:(?:public|private|protected)\s*:(?!:)\s*)+")
 TRAILING_QUAL_RE = re.compile(
-    r"(?:\s+|(?<=\)))(?:const|noexcept|override|final|mutable|volatile|&&|&)\s*$")
+    r"(?:\s+|(?<=\)))(?:const|noexcept|override|final|mutable|volatile|&&|&)\s*$"
+)
 NAME_BEFORE_PAREN_RE = re.compile(
-    r"((?:[A-Za-z_]\w*(?:\s*<[^<>()]*>)?\s*::\s*)*~?[A-Za-z_]\w*)\s*$")
+    r"((?:[A-Za-z_]\w*(?:\s*<[^<>()]*>)?\s*::\s*)*~?[A-Za-z_]\w*)\s*$"
+)
 CLOSE = {"(": ")", "[": "]", "{": "}"}
 RAW_STRING_RE = re.compile(r'([^()\\\s"]{0,16})\(')
 RAW_PREFIX_RE = re.compile(r"(?<![\w])(?:u8|[uUL])?R$")
@@ -264,10 +265,10 @@ def classify(header):
     flat = top_level(h)
     colon = re.search(r"\)[^()]*?(?<!:):(?!:)", flat)
     if colon:  # constructor initializer list
-        h, flat = h[:colon.start() + 1], flat[:colon.start() + 1]
+        h, flat = h[: colon.start() + 1], flat[: colon.start() + 1]
     arrow = re.search(r"\)\s*->", flat)
     if arrow:
-        h, flat = h[:arrow.start() + 1], flat[:arrow.start() + 1]
+        h, flat = h[: arrow.start() + 1], flat[: arrow.start() + 1]
     while True:
         h2 = TRAILING_QUAL_RE.sub("", h).rstrip()
         h2 = re.sub(r"\bnoexcept\s*\([^()]*\)\s*$", "", h2).rstrip()
@@ -280,11 +281,14 @@ def classify(header):
         name = NAME_BEFORE_PAREN_RE.search(h[:open_at])
         if not name or re.search(r"\b(?:struct|class|union|enum)\s*$", h[:open_at]):
             return "function", None, None
-        return "function", qual(name.group(1)), h[open_at + 1:-1]
+        return "function", qual(name.group(1)), h[open_at + 1 : -1]
     if re.search(r"\benum\b", flat) or "=" in flat:
         return "other", None, None
-    m = re.search(r"\b(?:struct|class|union)\s+(?:alignas\s*\([^()]*\)\s*)?"
-                  r"([A-Za-z_][\w:]*(?:\s*<.*?>)?)", h)
+    m = re.search(
+        r"\b(?:struct|class|union)\s+(?:alignas\s*\([^()]*\)\s*)?"
+        r"([A-Za-z_][\w:]*(?:\s*<.*?>)?)",
+        h,
+    )
     if m:
         return "class", (re.sub(r"\s+", "", m.group(1)),), None
     return "other", None, None
@@ -314,11 +318,20 @@ def parse_functions(masked):
                 if kind == "function":
                     if name:
                         outer = tuple(s for scope in scopes for s in scope)
-                        classes = tuple(s for scope, k in zip(scopes, kinds) if k == "class"
-                                        for s in scope)
-                        funcs.append(Function(name[-1], outer + name[:-1], classes + name[:-1],
-                                              params, masked[i + 1:end], i + 1,
-                                              masked.count("\n", 0, i) + 1))
+                        classes = tuple(
+                            s for scope, k in zip(scopes, kinds) if k == "class" for s in scope
+                        )
+                        funcs.append(
+                            Function(
+                                name[-1],
+                                outer + name[:-1],
+                                classes + name[:-1],
+                                params,
+                                masked[i + 1 : end],
+                                i + 1,
+                                masked.count("\n", 0, i) + 1,
+                            )
+                        )
                     seg = end + 1
                 i = end
         elif c == "}":
@@ -339,8 +352,10 @@ class Header:
         self.functions = parse_functions(self.masked)
         self.usings = [qual(m.group(1)) for m in USING_NS_RE.finditer(self.masked)]
         self.aliases = {m.group(1): qual(m.group(2)) for m in NS_ALIAS_RE.finditer(self.masked)}
-        self.using_decls = {m.group(2): qual(m.group(1)) + (m.group(2),)
-                            for m in USING_DECL_RE.finditer(self.masked)}
+        self.using_decls = {
+            m.group(2): qual(m.group(1)) + (m.group(2),)
+            for m in USING_DECL_RE.finditer(self.masked)
+        }
 
     def calls(self, fn, wrappers):
         """`(offset in body, wrapper)` for every call in `fn`'s body that
@@ -351,7 +366,7 @@ class Header:
             name = m.group(2)
             if name not in wrappers:
                 continue
-            args = split_args(body[m.end():match_close(body, m.end() - 1)])
+            args = split_args(body[m.end() : match_close(body, m.end() - 1)])
             w = self.resolve(qual(m.group(1)), name, len(args), fn.scopes, wrappers[name])
             if w:
                 found.append((m.start(2), w))
@@ -405,8 +420,9 @@ def discover(headers):
             hits = h.calls(fn, index)
             if hits:
                 lo, hi = arity_range(fn.params)
-                forwarding.append(Wrapper(fn.scopes + (fn.name,), lo, hi, h.path, fn.line,
-                                          hits[0][1].qualname))
+                forwarding.append(
+                    Wrapper(fn.scopes + (fn.name,), lo, hi, h.path, fn.line, hits[0][1].qualname)
+                )
     return direct, forwarding
 
 
@@ -428,8 +444,16 @@ def scan(texts):
             ticks += 1
             for offset, w in h.calls(fn, index):
                 line = h.masked.count("\n", 0, fn.start + offset) + 1
-                sites.append(Site(h.path, line, "::".join(fn.classes), fn.name,
-                                  "::".join(w.qualname), w.via and "::".join(w.via)))
+                sites.append(
+                    Site(
+                        h.path,
+                        line,
+                        "::".join(fn.classes),
+                        fn.name,
+                        "::".join(w.qualname),
+                        w.via and "::".join(w.via),
+                    )
+                )
     stats = {
         "headers": len(headers),
         "direct": len(direct),
@@ -452,13 +476,19 @@ def tally(sites):
         entry = out.setdefault(s.path, {"count": 0, "sites": Counter()})
         entry["count"] += 1
         entry["sites"][site_key(s)] += 1
-    return {rel: {"count": e["count"], "sites": dict(sorted(e["sites"].items()))}
-            for rel, e in sorted(out.items())}
+    return {
+        rel: {"count": e["count"], "sites": dict(sorted(e["sites"].items()))}
+        for rel, e in sorted(out.items())
+    }
 
 
 def tracked_texts():
-    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--", SCAN_ROOT],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "-z", "--", SCAN_ROOT],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     texts = {}
     for rel in out.split("\0"):
         path = REPO / rel
@@ -474,8 +504,11 @@ def scan_tree():
 def scan_ref(ref):
     """`(sites, stats, baseline)` for `ref`'s tree and the baseline committed
     there."""
-    files = {rel: oid for rel, oid in ratchet_against.ref_files(REPO, ref).items()
-             if rel.startswith(SCAN_ROOT) and rel.endswith(".hpp")}
+    files = {
+        rel: oid
+        for rel, oid in ratchet_against.ref_files(REPO, ref).items()
+        if rel.startswith(SCAN_ROOT) and rel.endswith(".hpp")
+    }
     blobs = ratchet_against.read_blobs(REPO, files.values())
     sites, stats = scan({rel: ratchet_against.decode(blobs[oid]) for rel, oid in files.items()})
     text = ratchet_against.ref_text(REPO, ref, BASELINE.relative_to(REPO).as_posix())
@@ -489,8 +522,7 @@ def load_baseline(path=None):
 
 def write_baseline(sites, path=None):
     path = BASELINE if path is None else path
-    path.write_text(json.dumps(tally(sites) if isinstance(sites, list) else sites,
-                               indent=1) + "\n")
+    path.write_text(json.dumps(tally(sites) if isinstance(sites, list) else sites, indent=1) + "\n")
 
 
 def budgets(baseline):
@@ -514,11 +546,13 @@ def describe(site):
 
 
 def print_stats(stats, sites):
-    print(f"read {stats['headers']} header(s) under {SCAN_ROOT}: {stats['direct']} direct "
-          f"wrapper(s) in {stats['direct_headers']} header(s), {stats['forwarding']} "
-          f"forwarding wrapper(s); {stats['systems']} system header(s), {stats['ticks']} "
-          f"tick/endTick bod(ies); {len(sites)} wrapper call(s) in "
-          f"{len({s.path for s in sites})} system header(s)")
+    print(
+        f"read {stats['headers']} header(s) under {SCAN_ROOT}: {stats['direct']} direct "
+        f"wrapper(s) in {stats['direct_headers']} header(s), {stats['forwarding']} "
+        f"forwarding wrapper(s); {stats['systems']} system header(s), {stats['ticks']} "
+        f"tick/endTick bod(ies); {len(sites)} wrapper call(s) in "
+        f"{len({s.path for s in sites})} system header(s)"
+    )
 
 
 def report(over, stale_paths, sites, measured, heading=None):
@@ -535,19 +569,27 @@ def report(over, stale_paths, sites, measured, heading=None):
         print(f"{rel}: stale baseline entry, budget {budget} but {count} call(s) found")
 
 
-FIX_HINT = ("Resolve the singleton once in beginTick and cache it "
-            "(.claude/rules/cpp-ecs-smells.md); a cleared site is recorded by running "
-            "`python3 scripts/fleet/lint_tick_singletons.py --update-baseline` in the "
-            "same change.")
+FIX_HINT = (
+    "Resolve the singleton once in beginTick and cache it "
+    "(.claude/rules/cpp-ecs-smells.md); a cleared site is recorded by running "
+    "`python3 scripts/fleet/lint_tick_singletons.py --update-baseline` in the "
+    "same change."
+)
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--update-baseline", action="store_true",
-                    help="lower or drop entries to match the tree; never raises or adds one")
-    ap.add_argument("--against", metavar="REF",
-                    help="split findings into those introduced relative to REF's tree and "
-                         "those inherited from it; exit 1 only on an introduced one")
+    ap.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="lower or drop entries to match the tree; never raises or adds one",
+    )
+    ap.add_argument(
+        "--against",
+        metavar="REF",
+        help="split findings into those introduced relative to REF's tree and "
+        "those inherited from it; exit 1 only on an introduced one",
+    )
     args = ap.parse_args(argv)
     if args.against and args.update_baseline:
         ap.error("--against does not combine with --update-baseline")
@@ -555,8 +597,11 @@ def main(argv):
     sites, stats = scan_tree()
     print_stats(stats, sites)
     if not stats["direct"] or not stats["systems"]:
-        print(f"empty population: no wrapper or no system header under {SCAN_ROOT}; "
-              "the scan read nothing, so a pass would mean nothing", file=sys.stderr)
+        print(
+            f"empty population: no wrapper or no system header under {SCAN_ROOT}; "
+            "the scan read nothing, so a pass would mean nothing",
+            file=sys.stderr,
+        )
         return 2
     baseline = load_baseline()
     measured = measure(sites, baseline)
@@ -580,7 +625,12 @@ def main(argv):
         if introduced or inherited or stale_paths:
             report(introduced, new_stale, sites, measured, "introduced:")
             report(inherited, old_stale, sites, measured, "inherited:")
-        if introduced or new_stale:
+        if new_stale:
+            print(
+                f"\nnotice: {len(new_stale)} stale baseline entr(y/ies); master "
+                "tightening will remove them"
+            )
+        if introduced:
             print(f"\nintroduced relative to {args.against}. {FIX_HINT}", file=sys.stderr)
             return 1
         if inherited or old_stale:
@@ -589,12 +639,20 @@ def main(argv):
             print("ok: every system header at its budget")
         return 0
 
-    if over or stale_paths:
-        report(over, stale_paths, sites, measured)
+    if stale_paths:
+        report([], stale_paths, sites, measured)
+        print(
+            f"notice: {len(stale_paths)} stale baseline entr(y/ies); master tightening "
+            "will remove them"
+        )
+    if over:
+        report(over, [], sites, measured)
         print(f"\n{FIX_HINT}", file=sys.stderr)
         return 1
-    print(f"ok: every system header at its budget ({sum(budgets(baseline).values())} "
-          "baselined call(s))")
+    print(
+        f"ok: every system header at its budget ({sum(budgets(baseline).values())} "
+        "baselined call(s))"
+    )
     return 0
 
 
@@ -615,8 +673,10 @@ def update(sites, baseline, measured):
             count, budget = measured[rel]
             print(f"  {rel}: {budget} -> {count}", file=sys.stderr)
         return 1
-    print(f"baseline updated: {len(merged)} system header(s), "
-          f"{sum(e['count'] for e in merged.values())} call(s)")
+    print(
+        f"baseline updated: {len(merged)} system header(s), "
+        f"{sum(e['count'] for e in merged.values())} call(s)"
+    )
     return 0
 
 
