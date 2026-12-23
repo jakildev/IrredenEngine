@@ -28,6 +28,7 @@ target_link_libraries(
     IrredenEngineSystem
     IrredenEngineAsset
     IrredenEngineCatalog
+    IrredenEnginePrefabs
     # The lua_command_bindings.hpp surface exposes IRCommand, so the
     # public scripting interface needs the IRCommand umbrella in scope wherever
     # LuaScript is included.
