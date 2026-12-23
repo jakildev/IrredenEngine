@@ -59,7 +59,11 @@ list(REMOVE_DUPLICATES include_roots)
 list(SORT include_roots)
 list(LENGTH include_roots include_root_count)
 
-set(baseline_file "${PROJECT_ROOT}/cmake/include_resolution_baseline.txt")
+set(ratchet_baseline_root "${PROJECT_ROOT}")
+if(DEFINED RATCHET_BASELINE_ROOT AND NOT RATCHET_BASELINE_ROOT STREQUAL "")
+    set(ratchet_baseline_root "${RATCHET_BASELINE_ROOT}")
+endif()
+set(baseline_file "${ratchet_baseline_root}/cmake/include_resolution_baseline.txt")
 set(baseline_entries "")
 if(EXISTS "${baseline_file}")
     file(STRINGS "${baseline_file}" baseline_lines)
@@ -148,6 +152,14 @@ if(new_offenders)
 endif()
 if(stale_entries)
     list(JOIN stale_entries "\n  " stale_text)
-    message(FATAL_ERROR
-        "Stale include-resolution baseline entries; delete these lines:\n  ${stale_text}")
+    message(STATUS
+        "Stale include-resolution baseline entries; master tightening will remove them:\n  ${stale_text}")
+endif()
+
+if(UPDATE_RATCHET_BASELINES)
+    list(SORT unresolved_entries)
+    string(JOIN "\n" tightened_body ${unresolved_entries})
+    file(WRITE "${baseline_file}"
+        "# One <repo-relative file>:<irreden/include/path> per unresolved include.\n"
+        "${tightened_body}\n")
 endif()

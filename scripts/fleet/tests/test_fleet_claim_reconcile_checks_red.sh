@@ -65,6 +65,14 @@ assert_contains "$out" "$R12_AUTHOR" "and the next pass routes the head"
 assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "the verdict moves"
 assert_eq "$(commented)" 1 "one comment is posted"
 
+echo "=== 2b. a current red baseline answer is the PR's own failure ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$GREEN_SET,baseline-edits:@status:FAILURE::2026-11-10T12:07:00Z"
+baseline_status FAILURE "b:master;l:0;r:$(printf '1%.0s' {1..40});c:$(printf '2%.0s' {1..40})"
+out=$(reconcile --apply)
+assert_contains "$out" "$R12_AUTHOR: head 111111111 failed baseline-edits" "a current red baseline answer routes to the author"
+assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "the red baseline answer moves the verdict"
+
 echo "=== 3. a later failed head goes to a human, once ==="
 arm "fleet:approved,fleet:has-nits" red "$H2"
 live "fleet:approved,fleet:has-nits" "$H2" "$GREEN_SET,$RED_PERF"

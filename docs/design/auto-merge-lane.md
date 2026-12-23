@@ -22,19 +22,20 @@ pin every arm.
 
 A PR's **complete** live changed-file set (`pulls/<N>/files`, paginated, and
 its count checked against `changedFiles`) classifies as the narrowest of
-`auto:rebless`, `auto:docs`, `auto:mixed`, `auto:all`; an empty set is
-`human` and never merges:
+`auto:rebless`, `auto:docs`, `auto:ratchet`, `auto:mixed`, `auto:all`; an
+empty set is `human` and never merges:
 
 | class | every path matches |
 |---|---|
 | `rebless` | `**/test/references/**` not nested inside another `test/` or `tests/` tree (a test fixture's own references), `docs/pr-screenshots/**` |
 | `docs` | `*.md`, excluding `.claude/**`, `docs/agents/**`, `docs/design/objectives/**` and every `CLAUDE.md` basename |
+| `ratchet` | registered shrink-only debt files from `scripts/ratchet_registry.py` |
 | `all` | any path: engine and creation code, tests, CI workflows, `scripts/fleet/**`, `.claude/**`, every instruction file |
 
-A set drawing on `rebless` and `docs` is `auto:mixed` and needs both enabled
-(or `all`); one path outside their union makes the set `auto:all`, which only
-`all` grants. Enabling `all` grants every non-empty set, and the ledger still
-records the narrowest class. A non-Markdown file under `docs/design/**` is
+A set drawing on multiple narrow classes is `auto:mixed` and needs each one
+enabled (or `all`); one path outside their union makes the set `auto:all`,
+which only `all` grants. Enabling `all` grants every non-empty set, and the
+ledger still records the narrowest class. A non-Markdown file under `docs/design/**` is
 never `docs`. The `rebless` rule names no repo's layout, so it holds in every
 enabled repo; the `docs` exclusions are the engine's instruction tiers, so
 enabling `docs` in another repo first confirms that repo's tiers are covered.
@@ -82,21 +83,24 @@ narrower classes are the ways to keep one for a human click.
    edit lands on a push, and the merge box shows only the later one. A
    cancelled run with nothing green after it still refuses, and so does a
    failure whatever ran after it.
-5. The path class is enabled (above).
-6. Approval provenance: a lane account's non-empty review on the current
+5. A current green `baseline-edits` answer whose base, owner label and master
+   rule blobs all match.
+6. The path class is enabled (above). A `ratchet` head is also re-read against
+   master immediately before merge and refused if any entry adds or raises.
+7. Approval provenance: a lane account's non-empty review on the current
    head, or a completed `Auto re-review` workflow run on the head while
    `fleet:approved` is still live (the mechanical-rebase and docs-only pushes
    that workflow keeps the label across), plus the newest such review.
    Another account's review never counts, nor does a dismissed one.
-7. Master is green, or the PR closes the red: with an open `fleet:master-red`
+8. Master is green, or the PR closes the red: with an open `fleet:master-red`
    tracker in the repository, only a PR whose closing references name one of
    the open trackers merges (`master_red_block_reason`). The tracker list is
    read once a run, and only when a PR has passed every gate above; an
    unreadable list refuses.
-8. The hold window: `fleet:approved`'s newest `labeled` event is at least
+9. The hold window: `fleet:approved`'s newest `labeled` event is at least
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
-9. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
+10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
    `human:hold` on the PR (covered by gate 3; never removed by an agent).
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
@@ -118,8 +122,8 @@ one quoted or bare shell word (an unterminated quote, text glued to a closing
 quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
 (`engine`, `game`); unset or empty means `engine` alone. The class list is one
 list for every enabled repo, so a repo the human merges by hand stays out of
-`FLEET_AUTOMERGE_REPOS`. The dispatcher spawns
-`fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
+`FLEET_AUTOMERGE_REPOS`. The dispatcher runs `fleet-ratchet-tighten`, then
+spawns `fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
 `fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
 disabled lane or repo outside the opt-in still hands the tick to tier-0's
 rebase pass; a state-dir lock serializes runs. A disabled lane logs once
@@ -190,17 +194,28 @@ the `hold_secs` recorded on the `merge` event, not the current conf. Three
 failed passes, however many steps each failed, leave the audit to a human. A
 refusal by GitHub appends `merge-failed` and is not retried that run.
 
-A refusal whose error contains `Resource not accessible by` is a permission
-refusal, which no retry can change. It latches the PR head: one record per
-PR at `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`, plus one
-alert `~/.fleet/alerts/fleet-automerge-refused-<owner_repo>` (first line
-`repo= reason=permission since= count=`, then one line per held PR). Later
-`--auto` runs skip a latched head after assessment and before the merge call,
-silently, and `--dry-run` lists it as refused with the hold's start time.
-Other refusals (not mergeable, rate limit) are never latched. The hold clears
-when the PR's head changes, the PR is no longer an open approved PR, the lane
-completes a merge in the repository, or the record file is deleted; each
-clear logs one line, and the alert is removed once no hold stands.
+The lane counts GitHub refusals per PR head in one record per PR at
+`$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
+holds the head, so GitHub's timeout wording receives two more attempts but an
+unknown standing refusal cannot loop forever. A permission refusal whose
+error contains `Resource not accessible by` holds immediately. Another merge
+in the repository releases that immediate permission hold, because it may
+prove the App's access changed, but preserves its count; a three-refusal hold
+is never released by another PR's merge. Later `--auto` runs silently skip a
+held head after assessment and before the merge call. `--dry-run` still lists
+a counting head as mergeable, and lists a held head as refused with its count
+and start time.
+
+Rate limits, HTTP 5xx responses, requests that never received an answer
+(`Get`, `Post`, `Put`, `Patch` or `Delete` against an HTTP(S) URL, or
+`error connecting to`) and GitHub's instruction to try the merge again are
+transient failures: they neither increment nor reset the count. This includes
+transport failures from a stack member's asynchronous `PUT` request. Every
+other error is a refusal. The record and any hold clear when the
+PR's head changes, the PR is no longer an open approved PR (including a merge
+by hand), that PR merges through the lane, or the record is deleted. One alert
+per repo, `~/.fleet/alerts/fleet-automerge-refused-<owner_repo>`, lists only
+held heads and their latest refusal text; it is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
@@ -243,7 +258,12 @@ against the lane's account, label and red-master predicates: one the lane
 takes is listed under `## Merge queue: auto-merging` and leaves the count of
 decisions waiting; one it leaves alone stays in the queue with the reason
 (another account, a fork, smoke owed under `wait`, an open red-master tracker
-the PR does not close). That
+the PR does not close). It reads the complete ledger independently of the
+digest cursor. When the newest current-head lane event, ignoring transient
+failures, is a `merge-failed` refusal, the PR instead returns to the owner's
+ready count with GitHub's text; a later `merge-pending` makes it the lane's
+again. This applies under a red master and a narrower enabled class, while a
+lane that is off, stopped or not serving the repo changes nothing. That
 reading names a PR as the lane's only under `all`, since the digest reads no
 paths; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
 state, a PR opened by another account or from a fork is listed under

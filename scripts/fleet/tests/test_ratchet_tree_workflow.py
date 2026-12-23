@@ -311,8 +311,12 @@ class RatchetPopulation(unittest.TestCase):
     def test_control_a_tick_singleton_step_without_its_push_condition_is_reported(self):
         errors = population_errors(self.mutated(
             "header-checks.yml", "        if: github.event_name != 'push'\n", ""))
-        self.assertEqual(errors, ["header-checks.yml runs scripts/fleet/lint_tick_singletons.py "
-                                  f"on a master push beside {TREE}"])
+        self.assertEqual(errors, [
+            "header-checks.yml runs scripts/fleet/lint_tick_singletons.py "
+            f"on a master push beside {TREE}",
+            "header-checks.yml runs scripts/check_cmake_ratchets_against.py "
+            f"on a master push beside {TREE}",
+        ])
 
     def test_control_a_ratchet_without_a_tree_job_is_reported(self):
         errors = population_errors(self.mutated(

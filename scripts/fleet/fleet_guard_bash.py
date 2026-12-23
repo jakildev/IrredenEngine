@@ -69,6 +69,11 @@ LEAVE_WORKTREE_REASON = (
     "later call would run. Use `git -C <path>`, an absolute path, or a subshell "
     "`(cd <dir> && ...)` instead."
 )
+THREAD_READ_REASON = (
+    "fleet-guard-bash: this prints a thread's comments or reviews as every account wrote "
+    "them, an account outside the repository included. Read the thread with "
+    "`fleet-pr comments <N>` or `fleet-issue view <N>` instead; " + _ASK_HUMAN
+)
 
 
 # ----------------------------------------------------------------------
@@ -1397,6 +1402,97 @@ def _in_pane_worktree(path, name):
     return any(parts[at:at + 3] == [".claude", "worktrees", name] for at in range(len(parts)))
 
 
+_THREAD_FIELDS = frozenset({"comments", "reviews", "latestreviews"})
+# Per verb: the short and the long options that take a value, so that a value
+# is never read as an option.
+_GH_THREAD_VERBS = {
+    "view": ("qRt", ("--jq", "--json", "--repo", "--template")),
+    "list": ("AaBHLlmqRSst", (
+        "--app", "--assignee", "--author", "--base", "--head", "--jq", "--json", "--label",
+        "--limit", "--mention", "--milestone", "--repo", "--search", "--state", "--template")),
+}
+_THREAD_ENDPOINT_RE = re.compile(
+    r"^(?:(?:issues|pulls)/(?:[^/]+/)?comments(?:/[^/]+)?"
+    r"|pulls/[^/]+/reviews(?:/[^/]+(?:/comments)?)?"
+    r"|issues/[^/]+/timeline)$"
+)
+_API_REPO_RE = re.compile(r"^repos/([^/]+)/([^/]+)/(.+)$")
+_URL_REPO_RE = re.compile(r"://[^/]+/([^/]+)/([^/]+)/")
+
+
+def _fleet_scoped(owner, name):
+    """True when `owner/name` is a fleet repository, or stands for the checkout's own."""
+    if _DYN in owner + name:
+        return False
+    # gh fills `{owner}` and `:owner` in from the checkout the session is in.
+    if owner[:1] in "{:" or name[:1] in "{:":
+        return True
+    return (owner + "/" + name).lower() in FLEET_REPOS
+
+
+def _repo_options(args):
+    """Split `args` at the first positional: (it or None, the words after it, repos named)."""
+    options, rest = _options(args, "R", ("--repo",), leading_only=True)
+    repos = [value or "" for name, value in options if name in ("-R", "--repo")]
+    return (rest[0] if rest else None), rest[1:], repos
+
+
+def _gh_api_thread_read(args):
+    options, positionals = _options(args, "FfHpqtX", _GH_API_VALUED)
+    method = None
+    sends_body = False
+    for name, value in options:
+        if name in ("-X", "--method") and value:
+            method = value.upper()
+        elif name in _BODY_OPTIONS:
+            sends_body = True
+    if method is None:
+        method = "POST" if sends_body else "GET"
+    if method not in _READ_METHODS:
+        return False
+    located = _API_REPO_RE.match(_api_path(positionals[0] if positionals else ""))
+    if not located or not _fleet_scoped(located.group(1), located.group(2)):
+        return False
+    return bool(_THREAD_ENDPOINT_RE.match(located.group(3)))
+
+
+def _rule_thread_read(command, settled):
+    """A `gh` read of an issue's or a pull request's comments or reviews.
+
+    Those print what every account wrote; `fleet-pr` and `fleet-issue` print
+    the same thread with an outside account's text withheld. A title and a
+    body are not a thread, a write is not a read, and another repository's
+    thread is not the fleet's. A GraphQL query's text is not read, and
+    neither is a field list or a repository only the shell knows.
+    """
+    if command.name != "gh":
+        return None
+    group, rest, repos = _repo_options(command.argv[1:])
+    if group == "api":
+        return THREAD_READ_REASON if _gh_api_thread_read(rest) else None
+    if group not in ("pr", "issue"):
+        return None
+    verb, tail, more = _repo_options(rest)
+    if verb not in _GH_THREAD_VERBS:
+        return None
+    options, positionals = _options(tail, *_GH_THREAD_VERBS[verb])
+    repos += more + [value or "" for name, value in options if name in ("-R", "--repo")]
+    linked = _URL_REPO_RE.search(positionals[0]) if positionals else None
+    if linked:
+        repos.append(linked.group(1) + "/" + linked.group(2))
+    for repo in repos:
+        named = _REPO_TAIL_RE.search(repo.strip())
+        if not named or not _fleet_scoped(named.group(1), named.group(2)):
+            return None
+    for name, value in options:
+        if verb == "view" and name in ("-c", "--comments"):
+            return THREAD_READ_REASON
+        if name == "--json" and _THREAD_FIELDS & {
+                field.strip().lower() for field in (value or "").split(",")}:
+            return THREAD_READ_REASON
+    return None
+
+
 def _rule_leave_worktree(command, settled):
     target = command.moves_to
     if target is None:
@@ -1414,6 +1510,7 @@ RULES = (
     ("merge", _rule_merge),
     ("skip-hooks", _rule_skip_hooks),
     ("commit-protected", _rule_commit_protected),
+    ("thread-read", _rule_thread_read),
     ("leave-worktree", _rule_leave_worktree),
 )
 

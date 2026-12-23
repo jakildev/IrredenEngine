@@ -11,6 +11,7 @@ CALL_RE = re.compile(
     r"\bgh\s+(issue|pr)\s+(create|edit|comment)\b"
     r"|\bgh\s+api\s+[^\n]*(?:issues|pulls)/[^\n]*/comments\b"
     r"|fleet_github\.run\(\s*\[\s*['\"](issue|pr)['\"]\s*,\s*['\"](create|edit|comment)['\"]"
+    r"|fleet_github\.argv\(\s*\[\s*['\"](issue|pr)['\"]\s*,\s*['\"](create|edit|comment)['\"]"
     r"|\bgh_write\(\[\s*['\"](issue|pr)['\"]\s*,\s*['\"](create|edit|comment)['\"]",
     re.MULTILINE,
 )
@@ -45,12 +46,13 @@ EXEMPT = {
     ("fleet-rebase", "attempt_orphaned_base"): (6, "labels and tool-generated engine branch state"),
     ("fleet-rebase", "cleanup_mergeable_label"): (1, "label-only edit sends no text"),
     ("fleet-rebase", "cleanup_stale_base_park"): (1, "label-only edit sends no text"),
-    ("fleet-reconcile-amendments", "revert_orphan_label"): (2, "labels and fixed recovery text"),
+    ("fleet-reconcile-amendments", "revert_orphan_label"): (4, "labels and fixed recovery text"),
     ("fleet-state-scout", "fetch_pr_inline_comments"): (1, "read-only comments API call"),
     ("fleet-transition", "<module>"): (1, "label-only edit sends no text"),
     ("fleet-triage-sweep", "<module>"): (6, "tool-generated engine triage state"),
     ("fleet-up", "file_stuck_task_issue"): (1, "tool-generated engine task state"),
     ("fleet-up", "write_worktree_settings"): (1, "shell template text is not executed here"),
+    ("fleet-ratchet-tighten", "main"): (1, "fixed repository-owned tightening PR body"),
 }
 
 PROTECTED = {

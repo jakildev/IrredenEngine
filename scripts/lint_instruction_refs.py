@@ -58,9 +58,9 @@ the whole fenced block.
 
 Baseline: `lint_instruction_refs_baseline.json` maps a file to the sorted list
 of its tokens that are dead and accepted. An unresolved token that is not
-listed fails; a listed token that now resolves or is no longer cited fails as
-stale; `--update-baseline` only removes stale entries. Adding an entry is a
-hand edit, so it shows in the PR diff.
+listed fails; a listed token that now resolves or is no longer cited is a
+notice for the master-side tightener. Adding an entry requires the repository
+owner's `human:baseline-raise` label.
 
 Exit 0: no finding. Exit 1: at least one, each on its own line; the summary
 names the two ways out. `--against <ref>` also scans `ref`'s tree with the
@@ -70,6 +70,7 @@ those it inherited; it exits 1 only on an introduced one. Exit 2: `ref`
 cannot be read. Gitignored paths are judged by the working tree's ignore
 rules on both sides.
 """
+
 import argparse
 import json
 import posixpath
@@ -95,9 +96,33 @@ RETIRED_HEADING = "Retired"
 
 PLACEHOLDER_CHARS = set("<>*{}$…[]()|\\^?+")
 BINARY_SUFFIXES = {
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".tga", ".webp", ".ttf",
-    ".otf", ".wav", ".mp3", ".ogg", ".flac", ".mp4", ".mov", ".zip", ".gz",
-    ".a", ".so", ".dylib", ".dll", ".exe", ".bin", ".vox", ".mid", ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".bmp",
+    ".ico",
+    ".tga",
+    ".webp",
+    ".ttf",
+    ".otf",
+    ".wav",
+    ".mp3",
+    ".ogg",
+    ".flac",
+    ".mp4",
+    ".mov",
+    ".zip",
+    ".gz",
+    ".a",
+    ".so",
+    ".dylib",
+    ".dll",
+    ".exe",
+    ".bin",
+    ".vox",
+    ".mid",
+    ".pdf",
 }
 
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
@@ -175,8 +200,7 @@ class Tree:
 
 
 def _git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True,
-                          check=True).stdout
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True).stdout
 
 
 def worktree_tree(root):
@@ -203,28 +227,37 @@ def ref_tree(root, ref):
     except subprocess.CalledProcessError as e:
         raise ratchet_against.RefError(e.stderr.decode(errors="replace").strip()) from e
     paths = [p for p in names.split("\0") if p]
-    blobs = ratchet_against.read_blobs(root, [oid for rel, oid in regular.items()
-                                              if _wanted_blob(rel)])
+    blobs = ratchet_against.read_blobs(
+        root, [oid for rel, oid in regular.items() if _wanted_blob(rel)]
+    )
     return Tree(paths, set(paths) - set(regular), lambda rel: blobs.get(regular.get(rel)))
 
 
 def _wanted_blob(rel):
     """Whether a scan ever reads `rel`: an instruction file, a label source,
     or a component source."""
-    return (lint_instruction_size.instruction_class(rel, on_disk=False) is not None
-            or rel in (LABEL_CATALOG_REL, STATE_MACHINE_REL, LABEL_REFERENCE_REL)
-            or _source_file(rel))
+    return (
+        lint_instruction_size.instruction_class(rel, on_disk=False) is not None
+        or rel in (LABEL_CATALOG_REL, STATE_MACHINE_REL, LABEL_REFERENCE_REL)
+        or _source_file(rel)
+    )
 
 
 def _source_file(rel):
-    return (not rel.endswith(".md") and rel not in (BASELINE_REL, SUITE_REL)
-            and Path(rel).suffix.lower() not in BINARY_SUFFIXES)
+    return (
+        not rel.endswith(".md")
+        and rel not in (BASELINE_REL, SUITE_REL)
+        and Path(rel).suffix.lower() not in BINARY_SUFFIXES
+    )
 
 
 def population(tree):
-    return sorted(rel for rel in tree.paths
-                  if rel not in tree.symlinks
-                  and lint_instruction_size.instruction_class(rel, on_disk=False) is not None)
+    return sorted(
+        rel
+        for rel in tree.paths
+        if rel not in tree.symlinks
+        and lint_instruction_size.instruction_class(rel, on_disk=False) is not None
+    )
 
 
 def has_placeholder(token):
@@ -232,6 +265,7 @@ def has_placeholder(token):
 
 
 # ---------------------------------------------------------------- labels
+
 
 class LabelIndex:
     def __init__(self, known, templates, retired):
@@ -246,14 +280,18 @@ class LabelIndex:
             return True
         if token.endswith("-"):
             return any(name.startswith(token) for name in self.known) or any(
-                t.pattern.startswith(re.escape(token)) for t in self.templates)
+                t.pattern.startswith(re.escape(token)) for t in self.templates
+            )
         return any(t.fullmatch(token) for t in self.templates)
 
 
 def _template_regex(token):
     parts = re.split(r"(<[^>]*>|\*)", token)
-    return "".join("[a-z0-9][a-z0-9.-]*" if p.startswith("<") else
-                   "[a-z0-9.-]*" if p == "*" else re.escape(p) for p in parts if p)
+    return "".join(
+        "[a-z0-9][a-z0-9.-]*" if p.startswith("<") else "[a-z0-9.-]*" if p == "*" else re.escape(p)
+        for p in parts
+        if p
+    )
 
 
 def label_tokens(line):
@@ -301,6 +339,7 @@ def _sections(lines):
 
 # ---------------------------------------------------------------- scan
 
+
 def source_identifiers(tree):
     names = set()
     for rel in tree.paths:
@@ -319,9 +358,13 @@ def symbol_candidates(span):
         bare = token.removesuffix("()")
         terminal = bare.rsplit("::", 1)[-1]
         root = bare.split("::", 1)[0]
-        if ("*" in token or token in PLACEHOLDER_SYMBOLS
-                or root in EXTERNAL_SYMBOL_ROOTS or terminal.endswith("_")
-                or COMPONENT_RE.fullmatch(terminal)):
+        if (
+            "*" in token
+            or token in PLACEHOLDER_SYMBOLS
+            or root in EXTERNAL_SYMBOL_ROOTS
+            or terminal.endswith("_")
+            or COMPONENT_RE.fullmatch(terminal)
+        ):
             continue
         yield token, terminal
 
@@ -341,8 +384,7 @@ def _path_candidates(target):
 
 def path_resolves(tree, rel, target, ignored, inline):
     base = posixpath.dirname(rel)
-    for cand in (posixpath.normpath(posixpath.join(base, target)),
-                 posixpath.normpath(target)):
+    for cand in (posixpath.normpath(posixpath.join(base, target)), posixpath.normpath(target)):
         if cand.startswith("../") or cand == "..":
             continue
         if tree.exists(cand.rstrip("/")) or cand == ".":
@@ -386,9 +428,11 @@ def scan_file(tree, rel, labels, identifiers, ignored, command_names):
         prose = SPAN_RE.sub(" ", line)
         targets = [(t, False) for t in LINK_RE.findall(prose) + REF_DEF_RE.findall(prose)]
         for span in spans:
-            targets += [(w, True) for w in span.split()
-                        if "/" in w and w.split("/", 1)[0] in tree.top_dirs
-                        and not w.endswith(":")]
+            targets += [
+                (w, True)
+                for w in span.split()
+                if "/" in w and w.split("/", 1)[0] in tree.top_dirs and not w.endswith(":")
+            ]
             for name in COMPONENT_RE.findall(span):
                 if name not in allow and not PLACEHOLDER_COMPONENT_RE.match(name):
                     yield lineno, "component", name, name in identifiers
@@ -398,13 +442,11 @@ def scan_file(tree, rel, labels, identifiers, ignored, command_names):
         for raw, inline in targets:
             target = _path_candidates(raw)
             if target and target not in allow and raw not in allow:
-                yield lineno, "path", target, path_resolves(tree, rel, target, ignored,
-                                                            inline)
+                yield lineno, "path", target, path_resolves(tree, rel, target, ignored, inline)
     if command_names is not None:
         for lineno, token, allowed in lint_rules_commands.find_candidates(None, text=text):
             if not allowed and token not in _suppressed_at(lines, lineno):
-                yield lineno, "command", token, lint_rules_commands.resolve(
-                    token, *command_names)
+                yield lineno, "command", token, lint_rules_commands.resolve(token, *command_names)
 
 
 def _suppressed_at(lines, lineno):
@@ -423,9 +465,10 @@ def commands_population(rel):
     command lint's own globs miss."""
     if Path(rel).name not in ("CLAUDE.md", "AGENTS.md"):
         return False
-    return not any(Path(rel).match(g) or (g.endswith("/**/*.md") and
-                                          rel.startswith(g[:-len("**/*.md")]))
-                   for g in lint_rules_commands.FORBIDDEN_DOC_GLOBS)
+    return not any(
+        Path(rel).match(g) or (g.endswith("/**/*.md") and rel.startswith(g[: -len("**/*.md")]))
+        for g in lint_rules_commands.FORBIDDEN_DOC_GLOBS
+    )
 
 
 def scan(tree, ignored):
@@ -438,8 +481,16 @@ def scan(tree, ignored):
     )
     refs = {}
     for rel in population(tree):
-        refs[rel] = list(scan_file(tree, rel, labels, identifiers, ignored,
-                                   command_names if commands_population(rel) else None))
+        refs[rel] = list(
+            scan_file(
+                tree,
+                rel,
+                labels,
+                identifiers,
+                ignored,
+                command_names if commands_population(rel) else None,
+            )
+        )
     return refs
 
 
@@ -468,7 +519,7 @@ def findings(refs, baseline):
     return dead, stale
 
 
-def finding_keys(dead, stale):
+def finding_keys(dead, stale=()):
     keys = {(rel, token) for rel, _, _, token in dead}
     keys |= {(rel, token) for rel, token, _ in stale}
     return keys
@@ -486,6 +537,7 @@ def print_stale(stale):
 
 # ---------------------------------------------------------------- driver
 
+
 def make_ignored(root):
     cache = {}
 
@@ -495,10 +547,15 @@ def make_ignored(root):
             # directory exists on disk; the trailing-slash retry makes the verdict
             # independent of the host's working tree.
             cache[rel] = any(
-                subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--no-index",
-                                "--", spelling], capture_output=True).returncode == 0
-                for spelling in (rel, rel.rstrip("/") + "/"))
+                subprocess.run(
+                    ["git", "-C", str(root), "check-ignore", "-q", "--no-index", "--", spelling],
+                    capture_output=True,
+                ).returncode
+                == 0
+                for spelling in (rel, rel.rstrip("/") + "/")
+            )
         return cache[rel]
+
     return ignored
 
 
@@ -507,19 +564,28 @@ def load_baseline(text):
 
 
 def write_baseline(path, baseline):
-    path.write_text(json.dumps({rel: sorted(tokens) for rel, tokens in sorted(baseline.items())
-                                if tokens}, indent=1) + "\n")
+    path.write_text(
+        json.dumps(
+            {rel: sorted(tokens) for rel, tokens in sorted(baseline.items()) if tokens}, indent=1
+        )
+        + "\n"
+    )
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--root", type=Path, default=REPO, help=argparse.SUPPRESS)
-    ap.add_argument("--update-baseline", action="store_true",
-                    help="drop baseline entries that now resolve or are no longer cited; "
-                         "never adds one")
-    ap.add_argument("--against", metavar="REF",
-                    help="split the findings into those introduced relative to REF's tree "
-                         "and those inherited from it; exit 1 only on an introduced one")
+    ap.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="drop baseline entries that now resolve or are no longer cited; never adds one",
+    )
+    ap.add_argument(
+        "--against",
+        metavar="REF",
+        help="split the findings into those introduced relative to REF's tree "
+        "and those inherited from it; exit 1 only on an introduced one",
+    )
     args = ap.parse_args(argv)
     if args.against and args.update_baseline:
         ap.error("--against does not combine with --update-baseline")
@@ -536,8 +602,9 @@ def main(argv):
         drop = defaultdict(set)
         for rel, token, _ in stale:
             drop[rel].add(token)
-        write_baseline(baseline_path, {rel: set(tokens) - drop[rel]
-                                       for rel, tokens in baseline.items()})
+        write_baseline(
+            baseline_path, {rel: set(tokens) - drop[rel] for rel, tokens in baseline.items()}
+        )
         print(f"baseline updated: {len(stale)} stale entr(y/ies) removed")
         print_dead(dead)
         return 1 if dead else 0
@@ -546,40 +613,50 @@ def main(argv):
         try:
             base_tree = ref_tree(root, args.against)
             base_baseline = load_baseline(
-                ratchet_against.ref_text(root, args.against, BASELINE_REL))
+                ratchet_against.ref_text(root, args.against, BASELINE_REL)
+            )
         except (ratchet_against.RefError, ValueError) as e:
             print(f"cannot measure {args.against}: {e}", file=sys.stderr)
             return 2
-        base_keys = finding_keys(*findings(scan(base_tree, ignored), base_baseline))
+        base_dead, _base_stale = findings(scan(base_tree, ignored), base_baseline)
+        base_keys = finding_keys(base_dead)
         introduced, inherited = ratchet_against.split(
-            {k: (1, 0) for k in finding_keys(dead, stale)},
-            {k: (1, 0) for k in base_keys})
+            {k: (1, 0) for k in finding_keys(dead)}, {k: (1, 0) for k in base_keys}
+        )
         if introduced or inherited:
             new = set(introduced)
             for header, keep in (("introduced:", True), ("inherited:", False)):
                 print(header)
                 print_dead([d for d in dead if ((d[0], d[3]) in new) == keep])
-                print_stale([s for s in stale if ((s[0], s[1]) in new) == keep])
             if introduced:
-                print(f"\n{len(introduced)} dead reference(s) or stale baseline entr(y/ies) "
-                      f"beyond what {args.against} already carries. {FIX_ADVICE}",
-                      file=sys.stderr)
+                print(
+                    f"\n{len(introduced)} dead reference(s) "
+                    f"beyond what {args.against} already carries. {FIX_ADVICE}",
+                    file=sys.stderr,
+                )
                 return 1
-            print(f"\n{len(inherited)} inherited finding(s): present on {args.against} "
-                  "already, so not this change's to fix.", file=sys.stderr)
+            print(
+                f"\n{len(inherited)} inherited finding(s): present on {args.against} "
+                "already, so not this change's to fix.",
+                file=sys.stderr,
+            )
             return 0
 
     print_dead(dead)
     print_stale(stale)
-    if dead or stale:
-        print(f"\n{len(dead)} dead reference(s), {len(stale)} stale baseline entr(y/ies). "
-              f"{FIX_ADVICE} A stale entry is removed with `--update-baseline`.",
-              file=sys.stderr)
+    if stale:
+        print(
+            f"\nnotice: {len(stale)} stale baseline entr(y/ies); master tightening will remove them"
+        )
+    if dead:
+        print(f"\n{len(dead)} dead reference(s). {FIX_ADVICE}", file=sys.stderr)
         return 1
     total = sum(len(v) for v in refs.values())
     accepted = sum(len(v) for v in baseline.values())
-    print(f"ok: {len(refs)} instruction file(s), {total} reference(s), {accepted} accepted "
-          "dead reference(s) in the baseline, none new")
+    print(
+        f"ok: {len(refs)} instruction file(s), {total} reference(s), {accepted} accepted "
+        "dead reference(s) in the baseline, none new"
+    )
     return 0
 
 

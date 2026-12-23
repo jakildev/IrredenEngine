@@ -133,6 +133,7 @@ READS = {
            "the scout's projection, which holds no outside account's issue"),
     "fleet-queue-list": (
         2, "drops an outside account's issue (unvouched_rows), settled from the REST list"),
+    "fleet-ratchet-grade": (1, "no fetch: the baseline checker's own --json"),
     "fleet-render-watch": (1, "the tracker lookup requires author_trusted"),
     "fleet-review-verdict": (
         2, "one path in two spellings; the reviews go to fleet_review_replay.py, "
@@ -155,11 +156,14 @@ READS = {
         1, "the title goes into the ledger of an issue the scout's screened task "
            "list named; no role reads it back"),
     "fleet_codex.py": (1, "no fetch: the Codex CLI's own --json"),
-    "fleet_codex_policy.py": (1, "no fetch: a command its policy check is asked about"),
+    "fleet_codex_policy.py": (
+        5, "no fetch: commands its policy rules name and its policy check is asked about"),
     "fleet_gh_fallback.py": (
         4, "a transport: of a thread it serves only the comment census, and projects "
            "the association that census selects on; an issue's text goes to a caller "
            "listed here; one is an error message and one a comment"),
+    "fleet_guard_bash.py": (
+        2, "no fetch: the endpoint patterns its thread-read rule refuses"),
     "fleet_master_ci.py": (
         2, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
     "fleet_pr_stamp.py": (

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -281,18 +282,28 @@ def report_against(
         print(line)
 
     introduced, inherited = [], []
-    for path in offenders(counts, baseline):
+    tight = (os.environ.get("RATCHET_TIGHT_BASE") == "1"
+             and os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") != "1")
+    for path in sorted(counts):
         is_introduced = False
+        is_offender = False
         for kind in KINDS:
-            excess = counts[path][kind] - budget(baseline, path, kind)
+            head_budget = budget(baseline, path, kind)
+            base_count = base_counts.get(path, {}).get(kind, 0)
+            base_budget = budget(base_baseline, path, kind)
+            if tight:
+                head_budget = min(head_budget, base_count, base_budget)
+            excess = counts[path][kind] - head_budget
             if excess <= 0:
                 continue
+            is_offender = True
             prior = max(
-                base_counts.get(path, {}).get(kind, 0) - budget(base_baseline, path, kind),
+                base_count - base_budget,
                 0,
             )
             is_introduced = is_introduced or excess > prior
-        (introduced if is_introduced else inherited).append(path)
+        if is_offender:
+            (introduced if is_introduced else inherited).append(path)
     if introduced or inherited:
         print("introduced:")
         for path in introduced:

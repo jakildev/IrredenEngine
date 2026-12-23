@@ -87,8 +87,10 @@
 # waiting; one it leaves alone names the reason. The reading uses the lane's
 # own account and label predicates over this digest's PR list, so it never
 # reads paths, reviews or the hold window: the lane's own partition is
-# `fleet-merge-preview`. A PR opened by any other account, or from a fork, is
-# listed apart whatever its labels: no fleet lane merges it.
+# `fleet-merge-preview`. It does read the complete auto-merge ledger so a
+# current-head GitHub refusal moves the PR back to the owner's ready queue.
+# A PR opened by any other account, or from a fork, is listed apart whatever
+# its labels: no fleet lane merges it.
 #
 # Read-only on GitHub: changes no labels. The only state it writes is its own
 # seen markers, so each line of a host-local log renders in exactly one digest:
@@ -231,9 +233,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_checks_red  # noqa: E402
+import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
@@ -422,6 +426,32 @@ def rereview_hold_reasons(reader, pr):
             f"{run.get('conclusion')} — re-run it before merging"]
 
 
+def baseline_edit_holds(reader, pr):
+    """The engine-only hold from the current baseline-edits answer."""
+    if reader.slug != fleet_checks_red.ENGINE_SLUG:
+        return []
+    try:
+        payload = gh_api(f"repos/{reader.slug}/commits/{pr['headRefOid']}/status")
+        rules = []
+        for path in fleet_baseline_status.RULE_PATHS:
+            row = gh_api(f"repos/{reader.slug}/contents/{path}?ref=master")
+            if not isinstance(row, dict) or not row.get("sha"):
+                return ["baseline-edits rules are unreadable"]
+            rules.append(row["sha"])
+        base = pr.get("baseRefName") or "master"
+        if base != "master":
+            ref = gh_api(f"repos/{reader.slug}/git/ref/heads/{quote(base, safe='')}")
+            base = ((ref.get("object") or {}).get("sha")) or ""
+        reading = fleet_baseline_status.read(
+            fleet_baseline_status.latest_status(payload), base=base,
+            labelled=fleet_baseline_status.OWNER_LABEL in names(pr),
+            registry_oid=rules[0], check_oid=rules[1],
+        )
+        return [] if reading.state == "green" else [reading.reason]
+    except (Unreadable, KeyError, TypeError, ValueError):
+        return ["baseline-edits state is unreadable"]
+
+
 def stale_refresh_holds(reader, pr, prs, reading):
     """Replace new-head remedies when tier-0 owns the refresh."""
     if not any(" failed on head " in hold for hold in reading[0]):
@@ -567,11 +597,41 @@ outside_prs = []   # (repo, pr, login, from_fork)
 
 lane = fleet_merge_class.read_enablement(os.path.join(os.environ["FLEET_HOME"], "fleet-up.conf"))
 lane_stopped = os.path.exists(os.path.join(os.environ["FLEET_HOME"], "automerge.off"))
+automerge_ledger, automerge_cursor_path, automerge_end_arg = sys.argv[7], sys.argv[8], sys.argv[9]
+try:
+    with open(automerge_ledger, "rb") as f:
+        am_bytes = f.read()
+except OSError:
+    am_bytes = b""
+ledger_events = []
+for raw in am_bytes.split(b"\n"):
+    if not raw.strip():
+        continue
+    try:
+        entry = json.loads(raw)
+    except ValueError:
+        continue
+    if isinstance(entry, dict):
+        ledger_events.append(entry)
 
 
 def pr_login(pr):
     author = pr.get("author")
     return str(author.get("login") or "") if isinstance(author, dict) else ""
+
+
+def current_merge_refusal(slug, pr):
+    refusal = None
+    for entry in ledger_events:
+        if (entry.get("repo") != slug or entry.get("pr") != pr.get("number")
+                or entry.get("head") != pr.get("headRefOid")):
+            continue
+        event = entry.get("event")
+        if event == "merge-failed" and fleet_merge_class.is_merge_refusal(entry.get("error")):
+            refusal = " ".join(str(entry.get("error") or "merge refused").split())
+        elif event in ("merge-pending", "merge"):
+            refusal = None
+    return refusal
 
 
 def lane_reading(repo, slug, pr, labels, red_trackers):
@@ -580,6 +640,10 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
     stands between the PR and the lane."""
     if not lane.enabled or lane_stopped or repo not in lane.repos:
         return None, False
+    refusal = current_merge_refusal(slug, pr)
+    notes = []
+    if refusal:
+        notes.append(f"GitHub refused the auto-merge lane: {refusal}; merge this yourself")
     reason = (fleet_merge_class.author_block_reason(
                   pr_login(pr), pr.get("isCrossRepository"),
                   fleet_merge_class.lane_authors(lane, slug))
@@ -589,12 +653,16 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
     if reason is None and pr.get("baseRefName") != "master":
         reason = f"base {pr.get('baseRefName')} (it waits for the retarget to master)"
     if reason:
-        return f"the auto-merge lane leaves this to you: {reason}", False
-    if fleet_merge_class.master_red_block_reason(
-            red_trackers, fleet_merge_class.closing_numbers(pr, slug)):
+        notes.append(f"the auto-merge lane leaves this to you: {reason}")
+        return "; ".join(notes), False
+    master_red_reason = fleet_merge_class.master_red_block_reason(
+        red_trackers, fleet_merge_class.closing_numbers(pr, slug))
+    if master_red_reason:
         numbers = ", ".join(f"#{n}" for n in sorted(red_trackers))
-        return (f"the auto-merge lane is paused while master is red ({numbers}); "
-                "a PR that closes it still merges"), False
+        notes.append(f"the auto-merge lane is paused while master is red ({numbers}); "
+                     "a PR that closes it still merges")
+    if notes:
+        return "; ".join(notes), False
     if fleet_merge_class.ALL_CLASS not in lane.classes:
         return None, False
     return "the auto-merge lane merges this once every check on the head is green", True
@@ -664,7 +732,7 @@ for repo, prs, issues, reader in repos:
                 if label.startswith("fleet:needs-") and label.endswith("-smoke")
             ]
             wip_mismatch = bool(WIP_TITLE_RE.search(pr["title"])) and "fleet:wip" not in labels
-            gate = rereview_hold_reasons(reader, pr) + gate
+            gate = baseline_edit_holds(reader, pr) + rereview_hold_reasons(reader, pr) + gate
             gate = red_stack_child_holds(pr, prs, gate) + gate
             routed, unread = routed_red_head(reader, pr, gate)
             if routed:
@@ -855,12 +923,6 @@ filed_feedback = {row.get("url"): row for _, row in filed_rows if row.get("url")
 # FLEET_AUTOMERGE_LEDGER_END so an event appended mid-run waits for the next
 # tick. A hand-run digest reads from the cursor to the current end and moves
 # nothing. An off-boundary cursor means the ledger was replaced: read it all.
-automerge_ledger, automerge_cursor_path, automerge_end_arg = sys.argv[7], sys.argv[8], sys.argv[9]
-try:
-    with open(automerge_ledger, "rb") as f:
-        am_bytes = f.read()
-except OSError:
-    am_bytes = b""
 am_end = am_bytes.rfind(b"\n") + 1
 if automerge_end_arg.isdigit() and int(automerge_end_arg) <= am_end:
     am_end = int(automerge_end_arg)

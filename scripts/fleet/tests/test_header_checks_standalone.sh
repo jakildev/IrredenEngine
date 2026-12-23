@@ -556,16 +556,16 @@ printf '#pragma once\nusing namespace IRMath;\n' \
 write_using_baseline "$USING_STALE_COUNT" "engine/include/irreden/using_old.hpp=2"
 using_stale_count_out=$(run_checker "$USING_STALE_COUNT")
 using_stale_count_rc=$?
-assert_eq "1" "$using_stale_count_rc" "a baseline entry above the file's count exits 1"
-assert_contains "$using_stale_count_out" "stale baseline entry" "stale-count failure says stale"
+assert_eq "0" "$using_stale_count_rc" "a baseline entry above the file's count exits 0"
+assert_contains "$using_stale_count_out" "stale baseline entry" "stale-count notice says stale"
 
 USING_STALE_FILE="$TMPROOT/using-stale-file"
 make_fixture "$USING_STALE_FILE"
 write_using_baseline "$USING_STALE_FILE" "engine/include/irreden/using_gone.hpp=1"
 using_stale_file_out=$(run_checker "$USING_STALE_FILE")
 using_stale_file_rc=$?
-assert_eq "1" "$using_stale_file_rc" "a baseline entry for a missing file exits 1"
-assert_contains "$using_stale_file_out" "using_gone.hpp" "stale-file failure names the entry"
+assert_eq "0" "$using_stale_file_rc" "a baseline entry for a missing file exits 0"
+assert_contains "$using_stale_file_out" "using_gone.hpp" "stale-file notice names the entry"
 
 assert_contains "$clean_out" "Test source list check compared 2 test source file(s)" \
     "test source list check runs on the CI path and counts what it compared"
@@ -673,9 +673,9 @@ echo 'engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp' \
     > "$INCLUDE_STALE/cmake/include_resolution_baseline.txt"
 include_stale_out=$(run_checker "$INCLUDE_STALE")
 include_stale_rc=$?
-assert_eq "1" "$include_stale_rc" "stale include baseline exits 1"
+assert_eq "0" "$include_stale_rc" "stale include baseline exits 0"
 assert_contains "$include_stale_out" "Stale include-resolution baseline" \
-    "stale include baseline explains the failure"
+    "stale include baseline explains the notice"
 assert_contains "$include_stale_out" \
     "engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp" \
     "stale include baseline names the line to delete"
@@ -764,7 +764,7 @@ echo 'engine/include/irreden/gone.hpp' \
     >> "$COMMENTED_STALE_GONE/cmake/commented_file_baseline.txt"
 commented_stale_gone_out=$(run_checker "$COMMENTED_STALE_GONE")
 commented_stale_gone_rc=$?
-assert_eq "1" "$commented_stale_gone_rc" "a baseline entry for a deleted file exits 1"
+assert_eq "0" "$commented_stale_gone_rc" "a baseline entry for a deleted file exits 0"
 assert_contains "$commented_stale_gone_out" "engine/include/irreden/gone.hpp" \
     "stale deleted entry is named"
 assert_contains "$commented_stale_gone_out" "stale baseline entry" \
@@ -776,7 +776,7 @@ echo 'engine/include/irreden/clean.hpp' \
     >> "$COMMENTED_STALE_LIVE/cmake/commented_file_baseline.txt"
 commented_stale_live_out=$(run_checker "$COMMENTED_STALE_LIVE")
 commented_stale_live_rc=$?
-assert_eq "1" "$commented_stale_live_rc" "a baseline entry for a live file exits 1"
+assert_eq "0" "$commented_stale_live_rc" "a baseline entry for a live file exits 0"
 assert_contains "$commented_stale_live_out" "entirely comments" \
     "stale live entry explains itself"
 
@@ -852,9 +852,9 @@ cat > "$COMMON_STALE/engine/prefabs/irreden/common/baselined.hpp" <<'EOF'
 EOF
 common_stale_out=$(run_checker "$COMMON_STALE")
 common_stale_rc=$?
-assert_eq "1" "$common_stale_rc" "a baseline entry whose file no longer offends exits 1"
-assert_contains "$common_stale_out" "stale baseline entry" "stale failure says stale"
-assert_contains "$common_stale_out" "baselined.hpp" "stale failure names the entry"
+assert_eq "0" "$common_stale_rc" "a baseline entry whose file no longer offends exits 0"
+assert_contains "$common_stale_out" "stale baseline entry" "stale notice says stale"
+assert_contains "$common_stale_out" "baselined.hpp" "stale notice names the entry"
 
 # A second entry for one path would overwrite the first entry's count while
 # both still pass the stale-entry pass, so the allowance changes silently.

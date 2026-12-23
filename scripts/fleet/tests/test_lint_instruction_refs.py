@@ -355,7 +355,7 @@ class Baseline(Repo):
         self.write("CLAUDE.md", "`engine/real/real.hpp`\n")
         self.baseline({"CLAUDE.md": ["engine/real/real.hpp"]})
         rc, out, _ = self.run_main()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0)
         self.assertIn("CLAUDE.md: baseline entry 'engine/real/real.hpp' is stale (now resolves)",
                       out)
 
@@ -363,7 +363,7 @@ class Baseline(Repo):
         self.write("CLAUDE.md", "nothing\n")
         self.baseline({"CLAUDE.md": ["C_Gone"], "gone/CLAUDE.md": ["C_Gone"]})
         rc, out, _ = self.run_main()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0)
         self.assertIn("CLAUDE.md: baseline entry 'C_Gone' is stale (no longer cited)", out)
         self.assertIn("gone/CLAUDE.md: baseline entry 'C_Gone' is stale "
                       "(file is no longer in the population)", out)

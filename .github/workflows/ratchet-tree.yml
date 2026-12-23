@@ -51,6 +51,8 @@ jobs:
             lint: scripts/lint_creation_pipelines.py
           - ratchet: tick-singletons
             lint: scripts/fleet/lint_tick_singletons.py
+          - ratchet: cmake-text-ratchets
+            lint: scripts/check_cmake_ratchets_against.py --flat
     steps:
       - name: Checkout
         uses: actions/checkout@v7

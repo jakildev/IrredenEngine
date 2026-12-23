@@ -47,6 +47,35 @@ def load_fixture():
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
+class MergeRefusal(unittest.TestCase):
+    def test_github_answers_are_refusals(self):
+        for error in (
+            "GraphQL: Resource not accessible by integration (mergePullRequest)",
+            "GraphQL: Pull request is not mergeable (mergePullRequest)",
+            "GraphQL: Unable to determine if workflow can be created or updated due to timeout; "
+            "workflows scope may be required. (mergePullRequest)",
+            "GraphQL: This pull request is part of a stack and must be merged using the "
+            "asynchronous merge REST API. (mergePullRequest)",
+            "asynchronous merge unsettled after 300s",
+        ):
+            with self.subTest(error=error):
+                self.assertTrue(mc.is_merge_refusal(error))
+
+    def test_failures_without_a_github_answer_are_transient(self):
+        for error in (
+            "HTTP 403: API rate limit exceeded for installation",
+            "HTTP 502: upstream unavailable",
+            'Post "https://api.github.com/graphql": read tcp '
+            '10.0.0.94:54971->172.182.252.137:443: read: operation timed out',
+            'Put "https://api.github.com/repos/example/project/pulls/10/merge-async": '
+            'context deadline exceeded',
+            "error connecting to api.github.com",
+            "GitHub could not update the pull request. Please try the merge again.",
+        ):
+            with self.subTest(error=error):
+                self.assertFalse(mc.is_merge_refusal(error))
+
+
 class ProfileFixture(unittest.TestCase):
     def test_fixture_shape(self):
         fx = load_fixture()
@@ -79,6 +108,13 @@ class ProfileFixture(unittest.TestCase):
 
 
 class ClassifyPaths(unittest.TestCase):
+    RATCHET = ["scripts/lint_instruction_size_baseline.json"]
+
+    def test_registered_ratchet_path_has_its_own_class(self):
+        verdict = mc.classify_paths(self.RATCHET)
+        self.assertEqual(verdict.kind, "auto:ratchet")
+        self.assertEqual(verdict.classes, frozenset({"ratchet"}))
+
     def test_rebless_set(self):
         v = mc.classify_paths(REBLESS_SET)
         self.assertEqual(v.kind, "auto:rebless")
@@ -140,6 +176,11 @@ class Grant(unittest.TestCase):
         ok, reason = mc.grant(mc.classify_paths(REBLESS_SET), {"rebless"})
         self.assertTrue(ok)
         self.assertEqual(reason, "auto:rebless")
+
+    def test_ratchet_class_is_disabled_until_explicitly_enabled(self):
+        verdict = mc.classify_paths(["scripts/lint_instruction_size_baseline.json"])
+        self.assertFalse(mc.grant(verdict, {"rebless"})[0])
+        self.assertTrue(mc.grant(verdict, {"ratchet"})[0])
 
     def test_docs_needs_its_own_class(self):
         ok, reason = mc.grant(mc.classify_paths(DOCS_SET), {"rebless"})

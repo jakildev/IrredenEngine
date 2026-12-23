@@ -30,6 +30,8 @@ SLUG = "jakildev/IrredenEngine"
 NOW = "2026-10-20T12:00:00Z"
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
+REGISTRY_OID = "c" * 40
+CHECKER_OID = "d" * 40
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
           "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://x/1"},
          {"__typename": "CheckRun", "name": "closes-lint", "workflowName": "PR closes lint",
@@ -48,9 +50,11 @@ TRACKER_READ = f"api repos/{SLUG}/issues?state=open&labels=fleet:master-red"
 ASYNC_PUT = "api -X PUT"
 STACK_REFUSAL = ("GraphQL: This pull request is part of a stack and must be merged using the "
                  "asynchronous merge REST API. (mergePullRequest)")
+ASYNC_PUT_TIMEOUT = ('Put "https://api.github.com/repos/jakildev/IrredenEngine/'
+                     'pulls/10/merge-async": context deadline exceeded')
 
 GH_STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import base64, json, os, sys
 
 def load():
     with open(os.environ["GH_STUB_STATE"], encoding="utf-8") as f:
@@ -164,6 +168,9 @@ def main():
         with open(argv[5], encoding="utf-8") as f:
             body = json.load(f)
         rec.setdefault("async_requests", []).append(body)
+        if rec.get("async_fail"):
+            save(state)
+            die(rec["async_fail"], 1)
         mode = rec.get("async", "merged")
         if mode == "refuse":
             save(state)
@@ -222,6 +229,21 @@ def main():
     if argv[:1] == ["api"]:
         path = argv[1]; jq = opt(argv, "--jq")
         parts = path.split("/")
+        if len(parts) == 6 and parts[3] == "commits" and parts[5] == "status":
+            rec = next((row for row in state["pulls"].values()
+                        if row["head"] == parts[4]), None) or die("no head " + parts[4], 1)
+            answer = rec.get("baseline_status")
+            print(json.dumps({"statuses": [answer] if answer is not None else []})); return
+        if len(parts) >= 5 and parts[3] == "contents":
+            rel = "/".join(parts[4:])
+            oid = state.get("rule_oids", {}).get(rel)
+            if oid:
+                print(json.dumps({"sha": oid})); return
+            ref = next((value[4:] for value in argv if value.startswith("ref=")), None)
+            content = state.get("contents", {}).get(f"{ref}:{rel}")
+            if content is None: die("no content " + rel + " at " + str(ref), 1)
+            encoded = base64.b64encode(content.encode()).decode()
+            print(json.dumps({"content": encoded})); return
         num = parts[4]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         if parts[3] == "pulls" and parts[5:6] == ["merge-async"]:
             if parts[6:] != ["uuid-" + num]: die("gh: Not Found (HTTP 404)", 1)
@@ -302,6 +324,10 @@ def eligible_pr(number, head, labels=None, **over):
            "events": [{"event": "labeled", "label": {"name": "fleet:approved"},
                        "created_at": "2026-10-20T11:05:00Z"}],
            "comments": []}
+    rec["baseline_status"] = {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:0;r:{REGISTRY_OID};c:{CHECKER_OID}",
+    }
     rec.update(over)
     return rec
 
@@ -345,7 +371,10 @@ class AutomergeCase(unittest.TestCase):
         self.conf.write_text(text, encoding="utf-8")
 
     def set_state(self, pulls, **extra):
-        state = {"repo": SLUG, "pulls": pulls, **extra}
+        state = {"repo": SLUG, "pulls": pulls,
+                 "rule_oids": {"scripts/ratchet_registry.py": REGISTRY_OID,
+                                "scripts/check_ratchet_baseline_edits.py": CHECKER_OID},
+                 **extra}
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
     def state(self):
@@ -550,6 +579,36 @@ class Gates(AutomergeCase):
             with self.subTest(fragment=fragment):
                 self.gh_log.write_text("")
                 self.mutate(rollup=rollup)
+                self.assert_refused(fragment)
+
+    def test_missing_red_or_pending_baseline_answer_refuses(self):
+        for answer, fragment in (
+            (None, "baseline-edits has no answer"),
+            ({"context": "baseline-edits", "state": "FAILURE",
+              "description": f"b:master;l:0;r:{REGISTRY_OID};c:{CHECKER_OID}"},
+             "baseline-edits is current and red"),
+            ({"context": "baseline-edits", "state": "PENDING",
+              "description": f"b:master;l:0;r:{REGISTRY_OID};c:{CHECKER_OID}"},
+             "baseline-edits is PENDING"),
+        ):
+            with self.subTest(fragment=fragment):
+                self.gh_log.write_text("")
+                self.mutate(baseline_status=answer)
+                self.assert_refused(fragment)
+
+    def test_changed_rules_or_label_hold_an_old_green(self):
+        cases = (
+            ({"context": "baseline-edits", "state": "SUCCESS",
+              "description": f"b:master;l:0;r:{'e' * 40};c:{CHECKER_OID}"},
+             ["fleet:approved"], "registry input changed"),
+            ({"context": "baseline-edits", "state": "SUCCESS",
+              "description": f"b:master;l:1;r:{REGISTRY_OID};c:{CHECKER_OID}"},
+             ["fleet:approved"], "label input changed"),
+        )
+        for answer, labels, fragment in cases:
+            with self.subTest(labels=labels, description=answer["description"]):
+                self.gh_log.write_text("")
+                self.mutate(baseline_status=answer, labels=labels)
                 self.assert_refused(fragment)
 
     def test_non_required_check_red_or_running_refuses(self):
@@ -914,6 +973,21 @@ class StackMember(AutomergeCase):
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertEqual(self.events("merge-failed")[0]["error"], "merge conflict")
 
+    def test_a_transport_failure_on_the_put_is_retried_and_never_held(self):
+        self.stack(async_fail=ASYNC_PUT_TIMEOUT)
+        attempts = 0
+        for _ in range(4):
+            result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            attempts += len(self.gh_calls(ASYNC_PUT))
+            self.gh_log.write_text("")
+        latch = self.state_dir / "automerge-latch" / "jakildev_IrredenEngine.10.json"
+        alert = self.home / ".fleet" / "alerts" / "fleet-automerge-refused-jakildev_IrredenEngine"
+        self.assertEqual(attempts, 4)
+        self.assertEqual(len(self.events("merge-failed")), 4)
+        self.assertFalse(latch.exists())
+        self.assertFalse(alert.exists())
+
     def test_an_in_flight_request_for_another_head_is_not_this_merge(self):
         for completes in (False, True):
             with self.subTest(completes=completes):
@@ -947,6 +1021,8 @@ class StackMember(AutomergeCase):
             for completes in (False, True):
                 with self.subTest(option=option, value=value, completes=completes):
                     self.ledger.unlink(missing_ok=True)
+                    (self.state_dir / "automerge-latch" /
+                     "jakildev_IrredenEngine.10.json").unlink(missing_ok=True)
                     self.stack(inflight={"head": HEAD_A, "completes": completes, option: value})
                     result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                     self.assertIn("merged=0", result.stderr)
@@ -1144,8 +1220,8 @@ NOT_MERGEABLE = "GraphQL: Pull request is not mergeable (mergePullRequest)"
 RATE_LIMIT = "HTTP 403: API rate limit exceeded for installation (https://api.github.com/graphql)"
 
 
-class PermissionLatch(AutomergeCase):
-    """A permission refusal holds the PR head: no further merge call, one alert."""
+class RefusalRecord(AutomergeCase):
+    """GitHub refusals are counted per head and held after a bounded retry."""
 
     def setUp(self):
         super().setUp()
@@ -1167,10 +1243,10 @@ class PermissionLatch(AutomergeCase):
         self.assertEqual(len(self.gh_calls("pr merge")), 1)
         self.assertEqual(json.loads(self.latch.read_text())["head"], HEAD_A)
         head_line = self.alert.read_text().splitlines()[0]
-        self.assertEqual(head_line.split()[:2], [f"repo={SLUG}", "reason=permission"])
+        self.assertEqual(head_line.split()[:2], [f"repo={SLUG}", "reason=merge-refusal"])
         self.assertIn("since=", head_line)
         self.assertIn("count=1", head_line)
-        self.assertIn(f"PR #10 head={HEAD_A} error=", self.alert.read_text())
+        self.assertIn(f"PR #10 head={HEAD_A} refusals=1 error=", self.alert.read_text())
         self.assertIn("Resource not accessible by", self.alert.read_text())
         self.assertEqual(len(self.events("merge-failed")), 1)
 
@@ -1190,7 +1266,7 @@ class PermissionLatch(AutomergeCase):
         self.assertEqual([m.split()[2] for m in merges], ["10", "11"], result.stderr)
         self.assertEqual(self.state()["pulls"]["11"]["state"], "MERGED")
 
-    def test_a_completed_merge_clears_every_latch_and_the_alert(self):
+    def test_another_merge_releases_only_the_permission_hold_and_keeps_the_count(self):
         self.refuse()
         self.assertTrue(self.alert.exists())
         pulls = self.state()["pulls"]
@@ -1198,9 +1274,18 @@ class PermissionLatch(AutomergeCase):
         self.set_state(pulls)
         result = self.rerun()
         self.assertEqual(self.state()["pulls"]["11"]["state"], "MERGED", result.stderr)
+        record = json.loads(self.latch.read_text())
+        self.assertEqual(record["count"], 1)
+        self.assertFalse(record["permission_hold"])
+        self.assertFalse(self.alert.exists())
+        self.assertIn("permission hold released after another merge", result.stderr)
+
+        self.gh_log.write_text("")
+        self.set_state({"10": eligible_pr(10, HEAD_A)})
+        merged = self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED", merged.stderr)
         self.assertFalse(self.latch.exists())
         self.assertFalse(self.alert.exists())
-        self.assertIn("permission hold cleared", result.stderr)
 
     def test_a_new_head_is_attempted_again(self):
         self.refuse()
@@ -1209,24 +1294,46 @@ class PermissionLatch(AutomergeCase):
         self.assertIn("the head changed", result.stderr)
         self.assertEqual(json.loads(self.latch.read_text())["head"], HEAD_B)
 
-    def test_non_permission_refusals_leave_no_latch(self):
-        for error in (NOT_MERGEABLE, RATE_LIMIT):
+    def test_incident_refusal_is_attempted_three_times_then_stays_quiet(self):
+        incident = ("GraphQL: Unable to determine if workflow can be created or updated "
+                    "due to timeout; workflows scope may be required. (mergePullRequest)")
+        attempts = 0
+        for run in range(5):
+            result = self.refuse(error=incident) if run == 0 else self.rerun()
+            attempts += len(self.gh_calls("pr merge"))
+            if run >= 3:
+                self.assertNotIn("PR #10", result.stderr)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(len(self.events("merge-failed")), 3)
+        self.assertEqual(json.loads(self.latch.read_text())["count"], 3)
+        self.assertIn("PR #10", self.alert.read_text())
+        self.assertIn("workflows scope may be required", self.alert.read_text())
+
+    def test_transient_failures_are_attempted_every_run_and_never_held(self):
+        for error in (RATE_LIMIT, "HTTP 502: upstream unavailable",
+                      'Post "https://api.github.com/graphql": EOF'):
             with self.subTest(error=error):
+                self.latch.unlink(missing_ok=True)
+                self.alert.unlink(missing_ok=True)
                 self.gh_log.write_text("")
-                self.refuse(error=error)
+                attempts = 0
+                for run in range(4):
+                    result = self.refuse(error=error) if run == 0 else self.rerun()
+                    attempts += len(self.gh_calls("pr merge"))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(attempts, 4)
                 self.assertFalse(self.latch.exists())
                 self.assertFalse(self.alert.exists())
-                self.gh_log.write_text("")
-                self.run_tool("--auto", "--repo", SLUG)
-                self.assertEqual(len(self.gh_calls("pr merge")), 1)
 
     def test_dry_run_lists_the_hold_and_writes_nothing(self):
-        self.refuse()
+        for _ in range(3):
+            self.refuse(error=NOT_MERGEABLE)
         before = (self.latch.read_text(), self.alert.read_text(), self.ledger.read_text())
         self.gh_log.write_text("")
         dry = self.run_tool("--dry-run", "--repo", SLUG)
         self.assertIn("PR #10  human", dry.stdout)
-        self.assertIn("permission refusal held since 2026-10-20T12:00:00Z", dry.stdout)
+        self.assertIn("merge refusal held after 3 attempt(s) since 2026-10-20T12:00:00Z",
+                      dry.stdout)
         self.assertIn("0 would merge", dry.stdout)
         self.assert_no_writes()
         self.assertEqual(before, (self.latch.read_text(), self.alert.read_text(),
@@ -1247,6 +1354,28 @@ class PermissionLatch(AutomergeCase):
         self.assertFalse(self.alert.exists())
         self.assertIn("no longer an open approved PR", pruned.stderr)
         self.assertEqual(self.gh_calls("pr merge"), [])
+
+    def test_counting_record_is_still_mergeable_in_dry_run(self):
+        self.refuse(error=NOT_MERGEABLE)
+        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn("PR #10  auto:rebless", dry.stdout)
+        self.assertIn("1 would merge", dry.stdout)
+
+    def test_three_permission_refusals_survive_other_merges(self):
+        pulls = {"10": eligible_pr(10, HEAD_A, merge_fail=PERMISSION)}
+        attempts = 0
+        for number in range(11, 16):
+            pulls[str(number)] = eligible_pr(number, HEAD_B[:-2] + f"{number:02d}")
+            self.set_state(pulls)
+            result = self.run_tool("--auto", "--repo", SLUG)
+            attempts += len([call for call in self.gh_calls("pr merge")
+                             if call.split()[2] == "10"])
+            pulls = self.state()["pulls"]
+            self.gh_log.write_text("")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(json.loads(self.latch.read_text())["count"], 3)
+        self.assertTrue(self.alert.exists())
 
 
 class PositiveFire(AutomergeCase):
@@ -1316,6 +1445,58 @@ class PositiveFire(AutomergeCase):
         self.assertIn("3 candidate(s), 1 would merge, 0 writes", result.stdout)
         self.assert_no_writes()
         self.assertFalse(self.ledger.exists())
+
+
+class RatchetContent(AutomergeCase):
+    PATH = "scripts/lint_instruction_size_baseline.json"
+
+    def setUp(self):
+        super().setUp()
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=ratchet\n")
+
+    def ratchet_pr(self):
+        return eligible_pr(10, HEAD_A, files=[self.PATH])
+
+    def test_raise_is_refused(self):
+        self.set_state(
+            {"10": self.ratchet_pr()},
+            contents={
+                f"master:{self.PATH}": '{"a": 1}',
+                f"{HEAD_A}:{self.PATH}": '{"a": 2}',
+            },
+        )
+        self.assert_refused("raises a")
+
+    def test_added_entry_is_refused(self):
+        self.set_state(
+            {"10": self.ratchet_pr()},
+            contents={
+                f"master:{self.PATH}": '{"a": 1}',
+                f"{HEAD_A}:{self.PATH}": '{"a": 1, "b": 1}',
+            },
+        )
+        self.assert_refused("adds b")
+
+    def test_unreadable_content_is_refused(self):
+        self.set_state(
+            {"10": self.ratchet_pr()},
+            contents={f"master:{self.PATH}": '{"a": 1}'},
+        )
+        self.assert_refused("unreadable")
+
+    def test_other_repository_is_refused(self):
+        game = REPO_SLUGS["game"]
+        self.write_conf(
+            'FLEET_AUTOMERGE_CLASSES=ratchet\nFLEET_AUTOMERGE_REPOS="game"\n'
+        )
+        self.set_state({"10": self.ratchet_pr()})
+        state = json.loads(self.state_file.read_text())
+        state["repo"] = game
+        self.state_file.write_text(json.dumps(state))
+        result = self.run_tool("--auto", "--repo", game)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ratchet class is engine-only", result.stderr)
+        self.assert_no_writes()
 
     def test_engine_namespace_resolves(self):
         result = self.run_tool("--dry-run", "--repo", "engine")

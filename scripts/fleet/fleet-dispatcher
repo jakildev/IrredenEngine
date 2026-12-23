@@ -4092,13 +4092,17 @@ dispatch_role() {
             # runs once per repo: FLEET_AUTOMERGE_REPOS in that conf decides
             # which of them it may merge in (default engine only).
             if command -v fleet-automerge >/dev/null 2>&1; then
-                nohup bash -c 'for repo in engine game; do \
+                nohup bash -c 'if command -v fleet-ratchet-tighten >/dev/null 2>&1; then \
+                        fleet-ratchet-tighten \
+                            >>"$HOME/.fleet/logs/fleet-ratchet-tighten.log" 2>&1; \
+                    fi; \
+                    for repo in engine game; do \
                         fleet-automerge --auto --repo "$repo" \
                             >>"$HOME/.fleet/logs/fleet-automerge.log" 2>&1; \
                     done; \
                     exec fleet-rebase --auto --rearm-trigger' \
                     >>"$HOME/.fleet/logs/fleet-rebase.log" 2>&1 &
-                log "merger: tier-0 auto-merge pass runs first (fleet-automerge --auto)"
+                log "merger: tier-0 ratchet tightening and auto-merge run before fleet-rebase"
             else
                 nohup fleet-rebase --auto --rearm-trigger \
                     >>"$HOME/.fleet/logs/fleet-rebase.log" 2>&1 &

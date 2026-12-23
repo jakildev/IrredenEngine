@@ -367,6 +367,9 @@ Parallel-agent fleet (tmux + Claude)
                                  owner); --reconcile records revert PRs in
                                  the audit ledger (docs/agents/FLEET.md
                                  "Who merges")
+  fleet-ratchet-tighten          daemon-only master ratchet pass; while the
+                                 ratchet class is enabled, runs every registered
+                                 check and opens one lowers-only baseline PR
   fleet-merge-preview [--repo engine|game|owner/name]
                                  the same --dry-run partition, the one form
                                  of the lane a role may run; refuses every
@@ -554,7 +557,9 @@ Parallel-agent fleet (tmux + Claude)
                                  line that pushes to master/main of a fleet
                                  repository, merges a PR (gh pr merge, the
                                  merge API, fleet-automerge), skips git hooks,
-                                 commits on master/main, or moves a pane's
+                                 commits on master/main, reads a thread's
+                                 comments or reviews with gh (fleet-pr and
+                                 fleet-issue screen them), or moves a pane's
                                  session out of its worktree; fails open on
                                  anything else (reads JSON on stdin, logs
                                  failures to ~/.fleet/logs/guard-bash.log)

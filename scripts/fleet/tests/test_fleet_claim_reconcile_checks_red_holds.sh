@@ -187,6 +187,18 @@ live "fleet:approved,fleet:amending-mac-pool-1" "$H1" "$RED_BUILD"
 assert_quiet "a held claim"
 assert_contains "$LAST_OUT" "a claim label is held" "the pass says what it waits for"
 
+echo "=== 3b. held baseline answers neither route nor hide another own failure ==="
+arm "fleet:approved,human:baseline-raise" red "$H1"
+live "fleet:approved,human:baseline-raise" "$H1" "$GREEN_SET,baseline-edits:@status:FAILURE::2026-11-10T12:07:00Z"
+baseline_status FAILURE "b:master;l:0;r:$(printf '1%.0s' {1..40});c:$(printf '2%.0s' {1..40})"
+assert_quiet "a labelled PR whose baseline answer predates the label"
+arm "fleet:approved,human:baseline-raise" red "$H1"
+live "fleet:approved,human:baseline-raise" "$H1" "$RED_PERF,baseline-edits:@status:FAILURE::2026-11-10T12:07:00Z"
+baseline_status FAILURE "b:master;l:0;r:$(printf '1%.0s' {1..40});c:$(printf '2%.0s' {1..40})"
+out=$(reconcile)
+assert_contains "$out" "$R12_AUTHOR: head 111111111 failed perf-gate" "another own failure still routes beside a held baseline answer"
+assert_absent "$out" "failed baseline-edits" "the held baseline answer is omitted from route evidence"
+
 echo "=== 4. an unapproved PR whose failures are all inherited names the tracker once ==="
 arm "" red "$H1"
 live "" "$H1" "$RED_BUILD"

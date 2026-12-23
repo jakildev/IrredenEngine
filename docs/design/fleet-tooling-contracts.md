@@ -643,5 +643,22 @@ not show, and every GraphQL call count as fetches.
   auto-merge audit and the performance-capture report (`from_fleet`).
 
 A role reads a thread through those wrappers, never `gh pr view --comments`
-or `gh issue view --comments`, which print every account's text. To take up
-what an outside account reported, the owner opens an issue of their own.
+or `gh issue view --comments`, which print every account's text.
+`fleet-guard-bash` refuses those and the other `gh` spellings of the same
+read in a Claude session (its `thread-read` rule): the comments flag, the
+`comments`, `reviews` and `latestReviews` fields, and a read of the comment,
+review and timeline REST endpoints. It is the seatbelt the rest of that guard
+is, for the habit and not against intent: a GraphQL query, `curl` and a
+field list held in a variable pass, and a Codex role is refused only the
+flag in leading position. To take up what an outside account reported, the
+owner opens an issue of their own.
+
+**Pull requests are not screened by author; GitHub keeps outside ones out.**
+The scout drops a pull request whose head is in a fork, and the lane merges
+only the owner's. A tool that lists pull requests itself (`fleet-claim`,
+`fleet_close_delivered.py`) matches on a branch name and on a `Closes` line,
+both of which a fork's pull request can carry, so one could hold an issue's
+claim until a human closed it. What prevents that is a repository setting and
+not this code: `pull_request_creation_policy: collaborators_only` lets only
+collaborators open a pull request, and it does not expire. With it at `all`,
+an interaction limit is all that stands in the way, for six months at most.

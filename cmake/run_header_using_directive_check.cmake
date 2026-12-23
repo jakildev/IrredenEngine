@@ -23,7 +23,11 @@ get_filename_component(PROJECT_ROOT "${PROJECT_ROOT}" ABSOLUTE)
 
 set(PROJECT_SOURCE_DIR "${PROJECT_ROOT}")
 include("${CMAKE_CURRENT_LIST_DIR}/ir_quality_tools.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/header_using_directive_baseline.cmake")
+set(ratchet_baseline_root "${PROJECT_ROOT}")
+if(DEFINED RATCHET_BASELINE_ROOT AND NOT RATCHET_BASELINE_ROOT STREQUAL "")
+    set(ratchet_baseline_root "${RATCHET_BASELINE_ROOT}")
+endif()
+include("${ratchet_baseline_root}/cmake/header_using_directive_baseline.cmake")
 
 irreden_collect_quality_files(using_check_files INCLUDE_RENDER_BACKENDS)
 
@@ -140,6 +144,7 @@ foreach(entry IN LISTS header_using_directive_baseline)
 endforeach()
 
 set(using_violations "")
+set(using_stale "")
 set(seen_paths "")
 foreach(entry IN LISTS using_counts)
     string(REGEX MATCH "^(.+)=([0-9]+)$" unused "${entry}")
@@ -156,16 +161,22 @@ foreach(entry IN LISTS using_counts)
         list(APPEND using_violations
             "${path}: ${count} file-scope using directive(s), baseline allows ${allowed}")
     elseif(count LESS allowed)
-        list(APPEND using_violations
+        list(APPEND using_stale
             "${path}: stale baseline entry -- now ${count} file-scope using directive(s), lower the entry from ${allowed} to ${count}")
     endif()
 endforeach()
+
 foreach(path IN LISTS baseline_lookup)
     if(NOT path IN_LIST seen_paths)
-        list(APPEND using_violations
+        list(APPEND using_stale
             "${path}: stale baseline entry -- the file has no file-scope using directive(s) or no longer exists; remove the entry")
     endif()
 endforeach()
+
+if(using_stale)
+    list(JOIN using_stale "\n  " using_stale_joined)
+    message(STATUS "Stale using-directive baseline entries; master tightening will lower them:\n  ${using_stale_joined}")
+endif()
 
 list(LENGTH baseline_lookup baselined_file_count)
 message(STATUS
@@ -179,4 +190,14 @@ if(using_violations)
         "includer; the baseline in cmake/header_using_directive_baseline.cmake "
         "only shrinks.\n  ${using_joined}"
     )
+endif()
+
+if(UPDATE_RATCHET_BASELINES)
+    list(SORT using_counts)
+    set(tightened "set(header_using_directive_baseline\n")
+    foreach(entry IN LISTS using_counts)
+        string(APPEND tightened "    \"${entry}\"\n")
+    endforeach()
+    string(APPEND tightened ")\n")
+    file(WRITE "${PROJECT_ROOT}/cmake/header_using_directive_baseline.cmake" "${tightened}")
 endif()

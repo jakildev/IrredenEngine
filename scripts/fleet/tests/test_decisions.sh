@@ -193,8 +193,17 @@ put(f"repos/{slug}/contents/.github/workflows?ref=master", [
 for name, text in spec["workflows"].items():
     put(f"repos/{slug}/contents/.github/workflows/{name}?ref=master",
         {"content": base64.b64encode(text.encode()).decode()})
+registry_oid = "1" * 40
+checker_oid = "2" * 40
+put(f"repos/{slug}/contents/scripts/ratchet_registry.py?ref=master", {"sha": registry_oid})
+put(f"repos/{slug}/contents/scripts/check_ratchet_baseline_edits.py?ref=master",
+    {"sha": checker_oid})
 for sha, runs in spec["runs"].items():
     put_list(f"repos/{slug}/actions/runs?head_sha={sha}&per_page=100", runs, "workflow_runs")
+    status = spec.get("statuses", {}).get(sha, {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:0;r:{registry_oid};c:{checker_oid}"})
+    put(f"repos/{slug}/commits/{sha}/status", {"statuses": [status]})
 default_ids = iter(range(80000, 90000))
 for name, value in spec.get("master", {}).items():
     runs = [{"id": next(default_ids), **(run if isinstance(run, dict) else {"conclusion": run})}
@@ -233,7 +242,8 @@ def run(i, name, conclusion, created="2026-01-02T00:00:00Z"):
 
 runs = {sha: [run(i, name, "success") for i, name in enumerate(gates)]
         for sha in ("aaaaaaaaa1010000000000000000000000000000",
-                    "aaaaaaaaa1060000000000000000000000000000")}
+                    "aaaaaaaaa1060000000000000000000000000000",
+                    "aaaaaaaaa4060000000000000000000000000000")}
 runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(1, "comment-refs.yml", "failure", "2026-01-01T00:00:00Z"),
     run(2, "comment-refs.yml", "success", "2026-01-02T00:00:00Z"),
@@ -241,7 +251,14 @@ runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(4, "no-plan-files.yml", "success")]
 spec = {"workflows": {**{name: unfiltered for name in gates},
                       "format-check.yml": filtered, "header-checks.yml": filtered},
-        "runs": runs}
+        "runs": runs,
+        "statuses": {
+            "aaaaaaaaa4060000000000000000000000000000": {
+                "context": "baseline-edits",
+                "state": "SUCCESS",
+                "description": f"b:{'9' * 40};l:0;r:{'1' * 40};c:{'2' * 40}",
+            }
+        }}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 PYEOF
@@ -262,7 +279,7 @@ mkdir -p "$TMP/bin"
 export FIXTURES_DIR="$TMP"
 cat > "$TMP/bin/gh" << 'PYEOF'
 #!/usr/bin/env python3
-import os, sys
+import json, os, re, sys
 
 FIXTURES = os.environ["FIXTURES_DIR"]
 args = sys.argv[1:]
@@ -301,6 +318,20 @@ if args[:1] == ["api"]:
     if os.path.isfile(f):
         with open(f, "r", encoding="utf-8") as fh:
             sys.stdout.write(fh.read())
+        sys.exit(0)
+    if re.fullmatch(r"repos_jakildev_IrredenEngine_commits_[0-9a-f]+_status", translated):
+        registry_oid, checker_oid = "1" * 40, "2" * 40
+        head = translated.removeprefix("repos_jakildev_IrredenEngine_commits_").removesuffix("_status")
+        prs_path = os.environ.get("GH_STUB_ENGINE_PRS") or os.path.join(FIXTURES, "engine-prs.json")
+        with open(prs_path, encoding="utf-8") as fh:
+            pr = next((row for row in json.load(fh) if row.get("headRefOid") == head), {})
+        base = "9" * 40 if pr.get("baseRefName", "master") != "master" else "master"
+        sys.stdout.write(json.dumps({"statuses": [{
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:{base};l:0;r:{registry_oid};c:{checker_oid}"}]}))
+        sys.exit(0)
+    if translated.startswith("repos_jakildev_IrredenEngine_git_ref_heads_"):
+        sys.stdout.write(json.dumps({"object": {"sha": "9" * 40}}))
         sys.exit(0)
     sys.stderr.write("gh: Not Found (HTTP 404)\n")
     sys.exit(1)
@@ -413,6 +444,50 @@ assert_absent  "$out" "has no completed run" "every gate ran on every approved h
 assert_absent  "$out" "failed on head" \
     "a failed run superseded by a later success on the same head is no hold"
 assert_absent  "$out" "gate coverage unreadable" "a readable coverage answer prints no unreadable hold"
+
+# --- baseline-edits ready-list holds ---------------------------------------
+
+python3 - "$TMP/api-default.json" "$TMP/api-baseline.json" "$TMP/engine-prs-baseline.json" <<'PYEOF'
+import json
+import sys
+
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+red_head = "b" * 40
+held_head = "c" * 40
+gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
+spec["runs"] = {
+    head: [
+        {"id": index + 1, "path": f".github/workflows/{name}",
+         "status": "completed", "conclusion": "success",
+         "created_at": "2026-01-02T00:00:00Z"}
+        for index, name in enumerate(gates)
+    ]
+    for head in (red_head, held_head)
+}
+spec["statuses"] = {
+    red_head: {"context": "baseline-edits", "state": "FAILURE",
+               "description": f"b:master;l:0;r:{'1' * 40};c:{'2' * 40}"},
+    held_head: {"context": "baseline-edits", "state": "SUCCESS",
+                "description": f"b:master;l:0;r:{'3' * 40};c:{'2' * 40}"},
+}
+json.dump(spec, open(sys.argv[2], "w", encoding="utf-8"))
+json.dump([
+    {"number": 1101, "title": "red baseline answer", "url": "u",
+     "headRefOid": red_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+    {"number": 1102, "title": "held baseline answer", "url": "u",
+     "headRefOid": held_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+], open(sys.argv[3], "w", encoding="utf-8"))
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-baseline" "$TMP/api-baseline.json"
+status=$(GH_STUB_API="$TMP/api-baseline" GH_STUB_ENGINE_PRS="$TMP/engine-prs-baseline.json" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "baseline-answer ready-list fixture exits 0"
+assert_contains "$out" "baseline-edits is current and red" "a red baseline answer holds the ready list"
+assert_contains "$out" "baseline-edits registry input changed" "a held baseline answer names its stale input"
+assert_contains "$out" "(0 ready to merge, 2 held)" "neither red nor held baseline answer is ready"
 
 decisions_source=$(cat "$FLEET_DECISIONS")
 assert_contains "$decisions_source" 'survey_args=(--state "$FLEET_HOME/state/state.json" --json --require-fresh)' \
@@ -2070,7 +2145,7 @@ cat > "$TMP/lane-prs.json" << 'EOF'
    "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
    "labels": [{"name": "fleet:approved"}]},
   {"number": 406, "title": "engine: stack child", "url": "u", "baseRefName": "claude/400-parent",
-   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "headRefOid": "aaaaaaaaa4060000000000000000000000000000",
    "author": {"login": "jakildev"}, "isCrossRepository": false,
    "labels": [{"name": "fleet:approved"}]}
 ]
@@ -2119,6 +2194,42 @@ assert_contains "$ready_section" "note: fleet:needs-windows-smoke rides onto the
 assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: opened by stranger, not a lane account (FLEET_AUTOMERGE_AUTHORS)" "another account is the lane's reason"
 assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: PR author unreadable" "an unreadable author is never the lane's"
 assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: base claude/400-parent (it waits for the retarget to master)" "a stack child waits for its retarget"
+
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: workflow update due to timeout;\nworkflows scope may be required"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"HTTP 502: upstream unavailable"}
+EOF
+printf '0\n' > "$AM_CURSOR"
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(4 ready to merge, 0 held, 1 auto-merging)" "a refused head returns to the owner's headline count"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_contains "$ready_section" "engine PR #401" "a refused head is ready for the owner"
+assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: workflow update due to timeout; workflows scope may be required; merge this yourself" "the ready row carries GitHub's refusal text"
+assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#401" "a refused head is absent from auto-merging"
+wc -c < "$AM_LEDGER" | tr -d ' ' > "$AM_CURSOR"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: ready")" "GitHub refused the auto-merge lane" "the refusal reading ignores the digest cursor"
+
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "GitHub refused the auto-merge lane" "a narrower lane still returns a refused PR to the owner"
+
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"bbbbbbbbb1010000000000000000000000000000","error":"older head refused"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"Post \"https://api.github.com/graphql\": EOF"}
+EOF
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "an older-head refusal and a lone transport failure do not displace the lane"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:02:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"current head refused"}
+{"ts":"2026-10-21T14:03:00Z","event":"merge-pending","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000"}
+EOF
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "merge-pending after a refusal says the lane is working again"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
 
 printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
 out=$(run_lane)
@@ -2180,6 +2291,9 @@ cat > "$TMP/lane-red-prs.json" << 'EOF'
    "labels": [{"name": "fleet:approved"}]}
 ]
 EOF
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T15:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":413,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: current head refused"}
+EOF
 out=$(LANE_PRS="$TMP/lane-red-prs.json" LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 taking=$(section_of "$out" "## Merge queue: auto-merging")
 assert_contains "$taking" "## Merge queue: auto-merging (1)" "only the tracker-closing PR is the lane's while master is red"
@@ -2188,8 +2302,11 @@ ready_section=$(section_of "$out" "## Merge queue: ready")
 assert_absent "$ready_section" "#411" "the tracker-closing PR is not put back in the human queue"
 assert_contains "$ready_section" "engine PR #412" "closing another repository's issue of the same number is no exemption"
 assert_contains "$ready_section" "engine PR #413" "a PR that closes nothing stays paused"
+assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: current head refused" "a refused PR keeps GitHub's text while master is red"
+assert_contains "$ready_section" "the auto-merge lane is paused while master is red" "the red-master reason stays beside the refusal"
 assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
     "the PR list requests the closing references the red-master exemption reads"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
 
 touch "$TMP/fleet-home/automerge.off"
 out=$(run_lane)

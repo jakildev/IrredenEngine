@@ -143,11 +143,11 @@ class Baseline(TempTree):
             "members": list(clusters[0].members),
         }
 
-    def test_stale_entry_fails(self):
+    def test_stale_entry_is_a_notice(self):
         self.seed([self.entry])
         self.add("tools/b.cpp", function("different", literal='"different"'))
         result, output, _ = self.run_main()
-        self.assertEqual(result, 1)
+        self.assertEqual(result, 0)
         self.assertIn("stale baseline entry", output)
 
     def test_update_lowers_drops_and_never_raises(self):

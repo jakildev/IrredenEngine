@@ -27,5 +27,6 @@ unrelated change.
 ## Live deviations
 
 Existing counts are recorded in
-`scripts/lint_creation_pipelines_baseline.json`. They may shrink through
-`--update-baseline`; a raise is a hand edit that the lint prints for review.
+`scripts/lint_creation_pipelines_baseline.json`. Ordinary changes leave that
+file untouched: the master-side ratchet job uses `--update-baseline` to shrink
+it after debt disappears. A raise requires the owner override label.

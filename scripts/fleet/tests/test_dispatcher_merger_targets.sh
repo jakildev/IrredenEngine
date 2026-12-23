@@ -20,8 +20,8 @@
 #       dropped rather than blocking the lane; the next line launches
 #   T7: the per-target dispatch cap parks a target that keeps being launched
 #   T7b: the next tick after the park does not re-launch it
-#   T8: with fleet-automerge on PATH the tier-0 chain runs it once per repo
-#       key BEFORE fleet-rebase, passing no class and no environment override
+#   T8: the tier-0 chain tightens ratchets, then runs fleet-automerge once per
+#       repo key before fleet-rebase, passing no class or environment override
 #   T9: a failing or absent fleet-automerge still hands the tick to
 #       fleet-rebase (the chain is `;`, never `&&`)
 #
@@ -216,6 +216,12 @@ mv "$STUB_BIN/fleet-rebase.off" "$STUB_BIN/fleet-rebase"
 
 echo "T8: fleet-automerge on PATH runs first in the tier-0 chain, with no class or env override"
 reset_state
+cat > "$STUB_BIN/fleet-ratchet-tighten" <<'TIGHTENEOF'
+#!/usr/bin/env bash
+echo fleet-ratchet-tighten >> "$STUB_LOG"
+exit 0
+TIGHTENEOF
+chmod +x "$STUB_BIN/fleet-ratchet-tighten"
 cat > "$STUB_BIN/fleet-automerge" <<'AUTOEOF'
 #!/usr/bin/env bash
 printf 'fleet-automerge %s classes_env=%s\n' "$*" "${FLEET_AUTOMERGE_CLASSES:-unset}" >> "$STUB_LOG"
@@ -224,14 +230,15 @@ AUTOEOF
 chmod +x "$STUB_BIN/fleet-automerge"
 : > "$TRIGGER"
 out=$(tick)
-assert_contains "$out" "merger: tier-0 auto-merge pass runs first (fleet-automerge --auto)" "auto-merge pass logged"
+assert_contains "$out" "merger: tier-0 ratchet tightening and auto-merge run before fleet-rebase" "tier-0 chain logged"
 assert_contains "$out" "merger: spawned tier-0 fleet-rebase" "tier-0 spawn still logged (the line other suites key on)"
 spawned_tier0 && ok "fleet-rebase --auto --rearm-trigger was spawned after the auto-merge pass" || bad "fleet-rebase not spawned: $(cat "$STUB_LOG")"
 assert_eq "$(grep -c '^fleet-automerge --auto --repo engine classes_env=unset$' "$STUB_LOG")" "1" "fleet-automerge --auto ran once for engine, with no class in its environment"
 assert_eq "$(grep -c '^fleet-automerge --auto --repo game classes_env=unset$' "$STUB_LOG")" "1" "fleet-automerge --auto ran once for game (its own conf gate decides)"
 assert_eq "$(grep -c '^fleet-automerge' "$STUB_LOG")" "2" "exactly one auto-merge pass per repo"
-first_two=$(head -2 "$STUB_LOG" | cut -d' ' -f1 | sort -u)
-[[ "$first_two" == fleet-automerge ]] && ok "both fleet-automerge passes ran before fleet-rebase" || bad "order wrong: $(cat "$STUB_LOG")"
+assert_eq "$(head -1 "$STUB_LOG")" "fleet-ratchet-tighten" "ratchet tightening runs first"
+auto_rows=$(sed -n '2,3p' "$STUB_LOG" | cut -d' ' -f1 | sort -u)
+[[ "$auto_rows" == fleet-automerge ]] && ok "both fleet-automerge passes ran before fleet-rebase" || bad "order wrong: $(cat "$STUB_LOG")"
 [[ -e "$TRIGGER" ]] && bad "trigger consumed with the chain" || ok "trigger consumed with the chain"
 
 echo "T9: a failing fleet-automerge still hands the tick to fleet-rebase"

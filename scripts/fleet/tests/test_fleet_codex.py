@@ -438,6 +438,7 @@ class Transport(unittest.TestCase):
                 ["git", "commit", "--no-verify"],
                 ["git", "commit", "-n"],
                 ["git", "-C", str(root), "push", "origin", "master"],
+                ["gh", ["pr", "issue"], "view", ["--comments", "-c"]],
             )
             for role in codex.ROLES:
                 text = policy.rules(root, role)

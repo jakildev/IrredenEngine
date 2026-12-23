@@ -308,6 +308,6 @@ On top of
   commands"), whose predicate already excludes a cleared verdict. A prior verdict with no current label may have been cleared
   legitimately (an author push, an ESCALATE handoff, a worker mid-claim):
   check live for a commit since your last review's `submittedAt`, a new
-  author comment, a recent UNLABELED event (`gh api
-  repos/<owner>/<repo>/issues/<N>/timeline`), or `fleet:changes-made`; if
+  author comment, a recent `unlabeled` event (`gh api --paginate
+  repos/<owner>/<repo>/issues/<N>/events`), or `fleet:changes-made`; if
   any is present, review afresh; otherwise leave the label alone.

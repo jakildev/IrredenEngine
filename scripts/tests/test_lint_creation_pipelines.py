@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -53,11 +54,20 @@ class CreationPipelineLint(unittest.TestCase):
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
-    def run_lint(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_lint(
+        self, *args: str, tight_base: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.pop("RATCHET_TIGHT_BASE", None)
+        env.pop("RATCHET_ALLOW_BASELINE_RAISE", None)
+        if tight_base:
+            env["RATCHET_TIGHT_BASE"] = "1"
+            env["RATCHET_ALLOW_BASELINE_RAISE"] = "0"
         return subprocess.run(
             [sys.executable, str(SUBJECT), "--root", str(self.root), *args],
             capture_output=True,
             text=True,
+            env=env,
         )
 
     def seed(self, rows: dict[str, dict[str, int]]) -> None:
@@ -179,6 +189,11 @@ class CreationPipelineLint(unittest.TestCase):
         result = self.run_lint("--against", base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"budget raised: {path}: suite_stages 1 -> 2", result.stdout)
+
+        tight = self.run_lint("--against", base, tight_base=True)
+        self.assertEqual(tight.returncode, 1, tight.stdout + tight.stderr)
+        self.assertIn("introduced:", tight.stdout)
+        self.assertIn(path, tight.stdout)
 
     def test_against_fails_only_a_new_excess(self) -> None:
         path = "creations/demos/fixture/main.cpp"
