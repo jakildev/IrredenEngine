@@ -3,10 +3,12 @@ include(FetchContent)
 irreden_use_strict_umbrellas()
 
 include_directories(
-    ${CMAKE_CURRENT_SOURCE_DIR}/prefabs
-)
-include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/common/include
+)
+
+add_library(IrredenEnginePrefabs INTERFACE)
+target_include_directories(IrredenEnginePrefabs INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/prefabs
 )
 
 add_library(IrredenEngine STATIC
@@ -43,8 +45,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/time)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/window)
 # command is declared before script + world because both link it
 # (T-193: lua_command_bindings.hpp exposes IRCommand into LuaScript's
-# public surface). command's own PRIVATE deps on render/video/window
-# are satisfied by the lines above.
+# public surface).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/command)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/script)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/world)
@@ -73,6 +74,7 @@ target_link_libraries(
     IrredenEngineCatalog
     IrredenEngineWorld
     IrredenEngineWindow
+    IrredenEnginePrefabs
 )
 
 target_include_directories(

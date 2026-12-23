@@ -120,11 +120,10 @@ PR_VIEW_ONLY_FIELDS = {
     "mergeable": '(if .mergeable == true then "MERGEABLE" '
                  'elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end)',
 }
-# The census shapes the fleet runs over `--json comments` (fleet-claim's
-# `## Plan` count, the merger's last-verdict read): filter on `.body` and on
-# who wrote the comment, then print a count or the last match's body. The
-# projection carries the two fields they read. The `test` pattern is one string
-# literal without `\(` interpolation.
+# The census shape that the fleet runs over `--json comments` is fleet-claim's
+# `## Plan` count: filter on `.body` and on who wrote the comment, then print
+# the count. The projection carries the two fields it reads. The `test` pattern
+# is one string literal without `\(` interpolation.
 _JQ_STRING = r'"(?:[^"\\]|\\[^(])*"'
 _BODY_TEST = r"\.body\s*\|\s*test\(\s*" + _JQ_STRING + r"\s*\)"
 COMMENTS_CENSUS_RE = re.compile(
@@ -133,7 +132,7 @@ COMMENTS_CENSUS_RE = re.compile(
     r'IN\("[A-Z_]+"(?:,\s*"[A-Z_]+")*\)\s*\)\s*\|\s*)?'
     r"select\(\s*(?:" + _BODY_TEST
     + r'|\.authorAssociation == "[A-Z_]+" and \(\s*' + _BODY_TEST + r"\s*\))\s*\)"
-    r"\s*\]\s*\|\s*(?:length|last\s*\|\s*\.body)"
+    r"\s*\]\s*\|\s*length"
 )
 _COMMENTS = ('{comments: map({body: (.body // ""), '
              'authorAssociation: .author_association})}')
