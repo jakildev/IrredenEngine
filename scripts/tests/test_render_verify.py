@@ -895,6 +895,7 @@ class HostClosedRetry(unittest.TestCase):
             extra_run=extra_run)
         out, err = io.StringIO(), io.StringIO()
         with patch.object(_rv, "_run_pass_process", side_effect=fake_pass), \
+                patch.object(_rv.verify_common, "platform_launch_argv", new=lambda cmd: cmd), \
                 patch.object(_rv.verify_common, "find_exe", return_value=self.exe), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
                 redirect_stdout(out), redirect_stderr(err):
