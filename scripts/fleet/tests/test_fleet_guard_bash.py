@@ -604,6 +604,59 @@ DENY["commit-protected"] = cases(
 
 # (command, the directory its refusal names[, fixture]), run from the pane's
 # worktree unless a fixture is given.
+DENY["thread-read"] = cases(
+    "fleet_feature",
+    # The comments flag, in each spelling and position.
+    "gh pr view 123 --comments",
+    'gh pr view 123 --comm""ents',
+    "gh pr view --comments 123",
+    "gh pr view --comments",
+    "gh pr view 123 -c",
+    "gh pr view -c 123",
+    "gh issue view 123 --comments",
+    "gh issue view 123 -c",
+    'gh pr view "$N" --comments',
+    "gh pr view 123 --comments --json title",
+    "gh pr view 123 --comments | head -50",
+    "body=$(gh issue view 123 --comments)",
+    "bash -c 'gh pr view 123 --comments'",
+    "GH_PAGER=cat gh pr view 123 --comments",
+    # A fleet repository named outright, or the checkout's own by default.
+    "gh pr view 123 --comments --repo jakildev/IrredenEngine",
+    "gh pr view 123 -R jakildev/irreden --comments",
+    "gh pr view 123 --repo=https://github.com/jakildev/IrredenEngine --comments",
+    "gh -R jakildev/IrredenEngine pr view 123 --comments",
+    "gh pr view https://github.com/jakildev/IrredenEngine/pull/123 --comments",
+    # The same text as JSON fields.
+    "gh pr view 123 --json comments",
+    "gh pr view 123 --json=comments",
+    "gh pr view 123 --json title,comments",
+    "gh pr view 123 --json reviews --jq '.reviews[-1].body'",
+    "gh pr view 123 --json latestReviews",
+    "gh pr view 123 --json comments -q '[.comments[] | select(.authorAssociation == \"OWNER\")]'",
+    'gh pr view 123 --json "comments,$MORE"',
+    "gh issue view 123 --json title,body,comments",
+    "gh pr list --json number,reviews",
+    "gh issue list --state open --json number,comments --limit 50",
+    # The REST endpoints behind them, read.
+    "gh api repos/jakildev/IrredenEngine/issues/123/comments",
+    "gh api /repos/jakildev/IrredenEngine/issues/123/comments",
+    "gh api repos/{owner}/{repo}/issues/123/comments",
+    "gh api repos/:owner/:repo/pulls/123/comments",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/reviews",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/reviews/9",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/reviews/9/comments",
+    "gh api repos/jakildev/IrredenEngine/issues/comments/777",
+    "gh api repos/jakildev/IrredenEngine/pulls/comments",
+    "gh api repos/jakildev/irreden/issues/123/timeline",
+    "gh api --paginate repos/jakildev/IrredenEngine/issues/123/comments --jq '.[].body'",
+    "gh api -X GET repos/jakildev/IrredenEngine/issues/123/comments -f per_page=100",
+    "gh api --method=get repos/jakildev/IrredenEngine/issues/123/comments",
+    "gh api 'repos/jakildev/IrredenEngine/issues/123/comments?per_page=100'",
+    "gh api https://api.github.com/repos/jakildev/IrredenEngine/issues/123/comments",
+    'gh api "repos/jakildev/IrredenEngine/issues/$N/comments"',
+)
+
 LEAVES = [
     # Absolute targets.
     ("cd /tmp", "/tmp"),
@@ -1301,7 +1354,6 @@ ALLOW = cases(
     "gh -R jakildev/IrredenEngine pr view 123",
     'gh issue create --title "merge queue" --body x',
     'gh issue list --search "pr merge"',
-    "gh issue view 123 --comments",
     "gh search prs merge --repo jakildev/IrredenEngine",
     "gh run list --workflow merge.yml",
     "gh repo view --json mergeCommitAllowed",
@@ -1421,6 +1473,51 @@ ALLOW = cases(
     "git branch --show-current | grep -qx master && echo on-master",
     'test "$(git symbolic-ref --short HEAD)" = master && echo yes',
     '[ "$branch" = master ] && git status',
+    # A title and a body are not a thread.
+    "gh pr view 123 --json title,body,labels,headRefOid",
+    "gh pr view 123 --json reviewDecision,statusCheckRollup",
+    "gh issue view 123",
+    "gh issue view 123 --json title,state,body",
+    "gh pr list --json number,title,labels",
+    "gh pr list --search comments",
+    "gh pr list --label reviews --json number",
+    "gh pr diff 123",
+    "gh pr checks 123",
+    # A field list or a repository only the shell knows.
+    'gh pr view 123 --json "$FIELDS"',
+    'gh pr view 123 --comments --repo "$REPO"',
+    'gh api "repos/$REPO/issues/123/comments"',
+    'gh api -X "$METHOD" repos/jakildev/IrredenEngine/issues/123/comments',
+    # Another repository's thread.
+    "gh pr view 123 --comments --repo cli/cli",
+    "gh -R cli/cli pr view 123 --comments",
+    "gh pr view https://github.com/cli/cli/pull/9 --comments",
+    "gh issue view 9 -R github.com/cli/cli -c",
+    "gh api repos/cli/cli/issues/9/comments",
+    # Writing to a thread, and what a thread's endpoints sit beside.
+    "gh pr comment 123 --body-file .body.md",
+    "gh issue comment 123 --body-file .body.md",
+    "gh pr review 123 --comment --body-file .review.md",
+    "gh pr review 123 -c -b text",
+    "gh api repos/jakildev/IrredenEngine/issues/123/comments -f body=text",
+    "gh api -X POST repos/jakildev/IrredenEngine/issues/123/comments --input body.json",
+    "gh api -X PATCH repos/jakildev/IrredenEngine/issues/comments/777 -F body=@f",
+    "gh api -X DELETE repos/jakildev/IrredenEngine/issues/comments/777",
+    "gh api repos/jakildev/IrredenEngine/issues/123/events",
+    "gh api repos/jakildev/IrredenEngine/issues/123/labels",
+    "gh api repos/jakildev/IrredenEngine/issues/comments/777/reactions",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/files",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/commits",
+    "gh api repos/jakildev/IrredenEngine/issues/123",
+    # A GraphQL query's text is not read.
+    "gh api graphql -f query='query { viewer { issueComments(first: 5) { nodes { body } } } }'",
+    # The screened viewers, and the words anywhere else.
+    "fleet-pr comments 123",
+    "fleet-pr view 123 --repo game",
+    "fleet-issue view 123",
+    "echo gh pr view 123 --comments",
+    "git log --grep comments",
+    "hub pr view 123 --comments",
 )
 
 REASONS = {
@@ -1428,6 +1525,7 @@ REASONS = {
     "merge": {guard.MERGE_REASON, guard.API_WRITE_REASON},
     "skip-hooks": {guard.SKIP_HOOKS_REASON},
     "commit-protected": {guard.COMMIT_REASON},
+    "thread-read": {guard.THREAD_READ_REASON},
 }
 
 
@@ -1449,6 +1547,9 @@ class DenyTables(unittest.TestCase):
 
     def test_committing_on_a_protected_branch(self):
         self.check("commit-protected")
+
+    def test_reading_a_thread_unscreened(self):
+        self.check("thread-read")
 
     def test_every_rule_has_a_table(self):
         self.assertEqual(set(DENY), {name for name, _ in guard.RULES})
@@ -1781,6 +1882,8 @@ class ReasonText(unittest.TestCase):
         for reason in (guard.PUSH_REASON, guard.COMMIT_REASON, guard.API_WRITE_REASON):
             self.assertIn("commit-and-push skill", reason)
         self.assertIn("the human merges", guard.MERGE_REASON)
+        for viewer in ("`fleet-pr comments <N>`", "`fleet-issue view <N>`"):
+            self.assertIn(viewer, guard.THREAD_READ_REASON)
 
 
 class HookDocument(unittest.TestCase):
@@ -1951,7 +2054,9 @@ class Shim(unittest.TestCase):
         for bash in BASHES:
             env, marker = self.python_stub()
             for command in ("ls -la", "fleet-build --target IRShapeDebug", "grep -rn foo docs",
-                            "git status", "gh pr view 123", "git log --oneline -5"):
+                            "git status", "gh pr view 123", "git log --oneline -5",
+                            "gh pr view 123 --json title,body -q .title",
+                            "fleet-pr view 123 --repo game"):
                 with self.subTest(bash=bash, command=command):
                     done = self.shim(bash, self.payload(command, "/fixture/cwd"), env)
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
