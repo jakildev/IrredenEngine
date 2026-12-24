@@ -798,24 +798,23 @@ blocking, and explicitly *not* a license for unbounded `while`.
 
 ### G4 — structural change in a Lua tick → Lua-expresses (deferred-command shim)
 
-There is no add/remove-component mid-Lua-tick today (e.g. dropping a one-shot
-order component after it is consumed). The engine already forbids the same
-thing in C++ and routes it through the **deferred** ECS API
-(`IREntity::deferredCreate` / `deferredSetComponent` / `deferredRemoveComponent`,
-flushed by `flushStructuralChanges` at pipeline end; `.claude/rules/cpp-ecs.md`
-§"Deferred entity operations"). `engine/script/CLAUDE.md` already states a Lua
-tick "still needs to go through the deferred ECS API, just like a C++ system" —
-the machinery exists; only the Lua binding is missing.
+A Lua tick may need to add or remove a component mid-iteration (e.g. dropping a
+one-shot order component after it is consumed). The engine forbids the eager
+form in C++ and routes it through the **deferred** ECS API
+(`IREntity::setComponentDeferred` / `removeComponentDeferred`, flushed by
+`flushStructuralChanges` at a group boundary; `.claude/rules/cpp-ecs.md`
+§"Deferred entity operations").
 
 Decision: **bind the deferred ops to Lua** so a Lua tick queues structural
-changes that flush safely at pipeline end. This respects the
-no-mid-tick-structural-change invariant by construction and reuses existing
-machinery — no new framework. Lower priority per #1400.
+changes on the same queues. This respects the no-mid-tick-structural-change
+invariant by construction and reuses existing machinery — no new framework.
 
-- **Actionable as (engine task):** Lua bindings for the deferred ECS ops
-  (`IREntity.deferredSetComponent` / `deferredRemoveComponent` /
-  `deferredCreate`), plus CODEGEN lowering of those calls to the same deferred
-  C++ entry points.
+- **EVAL (bound):** `IREntity.deferredCreate`, `deferredSetComponent` and
+  `deferredRemoveComponent`. A set replaces the whole row with the schema
+  defaults overlaid with the overrides, and the flush applies removals before
+  sets, so a lowered system reproduces both.
+- **Actionable as (engine task):** CODEGEN lowering of those calls to the same
+  deferred C++ entry points.
 
 ### The documented authoring path
 

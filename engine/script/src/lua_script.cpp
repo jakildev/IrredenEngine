@@ -174,11 +174,48 @@ std::string LuaScript::componentDisplayName(IREntity::ComponentId componentId) c
     return "component id " + std::to_string(componentId);
 }
 
+sol::error LuaScript::notLuaAttachableError(
+    IREntity::ComponentId componentId, const std::string &context
+) const {
+    return sol::error{
+        context + ": " + componentDisplayName(componentId) +
+        " cannot be attached from Lua. Components declared with IRComponent.register attach "
+        "directly; codegen'd components require registerCodegenComponents() to have run first; "
+        "any other C++-bound component must be attached from C++ via the templated "
+        "setComponent<T>(entity, value)."
+    };
+}
+
+void LuaScript::replaceComponentFromLua(
+    IREntity::EntityId entity,
+    IREntity::ComponentId componentId,
+    const sol::optional<sol::table> &overrides
+) {
+    auto &em = IREntity::getEntityManager();
+    const IREntity::EntityRecord *record = em.findRecord(entity);
+    if (record == nullptr || record->archetypeNode == nullptr) {
+        return;
+    }
+    // Only the Lua-typed path merges into an existing row; an attach factory
+    // builds a whole value.
+    if (m_luaTypedComponentIds.contains(componentId)) {
+        auto [data, row] = em.getComponentDataAndRow(entity, componentId);
+        if (data != nullptr) {
+            static_cast<IComponentDataLuaTyped *>(data)->resetRow(row);
+        }
+    }
+    attachComponentFromLua(entity, componentId, overrides);
+}
+
 void LuaScript::attachComponentFromLua(
     IREntity::EntityId entity,
     IREntity::ComponentId componentId,
     const sol::optional<sol::table> &overrides
 ) {
+    if (!isLuaAttachable(componentId)) {
+        throw notLuaAttachableError(componentId, "IREntity attach");
+    }
+
     // C++-typed (codegen'd) component: the emitted factory default-
     // constructs the struct, applies the overrides field-by-field, and
     // attaches through the templated `setComponent<T>`. Checked first
@@ -192,26 +229,14 @@ void LuaScript::attachComponentFromLua(
 
     // Lua-typed component: `IComponentDataLuaTyped` supports a default row,
     // so the entity core can append one and the overrides write per field.
-    if (m_luaTypedComponentIds.find(componentId) != m_luaTypedComponentIds.end()) {
-        auto &em = IREntity::getEntityManager();
-        em.addComponentDynamic(entity, componentId);
-        if (!overrides) {
-            return;
-        }
-        auto [data, row] = em.getComponentDataAndRow(entity, componentId);
-        IR_ASSERT(data != nullptr, "attachComponentFromLua: post-add lookup failed");
-        auto *typed = static_cast<IComponentDataLuaTyped *>(data);
-        typed->writeRowFromTable(row, *overrides);
+    auto &em = IREntity::getEntityManager();
+    em.addComponentDynamic(entity, componentId);
+    if (!overrides) {
         return;
     }
-
-    throw sol::error{
-        "IREntity attach: " + componentDisplayName(componentId) +
-        " cannot be attached from Lua. Components declared with IRComponent.register attach "
-        "directly; codegen'd components require registerCodegenComponents() to have run first; "
-        "any other C++-bound component must be attached from C++ via the templated "
-        "setComponent<T>(entity, value)."
-    };
+    auto [data, row] = em.getComponentDataAndRow(entity, componentId);
+    IR_ASSERT(data != nullptr, "attachComponentFromLua: post-add lookup failed");
+    static_cast<IComponentDataLuaTyped *>(data)->writeRowFromTable(row, *overrides);
 }
 
 sol::object
@@ -758,15 +783,10 @@ void LuaScript::bindLuaDrivenEcs() {
                 const IREntity::ComponentId componentId =
                     componentDef.get<lua_Integer>("componentId");
                 if (!isLuaAttachable(componentId)) {
-                    throw sol::error{
-                        "IREntity.deferredCreate: componentList entry " + std::to_string(i) +
-                        " is " + componentDisplayName(componentId) +
-                        ", which cannot be attached from Lua. Components declared with "
-                        "IRComponent.register attach directly; codegen'd components require "
-                        "registerCodegenComponents() to have run first; any other C++-bound "
-                        "component must be attached from C++ via the templated "
-                        "setComponent<T>(entity, value)."
-                    };
+                    throw notLuaAttachableError(
+                        componentId,
+                        "IREntity.deferredCreate: componentList entry " + std::to_string(i)
+                    );
                 }
                 pending.emplace_back(componentId, entry.get<sol::optional<sol::table>>(2));
             }
@@ -784,6 +804,50 @@ void LuaScript::bindLuaDrivenEcs() {
         });
         return entity;
     };
+
+    // `deferredSetComponent(entity, C, overrides?)` and
+    // `deferredRemoveComponent(entity, C)` attach-or-replace and remove a
+    // Lua-attachable component at the next `flushStructuralChanges`.
+    //
+    // - `entity` is an integer id or a `LuaEntity`; one that is dead at the
+    //   flush is skipped. A `C` Lua cannot attach raises here, staging nothing.
+    // - After a set the row is the schema defaults overlaid with `overrides`,
+    //   even when the entity already had `C` — unlike `addLuaComponent`, which
+    //   keeps a Lua-typed row's unnamed fields.
+    // - The flush applies every removal before any set, so a remove and a set of
+    //   one component leave it present whichever was called first. For the same
+    //   reason a removal cannot reach an entity `deferredCreate`d since the
+    //   last flush; a set can.
+    // - `overrides` is held by reference and read at the flush: pass a fresh
+    //   table per call, not one the tick reuses.
+    m_lua["IREntity"]["deferredSetComponent"] = [this](
+                                                    sol::object entityObj,
+                                                    sol::table componentDef,
+                                                    sol::optional<sol::table> overrides
+                                                ) {
+        const IREntity::EntityId entity =
+            detail::requireEntityId(entityObj, "deferredSetComponent", "entity");
+        const IREntity::ComponentId componentId = componentDef.get<lua_Integer>("componentId");
+        if (!isLuaAttachable(componentId)) {
+            throw notLuaAttachableError(componentId, "IREntity.deferredSetComponent");
+        }
+        IREntity::getEntityManager().stageStructuralChange(
+            [this, entity, componentId, overrides = std::move(overrides)]() {
+                replaceComponentFromLua(entity, componentId, overrides);
+            }
+        );
+    };
+
+    m_lua["IREntity"]["deferredRemoveComponent"] =
+        [this](sol::object entityObj, sol::table componentDef) {
+            const IREntity::EntityId entity =
+                detail::requireEntityId(entityObj, "deferredRemoveComponent", "entity");
+            const IREntity::ComponentId componentId = componentDef.get<lua_Integer>("componentId");
+            if (!isLuaAttachable(componentId)) {
+                throw notLuaAttachableError(componentId, "IREntity.deferredRemoveComponent");
+            }
+            IREntity::removeComponentDeferred(entity, componentId);
+        };
 
     m_lua["IREntity"]["deferredDestroy"] = [](IREntity::EntityId entity) {
         // markEntityForDeletion mutates the flag bit on its arg ref; the local

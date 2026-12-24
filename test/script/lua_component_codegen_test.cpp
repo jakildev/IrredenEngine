@@ -448,6 +448,65 @@ TEST_F(LuaComponentCodegenTest, DeferredCreateRejectsIneligibleEntryAtCallSite) 
     m_entity_manager.flushStructuralChanges();
 }
 
+TEST_F(LuaComponentCodegenTest, DeferredSetResetsUnnamedFieldsOfAPresentComponent) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e =
+        IREntity::createEntity(IRComponents::C_CodegenHp{/*current=*/5, /*max=*/6});
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(
+        "IREntity.deferredSetComponent(testEntity, IRComponent.CodegenHp, { current = 30 })",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_EQ(IREntity::getComponent<IRComponents::C_CodegenHp>(e).current_, 5);
+
+    m_entity_manager.flushStructuralChanges();
+    const auto &hp = IREntity::getComponent<IRComponents::C_CodegenHp>(e);
+    EXPECT_EQ(hp.current_, 30);
+    EXPECT_EQ(hp.max_, 100);
+}
+
+TEST_F(LuaComponentCodegenTest, DeferredRemoveDetachesCodegenComponentAtTheFlush) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity(IRComponents::C_CodegenHp{});
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(
+        "IREntity.deferredRemoveComponent(testEntity, IRComponent.CodegenHp)",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_CodegenHp>(e).has_value());
+
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_CodegenHp>(e).has_value());
+}
+
+// The entity really carries the component, so a removal staged despite the
+// raise would drop it at the flush.
+TEST_F(LuaComponentCodegenTest, DeferredSetAndRemoveRejectIneligibleComponentAtCallSite) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity(ArchetypeMoveCodegenMarker{});
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    lua["unattachable"] = lua.create_table_with(
+        "typeName",
+        "NotAttachable",
+        "componentId",
+        static_cast<lua_Integer>(m_entity_manager.getComponentType<ArchetypeMoveCodegenMarker>())
+    );
+    for (const std::string verb : {"deferredSetComponent", "deferredRemoveComponent"}) {
+        auto result = lua.safe_script(
+            "IREntity." + verb + "(testEntity, unattachable)",
+            sol::script_pass_on_error
+        );
+        ASSERT_FALSE(result.valid()) << verb;
+        const std::string message = sol::error{result}.what();
+        EXPECT_NE(message.find("IREntity." + verb), std::string::npos) << message;
+    }
+
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_TRUE(IREntity::getComponentOptional<ArchetypeMoveCodegenMarker>(e).has_value());
+}
+
 // The `IREntity.*Lua*` field accessors `static_cast` to IComponentDataLuaTyped;
 // reaching that cast with a codegen'd (C++-typed) component is UB. Each
 // accessor must raise instead.

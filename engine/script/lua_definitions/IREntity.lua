@@ -17,6 +17,10 @@ function IREntity.deferredDestroy(...) end
 
 function IREntity.deferredDestroyTree(...) end
 
+function IREntity.deferredRemoveComponent(...) end
+
+function IREntity.deferredSetComponent(...) end
+
 function IREntity.destroyTree(...) end
 
 function IREntity.detachChildren(...) end
