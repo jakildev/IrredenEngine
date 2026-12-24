@@ -420,7 +420,6 @@ class GateReader:
         files = self.commit(sha).get("files") or []
         names = [row.get("filename") for row in files if row.get("filename")]
         if (not filtering or not names or filtering[0] != "paths"
-                or any(pattern.startswith("!") for pattern in filtering[1])
                 or any(row.get("status") == "renamed" for row in files)):
             return False
         return not any(_selected_by_paths(name, filtering[1]) for name in names)

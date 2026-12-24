@@ -408,6 +408,8 @@ class FakeGitHub:
                  newer_head_run=False, checkout=True, parent_conclusion=None):
         self.suites = {701: head, 9001: master, 9002: master}
         self.suites.update({9002 + index: master for index, _ in enumerate(after)})
+        if parent_conclusion is not None:
+            self.suites[8999] = master
         self.base_conclusion = base_conclusion
         self.after = after
         self.newer_head_run = newer_head_run
@@ -465,12 +467,20 @@ class FakeGitHub:
                     "conclusion": self.base_conclusion,
                     "created_at": "2026-11-10T09:00:00Z",
                 })
+            if self.parent_conclusion is not None:
+                listing.append({
+                    "id": 8999, "head_sha": "p" * 40, "status": "completed",
+                    "conclusion": self.parent_conclusion,
+                    "created_at": "2026-11-10T08:00:00Z",
+                })
             return {"workflow_runs": listing}
         if "/jobs" in path:
             run_id = int(path.split("/runs/")[1].split("/")[0])
             conclusion = "failure" if run_id == 701 else (
                 self.base_conclusion
                 if run_id == 9001
+                else self.parent_conclusion
+                if run_id == 8999
                 else self.after_run(run_id - 9002)["conclusion"]
             )
             return {"jobs": [{"id": run_id, "conclusion": conclusion,

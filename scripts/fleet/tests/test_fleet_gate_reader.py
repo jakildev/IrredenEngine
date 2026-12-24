@@ -307,6 +307,32 @@ class PushPathFilter(unittest.TestCase):
                     reader.commit_skips_workflow("workflow.yml", "base"), expected
                 )
 
+    def test_negated_push_paths_are_applied_in_declared_order(self):
+        workflow = """on:
+  push:
+    paths:
+      - 'scripts/**'
+      - '!**/*.md'
+"""
+        for filename, expected in (("scripts/readme.md", True),
+                                   ("scripts/tool.py", False)):
+            reader = subject.GateReader("owner/repo")
+            reader.branch = "master"
+
+            def api(path):
+                if "/contents/" in path:
+                    return {"content": base64.b64encode(workflow.encode()).decode()}
+                if "/commits/base?" in path:
+                    return {"files": [{"filename": filename}], "parents": []}
+                raise AssertionError(f"unmodelled read: {path}")
+
+            with self.subTest(filename), mock.patch.object(
+                subject, "gh_api", side_effect=api
+            ):
+                self.assertEqual(
+                    reader.commit_skips_workflow("workflow.yml", "base"), expected
+                )
+
 
 class Eligibility(unittest.TestCase):
     def setUp(self):
