@@ -359,8 +359,10 @@ type, and continues; both consumers' `beginTick` run on the main thread. A
 pipeline that registers a collision system and no build system therefore
 keeps working unedited, as the demo (`main.lua:55-61`), the existing suites
 and any creation outside this tree do today. The build is a no-op when its
-stamp already carries this tick, and in an assert build it fails an
-assertion there, because that state means it is registered after a consumer;
+stamp already carries this tick unless a queued wake requires the index to be
+rebuilt. That rebuild keeps every sweep sampled earlier in the update. Without
+a queued wake, an assert build fails an assertion there because the repeated
+call means the build system is registered after a consumer;
 a release build cannot report it, since `IR_ASSERT` and the log macros expand
 to nothing (`engine/profile/CLAUDE.md:37-38`, `:47-48`). A consumer never
 skips the dispatch: that would leave last tick's `entered_` set, since

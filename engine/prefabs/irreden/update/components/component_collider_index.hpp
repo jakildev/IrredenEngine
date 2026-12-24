@@ -125,6 +125,9 @@ struct C_ColliderIndex {
     // Build scratch, kept for its capacity.
     std::vector<IRPrefab::Spatial::ColliderGridRemoval> removals_;
     std::vector<IRPrefab::Spatial::ColliderRecord> adopted_;
+    // Immutable mover records from the earlier build in this UPDATE. Populated
+    // only for a required same-tick rebuild and retained for scratch capacity.
+    std::vector<IRPrefab::Spatial::ColliderHit> previousMovers_;
     std::vector<IREntity::ArchetypeNode *> queriedNodes_;
     std::vector<IRSystem::CadenceClassId> queriedClasses_;
     std::vector<ColliderIndexMoverNode> moverNodes_;

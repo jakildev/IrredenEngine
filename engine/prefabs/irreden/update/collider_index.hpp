@@ -15,7 +15,9 @@
 //
 // `build` is the one function that maintains it. `BUILD_COLLIDER_INDEX` calls
 // it after `PROPAGATE_TRANSFORM`, and a consumer that finds the index without
-// this tick's stamp calls it itself; it is a no-op once the stamp is current.
+// this tick's stamp calls it itself. A current stamp is normally a no-op; a
+// queued wake can require a rebuild that preserves sweeps sampled earlier in
+// the update.
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_job.hpp>
@@ -45,6 +47,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace IRPrefab::Collision {
@@ -698,7 +701,8 @@ refileHeldClass(IRComponents::C_ColliderIndex &index, IRSystem::CadenceClassId c
 /// Movers: every collider that is not declared static and whose cadence class
 /// this build samples gets one record, filled across workers into `movers_` in
 /// class, node and row order.
-inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint64_t tick) {
+inline std::uint64_t
+rebinMovers(IRComponents::C_ColliderIndex &index, std::uint64_t tick, bool rebuild) {
     IREntity::EntityManager &entities = IREntity::getEntityManager();
     const IREntity::ComponentId staticTag = entities.findComponentType<IRComponents::C_Static>();
     const IREntity::ComponentId sleepingTag =
@@ -768,43 +772,63 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
     index.classBegin_[IRSystem::kCadenceClassCount] = total;
     index.movers_.resize(total);
 
-    IRJob::parallelChunks(
-        index.moverNodeLengths_,
-        index.chunks_,
-        [&index, tick](int nodeIndex, int rowBegin, int rowEnd) {
-            const IRComponents::ColliderIndexMoverNode &mover = index.moverNodes_[nodeIndex];
-            for (int row = rowBegin; row < rowEnd; ++row) {
-                const IRComponents::C_WorldTransform &transform = (*mover.transforms_)[row];
-                const std::uint32_t slot = mover.firstRecord_ + static_cast<std::uint32_t>(row);
-                std::uint32_t flags = mover.flags_;
-                IRMath::vec3 displacement(0.0f);
-                if (mover.movers_ != nullptr) {
-                    IRComponents::C_ColliderMover &state = (*mover.movers_)[row];
-                    // A row not seen in the previous build (first seen, or
-                    // back from a thaw) is not swept from a stale start.
-                    if ((flags & kSwept) != 0u && state.tick_ == mover.previousTick_) {
-                        displacement = transform.translation_ - state.previousTranslation_;
-                    } else {
-                        flags &= ~kSwept;
+    const auto fillMovers = [&index, tick]<bool PreserveSweep>(std::bool_constant<PreserveSweep>) {
+        IRJob::parallelChunks(
+            index.moverNodeLengths_,
+            index.chunks_,
+            [&index, tick](int nodeIndex, int rowBegin, int rowEnd) {
+                const IRComponents::ColliderIndexMoverNode &mover = index.moverNodes_[nodeIndex];
+                for (int row = rowBegin; row < rowEnd; ++row) {
+                    const IRComponents::C_WorldTransform &transform = (*mover.transforms_)[row];
+                    const std::uint32_t slot = mover.firstRecord_ + static_cast<std::uint32_t>(row);
+                    std::uint32_t flags = mover.flags_;
+                    IRMath::vec3 displacement(0.0f);
+                    if (mover.movers_ != nullptr) {
+                        IRComponents::C_ColliderMover &state = (*mover.movers_)[row];
+                        if constexpr (PreserveSweep) {
+                            const std::uint32_t previousRecord = state.record_;
+                            const IREntity::EntityId entity = rowEntity(mover.node_, row);
+                            const bool rebuiltRecord =
+                                state.tick_ == tick &&
+                                previousRecord < index.previousMovers_.size() &&
+                                index.previousMovers_[previousRecord].record_.id_ == entity;
+                            if (rebuiltRecord) {
+                                const Spatial::ColliderHit &previous =
+                                    index.previousMovers_[previousRecord];
+                                displacement = previous.displacement_;
+                                flags = (flags & ~kSwept) | (previous.record_.flags_ & kSwept);
+                            } else {
+                                flags &= ~kSwept;
+                            }
+                        } else if ((flags & kSwept) != 0u && state.tick_ == mover.previousTick_) {
+                            displacement = transform.translation_ - state.previousTranslation_;
+                        } else {
+                            flags &= ~kSwept;
+                        }
+                        state.previousTranslation_ = transform.translation_;
+                        state.record_ = slot;
+                        state.tick_ = tick;
                     }
-                    state.previousTranslation_ = transform.translation_;
-                    state.record_ = slot;
-                    state.tick_ = tick;
+                    index.movers_[slot] = Spatial::ColliderHit{
+                        record(
+                            rowEntity(mover.node_, row),
+                            transform,
+                            (*mover.colliders_)[row],
+                            (*mover.layers_)[row],
+                            flags
+                        ),
+                        displacement,
+                        slot
+                    };
                 }
-                index.movers_[slot] = Spatial::ColliderHit{
-                    record(
-                        rowEntity(mover.node_, row),
-                        transform,
-                        (*mover.colliders_)[row],
-                        (*mover.layers_)[row],
-                        flags
-                    ),
-                    displacement,
-                    slot
-                };
             }
-        }
-    );
+        );
+    };
+    if (rebuild) {
+        fillMovers(std::true_type{});
+    } else {
+        fillMovers(std::false_type{});
+    }
 
     for (const IRComponents::ColliderIndexMoverNode &mover : index.moverNodes_) {
         if (mover.movers_ == nullptr && mover.node_->length_ > 0) {
@@ -951,7 +975,8 @@ inline const IRComponents::C_ColliderIndex *indexOrNull() {
 
 /// Brings the index up to this UPDATE tick: evicts, adopts and re-bins the
 /// awake movers of every class that is due, then sorts. A no-op that returns
-/// `built_ == false` when the index already carries this tick. Main thread only;
+/// `built_ == false` when the index already carries this tick and no queued wake
+/// requires a rebuild. Main thread only;
 /// the membership and sweep-state attaches it queues apply at the next
 /// structural flush.
 inline BuildCounts build() {
@@ -967,6 +992,9 @@ inline BuildCounts build() {
     IR_PROFILE_SCOPE("buildColliderIndex");
     detail::ensureDestroyHook(index);
     const bool rebuild = index.tick_ == tick;
+    if (rebuild) {
+        index.previousMovers_ = index.movers_;
+    }
     if (!rebuild) {
         index.previousTick_ = index.tick_;
         index.tick_ = tick;
@@ -999,7 +1027,7 @@ inline BuildCounts build() {
     for (const Spatial::ColliderRecord &adopted : index.adopted_) {
         index.grid_.insertStatic(adopted);
     }
-    counts.rows_ += detail::rebinMovers(index, tick);
+    counts.rows_ += detail::rebinMovers(index, tick, rebuild);
     index.grid_.build(kStaticSortsPerBuild);
     if (index.rebuildStaticResponseSolids_) {
         detail::rebuildStaticResponseSolids(index);

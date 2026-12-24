@@ -742,6 +742,32 @@ TEST_P(CollisionCadenceClassTest, ANewColliderOfAnUnsampledClassIsFiledWhereItSt
     EXPECT_EQ(world.index().movers_[record].displacement_.x, positionOf(second).x - 48.0f);
 }
 
+TEST_P(CollisionCadenceClassTest, SameUpdateRebuildKeepsDueSlowClassSweep) {
+    World world(kFarCadence, GetParam());
+    const EntityId mover = makeMover(vec3(48.0f, 4.0f, 4.0f));
+    world.tickToFarDue();
+    setVelocity(mover, vec3(60.0f, 0.0f, 0.0f));
+    world.tickToFarDue();
+
+    const auto &before = world.index().partitions_[0].movers_;
+    const auto prior = std::find_if(before.begin(), before.end(), [mover](const auto &hit) {
+        return hit.record_.id_ == mover;
+    });
+    ASSERT_NE(prior, before.end());
+    ASSERT_NE(prior->displacement_, vec3(0.0f));
+    const vec3 expected = prior->displacement_;
+
+    auto &index = IREntity::singleton<C_ColliderIndex>();
+    index.rebuildRequired_ = true;
+    ASSERT_TRUE(IRPrefab::ColliderIndex::build().built_);
+    const auto &after = index.partitions_[0].movers_;
+    const auto rebuilt = std::find_if(after.begin(), after.end(), [mover](const auto &hit) {
+        return hit.record_.id_ == mover;
+    });
+    ASSERT_NE(rebuilt, after.end());
+    EXPECT_EQ(rebuilt->displacement_, expected);
+}
+
 TEST_P(CollisionCadenceClassTest, SlowBodySleepsAfterThirtyOfItsOwnDispatches) {
     World world(kFarCadence, GetParam());
     const EntityId floor = makeFloor(vec3(48.0f, 16.0f, 20.0f), true);
