@@ -13,6 +13,7 @@
 #include <irreden/render/components/component_name.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
@@ -236,6 +237,7 @@ void spawnBodies() {
             C_ColliderIso3DAABB{vec3(size) * 0.5f},
             C_CollisionLayer{kBodyLayer, kBodyLayer | kArenaLayer, true},
             C_ContactEvent{},
+            C_BodyContactResponse{},
             response,
             std::move(voxels),
             body
@@ -265,10 +267,12 @@ void printSummary(const HitTracker &hits) {
         shapes |= 1u << static_cast<std::uint32_t>(body.ordinal_ % kRecipes.size());
     });
     std::printf(
-        "PLAYGROUND bodies=%d shapes=%d hits=%lld\n",
+        "PLAYGROUND bodies=%d shapes=%d hits=%lld body_hits=%llu overlapping_pairs=%llu\n",
         bodies,
         std::popcount(shapes),
-        static_cast<long long>(hits.hits())
+        static_cast<long long>(hits.hits()),
+        static_cast<unsigned long long>(hits.bodyHits()),
+        static_cast<unsigned long long>(hits.overlappingPairs())
     );
     std::fflush(stdout);
 }
