@@ -401,6 +401,12 @@ GITHUB_APP_AUTH_FAILURES=0
 # panes hits a limit, the other keeps running.
 LIMIT_DELAY="${FLEET_DISPATCHER_LIMIT_DELAY:-900}"
 
+CLAUDE_AUTH_MARKER="$STATE_DIR/claude-auth-fault"
+CLAUDE_AUTH_RETEST="$STATE_DIR/claude-auth-retest"
+CLAUDE_AUTH_ALERT="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/claude-auth-fault"
+CLAUDE_AUTH_RETRY_SECONDS="${FLEET_CLAUDE_AUTH_RETRY_SECS:-300}"
+[[ "$CLAUDE_AUTH_RETRY_SECONDS" =~ ^[0-9]+$ ]] || CLAUDE_AUTH_RETRY_SECONDS=300
+
 # Seconds to back off a pane after a short-window 429 ("Server is temporarily
 # limiting requests (not your usage limit)") — distinct from the usage-limit
 # LIMIT_DELAY above. The 429 is Anthropic's per-minute load-shed, not a quota
@@ -1987,6 +1993,64 @@ dispatch_hit_usage_limit() {
     (( ts >= $2 ))
 }
 
+dispatch_hit_auth_fault() {
+    local ts_file ts
+    ts_file="$RATE_LIMIT_DIR/$(pane_id_to_key "$1").auth.ts"
+    [[ -f "$ts_file" ]] || return 1
+    ts=$(cat "$ts_file" 2>/dev/null || printf '0')
+    rm -f "$ts_file" 2>/dev/null || true
+    [[ "$ts" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] || return 1
+    (( ts >= $2 ))
+}
+
+claude_auth_marker_epoch() {
+    local epoch=""
+    [[ -f "$CLAUDE_AUTH_MARKER" ]] && epoch=$(tr -d '[:space:]' < "$CLAUDE_AUTH_MARKER")
+    [[ "$epoch" =~ ^[0-9]+$ ]] || epoch=0
+    printf '%s\n' "$epoch"
+}
+
+claude_auth_warn() {
+    local marker_epoch="$1"
+    mkdir -p "$(dirname "$CLAUDE_AUTH_ALERT")" 2>/dev/null || true
+    if [[ ! -f "$CLAUDE_AUTH_ALERT" ]]; then
+        log "CLAUDE AUTHENTICATION EXPIRED: Claude dispatch halted; run claude auth login"
+    fi
+    printf 'Claude authentication expired at %s; remedy: claude auth login\n' \
+        "$marker_epoch" > "$CLAUDE_AUTH_ALERT" 2>/dev/null || true
+}
+
+# Admit one Claude canary after the retry window. The dispatcher is the sole
+# writer, so the atomic rename is enough to single-flight every role and pane.
+claude_auth_gate_acquire() {
+    local pane_key="$1" marker_epoch now tmp
+    marker_epoch=$(claude_auth_marker_epoch)
+    (( marker_epoch > 0 )) || return 0
+    claude_auth_warn "$marker_epoch"
+    now=$(dispatcher_now)
+    (( now - marker_epoch >= CLAUDE_AUTH_RETRY_SECONDS )) || return 1
+    [[ ! -f "$CLAUDE_AUTH_RETEST" ]] || return 1
+    tmp=$(mktemp "${CLAUDE_AUTH_RETEST}.XXXXXX") || return 1
+    printf '%s\n%s\n' "$pane_key" "$now" > "$tmp"
+    mv -f "$tmp" "$CLAUDE_AUTH_RETEST"
+}
+
+claude_auth_canary_rollback() {
+    local pane_key="$1" owner=""
+    [[ -f "$CLAUDE_AUTH_RETEST" ]] && IFS= read -r owner < "$CLAUDE_AUTH_RETEST" || true
+    [[ "$owner" == "$pane_key" ]] && rm -f "$CLAUDE_AUTH_RETEST" 2>/dev/null || true
+}
+
+claude_auth_canary_finish() {
+    local pane_key="$1" auth_latched="$2" owner=""
+    [[ -f "$CLAUDE_AUTH_RETEST" ]] && IFS= read -r owner < "$CLAUDE_AUTH_RETEST" || true
+    [[ "$owner" == "$pane_key" ]] || return 0
+    rm -f "$CLAUDE_AUTH_RETEST" 2>/dev/null || true
+    [[ "$auth_latched" == yes ]] && return 0
+    rm -f "$CLAUDE_AUTH_MARKER" "$CLAUDE_AUTH_ALERT" 2>/dev/null || true
+    log "Claude authentication recovered; cleared host fault"
+}
+
 # True when none of the agent's worktrees carries work a resumed session
 # would continue: no task branch (claude/<N>-*, scratch excluded) and no
 # tracked modification. The wrap's worktree_in_flight counts a reservation
@@ -2034,6 +2098,18 @@ handle_quota_target() {
         log "$target: usage limit hit by $agent before any work — claim released; re-enters assignment when the Claude gate reopens"
     else
         log "$target: usage limit hit by $agent mid-task — claim and session kept; resumes when the Claude gate reopens"
+    fi
+}
+
+handle_auth_target() {
+    local target="$1" agent="$2"
+    target_dispatch_handback "$target"
+    if pane_worktrees_idle "$agent"; then
+        fleet_release_assignment "$target" "$agent"
+        rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
+        log "$target: Claude authentication fault on $agent before any work — grant handed back, claim released"
+    else
+        log "$target: Claude authentication fault on $agent mid-task — grant handed back, claim and session kept"
     fi
 }
 
@@ -2201,8 +2277,20 @@ cleanup_stale_dispatches() {
         verdict=""
         shadow=$(sed -n 's/.*"shadow_merged_pr":\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)
         consume_launch_gate "$agent" "$wrapper_pid" "$dispatched_epoch"
-        # A usage wall comes after the gate, so it outranks a refusal.
-        if dispatch_hit_usage_limit "$pane" "$dispatched_epoch" "${runtime:-claude}"; then
+        # Provider faults come after the clean-pane gate, so they outrank a
+        # refusal and never grade the target or the lane.
+        if [[ "${runtime:-claude}" == claude ]] \
+            && dispatch_hit_auth_fault "$pane" "$dispatched_epoch"; then
+            verdict=auth
+            claimed=""
+            if [[ -n "$role" ]]; then
+                mkdir -p "$TRIGGERS_DIR" && touch "$TRIGGERS_DIR/$role" || true
+            fi
+            if [[ -n "$target" && -n "$agent" ]]; then
+                handle_auth_target "$target" "$agent"
+            fi
+            claude_auth_canary_finish "$(pane_id_to_key "$pane")" yes
+        elif dispatch_hit_usage_limit "$pane" "$dispatched_epoch" "${runtime:-claude}"; then
             # Provider event: neither productive nor empty for the lane's
             # backoff, and not the target's fault (see handle_quota_target).
             verdict=quota
@@ -2242,6 +2330,9 @@ cleanup_stale_dispatches() {
                 abandoned) claimed=no; handle_abandoned_target "$target" "$agent" "$role" ;;
             esac
         fi
+        if [[ "${runtime:-claude}" == claude && "$verdict" != auth ]]; then
+            claude_auth_canary_finish "$(pane_id_to_key "$pane")" no
+        fi
         [[ "$GATE_VERDICT" == passed ]] && pane_refusal_all_clear "$agent"
         if [[ -n "$retest_record" && "$retest_observed" =~ ^[0-9]+$ \
               && "$retest_started" =~ ^[0-9]+$ && -n "$retest_token" ]]; then
@@ -2253,7 +2344,8 @@ cleanup_stale_dispatches() {
         # Legacy records (pre-upgrade, no dispatched_epoch) skip this silently;
         # so does a usage-wall exit or a refused launch, which say nothing
         # about the lane.
-        if [[ -n "$dispatched_epoch" && "$verdict" != quota && "$verdict" != refused ]]; then
+        if [[ -n "$dispatched_epoch" && "$verdict" != auth \
+              && "$verdict" != quota && "$verdict" != refused ]]; then
             record_dispatch_outcome "$role" "$(( $(date +%s) - dispatched_epoch ))" \
                 "$class" "$claimed"
         fi
@@ -4314,7 +4406,7 @@ dispatch_role() {
     # Its reservation is the resume nobody else can serve (free panes fall
     # through to the lane default and exhaust), so the trigger must outlive
     # the tick instead of being consumed below.
-    local reserved_held=""
+    local reserved_held="" auth_blocked=""
     local batch_route_checked=0 batch_claude_gate="" batch_route_claude_gate="closed"
     local batch_runtime="" batch_class="" batch_model="" batch_effort=""
     PICKS_CACHE_KEY=""
@@ -4508,6 +4600,19 @@ dispatch_role() {
         if [[ "${ASSIGN_RUNTIME:-claude}" == claude ]]; then
             local launch_model="${resume_model:-${ASSIGN_MODEL:-${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}}}"
             local claude_gate_now=""
+            if ! claude_auth_gate_acquire "$pane_key"; then
+                if [[ -n "$claude_resume" || -n "$ASSIGN_PINNED" ]]; then
+                    reserved_held=1
+                    continue
+                fi
+                if [[ -n "$target_arg" ]]; then
+                    target_dispatch_handback "$target_arg"
+                    fleet_release_assignment "$target_arg" "$pane_basename"
+                    rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$pane_basename.session.json"
+                fi
+                auth_blocked=1
+                break
+            fi
             # Re-read account and model scopes at the launch boundary so a
             # stale breach is acquired by exactly one pane after routing.
             if [[ "${FLEET_RUNTIMES:-claude}" == *codex* \
@@ -4522,6 +4627,7 @@ dispatch_role() {
             # read the gate for theirs.
             if [[ "$claude_gate_now" != open* ]] \
                 && ! usage_retest_acquire "$claude_gate_now" "$pane_key"; then
+                claude_auth_canary_rollback "$pane_key"
                 if [[ -n "$claude_resume" ]]; then
                     reserved_held=1
                     # A pin served this pass keeps its claim; restoring the
@@ -4612,6 +4718,7 @@ dispatch_role() {
             break
         }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then
+            claude_auth_canary_rollback "$pane_key"
             log "send-keys timeout/failed for $role -> $pane_id; trying next idle pane"
             rm -f "$(dispatch_record "$pane_id")"
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
@@ -4630,6 +4737,10 @@ dispatch_role() {
     LAST_ROLE_DISPATCH_COUNT=$dispatched
     # The lane deferred and ran only for its pins; the deferral keeps the trigger.
     [[ -z "$pin_only" ]] || return
+
+    if [[ -n "$auth_blocked" ]]; then
+        return
+    fi
 
     # Assignment exhausted: every remaining candidate is held elsewhere,
     # already in flight, or refused by its claim gate live. Nothing a fresh
@@ -5620,6 +5731,27 @@ case "${1:-}" in
             quiet) quiet_gate_status ;;
             *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet] [<model>]" >&2; exit 2 ;;
         esac
+        exit 0
+        ;;
+    --auth-gate-acquire)
+        if [[ -z "${2:-}" ]]; then
+            echo "usage: fleet-dispatcher --auth-gate-acquire <pane-key>" >&2
+            exit 2
+        fi
+        if claude_auth_gate_acquire "$2"; then
+            echo admitted
+        else
+            echo held
+            exit 1
+        fi
+        exit 0
+        ;;
+    --auth-canary-finish)
+        if [[ -z "${2:-}" || ( "${3:-}" != yes && "${3:-}" != no ) ]]; then
+            echo "usage: fleet-dispatcher --auth-canary-finish <pane-key> <yes|no>" >&2
+            exit 2
+        fi
+        claude_auth_canary_finish "$2" "$3"
         exit 0
         ;;
     --usage-retest-acquire)

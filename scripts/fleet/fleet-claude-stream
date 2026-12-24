@@ -70,6 +70,8 @@ def handle_assistant(event):
     """Tool calls (text blocks are already streamed via deltas)."""
     msg = event.get("message", {})
     for block in msg.get("content", []):
+        if block.get("type") == "text" and auth_failure_match(block.get("text", "")):
+            note_auth_failure()
         if block.get("type") == "tool_use":
             name = block.get("name", "?")
             inp = short(block.get("input", {}), INPUT_PREVIEW_LEN)
@@ -122,6 +124,8 @@ def handle_result(event):
     emit(f"\n{color}[done {subtype} turns={turns} ${cost:.4f} {dur_s:.1f}s]{RESET}\n")
     if is_err and event.get("result"):
         emit(f"{RED}{event['result']}{RESET}\n")
+        if auth_failure_match(str(event["result"])):
+            note_auth_failure()
         # The wall's result event: `{"subtype":"success","is_error":true,
         # "api_error_status":429,"result":"You've hit your limit · resets
         # 4:40pm"}`. The rate_limit_event that precedes
@@ -333,6 +337,23 @@ def note_throttle():
     touch_flag("FLEET_THROTTLE_FLAG")
 
 
+AUTH_FAILURE_RE = re.compile(
+    r"^Failed to authenticate: this login reached its time limit and cannot be renewed\.\s+"
+    r"Run `claude auth login` to sign in again, or use `claude setup-token` and set "
+    r"CLAUDE_CODE_OAUTH_TOKEN for unattended jobs\.?$",
+    re.I,
+)
+
+
+def auth_failure_match(text):
+    """True only for the CLI's complete expired-login failure record."""
+    return AUTH_FAILURE_RE.fullmatch(str(text).strip()) is not None
+
+
+def note_auth_failure():
+    touch_flag("FLEET_AUTH_FLAG")
+
+
 # The usage wall (5-hour / weekly / per-model quota). Distinct from the
 # throttle above: claude exits rc=1 here, not the rc=2 the wrapper's
 # usage-limit cooldown was keyed on, so without this flag a wall death read as
@@ -431,6 +452,11 @@ def main():
 
 if __name__ == "__main__":
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--auth-failure-file":
+            probe_text = pathlib.Path(sys.argv[2]).read_text(errors="replace")
+            sys.exit(0 if auth_failure_match(probe_text) else 1)
+        if len(sys.argv) != 1:
+            sys.exit("usage: fleet-claude-stream [--auth-failure-file <path>]")
         main()
     except (BrokenPipeError, KeyboardInterrupt):
         # Pane closed or ctrl-c'd mid-stream. Exit cleanly so the upstream

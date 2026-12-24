@@ -386,5 +386,55 @@ class QuotaFlag(unittest.TestCase):
         self.assertFalse(self._flag.exists())
 
 
+class AuthFlag(unittest.TestCase):
+    AUTH_FAILURE = (
+        "Failed to authenticate: this login reached its time limit and cannot be renewed. "
+        "Run `claude auth login` to sign in again, or use `claude setup-token` and set "
+        "CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+    )
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._flag = pathlib.Path(self._tmpdir.name) / "pane-3.auth-seen"
+        self._mod = importlib.util.module_from_spec(_spec)
+        _loader.exec_module(self._mod)
+        self._saved = os.environ.get("FLEET_AUTH_FLAG")
+        os.environ["FLEET_AUTH_FLAG"] = str(self._flag)
+
+    def tearDown(self):
+        if self._saved is None:
+            os.environ.pop("FLEET_AUTH_FLAG", None)
+        else:
+            os.environ["FLEET_AUTH_FLAG"] = self._saved
+        self._tmpdir.cleanup()
+
+    def _feed(self, *events):
+        import sys
+        stdin = sys.stdin
+        sys.stdin = io.StringIO("".join(json.dumps(e) + "\n" for e in events))
+        try:
+            with redirect_stdout(io.StringIO()):
+                self._mod.main()
+        finally:
+            sys.stdin = stdin
+
+    def test_synthetic_assistant_failure_touches_auth_flag(self):
+        self._feed({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": self.AUTH_FAILURE}
+        ]}})
+        self.assertTrue(self._flag.exists())
+
+    def test_error_result_touches_auth_flag(self):
+        self._feed({"type": "result", "subtype": "error_during_execution",
+                    "is_error": True, "result": self.AUTH_FAILURE})
+        self.assertTrue(self._flag.exists())
+
+    def test_ordinary_assistant_quote_does_not_touch_auth_flag(self):
+        self._feed({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": f"The diagnostic said: {self.AUTH_FAILURE}"}
+        ]}})
+        self.assertFalse(self._flag.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
