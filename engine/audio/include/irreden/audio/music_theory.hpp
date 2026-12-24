@@ -1,10 +1,46 @@
 #ifndef IR_MUSIC_THEORY_H
 #define IR_MUSIC_THEORY_H
 
+#include <irreden/ir_constants.hpp>
+
 #include <array>
 #include <cstddef>
 
 namespace IRAudio {
+
+// ── MIDI timing ─────────────────────────────────────────────────────────────
+
+/// MIDI tick resolution: 480 ticks per quarter note.
+inline constexpr int kMidiTicksPerWholeNote = 480 * 4;
+
+/// MIDI ticks in one measure of the time signature @p numerator / @p denominator.
+constexpr double midiTicksPerMeasure(int numerator, int denominator) {
+    return kMidiTicksPerWholeNote * (static_cast<double>(numerator) / denominator);
+}
+
+/// Measures played per second at @p bpm.
+/// Evaluated in single precision: note ticks are truncated from this rate, so
+/// a double-precision rate moves some authored ticks, and saved bytes, by one.
+constexpr double midiMeasuresPerSecond(double bpm, int numerator, int denominator) {
+    const float beatsPerSecond = static_cast<float>(bpm) / 60.0f;
+    return beatsPerSecond / numerator * (4.0f / denominator);
+}
+
+/// MIDI ticks played per second at @p bpm.
+constexpr double midiTicksPerSecond(double bpm, int numerator, int denominator) {
+    return midiTicksPerMeasure(numerator, denominator) *
+           midiMeasuresPerSecond(bpm, numerator, denominator);
+}
+
+/// MIDI ticks in @p lengthMeasures measures of the time signature.
+constexpr double midiSequenceLengthTicks(int numerator, int denominator, int lengthMeasures) {
+    return midiTicksPerMeasure(numerator, denominator) * lengthMeasures;
+}
+
+/// MIDI ticks one fixed UPDATE tick advances a sequence at @p bpm.
+constexpr double midiTicksPerFixedUpdate(double bpm, int numerator, int denominator) {
+    return midiTicksPerSecond(bpm, numerator, denominator) / IRConstants::kFPS;
+}
 
 // ── Pitch-class names (semitone offset from C) ──────────────────────────────
 

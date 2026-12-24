@@ -28,6 +28,7 @@ add_executable(IrredenEngineTest
   audio/midi_hand_off_test.cpp
   audio/midi_message_ring_test.cpp
   audio/midi_multiport_test.cpp
+  audio/midi_sequence_out_test.cpp
   audio/music_theory_test.cpp
   catalog/catalog_assets_test.cpp
   catalog/catalog_inventory_test.cpp
