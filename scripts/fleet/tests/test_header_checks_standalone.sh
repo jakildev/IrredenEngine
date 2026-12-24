@@ -2256,7 +2256,8 @@ assert_eq "0" "$const_container_local_rc" "indented const std container local st
 # --- mutable function-local statics are a site-keyed ratchet ----------------
 FUNCTION_STATIC_DIRECT="$TMPROOT/function-static-direct"
 make_function_static_fixture "$FUNCTION_STATIC_DIRECT" \
-    'inline void f() { static const int x = 1; }'
+    'inline int &f() { static int x; return x; }' \
+    "engine/include/irreden/function_static.hpp:f:x"
 function_static_direct_out=$(run_function_static_checker "$FUNCTION_STATIC_DIRECT")
 function_static_direct_rc=$?
 assert_eq "0" "$function_static_direct_rc" \
