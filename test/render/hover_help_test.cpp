@@ -7,6 +7,7 @@
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/hover_help.hpp>
+#include <irreden/render/utf8.hpp>
 #include <irreden/render/widget_actions.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/system/system_manager.hpp>
@@ -156,7 +157,9 @@ TEST_F(HoverHelpTest, CutoffPreservesUtf8CodePoints) {
     IRSystem::System<IRSystem::HOVER_HELP> system;
     for (int width = 20; width < 100; ++width) {
         const std::string fitted = system.fittedText("éééééééé", width);
-        EXPECT_EQ(fitted.find("\xEF\xBF\xBD"), std::string::npos) << "width=" << width;
+        for (std::size_t index = 0; index < fitted.size();) {
+            EXPECT_NE(IRRender::decodeUtf8(fitted, index), U'\xFFFD') << "width=" << width;
+        }
     }
 }
 
