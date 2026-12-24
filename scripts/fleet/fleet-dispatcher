@@ -2331,7 +2331,9 @@ cleanup_stale_dispatches() {
                 abandoned) claimed=no; handle_abandoned_target "$target" "$agent" "$role" ;;
             esac
         fi
-        if [[ "${runtime:-claude}" == claude && "$verdict" != auth && "$verdict" != refused ]]; then
+        if [[ "${runtime:-claude}" == claude && "$verdict" == refused ]]; then
+            claude_auth_canary_rollback "$(pane_id_to_key "$pane")"
+        elif [[ "${runtime:-claude}" == claude && "$verdict" != auth ]]; then
             claude_auth_canary_finish "$(pane_id_to_key "$pane")" no
         fi
         [[ "$GATE_VERDICT" == passed ]] && pane_refusal_all_clear "$agent"
@@ -4599,6 +4601,7 @@ dispatch_role() {
                 batch_route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route-role \
                     "$role" "$(class_of_model "${ROLE_MODEL[$role]}")" \
                     "${ROLE_MODEL[$role]}" "${ROLE_EFFORT[$role]}" "$batch_route_claude_gate" "$batch_codex_gate") || {
+                        claude_auth_canary_rollback "$pane_key"
                         ASSIGN_BLOCK_REASON="route-failed"; assign_budget_hit=1; break;
                     }
                 batch_route="${batch_route//$'\r'/}"

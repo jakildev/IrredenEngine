@@ -19,6 +19,10 @@ export FLEET_CONF=/dev/null
 export FLEET_DISPATCHER_TEST_AUTH=1
 export FLEET_CLAUDE_AUTH_RETRY_SECS=300
 export FLEET_DISPATCHER_NOW_FILE="$TMPROOT/now"
+export FLEET_DISPATCH_ROLES=worker
+export FLEET_RUNTIMES=claude
+export FLEET_DISPATCH_MIN_GAP_SECONDS=0
+export DISPATCH_CLASS=opus
 mkdir -p "$HOME" "$FLEET_STATE_DIR/dispatch" "$FLEET_STATE_DIR/rate-limit" \
     "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/triggers" \
     "$FLEET_STATE_DIR/projections" "$FLEET_ALERTS_DIR" "$FLEET_SESSIONS_DIR"
@@ -26,10 +30,59 @@ mkdir -p "$HOME" "$FLEET_STATE_DIR/dispatch" "$FLEET_STATE_DIR/rate-limit" \
 mkdir -p "$TMPROOT/bin"
 CLAIM_LOG="$TMPROOT/claim.log"
 GH_LOG="$TMPROOT/gh.log"
-export CLAIM_LOG GH_LOG
-printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$CLAIM_LOG"' 'exit 0' > "$TMPROOT/bin/fleet-claim"
-printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' 'exit 0' > "$TMPROOT/bin/gh"
-chmod +x "$TMPROOT/bin/fleet-claim" "$TMPROOT/bin/gh"
+TMUX_LOG="$TMPROOT/tmux.log"
+REAL_PYTHON=$(command -v python3)
+export CLAIM_LOG GH_LOG TMUX_LOG REAL_PYTHON
+cat > "$TMPROOT/bin/fleet-claim" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CLAIM_LOG"
+[[ "${1:-}" == host ]] && printf 'mac\n'
+exit 0
+SH
+cat > "$TMPROOT/bin/gh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG"
+if [[ "$*" == "api repos/jakildev/IrredenEngine/issues/6238" ]]; then
+    printf '%s\n' '{"labels":[{"name":"fleet:claim-mac-pool-2"}],"updated_at":"2026-12-24T00:00:00Z"}'
+fi
+exit 0
+SH
+cat > "$TMPROOT/bin/tmux" <<'SH'
+#!/usr/bin/env bash
+sub="$1"; shift
+case "$sub" in
+    has-session) exit 0 ;;
+    list-panes) printf '%%1|%s|zsh\n%%2|%s|zsh\n' "${TMUX_ROLE:-worker}" "${TMUX_ROLE:-worker}" ;;
+    display-message)
+        pane="" fmt=""
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -t) pane="$2"; shift 2 ;;
+                -p) fmt="$2"; shift 2 ;;
+                *) shift ;;
+            esac
+        done
+        if [[ "$fmt" == *pane_current_path* ]]; then
+            printf '/not-a-worktree/pool-%s\n' "${pane#%}"
+        elif [[ "$fmt" == *pane_in_mode* ]]; then
+            printf '0\n'
+        else
+            printf '1\n'
+        fi
+        ;;
+    send-keys) printf '%s\n' "$*" >> "$TMUX_LOG" ;;
+esac
+exit 0
+SH
+cat > "$TMPROOT/bin/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "${FAIL_ROUTE_ROLE:-}" == 1 && "$*" == *"fleet_runtime.py route-role"* ]]; then
+    exit 1
+fi
+exec "$REAL_PYTHON" "$@"
+SH
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TMPROOT/bin/pgrep"
+chmod +x "$TMPROOT/bin/fleet-claim" "$TMPROOT/bin/gh" "$TMPROOT/bin/tmux" "$TMPROOT/bin/python3" "$TMPROOT/bin/pgrep"
 export PATH="$TMPROOT/bin:$PATH"
 
 MARKER="$FLEET_STATE_DIR/claude-auth-fault"
@@ -40,14 +93,12 @@ echo "T1: the retry window holds every Claude launch and keeps its trigger"
 printf '1000\n' > "$MARKER"
 printf '1100\n' > "$FLEET_DISPATCHER_NOW_FILE"
 touch "$FLEET_STATE_DIR/triggers/worker"
-out=$("$DISPATCHER" --auth-gate-acquire pane-1 2>&1 || true)
-assert_contains "$out" "held" "a launch inside the retry window is held"
-[[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "pending trigger kept" || bad "pending trigger consumed"
 printf 'live\n' > "$FLEET_STATE_DIR/dispatch-mode"
 printf '%s\n' '{"tasks_open":[{"issue":"#6238","repo":"engine","number":6238,"model":"opus","owner":"free","blocked":false}],"feedback_prs":[],"semantic_conflict_prs":[],"needs_plan":[]}' \
     > "$FLEET_STATE_DIR/projections/worker.json"
-assigned=$("$DISPATCHER" --assign worker pool-1 2>/dev/null)
-assert_eq "$assigned" "target=" "production assignment seam takes no target while auth is closed"
+out=$("$DISPATCHER" --dispatch-role worker 2>&1 || true)
+[[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "pending trigger kept" || bad "pending trigger consumed"
+assert_eq "$(cat "$TMUX_LOG" 2>/dev/null || true)" "" "retry window launches no pane"
 [[ ! -e "$CLAIM_LOG" ]] && ok "closed auth route takes no claim" || bad "closed auth route called fleet-claim"
 [[ -f "$ALERT" ]] && ok "one standing alert created" || bad "standing alert missing"
 assert_contains "$(cat "$ALERT")" "claude auth login" "alert names the recovery command"
@@ -55,15 +106,11 @@ assert_eq "$(find "$FLEET_ALERTS_DIR" -type f | wc -l | tr -d ' ')" "1" "exactly
 
 echo "T2: after the window exactly one canary is admitted"
 printf '1300\n' > "$FLEET_DISPATCHER_NOW_FILE"
-first_canary=$("$DISPATCHER" --auth-gate-acquire pane-1 2>&1 || true)
-assert_eq "$first_canary" "admitted" "first canary admitted"
-out=$("$DISPATCHER" --auth-gate-acquire pane-2 2>&1 || true)
-assert_contains "$out" "held" "second concurrent launch held"
+out=$("$DISPATCHER" --dispatch-role worker 2>&1 || true)
+assert_eq "$(wc -l < "$TMUX_LOG" | tr -d ' ')" "1" "two idle panes launch exactly one canary"
 assert_eq "$(sed -n '1p' "$RETEST")" "pane-1" "canary ownership recorded"
 
 echo "T3: a canary without the latch clears marker and alert"
-printf '{"role":"worker","pane":"%%1","class":"opus","runtime":"claude","target":"","agent":"pool-1","dispatched_epoch":1300,"claim_marker":0}\n' \
-    > "$FLEET_STATE_DIR/dispatch/canary.json"
 "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
 [[ ! -e "$MARKER" && ! -e "$RETEST" && ! -e "$ALERT" ]] \
     && ok "healthy canary clears all fault state" || bad "healthy canary left fault state"
@@ -77,10 +124,16 @@ printf 'refused 4242 1701 preflight\n' > "$FLEET_STATE_DIR/launch-gate/pool-1"
 printf '{"role":"worker","pane":"%%1","class":"opus","runtime":"claude","target":"","agent":"pool-1","dispatched_epoch":1700,"wrapper_pid":4242,"claim_marker":0}\n' \
     > "$FLEET_STATE_DIR/dispatch/refused-canary.json"
 "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
-[[ -f "$MARKER" && -f "$RETEST" && -f "$ALERT" ]] \
-    && ok "refusal keeps the authentication fault and canary slot" \
+[[ -f "$MARKER" && ! -e "$RETEST" && -f "$ALERT" ]] \
+    && ok "refusal keeps the authentication fault and releases the canary slot" \
     || bad "refusal falsely cleared authentication state"
-"$DISPATCHER" --auth-canary-finish pane-1 yes >/dev/null 2>&1 || true
+assert_eq "$("$DISPATCHER" --auth-gate-acquire pane-2 2>/dev/null)" "admitted" "another pane can retry after refusal"
+"$DISPATCHER" --auth-canary-finish pane-2 yes >/dev/null 2>&1 || true
+
+echo "T3c: a failed batch route releases its acquired canary slot"
+TMUX_ROLE=epic-steward FAIL_ROUTE_ROLE=1 FLEET_RUNTIMES=claude,codex \
+    "$DISPATCHER" --dispatch-role epic-steward >/dev/null 2>&1 || true
+[[ ! -e "$RETEST" ]] && ok "route failure rolls back the canary slot" || bad "route failure leaked the canary slot"
 
 echo "T4: an auth-latched canary refresh keeps the host fault"
 printf '2000\n' > "$MARKER"
@@ -91,21 +144,26 @@ printf '2300\n' > "$FLEET_DISPATCHER_NOW_FILE"
     && ok "failed canary keeps marker and releases canary slot" \
     || bad "failed canary did not preserve the fault"
 
-record_auth_exit() {
-    local n="$1" dispatched=3000
-    printf '1\n' > "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238"
+record_target_exit() {
+    local n="$1" auth_latched="$2" dispatched
+    dispatched=$(date +%s)
+    "$DISPATCHER" --claim-target task:engine:6238 pool-2 opus >/dev/null
     printf '{"role":"worker","pane":"%%%s","class":"opus","runtime":"claude","target":"task:engine:6238","agent":"pool-2","dispatched_epoch":%s,"claim_marker":1}\n' \
         "$n" "$dispatched" > "$FLEET_STATE_DIR/dispatch/pane-$n.json"
-    printf '%s\n' "$dispatched" > "$FLEET_STATE_DIR/rate-limit/pane-$n.auth.ts"
+    if [[ "$auth_latched" == yes ]]; then
+        printf '%s\n' "$dispatched" > "$FLEET_STATE_DIR/rate-limit/pane-$n.auth.ts"
+    fi
     "$DISPATCHER" --complete-dispatches 2>&1 >/dev/null || true
 }
 
 echo "T5: five auth-latched exits blame neither target nor lane"
 rm -f "$ALERT"
+rm -f "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238"
 rm -f "$FLEET_STATE_DIR/empty-streak/"* 2>/dev/null || true
+: > "$GH_LOG"
 logs=""
 for n in 1 2 3 4 5; do
-    logs+="$(record_auth_exit "$n")"
+    logs+="$(record_target_exit "$n" yes)"
 done
 assert_absent "$logs" "abandoned" "auth exits never enter abandonment handling"
 [[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" ]] \
@@ -115,26 +173,22 @@ assert_absent "$logs" "abandoned" "auth exits never enter abandonment handling"
 [[ ! -e "$FLEET_STATE_DIR/empty-streak/worker__opus" ]] \
     && ok "lane empty streak untouched" || bad "lane empty streak written"
 assert_eq "$(find "$FLEET_ALERTS_DIR" -type f | wc -l | tr -d ' ')" "1" "five exits still raise one alert file"
-[[ ! -s "$GH_LOG" ]] && ok "auth exits write no labels" || bad "auth exits called gh"
+assert_absent "$(cat "$GH_LOG")" "labels --method POST" "auth exits write no labels"
 
 echo "T6: control — five ordinary grants still park the target"
-rm -f "$MARKER" "$RETEST"
-rm -f "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238"
-if grep -q 'DISPATCH_CLASS="${4:-' "$DISPATCHER"; then
-    control=""
-    for _ in 1 2 3 4 5; do
-        control+=$("$DISPATCHER" --claim-target task:engine:6238 pool-2 opus)
-    done
-    control+=$("$DISPATCHER" --claim-target task:engine:6238 pool-2 opus 2>&1)
-    assert_contains "$control" "dispatch cap reached; parked" "ordinary control reaches the circuit breaker"
-    assert_contains "$(cat "$GH_LOG")" "labels --method POST" "ordinary control writes fleet:needs-human"
-    [[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" ]] \
-        && ok "ordinary control clears the counter after parking" \
-        || bad "ordinary control left the counter"
-else
-    bad "ordinary control reaches the circuit breaker"
-    bad "ordinary control writes fleet:needs-human"
-    bad "ordinary control clears the counter after parking"
-fi
+rm -f "$MARKER" "$RETEST" "$ALERT"
+rm -f "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" "$FLEET_STATE_DIR/abandoned/task-engine-6238"
+rm -f "$FLEET_STATE_DIR/empty-streak/"* 2>/dev/null || true
+: > "$GH_LOG"
+control=""
+for n in 1 2 3 4 5; do
+    control+="$(record_target_exit "$n" no)"
+done
+control+=$("$DISPATCHER" --claim-target task:engine:6238 pool-2 opus 2>&1)
+assert_contains "$control" "dispatch cap reached; parked" "ordinary exits reach the circuit breaker"
+assert_contains "$(cat "$GH_LOG")" "labels --method POST" "ordinary exits write fleet:needs-human"
+[[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" ]] \
+    && ok "ordinary control clears the counter after parking" \
+    || bad "ordinary control left the counter"
 
 summarize "dispatcher Claude auth fault"

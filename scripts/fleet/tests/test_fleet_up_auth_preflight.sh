@@ -12,13 +12,24 @@ TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 BIN="$TMPROOT/bin"
 mkdir -p "$BIN"
+ENGINE_ROOT="$TMPROOT/engine"
+git -c advice.detachedHead=false clone --quiet "$SCRIPT_DIR/../.." "$ENGINE_ROOT"
+REAL_GIT=$(command -v git)
+export REAL_GIT
+CONF="$TMPROOT/fleet-up.conf"
+cat > "$CONF" <<'CONF'
+FLEET_FABLE_CANDIDATES_DEFAULT=("opus" "floor")
+CONF
 TMUX_LOG="$TMPROOT/tmux.log"
 export TMUX_LOG
 
 cat > "$BIN/tmux" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$TMUX_LOG"
-[[ "${1:-}" != has-session ]]
+if [[ "${1:-}" == has-session ]]; then
+    exit 1
+fi
+exit 1
 SH
 chmod +x "$BIN/tmux"
 
@@ -27,14 +38,25 @@ export AUTH_FAILURE
 
 cat > "$BIN/claude" <<'SH'
 #!/usr/bin/env bash
+if [[ "${CLAUDE_ANSWERS:-}" == 1 ]]; then
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","modelUsage":{"opus":{"inputTokens":1}}}'
+    exit 0
+fi
 printf '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"%s"}\n' "$AUTH_FAILURE"
 exit 1
 SH
-chmod +x "$BIN/claude"
+cat > "$BIN/git" <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == *"worktree add"* ]]; then
+    exit 1
+fi
+exec "$REAL_GIT" "$@"
+SH
+chmod +x "$BIN/claude" "$BIN/git"
 
 run_fleet_up() {
-    HOME="$TMPROOT/home" PATH="$BIN:$PATH" FLEET_ENGINE_ROOT="$SCRIPT_DIR/../.." \
-        FLEET_MODEL_PROBE_TIMEOUT=5 FLEET_FABLE_CANDIDATES_DEFAULT='opus floor' \
+    HOME="$TMPROOT/home" PATH="$BIN:$PATH" FLEET_ENGINE_ROOT="$ENGINE_ROOT" \
+        FLEET_CONF="$CONF" FLEET_MODEL_FABLE= FLEET_MODEL_PROBE_TIMEOUT=5 \
         "$FLEET_UP" dry-run
 }
 
@@ -47,7 +69,17 @@ set -e
 assert_contains "$out" "claude auth login" "failure prints the operator remedy"
 assert_absent "$(cat "$TMUX_LOG" 2>/dev/null || true)" "new-session" "no tmux session was created"
 
-echo "T2: bare text is not accepted as a print-mode result envelope"
+echo "T2: an answering probe continues through normal boot admission"
+: > "$TMUX_LOG"
+set +e
+out=$(CLAUDE_ANSWERS=1 run_fleet_up 2>&1)
+rc=$?
+set -e
+[[ "$rc" -ne 0 ]] && ok "isolated root stops after the preflight" || bad "isolated root unexpectedly completed boot"
+assert_contains "$out" "probing fable[1m] ... ok" "answering stub continues into normal boot setup"
+assert_absent "$out" "claude auth login" "answering stub is not classified as expired authentication"
+
+echo "T3: bare text is not accepted as a print-mode result envelope"
 printf '%s\n' "$AUTH_FAILURE" > "$TMPROOT/bare.txt"
 if "$SCRIPT_DIR/fleet-claude-stream" --auth-failure-file "$TMPROOT/bare.txt"; then
     bad "bare text classified as the probe envelope"
