@@ -14,9 +14,24 @@
 namespace IRScript::detail {
 
 void refreshSpatialQueryCaches();
+void ensureSpatialQueryCachesForEval();
+void enterSpatialQueryEvalRows();
+void leaveSpatialQueryEvalRows();
 float navFlowX(std::int32_t fieldId, float x, float y);
 float navFlowY(std::int32_t fieldId, float x, float y);
 float navDistance(std::int32_t fieldId, float x, float y);
+
+class SpatialQueryEvalRowsScope final {
+  public:
+    SpatialQueryEvalRowsScope() {
+        enterSpatialQueryEvalRows();
+    }
+    ~SpatialQueryEvalRowsScope() {
+        leaveSpatialQueryEvalRows();
+    }
+    SpatialQueryEvalRowsScope(const SpatialQueryEvalRowsScope &) = delete;
+    SpatialQueryEvalRowsScope &operator=(const SpatialQueryEvalRowsScope &) = delete;
+};
 
 inline sol::error navArgumentError(const char *function, const std::string &message) {
     return sol::error{std::string{"IRNav."} + function + ": " + message};
@@ -69,6 +84,8 @@ inline void installNavApi(LuaScript &script) {
     sol::state &lua = script.lua();
     sol::table nav = lua.create_table();
 
+    // New fields contain no costs, so every cell is blocked until setCost
+    // assigns a nonzero cost. Cost and goal edits take effect on rebuild.
     nav["createField"] = [](sol::table config) {
         const float cellSize = config.get<float>("cellSize");
         const auto window = navWorldWindow(
@@ -93,13 +110,25 @@ inline void installNavApi(LuaScript &script) {
             return false;
         }
         const auto cells = navWorldWindow(field->cellSize_, x0, y0, x1, y1, "setCost");
+        const std::int64_t minX =
+            IRMath::max<std::int64_t>(cells.windowMin_.x, field->windowMin_.x);
+        const std::int64_t minY =
+            IRMath::max<std::int64_t>(cells.windowMin_.y, field->windowMin_.y);
+        const std::int64_t maxX = IRMath::min<std::int64_t>(
+            static_cast<std::int64_t>(cells.windowMin_.x) + cells.windowSize_.x,
+            static_cast<std::int64_t>(field->windowMin_.x) + field->windowSize_.x
+        );
+        const std::int64_t maxY = IRMath::min<std::int64_t>(
+            static_cast<std::int64_t>(cells.windowMin_.y) + cells.windowSize_.y,
+            static_cast<std::int64_t>(field->windowMin_.y) + field->windowSize_.y
+        );
         bool changed = false;
-        for (int y = 0; y < cells.windowSize_.y; ++y) {
-            for (int x = 0; x < cells.windowSize_.x; ++x) {
+        for (std::int64_t y = minY; y < maxY; ++y) {
+            for (std::int64_t x = minX; x < maxX; ++x) {
                 changed = IRPrefab::Nav::setCost(
                               fields,
                               fieldId,
-                              cells.windowMin_ + IRMath::ivec2{x, y},
+                              {static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)},
                               static_cast<std::uint8_t>(cost)
                           ) ||
                           changed;
@@ -130,9 +159,18 @@ inline void installNavApi(LuaScript &script) {
         refreshSpatialQueryCaches();
         return rebuilt;
     };
-    nav["flowX"] = &navFlowX;
-    nav["flowY"] = &navFlowY;
-    nav["distance"] = &navDistance;
+    nav["flowX"] = [](std::int32_t fieldId, float x, float y) {
+        ensureSpatialQueryCachesForEval();
+        return navFlowX(fieldId, x, y);
+    };
+    nav["flowY"] = [](std::int32_t fieldId, float x, float y) {
+        ensureSpatialQueryCachesForEval();
+        return navFlowY(fieldId, x, y);
+    };
+    nav["distance"] = [](std::int32_t fieldId, float x, float y) {
+        ensureSpatialQueryCachesForEval();
+        return navDistance(fieldId, x, y);
+    };
     lua["IRNav"] = nav;
 }
 

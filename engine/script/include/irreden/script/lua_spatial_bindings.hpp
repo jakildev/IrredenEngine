@@ -62,12 +62,16 @@ inline void bindSpatialApi(LuaScript &script) {
         }
     );
 
-    lua["IRSpatial"]["gather"] = &spatialGather;
+    lua["IRSpatial"]["gather"] = [](float x, float y, float z, float radius, std::int32_t maxHits) {
+        ensureSpatialQueryCachesForEval();
+        return spatialGather(x, y, z, radius, maxHits);
+    };
     lua["IRSpatial"]["hitX"] = &spatialHitX;
     lua["IRSpatial"]["hitY"] = &spatialHitY;
     lua["IRSpatial"]["hitZ"] = &spatialHitZ;
     lua["IRSpatial"]["setQueryable"] = [](sol::object entityObj, sol::optional<bool> on) {
-        const IREntity::EntityId entity = requireEntityId(entityObj, "setQueryable", "entity");
+        const IREntity::EntityId entity =
+            requireEntityId(entityObj, "setQueryable", "entity", "IRSpatial");
         const auto *record = IREntity::getEntityManager().findRecord(entity);
         if (record == nullptr || record->archetypeNode == nullptr) {
             throw sol::error{"IRSpatial.setQueryable: entity is not live"};

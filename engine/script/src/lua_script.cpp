@@ -1317,6 +1317,7 @@ void LuaScript::bindLuaDrivenSystems() {
                     LuaCppColumnView{impl, accessor, node->length_, includeReadOnly[i]};
             }
 
+            const detail::SpatialQueryEvalRowsScope spatialQueryRowsScope;
             sol::protected_function_result result = (*tickRef)(archView);
             if (!result.valid()) {
                 sol::error err = result;
