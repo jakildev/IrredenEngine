@@ -373,6 +373,9 @@ constexpr IRVideo::AutoScreenshotShot kAoContactShots[] = {
     {4.0f, vec2(0.0f), IRMath::kQuarterPi, "ao_contact_yaw45"},
     {4.0f, vec2(0.0f), IRMath::kPi / 3.0f, "ao_contact_yaw60"},
     {4.0f, vec2(0.0f), 5.0f * IRMath::kPi / 12.0f, "ao_contact_yaw75"},
+    {4.0f, vec2(0.0f), IRMath::kHalfPi, "ao_contact_yaw90"},
+    {4.0f, vec2(0.0f), IRMath::kPi, "ao_contact_yaw180"},
+    {4.0f, vec2(0.0f), 3.0f * IRMath::kHalfPi, "ao_contact_yaw270"},
 };
 
 // A voxel cube falling over a voxel floor in quarter-voxel steps: shot i holds
@@ -7457,6 +7460,17 @@ void initEntities() {
         IREntity::createEntity(
             C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
             C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
+        );
+        C_EntityCanvas detached =
+            IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
+        IREntity::createEntity(
+            C_LocalTransform{vec3(0.0f)},
+            C_VoxelSetNew{ivec3(4), Color{80, 200, 120, 255}, true, detached.canvasEntity_}
+        );
+        IREntity::createEntity(
+            C_LocalTransform{vec3(-12.0f, 0.0f, 0.0f)},
+            C_RotationMode{RotationMode::DETACHED},
+            detached
         );
         setupCanvasLighting();
         return;
