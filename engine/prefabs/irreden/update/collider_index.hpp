@@ -275,7 +275,7 @@ inline void addStaticResponseSolid(
     }
 }
 
-/// The first-sight filing of `entity` in this UPDATE, or null.
+/// The first-sight filing of `entity` by the last build, or null.
 inline const Spatial::ColliderRecord *
 firstSightOf(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity) {
     const auto found = std::lower_bound(
@@ -465,6 +465,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 noteContactChange(index, entity);
                 index.adopted_.push_back(current);
                 index.firstSight_.push_back(current);
+                if ((current.flags_ & kListener) != 0u) {
+                    index.filedListeners_.push_back(current.id_);
+                }
                 memberships.push_back(membershipOf(current));
                 if (responseSolid(current.flags_)) {
                     addStaticResponseSolid(index, current);
@@ -484,6 +487,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 }
             }
             index.adopted_.push_back(current);
+            if ((current.flags_ & kListener) != 0u) {
+                index.filedListeners_.push_back(current.id_);
+            }
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
                     entity,
@@ -1007,8 +1013,9 @@ inline BuildCounts build() {
     counts.built_ = true;
     index.removals_.clear();
     index.adopted_.clear();
+    index.firstSight_.clear();
     if (!rebuild) {
-        index.firstSight_.clear();
+        index.filedListeners_.clear();
     }
     counts.rows_ += detail::evict(index);
     counts.rows_ += detail::adopt(index);

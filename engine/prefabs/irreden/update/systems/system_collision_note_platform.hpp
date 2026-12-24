@@ -1096,7 +1096,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     }
 
     // A listener built touching (`C_ContactEvent{true}`) or just declared
-    // static holds an event no row tick writes; its first filing settles it,
+    // static holds an event no row tick writes; its filing settles it,
     // once every class has been tested against it.
     void settleFirstSeenListeners() {
         using IRPrefab::ColliderIndex::kListener;
@@ -1114,14 +1114,11 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             rows_ += settleListener(waiting.listener_) ? 1u : 0u;
             return true;
         });
-        for (const IRPrefab::Spatial::ColliderRecord &filed : index_->firstSight_) {
-            if ((filed.flags_ & kListener) == 0u) {
-                continue;
-            }
+        for (const IREntity::EntityId filed : index_->filedListeners_) {
             if (untested != 0u) {
-                m_firstSight_.push_back({filed.id_, untested});
+                m_firstSight_.push_back({filed, untested});
             } else {
-                rows_ += settleListener(filed.id_) ? 1u : 0u;
+                rows_ += settleListener(filed) ? 1u : 0u;
             }
         }
         for (std::size_t node = 0; node < index_->moverNodes_.size(); ++node) {
