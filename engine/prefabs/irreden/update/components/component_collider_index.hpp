@@ -65,6 +65,7 @@ struct ColliderClassPartition {
 
 struct CollisionSleepEvidence {
     std::uint64_t lastTick_ = 0;
+    std::uint64_t interval_ = 1;
     std::uint32_t count_ = 0;
     IRMath::vec3 localTranslation_{0.0f};
     IRMath::vec3 worldTranslation_{0.0f};

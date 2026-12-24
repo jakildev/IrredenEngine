@@ -1394,6 +1394,7 @@ inline bool observeRested(
                              );
     evidence.count_ = consecutive ? evidence.count_ + 1u : 1u;
     evidence.lastTick_ = tick;
+    evidence.interval_ = interval;
     evidence.localTranslation_ = local.translation_;
     evidence.worldTranslation_ = world.translation_;
     evidence.collider_ = collider;
