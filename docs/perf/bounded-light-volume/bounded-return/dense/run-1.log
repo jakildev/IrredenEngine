@@ -1,11 +1,11 @@
-ir-run: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/perf_grid/IRPerfGrid --mode voxel_set --wave-freeze --auto-profile 120 --grid-size 64 --zoom 4 --subdivision-mode full --base-subdivisions 4 --wave-amplitude 5 --pivot-origin --no-overlay --yaw 0 --config-preset configs/perf/million.lua --window-mode offscreen (timeout: 120s)
+ir-run: <worktree>/build/creations/demos/perf_grid/IRPerfGrid --mode voxel_set --wave-freeze --auto-profile 120 --grid-size 64 --zoom 4 --subdivision-mode full --base-subdivisions 4 --wave-amplitude 5 --pivot-origin --no-overlay --yaw 0 --config-preset configs/perf/million.lua --window-mode offscreen (timeout: 120s)
 [2026-10-04 19:44:39.490] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-04 19:44:39.490] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/perf_grid/scripts/config.lua
+[2026-10-04 19:44:39.490] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-04 19:44:39.490] [ClientLog] [info] Registering lua type LuaEntity
 [2026-10-04 19:44:39.490] [EngineLog] [info] Lua script loaded successfully: configs/perf/million.lua
 [2026-10-04 19:44:39.490] [EngineLog] [info] voxel_pool_edge from configs/perf/million.lua: 128
 [2026-10-04 19:44:39.490] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-04 19:44:39.490] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/perf_grid/scripts/config.lua
+[2026-10-04 19:44:39.490] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-04 19:44:39.490] [ClientLog] [info] Registering lua type LuaEntity
 [2026-10-04 19:44:39.490] [EngineLog] [info] Lua script loaded successfully: configs/perf/million.lua
 [2026-10-04 19:44:39.490] [EngineLog] [info] Config preset overlay: configs/perf/million.lua
@@ -182,7 +182,7 @@ ir-run: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render
 [2026-10-04 19:44:39.705] [EngineLog] [info] Initalized game world
 [2026-10-04 19:44:39.705] [ClientLog] [info] Starting creation: perf_grid
 [2026-10-04 19:44:39.705] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-04 19:44:39.705] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/perf_grid/scripts/config.lua
+[2026-10-04 19:44:39.705] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-04 19:44:39.705] [ClientLog] [info] Registering lua type LuaEntity
 [2026-10-04 19:44:39.705] [EngineLog] [info] Lua script loaded successfully: configs/perf/million.lua
 [2026-10-04 19:44:39.705] [ClientLog] [info] Applying config preset: configs/perf/million.lua

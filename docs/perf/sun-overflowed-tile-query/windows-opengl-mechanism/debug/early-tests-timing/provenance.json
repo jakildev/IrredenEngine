@@ -4,7 +4,7 @@
   "build": "debug",
   "trees": {
     "post": {
-      "build_dir": "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+      "build_dir": "<worktree>/build",
       "build_type": "Debug",
       "binary_sha256": "8c3e90d1541a10748e5d443624b66b64f17e6b4a7ab9f1b931bfa1eed29161cd",
       "pristine_sampler_sha256": "3e11bc35735b6f44e3ba3cb1405fcc76c50d617054485e7451ed6ca68d6db578",

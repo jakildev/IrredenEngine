@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 
-ROOT = Path('/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render')
+ROOT = Path('<worktree>')
 PAIR = Path('/tmp/sun-overflow-engine-pair')
 EXE = 'build/creations/demos/canvas_stress/IRCanvasStress'
 COMMON = [

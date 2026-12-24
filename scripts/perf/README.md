@@ -30,6 +30,22 @@ it holds `ir-acquire benchmark` around the whole matrix, captures an
 `ir-host-probe` fingerprint (`host_slug`) — into the manifest.
 `compare_perf_runs.py` diffs two runs; `check_regression.py` is the gate.
 
+## Portable committed captures
+
+Runtime logs and generated presets keep real paths while a capture is running.
+Before committing a capture or evidence directory, normalize its text files:
+
+```bash
+python3 scripts/portable_paths.py --in-place <capture-or-evidence-directory>
+python3 scripts/lint_home_paths.py
+```
+
+Paths inside the producing checkout become `<worktree>/<relative path>`;
+other home-relative paths become `<home>/<relative path>`. Binary and compressed
+artifacts are left unchanged. `repeat_profile.py` makes its serialized manifest
+portable directly; tools whose commands, logs, or presets must stay executable
+during capture use this commit-normalization boundary.
+
 `--demo-arg <arg>` (repeatable) appends its values, in order, to every
 matrix-mode cell's demo arguments and records them in the manifest as
 `demo_args`; `--presets` and `--threading-baseline` reject it. The default scene

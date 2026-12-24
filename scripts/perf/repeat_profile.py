@@ -32,6 +32,7 @@ from compare_perf_runs import (  # noqa: E402
     RunWitness,
     parse_report,
 )
+from portable_paths import neutralize_value  # noqa: E402
 from verify_common import platform_launch_argv  # noqa: E402
 
 TARGETS = {
@@ -1169,7 +1170,8 @@ def main() -> int:
         gpu_accepted = run.get("gpu_measured") or (
             args.allow_unsupported_gpu_frame and run.get("gpu_frame_supported") is False
         )
-        (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        portable_manifest = neutralize_value(manifest)
+        (output / "manifest.json").write_text(json.dumps(portable_manifest, indent=2) + "\n")
         if (
             not clean
             or not fresh

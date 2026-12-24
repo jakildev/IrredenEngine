@@ -772,7 +772,7 @@ class DaemonsAndWindow(Env):
         m = fleet_health.is_scout_daemon_argv
         for argv in (
             r"C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout",
-            "/usr/bin/python3 /home/x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /home/<account>/scripts/fleet/fleet-state-scout",
             "python3 fleet-state-scout",
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"

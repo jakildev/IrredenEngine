@@ -53,9 +53,9 @@ scope_rel() {
     esac
 }
 
-WT_WIN='C:/Users/evinj/src/IrredenEngine/.claude/worktrees/opus-architect'
-WT_MSYS='/c/Users/evinj/src/IrredenEngine/.claude/worktrees/opus-architect'
-CANON='/c/Users/evinj/src/IrredenEngine/.claude/worktrees/opus-architect'
+WT_WIN='C:/Users/<account>/src/IrredenEngine/.claude/worktrees/opus-architect'
+WT_MSYS='/c/Users/<account>/src/IrredenEngine/.claude/worktrees/opus-architect'
+CANON='/c/Users/<account>/src/IrredenEngine/.claude/worktrees/opus-architect'
 
 echo "T1: MSYS2 /c/… and Windows C:/… of the same dir canonicalize equal"
 assert_eq "$(canonicalize_path_spelling "$WT_WIN")"  "$CANON" "C:/…  -> /c/…"
@@ -64,26 +64,26 @@ assert_eq "$(canonicalize_path_spelling "$WT_WIN")" \
           "$(canonicalize_path_spelling "$WT_MSYS")" "both spellings compare equal"
 
 echo "T2: backslashes, drive-letter case, and bare drive"
-assert_eq "$(canonicalize_path_spelling 'c:\Users\x\wt')" "/c/Users/x/wt" "backslash + lowercase drive"
-assert_eq "$(canonicalize_path_spelling 'C:\Users\x')"    "/c/Users/x"    "backslash + uppercase drive"
+assert_eq "$(canonicalize_path_spelling 'c:\Users\<account>\wt')" "/c/Users/<account>/wt" "backslash + lowercase drive"
+assert_eq "$(canonicalize_path_spelling 'C:\Users\<account>')"    "/c/Users/<account>"    "backslash + uppercase drive"
 assert_eq "$(canonicalize_path_spelling 'C:')"            "/c"           "bare drive C: -> /c"
 assert_eq "$(canonicalize_path_spelling '/C/Users/x')"    "/c/Users/x"   "uppercase POSIX drive -> lowercase"
 
 echo "T3: real POSIX paths are returned unchanged"
-assert_eq "$(canonicalize_path_spelling '/Users/evinjkill/src/IrredenEngine')" \
-          "/Users/evinjkill/src/IrredenEngine" "macOS home path unchanged"
-assert_eq "$(canonicalize_path_spelling '/home/u/wt')" "/home/u/wt" "linux path unchanged"
+assert_eq "$(canonicalize_path_spelling '/Users/<account>/src/IrredenEngine')" \
+          "/Users/<account>/src/IrredenEngine" "macOS home path unchanged"
+assert_eq "$(canonicalize_path_spelling '/home/<account>/wt')" "/home/<account>/wt" "linux path unchanged"
 assert_eq "$(canonicalize_path_spelling '/opt/homebrew/bin')" "/opt/homebrew/bin" "multi-char top dir unchanged"
 assert_eq "$(canonicalize_path_spelling '/e/data')" "/e/data" "lowercase single-letter top dir unchanged (not a drive)"
 
 echo "T4: resolve_scope containment matches across mixed root/scope spellings"
-ROOT_WIN='C:/Users/evinj/src/IrredenEngine'
-SCOPE_MSYS='/c/Users/evinj/src/IrredenEngine/creations/demos/shape_debug'
+ROOT_WIN='C:/Users/<account>/src/IrredenEngine'
+SCOPE_MSYS='/c/Users/<account>/src/IrredenEngine/creations/demos/shape_debug'
 assert_eq "$(scope_rel "$ROOT_WIN" "$ROOT_WIN/build" "$SCOPE_MSYS")" \
           "creations/demos/shape_debug" "win root + msys scope -> relative subpath (was OUTSIDE)"
 # reverse spelling (defensive symmetry): msys root + win scope
-assert_eq "$(scope_rel '/c/Users/evinj/src/IrredenEngine' '/c/Users/evinj/src/IrredenEngine/build' \
-                        'C:/Users/evinj/src/IrredenEngine/creations/demos/shape_debug')" \
+assert_eq "$(scope_rel '/c/Users/<account>/src/IrredenEngine' '/c/Users/<account>/src/IrredenEngine/build' \
+                        'C:/Users/<account>/src/IrredenEngine/creations/demos/shape_debug')" \
           "creations/demos/shape_debug" "msys root + win scope -> relative subpath"
 # scope inside the build tree wins over the root branch
 assert_eq "$(scope_rel "$ROOT_WIN" "$ROOT_WIN/build" "$ROOT_WIN/build/creations")" \
@@ -92,8 +92,8 @@ assert_eq "$(scope_rel "$ROOT_WIN" "$ROOT_WIN/build" "$ROOT_WIN/build/creations"
 assert_eq "$(scope_rel "$ROOT_WIN" "$ROOT_WIN/build" 'C:/somewhere/else')" \
           "OUTSIDE" "unrelated scope still detected as outside"
 # POSIX-only hosts: root == scope collapses to empty rel (whole-tree scan)
-assert_eq "$(scope_rel '/Users/e/IrredenEngine' '/Users/e/IrredenEngine/build' \
-                        '/Users/e/IrredenEngine')" \
+assert_eq "$(scope_rel '/Users/<account>/IrredenEngine' '/Users/<account>/IrredenEngine/build' \
+                        '/Users/<account>/IrredenEngine')" \
           "" "posix root == scope -> whole tree"
 
 echo
