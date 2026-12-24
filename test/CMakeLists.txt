@@ -1,5 +1,4 @@
 include(GoogleTest)
-irreden_use_strict_umbrellas()
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/ir_dependency_pins.cmake")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
@@ -154,7 +153,6 @@ add_executable(IrredenEngineTest
   render/per_axis_cast_subcell_test.cpp
   render/per_axis_store_frame_test.cpp
   render/per_axis_surface_lighting_test.cpp
-  render/render_umbrella_forward_test.cpp
   render/render_umbrella_strict_test.cpp
   render/frame_data_sun_layout_test.cpp
   render/gl_api_loader_test.cpp

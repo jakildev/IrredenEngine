@@ -10,13 +10,6 @@
 #include <irreden/render/async_texture.hpp>
 #include <irreden/render/voxel_pool_config.hpp>
 
-// DEPRECATED — use <irreden/render/ir_render_internal.hpp> instead.
-// Remove once out-of-tree consumers have had one release to migrate; define
-// IR_RENDER_STRICT_UMBRELLA in a build to find what still depends on it.
-#ifndef IR_RENDER_STRICT_UMBRELLA
-#include <irreden/render/ir_render_internal.hpp>
-#endif
-
 namespace IRRender {
 
 /// @cond INTERNAL
