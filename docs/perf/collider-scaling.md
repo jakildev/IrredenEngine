@@ -248,6 +248,21 @@ same cell on `3e3ce3108`, the commit this slice was built on.
 Every line of both trees is in
 [`collider-scaling/detection-lines.md`](collider-scaling/detection-lines.md).
 
+### Response keep rule 1
+
+At `response-n100000-m10000-static`, keep rule 1 passes for the response:
+both inline (`w0`) and automatic-worker (`wauto`) runs report
+`CollisionResponse.rows=10000 CollisionResponse.pairs=11000` and
+`hash=bd0be656c71878a5`. That is 10,000 rows for 10,000 movers and 11,000
+pairs against the 640,000-pair bound.
+
+Taken on 2026-12-24 from master `b0713823a`, Release, on
+`darwin-arm64-m4-max-m4-max`:
+
+```
+ir-run --release --counts-only IRCollisionOverlapDemo --scale-stress --scale-mode response --scale-colliders 100000 --scale-movers 10000 --scale-static --worker-threads <0 or -1> --auto-profile 130
+```
+
 ### The timed keep rules
 
 Read on `darwin-arm64-m4-max-m4-max`, 2026-12-19, from two Release trees: the
