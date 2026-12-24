@@ -19,6 +19,10 @@ REPORT = (
     "{stages}"
     "--- Voxel cull stats ---\n"
     "Visible {visible:.1f} 9 12\nTotal 1000000.0 1000000 12\nAxisEntries 0.0 0 12\n"
+    "--- Static residents ---\n"
+    "Population: static={static} settling=0 settled={static}\n"
+    "Position upload: bytes=1280000 max_frame_bytes=160000 "
+    "frames={position_frames} of {pool_frames}\n"
     "{witness}"
 )
 STEADY = (
@@ -56,12 +60,17 @@ def write_round(
     pinned=4,
     witnessed=True,
     steady=True,
+    static=None,
+    position_frames=None,
+    pool_frames=4,
 ):
     """One completed round; by default a well-formed run of the case the name says."""
     release = name.startswith("release-")
+    moving = name.endswith("-moving")
     # Four frames of the matrix's sweep: 0 degrees, then 1.2 degrees a frame.
-    sweeping = name.endswith("-yawsweep")
-    pose = 0.0 if sweeping else float(name.rsplit("-yaw", 1)[1])
+    case_name = name.removesuffix("-moving")
+    sweeping = case_name.endswith("-yawsweep")
+    pose = 0.0 if sweeping else float(case_name.rsplit("-yaw", 1)[1])
     first = pose if yaw is None else yaw
     swept = 3.6 if sweeping else 0.0
     witness = WITNESS.format(
@@ -89,6 +98,15 @@ def write_round(
             stages=STAGES if stages else "",
             witness=witness if witnessed else "",
             steady=STEADY if steady else "",
+            static=0 if moving and static is None else 1_000_177 if static is None else static,
+            position_frames=(
+                pool_frames
+                if moving and position_frames is None
+                else 0
+                if position_frames is None
+                else position_frames
+            ),
+            pool_frames=pool_frames,
         )
     )
     (directory / "manifest.json").write_text(
@@ -128,6 +146,13 @@ class CasesTest(unittest.TestCase):
             ["--config-preset", PRESETS["off"], "--yaw", "0.785398163"],
         )
         self.assertEqual(selected["debug-profiling-on-yaw0"][-1], "0")
+
+    def test_all_motion_adds_six_live_cases_per_build_without_wave_freeze(self):
+        selected = cases(["debug"], "all")
+        moving = {name: args for name, args in selected.items() if name.endswith("-moving")}
+        self.assertEqual(len(moving), 6)
+        self.assertIn("debug-profiling-on-yaw45-moving", moving)
+        self.assertNotIn("--wave-freeze", moving["debug-profiling-on-yaw45-moving"])
 
 
 class SummaryTest(unittest.TestCase):
@@ -180,6 +205,20 @@ class SummaryTest(unittest.TestCase):
             row = (output / "summary.md").read_text().splitlines()[4]
             self.assertIn("| 30.00 / 80.00 | — | 34.00–84.00 |", row)
             self.assertNotIn("32.00 (3)", row)
+
+    def test_moving_rows_and_their_paired_delta_have_a_separate_table(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            frozen = "debug-profiling-off-yaw45"
+            moving = f"{frozen}-moving"
+            write_round(output, frozen, 1, 30.0)
+            write_round(output, moving, 1, 42.0)
+            summarize(output, {frozen: [], moving: []})
+            text = (output / "summary.md").read_text()
+            self.assertIn("## Moving population", text)
+            self.assertIn(f"| {moving} |", text)
+            self.assertIn("### Moving minus frozen", text)
+            self.assertIn(f"| {moving} | +12.00 |", text)
 
 
 class FingerprintTest(unittest.TestCase):
@@ -236,6 +275,27 @@ class FingerprintTest(unittest.TestCase):
                 write_round(output, name, 1, 30.0, **fault)
                 with self.assertRaisesRegex(ValueError, message):
                     verify_artifacts(output, ["debug", "release"])
+
+    def test_moving_cases_require_no_static_residents_and_position_uploads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            name = "debug-profiling-on-yaw0-moving"
+            write_round(output, name, 1, 30.0, static=1)
+            with self.assertRaisesRegex(ValueError, "static population 1, not 0"):
+                verify_artifacts(output, ["debug"])
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            name = "debug-profiling-on-yaw0-moving"
+            write_round(output, name, 1, 30.0, position_frames=3)
+            with self.assertRaisesRegex(ValueError, "position uploads did not cover"):
+                verify_artifacts(output, ["debug"])
+
+    def test_frozen_cases_require_static_residents(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            write_round(output, "debug-profiling-on-yaw0", 1, 30.0, static=0)
+            with self.assertRaisesRegex(ValueError, "static population 0, not 1000000"):
+                verify_artifacts(output, ["debug"])
 
     def test_a_sweep_arm_is_verified_from_its_travelled_arc(self):
         with tempfile.TemporaryDirectory() as temporary:

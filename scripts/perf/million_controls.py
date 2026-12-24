@@ -42,20 +42,43 @@ POSES = {
 # --pivot-origin makes the view a function of the yaw alone. With the default
 # pivot the part of the world a yaw shows depends on how the run began, so a
 # static arm and a swept arm would not frame the same scene.
-COMMON = ["--wave-freeze", "--no-overlay", "--pivot-origin"]
+COMMON = ["--no-overlay", "--pivot-origin"]
 ROUND_RE = re.compile(r"round-(\d+)")
 MILLION_ENTITIES = 1_000_000
 MILLION_ZOOM = 4.0
 
 
-def cases(builds: list[str]) -> dict[str, list[str]]:
-    """Case name -> demo arguments, named <build>-profiling-<on|off>-yaw<pose>."""
+def cases(builds: list[str], motion: str = "frozen") -> dict[str, list[str]]:
+    """Case name -> demo arguments, named <build>-profiling-<on|off>-yaw<pose>[-moving]."""
+    motions = ("frozen", "moving") if motion == "all" else (motion,)
     return {
-        f"{build}-profiling-{profiling}-yaw{pose}": ["--config-preset", preset, *pose_args]
+        f"{build}-profiling-{profiling}-yaw{pose}"
+        f"{'-moving' if current_motion == 'moving' else ''}": [
+            "--config-preset", preset,
+            *pose_args,
+        ]
         for build in builds
         for profiling, preset in PRESETS.items()
         for pose, pose_args in POSES.items()
+        for current_motion in motions
     }
+
+
+def moving_case(name: str) -> bool:
+    return name.endswith("-moving")
+
+
+def pose_for(name: str) -> str:
+    return name.removesuffix("-moving").rsplit("-yaw", 1)[1]
+
+
+def common_for(name: str, frames: int) -> list[str]:
+    return [
+        *([] if moving_case(name) else ["--wave-freeze"]),
+        *COMMON,
+        "--auto-profile",
+        str(frames),
+    ]
 
 
 def span(values: list[float], digits: int = 2) -> str:
@@ -133,6 +156,8 @@ def summarize(output: Path, selected: dict[str, list[str]]) -> None:
         "|---|---:|---|---:|---:|---:|---:|---:|---:|",
     ]
     for name in selected:
+        if moving_case(name):
+            continue
         rounds = load(output, name)
         if not rounds:
             continue
@@ -178,6 +203,85 @@ def summarize(output: Path, selected: dict[str, list[str]]) -> None:
             f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
             f"| {yaw_text} | {overflow_text} |"
         )
+    moving = [name for name in selected if moving_case(name)]
+    if moving:
+        lines += [
+            "",
+            "## Moving population",
+            "",
+            "| Case | Frame mean ms (round range) | Per-round means ms "
+            "| Steady mean / p95 / p99 ms (frames pooled) | All-frame p99 ms "
+            "| GPU frame envelope ms | Updates / frame | Yaw deg "
+            "| Overflow max entries / dropped |",
+            "|---|---:|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for name in moving:
+            rounds = load(output, name)
+            if not rounds:
+                continue
+            reports = [report for _, report in rounds]
+            frames = [report.frame.avg for report in reports]
+            envelopes = [
+                metric.avg_ms
+                for report in reports
+                for metric in report.gpu_frame.metrics
+                if metric.name == "envelope"
+            ]
+            ticks = [report.update_ticks_avg for report in reports]
+            steady_series = [report.steady_frame_times_ms() for report in reports]
+            steady = [ms for series in steady_series for ms in series]
+            steady_text = (
+                f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
+                f"{percentile(steady, 99):.2f} ({len(steady)})"
+                if all(steady_series)
+                else "—"
+            )
+            witnesses = [report.witness for report in reports]
+            if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
+                yaw_text = overflow_text = "unwitnessed"
+            else:
+                yaw_text = "/".join(
+                    sorted(
+                        {
+                            f"{w.yaw_first_deg:.3f}"
+                            + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
+                            for w in witnesses
+                        }
+                    )
+                )
+                overflow_text = (
+                    f"{max(w.overflow_max_entries for w in witnesses)} / "
+                    f"{max(w.overflow_max_dropped for w in witnesses)}"
+                )
+            lines.append(
+                f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
+                f"| {steady_text} "
+                f"| {min(r.frame.p99 for r in reports):.2f}–"
+                f"{max(r.frame.p99 for r in reports):.2f} "
+                f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
+                f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
+                f"| {yaw_text} | {overflow_text} |"
+            )
+        deltas = []
+        for name in moving:
+            frozen = name.removesuffix("-moving")
+            moving_rounds = load(output, name)
+            frozen_rounds = load(output, frozen)
+            if moving_rounds and frozen_rounds:
+                moving_mean = statistics.mean(report.frame.avg for _, report in moving_rounds)
+                frozen_mean = statistics.mean(report.frame.avg for _, report in frozen_rounds)
+                delta = moving_mean - frozen_mean
+                deltas.append((name, delta))
+        if deltas:
+            lines += [
+                "",
+                "### Moving minus frozen",
+                "",
+                "| Case | Frame mean delta ms |",
+                "|---|---:|",
+            ]
+            lines.extend(f"| {name} | {delta:+.2f} |" for name, delta in deltas)
+
     (output / "summary.md").write_text("\n".join(lines) + "\n")
 
     write_gpu_summary(
@@ -230,7 +334,7 @@ def verify_cases(output: Path) -> None:
         logged = manifest["runs"][0]["engine_logged"]
         if logged == (manifest["build_type"] == "Release"):
             raise ValueError(f"{name}: a {manifest['build_type']} build logged={logged}")
-        pose = POSES[name.rsplit("-yaw", 1)[1]]
+        pose = POSES[pose_for(name)]
         for fault in (
             yaw_pose_mismatch("IRPerfGrid", pose, report.witness),
             pivot_mismatch("IRPerfGrid", [*COMMON, *pose], report.witness),
@@ -240,6 +344,19 @@ def verify_cases(output: Path) -> None:
                 raise ValueError(f"{name}: {fault}")
         if report.witness.zoom_first != MILLION_ZOOM:
             raise ValueError(f"{name}: zoom {report.witness.zoom_first}, not {MILLION_ZOOM}")
+        residents = report.static_residents
+        if moving_case(name):
+            if residents.static != 0:
+                raise ValueError(f"{name}: static population {residents.static}, not 0")
+            if (
+                residents.position_upload_frames != residents.pool_frames
+                or not residents.pool_frames
+            ):
+                raise ValueError(f"{name}: position uploads did not cover every pool frame")
+        elif residents.static is None or residents.static < MILLION_ENTITIES:
+            raise ValueError(
+                f"{name}: static population {residents.static}, not {MILLION_ENTITIES}"
+            )
 
 
 def verify_poses(output: Path) -> None:
@@ -250,7 +367,10 @@ def verify_poses(output: Path) -> None:
     """
     fingerprints: dict[str, set] = {}
     for report_path in output.glob("*-profiling-on-yaw*/round-*/run-1.txt"):
-        pose = report_path.parts[-3].rsplit("-yaw", 1)[1]
+        name = report_path.parts[-3]
+        if moving_case(name):
+            continue
+        pose = pose_for(name)
         cull = parse_report(report_path, pose).cull
         if cull.samples:
             fingerprints.setdefault(pose, set()).add((cull.avg_visible, cull.avg_axis_entries))
@@ -270,6 +390,7 @@ def main() -> int:
     )
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--frames", type=int, default=300)
+    parser.add_argument("--motion", choices=("frozen", "moving", "all"), default="frozen")
     parser.add_argument(
         "--timeout",
         type=int,
@@ -289,10 +410,12 @@ def main() -> int:
         if build_type.lower() in trees:
             parser.error(f"two trees are both {build_type}")
         trees[build_type.lower()] = tree.resolve()
-    selected = cases(list(trees))
-    common = [*COMMON, "--auto-profile", str(args.frames)]
+    selected = cases(list(trees), args.motion)
+    common = {name: common_for(name, args.frames) for name in selected}
     if args.dry_run:
-        print(json.dumps({name: common + extra for name, extra in selected.items()}, indent=2))
+        print(
+            json.dumps({name: common[name] + extra for name, extra in selected.items()}, indent=2)
+        )
         return 0
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
