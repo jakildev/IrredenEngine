@@ -6,6 +6,8 @@ add_executable(IRVoxelEditor
     commands/document_commands.cpp
     commands/tool_commands.cpp
     commands/view_commands.cpp
+    panels/components_panel.cpp
+    panels/recipes_panel.cpp
     session_checks/camera_checks.cpp
     session_checks/part_checks.cpp
     session_checks/pick_checks.cpp

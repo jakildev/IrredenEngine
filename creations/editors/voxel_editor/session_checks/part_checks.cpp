@@ -1,6 +1,7 @@
 #include "session_checks.hpp"
 
 #include "../editor_operations.hpp"
+#include "../panels/panels.hpp"
 #include "../scene_io.hpp"
 
 #include <irreden/render/systems/system_gizmo_drag.hpp>
@@ -38,7 +39,7 @@ partBindingFor(EditorState &editor, int partIndex, std::size_t &recipeIndex, std
         actual = "part has no recipe binding";
         return nullptr;
     }
-    if (boundRecipe(*part, recipeIndex) == nullptr) {
+    if (boundRecipe(editor, *part, recipeIndex) == nullptr) {
         actual = "bound recipe '" + part->recipeBinding_->recipe_ + "' is not registered";
         return nullptr;
     }
@@ -236,7 +237,7 @@ bool evaluatePartRecipeMatchCheck(const void *context, std::string &actual) {
         editor.entityScene_.parts()[static_cast<std::size_t>(check.partIndex_)].entity_
     );
     std::vector<RecipeCell> cells;
-    if (!evaluateRecipeCells(recipeIndex, binding->values_, binding->mask_, set, cells)) {
+    if (!evaluateRecipeCells(editor, recipeIndex, binding->values_, binding->mask_, set, cells)) {
         actual = "recipe evaluation failed";
         return false;
     }
