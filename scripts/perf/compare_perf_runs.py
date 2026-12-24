@@ -120,6 +120,13 @@ WITNESS_UPLOAD_RE = re.compile(
     r"frames=(\d+)$"
 )
 WITNESS_STORE_RE = re.compile(r"^Per-axis store: maxDropped=(\d+)$")
+WITNESS_CHUNK_GATE_RE = re.compile(
+    r"^Chunk gate: admitted=(\d+) tested=(\d+) total=(\d+) max_frame_admitted=(\d+) "
+    r"max_frame_total=(\d+) frames=(\d+)$"
+)
+WITNESS_SUN_FACE_GATE_RE = re.compile(r"^Chunk gate sun faces: admitted=(\d+) frames=(\d+)$")
+# Pool slots per chunk (kVoxelChunkSize in ir_render_types.hpp).
+VOXEL_CHUNK_SLOTS = 256
 
 STATIC_POPULATION_RE = re.compile(r"^Population: static=(\d+) settling=(\d+) settled=(\d+)$")
 STATIC_TRANSITIONS_RE = re.compile(
@@ -282,6 +289,26 @@ class RunWitness:
     # Per-frame bytes uploaded to the voxel record / active-mask buffers, keyed
     # "record" and "mask"; a stream is absent where its line is.
     voxel_uploads: dict[str, "VoxelUploads"] = field(default_factory=dict)
+    # frames == 0 with the line present: no world canvas queried the gate.
+    chunk_gate: Optional["ChunkGate"] = None
+    sun_face_chunk_gate: Optional["SunFaceChunkGate"] = None
+
+
+@dataclass
+class ChunkGate:
+    """Pool chunks summed over the frames that queried the visibility gate."""
+    admitted: int
+    tested: int
+    total: int
+    max_frame_admitted: int
+    max_frame_total: int
+    frames: int
+
+
+@dataclass
+class SunFaceChunkGate:
+    admitted: int
+    frames: int
 
 
 @dataclass
@@ -395,6 +422,19 @@ class CellReport:
         if self.steady_frame is None or len(self.frame_times_ms) != self.recorded_frames:
             return []
         return self.frame_times_ms[self.warmup_frames:]
+
+    def slots_per_survivor(self) -> Optional[float]:
+        """Admitted pool slots per voxel the compact kept: the chunk bounds' inflation.
+
+        None without the gate line or without cull stats, which a profiling-off
+        run does not write. The survivors are a per-dispatch mean, so the figure
+        holds for a scene with one voxel canvas.
+        """
+        gate = self.witness.chunk_gate
+        survivors = self.cull.avg_visible + self.cull.avg_feeder
+        if gate is None or gate.frames == 0 or self.cull.samples == 0 or survivors == 0.0:
+            return None
+        return gate.admitted * VOXEL_CHUNK_SLOTS / gate.frames / survivors
 
     def system_by_name(self, name: str) -> Optional[SystemTiming]:
         for s in self.systems:
@@ -759,6 +799,14 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
             m = WITNESS_STORE_RE.match(s)
             if m:
                 witness.store_max_dropped = int(m.group(1))
+                continue
+            m = WITNESS_CHUNK_GATE_RE.match(s)
+            if m:
+                witness.chunk_gate = ChunkGate(*(int(value) for value in m.groups()))
+                continue
+            m = WITNESS_SUN_FACE_GATE_RE.match(s)
+            if m:
+                witness.sun_face_chunk_gate = SunFaceChunkGate(int(m.group(1)), int(m.group(2)))
         elif section == "frame_times":
             report.frame_times_ms.extend(float(value) for value in s.split())
         elif section == "frame_update_ticks":

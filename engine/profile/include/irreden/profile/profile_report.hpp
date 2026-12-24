@@ -105,6 +105,22 @@ struct LightOcclusionChunkStatsSummary {
     uint32_t sampleCount_ = 0;
 };
 
+/// Voxel-pool chunks the visibility gate handled, summed over frames of each
+/// frame's total across the world canvases: chunks admitted, bounds tested
+/// against the viewport, and chunks in the pools. `frames_` counts the frames
+/// that queried the gate. The sun-face figures are the separate query for the
+/// finite sun-face casters, which runs only while that bake does.
+struct ChunkGateSummary {
+    uint64_t admitted_ = 0;
+    uint64_t tested_ = 0;
+    uint64_t total_ = 0;
+    uint64_t maxFrameAdmitted_ = 0;
+    uint64_t maxFrameTotal_ = 0;
+    uint32_t frames_ = 0;
+    uint64_t sunFaceAdmitted_ = 0;
+    uint32_t sunFaceFrames_ = 0;
+};
+
 /// The camera pose the run rendered at and the per-axis overflow lane's worst
 /// frame, so a report vouches for its own scene in a build that logs nothing.
 /// Yaw is degrees in [-180, 180); travel is the summed per-frame yaw change.
@@ -146,6 +162,7 @@ struct RunWitnessSummary {
     /// the first frame, then the mean and maximum of every later frame.
     VoxelUploadSummary recordUploads_;
     VoxelUploadSummary maskUploads_;
+    ChunkGateSummary chunkGate_;
 };
 
 /// Static-resident witnesses (docs/design/static-residents.md): the live

@@ -133,6 +133,8 @@ TEST_F(RunProfileTest, AppendsEveryRenderAccumulatorAndResetsTheRun) {
     witness.frameCullSlots_ = 102;
     witness.frameCullWholeCacheSlots_ = 103;
     witness.frameCullWriteNotifications_ = 104;
+    witness.recordChunkGate(41, 42, 43);
+    witness.recordSunFaceChunkGate(44);
 
     m_entityManager.getComponentType<IRComponents::C_Static>();
     auto &staticCounters = IREntity::singleton<IRComponents::C_StaticState>().counters_;
@@ -239,6 +241,15 @@ TEST_F(RunProfileTest, AppendsEveryRenderAccumulatorAndResetsTheRun) {
     EXPECT_EQ(report.witness_.censusOwners_, 17u);
     EXPECT_EQ(report.witness_.censusInterior_, 13u);
     EXPECT_EQ(report.witness_.censusUnsampled_, 7u);
+    // The frame is still open when the report is appended.
+    EXPECT_EQ(report.witness_.chunkGate_.admitted_, 41u);
+    EXPECT_EQ(report.witness_.chunkGate_.tested_, 42u);
+    EXPECT_EQ(report.witness_.chunkGate_.total_, 43u);
+    EXPECT_EQ(report.witness_.chunkGate_.maxFrameAdmitted_, 41u);
+    EXPECT_EQ(report.witness_.chunkGate_.maxFrameTotal_, 43u);
+    EXPECT_EQ(report.witness_.chunkGate_.frames_, 1u);
+    EXPECT_EQ(report.witness_.chunkGate_.sunFaceAdmitted_, 44u);
+    EXPECT_EQ(report.witness_.chunkGate_.sunFaceFrames_, 1u);
 
     EXPECT_EQ(report.staticResidents_.promoted_, 21u);
     EXPECT_EQ(report.staticResidents_.thawed_, 22u);
@@ -282,6 +293,7 @@ TEST_F(RunProfileTest, AppendsEveryRenderAccumulatorAndResetsTheRun) {
     EXPECT_EQ(resetReport.witness_.censusSamples_, 0u);
     EXPECT_EQ(resetReport.witness_.recordUploads_.frames_, 0u);
     EXPECT_EQ(resetReport.witness_.maskUploads_.frames_, 0u);
+    EXPECT_EQ(resetReport.witness_.chunkGate_.frames_, 0u);
     EXPECT_EQ(resetReport.staticResidents_.poolFrames_, 0u);
     for (const auto &phase : resetReport.cpuPhases_) {
         EXPECT_EQ(phase.sampleCount_, 0u);
@@ -438,6 +450,16 @@ TEST(ProfileReportWitness, WitnessSectionIsWrittenEvenWhenNothingWasSampled) {
     report.witness_.censusOwners_ = 1483;
     report.witness_.censusInterior_ = 1481;
     report.witness_.censusUnsampled_ = 5118;
+    report.witness_.chunkGate_ = {
+        .admitted_ = 21000000000,
+        .tested_ = 23000000000,
+        .total_ = 24000000000,
+        .maxFrameAdmitted_ = 3500,
+        .maxFrameTotal_ = 3907,
+        .frames_ = 60,
+        .sunFaceAdmitted_ = 22000000000,
+        .sunFaceFrames_ = 59
+    };
     const std::string text = writeAndRead(report);
     EXPECT_NE(
         text.find("Camera yaw: first=-135.000deg last=-135.000deg travel=0.000deg samples=8\n"),
@@ -465,9 +487,24 @@ TEST(ProfileReportWitness, WitnessSectionIsWrittenEvenWhenNothingWasSampled) {
         ),
         std::string::npos
     ) << text;
+    EXPECT_NE(
+        text.find(
+            "Chunk gate: admitted=21000000000 tested=23000000000 total=24000000000 "
+            "max_frame_admitted=3500 max_frame_total=3907 frames=60\n"
+            "Chunk gate sun faces: admitted=22000000000 frames=59\n"
+        ),
+        std::string::npos
+    ) << text;
 
     const std::string empty = writeAndRead(IRProfile::ProfileReport{});
     EXPECT_NE(empty.find("Camera zoom range: min=0.000 max=0.000\n"), std::string::npos) << empty;
+    EXPECT_NE(
+        empty.find(
+            "Chunk gate: admitted=0 tested=0 total=0 max_frame_admitted=0 max_frame_total=0 "
+            "frames=0\nChunk gate sun faces: admitted=0 frames=0\n"
+        ),
+        std::string::npos
+    ) << empty;
     EXPECT_NE(
         empty.find("Per-axis overflow: maxEntries=0 maxDropped=0 cap=0 samples=0\n"),
         std::string::npos
