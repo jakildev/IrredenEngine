@@ -128,6 +128,7 @@
 #include <irreden/render/components/component_zoom_level.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/script/component_scene_apply_never.hpp>
+#include <irreden/spatial/components/component_nav_fields.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/system/components/component_static.hpp>
@@ -205,6 +206,8 @@ IR_SAVE_OPT_OUT(IRComponents::C_VoxelPool)
 IR_SAVE_OPT_OUT(IRComponents::C_VoxelPoolTeardownHook)
 // C_EntityCanvasTeardownHook stores a process-local EntityManager hook id.
 IR_SAVE_OPT_OUT(IRComponents::C_EntityCanvasTeardownHook)
+// Cost, goal and integration fields are reconstructed by creation setup.
+IR_SAVE_OPT_OUT(IRComponents::C_NavFields)
 IR_SAVE_OPT_OUT(IRComponents::C_SpatialIndex)
 IR_SAVE_OPT_OUT(IRComponents::C_ActiveLodLevel)
 // A tier pin is the output of a creation's LOD policy, which re-applies it
@@ -545,6 +548,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelPool,
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,
+    IRComponents::C_NavFields,
     IRComponents::C_SpatialIndex,
     IRComponents::C_ActiveLodLevel,
     IRComponents::C_LodTierOverride,
