@@ -977,6 +977,14 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
     longRecord.presentCore_ = 9;
     unpresented.overlap_ = longRecord;
 
+    // The second frame is submitted 3 ms after its predecessor ended and
+    // begins 1 ms before that submission. An unended predecessor leaves the
+    // last frame nothing to be measured against.
+    noRecord.gpuEndSeconds_ = 1.0;
+    joined.gpuEndSeconds_ = 1.005;
+    joined.gpuBeginSeconds_ = 1.002;
+    unpresented.gpuEndSeconds_ = 1.05;
+
     report.inputLatency_.frames_ = {noRecord, joined, unended, unpresented};
     const std::string text = writeAndRead(report);
 
@@ -998,14 +1006,54 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
             "lead_ms start_wait_ms start_wait_completed input_wait_ms input_waits start_core "
             "drawable_wait_ms cpu_sample_ms cpu_est_after_ms on_cpu_ms submit_join_ms "
             "serialize_join_ms cpu_bound left_in_flight present_core start_to_submit_ms "
-            "input_to_present_ms\n"
-            "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - 4.0000 10.0000\n"
+            "input_to_present_ms submit_to_end_ms submit_after_prior_end_ms "
+            "begin_after_prior_end_ms\n"
+            "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - 4.0000 10.0000 2.0000 - -\n"
             "1 16.0000 0 16 0 joined - - - 3.5000 0 0.0000 0 5 0.2500 0.5000 0.5000 0.4000 "
-            "0.0000 10.0000 0 0 6 4.0000 12.0000\n"
+            "0.0000 10.0000 0 0 6 4.0000 12.0000 2.0000 3.0000 2.0000\n"
             "2 16.0000 1 2048 1 short 0.6000 11.0000 0.1140 9.0000 1 0.0200 1 2 - 1.2500 "
-            "0.6650 1.0000 0.1250 0.0000 0 1 3 - -\n"
+            "0.6650 1.0000 0.1250 0.0000 0 1 3 - - - - -\n"
             "3 16.0000 1 4 1 long 2.0000 11.0000 1.1000 4.0000 0 0.0000 0 - - - - - - - - - - "
-            "4.0000 12.0000\n"
+            "4.0000 12.0000 2.0000 - -\n"
+        ),
+        std::string::npos
+    ) << text;
+}
+
+// The OpenGL shape: no on-CPU time, no core numbers and no drawable. A queued
+// frame's submission precedes its predecessor's end, so the column is signed.
+TEST(InputLatencyReport, AnOpenGLOverlapRecordMarksUnmeasuredFieldsAndSignsTheQueue) {
+    IRProfile::ProfileReport report;
+    report.frameTimesMs_.assign(2, 18.0f);
+    report.inputLatency_.endEvent_ = IRProfile::FrameEndEvent::GPU_COMPLETE;
+    IRProfile::FrameOverlapRecord record;
+    record.start_ = IRProfile::FrameOverlapStart::SHORT_LEAD;
+    record.hasEstimates_ = true;
+    record.cpuEstimateMs_ = 1.5f;
+    record.gpuEstimateMs_ = 17.0f;
+    record.leadMs_ = 0.5f;
+    record.startWaitMs_ = 15.0f;
+    record.presented_ = true;
+    record.cpuSampleMs_ = 2.0f;
+    record.cpuEstimateAfterMs_ = 1.5f;
+    record.submitJoinMs_ = 0.25f;
+    record.leftInFlight_ = true;
+    IRProfile::InputLatencyFrame first = latencyFrame(20.0f, 19.0f, 17.0f, 1);
+    first.startToSubmitMs_ = 2.0f;
+    first.overlap_ = record;
+    first.gpuEndSeconds_ = 1.0;
+    IRProfile::InputLatencyFrame queued = first;
+    queued.gpuEndSeconds_ = 1.0165;
+    queued.gpuBeginSeconds_ = 1.0;
+    report.inputLatency_.frames_ = {first, queued};
+    const std::string text = writeAndRead(report);
+
+    EXPECT_NE(
+        text.find(
+            "0 18.0000 - - 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - 2.0000 1.5000 - "
+            "0.2500 0.0000 0 1 - 2.0000 20.0000 17.0000 - -\n"
+            "1 18.0000 - - 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - 2.0000 1.5000 - "
+            "0.2500 0.0000 0 1 - 2.0000 20.0000 17.0000 -0.5000 0.0000\n"
         ),
         std::string::npos
     ) << text;
