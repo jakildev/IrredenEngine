@@ -352,10 +352,10 @@ class Lifecycle(JobsCase):
              "gui-verify IRVoxelEditor --no-build --timeout 25 --allow-no-assertions "
              "-- --gui-session drag_probe --scene-size 20 20 20"),
             (["gui-verify", "--", "IRVoxelEditor", "--matrix",
-              "creations/editors/voxel_editor/test/session_matrix.json",
+              "matrix.json",
               "--record", "build/gui-matrix-record"], 3,
              "gui-verify IRVoxelEditor --matrix "
-             "creations/editors/voxel_editor/test/session_matrix.json "
+             "matrix.json "
              "--record build/gui-matrix-record"),
             (["gui-verify", "--", "IRVoxelEditor", "--"], 3, "gui-verify IRVoxelEditor --"))
         for args, code, line in cases:
