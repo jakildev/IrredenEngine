@@ -29,12 +29,14 @@
 #include <irreden/update/systems/system_collision_response.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
+#include <irreden/render/components/component_gizmo_handle.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <list>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -84,6 +86,8 @@ struct C_WakeAfterColliderBuild {
     EntityId body_ = IREntity::kNullEntity;
     bool armed_ = false;
 };
+
+struct C_LateSleepExclude {};
 
 enum class SleepRebuildTrigger {
     GRAVITY,
@@ -2121,6 +2125,89 @@ TEST_F(CollisionSleepTest, LambdaModifiersRefusePromotion) {
     );
 }
 
+TEST_F(CollisionSleepTest, SlidingAndNonFiniteVelocityRefusePromotion) {
+    BodySpec slidingSpec;
+    slidingSpec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    slidingSpec.velocity_ = vec3(16.0f, 0.0f, 0.0f);
+    slidingSpec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId sliding = makeBody(slidingSpec);
+
+    for (std::uint32_t result = 0; result < IRPrefab::Collision::kCollisionSleepRestTicks + 4u;
+         ++result) {
+        tick();
+    }
+
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(sliding));
+    auto &evidence = IREntity::singleton<IRComponents::C_ColliderIndex>().sleepEvidence_;
+    EXPECT_FALSE(evidence.contains(sliding));
+
+    BodySpec nonFiniteSpec;
+    nonFiniteSpec.position_ = vec3(100.0f, 0.0f, -0.5f);
+    nonFiniteSpec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId nonFinite = makeBody(nonFiniteSpec);
+    const C_Velocity3D nonFiniteVelocity{vec3(std::numeric_limits<float>::infinity(), 0.0f, 0.0f)};
+    std::array<EntityId, 0> supports;
+    for (std::uint64_t result = 1; result <= IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++result) {
+        EXPECT_FALSE(
+            IRPrefab::Collision::observeRested(
+                nonFinite,
+                IREntity::getComponent<C_LocalTransform>(nonFinite),
+                IREntity::getComponent<C_WorldTransform>(nonFinite),
+                nonFiniteVelocity,
+                IREntity::getComponent<C_ColliderIso3DAABB>(nonFinite),
+                IREntity::getComponent<C_CollisionLayer>(nonFinite),
+                IREntity::getComponent<C_CollisionResponse>(nonFinite),
+                supports,
+                true,
+                result
+            )
+        );
+    }
+    EXPECT_FALSE(evidence.contains(nonFinite));
+}
+
+TEST_F(CollisionSleepTest, ChangedResponseSettingsRestartPromotionRun) {
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId body = makeBody(spec);
+    for (std::uint32_t result = 1; result < IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++result) {
+        tick();
+    }
+    ASSERT_FALSE(IRPrefab::Collision::isSleeping(body));
+
+    auto response = IREntity::getComponent<C_CollisionResponse>(body);
+    response.friction_ = 0.25f;
+    IREntity::setComponent(body, response);
+    tick();
+
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(body));
+    const auto &evidence = IREntity::singleton<IRComponents::C_ColliderIndex>().sleepEvidence_;
+    ASSERT_TRUE(evidence.contains(body));
+    EXPECT_EQ(evidence.at(body).count_, 1u);
+}
+
+TEST_F(CollisionSleepTest, WakeCancelsPendingPromotion) {
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId body = makeBody(spec);
+    tick();
+
+    auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    index.sleepEvidence_[body].count_ = IRPrefab::Collision::kCollisionSleepRestTicks;
+    const std::array<EntityId, 1> rested{body};
+    ASSERT_EQ(IRPrefab::Collision::sleepRested(rested), 0u);
+    IRPrefab::Collision::wake(body);
+    IREntity::flushStructuralChanges();
+
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(body));
+    EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_ColliderMover>(body));
+    EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_ColliderIndexed>(body));
+}
+
 TEST_F(CollisionSleepTest, SameFlushIneligibilityMakesSleepAttachReject) {
     BodySpec spec;
     spec.position_ = vec3(0.0f, 0.0f, -0.5f);
@@ -2163,6 +2250,81 @@ TEST_F(CollisionSleepTest, ParentChangeAndGenericRemovalWakeSleepers) {
     EXPECT_FALSE(IRPrefab::Collision::isSleeping(removed));
     EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_ColliderMover>(reparented));
     EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_ColliderMover>(removed));
+}
+
+TEST_F(CollisionSleepTest, LateTypedAndDynamicExclusionsKeepSleepingRowsExcluded) {
+    int typedVisits = 0;
+    int dynamicVisits = 0;
+    const IRSystem::SystemId typed = IRSystem::createSystem<C_Velocity3D>(
+        "LateTypedSleepExclusion",
+        [&typedVisits](C_Velocity3D &) { ++typedVisits; }
+    );
+    const IREntity::Archetype velocityType = IREntity::getArchetype<C_Velocity3D>();
+    const IRSystem::SystemId dynamic = IRSystem::createSystemDynamic(
+        "LateDynamicSleepExclusion",
+        velocityType,
+        {},
+        [&dynamicVisits](IREntity::ArchetypeNode *node) { dynamicVisits += node->length_; }
+    );
+
+    BodySpec sleepingSpec;
+    sleepingSpec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    sleepingSpec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId sleeping = makeBody(sleepingSpec);
+    for (std::uint32_t result = 0; result < IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++result) {
+        tick();
+    }
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(sleeping));
+
+    BodySpec awakeSpec;
+    awakeSpec.position_ = vec3(100.0f, 0.0f, 0.0f);
+    awakeSpec.responds_ = false;
+    makeBody(awakeSpec);
+    IRSystem::addSystemExcludeTag<C_LateSleepExclude>(typed);
+    IRSystem::addSystemExcludeTag<C_LateSleepExclude>(dynamic);
+
+    m_system_manager.executeSystem(typed);
+    m_system_manager.executeSystem(dynamic);
+    EXPECT_EQ(typedVisits, 1);
+    EXPECT_EQ(dynamicVisits, 1);
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeping));
+}
+
+TEST_F(CollisionSleepTest, GizmoRawPoseWriterCannotMutateASleeper) {
+    const IRSystem::SystemId gizmo =
+        IRSystem::createSystem<IRComponents::C_GizmoHandle, C_LocalTransform>(
+            "GizmoRawPoseWriter",
+            [](IRComponents::C_GizmoHandle &handle, C_LocalTransform &local) {
+                local.translation_ = handle.referenceLocalPos_;
+            }
+        );
+
+    BodySpec spec;
+    spec.position_ = vec3(0.0f, 0.0f, -0.5f);
+    spec.response_ = C_CollisionResponse{0.0f, 0.0f, true, 0.0f};
+    const EntityId body = makeBody(spec);
+    IRComponents::C_GizmoHandle handle;
+    handle.referenceLocalPos_ = vec3(20.0f, 0.0f, -0.5f);
+    IREntity::setComponent(body, handle);
+    for (std::uint32_t result = 0; result < IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++result) {
+        tick();
+    }
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
+    const vec3 asleep = IREntity::getComponent<C_LocalTransform>(body).translation_;
+
+    m_system_manager.executeSystem(gizmo);
+    EXPECT_EQ(IREntity::getComponent<C_LocalTransform>(body).translation_, asleep);
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(body));
+
+    IRPrefab::Collision::wake(body);
+    IREntity::flushStructuralChanges();
+    m_system_manager.executeSystem(gizmo);
+    EXPECT_EQ(
+        IREntity::getComponent<C_LocalTransform>(body).translation_,
+        handle.referenceLocalPos_
+    );
 }
 
 TEST_F(CollisionSleepTest, SleeperRoundTripRestoresAuthoredStateAwake) {
@@ -2508,6 +2670,93 @@ TEST_F(CollisionSleepTest, MovingAndDestroyingSettledSupportsWakeInThatUpdate) {
         EXPECT_FALSE(IRPrefab::Collision::isSleeping(body));
         EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_ColliderMover>(body));
     }
+}
+
+TEST_F(CollisionSleepTest, EitherOfTwoSupportsWakesTheSleeper) {
+    registerStaticRoundProbe();
+    const EntityId left = makeStaticSupport(-0.25f);
+    const EntityId right = makeStaticSupport(0.25f);
+    settleStatics();
+    const EntityId body = makeSleepingBodyOnSupport(0.0f);
+    const auto &links =
+        IREntity::singleton<IRComponents::C_ColliderIndex>().sleeperSupports_.at(body);
+    EXPECT_NE(std::find(links.begin(), links.end(), left), links.end());
+    EXPECT_NE(std::find(links.begin(), links.end(), right), links.end());
+
+    IREntity::setComponent(left, C_LocalTransform{vec3(-4.0f, 0.0f, 0.0f)});
+    tick();
+    ASSERT_FALSE(IRPrefab::Collision::isSleeping(body));
+
+    const EntityId secondBody = makeSleepingBodyOnSupport(0.25f);
+    m_entity_manager.destroyEntity(right);
+    tick();
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(secondBody));
+}
+
+TEST_F(CollisionSleepTest, SideAndCrossChunkSupportsWakeTheirSleepers) {
+    registerStaticRoundProbe();
+    const EntityId floor = makeStaticSupport(0.0f);
+    const EntityId side = IREntity::createEntity(
+        C_LocalTransform{vec3(1.0f, 0.0f, -1.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kBoxLayer, 0u, true},
+        IRComponents::C_Static{}
+    );
+    const EntityId farSupport = makeStaticSupport(100.0f);
+    settleStatics();
+    const EntityId sideSleeper = makeSleepingBodyOnSupport(0.0f);
+    const EntityId farSleeper = makeSleepingBodyOnSupport(100.0f);
+    const auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    ASSERT_TRUE(index.supportSleepers_.contains(floor));
+    ASSERT_TRUE(index.supportSleepers_.contains(side));
+    ASSERT_TRUE(index.supportSleepers_.contains(farSupport));
+
+    IREntity::setComponent(side, C_LocalTransform{vec3(3.0f, 0.0f, -1.0f)});
+    IREntity::setComponent(farSupport, C_LocalTransform{vec3(104.0f, 0.0f, 0.0f)});
+    tick();
+
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(sideSleeper));
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(farSleeper));
+}
+
+TEST_F(CollisionSleepTest, ReplacementSupportAndUnrelatedRemovalInheritNoLinks) {
+    registerStaticRoundProbe();
+    const EntityId support = makeStaticSupport(0.0f);
+    const EntityId unrelated = makeStaticSupport(100.0f);
+    settleStatics();
+    const EntityId body = makeSleepingBodyOnSupport(0.0f);
+    auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    ASSERT_TRUE(index.supportSleepers_.contains(support));
+
+    m_entity_manager.destroyEntity(unrelated);
+    tick();
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
+
+    m_entity_manager.destroyEntity(support);
+    const EntityId replacement = makeStaticSupport(0.0f);
+    settleStatics();
+    EXPECT_FALSE(index.supportSleepers_.contains(replacement));
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(body));
+}
+
+TEST_P(CollisionSleepContactHoldTest, WakingOneFaceAdjacentSleeperDoesNotWakeTheOther) {
+    const EntityId left = makeListeningFloorBody(-0.5f, kBodyLayer);
+    const EntityId right = makeListeningFloorBody(0.5f, kBodyLayer);
+    sleep(left);
+    sleep(right);
+    waitForHold(left, right);
+    for (int quiet = 0; quiet < 120; ++quiet) {
+        tick();
+        ASSERT_TRUE(IRPrefab::Collision::isSleeping(left));
+        ASSERT_TRUE(IRPrefab::Collision::isSleeping(right));
+    }
+
+    IRPrefab::Collision::wake(left);
+    IREntity::flushStructuralChanges();
+    tick();
+
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(left));
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(right));
 }
 
 class CollisionSleepParallelTest : public CollisionSleepTest {
