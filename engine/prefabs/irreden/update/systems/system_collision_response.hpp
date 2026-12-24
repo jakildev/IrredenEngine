@@ -1199,6 +1199,8 @@ template <> struct System<COLLISION_RESPONSE> {
                 kBodyContact
             );
             const IRPrefab::Spatial::ColliderHit query{self};
+            // The excluded flag only skips chunks whose movers are all response
+            // bodies. A sleeper is filed as a static, so it is always returned.
             IRPrefab::ColliderIndex::detail::queryColliders(
                 *index_,
                 query,
