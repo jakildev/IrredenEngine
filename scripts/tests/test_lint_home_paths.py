@@ -19,6 +19,9 @@ class PortablePathsTest(unittest.TestCase):
     def test_neutralizes_checkout_and_other_home_paths(self):
         text = "\n".join((
             "/Users/sampleuser/src/IrredenEngine/.claude/worktrees/pool-x/build/demo",
+            "/Users/sampleuser/src/IrredenEngine/.claude/worktrees/pool-x/build/IrredenEngineTest",
+            "/Users/sampleuser/build/IrredenEngine.log",
+            "/Users/sampleuser/src/IrredenEngine-review/report.txt",
             "/home/sampleuser/cache/data.json",
             r"C:\Users\sampleuser\src\IrredenEngine\build\demo.exe",
             "/c/Users/sampleuser/tmp/report.txt",
@@ -26,6 +29,9 @@ class PortablePathsTest(unittest.TestCase):
         ))
         self.assertEqual(neutralize_text(text), "\n".join((
             "<worktree>/build/demo",
+            "<worktree>/build/IrredenEngineTest",
+            "<home>/build/IrredenEngine.log",
+            "<home>/src/IrredenEngine-review/report.txt",
             "<home>/cache/data.json",
             r"<worktree>/build\demo.exe",
             "<home>/tmp/report.txt",
@@ -48,6 +54,26 @@ class PortablePathsTest(unittest.TestCase):
             neutralize_text(text),
             "$TMPROOT/home/cache/data -I<home>/project/include",
         )
+
+    def test_covers_wrappers_bare_values_and_encoded_accounts(self):
+        text = "\n".join((
+            "/mnt/c/Users/sample user/src/project",
+            "file:///Users/sampleuser/src/project",
+            "-L/Users/sampleuser/lib",
+            r"\n/Users/sampleuser/cache",
+            "HOME=/Users/sampleuser",
+            "/private/tmp/job/-Users-sampleuser-src-IrredenEngine-/scratch",
+            "/tmp/irreden-sampleuser/locks/cpu",
+        ))
+        self.assertEqual(neutralize_text(text), "\n".join((
+            "<home>/src/project",
+            "file://<home>/src/project",
+            "-L<home>/lib",
+            r"\n<home>/cache",
+            "HOME=<home>",
+            "/private/tmp/job/-Users-<account>-src-IrredenEngine-/scratch",
+            "/tmp/irreden-<account>/locks/cpu",
+        )))
 
     def test_nested_values_are_commit_ready_without_mutating_input(self):
         value = {"source": "/home/sampleuser/src/IrredenEngine/build",
@@ -77,6 +103,25 @@ class PortablePathsTest(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(log.read_text(), "<worktree>/build/demo\n")
+
+    def test_cli_rejects_missing_paths_and_skips_git_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = Path(temporary) / "capture"
+            capture.mkdir()
+            metadata = capture / ".git"
+            metadata.write_text("gitdir: /Users/sampleuser/admin\n")
+            log = capture / "run.log"
+            log.write_text("/Users/sampleuser/output\n")
+            command = [sys.executable, str(SCRIPTS / "portable_paths.py"),
+                       "--in-place"]
+            subprocess.run(command + [str(capture)], check=True,
+                           capture_output=True, text=True)
+            self.assertEqual(metadata.read_text(),
+                             "gitdir: /Users/sampleuser/admin\n")
+            self.assertEqual(log.read_text(), "<home>/output\n")
+            missing = subprocess.run(command + [str(capture / "missing")],
+                                     capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
 
 
 class LintIntegrationTest(unittest.TestCase):
@@ -119,10 +164,17 @@ class LintIntegrationTest(unittest.TestCase):
             stream.write("D:/Users/sampleuser/project\n")
             stream.write(r"D:\Users\sampleuser\project" + "\n")
             stream.write("/d/Users/sampleuser/project\n")
+            stream.write("/mnt/c/Users/sample user/project\n")
+            stream.write("file:///Users/sampleuser/project\n")
+            stream.write("-L/Users/sampleuser/project\n")
+            stream.write(r"\n/Users/sampleuser/project" + "\n")
+            stream.write("HOME=/Users/sampleuser\n")
+            stream.write("/tmp/irreden-sampleuser/locks\n")
+            stream.write("-Users-sampleuser-src-IrredenEngine-\n")
 
         result = self.lint("--against", "HEAD")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        for line_no in range(6, 11):
+        for line_no in range(6, 18):
             self.assertIn(f"fixture.txt:{line_no}:", result.stdout)
         self.assertNotIn("fixture.txt:1:", result.stdout)
 

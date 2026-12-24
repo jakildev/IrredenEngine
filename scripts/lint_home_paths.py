@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Reject personal home-directory paths in tracked text files.
 
-The scanner recognizes macOS, Linux, Windows drive, and MSYS home-directory
-spellings. Literal ``<home>`` and ``<worktree>`` paths do not match. An
-angle-bracket account component is allowed when documentation needs to show a
-shape. Hosted CI accounts ``runner`` and ``runneradmin`` are also allowed.
+The scanner recognizes macOS, Linux, Windows drive, WSL, MSYS, and encoded
+home-directory spellings. Literal ``<home>`` and ``<worktree>`` paths do not
+match. An angle-bracket account component is allowed when documentation needs
+to show a shape. Hosted CI accounts ``runner`` and ``runneradmin`` are also
+allowed.
 
 The matcher, normalizer, and this suite are the only skipped tracked files;
 they must spell the rejected forms to implement and prove the rule. NUL-bearing

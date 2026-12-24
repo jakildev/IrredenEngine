@@ -1,5 +1,5 @@
 ir-run: running debug tree <worktree>/build
-ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- <worktree>Test.exe --gtest_filter=Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting* (timeout: 1200s) (window mode: background)
+ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/IrredenEngineTest.exe --gtest_filter=Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting* (timeout: 1200s) (window mode: background)
 ir-run: queued on the gpu lock for 1s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: queued on the gpu lock for 16s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: queued on the gpu lock for 31s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)

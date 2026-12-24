@@ -19,7 +19,7 @@
 # Windows hosts: run fleet-up from an MSYS2 bash shell that has tmux
 # (`pacman -S tmux`), and pin HOME to the Windows profile so MSYS2 bash and
 # Claude's Git Bash share ~/.fleet (set `db_home: windows` in
-# /etc/nsswitch.conf, or `export HOME=/c/Users/you`). See docs/agents/FLEET.md
+# /etc/nsswitch.conf, or `export HOME=/c/Users/<account>`). See docs/agents/FLEET.md
 # "Cross-platform parity".
 #
 # GitHub App identity (#1394 Q4). When all three are set, fleet-gh-token

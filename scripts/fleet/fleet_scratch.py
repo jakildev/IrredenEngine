@@ -94,8 +94,8 @@ def is_within(path, root):
 
 
 def native_spelling(path, nt=None):
-    """Rewrite an MSYS drive path (/c/Users/x) to the drive form a
-    native-Windows interpreter resolves (c:/Users/x). Inert elsewhere."""
+    """Rewrite an MSYS drive path (/c/Users/<account>) to the drive form a
+    native-Windows interpreter resolves (c:/Users/<account>). Inert elsewhere."""
     if nt is None:
         nt = os.name == "nt"
     match = re.match(r"^/([A-Za-z])(/.*)?$", path) if nt else None

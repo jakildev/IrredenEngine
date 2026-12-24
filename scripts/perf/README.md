@@ -37,14 +37,20 @@ Before committing a capture or evidence directory, normalize its text files:
 
 ```bash
 python3 scripts/portable_paths.py --in-place <capture-or-evidence-directory>
+git add <capture-or-evidence-directory>
 python3 scripts/lint_home_paths.py
 ```
+
+After normalization, regenerate any manifest hashes and byte counts that cover
+rewritten files before staging them.
 
 Paths inside the producing checkout become `<worktree>/<relative path>`;
 other home-relative paths become `<home>/<relative path>`. Binary and compressed
 artifacts are left unchanged. `repeat_profile.py` makes its serialized manifest
 portable directly; tools whose commands, logs, or presets must stay executable
-during capture use this commit-normalization boundary.
+during capture use this commit-normalization boundary. The lint scans Git-tracked
+files, so stage new capture files before running it. A missing normalization path
+is an error, and directories named `.git` are never rewritten.
 
 `--demo-arg <arg>` (repeatable) appends its values, in order, to every
 matrix-mode cell's demo arguments and records them in the manifest as

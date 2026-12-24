@@ -42,6 +42,7 @@ on:
       - Format Check
       - GLSL Front End
       - Header Checks
+      - Home Paths
       - Include Layering
       - Instruction Refs
       - Instruction Size

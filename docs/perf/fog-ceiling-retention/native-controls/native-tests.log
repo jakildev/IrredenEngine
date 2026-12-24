@@ -1,7 +1,7 @@
 Warning: truncated output (original token count: 20360)
 Total output lines: 801
 
-ir-run: <worktree>Test --gtest_filter=FogCrossSection*:FogRevealEval*:LuaFog* --gtest_brief=1 (timeout: 60s) (window mode: background)
+ir-run: <worktree>/build/IrredenEngineTest --gtest_filter=FogCrossSection*:FogRevealEval*:LuaFog* --gtest_brief=1 (timeout: 60s) (window mode: background)
 Running main() from <worktree>/build/_deps/googletest-src/googletest/src/gtest_main.cc
 <worktree>/test/render/fog_cross_section_test.cpp:2735: Skipped
 The FogCrossSection GPU probe targets the OpenGL backend (hidden GL 4.5 context); source parity is covered by FogCrossSectionShaderParity.

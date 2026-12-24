@@ -257,9 +257,9 @@ fi
 
 # --- containment computation survives mixed Windows path spellings ----------
 # `git rev-parse --show-toplevel` yields REPO_ROOT in the Windows drive form
-# (C:/Users/x) while `cd ... && pwd` yields TEST_ABS in the MSYS2 POSIX drive
-# form (/c/Users/x) on the same native-Windows host. A raw prefix-strip of one
-# off the other is a no-op, so every test file would read as "outside the
+# (C:/Users/<account>) while `cd ... && pwd` yields TEST_ABS in the MSYS2 POSIX
+# drive form (/c/Users/<account>) on the same native-Windows host. A raw
+# prefix-strip of one off the other is a no-op, so every test file would read as "outside the
 # repo". Mirrors the wrapper's own REPO_ROOT/TEST_ABS/TEST_REL derivation
 # (fleet-positive-control) against literal path strings — hermetic, with no
 # live git spelling dependence.

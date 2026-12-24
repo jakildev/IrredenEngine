@@ -2,9 +2,9 @@
 # Tests for fleet-run-targets' Windows /c/… vs C:/… path-scope match.
 #
 # On native Windows the engine root comes from `git rev-parse --show-toplevel`
-# (drive spelling: C:/Users/x) while the scope is an MSYS2 shell's $PWD (POSIX
-# drive spelling: /c/Users/x). resolve_scope compares them with a bash `case`
-# string match, so the same directory in two spellings fails containment and
+# (drive spelling: C:/Users/<account>) while the scope is an MSYS2 shell's $PWD
+# (POSIX drive spelling: /c/Users/<account>). resolve_scope compares them with
+# a bash `case` string match, so the same directory in two spellings fails containment and
 # falls back to a whole-tree scan that finds no executables, unless both are
 # canonicalized first.
 #
@@ -67,7 +67,7 @@ echo "T2: backslashes, drive-letter case, and bare drive"
 assert_eq "$(canonicalize_path_spelling 'c:\Users\<account>\wt')" "/c/Users/<account>/wt" "backslash + lowercase drive"
 assert_eq "$(canonicalize_path_spelling 'C:\Users\<account>')"    "/c/Users/<account>"    "backslash + uppercase drive"
 assert_eq "$(canonicalize_path_spelling 'C:')"            "/c"           "bare drive C: -> /c"
-assert_eq "$(canonicalize_path_spelling '/C/Users/x')"    "/c/Users/x"   "uppercase POSIX drive -> lowercase"
+assert_eq "$(canonicalize_path_spelling '/C/Users/<account>')"    "/c/Users/<account>"   "uppercase POSIX drive -> lowercase"
 
 echo "T3: real POSIX paths are returned unchanged"
 assert_eq "$(canonicalize_path_spelling '/Users/<account>/src/IrredenEngine')" \

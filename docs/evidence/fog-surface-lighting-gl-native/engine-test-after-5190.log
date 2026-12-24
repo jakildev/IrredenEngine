@@ -1,5 +1,5 @@
 ir-run: running debug tree <worktree>/build
-ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- <worktree>Test.exe --gtest_filter=Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting* (window mode: background)
+ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/IrredenEngineTest.exe --gtest_filter=Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting* (window mode: background)
 Running main() from <worktree>/build\_deps\googletest-src\googletest\src\gtest_main.cc
 Note: Google Test filter = Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting*
 [==========] Running 250 tests from 32 test suites.
