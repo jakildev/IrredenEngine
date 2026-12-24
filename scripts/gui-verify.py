@@ -71,10 +71,18 @@ def load_matrix(path: Path) -> list[dict[str, Any]]:
 
 def assertion_record(run_id: str, exit_code: int, output: str) -> bytes:
     assertions = [
-        {key: row[key] for key in ("label", "result", "actual")}
+        {
+            key: row[key]
+            for key in ("shot", "label", "kind", "name", "result", "actual")
+        }
         for row in verify_common.parse_gui_asserts(output)
     ]
-    record = {"id": run_id, "exit_code": exit_code, "assertions": assertions}
+    record = {
+        "id": run_id,
+        "exit_code": exit_code,
+        "run_result": verify_common.run_result(output),
+        "assertions": assertions,
+    }
     return (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -109,8 +117,17 @@ def run_matrix(args: Any, runs: list[dict[str, Any]]) -> None:
                 *row["args"],
             ]
             run_rc, output = verify_common.run_capture(run_cmd)
-            if verify_common.run_result(output) == verify_common.NO_DISPLAY:
+            run_result = verify_common.run_result(output)
+            if run_result == verify_common.NO_DISPLAY:
                 verify_common.report_no_display("[gui-verify] ")
+                raise SystemExit(verify_common.EXIT_ENV_FAIL)
+            if run_result in (
+                None,
+                verify_common.LOCK_FAILED,
+                verify_common.HOST_CLOSED,
+            ):
+                result_name = run_result or "missing RESULT"
+                print(f"[gui-verify] matrix {run_id}: ENV-FAIL ({result_name})")
                 raise SystemExit(verify_common.EXIT_ENV_FAIL)
 
             record = assertion_record(run_id, run_rc, output)
