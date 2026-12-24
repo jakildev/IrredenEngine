@@ -249,7 +249,8 @@ TEST_F(LuaSystemCodegenTest, RegistryReturnsAllCodegenSystemIds) {
     EXPECT_NE(ids.CodegenReadsOnly, ids.CodegenEngineTransformStep);
     EXPECT_NE(ids.CodegenEngineTransformStep, ids.CodegenEngineWorldRead);
     EXPECT_NE(ids.CodegenEngineWorldRead, ids.CodegenEngineVelocityStep);
-    EXPECT_NE(ids.CodegenEngineVelocityStep, ids.CodegenEngineParallelTransformStep);
+    EXPECT_NE(ids.CodegenEngineVelocityStep, ids.CodegenEngineVelocityExcluded);
+    EXPECT_NE(ids.CodegenEngineVelocityExcluded, ids.CodegenEngineParallelTransformStep);
 }
 
 // ---- `reads` lowers to a const pack entry --------------------------------
@@ -340,6 +341,20 @@ TEST_F(LuaSystemCodegenTest, EngineVelocityFieldIsReadAndWritten) {
     EXPECT_FLOAT_EQ(velocity.x, 2.0f);
     EXPECT_FLOAT_EQ(velocity.y, 4.0f);
     EXPECT_FLOAT_EQ(velocity.z, 6.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, WhitelistedEngineComponentCanBeExcluded) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_Velocity3D;
+
+    const auto included = IREntity::createEntity(C_CodegenSysPos{});
+    const auto excluded = IREntity::createEntity(C_CodegenSysPos{}, C_Velocity3D{});
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenEngineVelocityExcluded()
+    );
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(included).x_, 1.0f);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(excluded).x_, 0.0f);
 }
 
 // ---- PARALLEL_FOR registers without FATAL and updates every row --------
@@ -698,13 +713,34 @@ TEST(LuaSystemCodegenEngineComponentError, ReadsDeclarationCannotBeWritten) {
 TEST(LuaSystemCodegenEngineComponentError, NonWhitelistedComponentIsRejected) {
     expectEngineComponentRejected(
         "IRSystem.registerSystem({ name = 'UnknownEngineComponent',\n"
-        "  components = { 'C_VoxelSetNew' }, tick = function(arch)\n"
-        "    for i = 0, arch.length - 1 do\n"
-        "      local p = arch.C_VoxelSetNew:getField(i, 'translation')\n"
-        "    end\n"
-        "  end })\n",
+        "  components = { IRComponent.C_VoxelSetNew }, tick = function() end })\n",
         "references component `C_VoxelSetNew`"
     );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, NonWhitelistedExcludeIsRejected) {
+    expectEngineComponentRejected(
+        "local KnownRow = IRComponent.register('KnownRow', { value = 0 })\n"
+        "IRSystem.registerSystem({ name = 'UnknownEngineExclude',\n"
+        "  components = { KnownRow },\n"
+        "  excludes = { IRComponent.C_Static }, tick = function() end })\n",
+        "excludes component `C_Static` which is not declared"
+    );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, WhitelistedNameCannotBeRegistered) {
+    const IRTest::CodegenRunResult result = IRTest::runCodegenSource(
+        "engine_component_register_reject",
+        "IRComponent.register('C_LocalTransform', { translation = 0 })\n"
+    );
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(
+        result.output_.find(
+            "component 'C_LocalTransform' is an engine component exposed by the CODEGEN whitelist"
+        ),
+        std::string::npos
+    ) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
 }
 
 TEST(LuaSystemCodegenEngineComponentError, UnknownEngineFieldIsRejected) {

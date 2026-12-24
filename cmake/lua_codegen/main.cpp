@@ -1114,6 +1114,21 @@ int main(int argc, char **argv) {
         handle["fields"] = lua.create_table();
         irComponent[component.name_] = std::move(handle);
     }
+    sol::table irComponentMetatable = lua.create_table();
+    irComponentMetatable.set_function(
+        "__index",
+        [](sol::this_state ts, const sol::table &, const std::string &name) -> sol::object {
+            if (!name.starts_with("C_")) return sol::make_object(ts, sol::nil);
+
+            sol::state_view state(ts);
+            sol::table handle = state.create_table();
+            handle["typeName"] = name;
+            handle["componentId"] = 0;
+            handle["fields"] = state.create_table();
+            return sol::make_object(state, std::move(handle));
+        }
+    );
+    irComponent[sol::metatable_key] = std::move(irComponentMetatable);
 
     // IREnum.register shim — shared detail::registerLuaEnum guarantees identical ordinals at build
     // time and runtime.

@@ -355,6 +355,18 @@ IRSystem.registerSystem({
 })
 
 IRSystem.registerSystem({
+    name = 'CodegenEngineVelocityExcluded',
+    components = { 'CodegenSysPos' },
+    excludes = { IRComponent.C_Velocity3D },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local position = arch.CodegenSysPos:at(i)
+            arch.CodegenSysPos:setField(i, 'x', position.x + 1.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
     name = 'CodegenEngineParallelTransformStep',
     components = { IRComponent.C_LocalTransform, 'CodegenSysPos' },
     concurrency = IRSystem.Concurrency.PARALLEL_FOR,
