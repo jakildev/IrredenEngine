@@ -1,6 +1,6 @@
 set(IR_CANVAS_STRESS_RUNTIME_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_CANVAS_STRESS_RUNTIME_DIR})
-add_executable(IRCanvasStress main.cpp)
+add_executable(IRCanvasStress main.cpp canvas_stress_args.cpp)
 target_link_libraries(IRCanvasStress PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs).
