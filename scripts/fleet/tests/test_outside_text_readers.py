@@ -171,6 +171,12 @@ READS = {
            "request's labels, draft state and head only"),
     "fleet_restack_carry.py": (
         1, "the GraphQL queries ask for branch names and commit ids only"),
+    "fleet_review_transaction.py": (
+        3, "one review list, read under the panes' login: own_pending and the submit "
+           "scan keep that login's rows, pending_journal a FLEET_REVIEW_ACTORS login's, "
+           "and head_review passes over a review no insider wrote; the write answers "
+           "with the review it made; the GraphQL query lists PENDING reviews, which "
+           "GitHub shows only to their author"),
     "fleet_trust.py": (
         5, "its own reads of the REST rows that settle an issue (unvouched_rows, "
            "item_trusted) or a thread (screen_thread)"),
