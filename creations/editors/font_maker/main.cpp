@@ -983,13 +983,8 @@ void initSystems(int warmupFrames) {
         FontMaker::createRenderSystem(g_app)
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::System<IRSystem::PERF_HUD>::create(),
-            IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::System<IRSystem::PERF_HUD>::create());
+    renderPipeline.push_back(IRSystem::System<IRSystem::HELP_OVERLAY>::create());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})

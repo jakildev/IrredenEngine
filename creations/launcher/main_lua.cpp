@@ -1189,13 +1189,8 @@ void initSystems() {
         IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>()
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create(),
-            IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create());
+    renderPipeline.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
