@@ -8,14 +8,14 @@ share the same inputs and judgment:
 
 | Mode | Who | Output | Approval |
 |---|---|---|---|
-| **Dispatched** | the transient `triage` role, on the singleton host | a `## Triage` comment + the label set `fleet-triage-sweep stamp` earns it | `fleet:agent-approved` for a graduated class with its bar cited (§ Graduation); otherwise none — the human acts from the digest |
-| **Architect-managed sweep** | an architect session, on human cue | a staged report under `~/.fleet/triage/`, labels applied after the human confirms | the human's, executed by the session; a graduated entry stamps `fleet:agent-approved` |
+| **Dispatched** | the transient `triage` role, on the singleton host | a `## Triage` comment + the label set `fleet-triage-sweep stamp` earns it | `fleet:agent-approved` plus model by default; an owner-only class gets `fleet:needs-human` and a complete question (§ Graduation) |
+| **Architect-managed sweep** | an architect session, on human cue | a staged report under `~/.fleet/triage/`, labels applied after the human confirms | the human's, executed by the session; default approvals still use the shared judge |
 
 The dispatched mode never writes `human:approved`; a human-cued sweep
 applies it only under the owner-cued stamp rule in
-[`TASK-FILING.md`](TASK-FILING.md). The five graduated classes
-(§ Graduation) stamp `fleet:agent-approved` through one executable judge;
-every other verdict waits for the human.
+[`TASK-FILING.md`](TASK-FILING.md). Exact `recommend-approve` on a trusted
+author's ordinary issue stamps `fleet:agent-approved` through one executable
+judge. Five closed owner-only classes ask instead (§ Graduation).
 
 ## Repo deltas this flow needs
 
@@ -43,12 +43,12 @@ classification reference is **objectives-path**.
   when the basis cites an open PR that edits the same files and names its
   backing issue — the entry records it as `blocked_by_added` and a comment
   on the issue carries the citation. Dispatched mode never writes a body.
-- **Never approve on the role's own judgment.** Dispatched mode writes
+- **Never write approval outside the shared judge.** Dispatched mode writes
   labels only through `fleet-triage-sweep stamp`, which grants
-  `fleet:agent-approved` to a graduated class with its bar cited
-  (§ Graduation) and `fleet:triage-recommend` to everything else; sweep
+  `fleet:agent-approved` plus one model to exact `recommend-approve` on an
+  allowed class, and routes an owner-only class to a validated question; sweep
   mode writes labels only from a staging file the human confirmed, and a
-  graduated entry there passes the same judge. Never `human:approved`, and
+  approved entry there passes the same judge. Never `human:approved`, and
   never `fleet:queued` / `fleet:task` / verdict labels (scout- and
   ingest-owned — [`TASK-FILING.md`](TASK-FILING.md)).
 - **Read-only on the tree** — grep, file reads, `gh` queries; no builds, no
@@ -62,9 +62,9 @@ classification reference is **objectives-path**.
 
 1. Every `Status: active` objective under **objectives-path**. A repo with
    no objectives degrades to defect-shaped / park classification and says so.
-2. The untriaged set (the predicate `fleet-decisions` surfaces as the
+2. `projections/triage.json`'s trusted-author untriaged set (the predicate `fleet-decisions` surfaces as the
    untriaged cue), minus the mode's idempotency skips. An issue the owner or
-   a fleet bot did not open is never in it: `fleet-triage-sweep` names those
+   a repository owner, member, collaborator or bot did not open is never in it: `fleet-triage-sweep` names those
    by number and refuses to stamp or apply one
    ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)).
 3. The issue thread in full — body and comments.
@@ -92,17 +92,18 @@ duplicate. Then exactly one verdict:
   observed output, the file); the comment must let the filer fix it in one
   edit.
 
-A recommend-approve verdict also names its **class**: one of the five
-graduated classes in § Graduation when every bar line can be cited, else
-`direction`.
+A recommend-approve verdict also names its **class**: `default` for ordinary
+trusted-author work, one of the five legacy evidence classes when its bar is
+cited, or one of the five owner-only classes in § Graduation. Unknown and
+decorated values fail closed.
 
 ## Dispatched mode
 
 Outputs a `## Triage` comment and one label set, both written by
 `fleet-triage-sweep stamp`: `fleet:agent-approved` plus the model label
-(and `fleet:no-plan` for `verification-run`) for a recommend-approve
-verdict in a graduated class whose bar is cited (§ Graduation),
-`fleet:triage-recommend` for everything else. Never
+(and `fleet:no-plan` for `verification-run`) for an exact recommend-approve
+verdict in an allowed class, `fleet:needs-human` for a complete owner-only
+question, and `fleet:triage-recommend` for every other verdict. Never
 `human:approved`, `fleet:queued`, or a label written by hand.
 
 - **Singleton by designation:** runs only on the host carrying the
@@ -116,11 +117,16 @@ verdict in a graduated class whose bar is cited (§ Graduation),
 ## Triage
 
 **Verdict:** recommend-approve | park | recommend-close | insufficient-info
-**Class:** rebless | docs-capture | plan-residual | verification-run | objective-row | direction
+**Class:** default | rebless | docs-capture | plan-residual | verification-run | objective-row | objective-amendment | non-goal-crossing | engine-api-removal | gated-self-config | product-call
 **Objective:** <slug + Done-means row, or "(none — defect-shaped)" or "(none — see verdict)">
 **Suggested model:** opus | sonnet | (n/a)
 **Bar:**
 - <key>: <citation>    (one line per key the class requires; omit the block for direction)
+**Question:** <one sentence ending in ?>
+**Options:**
+- <option 1>
+- <option 2>    (two to four; owner-only classes only)
+**Recommendation:** <one recommendation>
 **Basis:** <2-5 lines: what you verified in the tree, what you searched,
 what the issue serves or duplicates — citations, not vibes>
 ```
@@ -131,16 +137,14 @@ posts the comment, re-reads the issue, applies the label set unless it
 closed or a `fleet:` / `human:` label landed in between, and logs the stamp. A recommend label routes the issue into the
 `fleet-decisions` digest; the human acts with ordinary mechanics
 (`human:approved`, close, `human:owned`, a reply) and removes the label,
-which re-arms the guard for a re-triage. A graduated stamp shows once in
+which re-arms the guard for a re-triage. An approval stamp shows once in
 `fleet-decisions` § "Agent-approved since last digest".
 
-From the operator's shell, invoke it with the cue "triage sweep" or as a
-cron one-shot on the designated host:
-
-```
-cd ~/src/IrredenEngine/.claude/worktrees/pool-0 && \
-  FLEET_TRIAGE=1 fleet-dispatch-wrap pane-0 "$FLEET_MODEL_OPUS" high triage "" live
-```
+The scout arms this lane from `projections/triage.json`; the dispatcher
+launches it automatically at opus/high, hard cap one, only on the host whose
+installed config sets `FLEET_TRIAGE=1`. A skipped or failed launch retains the
+edge for retry. One run handles at most ten oldest-first; any remainder moves
+the projection after those labels land and raises the next edge.
 
 Engine-only until a downstream fleet adds its own `role-triage.md` wrapper;
 the sweep mode needs no wrapper.
@@ -197,15 +201,17 @@ conversation:
 `blocked_by_added` is optional and informational: it records a dependency
 line the session added under § Hard rules; `apply` does not write it.
 `class` and `bar` are required on an entry that stages
-`fleet:agent-approved` (§ Graduation). `labels_at_staging` records the
+`fleet:agent-approved` (§ Graduation). Owner-only entries additionally carry
+`question`, two to four `options`, and `recommendation`. `labels_at_staging` records the
 `fleet:` / `human:` labels the issue already carried when staged, for an
 entry that reaches the sweep through the authority table rather than the
 untriaged list.
 
 Proposed labels draw from a narrow allowlist the tool enforces:
 `human:approved`, `human:no-plan`, `human:owned`, `fleet:agent-approved`
-(a graduated class only, beside its model label), `fleet:no-plan` (a
-graduated `verification-run` only, which must stage it), and one of
+(an allowed class only, beside its model label), `fleet:needs-human` (a
+validated owner-only question only), `fleet:no-plan` (a
+`verification-run` only, which must stage it), and one of
 `fleet:sonnet` / `fleet:opus` / `fleet:fable`. `fleet:queued` and `fleet:task` are absent
 by design. A park verdict whose basis names the open PR or the human
 session that owns the item stages `human:owned`, so the issue leaves the
@@ -231,8 +237,8 @@ Refuses unless both markers are set. Before each write it re-fetches labels
 and skips any issue that gained a `fleet:` / `human:` label since staging
 (beyond the entry's `labels_at_staging`); a `fleet:agent-approved` entry
 whose class or bar fails the judge refuses the whole apply. Applied issues
-append to `~/.fleet/triage/log.jsonl` with their class and a timestamp;
-`fleet-decisions` reads the graduated stamps from it. **Closes stay the
+append to `~/.fleet/triage/log.jsonl` with their exact verdict, class and a timestamp;
+`fleet-decisions` reads the approval stamps from it. **Closes stay the
 human's decision**: a confirmed recommend-close entry (no labels needed)
 is reported with a ready-to-run `gh issue close` line, which the human or
 the session the human answered in runs; it passes the same race guard, so a
@@ -253,12 +259,9 @@ sweep cue carries the drain cues; dispatched triage never runs them.
 
 ## Graduation
 
-Autonomous approval is earned: the human audits verdict quality over a
-window, then authorizes bounded classes. The owner graduated the five
-classes below on 2026-10-17 (#4388). Direction-shaped work (a new
-capability, a public API, a Non-goal crossing, a design choice, an
-objective amendment, fleet self-config) stays recommend-only, and no
-dispatched role ever stamps `human:approved`.
+Approval is the default for an exact `recommend-approve` verdict on a trusted
+author's issue. The closed approval vocabulary is `default` plus the five
+evidence classes below; no dispatched role ever stamps `human:approved`.
 
 | class | the verdict cites, one `**Bar:**` line per key |
 |---|---|
@@ -268,10 +271,17 @@ dispatched role ever stamps `human:approved`.
 | `verification-run` — verification run / parity measurement | `criteria`: runnable; `host`: named; `no_plan`: exactly `fleet:no-plan` |
 | `objective-row` — objective Done-means row | `objective`: the active objective file; `row`: verbatim; `filer`: `architect` or `steward` |
 
+The owner-only vocabulary is exactly `objective-amendment`,
+`non-goal-crossing`, `engine-api-removal`, `gated-self-config`, and
+`product-call`. Each produces `fleet:needs-human`, never an approval label,
+and its `## Triage` comment carries one question sentence, two to four options,
+and one recommendation. The judge validates the whole question before the
+comment is posted, so malformed questions write no state.
+
 `scripts/fleet/fleet_triage_class.py` is the one judge of the verdict
 (exactly `recommend-approve`; a suffixed or extended value never stamps)
 and the bar, and both writers (`fleet-triage-sweep stamp` and `apply`)
-call it before any approval label leaves them. A graduated verdict stamps `fleet:agent-approved`
+call it before any state label leaves them. An allowed verdict stamps `fleet:agent-approved`
 plus the model label, and a `verification-run` also `fleet:no-plan` so
 ingest queues it without a plan; `fleet:agent-approved` is never removed and is the
 audit trail. Every stamp lands once in `fleet-decisions` § "Agent-approved
@@ -280,5 +290,5 @@ since last digest"; the human's veto is ordinary mechanics (close,
 audit list is posted on the follow-up issue; zero vetoes keeps the classes.
 The `fleet-unblock` authority table
 ([`skills/fleet-unblock.md`](skills/fleet-unblock.md)) carries the same
-five rows for the cued sweep, beside its defect-shaped, epic-child and
-human-filed rows.
+approval rows for the cued sweep, beside its defect-shaped, epic-child and
+human-filed rows; the owner-only classes stay questions.

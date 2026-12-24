@@ -1763,6 +1763,31 @@ def fetch_issues_by_label(repo, filter_label, exclude_labels=None,
     return issues
 
 
+def fetch_untriaged(repo):
+    """Trusted open issues carrying no fleet:/human: state label."""
+    raw = _rest_list(repo, "issues", {"state": "open"},
+                     per_page=100, max_pages=10)
+    if raw is None:
+        return None
+    issues = []
+    for issue in _drop_outside_issues(repo, raw):
+        if _is_pull_request(issue):
+            continue
+        labels = sorted(label.get("name", "")
+                        for label in issue.get("labels", []))
+        if any(label.startswith(("fleet:", "human:")) for label in labels):
+            continue
+        issues.append({
+            "number": issue.get("number", 0),
+            "title": issue.get("title", "") or "",
+            "labels": labels,
+            "updatedAt": issue.get("updated_at", "") or "",
+            "createdAt": issue.get("created_at", "") or "",
+        })
+    issues.sort(key=lambda issue: (issue["createdAt"], issue["number"]))
+    return issues
+
+
 def fetch_needs_plan(repo):
     # with_body=True: resolve_needs_plan_blocked_by needs the body to
     # parse a standalone `**Blocked by:**` line; it pops the field after
@@ -2814,6 +2839,8 @@ def refresh_all_details(state):
             jobs.append(("issue", repo_key, issue))
         for issue in repo_state.get("epics", []):
             jobs.append(("issue", repo_key, issue))
+        for issue in repo_state.get("untriaged", []):
+            jobs.append(("issue", repo_key, issue))
 
     pr_refreshed = 0
     diff_refreshed = 0
@@ -2866,7 +2893,8 @@ def refresh_all_details(state):
             i["number"]
             for i in (repo_state.get("needs_plan", [])
                       + repo_state.get("human_approved", [])
-                      + repo_state.get("epics", []))
+                      + repo_state.get("epics", [])
+                      + repo_state.get("untriaged", []))
         }
         gc_issue_caches(repo_key, issue_numbers)
 
@@ -4939,6 +4967,20 @@ def project_feedback_review(_state):
     return [{"kind": "weekly", "marker": marker_text or "cold-start"}]
 
 
+TRIAGE_RUN_CAP = 10
+
+
+def project_triage(state):
+    """Project trusted engine issues awaiting their first triage verdict."""
+    if os.environ.get("FLEET_TRIAGE", "0") != "1":
+        return []
+    return [
+        {"kind": "untriaged", "repo": "engine", "issue": issue["number"],
+         "updatedAt": issue.get("updatedAt", "")}
+        for issue in state.get("repos", {}).get("engine", {}).get("untriaged", [])
+    ]
+
+
 PROJECTORS = {
     "worker": project_worker,
     "sonnet-reviewer": project_sonnet_reviewer,
@@ -4950,6 +4992,7 @@ PROJECTORS = {
     "epic-steward": project_epic_steward,
     "design-answerer": project_design_answerer,
     "feedback-review": project_feedback_review,
+    "triage": project_triage,
 }
 
 # Roles whose wake suppression is evaluated PER SUB-LANE instead of over the
@@ -5345,6 +5388,15 @@ def slice_feedback_review(state):
     return {"triggers": project_feedback_review(state)}
 
 
+def slice_triage(state):
+    issues = []
+    if os.environ.get("FLEET_TRIAGE", "0") == "1":
+        issues = [dict(issue) for issue in
+                  state.get("repos", {}).get("engine", {}).get("untriaged", [])
+                  [:TRIAGE_RUN_CAP]]
+    return {"issues": issues, "triggers": project_triage(state)}
+
+
 SLICERS = {
     "worker": slice_worker,
     "sonnet-reviewer": slice_sonnet_reviewer,
@@ -5356,6 +5408,7 @@ SLICERS = {
     "epic-steward": slice_epic_steward,
     "design-answerer": slice_design_answerer,
     "feedback-review": slice_feedback_review,
+    "triage": slice_triage,
 }
 
 
@@ -6513,7 +6566,7 @@ def _slice_is_empty(field, value):
 # edge, so its single-tick genuine-empty contract is kept.
 HOLD_EMPTY_FIELDS = frozenset({
     "needs_plan", "plan_review", "human_approved", "closed_fleet_queued",
-    "recent_merged_prs", "tasks", "epics", "epic_backrefs",
+    "recent_merged_prs", "tasks", "epics", "epic_backrefs", "untriaged",
 })
 
 
@@ -6559,6 +6612,7 @@ def collect_state():
             ("engine", "needs_plan", lambda: fetch_needs_plan("jakildev/IrredenEngine")),
             ("engine", "plan_review", lambda: fetch_plan_review("jakildev/IrredenEngine")),
             ("engine", "human_approved", lambda: fetch_human_approved("jakildev/IrredenEngine")),
+            ("engine", "untriaged", lambda: fetch_untriaged("jakildev/IrredenEngine")),
             ("engine", "closed_fleet_queued",
              lambda: fetch_closed_fleet_queued("jakildev/IrredenEngine")),
             ("engine", "recent_merged_prs",

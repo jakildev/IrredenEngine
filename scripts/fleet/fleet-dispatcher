@@ -209,11 +209,11 @@ FLEET_UP_RESOLVED_KNOBS=(
     FLEET_CONCURRENCY_WORKER FLEET_CONCURRENCY_OPUS_WORKER
     FLEET_CONCURRENCY_SONNET_AUTHOR FLEET_CONCURRENCY_SONNET_REVIEWER
     FLEET_CONCURRENCY_OPUS_REVIEWER FLEET_CONCURRENCY_MERGER
-    FLEET_CONCURRENCY_FEEDBACK_REVIEW
+    FLEET_CONCURRENCY_FEEDBACK_REVIEW FLEET_CONCURRENCY_TRIAGE
     FLEET_EFFORT
     FLEET_MODEL_FABLE FLEET_MODEL_OPUS FLEET_MODEL_SONNET
     FLEET_MODEL_MERGER FLEET_MODEL_OPUS_REVIEWER FLEET_FABLE_FALLBACK
-    FLEET_MODEL_FEEDBACK_REVIEW FLEET_EFFORT_FEEDBACK_REVIEW
+    FLEET_MODEL_FEEDBACK_REVIEW FLEET_EFFORT_FEEDBACK_REVIEW FLEET_TRIAGE
     FLEET_GH_IDENTITY
     OPUS_MODEL SONNET_MODEL
 )
@@ -239,6 +239,7 @@ _env_smoke_worker="${FLEET_CONCURRENCY_SMOKE_WORKER:-}"
 _env_epic_steward="${FLEET_CONCURRENCY_EPIC_STEWARD:-}"
 _env_design_answerer="${FLEET_CONCURRENCY_DESIGN_ANSWERER:-}"
 _env_feedback_review="${FLEET_CONCURRENCY_FEEDBACK_REVIEW:-}"
+_env_triage="${FLEET_CONCURRENCY_TRIAGE:-}"
 # Same capture-before-source guard for per-role effort (FLEET_EFFORT_<ROLE>),
 # consumed by the ROLE_EFFORT map further down. Caller env wins over conf.
 _env_effort_worker="${FLEET_EFFORT_WORKER:-}"
@@ -278,6 +279,7 @@ _env_cap_mode="${FLEET_CAP_MODE:-}"
 _env_dispatch_roles="${FLEET_DISPATCH_ROLES-__unset__}"
 _env_pinned_only="${FLEET_WORKER_HOST_PINNED_ONLY:-}"
 _env_catchup_on_boot="${FLEET_CATCHUP_ON_BOOT-__unset__}"
+_env_triage_flag="${FLEET_TRIAGE-__unset__}"
 # Preserve explicit environment overrides while exporting config to the adapters.
 declare -A _runtime_env=()
 _runtime_keys=(FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
@@ -321,7 +323,11 @@ fi
 if [[ "$_env_catchup_on_boot" != "__unset__" ]]; then
     FLEET_CATCHUP_ON_BOOT="$_env_catchup_on_boot"
 fi
+if [[ "$_env_triage_flag" != "__unset__" ]]; then
+    FLEET_TRIAGE="$_env_triage_flag"
+fi
 FLEET_CATCHUP_ON_BOOT="${FLEET_CATCHUP_ON_BOOT:-0}"
+FLEET_TRIAGE="${FLEET_TRIAGE:-0}"
 # Exported: fleet_task_class.py reads it on every --pick / resolve call
 # (resolve_worker_class, assign_for_pane), and a conf-sourced value is a
 # plain shell variable until it is.
@@ -333,7 +339,7 @@ export FLEET_WORKER_HOST_PINNED_ONLY
 unset _env_model_fable _env_model_opus _env_model_sonnet \
       _env_model_merger _env_model_opus_reviewer _env_model_epic_steward _env_model_design_answerer _env_model_feedback_review \
       _env_model_fable_fallback _env_fable_cap _env_dispatch_roles _env_pinned_only \
-      _env_catchup_on_boot
+      _env_catchup_on_boot _env_triage_flag
 # Unified worker cap (P2). FLEET_CONCURRENCY_WORKER wins (env > conf); when
 # it's unset, sum the deprecated per-lane caps if an operator set either
 # (so a pre-P2 conf with OPUS_WORKER=2 + SONNET_AUTHOR=2 keeps a cap of 4);
@@ -358,12 +364,13 @@ declare -A ROLE_CONCURRENCY=(
     ["epic-steward"]="${_env_epic_steward:-${FLEET_CONCURRENCY_EPIC_STEWARD:-1}}"
     ["design-answerer"]="${_env_design_answerer:-${FLEET_CONCURRENCY_DESIGN_ANSWERER:-1}}"
     ["feedback-review"]="${_env_feedback_review:-${FLEET_CONCURRENCY_FEEDBACK_REVIEW:-1}}"
+    ["triage"]="${_env_triage:-${FLEET_CONCURRENCY_TRIAGE:-1}}"
     ["platform-catchup"]="1"
 )
 unset _env_worker _worker_cap _dep_opus _dep_sonnet \
       _env_opus_worker _env_sonnet_author _env_sonnet_reviewer \
       _env_opus_reviewer _env_queue_manager _env_merger _env_smoke_worker \
-      _env_epic_steward _env_design_answerer _env_feedback_review
+      _env_epic_steward _env_design_answerer _env_feedback_review _env_triage
 # How a per-role cap binds. `elastic` (default): the cap is a reservation —
 # every launch holds back one free pane for each OTHER role with a standing
 # trigger and headroom under its own cap, and a role at its cap may take
@@ -393,6 +400,7 @@ declare -A HARD_CAP_ROLES=(
     ["merger"]=1
     ["design-answerer"]=1
     ["feedback-review"]=1
+    ["triage"]=1
     ["platform-catchup"]=1
 )
 
@@ -690,7 +698,7 @@ fi
 # broke elsewhere: it failed for the worker because that role doc mandates a
 # multi-minute queue walk before a legitimate decline. A role with no such walk
 # still exits fast when idle and runs long when busy.
-NO_CLAIM_FABRIC_ROLES="${FLEET_DISPATCHER_NO_CLAIM_FABRIC_ROLES:-merger feedback-review platform-catchup}"
+NO_CLAIM_FABRIC_ROLES="${FLEET_DISPATCHER_NO_CLAIM_FABRIC_ROLES:-merger feedback-review triage platform-catchup}"
 EMPTY_EXIT_SECONDS="${FLEET_DISPATCHER_EMPTY_EXIT_SECONDS:-60}"
 EMPTY_STREAK_CAP="${FLEET_DISPATCHER_EMPTY_STREAK_CAP:-3}"
 EMPTY_STREAK_DIR="$STATE_DIR/empty-streak"
@@ -798,6 +806,9 @@ fi
 if [[ "${FLEET_FEEDBACK_REVIEW:-0}" == "1" ]]; then
     DISPATCHED_ROLES+=("feedback-review")
 fi
+if [[ "$FLEET_TRIAGE" == "1" ]]; then
+    DISPATCHED_ROLES+=("triage")
+fi
 if [[ "$FLEET_CATCHUP_ON_BOOT" == "1" ]]; then
     DISPATCHED_ROLES+=("platform-catchup")
 fi
@@ -813,11 +824,19 @@ fi
 # `roles=none` on every `config:` line rather than failing the boot. A cap
 # of 0 means UNCAPPED (dispatch_role), so this list — not a zero cap — is
 # how a lane is switched off.
-ALL_DISPATCHABLE_ROLES=(merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer feedback-review platform-catchup)
+ALL_DISPATCHABLE_ROLES=(merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer feedback-review triage platform-catchup)
 if [[ -n "${FLEET_DISPATCH_ROLES:-}" ]]; then
     _wanted=" ${FLEET_DISPATCH_ROLES//,/ } "
     _kept=()
     for _r in "${ALL_DISPATCHABLE_ROLES[@]}"; do
+        if [[ "$_r" == "triage" && "$FLEET_TRIAGE" != "1" ]]; then
+            if [[ "$_wanted" == *" triage "* ]]; then
+                printf '[%s dispatcher] triage requires FLEET_TRIAGE=1 on the designated host; dropped\n' \
+                    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >&2
+                _wanted="${_wanted// triage / }"
+            fi
+            continue
+        fi
         if [[ "$_wanted" == *" $_r "* ]]; then
             _kept+=("$_r")
             _wanted="${_wanted// $_r / }"
@@ -877,6 +896,7 @@ declare -A ROLE_MODEL=(
     ["epic-steward"]="${FLEET_MODEL_EPIC_STEWARD:-$OPUS_MODEL}"
     ["design-answerer"]="${FLEET_MODEL_DESIGN_ANSWERER:-$FABLE_MODEL}"
     ["feedback-review"]="${FLEET_MODEL_FEEDBACK_REVIEW:-$OPUS_MODEL}"
+    ["triage"]="$OPUS_MODEL"
     ["platform-catchup"]="$OPUS_MODEL"
 )
 # The worker lane resolves a per-task class from its projection slice,
@@ -905,6 +925,7 @@ declare -A ROLE_EFFORT=(
     ["epic-steward"]="${_env_effort_epic_steward:-${FLEET_EFFORT_EPIC_STEWARD:-${FLEET_EFFORT:-xhigh}}}"
     ["design-answerer"]="${_env_effort_design_answerer:-${FLEET_EFFORT_DESIGN_ANSWERER:-${FLEET_EFFORT:-xhigh}}}"
     ["feedback-review"]="${_env_effort_feedback_review:-${FLEET_EFFORT_FEEDBACK_REVIEW:-${FLEET_EFFORT:-xhigh}}}"
+    ["triage"]="high"
     ["platform-catchup"]="high"
 )
 unset _env_effort_worker _env_effort_opus_worker _env_effort_sonnet_author \
@@ -1039,7 +1060,7 @@ log() {
 # --print-config.
 describe_config() {
     local role caps=""
-    for role in worker sonnet-reviewer opus-reviewer merger smoke-worker epic-steward design-answerer feedback-review platform-catchup queue-manager; do
+    for role in worker sonnet-reviewer opus-reviewer merger smoke-worker epic-steward design-answerer feedback-review triage platform-catchup queue-manager; do
         caps+=" $role=${ROLE_CONCURRENCY[$role]}"
     done
     local roles="${DISPATCHED_ROLES[*]:-}"
@@ -4555,7 +4576,7 @@ dispatch_role() {
         local launch_note=""
         if [[ -n "$DISPATCH_CLASS" ]]; then
             launch_note="class=$DISPATCH_CLASS effort=$DISPATCH_EFFORT"
-        elif [[ "$role" == "platform-catchup" ]]; then
+        elif [[ "$role" == "platform-catchup" || "$role" == "triage" ]]; then
             launch_note="class=$(dispatch_class_key "$role") effort=${ROLE_EFFORT[$role]}"
         fi
         if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_STAMP" ]]; then

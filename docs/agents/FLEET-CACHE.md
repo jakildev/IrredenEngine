@@ -12,7 +12,7 @@ of running its own `gh` / `git` list queries.
 | `projections/<role>.json` | scout | the named role | pre-filtered per-role slice, ~5 KB; prefer it over `state.json` |
 | `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail, with what an outside account wrote withheld ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)); refreshed when the list's `updatedAt` advances or the file predates the screen |
 | `diffs/<repo>/<N>-<sha>.diff` | scout | `fleet-pr diff` | raw diff keyed by head SHA; old SHAs GC'd |
-| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues, screened the same way; resilience only |
+| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved / untriaged issues, screened the same way; resilience only |
 | `repos.json` | `fleet-up` | reviewer / merger | `{"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}` |
 | `triggers/<role>` | scout | `fleet-babysit` | touched when the role's projection changed |
 | `seen-hashes/<role>` | scout | scout, `fleet-debug triggers` | last-projection fingerprint: a bare 16-hex hash, or `{"fmt":2,"kinds":{…}}` for `PER_KIND_TRIGGER_ROLES` (`worker`); an unparseable file reads as all-new and fires once |
@@ -56,6 +56,7 @@ section grows a field — that is the omission this table exists to close.
 | `needs_plan` | `number, title, labels, updatedAt, blocked` | `fleet:needs-plan` open issues, one REST page (100) |
 | `plan_review` | `number, title, labels, updatedAt` | `fleet:plan-review` open issues, one REST page (100) |
 | `human_approved` | `number, title, labels, updatedAt, blocked` | `human:approved` + `fleet:agent-approved` open issues, deduped; up to 300 each (600 combined) |
+| `untriaged` | `number, title, labels, updatedAt, createdAt` | trusted-author engine issues carrying no `fleet:` / `human:` state label, oldest first, from up to 10 REST pages; outside or unreadable authors are absent |
 | `closed_fleet_queued` | `number` | closed `fleet:queued` issues, newest 100 |
 | `recent_merged_prs` | `number, title, headRefName, baseRefName, mergedAt` | newest 30 merges by `mergedAt` (any PR number), from up to 3 newest-updated closed pages; a cap hit writes `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-recent-merged-<owner>-<repo>` while it holds |
 | `merged_refs` | `issue, pr, mergedAt`, and `baseRefName` when it is not `master` | one row per (open issue, merged PR whose body says `Refs` and not `Closes`), newest merge first, 64 rows per repo across all issues; no `fleet:epic` issue. Built from the `recent_merged_prs` pages and the `epic_backrefs` scan, and carried forward until a complete scan shows the issue closed; either read failing leaves the section as it was. Past the cap the oldest rows go and `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-merged-refs-<owner>-<repo>` is written while it holds |
@@ -95,6 +96,7 @@ the mirrored wording. Stays direct: all writes, `gh pr diff --name-only`,
 | opus-reviewer | `flagged_prs` (`fleet:needs-opus-recheck`), `plan_review` (both repos; targets with a live `fleet:reviewing-*` claim excluded) |
 | smoke-worker | `smoke_pending_prs` (engine + game, tagged with `repo`, engine first; host-agnostic — the dispatcher applies the host) |
 | merger | `prs` (engine + game, approved or non-MERGEABLE, tagged with `repo`), `merger_candidates` (the PRs tier-0 can name as `merge:` targets, with `signal`) |
+| triage | `issues` (trusted-author engine issues with no state label, oldest first), `triggers` (the stable wake records); served only where `FLEET_TRIAGE=1` |
 
 For the target-bound lanes the slice is the dispatcher's input
 ([`FLEET.md § Who takes the claim`](FLEET.md)); the epic steward and

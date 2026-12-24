@@ -1918,8 +1918,8 @@ assert_contains "$out" "game issue #401" "game's issue is read from its own arti
 
 mkdir -p "$TMP/fleet-home/triage"
 cat > "$TMP/fleet-home/triage/log.jsonl" << 'EOF'
-{"repo":"jakildev/IrredenEngine","issue":203,"labels":["fleet:agent-approved","fleet:sonnet"],"ts":"2026-10-17T00:00:00Z","mode":"stamp","class":"rebless"}
-{"repo":"jakildev/IrredenEngine","issue":999,"labels":["fleet:agent-approved","fleet:opus"],"ts":"2026-10-17T00:01:00Z","mode":"apply","class":"docs-capture"}
+{"repo":"jakildev/IrredenEngine","issue":203,"labels":["fleet:agent-approved","fleet:sonnet"],"ts":"2026-10-17T00:00:00Z","mode":"stamp","class":"default","verdict":"recommend-approve"}
+{"repo":"jakildev/IrredenEngine","issue":999,"labels":["fleet:agent-approved","fleet:opus"],"ts":"2026-10-17T00:01:00Z","mode":"apply","class":"docs-capture","verdict":"recommend-approve"}
 {"repo":"jakildev/IrredenEngine","issue":204,"labels":["human:approved","fleet:sonnet"],"ts":"2026-10-17T00:02:00Z","mode":"apply"}
 {"repo":"jakildev/IrredenEngine","issue":205,"labels":["fleet:agent-approved","fleet:sonnet"]}
 {"repo":"jakildev/irreden","issue":7,"labels":["fleet:agent-approved","fleet:sonnet"],"ts":"2026-10-17T00:03:00Z","mode":"stamp","class":"rebless"}
@@ -1929,8 +1929,8 @@ status=$(run_decisions --repo=engine)
 out=$(cat "$TMP/out.txt")
 assert_eq "$status" "0" "digest with agent-approved stamps exits 0"
 assert_contains "$out" "## Agent-approved since last digest (2)" "every unseen graduated stamp in scope renders"
-assert_contains "$out" "engine issue #203  idea: untriaged thing  [rebless via stamp, 2026-10-17T00:00:00Z]" \
-    "a stamp names its issue, class, mode and time"
+assert_contains "$out" "engine issue #203  idea: untriaged thing  [recommend-approve · default via stamp, 2026-10-17T00:00:00Z]" \
+    "a default stamp names its issue, verdict, class, mode and time"
 assert_contains "$out" "engine issue #999  (not open)" "a stamp on an issue no longer open still renders"
 section=$(printf '%s\n' "$out" | awk '/^## Agent-approved since last digest/{p=1; next} /^## /{p=0} p')
 assert_absent  "$section" "#204" "a human:approved apply line is not an agent-approved stamp"

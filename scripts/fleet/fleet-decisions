@@ -883,8 +883,8 @@ def mark_seen(marker_path, advanced, rendered):
             print(f"      warn: could not advance the seen marker ({e}); these render again")
 
 
-# Graduated triage stamps (triage-protocol.md § Graduation). A line without a
-# timestamp predates the graduation writer and never renders.
+# Agent-approved triage stamps. A line without a timestamp predates the audit
+# writer and never renders.
 stamps_marker = os.path.join(triage_dir, ".decisions-seen")
 stamp_rows, stamps_advanced = read_unseen(os.path.join(triage_dir, "log.jsonl"), stamps_marker)
 stamps = [(entry["ts"], repo, entry) for repo, entry in stamp_rows
@@ -1037,7 +1037,8 @@ if stamps:
         number = entry.get("issue")
         title = titles.get((repo, number), "(not open)")
         print(f"  {repo} issue #{number}  {title}  "
-              f"[{entry.get('class') or '?'} via {entry.get('mode') or 'apply'}, {ts}]")
+              f"[{entry.get('verdict') or '?'} · {entry.get('class') or '?'} "
+              f"via {entry.get('mode') or 'apply'}, {ts}]")
 mark_seen(stamps_marker, stamps_advanced, stamps)
 
 if auto_closed:

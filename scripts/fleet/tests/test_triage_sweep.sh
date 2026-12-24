@@ -89,6 +89,30 @@ for arg in "$@"; do
     prev="$arg"
 done
 case "$1 $2 $repo" in
+    "api repos/jakildev/IrredenEngine/issues?state=open&per_page=100 ")
+        python3 - "$fixtures/issues.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1], encoding="utf-8"))
+for row in rows:
+    author = row.get("author") or {}
+    login = author.get("login", "")
+    row["user"] = {"login": login, "type": "Bot" if author.get("is_bot") else "User"}
+    row["author_association"] = "OWNER" if login == "jakildev" else "COLLABORATOR" if login == "trusted-member" else "NONE"
+print(json.dumps(rows))
+PY
+        ;;
+    api\ repos/jakildev/IrredenEngine/issues/[0-9]*\ )
+        number="${2##*/}"
+        python3 - "$fixtures/view-$number.json" <<'PY'
+import json, sys
+row = json.load(open(sys.argv[1], encoding="utf-8"))
+author = row.get("author") or {}
+login = author.get("login", "")
+print(json.dumps({"number": row.get("number"),
+                  "user": {"login": login, "type": "Bot" if author.get("is_bot") else "User"},
+                  "author_association": "OWNER" if login == "jakildev" else "COLLABORATOR" if login == "trusted-member" else "NONE"}))
+PY
+        ;;
     "issue list jakildev/IrredenEngine") cat "$fixtures/issues.json" ;;
     "issue edit jakildev/IrredenEngine") echo "$*" >> "$fixtures/gh-writes.log" ;;
     "issue close jakildev/IrredenEngine")
@@ -753,6 +777,67 @@ err=$(cat "$TMP/err.txt")
 assert_eq "$status" "1" "stamp without --comment-file is refused"
 assert_contains "$err" "--comment-file" "refusal names the missing flag"
 
+# --- default approval and owner-only questions ------------------------------
+
+echo '{"state": "OPEN", "author": {"login": "trusted-member", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-324.json"
+cat > "$TMP/triage-default.md" << 'EOF'
+## Triage
+
+**Verdict:** recommend-approve
+**Class:** default
+**Objective:** (none — defect-shaped)
+**Suggested model:** opus
+**Basis:** The trusted author supplied a scoped, verifiable defect.
+EOF
+cat > "$TMP/triage-owner-question.md" << 'EOF'
+## Triage
+
+**Verdict:** recommend-approve
+**Class:** product-call
+**Objective:** roadmap
+**Suggested model:** opus
+**Question:** Should this capability become part of the product?
+**Options:**
+- Keep the capability private.
+- Add it to the product.
+- Defer the choice.
+**Recommendation:** Keep it private until a caller is approved.
+**Basis:** The requested behavior is a product choice.
+EOF
+
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+status=$(run_sweep stamp --repo engine 324 --comment-file "$TMP/triage-default.md")
+assert_eq "$status" "0" "a REST-settled collaborator reaches default approval"
+assert_contains "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" \
+    "default approval stamps fleet:agent-approved"
+assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"verdict":"recommend-approve"' \
+    "the audit line records the exact verdict"
+assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"class":"default"' \
+    "the audit line records the default class"
+
+for owner_class in objective-amendment non-goal-crossing engine-api-removal gated-self-config product-call; do
+    sed "s/\*\*Class:\*\* product-call/**Class:** $owner_class/" \
+        "$TMP/triage-owner-question.md" > "$TMP/triage-owner-$owner_class.md"
+    : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+    status=$(run_sweep stamp --repo engine 306 \
+        --comment-file "$TMP/triage-owner-$owner_class.md")
+    assert_eq "$status" "0" "$owner_class: a complete owner-only question stamps"
+    assert_contains "$(cat "$TMP/gh-writes.log")" "--add-label fleet:needs-human" \
+        "$owner_class: the owner-only class writes only the question label"
+    assert_absent "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" \
+        "$owner_class: the owner-only class never approves"
+done
+
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+sed '/^- Defer the choice\./d;/^- Add it to the product\./d' \
+    "$TMP/triage-owner-question.md" > "$TMP/triage-owner-malformed.md"
+status=$(run_sweep stamp --repo engine 306 --comment-file "$TMP/triage-owner-malformed.md")
+assert_eq "$status" "1" "a malformed owner-only question is refused"
+assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" \
+    "a malformed question writes no label"
+assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" \
+    "a malformed question posts no comment"
+
 # --- arg handling -----------------------------------------------------------
 
 status=$(run_sweep list)
@@ -802,7 +887,7 @@ assert_eq "$status" "0" "list with outside issues exits 0"
 assert_contains "$out" "2 untriaged issue(s)" "only the owner's and the bot's issues are counted"
 assert_contains "$out" "#301" "the owner's issue is listed"
 assert_contains "$out" "#322" "a fleet bot's issue is listed"
-assert_contains "$out" "not listed, 2 opened by neither the owner nor a bot: #320 #321" \
+assert_contains "$out" "not listed, 2 opened by an outside or unreadable author: #320 #321" \
     "the outside issues are named by number"
 assert_absent "$out" "OUTSIDE_TITLE" "an outside account's title is never printed"
 assert_absent "$out" "UNSIGNED_TITLE" "an issue with no readable author is not listed"
@@ -820,7 +905,7 @@ for n in 320 321; do
     status=$(run_sweep stamp --repo engine "$n" --comment-file "$TMP/triage-rebless.md")
     out=$(cat "$TMP/out.txt")
     assert_eq "$status" "1" "stamp on #$n (not the owner's) exits 1"
-    assert_contains "$out" "refused   #$n: not opened by the repository's owner or a fleet bot" \
+    assert_contains "$out" "refused   #$n: author is outside or unreadable" \
         "the refusal for #$n names why"
     assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "a refused stamp on #$n writes no label"
     assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "a refused stamp on #$n posts no comment"
@@ -849,9 +934,9 @@ EOF
 status=$(run_sweep apply --repo engine "$TMP/outside-apply.json")
 out=$(cat "$TMP/out.txt")
 writes=$(cat "$TMP/gh-writes.log")
-assert_contains "$out" "#320: not opened by the repository's owner or a fleet bot" \
+assert_contains "$out" "#320: author is outside or unreadable" \
     "apply skips an outside account's issue and says why"
-assert_contains "$out" "#321: not opened by the repository's owner or a fleet bot" \
+assert_contains "$out" "#321: author is outside or unreadable" \
     "apply skips an issue with no readable author"
 assert_contains "$writes" "issue edit 301" "apply still labels the owner's issue"
 assert_absent "$writes" "issue edit 320" "apply writes no label on an outside account's issue"

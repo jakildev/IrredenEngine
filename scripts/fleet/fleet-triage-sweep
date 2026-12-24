@@ -17,13 +17,12 @@
 #          live-state guard).
 #   stamp  the dispatched role's writing path: posts a `## Triage` comment
 #          and the label set its verdict earns — fleet:agent-approved plus
-#          the model label (and fleet:no-plan for verification-run) for a
-#          graduated class with its bar cited, fleet:triage-recommend for
-#          everything else.
+#          the model label for ordinary trusted-author work, or
+#          fleet:needs-human for a complete owner-only question.
 #
-# All three act only on an issue the repository's owner or a bot opened.
-# `list` names the rest by number, `stamp` refuses one and `apply` skips it:
-# an outside account can rewrite its issue after any verdict.
+# All three act only on an issue a trusted author opened. The REST association
+# settles owners, members, collaborators and bots; unreadable and outside
+# authors fail closed because either can rewrite an issue after a verdict.
 #
 # Usage:
 #   fleet-triage-sweep list --repo engine
@@ -48,15 +47,26 @@ unset _sweep_self
 FLEET_HOME="${FLEET_HOME:-$HOME/.fleet}"
 TRIAGE_DIR="$FLEET_HOME/triage"
 
-# append_triage_log <mode> <issue> <label-json> <class> — one audit line per
-# label write; fleet-decisions reads the graduated stamps from it.
+# append_triage_log <mode> <issue> <label-json> <class> <verdict> — one audit
+# line per label write; fleet-decisions reads approval stamps from it.
 append_triage_log() {
-    local mode="$1" issue="$2" label_json="$3" class_name="$4" class_field=""
-    [[ -n "$class_name" ]] && class_field=",\"class\":\"$class_name\""
+    local mode="$1" issue="$2" label_json="$3" class_name="$4" verdict="$5"
     mkdir -p "$TRIAGE_DIR"
-    printf '{"repo":"%s","issue":%s,"labels":%s,"ts":"%s","mode":"%s"%s}\n' \
-        "$REPO" "$issue" "$label_json" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mode" "$class_field" \
-        >> "$TRIAGE_DIR/log.jsonl"
+    python3 - "$TRIAGE_DIR/log.jsonl" "$REPO" "$issue" "$label_json" \
+        "$mode" "$class_name" "$verdict" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" << 'PYEOF'
+import json
+import sys
+
+path, repo, issue, labels, mode, class_name, verdict, stamp = sys.argv[1:]
+entry = {"repo": repo, "issue": int(issue), "labels": json.loads(labels),
+         "ts": stamp, "mode": mode}
+if class_name:
+    entry["class"] = class_name
+if verdict:
+    entry["verdict"] = verdict
+with open(path, "a", encoding="utf-8") as audit:
+    audit.write(json.dumps(entry, separators=(", ", ":")) + "\n")
+PYEOF
 }
 
 REPO=""
@@ -119,15 +129,20 @@ if [[ "$SUBCMD" == "list" ]]; then
     [[ -z "$POSITIONAL" ]] || usage
 
     issues_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep.XXXXXX")
-    trap 'rm -f "$issues_f"' EXIT
+    trust_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-trust.XXXXXX")
+    trap 'rm -f "$issues_f" "$trust_f"' EXIT
 
     if ! gh issue list --repo "$REPO" --state open \
             --json number,title,labels,url,createdAt,author --limit 200 > "$issues_f" 2>/dev/null; then
         echo "fleet-triage-sweep: could not list issues for $REPO" >&2
         exit 1
     fi
+    if ! gh api "repos/$REPO/issues?state=open&per_page=100" --paginate --slurp > "$trust_f" 2>/dev/null; then
+        echo "fleet-triage-sweep: could not settle issue authors for $REPO" >&2
+        exit 1
+    fi
 
-    PYTHONIOENCODING=utf-8 python3 - "$issues_f" "$TRIAGE_DIR" "$REPO" "$AS_JSON" << 'PYEOF'
+    PYTHONIOENCODING=utf-8 python3 - "$issues_f" "$trust_f" "$TRIAGE_DIR" "$REPO" "$AS_JSON" << 'PYEOF'
 import json
 import os
 import sys
@@ -135,10 +150,14 @@ import sys
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_trust  # noqa: E402
 
-issues_path, triage_dir, repo, as_json = sys.argv[1:5]
+issues_path, trust_path, triage_dir, repo, as_json = sys.argv[1:6]
 
 with open(issues_path, encoding="utf-8") as f:
     issues = json.load(f)
+with open(trust_path, encoding="utf-8") as f:
+    trust_rows = json.load(f)
+if trust_rows and isinstance(trust_rows[0], list):
+    trust_rows = [row for page in trust_rows for row in page]
 
 
 def untriaged(issue):
@@ -169,11 +188,13 @@ if os.path.isdir(triage_dir):
             if number is not None:
                 prior[number] = (entry.get("verdict", "?"), stamp)
 
-# An issue the owner or a fleet bot did not open is never triaged: its author
-# can rewrite it after any verdict. A human reads it on GitHub.
 candidates = [i for i in issues if untriaged(i)]
+unvouched = fleet_trust.unvouched_rows(
+    candidates, repo, lambda _path: trust_rows, fleet_trust.OPEN_ISSUES)
+unvouched.update({i["number"]: None for i in candidates
+                  if not isinstance(i.get("author"), dict)})
 rows = sorted(
-    (i for i in candidates if fleet_trust.author_trusted(i.get("author"), repo) is True),
+    (i for i in candidates if i["number"] not in unvouched),
     key=lambda i: (i.get("createdAt", ""), i["number"]),
 )
 outside = sorted(i["number"] for i in candidates if i not in rows)
@@ -194,7 +215,7 @@ if as_json == "1":
 
 print(f"fleet-triage-sweep: {len(rows)} untriaged issue(s) in {repo}")
 if outside:
-    print(f"  not listed, {len(outside)} opened by neither the owner nor a bot: "
+    print(f"  not listed, {len(outside)} opened by an outside or unreadable author: "
           + " ".join(f"#{n}" for n in outside)
           + " — read on GitHub; to take one up, open an issue of your own")
 if not rows:
@@ -221,10 +242,9 @@ fi
 
 # --- stamp ------------------------------------------------------------------
 # The dispatched role's only writing path. The `## Triage` comment decides
-# the label set through fleet_triage_class: a graduated class with its bar
-# cited stamps fleet:agent-approved plus the model label, everything else
-# recommends. The role's idempotency guard is enforced here, where the
-# write happens.
+# the label set through fleet_triage_class: an allowed class stamps approval,
+# an owner-only class asks its complete question, and everything else
+# recommends. The role's idempotency guard is enforced where the write happens.
 
 if [[ "$SUBCMD" == "stamp" ]]; then
     ISSUE="$POSITIONAL"
@@ -237,14 +257,19 @@ if [[ "$SUBCMD" == "stamp" ]]; then
         exit 1
     fi
     view_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-view.XXXXXX")
+    trust_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-trust.XXXXXX")
     plan_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-stamp.XXXXXX")
-    trap 'rm -f "$view_f" "$plan_f"' EXIT
+    trap 'rm -f "$view_f" "$trust_f" "$plan_f"' EXIT
     if ! gh issue view "$ISSUE" --repo "$REPO" --json state,labels,comments,author > "$view_f" 2>/dev/null; then
         echo "fleet-triage-sweep stamp: could not read #$ISSUE in $REPO" >&2
         exit 1
     fi
+    if ! gh api "repos/$REPO/issues/$ISSUE" > "$trust_f" 2>/dev/null; then
+        echo "fleet-triage-sweep stamp: could not settle the author of #$ISSUE in $REPO" >&2
+        exit 1
+    fi
     rc=0
-    PYTHONIOENCODING=utf-8 python3 - "$COMMENT_FILE" "$view_f" "$plan_f" "$ISSUE" "$REPO" << 'PYEOF' || rc=$?
+    PYTHONIOENCODING=utf-8 python3 - "$COMMENT_FILE" "$view_f" "$trust_f" "$plan_f" "$ISSUE" "$REPO" << 'PYEOF' || rc=$?
 import json
 import os
 import sys
@@ -253,11 +278,13 @@ sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_triage_class as triage_class  # noqa: E402
 import fleet_trust  # noqa: E402
 
-comment_path, view_path, plan_path, issue, repo = sys.argv[1:6]
+comment_path, view_path, trust_path, plan_path, issue, repo = sys.argv[1:7]
 with open(comment_path, encoding="utf-8") as f:
     text = f.read()
 with open(view_path, encoding="utf-8") as f:
     view = json.load(f)
+with open(trust_path, encoding="utf-8") as f:
+    trust = json.load(f)
 for key in ("labels", "comments"):
     if not isinstance(view.get(key), list):
         print(f"  refused   #{issue}: the live view carries no {key[:-1]} list to guard on")
@@ -278,8 +305,8 @@ if any(triage_class.has_triage_heading(c.get("body"))
        for c in fleet_trust.insider_rows(view["comments"])):
     print(f"  skipped   #{issue}: already has a `## Triage` comment")
     sys.exit(3)
-if fleet_trust.author_trusted(view.get("author"), repo) is not True:
-    print(f"  refused   #{issue}: not opened by the repository's owner or a fleet bot; a stamp would approve text its author can rewrite")
+if not fleet_trust.item_trusted(view, repo, lambda: trust):
+    print(f"  refused   #{issue}: author is outside or unreadable; a stamp would act on text its author can rewrite")
     sys.exit(2)
 if not triage_class.has_triage_heading(text):
     print(f"  refused   #{issue}: the comment file has no `## Triage` heading")
@@ -287,9 +314,13 @@ if not triage_class.has_triage_heading(text):
 
 fields = triage_class.parse_triage_comment(text)
 labels, reason = triage_class.decide(fields)
+if not labels:
+    print(f"  refused   #{issue}: {reason}")
+    sys.exit(2)
 with open(plan_path, "w", encoding="utf-8") as f:
-    json.dump({"labels": labels, "class": fields.get("class", "")}, f)
-verb = "stamp" if triage_class.AGENT_APPROVED in labels else "recommend"
+    json.dump({"labels": labels, "class": fields.get("class", ""),
+               "verdict": fields.get("verdict", "")}, f)
+verb = "stamp" if triage_class.AGENT_APPROVED in labels else "question" if triage_class.NEEDS_HUMAN in labels else "recommend"
 print(f"  {verb:<9} #{issue}: {' '.join(labels)} ({reason})")
 PYEOF
     if [[ $rc -eq 3 ]]; then
@@ -298,12 +329,12 @@ PYEOF
         echo "fleet-triage-sweep stamp: refusing" >&2
         exit 1
     fi
-    IFS=$'\t' read -r labels label_json class_name < <(python3 -c '
+    IFS=$'\t' read -r labels label_json class_name verdict < <(python3 -c '
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     plan = json.load(f)
 flags = " ".join("--add-label %s" % label for label in plan["labels"])
-print("%s\t%s\t%s" % (flags, json.dumps(plan["labels"]), plan["class"]))
+print("%s\t%s\t%s\t%s" % (flags, json.dumps(plan["labels"]), plan["class"], plan["verdict"]))
 ' "$plan_f" | tr -d '\r')
     if [[ $DRY_RUN -eq 1 ]]; then
         echo "  would run: gh issue comment $ISSUE --repo $REPO --body-file $COMMENT_FILE"
@@ -354,7 +385,7 @@ PYEOF
     fi
     # shellcheck disable=SC2086 # $labels is a pre-built, allowlisted flag string
     gh issue edit "$ISSUE" --repo "$REPO" $labels > /dev/null
-    append_triage_log stamp "$ISSUE" "$label_json" "$class_name"
+    append_triage_log stamp "$ISSUE" "$label_json" "$class_name" "$verdict"
     exit 0
 fi
 
@@ -416,18 +447,23 @@ PYEOF
 # acted on by a human or by ingest — leave it alone rather than stacking a
 # stale verdict's labels on top.
 live_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-live.XXXXXX")
+trust_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-trust.XXXXXX")
 plan_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-plan.XXXXXX")
 close_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-close.XXXXXX")
-trap 'rm -f "$live_f" "$plan_f" "$close_f"' EXIT
+trap 'rm -f "$live_f" "$trust_f" "$plan_f" "$close_f"' EXIT
 
 if ! gh issue list --repo "$REPO" --state open \
         --json number,labels,author --limit 200 > "$live_f" 2>/dev/null; then
     echo "fleet-triage-sweep apply: could not re-fetch live labels for $REPO" >&2
     exit 1
 fi
+if ! gh api "repos/$REPO/issues?state=open&per_page=100" --paginate --slurp > "$trust_f" 2>/dev/null; then
+    echo "fleet-triage-sweep apply: could not settle issue authors for $REPO" >&2
+    exit 1
+fi
 
 rc=0
-PYTHONIOENCODING=utf-8 python3 - "$STAGING_FILE" "$live_f" "$plan_f" "$close_f" "$REPO" << 'PYEOF' || rc=$?
+PYTHONIOENCODING=utf-8 python3 - "$STAGING_FILE" "$live_f" "$trust_f" "$plan_f" "$close_f" "$REPO" << 'PYEOF' || rc=$?
 import json
 import os
 import sys
@@ -436,7 +472,7 @@ sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_triage_class as triage_class  # noqa: E402
 import fleet_trust  # noqa: E402
 
-staged_path, live_path, plan_path, close_path, repo = sys.argv[1:6]
+staged_path, live_path, trust_path, plan_path, close_path, repo = sys.argv[1:7]
 
 # Deliberately narrow. fleet:queued / fleet:task / verdict labels are
 # scout- and ingest-owned; pre-applying them is the anti-pattern
@@ -449,19 +485,26 @@ ALLOWED = {
     "human:no-plan",
     "human:owned",
     triage_class.AGENT_APPROVED,
+    triage_class.NEEDS_HUMAN,
 } | MODEL_LABELS | CLASS_LABELS
 
 with open(staged_path, encoding="utf-8") as f:
     staged = json.load(f)
 with open(live_path, encoding="utf-8") as f:
     live = json.load(f)
+with open(trust_path, encoding="utf-8") as f:
+    trust_rows = json.load(f)
+if trust_rows and isinstance(trust_rows[0], list):
+    trust_rows = [row for page in trust_rows for row in page]
 
 live_labels = {
     i["number"]: [label["name"] for label in i.get("labels", [])]
     for i in live
 }
-outside = {i["number"] for i in live
-           if fleet_trust.author_trusted(i.get("author"), repo) is not True}
+outside = set(fleet_trust.unvouched_rows(
+    live, repo, lambda _path: trust_rows, fleet_trust.OPEN_ISSUES))
+outside.update(i["number"] for i in live
+               if not isinstance(i.get("author"), dict))
 
 plan = []
 closes = []
@@ -498,13 +541,19 @@ for entry in staged.get("entries", []):
         owed = set(triage_class.CLASS_LABELS.get(entry.get("class"), ()))
     else:
         owed = set()
+    if triage_class.NEEDS_HUMAN in labels:
+        fields = dict(entry)
+        ok, reason = triage_class.check_owner_question(fields)
+        if entry.get("class") not in triage_class.OWNER_ONLY or not ok:
+            rejected.append((number, reason if not ok else "needs-human requires an owner-only class"))
+            continue
     stray, missing = (CLASS_LABELS & set(labels)) - owed, owed - set(labels)
     if stray:
-        rejected.append((number, f"{', '.join(sorted(stray))} rides only a graduated "
+        rejected.append((number, f"{', '.join(sorted(stray))} rides only an approval "
                          "stamp of the class that writes it"))
         continue
     if missing:
-        rejected.append((number, f"a graduated {entry.get('class')} stamp also writes "
+        rejected.append((number, f"an approved {entry.get('class')} stamp also writes "
                          f"{', '.join(sorted(missing))}"))
         continue
 
@@ -512,7 +561,7 @@ for entry in staged.get("entries", []):
         skipped.append((number, "no longer open (or not found)"))
         continue
     if number in outside:
-        skipped.append((number, "not opened by the repository's owner or a fleet bot"))
+        skipped.append((number, "author is outside or unreadable"))
         continue
 
     # A label the issue already carried when staged is not a race.
@@ -525,7 +574,9 @@ for entry in staged.get("entries", []):
         continue
 
     if labels:
-        plan.append({"number": number, "labels": labels, "class": entry.get("class") or ""})
+        plan.append({"number": number, "labels": labels,
+                     "class": entry.get("class") or "",
+                     "verdict": entry.get("verdict") or ""})
     if is_close:
         closes.append(number)
 
@@ -550,7 +601,7 @@ fi
 [[ $DRY_RUN -eq 1 ]] || mkdir -p "$TRIAGE_DIR"
 
 applied=0
-while IFS=$'\t' read -r number labels label_json class_name; do
+while IFS=$'\t' read -r number labels label_json class_name verdict; do
     [[ -n "$number" ]] || continue
     if [[ $DRY_RUN -eq 1 ]]; then
         echo "  would run: gh issue edit $number --repo $REPO $labels"
@@ -558,7 +609,7 @@ while IFS=$'\t' read -r number labels label_json class_name; do
         # shellcheck disable=SC2086 # $labels is a pre-built, allowlisted flag string
         gh issue edit "$number" --repo "$REPO" $labels > /dev/null
         echo "  applied   #$number: $labels"
-        append_triage_log apply "$number" "$label_json" "$class_name"
+        append_triage_log apply "$number" "$label_json" "$class_name" "$verdict"
     fi
     applied=$((applied + 1))
 done < <(python3 -c '
@@ -566,7 +617,7 @@ import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     for entry in json.load(f):
         flags = " ".join("--add-label %s" % label for label in entry["labels"])
-        print("%s\t%s\t%s\t%s" % (entry["number"], flags, json.dumps(entry["labels"]), entry.get("class", "")))
+        print("%s\t%s\t%s\t%s\t%s" % (entry["number"], flags, json.dumps(entry["labels"]), entry.get("class", ""), entry.get("verdict", "")))
 ' "$plan_f" | tr -d '\r')
 
 if [[ $DRY_RUN -eq 1 ]]; then
