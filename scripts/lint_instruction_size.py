@@ -302,7 +302,8 @@ def main(argv):
     if args.against:
         line_rc = report_against(args.against, counts, budgets, args.warn_band)
         byte_rc = report_against(
-            args.against, byte_counts, byte_budgets, BYTE_WARN_BAND, "bytes", scan_ref_bytes
+            args.against, byte_counts, byte_budgets, BYTE_WARN_BAND, "bytes", scan_ref_bytes,
+            class_byte_cap,
         )
         if line_rc is not None or byte_rc is not None:
             if line_rc == 2 or byte_rc == 2:
@@ -360,7 +361,9 @@ def update_baseline(counts, budgets, raised, unit, band=0):
     return merged
 
 
-def report_against(ref, counts, budgets, warn_band=WARN_BAND, unit="lines", ref_scan=scan_ref):
+def report_against(
+    ref, counts, budgets, warn_band=WARN_BAND, unit="lines", ref_scan=scan_ref, cap=class_cap
+):
     """The `--against` report and its exit code, or None when nothing is over
     budget and the flat `ok:` line is the whole report. Annotation lines print
     before the offender sections so each section stays a plain list."""
@@ -374,10 +377,15 @@ def report_against(ref, counts, budgets, warn_band=WARN_BAND, unit="lines", ref_
             print(
                 f"::notice file={rel}::budget raised: {rel}: {base_budgets[rel]} -> {budgets[rel]}"
             )
+    base = {rel: (n, base_budgets[rel]) for rel, n in base_counts.items()}
+    floors = {rel: cap(rel) for rel in counts}
     introduced, inherited = ratchet_against.split(
-        {rel: (n, budgets[rel]) for rel, n in counts.items()},
-        {rel: (n, base_budgets[rel]) for rel, n in base_counts.items()},
+        {rel: (n, budgets[rel]) for rel, n in counts.items()}, base, floors
     )
+    budgets = {
+        rel: ratchet_against.effective_budget(budget, base.get(rel), floors[rel])
+        for rel, budget in budgets.items()
+    }
     if not introduced and not inherited:
         return None
     blocking = [rel for rel in introduced if counts[rel] - budgets[rel] > warn_band]
