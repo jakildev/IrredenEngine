@@ -68,9 +68,9 @@ struct MetalRuntimeState {
     // map key is cleared at its own site, releaseImageAtomicScratchBuffer,
     // because the entry owns the mapped MTL::Buffer and has to release it
     // rather than just drop the reference. ~MetalTexture2DImpl calls it; only
-    // 2D textures ever reach the map (ensureImageAtomicScratchBuffer's sole
-    // caller is the 2D bindAsImage path), so the 3D destructor is complete
-    // without it.
+    // 2D textures ever reach the map (MetalTexture2DImpl's clear and bindImage
+    // are the callers of ensureImageAtomicScratchBuffer), so the 3D destructor
+    // is complete without it.
     std::unordered_map<MTL::Texture *, MTL::Buffer *> imageAtomicScratchBuffers_;
     MTL::Buffer *currentImageAtomicScratch_ = nullptr;
 

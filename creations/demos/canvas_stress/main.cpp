@@ -2661,7 +2661,7 @@ void initSystems() {
                 IRSystem::createSystem<C_TriangleCanvasTextures>(
                     "ShapeOnlyCanvasClear",
                     [](C_TriangleCanvasTextures &textures) {
-                        textures.clear();
+                        textures.clear(CanvasDistanceReset::SKIP);
                         textures.clearDistancesToEmpty();
                     }
                 )
@@ -2696,7 +2696,7 @@ void initSystems() {
                 IRSystem::createSystem<C_TriangleCanvasTextures>(
                     "ShapeOnlyCanvasClear",
                     [](C_TriangleCanvasTextures &textures) {
-                        textures.clear();
+                        textures.clear(CanvasDistanceReset::SKIP);
                         textures.clearDistancesToEmpty();
                     }
                 )

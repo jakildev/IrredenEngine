@@ -26,11 +26,10 @@ voxel frame after baking. The scratch texture is lazily allocated and reused,
 reallocated on canvas resize, and owned by the render resource manager. Readiness
 is reset each frame so an absent shape batch cannot reuse old caster depth.
 
-On Metal, `Texture2D::clear` does not initialize the image-atomic scratch buffer.
-The device-level `clearTexImage` initializes both, and
-`resolveImageAtomicScratch` materializes the depth before the shadow bake samples
-it. A texture-only clear produced a giant false shadow during development; that
-implementation is not shipped.
+On Metal, `Texture2D::clear` initializes the depth texture and its image-atomic
+scratch buffer, and `resolveImageAtomicScratch` materializes the depth before the
+shadow bake samples it. A texture-only clear produced a giant false shadow during
+development; that implementation is not shipped.
 
 Scope is main-canvas SDF shapes. Non-main analytic canvases and other non-voxel
 producers still need coverage. Analytic depth retains the existing depth-point

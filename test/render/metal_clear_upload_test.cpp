@@ -1,6 +1,7 @@
-// Metal texture clears and uploads: both clear APIs keep the queued order and
-// their patterns, the clear source is reused and retired, and upload staging
-// stops allocating after warmup.
+// Metal texture clears and uploads: clears keep the queued order and their
+// patterns, an R32I clear resets the image-atomic scratch with the texture, the
+// clear source is reused and retired, and upload staging stops allocating after
+// warmup.
 
 #include <gtest/gtest.h>
 
@@ -25,9 +26,24 @@ namespace {
 using IRTest::snapshotClearTexture;
 using MetalGpuComputeDispatchTest = IRTest::HeadlessMetalTest;
 
-enum class ClearSequenceApi { DEVICE, TEXTURE, ALTERNATING };
+// Runs the enclosing scope with no frame command buffer, as startup init does.
+struct ScopedNoCommandBuffer {
+    MTL::CommandBuffer *saved_ = IRRender::metalCommandBuffer();
+    ScopedNoCommandBuffer() {
+        if (saved_ != nullptr)
+            saved_->retain();
+        IRRender::setMetalCommandBuffer(nullptr);
+    }
+    ~ScopedNoCommandBuffer() {
+        IRRender::setMetalCommandBuffer(saved_);
+        if (saved_ != nullptr)
+            saved_->release();
+    }
+    ScopedNoCommandBuffer(const ScopedNoCommandBuffer &) = delete;
+    ScopedNoCommandBuffer &operator=(const ScopedNoCommandBuffer &) = delete;
+};
 
-void checkQueuedClearSnapshots(IRRender::RenderDevice &device, ClearSequenceApi api) {
+TEST_F(MetalGpuComputeDispatchTest, TextureClearPreservesQueuedPatterns) {
     using namespace IRRender;
     constexpr int width = 64;
     constexpr int height = 7;
@@ -54,16 +70,11 @@ void checkQueuedClearSnapshots(IRRender::RenderDevice &device, ClearSequenceApi 
         snapshots.reserve(4);
         for (int step = 0; step < 4; ++step) {
             snapshots.emplace_back(poison.data(), bytes, BUFFER_STORAGE_DYNAMIC);
-            if (api == ClearSequenceApi::DEVICE ||
-                (api == ClearSequenceApi::ALTERNATING && step % 2 == 0)) {
-                device.clearTexImage(&texture, 0, patterns[step]);
-            } else {
-                texture.clear(format.pixels_, format.type_, patterns[step]);
-            }
+            texture.clear(format.pixels_, format.type_, patterns[step]);
             snapshotClearTexture(texture, snapshots.back(), format.bytes_);
         }
         // Every snapshot precedes subsequent clears on one pending command buffer.
-        device.finish();
+        device_->finish();
         for (int step = 0; step < 4; ++step) {
             SCOPED_TRACE(step);
             std::vector<std::uint8_t> expected(bytes, 0);
@@ -79,18 +90,6 @@ void checkQueuedClearSnapshots(IRRender::RenderDevice &device, ClearSequenceApi 
     }
 }
 
-TEST_F(MetalGpuComputeDispatchTest, DeviceClearPreservesQueuedPatterns) {
-    checkQueuedClearSnapshots(*device_, ClearSequenceApi::DEVICE);
-}
-
-TEST_F(MetalGpuComputeDispatchTest, TextureClearPreservesQueuedPatterns) {
-    checkQueuedClearSnapshots(*device_, ClearSequenceApi::TEXTURE);
-}
-
-TEST_F(MetalGpuComputeDispatchTest, AlternatingClearApisPreserveQueuedPatterns) {
-    checkQueuedClearSnapshots(*device_, ClearSequenceApi::ALTERNATING);
-}
-
 TEST_F(MetalGpuComputeDispatchTest, ClearSourceReusesValuesAndRetiresChangedPatternsAfterDrain) {
     using namespace IRRender;
     Texture2D texture{TextureKind::TEXTURE_2D, 64, 7, TextureFormat::RGBA8};
@@ -99,7 +98,7 @@ TEST_F(MetalGpuComputeDispatchTest, ClearSourceReusesValuesAndRetiresChangedPatt
     const std::uint8_t second[] = {41, 53, 67, 191};
     const std::uint8_t zero[] = {0, 0, 0, 0};
     const auto retiredBefore = deferredMetalBufferReleaseCount();
-    device_->clearTexImage(&texture, 0, first);
+    texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, first);
     auto *firstSource = metalTextureClearSource(native, 4, first);
     ASSERT_NE(firstSource, nullptr);
     texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, first);
@@ -111,11 +110,11 @@ TEST_F(MetalGpuComputeDispatchTest, ClearSourceReusesValuesAndRetiresChangedPatt
     EXPECT_NE(secondSource, firstSource);
     EXPECT_EQ(std::memcmp(firstSource->contents(), first, sizeof(first)), 0);
     EXPECT_EQ(deferredMetalBufferReleaseCount(), retiredBefore + 1);
-    device_->clearTexImage(&texture, 0, second);
+    texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, second);
     EXPECT_EQ(metalTextureClearSource(native, 4, second), secondSource);
     EXPECT_EQ(deferredMetalBufferReleaseCount(), retiredBefore + 1);
 
-    device_->clearTexImage(&texture, 0, nullptr);
+    texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, nullptr);
     auto *zeroSource = metalTextureClearSource(native, 4, nullptr);
     EXPECT_NE(zeroSource, secondSource);
     EXPECT_EQ(deferredMetalBufferReleaseCount(), retiredBefore + 2);
@@ -138,56 +137,83 @@ TEST_F(MetalGpuComputeDispatchTest, ClearSourceRejectsInvalidTextureAndPixelSize
     EXPECT_THROW(metalTextureClearSource(native, 17, nullptr), std::runtime_error);
     EXPECT_NE(metalTextureClearSource(native, 4, nullptr), nullptr);
 }
+
+// The scratch is sized for 4-byte texels, so a wider declared pixel would copy
+// past its end.
+TEST_F(MetalGpuComputeDispatchTest, R32IClearRejectsAPixelWiderThanItsScratch) {
+    using namespace IRRender;
+    Texture2D texture{TextureKind::TEXTURE_2D, 64, 7, TextureFormat::R32I};
+    const float wide[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    EXPECT_THROW(
+        texture.clear(PixelDataFormat::RGBA, PixelDataType::FLOAT32, wide),
+        std::runtime_error
+    );
+}
 #endif
 
-TEST_F(MetalGpuComputeDispatchTest, BothClearApisWorkWithoutCommandBuffer) {
+TEST_F(MetalGpuComputeDispatchTest, ClearWorksWithoutCommandBuffer) {
     using namespace IRRender;
     constexpr int width = 64;
     constexpr int height = 7;
     Texture2D texture{TextureKind::TEXTURE_2D, width, height, TextureFormat::RGBA8};
     auto *native = static_cast<MTL::Texture *>(texture.getNativeTexture());
     device_->finish();
-    struct RestoreCommandBuffer {
-        MTL::CommandBuffer *saved_ = metalCommandBuffer();
-        RestoreCommandBuffer() {
-            if (saved_ != nullptr)
-                saved_->retain();
-            setMetalCommandBuffer(nullptr);
-        }
-        ~RestoreCommandBuffer() {
-            setMetalCommandBuffer(saved_);
-            if (saved_ != nullptr)
-                saved_->release();
-        }
-    } restore;
+    const ScopedNoCommandBuffer noCommandBuffer;
     const std::uint8_t first[] = {13, 29, 43, 251};
     const std::uint8_t second[] = {59, 71, 89, 127};
     const void *patterns[] = {first, second, nullptr};
-    for (const bool deviceApi : {false, true}) {
-        SCOPED_TRACE(deviceApi);
-        for (int step = 0; step < 3; ++step) {
-            SCOPED_TRACE(step);
-            if (deviceApi) {
-                device_->clearTexImage(&texture, 0, patterns[step]);
-            } else {
-                texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, patterns[step]);
+    for (int step = 0; step < 3; ++step) {
+        SCOPED_TRACE(step);
+        texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, patterns[step]);
+        std::vector<std::uint8_t> actual(width * height * 4);
+        native->getBytes(actual.data(), width * 4, MTL::Region(0, 0, width, height), 0);
+        std::vector<std::uint8_t> expected(actual.size(), 0);
+        if (patterns[step] != nullptr) {
+            for (std::size_t offset = 0; offset < expected.size(); offset += 4) {
+                std::memcpy(expected.data() + offset, patterns[step], 4);
             }
-            std::vector<std::uint8_t> actual(width * height * 4);
-            native->getBytes(actual.data(), width * 4, MTL::Region(0, 0, width, height), 0);
-            std::vector<std::uint8_t> expected(actual.size(), 0);
-            if (patterns[step] != nullptr) {
-                for (std::size_t offset = 0; offset < expected.size(); offset += 4) {
-                    std::memcpy(expected.data() + offset, patterns[step], 4);
-                }
-            }
-            EXPECT_EQ(actual, expected);
-            EXPECT_EQ(metalCommandBuffer(), nullptr);
-            EXPECT_EQ(deferredMetalBufferReleaseCount(), 0u);
         }
+        EXPECT_EQ(actual, expected);
+        EXPECT_EQ(metalCommandBuffer(), nullptr);
+        EXPECT_EQ(deferredMetalBufferReleaseCount(), 0u);
     }
 }
 
-TEST_F(MetalGpuComputeDispatchTest, DeviceClearSnapshotsMatchR32IAtomicScratch) {
+TEST_F(MetalGpuComputeDispatchTest, R32IClearWithoutCommandBufferResetsAtomicScratch) {
+    using namespace IRRender;
+    constexpr int width = 64;
+    constexpr int height = 7;
+    constexpr std::size_t texels = width * height;
+    Texture2D texture{TextureKind::TEXTURE_2D, width, height, TextureFormat::R32I};
+    auto *native = static_cast<MTL::Texture *>(texture.getNativeTexture());
+    device_->finish();
+    const ScopedNoCommandBuffer noCommandBuffer;
+    const std::int32_t values[] = {65535, -12345, 0};
+    for (int step = 0; step < 3; ++step) {
+        SCOPED_TRACE(step);
+        texture.clear(
+            PixelDataFormat::RED_INTEGER,
+            PixelDataType::INT32,
+            step == 2 ? nullptr : &values[step]
+        );
+        const std::vector<std::int32_t> expected(texels, values[step]);
+        std::vector<std::int32_t> actual(texels);
+        native->getBytes(
+            actual.data(),
+            width * sizeof(std::int32_t),
+            MTL::Region(0, 0, width, height),
+            0
+        );
+        EXPECT_EQ(actual, expected);
+        auto *scratch = lookupImageAtomicScratchBuffer(native);
+        ASSERT_NE(scratch, nullptr);
+        std::memcpy(actual.data(), scratch->contents(), texels * sizeof(std::int32_t));
+        EXPECT_EQ(actual, expected);
+        EXPECT_EQ(metalCommandBuffer(), nullptr);
+    }
+}
+
+TEST_F(MetalGpuComputeDispatchTest, ClearSnapshotsMatchR32IAtomicScratch) {
     using namespace IRRender;
     constexpr int width = 64;
     constexpr int height = 7;
@@ -202,7 +228,11 @@ TEST_F(MetalGpuComputeDispatchTest, DeviceClearSnapshotsMatchR32IAtomicScratch) 
     for (int step = 0; step < 3; ++step) {
         textures.emplace_back(poison.data(), bytes, BUFFER_STORAGE_DYNAMIC);
         scratches.emplace_back(poison.data(), bytes, BUFFER_STORAGE_DYNAMIC);
-        device_->clearTexImage(&texture, 0, step == 2 ? nullptr : &values[step]);
+        texture.clear(
+            PixelDataFormat::RED_INTEGER,
+            PixelDataType::INT32,
+            step == 2 ? nullptr : &values[step]
+        );
         snapshotClearTexture(texture, textures.back(), sizeof(std::int32_t));
         auto *scratch =
             lookupImageAtomicScratchBuffer(static_cast<MTL::Texture *>(texture.getNativeTexture()));
@@ -229,7 +259,7 @@ TEST_F(MetalGpuComputeDispatchTest, DeviceClearSnapshotsMatchR32IAtomicScratch) 
     }
 }
 
-TEST_F(MetalGpuComputeDispatchTest, UploadsAndBothClearApisPreserveQueuedOrder) {
+TEST_F(MetalGpuComputeDispatchTest, UploadsAndClearsPreserveQueuedOrder) {
     using namespace IRRender;
     constexpr int width = 64;
     constexpr int height = 7;
@@ -259,7 +289,7 @@ TEST_F(MetalGpuComputeDispatchTest, UploadsAndBothClearApisPreserveQueuedOrder) 
     expected.push_back(upload);
     snapshot();
     const std::uint8_t clearPixel[] = {7, 23, 91, 255};
-    device_->clearTexImage(&texture, 0, clearPixel);
+    texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, clearPixel);
     expected.emplace_back(bytes);
     for (std::size_t i = 0; i < bytes; i += 4) {
         std::memcpy(expected.back().data() + i, clearPixel, 4);
@@ -274,7 +304,7 @@ TEST_F(MetalGpuComputeDispatchTest, UploadsAndBothClearApisPreserveQueuedOrder) 
     texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, nullptr);
     expected.emplace_back(bytes, 0);
     snapshot();
-    device_->clearTexImage(&texture, 0, upload.data());
+    texture.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, upload.data());
     expected.emplace_back(bytes);
     for (std::size_t i = 0; i < bytes; i += 4) {
         std::memcpy(expected.back().data() + i, upload.data(), 4);

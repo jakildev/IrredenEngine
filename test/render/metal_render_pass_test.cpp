@@ -317,7 +317,8 @@ TEST_F(MetalRenderPassTest, SlotClearedBetweenDrawsIsClearedOnTheSharedPass) {
 TEST_F(MetalRenderPassTest, SharedPassBlendsLaterDrawsOverEarlierOnes) {
     const std::uint8_t destination[4] = {0, 0, 255, 255};
     const std::uint8_t half[4] = {255, 0, 0, 128};
-    device_->clearTexImage(&scene_->target_.getTextureColor(), 0, destination);
+    scene_->target_.getTextureColorForWrite()
+        .clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, destination);
     scene_->source_.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, half);
     device_->enableBlending();
     EXPECT_EQ(passesAround([] {}), 1u);

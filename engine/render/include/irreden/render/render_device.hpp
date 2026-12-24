@@ -253,7 +253,6 @@ class RenderDevice {
     virtual void disableBlending() = 0;
     virtual void setDepthTest(bool enabled) = 0;
     virtual void setDepthWrite(bool enabled) = 0;
-    virtual void clearTexImage(const Texture2D *texture, int level, const void *data) = 0;
     // GPU-side repeating-single-byte fill of @p sizeBytes of a buffer from
     // @p offsetBytes — the semantics Metal's blit fillBuffer offers natively,
     // matched on GL by glClearNamedBufferSubData with an R8UI pattern. Suited
@@ -306,11 +305,11 @@ class RenderDevice {
     // Idempotent and value-safe: texels the atomics never touched resolve
     // their own clear value back onto themselves.
     //
-    // Level 0 only, unlike clearTexImage's explicit @p level: the scratch is
-    // allocated per texture at its base dimensions (ensureImageAtomicScratchBuffer),
-    // so there is no per-level state to resolve. Every image-atomic texture in the
-    // engine is single-mip; a mipped one would need the scratch keyed by level
-    // first, not just a level argument here.
+    // Level 0 only, like Texture2D::clear: the scratch is allocated per texture
+    // at its base dimensions (ensureImageAtomicScratchBuffer), so there is no
+    // per-level state to resolve. Every image-atomic texture in the engine is
+    // single-mip; a mipped one would need the scratch keyed by level first, not
+    // just a level argument here.
     virtual void resolveImageAtomicScratch(const Texture2D *) {}
 
     virtual GpuTimestampHandle createTimestampPair() {

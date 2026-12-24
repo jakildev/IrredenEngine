@@ -332,7 +332,7 @@ void releaseImageAtomicScratchBuffer(MTL::Texture *texture);
 void setCurrentImageAtomicScratch(MTL::Buffer *buffer);
 MTL::Buffer *currentImageAtomicScratch();
 
-// Both texture-clear entry points borrow this immutable repeated-pixel source.
+// The texture clear borrows this immutable repeated-pixel source.
 // Identical values reuse it; changed values retire the old buffer after queued
 // GPU work completes. Null data denotes zero. The current source stays owned
 // until replacement, texture destruction or device shutdown.

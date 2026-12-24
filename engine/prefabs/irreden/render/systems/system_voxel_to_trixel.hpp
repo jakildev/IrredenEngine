@@ -898,7 +898,11 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 Texture2D *distances = tex.distances_.second;
 
                 if (!resetListedCells) {
-                    IRRender::device()->clearTexImage(distances, 0, &kDistanceClear);
+                    distances->clear(
+                        PixelDataFormat::RED_INTEGER,
+                        PixelDataType::INT32,
+                        &kDistanceClear
+                    );
                     tex.colors_.second->clear(
                         PixelDataFormat::RGBA,
                         PixelDataType::UNSIGNED_BYTE,
@@ -2330,8 +2334,8 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 // the distance state GL's texture holds, so visible-domain texels
                 // resolve to the identical values stage 2 is about to re-store
                 // (its winner test IS scratch equality), untouched texels resolve
-                // sentinel onto sentinel (clearTexImage mirrors the clear into the
-                // scratch), and only the texels GL has and Metal lacks change.
+                // sentinel onto sentinel (Texture2D::clear resets the scratch
+                // too), and only the texels GL has and Metal lacks change.
                 // Stage 2 is order-independent of this blit — it re-tests depth
                 // from the scratch, never from the texture.
                 if (shadowFeederRing && !occlusionCullActive) {

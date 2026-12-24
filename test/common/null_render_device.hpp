@@ -34,7 +34,6 @@ class NullRenderDevice : public IRRender::RenderDevice {
     void disableBlending() override {}
     void setDepthTest(bool) override {}
     void setDepthWrite(bool) override {}
-    void clearTexImage(const IRRender::Texture2D *, int, const void *) override {}
     void fillBuffer(const IRRender::Buffer *, std::size_t, std::size_t, std::uint8_t) override {}
     void copyBufferSubData(
         const IRRender::Buffer *,

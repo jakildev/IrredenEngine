@@ -241,6 +241,27 @@ class MetalTexture2DImpl final : public Texture2DImpl {
         const std::size_t totalSize =
             static_cast<std::size_t>(m_size.x) * static_cast<std::size_t>(m_size.y) * pixelSize;
 
+        // Atomic image-min runs against a sibling scratch buffer, so an R32I
+        // clear has to leave both copies holding the same starting state.
+        //
+        // ensure, not lookup: bindImage creates the scratch lazily, and a
+        // canvas's tick clears its distance texture before it ever binds it. A
+        // lookup would find nothing on that first tick and leave the scratch at
+        // its zero fill. Zero is the NEAREST depth, not the empty sentinel, so
+        // every atomicMin would lose against it (stage 2's `scratch == depth`
+        // winner tap then matches nothing) and resolveImageAtomicScratch would
+        // blit a solid nearest-depth surface over the whole texture. A texture
+        // that is cleared but never image-bound pays for one scratch it does
+        // not use, released with the texture.
+        MTL::Buffer *scratch = nullptr;
+        if (m_pixelFormat == MTL::PixelFormatR32Sint) {
+            IR_ASSERT(
+                pixelSize == sizeof(std::int32_t),
+                "Texture2D::clear: an R32I texture takes one 4-byte pixel (RED_INTEGER, INT32)"
+            );
+            scratch = ensureImageAtomicScratchBuffer(m_texture);
+        }
+
         MTL::Buffer *clearSource = metalTextureClearSource(m_texture, pixelSize, data);
 
         auto *commandBuffer = metalCommandBuffer();
@@ -259,12 +280,20 @@ class MetalTexture2DImpl final : public Texture2DImpl {
                 MTL::Origin::Make(0, 0, 0)
             );
             blit->endEncoding();
+            if (scratch != nullptr) {
+                auto *scratchBlit = createMetalBlitEncoder();
+                scratchBlit->copyFromBuffer(clearSource, 0, scratch, 0, totalSize);
+                scratchBlit->endEncoding();
+            }
         } else {
             // No command buffer (e.g. during startup init): fall back to replaceRegion.
             uploadSubImage2D(
                 0, 0, m_size.x, m_size.y, format, type,
                 clearSource->contents()
             );
+            if (scratch != nullptr) {
+                std::memcpy(scratch->contents(), clearSource->contents(), totalSize);
+            }
         }
     }
 

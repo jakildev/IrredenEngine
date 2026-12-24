@@ -260,8 +260,8 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
                 IRComponents::detail::makeCanvasDistanceTexture(analyticCasterSize_);
         }
         const int empty = IRConstants::kTrixelDistanceMaxDistance;
-        // Device clear also initializes the Metal image-atomic scratch buffer.
-        IRRender::device()->clearTexImage(analyticCasterDepth_.second, 0, &empty);
+        analyticCasterDepth_.second
+            ->clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &empty);
         analyticCasterFrame_.cameraTrixelOffset_ = shapeFrame.cameraTrixelOffset;
         analyticCasterFrame_.trixelCanvasOffsetZ1_ = shapeFrame.trixelCanvasOffsetZ1;
         analyticCasterFrame_.canvasSizePixels_ = shapeFrame.canvasSize;

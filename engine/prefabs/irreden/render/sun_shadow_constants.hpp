@@ -172,8 +172,8 @@ inline IRMath::IsoBounds2D shadowFeederCullViewport(
 // residualYaw != 0 and classifies zero feeders mid-rotation. The predicate is
 // therefore a superset of "a feeder was actually rastered", and the resolve it
 // guards is what makes that safe, not the predicate: the per-frame
-// clearTexImage mirrors the sentinel into the scratch unconditionally
-// (VOXEL_TO_TRIXEL_STAGE_1's canvasClear → metal_render_impl.cpp), so resolving
+// Texture2D::clear mirrors the sentinel into the scratch unconditionally
+// (VOXEL_TO_TRIXEL_STAGE_1's canvasClear → metal_texture.cpp), so resolving
 // a ring nothing fed copies each texel's own clear value back onto itself.
 // "Unconditionally" is load-bearing and literal: that mirror *ensures* the
 // scratch rather than looking it up, so it holds on a canvas's first
