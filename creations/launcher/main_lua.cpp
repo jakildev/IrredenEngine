@@ -22,8 +22,10 @@
 //
 // Sessions (python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>
 // --catalog-root creations/launcher/test/fixture_root):
-//   * catalog_tree — the fixture groups, a fold, a filter that narrows the
-//     tree to one creation, and `/` focusing the filter with no click.
+//   * catalog_tree — the fixture groups without the fixture-tier creation, a
+//     fold, a filter that narrows the tree to one creation, `/` focusing the
+//     filter with no click, the fixtures button, and a source row opening in
+//     the stub editor.
 //   * details_build — Build on the fixture's stub target streams the stub
 //     tool's three lines into the log and reports exit 0; the project
 //     browser previews the one file that creation owns.
@@ -54,6 +56,7 @@
 //     root-qualified presets and roots survive a save and revert,
 //     and once the worktree is deleted its stale selection launches nothing.
 
+#include "format_time.hpp"
 #include "session_shots.hpp"
 #include "session_targets.hpp"
 
@@ -277,10 +280,10 @@ void useStubRunTools() {
     setEnvVar("IR_RUN_WRAPPER", stubDir("stub_bin").append("ir-run").string().c_str());
 }
 
-// The settings_roundtrip session's seam: PATH becomes a fixed directory under
-// the tool root holding only a `code` stub, so `cursor` is missing and `code`
-// is found on every host. The session spawns no tool, so nothing else needs
-// PATH; the dynamic loaders do not search it.
+// The settings_roundtrip and catalog_tree sessions' seam: PATH becomes a fixed
+// directory under the tool root holding only a `code` stub, so `cursor` is
+// missing and `code` is found on every host. Neither session runs another tool,
+// so nothing else needs PATH; the dynamic loaders do not search it.
 void useStubEditors() {
     setEnvVar("PATH", stubDir("stub_editors").string().c_str());
 }
@@ -309,25 +312,6 @@ std::optional<std::string> readSupervisorStatus(const std::filesystem::path &roo
     }
     const auto file = IRUtility::resolveContainedPath(root, path);
     return file ? IRUtility::readFile(*file) : std::nullopt;
-}
-
-std::string formatTime(double seconds) {
-    if (!(seconds > 0.0)) {
-        return "?";
-    }
-    using namespace std::chrono;
-    const sys_seconds point{std::chrono::seconds{static_cast<long long>(seconds)}};
-    const sys_days day = floor<days>(point);
-    const year_month_day date{day};
-    const hh_mm_ss time{point - day};
-    return fmt::format(
-        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
-        static_cast<int>(date.year()),
-        static_cast<unsigned>(date.month()),
-        static_cast<unsigned>(date.day()),
-        time.hours().count(),
-        time.minutes().count()
-    );
 }
 
 // The run directory relative to the tool root, or nothing when it lies
@@ -463,6 +447,9 @@ const ReportCheck kTreeFolded{
 };
 const ReportCheck kTreeFiltered{"tree", "G:fixture|G:two|C:Beta"};
 const ReportCheck kOneCreation{"treeCreations", "1"};
+const ReportCheck kFixturesHidden{"hiddenFixtures", "1"};
+const ReportCheck kFixturesShown{"hiddenFixtures", "0"};
+const ReportCheck kSourceOpened{"log", "OPEN creations/launcher/main.lua started", true};
 const ReportCheck kTreeSlashFiltered{"tree", "G:fixture|G:one|C:Alpha"};
 const ReportCheck kSlashNotTyped{"filter", "alp"};
 const ReportCheck kStubLines[] = {
@@ -590,13 +577,16 @@ using IRPrefab::GuiTest::predicate;
 using ShotAssertions = std::vector<Assertion>;
 
 const ShotAssertions kCatalogTreeAssertions[] = {
-    {predicate(&reportMatches, &kTreeAll, "tree_groups")},
+    {predicate(&reportMatches, &kTreeAll, "tree_groups"),
+     predicate(&reportMatches, &kFixturesHidden, "fixtures_hidden_by_default")},
     {predicate(&reportMatches, &kTreeFolded, "tree_fold")},
     {predicate(&reportMatches, &kTreeFiltered, "tree_filter"),
      predicate(&reportMatches, &kOneCreation, "filter_narrows_to_one")},
     {predicate(&reportMatches, &kSlashNotTyped, "slash_focuses_filter"),
      predicate(&reportMatches, &kTreeSlashFiltered, "slash_filter_narrows"),
      predicate(&reportMatches, &kOneCreation, "slash_filter_narrows_to_one")},
+    {predicate(&reportMatches, &kFixturesShown, "fixtures_button_shows_them")},
+    {predicate(&reportMatches, &kSourceOpened, "source_row_opens_editor")},
 };
 const ShotAssertions kDetailsBuildAssertions[] = {
     {predicate(&reportMatches, &kStubLines[0], "stub_line_1"),
@@ -884,7 +874,10 @@ int main(int argc, char **argv) {
     } else if (IRLauncher::g_session == IRLauncher::Session::DETAILS_PACKAGE) {
         IRLauncher::useStubBuildTool();
         IRLauncher::removeStubArchives();
-    } else if (IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP) {
+    } else if (
+        IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP ||
+        IRLauncher::g_session == IRLauncher::Session::CATALOG_TREE
+    ) {
         IRLauncher::useStubEditors();
     } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
         IRLauncher::useStubRunTools();

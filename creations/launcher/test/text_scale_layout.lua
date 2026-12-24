@@ -127,6 +127,13 @@ expect(L.log.lineTop .. "/" .. L.log.lineStep .. "/" .. L.log.rows, "598/20/4", 
 L.update(L.tree, { x = 504, y = 50, w = 136, h = 488 }, { x = 236, y = 50, w = 262, h = 488 }, L.log)
 at(L.assets.preview, "docked preview", 242, 322, 250, 146)
 
+-- The fixtures button sits left of the update, and the hint keeps its place.
+L.updateHeader(640, nil, false, { "Fixtures: off (1 hidden)", "Fixtures: off" })
+expect(L.header.fixtures.text, "Fixtures: off (1 hidden)", "the full caption")
+above(L.header.fixtures.x + L.header.fixtures.w, L.header.update.x, "fixtures left of update")
+assert(L.header.hint, "the hint stays beside the fixtures button")
+above(L.header.picker.x + L.header.picker.w, L.header.hint.x, "picker before the hint")
+
 expect(L.fit("Launcher", 32), "Launcher", "a run that fits")
 expect(L.fit("Launcher!", 32), "Launc...", "head kept")
 expect(L.fitTail("Launcher!", 32), "...cher!", "tail kept")
@@ -200,6 +207,20 @@ local function checkDetails(d, what)
     end
 end
 
+local function checkSources(d, what)
+    local none = L.sourceRows(0)
+    expect(none.targetTop .. "/" .. none.targets, d.targetTop .. "/" .. d.targets,
+        what .. " no sources")
+    local block = L.sourceRows(3)
+    expect(block.rows, 3, what .. " source rows")
+    above(block.top + block.rows * block.step, block.targetsY, what .. " sources above targets")
+    above(block.h, block.step, what .. " source pitch")
+    above(block.targetTop + d.targetStep, d.statusY, what .. " first target")
+    above(block.targetTop + block.targets * d.targetStep + 9 + d.optionsDy - 5, d.statusY,
+        what .. " options below the sources")
+    expect(L.sourceRows(5).rows, 3, what .. " at most three rows")
+end
+
 local function checkSettings(d, what)
     local s = L.settings
     local row = { s.save, s.revert, s.close }
@@ -261,16 +282,22 @@ local function checkLog(l, what)
     end
 end
 
+local FIXTURES = { "Fixtures: off (12 hidden)", "Fixtures: off" }
+
 local function checkHeader(w, what)
-    for _, case in ipairs({ {}, { banner = FAILED }, { banner = READY }, { pull = true } }) do
+    for _, case in ipairs({ {}, { banner = FAILED }, { banner = READY }, { pull = true },
+        { fixtures = FIXTURES }, { banner = FAILED, fixtures = FIXTURES },
+        { pull = true, fixtures = FIXTURES } }) do
         local banner = case.banner
-        L.updateHeader(w, banner, case.pull)
+        L.updateHeader(w, banner, case.pull, case.fixtures)
         local h = L.header
         local row = { run(h.name, "Irreden", L.title, L.titleH) }
         if h.product then row[2] = run(h.product, "Launcher", L.heading, L.headingH) end
         if h.banner then row[#row + 1] = run(h.banner, h.banner.text, L.body, L.bodyH) end
         row[#row + 1] = h.picker
         if h.hint then row[#row + 1] = run(h.hint, h.hint.text, L.body, L.bodyH) end
+        row[#row + 1] = h.fixtures
+        if case.fixtures then holds(h.fixtures.w, h.fixtures.text, 0, what .. " fixtures") end
         row[#row + 1] = h.openLog
         row[#row + 1] = h.update
         holds(h.update.w, h.updateText, 0, what .. " update")
@@ -298,6 +325,7 @@ for step = 1, 4 do
                     local where = string.format("%s tree %d log %d", what, treeW, logH)
                     checkTree(L.tree, where)
                     checkDetails(L.details, where)
+                    checkSources(L.details, where)
                     checkSettings(L.details, where)
                     checkAssets(L.assets, where)
                     checkLog(L.log, where)
