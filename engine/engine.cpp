@@ -46,6 +46,11 @@ void applyPreInitLuaConfig(const char *configFile) {
 }
 
 void exitIfAutoCaptureVerbUnhandled() {
+    if (args().getFlag("--help-probe") && !args().wasProvided("--auto-screenshot")) {
+        IRE_LOG_ERROR("--help-probe requires --auto-screenshot [warmup frames]");
+        g_world.reset();
+        std::exit(EXIT_FAILURE);
+    }
     const IRVideo::AutoCaptureVerbs requested{
         args().wasProvided("--auto-screenshot"),
         args().wasProvided("--auto-record")

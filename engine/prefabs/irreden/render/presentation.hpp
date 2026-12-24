@@ -1,13 +1,14 @@
 #ifndef IR_PREFAB_PRESENTATION_H
 #define IR_PREFAB_PRESENTATION_H
 
-#include <irreden/ir_engine.hpp>
+#include <irreden/ir_args.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
 
-#include <irreden/common/command_suite_presentation.hpp>
+#include <irreden/render/command_suite_presentation.hpp>
 #include <irreden/render/help_overlay.hpp>
+#include <irreden/render/pipeline_suite_create.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/settings_menu.hpp>
@@ -32,11 +33,53 @@ constexpr bool includesWidgetSystems(const Options &options) {
     return includesSettings(options) && options.widgets_ == WidgetOwner::SUITE;
 }
 
+namespace detail {
+
+inline void assertRegistered(IRSystem::SystemName name, const char *event) {
+    IR_ASSERT(
+        IRSystem::findSystem(name) != IRSystem::kNullSystemId,
+        "Presentation with WidgetOwner::CREATION requires SystemName {} in the {} pipeline",
+        static_cast<int>(name),
+        event
+    );
+}
+
+inline void assertCreationInputSystemsRegistered() {
+    assertRegistered(IRSystem::HITBOX_MOUSE_TEST_GUI, "INPUT");
+    for (const IRSystem::SystemName name : Widget::detail::selectedSystemNames(
+             {IRComponents::WidgetKind::CHECKBOX,
+              IRComponents::WidgetKind::DROPDOWN,
+              IRComponents::WidgetKind::SLIDER,
+              IRComponents::WidgetKind::BUTTON},
+             Widget::detail::SuiteEvent::INPUT
+         )) {
+        assertRegistered(name, "INPUT");
+    }
+}
+
+inline void assertCreationRenderSystemsRegistered() {
+    for (const IRSystem::SystemName name : Widget::detail::selectedSystemNames(
+             {IRComponents::WidgetKind::PANEL,
+              IRComponents::WidgetKind::LABEL,
+              IRComponents::WidgetKind::BUTTON,
+              IRComponents::WidgetKind::CHECKBOX,
+              IRComponents::WidgetKind::SLIDER,
+              IRComponents::WidgetKind::DROPDOWN},
+             Widget::detail::SuiteEvent::RENDER,
+             false
+         )) {
+        assertRegistered(name, "RENDER");
+    }
+}
+
+} // namespace detail
+
 inline std::list<IRSystem::SystemId> inputSystems(const Options &options = {}) {
     if (!includesSettings(options)) {
         return {};
     }
     if (options.widgets_ == WidgetOwner::CREATION) {
+        detail::assertCreationInputSystemsRegistered();
         return {IRSystem::System<IRSystem::SETTINGS_MENU>::create()};
     }
     return SettingsMenu::inputSystems();
@@ -47,10 +90,11 @@ inline std::list<IRSystem::SystemId> renderSystems(const Options &options = {}) 
         IRSystem::findSystem(IRSystem::TEXT_TO_TRIXEL) != IRSystem::kNullSystemId,
         "Presentation::renderSystems requires TEXT_TO_TRIXEL to be registered first"
     );
-    std::list<IRSystem::SystemId> systems{
-        IRSystem::System<IRSystem::PERF_HUD>::create(),
-        IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-    };
+    if (includesSettings(options) && !includesWidgetSystems(options)) {
+        detail::assertCreationRenderSystemsRegistered();
+    }
+    std::list<IRSystem::SystemId> systems =
+        Pipeline::detail::createSuite<Pipeline::kPresentation>({});
     if (includesWidgetSystems(options)) {
         systems.splice(systems.end(), SettingsMenu::renderSystems());
     }
@@ -58,6 +102,16 @@ inline std::list<IRSystem::SystemId> renderSystems(const Options &options = {}) 
 }
 
 inline void registerCommands(const Options &options = {}) {
+    if (options.escape_ != EscapeKey::UNBOUND) {
+        IR_ASSERT(
+            !IRCommand::isButtonBound(
+                IRInput::KEY_MOUSE,
+                IRInput::PRESSED,
+                IRInput::kKeyButtonEscape
+            ),
+            "Presentation requires Escape to be unbound before registering SETTINGS or CLOSE"
+        );
+    }
     IRCommand::BindingOverrides overrides;
     if (options.escape_ == EscapeKey::CLOSE) {
         overrides.omit_ = {IRCommand::TOGGLE_SETTINGS_MENU};

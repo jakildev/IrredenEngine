@@ -2,7 +2,6 @@
 #define IR_PREFAB_PRESENTATION_PROBE_H
 
 #include <irreden/ir_command.hpp>
-#include <irreden/ir_engine.hpp>
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
@@ -50,16 +49,13 @@ inline bool rectInsideCanvas(const GuiRect &rect) {
     return contains({IRMath::ivec2(0), GuiCanvas::size()}, rect);
 }
 
-inline void fireButton(IRInput::KeyMouseButtons button) {
-    for (const auto &row : IRCommand::getCommandManager().getCommandRegistrations()) {
-        if (row.button == button && row.id != IRCommand::kInvalidCommandId) {
-            IRCommand::fire(row.id);
-            return;
-        }
-    }
+inline void pressAndRelease(IRInput::KeyMouseButtons button) {
+    IRInput::injectButton(button, IRInput::PRESSED);
+    IRInput::injectButton(button, IRInput::RELEASED);
 }
 
 inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpected) {
+    IRInput::beginSyntheticInput();
     auto state = std::make_shared<ProbeState>();
     state->warmupFrames_ = warmupFrames;
     state->settingsExpected_ = settingsExpected;
@@ -74,10 +70,10 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 !HelpOverlay::isVisible(),
                 "visible=" + std::to_string(HelpOverlay::isVisible())
             );
-            fireButton(IRInput::kKeyButtonF1);
+            pressAndRelease(IRInput::kKeyButtonF1);
             return;
         }
-        if (step == 1) {
+        if (step == 2) {
             const std::string text = HelpOverlay::builtText();
             const auto &identity = Identity::state();
             bool allCommandsListed = true;
@@ -120,19 +116,19 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 "canvas=" + std::to_string(GuiCanvas::size().x) + "x" +
                     std::to_string(GuiCanvas::size().y)
             );
-            fireButton(IRInput::kKeyButtonGraveAccent);
+            pressAndRelease(IRInput::kKeyButtonGraveAccent);
             return;
         }
-        if (step == 2) {
+        if (step == 4) {
             report(
                 "help.backtick_closes_panel",
                 !HelpOverlay::isVisible(),
                 "visible=" + std::to_string(HelpOverlay::isVisible())
             );
-            fireButton(IRInput::kKeyButtonF3);
+            pressAndRelease(IRInput::kKeyButtonF3);
             return;
         }
-        if (step == 3) {
+        if (step == 6) {
             report(
                 "perf.f3_toggles_hud",
                 PerfHud::isVisible() && PerfHud::lastGlyphCommandCount() > 0,
@@ -144,11 +140,11 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 PerfHud::builtText()
             );
             if (state->settingsExpected_) {
-                fireButton(IRInput::kKeyButtonEscape);
+                pressAndRelease(IRInput::kKeyButtonEscape);
             }
             return;
         }
-        if (step == 6) {
+        if (step == 9) {
             if (state->settingsExpected_) {
                 report(
                     "settings.escape_opens_menu",

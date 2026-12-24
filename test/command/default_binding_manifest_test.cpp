@@ -6,8 +6,10 @@
 #include <irreden/common/command_suite_camera.hpp>
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/common/command_suite_registry.hpp>
+#include <irreden/render/presentation.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -115,6 +117,39 @@ TEST_F(DefaultBindingManifestTest, SuiteDefaultsReportsEveryRowIncludingReleased
 
     EXPECT_EQ(IRCommand::suiteDefaults(Suite::CAPTURE).size(), 3u);
     EXPECT_EQ(IRCommand::suiteDefaults(Suite::PRESENTATION).size(), 4u);
+}
+
+TEST_F(DefaultBindingManifestTest, PresentationSettingsBindsEscapeToSettings) {
+    IRPrefab::Presentation::registerCommands();
+
+    const auto rows = pressedRegistrations();
+    EXPECT_TRUE(
+        IRCommand::isButtonBound(IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonEscape)
+    );
+    EXPECT_NE(std::ranges::find(rows, std::string{"ESC: TOGGLE SETTINGS"}), rows.end());
+}
+
+TEST_F(DefaultBindingManifestTest, PresentationCloseBindsEscapeToClose) {
+    IRPrefab::Presentation::registerCommands({.escape_ = IRPrefab::Presentation::EscapeKey::CLOSE});
+
+    const auto rows = pressedRegistrations();
+    EXPECT_NE(std::ranges::find(rows, std::string{"ESC: CLOSE WINDOW"}), rows.end());
+}
+
+TEST_F(DefaultBindingManifestTest, PresentationUnboundLeavesEscapeFree) {
+    IRPrefab::Presentation::registerCommands(
+        {.escape_ = IRPrefab::Presentation::EscapeKey::UNBOUND}
+    );
+
+    EXPECT_FALSE(
+        IRCommand::isButtonBound(IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonEscape)
+    );
+}
+
+TEST_F(DefaultBindingManifestTest, PresentationRejectsAnExistingEscapeBinding) {
+    IRCommand::registerCameraCommands();
+
+    EXPECT_THROW(IRPrefab::Presentation::registerCommands(), std::runtime_error);
 }
 
 TEST_F(DefaultBindingManifestTest, CameraPanPairsShareOneButtonPerAxis) {
