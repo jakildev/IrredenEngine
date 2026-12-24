@@ -519,8 +519,9 @@ CI uses 60 frames per original quick-matrix cell (45 post-warmup samples)
 with a 300-second watchdog. The matrix measures `IRPerfGrid` first, then
 `IRLuaPerfGrid`, at zoom 1 and 4. A supplemental invocation adds the grid-16
 C++/CODEGEN/EVAL cells and grid-64 EVAL cell with the bounded frame count in
-`scripts/perf/ci_gate.py`. That file is the shared build and matrix definition
-used by the workflow and the diagnostic pair.
+`scripts/perf/ci_gate.py`. A diagnostic-base dispatch keeps the original four
+cells so `ci_pair.py` can build and invoke historical refs that predate the
+EVAL target; normal push and PR gates use all eight cells.
 On hosted runner `linux-x86_64-epyc-9v45-96-unknown`, two consecutive probe
 runs measured the following frame averages (steady averages in parentheses)
 and cell wall times:

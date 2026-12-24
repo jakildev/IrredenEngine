@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,10 +13,17 @@ from pathlib import Path
 TARGET_BINARIES = {
     "IRPerfGrid": Path("build/creations/demos/perf_grid/IRPerfGrid"),
     "IRLuaPerfGrid": Path("build/creations/demos/lua_perf_grid/IRLuaPerfGrid"),
+}
+GATE_TARGET_BINARIES = {
+    **TARGET_BINARIES,
     "IRLuaPerfGridEval": Path("build/creations/demos/lua_perf_grid/IRLuaPerfGridEval"),
 }
 BUILD_COMMAND = [
     "cmake", "--build", "build", "--target", *TARGET_BINARIES,
+    "ir_ref_bench", "--parallel", "4",
+]
+GATE_BUILD_COMMAND = [
+    "cmake", "--build", "build", "--target", *GATE_TARGET_BINARIES,
     "ir_ref_bench", "--parallel", "4",
 ]
 MATRIX_COMMAND = [
@@ -27,11 +35,11 @@ EVAL_MATRIX_COMMAND = [
 ]
 
 
-def matrix_commands(label: str) -> list[list[str]]:
-    return [
-        [*MATRIX_COMMAND, "--label", label],
-        [*EVAL_MATRIX_COMMAND, "--label", f"{label}-eval"],
-    ]
+def matrix_commands(label: str, include_eval: bool = True) -> list[list[str]]:
+    commands = [[*MATRIX_COMMAND, "--label", label]]
+    if include_eval:
+        commands.append([*EVAL_MATRIX_COMMAND, "--label", f"{label}-eval"])
+    return commands
 
 
 def merge_eval_run(root: Path, label: str) -> Path:
@@ -76,11 +84,16 @@ def main() -> None:
     args = parser.parse_args()
     root = Path.cwd()
     if args.phase == "build":
-        subprocess.run(BUILD_COMMAND, cwd=root, check=True)
+        command = BUILD_COMMAND if os.environ.get("DIAGNOSTIC_BASE") else GATE_BUILD_COMMAND
+        subprocess.run(command, cwd=root, check=True)
     else:
-        for command in matrix_commands(args.label):
+        commands = matrix_commands(
+            args.label, include_eval=not bool(os.environ.get("DIAGNOSTIC_BASE"))
+        )
+        for command in commands:
             subprocess.run(command, cwd=root, check=True)
-        merge_eval_run(root, args.label)
+        if not os.environ.get("DIAGNOSTIC_BASE"):
+            merge_eval_run(root, args.label)
 
 
 if __name__ == "__main__":

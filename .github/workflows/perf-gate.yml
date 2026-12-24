@@ -155,6 +155,8 @@ jobs:
         # writes no report and gates nothing. The supplemental comparison adds
         # C++/CODEGEN/EVAL at grid 16 and EVAL at grid 64 with its probed frame count.
         run: python3 scripts/perf/ci_gate.py matrix --label ci
+        env:
+          DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
 
       - name: Locate head run directory
         id: head

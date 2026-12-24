@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ci_gate import BUILD_COMMAND, TARGET_BINARIES, matrix_commands, merge_eval_run
+from ci_gate import BUILD_COMMAND, MATRIX_COMMAND, TARGET_BINARIES
 from compare_perf_runs import load_run, pct_delta, render_markdown, unmeasured_cell_ids
 from repeat_profile import directory_digest
 
@@ -99,9 +99,7 @@ def run_pair(root, base_ref, first_head_dir):
             # relink. copy_directory retains files deleted by the measured ref.
             clear_binaries_and_assets(root)
             checked(BUILD_COMMAND, root)
-            for command in matrix_commands(label):
-                checked(command, root)
-            merge_eval_run(root, label)
+            checked([*MATRIX_COMMAND, "--label", label], root)
             matches = list((root / "save_files/perf").glob(f"*-{label}"))
             if len(matches) != 1:
                 raise ValueError("paired matrix must produce exactly one run")
