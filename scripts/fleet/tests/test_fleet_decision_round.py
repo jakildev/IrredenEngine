@@ -410,11 +410,13 @@ raise SystemExit(64)
         }) + "\n", encoding="utf-8")
         env = dict(os.environ, FLEET_HOME=str(self.home),
                    PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-        (self.home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=0\n",
+        (self.home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=1\n",
                                                    encoding="utf-8")
-        result = subprocess.run([shutil.which("bash") or "bash", SUBJECT, "--round-check"],
-                                env=env, text=True, capture_output=True, check=False)
+        result = subprocess.run([shutil.which("bash") or "bash", SUBJECT, "--round-check",
+                                 "--now", NOW], env=env, text=True,
+                                capture_output=True, check=False)
         self.assertEqual(result.returncode, 3)
+        self.assertIn("recent owner decisions wait", result.stdout)
         self.assertEqual({path: path.read_bytes() for path in markers}, before)
         result = subprocess.run([shutil.which("bash") or "bash", SUBJECT,
                                  "--repo", "engine"], env=env, text=True,
