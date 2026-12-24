@@ -12,7 +12,8 @@ Usage:
 
 Both directories must contain manifest.json plus one .txt file per cell.
 Cells are matched by their "id" field; cells present in only one side
-appear in a separate "unmatched cells" section.
+appear in a separate "unmatched cells" section. Runs whose manifests record
+different `demo_args` lists are reported side by side and no cell is graded.
 
 Stdlib only — must run on any Python 3.9+ without extra deps.
 """
@@ -818,6 +819,19 @@ def load_manifest(run_dir: Path) -> Dict:
     return json.loads(manifest.read_text())
 
 
+def demo_args(manifest: Dict) -> List[str]:
+    """The run's ordered `--demo-arg` values; a manifest without the key ran none."""
+    return manifest.get("demo_args") or []
+
+
+def changed_demo_args(
+    base_manifest: Dict, head_manifest: Dict
+) -> Optional[Tuple[List[str], List[str]]]:
+    """(baseline, head) lists when the two runs may not be graded, else None."""
+    base_args, head_args = demo_args(base_manifest), demo_args(head_manifest)
+    return (base_args, head_args) if base_args != head_args else None
+
+
 # --- Fingerprint-aware baseline resolution -------------------------------
 
 def host_slug(manifest: Dict) -> str:
@@ -1041,12 +1055,12 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
 
     `history_root` holds one directory per capture, `<slug>/<commit>/`, as the
     PR-path reader materializes it. A capture qualifies when it is on the
-    head's slug, ran the head's matrix and primary frame count, has compatible
-    supplemental frame counts when both manifests publish them, has a `ref_ms`
-    inside the calibration band of the head's, finished before the head started
-    but no more than CLASS_MATCH_MAX_AGE_DAYS before it, and measured every cell.
-    The most recent qualifier by `finished_at` wins; directory names are commit
-    SHAs and carry no order.
+    head's slug, ran the head's matrix, primary frame count and demo arguments,
+    has compatible supplemental frame counts when both manifests publish them,
+    has a `ref_ms` inside the calibration band of the head's, finished before the
+    head started but no more than CLASS_MATCH_MAX_AGE_DAYS before it, and measured
+    every cell. The most recent qualifier by `finished_at` wins; directory names
+    are commit SHAs and carry no order.
     """
     slug = host_slug(head_manifest)
     slug_dir = history_root / slug if slug else None
@@ -1075,6 +1089,8 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
               and manifest["supplemental_frames"]
               != head_manifest["supplemental_frames"]):
             capture.rejected = "different supplemental frame count"
+        elif changed_demo_args(manifest, head_manifest):
+            capture.rejected = "different demo arguments"
         elif not in_calibration_band(head_ref_ms, capture.ref_ms):
             capture.rejected = "outside the calibration band"
         elif capture.finished_at is None or oldest is None:
@@ -1474,6 +1490,7 @@ def format_frame_row(
     load_flagged: bool = False,
     avg_head_scale: float = 1.0,
     avg_improvement_scale: float = 1.0,
+    graded: bool = True,
 ) -> str:
     avg_b, avg_h = base.frame.avg, head.frame.avg
     p99_b, p99_h = base.frame.p99, head.frame.p99
@@ -1481,7 +1498,8 @@ def format_frame_row(
     scaled_avg_delta = pct_delta(avg_b, avg_h * avg_head_scale)
     improvement_scaled_delta = pct_delta(avg_b, avg_h * avg_improvement_scale)
     p99_delta = pct_delta(p99_b, p99_h)
-    if load_flagged:
+    graded = graded and not load_flagged
+    if not graded:
         avg_mark = ""
     else:
         regressed = (
@@ -1492,7 +1510,7 @@ def format_frame_row(
             avg_b, avg_h, avg_improvement_scale, improve_pct
         )
         avg_mark = " ⚠" if regressed else " ↓" if improved else ""
-    p99_mark = "" if load_flagged else mark(p99_delta, regress_pct, improve_pct)
+    p99_mark = mark(p99_delta, regress_pct, improve_pct) if graded else ""
     label = f"`{cell_id}` (load-flagged)" if load_flagged else f"`{cell_id}`"
     show_improvement_scale = (
         avg_delta <= -improve_pct
@@ -1603,11 +1621,13 @@ def render_markdown(
     frame_avg_head_scale: float = 1.0,
     frame_avg_improvement_scale: float = 1.0,
     lockstep_flags: Sequence[LockstepFlag] = (),
+    demo_args_change: Optional[Tuple[List[str], List[str]]] = None,
 ) -> str:
     """An informational cell keeps its rows but carries no grading mark."""
     changed_workloads = changed_workload_cells(base, head)
-    ungraded = ({f.cell_id for f in load_flags} | {f.cell_id for f in lockstep_flags}
-                | set(changed_workloads))
+    informational = ({f.cell_id for f in load_flags} | {f.cell_id for f in lockstep_flags}
+                     | set(changed_workloads))
+    ungraded = informational | (set(base) & set(head) if demo_args_change else set())
     out: List[str] = []
     out.append(f"# perf comparison: {base_dir.name} → {head_dir.name}")
     out.append("")
@@ -1619,6 +1639,15 @@ def render_markdown(
     out.append("")
     out.append(f"thresholds: regress ≥ {regress_pct:.0f}%, improve ≥ {improve_pct:.0f}%")
     out.append("")
+    if demo_args_change:
+        base_args, head_args = demo_args_change
+        out.extend([
+            "## different demo arguments (informational, no cell graded)",
+            "",
+            f"- baseline: `{json.dumps(base_args)}`",
+            f"- head: `{json.dumps(head_args)}`",
+            "",
+        ])
     if load_flags or lockstep_flags:
         out.extend(format_load_flags(load_flags, lockstep_flags))
     if changed_workloads:
@@ -1670,9 +1699,11 @@ def render_markdown(
         out.append("|------|-----|-----|")
         for cell_id in matched:
             out.append(format_frame_row(cell_id, base[cell_id], head[cell_id],
-                                        regress_pct, improve_pct, cell_id in ungraded,
+                                        regress_pct, improve_pct,
+                                        cell_id in informational,
                                         frame_avg_head_scale,
-                                        frame_avg_improvement_scale))
+                                        frame_avg_improvement_scale,
+                                        graded=cell_id not in ungraded))
         out.append("")
 
     if not cpu_only and any(c.gpu_frame.supported is not None
@@ -1910,7 +1941,9 @@ def main() -> int:
     print(render_markdown(base_dir, head_dir, base, head,
                           args.regress_pct, args.improve_pct,
                           args.gpu_only, args.cpu_only,
-                          host_note=host_note, load_flags=load_flags), end="")
+                          host_note=host_note, load_flags=load_flags,
+                          demo_args_change=changed_demo_args(base_manifest, head_manifest)),
+          end="")
     return 0
 
 
