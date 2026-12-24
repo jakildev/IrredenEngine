@@ -225,27 +225,11 @@ class RenderDevice {
     virtual void drawArrays(DrawMode drawMode, int first, int count) = 0;
     virtual void
     drawArraysInstanced(DrawMode drawMode, int first, int count, int instanceCount) = 0;
-    virtual void copyImageSubData(
-        std::uint32_t srcHandle,
-        int srcLevel,
-        int srcX,
-        int srcY,
-        int srcZ,
-        std::uint32_t dstHandle,
-        int dstLevel,
-        int dstX,
-        int dstY,
-        int dstZ,
-        int width,
-        int height,
-        int depth
-    ) = 0;
     // GPU-to-GPU copy of @p source's whole level-0 extent into @p destination,
     // ordered with the surrounding commands, with no CPU wait and no format
     // conversion. Both must be 2D textures of identical size and native pixel
     // format.
     virtual void copyTexture2D(const Texture2D &source, Texture2D &destination) = 0;
-    virtual void setPolygonMode(PolygonMode polygonMode) = 0;
     virtual void bindDefaultFramebuffer() = 0;
     virtual void clearDefaultFramebuffer() = 0;
     virtual bool readDefaultFramebuffer(int x, int y, int width, int height, void *rgbaData) = 0;

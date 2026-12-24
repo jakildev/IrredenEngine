@@ -31,7 +31,6 @@ PREAMBLE = r"""
 void check(bool ok,const char* why){if(!ok){std::fprintf(stderr,"%s\n",why);std::exit(1);}}
 enum class BufferTarget{SHADER_STORAGE};
 enum class BarrierType{ALL,SHADER_STORAGE};
-enum class PolygonMode{FILL};
 enum class DrawMode{TRIANGLES};
 enum class IndexType{UNSIGNED_SHORT};
 constexpr int kBufferIndex_IndirectDispatchParams=26,kBufferIndex_PerAxisCellCompacted=25;
@@ -98,7 +97,6 @@ struct C_PerAxisTrixelCanvases{
  }
 };
 struct Device{
- void setPolygonMode(PolygonMode){}
  void memoryBarrier(BarrierType value){event(value==BarrierType::ALL?"all":"storage");}
  void fillBuffer(const Buffer* buffer,std::size_t bytes,std::uint8_t value){
   check(buffer&&bytes==buffer->words.size()*4&&value==255,"full visibility sentinel clear");
