@@ -146,6 +146,7 @@ void appendProbeIfRequested(Pipeline &renderPipeline, const Options &options = {
         return;
     }
     IRVideo::declareAutoCaptureHandler(IRVideo::AutoCaptureVerb::SCREENSHOT);
+    IRVideo::armDeterministicAutoCapture();
     renderPipeline.push_back(
         detail::createProbeSystem(warmupFrames, options.escape_ == EscapeKey::SETTINGS)
     );

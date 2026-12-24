@@ -192,6 +192,9 @@ template <std::size_t LabelSize = 40> struct IndexedSweepShots {
 /// (vsync-off) headless loop.
 bool isAutoCaptureActive();
 bool isAutoCaptureFixedStep();
+/// Selects one UPDATE tick per render frame for a custom frame-counted
+/// capture path. The caller still declares the capture verb it services.
+void armDeterministicAutoCapture();
 void requestAutoRecordRealTime();
 
 /// Declares that this process installed a handler for @p verb — a path that
