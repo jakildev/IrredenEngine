@@ -14,8 +14,6 @@
 #include <irreden/common/systems/system_modifier_decay.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
 #include <irreden/update/systems/system_goto_3d.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/update/systems/system_periodic_idle.hpp>
 #include <irreden/update/systems/system_periodic_idle_position_offset.hpp>
@@ -27,6 +25,7 @@
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/help_overlay.hpp>
@@ -67,20 +66,28 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-         IRSystem::createSystem<IRSystem::PERIODIC_IDLE>(),
-         IRSystem::createSystem<IRSystem::MODIFIER_DECAY>(),
-         IRSystem::createSystem<IRSystem::PERIODIC_IDLE_POSITION_OFFSET>(),
-         IRSystem::createSystem<IRSystem::PERIODIC_IDLE_MIDI_TRIGGER>(),
-         IRSystem::createSystem<IRSystem::MIDI_SEQUENCE_OUT>(),
-         IRSystem::createSystem<IRSystem::OUTPUT_MIDI_MESSAGE_OUT>(),
-         IRSystem::createSystem<IRSystem::GOTO_3D>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::LIFETIME>()}
+    std::list<IRSystem::SystemId> updatePipeline = {
+        IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+        IRSystem::createSystem<IRSystem::PERIODIC_IDLE>(),
+        IRSystem::createSystem<IRSystem::MODIFIER_DECAY>(),
+        IRSystem::createSystem<IRSystem::PERIODIC_IDLE_POSITION_OFFSET>(),
+        IRSystem::createSystem<IRSystem::PERIODIC_IDLE_MIDI_TRIGGER>(),
+        IRSystem::createSystem<IRSystem::MIDI_SEQUENCE_OUT>(),
+        IRSystem::createSystem<IRSystem::OUTPUT_MIDI_MESSAGE_OUT>(),
+        IRSystem::createSystem<IRSystem::GOTO_3D>(),
+    };
+    updatePipeline.splice(
+        updatePipeline.end(),
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
     );
+    updatePipeline.push_back(IRSystem::createSystem<IRSystem::LIFETIME>());
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     auto renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(

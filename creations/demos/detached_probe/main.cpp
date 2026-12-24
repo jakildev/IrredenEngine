@@ -64,7 +64,6 @@
 
 // COMPONENTS
 #include <irreden/entity/components/component_local_transform.hpp>
-#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
@@ -78,13 +77,11 @@
 #include <irreden/render/camera_controls.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
@@ -847,17 +844,16 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
+    std::list<IRSystem::SystemId> updatePipeline =
+        IRPrefab::Pipeline::voxelUpdate({.omit_ = {IRSystem::LOD_UPDATE}});
+    updatePipeline.insert(
+        updatePipeline.end(),
         {
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>(),
             IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>(),
             IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>(),
         }
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(
@@ -877,11 +873,8 @@ void initSystems() {
     // Walk must advance per render frame, in lockstep with the capture counter
     // (fog_demo's render-front idiom), not on the wall-clock UPDATE step.
     if (g_walk) {
-        IRSystem::SystemId walkTickId = IRSystem::createSystem<C_Name>(
-            "DetachedProbeWalkTick",
-            [](C_Name &) {},
-            []() { driveWalk(); }
-        );
+        IRSystem::SystemId walkTickId =
+            IRSystem::createFrameSystem("DetachedProbeWalkTick", []() { driveWalk(); });
         renderPipeline.push_front(walkTickId);
     }
 
