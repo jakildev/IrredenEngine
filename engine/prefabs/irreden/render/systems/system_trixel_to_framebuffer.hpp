@@ -489,7 +489,6 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
                      : triangleCanvasTextures.getTextureColors())
                     ->bind(6);
             }
-            IRRender::device()->setPolygonMode(PolygonMode::FILL);
             IRRender::device()->drawElements(
                 DrawMode::TRIANGLES,
                 IRShapes2D::kQuadIndicesLength,
@@ -693,7 +692,6 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             GpuSubStageScope scatterScope(
                 scatterLightingEnabled_ ? "perAxisSurfaceFb" : "perAxisScatter"
             );
-            IRRender::device()->setPolygonMode(PolygonMode::FILL);
             if (scatterProbeEnabled_ || scatterLightingEnabled_) {
                 bindSunShadowResources();
             }
@@ -977,7 +975,6 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
                      : canvas.value()->getTextureColors())
                     ->bind(6);
             }
-            IRRender::device()->setPolygonMode(PolygonMode::FILL);
             IRRender::device()->drawElements(
                 DrawMode::TRIANGLES,
                 IRShapes2D::kQuadIndicesLength,

@@ -24,7 +24,6 @@
 #include <irreden/audio/components/component_midi_sequence.hpp>
 #include <irreden/common/components/component_auto_spin.hpp>
 #include <irreden/common/components/component_chunk_membership.hpp>
-#include <irreden/common/components/component_controllable_unit.hpp>
 #include <irreden/common/components/component_cycle.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_locked.hpp>
@@ -35,7 +34,6 @@
 #include <irreden/render/components/component_position_2d_iso.hpp>
 #include <irreden/common/components/component_position_int_3d.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
-#include <irreden/common/components/component_selected.hpp>
 #include <irreden/common/components/component_sim_clock.hpp>
 #include <irreden/common/components/component_size_int_3d.hpp>
 #include <irreden/render/components/component_size_triangles.hpp>
@@ -130,6 +128,7 @@
 #include <irreden/render/components/component_zoom_level.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/script/component_scene_apply_never.hpp>
+#include <irreden/spatial/components/component_nav_fields.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/system/components/component_static.hpp>
@@ -139,6 +138,7 @@
 #include <irreden/update/components/component_anim_clip_color_track.hpp>
 #include <irreden/update/components/component_anim_color_state.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_indexed.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
@@ -176,6 +176,7 @@
 #include <irreden/voxel/components/component_voxel_pool_teardown_hook.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_voxel_squash_stretch.hpp>
+#include <irreden/world/components/component_chunk_cadence_classes.hpp>
 
 #include <tuple>
 
@@ -206,6 +207,8 @@ IR_SAVE_OPT_OUT(IRComponents::C_VoxelPool)
 IR_SAVE_OPT_OUT(IRComponents::C_VoxelPoolTeardownHook)
 // C_EntityCanvasTeardownHook stores a process-local EntityManager hook id.
 IR_SAVE_OPT_OUT(IRComponents::C_EntityCanvasTeardownHook)
+// Cost, goal and integration fields are reconstructed by creation setup.
+IR_SAVE_OPT_OUT(IRComponents::C_NavFields)
 IR_SAVE_OPT_OUT(IRComponents::C_SpatialIndex)
 IR_SAVE_OPT_OUT(IRComponents::C_ActiveLodLevel)
 // A tier pin is the output of a creation's LOD policy, which re-applies it
@@ -277,6 +280,7 @@ IR_SAVE_OPT_OUT(IRComponents::C_StaticState)
 // creation's per-chunk policy, which it sets again after a load. Class 1
 // represents the C_CadenceClass<N> family.
 IR_SAVE_OPT_OUT(IRComponents::C_CadenceClass<1>)
+IR_SAVE_OPT_OUT(IRComponents::C_ChunkCadenceClasses)
 // The collider index (docs/design/collision-broad-phase.md) is derived from
 // the colliders: a load restores a static collider as settling, and the next
 // build files it and every awake collider again.
@@ -350,6 +354,7 @@ IR_SAVE_OPT_IN(IRComponents::C_SpringPlatform, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ColliderIso3DAABB, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionLayer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionResponse, 1)
+IR_SAVE_OPT_IN(IRComponents::C_BodyContactResponse, 1)
 // Version 1 was the raw {halfExtent_, hovered_} image. Version 2 writes only
 // authored configuration; save_serializers_input.hpp owns the direct migration.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2D, 2)
@@ -504,8 +509,6 @@ IR_SAVE_OPT_IN(IRComponents::C_Splitter, 1)
 // Version 2 appends viewClearance_; version 1 reads back through
 // SaveMigration<C_GizmoHandle> with a clearance of 0.
 IR_SAVE_OPT_IN(IRComponents::C_GizmoHandle, 2)
-IR_SAVE_OPT_IN(IRComponents::C_ControllableUnit, 1)
-IR_SAVE_OPT_IN(IRComponents::C_Selected, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Persistent, 1)
 IR_SAVE_OPT_IN(IRComponents::C_Locked, 1)
 // The owner's declaration only: the settle stamp is the session's round
@@ -547,6 +550,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelPool,
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,
+    IRComponents::C_NavFields,
     IRComponents::C_SpatialIndex,
     IRComponents::C_ActiveLodLevel,
     IRComponents::C_LodTierOverride,
@@ -614,6 +618,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ColliderIso3DAABB,
     IRComponents::C_CollisionLayer,
     IRComponents::C_CollisionResponse,
+    IRComponents::C_BodyContactResponse,
     IRComponents::C_HitBox2D,
     IRComponents::C_HitBox2DGui,
     IRComponents::C_HitboxCircle,
@@ -699,11 +704,10 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_SettingsRegistry,
     IRComponents::C_Splitter,
     IRComponents::C_GizmoHandle,
-    IRComponents::C_ControllableUnit,
-    IRComponents::C_Selected,
     IRComponents::C_Persistent,
     IRComponents::C_Locked,
     IRComponents::C_CadenceClass<1>,
+    IRComponents::C_ChunkCadenceClasses,
     IRComponents::C_ColliderIndex,
     IRComponents::C_ColliderIndexed,
     IRComponents::C_ColliderMover,

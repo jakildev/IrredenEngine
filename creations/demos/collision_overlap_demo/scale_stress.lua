@@ -6,6 +6,19 @@ IRScaleStress.spawn()
 
 local SystemName = IRSystem.SystemName
 
+-- The chunk systems follow the last classed system, so a collider keeps one
+-- cadence class for a whole update.
+local function finish(update)
+    if IRScaleStress.classedMode() then
+        table.insert(update, IRSystem.systemId(SystemName.PROPAGATE_CHUNK_MEMBERSHIP))
+        table.insert(update, IRScaleStress.assignStartSystem())
+        table.insert(update, IRSystem.systemId(SystemName.ASSIGN_CADENCE_CLASS))
+        table.insert(update, IRScaleStress.assignEndSystem())
+    end
+    table.insert(update, IRScaleStress.summarySystem())
+    IRSystem.registerPipeline(IRTime.UPDATE, update)
+end
+
 if IRScaleStress.responseMode() then
     -- No C_Velocity3D writer may sit between VELOCITY_3D and
     -- COLLISION_RESPONSE: the response recovers each body's sweep start from
@@ -18,10 +31,9 @@ if IRScaleStress.responseMode() then
     table.insert(update, IRSystem.systemId(SystemName.PROPAGATE_TRANSFORM))
     table.insert(update, IRSystem.systemId(SystemName.BUILD_COLLIDER_INDEX))
     table.insert(update, IRSystem.systemId(SystemName.COLLISION_RESPONSE))
-    table.insert(update, IRScaleStress.summarySystem())
-    IRSystem.registerPipeline(IRTime.UPDATE, update)
+    finish(update)
 else
-    IRSystem.registerPipeline(IRTime.UPDATE, {
+    finish({
         IRScaleStress.startSystem(),
         IRSystem.systemId(SystemName.VELOCITY_3D),
         IRSystem.systemId(SystemName.PROPAGATE_TRANSFORM),
@@ -29,7 +41,6 @@ else
         IRSystem.systemId(SystemName.COLLISION_EVENT_CLEAR),
         IRSystem.systemId(SystemName.COLLISION_NOTE_PLATFORM),
         IRSystem.systemId(SystemName.DISPATCH_LUA_OVERLAP),
-        IRScaleStress.summarySystem(),
     })
 end
 

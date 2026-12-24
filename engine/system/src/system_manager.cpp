@@ -1,4 +1,5 @@
 #include <irreden/ir_system.hpp>
+#include <irreden/system/cadence_class_tags.hpp>
 #include <irreden/system/system_manager.hpp>
 
 #include <irreden/ir_job.hpp>
@@ -63,20 +64,32 @@ struct ExecutingEventScope {
 struct DispatchContextScope {
     SystemId &system_;
     CadenceClassId &class_;
+    CadenceClassId &lastClass_;
     const SystemId outerSystem_;
     const CadenceClassId outerClass_;
+    const CadenceClassId outerLastClass_;
 
-    DispatchContextScope(SystemId &system, CadenceClassId &cls, SystemId dispatching)
+    DispatchContextScope(
+        SystemId &system,
+        CadenceClassId &cls,
+        CadenceClassId &lastClass,
+        SystemId dispatching,
+        CadenceClassId lastDispatched
+    )
         : system_(system)
         , class_(cls)
+        , lastClass_(lastClass)
         , outerSystem_(system)
-        , outerClass_(cls) {
+        , outerClass_(cls)
+        , outerLastClass_(lastClass) {
         system_ = dispatching;
         class_ = kDefaultCadenceClass;
+        lastClass_ = lastDispatched;
     }
     ~DispatchContextScope() {
         system_ = outerSystem_;
         class_ = outerClass_;
+        lastClass_ = outerLastClass_;
     }
     DispatchContextScope(const DispatchContextScope &) = delete;
     DispatchContextScope &operator=(const DispatchContextScope &) = delete;
@@ -962,13 +975,7 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
     // Order the matched nodes by class, probing each node once per tag. A tag
     // no entity ever carried is unregistered, and no node can hold it.
     const std::vector<ArchetypeNode *> nodes = queryMatchedNodes(executed);
-    std::array<ComponentId, kCadenceClassCount> tagIds{};
-    EntityManager &entities = IREntity::getEntityManager();
-    tagIds[0] = entities.findComponentType<C_CadenceClass<0>>();
-    tagIds[1] = entities.findComponentType<C_CadenceClass<1>>();
-    tagIds[2] = entities.findComponentType<C_CadenceClass<2>>();
-    tagIds[3] = entities.findComponentType<C_CadenceClass<3>>();
-    static_assert(kCadenceClassCount == 4, "probe one tag per class");
+    const CadenceClassTags tags = CadenceClassTags::find();
     ScratchLease<CadenceClassId> nodeClassLease{m_nodeClassScratch};
     ScratchLease<ArchetypeNode *> classNodeLease{m_classNodeScratch};
     std::vector<CadenceClassId> &nodeClasses = nodeClassLease.buffer_;
@@ -981,7 +988,7 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
         CadenceClassId nodeClass = kDefaultCadenceClass;
         bool tagged = false;
         for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
-            if (tagIds[cls] == kNullComponent || !nodes[i]->type_.contains(tagIds[cls])) {
+            if (!tags.carries(nodes[i]->type_, cls)) {
                 continue;
             }
             IR_ASSERT(
@@ -1010,13 +1017,31 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
         classNodes[cursor[nodeClasses[i]]++] = nodes[i];
     }
 
-    const DispatchContextScope dispatchScope{m_dispatchingSystem, m_dispatchingClass, system};
+    const auto rowNodes = [&classBegin](CadenceClassId cls) {
+        return classBegin[cls + 1] - classBegin[cls];
+    };
+    std::array<bool, kCadenceClassCount> dispatched{};
+    CadenceClassId lastClass = kDefaultCadenceClass;
     for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
-        const std::size_t count = classBegin[cls + 1] - classBegin[cls];
-        if ((enabledMask & (1u << cls)) == 0 || !cadenceClassDue(event, cls) ||
-            (cls != kDefaultCadenceClass && count == 0)) {
+        dispatched[cls] = (enabledMask & (1u << cls)) != 0 && cadenceClassDue(event, cls) &&
+                          (cls == kDefaultCadenceClass || rowNodes(cls) > 0);
+        if (dispatched[cls]) {
+            lastClass = cls;
+        }
+    }
+
+    const DispatchContextScope dispatchScope{
+        m_dispatchingSystem,
+        m_dispatchingClass,
+        m_lastDispatchClass,
+        system,
+        lastClass
+    };
+    for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
+        if (!dispatched[cls]) {
             continue;
         }
+        const std::size_t count = rowNodes(cls);
         TimingClock::time_point t0;
         if (m_timingEnabled) {
             t0 = TimingClock::now();

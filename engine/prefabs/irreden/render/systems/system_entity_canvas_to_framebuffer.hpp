@@ -489,7 +489,6 @@ template <> struct System<ENTITY_CANVAS_TO_FRAMEBUFFER> {
 
         auto *frameDataBuffer = IRRender::getNamedResource<Buffer>("TrixelToFramebufferFrameData");
         IRRender::getNamedResource<VAO>("QuadVAO")->bind();
-        IRRender::device()->setPolygonMode(PolygonMode::FILL);
 
         // Texture content and source faces share the framebuffer depth domain.
         // Source-face canvases retain the texture layer for SDFs and overlays.

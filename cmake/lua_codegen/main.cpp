@@ -17,10 +17,11 @@
 // Usage: ir_lua_codegen --out <output.hpp> <input1.lua> [input2.lua ...]
 //
 // Field types supported in CODEGEN mode: int32, float, bool, string, vec3,
-// ivec3. Tables and functions in component schemas are an explicit codegen-time
+// ivec3, vec4. Tables and functions in component schemas are an explicit codegen-time
 // error pointing at file/line/field — those fields belong in EVAL mode.
-// CODEGEN system bodies must use only Lua-defined components (declared via
-// `IRComponent.register`); systems that touch C++-bound types stay in EVAL.
+// CODEGEN system bodies may use Lua-defined components plus the reviewed
+// engine-component registry in system_dsl.cpp. Other C++-bound types stay in
+// EVAL.
 
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
@@ -38,6 +39,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -55,18 +57,20 @@ using IRLuaCodegen::FieldType;
 struct Field {
     std::string name_;
     FieldType type_;
-    // vec3 / ivec3 defaults are held as a 3-element POD here because the
+    // Packed-vector defaults are held as POD arrays here because the
     // codegen tool links only sol2 + Lua (no engine math); the generated
     // header — which DOES include <irreden/ir_math.hpp> — spells the value as
-    // an `IRMath::vec3{...}` / `IRMath::ivec3{...}` literal (renderDefaultLiteral).
+    // corresponding IRMath literal (renderDefaultLiteral).
     std::variant<
         std::int32_t,
         float,
         bool,
         std::string,
         std::array<float, 3>,
-        std::array<std::int32_t, 3>>
+        std::array<std::int32_t, 3>,
+        std::array<float, 4>>
         default_;
+    int count_ = 1; // above 1 the member is a std::array, each element `default_`
 };
 
 struct Component {
@@ -90,9 +94,18 @@ struct Capture {
 // the stack (sol2 for_each callbacks). LuaJIT's C++ exception integration
 // also loses the exception's what() message (uses the Lua stack top instead),
 // so we print before throwing.
-[[noreturn]] void schemaError(sol::this_state, const std::string &message) {
-    std::cerr << message << "\n";
-    throw std::runtime_error(message);
+[[noreturn]] void schemaError(sol::this_state ts, const std::string &message) {
+    std::string located = message;
+    lua_Debug caller;
+    // Level 1 is the Lua code that called the shim. `source` rather than
+    // `short_src`, which elides a long path.
+    if (lua_getstack(ts, 1, &caller) == 1 && lua_getinfo(ts, "Sl", &caller) != 0 &&
+        caller.currentline > 0 && caller.source[0] == '@') {
+        located = std::string{caller.source + 1} + ":" + std::to_string(caller.currentline) +
+                  ": " + message;
+    }
+    std::cerr << located << "\n";
+    throw std::runtime_error(located);
 }
 
 std::string escapeStringLiteral(std::string_view s) {
@@ -268,32 +281,6 @@ bool isReservedKeyword(std::string_view s) {
     return false;
 }
 
-// One field's override read inside an emitted attach factory. Scalars
-// read through `sol::optional<T>` so a missing key or a type-mismatched value
-// leaves the schema default in place — the same silently-ignore contract
-// `IComponentDataLuaTyped::writeRowFromTable` documents for the EVAL path.
-// Packed vec3 / ivec3 have no single `sol::optional` spelling (they accept an
-// { x, y, z } table or an IRMath userdata), so they test for a non-nil value
-// and hand it to the shared IRScript converter.
-void emitAttachFieldRead(std::ostream &os, const Field &f, const char *indent) {
-    const std::string key = escapeStringLiteral(f.name_);
-    if (f.type_ == FieldType::VEC3 || f.type_ == FieldType::IVEC3) {
-        const char *converter = f.type_ == FieldType::VEC3 ? "vec3FromLua" : "ivec3FromLua";
-        os << indent << "{\n";
-        os << indent << "    sol::object raw = fields->get<sol::object>(" << key << ");\n";
-        os << indent << "    if (raw.valid() && raw.get_type() != sol::type::lua_nil) {\n";
-        os << indent << "        value." << f.name_ << "_ = IRScript::" << converter << "(raw);\n";
-        os << indent << "    }\n";
-        os << indent << "}\n";
-        return;
-    }
-    const std::string cppType = cppTypeForFieldType(f.type_);
-    os << indent << "if (sol::optional<" << cppType << "> v = fields->get<sol::optional<" << cppType
-       << ">>(" << key << ")) {\n";
-    os << indent << "    value." << f.name_ << "_ = *v;\n";
-    os << indent << "}\n";
-}
-
 // Render a float as a valid C++ float literal — always with a decimal point
 // before the `f` suffix (`100f` is a parse error; `100.f` is fine).
 std::string renderFloatLiteral(float v) {
@@ -329,8 +316,82 @@ std::string renderDefaultLiteral(const Field &f) {
         return "IRMath::ivec3{" + std::to_string(v[0]) + ", " + std::to_string(v[1]) + ", " +
                std::to_string(v[2]) + "}";
     }
+    case FieldType::VEC4: {
+        const auto &v = std::get<std::array<float, 4>>(f.default_);
+        return "IRMath::vec4{" + renderFloatLiteral(v[0]) + ", " + renderFloatLiteral(v[1]) + ", " +
+               renderFloatLiteral(v[2]) + ", " + renderFloatLiteral(v[3]) + "}";
+    }
     }
     return "/*unknown*/";
+}
+
+std::string cppMemberType(const Field &f) {
+    const std::string element = cppTypeForFieldType(f.type_);
+    return f.count_ == 1 ? element
+                         : "std::array<" + element + ", " + std::to_string(f.count_) + ">";
+}
+
+std::string renderMemberInit(const Field &f) {
+    const std::string element = renderDefaultLiteral(f);
+    if (f.count_ == 1)
+        return element;
+    std::string list = "{{" + element;
+    for (int i = 1; i < f.count_; ++i) {
+        list += ", " + element;
+    }
+    return list + "}}";
+}
+
+// The fields `C.new(...)` takes, in constructor order.
+std::vector<Field> scalarFields(const Component &c) {
+    std::vector<Field> out;
+    std::copy_if(c.fields_.begin(), c.fields_.end(), std::back_inserter(out), [](const Field &f) {
+        return f.count_ == 1;
+    });
+    return out;
+}
+
+// One field's override read inside an emitted attach factory. Scalars
+// read through `sol::optional<T>` so a missing key or a type-mismatched value
+// leaves the schema default in place — the same silently-ignore contract
+// `IComponentDataLuaTyped::writeRowFromTable` documents for the EVAL path.
+// Packed vector fields have no single `sol::optional` spelling (they accept an
+// `{ x, y, z[, w] }` table or an IRMath userdata), so they test for a non-nil value
+// and hand it to the shared IRScript converter.
+// An array field takes a sequence, under the EVAL column's rule for one.
+void emitAttachFieldRead(std::ostream &os, const Field &f, const char *indent) {
+    const std::string key = escapeStringLiteral(f.name_);
+    if (f.count_ > 1) {
+        os << indent << "IRScript::detail::writeNumberSequence<" << cppTypeForFieldType(f.type_)
+           << ">(fields->get<sol::object>(" << key << "), value." << f.name_ << "_, "
+           << renderDefaultLiteral(f) << ");\n";
+        return;
+    }
+    if (f.type_ == FieldType::VEC4) {
+        os << indent << "{\n";
+        os << indent << "    sol::object raw = fields->get<sol::object>(" << key << ");\n";
+        os << indent
+           << "    if (raw.is<IRMath::vec4>() || raw.get_type() == sol::type::table) {\n";
+        os << indent << "        value." << f.name_ << "_ = IRScript::quatFromLua(raw);\n";
+        os << indent << "    }\n";
+        os << indent << "}\n";
+        return;
+    }
+    if (f.type_ == FieldType::VEC3 || f.type_ == FieldType::IVEC3) {
+        const char *converter = f.type_ == FieldType::VEC3 ? "vec3FromLua" : "ivec3FromLua";
+        os << indent << "{\n";
+        os << indent << "    sol::object raw = fields->get<sol::object>(" << key << ");\n";
+        os << indent << "    if (raw.valid() && raw.get_type() != sol::type::lua_nil) {\n";
+        os << indent << "        value." << f.name_ << "_ = IRScript::" << converter << "(raw);\n";
+        os << indent << "    }\n";
+        os << indent << "}\n";
+        return;
+    }
+    const std::string cppType = cppTypeForFieldType(f.type_);
+    os << indent << "if (sol::optional<" << cppType << "> v = fields->get<sol::optional<" << cppType
+       << ">>(" << key << ")) {\n";
+    os << indent << "    value." << f.name_ << "_ = *v;\n";
+    os << indent << "}\n";
 }
 
 // Read a vec3 / ivec3 `{ x, y, z }` (or positional `{1, 2, 3}`) default table
@@ -356,6 +417,21 @@ template <typename T> std::array<T, 3> readVec3Default(const sol::object &def) {
     return {pick("x", 1), pick("y", 2), pick("z", 3)};
 }
 
+std::array<float, 4> readVec4Default(const sol::object &def) {
+    if (def.get_type() != sol::type::table) {
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    }
+    sol::table t = def.as<sol::table>();
+    auto pick = [&](const char *key, int idx, float fallback) {
+        sol::object o = t[key];
+        if (!o.valid() || o.get_type() == sol::type::lua_nil) {
+            o = t[idx];
+        }
+        return o.valid() && o.get_type() == sol::type::number ? static_cast<float>(o.as<double>()) : fallback;
+    };
+    return {pick("x", 1, 0.0f), pick("y", 2, 0.0f), pick("z", 3, 0.0f), pick("w", 4, 1.0f)};
+}
+
 Field convertParsedField(
     sol::this_state ts,
     const std::string &componentName,
@@ -363,6 +439,7 @@ Field convertParsedField(
 ) {
     Field f;
     f.name_ = parsed.name_;
+    f.count_ = parsed.count_;
     const sol::object &defaultVal = parsed.default_;
     if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::INT32) {
         f.type_ = FieldType::INT32;
@@ -387,6 +464,9 @@ Field convertParsedField(
     } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::IVEC3) {
         f.type_ = FieldType::IVEC3;
         f.default_ = readVec3Default<std::int32_t>(defaultVal);
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::VEC4) {
+        f.type_ = FieldType::VEC4;
+        f.default_ = readVec4Default(defaultVal);
     } else {
         schemaError(
             ts,
@@ -401,6 +481,15 @@ Field convertParsedField(
 void registerComponentCb(
     sol::this_state ts, Capture &cap, const std::string &name, const sol::table &schema
 ) {
+    for (const auto &engineComponent : IRLuaCodegen::engineComponentRegistry()) {
+        if (engineComponent.name_ == name) {
+            schemaError(
+                ts,
+                "lua_codegen: component '" + name +
+                    "' is an engine component exposed by the CODEGEN whitelist"
+            );
+        }
+    }
     for (const auto &existing : cap.components_) {
         if (existing.name_ == name) {
             schemaError(
@@ -539,17 +628,26 @@ void registerSystemCb(
 // the component registration sort.
 std::vector<IRLuaCodegen::ComponentSchema> toComponentSchemas(const std::vector<Component> &comps) {
     std::vector<IRLuaCodegen::ComponentSchema> out;
-    out.reserve(comps.size());
+    const auto &engineComponents = IRLuaCodegen::engineComponentRegistry();
+    out.reserve(comps.size() + engineComponents.size());
     for (const auto &c : comps) {
         IRLuaCodegen::ComponentSchema s;
         s.name_ = c.name_;
         s.sourceFile_ = c.sourceFile_;
         s.fields_.reserve(c.fields_.size());
         for (const auto &f : c.fields_) {
-            s.fields_.push_back({f.name_, f.type_});
+            s.fields_.push_back(
+                {f.name_,
+                 f.type_,
+                 "",
+                 true,
+                 f.count_,
+                 f.count_ > 1 ? renderDefaultLiteral(f) : std::string{}}
+            );
         }
         out.push_back(std::move(s));
     }
+    out.insert(out.end(), engineComponents.begin(), engineComponents.end());
     return out;
 }
 
@@ -654,6 +752,16 @@ void writeOutput(
         }
     }
 
+    const bool hasArrayField =
+        std::any_of(cap.components_.begin(), cap.components_.end(), [](const Component &c) {
+            return std::any_of(c.fields_.begin(), c.fields_.end(), [](const Field &f) {
+                return f.count_ > 1;
+            });
+        });
+    if (hasArrayField) {
+        os << "#include <array>\n";
+        extraIncludes.insert("irreden/script/lua_codegen_array.hpp");
+    }
     os << "#include <cstdint>\n";
     os << "#include <string>\n";
     os << "#include <utility>\n";
@@ -665,9 +773,8 @@ void writeOutput(
     os << "#include <irreden/script/lua_binding_traits.hpp>\n";
     os << "#include <irreden/script/lua_script.hpp>\n";
     os << "#include <irreden/system/ir_system_types.hpp>\n";
-    // Engine-binding headers required by whitelisted side-effecting
-    // intrinsics used in this run's CODEGEN tick bodies (std::set → sorted,
-    // deduped). Empty unless a body calls an IRRender.* (or future) binding.
+    // Headers only some runs need: engine components and bindings a CODEGEN
+    // tick body uses, and the array accessors (std::set → sorted, deduped).
     for (const auto &inc : extraIncludes) {
         os << "#include <" << inc << ">\n";
     }
@@ -677,26 +784,27 @@ void writeOutput(
     for (const auto &c : cap.components_) {
         const std::string structName = "C_" + c.name_;
         os << "// From " << c.sourceFile_ << "\n";
+        const std::vector<Field> scalars = scalarFields(c);
         os << "struct " << structName << " {\n";
         for (const auto &f : c.fields_) {
-            os << "    " << cppTypeForFieldType(f.type_) << " " << f.name_
-               << "_ = " << renderDefaultLiteral(f) << ";\n";
+            os << "    " << cppMemberType(f) << " " << f.name_ << "_ = " << renderMemberInit(f)
+               << ";\n";
         }
         os << "\n";
         os << "    " << structName << "() = default;\n";
         // Field-by-field constructor to mirror the Lua `Comp.new(...)` shape
         // and to give the Lua binding's sol::constructors a non-default ctor.
-        if (!c.fields_.empty()) {
+        if (!scalars.empty()) {
             os << "    " << structName << "(";
-            for (size_t i = 0; i < c.fields_.size(); ++i) {
+            for (size_t i = 0; i < scalars.size(); ++i) {
                 if (i)
                     os << ", ";
-                os << cppTypeForFieldType(c.fields_[i].type_) << " " << c.fields_[i].name_;
+                os << cppTypeForFieldType(scalars[i].type_) << " " << scalars[i].name_;
             }
             os << ")\n";
-            for (size_t i = 0; i < c.fields_.size(); ++i) {
+            for (size_t i = 0; i < scalars.size(); ++i) {
                 os << (i == 0 ? "        : " : "        , ");
-                os << c.fields_[i].name_ << "_{" << c.fields_[i].name_ << "}\n";
+                os << scalars[i].name_ << "_{" << scalars[i].name_ << "}\n";
             }
             os << "    {}\n";
         }
@@ -707,6 +815,7 @@ void writeOutput(
     os << "namespace IRScript {\n\n";
     for (const auto &c : cap.components_) {
         const std::string structName = "C_" + c.name_;
+        const std::vector<Field> scalars = scalarFields(c);
         // Bind the sol2 usertype under the unprefixed component name
         // (`Foo`, not `C_Foo`). Lua user code (DSL bodies, EVAL bodies
         // in coexistence mode, runtime `Foo.new(...)` calls) all use
@@ -720,20 +829,22 @@ void writeOutput(
            << ">(LuaScript &luaScript) {\n";
         os << "    using IRComponents::" << structName << ";\n";
         os << "    luaScript.registerType<" << structName;
-        if (c.fields_.empty()) {
+        if (scalars.empty()) {
             os << ", " << structName << "()";
         } else {
             os << ", " << structName << "(";
-            for (size_t i = 0; i < c.fields_.size(); ++i) {
+            for (size_t i = 0; i < scalars.size(); ++i) {
                 if (i)
                     os << ", ";
-                os << cppTypeForFieldType(c.fields_[i].type_);
+                os << cppTypeForFieldType(scalars[i].type_);
             }
             os << ")";
         }
         os << ">(\n";
         os << "        \"" << c.name_ << "\"";
-        for (const auto &f : c.fields_) {
+        // An array field gets no property: sol2 would expose the std::array as a
+        // 1-based container, against the 0-based element accessors.
+        for (const auto &f : scalars) {
             // Bind each field by member pointer (`&C_X::field_`) under
             // its unprefixed Lua name (`field`). sol2 exposes member
             // pointers as read+write properties — EVAL bodies in
@@ -1061,6 +1172,28 @@ int main(int argc, char **argv) {
             return handle;
         }
     );
+    for (const auto &component : IRLuaCodegen::engineComponentRegistry()) {
+        sol::table handle = lua.create_table();
+        handle["typeName"] = component.name_;
+        handle["componentId"] = 0;
+        handle["fields"] = lua.create_table();
+        irComponent[component.name_] = std::move(handle);
+    }
+    sol::table irComponentMetatable = lua.create_table();
+    irComponentMetatable.set_function(
+        "__index",
+        [](sol::this_state ts, const sol::table &, const std::string &name) -> sol::object {
+            if (!name.starts_with("C_")) return sol::make_object(ts, sol::nil);
+
+            sol::state_view state(ts);
+            sol::table handle = state.create_table();
+            handle["typeName"] = name;
+            handle["componentId"] = 0;
+            handle["fields"] = state.create_table();
+            return sol::make_object(state, std::move(handle));
+        }
+    );
+    irComponent[sol::metatable_key] = std::move(irComponentMetatable);
 
     // IREnum.register shim — shared detail::registerLuaEnum guarantees identical ordinals at build
     // time and runtime.
@@ -1130,6 +1263,8 @@ int main(int argc, char **argv) {
     irEntity.set_function("hasLuaComponent", [](sol::variadic_args) { return false; });
     irEntity.set_function("getLuaField", [](sol::variadic_args) { return sol::nil; });
     irEntity.set_function("setLuaField", [](sol::variadic_args) {});
+    irEntity.set_function("deferredSetComponent", [](sol::variadic_args) {});
+    irEntity.set_function("deferredRemoveComponent", [](sol::variadic_args) {});
     irEntity.set_function("create_some_entity", [](sol::variadic_args) { return 0; });
 
     sol::table irModifier = lua.create_named_table("IRModifier");

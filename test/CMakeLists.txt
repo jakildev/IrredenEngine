@@ -69,6 +69,7 @@ add_executable(IrredenEngineTest
   ecs/modifier_runtime_test.cpp
   ecs/modifier_types_test.cpp
   ecs/modifier_vec3_runtime_test.cpp
+  ecs/nav_flow_field_test.cpp
   ecs/pick_priority_test.cpp
   ecs/propagate_transform_test.cpp
   ecs/rebuild_detached_voxels_guard_test.cpp
@@ -118,6 +119,7 @@ add_executable(IrredenEngineTest
   render/camera_zoom_policy_test.cpp
   render/subdivision_mode_test.cpp
   render/canvas_part_test.cpp
+  render/canvas_reset_test.cpp
   render/canvas_residency_test.cpp
   render/canvas_rotation_test.cpp
   render/cull_viewport_singleton_test.cpp
@@ -211,6 +213,7 @@ add_executable(IrredenEngineTest
   render/sun_shadow_feeder_ring_test.cpp
   render/sun_shadow_probe_test.cpp
   render/sun_record_pool_layout_test.cpp
+  render/sun_record_pool_publication_test.cpp
   render/viewport_test.cpp
   render/lod_zoom_profile_test.cpp
   render/canvas_draw_image_test.cpp
@@ -272,6 +275,7 @@ add_executable(IrredenEngineTest
   script/lua_collision_response_test.cpp
   script/lua_catalog_test.cpp
   script/lua_command_test.cpp
+  script/lua_creation_host_test.cpp
   script/lua_cursor_position_test.cpp
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
@@ -361,9 +365,11 @@ add_executable(IrredenEngineTest
   utility/file_utils_test.cpp
   utility/ir_utility_test.cpp
   update/collider_index_test.cpp
+  update/collision_cadence_class_test.cpp
   update/collision_contact_trace_test.cpp
   update/collision_playground_test.cpp
   update/collision_scale_scene_test.cpp
+  update/collision_body_response_test.cpp
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
   update/gravity_test.cpp
@@ -381,6 +387,7 @@ add_executable(IrredenEngineTest
   window/window_mode_test.cpp
   window/close_guard_test.cpp
   window/file_dialog_test.cpp
+  world/cadence_class_assignment_test.cpp
   world/chunk_coord_test.cpp
   world/auto_profile_window_test.cpp
   world/chunk_membership_migration_test.cpp
@@ -427,6 +434,7 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 target_link_libraries(IrredenEngineTest PUBLIC
     IrredenEngine
+    IrredenEngineLuaHost
     ir_lua_system_dsl
     gtest_main
 )
@@ -487,6 +495,15 @@ target_compile_definitions(IrredenEngineTest PRIVATE
 )
 add_dependencies(IrredenEngineTest ir_lua_codegen)
 
+# LuaCreationHostGpuTest creates the engine's lit stages, which load
+# `shaders/...` relative to the working directory, so it runs from the hosted
+# fixture's staged layout.
+add_subdirectory(script/lua_creation_host_fixture)
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_HOST_FIXTURE_DIR="$<TARGET_FILE_DIR:IRLuaCreationHostFixture>"
+)
+add_dependencies(IrredenEngineTest IRLuaCreationHostFixtureAssets)
+
 # Build lua_system_codegen_fixtures.hpp from the sibling .lua fixture.
 # The codegen tool processes IRSystem.registerSystem({...}) calls, slices
 # the tick function source, parses the DSL subset, and emits typed C++
@@ -498,6 +515,11 @@ irreden_lua_codegen(IrredenEngineTest
     SOURCES script/lua_system_codegen_fixtures.lua
     OUTPUT_HPP ${CMAKE_CURRENT_BINARY_DIR}/codegen/lua_system_codegen_fixtures.hpp
     DEFAULT_MODE CODEGEN
+)
+
+# The test also loads this fixture at runtime under EVAL, to compare modes.
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_SYSTEM_CODEGEN_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_system_codegen_fixtures.lua"
 )
 
 # LodTierLua's CODEGEN fixture: a system reading the active LOD tier through

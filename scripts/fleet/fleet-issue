@@ -16,7 +16,7 @@ Subcommands:
 Repo selection:
   --repo {engine,game}  default: engine
 
-Cache policy (#2837):
+Cache policy:
   `view` fetches from GitHub at invocation. Its consumers — the planner and the
   plan reviewer — are woken BY the `## Plan` comment and label swap that
   postdate the scout's snapshot, so reading the cache first is structurally
@@ -25,7 +25,7 @@ Cache policy (#2837):
   with no plan present, whose correct-looking action is to bounce a sound plan.
 
   On a `gh` failure the cached record is served with a loud stderr warning
-  naming the snapshot time. One live attempt, never a retry loop (#1394). The
+  naming the snapshot time. One live attempt, never a retry loop. The
   per-issue cache is therefore a resilience layer, not the primary reader.
   A cached record the current screen did not pass counts as no record.
 

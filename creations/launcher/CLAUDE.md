@@ -75,8 +75,7 @@ which otherwise follows the display; a layout change passes every session at bot
   see them.
 - **Text scales with the display; the dock tree does not.** A length that holds
   text is a measured extent plus padding, and a caption goes through `L.fit` /
-  `L.fitTail` / `L.pick`. Measure a `SMALL` caption with no spec: it draws at
-  the body size, but `IRText.measure` reads `SMALL` as the lattice glyphs.
+  `L.fitTail` / `L.pick`.
 - **The first layout is provisional.** Native extents exist only after the first
   RENDER, so `reflow` lays every zone out again when `L.refreshMetrics()` reports
   a change. State that must survive a relayout lives on the zone, not a widget.

@@ -115,6 +115,7 @@ enum SystemEvent {
     X(CYCLE_BOUNDARY_DETECT)                                                                       \
     X(TIMER_FIRE)                                                                                  \
     X(PROPAGATE_CHUNK_MEMBERSHIP)                                                                  \
+    X(ASSIGN_CADENCE_CLASS)                                                                        \
     X(VOXEL_SQUASH_STRETCH)                                                                        \
     X(UPDATE_VOXEL_SET_CHILDREN)                                                                   \
     X(REBUILD_GRID_VOXELS)                                                                         \

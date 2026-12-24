@@ -168,7 +168,7 @@ class TestResolveBlockedBy(unittest.TestCase):
         self.assertFalse(tasks[0]["has_open_blocker"])
 
     def test_merged_pr_prefix_discrimination(self):
-        """claude/1011-* does NOT satisfy #101 (requires trailing dash)."""
+        """claude/1011-* does NOT satisfy blocker 101 (requires trailing dash)."""
         tasks = [_task("#200", "#101")]
         state = _state(
             engine_tasks=tasks,
@@ -292,11 +292,11 @@ class TestResolveAndEnrichIntegration(unittest.TestCase):
     def test_declared_view_emptying_out_still_offers_the_gate_ref(self):
         """The declared-only narrowing may only ADD an offer.
 
-        The declared blocker (#100) closes while the decorative ref (#102) is
+        The declared blocker closes while the decorative ref is
         still open, so the declared view empties to "(none)" while the claim
-        gate still blocks on #102. Reading "(none)" in preference would leave
+        gate still blocks on the decorative ref. Reading "(none)" in preference would leave
         the task un-claimable AND un-stackable; enrich must fall back to
-        `blocked_by` and offer #102's PR."""
+        `blocked_by` and offer the decorative ref's PR."""
         tasks = [_task("#300", "#100 (context: see #102)")]
         open_prs = [_pr(536, "claude/102-decorative-work")]
         state = _state(

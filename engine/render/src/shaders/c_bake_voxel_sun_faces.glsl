@@ -29,27 +29,7 @@ layout(std140, binding = 16) uniform VoxelSunFaceFrame {
     ivec4 dispatch;
     ivec4 admission;
 };
-layout(std140, binding = 29) uniform FrameDataSun {
-    uniform vec4 sunDirection;
-    uniform float sunIntensity;
-    uniform float sunAmbient;
-    uniform int shadowsEnabled;
-    uniform int aoEnabled;
-    uniform vec4 sunBasisU;
-    uniform vec4 sunBasisV;
-    uniform vec2 sunBufferOriginUV;
-    uniform vec2 sunBufferTexelSize;
-    uniform vec2 cascadeOriginUV_0;
-    uniform vec2 cascadeTexelSize_0;
-    uniform vec2 cascadeOriginUV_1;
-    uniform vec2 cascadeTexelSize_1;
-    uniform float cascadeSplitDepth;
-    uniform int cascadeCount;
-    uniform float sunSplatMaxTexels;
-    uniform float sunMaxShadowThrow;  // Unused here (receiver-only)
-    uniform vec4 sunCasterViewToWorld;  // Unused here; places fogCeilingEnabled at 144
-    uniform ivec4 fogCeilingEnabled;
-};
+#include "ir_sun_frame_data.glsl"
 
 void rasterSunFace(vec3 corner, vec3 edgeU, vec3 edgeV, vec2 origin, vec2 texelSize, int cascadeOffset, uint faceMarker) {
     const vec2 a = edgeU.xy;
@@ -102,7 +82,7 @@ void main() {
             barrier();
         }
         if (lane == 0u) {
-            const uint boundWords = uint(sunDepthBuf.length());
+            const uint boundWords = sunRecordBufferWords;
             const uint capacity = sourceFaceCapacity(boundWords);
             const uint base = atomicAdd(sunDepthBuf[sourceFaceHeaderIndex(boundWords)], total);
             admissionScratch[groups] = base;

@@ -44,12 +44,11 @@
 // matching `System<NAME>::create()` specialisation to link.
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
 #include <algorithm>
 #include <list>
@@ -358,8 +357,7 @@ void registerLuaBindings() {
         // Pre-bind C_LocalTransform so an EVAL-mode wave-tick body could
         // touch it via `arch.C_LocalTransform` if a future revision inlines
         // the position update — currently the wave system writes to its own
-        // Lua-defined component only, but the binding is cheap and matches
-        // lua_pipeline_demo's component-pack pattern.
+        // Lua-defined component only, but the binding is cheap.
         script.registerTypeFromTraits<IRComponents::C_LocalTransform>();
 
         // Pre-register every Lua-defined component declared
@@ -421,17 +419,32 @@ void registerLuaBindings() {
                 }
             );
 
-        std::list<IRSystem::SystemId> updatePipeline = {
-            waveSysId,
-            luaWaveOffsetId,
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+        // PROPAGATE_TRANSFORM and UPDATE_VOXEL_SET_CHILDREN run in different
+        // events, so each is `voxelUpdate()` cut down to that one stage.
+        const auto voxelUpdateWithout = [](IRSystem::SystemName other) {
+            return IRPrefab::Pipeline::voxelUpdate(
+                {.omit_ = {
+                     other,
+                     IRSystem::LOD_UPDATE,
+                     IRSystem::REBUILD_GRID_VOXELS,
+                     IRSystem::REBUILD_GRID_VOXELS_IMPLICIT
+                 }}
+            );
         };
+        std::list<IRSystem::SystemId> updatePipeline = {waveSysId, luaWaveOffsetId};
+        updatePipeline.splice(
+            updatePipeline.end(),
+            voxelUpdateWithout(IRSystem::UPDATE_VOXEL_SET_CHILDREN)
+        );
         updatePipeline.splice(updatePipeline.end(), IRPrefab::Fog::revealSystems());
         IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
         std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
         // Once per rendered frame, ahead of every reader of pool positions.
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>());
+        renderPipeline.splice(
+            renderPipeline.end(),
+            voxelUpdateWithout(IRSystem::PROPAGATE_TRANSFORM)
+        );
         renderPipeline.splice(
             renderPipeline.end(),
             IRPrefab::Pipeline::worldRender({

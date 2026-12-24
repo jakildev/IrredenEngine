@@ -2,7 +2,7 @@
 
 The validator, scout, queue minters, and claim gates all resolve the same
 declared task class.  Keeping the grammar here prevents a decorated value from
-passing one lane while defaulting or routing differently in another (#2833).
+passing one lane while defaulting or routing differently in another.
 
 The first class token in the first matching field value is authoritative.
 The field may be a list item, use the ``Suggested Model`` alias, carry

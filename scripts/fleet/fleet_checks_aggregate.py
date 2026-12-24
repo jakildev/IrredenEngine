@@ -21,6 +21,9 @@ default branch's checkout), so a path-filtered workflow that never started on
 a head is simply not counted. A workflow run with no check run of its own (a
 startup failure, or one still queued) is judged by its own status.
 
+`fleet-automerge` applies the same verdict, through `head_runs` and `verdict`,
+to a head whose posted status is still pending.
+
 The status is written only when it differs from the current one, and a run
 that starts from `success` writes `pending` before reading the checks, so a run
 that dies part-way can never leave a stale `success` behind. Any API failure
@@ -42,6 +45,7 @@ import fleet_github
 
 CONTEXT = "all-checks"
 WORKFLOW_DIR = ".github/workflows"
+WORKFLOW_SUFFIXES = (".yml", ".yaml")
 OWN_WORKFLOW = f"{WORKFLOW_DIR}/all-checks.yml"
 
 FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
@@ -202,7 +206,7 @@ def workflow_name(text):
 
 def workflow_files(root):
     directory = Path(root) / WORKFLOW_DIR
-    return sorted(p for p in directory.iterdir() if p.suffix in (".yml", ".yaml"))
+    return sorted(p for p in directory.iterdir() if p.suffix in WORKFLOW_SUFFIXES)
 
 
 def always_run_workflows(root):
@@ -321,6 +325,15 @@ def current_status(api, repo, sha, statuses=None):
     return None
 
 
+def head_runs(api, repo, sha):
+    """`(check runs, workflow runs)` of one head, as `verdict` takes them."""
+    check_runs = list_all(api, f"repos/{repo}/commits/{sha}/check-runs?filter=latest",
+                          "check_runs")
+    workflow_runs = list_all(api, f"repos/{repo}/actions/runs?head_sha={sha}",
+                             "workflow_runs")
+    return check_runs, workflow_runs
+
+
 def write_status(api, repo, sha, state, description, target_url):
     fields = {"state": state, "context": CONTEXT, "description": description}
     if target_url:
@@ -336,10 +349,7 @@ def reconcile(api, repo, sha, root, target_url=None):
     if current and current[0] == "success":
         current = ("pending", "recomputing")
         write_status(api, repo, sha, *current, target_url)
-    check_runs = list_all(api, f"repos/{repo}/commits/{sha}/check-runs?filter=latest",
-                          "check_runs")
-    workflow_runs = list_all(api, f"repos/{repo}/actions/runs?head_sha={sha}",
-                             "workflow_runs")
+    check_runs, workflow_runs = head_runs(api, repo, sha)
     computed = verdict(check_runs, workflow_runs, always_run_workflows(root), statuses)
     if computed != current:
         write_status(api, repo, sha, *computed, target_url)

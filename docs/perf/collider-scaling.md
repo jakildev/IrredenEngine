@@ -31,7 +31,7 @@ neighbour ahead of it in both rows.
 | `--scale-colliders` | the cell's N |
 | `--scale-movers` | M; every (N / M)th lattice collider moves |
 | `--scale-static` | non-movers carry `C_Static` (declared); without it they are undeclared |
-| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier |
+| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier. `response-bodies`: every collider is a body with `C_BodyContactResponse`, so movers hit other bodies. `events-all-cadence4`, `events-movers-cadence4`, `response-cadence4`: that mode with every chunk in a cadence class that runs every fourth update. `events-movers-chunk-change`: `events-movers` whose first chunk joins that class after update 50 |
 | `--worker-threads` | `0` (`w0`, inline-serial) or `-1` (`wauto`, the automatic count) |
 
 The scene switches on fixed-step pacing, so every cell runs exactly one
@@ -47,6 +47,13 @@ At UPDATE tick 100 a scene system prints one line, which the script reads:
 SCALE_STRESS colliders=<n> movers=<m> touching=<t> resting=<r> hash=<h> <System>.rows=<r> <System>.pairs=<p>
 ```
 
+A second line, `SCALE_STRESS_TOTALS updates=100 …`, sums the same counters over
+the 100 updates, since a classed cell does a class's work only in the updates
+the class is due in. `events-movers-chunk-change` also prints
+`SCALE_STRESS_CHUNK_CHANGE update=<u> rows=<r> ms=<t> quiet_ms=<q>`: the rows
+retagged, and the time from before `ASSIGN_CADENCE_CLASS` to after the
+structural flush that ends its group, beside the same step of update 48.
+
 `hash` is FNV-1a over each listener's contact state and each body's resolved
 translation and rest flag, in archetype order. A contact names the other
 collider by its place in spawn order, so entities and component types
@@ -57,6 +64,14 @@ registered before the scene do not move the hash. Lines recorded in
 instead. If one of the first two
 updates takes longer than 250 ms, the line is printed then with
 `over_cap ms=<x>` and the window closes.
+
+A response mode prints a second line, the last update's bodies and tested body
+pairs, then the impacts and start-overlap placements since the scene began. All
+four are zero unless the mode is `response-bodies`:
+
+```
+SCALE_STRESS_BODIES rows=<b> pairs=<p> hits=<h> repairs=<r>
+```
 
 **Counters.** Both are held on the system and reset in its `beginTick`. These
 are master's scans; § "The detection on the index" defines the event scan's
@@ -233,6 +248,21 @@ same cell on `3e3ce3108`, the commit this slice was built on.
 Every line of both trees is in
 [`collider-scaling/detection-lines.md`](collider-scaling/detection-lines.md).
 
+### Response keep rule 1
+
+At `response-n100000-m10000-static`, keep rule 1 passes for the response:
+both inline (`w0`) and automatic-worker (`wauto`) runs report
+`CollisionResponse.rows=10000 CollisionResponse.pairs=11000` and
+`hash=bd0be656c71878a5`. That is 10,000 rows for 10,000 movers and 11,000
+pairs against the 640,000-pair bound.
+
+Taken on 2026-12-24 from master `b0713823a`, Release, on
+`darwin-arm64-m4-max-m4-max`:
+
+```
+ir-run --release --counts-only IRCollisionOverlapDemo --scale-stress --scale-mode response --scale-colliders 100000 --scale-movers 10000 --scale-static --worker-threads <0 or -1> --auto-profile 130
+```
+
 ### The timed keep rules
 
 Read on `darwin-arm64-m4-max-m4-max`, 2026-12-19, from two Release trees: the
@@ -300,19 +330,141 @@ awake rows, then prove that promotion removes every sleeper from both walks.
 Both repeats produced the same row counts and hash in each setting, and w0
 matched wauto.
 
+## Cadence classes
+
+A cadence-4 cell is its twin with every chunk of the scene in class 1 at
+cadence 4 (`setChunkClass`, `setCadenceClass`). The chunk-change cell starts
+with no chunk in a class and puts the first one in after update 50. Both run
+`PROPAGATE_CHUNK_MEMBERSHIP` and `ASSIGN_CADENCE_CLASS`.
+
+Counts read on `darwin-arm64-m4-max-m4-max`, 2026-12-19, with
+`ir-run --release --counts-only IRCollisionOverlapDemo …`, Release, once per
+cell at w0 and once at wauto; the two lines are identical in every cell. `rows`
+and `pairs` are the counted system's over the first 100 updates, from
+`SCALE_STRESS_TOTALS`.
+
+| Cell | `rows` | Twin `rows` | `pairs` | Twin `pairs` | `hash=`, cell and twin |
+|---|---:|---:|---:|---:|---|
+| events-all-cadence4-n1000-m1000-dynamic | 28000 | 100000 | 16688 | 59600 | `5edb0adee3d29af0` |
+| events-movers-cadence4-n100000-m10000-static | 280000 | 1000000 | 226000 | 881000 | `6ec6c90f72cc84f7` |
+| response-cadence4-n100000-m10000-static | 280000 | 1000000 | 198000 | 781000 | `bd0be656c71878a5` |
+
+- **Rows:** the 28 sampled updates are the first four, which run before a row
+  can take its tag, and the 24 updates from 8 to 100 the class is due in.
+- **Calls:** over the 600-update window the class rows read 149 calls each
+  (`Velocity3D[1]`, `CollisionNotePlatform[1]`, `CollisionResponse[1]`), and
+  each visits every mover on each call. The class 0 row keeps its 600 calls
+  and visits the movers in the first four updates only.
+- **Which row holds the cost:** `CollisionNotePlatform` tests the pairs of
+  every due class in its class 0 dispatch, so a cell's detection cost is the
+  sum of the system's rows. `collider_controls.py` sums them.
+- **State:** each cell ends update 100 in its twin's state, contacts included.
+- **Chunk change:** `events-movers-chunk-change-n100000-m10000-static` prints
+  `SCALE_STRESS_CHUNK_CHANGE update=52 rows=40`: the chunk's 40 movers change
+  class in the first update the new class is due in, and its 360 static rows
+  stay.
+
+Every other cell of the recorded subsets prints the line it printed before
+cadence classes: the event and burst cells against their recorded lines, the
+response and sleep cells against a run of the merge base, `d2b9c4fa2`.
+
+### The timed readings
+
+The [capture](https://github.com/jakildev/IrredenEngine/pull/6146#issuecomment-7881028489)
+was taken on `darwin-arm64-m4-max-m4-max`, 2026-12-20, from Release trees of
+the slice at `7a8649d20` and, for rule 4, of master at `909fbfa8a`. The quiet
+guard was off and agent sessions were running. Each run held its own benchmark
+lease, and every counted run is `RESULT=CLEAN`. The unedited reports are linked
+from the capture.
+
+```
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> --subset cadence --repeats 5
+```
+
+Mean `Avg(ms)` an update over five runs, with the lowest and highest run:
+
+| Cell | Workers | Row | Twin | Cadence 4 | Ratio | Ranges overlap at a quarter |
+|---|---|---|---:|---:|---:|---|
+| events-all-cadence4-n1000-m1000-dynamic | w0 | detection | 0.3314 (0.2910–0.4080) | 0.1100 (0.0975–0.1393) | 0.33 | yes |
+| | w0 | index build | 0.0796 (0.0710–0.1020) | 0.0270 (0.0220–0.0350) | 0.34 | yes |
+| | wauto | detection | 0.1454 (0.1340–0.1840) | 0.0660 (0.0506–0.1211) | 0.45 | no |
+| | wauto | index build | 0.0854 (0.0760–0.1170) | 0.0344 (0.0250–0.0700) | 0.40 | yes |
+| events-movers-cadence4-n100000-m10000-static | w0 | detection | 2.7214 (2.6270–2.8250) | 1.2002 (1.1598–1.2723) | 0.44 | no |
+| | w0 | index build | 0.8098 (0.7700–0.8460) | 0.2670 (0.2550–0.2870) | 0.33 | no |
+| | wauto | detection | 1.0164 (0.9100–1.3210) | 0.6722 (0.5739–0.8723) | 0.66 | no |
+| | wauto | index build | 0.8366 (0.7980–0.8940) | 0.2964 (0.2570–0.4180) | 0.35 | no |
+| response-cadence4-n100000-m10000-static | w0 | response | 2.3062 (2.2200–2.4770) | 0.7891 (0.6871–0.9686) | 0.34 | no |
+| | w0 | index build | 0.8176 (0.7960–0.8550) | 0.2756 (0.2340–0.3560) | 0.34 | no |
+| | wauto | response | 1.2436 (1.0950–1.4700) | 0.3480 (0.3210–0.3927) | 0.28 | yes |
+| | wauto | index build | 0.8270 (0.8040–0.8660) | 0.2664 (0.2500–0.3130) | 0.32 | no |
+
+"Ranges overlap at a quarter" says whether a quarter of the twin's run range
+meets the cadence-4 row's.
+
+- **A cadence-4 row costs 0.28 to 0.66 of its twin, median 0.34, not a
+  quarter.** The ranges overlap in 4 of the 12 rows, and in all 12 even the
+  lowest cadence-4 run is above a quarter of the twin's mean. The owner
+  [accepted these readings](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-8013631238)
+  on 2026-12-23: the quarter applies to the calls and the mover visits, and no
+  ratio of times is a pass mark.
+- **The index build at 100,000 colliders** does 0.32 of the twin's counted row
+  work over 600 updates: 154 samples of 10,000 movers against 600, and the same
+  539,440 rows of static colliders settling in both cells.
+- **The detection and the response** visit the movers in 153 of 600 updates
+  (0.255): the four before a row takes its tag, and the 149 class calls.
+- **The response's other cost** is in those same updates. The four before the
+  tag, whose first is the most expensive of the run, cost 0.054 of the twin's
+  total at w0 and 0.020 at wauto. Each class call then costs 16% (w0) or 5%
+  (wauto) more than the twin's mean call.
+- **The detection's other cost** is mostly in the update that tests the slow
+  class: its contact merge, and one entity lookup per touched listener in
+  `endTick`. The update after it, which carries the standing contacts over,
+  costs 0.02 to 0.08 of the twin averaged over the interval. #6229 carries the
+  reduction.
+
+The detection's split is from a
+[separate probe](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-7882369705)
+of this slice, not from the capture: the demo's scene without rendering or Lua,
+Release, six rounds a cell, on a host in use. At 100,000 colliders and wauto,
+in ms an update:
+
+| Step | Twin, every update | Cadence 4, the update that tests | Cadence 4, the update after |
+|---|---:|---:|---:|
+| Find contacts | 0.30 | 0.36 | 0.00 |
+| Merge contacts | 0.34 | 0.73 | 0.24 |
+| Group contacts and finish events | 0.06 | 0.45 | 0.00 |
+| Total | 0.70 | 1.54 | 0.24 |
+
+| Keep rule | Detection | Response |
+|---|---|---|
+| 2 (soft), 1.0 ms at 100,000 colliders, wauto | **Over**, 1.0721 ms | **Over**, 1.1600 ms |
+| 3, 300,000 against 100,000 colliders, limit 1.25 | Passes, 1.12 | **Fails**, 1.77 |
+| 4, slice over master's mean `Min(ms)`, limit 1.10 | Passes, 0.036 | **Fails**, 3.828 |
+
+- **Index build:** rule 3 passes in both subsets, at 1.06 and 1.10.
+- **The response failures are older than cadence classes.** Rule 4's cell reads
+  1.076 at the commit before the sleep merge and 4.109 at the sleep merge,
+  `d2b9c4fa2`. The owner
+  [decided](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-7882077576)
+  that they do not hold this slice. #6195 carries the fix.
+- **Supported awake-mover count:** 1,000 for the detection at cadence 1
+  (`events-all-n1000-m1000-dynamic`, 0.1729 ms). At cadence 4 it is 10,000 for
+  both systems (detection 0.7887 ms, response 0.3800 ms, at 100,000 colliders).
+  This capture timed no response cell with fewer than 10,000 movers at cadence 1.
+
 ## Reading it again
 
 Re-read a subset on a release tree, on a quiet host:
 
 ```
-python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index|sleep] [--cell <name>]... [--baseline <recorded table>]...
+python3 scripts/perf/collider_controls.py --release --output <fresh-dir> [--subset table|control|supported|build|burst|response-index|detection-index|sleep|cadence] [--cell <name>]... [--baseline <recorded table>]...
 ```
 
 `--baseline` (repeatable: `table.md`, `events.md`) compares each cell's
 `SCALE_STRESS` line with the recorded line for the same cell, ignoring the
 index build's counters.
 
-`--list` prints the full grid of 204 cells. `--resume` continues a directory
+`--list` prints the full grid of 216 cells. `--resume` continues a directory
 and keeps every round it finished. `--resummarize` rebuilds `summary.md` from
 the kept runs. Record the new rows with their host slug and commit, and
 compare only readings from one host.

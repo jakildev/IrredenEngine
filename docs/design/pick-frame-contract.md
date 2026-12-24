@@ -77,8 +77,9 @@ write completes. A different request cannot replace an outstanding result.
 Only a live handle with a live anchor can start a drag. The first update projects the retained
 window point onto the anchor plane and measures movement to the current held cursor. Release,
 Escape, GUI or camera takeover and leaving transform mode discard a pending press. Unmatched
-results expire after one input tick. A current press uses ordinary hover and idle gizmos
-request no replay.
+results expire after one input tick. A current press starts on the handle named by the pick that
+proved it current, not on `C_GizmoHandle::hover_`, which an earlier call stamped. A current press
+and an idle gizmo request no replay.
 
 ## One result per comparison
 

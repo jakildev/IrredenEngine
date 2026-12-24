@@ -1,13 +1,12 @@
 # Collision sleep: frozen motion, explicit wake edges
 
-**Status:** proposed for the owner's merge. On master, the owner's merge
-of this note is the decision on who may wake a sleeper and whether sleep
-is saved. Implementation belongs to #5692; this page implements nothing.
+**Status:** decided and in the tree (#5692). The owner's merge of this note
+is the decision on who may wake a sleeper and whether sleep is saved.
 
 A mover's query that moves into a sleeping box, the departure or invalidation
 of a supporting entry, and a C++ or Lua wake call may wake it. Quiet face
 contact does not. Sleep is **not saved**: loaded bodies start awake. These are
-the proposed answers to the remaining sleep questions in #5676.
+the answers to the remaining sleep questions in #5676.
 
 The owner's fixed decision is a separate engine-owned tag with the static
 tag's matching policy. `C_Static` remains an owner declaration; the engine
@@ -88,7 +87,8 @@ would retain the row cost sleep is meant to remove.
 The threshold is **30 consecutive qualifying UPDATE response ticks**,
 `kCollisionSleepRestTicks = 30`. Count completed response dispatches, never
 render frames, elapsed seconds, repeated calls in the same update, or an
-off tick. Cadence classes remain outside this slice.
+off tick. A body in a [cadence class](cadence-classes.md) counts the
+dispatches of its own class.
 
 The response keeps a transient candidate record for each awake body it
 already visits. The record contains the last response update, consecutive
@@ -111,18 +111,20 @@ component. The final response result qualifies when all of these hold:
   new run at 1. A non-resting/nonzero/non-finite result resets to 0.
 - It still touches a supporting solid accepted by the response, or its
   own enabled floor plane. A solid support must be an unchanged settled
-  static entry for this run; an awake or settling support keeps the body
-  awake. Body-against-body response is not introduced. Changing the
-  support set or skipping a response update restarts the run.
+  static entry for this run, or a body that is itself asleep and that the
+  response resolved this body onto, which takes `C_BodyContactResponse` on
+  both ([`collision-body-response.md`](collision-body-response.md)). An awake
+  or settling support keeps the body awake. Changing the support set or
+  skipping a response update restarts the run.
 
-At result 29 the body is awake; at result 30 `COLLISION_RESPONSE::endTick`
-merges worker candidates and requests `sleepRested`. The main-thread drain
-revalidates against current rows and any queued invalidation/wake before
-attaching the tag. A wake wins over sleep in the same update and clears
-the count. Gravity's temporary velocity before the response does not
-restart a run whose final result qualifies. No sleep-specific positional
-epsilon or velocity clamp is added: the existing response already clamps
-rest to a face and zero velocity.
+At result 29 the body is awake; at result 30 `COLLISION_RESPONSE`'s last
+dispatch of the update merges worker candidates and requests `sleepRested`.
+The main-thread drain revalidates against current rows and any queued
+invalidation/wake before attaching the tag. A wake wins over sleep in the
+same update and clears the count. Gravity's temporary velocity before the
+response does not restart a run whose final result qualifies. No
+sleep-specific positional epsilon or velocity clamp is added: the existing
+response already clamps rest to a face and zero velocity.
 
 Promotion is one boundary transaction. The restricted attach applies only
 after its `canApply` callback passes. Its `EngineAttachTransition` makes the
@@ -353,8 +355,8 @@ At promotion, query the final closed AABB against nearby entries, test closed
 box contact with the response's existing contact tolerance, filter by the
 applicable collision layer acceptance, sort/deduplicate, and record every
 accepted solid support, not just the primary one. Do not link two response
-bodies merely because their boxes touch: response bodies are excluded from
-the response solid span, so one is not support evidence for the other. The
+bodies merely because their boxes touch: one is support evidence for the other
+only when the response resolved the pair and the lower one is asleep. The
 floor is a separate sentinel tied to that body's response settings. No pointer
 into grid storage or ECS rows is kept. Remove both sides of the links when an
 entity wakes or dies. Stable ids/generations, not reusable grid slots,
@@ -367,10 +369,12 @@ identify the links.
 | Code requests wake | C++ `wake` and Lua `IRCollision.wake` enqueue the id directly. Generic sleep-tag removal and tracked mutations feed the same queue. A collider/pose/velocity/response-setting overwrite, a parent change, or an owner freeze must cancel sleep before the new state is published. |
 
 Wake drains the affected reverse-support links to a fixed point. An id is
-processed once per drain. Because response bodies never form support links
-to one another, waking one body in a packed pile does not cascade through
-face-touching response neighbors; each neighbor wakes only from its own
-approaching hit, support departure, mutation or explicit request. Work is
+processed once per drain. Bodies that did not both opt in to
+`C_BodyContactResponse` never form support links to one another, so waking one
+in a packed pile does not cascade through face-touching neighbors; each wakes
+only from its own approaching hit, support departure, mutation or explicit
+request. Opted-in bodies do form them: waking a support wakes what sleeps on
+it, and a body's hit or repair also wakes what the sleeper rests on. Work is
 proportional to disturbed support contacts, not every sleeping entity. A
 world-wide change can legitimately wake many bodies; that transition cost is
 measured separately from idle.

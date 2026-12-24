@@ -700,7 +700,8 @@ interleaved base/head performance pairs keep the rotating frame and the three
 scoped GPU rows within their limits. Full native Metal image acceptance passes
 against the refreshed macOS references: ShapeDebug 186/186 and CanvasStress
 59/59, at the committed thresholds with no further reference updates. The
-OpenGL runtime run remains tracked in #4865. See the
+same checks pass on OpenGL, with one inherited ShapeDebug reference difference;
+the [OpenGL record](../evidence/rotation-picking-gl/) holds the runs. See the
 [picking and performance receipts](https://github.com/jakildev/IrredenEngine/blob/d8c1b53b5abad908309be335d43bbf79582129f2/docs/pr-screenshots/codex/4820-rotation-picking/acceptance-2026-11-04.md)
 and [image-acceptance receipts](https://github.com/jakildev/IrredenEngine/blob/a7461f2c23a42f964ac2ce05759e4d8b5ac22a6a/docs/pr-screenshots/codex/4820-closeout/summary.json).
 

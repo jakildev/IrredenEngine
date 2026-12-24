@@ -1,8 +1,9 @@
 # Collision broad phase: a tiered collider index and one contact buffer
 
-**Status:** design. The repository owner decided its questions on 2026-12-09
-(the table below); sleep and region cadence still need a design of their own
-before their slices. Nothing here is implemented.
+**Status:** design as decided. The repository owner decided its questions on
+2026-12-09 (the table below). The later [collision sleep](collision-sleep.md)
+and [cadence classes](cadence-classes.md) designs, with their readings in
+[collider scaling](../perf/collider-scaling.md), complete its slices.
 
 The engine has two systems that test colliders against colliders: one visits
 every pair each tick, the other every solid for every moving body. This
@@ -120,7 +121,7 @@ sleep, cadence classes and then the GPU step.
 | Settling | Declared static, not yet promoted | `C_Static` alone | Upserted every dispatch until promoted | Never | One record each, for a round or more; promotion is capped at 8,192 a round (`common/components/component_static_settings.hpp:15`) |
 | Asleep | A dynamic body that has rested for a set number of ticks | An engine-owned sleep tag, by decision; its design is slice 9a | As static, flagged as a sleeper | Never; a mover that hits it wakes it | None |
 | Awake | Every other collider of a region that ticks every update | None; it is the default | Re-binned every dispatch | Every dispatch | p / S + s each |
-| Awake, cadence k | Colliders of a region that ticks every kth update | A class tag taken from the collider's chunk; by decision the creation assigns a chunk's class, and nothing on master does yet | Re-binned when its class is due | When due | 1 / k of the awake cost on average |
+| Awake, cadence k | Colliders of a region that ticks every kth update | A class tag taken from the collider's chunk; by decision the creation assigns a chunk's class, and nothing on master does yet | Re-binned when its class is due | When due | 1 / k of the awake work on average; [measured times](../perf/collider-scaling.md#the-timed-readings) |
 | No collision | Regions that skip collision | A class with no collision dispatch | Statics stay filed, or their partitions are dropped; movers are absent | Never | None |
 
 ### Static colliders
@@ -359,8 +360,10 @@ type, and continues; both consumers' `beginTick` run on the main thread. A
 pipeline that registers a collision system and no build system therefore
 keeps working unedited, as the demo (`main.lua:55-61`), the existing suites
 and any creation outside this tree do today. The build is a no-op when its
-stamp already carries this tick, and in an assert build it fails an
-assertion there, because that state means it is registered after a consumer;
+stamp already carries this tick unless a queued wake requires the index to be
+rebuilt. That rebuild keeps every sweep sampled earlier in the update. Without
+a queued wake, an assert build fails an assertion there because the repeated
+call means the build system is registered after a consumer;
 a release build cannot report it, since `IR_ASSERT` and the log macros expand
 to nothing (`engine/profile/CLAUDE.md:37-38`, `:47-48`). A consumer never
 skips the dispatch: that would leave last tick's `entered_` set, since
@@ -542,7 +545,7 @@ updates `spatial/CLAUDE.md` or `update/CLAUDE.md` with what it changes.
 | 9a | Sleep design note: the tag, who may wake a sleeper, every system that must exclude one (velocity writers among them), and whether sleep is saved | S | nothing | The note is merged with its validators named; Instruction refs pass |
 | 9b | Sleep | M or L | 7, 9a | Unit tests: a body rests, sleeps, and wakes on a hit, on its support leaving and on a wake call; a sleeper gains no velocity. Collider scaling: a pile of 10,000 resting bodies reads `rows=0` after it sleeps |
 | 10a | Scheduler: one dispatch of a system per cadence class. Either several instances of one `SystemName`, which the name registry and the pipeline reject today, or a dispatcher that skips the archetype nodes of a class that is not due and reports that class's accumulated time | M, about 350 lines | a short design note that picks one of the two shapes and fixes the API by which a creation sets a chunk's class | Unit tests: `ctest -R SystemCadence` passes unedited; new cases dispatch a class at cadence 4 on every fourth update, with four steps of accumulated time, beside a class at cadence 1 of the same system |
-| 10b | Cadence classes in collision: the class tag, per-class mover partitions and stamps, the response and its integrator on `accumulatedDeltaTime` | M, about 450 lines | 8, 10a | Unit tests: a body at cadence 4 lands on the face it lands on at cadence 1; a fast mover meets a slow one, and the earlier of their contacts is the primary. Collider scaling: a class at cadence 4 reads a quarter of its cadence-1 row |
+| 10b | Cadence classes in collision: the class tag, per-class mover partitions and stamps, the response and its integrator on `accumulatedDeltaTime` | M, about 450 lines | 8, 10a | Unit tests: a body at cadence 4 lands on the face it lands on at cadence 1; a fast mover meets a slow one, and the earlier of their contacts is the primary. Collider scaling: a class at cadence 4 is called, and its movers are visited, about a quarter as often as at cadence 1. The time is recorded in [`collider-scaling.md`](../perf/collider-scaling.md#the-timed-readings) with no pass mark |
 | 11 | Docs: the status of `docs/design/lua-world-space-neighbour-query.md:3-4` (says proposed; it shipped), of `docs/design/lua-physics-bindings.md:88-93` (names a retired component) and of `SR:3-4`; `engine/input/CLAUDE.md:121-124`, which says hover detection tests `C_HitboxRect` and `C_HitboxCircle` and no system reads them | S | issue #5467 (same design note) | Instruction size, Instruction refs |
 
 ### Tests that pin today's behaviour
@@ -567,7 +570,8 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 | Inferring that a collider is static by comparing its transform between ticks | A snapshot compare still reads every row, and the engine has a declared signal |
 | Putting mouse hit tests, picking or `IsoSpatialHash` on the index | One query point or one ray is already linear |
 | Fixing the consumers' reads of another entity here. `SPRING_PLATFORM` is a listed deviation (`.claude/rules/cpp-ecs.md:162-166`); `RHYTHMIC_LAUNCH` and `ACTION_ANIMATION` do the same (`update/systems/system_rhythmic_launch.hpp:57-61`, `:120`; `update/systems/system_action_animation.hpp:62`), and `VOXEL_SQUASH_STRETCH` reads its launch partner at `voxel/systems/system_voxel_squash_stretch.hpp:108` | The buffer gives them the other entity's id and layer, not its velocity or timer; that payload is a different change |
-| Renaming `COLLISION_NOTE_PLATFORM` (`docs/design/lua-physics-bindings.md:109-113`), body-against-body response | Independent of scale |
+| Renaming `COLLISION_NOTE_PLATFORM` (`docs/design/lua-physics-bindings.md:109-113`) | Independent of scale |
+| Deciding here how bodies respond to each other | Independent of scale; [`collision-body-response.md`](collision-body-response.md) owns it, and takes its pairs from the same grid structure |
 | Putting non-box shapes in the index | The AABB index remains the broad phase for every collider. Voxel-shaped and round colliders refine a pair after the index returns it; [`collision-shapes.md`](collision-shapes.md) owns that refinement |
 
 ## Risks
@@ -586,6 +590,6 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 
 | Question for the owner | What bears on it |
 |---|---|
-| **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | The tag is decided; slice 9a answers these. Until sleep lands every resting body is an awake mover |
-| **How exact must a contact between cadence classes be?** | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
+| **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | Answered by [collision sleep](collision-sleep.md). |
+| **How exact must a contact between cadence classes be?** Answered on 2026-12-20: within k × v × dt, the slow body's travel over its interval ([`cadence-classes.md`](cadence-classes.md#the-owners-answer)) | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
 | **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |

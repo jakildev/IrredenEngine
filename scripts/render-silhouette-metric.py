@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Silhouette-raggedness metric for deterministic render validation.
 
-Sibling to ``render-shadow-metric.py`` (#1765); part of the structural-metric
-suite (epic #1766 T-3). Measures how *ragged* a rendered solid's silhouette is
+Sibling to ``render-shadow-metric.py``; part of the structural-metric
+suite. Measures how *ragged* a rendered solid's silhouette is
 versus its clean iso projection: a clean shape has a smooth, compact boundary,
 while a defective one (edge-voxel dropout, speckle, cross-hatch noise) carries a
 longer, noisier boundary for the same area, and may shed detached fragments.

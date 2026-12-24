@@ -65,8 +65,43 @@ class Tokenizer(unittest.TestCase):
         self.assertEqual(lines("#1234: deferred\n", "python"), [1])
         self.assertEqual(lines('value = "#1234"\n', "python"), [])
         self.assertEqual(lines("s = 'it\\'s #1234'\n", "python"), [])
-        self.assertEqual(lines('"""doc\n#1234 in a docstring\n"""\nx = 1\n', "python"), [])
+        self.assertEqual(lines('"""doc\n#1234 in a docstring\n"""\nx = 1\n', "python"), [2])
         self.assertEqual(lines("#!/usr/bin/env python3\nx = 1\n", "python"), [])
+
+    def test_python_docstrings_are_comments(self):
+        self.assertEqual(lines('"""#1234"""\n', "python"), [1], "module")
+        self.assertEqual(lines('class C:\n    """#1234"""\n', "python"), [2], "class")
+        self.assertEqual(lines('def f():\n    """#1234"""\n', "python"), [2], "function")
+        self.assertEqual(lines('async def f():\n    """\n    #1234\n    """\n', "python"),
+                         [3], "async function")
+        self.assertEqual(lines("class C:\n    def f(self):\n        r'see #1234'\n",
+                               "python"), [3], "any quoting, at any depth")
+        self.assertEqual(lines('def f(): """#1234"""\n', "python"), [1])
+
+    def test_python_strings_outside_docstring_position_are_values(self):
+        self.assertEqual(lines('x = 1\n"""\n#1234\n"""\n', "python"), [])
+        self.assertEqual(lines('def f():\n    pass\n    """#1234"""\n', "python"), [])
+        self.assertEqual(lines('def f():\n    x = """#1234"""\n', "python"), [])
+        self.assertEqual(lines('if x:\n    """#1234"""\n', "python"), [])
+
+    def test_python_docstring_backtick_spans_are_quoted_examples(self):
+        self.assertEqual(lines('"""Parses `#1234, #5678` and ``#4321``."""\n', "python"), [])
+        self.assertEqual(lines('"""Parses `a` as in #1234."""\n', "python"), [1],
+                         "only what sits between the backticks is exempt")
+        self.assertEqual(lines('"""A stray ` tick.\n#1234\nAnother ` tick."""\n', "python"),
+                         [2], "a span does not cross lines")
+        self.assertEqual(lines("x = 1  # `#1234`\n", "python"), [1],
+                         "a `#` comment has no exemption")
+
+    def test_python_docstring_offsets_count_characters(self):
+        text = 'def f(): "é — ü"; x = "#1234"\nclass C: "— —"; y = "#5678"  # #4321\n'
+        self.assertEqual(lines(text, "python"), [2])
+        self.assertEqual(lines('def é(): """— #1234"""\n', "python"), [1])
+        self.assertEqual(lines('x = 1\r\ndef f():\r\n    """#1234"""\r\n', "python"), [3])
+
+    def test_unparsed_python_reads_only_hash_comments(self):
+        self.assertEqual(lines('"""#1234"""\ndef (:\n# #5678\n', "python"), [3])
+        self.assertEqual(lines('"""#1234"""\n\0\n', "python"), [])
 
     def test_shell(self):
         self.assertEqual(lines("# see #1234\n", "shell"), [1])
@@ -127,6 +162,10 @@ class Tokenizer(unittest.TestCase):
         self.assertEqual(lines("msg='release #1234'\n", "shell"), [])
         self.assertEqual(lines("grep -c '#1234' f\n", "shell"), [],
                          "`-c` on a non-interpreter is not a program string")
+        self.assertEqual(lines("python3 <<'PY'\n\"\"\"see #1234\"\"\"\nPY\n", "shell"), [2])
+        self.assertEqual(lines("python3 -c '\ndef f():\n    \"see #1234\"\n'\n", "shell"),
+                         [3])
+        self.assertEqual(lines("cat <<'EOF'\n\"\"\"see #1234\"\"\"\nEOF\n", "shell"), [])
 
     def test_cmake(self):
         self.assertEqual(lines("set(X 1234) # #1234\n", "cmake"), [1])
@@ -155,7 +194,7 @@ class Tokenizer(unittest.TestCase):
                                "powershell"), [])
 
     def test_starlark_reads_as_python(self):
-        self.assertEqual(lines('"""doc\n#1234\n"""\nx = 1\n', "python"), [])
+        self.assertEqual(lines('"""doc\n#1234\n"""\nx = 1\n', "python"), [2])
         self.assertEqual(lines("# #1234\nx = 1\n", "python"), [1])
 
     def test_dash(self):

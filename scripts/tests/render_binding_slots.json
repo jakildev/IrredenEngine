@@ -2,12 +2,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
-    "name": "FrameDataSun",
-    "constant": "kBufferIndex_FrameDataSun"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_bake_box_sun_shadow.glsl",
     "name": "ShapeBuffer",
     "constant": "kBufferIndex_ShapeDescriptors"
   },
@@ -32,12 +26,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
-    "name": "FrameDataSun",
-    "constant": "kBufferIndex_FrameDataSun"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
     "name": "SunShadowDepthMap",
     "constant": "kBufferIndex_SunShadowDepthMap"
   },
@@ -52,12 +40,6 @@
     "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
     "name": "ColorBuffer",
     "constant": "kBufferIndex_SingleVoxelColors"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_bake_voxel_sun_faces.glsl",
-    "name": "FrameDataSun",
-    "constant": "kBufferIndex_FrameDataSun"
   },
   {
     "backend": "glsl",
@@ -154,12 +136,6 @@
     "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
     "name": "AOShapeTiles",
     "constant": "kBufferIndex_ShapeTileDescriptors"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
-    "name": "FrameDataSun",
-    "constant": "kBufferIndex_FrameDataSun"
   },
   {
     "backend": "glsl",
@@ -877,7 +853,7 @@
   },
   {
     "backend": "glsl",
-    "path": "engine/render/src/shaders/ir_sun_shadow_sample.glsl",
+    "path": "engine/render/src/shaders/ir_sun_frame_data.glsl",
     "name": "FrameDataSun",
     "constant": "kBufferIndex_FrameDataSun"
   },

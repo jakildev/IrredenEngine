@@ -91,6 +91,14 @@ IRComponent.C_BindPoints.componentId = nil
 ---@type string
 IRComponent.C_BindPoints.typeName = nil
 
+IRComponent.C_BodyContactResponse = {}
+
+---@type integer
+IRComponent.C_BodyContactResponse.componentId = nil
+
+---@type string
+IRComponent.C_BodyContactResponse.typeName = nil
+
 IRComponent.C_ColliderIso3DAABB = {}
 
 ---@type integer
@@ -122,14 +130,6 @@ IRComponent.C_ContactEvent.componentId = nil
 
 ---@type string
 IRComponent.C_ContactEvent.typeName = nil
-
-IRComponent.C_ControllableUnit = {}
-
----@type integer
-IRComponent.C_ControllableUnit.componentId = nil
-
----@type string
-IRComponent.C_ControllableUnit.typeName = nil
 
 IRComponent.C_EntityCanvas = {}
 
@@ -306,14 +306,6 @@ IRComponent.C_RotationTarget.componentId = nil
 
 ---@type string
 IRComponent.C_RotationTarget.typeName = nil
-
-IRComponent.C_Selected = {}
-
----@type integer
-IRComponent.C_Selected.componentId = nil
-
----@type string
-IRComponent.C_Selected.typeName = nil
 
 IRComponent.C_ShapeDescriptor = {}
 

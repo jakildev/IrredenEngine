@@ -291,6 +291,7 @@ _env_model_fable_fallback="${FLEET_MODEL_FABLE_FALLBACK-__unset__}"
 # explicit empty value asks for the default set.
 _env_dispatch_roles="${FLEET_DISPATCH_ROLES-__unset__}"
 _env_pinned_only="${FLEET_WORKER_HOST_PINNED_ONLY:-}"
+_env_catchup_on_boot="${FLEET_CATCHUP_ON_BOOT-__unset__}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
@@ -302,6 +303,9 @@ if [[ "$_env_dispatch_roles" != "__unset__" ]]; then
 fi
 if [[ -n "$_env_pinned_only" ]]; then
     FLEET_WORKER_HOST_PINNED_ONLY="$_env_pinned_only"
+fi
+if [[ "$_env_catchup_on_boot" != "__unset__" ]]; then
+    FLEET_CATCHUP_ON_BOOT="$_env_catchup_on_boot"
 fi
 FLEET_CONCURRENCY_OPUS_WORKER="${_env_opus_worker:-${FLEET_CONCURRENCY_OPUS_WORKER:-2}}"
 FLEET_CONCURRENCY_SONNET_AUTHOR="${_env_sonnet_author:-${FLEET_CONCURRENCY_SONNET_AUTHOR:-2}}"
@@ -336,7 +340,7 @@ unset _env_worker _env_opus_worker _env_sonnet_author _env_sonnet_reviewer \
       _env_effort_opus_architect _env_effort_game_architect \
       _env_model_fable _env_model_opus _env_model_sonnet \
       _env_model_merger _env_model_opus_reviewer _env_model_fable_fallback \
-      _env_dispatch_roles _env_pinned_only
+      _env_dispatch_roles _env_pinned_only _env_catchup_on_boot
 export FLEET_CONCURRENCY_WORKER
 export FLEET_CONCURRENCY_OPUS_WORKER FLEET_CONCURRENCY_SONNET_AUTHOR  # deprecated
 export FLEET_CONCURRENCY_SONNET_REVIEWER FLEET_CONCURRENCY_OPUS_REVIEWER
@@ -444,16 +448,24 @@ unset _early_args _early_i arg
 # architect panes stay up as the interactive sessions that file
 # everything else out to the primary fleet. The flag sets the two
 # dispatcher knobs and outranks the conf; the conf knobs alone are the
-# permanent form. Passed to the dispatcher as launch environment (env wins
-# over conf there) and to the bootstrap heredoc, never exported — see the
-# FLEET_UP_RESOLVED_KNOBS ratchet in fleet-dispatcher. Neither knob is a
-# cap: a zero cap means uncapped, which is why the profile is spelled
-# this way.
+# permanent form. The catch-up knob is different: an explicit environment or
+# conf value wins over the flag, so a satellite can keep its smoke cohort
+# manual. Passed to the dispatcher as launch environment (env wins over conf
+# there) and to the bootstrap predicate, never exported — see the
+# FLEET_UP_RESOLVED_KNOBS ratchet in fleet-dispatcher. A zero concurrency cap
+# means uncapped, which is why the profile uses a served-role allowlist.
 if [[ "$HOST_PROFILE" == "satellite" ]]; then
+    if [[ ! -v FLEET_CATCHUP_ON_BOOT ]]; then
+        FLEET_CATCHUP_ON_BOOT=1
+    fi
     FLEET_DISPATCH_ROLES="smoke-worker worker"
+    if [[ "$FLEET_CATCHUP_ON_BOOT" == "1" ]]; then
+        FLEET_DISPATCH_ROLES+=" platform-catchup"
+    fi
     FLEET_WORKER_HOST_PINNED_ONLY=1
 fi
-echo "fleet-up: host profile: $HOST_PROFILE — dispatch roles: ${FLEET_DISPATCH_ROLES:-<default set>}; worker host-pinned-only: ${FLEET_WORKER_HOST_PINNED_ONLY:-0}"
+FLEET_CATCHUP_ON_BOOT="${FLEET_CATCHUP_ON_BOOT:-0}"
+echo "fleet-up: host profile: $HOST_PROFILE — dispatch roles: ${FLEET_DISPATCH_ROLES:-<default set>}; worker host-pinned-only: ${FLEET_WORKER_HOST_PINNED_ONLY:-0}; catchup-on-boot: $FLEET_CATCHUP_ON_BOOT"
 # --- host profile (end) ---
 
 # --reset-usage [type]: wipe all cached observations, or only one rate-limit type.
@@ -2017,6 +2029,92 @@ for role, predicate in [
 PY
 fi
 
+# --- platform catchup boot trigger (begin) ---
+# Marker schema and host tags are defined by the platform-catchup skill's
+# Flow steps 1-2. This heredoc cannot import from agent configuration, so the
+# hermetic boot-predicate suite guards this inline copy and its marker shape.
+if [[ "$MODE" == "live" && "$FLEET_CATCHUP_ON_BOOT" == "1" ]]; then
+    _catchup_role="$ENGINE/.claude/commands/role-platform-catchup.md"
+    _catchup_served="${FLEET_DISPATCH_ROLES:-}"
+    _catchup_served=" ${_catchup_served//,/ } "
+    if [[ ! -f "$_catchup_role" ]]; then
+        echo "fleet-up: platform-catchup boot run not armed — missing $_catchup_role"
+    elif [[ -n "${FLEET_DISPATCH_ROLES:-}" && "$_catchup_served" != *" platform-catchup "* ]]; then
+        echo "fleet-up: platform-catchup boot run not armed — role is not in FLEET_DISPATCH_ROLES"
+    elif command -v python3 >/dev/null 2>&1; then
+        ENGINE="$ENGINE" GAME="$GAME" FLEET_TEST_CATCHUP_HOST_TAG="${FLEET_TEST_CATCHUP_HOST_TAG:-}" python3 - <<'PY'
+import json
+import os
+import pathlib
+import platform
+import subprocess
+
+
+def host_tag():
+    override = os.environ.get("FLEET_TEST_CATCHUP_HOST_TAG")
+    if override:
+        return override
+    system = platform.system()
+    machine = platform.machine().lower()
+    if system == "Linux":
+        return "linux-x86_64"
+    if system == "Darwin" and machine in ("arm64", "aarch64"):
+        return "macos-arm64"
+    if system == "Darwin":
+        return "macos-x86_64"
+    if system.startswith(("Windows", "MINGW", "MSYS", "CYGWIN")):
+        return "windows-x86_64"
+    return ""
+
+
+def origin_master(repo):
+    run = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "origin/master"],
+        capture_output=True, text=True, timeout=15)
+    return run.stdout.strip() if run.returncode == 0 else ""
+
+
+def marker_name(repo):
+    run = subprocess.run(
+        ["git", "-C", str(repo), "remote", "get-url", "origin"],
+        capture_output=True, text=True, timeout=15)
+    if run.returncode != 0:
+        return repo.name
+    name = run.stdout.strip().rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    return name.removesuffix(".git") or repo.name
+
+
+tag = host_tag()
+repos = [pathlib.Path(os.environ["ENGINE"])]
+game = pathlib.Path(os.environ["GAME"])
+if (game / ".git").exists():
+    repos.append(game)
+
+behind = not tag
+marker_dir = pathlib.Path("~/.fleet/platform-catchup").expanduser()
+for repo in repos:
+    head = origin_master(repo)
+    marker = marker_dir / f"{marker_name(repo)}-{tag}.json"
+    try:
+        verified = json.loads(marker.read_text()).get("last_verified_commit", "")
+    except (OSError, ValueError, AttributeError):
+        verified = ""
+    if not head or verified != head:
+        behind = True
+
+if behind:
+    trigger = pathlib.Path("~/.fleet/state/triggers/platform-catchup").expanduser()
+    trigger.parent.mkdir(parents=True, exist_ok=True)
+    trigger.touch()
+    print("fleet-up: bootstrap-triggered platform-catchup (catch-up marker behind origin/master)")
+else:
+    print("fleet-up: platform-catchup markers match origin/master; boot run not armed")
+PY
+    fi
+    unset _catchup_role _catchup_served
+fi
+# --- platform catchup boot trigger (end) ---
+
 # Sidecar-resume bootstrap: a *.session.json left behind by a hard-killed
 # iteration (power cycle, pane kill) only resumes when its role is next
 # dispatched into that worktree — but after a reboot the projection often
@@ -2037,7 +2135,7 @@ seed_sidecar_resume_triggers() {
         [[ -f "$sc" ]] || continue
         sc_role=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("role",""))' "$sc" 2>/dev/null | tr -d '\r' || true)
         case "$sc_role" in
-            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review)
+            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review|platform-catchup)
                 mkdir -p "$trig_dir"
                 touch "$trig_dir/$sc_role"
                 echo "fleet-up: bootstrap-triggered $sc_role (session sidecar $(basename "$sc") pending resume)"
@@ -2100,7 +2198,8 @@ else
     fi
     if [[ "$HOST_PROFILE" == "satellite" ]]; then
         _dispatcher_env+=(FLEET_DISPATCH_ROLES="$FLEET_DISPATCH_ROLES"
-                          FLEET_WORKER_HOST_PINNED_ONLY="$FLEET_WORKER_HOST_PINNED_ONLY")
+                          FLEET_WORKER_HOST_PINNED_ONLY="$FLEET_WORKER_HOST_PINNED_ONLY"
+                          FLEET_CATCHUP_ON_BOOT="$FLEET_CATCHUP_ON_BOOT")
     fi
     nohup env ${_dispatcher_env[@]+"${_dispatcher_env[@]}"} "$dispatcher_cmd" >>"$dispatcher_log" 2>&1 &
     disown
@@ -2193,7 +2292,8 @@ fi
 #     --no-attach: skip the auto-attach (live mode only). Useful for
 #                  headless runs / CI / tests that just need the panes
 #                  spawned but don't want to attach.
-#     --satellite: serve only this host's smoke labels, **Host:**-pinned
+#     --satellite: serve only this host's smoke labels, one boot catch-up,
+#                  **Host:**-pinned
 #                  tasks, and (on a GL host) fleet:needs-gl-host work with
 #                  no finer OS pin; architects stay up and file the rest
 #                  out (the "host profile" block near the top).

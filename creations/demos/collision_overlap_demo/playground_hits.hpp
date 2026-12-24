@@ -11,6 +11,8 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 
+#include <irreden/update/body_contact_solver.hpp>
+#include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
@@ -46,8 +48,8 @@ namespace Playground {
 
 inline constexpr std::uint32_t kBodyLayer = 1u << 10u;
 inline constexpr std::uint32_t kArenaLayer = 1u << 11u;
-// A fifth of a second. A body hits two or three times a second, so a longer flash leaves
-// most of the scene in the hit colour.
+// A fifth of a second. With roughly five hits per body per second, this keeps
+// the contact colour visible without making it permanent.
 inline constexpr int kFlashTicks = 12;
 
 inline constexpr float kGravity = 30.0f;
@@ -73,7 +75,8 @@ inline IRMath::vec3 launchVelocity(int ordinal, int launch) {
 // something never sets it.
 class HitTracker {
   public:
-    explicit HitTracker(std::size_t bodies) {
+    explicit HitTracker(std::size_t bodies)
+        : bodyCount_(bodies) {
         const std::size_t maxPairs = bodies * (bodies - 1u) / 2u;
         current_.reserve(maxPairs);
         previous_.reserve(maxPairs);
@@ -117,8 +120,45 @@ class HitTracker {
         ++hits_;
     }
 
+    void addBodyHits(std::uint64_t hits) {
+        bodyHits_ += hits;
+    }
+
     std::int64_t hits() const {
         return hits_;
+    }
+
+    std::uint64_t bodyHits() const {
+        return bodyHits_;
+    }
+
+    std::uint64_t overlappingPairs() const {
+        using namespace IRComponents;
+        std::vector<IRPrefab::Collision::ContactBody> poses;
+        poses.reserve(bodyCount_);
+        IREntity::forEachComponent<C_PlaygroundBody>([&](IREntity::EntityId entity,
+                                                         const C_PlaygroundBody &) {
+            const C_LocalTransform &transform = IREntity::getComponent<C_LocalTransform>(entity);
+            const C_ColliderIso3DAABB &collider =
+                IREntity::getComponent<C_ColliderIso3DAABB>(entity);
+            IRPrefab::Collision::ContactBody pose;
+            pose.start_ = transform.translation_;
+            pose.integrated_ = transform.translation_;
+            pose.end_ = transform.translation_;
+            pose.position_ = transform.translation_;
+            pose.halfExtents_ = collider.halfExtents_;
+            pose.centerOffset_ = collider.centerOffset_;
+            poses.push_back(pose);
+        });
+
+        const IRPrefab::Collision::BodyContactSolver overlapSolver;
+        std::uint64_t overlaps = 0;
+        for (std::size_t a = 0; a < poses.size(); ++a) {
+            for (std::size_t b = a + 1u; b < poses.size(); ++b) {
+                overlaps += overlapSolver.overlapAtEnd(poses[a], poses[b]) ? 1u : 0u;
+            }
+        }
+        return overlaps;
     }
 
   private:
@@ -129,6 +169,8 @@ class HitTracker {
     // Sorted and unique.
     std::vector<IREntity::EntityId> startedBodies_;
     std::int64_t hits_ = 0;
+    std::uint64_t bodyHits_ = 0;
+    std::size_t bodyCount_ = 0;
 };
 
 struct Simulation {
@@ -154,6 +196,8 @@ inline Simulation createSimulation(std::size_t bodies) {
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
     };
     simulation.systems_.splice(simulation.systems_.end(), CollisionDemo::transformStage());
+    const IRSystem::SystemId responseSystem =
+        IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
     const std::list<IRSystem::SystemId> collision = {
         IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
         IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
@@ -167,7 +211,18 @@ inline Simulation createSimulation(std::size_t bodies) {
                 body.velocityBeforeResponse_ = velocity.velocity_;
             }
         ),
-        IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>(),
+        responseSystem,
+        IRSystem::createFrameSystem(
+            "PlaygroundBodyHits",
+            [hits, responseSystem]() {
+                const auto counts =
+                    IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(
+                        responseSystem
+                    )
+                        ->bodyContacts();
+                hits->addBodyHits(counts.hits_);
+            }
+        ),
         IRSystem::createSystem<C_PlaygroundBody, C_Velocity3D, C_CollisionResponse>(
             "PlaygroundHits",
             [hits](

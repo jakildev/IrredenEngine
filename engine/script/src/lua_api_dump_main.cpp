@@ -2,6 +2,7 @@
 #include <irreden/script/lua_audio_bindings.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_collision_bindings.hpp>
+#include <irreden/script/lua_creation_host.hpp>
 #include <irreden/script/lua_debug_overlay_bindings.hpp>
 #include <irreden/script/lua_hierarchy_bindings.hpp>
 #include <irreden/script/lua_layout_bindings.hpp>
@@ -16,10 +17,8 @@
 #include <irreden/audio/components/component_midi_note_lua.hpp>
 #include <irreden/audio/components/component_midi_sequence_lua.hpp>
 #include <irreden/common/components/component_auto_spin_lua.hpp>
-#include <irreden/common/components/component_controllable_unit_lua.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_modifiers_lua.hpp>
-#include <irreden/common/components/component_selected_lua.hpp>
 #include <irreden/common/components/component_static_lua.hpp>
 #include <irreden/common/components/component_world_transform_lua.hpp>
 #include <irreden/input/components/component_hitbox_2d_lua.hpp>
@@ -47,6 +46,7 @@
 #include <irreden/update/components/component_anim_color_state_lua.hpp>
 #include <irreden/update/components/component_animation_clip_lua.hpp>
 #include <irreden/update/components/component_angular_velocity_lua.hpp>
+#include <irreden/update/components/component_body_contact_response_lua.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb_lua.hpp>
 #include <irreden/update/components/component_collision_layer_lua.hpp>
 #include <irreden/update/components/component_collision_response_lua.hpp>
@@ -69,8 +69,6 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_MidiNote,
         C_MidiSequence,
         C_AutoSpin,
-        C_ControllableUnit,
-        C_LocalTransform,
         Modifier,
         LambdaModifier,
         ResolvedField,
@@ -79,9 +77,7 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_NoGlobalModifiers,
         C_LambdaModifiers,
         C_ResolvedFields,
-        C_Selected,
         C_Static,
-        C_WorldTransform,
         C_HitBox2D,
         C_MouseScroll,
         C_EntityCanvas,
@@ -113,6 +109,7 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_AnimColorState,
         C_AnimationClip,
         C_AngularVelocity,
+        C_BodyContactResponse,
         C_ColliderIso3DAABB,
         C_CollisionLayer,
         C_CollisionResponse,
@@ -122,14 +119,12 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_RhythmicLaunch,
         C_RotationTarget,
         C_SpringPlatform,
-        C_Velocity3D,
         C_BindPoints,
         C_ShapeDescriptor,
-        C_VoxelSetNew,
         C_VoxelSquashStretch>();
 }
 
-void registerEngineBindings(IRScript::LuaScript &script) {
+void registerEngineBindings(IRScript::LuaScript &script, IRScript::LuaCaptureShots &shots) {
     IRScript::registerStandardBindings(script);
     script.bindLuaDrivenEcs();
     script.bindLuaCommands();
@@ -144,13 +139,19 @@ void registerEngineBindings(IRScript::LuaScript &script) {
     script.bindLuaCatalog(std::filesystem::current_path());
     script.bindLuaSave(std::filesystem::temp_directory_path() / "irreden-lua-api-dump");
     script.bindLuaInput();
+    IRScript::registerLuaCreationComponentPack(script);
+    IRScript::bindLuaPipelineSuites(script);
+    IRScript::bindLuaCapture(script, shots);
     registerPrefabBindings(script);
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
-    IREngine::registerLuaBindings(registerEngineBindings);
+    IRScript::LuaCaptureShots shots;
+    IREngine::registerLuaBindings([&shots](IRScript::LuaScript &script) {
+        registerEngineBindings(script, shots);
+    });
     IREngine::init(argc, argv, "data/configs/default.irconf");
     IREngine::gameLoop();
     return 0;

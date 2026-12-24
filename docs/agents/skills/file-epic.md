@@ -23,11 +23,12 @@ points here and answers the delta keys below
 | **architect plans dir** | Where the approved architect draft lives. | `~/.claude/plans/<slug>.md` |
 | **validate-stack command** | Asserts every child carries the structured fields. | `fleet-validate-stack` |
 | **title area vocabulary** | `<area>` tokens for child titles. | `engine`, `render`, `game`, module names |
-| **in-session approval** | `stamp` files children `human:approved` and leaves the umbrella un-parked; `park` leaves both to the human. | `park` |
+| **in-session approval** | `stamp` files children `human:approved` and leaves the umbrella un-parked; `park` leaves both to the human. | `stamp`: the owner's standing approval ([`TASK-FILING.md`](../TASK-FILING.md) § Single issue) |
 
-`stamp` applies only when the human confirmed the plan and its child
-inventory in the current session; a plan filed from an earlier session's
-draft, or one the human asked to hold, uses `park` whatever the wrapper says.
+`stamp` applies when the human confirmed the plan and its child inventory
+in the current session, or when the repository records a standing approval
+for the filing session. A plan the human asked to hold uses `park` whatever
+the wrapper says.
 
 ---
 

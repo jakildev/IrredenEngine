@@ -1,0 +1,291 @@
+{
+ "commit": "70eae9de9ada0ff3756dc09dfb78f637905fd744",
+ "arms": {
+  "reach_issue_6249": {
+   "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+   "runs": [
+    {
+     "log": "run_01.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_02.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_03.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_04.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_05.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_06.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_07.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_08.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_09.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_10.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_11.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_12.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_13.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_14.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_15.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_16.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_17.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_18.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_19.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_20.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_21.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_22.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_23.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_24.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_25.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_26.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_27.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_28.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_29.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_30.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    }
+   ]
+  },
+  "reach_rebuild": {
+   "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+   "runs": [
+    {
+     "log": "run_01.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_02.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_03.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_04.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    },
+    {
+     "log": "run_05.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 3,
+     "passed": true
+    },
+    {
+     "log": "run_06.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    }
+   ]
+  },
+  "legacy_rebuild": {
+   "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach --legacy-view",
+   "runs": [
+    {
+     "log": "run_01.log",
+     "assertions": "24/24",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": 4,
+     "passed": true
+    }
+   ]
+  },
+  "default_rebuild": {
+   "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600",
+   "runs": [
+    {
+     "log": "run_01.log",
+     "assertions": "52/52",
+     "result": "RESULT=CLEAN exe=IRVoxelEditor exit=0",
+     "event_pixel_requests": null,
+     "passed": true
+    }
+   ]
+  }
+ }
+}

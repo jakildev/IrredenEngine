@@ -33,6 +33,7 @@
 #include <irreden/render/camera.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 
 // Sim-clock substrate.
@@ -44,16 +45,11 @@
 // Scene components.
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
-#include <irreden/render/components/component_name.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 // Scene systems.
-#include <irreden/render/systems/system_lod_update.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
 #include <list>
 
@@ -141,17 +137,13 @@ void initSystems() {
     // Sim-clock systems lead the UPDATE pipeline so CYCLE_BOUNDARY_DETECT /
     // TIMER_FIRE observe the freshly advanced tick the same frame; the voxel /
     // transform systems follow.
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::SIM_CLOCK_ADVANCE>(),
-         IRSystem::createSystem<IRSystem::CYCLE_BOUNDARY_DETECT>(),
-         IRSystem::createSystem<IRSystem::TIMER_FIRE>(),
-         IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>()}
-    );
+    std::list<IRSystem::SystemId> updatePipeline = {
+        IRSystem::createSystem<IRSystem::SIM_CLOCK_ADVANCE>(),
+        IRSystem::createSystem<IRSystem::CYCLE_BOUNDARY_DETECT>(),
+        IRSystem::createSystem<IRSystem::TIMER_FIRE>(),
+    };
+    updatePipeline.splice(updatePipeline.end(), IRPrefab::Pipeline::voxelUpdate());
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
@@ -161,14 +153,8 @@ void initSystems() {
     );
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
-    // Per-frame hook (once-per-frame beginTick form, cf. the lighting demos'
-    // animated sun): runs first so the lighting passes pick up the new sun.
-    IRSystem::SystemId sunTickId = IRSystem::createSystem<C_Name>(
-        "DayCycleSunTick",
-        [](C_Name &) {},
-        []() { driveSunFromDayCycle(); }
-    );
-    renderPipeline.push_front(sunTickId);
+    // Runs first so the lighting passes pick up the new sun.
+    renderPipeline.push_front(IRSystem::createFrameSystem("DayCycleSunTick", driveSunFromDayCycle));
 
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
 

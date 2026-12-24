@@ -17,14 +17,14 @@
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 // Systems
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/canvas_clear.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 
 // Commands
 #include <irreden/common/command_suite_capture.hpp>
@@ -352,13 +352,8 @@ void initSystems() {
 
     // This demo renders only SDF shapes; the voxel stage that normally clears
     // the main canvas does not run, so clear it explicitly before drawing.
-    // Use clearCanvasAndDistances rather than textures.clear(): on Metal,
-    // the distance texture has a sibling "image atomic scratch buffer" that
-    // backs imageAtomicMin from the shape/voxel compute shaders. Only
-    // IRRender::device()->clearTexImage() (which clearCanvasAndDistances
-    // wraps) mirrors the clear value into that scratch buffer; a plain
-    // textures.clear() leaves stale depth values around and shapes whose
-    // distance loses the atomic-min compare silently fail to render.
+    // clearCanvasAndDistances rather than textures.clear(): only it records
+    // the canvas as empty (C_TriangleCanvasTextures::holdsQueriedContent).
     auto clearMainCanvasId = IRSystem::createSystem<C_TriangleCanvasTextures>(
         "ModDemo_ClearMainCanvas",
         [](IREntity::EntityId entity, C_TriangleCanvasTextures &textures) {
@@ -370,11 +365,8 @@ void initSystems() {
     );
 
     // HUD: combined per-cube status panel + extended help overlay.
-    // Typed on C_TextSegment so beginTick fires once per tick.
-    auto hudId = IRSystem::createSystem<C_TextSegment>(
-        "ModDemo_HudUpdate",
-        [](const C_TextSegment &) {},
-        []() {
+    auto hudId =
+        IRSystem::createFrameSystem("ModDemo_HudUpdate", []() {
             using namespace IRModifierDemo;
 
             if (g_hudStatusEntity == IREntity::kNullEntity)
@@ -473,23 +465,30 @@ void initSystems() {
                     IREntity::getComponent<IRComponents::C_TextSegment>(g_hudHelpEntity).text_ = "";
                 }
             }
-        }
-    );
+        });
 
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {
-            seedId,
-            resolver.modifierDecay_,
-            resolver.globalModifierDecay_,
-            resolver.modifierResolveGlobal_,
-            resolver.modifierResolveExempt_,
-            resolver.modifierResolveLambda_,
-            consumeId,
-            hudId,
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-        }
+    std::list<IRSystem::SystemId> updatePipeline = {
+        seedId,
+        resolver.modifierDecay_,
+        resolver.globalModifierDecay_,
+        resolver.modifierResolveGlobal_,
+        resolver.modifierResolveExempt_,
+        resolver.modifierResolveLambda_,
+        consumeId,
+        hudId,
+    };
+    updatePipeline.splice(
+        updatePipeline.end(),
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(
@@ -497,7 +496,18 @@ void initSystems() {
         {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
             clearMainCanvasId,
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
+        }
+    );
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::unlitWorld(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()},
+             .omit_ = {IRSystem::VOXEL_TO_TRIXEL_STAGE_1}}
+        )
+    );
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
             IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
             IRSystem::System<IRSystem::PERF_HUD>::create(),
             IRSystem::System<IRSystem::HELP_OVERLAY>::create(),

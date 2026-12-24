@@ -11,6 +11,33 @@
 
 namespace IRScript::detail {
 
+inline sol::error entityArgumentError(const char *function, const char *param, const char *reason) {
+    return sol::error{std::string{"IREntity."} + function + ": " + param + reason};
+}
+
+// The id an entity argument names: an integer id or a `LuaEntity`, flag bits
+// stripped. Raises on any other value; says nothing about liveness.
+inline IREntity::EntityId
+requireEntityId(const sol::object &value, const char *function, const char *param) {
+    IREntity::EntityId entity = IREntity::kNullEntity;
+    if (value.is<IRScript::LuaEntity>()) {
+        entity = value.as<IRScript::LuaEntity>().entity;
+    } else if (value.get_type() == sol::type::number) {
+        constexpr double kLargestExactLuaInteger = 9007199254740991.0;
+        const double number = value.as<double>();
+        if (!(number >= 0.0 && number <= kLargestExactLuaInteger)) {
+            throw entityArgumentError(function, param, " must be an integer entity id");
+        }
+        entity = static_cast<IREntity::EntityId>(number);
+        if (static_cast<double>(entity) != number) {
+            throw entityArgumentError(function, param, " must be an integer entity id");
+        }
+    } else {
+        throw entityArgumentError(function, param, " must be an entity id or LuaEntity");
+    }
+    return entity & IREntity::IR_ENTITY_ID_BITS;
+}
+
 // Composite-entity hierarchy over CHILD_OF on the `IREntity` table. Entity
 // arguments take an integer id or a `LuaEntity`; ids come back as integers.
 //
@@ -23,31 +50,13 @@ namespace IRScript::detail {
 // no tree verb reaches it.
 inline IREntity::EntityId
 requireLiveHierarchyEntity(const sol::object &value, const char *function, const char *param) {
-    auto fail = [&](const char *reason) {
-        return sol::error{std::string{"IREntity."} + function + ": " + param + reason};
-    };
-    IREntity::EntityId entity = IREntity::kNullEntity;
-    if (value.is<IRScript::LuaEntity>()) {
-        entity = value.as<IRScript::LuaEntity>().entity;
-    } else if (value.get_type() == sol::type::number) {
-        constexpr double kLargestExactLuaInteger = 9007199254740991.0;
-        const double number = value.as<double>();
-        if (!(number >= 0.0 && number <= kLargestExactLuaInteger)) {
-            throw fail(" must be an integer entity id");
-        }
-        entity = static_cast<IREntity::EntityId>(number);
-        if (static_cast<double>(entity) != number) {
-            throw fail(" must be an integer entity id");
-        }
-    } else {
-        throw fail(" must be an entity id or LuaEntity");
-    }
+    const IREntity::EntityId entity = requireEntityId(value, function, param);
     // A deferred create has a record but no archetype node until the flush.
     const IREntity::EntityRecord *record = IREntity::getEntityManager().findRecord(entity);
     if (record == nullptr || record->archetypeNode == nullptr) {
-        throw fail(" is not a live, placed entity");
+        throw entityArgumentError(function, param, " is not a live, placed entity");
     }
-    return entity & IREntity::IR_ENTITY_ID_BITS;
+    return entity;
 }
 
 inline void bindEntityHierarchy(LuaScript &script) {

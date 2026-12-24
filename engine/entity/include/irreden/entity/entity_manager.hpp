@@ -602,15 +602,19 @@ class EntityManager {
     }
 
     template <typename Component> void removeComponentDeferred(EntityId entity) {
+        removeComponentDeferred(entity, getComponentType<Component>());
+    }
+
+    /// Stages the removal of `componentType` for the next flush, which applies
+    /// every staged removal before any staged set. An entity that is dead,
+    /// unplaced or without the component by then is skipped.
+    void removeComponentDeferred(EntityId entity, ComponentId componentType) {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
         // Route through the per-worker staging buffer so a
         // `PARALLEL_FOR` body in any worker can call this without
         // racing on the shared pending vector.
         int slot = workerSlotForCurrentThread();
-        m_workerStaging[slot].componentRemovals_.push_back({
-            entity,
-            getComponentType<Component>(),
-        });
+        m_workerStaging[slot].componentRemovals_.push_back({entity, componentType});
     }
 
     template <typename Component>
@@ -681,7 +685,7 @@ class EntityManager {
     // `flushStructuralChanges`, in the current thread's staging slot (slot 0
     // == main thread). The templated `setComponentDeferred` /
     // `removeComponentDeferred` cover C++-typed ops; this generic entry point
-    // exists for the Lua deferred-create binding, which must marshal
+    // exists for the Lua deferred-create and -set bindings, which must marshal
     // `sol::table` override values in a lambda the entity module cannot depend
     // on the type of. Ops replay in push order within a slot.
     void stageStructuralChange(std::function<void()> op) {

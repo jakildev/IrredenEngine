@@ -1,4 +1,4 @@
-"""Tests for _parse_epic_checklist() in fleet-state-scout (#1664).
+"""Tests for _parse_epic_checklist() in fleet-state-scout.
 
 The umbrella body's `## Children` checklist is the epic-steward's
 membership source of truth. The parser must read every `- [ ] #N` /

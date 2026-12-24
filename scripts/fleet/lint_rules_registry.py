@@ -6,12 +6,9 @@ directory: (A) `paths:` frontmatter, so the harness injects the rule only when
 a matching file is opened; (B) a row in the canonical-home map
 (`docs/agents/CLAUDE-BASELINE.md`), so `simplify/SKILL.md`'s
 point-don't-dump check and the baseline's own "can't find a canonical home?"
-guidance route to it. Nothing executed either obligation before this module
-(#2935): `cpp-globals.md` had never carried `paths:` across any of its six
-commits, and `cpp-ecs.md` + `cpp-lua-enums.md` were absent from the map despite
-`cpp-ecs.md` being the de-dup **target** of closed #835 — three of the five
-`cpp-*.md` files violated at least one half, discharged only by whoever
-happened to remember.
+guidance route to it. This module executes both, so a `cpp-*.md` file cannot
+silently miss `paths:` or its map row while other docs point at it as the
+canonical home.
 
 There is no opt-out marker for either predicate: under the fork this module
 enforces, a `cpp-*.md` doc is by definition path-scoped and registered — a
@@ -45,7 +42,7 @@ FRONTMATTER_SCAN_LINES = 40
 def collect_rule_files(repo_root):
     """`.claude/rules/cpp-*.md`, resolved via `git ls-files` (never a walker —
     `.claude/rules/README.md` §"Never root a tree sweep at `creations/` or
-    `.claude/`", #2739). Falls back to a plain glob when `repo_root` isn't a
+    `.claude/`"). Falls back to a plain glob when `repo_root` isn't a
     git repo (hermetic test fixtures)."""
     try:
         out = subprocess.run(

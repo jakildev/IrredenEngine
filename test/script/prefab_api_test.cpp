@@ -1619,6 +1619,26 @@ TEST_F(PrefabWriter, ComponentRecordBracketsNonIdentifierFieldNames) {
     EXPECT_EQ(read.description_->components_[0].fields_, literal);
 }
 
+TEST_F(PrefabWriter, ArrayFieldTakesASequenceAndListsAsOpaque) {
+    m_lua.lua().safe_script(
+        "IRComponent.register('ArrayTag', { hist = { type = 'float', count = 3 }, n = 1 })"
+    );
+    const auto validate = [this](const char *literal) {
+        const sol::table fields = m_lua.lua().safe_script(std::string{"return "} + literal);
+        return IRPrefab::Prefab::validateComponentFields("ArrayTag", fields).value_or("");
+    };
+    EXPECT_EQ(validate("{ hist = { 1, 2.5 } }"), "");
+    for (const char *literal : {"{ hist = 1 }", "{ hist = { 1, 2, 3, 4 } }", "{ hist = { 'x' } }"})
+        EXPECT_NE(validate(literal).find("a sequence of up to 3 float"), std::string::npos)
+            << literal;
+
+    const IRVoxelEditor::ComponentRecord record =
+        IRVoxelEditor::makeComponentRecord(m_lua, "ArrayTag");
+    ASSERT_EQ(record.fields_.size(), 2u);
+    EXPECT_EQ(record.fields_[0].type_, IRScript::LuaFieldType::TABLE);
+    EXPECT_EQ(record.fields_[1].type_, IRScript::LuaFieldType::INT32);
+}
+
 TEST_F(PrefabWriter, RejectsComponentFieldsThatAreNotATable) {
     IRPrefab::Prefab::PrefabDescription written;
     written.components_.push_back({"WrittenTag", "count = 3"});

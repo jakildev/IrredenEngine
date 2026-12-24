@@ -302,7 +302,7 @@ void check(uint cascade,const std::vector<uint>& writes,const Receiver& r){
 }
 int main(){
     static_assert(kSunDepthSlabSlots>=3u,"the fixture needs the far, lower and receiver slabs");
-    sunDepthBuf.words.assign(kSourceFaceBufferWords,0xDEADBEEFu);
+    sunDepthBuf.words.assign(kSourceFaceBufferWords,0xDEADBEEFu);sunRecordBufferWords=kSourceFaceBufferWords;
     sunDepthBuf.recordOffset=kSourceFaceRecordOffset;sunDepthBuf.recordEnd=kSourceFaceSpillCounterOffset;
     sunDepthBuf.spillCounterOffset=kSourceFaceSpillCounterOffset;
     // The allocator writes the capacity word before the first dispatch; the
@@ -559,7 +559,7 @@ void compare(const std::vector<Lane>& priming,const std::vector<Lane>& lanes,int
 std::vector<Lane> emptyTile(){return std::vector<Lane>(kLanes,Lane{false,ivec2(0,0),0.0f});}
 int main(){
     static_assert(kSunDepthSlabSlots>=3u,"the fixture needs the far, lower and receiver slabs");
-    sunDepthBuf.words.assign(kSourceFaceBufferWords,0xDEADBEEFu);
+    sunDepthBuf.words.assign(kSourceFaceBufferWords,0xDEADBEEFu);sunRecordBufferWords=kSourceFaceBufferWords;
     sunDepthBuf.recordOffset=kSourceFaceRecordOffset;sunDepthBuf.recordEnd=kSourceFaceSpillCounterOffset;
     sunDepthBuf.spillCounterOffset=kSourceFaceSpillCounterOffset;
     sunDepthBuf.words[kSourceFaceCapacityOffset]=kSourceFaceCapacity;
@@ -963,7 +963,7 @@ class SunDepthSlabTest(unittest.TestCase):
             code = host_source(suffix, directory, direct=True)
             code = code[:code.index(MAIN)] + """
 int main(){
-sunDepthBuf.words.assign(kSourceFaceBufferWords,0xDEADBEEFu);
+sunDepthBuf.words.assign(kSourceFaceBufferWords,0xDEADBEEFu);sunRecordBufferWords=kSourceFaceBufferWords;
 sunDepthBuf.words[kSourceFaceCapacityOffset]=kSourceFaceCapacity;
 clearEverything();
 auto previous=sunDepthBuf.words;

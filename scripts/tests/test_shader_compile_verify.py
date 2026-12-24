@@ -1,6 +1,7 @@
 """Hermetic tests for shader-compile-verify.py: program selection, include
-resolution, nonce placement and the host gate. No GL context is created; the
-timing itself runs only on the native-Windows host.
+resolution, nonce placement, the host gate and the shader tree's own cold-link
+contracts. No GL context is created; the timing itself runs only on the
+native-Windows host.
 
 Import the dashed-name script via importlib, matching test_render_verify.py.
 """
@@ -8,13 +9,17 @@ import importlib.machinery
 import importlib.util
 import io
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
+COMPILER = shutil.which("c++")
 _SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS))
 
@@ -130,6 +135,38 @@ class ShaderTreeContractTest(unittest.TestCase):
                 _scv.inject_nonce(source, "0")
                 self.assertIsNone(header_constant_index.search(source))
                 self.assertIsNone(image_parameter.search(source))
+
+
+@unittest.skipUnless(COMPILER, "inline-limit contract requires a C++ preprocessor")
+class NvidiaInlineLimitTest(unittest.TestCase):
+    """The limit is a cold-link budget everywhere except the shape sun-shadow passes,
+    whose box-edge face ties render differently below 128. Captures only show that on an
+    NVIDIA OpenGL host, so this pins which program compiles at which limit."""
+
+    SHAPE_SUN_PROGRAMS = {"c_compute_sun_shadow_shapes.glsl",
+                          "c_compute_sun_shadow_shapes_surface.glsl"}
+
+    @staticmethod
+    def effective_limits(source: str) -> list[int]:
+        source = re.sub(r"^\s*#version[^\n]*", "", source, flags=re.MULTILINE)
+        run = subprocess.run([COMPILER, "-E", "-P", "-x", "c++", "-DGL_NV_gpu_shader5=1", "-"],
+                             input=source, capture_output=True, text=True, encoding="utf-8")
+        if run.returncode != 0:
+            raise AssertionError(run.stderr)
+        return [int(n) for n in re.findall(r"#pragma optionNV\(inline (\d+)\)", run.stdout)]
+
+    def test_only_shape_sun_passes_raise_the_limit(self):
+        sources = {path.name: _scv.resolve_includes(path)
+                   for path in _scv.select_programs(_scv.DEFAULT_SHADER_DIR)}
+        candidates = {name: source for name, source in sources.items() if "optionNV" in source}
+        with ThreadPoolExecutor(8) as pool:
+            effective = zip(candidates, pool.map(self.effective_limits, candidates.values()))
+            # A wrapper can hold the sampler's text yet compile the include out.
+            limits = {name: found for name, found in effective if found}
+        self.assertLessEqual(self.SHAPE_SUN_PROGRAMS, limits.keys())
+        self.assertGreater(len(limits), len(self.SHAPE_SUN_PROGRAMS))
+        self.assertEqual(limits, {name: [128 if name in self.SHAPE_SUN_PROGRAMS else 64]
+                                  for name in limits})
 
 
 if __name__ == "__main__":

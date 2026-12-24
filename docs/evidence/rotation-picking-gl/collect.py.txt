@@ -1,0 +1,84 @@
+"""Collect the OpenGL rotation-picking runs into results.json.
+
+    python3 collect.py <evidence-dir> <chain-log>...
+
+A chain log is the combined output of arms run in sequence, each bracketed as
+
+    ### <arm>
+    ...
+    ### rc=<exit code>
+
+Keeps each arm's command, exit code and verdict lines.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+GV = "python3 scripts/gui-verify.py"
+RP = "fleet-run --timeout 180 IRShapeDebug --rotation-pick-test"
+RV = "python3 scripts/render-verify.py --target"
+COMMANDS = {
+    "test": "fleet-run --timeout 3000 IrredenEngineTest",
+    "rot_gui": f"{GV} IRShapeDebug --no-build --timeout 600 -- --rotation-pick-test gui",
+    "sweep": f"{RP} sweep",
+    "cube": f"{RP} cube",
+    "tie1": f"{RP} tie",
+    "tie2": f"{RP} tie",
+    "tie3": f"{RP} tie",
+    "sd_gui": f"{GV} IRShapeDebug --no-build --timeout 600 -- --gui-test",
+    "sd_czoom": f"{GV} IRShapeDebug --no-build --timeout 600 -- --continuous-zoom-gui-test",
+    "cs_hover": f"{GV} IRCanvasStress --no-build --timeout 600 -- --gui-session hover_canary",
+    "ve_default": f"{GV} IRVoxelEditor --no-build --timeout 600",
+    "ve_gizmo": f"{GV} IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+    "ve_gizmo_r2": f"{GV} IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+    "ve_gizmo_r3": f"{GV} IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+    "ve_gizmo_legacy": f"{GV} IRVoxelEditor --no-build --timeout 600 -- "
+                       "--gui-session part_gizmo_reach --legacy-view",
+    "rv_sd": f"{RV} IRShapeDebug --no-build --timeout 600",
+    "rv_cs": f"{RV} IRCanvasStress --no-build --timeout 600",
+}
+VERDICT = re.compile(
+    r"ROTATION-PICK (sweep|tie|cube|miss)|GUI-ASSERT .*result=FAIL|GIZMO_PRESS shot=[1467] |"
+    r"\[gui-verify\] \d+/\d+|ir-run: RESULT=|\[  PASSED  \] \d+ tests|\[  FAILED  \] |"
+    r"\[  SKIPPED \] \d+ tests|\[==========\] \d+ tests|\[render-verify\] (all|\d+ of)|"
+    r"\bFAIL\b|render-compare errored|"
+    r"\[       OK \] (PositionUploadTest\.(OverflowSort|FramebufferEntityIds)|"
+    r"OverflowSortBound|PresentedPick|GpuReadbackRing)"
+)
+STAMP = re.compile(r"^\[[0-9-]+ [0-9:.]+\] \[\w+\] \[\w+\] ")
+
+
+def arms(path):
+    name, lines = None, []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("### rc="):
+            yield name, int(line[len("### rc="):]), lines
+            name = None
+        elif line.startswith("### ") and line != "### ALLDONE":
+            name, lines = line[4:], []
+        elif name:
+            lines.append(line)
+
+
+def main(dest, logs):
+    results = {}
+    for log in logs:
+        for name, code, lines in arms(log):
+            results[name] = {
+                "command": COMMANDS[name],
+                "exit": code,
+                "verdict_lines": [STAMP.sub("", l).strip() for l in lines if VERDICT.search(l)],
+            }
+    missing = sorted(set(COMMANDS) - set(results))
+    if missing:
+        sys.exit(f"no finished run for: {', '.join(missing)}")
+    ordered = {name: results[name] for name in COMMANDS}
+    Path(dest, "results.json").write_text(
+        json.dumps(ordered, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for name, rec in ordered.items():
+        print(f"{name:16s} exit={rec['exit']}  {len(rec['verdict_lines'])} verdict lines")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2:])

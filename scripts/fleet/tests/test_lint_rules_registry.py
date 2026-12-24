@@ -1,4 +1,4 @@
-"""Unit + integration tests for lint_rules_registry.py (#2935).
+"""Unit + integration tests for lint_rules_registry.py.
 
 `.claude/rules/README.md` states two obligations for every `cpp-*.md`:
 `paths:` frontmatter (predicate A) and a row in the canonical-home map,

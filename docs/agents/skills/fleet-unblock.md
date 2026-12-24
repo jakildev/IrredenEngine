@@ -151,9 +151,9 @@ After the unblocks, the state says what is missing:
 - A fleet defect with a fired incident → the **filing lane**, one issue
   per defect, after a duplicate search.
 - Per `active` objective under **objectives-path**: the next plannable
-  slice this host can run, filed unlabeled with `**Objective:** <slug>`
-  (direction-shaped work waits for `human:approved`; a decomposition goes
-  through `file-epic`).
+  slice this host can run, with `**Objective:** <slug>`: approved where
+  the repository records a standing approval for the session, unlabeled
+  otherwise (a decomposition goes through `file-epic`).
 - A residual carved off an in-flight ticket → planning, never queued as a
   hypothesis (`architect-protocol.md` § Filing tasks).
 - An epic the unblocks made close-out ready → say so; the steward closes.

@@ -531,6 +531,10 @@ inline SystemId findSystem(SystemName name) {
     return g_systemManager == nullptr ? kNullSystemId : g_systemManager->findEngineSystem(name);
 }
 
+inline SystemId findSystemByName(std::string_view name) {
+    return g_systemManager == nullptr ? kNullSystemId : g_systemManager->findSystemByName(name);
+}
+
 // Free-function wrapper around `SystemManager::createSystemDynamic`. Used by
 // the Lua-driven path where component types are known only at runtime; the
 // caller passes resolved archetype sets (lists of `ComponentId`) and a body
@@ -873,6 +877,29 @@ inline void setSystemCadenceClassed(SystemId system, bool classed) {
 }
 inline CadenceClassId dispatchClass(SystemId system) {
     return getSystemManager().dispatchClass(system);
+}
+// The same for the engine system registered as `name`, which is how a
+// `System<N>` hook asks about its own dispatch; 0 when it is not registered.
+inline CadenceClassId dispatchClass(SystemName name) {
+    const SystemId system = findSystem(name);
+    return system == kNullSystemId ? kDefaultCadenceClass : dispatchClass(system);
+}
+// The last class the running pass of a system dispatches. An end hook compares
+// it with `dispatchClass` to do work once, after the rows of every due class.
+inline CadenceClassId lastDispatchClass(SystemId system) {
+    return getSystemManager().lastDispatchClass(system);
+}
+inline CadenceClassId lastDispatchClass(SystemName name) {
+    const SystemId system = findSystem(name);
+    return system == kNullSystemId ? kDefaultCadenceClass : lastDispatchClass(system);
+}
+// The fixed-step time the running dispatch of the engine system `name` covers:
+// `accumulatedDeltaTime`, and one step for a dispatch no pipeline pass has
+// clocked.
+inline double classDeltaTime(SystemName name) {
+    const SystemId system = findSystem(name);
+    const bool clocked = system != kNullSystemId && getAccumulatedTicks(system) > 0;
+    return clocked ? accumulatedDeltaTime(system) : IRTime::deltaTime(IRTime::UPDATE);
 }
 inline void setSystemClassEnabled(SystemId system, CadenceClassId cls, bool enabled) {
     getSystemManager().setSystemClassEnabled(system, cls, enabled);

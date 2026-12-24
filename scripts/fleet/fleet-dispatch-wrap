@@ -264,7 +264,7 @@ SIDECAR="$SESSIONS_DIR/$worktree_name.session.json"
 # a continuation of finished work.
 _resume_role=0
 case "$ROLE" in
-    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|smoke-worker) _resume_role=1 ;;
+    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|platform-catchup|smoke-worker) _resume_role=1 ;;
 esac
 
 # Is there genuine unfinished work in this worktree that a resumed session should

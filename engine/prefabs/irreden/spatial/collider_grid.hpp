@@ -169,6 +169,16 @@ class ColliderGrid {
         std::uint32_t excludedFlags = 0u
     ) const {
         out.clear();
+        appendQuery(queryHit, out, requiredFlags, excludedFlags);
+    }
+
+    // `query` without the clear, for one query over several grids.
+    void appendQuery(
+        const ColliderHit &queryHit,
+        std::vector<ColliderHit> &out,
+        std::uint32_t requiredFlags = 0u,
+        std::uint32_t excludedFlags = 0u
+    ) const {
         const ColliderBox queryBox = filedBox(queryHit.record_.box_, queryHit.displacement_);
         forEachChunk(queryBox, [&](IRMath::ivec3 chunkCoord, IRWorld::Chunk::ChunkKey key) {
             const auto partitionIt = m_chunks.find(key);

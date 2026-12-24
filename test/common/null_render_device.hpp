@@ -20,11 +20,7 @@ class NullRenderDevice : public IRRender::RenderDevice {
     ) override {}
     void drawArrays(IRRender::DrawMode, int, int) override {}
     void drawArraysInstanced(IRRender::DrawMode, int, int, int) override {}
-    void copyImageSubData(
-        std::uint32_t, int, int, int, int, std::uint32_t, int, int, int, int, int, int, int
-    ) override {}
     void copyTexture2D(const IRRender::Texture2D &, IRRender::Texture2D &) override {}
-    void setPolygonMode(IRRender::PolygonMode) override {}
     void bindDefaultFramebuffer() override {}
     void clearDefaultFramebuffer() override {}
     bool readDefaultFramebuffer(int, int, int, int, void *) override {
@@ -34,7 +30,6 @@ class NullRenderDevice : public IRRender::RenderDevice {
     void disableBlending() override {}
     void setDepthTest(bool) override {}
     void setDepthWrite(bool) override {}
-    void clearTexImage(const IRRender::Texture2D *, int, const void *) override {}
     void fillBuffer(const IRRender::Buffer *, std::size_t, std::size_t, std::uint8_t) override {}
     void copyBufferSubData(
         const IRRender::Buffer *,

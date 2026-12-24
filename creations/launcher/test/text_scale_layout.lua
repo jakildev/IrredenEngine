@@ -4,9 +4,15 @@
 package.path = "creations/launcher/scripts/?.lua;" .. package.path
 
 local scale = 1
--- Irreden Mono: half a size wide per character over a 2x1-pixel GUI unit.
-IRText = { measure = function(text, spec)
-    return math.floor(#text * spec.size * scale / 4), spec.size * scale
+local SMALL = 1
+local captionSpec
+-- Irreden Mono: half a size wide per character over a 2x1-pixel GUI unit. A
+-- `SMALL` caption draws in the 16 px default font. No free-text `measure`: it
+-- would read `SMALL` as the lattice glyphs.
+IRText = { Size = { SMALL = SMALL }, measureCaption = function(text, spec)
+    captionSpec = spec
+    local size = spec == SMALL and 16 or spec.size
+    return math.floor(#text * size * scale / 4), size * scale
 end }
 local L = require("launcher_layout")
 
@@ -51,6 +57,10 @@ local function place(w, h, treeW, logH)
         { x = treeW + 6, y = top + middle + 6, w = w - treeW - 6, h = logH })
 end
 
+L.width("caption")
+expect(captionSpec, SMALL, "an omitted spec")
+L.width("caption", L.title)
+expect(captionSpec, L.title, "an explicit spec")
 L.refreshMetrics()
 expect(L.refreshMetrics(), false, "unchanged metrics")
 L.updateHeader(640)

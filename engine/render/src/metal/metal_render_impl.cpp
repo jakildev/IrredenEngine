@@ -393,6 +393,7 @@ class MetalRenderDevice final : public RenderDevice {
         m_overlap = false;
         m_timingStarted = false;
         m_cpuSeconds = 0.0;
+        m_latestCpuSeconds = 0.0;
         m_submitToEndSeconds = 0.0;
         m_cpuStartSeconds = 0.0;
         m_longCpuLead = false;
@@ -562,13 +563,16 @@ class MetalRenderDevice final : public RenderDevice {
             collectSubmittedFrame(true);
         } else if (m_submittedFrame != nullptr && m_submitToEndSeconds > m_cpuSeconds &&
                    m_cpuSeconds > 0.0) {
-            const double cpuToGpuRatio = m_cpuSeconds / m_submitToEndSeconds;
             if (m_leadOverride != OverlapLeadOverride::PREDICTED) {
                 m_longCpuLead = m_leadOverride == OverlapLeadOverride::LONG;
-            } else if (m_longCpuLead) {
-                m_longCpuLead = cpuToGpuRatio >= kLongCpuExitRatio;
             } else {
-                m_longCpuLead = cpuToGpuRatio >= kLongCpuEnterRatio;
+                // The smoothed estimate alone lags a placement change by many
+                // frames: an efficiency-core sample, or the settle frames'
+                // estimate, would keep it above the threshold. Long lead also
+                // needs the latest frame's own CPU time to support it.
+                const double threshold = m_longCpuLead ? kLongCpuExitRatio : kLongCpuEnterRatio;
+                m_longCpuLead = m_cpuSeconds / m_submitToEndSeconds >= threshold &&
+                                m_latestCpuSeconds / m_submitToEndSeconds >= threshold;
             }
             const double cpuOverlapFraction =
                 m_longCpuLead ? kLongCpuOverlapFraction : kShortCpuOverlapFraction;
@@ -691,6 +695,7 @@ class MetalRenderDevice final : public RenderDevice {
         }
         if (m_cpuStartSeconds > 0.0) {
             m_cpuSeconds = m_cpuSeconds == 0.0 ? cpuSeconds : 0.9 * m_cpuSeconds + 0.1 * cpuSeconds;
+            m_latestCpuSeconds = cpuSeconds;
         }
         const double joinStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
         collectSubmittedFrame(true);
@@ -992,14 +997,6 @@ class MetalRenderDevice final : public RenderDevice {
         );
     }
 
-    void copyImageSubData(
-        std::uint32_t, int, int, int, int,
-        std::uint32_t, int, int, int, int,
-        int, int, int
-    ) override {
-        // Metal texture copy - stub.
-    }
-
     void copyTexture2D(const Texture2D &source, Texture2D &destination) override {
         IR_ASSERT(
             source.getSize() == destination.getSize() &&
@@ -1070,8 +1067,6 @@ class MetalRenderDevice final : public RenderDevice {
         );
     }
 
-    void setPolygonMode(PolygonMode) override {}
-
     void enableBlending() override {
         m_blendingEnabled = true;
     }
@@ -1084,104 +1079,12 @@ class MetalRenderDevice final : public RenderDevice {
     void setDepthWrite(bool enabled) override {
         setMetalDepthWriteEnabled(enabled);
     }
-    void clearTexImage(const Texture2D *textureWrapper, int level, const void *data) override {
-        if (textureWrapper == nullptr) {
-            return;
-        }
-        auto *texture = static_cast<MTL::Texture *>(textureWrapper->getNativeTexture());
-        if (texture == nullptr) {
-            return;
-        }
-        const NS::UInteger width = texture->width();
-        const NS::UInteger height = texture->height();
-        if (width == 0 || height == 0) {
-            return;
-        }
-        std::size_t bytesPerPixel = 4;
-        const auto pixelFormat = texture->pixelFormat();
-        if (pixelFormat == MTL::PixelFormatRG32Uint ||
-            pixelFormat == MTL::PixelFormatRGBA16Float) {
-            bytesPerPixel = 8;
-        } else if (pixelFormat == MTL::PixelFormatRGBA32Float) {
-            bytesPerPixel = 16;
-        }
-        const std::size_t totalBytes =
-            static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * bytesPerPixel;
-
-        MTL::Buffer *clearBuf = ensureClearSourceBuffer(texture, bytesPerPixel, data);
-
-        auto *commandBuffer = metalCommandBuffer();
-        if (commandBuffer != nullptr) {
-            // GPU-side blit: no per-frame allocation, no replaceRegion stall.
-            // Routed through createBlitEncoder so an active GpuSubStageScope
-            // samples this clear.
-            auto *blit = createBlitEncoder(commandBuffer);
-            blit->copyFromBuffer(
-                clearBuf,
-                0,
-                static_cast<NS::UInteger>(width * bytesPerPixel),
-                totalBytes,
-                MTL::Size::Make(width, height, 1),
-                texture,
-                0,
-                static_cast<NS::UInteger>(level),
-                MTL::Origin::Make(0, 0, 0)
-            );
-            blit->endEncoding();
-
-            // Mirror the clear into the image atomic scratch buffer so atomic
-            // image-min sees the same starting state as the texture itself.
-            //
-            // ensure, not lookup: bindAsImage creates the scratch lazily, and a
-            // canvas's tick clears its distance texture before it ever binds it,
-            // so a lookup finds nothing on the first tick and skips the mirror —
-            // leaving the freshly allocated scratch at its zero fill. Zero is the
-            // NEAREST depth, not the empty sentinel, so every atomicMin loses
-            // against it (stage 2's `scratch == depth` winner tap then matches
-            // nothing) and resolveImageAtomicScratch blits a solid nearest-depth
-            // surface over the whole texture. Ensuring the buffer here is what
-            // makes this mirror unconditional, which is what both consumers of
-            // that property already assume. Canvas distance textures
-            // cleared here are image-bound later in the same frame, so the
-            // ensure only moves their allocation earlier. The exception is the
-            // per-axis resolveDepth_, cleared at (yaw-gated) allocation but
-            // image-bound only when a consumer stage is registered — a rotating
-            // creation with neither consumer pays one main-canvas-sized scratch
-            // it never binds. Bounded, one-time, torn down with the texture.
-            if (pixelFormat == MTL::PixelFormatR32Sint) {
-                if (MTL::Buffer *scratch = ensureImageAtomicScratchBuffer(texture);
-                    scratch != nullptr) {
-                    auto *blit2 = createBlitEncoder(commandBuffer);
-                    blit2->copyFromBuffer(clearBuf, 0, scratch, 0, totalBytes);
-                    blit2->endEncoding();
-                }
-            }
-        } else {
-            // No command buffer (e.g. during startup init): fall back to replaceRegion.
-            texture->replaceRegion(
-                MTL::Region::Make2D(0, 0, width, height),
-                static_cast<NS::UInteger>(level),
-                clearBuf->contents(),
-                static_cast<NS::UInteger>(width * bytesPerPixel)
-            );
-            // Same ensure-not-lookup contract as the GPU blit path: a startup-init
-            // clear must leave the scratch holding the sentinel too, or the mirror
-            // is unconditional on only one of the two branches.
-            if (pixelFormat == MTL::PixelFormatR32Sint) {
-                if (MTL::Buffer *scratch = ensureImageAtomicScratchBuffer(texture);
-                    scratch != nullptr) {
-                    std::memcpy(scratch->contents(), clearBuf->contents(), totalBytes);
-                }
-            }
-        }
-    }
-
-    // Reverse of the clearTexImage scratch mirror above: copy the R32I
+    // Reverse of the scratch mirror in MetalTexture2DImpl::clear: copy the R32I
     // image-atomic scratch back over the texture so a later sampler /
     // access::read pass sees what the atomic passes wrote. Same geometry as
     // that mirror blit, opposite direction. Textures with no paired scratch
-    // (every non-R32I format — R32I pairs at whichever comes first, this
-    // clearTexImage or MetalTexture2DImpl's bindImage) return early, so this
+    // (every non-R32I format — R32I pairs at whichever comes first,
+    // MetalTexture2DImpl's clear or its bindImage) return early, so this
     // stays a no-op wherever it can't apply.
     void resolveImageAtomicScratch(const Texture2D *textureWrapper) override {
         if (textureWrapper == nullptr) {
@@ -1192,8 +1095,8 @@ class MetalRenderDevice final : public RenderDevice {
         if (scratch == nullptr) {
             return;
         }
-        // No CPU fallback here, deliberately — unlike clearTexImage above, which
-        // falls back to replaceRegion/memcpy because it runs during startup init
+        // No CPU fallback here, deliberately — unlike that clear, which falls
+        // back to replaceRegion/memcpy because it runs during startup init
         // before any command buffer exists. The scratch only ever holds state a
         // mid-frame atomic pass wrote, so a pre-beginFrame() resolve would have
         // nothing to materialize; a future caller reaching this early return is
@@ -1669,6 +1572,9 @@ class MetalRenderDevice final : public RenderDevice {
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;
     double m_cpuSeconds = 0.0;
+    // Qualifies long lead only; the lead size and CPU-bound admission read
+    // the smoothed m_cpuSeconds.
+    double m_latestCpuSeconds = 0.0;
     double m_submitToEndSeconds = 0.0;
     GpuTimestampHandle m_nextTimestampHandle = 1;
     std::vector<MetalTimestampPair> m_timestamps;
@@ -1699,6 +1605,10 @@ MetalRenderDevice &metalRenderDevice() {
 
 MTL::BlitCommandEncoder *createMetalBlitEncoder() {
     return createBlitEncoder(metalCommandBuffer());
+}
+
+MTL::ComputeCommandEncoder *createMetalComputeEncoder() {
+    return createComputeEncoder(metalCommandBuffer());
 }
 
 MTL::Buffer *metalTextureClearSource(

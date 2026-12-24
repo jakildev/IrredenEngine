@@ -453,6 +453,71 @@ function(irreden_bundle_assets target)
     irreden_stage_generated_metal(${target}Assets ${_exedir}/shaders)
 endfunction()
 
+# irreden_lua_creation — a creation written only in Lua. Builds <target> from
+# the shared entry source (engine/script/src/lua_creation_main.cpp), stages its
+# assets, writes its args descriptor and adds <target>Run.
+#
+# Usage:
+#   irreden_lua_creation(<target>
+#       SCRIPTS main.lua config.lua [more.lua ...]  # copied into <exedir>/scripts/
+#       [CODEGEN_SOURCES schema.lua ...]            # irreden_lua_codegen SOURCES
+#       [EXTRA_DIRS <src1> <dst1> ...]              # irreden_bundle_assets pairs
+#   )
+#
+# The entry runs scripts/main.lua after init reads scripts/config.lua, so
+# SCRIPTS must name both. The script composes its pipelines with `IRPipeline`
+# and declares its screenshot table with `IRCapture`; the contract is in
+# engine/script/include/irreden/script/lua_creation_host.hpp. CODEGEN_SOURCES
+# run in the build's default ECS mode; a codegen source the script also reads at
+# run time is listed in SCRIPTS too.
+function(irreden_lua_creation target)
+    cmake_parse_arguments(IRLUA "" "" "SCRIPTS;CODEGEN_SOURCES;EXTRA_DIRS" ${ARGN})
+    if(IRLUA_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+            "irreden_lua_creation(${target}): unknown arguments: ${IRLUA_UNPARSED_ARGUMENTS}")
+    endif()
+    set(_script_names "")
+    foreach(_script IN LISTS IRLUA_SCRIPTS)
+        get_filename_component(_script_name "${_script}" NAME)
+        list(APPEND _script_names "${_script_name}")
+    endforeach()
+    foreach(_required main.lua config.lua)
+        if(NOT _required IN_LIST _script_names)
+            message(FATAL_ERROR
+                "irreden_lua_creation(${target}): SCRIPTS must name ${_required}")
+        endif()
+    endforeach()
+
+    add_executable(${target}
+        ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../engine/script/src/lua_creation_main.cpp)
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(${target} PUBLIC IrredenEngineLuaHost)
+
+    if(IRLUA_CODEGEN_SOURCES)
+        # The entry source spells this header name and registry namespace.
+        irreden_lua_codegen(${target}
+            SOURCES ${IRLUA_CODEGEN_SOURCES}
+            OUTPUT_HPP ${CMAKE_CURRENT_BINARY_DIR}/${target}_codegen/lua_creation_codegen.hpp
+            REGISTRY_NAMESPACE lua_creation
+        )
+        target_compile_definitions(${target} PRIVATE IR_LUA_CREATION_CODEGEN)
+    endif()
+
+    irreden_bundle_assets(${target}
+        SCRIPTS ${IRLUA_SCRIPTS}
+        EXTRA_DIRS ${IRLUA_EXTRA_DIRS}
+    )
+    irreden_args_descriptor(${target})
+
+    add_custom_target(${target}Run
+        COMMAND $<TARGET_FILE:${target}>
+        DEPENDS ${target} ${target}Assets
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        USES_TERMINAL
+    )
+endfunction()
+
 # irreden_package_target — assemble a self-contained, per-platform,
 # double-clickable bundle (exe + data/ + shaders/ + scripts/ + runtime libs)
 # and zip it to <target>-<platform>-<arch>.zip in the build dir. Consumes the

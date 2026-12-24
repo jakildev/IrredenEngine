@@ -1,4 +1,4 @@
-"""Drift guard for `_SMOKE_PENDING_LABELS`'s two hand-listed consumers (#2957).
+"""Drift guard for `_SMOKE_PENDING_LABELS`'s two hand-listed consumers.
 
 `fleet-state-scout`'s `_SMOKE_PENDING_LABELS` is the producer set for the
 cross-host smoke labels. Two consumers must agree on what a pending smoke
@@ -13,8 +13,7 @@ means for merger work:
     must match NO smoke label, or tier-0 parks every approved conflict
     until a host of that tier smokes a head that cannot merge.
 
-The producer has orphaned its consumers before (#2804 widened it from two
-labels to three; #2888 / PR #2953 fixed that instance). Every assertion below
+Widening the producer can orphan a hand-listed consumer. Every assertion below
 reads the label set from `_SMOKE_PENDING_LABELS` at runtime, so widening the
 producer is exercised against both consumers with no test edit.
 """

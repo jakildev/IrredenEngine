@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Voxel-face coverage metric for deterministic render validation.
 
-Sibling to ``render-shadow-metric.py`` (#1765); part of the structural-metric
-suite (epic #1766 T-3). Where the shadow metric measures hole-riddenness of a
+Sibling to ``render-shadow-metric.py``; part of the structural-metric
+suite. Where the shadow metric measures hole-riddenness of a
 *shadow* overlay, this measures hole-riddenness of a *solid body*: how much of
 a rendered solid's silhouette reads as a background hole punched through it.
 
 That is the deterministic gate for the missing-face / re-voxelize hole defect
-(#1619 and its class): a solid that should present a continuous front face
+and its class: a solid that should present a continuous front face
 instead shows the cleared field through gaps where voxel faces dropped out. A
 clean solid is ~0 holes; a defective one shows interior background components.
 

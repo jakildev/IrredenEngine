@@ -173,21 +173,21 @@ rendered frames with stage timing enabled and disabled.
 
 ## Implemented slice: Metal clear-source snapshots
 
-Both texture-clear APIs share the device-owned per-texture source cache. Matching
+`Texture2D::clear` reads the device-owned per-texture source cache. Matching
 size and pixel bytes reuse the current source, including null versus explicit zero
 patterns. A changed pattern gets a replacement buffer; the old source retires
 through the existing deferred-release queue while a frame is active. Queued clears
 therefore retain their own values instead of reading a later CPU overwrite or the
 first value ever supplied. Texture destruction still removes its cache entry.
 
-The common helper owns pattern storage only. Device clears retain timed encoders
-and R32I atomic-scratch mirroring; texture clears retain their existing untimed
-encoder and startup upload paths. Neither path adds a GPU wait. Constant per-frame
-clears reuse their allocation; changing patterns can allocate until the frame
-drains, so this is a correctness repair and consolidation, not a measured speedup.
+The cache owns pattern storage only. `Texture2D::clear` owns the timed encoder,
+the R32I atomic-scratch mirror and the startup upload path, and adds no GPU wait.
+Constant per-frame clears reuse their allocation; changing patterns can allocate
+until the frame drains, so this is a correctness repair and consolidation, not a
+measured speedup.
 
 Native tests queue distinct patterns and copy each result before submitting once.
-They cover both APIs, alternating APIs, 4/8/16-byte pixels, null clears, R32I scratch
+They cover 4/8/16-byte pixels, null clears, R32I scratch
 and partial uploads. All five ordering regressions fail against the parent backend.
 The [native captures](https://github.com/jakildev/IrredenEngine/blob/d99aba4ccd648fd3c336b5b55fef85dbb8a8aceb/docs/pr-screenshots/codex/metal-clear-snapshots/README.md)
 retain unchanged normal and shadow-overlay output for the frozen scene.

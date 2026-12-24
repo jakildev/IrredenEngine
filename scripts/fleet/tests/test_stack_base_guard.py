@@ -1,4 +1,4 @@
-"""Unit tests for fleet_stack_base.unsafe_base_reason (#1751).
+"""Unit tests for fleet_stack_base.unsafe_base_reason.
 
 The shared reject-state predicate used by BOTH the scout's offer-time filter
 (enrich_stackable_blocker_prs) and fleet-claim's accept-time --stackable-on
@@ -87,13 +87,11 @@ class TestUnsafeBaseReason(unittest.TestCase):
                 self.assertIsNone(unsafe_base_reason([label], ["engine/x.cpp"]))
 
     def test_awaiting_base_is_a_stackable_base(self):
-        """#2805: `fleet:awaiting-base` describes the base's OWN base, not its
+        """`fleet:awaiting-base` describes the base's OWN base, not its
         head diff, and the merger mints it on every stacked PR whose base is
-        still open — so rejecting it made depth-2+ stacking impossible. Live
-        shape when filed: PR #2792 (fleet:approved + fleet:awaiting-base) was
-        refused as a base for #2803, whose target code exists only on that
-        branch. Graded against a base that STILL carries the label — the fix
-        does not remove it from any PR."""
+        still open — so rejecting it would make depth-2+ stacking impossible: an
+        approved PR carrying it can be the only branch holding a child's target
+        code. Graded against a base that STILL carries the label."""
         self.assertNotIn("fleet:awaiting-base", NOT_STACKABLE_BASE_LABELS)
         self.assertIsNone(unsafe_base_reason(
             ["fleet:approved", "fleet:awaiting-base", "fleet:authored-on-macos"],
@@ -116,11 +114,9 @@ class TestUnsafeBaseReason(unittest.TestCase):
             "empty claim-commit")
 
     def test_retained_reject_states_survive_the_awaiting_base_drop(self):
-        """The states #2805 keeps must still reject, each reported by name — a
+        """The retained reject states must still reject, each reported by name — a
         bare `assertIsNone` on the safe case passes vacuously if a future edit
-        empties the set. These assertions hold in BOTH arms of the #2805
-        positive control (pre- and post-fix), so they are not keyed on the fix;
-        only the two tests above flip."""
+        empties the set."""
         for label in ("fleet:wip", "human:wip", "fleet:human-amending",
                       "fleet:merger-cooldown", "fleet:design-unblocked",
                       "fleet:semantic-conflict", "fleet:awaiting-upstream-review",
@@ -133,7 +129,7 @@ class TestUnsafeBaseReason(unittest.TestCase):
                          "empty claim-commit")
 
     def test_fork_of_other_pr_stays_rejected_on_its_own_grounds(self):
-        """#2805's sibling decision: `fleet:fork-of-other-pr` shares the false
+        """`fleet:fork-of-other-pr` shares the false
         "retired legacy label" framing but keeps rejecting — the branch carries
         commits inherited from another open PR, so the base is not the author's
         own work and the upstream author may rewrite the prefix under the

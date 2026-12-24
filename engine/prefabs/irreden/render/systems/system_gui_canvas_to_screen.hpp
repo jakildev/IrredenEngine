@@ -75,7 +75,6 @@ template <> struct System<GUI_CANVAS_TO_SCREEN> {
         IRRender::device()->setDepthTest(false);
         IRRender::device()->setDepthWrite(false);
         IRRender::device()->enableBlending();
-        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->drawElements(
             IRRender::DrawMode::TRIANGLES,
             IRShapes2D::kQuadIndicesLength,

@@ -86,7 +86,9 @@ queue returns immediately. A saturated queue submits through the fallback scan
 and clears. Otherwise it coalesces and submits one batch. `submitPositionRanges`
 adds the submitted size to the frame's `framePositionBytes_`, and the profile
 report prints it as "Position upload": run bytes, largest single frame, and the
-frames that submitted any.
+frames that submitted any. On a backend with device counters it also records
+the staged GPU operations used by that position-buffer call and prints
+"Position copies": run total and largest single frame.
 
 A zero here proves nothing was submitted to the position buffer that frame. It
 does not prove no write happened (boundary 1 answers that), and it does not say
@@ -179,14 +181,11 @@ entities.
 
 ## Submitted bytes are not upload time
 
-Bytes and time are separate measurements. On Metal a partial buffer write costs
-one staged copy per range (`MetalBufferImpl::stagePatch`,
-`engine/render/src/metal/metal_buffer.cpp`), so the time follows the number of
-ranges, not the bytes. PR #5073's mostly-static fixture shows a small byte
-volume in very many ranges costing more per frame than a much larger volume in
-one range: see the table in the
-[PR #5073 body](https://github.com/jakildev/IrredenEngine/pull/5073). #3725
-tracks the per-range cost.
+Bytes and time are separate measurements. On Metal a small partial buffer batch
+uses bounded per-range blits, while a larger batch uses one scatter dispatch
+(`MetalBufferImpl::stagePatch`, `engine/render/src/metal/metal_buffer.cpp`).
+The index bytes are reported by the render-device counters but do not inflate
+the position payload witness.
 
 The gate's byte bound witnesses that settled residents are not re-uploaded. It
 does not bound time, and no gate reads it as if it did. The upload time of a

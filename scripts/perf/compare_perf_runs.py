@@ -12,7 +12,8 @@ Usage:
 
 Both directories must contain manifest.json plus one .txt file per cell.
 Cells are matched by their "id" field; cells present in only one side
-appear in a separate "unmatched cells" section.
+appear in a separate "unmatched cells" section. Runs whose manifests record
+different `demo_args` lists are reported side by side and no cell is graded.
 
 Stdlib only — must run on any Python 3.9+ without extra deps.
 """
@@ -132,6 +133,7 @@ STATIC_COST_RE = re.compile(
 STATIC_POSITION_RE = re.compile(
     r"^Position upload: bytes=(\d+) max_frame_bytes=(\d+) frames=(\d+) of (\d+)$"
 )
+STATIC_POSITION_COPIES_RE = re.compile(r"^Position copies: total=(\d+) max_frame=(\d+)$")
 STATIC_CULL_RE = re.compile(
     r"^Cull bounds: slots_rebuilt=(\d+) max_frame_slots=(\d+) frames=(\d+) of (\d+)$"
 )
@@ -199,6 +201,8 @@ class StaticResidents:
     position_bytes: Optional[int] = None
     position_max_frame_bytes: Optional[int] = None
     position_upload_frames: Optional[int] = None
+    position_copies: Optional[int] = None
+    position_max_frame_copies: Optional[int] = None
     cull_slots: Optional[int] = None
     cull_max_frame_slots: Optional[int] = None
     cull_rebuild_frames: Optional[int] = None
@@ -541,6 +545,11 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
                  residents.position_upload_frames, residents.pool_frames) = (
                     int(m.group(i)) for i in range(1, 5))
                 continue
+            m = STATIC_POSITION_COPIES_RE.match(s)
+            if m:
+                residents.position_copies = int(m.group(1))
+                residents.position_max_frame_copies = int(m.group(2))
+                continue
             m = STATIC_CULL_RE.match(s)
             if m:
                 (residents.cull_slots, residents.cull_max_frame_slots,
@@ -810,6 +819,19 @@ def load_manifest(run_dir: Path) -> Dict:
     return json.loads(manifest.read_text())
 
 
+def demo_args(manifest: Dict) -> List[str]:
+    """The run's ordered `--demo-arg` values; a manifest without the key ran none."""
+    return manifest.get("demo_args") or []
+
+
+def changed_demo_args(
+    base_manifest: Dict, head_manifest: Dict
+) -> Optional[Tuple[List[str], List[str]]]:
+    """(baseline, head) lists when the two runs may not be graded, else None."""
+    base_args, head_args = demo_args(base_manifest), demo_args(head_manifest)
+    return (base_args, head_args) if base_args != head_args else None
+
+
 # --- Fingerprint-aware baseline resolution -------------------------------
 
 def host_slug(manifest: Dict) -> str:
@@ -927,6 +949,10 @@ class LoadFlag:
     factor: float
     threshold: float
 
+    def describe(self) -> str:
+        return (f"{self.cell_id} ({self.side} {self.factor:.3f}× "
+                f"≥ {self.threshold:.2f}×)")
+
 
 def load_gate_threshold(slug: str) -> Optional[float]:
     return _threshold_for_slug(slug, LOAD_GATE_THRESHOLDS)
@@ -1029,11 +1055,12 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
 
     `history_root` holds one directory per capture, `<slug>/<commit>/`, as the
     PR-path reader materializes it. A capture qualifies when it is on the
-    head's slug, ran the head's matrix and frame count, has a `ref_ms` inside
-    the calibration band of the head's, finished before the head started but
-    no more than CLASS_MATCH_MAX_AGE_DAYS before it, and measured every cell.
-    The most recent qualifier by `finished_at` wins; directory names are commit
-    SHAs and carry no order.
+    head's slug, ran the head's matrix, primary frame count and demo arguments,
+    has compatible supplemental frame counts when both manifests publish them,
+    has a `ref_ms` inside the calibration band of the head's, finished before the
+    head started but no more than CLASS_MATCH_MAX_AGE_DAYS before it, and measured
+    every cell. The most recent qualifier by `finished_at` wins; directory names
+    are commit SHAs and carry no order.
     """
     slug = host_slug(head_manifest)
     slug_dir = history_root / slug if slug else None
@@ -1057,6 +1084,13 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
             capture.rejected = "different host slug"
         elif (manifest.get("matrix"), manifest.get("frames")) != head_params:
             capture.rejected = "different matrix or frame count"
+        elif (manifest.get("supplemental_frames") is not None
+              and head_manifest.get("supplemental_frames") is not None
+              and manifest["supplemental_frames"]
+              != head_manifest["supplemental_frames"]):
+            capture.rejected = "different supplemental frame count"
+        elif changed_demo_args(manifest, head_manifest):
+            capture.rejected = "different demo arguments"
         elif not in_calibration_band(head_ref_ms, capture.ref_ms):
             capture.rejected = "outside the calibration band"
         elif capture.finished_at is None or oldest is None:
@@ -1080,6 +1114,154 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
             continue
         return ClassMatch(capture, captures)
     return ClassMatch(None, captures)
+
+
+# --- Lockstep load signal -------------------------------------------------
+
+# A runner that slows a whole multi-threaded process can leave the
+# single-thread `before` bench flat. What does move is every UPDATE system at
+# once, so the smallest head-to-baseline ratio among three of them reads the
+# runner. The threshold is max(1.05, the quiet corpus's p99 rounded up to
+# 0.01); scripts/perf/README.md names the corpus.
+LOCKSTEP_THRESHOLD = 1.05
+
+# What the listed systems and the run itself are built from, as repo-relative
+# paths; a trailing slash covers a directory. A head that changes any of these
+# can slow the systems by itself, so its lockstep reading proves nothing about
+# the runner.
+_LOCKSTEP_SHARED_PATHS: Tuple[str, ...] = (
+    "engine/common/", "engine/entity/", "engine/job/", "engine/math/",
+    "engine/profile/", "engine/system/", "engine/time/", "engine/world/",
+    "engine/prefabs/irreden/common/", "engine/prefabs/irreden/update/",
+    "cmake/", "CMakeLists.txt", "engine/CMakeLists.txt", "CMakePresets.json",
+    ".github/workflows/perf-gate.yml", "scripts/perf/perf_grid_matrix.sh",
+    "scripts/perf/ci_gate.py", "engine/tools/bin/ir-perf-grid",
+)
+
+
+@dataclass(frozen=True)
+class LockstepRule:
+    systems: Tuple[str, ...]
+    paths: Tuple[str, ...]
+
+
+_PERF_GRID_LOCKSTEP = LockstepRule(
+    ("PropagateTransform", "PeriodicIdle", "ModifierDecay"),
+    _LOCKSTEP_SHARED_PATHS + ("creations/demos/perf_grid/",),
+)
+_LUA_PERF_GRID_LOCKSTEP = LockstepRule(
+    ("PropagateTransform", "LuaWaveStateToOffset", "LuaWaveTick"),
+    _LOCKSTEP_SHARED_PATHS + ("engine/script/", "creations/demos/lua_perf_grid/"),
+)
+
+# Keyed by exact cell id: only these cells' rows are in the corpus, so another
+# grid size or target needs its own measurement before it gets an entry.
+LOCKSTEP_CELLS: Dict[str, LockstepRule] = {
+    "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1": _PERF_GRID_LOCKSTEP,
+    "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1": _PERF_GRID_LOCKSTEP,
+    "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1": _LUA_PERF_GRID_LOCKSTEP,
+    "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1": _LUA_PERF_GRID_LOCKSTEP,
+}
+
+
+@dataclass
+class LockstepFlag:
+    cell_id: str
+    # (system, head / baseline Avg(ms)), on the scale the frame was graded on.
+    ratios: List[Tuple[str, float]]
+    factor: float
+    threshold: float
+    # Why a matching cell is graded anyway; empty when it is excused.
+    withheld: str = ""
+
+    def describe(self) -> str:
+        return (f"{self.cell_id} (UPDATE lockstep {self.factor:.3f}× "
+                f"≥ {self.threshold:.2f}×)")
+
+    def ratios_text(self) -> str:
+        return ", ".join(f"`{name}` {ratio:.3f}×" for name, ratio in self.ratios)
+
+    def withheld_line(self) -> str:
+        """Never carries "load-flagged": the cell is graded like any other."""
+        return (f"- lockstep slowdown not excused on `{self.cell_id}`: "
+                f"{self.ratios_text()}, but {self.withheld}. The runner may still "
+                "have been slow; a rerun can tell.")
+
+
+def _update_avg_ms(cell: CellReport, name: str) -> Optional[float]:
+    rows = [s for s in cell.systems if s.pipeline == "UPDATE" and s.name == name]
+    return _positive_ms(rows[0].avg_ms) if len(rows) == 1 else None
+
+
+def lockstep_ratios(base: CellReport, head: CellReport, systems: Sequence[str],
+                    head_scale: float) -> Optional[List[Tuple[str, float]]]:
+    """Every listed system's ratio, or None unless both reports carry each one
+    exactly once under UPDATE with a positive average."""
+    ratios = []
+    for name in systems:
+        base_ms, head_ms = _update_avg_ms(base, name), _update_avg_ms(head, name)
+        if base_ms is None or head_ms is None:
+            return None
+        ratios.append((name, head_ms * head_scale / base_ms))
+    return ratios
+
+
+def pull_request_paths(merge_base: Optional[str]) -> Optional[List[str]]:
+    """Files the pull request changes: `merge_base`, the merge commit's first
+    parent, to HEAD. A rename lists both its sides. None when the diff cannot
+    be read or is empty, neither of which shows what the head changed."""
+    base_sha = _rev_parse(merge_base or "")
+    if base_sha is None:
+        return None
+    r = _git("diff", "--name-only", "--no-renames", "--no-relative", "-z",
+             base_sha, "HEAD", "--")
+    paths = [p for p in r.stdout.split("\0") if p]
+    return paths if r.returncode == 0 and paths else None
+
+
+def _lockstep_withheld(rule: LockstepRule, changed: Optional[Sequence[str]]) -> str:
+    if changed is None:
+        return "the pull request's diff is not available to rule out its own change"
+    hits = [path for path in changed if not path.endswith(".md")
+            and any(path.startswith(p) if p.endswith("/") else path == p
+                    for p in rule.paths)]
+    if not hits:
+        return ""
+    more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
+    return f"the pull request changes `{hits[0]}`{more}, which can slow these systems itself"
+
+
+def lockstep_flagged_cells(
+    slug: str,
+    base: Dict[str, CellReport],
+    head: Dict[str, CellReport],
+    regressed: Iterable[str],
+    regress_pct: float,
+    head_scale: float,
+    changed: Optional[Sequence[str]],
+) -> List[LockstepFlag]:
+    """The `regressed` cells whose listed systems all slowed by at least the
+    threshold, by enough that the frame's remaining slowdown is under
+    `regress_pct`. A flag with `withheld` set is reported but still graded."""
+    if load_gate_threshold(slug) is None:
+        return []
+    flags = []
+    for cell_id in regressed:
+        rule = LOCKSTEP_CELLS.get(cell_id)
+        if rule is None:
+            continue
+        ratios = lockstep_ratios(base[cell_id], head[cell_id], rule.systems, head_scale)
+        if ratios is None:
+            continue
+        factor = min(ratio for _, ratio in ratios)
+        if factor < LOCKSTEP_THRESHOLD:
+            continue
+        head_avg = head[cell_id].frame.avg * head_scale
+        if pct_delta(base[cell_id].frame.avg, head_avg / factor) >= regress_pct:
+            continue
+        flags.append(LockstepFlag(cell_id, ratios, factor, LOCKSTEP_THRESHOLD,
+                                  _lockstep_withheld(rule, changed)))
+    return flags
 
 
 # --- Master-movement attribution -----------------------------------------
@@ -1308,6 +1490,7 @@ def format_frame_row(
     load_flagged: bool = False,
     avg_head_scale: float = 1.0,
     avg_improvement_scale: float = 1.0,
+    graded: bool = True,
 ) -> str:
     avg_b, avg_h = base.frame.avg, head.frame.avg
     p99_b, p99_h = base.frame.p99, head.frame.p99
@@ -1315,7 +1498,8 @@ def format_frame_row(
     scaled_avg_delta = pct_delta(avg_b, avg_h * avg_head_scale)
     improvement_scaled_delta = pct_delta(avg_b, avg_h * avg_improvement_scale)
     p99_delta = pct_delta(p99_b, p99_h)
-    if load_flagged:
+    graded = graded and not load_flagged
+    if not graded:
         avg_mark = ""
     else:
         regressed = (
@@ -1326,7 +1510,7 @@ def format_frame_row(
             avg_b, avg_h, avg_improvement_scale, improve_pct
         )
         avg_mark = " ⚠" if regressed else " ↓" if improved else ""
-    p99_mark = "" if load_flagged else mark(p99_delta, regress_pct, improve_pct)
+    p99_mark = mark(p99_delta, regress_pct, improve_pct) if graded else ""
     label = f"`{cell_id}` (load-flagged)" if load_flagged else f"`{cell_id}`"
     show_improvement_scale = (
         avg_delta <= -improve_pct
@@ -1355,7 +1539,7 @@ def format_feeder_cell(base: CullStats, head: CullStats) -> str:
     denominator for it (see the "Feeder ratio:" note it prints) — so this
     comparator, which is where two runs meet, is the place that ratio lives:
     with a pv-off run as baseline and a pv-on run as head, the `(N×)` factor
-    is exactly "pv-on Avg / pv-off Avg", the number the #2298 acceptance gates
+    is exactly "pv-on Avg / pv-off Avg", the number the acceptance gates
     read. A side whose report predates the Feeder row shows "—", not 0 — a 0
     is a real measurement (sun shadows off ⇒ no feeders classified).
     """
@@ -1369,10 +1553,35 @@ def format_feeder_cell(base: CullStats, head: CullStats) -> str:
     return cell
 
 
-def format_load_flags(load_flags: Sequence[LoadFlag]) -> List[str]:
+def format_load_flags(load_flags: Sequence[LoadFlag],
+                      lockstep_flags: Sequence[LockstepFlag] = ()) -> List[str]:
+    out = ["## load-flagged cells (informational, not graded)", ""]
+    if load_flags:
+        out.extend(_format_bracket_flags(load_flags))
+    if lockstep_flags:
+        out.extend(_format_lockstep_flags(lockstep_flags))
+    return out
+
+
+def _format_lockstep_flags(flags: Sequence[LockstepFlag]) -> List[str]:
     out = [
-        "## load-flagged cells (informational, not graded)",
+        "Every listed UPDATE system slowed together by at least the threshold, "
+        "that slowdown accounts for the frame's, and the pull request changes "
+        "nothing those systems are built from, so the timing reflects a slowed "
+        "runner.",
         "",
+        "| cell | systems (head / baseline) | smallest | threshold |",
+        "|------|---------------------------|----------|-----------|",
+    ]
+    for f in flags:
+        out.append(f"| `{f.cell_id}` | {f.ratios_text()} | {f.factor:.3f}× "
+                   f"| {f.threshold:.2f}× |")
+    out.append("")
+    return out
+
+
+def _format_bracket_flags(load_flags: Sequence[LoadFlag]) -> List[str]:
+    out = [
         "A cell's `before` reading sat at or above its host class's threshold "
         "against the run floor, so its timing reflects load on the host, not "
         "the code.",
@@ -1411,10 +1620,14 @@ def render_markdown(
     load_flags: Sequence[LoadFlag] = (),
     frame_avg_head_scale: float = 1.0,
     frame_avg_improvement_scale: float = 1.0,
+    lockstep_flags: Sequence[LockstepFlag] = (),
+    demo_args_change: Optional[Tuple[List[str], List[str]]] = None,
 ) -> str:
     """An informational cell keeps its rows but carries no grading mark."""
     changed_workloads = changed_workload_cells(base, head)
-    ungraded = {f.cell_id for f in load_flags} | set(changed_workloads)
+    informational = ({f.cell_id for f in load_flags} | {f.cell_id for f in lockstep_flags}
+                     | set(changed_workloads))
+    ungraded = informational | (set(base) & set(head) if demo_args_change else set())
     out: List[str] = []
     out.append(f"# perf comparison: {base_dir.name} → {head_dir.name}")
     out.append("")
@@ -1426,8 +1639,17 @@ def render_markdown(
     out.append("")
     out.append(f"thresholds: regress ≥ {regress_pct:.0f}%, improve ≥ {improve_pct:.0f}%")
     out.append("")
-    if load_flags:
-        out.extend(format_load_flags(load_flags))
+    if demo_args_change:
+        base_args, head_args = demo_args_change
+        out.extend([
+            "## different demo arguments (informational, no cell graded)",
+            "",
+            f"- baseline: `{json.dumps(base_args)}`",
+            f"- head: `{json.dumps(head_args)}`",
+            "",
+        ])
+    if load_flags or lockstep_flags:
+        out.extend(format_load_flags(load_flags, lockstep_flags))
     if changed_workloads:
         out.append("## changed-workload cells (informational, not graded)")
         out.append("")
@@ -1477,9 +1699,11 @@ def render_markdown(
         out.append("|------|-----|-----|")
         for cell_id in matched:
             out.append(format_frame_row(cell_id, base[cell_id], head[cell_id],
-                                        regress_pct, improve_pct, cell_id in ungraded,
+                                        regress_pct, improve_pct,
+                                        cell_id in informational,
                                         frame_avg_head_scale,
-                                        frame_avg_improvement_scale))
+                                        frame_avg_improvement_scale,
+                                        graded=cell_id not in ungraded))
         out.append("")
 
     if not cpu_only and any(c.gpu_frame.supported is not None
@@ -1571,7 +1795,13 @@ def render_markdown(
         if base_only:
             out.append(f"only in baseline: {', '.join(f'`{c}`' for c in base_only)}")
         if head_only:
-            out.append(f"only in head: {', '.join(f'`{c}`' for c in head_only)}")
+            out.append("only in head:")
+            for cell_id in head_only:
+                frame = head[cell_id].frame
+                out.append(
+                    f"- `{cell_id}` — frame avg {frame.avg:.3f} ms, "
+                    f"p99 {frame.p99:.3f} ms"
+                )
         out.append("")
 
     return "\n".join(out).rstrip() + "\n"
@@ -1711,7 +1941,9 @@ def main() -> int:
     print(render_markdown(base_dir, head_dir, base, head,
                           args.regress_pct, args.improve_pct,
                           args.gpu_only, args.cpu_only,
-                          host_note=host_note, load_flags=load_flags), end="")
+                          host_note=host_note, load_flags=load_flags,
+                          demo_args_change=changed_demo_args(base_manifest, head_manifest)),
+          end="")
     return 0
 
 

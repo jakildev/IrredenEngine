@@ -1068,6 +1068,73 @@ TEST_F(SystemCadenceTest, NestedClassedPassRestoresTheOuterDispatch) {
     EXPECT_EQ(IRSystem::dispatchClass(innerSys), 0) << "0 outside a dispatch";
 }
 
+// `lastDispatchClass` names the class whose dispatch ends the system's update:
+// the highest due class that is on and holds rows. Every dispatch of the update
+// reads the same answer, also after a nested classed pass.
+TEST_F(SystemCadenceTest, LastDispatchClassNamesTheDispatchThatEndsTheUpdate) {
+    IREntity::createEntity(C_CadA{}, C_CadenceClass<1>{});
+    IREntity::createEntity(C_CadA{}, C_CadenceClass<2>{});
+    IREntity::createEntity(C_CadB{}, C_CadenceClass<3>{});
+    IRSystem::setCadenceClass(1, 2);
+    IRSystem::setCadenceClass(2, 4);
+
+    const SystemId nested =
+        IRSystem::createSystem<C_CadB>("LastClassNested", [](C_CadB &) {}, []() {});
+    IRSystem::setSystemCadenceClassed(nested, true);
+    m_system_manager.registerPipeline(IRTime::RENDER, {nested});
+
+    SystemId sys = IRSystem::kNullSystemId;
+    std::vector<std::vector<CadenceClassId>> updates;
+    std::vector<CadenceClassId> dispatched;
+    sys = IRSystem::createSystem<C_CadA>(
+        "LastClass",
+        [](C_CadA &) {},
+        [&]() {
+            m_system_manager.executePipeline(IRTime::RENDER);
+            updates.back().push_back(IRSystem::lastDispatchClass(sys));
+            dispatched.push_back(IRSystem::dispatchClass(sys));
+        }
+    );
+    IRSystem::setSystemCadenceClassed(sys, true);
+    m_system_manager.registerPipeline(IRTime::UPDATE, {sys});
+    const auto update = [&]() {
+        updates.emplace_back();
+        dispatched.clear();
+        m_system_manager.executePipeline(IRTime::UPDATE);
+        EXPECT_EQ(dispatched.back(), updates.back().back());
+    };
+    for (int i = 0; i < 4; ++i) {
+        update();
+    }
+    IRSystem::setSystemClassEnabled(sys, 2, false);
+    for (int i = 0; i < 4; ++i) {
+        update();
+    }
+
+    using Classes = std::vector<CadenceClassId>;
+    ASSERT_EQ(updates.size(), 8u);
+    EXPECT_EQ(updates[0], (Classes{0}));
+    EXPECT_EQ(updates[1], (Classes{1, 1}));
+    EXPECT_EQ(updates[2], (Classes{0}));
+    EXPECT_EQ(updates[3], (Classes{2, 2, 2}));
+    EXPECT_EQ(updates[7], (Classes{1, 1})) << "class 2 is off for the system";
+    EXPECT_EQ(IRSystem::lastDispatchClass(sys), 0) << "0 outside a dispatch";
+}
+
+TEST_F(SystemCadenceTest, LastDispatchClassIsZeroForAnUnclassedSystem) {
+    IREntity::createEntity(C_CadA{}, C_CadenceClass<1>{});
+    SystemId sys = IRSystem::kNullSystemId;
+    std::vector<CadenceClassId> read;
+    sys = IRSystem::createSystem<C_CadA>(
+        "LastClassUnclassed",
+        [](C_CadA &) {},
+        [&]() { read.push_back(IRSystem::lastDispatchClass(sys)); }
+    );
+    m_system_manager.registerPipeline(IRTime::UPDATE, {sys});
+    m_system_manager.executePipeline(IRTime::UPDATE);
+    EXPECT_EQ(read, (std::vector<CadenceClassId>{0}));
+}
+
 // A class hook that throws leaves no dispatch context behind, and the next pass
 // dispatches every class as usual.
 TEST_F(SystemCadenceTest, ThrowingClassHookLeavesNoDispatchContext) {

@@ -39,6 +39,7 @@
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_fog_los_build.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
@@ -50,8 +51,6 @@
 #include <irreden/common/systems/system_modifier_decay.hpp>
 #include <irreden/update/systems/system_periodic_idle.hpp>
 #include <irreden/update/systems/system_periodic_idle_position_offset.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
 // Command suites
 #include <irreden/common/command_suite_capture.hpp>
@@ -1516,11 +1515,23 @@ void initSystems() {
             driveStaticFixtureScript();
         })});
     }
+    // PROPAGATE_TRANSFORM and UPDATE_VOXEL_SET_CHILDREN run in different events,
+    // so each is `voxelUpdate()` cut down to that one stage.
+    const auto voxelUpdateWithout = [](IRSystem::SystemName other) {
+        return IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 other,
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT
+             }}
+        );
+    };
     const std::vector<std::vector<IRSystem::SystemId>> transformGroups = {
         {IRSystem::createSystem<IRSystem::PERIODIC_IDLE>()},
         {IRSystem::createSystem<IRSystem::MODIFIER_DECAY>()},
         {IRSystem::createSystem<IRSystem::PERIODIC_IDLE_POSITION_OFFSET>()},
-        {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>()},
+        {voxelUpdateWithout(IRSystem::UPDATE_VOXEL_SET_CHILDREN).front()},
     };
     updateGroups.insert(updateGroups.end(), transformGroups.begin(), transformGroups.end());
     for (IRSystem::SystemId id : IRPrefab::Fog::revealSystems()) {
@@ -1535,14 +1546,9 @@ void initSystems() {
     // timing collection.
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            // Once per rendered frame, ahead of every reader of pool positions.
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    // Once per rendered frame, ahead of every reader of pool positions.
+    renderPipeline.splice(renderPipeline.end(), voxelUpdateWithout(IRSystem::PROPAGATE_TRANSFORM));
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::worldRender({

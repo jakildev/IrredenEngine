@@ -26,6 +26,9 @@
 // the root translation only, so the rotation does not perturb the
 // migration decision.
 //
+// A settled static entity is not visited: its chunk was derived while it
+// settled.
+//
 // Wiring contract: a creation that opts into world streaming
 // constructs both an `IRWorld::ChunkResidencyManager` and the
 // `PROPAGATE_CHUNK_MEMBERSHIP` system, then injects the manager
@@ -43,6 +46,7 @@
 
 #include <irreden/common/components/component_chunk_membership.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_static.hpp>
 #include <irreden/world/chunk_coord.hpp>
 #include <irreden/world/chunk_residency.hpp>
 
@@ -128,7 +132,8 @@ template <> struct System<PROPAGATE_CHUNK_MEMBERSHIP> {
         return registerSystem<
             PROPAGATE_CHUNK_MEMBERSHIP,
             const IRComponents::C_WorldTransform,
-            IRComponents::C_ChunkMembership>("PropagateChunkMembership");
+            IRComponents::C_ChunkMembership,
+            Exclude<IRComponents::C_Settled>>("PropagateChunkMembership");
     }
 };
 
@@ -143,8 +148,8 @@ namespace IRPrefab::ChunkMembership {
 inline void setMembershipMigrationManager(
     IRSystem::SystemId systemId, IRWorld::ChunkResidencyManager *manager
 ) {
-    auto *params = IRSystem::getSystemParams<
-        IRSystem::System<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>>(systemId);
+    auto *params =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>>(systemId);
     if (!params) {
         IR_LOG_WARN(
             "setMembershipMigrationManager: PROPAGATE_CHUNK_MEMBERSHIP "

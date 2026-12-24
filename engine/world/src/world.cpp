@@ -127,11 +127,13 @@ class AudioMidiBracket final : public HandOffMidiBracket {
 };
 
 using BufferWriteCounter = std::uint64_t IRRender::BufferWriteStats::*;
-constexpr std::array<std::pair<const char *, BufferWriteCounter>, 6> kBufferWriteCounters{{
+constexpr std::array<std::pair<const char *, BufferWriteCounter>, 8> kBufferWriteCounters{{
     {"bufferPartialWriteAllocations", &IRRender::BufferWriteStats::partialWriteAllocations_},
     {"bufferPartialWriteAllocatedBytes", &IRRender::BufferWriteStats::partialWriteAllocatedBytes_},
     {"bufferStagedPatches", &IRRender::BufferWriteStats::stagedPatches_},
     {"bufferStagedBytes", &IRRender::BufferWriteStats::stagedBytes_},
+    {"bufferStagedGpuCopies", &IRRender::BufferWriteStats::stagedGpuCopies_},
+    {"bufferStagedIndexBytes", &IRRender::BufferWriteStats::stagedIndexBytes_},
     {"bufferFullReplacements", &IRRender::BufferWriteStats::fullReplacements_},
     {"bufferMidFrameWaits", &IRRender::BufferWriteStats::midFrameWaits_},
 }};

@@ -26,8 +26,8 @@ namespace IRSystem {
 //
 // Pipeline: INPUT (the cursor position used by the previous frame's
 // framebuffer pass is what `getEntityIdAtMouseTrixel` returns; nothing in
-// INPUT mutates it). Must come before GIZMO_DRAG so press detection sees a
-// fresh hover_.
+// INPUT mutates it). hover_ drives the highlight; GIZMO_DRAG selects the
+// pressed handle from its own pick.
 template <> struct System<GIZMO_HOVER> {
     IREntity::EntityId cursorEntity_ = IREntity::kNullEntity;
     bool enabled_ = true;

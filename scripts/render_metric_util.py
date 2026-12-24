@@ -1,8 +1,8 @@
-"""Shared helpers for the structural render-metric suite (epic #1766 T-3).
+"""Shared helpers for the structural render-metric suite.
 
-``render-shadow-metric.py`` (#1765) proved the pattern: a backend-agnostic,
+``render-shadow-metric.py`` sets the pattern: a backend-agnostic,
 zoom-stable structural property of a single capture, gated by render-verify's
-``structural`` manifest block (#1768 T-2). T-3 adds three sibling metrics —
+``structural`` manifest block. Its three sibling metrics are
 ``render-coverage-metric.py`` (interior holes), ``render-silhouette-metric.py``
 (edge raggedness) and ``render-clip-metric.py`` (bbox occupancy). They share
 the same primitives, so the per-pixel classification, the ROI math and the

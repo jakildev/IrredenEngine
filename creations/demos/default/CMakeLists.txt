@@ -19,3 +19,18 @@ add_custom_target(IRCreationDefaultRun
     WORKING_DIRECTORY ${IR_DEFAULT_RUNTIME_DIR}
     USES_TERMINAL
 )
+
+# The C++-only template. It shares this runtime dir, so IRCreationDefault's
+# asset target is the single stager; a second bundle would race it.
+add_executable(IRCreationDefaultCpp main.cpp)
+target_link_libraries(IRCreationDefaultCpp PUBLIC IrredenEngine)
+add_dependencies(IRCreationDefaultCpp IRCreationDefaultAssets)
+irreden_stage_runtime_dlls(IRCreationDefaultCpp)
+irreden_args_descriptor(IRCreationDefaultCpp)
+
+add_custom_target(IRCreationDefaultCppRun
+    COMMAND $<TARGET_FILE:IRCreationDefaultCpp>
+    DEPENDS IRCreationDefaultCpp IRCreationDefaultAssets
+    WORKING_DIRECTORY ${IR_DEFAULT_RUNTIME_DIR}
+    USES_TERMINAL
+)
