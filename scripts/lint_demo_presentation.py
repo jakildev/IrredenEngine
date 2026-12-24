@@ -23,15 +23,9 @@ RULES = {
     "tool": ("R2", "R3", "R4", "R5", "R8"),
 }
 UNEVALUATED = {"R3", "R5", "R6", "R7", "R8", "R10"}
-HARNESS_NAMES = (
-    "render-verify",
-    "gui-verify",
-    "light-verify",
-    "pipeline-verify",
-    "cull-verify",
-    "perf",
-    "engine-tests",
-    "fleet-run",
+HARNESS_NAMES = tuple(
+    "render-verify gui-verify light-verify pipeline-verify cull-verify "
+    "perf engine-tests fleet-run".split()
 )
 HARNESS_NAME = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in HARNESS_NAMES)})\b")
 SOURCE_SUFFIXES = (".cpp", ".hpp", ".h", ".lua")

@@ -27,6 +27,7 @@ POLICY = {
     "creation-pipelines.yml": PR_REPLACE,
     "creation-size.yml": PR_REPLACE,
     "cpp-portability.yml": PR_REPLACE,
+    "demo-presentation.yml": PR_REPLACE,
     "dependency-pins.yml": BRANCH_REPLACE,
     "duplicate-functions.yml": PR_REPLACE,
     "engine-tests.yml": BRANCH_REPLACE,
