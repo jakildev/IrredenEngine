@@ -2300,14 +2300,15 @@ TEST_P(CollisionSleepTest, LateTypedAndDynamicExclusionsKeepSleepingRowsExcluded
     BodySpec awakeSpec;
     awakeSpec.position_ = vec3(100.0f, 0.0f, 0.0f);
     awakeSpec.responds_ = false;
-    makeBody(awakeSpec);
+    const EntityId excludedAwake = makeBody(awakeSpec);
+    IREntity::setComponent(excludedAwake, C_LateSleepExclude{});
     IRSystem::addSystemExcludeTag<C_LateSleepExclude>(typed);
     IRSystem::addSystemExcludeTag<C_LateSleepExclude>(dynamic);
 
     m_system_manager.executeSystem(typed);
     m_system_manager.executeSystem(dynamic);
-    EXPECT_EQ(typedVisits, 1);
-    EXPECT_EQ(dynamicVisits, 1);
+    EXPECT_EQ(typedVisits, 0);
+    EXPECT_EQ(dynamicVisits, 0);
     EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeping));
 }
 
@@ -2360,6 +2361,7 @@ TEST_P(CollisionSleepTest, GizmoScreenSpaceSizeCannotMutateASleeper) {
         IREntity::getComponent<IRComponents::C_ShapeDescriptor>(body).params_,
         handle.referenceParams_
     );
+    EXPECT_FALSE(IREntity::getComponent<IRComponents::C_Modifiers>(body).modifiersVec3_.empty());
 }
 
 TEST_P(CollisionSleepTest, SleeperRoundTripRestoresAuthoredStateAwake) {
@@ -2722,7 +2724,13 @@ TEST_P(CollisionSleepTest, EitherOfTwoSupportsWakesTheSleeper) {
     tick();
     ASSERT_FALSE(IRPrefab::Collision::isSleeping(body));
 
+    IREntity::setComponent(left, C_LocalTransform{vec3(-0.25f, 0.0f, 0.0f)});
+    settleStatics();
     const EntityId secondBody = makeSleepingBodyOnSupport(0.25f);
+    const auto &secondLinks =
+        IREntity::singleton<IRComponents::C_ColliderIndex>().sleeperSupports_.at(secondBody);
+    EXPECT_NE(std::find(secondLinks.begin(), secondLinks.end(), left), secondLinks.end());
+    EXPECT_NE(std::find(secondLinks.begin(), secondLinks.end(), right), secondLinks.end());
     m_entity_manager.destroyEntity(right);
     tick();
     EXPECT_FALSE(IRPrefab::Collision::isSleeping(secondBody));
