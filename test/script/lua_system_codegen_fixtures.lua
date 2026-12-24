@@ -393,3 +393,62 @@ IRSystem.registerSystem({
         end
     end,
 })
+
+-- ---- Row entity + deferred component statements ---------------------------
+
+local CodegenSysStamp = IRComponent.register('CodegenSysStamp', {
+    count = 5,
+    label = 'unset',
+    x = { type = 'float', default = 0 },
+})
+local CodegenSysMark = IRComponent.register('CodegenSysMark', { level = 3 })
+
+-- Stages one set and one removal per row from worker threads. The bare names
+-- are handles, `IRComponent.C` the other accepted spelling.
+IRSystem.registerSystem({
+    name = 'CodegenParallelStamp',
+    components = { 'CodegenSysPos' },
+    excludes = { 'CodegenSysSkip' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            IREntity.deferredSetComponent(arch.entityAt(i), CodegenSysStamp, { x = pos.x })
+            IREntity.deferredRemoveComponent(arch.entityAt(i), IRComponent.CodegenSysMark)
+        end
+    end,
+})
+
+-- `pos` was read before the write, so the stamp carries the old x.
+IRSystem.registerSystem({
+    name = 'CodegenStampAfterWrite',
+    components = { 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            local row = arch.entityAt(i)
+            local e = row
+            arch.CodegenSysPos:setField(i, 'x', pos.x + 100.0)
+            IREntity.deferredSetComponent(e, CodegenSysMark)
+            IREntity.deferredSetComponent(e, CodegenSysStamp, {
+                x = pos.x,
+                label = 'staged';
+                count = 1 + 1,
+            })
+        end
+    end,
+})
+
+-- `reads` limits column writes only: a one-shot row may be read, then removed.
+IRSystem.registerSystem({
+    name = 'CodegenConsumeStamp',
+    components = { 'CodegenSysPos' },
+    reads = { CodegenSysStamp },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local stamp = arch.CodegenSysStamp:at(i)
+            arch.CodegenSysPos:setField(i, 'y', stamp.x)
+            IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysStamp)
+        end
+    end,
+})

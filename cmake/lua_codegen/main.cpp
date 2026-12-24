@@ -1198,6 +1198,8 @@ int main(int argc, char **argv) {
     irEntity.set_function("hasLuaComponent", [](sol::variadic_args) { return false; });
     irEntity.set_function("getLuaField", [](sol::variadic_args) { return sol::nil; });
     irEntity.set_function("setLuaField", [](sol::variadic_args) {});
+    irEntity.set_function("deferredSetComponent", [](sol::variadic_args) {});
+    irEntity.set_function("deferredRemoveComponent", [](sol::variadic_args) {});
     irEntity.set_function("create_some_entity", [](sol::variadic_args) { return 0; });
 
     sol::table irModifier = lua.create_named_table("IRModifier");

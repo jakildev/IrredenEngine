@@ -10,7 +10,9 @@
 // The DSL subset is intentionally narrow: canonical
 // `for i = 0, arch.length - 1 do` loop, statically bounded nested loops with
 // `break`, column ops on Lua-defined or whitelisted engine components, math +
-// comparisons + branches, locals, and a whitelisted intrinsic registry.
+// comparisons + branches, locals, a whitelisted intrinsic registry, and the
+// row's entity (`arch.entityAt(i)`) as the target of the two deferred
+// component statements.
 // Anything else is a build-time error pointing at file/line/feature.
 
 #pragma once
@@ -110,6 +112,7 @@ enum class ExprKind {
     COLUMN_AT,         // arch.Comp:at(i)
     COLUMN_GET_FIELD,  // arch.Comp:getField(i, "field")
     COMPONENT_NEW,     // Comp.new(args...)
+    ENTITY_AT,         // arch.entityAt(i)
 };
 
 enum class BinOp {
@@ -171,6 +174,9 @@ struct Expr {
     //   args_ holds the constructor arguments (in alphabetical order, matching
     //   the generated component's constructor field order)
 
+    // ENTITY_AT: arch.entityAt(i)
+    //   args_[0] holds the index expression
+
     std::string fieldNameLiteral_;
     std::vector<ExprPtr> args_;
 };
@@ -183,6 +189,8 @@ enum class StmtKind {
     BREAK,              // break   (nested FOR_NUMERIC only; exits the innermost)
     EXPR_STMT,          // standalone call, e.g. doSomething()  — rare in DSL but kept for completeness
     RETURN,             // return [expr]   (allowed only at body's end; v1 forbids inside loops)
+    DEFERRED_SET,       // IREntity.deferredSetComponent(e, C, { field = expr, ... }?)
+    DEFERRED_REMOVE,    // IREntity.deferredRemoveComponent(e, C)
 };
 
 // LHS of an assignment. Either a local name or a column-write (setAt/setField).
@@ -204,6 +212,13 @@ struct AssignTarget {
 struct IfBranch {
     ExprPtr cond_;
     std::vector<StmtPtr> body_;
+};
+
+// One `field = expr` entry of a deferredSetComponent override table.
+struct FieldOverride {
+    std::string field_;
+    ExprPtr value_;
+    int line_ = 0;
 };
 
 struct Stmt {
@@ -235,6 +250,11 @@ struct Stmt {
     // RETURN
     ExprPtr returnExpr_;
     bool hasReturnExpr_ = false;
+
+    // DEFERRED_SET / DEFERRED_REMOVE
+    ExprPtr entityExpr_;
+    std::string componentName_;
+    std::vector<FieldOverride> overrides_;      // DEFERRED_SET only
 };
 
 // A parsed system body: ordered list of statements. The canonical loop

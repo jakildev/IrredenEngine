@@ -17,11 +17,13 @@
 #include "common/lua_codegen_run.hpp"
 
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_world_transform_lua.hpp>
+#include <irreden/job/job_manager.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_velocity_3d_lua.hpp>
@@ -785,6 +787,177 @@ TEST_F(LuaSystemCodegenTest, RenderGlueSideEffectLowersAndRegisters) {
     const IRSystem::SystemId sys = IRScript::CodegenRegistry::createSystem_CodegenRenderGlue();
     EXPECT_LT(sys, m_system_manager.getSystemCount());
     EXPECT_STREQ(m_system_manager.getSystemName(sys).c_str(), "CodegenRenderGlue");
+}
+
+// ---- Row entity + deferred component statements --------------------------
+
+class LuaSystemCodegenPoolTest : public LuaSystemCodegenTest {
+  protected:
+    LuaSystemCodegenPoolTest()
+        : m_jobs{4} {
+        m_entity_manager.resizeWorkerStaging(static_cast<std::size_t>(m_jobs.workerCount()) + 1u);
+    }
+
+    IRJob::JobManager m_jobs;
+};
+
+// Every row stages from whichever executor runs its chunk; a slot lost or
+// raced on drops rows.
+TEST_F(LuaSystemCodegenPoolTest, ParallelForStagesOneSetPerRow) {
+    using IRComponents::C_CodegenSysMark;
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_CodegenSysSkip;
+    using IRComponents::C_CodegenSysStamp;
+
+    constexpr int kCount = 10000;
+    ASSERT_EQ(IRJob::workerCount(), m_jobs.workerCount());
+    ASSERT_GE(IRJob::workerCount(), 1);
+
+    std::vector<IREntity::EntityId> entities;
+    entities.reserve(kCount);
+    for (int i = 0; i < kCount; ++i) {
+        entities.push_back(
+            IREntity::createEntity(C_CodegenSysPos(static_cast<float>(i), 0.0f), C_CodegenSysMark{})
+        );
+    }
+    const auto skipped =
+        IREntity::createEntity(C_CodegenSysPos(1.0f, 0.0f), C_CodegenSysMark{}, C_CodegenSysSkip{});
+
+    const IRSystem::SystemId sys = IRScript::CodegenRegistry::createSystem_CodegenParallelStamp();
+    const IRSystem::SystemAccess &access = m_system_manager.getSystemAccess(sys);
+    EXPECT_TRUE(access.usesEntityId_);
+    EXPECT_TRUE(access.parallelSafe_);
+
+    m_system_manager.executeSystem(sys);
+    int early = 0;
+    for (const auto entity : entities) {
+        early += IREntity::getComponentOptional<C_CodegenSysStamp>(entity).has_value() ? 1 : 0;
+        early += IREntity::getComponentOptional<C_CodegenSysMark>(entity).has_value() ? 0 : 1;
+    }
+    EXPECT_EQ(early, 0) << "a structural change was visible before the flush";
+
+    m_entity_manager.flushStructuralChanges();
+    int stamped = 0;
+    int unmarked = 0;
+    for (int i = 0; i < kCount; ++i) {
+        const auto stamp = IREntity::getComponentOptional<C_CodegenSysStamp>(entities[i]);
+        stamped += stamp && (*stamp)->x_ == static_cast<float>(i) && (*stamp)->count_ == 5 ? 1 : 0;
+        unmarked +=
+            IREntity::getComponentOptional<C_CodegenSysMark>(entities[i]).has_value() ? 0 : 1;
+    }
+    EXPECT_EQ(stamped, kCount);
+    EXPECT_EQ(unmarked, kCount);
+    EXPECT_FALSE(IREntity::getComponentOptional<C_CodegenSysStamp>(skipped).has_value());
+    EXPECT_TRUE(IREntity::getComponentOptional<C_CodegenSysMark>(skipped).has_value());
+}
+
+TEST_F(LuaSystemCodegenTest, OverrideReadAfterAColumnWriteKeepsCopySemantics) {
+    using IRComponents::C_CodegenSysMark;
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_CodegenSysStamp;
+
+    const auto entity = IREntity::createEntity(C_CodegenSysPos(2.0f, 0.0f));
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenStampAfterWrite()
+    );
+    m_entity_manager.flushStructuralChanges();
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(entity).x_, 102.0f);
+    const auto stamp = IREntity::getComponentOptional<C_CodegenSysStamp>(entity);
+    ASSERT_TRUE(stamp.has_value());
+    EXPECT_FLOAT_EQ((*stamp)->x_, 2.0f);
+    EXPECT_EQ((*stamp)->label_, "staged");
+    EXPECT_EQ((*stamp)->count_, 2);
+    const auto mark = IREntity::getComponentOptional<C_CodegenSysMark>(entity);
+    ASSERT_TRUE(mark.has_value());
+    EXPECT_EQ((*mark)->level_, 3);
+}
+
+TEST_F(LuaSystemCodegenTest, ComponentUnderReadsCanBeRemoved) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_CodegenSysStamp;
+
+    C_CodegenSysStamp stamp;
+    stamp.x_ = 6.0f;
+    const auto entity = IREntity::createEntity(C_CodegenSysPos(0.0f, 0.0f), stamp);
+    m_system_manager.executeSystem(IRScript::CodegenRegistry::createSystem_CodegenConsumeStamp());
+    m_entity_manager.flushStructuralChanges();
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(entity).y_, 6.0f);
+    EXPECT_FALSE(IREntity::getComponentOptional<C_CodegenSysStamp>(entity).has_value());
+}
+
+// The entity-id tick form is emitted only for a body that names the entity.
+TEST_F(LuaSystemCodegenTest, EntityIdTickFormFollowsTheBody) {
+    const auto usesEntityId = [this](IRSystem::SystemId sys) {
+        return m_system_manager.getSystemAccess(sys).usesEntityId_;
+    };
+    EXPECT_TRUE(usesEntityId(IRScript::CodegenRegistry::createSystem_CodegenConsumeStamp()));
+    EXPECT_FALSE(usesEntityId(IRScript::CodegenRegistry::createSystem_CodegenParallelInc()));
+    EXPECT_FALSE(usesEntityId(IRScript::CodegenRegistry::createSystem_CodegenMove()));
+}
+
+TEST(LuaSystemCodegenDeferredError, EntityAtTakesOnlyTheRowVariable) {
+    const std::string message = "index must be the canonical loop variable `i`";
+    expectRowBodyRejected("local e = arch.entityAt(0)", 7, message);
+    expectRowBodyRejected("local e = arch.entityAt(i + 1)", 7, message);
+    expectRowBodyRejected("for k = 0, 3 do\nlocal e = arch.entityAt(k)\nend", 8, message);
+    expectRowBodyRejected("local i = 0\nlocal e = arch.entityAt(i)", 8, message);
+    expectRowBodyRejected("local e = arch.entityAt()", 7, "expects 1 argument");
+}
+
+TEST(LuaSystemCodegenDeferredError, EntityIsOpaque) {
+    const std::string message = "can only be held in a `local` or passed as the first argument";
+    const std::string held = "local e = arch.entityAt(i)\n";
+    expectRowBodyRejected("local x = math.sin(arch.entityAt(i))", 7, message);
+    expectRowBodyRejected(held + "local x = math.sin(e)", 8, message);
+    expectRowBodyRejected(held + "local x = e + 1", 8, message);
+    expectRowBodyRejected(held + "local x = -e", 8, message);
+    expectRowBodyRejected(held + "if e == 3 then\nend", 8, message);
+    expectRowBodyRejected(held + "arch.LoopReject:setField(i, 'n', e)", 8, message);
+    expectRowBodyRejected(held + "arch.LoopReject:setAt(i, LoopReject.new(e, 0.0))", 8, message);
+    expectRowBodyRejected(
+        held + "IREntity.deferredSetComponent(e, LoopReject, { n = e })",
+        8,
+        message
+    );
+    expectRowBodyRejected(held + "local x = 1\nx = e", 9, message);
+    expectRowBodyRejected(held + "e = 1", 8, "assignment to entity local `e`");
+}
+
+TEST(LuaSystemCodegenDeferredError, TargetMustBeTheRowEntity) {
+    const std::string message = "the first argument must be the row's entity";
+    expectRowBodyRejected("IREntity.deferredSetComponent(s.n, LoopReject)", 7, message);
+    expectRowBodyRejected("IREntity.deferredRemoveComponent(3, LoopReject)", 7, message);
+}
+
+TEST(LuaSystemCodegenDeferredError, ComponentMustBeDefinedInThisRun) {
+    for (const std::string verb : {"deferredSetComponent", "deferredRemoveComponent"}) {
+        const std::string call = "IREntity." + verb + "(arch.entityAt(i), ";
+        const std::string engine = "is an engine component";
+        expectRowBodyRejected(call + "IRComponent.C_Velocity3D)", 7, engine);
+        expectRowBodyRejected(call + "C_LocalTransform)", 7, engine);
+        expectRowBodyRejected(
+            call + "Missing)",
+            7,
+            "component `Missing` is not declared via `IRComponent.register(...)`"
+        );
+        expectRowBodyRejected(call + "s)", 7, "`s` is a `local` of this body, not a component");
+        expectRowBodyRejected(call + "'LoopReject')", 7, "expected a component handle");
+    }
+}
+
+TEST(LuaSystemCodegenDeferredError, OverridesAreNamedFieldsOfTheComponent) {
+    const std::string call = "IREntity.deferredSetComponent(arch.entityAt(i), LoopReject, ";
+    const std::string shape = "must be a table constructor of named fields";
+    expectRowBodyRejected(call + "{ speed = 1 })", 7, "has no field `speed`");
+    expectRowBodyRejected(call + "{\nn = 1,\nspeed = 1 })", 9, "has no field `speed`");
+    expectRowBodyRejected(call + "LoopReject.new(1, 0.0))", 7, shape);
+    expectRowBodyRejected(call + "{ 1, 2.0 })", 7, shape);
+    expectRowBodyRejected(call + "{ ['n'] = 1 })", 7, shape);
+    expectRowBodyRejected(call + "{ n = true })", 7, "`LoopReject.n` does not match");
+    expectRowBodyRejected(call + "{ x = 'one' })", 7, "`LoopReject.x` does not match");
+    expectRowBodyRejected("local t = { n = 1 }", 7, "table constructors `{...}` are not supported");
 }
 
 } // namespace
