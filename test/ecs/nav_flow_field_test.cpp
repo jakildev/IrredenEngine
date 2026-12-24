@@ -37,18 +37,18 @@ IRMath::vec2 cellCenter(IRMath::ivec2 cell, float cellSize = 1.0f) {
     return (IRMath::vec2(cell) + IRMath::vec2(0.5f)) * cellSize;
 }
 
-std::vector<std::uint16_t> integratedSnapshot(
+std::vector<std::uint32_t> integratedSnapshot(
     const C_NavFields &fields,
     std::int32_t fieldId,
     IRMath::ivec2 windowMin,
     IRMath::ivec2 windowSize
 ) {
     const auto &integrated = fields.fields_[static_cast<std::size_t>(fieldId)].integrated_;
-    std::vector<std::uint16_t> result;
+    std::vector<std::uint32_t> result;
     result.reserve(static_cast<std::size_t>(windowSize.x * windowSize.y));
     for (int y = 0; y < windowSize.y; ++y) {
         for (int x = 0; x < windowSize.x; ++x) {
-            std::uint16_t cost = IRPrefab::Nav::kUnreachableCost;
+            std::uint32_t cost = IRPrefab::Nav::kUnreachableCost;
             integrated.getCell(windowMin + IRMath::ivec2{x, y}, cost);
             result.push_back(cost);
         }
@@ -91,7 +91,7 @@ TEST(NavFlowField, SampledAgentRoutesThroughWallGapAndReachesGoal) {
     const std::int32_t fieldId = makeField(fields, {0, 0}, kWindowSize);
     ASSERT_NE(fieldId, IRPrefab::Nav::kInvalidNavFieldId);
     fillCosts(fields, fieldId, {0, 0}, kWindowSize);
-    for (int y = 0; y < 9; ++y) {
+    for (int y = 0; y < kWindowSize.y; ++y) {
         if (y != 7) {
             ASSERT_TRUE(IRPrefab::Nav::setCost(fields, fieldId, {5, y}, 0));
         }
@@ -100,25 +100,66 @@ TEST(NavFlowField, SampledAgentRoutesThroughWallGapAndReachesGoal) {
     ASSERT_TRUE(IRPrefab::Nav::setGoal(fields, fieldId, kGoal));
     ASSERT_TRUE(IRPrefab::Nav::rebuild(fields, fieldId));
 
-    IRMath::vec2 position = cellCenter({2, 4});
+    IRMath::vec2 position{2.1f, 4.2f};
     bool crossedGap = false;
     bool arrived = false;
-    for (int step = 0; step < 64; ++step) {
+    for (int step = 0; step < 640; ++step) {
         const IRMath::ivec2 cell{
             static_cast<int>(IRMath::floor(position.x)),
             static_cast<int>(IRMath::floor(position.y)),
         };
-        crossedGap = crossedGap || (cell.x >= 5 && cell.y >= 7);
+        if (cell.x == 5) {
+            EXPECT_EQ(cell.y, 7);
+            crossedGap = true;
+        }
         if (cell == kGoal) {
             arrived = true;
             break;
         }
         const IRMath::vec2 flow = IRPrefab::Nav::flowAt(fields, fieldId, position);
         ASSERT_NE(flow, IRMath::vec2(0.0f));
-        position += flow;
+        position += flow * 0.1f;
     }
     EXPECT_TRUE(crossedGap);
     EXPECT_TRUE(arrived);
+}
+
+TEST(NavFlowField, HighCostCorridorRemainsReachableAcrossTheBoundedDomain) {
+    C_NavFields fields;
+    constexpr IRMath::ivec2 kWindowSize{1000, 1};
+    const std::int32_t fieldId = makeField(fields, {0, 0}, kWindowSize);
+    ASSERT_NE(fieldId, IRPrefab::Nav::kInvalidNavFieldId);
+    fillCosts(fields, fieldId, {0, 0}, kWindowSize, UINT8_MAX);
+    ASSERT_TRUE(IRPrefab::Nav::setGoal(fields, fieldId, {999, 0}));
+    ASSERT_TRUE(IRPrefab::Nav::rebuild(fields, fieldId));
+
+    EXPECT_EQ(IRPrefab::Nav::flowAt(fields, fieldId, cellCenter({0, 0})), IRMath::vec2(1.0f, 0.0f));
+    EXPECT_GT(IRPrefab::Nav::distanceAt(fields, fieldId, cellCenter({0, 0})), 0.0f);
+}
+
+TEST(NavFlowField, RebuildDrainsInputDirtyTracking) {
+    C_NavFields fields;
+    const std::int32_t fieldId = makeField(fields, {0, 0}, {4, 4});
+    ASSERT_NE(fieldId, IRPrefab::Nav::kInvalidNavFieldId);
+    fillCosts(fields, fieldId, {0, 0}, {4, 4});
+    for (int goal = 0; goal < 1000; ++goal) {
+        ASSERT_TRUE(IRPrefab::Nav::setGoal(fields, fieldId, {goal % 4, (goal / 4) % 4}));
+    }
+    ASSERT_TRUE(IRPrefab::Nav::rebuild(fields, fieldId));
+
+    const auto &field = fields.fields_[static_cast<std::size_t>(fieldId)];
+    EXPECT_FALSE(field.costs_.hasDirtyKeys());
+    EXPECT_FALSE(field.goals_.hasDirtyKeys());
+}
+
+TEST(NavFlowField, DestroyFieldReleasesItsSlot) {
+    C_NavFields fields;
+    const std::int32_t firstId = makeField(fields, {0, 0}, {4, 4});
+    ASSERT_NE(firstId, IRPrefab::Nav::kInvalidNavFieldId);
+    EXPECT_TRUE(IRPrefab::Nav::destroyField(fields, firstId));
+    EXPECT_FALSE(IRPrefab::Nav::destroyField(fields, firstId));
+
+    EXPECT_EQ(makeField(fields, {5, 5}, {2, 2}), firstId);
 }
 
 TEST(NavFlowField, EnclosedPocketAndOutsideWindowAreUnreachable) {
@@ -153,7 +194,7 @@ TEST(NavFlowField, RebuildIsDeterministicAndSamplingAllocatesNothing) {
     ASSERT_TRUE(IRPrefab::Nav::addGoal(fields, fieldId, {-4, -3}));
     ASSERT_TRUE(IRPrefab::Nav::addGoal(fields, fieldId, {7, 6}));
     ASSERT_TRUE(IRPrefab::Nav::rebuild(fields, fieldId));
-    const std::vector<std::uint16_t> first =
+    const std::vector<std::uint32_t> first =
         integratedSnapshot(fields, fieldId, {-5, -4}, {13, 11});
 
     ASSERT_TRUE(IRPrefab::Nav::rebuild(fields, fieldId));

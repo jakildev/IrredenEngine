@@ -17,6 +17,10 @@ namespace IRPrefab::Nav {
 
 constexpr std::int32_t kInvalidNavFieldId = -1;
 constexpr std::int64_t kMaxRebuildCells = INT64_C(1) << 20;
+static_assert(
+    static_cast<std::uint64_t>(kMaxRebuildCells) * 14u * UINT8_MAX < kUnreachableCost,
+    "the largest bounded field must fit in the integrated-cost representation"
+);
 
 struct FieldConfig {
     IRMath::ivec2 windowMin_{0};
@@ -94,7 +98,7 @@ diagonalCrossesBlockedCorner(const FlowField &field, IRMath::ivec2 from, IRMath:
     if (offset.x == 0 || offset.y == 0) {
         return false;
     }
-    return !walkable(field, static_cast<std::int64_t>(from.x) + offset.x, from.y) &&
+    return !walkable(field, static_cast<std::int64_t>(from.x) + offset.x, from.y) ||
            !walkable(field, from.x, static_cast<std::int64_t>(from.y) + offset.y);
 }
 
@@ -114,7 +118,7 @@ inline bool worldToCell(const FlowField &field, IRMath::vec2 worldXY, IRMath::iv
 }
 
 struct FrontierNode {
-    std::uint16_t cost_ = 0;
+    std::uint32_t cost_ = 0;
     IRMath::ivec2 cell_{0};
 };
 
@@ -162,6 +166,15 @@ inline std::int32_t createField(IRComponents::C_NavFields &fields, const FieldCo
 
     IRE_LOG_ERROR("IRPrefab::Nav supports at most {} fields", kMaxFields);
     return kInvalidNavFieldId;
+}
+
+inline bool destroyField(IRComponents::C_NavFields &fields, std::int32_t fieldId) {
+    FlowField *field = detail::fieldById(fields, fieldId);
+    if (field == nullptr) {
+        return false;
+    }
+    *field = FlowField{};
+    return true;
 }
 
 inline bool setCost(
@@ -212,6 +225,9 @@ inline bool rebuild(IRComponents::C_NavFields &fields, std::int32_t fieldId) {
         return false;
     }
 
+    field->costs_.update();
+    field->goals_.update();
+
     for (int y = 0; y < field->windowSize_.y; ++y) {
         field->integrated_.fillRow(
             {field->windowMin_.x, field->windowMin_.y + y},
@@ -261,7 +277,7 @@ inline bool rebuild(IRComponents::C_NavFields &fields, std::int32_t fieldId) {
     while (!frontier.empty()) {
         const detail::FrontierNode current = frontier.top();
         frontier.pop();
-        std::uint16_t storedCost = kUnreachableCost;
+        std::uint32_t storedCost = kUnreachableCost;
         if (!field->integrated_.getCell(current.cell_, storedCost) || storedCost != current.cost_) {
             continue;
         }
@@ -285,19 +301,14 @@ inline bool rebuild(IRComponents::C_NavFields &fields, std::int32_t fieldId) {
             }
 
             const std::uint32_t stepScale = offset.x == 0 || offset.y == 0 ? 10u : 14u;
-            const std::uint32_t candidateCost =
-                static_cast<std::uint32_t>(current.cost_) + stepScale * stepCost;
-            if (candidateCost >= kUnreachableCost) {
-                continue;
-            }
-            std::uint16_t previousCost = kUnreachableCost;
+            const std::uint32_t candidateCost = current.cost_ + stepScale * stepCost;
+            std::uint32_t previousCost = kUnreachableCost;
             if (field->integrated_.getCell(candidate, previousCost) &&
                 candidateCost >= previousCost) {
                 continue;
             }
-            const auto narrowed = static_cast<std::uint16_t>(candidateCost);
-            field->integrated_.setCell(candidate, narrowed);
-            frontier.push({narrowed, candidate});
+            field->integrated_.setCell(candidate, candidateCost);
+            frontier.push({candidateCost, candidate});
         }
     }
 
@@ -312,14 +323,14 @@ flowAt(const IRComponents::C_NavFields &fields, std::int32_t fieldId, IRMath::ve
         return {0.0f, 0.0f};
     }
     IRMath::ivec2 cell{0};
-    std::uint16_t cellCost = kUnreachableCost;
+    std::uint32_t cellCost = kUnreachableCost;
     if (!detail::worldToCell(*field, worldXY, cell) ||
         !field->integrated_.getCell(cell, cellCost) || cellCost == 0 ||
         cellCost == kUnreachableCost) {
         return {0.0f, 0.0f};
     }
 
-    std::uint16_t bestCost = cellCost;
+    std::uint32_t bestCost = cellCost;
     IRMath::ivec2 bestOffset{0};
     for (IRMath::ivec2 offset : detail::kNavNeighbours) {
         const std::int64_t candidateX = static_cast<std::int64_t>(cell.x) + offset.x;
@@ -332,7 +343,7 @@ flowAt(const IRComponents::C_NavFields &fields, std::int32_t fieldId, IRMath::ve
             static_cast<std::int32_t>(candidateX),
             static_cast<std::int32_t>(candidateY),
         };
-        std::uint16_t candidateCost = kUnreachableCost;
+        std::uint32_t candidateCost = kUnreachableCost;
         if (field->integrated_.getCell(candidate, candidateCost) && candidateCost < bestCost) {
             bestCost = candidateCost;
             bestOffset = offset;
@@ -344,6 +355,7 @@ flowAt(const IRComponents::C_NavFields &fields, std::int32_t fieldId, IRMath::ve
     return IRMath::normalize(IRMath::vec2(bestOffset));
 }
 
+/// Returns cost-weighted world distance; it equals geometric distance only at cost 1.
 inline float
 distanceAt(const IRComponents::C_NavFields &fields, std::int32_t fieldId, IRMath::vec2 worldXY) {
     const FlowField *field = detail::fieldById(fields, fieldId);
@@ -351,7 +363,7 @@ distanceAt(const IRComponents::C_NavFields &fields, std::int32_t fieldId, IRMath
         return -1.0f;
     }
     IRMath::ivec2 cell{0};
-    std::uint16_t integratedCost = kUnreachableCost;
+    std::uint32_t integratedCost = kUnreachableCost;
     if (!detail::worldToCell(*field, worldXY, cell) ||
         !field->integrated_.getCell(cell, integratedCost) || integratedCost == kUnreachableCost) {
         return -1.0f;

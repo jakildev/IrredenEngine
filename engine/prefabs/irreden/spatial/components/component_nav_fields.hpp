@@ -10,7 +10,7 @@
 namespace IRPrefab::Nav {
 
 constexpr int kMaxFields = 16;
-constexpr std::uint16_t kUnreachableCost = UINT16_MAX;
+constexpr std::uint32_t kUnreachableCost = UINT32_MAX;
 
 namespace detail {
 
@@ -55,7 +55,7 @@ struct FlowField {
 
     IRPrefab::Spatial::ChunkedField2D<std::uint8_t> costs_;
     IRPrefab::Spatial::ChunkedField2D<std::uint8_t> goals_;
-    IRPrefab::Spatial::ChunkedField2D<std::uint16_t> integrated_;
+    IRPrefab::Spatial::ChunkedField2D<std::uint32_t> integrated_;
     IRMath::ivec2 windowMin_{0};
     IRMath::ivec2 windowSize_{0};
     float cellSize_ = 1.0f;
