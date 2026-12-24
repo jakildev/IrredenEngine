@@ -788,13 +788,13 @@ TEST_F(MetalGpuComputeDispatchTest, VoxelStagesFitCompiledThreadgroupLimits) {
 // cleared texture must report exactly the clear sentinel. This proves the
 // harness can distinguish a missed write from a correct one: a real
 // second-dispatch read gap would fail the expectation, while
-// that clearTexImage lands on the command buffer before the read encoder.
+// that Texture2D::clear lands on the command buffer before the read encoder.
 TEST_F(MetalGpuComputeDispatchTest, ClearedTextureReadsBackAsClearSentinel) {
     using namespace IRRender;
 
     Texture2D distances{TextureKind::TEXTURE_2D, kTexDim, kTexDim, TextureFormat::R32I};
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
 
     const std::vector<std::int32_t> outSeed(kTexelCount, -1);
     Buffer output{
@@ -825,8 +825,8 @@ TEST_F(MetalGpuComputeDispatchTest, ClearedTextureReadsBackAsClearSentinel) {
     }
     EXPECT_EQ(nonSentinel, 0u)
         << nonSentinel << " / " << kTexelCount
-        << " texels did not read back the clear sentinel — clearTexImage or the "
-           "access::read path is not behaving as the oracle assumes.";
+        << " texels did not read back the clear sentinel — Texture2D::clear or "
+           "the access::read path is not behaving as the oracle assumes.";
 }
 
 TEST_F(MetalGpuComputeDispatchTest, SecondDispatchSeesFirstDispatchDistanceWrites) {
@@ -837,7 +837,7 @@ TEST_F(MetalGpuComputeDispatchTest, SecondDispatchSeesFirstDispatchDistanceWrite
     // Clear to the empty sentinel first, so a read that misses the write reports
     // exactly 65535 (the documented symptom) rather than undefined memory.
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
 
     // Seed with -1 (never a valid texel value) so a read dispatch that fails to
     // run at all is distinguishable from one that reads the clear sentinel.
@@ -959,7 +959,7 @@ TEST_F(MetalGpuComputeDispatchTest, PerAxisCellClearResetsListedCellsAndTheirScr
     // below is not overwritten by the queued clear mirror.
     distances.bindAsImage(1, TextureAccess::WRITE_ONLY, TextureFormat::R32I);
     const std::int32_t seededDistance = 1234;
-    device_->clearTexImage(&distances, 0, &seededDistance);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &seededDistance);
     const std::uint8_t seededColor[4] = {10, 20, 30, 40};
     colors.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, seededColor);
     const std::uint32_t seededId[2] = {7u, 9u};
@@ -1055,7 +1055,7 @@ TEST_F(MetalGpuComputeDispatchTest, PerAxisCellClearResetsListedCellsAndTheirScr
 // on Metal; here it is exercised directly against the scratch.
 //
 // An R32I texture pairs its scratch at whichever comes first, bindAsImage
-// (MetalTexture2DImpl::bindImage) or clearTexImage — both route through
+// (MetalTexture2DImpl::bindImage) or Texture2D::clear — both route through
 // ensureImageAtomicScratchBuffer. Binding FIRST is a precondition of this test,
 // not incidental setup: it fixes the order so the clear's mirror seeds the
 // sentinel baseline the CPU seed below then overwrites. The seed pattern is
@@ -1068,7 +1068,7 @@ TEST_F(MetalGpuComputeDispatchTest, ResolveImageAtomicScratchLandsScratchInTextu
 
     // Pair the scratch, then clear the TEXTURE to the empty sentinel.
     //
-    // The finish() is load-bearing, not tidiness. clearTexImage ENQUEUES two
+    // The finish() is load-bearing, not tidiness. The clear ENQUEUES two
     // blits — one into the texture, one mirroring the clear into the scratch —
     // and the CPU seed below writes shared-storage memory immediately. Without a
     // sync the GPU runs the mirror after the seed and overwrites the pattern
@@ -1079,7 +1079,7 @@ TEST_F(MetalGpuComputeDispatchTest, ResolveImageAtomicScratchLandsScratchInTextu
     // in encoder order.)
     distances.bindAsImage(0, TextureAccess::READ_WRITE, TextureFormat::R32I);
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
     device_->finish();
 
     auto *scratch =
@@ -1150,7 +1150,7 @@ TEST_F(MetalGpuComputeDispatchTest, SeededScratchAloneDoesNotReachTheTexture) {
 
     distances.bindAsImage(0, TextureAccess::READ_WRITE, TextureFormat::R32I);
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
     device_->finish();
 
     auto *scratch =
@@ -1198,10 +1198,10 @@ TEST_F(MetalGpuComputeDispatchTest, SeededScratchAloneDoesNotReachTheTexture) {
 
 // First-tick arm: replays the PRODUCTION order (clear -> bind -> resolve),
 // which is the reverse of the two tests above. They bind first, which pairs the
-// scratch before clearTexImage runs, so the clear's mirror establishes the
+// scratch before the clear runs, so the clear's mirror establishes the
 // sentinel baseline they then assume — structurally unable to observe a canvas's
 // very first tick. The tick orders it the other way round: the per-frame clear
-// (clearCanvasAndDistances -> clearTexImage, system_voxel_to_trixel.hpp) runs
+// (clearCanvasAndDistances -> Texture2D::clear, canvas_clear.hpp) runs
 // well before stage 1's first bindAsImage on the distance texture.
 //
 // This differs from ClearedTextureReadsBackAsClearSentinel by exactly one line —
@@ -1209,7 +1209,7 @@ TEST_F(MetalGpuComputeDispatchTest, SeededScratchAloneDoesNotReachTheTexture) {
 // scratch the clear never seeded, and nothing else. A freshly created scratch is
 // zero-filled (metal_runtime.cpp), and 0 encodes the NEAREST depth rather than
 // "empty", so an unseeded resolve would stamp a solid surface across the whole
-// canvas for that tick. What keeps it seeded is clearTexImage ensuring (not
+// canvas for that tick. What keeps it seeded is the clear ensuring (not
 // merely looking up) the scratch, which is what makes the "mirrors the clear
 // unconditionally" claim at sun_shadow_constants.hpp hold on the first tick.
 TEST_F(MetalGpuComputeDispatchTest, ResolveOnFirstTickLeavesTheClearSentinel) {
@@ -1219,7 +1219,7 @@ TEST_F(MetalGpuComputeDispatchTest, ResolveOnFirstTickLeavesTheClearSentinel) {
 
     // Production order: clear BEFORE any bindAsImage pairs a scratch.
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
 
     // Stage 1's first image bind on this texture. No dispatch follows it here —
     // an atomic-min pass would only lower texels further, so the empty-canvas
@@ -1327,7 +1327,8 @@ TEST_F(MetalGpuComputeDispatchTest, DrawBlendingFollowsDeviceToggle) {
     device_->setDepthWrite(false);
 
     const auto drawOverDestination = [&]() {
-        device_->clearTexImage(&target.getTextureColor(), 0, kDestination);
+        target.getTextureColorForWrite()
+            .clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, kDestination);
         device_->drawArrays(DrawMode::TRIANGLES, 0, 6);
         device_->finish();
         std::vector<std::uint8_t> pixels(kTargetDim * kTargetDim * 4);

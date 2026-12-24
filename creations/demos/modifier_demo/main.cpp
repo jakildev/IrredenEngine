@@ -352,13 +352,8 @@ void initSystems() {
 
     // This demo renders only SDF shapes; the voxel stage that normally clears
     // the main canvas does not run, so clear it explicitly before drawing.
-    // Use clearCanvasAndDistances rather than textures.clear(): on Metal,
-    // the distance texture has a sibling "image atomic scratch buffer" that
-    // backs imageAtomicMin from the shape/voxel compute shaders. Only
-    // IRRender::device()->clearTexImage() (which clearCanvasAndDistances
-    // wraps) mirrors the clear value into that scratch buffer; a plain
-    // textures.clear() leaves stale depth values around and shapes whose
-    // distance loses the atomic-min compare silently fail to render.
+    // clearCanvasAndDistances rather than textures.clear(): only it records
+    // the canvas as empty (C_TriangleCanvasTextures::holdsQueriedContent).
     auto clearMainCanvasId = IRSystem::createSystem<C_TriangleCanvasTextures>(
         "ModDemo_ClearMainCanvas",
         [](IREntity::EntityId entity, C_TriangleCanvasTextures &textures) {

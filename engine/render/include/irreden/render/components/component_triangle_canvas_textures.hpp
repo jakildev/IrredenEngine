@@ -151,6 +151,11 @@ makeHiZMipChain(IRMath::ivec2 size) {
 // every other occupied texel needs a sun-shadow query.
 enum class CanvasDistanceContent { CARDINAL_VOXEL_SURFACE, QUERIED };
 
+// Whether a colour reset also resets the distances. SKIP is for a caller that
+// resets them itself with clearDistancesToEmpty: on Metal each distance clear
+// costs two blits, the texture and its image-atomic scratch.
+enum class CanvasDistanceReset { INCLUDE, SKIP };
+
 struct C_TriangleCanvasTextures {
     IRMath::ivec2 size_;
     CanvasShapeGeometry shapeGeometry_;
@@ -372,52 +377,57 @@ struct C_TriangleCanvasTextures {
         bind(textureUnitColors, textureUnitDistances);
     }
 
-    // Resets distances to the empty sentinel through the device clear, which
-    // also mirrors the sentinel into the image-atomic scratch that
-    // imageAtomicMin writers compare against (Texture2D::clear does not
-    // reliably clear an R32I texture on Metal).
+    // Resets distances to the empty sentinel, the state imageAtomicMin writers
+    // compare against.
     void clearDistancesToEmpty() const {
         static constexpr std::int32_t kDistanceClear =
             static_cast<std::int32_t>(IRConstants::kTrixelDistanceMaxDistance);
         shapeGeometry_.invalidateSamples();
-        IRRender::device()->clearTexImage(m_textureTriangleDistances.second, 0, &kDistanceClear);
+        m_textureTriangleDistances.second->clear(
+            IRRender::PixelDataFormat::RED_INTEGER,
+            IRRender::PixelDataType::INT32,
+            &kDistanceClear
+        );
         m_holdsQueriedContent = false;
     }
 
-    // Every Texture2D::clear-based clear records QUERIED rather than
-    // resetting: that clear is unreliable for R32I on Metal, and
-    // clearDistanceTexture stores 65534, which lighting reads as occupied.
-    void clear() const {
-        recordDistanceContent(CanvasDistanceContent::QUERIED);
+    // Every clear other than clearDistancesToEmpty records QUERIED when it
+    // writes distances: clearDistanceTexture stores 65534, which lighting reads
+    // as occupied, and QUERIED is always the safe answer.
+    void clear(CanvasDistanceReset distances = CanvasDistanceReset::INCLUDE) const {
         shapeGeometry_.invalidateSamples();
         textureTriangleColors_.second->clear(
             IRRender::PixelDataFormat::RGBA,
             IRRender::PixelDataType::UNSIGNED_BYTE,
             &IRMath::u8vec4(0, 0, 0, 0)[0]
         );
-        m_textureTriangleDistances.second->clear(
-            IRRender::PixelDataFormat::RED_INTEGER,
-            IRRender::PixelDataType::INT32,
-            &IRMath::ivec1(IRConstants::kTrixelDistanceMaxDistance)[0]
-        );
+        if (distances == CanvasDistanceReset::INCLUDE) {
+            clearDistances();
+        }
         IRMath::uvec2 zero{0u, 0u};
         textureTriangleEntityIds_.second
             ->clear(IRRender::PixelDataFormat::RG_INTEGER, IRRender::PixelDataType::UINT32, &zero);
     }
 
-    void clearWithColor(const IRMath::Color &color) const {
-        recordDistanceContent(CanvasDistanceContent::QUERIED);
+    void clearWithColor(
+        const IRMath::Color &color, CanvasDistanceReset distances = CanvasDistanceReset::INCLUDE
+    ) const {
         shapeGeometry_.invalidateSamples();
         textureTriangleColors_.second->clear(
             IRRender::PixelDataFormat::RGBA,
             IRRender::PixelDataType::UNSIGNED_BYTE,
             &color
         );
-        clearDistanceTexture();
+        if (distances == CanvasDistanceReset::INCLUDE) {
+            clearDistanceTexture();
+        }
     }
 
-    void clearWithColorData(IRMath::ivec2 size, const std::vector<IRMath::Color> &colorData) const {
-        recordDistanceContent(CanvasDistanceContent::QUERIED);
+    void clearWithColorData(
+        IRMath::ivec2 size,
+        const std::vector<IRMath::Color> &colorData,
+        CanvasDistanceReset distances = CanvasDistanceReset::INCLUDE
+    ) const {
         shapeGeometry_.invalidateSamples();
         textureTriangleColors_.second->subImage2D(
             0,
@@ -428,7 +438,9 @@ struct C_TriangleCanvasTextures {
             IRRender::PixelDataType::UNSIGNED_BYTE,
             colorData.data()
         );
-        clearDistanceTexture();
+        if (distances == CanvasDistanceReset::INCLUDE) {
+            clearDistanceTexture();
+        }
     }
 
     void setTrixel(IRMath::ivec2 index, IRMath::Color color, int distance = 0) {
@@ -606,19 +618,11 @@ struct C_TriangleCanvasTextures {
         image = {0, nullptr};
     }
 
-    // Clears to kTrixelDistanceMaxDistance - 1 (= 65534) rather than
-    // kTrixelDistanceMaxDistance (= 65535). This predates the introduction of
-    // the public clearDistances() helper; the shader's "empty pixel" sentinel
-    // is 65535, so this value is one step below the canonical empty state.
-    //
-    // When invoked via clearCanvasWithBackground() → clearCanvasAndDistances(),
-    // the 65534 value is immediately overwritten by the unconditional
-    // clearDistancesToEmpty() call at the end of clearCanvasAndDistances(),
-    // which restores kTrixelDistanceMaxDistance (65535) on every frame. The
-    // redundant GPU clear here is negligible in cost but retained for correctness
-    // on call-sites (e.g. entity_trixel_canvas.hpp) that invoke clearWithColor()
-    // or clearWithColorData() without a subsequent clearDistances().
+    // Clears to kTrixelDistanceMaxDistance - 1 (= 65534), one step below the
+    // shader's 65535 "empty pixel" sentinel, so a canvas filled with colour
+    // reads as occupied at the farthest depth.
     void clearDistanceTexture() const {
+        recordDistanceContent(CanvasDistanceContent::QUERIED);
         shapeGeometry_.invalidateSamples();
         m_textureTriangleDistances.second->clear(
             IRRender::PixelDataFormat::RED_INTEGER,

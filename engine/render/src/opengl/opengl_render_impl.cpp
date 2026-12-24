@@ -421,13 +421,6 @@ class OpenGLRenderDevice final : public RenderDevice {
         ENG_API->glDepthMask(enabled ? GL_TRUE : GL_FALSE);
     }
 
-    void clearTexImage(const Texture2D *texture, int level, const void *data) override {
-        if (texture == nullptr) {
-            return;
-        }
-        ENG_API->glClearTexImage(texture->getHandle(), level, GL_RED_INTEGER, GL_INT, data);
-    }
-
     using RenderDevice::fillBuffer;
     void fillBuffer(
         const Buffer *buffer, std::size_t offsetBytes, std::size_t sizeBytes, std::uint8_t byteValue

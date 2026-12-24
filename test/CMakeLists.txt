@@ -118,6 +118,7 @@ add_executable(IrredenEngineTest
   render/camera_zoom_policy_test.cpp
   render/subdivision_mode_test.cpp
   render/canvas_part_test.cpp
+  render/canvas_reset_test.cpp
   render/canvas_residency_test.cpp
   render/canvas_rotation_test.cpp
   render/cull_viewport_singleton_test.cpp

@@ -110,13 +110,12 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
   on destruction; destroyed attachments fall back to the default render target.
 - Metal R32I image atomics land in scratch storage. For a canvas's own texture,
   call `resolveImageAtomicScratch` after atomic passes and before its first reader,
-  having cleared it through `clearTexImage`. A later dispatch consuming a foreign
+  having cleared it. A later dispatch consuming a foreign
   canvas's atomic depth resolves it into a main-canvas-layout texture first.
 - Metal `Texture2D::clear()` / `subImage2D()` writes are ordered through the
   frame command buffer; a same-frame CPU `getBytes` read still needs an explicit commit and wait.
-- Both Metal texture-clear APIs share immutable clear-source buffers. A changed
-  pattern replaces the source until queued work drains; unchanged patterns reuse
-  it. Encoder timing and R32I scratch mirroring remain caller-specific.
+  `clear()` is the only whole-texture clear: it resets an R32I texture's atomic scratch too, and
+  reads an immutable source buffer; a changed pattern gets a new one, the old retiring after queued work.
 
 ## Camera and raster contracts
 

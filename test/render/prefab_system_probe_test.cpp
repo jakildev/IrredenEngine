@@ -401,9 +401,6 @@ class RecordingRenderDevice final : public IRTest::NullRenderDevice {
     void clearDefaultFramebuffer() override {
         m_log.push_back("device:clearDefaultFramebuffer");
     }
-    void clearTexImage(const IRRender::Texture2D *, int, const void *) override {
-        m_log.push_back("device:clearTexImage");
-    }
 
   private:
     RenderOpLog &m_log;
