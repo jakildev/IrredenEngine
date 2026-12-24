@@ -913,13 +913,21 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
         if name in seen:
             raise SystemExit(f"manifest 'extra_runs' has a duplicate name '{name}'")
         seen.add(name)
-        demo_args = entry.get("demo_args")
-        if not isinstance(demo_args, list) or not demo_args \
+        if "demo_args" not in entry:
+            raise SystemExit(
+                f"extra run '{name}': 'demo_args' must be an explicit list of "
+                "strings (use [] for a plain launch)"
+            )
+        demo_args = entry["demo_args"]
+        if not isinstance(demo_args, list) \
                 or not all(isinstance(a, str) for a in demo_args):
             raise SystemExit(
-                f"extra run '{name}': 'demo_args' must be a non-empty list of "
-                f"strings (the args that select this pass's scene)"
+                f"extra run '{name}': 'demo_args' must be a list of strings "
+                f"(use [] for a plain launch)"
             )
+        pass_target = entry.get("target")
+        if pass_target is not None and (not isinstance(pass_target, str) or not pass_target):
+            raise SystemExit(f"extra run '{name}': 'target' must be a non-empty string")
         if "expected_exit" in entry:
             parsed.append(_parse_expected_exit_run(name, demo_args, entry))
             continue
@@ -942,6 +950,7 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
         parsed.append({
             "name": name,
             "demo_args": demo_args,
+            **({"target": pass_target} if pass_target is not None else {}),
             "shots": shots,
             "capture_offset": offset,
             "warmup": entry.get("warmup"),
@@ -953,7 +962,7 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return parsed
 
 
-EXPECTED_EXIT_FIELDS = {"name", "demo_args", "expected_exit", "expect_output", "warmup"}
+EXPECTED_EXIT_FIELDS = {"name", "demo_args", "target", "expected_exit", "expect_output", "warmup"}
 
 
 def _is_matchable_exit(code: int) -> bool:
@@ -1439,6 +1448,11 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     if not args.no_build:
         verify_common.run(["fleet-build", "--target", target], cwd=worktree,
                           env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
+        for extra in extra_runs:
+            pass_target = extra.get("target") or target
+            if pass_target != target:
+                verify_common.run(["fleet-build", "--target", pass_target], cwd=worktree,
+                                  env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
 
     exe = verify_common.find_exe(build_dir, target, demo_name)
     shots_dir = exe.parent / screenshot_subdir
@@ -1454,6 +1468,13 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             raise SystemExit("capture archive pass names must be single path components")
         capture_dir.mkdir(parents=True)
     ref_dir = demo_dir / REFERENCES_SUBDIR / backend
+
+    def extra_paths(extra: dict[str, Any]) -> tuple[str, Path, Path]:
+        pass_target = extra.get("target") or target
+        pass_exe = verify_common.find_exe(build_dir, pass_target, demo_name)
+        pass_shots = pass_exe.parent / screenshot_subdir
+        pass_refs = ref_dir / pass_target if extra.get("target") else ref_dir
+        return pass_target, pass_shots, pass_refs
     # Single-pass runs keep diffs in shots_dir/diffs (the original location,
     # cleared along with shots_dir each run). With extra_runs, each pass
     # rmtrees shots_dir on entry, so a diff written there by an earlier pass's
@@ -1514,9 +1535,10 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         # Each extra pass must run even when its references don't exist yet —
         # this is exactly how those references get blessed for the first time.
         for extra in extra_runs:
+            pass_target, pass_shots, pass_refs = extra_paths(extra)
             if "expected_exit" in extra:
                 row = _expected_exit_row(
-                    worktree=worktree, target=target, build_dir=build_dir,
+                    worktree=worktree, target=pass_target, build_dir=build_dir,
                     warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                     timeout=args.timeout, extra=extra)
                 if not row["pass"]:
@@ -1528,7 +1550,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                                  lock_failed=int(row["kind"] == "lock-failed"))
                 continue
             outcome = _capture_pass(
-                worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
+                worktree=worktree, target=pass_target, shots_dir=pass_shots, build_dir=build_dir,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                 timeout=args.timeout, demo_args=extra["demo_args"],
                 pass_label=extra["name"], capture_dir=capture_dir)
@@ -1550,11 +1572,11 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 )
                 return tally(1, host_closed=int(closed), timed_out=int(timed_out),
                              lock_failed=int(lock_failed))
-            all_caps = _collect_all_shots(shots_dir)
+            all_caps = _collect_all_shots(pass_shots)
             sliced = _slice_capture(all_caps, extra["capture_offset"],
                                     len(extra["shots"]), extra["name"])
             _write_references(captured=sliced, shot_labels=extra["shots"],
-                              ref_dir=ref_dir, crops_block=extra["crops"],
+                              ref_dir=pass_refs, crops_block=extra["crops"],
                               structural_only=extra["structural_only"])
         return tally(0)
 
@@ -1602,11 +1624,12 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # per-shot missing pixel reference becomes a non-fatal `skip` row rather
     # than failing the run.
     for extra in extra_runs:
+        pass_target, pass_shots, pass_refs = extra_paths(extra)
         if "expected_exit" in extra:
             print(f"[render-verify] extra run '{extra['name']}' (expects exit "
                   f"{extra['expected_exit']}): {' '.join(extra['demo_args'])}")
             extra_rows = [_expected_exit_row(
-                worktree=worktree, target=target, build_dir=build_dir,
+                worktree=worktree, target=pass_target, build_dir=build_dir,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                 timeout=args.timeout, extra=extra)]
             rows.extend(extra_rows)
@@ -1616,7 +1639,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         pixel_shots = [s for s in gated if s not in extra["structural_only"]]
         has_structural_gate = any(extra["structural"].get(s) for s in gated)
         if (pixel_shots and not has_structural_gate
-                and not any((ref_dir / f"{s}.png").exists()
+                and not any((pass_refs / f"{s}.png").exists()
                             for s in pixel_shots)):
             print(f"[render-verify] extra run '{extra['name']}' skipped — no "
                   f"{backend} references for {', '.join(pixel_shots)} yet "
@@ -1634,7 +1657,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         print(f"[render-verify] extra run '{extra['name']}': "
               f"{' '.join(extra['demo_args'])}")
         outcome = _capture_pass(
-            worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
+            worktree=worktree, target=pass_target, shots_dir=pass_shots, build_dir=build_dir,
             warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
             timeout=args.timeout, demo_args=extra["demo_args"],
             pass_label=extra["name"], capture_dir=capture_dir)
@@ -1645,13 +1668,13 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             continue
         if outcome is not None:
             crashes.append(outcome[:2])
-        all_caps = _collect_all_shots(shots_dir)
+        all_caps = _collect_all_shots(pass_shots)
         sliced = _slice_capture(all_caps, extra["capture_offset"],
                                 len(gated), extra["name"])
         extra_rows = evaluate_shots(
             captured=sliced,
             shot_labels=gated,
-            ref_dir=ref_dir,
+            ref_dir=pass_refs,
             diff_dir=diff_dir,
             thresholds=extra["thresholds"] or thresholds,
             crops=extra["crops"],

@@ -45,7 +45,18 @@ class DemoPresentationLintTest(unittest.TestCase):
             f"IRInput::checkKeyMouseButton(IRInput::kKeyButton{number}, IRInput::PRESSED);"
             for number in range(1, 10)
         )
-        (creation / "main.cpp").write_text(calls + "\n")
+        (creation / "main.cpp").write_text(
+            calls + "\nPresentation::renderSystems();\nPresentation::registerCommands();\n"
+            "HoverHelp::set();\nSettings::registerBool(a, b, \"described\");\nSCREEN_TEXT;\n"
+        )
+        (creation / "config.lua").write_text('gui_font = "builtin"\ngui_font_size = 12\n')
+        references = creation / "test/references"
+        references.mkdir(parents=True)
+        (references / "manifest.json").write_text(json.dumps({
+            "target": "IRModifierDemo", "shots": ["default_view"],
+            "sweep_backends": ["linux-debug"],
+            "structural": {"default_view": [{"metric": "fixture"}]},
+        }))
         (root / "scripts").mkdir()
         subprocess.run(["git", "init", "--quiet", str(root)], check=True)
         subprocess.run(["git", "-C", str(root), "add", "."], check=True)
@@ -106,6 +117,33 @@ class DemoPresentationLintTest(unittest.TestCase):
             listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertIn("R4=9", listed.stdout)
+
+    def test_code_rules_have_met_and_unmet_cases(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            self.initialize_baseline(root)
+            creation = manifest.parent
+            main = creation / "main.cpp"
+            config = creation / "config.lua"
+            references = creation / "test/references/manifest.json"
+            cases = {
+                "R3": (main, "Presentation::registerCommands();", ""),
+                "R5": (main, "HoverHelp::set();", ""),
+                "R6": (main, 'Settings::registerBool(a, b, "described");',
+                       "Settings::registerBool(a, b);"),
+                "R7": (config, 'gui_font_size = 12',
+                       'gui_font_size = 12\nstart_updates_on_first_key_press = true'),
+                "R8": (main, "SCREEN_TEXT;", ""),
+                "R10": (references, '"default_view"', '"other_view"'),
+            }
+            for rule, (path, old, new) in cases.items():
+                with self.subTest(rule=rule):
+                    original = path.read_text()
+                    path.write_text(original.replace(old, new, 1))
+                    listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+                    self.assertIn(rule, listed.stdout)
+                    path.write_text(original)
 
     def test_new_showcase_target_must_not_add_a_baseline_row(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

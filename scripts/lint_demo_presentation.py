@@ -22,7 +22,6 @@ RULES = {
     "fixture": (),
     "tool": ("R2", "R3", "R4", "R5", "R8"),
 }
-UNEVALUATED = {"R3", "R5", "R6", "R7", "R8", "R10"}
 HARNESS_NAMES = tuple(
     "render-verify gui-verify light-verify pipeline-verify cull-verify "
     "perf engine-tests fleet-run".split()
@@ -72,7 +71,11 @@ def current_texts(root: Path) -> dict[str, str]:
         selected.update(
             path
             for path in paths
-            if path.startswith(prefix) and path.endswith(SOURCE_SUFFIXES) and "/test/" not in path
+            if path.startswith(prefix)
+            and (path.endswith(SOURCE_SUFFIXES)
+                 or path.endswith("/config.lua")
+                 or path.endswith("/test/references/manifest.json"))
+            and "/test/" not in path.replace("/test/references/manifest.json", "")
         )
     texts = {path: (root / path).read_text(errors="replace") for path in selected}
     for path in paths:
@@ -88,7 +91,11 @@ def ref_texts(root: Path, ref: str) -> dict[str, str]:
         selected.update(
             path
             for path in files
-            if path.startswith(prefix) and path.endswith(SOURCE_SUFFIXES) and "/test/" not in path
+            if path.startswith(prefix)
+            and (path.endswith(SOURCE_SUFFIXES)
+                 or path.endswith("/config.lua")
+                 or path.endswith("/test/references/manifest.json"))
+            and "/test/" not in path.replace("/test/references/manifest.json", "")
         )
     blobs = ratchet_against.read_blobs(root, (files[path] for path in selected))
     texts = {path: ratchet_against.decode(blobs[files[path]]) for path in selected}
@@ -208,6 +215,64 @@ def source_count(sources: object, tracked: set[str]) -> int:
     return 0
 
 
+def _has_presentation_suite(text: str) -> bool:
+    """Whether a creation wires the presentation suite through its supported API."""
+    cpp_suite = ("Presentation::renderSystems(" in text
+                 and "Presentation::registerCommands(" in text)
+    lua_suite = "IRCommand.registerSuite(IRCommand.Suite.PRESENTATION" in text
+    return cpp_suite or (lua_suite and "Presentation::renderSystems(" in text)
+
+
+def _call_count(text: str, pattern: re.Pattern[str], minimum_args: int) -> int:
+    """Count calls selected by ``pattern`` that lack the requested arguments."""
+    missing = 0
+    for match in pattern.finditer(mask_comments_and_literals(text)):
+        arguments = call_arguments(text, match.end() - 1)
+        if arguments is None or len(arguments) < minimum_args:
+            missing += 1
+    return missing
+
+
+def _raw_string_literals(text: str) -> list[str]:
+    """Extract ordinary literals after comments have been removed."""
+    uncommented = re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S)
+    return re.findall(r'"((?:\\.|[^"\\])*)"', uncommented)
+
+
+def _config_text(creation: str, texts: dict[str, str]) -> str:
+    return texts.get(f"{creation}/config.lua", "")
+
+
+def _r10_unmet(creation: str, target: str, texts: dict[str, str], tracked: set[str]) -> int:
+    path = f"{creation}/test/references/manifest.json"
+    if path not in tracked:
+        return 1
+    try:
+        manifest = json.loads(texts[path])
+    except json.JSONDecodeError:
+        return 1
+    passes: list[tuple[dict, bool]] = []
+    if manifest.get("target") == target and "demo_args" not in manifest:
+        passes.append((manifest, False))
+    for entry in manifest.get("extra_runs", []):
+        if (isinstance(entry, dict) and entry.get("target") == target
+                and entry.get("demo_args") == []):
+            passes.append((entry, True))
+    for entry, targeted in passes:
+        if "default_view" not in entry.get("shots", []):
+            continue
+        structural = entry.get("structural", {})
+        if isinstance(structural, dict) and structural.get("default_view"):
+            return 0
+        for backend in manifest.get("sweep_backends", []):
+            reference = f"{creation}/test/references/{backend}/"
+            if targeted:
+                reference += f"{target}/"
+            if reference + "default_view.png" in tracked:
+                return 0
+    return 1
+
+
 def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], dict[str, str]]:
     tracked = set(texts)
     counts: dict[str, dict[str, int]] = {}
@@ -219,7 +284,8 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
         except json.JSONDecodeError as error:
             raise LintError(f"{manifest_path}: {error}") from error
         creation = str(Path(manifest_path).parent)
-        static_r4 = r4_count(source_text(manifest_path, texts))
+        sources_text = source_text(manifest_path, texts)
+        static_r4 = r4_count(sources_text)
         for target in manifest.get("targets", []):
             name = target.get("name", "<unnamed>")
             tier = effective(target, manifest, "tier", None)
@@ -242,9 +308,7 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 continue
             row: dict[str, int] = {}
             for rule in RULES[tier]:
-                if rule in UNEVALUATED:
-                    row[rule] = 1
-                elif rule == "R2":
+                if rule == "R2":
                     valid_length = isinstance(description, str) and 80 <= len(description) <= 400
                     row[rule] = int(not valid_length)
                 elif rule == "R4":
@@ -255,6 +319,40 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                     missing = source_count(sources, tracked)
                     first = sources[0]["path"] if not missing else ""
                     row[rule] = int(missing or not first.startswith(creation + "/"))
+                elif rule == "R3":
+                    banned = ("HelpOverlay::systems(", "PerfHud::systems(",
+                              "System<HELP_OVERLAY>::create(",
+                              "System<PERF_HUD>::create(",
+                              "HelpOverlay::registerToggleCommand(",
+                              "PerfHud::registerToggleCommand(")
+                    row[rule] = int(not _has_presentation_suite(sources_text)
+                                    or any(token in sources_text for token in banned))
+                elif rule == "R5":
+                    row[rule] = int(not any(token in sources_text for token in (
+                        "HoverHelp::set(", "HoverHelp::setSceneDefault(",
+                        "IRGui.setHelp(", "IRGui.setSceneHelp(")))
+                elif rule == "R6":
+                    setting_calls = re.compile(
+                        r"\b(?:Settings::register(?:Bool|Enum|Float)|IRSettings\.register\w+)\s*\(")
+                    row[rule] = int(not _has_presentation_suite(sources_text)
+                                    or "EscapeKey::CLOSE" in sources_text
+                                    or "EscapeKey::UNBOUND" in sources_text
+                                    or _call_count(sources_text, setting_calls, 3) > 0)
+                elif rule == "R7":
+                    config = _config_text(creation, texts)
+                    row[rule] = int(bool(re.search(
+                        r"\b(?:start_recording_on_first_key_press|start_updates_on_first_key_press)\s*=\s*true\b",
+                        config)))
+                elif rule == "R8":
+                    config = _config_text(creation, texts)
+                    has_font = bool(re.search(r'\bgui_font\s*=\s*["\']builtin["\']', config))
+                    has_size = bool(re.search(r"\bgui_font_size\s*=\s*12\b", config))
+                    shorthand = re.compile(r"(?:T-\d+|PHASE\s+\d+|\bP\d+\b)")
+                    row[rule] = int(not (has_font and has_size and "SCREEN_TEXT" in sources_text)
+                                    or any(shorthand.search(value)
+                                           for value in _raw_string_literals(sources_text)))
+                elif rule == "R10":
+                    row[rule] = _r10_unmet(creation, name, texts, tracked)
             counts[name] = {rule: value for rule, value in row.items() if value > 0}
     return counts, hard_failures, target_creations
 

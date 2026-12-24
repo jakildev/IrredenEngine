@@ -446,12 +446,22 @@ class ParseExtraRuns(unittest.TestCase):
             "name": "x", "demo_args": ["--flag"], "shots": ["s"]}]})
         self.assertEqual(runs[0]["capture_offset"], 0)
 
+    def test_plain_launch_and_per_pass_target_are_preserved(self):
+        (run,) = _parse_extra_runs({"extra_runs": [{
+            "name": "plain", "demo_args": [], "target": "IRSecond", "shots": ["s"],
+        }]})
+        self.assertEqual(run["demo_args"], [])
+        self.assertEqual(run["target"], "IRSecond")
+
+    def test_plain_launch_still_requires_an_explicit_demo_args_key(self):
+        with self.assertRaises(SystemExit):
+            _parse_extra_runs({"extra_runs": [{"name": "plain", "shots": ["s"]}]})
+
     def test_rejects_bad_entries(self):
         bad = [
             {"demo_args": ["--x"], "shots": ["s"]},                    # no name
             {"name": "", "demo_args": ["--x"], "shots": ["s"]},        # empty name
             {"name": "x", "shots": ["s"]},                            # no demo_args
-            {"name": "x", "demo_args": [], "shots": ["s"]},            # empty demo_args
             {"name": "x", "demo_args": "--x", "shots": ["s"]},        # demo_args not list
             {"name": "x", "demo_args": ["--x"]},                      # no shots
             {"name": "x", "demo_args": ["--x"], "shots": []},          # empty shots
