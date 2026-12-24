@@ -24,8 +24,6 @@ functions:
 - `configureScreenshotOutputDir(path)`; `setEncodedFrameObserver(fn)` (each frame handed to the encoder).
 - `notifyFixedUpdate()` — called by the UPDATE pipeline to keep
   audio/video sync.
-- `armDeterministicAutoCapture()` — selects one UPDATE tick per render frame
-  for a custom frame-counted capture path. Handler declaration stays separate.
 
 ## VideoManager owns
 
