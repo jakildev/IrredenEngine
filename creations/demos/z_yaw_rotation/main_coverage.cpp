@@ -11,8 +11,8 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 // SYSTEMS
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
@@ -131,13 +131,8 @@ void initSystems() {
         )
     );
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     if (g_autoWarmupFrames > 0) {

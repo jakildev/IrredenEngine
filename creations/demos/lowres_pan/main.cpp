@@ -10,8 +10,8 @@
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 
 #include <irreden/common/command_suite_capture.hpp>
@@ -69,12 +69,11 @@ void initSystems() {
         IRPrefab::Pipeline::voxelUpdate({.omit_ = {IRSystem::LOD_UPDATE}})
     );
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-        }
+        IRPrefab::Pipeline::unlitWorld(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()}}
+        )
     );
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
