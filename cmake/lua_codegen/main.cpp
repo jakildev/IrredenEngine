@@ -92,9 +92,18 @@ struct Capture {
 // the stack (sol2 for_each callbacks). LuaJIT's C++ exception integration
 // also loses the exception's what() message (uses the Lua stack top instead),
 // so we print before throwing.
-[[noreturn]] void schemaError(sol::this_state, const std::string &message) {
-    std::cerr << message << "\n";
-    throw std::runtime_error(message);
+[[noreturn]] void schemaError(sol::this_state ts, const std::string &message) {
+    std::string located = message;
+    lua_Debug caller;
+    // Level 1 is the Lua code that called the shim. `source` rather than
+    // `short_src`, which elides a long path.
+    if (lua_getstack(ts, 1, &caller) == 1 && lua_getinfo(ts, "Sl", &caller) != 0 &&
+        caller.currentline > 0 && caller.source[0] == '@') {
+        located = std::string{caller.source + 1} + ":" + std::to_string(caller.currentline) +
+                  ": " + message;
+    }
+    std::cerr << located << "\n";
+    throw std::runtime_error(located);
 }
 
 std::string escapeStringLiteral(std::string_view s) {
@@ -395,6 +404,13 @@ Field convertParsedField(
 ) {
     Field f;
     f.name_ = parsed.name_;
+    if (parsed.count_ != 1) {
+        schemaError(
+            ts,
+            "lua_codegen: field '" + componentName + "." + parsed.name_ + "' is an array (count = " +
+                std::to_string(parsed.count_) + ") which is EVAL-only (not supported in CODEGEN)"
+        );
+    }
     const sol::object &defaultVal = parsed.default_;
     if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::INT32) {
         f.type_ = FieldType::INT32;

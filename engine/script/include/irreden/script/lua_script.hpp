@@ -38,6 +38,7 @@ namespace IRScript {
 struct LuaTypedComponentField {
     std::string name_;
     LuaFieldType type_;
+    int count_ = 1; // elements per row; above 1 for an inline array
 };
 
 // One `IRComponent.register`ed component. Holds no sol objects: LuaScript

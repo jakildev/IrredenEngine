@@ -9,6 +9,8 @@
 
 #include <cstdint>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1040,6 +1042,197 @@ TEST_F(LuaComponentRegister, CoexistenceOffRejectsCppBoundName) {
     EXPECT_NE(std::string{err.what()}.find("'C_ZoomLevel'"), std::string::npos);
     EXPECT_NE(std::string{err.what()}.find("C++ component"), std::string::npos);
     EXPECT_TRUE(m_lua.luaTypedComponents().empty());
+}
+
+// ---- Inline array fields (`count = K`) ------------------------------------
+
+class LuaComponentRegisterArray : public LuaComponentTest {
+  protected:
+    LuaComponentRegisterArray() {
+        m_lua.lua()["newEntity"] = [] { return IRScript::LuaEntity{IREntity::createEntity()}; };
+    }
+
+    void run(const std::string &source) {
+        auto result = m_lua.lua().safe_script(source, sol::script_pass_on_error);
+        ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    }
+
+    std::string registerError(const std::string &field) {
+        auto result = m_lua.lua().safe_script(
+            "IRComponent.register('BadArray', { hist = " + field + " })",
+            sol::script_pass_on_error
+        );
+        return result.valid() ? std::string{} : std::string{sol::error{result}.what()};
+    }
+
+    std::vector<double> elements(IREntity::EntityId entity, const char *component) {
+        const IREntity::ComponentId id = m_entity_manager.getComponentTypeByName(component);
+        auto [data, row] = m_entity_manager.getComponentDataAndRow(entity, id);
+        if (data == nullptr) {
+            return {};
+        }
+        const auto *typed = static_cast<const IRScript::IComponentDataLuaTyped *>(data);
+        const int field = typed->findFieldIndex("hist");
+        std::vector<double> values;
+        for (int element = 0; element < typed->schema()[field].count_; ++element) {
+            values.push_back(typed->readElementAt(row, field, element));
+        }
+        return values;
+    }
+};
+
+TEST_F(LuaComponentRegisterArray, HandleReportsCountAndNoBinding) {
+    auto result = m_lua.lua().safe_script(
+        "local C = IRComponent.register('Handle', {\n"
+        "    hist = { type = 'float', count = 8, default = 0 },\n"
+        "    ids = { type = 'int32', count = 64 },\n"
+        "    speed = 0.5,\n"
+        "})\n"
+        "local listed = {}\n"
+        "for _, f in ipairs(IRComponent.list()[1].fields) do listed[f.name] = f.count end\n"
+        "return C.fields.hist.count, C.fields.hist.type, C.fields.ids.count,\n"
+        "       C.fields.speed.count, C.fields.hist.bindingId, C.fields.speed.bindingId,\n"
+        "       listed.hist, listed.speed",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    auto [count, type, ids, speed, arrayBinding, scalarBinding, listedArray, listedScalar] =
+        result.get<std::tuple<int, std::string, int, int, lua_Integer, lua_Integer, int, int>>();
+    EXPECT_EQ(count, 8);
+    EXPECT_EQ(type, "float");
+    EXPECT_EQ(ids, 64);
+    EXPECT_EQ(speed, 1);
+    EXPECT_EQ(arrayBinding, static_cast<lua_Integer>(IRComponents::kInvalidFieldId));
+    EXPECT_NE(scalarBinding, static_cast<lua_Integer>(IRComponents::kInvalidFieldId));
+    EXPECT_EQ(listedArray, 8);
+    EXPECT_EQ(listedScalar, 1);
+}
+
+TEST_F(LuaComponentRegisterArray, InvalidDeclarationsRaise) {
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {"{ type = 'float', count = 0 }", "whole number in 1..64"},
+        {"{ type = 'float', count = 65 }", "whole number in 1..64"},
+        {"{ type = 'float', count = -1 }", "whole number in 1..64"},
+        {"{ type = 'float', count = 2.5 }", "whole number in 1..64"},
+        {"{ type = 'float', count = '8' }", "whole number in 1..64"},
+        {"{ type = 'vec3', count = 4 }", "only int32 and float"},
+        {"{ type = 'bool', count = 4 }", "only int32 and float"},
+        {"{ type = 'float', count = 4, default = { 1, 2 } }", "must be one number"},
+    };
+    for (const auto &[field, expected] : cases) {
+        const std::string error = registerError(field);
+        EXPECT_NE(error.find("BadArray.hist"), std::string::npos) << field << ": " << error;
+        EXPECT_NE(error.find(expected), std::string::npos) << field << ": " << error;
+    }
+}
+
+TEST_F(LuaComponentRegisterArray, DefaultFillsEveryElementContiguously) {
+    run("C = IRComponent.register('Fill', { hist = { type = 'int32', count = 3, default = 7 } })\n"
+        "a, b = newEntity(), newEntity()\n"
+        "IREntity.addLuaComponent(a, C)\n"
+        "IREntity.addLuaComponent(b, C, { hist = { 1, 2, 3 } })");
+    const IREntity::ComponentId id = m_entity_manager.getComponentTypeByName("Fill");
+    const auto entity = m_lua.lua()["a"].get<IRScript::LuaEntity>().entity;
+    auto [data, row] = m_entity_manager.getComponentDataAndRow(entity, id);
+    ASSERT_NE(data, nullptr);
+    const auto *typed = static_cast<const IRScript::IComponentDataLuaTyped *>(data);
+    EXPECT_EQ(typed->size(), 2);
+    EXPECT_EQ(
+        std::get<std::vector<std::int32_t>>(typed->columnAt(0)),
+        (std::vector<std::int32_t>{7, 7, 7, 1, 2, 3})
+    );
+}
+
+TEST_F(LuaComponentRegisterArray, ShortSequencesTakeTheDefaultForTheRest) {
+    run("C = IRComponent.register('Short', { hist = { type = 'float', count = 4, default = 9 } })\n"
+        "e = newEntity()\n"
+        "IREntity.addLuaComponent(e, C, { hist = { 1, 2, 3, 4 } })");
+    const auto entity = m_lua.lua()["e"].get<IRScript::LuaEntity>().entity;
+    EXPECT_EQ(elements(entity, "Short"), (std::vector<double>{1, 2, 3, 4}));
+    run("IREntity.setLuaField(e, C, C.fields.hist.index, { 5, 6 })");
+    EXPECT_EQ(elements(entity, "Short"), (std::vector<double>{5, 6, 9, 9}));
+    run("IREntity.setLuaField(e, C, C.fields.hist.index, {})");
+    EXPECT_EQ(elements(entity, "Short"), (std::vector<double>{9, 9, 9, 9}));
+}
+
+TEST_F(LuaComponentRegisterArray, ValuesThatAreNotANumberSequenceLeaveTheFieldUnchanged) {
+    run("C = IRComponent.register('Keep', { hist = { type = 'int32', count = 3, default = 0 } })\n"
+        "e = newEntity()\n"
+        "IREntity.addLuaComponent(e, C, { hist = { 1, 2, 3 } })");
+    const auto entity = m_lua.lua()["e"].get<IRScript::LuaEntity>().entity;
+    for (const char *value :
+         {"4",
+          "{ 4, 5, 6, 7 }",
+          "{ 4, 'x' }",
+          "{ 4, 5.5 }",
+          "{ [0] = 4, 5 }",
+          "{ [1] = 4, [3] = 5 }",
+          "{ x = 4 }"}) {
+        run(std::string{"IREntity.setLuaField(e, C, C.fields.hist.index, "} + value + ")");
+        EXPECT_EQ(elements(entity, "Keep"), (std::vector<double>{1, 2, 3})) << value;
+    }
+}
+
+TEST_F(LuaComponentRegisterArray, RowReadsReturnOneBasedSequences) {
+    auto result = m_lua.lua().safe_script(
+        "local C = IRComponent.register('Read', { hist = { type = 'float', count = 3, default = 2 "
+        "} })\n"
+        "local e = newEntity()\n"
+        "IREntity.addLuaComponent(e, C, { hist = { 0.5 } })\n"
+        "local h = IREntity.getLuaComponent(e, C).hist\n"
+        "return #h, h[1], h[2], h[3]",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_EQ(
+        (result.get<std::tuple<int, double, double, double>>()),
+        (std::tuple<int, double, double, double>{3, 0.5, 2.0, 2.0})
+    );
+}
+
+TEST_F(LuaComponentRegisterArray, ArchetypeMoveAndSwapRemoveKeepEveryRowsElements) {
+    run("C = IRComponent.register('Move', { hist = { type = 'float', count = 3, default = 0 } })\n"
+        "Other = IRComponent.register('MoveOther', { n = 1 })\n"
+        "e = {}\n"
+        "for i = 0, 3 do\n"
+        "    e[i] = newEntity()\n"
+        "    IREntity.addLuaComponent(e[i], C, { hist = { i * 10 + 1, i * 10 + 2, i * 10 + 3 } })\n"
+        "end");
+    const sol::table handles = m_lua.lua()["e"];
+    const auto entity = [&](int i) { return handles[i].get<IRScript::LuaEntity>().entity; };
+    const auto expected = [](int i) {
+        return std::vector<double>{i * 10.0 + 1, i * 10.0 + 2, i * 10.0 + 3};
+    };
+
+    run("IREntity.addLuaComponent(e[1], Other)");
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(elements(entity(i), "Move"), expected(i)) << "after the move, entity " << i;
+    }
+
+    m_entity_manager.destroyEntity(entity(0));
+    IREntity::flushStructuralChanges();
+    for (int i = 1; i < 4; ++i) {
+        EXPECT_EQ(elements(entity(i), "Move"), expected(i)) << "after the remove, entity " << i;
+    }
+}
+
+TEST_F(LuaComponentRegisterArray, BatchArchetypeMoveKeepsEveryRowsElements) {
+    run("C = IRComponent.register('Batch', { hist = { type = 'int32', count = 2, default = 0 } })\n"
+        "e = {}\n"
+        "for i = 0, 2 do\n"
+        "    e[i] = newEntity()\n"
+        "    IREntity.addLuaComponent(e[i], C, { hist = { i, i + 100 } })\n"
+        "end");
+    const sol::table handles = m_lua.lua()["e"];
+    const auto entity = [&](int i) { return handles[i].get<IRScript::LuaEntity>().entity; };
+    IREntity::setComponentForNodeDeferred(
+        *m_entity_manager.findRecord(entity(0))->archetypeNode,
+        std::vector<ArchetypeMoveMarker>(3)
+    );
+    IREntity::flushStructuralChanges();
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(elements(entity(i), "Batch"), (std::vector<double>{i + 0.0, i + 100.0}));
+    }
 }
 
 } // namespace
