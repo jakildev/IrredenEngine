@@ -147,140 +147,107 @@ def conditions(output: Path, selected: dict[str, list[str]]) -> list[str]:
     ]
 
 
-def summarize(output: Path, selected: dict[str, list[str]]) -> None:
-    lines = conditions(output, selected) + [
+def pooled_steady(reports) -> list[float]:
+    """Every report's steady frames; empty unless each report states its warm-up."""
+    series = [report.steady_frame_times_ms() for report in reports]
+    return [ms for frames in series for ms in frames] if all(series) else []
+
+
+def case_row(name: str, reports) -> str:
+    frames = [report.frame.avg for report in reports]
+    envelopes = [
+        metric.avg_ms
+        for report in reports
+        for metric in report.gpu_frame.metrics
+        if metric.name == "envelope"
+    ]
+    ticks = [report.update_ticks_avg for report in reports]
+    steady = pooled_steady(reports)
+    steady_text = (
+        f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
+        f"{percentile(steady, 99):.2f} ({len(steady)})"
+        if steady
+        else "—"
+    )
+    witnesses = [report.witness for report in reports]
+    if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
+        yaw_text = overflow_text = "unwitnessed"
+    else:
+        yaw_text = "/".join(
+            sorted(
+                {
+                    f"{w.yaw_first_deg:.3f}"
+                    + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
+                    for w in witnesses
+                }
+            )
+        )
+        overflow_text = (
+            f"{max(w.overflow_max_entries for w in witnesses)} / "
+            f"{max(w.overflow_max_dropped for w in witnesses)}"
+        )
+    return (
+        f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
+        f"| {steady_text} "
+        f"| {min(r.frame.p99 for r in reports):.2f}–{max(r.frame.p99 for r in reports):.2f} "
+        f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
+        f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
+        f"| {yaw_text} | {overflow_text} |"
+    )
+
+
+def case_table(output: Path, names: list[str]) -> list[str]:
+    """One row per case that completed a round, under the shared header."""
+    lines = [
         "| Case | Frame mean ms (round range) | Per-round means ms "
         "| Steady mean / p95 / p99 ms (frames pooled) | All-frame p99 ms "
         "| GPU frame envelope ms | Updates / frame | Yaw deg "
         "| Overflow max entries / dropped |",
         "|---|---:|---|---:|---:|---:|---:|---:|---:|",
     ]
-    for name in selected:
-        if moving_case(name):
-            continue
-        rounds = load(output, name)
-        if not rounds:
-            continue
-        reports = [report for _, report in rounds]
-        frames = [report.frame.avg for report in reports]
-        envelopes = [
-            metric.avg_ms
-            for report in reports
-            for metric in report.gpu_frame.metrics
-            if metric.name == "envelope"
+    for name in names:
+        reports = [report for _, report in load(output, name)]
+        if reports:
+            lines.append(case_row(name, reports))
+    return lines
+
+
+def moving_delta_rows(output: Path, moving: list[str]) -> list[str]:
+    """Steady-frame cost of motion for each moving case whose frozen twin also ran."""
+    rows = []
+    for name in moving:
+        arms = [
+            [report for _, report in load(output, arm)]
+            for arm in (name, name.removesuffix("-moving"))
         ]
-        ticks = [report.update_ticks_avg for report in reports]
-        steady_series = [report.steady_frame_times_ms() for report in reports]
-        steady = [ms for series in steady_series for ms in series]
-        steady_text = (
-            f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
-            f"{percentile(steady, 99):.2f} ({len(steady)})"
-            if all(steady_series)
+        if not all(arms):
+            continue
+        moving_steady, frozen_steady = map(pooled_steady, arms)
+        delta = (
+            f"{statistics.mean(moving_steady) - statistics.mean(frozen_steady):+.2f}"
+            if moving_steady and frozen_steady
             else "—"
         )
-        witnesses = [r.witness for r in reports]
-        if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
-            yaw_text = overflow_text = "unwitnessed"
-        else:
-            yaw_text = "/".join(
-                sorted(
-                    {
-                        f"{w.yaw_first_deg:.3f}"
-                        + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
-                        for w in witnesses
-                    }
-                )
-            )
-            overflow_text = (
-                f"{max(w.overflow_max_entries for w in witnesses)} / "
-                f"{max(w.overflow_max_dropped for w in witnesses)}"
-            )
-        lines.append(
-            f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
-            f"| {steady_text} "
-            f"| {min(r.frame.p99 for r in reports):.2f}–{max(r.frame.p99 for r in reports):.2f} "
-            f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
-            f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
-            f"| {yaw_text} | {overflow_text} |"
-        )
+        rows.append(f"| {name} | {delta} |")
+    return rows
+
+
+def summarize(output: Path, selected: dict[str, list[str]]) -> None:
+    frozen = [name for name in selected if not moving_case(name)]
     moving = [name for name in selected if moving_case(name)]
+    lines = conditions(output, selected) + case_table(output, frozen)
     if moving:
-        lines += [
-            "",
-            "## Moving population",
-            "",
-            "| Case | Frame mean ms (round range) | Per-round means ms "
-            "| Steady mean / p95 / p99 ms (frames pooled) | All-frame p99 ms "
-            "| GPU frame envelope ms | Updates / frame | Yaw deg "
-            "| Overflow max entries / dropped |",
-            "|---|---:|---|---:|---:|---:|---:|---:|---:|",
-        ]
-        for name in moving:
-            rounds = load(output, name)
-            if not rounds:
-                continue
-            reports = [report for _, report in rounds]
-            frames = [report.frame.avg for report in reports]
-            envelopes = [
-                metric.avg_ms
-                for report in reports
-                for metric in report.gpu_frame.metrics
-                if metric.name == "envelope"
-            ]
-            ticks = [report.update_ticks_avg for report in reports]
-            steady_series = [report.steady_frame_times_ms() for report in reports]
-            steady = [ms for series in steady_series for ms in series]
-            steady_text = (
-                f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
-                f"{percentile(steady, 99):.2f} ({len(steady)})"
-                if all(steady_series)
-                else "—"
-            )
-            witnesses = [report.witness for report in reports]
-            if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
-                yaw_text = overflow_text = "unwitnessed"
-            else:
-                yaw_text = "/".join(
-                    sorted(
-                        {
-                            f"{w.yaw_first_deg:.3f}"
-                            + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
-                            for w in witnesses
-                        }
-                    )
-                )
-                overflow_text = (
-                    f"{max(w.overflow_max_entries for w in witnesses)} / "
-                    f"{max(w.overflow_max_dropped for w in witnesses)}"
-                )
-            lines.append(
-                f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
-                f"| {steady_text} "
-                f"| {min(r.frame.p99 for r in reports):.2f}–"
-                f"{max(r.frame.p99 for r in reports):.2f} "
-                f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
-                f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
-                f"| {yaw_text} | {overflow_text} |"
-            )
-        deltas = []
-        for name in moving:
-            frozen = name.removesuffix("-moving")
-            moving_rounds = load(output, name)
-            frozen_rounds = load(output, frozen)
-            if moving_rounds and frozen_rounds:
-                moving_mean = statistics.mean(report.frame.avg for _, report in moving_rounds)
-                frozen_mean = statistics.mean(report.frame.avg for _, report in frozen_rounds)
-                delta = moving_mean - frozen_mean
-                deltas.append((name, delta))
+        lines += ["", "## Moving population", "", *case_table(output, moving)]
+        deltas = moving_delta_rows(output, moving)
         if deltas:
             lines += [
                 "",
                 "### Moving minus frozen",
                 "",
-                "| Case | Frame mean delta ms |",
+                "| Case | Steady mean delta ms |",
                 "|---|---:|",
+                *deltas,
             ]
-            lines.extend(f"| {name} | {delta:+.2f} |" for name, delta in deltas)
 
     (output / "summary.md").write_text("\n".join(lines) + "\n")
 
@@ -417,6 +384,8 @@ def main() -> int:
             json.dumps({name: common[name] + extra for name, extra in selected.items()}, indent=2)
         )
         return 0
+    if args.motion == "frozen":
+        common = common_for(next(iter(selected)), args.frames)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     write_cases(
