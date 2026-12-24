@@ -284,6 +284,25 @@ class WorkflowParsing(unittest.TestCase):
         self.assertEqual(fts.filter_paths(yaml), ["scripts/**", "ruff.toml"])
         self.assertEqual(fts.fleet_test_paths(yaml), {"covered": ["scripts/**", "ruff.toml"]})
 
+    def test_runtime_filter_matches_every_checked_in_glob_shape(self):
+        self.assertTrue(fts.filter_entry_matches("scripts/**", "scripts/fleet/tool.py"))
+        self.assertTrue(fts.filter_entry_matches("test/**/*_test.sh", "test/x/y_test.sh"))
+        self.assertTrue(fts.filter_entry_matches("test/**/*_test.sh", "test/y_test.sh"))
+        self.assertTrue(fts.filter_entry_matches("ruff.toml", "ruff.toml"))
+        self.assertFalse(fts.filter_entry_matches("scripts/**", "engine/main.cpp"))
+        self.assertFalse(fts.filter_entry_matches("test/**/*_test.sh", "test/x/y_test.py"))
+
+    def test_unknown_runtime_filter_form_fails_open_to_running_the_tier(self):
+        entries = (
+            "scripts/{fleet,dev}/**",
+            "scripts/@(fleet|dev)/**",
+            "scripts/+(fleet)/**",
+            "scripts/(fleet|dev)/**",
+        )
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertTrue(fts.filter_entry_matches(entry, "engine/main.cpp"))
+
 
 # ----------------------------------------------------------------------
 # Synthetic-tree integration

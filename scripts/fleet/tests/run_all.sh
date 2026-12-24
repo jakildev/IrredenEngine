@@ -33,10 +33,12 @@
 # temp root.
 #
 # Usage:
-#   run_all.sh [--only <substring>] [--list] [--timeout <seconds>]
+#   run_all.sh [--only <substring>] [--tier <name>] [--list] [--timeout <seconds>]
 #
 # Options:
 #   --only <substring>  Run only suites whose filename contains <substring>.
+#   --tier <name>       Run the suites in tier_<name>.txt. The fast tier uses
+#                       a 30s timeout (90s on native Windows).
 #   --list              Print the discovered suite list; run nothing.
 #   --timeout <secs>    Per-suite timeout (default 120; 360 on native
 #                       Windows). 0 disables. An explicit value is literal
@@ -64,6 +66,7 @@ PROG=$(basename "$0")
 TESTS_DIR=$(cd "$(dirname "$0")" && pwd)
 
 only=""
+tier=""
 list_only=0
 per_timeout=""
 
@@ -88,7 +91,7 @@ fi
 
 die_usage() {
     echo "$PROG: $1" >&2
-    echo "usage: $PROG [--only <substring>] [--list] [--timeout <seconds>]" >&2
+    echo "usage: $PROG [--only <substring>] [--tier <name>] [--list] [--timeout <seconds>]" >&2
     exit 2
 }
 
@@ -96,6 +99,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --only)     [[ $# -ge 2 && -n "$2" ]] || die_usage "--only needs a value"; only="$2"; shift 2 ;;
         --only=*)   only="${1#--only=}"; [[ -n "$only" ]] || die_usage "--only needs a value"; shift ;;
+        --tier)     [[ $# -ge 2 && -n "$2" ]] || die_usage "--tier needs a value"; tier="$2"; shift 2 ;;
+        --tier=*)   tier="${1#--tier=}"; [[ -n "$tier" ]] || die_usage "--tier needs a value"; shift ;;
         --timeout)  [[ $# -ge 2 && -n "$2" ]] || die_usage "--timeout needs a value"; per_timeout="$2"; shift 2 ;;
         --timeout=*) per_timeout="${1#--timeout=}"; [[ -n "$per_timeout" ]] || die_usage "--timeout needs a value"; shift ;;
         --list)     list_only=1; shift ;;
@@ -115,19 +120,62 @@ if [[ -z "$per_timeout" ]]; then
     # there holds the run a full 360s before it is killed.
     # Host detection mirrors fleet-claim's derive_host / host_from_uname and
     # fleet_task_class.py's _current_host, FLEET_TEST_HOST override included.
-    case "${FLEET_TEST_HOST:-$(uname -s 2>/dev/null)}" in
-        windows|MINGW*|MSYS*|CYGWIN*|Windows*) per_timeout=360; timeout_source="windows host default" ;;
-        *)                                     per_timeout=120; timeout_source="default" ;;
+    case "${FLEET_TEST_HOST:-$(uname -s 2>/dev/null)}:$tier" in
+        windows:fast|MINGW*:fast|MSYS*:fast|CYGWIN*:fast|Windows*:fast)
+            per_timeout=90; timeout_source="fast tier Windows default" ;;
+        *:fast) per_timeout=30; timeout_source="fast tier default" ;;
+        windows:*|MINGW*:*|MSYS*:*|CYGWIN*:*|Windows*:*)
+            per_timeout=360; timeout_source="windows host default" ;;
+        *) per_timeout=120; timeout_source="default" ;;
     esac
 else
     timeout_source="--timeout"
 fi
 [[ "$per_timeout" =~ ^[0-9]+$ ]] || die_usage "--timeout takes a non-negative integer"
 
-suites=()
+discovered_suites=()
 for f in "$TESTS_DIR"/test_*.sh "$TESTS_DIR"/test_*.py; do
     [[ -f "$f" ]] || continue                       # unmatched glob
-    [[ -n "$only" && "$(basename "$f")" != *"$only"* ]] && continue
+    discovered_suites+=("$f")
+done
+
+tier_entries=()
+if [[ -n "$tier" ]]; then
+    tier_manifest="$TESTS_DIR/tier_${tier}.txt"
+    [[ -f "$tier_manifest" ]] || die_usage "unknown tier '$tier': $tier_manifest is missing"
+    while IFS= read -r tier_entry || [[ -n "$tier_entry" ]]; do
+        tier_entry="${tier_entry%%#*}"
+        tier_entry=$(printf '%s' "$tier_entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
+        [[ -n "$tier_entry" ]] || continue
+        for seen_entry in ${tier_entries[@]+"${tier_entries[@]}"}; do
+            [[ "$seen_entry" != "$tier_entry" ]] || die_usage \
+                "tier '$tier' contains duplicate suite '$tier_entry'"
+        done
+        found_entry=0
+        for discovered in "${discovered_suites[@]}"; do
+            if [[ "$(basename "$discovered")" == "$tier_entry" ]]; then
+                found_entry=1
+                break
+            fi
+        done
+        [[ "$found_entry" -eq 1 ]] || die_usage \
+            "tier '$tier' names undiscovered suite '$tier_entry'"
+        tier_entries+=("$tier_entry")
+    done < "$tier_manifest"
+    [[ ${#tier_entries[@]} -gt 0 ]] || die_usage "tier '$tier' manifest is empty"
+fi
+
+suites=()
+for f in "${discovered_suites[@]}"; do
+    name=$(basename "$f")
+    [[ -n "$only" && "$name" != *"$only"* ]] && continue
+    if [[ -n "$tier" ]]; then
+        in_tier=0
+        for tier_entry in ${tier_entries[@]+"${tier_entries[@]}"}; do
+            [[ "$name" != "$tier_entry" ]] || in_tier=1
+        done
+        [[ "$in_tier" -eq 1 ]] || continue
+    fi
     suites+=("$f")
 done
 
@@ -215,6 +263,7 @@ passed=0
 failed_names=()
 failed_ids=()
 skipped_names=()
+tier_started=$SECONDS
 
 host_repo=$(git -C "$TESTS_DIR" rev-parse --show-toplevel 2>/dev/null || true)
 host_head=""
@@ -285,6 +334,7 @@ for f in "${suites[@]}"; do
     esac
 
     printf 'RUN   %s\n' "$name"
+    suite_started=$SECONDS
     if [[ -n "$timeout_cmd" ]]; then
         out=$(env ${scrub_args[@]+"${scrub_args[@]}"} $timeout_cmd "${interp[@]}" "$f" 2>&1)
         rc=$?
@@ -295,36 +345,44 @@ for f in "${suites[@]}"; do
         out=$(env ${scrub_args[@]+"${scrub_args[@]}"} "${interp[@]}" "$f" 2>&1)
         rc=$?
     fi
+    timing_suffix=""
+    if [[ -n "$tier" ]]; then
+        timing_suffix=" (wall $((SECONDS - suite_started))s)"
+    fi
     if host_worktree_changed; then
         failed_names+=("$name")
         failed_ids+=("$name@host-worktree-mutation")
-        printf 'FAIL  %s (mutated host worktree)\n' "$name"
+        printf 'FAIL  %s (mutated host worktree)%s\n' "$name" "$timing_suffix"
         printf '      | host HEAD, symbolic ref, or status changed while this suite ran\n'
         printf '%s\n' "$out" | sed 's/^/      | /'
         break
     elif [[ "$rc" -eq 0 ]]; then
         passed=$((passed + 1))
-        printf 'PASS  %s\n' "$name"
+        printf 'PASS  %s%s\n' "$name" "$timing_suffix"
         grep '^EVIDENCE: ' <<<"$out" | sed 's/^/      | /' || true
     elif [[ "$rc" -eq "$SKIP_STATUS" ]]; then
         skipped_names+=("$name")
-        printf 'SKIP  %s\n' "$name"
+        printf 'SKIP  %s%s\n' "$name" "$timing_suffix"
         printf '%s\n' "$out" | sed 's/^/      | /'
     else
         failed_names+=("$name")
         failed_ids+=("$name@$(failure_identity "$rc" "$out")")
         # 124 is coreutils timeout's "killed on deadline" status.
         if [[ "$rc" -eq 124 ]]; then
-            printf 'FAIL  %s (timed out after %ss)\n' "$name" "$per_timeout"
+            printf 'FAIL  %s (timed out after %ss)%s\n' "$name" "$per_timeout" "$timing_suffix"
         else
-            printf 'FAIL  %s (exit %s)\n' "$name" "$rc"
+            printf 'FAIL  %s (exit %s)%s\n' "$name" "$rc" "$timing_suffix"
         fi
         printf '%s\n' "$out" | sed 's/^/      | /'
     fi
 done
 
 echo
-echo "$PROG: ${#suites[@]} suite(s) — $passed passed, ${#failed_names[@]} failed, ${#skipped_names[@]} skipped"
+summary_suffix=""
+if [[ -n "$tier" ]]; then
+    summary_suffix=" — wall $((SECONDS - tier_started))s"
+fi
+echo "$PROG: ${#suites[@]} suite(s) — $passed passed, ${#failed_names[@]} failed, ${#skipped_names[@]} skipped$summary_suffix"
 if [[ ${#skipped_names[@]} -gt 0 ]]; then
     echo "$PROG: skipped: ${skipped_names[*]}"
 fi
