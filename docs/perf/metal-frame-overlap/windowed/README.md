@@ -7,7 +7,8 @@ landed above the blocking arm's five-round spread. The CPU-bound arm kept its
 mean inside the blocking spread while its p99 landed just above it. The
 [drawable-wait record](../drawable-wait/README.md) measures the presented
 `nextDrawable()` wait and rejects subtracting it from the CPU estimate as the
-correction; #5860 investigates the regression.
+correction; the [diagnosis](../presented-diagnosis/README.md) and
+[correction](../presented-correction/README.md) records follow it.
 
 ## Provenance and method
 
