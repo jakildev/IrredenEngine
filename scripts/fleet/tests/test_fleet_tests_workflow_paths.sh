@@ -153,6 +153,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/run_test_source_list_check.cmake'
     'cmake/save_inventory_consumer_allowlist.cmake'
     'creations/CLAUDE.md'
+    'creations/editors/font_maker/README.md'
     'creations/editors/font_maker/creation.json'
     'creations/editors/voxel_editor/main.cpp'
     'docs/design/claude-md-sharing.md'
@@ -201,6 +202,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/perf/sun_depth_slab_capture.py'
     'scripts/perf/sun_depth_slab_timing.py'
     'scripts/render-verify.py'
+    'test/catalog/fixtures/root/docs/design/x.md'
 )
 
 # The registry ratchet's population root (lint_python_registry.py's

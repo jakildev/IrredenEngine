@@ -147,6 +147,19 @@ class StaleFailures(unittest.TestCase):
         )
 
 
+class PrGate(unittest.TestCase):
+    def test_a_path_filtered_workflow_is_not_a_gate(self):
+        """So a head it never started on carries no missing-run hold."""
+        workflows = ROOT.parent.parent / subject.WORKFLOW_DIR
+        for name, expected in (
+            ("engine-tests.yml", False),
+            ("perf-gate.yml", False),
+            ("fleet-tests.yml", True),
+        ):
+            text = (workflows / name).read_text(encoding="utf-8")
+            self.assertEqual(subject.pr_gate(text), expected, name)
+
+
 class Eligibility(unittest.TestCase):
     def setUp(self):
         self.pr = {
