@@ -65,5 +65,6 @@ IRComponent.register("CodegenTransform", {
 })
 
 IRComponent.register("CodegenQuaternion", {
+    partialDefault = { type = "vec4", default = { z = 0.625 } },
     rotation = { type = "quaternion" },
 })

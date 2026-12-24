@@ -278,10 +278,18 @@ bool isReservedKeyword(std::string_view s) {
 // and hand it to the shared IRScript converter.
 void emitAttachFieldRead(std::ostream &os, const Field &f, const char *indent) {
     const std::string key = escapeStringLiteral(f.name_);
-    if (f.type_ == FieldType::VEC3 || f.type_ == FieldType::IVEC3 || f.type_ == FieldType::VEC4) {
-        const char *converter = f.type_ == FieldType::VEC3   ? "vec3FromLua"
-                                : f.type_ == FieldType::IVEC3 ? "ivec3FromLua"
-                                                              : "vec4FromLua";
+    if (f.type_ == FieldType::VEC4) {
+        os << indent << "{\n";
+        os << indent << "    sol::object raw = fields->get<sol::object>(" << key << ");\n";
+        os << indent
+           << "    if (raw.is<IRMath::vec4>() || raw.get_type() == sol::type::table) {\n";
+        os << indent << "        value." << f.name_ << "_ = IRScript::quatFromLua(raw);\n";
+        os << indent << "    }\n";
+        os << indent << "}\n";
+        return;
+    }
+    if (f.type_ == FieldType::VEC3 || f.type_ == FieldType::IVEC3) {
+        const char *converter = f.type_ == FieldType::VEC3 ? "vec3FromLua" : "ivec3FromLua";
         os << indent << "{\n";
         os << indent << "    sol::object raw = fields->get<sol::object>(" << key << ");\n";
         os << indent << "    if (raw.valid() && raw.get_type() != sol::type::lua_nil) {\n";

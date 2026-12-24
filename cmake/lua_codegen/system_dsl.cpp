@@ -1258,7 +1258,7 @@ struct Emitter {
                 if (lt == ExprType::VEC3 || lt == ExprType::IVEC3 || lt == ExprType::VEC4) {
                     fail(file_, e.line_,
                          "vector values have no whole-vector operators in CODEGEN; operate on "
-                         "components via `.x` / `.y` / `.z`");
+                         "components via `.x` / `.y` / `.z` / `.w`");
                 }
                 out_ << " " << op << " ";
                 ExprType rt = emitExpr(*e.rhs_);
@@ -1266,7 +1266,7 @@ struct Emitter {
                 if (rt == ExprType::VEC3 || rt == ExprType::IVEC3 || rt == ExprType::VEC4) {
                     fail(file_, e.line_,
                          "vector values have no whole-vector operators in CODEGEN; operate on "
-                         "components via `.x` / `.y` / `.z`");
+                         "components via `.x` / `.y` / `.z` / `.w`");
                 }
                 // Result-type inference (kept simple for v1):
                 switch (e.binOp_) {
@@ -1336,7 +1336,7 @@ struct Emitter {
                     fail(file_, e.line_,
                          "field access on `" + recvName + "` requires it to hold a component or "
                          "vector value (declared via `local x = arch.Comp:at(i)`, `Comp.new(...)`, "
-                         "or a vec3 / ivec3 field)");
+                         "or a vec3 / ivec3 / vec4 field)");
                 }
                 const auto *schema = findComponent(it->second.componentName_);
                 if (!schema) {

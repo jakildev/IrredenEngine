@@ -183,10 +183,10 @@ TEST_F(LuaSystemCodegenTest, QuatStepReadsComponentsAndWritesPackedFields) {
     m_system_manager.executePipeline(IRTime::Events::UPDATE);
 
     const auto &quaternion = IREntity::getComponent<C_CodegenSysQuat>(e);
-    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 2.0f);
-    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 4.0f);
-    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 6.0f);
-    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 8.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 8.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 2.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 4.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 6.0f);
 }
 
 // ---- Field-level column ops (getField / setField) ------------------------

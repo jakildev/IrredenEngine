@@ -59,6 +59,8 @@ IRSystem.registerSystem({
         for i = 0, arch.length - 1 do
             local q = arch.CodegenSysQuat:getField(i, 'rotation')
             arch.CodegenSysQuat:setField(i, 'rotation', vec4.new(q.x + 1.0, q.y + 2.0, q.z + 3.0, q.w + 4.0))
+            local updated = arch.CodegenSysQuat:getField(i, 'rotation')
+            arch.CodegenSysQuat:setField(i, 'rotation', vec4.new(updated.w, updated.x, updated.y, updated.z))
         end
     end,
 })
