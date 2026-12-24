@@ -351,6 +351,12 @@ class Lifecycle(JobsCase):
               "drag_probe", "--scene-size", "20", "20", "20"], 3,
              "gui-verify IRVoxelEditor --no-build --timeout 25 --allow-no-assertions "
              "-- --gui-session drag_probe --scene-size 20 20 20"),
+            (["gui-verify", "--", "IRVoxelEditor", "--matrix",
+              "creations/editors/voxel_editor/test/session_matrix.json",
+              "--record", "build/gui-matrix-record"], 3,
+             "gui-verify IRVoxelEditor --matrix "
+             "creations/editors/voxel_editor/test/session_matrix.json "
+             "--record build/gui-matrix-record"),
             (["gui-verify", "--", "IRVoxelEditor", "--"], 3, "gui-verify IRVoxelEditor --"))
         for args, code, line in cases:
             with self.subTest(args=args):
@@ -1227,6 +1233,12 @@ class ProfileBoundary(JobsCase):
         ["start", "gui-verify", "--", "/tmp/evil.py"],
         ["start", "gui-verify", "--", "IRVoxelEditor", "--gui-session", "x"],
         ["start", "gui-verify", "--", "IRVoxelEditor", "--build-dir", "/tmp"],
+        ["start", "gui-verify", "--", "IRVoxelEditor", "--matrix", "../matrix.json",
+         "--record", "build/gui-matrix-record"],
+        ["start", "gui-verify", "--", "IRVoxelEditor", "--matrix", "matrix.json",
+         "--record", "/tmp/gui-matrix-record"],
+        ["start", "gui-verify", "--", "IRVoxelEditor", "--matrix", "matrix.json",
+         "--compare", "build/../gui-matrix-record"],
         ["start", "gui-verify", "--", "IRVoxelEditor", "--timeout"],
         ["start", "gui-verify", "--", "IRVoxelEditor", "--timeout", "x"],
         ["start", "gui-verify", "--", "IRVoxelEditor", "--", ""],
