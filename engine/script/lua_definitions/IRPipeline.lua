@@ -13,9 +13,19 @@ function IRPipeline.present(...) end
 
 --- `IRPipeline.system(IRSystem.SystemName.X) -> SystemId`.
 ---
---- Finds or creates one prefab system of the Lua host's stage table. A
---- `MODIFIER_*` resolver name installs the whole resolver pipeline.
+--- Finds or creates one prefab system of the Lua host's stage table that no
+--- suite lists; a suite stage raises. A `MODIFIER_*` resolver name installs the
+--- whole resolver pipeline.
 function IRPipeline.system(...) end
+
+--- `IRPipeline.unlitWorld(opts?) -> { SystemId, ... }`, in table order.
+---
+--- Creates the stages of the suite `kUnlitWorld` (`pipeline_suite_registry.hpp`):
+--- geometry without lighting. Use it or `worldRender`, never both.
+--- `opts = { with = { SystemName, ... }, omit = { SystemName, ... } }` adds
+--- default-off stages and drops default-on ones. Raises before creating anything
+--- on a name outside the suite, a stage that exists, or a broken dependency.
+function IRPipeline.unlitWorld(...) end
 
 --- `IRPipeline.voxelUpdate(opts?) -> { SystemId, ... }`, in table order.
 ---

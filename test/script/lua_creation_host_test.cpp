@@ -47,6 +47,7 @@ template <const auto &Table> std::list<SystemId> namedSuite(const StageOptions &
 IRScript::LuaPipelineStages headlessStages() {
     IRScript::LuaPipelineStages stages = IRScript::engineLuaPipelineStages();
     stages.worldRender_ = namedSuite<IRPrefab::Pipeline::kWorldRender>;
+    stages.unlitWorld_ = namedSuite<IRPrefab::Pipeline::kUnlitWorld>;
     stages.present_ = namedSuite<IRPrefab::Pipeline::kPresent>;
     return stages;
 }
@@ -137,6 +138,23 @@ TEST_F(LuaCreationHostTest, SuiteTakesNoOptionsAndHonorsOmit) {
     );
 }
 
+TEST_F(LuaCreationHostTest, UnlitWorldReturnsIdsInTableOrder) {
+    EXPECT_EQ(
+        runForNames(
+            "return IRPipeline.unlitWorld{ with = { IRSystem.SystemName.SHAPES_TO_TRIXEL } }"
+        ),
+        named({IRSystem::VOXEL_TO_TRIXEL_STAGE_1, IRSystem::SHAPES_TO_TRIXEL})
+    );
+    EXPECT_EQ(
+        runForNames("return IRPipeline.unlitWorld()"),
+        named({IRSystem::VOXEL_TO_TRIXEL_STAGE_1})
+    );
+    expectError(
+        "IRPipeline.unlitWorld{ with = { IRSystem.SystemName.COMPUTE_VOXEL_AO } }",
+        "COMPUTE_VOXEL_AO, which is not a stage of this suite"
+    );
+}
+
 TEST_F(LuaCreationHostTest, EngineVoxelUpdateSuiteCreatesRegisteredStages) {
     run(R"lua(
         local S = IRSystem.SystemName
@@ -166,8 +184,12 @@ TEST_F(LuaCreationHostTest, SuiteRejectsBadOptionsBeforeCreatingAnything) {
 }
 
 TEST_F(LuaCreationHostTest, SuiteRejectsAStageThatAlreadyExists) {
-    run("IRPipeline.system(IRSystem.SystemName.PROPAGATE_TRANSFORM)");
-    expectError("IRPipeline.voxelUpdate()", "PROPAGATE_TRANSFORM already exists");
+    run(R"lua(
+        local S = IRSystem.SystemName
+        omit = { S.LOD_UPDATE, S.REBUILD_GRID_VOXELS, S.REBUILD_GRID_VOXELS_IMPLICIT }
+        IRPipeline.voxelUpdate{ omit = omit }
+    )lua");
+    expectError("IRPipeline.voxelUpdate{ omit = omit }", "PROPAGATE_TRANSFORM already exists");
 }
 
 // ---- IRPipeline.system -----------------------------------------------------
@@ -190,11 +212,25 @@ TEST_F(LuaCreationHostTest, SystemOutsideTheTableRaisesNamingTheTableFile) {
     expectError("IRPipeline.system(IRSystem.SystemName.TYPO)", "IRSystem.SystemName value");
 }
 
-TEST_F(LuaCreationHostTest, SystemRaisesWhenItsProviderIsMissing) {
+TEST_F(LuaCreationHostTest, SystemRejectsEverySuiteStage) {
+    const auto expectRejected = [&](std::span<const IRPrefab::Pipeline::StageRow> rows) {
+        for (const auto &row : rows) {
+            expectError(
+                "IRPipeline.system(" + std::to_string(static_cast<int>(row.name_)) + ")",
+                "is a suite stage; create it with IRPipeline."
+            );
+        }
+    };
+    expectRejected(IRPrefab::Pipeline::kVoxelUpdate);
+    expectRejected(IRPrefab::Pipeline::kWorldRender);
+    expectRejected(IRPrefab::Pipeline::kUnlitWorld);
+    expectRejected(IRPrefab::Pipeline::kPresent);
     expectError(
-        "IRPipeline.system(IRSystem.SystemName.COMPUTE_VOXEL_AO)",
-        "create VOXEL_TO_TRIXEL_STAGE_1 before COMPUTE_VOXEL_AO"
+        "IRPipeline.system(IRSystem.SystemName.VOXEL_TO_TRIXEL_STAGE_1)",
+        "VOXEL_TO_TRIXEL_STAGE_1 is a suite stage; create it with IRPipeline.worldRender or "
+        "IRPipeline.unlitWorld"
     );
+    EXPECT_EQ(IRSystem::createFrameSystem("first", [] {}), SystemId{0});
 }
 
 TEST_F(LuaCreationHostTest, OneResolverNameInstallsTheWholeResolver) {
@@ -225,10 +261,11 @@ TEST_F(LuaCreationHostTest, StageTableCoversEverySuiteRow) {
     };
     expectCovered(IRPrefab::Pipeline::kVoxelUpdate);
     expectCovered(IRPrefab::Pipeline::kWorldRender);
+    expectCovered(IRPrefab::Pipeline::kUnlitWorld);
     expectCovered(IRPrefab::Pipeline::kPresent);
 }
 
-// ---- the engine's worldRender on a real device -------------------------------
+// ---- the engine's world suites on a real device -------------------------------
 
 // Everything a hosted script's `IRPipeline` touches, on the live test device.
 // Declaration order is teardown order reversed: the Lua state outlives the
@@ -309,6 +346,30 @@ TEST_F(LuaCreationHostGpuTest, WorldRenderCreatesTheLitStagesAndLightsTheActiveC
     EXPECT_TRUE(IREntity::getComponentOptional<C_TrixelCanvasRenderBehavior>(canvas).has_value());
 
     EXPECT_FALSE(IREntity::getComponentOptional<C_CanvasAOTexture>(other).has_value());
+}
+
+TEST_F(LuaCreationHostGpuTest, UnlitWorldCreatesTheVoxelStageAndLeavesTheCanvasUnlit) {
+    if (IsSkipped()) {
+        return;
+    }
+    using namespace IRComponents;
+    const IREntity::EntityId canvas =
+        IREntity::createEntity(C_TriangleCanvasTextures{IRMath::ivec2(16, 8)});
+    IRRender::setHeadlessActiveCanvasEntity(canvas);
+
+    sol::protected_function_result result = m_host->lua_.lua().safe_script(
+        R"lua(
+            local S = IRSystem.SystemName
+            local ids = IRPipeline.unlitWorld()
+            assert(#ids == 1, "created " .. #ids .. " stages")
+            assert(ids[1] == IRSystem.findSystem(S.VOXEL_TO_TRIXEL_STAGE_1))
+        )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_FALSE(IREntity::getComponentOptional<C_CanvasAOTexture>(canvas).has_value());
+    EXPECT_FALSE(IREntity::getComponentOptional<C_CanvasSunShadow>(canvas).has_value());
+    EXPECT_FALSE(IREntity::getComponentOptional<C_CanvasLightVolume>(canvas).has_value());
 }
 
 // ---- IRCapture.setShots ----------------------------------------------------

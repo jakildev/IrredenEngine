@@ -11,6 +11,7 @@
 //
 //   IRPipeline.voxelUpdate(opts?)   -> { SystemId, ... }
 //   IRPipeline.worldRender(opts?)   -> { SystemId, ... }
+//   IRPipeline.unlitWorld(opts?)    -> { SystemId, ... }
 //   IRPipeline.present(opts?)       -> { SystemId, ... }
 //       Creates the suite's stages and returns their ids in table order, for
 //       the script to splice into `IRSystem.registerPipeline`.
@@ -18,14 +19,16 @@
 //       `with` adds default-off rows and `omit` drops default-on ones; every
 //       name must be a row of that suite (`pipeline_suite_registry.hpp`).
 //       `worldRender` also attaches the lit-canvas components to the active
-//       canvas. Raises, before creating anything, on a name outside the suite,
-//       a stage that already exists, or an omitted stage that a remaining one
+//       canvas; `unlitWorld` is geometry only, and a creation uses one of the
+//       two. Raises, before creating anything, on a name outside the suite, a
+//       stage that already exists, or an omitted stage that a remaining one
 //       reads a resource from.
 //   IRPipeline.system(IRSystem.SystemName.X) -> SystemId
-//       Finds or creates one prefab system. Raises on a name outside the
-//       host's stage table (`kStages` in `lua_creation_host.cpp`). Any
-//       `MODIFIER_*` resolver name installs the whole resolver pipeline, so ask
-//       for one before the first `IRModifier` call that needs it.
+//       Finds or creates one prefab system that no suite lists. Raises on a
+//       suite stage, and on a name outside the host's stage table (`kStages`
+//       in `lua_creation_host.cpp`). Any `MODIFIER_*` resolver name installs
+//       the whole resolver pipeline, so ask for one before the first
+//       `IRModifier` call that needs it.
 //   IRCapture.setShots({ { zoom =, x =, y =, yaw = 0, label = }, ... })
 //       Declares the `--auto-screenshot` shot table: camera zoom, iso offset
 //       and Z-yaw in radians. The last call wins. Raises once the entry script
@@ -82,13 +85,14 @@ class LuaCaptureShots {
 };
 
 /// What `IRPipeline` creates systems with. `stages_` must name every row of the
-/// three suite tables and outlive the script state.
+/// suite tables and outlive the script state.
 struct LuaPipelineStages {
     using SuiteFn = std::list<IRSystem::SystemId> (*)(const IRPrefab::Pipeline::StageOptions &);
 
     std::span<const IRPrefab::Pipeline::Stage> stages_;
     SuiteFn voxelUpdate_ = nullptr;
     SuiteFn worldRender_ = nullptr;
+    SuiteFn unlitWorld_ = nullptr;
     SuiteFn present_ = nullptr;
 };
 

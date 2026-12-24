@@ -25,8 +25,7 @@ local update = IRPipeline.voxelUpdate({
         SystemName.REBUILD_GRID_VOXELS_IMPLICIT,
     },
 })
--- The scene is unlit, so it takes the voxel stage alone, not `worldRender`.
-local voxelToTrixel = IRPipeline.system(SystemName.VOXEL_TO_TRIXEL_STAGE_1)
+local render = IRPipeline.unlitWorld()
 local present = IRPipeline.present({ with = { SystemName.DEBUG_OVERLAY } })
 
 table.insert(update, lifetime)
@@ -142,4 +141,8 @@ local hudDrawSysId = IRSystem.registerSystem({
     end,
 })
 
-IRSystem.registerPipeline(IRTime.RENDER, { voxelToTrixel, hudDrawSysId, unpack(present) })
+table.insert(render, hudDrawSysId)
+for _, id in ipairs(present) do
+    table.insert(render, id)
+end
+IRSystem.registerPipeline(IRTime.RENDER, render)

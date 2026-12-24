@@ -12,6 +12,7 @@
 #include <irreden/common/modifier.hpp>
 #include <irreden/render/active_canvas.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_build_distance_hiz.hpp>
@@ -47,6 +48,7 @@ namespace {
 using IRPrefab::Pipeline::CreateEdge;
 using IRPrefab::Pipeline::kCreateEdges;
 using IRPrefab::Pipeline::kPresent;
+using IRPrefab::Pipeline::kUnlitWorld;
 using IRPrefab::Pipeline::kVoxelUpdate;
 using IRPrefab::Pipeline::kWorldRender;
 using IRPrefab::Pipeline::rowIndex;
@@ -57,6 +59,19 @@ using IRPrefab::Pipeline::StageRow;
 
 constexpr const char *kStageTableFile = "engine/script/src/lua_creation_host.cpp";
 constexpr int kCaptureSettleFrames = 3;
+
+struct LuaSuite {
+    const char *name_;
+    std::span<const StageRow> rows_;
+    LuaPipelineStages::SuiteFn LuaPipelineStages::*create_;
+};
+
+constexpr LuaSuite kSuites[] = {
+    {"voxelUpdate", kVoxelUpdate, &LuaPipelineStages::voxelUpdate_},
+    {"worldRender", kWorldRender, &LuaPipelineStages::worldRender_},
+    {"unlitWorld", kUnlitWorld, &LuaPipelineStages::unlitWorld_},
+    {"present", kPresent, &LuaPipelineStages::present_},
+};
 
 constexpr std::string_view kSuiteKeys[] = {"with", "omit"};
 constexpr std::string_view kShotKeys[] = {"zoom", "x", "y", "yaw", "label"};
@@ -73,7 +88,7 @@ template <IRSystem::SystemName N> Stage resolverStage() {
             }};
 }
 
-// Every row of the three suite tables, then the systems outside a suite.
+// Every row of the suite tables, then the systems outside a suite.
 const Stage kStages[] = {
     stage<IRSystem::LOD_UPDATE>(),
     stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
@@ -226,14 +241,28 @@ void requireCreatable(
     }
 }
 
-void installSuite(
-    sol::table &pipeline,
-    const char *name,
-    std::span<const StageRow> rows,
-    std::span<const Stage> stages,
-    LuaPipelineStages::SuiteFn create
-) {
-    pipeline[name] = [name, rows, stages, create](sol::object opts, sol::this_state state) {
+// A suite stage created alone would skip the suite's order and dependency checks.
+void rejectSuiteStage(const std::string &where, IRSystem::SystemName name) {
+    std::string owners;
+    for (const LuaSuite &suite : kSuites) {
+        if (rowIndex(suite.rows_, name) < suite.rows_.size()) {
+            owners +=
+                (owners.empty() ? "IRPipeline." : " or IRPipeline.") + std::string{suite.name_};
+        }
+    }
+    if (!owners.empty()) {
+        throw sol::error{
+            where + ": " + systemNameText(name) + " is a suite stage; create it with " + owners
+        };
+    }
+}
+
+void installSuite(sol::table &pipeline, const LuaSuite &suite, const LuaPipelineStages &host) {
+    pipeline[suite.name_] = [name = suite.name_,
+                             rows = suite.rows_,
+                             stages = host.stages_,
+                             create =
+                                 host.*suite.create_](sol::object opts, sol::this_state state) {
         const std::string where = std::string{"IRPipeline."} + name;
         const sol::table table = optionsTable(state, opts, where.c_str());
         rejectUnknownKeys(table, kSuiteKeys, where.c_str());
@@ -369,32 +398,25 @@ LuaPipelineStages engineLuaPipelineStages() {
         .stages_ = kStages,
         .voxelUpdate_ = IRPrefab::Pipeline::voxelUpdate,
         .worldRender_ = createWorldRender,
+        .unlitWorld_ = IRPrefab::Pipeline::unlitWorld,
         .present_ = IRPrefab::Pipeline::present,
     };
 }
 
 void bindLuaPipelineSuites(LuaScript &script, const LuaPipelineStages &stages) {
     sol::table pipeline = script.lua().create_named_table("IRPipeline");
-    installSuite(pipeline, "voxelUpdate", kVoxelUpdate, stages.stages_, stages.voxelUpdate_);
-    installSuite(pipeline, "worldRender", kWorldRender, stages.stages_, stages.worldRender_);
-    installSuite(pipeline, "present", kPresent, stages.stages_, stages.present_);
+    for (const LuaSuite &suite : kSuites) {
+        installSuite(pipeline, suite, stages);
+    }
 
     pipeline["system"] = [table = stages.stages_](sol::object value) -> lua_Integer {
         const std::string where = "IRPipeline.system";
         const IRSystem::SystemName name = systemNameFromLua(where, value);
+        rejectSuiteStage(where, name);
         const Stage &found = requireStage(where, table, name);
         const IRSystem::SystemId existing = IRSystem::findSystem(name);
         if (existing != IRSystem::kNullSystemId) {
             return static_cast<lua_Integer>(existing);
-        }
-        for (const CreateEdge &edge : kCreateEdges) {
-            if (edge.consumer_ == name &&
-                IRSystem::findSystem(edge.provider_) == IRSystem::kNullSystemId) {
-                throw sol::error{
-                    where + ": create " + systemNameText(edge.provider_) + " before " +
-                    systemNameText(name) + ", which reads its resources"
-                };
-            }
         }
         return static_cast<lua_Integer>(found.create_());
     };
