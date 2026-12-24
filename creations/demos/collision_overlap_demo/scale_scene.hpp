@@ -12,6 +12,7 @@
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -28,7 +29,7 @@
 
 namespace ScaleStress {
 
-enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE, RESPONSE_SLEEP };
+enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE, RESPONSE_SLEEP, RESPONSE_BODIES };
 
 // Which of the scene's chunks run in the slow cadence class.
 enum class SlowChunks {
@@ -181,6 +182,24 @@ inline void joinChunks(const Scene &scene, SlowChunks slowChunks) {
     }
 }
 
+// A body that stops, and is stopped by, every other one in the scene.
+inline IREntity::EntityId spawnContactBody(IRMath::vec3 position, float velocityX) {
+    using namespace IRComponents;
+    using IRMath::vec3;
+    return IREntity::createEntity(
+        C_LocalTransform{position},
+        C_Velocity3D{velocityX, 0.0f, 0.0f},
+        C_ColliderIso3DAABB{vec3(kHalfExtent)},
+        C_CollisionLayer{
+            COLLISION_LAYER_PARTICLE,
+            COLLISION_LAYER_DEFAULT | COLLISION_LAYER_PARTICLE,
+            true
+        },
+        C_CollisionResponse{0.0f, 0.0f, true, kFloorZ},
+        C_BodyContactResponse{}
+    );
+}
+
 inline Scene spawnScene(const SceneSpec &spec) {
     const int chunks = (spec.colliders_ + kLatticePerChunk - 1) / kLatticePerChunk;
     int chunksPerRow = 1;
@@ -208,11 +227,17 @@ inline Scene spawnScene(const SceneSpec &spec) {
             if (scene.movers_ % kTwoContactEvery == 0) {
                 position.y += kTwoContactShiftY;
             }
-            scene.colliders_.push_back(spawnMover(spec.mode_, position, direction));
+            scene.colliders_.push_back(
+                spec.mode_ == Mode::RESPONSE_BODIES
+                    ? spawnContactBody(position, direction * kMoverSpeed)
+                    : spawnMover(spec.mode_, position, direction)
+            );
             ++scene.movers_;
             continue;
         }
-        if (spec.mode_ == Mode::EVENTS_ALL) {
+        if (spec.mode_ == Mode::RESPONSE_BODIES) {
+            scene.colliders_.push_back(spawnContactBody(position, 0.0f));
+        } else if (spec.mode_ == Mode::EVENTS_ALL) {
             scene.colliders_.push_back(
                 spawnNonMover(position, spec.declareStatic_, IRComponents::C_ContactEvent{})
             );

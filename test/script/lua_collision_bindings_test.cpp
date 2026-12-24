@@ -12,6 +12,7 @@
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -33,6 +34,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -371,6 +373,64 @@ TEST_F(LuaCollisionBindingsTest, CallbacksFireOncePerContactAtCadenceFour) {
     IREntity::getComponent<C_WorldTransform>(fast).translation_ = vec3(40.0f, 0.0f, 0.0f);
     tick();
     expectCalls(25, 2, 2);
+}
+
+// Two bodies that respond to each other raise one enter and one exit for the
+// pair, whichever of them listens, and still one when both do.
+TEST_F(LuaCollisionBindingsTest, ResolvedBodyPairEntersAndExitsOnceForAnyListener) {
+    using namespace IRComponents;
+    IRTime::TimeManager timeManager;
+    m_lua.lua().script(R"lua(
+        enters = 0
+        exits = 0
+        IRCollision.onOverlapEnter(PLAYER, ENEMY, function(a, b) enters = enters + 1 end)
+        IRCollision.onOverlapExit(PLAYER, ENEMY, function(a, b) exits = exits + 1 end)
+    )lua");
+    m_system_manager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+         IRSystem::findSystem(IRSystem::COLLISION_NOTE_PLATFORM),
+         IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>(),
+         IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP)}
+    );
+    const auto spawnBody =
+        [](float x, float velocity, std::uint32_t layer, std::uint32_t mask, bool listens) {
+            const EntityId body = IREntity::createEntity(
+                C_LocalTransform{vec3(x, 0, 0)},
+                C_Velocity3D{velocity, 0.0f, 0.0f},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{layer, mask, true},
+                C_CollisionResponse{1.0f, 0.0f, false},
+                C_BodyContactResponse{}
+            );
+            if (listens) {
+                IREntity::setComponent(body, C_ContactEvent{});
+            }
+            return body;
+        };
+    const auto edges = [this]() {
+        return std::pair<int, int>{
+            m_lua.lua()["enters"].get<int>(),
+            m_lua.lua()["exits"].get<int>()
+        };
+    };
+    int rounds = 0;
+    for (const auto &[firstListens, secondListens] :
+         {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}}) {
+        const EntityId first = spawnBody(-2.0f, 6.0f, kPlayer, kEnemy, firstListens);
+        const EntityId second = spawnBody(2.0f, -6.0f, kEnemy, kPlayer, secondListens);
+        for (int i = 0; i < 60; ++i) {
+            tick();
+        }
+        ++rounds;
+        EXPECT_EQ(edges(), (std::pair{rounds, rounds}));
+        IREntity::destroyEntity(first);
+        IREntity::destroyEntity(second);
+        m_entity_manager.destroyMarkedEntities();
+        tick();
+        EXPECT_EQ(edges(), (std::pair{rounds, rounds}));
+    }
 }
 
 // A handler keyed by a layer pair that never overlaps must not fire.

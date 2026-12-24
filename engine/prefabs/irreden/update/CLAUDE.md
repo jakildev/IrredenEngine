@@ -44,6 +44,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   Lua: `C_CollisionResponse.new(r, f, restOnSupport[, floorZ])`, `restSpeed`
   (setter clamps to ≥ 0) and read-only `resting`; restitution and friction
   are constructor-only.
+- `C_BodyContactResponse` — empty tag: two bodies that both carry it, with
+  masks that select each other, stop, push and rest on each other
+  ([design](../../../../docs/design/collision-body-response.md)). Saved; Lua `C_BodyContactResponse.new()`.
 - `C_PrefabParts` — on a schema-v2 composite prefab root: the parsed parts
   manifest plus one slot per part (live entity, band, resident flag) and the
   tier-settle state. Written by `Prefab.spawn` and `PREFAB_LOD_PARTS` only.
@@ -94,7 +97,8 @@ in the `UPDATE` pipeline unless explicitly noted.
   `C_Velocity3D` writer between** — the sweep start is `world − v·dt`.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
-  `g·dt < restSpeed_`. Resolved listener contacts join the next batch without duplication; `contactTolUlps_` (8) only classifies contacts.
+  `g·dt < restSpeed_`. `C_BodyContactResponse` bodies meet once an update, on
+  `BodyContactSolver` (`body_contact_solver.hpp`); `bodyContacts()` counts that work. Resolved listener contacts join the next batch without duplication; `contactTolUlps_` (8) only classifies contacts.
 - `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`

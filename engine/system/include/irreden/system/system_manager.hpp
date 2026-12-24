@@ -241,6 +241,12 @@ class SystemManager {
         return system == m_dispatchingSystem ? m_dispatchingClass : kDefaultCadenceClass;
     }
 
+    /// The last class the running pass of `system` dispatches, for work done
+    /// once after every class; 0 for an unclassed system and outside a dispatch.
+    CadenceClassId lastDispatchClass(SystemId system) const {
+        return system == m_dispatchingSystem ? m_lastDispatchClass : kDefaultCadenceClass;
+    }
+
     template <typename Tag> void addSystemTag(SystemId system) {
         SystemRecord &tagged = record(system);
         tagged.includeArchetype_.insert(IREntity::getComponentType<Tag>());
@@ -719,6 +725,7 @@ class SystemManager {
     PerEventClass<bool> m_classDue{};
     SystemId m_dispatchingSystem = kNullSystemId;
     CadenceClassId m_dispatchingClass = kDefaultCadenceClass;
+    CadenceClassId m_lastDispatchClass = kDefaultCadenceClass;
     // Main-thread scratch for a classed dispatch: each matched node's class,
     // then the nodes ordered by class. A classed system never shares a group.
     std::vector<CadenceClassId> m_nodeClassScratch;

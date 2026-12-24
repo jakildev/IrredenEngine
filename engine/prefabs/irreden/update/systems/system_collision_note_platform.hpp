@@ -12,6 +12,7 @@
 #include <irreden/system/cadence_class_tags.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/collider_index.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collider_mover.hpp>
@@ -119,6 +120,7 @@ struct ColliderState {
     bool awake_ = false;
     bool sleeping_ = false;
     bool body_ = false;
+    bool bodyContact_ = false;
     bool sampled_ = false;
     CadenceClassId class_ = kDefaultCadenceClass;
 };
@@ -431,14 +433,6 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         return (classes & IRPrefab::ColliderIndex::classBit(cls)) != 0u;
     }
 
-    // Whether `a` samples its colliders more often than `b`; classes of one
-    // cadence rank by id.
-    static bool fasterClass(CadenceClassId a, CadenceClassId b) {
-        const std::uint32_t cadenceA = getCadenceClassCadence(a);
-        const std::uint32_t cadenceB = getCadenceClassCadence(b);
-        return cadenceA < cadenceB || (cadenceA == cadenceB && a < b);
-    }
-
     void planPairTests() {
         m_tested_ = index_->freshClasses_ | index_->disabledClasses_;
         m_resolved_ = m_previousFresh_ | index_->disabledClasses_;
@@ -458,7 +452,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                                                         getCadenceClassCadence(self) ==
                                                             getCadenceClassCadence(other));
                 m_pairTests_[self][other] = oneClock ? detail::PairTest::BOTH_SWEPT
-                                            : fasterClass(self, other)
+                                            : IRPrefab::ColliderIndex::fasterClass(self, other)
                                                 ? detail::PairTest::OTHER_HELD
                                                 : detail::PairTest::OTHER_TESTS;
             }
@@ -546,7 +540,9 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             if (!touch.hit_) {
                 continue;
             }
-            if ((other.flags_ & kSleeper) != 0u) {
+            // COLLISION_RESPONSE decides whether one responding body wakes
+            // another: gravity alone presses a body into the one it rests on.
+            if ((other.flags_ & kSleeper) != 0u && !bodiesRespond(self, other)) {
                 IRPrefab::Spatial::ColliderBox start = self.box_;
                 start.min_ -= mover.displacement_;
                 start.max_ -= mover.displacement_;
@@ -772,6 +768,8 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                        nodeHas(node, entities.findComponentType<C_CollisionLayer>()) &&
                        !(state.awake_ && holds(index_->disabledClasses_, state.class_));
         state.body_ = nodeHas(node, entities.findComponentType<C_CollisionResponse>());
+        state.bodyContact_ =
+            state.body_ && nodeHas(node, entities.findComponentType<C_BodyContactResponse>());
         state.sampled_ = nodeHas(node, entities.findComponentType<C_ColliderMover>());
         return state;
     }
@@ -794,6 +792,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             contact.dormant_ = a.sleeping_ || b.sleeping_;
             return contact.dormant_;
         }
+        using IRPrefab::ColliderIndex::fasterClass;
         const CadenceClassId clock = !a.awake_                         ? b.class_
                                      : !b.awake_                       ? a.class_
                                      : fasterClass(a.class_, b.class_) ? a.class_
@@ -801,7 +800,12 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         if (detected && !holds(m_tested_, clock)) {
             contact.detection_ = clock;
         }
-        const detail::ColliderState &body = a.body_ ? a : b;
+        // Bodies that respond to each other are resolved whenever the faster
+        // class of the awake ones is due.
+        const bool respond = a.bodyContact_ && b.bodyContact_;
+        const bool second =
+            respond ? !a.awake_ || (b.awake_ && fasterClass(b.class_, a.class_)) : !a.body_;
+        const detail::ColliderState &body = second ? b : a;
         if (resolved && body.body_ && body.awake_ && !holds(m_resolved_, body.class_)) {
             contact.response_ = body.class_;
         }
