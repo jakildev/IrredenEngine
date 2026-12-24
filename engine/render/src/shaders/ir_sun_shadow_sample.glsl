@@ -1,8 +1,9 @@
 // Repeatedly inlining the analytic intersections into every sun query makes
 // NVIDIA spend tens of seconds linking each receiver variant on a cold cache.
 #ifdef GL_NV_gpu_shader5
-#if defined(IR_SKIP_CARDINAL_SURFACE) && !IR_SKIP_CARDINAL_SURFACE && IR_SHAPE_RECEIVER
-// The sampled shape pass needs more inlining to preserve shading at box edges.
+#if defined(IR_SKIP_CARDINAL_SURFACE) && IR_SHAPE_RECEIVER
+// Both shape sun-shadow passes pick a box face where two planes tie at an edge.
+// Rounding decides the tie, and this driver rounds differently at a lower limit.
 #pragma optionNV(inline 128)
 #else
 #pragma optionNV(inline 64)
