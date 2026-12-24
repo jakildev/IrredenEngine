@@ -1028,8 +1028,7 @@ class DecisionRoundHealth(Env):
             "oldest": "2026-09-09T00:00:00Z",
             "largest_gate": 5,
             "thresholds": {"round_interval_seconds": 10800,
-                           "check_interval_seconds": int(
-                               fleet_health.fleet_decision_round.CHECK_INTERVAL.total_seconds()),
+                           "check_interval_seconds": 7200,
                            "quiet_hours_local": [22, 8]},
         }
         if threshold_since is not None:
