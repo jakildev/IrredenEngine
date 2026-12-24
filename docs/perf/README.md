@@ -24,7 +24,7 @@ profiler, no per-cell stopwatch.
 | `scripts/perf/tests/test_baseline_writer.sh` | Executed control for the `perf-baseline` branch writer and the PR-path reader, driving the shipped workflow step bodies against a local bare origin. Same CI step. |
 | `scripts/perf/check_regression.py`    | CI gate — fingerprint-aware regression check. Same fingerprint → gates; different fingerprint or no baseline → informational. `--baseline-history` gates against the class-matched capture instead of the tip. |
 | `scripts/perf/lua_cpp_parity.py`      | Lua-vs-C++ overhead table from a `--target both` run                               |
-| `scripts/perf/million_controls.py`    | The million control as one interleaved matrix: build tree × stage profiling × pose, through `repeat_profile.py` |
+| `scripts/perf/million_controls.py`    | The million control as one interleaved matrix: build tree × stage profiling and present mode × pose, through `repeat_profile.py` |
 
 All Python scripts are stdlib-only and run from anywhere in the repo. The
 matrix script writes `save_files/perf/<git-sha>[-<label>]/` so multiple
@@ -225,12 +225,13 @@ free feature.
 `scripts/perf/million_controls.py` is the objective's headline fixture as one
 command: 100³ single-voxel entities in a 128³ pool, zoom 4, FULL subdivision,
 frozen wave, at yaw 0°, 45° and a full-turn sweep, with stage profiling on and
-off, in every tree
-named with `--tree`. Cases run interleaved (forward on odd rounds, reverse on
-even) because grouped arms on one host drift by more than the differences
-they test; the summary prints per-round means so the drift stays visible, and
-the run stops if a binary, the shaders, the runtime scripts or the power source
-change under it.
+off, in every tree named with `--tree` (at least one is required). On macOS a
+third arm, `million-profiling-off-blocking.lua`, repeats the profiling-off cases
+under Metal's blocking present. Cases run interleaved (forward on odd rounds,
+reverse on even) because grouped arms on one host drift by more than the
+differences they test; the summary prints per-round means so the drift stays
+visible, and the run stops if a binary, the shaders, the runtime scripts or the
+power source change under it.
 
 ```bash
 cmake --preset macos-release      # once; or linux-release / windows-release
@@ -291,6 +292,7 @@ Relative paths for `--presets` are resolved from the engine root.
 | `zoom16_full_base1.lua` | Extreme zoom / cull-audit at zoom=16 |
 | `million.lua` | The million control: 100³ single-voxel entities, `config.voxel_pool_edge = 128`, zoom=4, full subdivision, base=1, stage profiling on |
 | `million-profiling-off.lua` | The same scene with `profiling_enabled` and `gpu_stage_timing` off — the arm the 60 fps criterion is read from |
+| `million-profiling-off-blocking.lua` | The profiling-off scene with `config.metal_frame_overlap = false`, Metal's blocking present |
 
 A preset may carry a `config` table. `World` overlays its keys on
 `config.lua`'s, and the engine's pre-init pass reads it too, so

@@ -35,7 +35,7 @@ declares native per-field columns in the C++ `ComponentId` space.
 - **Type inference:** integer → `int32`, fractional → `float`, string, bool,
   function. Tags: `int32`, `float`, `bool`, `string`, `table` (opaque
   opt-in), `vec3`, `ivec3`, `vec4` (`quat`/`quaternion` alias it). `count = K`
-  (1..64) makes an EVAL-only `int32`/`float` array. A nested short-form table raises.
+  (1..64) makes an `int32`/`float` array. A nested short-form table raises.
 - A duplicate name raises; a C++-bound one returns its handle unless
   `setCodegenCoexistence(false)`. `IRComponent.list()` lists the Lua-typed rest.
 - Scalar `int32`/`float`/`bool` fields expose `C.fields.<f>.bindingId` for
@@ -65,7 +65,7 @@ call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 | Hand-written `*_lua.hpp` | `LuaCppColumnView` | raise | via `registerComponentAttachFactory` | ✗ |
 
 `removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three.
-`:setField` over codegen'd components needs `mode = "codegen"`.
+`:setField`/`:*Elem` on codegen'd components need `mode = "codegen"`.
 
 ## Lua-defined enums (`IREnum.register`)
 
@@ -78,18 +78,18 @@ at `IREnum.DeviceType`. Invalid/duplicate input raises; a typo reads `nil`
 `irreden_lua_codegen(...)` emits each component and its binding, plus `registerCodegenComponents`, `registerCodegenSystems`, and `kDefaultEcsMode`.
 
 - **Field types:** `int32`, `float`, `bool`, `string`, `vec3`, `ivec3`, `vec4`; others
-  fail codegen. **Field order is alphabetical** (struct and `C.new`).
+  fail codegen. **Field order is alphabetical** (struct and `C.new`, which omits arrays).
 - The registry is `IRScript::CodegenRegistry::<run id>` (default: output
   stem). Qualify when including two runs; override invalid/duplicate ids.
-- A `duplicate symbol` on `C_Foo_declared_by_more_than_one_codegen_run_in_this_binary`: two runs declare `C_Foo`.
+- `C_Foo_declared_by_more_than_one…` at link: rename one.
 
 ### CODEGEN system bodies
 
 A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All else is a build error:
 
 - One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
-- Lua-defined rows, named by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
-  `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, and single-target `local`.
+- Lua-defined rows, by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
+  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, single-target `local`.
 - `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
 - `arch.entityAt(i)` only feeds `IREntity.deferredSetComponent(e, C, { f = expr }?)` and
   `deferredRemoveComponent(e, C)`; this run declares `C`.

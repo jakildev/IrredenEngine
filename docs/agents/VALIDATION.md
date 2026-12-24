@@ -13,7 +13,7 @@ page; PR evidence records each run. A criterion without one is not done.
 | Fleet tool tests | fleet scripts/workflows | focused: `bash scripts/fleet/tests/run_all.sh --only <substring>`; long: `fleet-jobs start fleet-tests [--only <substring>]`, then terminal [wait](FLEET-RUNTIME.md#long-running-jobs) | fleet-tests.yml |
 | Positive control | a new fleet suite fails before its fix; paste the count that fails only at the ref | `fleet-positive-control <test-file> <pre-fix-ref>` | authoring-time |
 | Fleet-test subjects | every out-of-tree file a fleet suite tests is registered in `OUT_OF_TREE_SUBJECTS` and both `fleet-tests.yml` `paths:` blocks | `python3 scripts/fleet/fleet_test_subjects.py` | fleet-tests.yml |
-| Header conventions | header-global and function-local-static bans, non-inline namespace-scope `const std::` containers, anonymous and `*Detail` namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers, save-inventory completeness and consumer census, every tracked `test/**/*.cpp` listed in `IrredenEngineTest`, no fully commented-out source file (shrink-only `cmake/commented_file_baseline.txt`), no new cross-domain prefab include from `prefabs/irreden/common/` (shrink-only `cmake/common_cross_domain_include_baseline.txt`), file-scope `using IR...` ratchet | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |
+| Header conventions | header-global and function-local-static bans, non-inline namespace-scope `const std::` containers, anonymous and `*Detail` namespaces, Metal/GLSL registries, resolved `<irreden/...>` includes, standalone prefab headers, save-inventory completeness and consumer census, every tracked `test/**/*.cpp` listed in `IrredenEngineTest`, no fully commented-out source file (shrink-only baseline in `cmake/`), no new cross-domain prefab include from `prefabs/irreden/common/` (shrink-only baseline in `cmake/`), file-scope `using IR...` ratchet | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_header_checks_standalone.cmake`; `fleet-build --target prefab-header-compile` | header-checks.yml; engine-tests.yml |
 | Include layering | module edges, orphan engine headers, private includes | `python3 scripts/lint_include_layering.py [--against <ref>]` | include-layering.yml |
 | Python lint | ruff rules over `scripts/` | `ruff check scripts/` | python-lint.yml |
 | C++ portability | no gcc-13-only C++ feature (matrix §4a) | `python3 scripts/lint_cpp_portability.py [--against <ref>]` | cpp-portability.yml |
@@ -29,11 +29,11 @@ page; PR evidence records each run. A criterion without one is not done.
 | Plan lint | `## Plan` structure + static acceptance checks | `fleet-plan-lint <issue> [--repo game]` | planner-time |
 | Tick singletons | no prefab system `tick`/`endTick` gains a singleton-accessor call | `python3 scripts/fleet/lint_tick_singletons.py`; suite `--only tick_singletons` | header-checks.yml on PRs |
 | Ratchet baselines | ordinary PRs do not edit debt; stale entries pass; regressions fail; the master-side step alone lowers registered files | `python3 scripts/check_ratchet_baseline_edits.py --base <ref>`; each ratchet flat | `baseline-edits` status plus ratchet-tree.yml |
-| All-checks status | one `all-checks` commit status per pull request head: `failure` when any other check failed, `pending` while one runs or an always-run workflow has not reported, `success` otherwise; path-filtered workflows that never started are not counted; advisory, not a required context | `python3 scripts/fleet/fleet_checks_aggregate.py --repo <owner/name> --sha <head>` (posts the status; needs `gh` auth) | all-checks.yml on every workflow completion; fleet-tests.yml tests the helper |
+| All-checks status | one `all-checks` commit status per PR head: `failure` if any other check failed, `pending` while one runs or an always-run workflow has not reported, else `success`; path-filtered workflows that never started do not count; advisory, not required | `python3 scripts/fleet/fleet_checks_aggregate.py --repo <owner/name> --sha <head>` (posts the status; needs `gh` auth) | all-checks.yml on every workflow completion; fleet-tests.yml tests the helper |
 | PR-body acceptance lint | each closing issue's criteria have evidence rows before publication | `fleet-pr-body-lint <issue> --body-file .pr-body.md [--repo game]` | fleet-tests.yml |
-| PR closes lint | every issue the merge would close (title, every commit message raw, body code-stripped) is declared on a body link line | `fleet-pr-closes-lint --base <branch> --title <t> --body-file .pr-body.md [--repo game]`, or `--pr <N>`; 0 clean, 1 undeclared, 2 unreadable / zero commits | pr-closes-lint.yml on every push and title/body edit — a required check (`closes-lint`): red is a needs-fix per REVIEWER-PROTOCOL.md |
-| Open-PR overlap | trial merges classify ancestry, inherited base conflicts, unsequenced overlap, stale stack bases and issue-blocked competitors | `fleet-pr-overlap --base <branch> [--repo game]` — quote its rows and `VERDICT:` line; 0 clean, 1 overlap or sequenced, 3 block, 2 could not grade | fleet-tests.yml |
-| Role/skill contract | every role or skill wrapper answers its shared flow's delta keys, with non-empty role and skill lanes | `fleet-validate-roles --strict --repo-root <engine-root>` | `test_fleet_validate_roles.py` via fleet-tests.yml |
+| PR closes lint | every issue the merge would close (title, every commit message raw, body code-stripped) is declared on a body link line | `fleet-pr-closes-lint --base <branch> --title <t> --body-file .pr-body.md [--repo game]`, or `--pr <N>`; 0 clean, 1 undeclared, 2 unreadable / zero commits | required pr-closes-lint.yml (`closes-lint`) on every push and title/body edit; red is a needs-fix per REVIEWER-PROTOCOL.md |
+| Open-PR overlap | trial merges classify ancestry, inherited base conflicts, unsequenced overlap, stale stack bases and issue-blocked competitors | `fleet-pr-overlap --base <branch> [--repo game]` — quote its rows and `VERDICT:` line; 0 clean, 1 overlap or sequenced, 3 block, 2 ungraded | fleet-tests.yml |
+| Role/skill contract | every role or skill wrapper answers its shared flow's delta keys, with non-empty role and skill lanes | `fleet-validate-roles --strict --repo-root <engine-root>` | fleet-tests.yml |
 | Label state machine | a label transition is a declared edge | `fleet-transition <edge> <N>` | fleet-tests.yml |
 | macOS Dock smoke | unattended launches never become Dock apps | `python3 scripts/macos_dock_smoke.py`; needs a macOS GUI session | host-only |
 | Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
@@ -42,8 +42,7 @@ page; PR evidence records each run. A criterion without one is not done.
 ## Area pages
 
 Every other validator is on its area's page beside this file. Open a page
-when the change touches its area, or an issue or plan cites a validator on its
-line.
+when the change touches its area or a citation names a validator on its line.
 
 | Page | Read when the change touches | Validators |
 |---|---|---|
@@ -55,8 +54,8 @@ line.
 
 When citing a validator:
 
-- Use its first-column name and the reading proving it fired (for example,
-  "`cull-verify` reports 12/12 PASS"), never "nothing broke".
+- Use its first-column name and the reading proving it fired ("`cull-verify`
+  reports 12/12 PASS"), never "nothing broke".
 - Name the host for host-only validators and in the PR evidence.
 - Run validators with no CI at authoring time and record their output; the
   reviewer re-runs them.
@@ -67,9 +66,9 @@ When citing a validator:
 
 ## Harness dependency contract
 
-The `scripts/` render harness is stdlib-only, with one Pillow exception tier;
-shader contract suites also need `c++`. Before adding an import or manifest
-metric, read [the contract](VALIDATION-RENDER.md#harness-dependency-contract).
+The `scripts/` render harness is stdlib-only, with one Pillow tier; shader
+contract suites also need `c++`. Before adding an import or manifest metric,
+read [the contract](VALIDATION-RENDER.md#harness-dependency-contract).
 
 ## Default-off features need a positive enabled-path test
 

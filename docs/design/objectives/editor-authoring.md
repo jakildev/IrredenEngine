@@ -53,65 +53,48 @@ objective-linked decomposition. Adopting dear-imgui — the trixel-rendered UI
 is the standing bet.
 
 ## Current state
-The editor builds clean on macOS/Metal and runs green headless through the
-GUI-test harness: the standing shot table holds 22 assertions over 21 shots
-(including the load-bearing `PICKS_VOXEL` over the real picking/ray path)
-and passes `--gui-layout-check` (PR #4640); `--gui-session` names 30
-scripted sessions (`drag_probe` through `composite_proof`, plus
-`undo_history` from PR #4689), the fixture module registers eight more
-(`creations/editors/voxel_editor/test/module/init.lua`), and `composite_proof` alone evaluates 79
-assertions. Every authoring feature since the entity creator landed with its
-own session (`voxel_editor/CLAUDE.md` §Validators). Editor scenes have a
-committed render-verify reference set
-(`creations/editors/voxel_editor/test/references/macos-debug/`, the
-`mode_preview_grid` / `mode_preview_revox` pair from
-`--gui-session mode_preview_shots`), so Done-means row 4 verifies.
-Phase 1 static authoring (#604) shipped; the `.vxs` v1 save format with JSON
-sidecar has asset tests. The #766 proof landed (PRs #2472, #2558, #2577,
-#2593, #3151): ant (20³), mushroom, rock, bird (two frames) and tree authored
-end to end through scripted GUI sessions (`scripts/author-entity.py`),
-committed under `assets/voxel/entities/` with sidecars, and played back by
-`IRShapeDebug --load-vxs`. The Phase-0 mechanism probes ran and the gate
-passed (`editor-authoring-friction.md` §"Phase 0 mechanism probe").
+Checked against master `f980aa72e` on 2026-12-23 from the tree and merged
+records; no GUI session was run for this update. Rows 1–5 verify as recorded;
+rows 6–10 are open.
 
-Row 3 is closed: the debug-overlay `worldToScreen` delegates to
-`worldPos3DToMouseScreenPx`, the picking chain's inverse, which is the single
-owner of the world-to-window-pixel projection and agrees with
-`GuiInputEvent.screenPx_`. The uncalled `screenToWorld` inverse, which
-projected through the viewport centre alone, is removed.
+Validators (`docs/design/editor-validation.md` owns the list): `--gui-session`
+names 55 scripted sessions (`drag_probe` through `composite_proof`,
+`creations/editors/voxel_editor/sessions.hpp`), the fixture module registers
+20 more (`creations/editors/voxel_editor/test/module/init.lua`), and the
+committed render-verify set is the `mode_preview_grid` / `mode_preview_revox`
+pair (`creations/editors/voxel_editor/test/references/macos-debug/`). PR #6156
+moved the session checks out of `main.cpp` (13,086 → 9,611 lines); the file is
+still over the 2,000-line budget that epic #6266 enforces under
+one-home-per-concept.
 
-The entity-creator epic (#3974) closed on 2026-10-13 and its audit list is
-drained: remove part (#4181), PARTS list scroll (#4222), linear array offset
-(#4221), CENTER-anchored parts (#4245), gizmo drawn in front of its part
-(#4348), per-axis rotate rings (#4410), the fill ghost (#4418), module-safe
-`Session::Builder` operations with Lua bindings (#4250, #4353, #4376, #4379
-RADIUS, #4406 named list scroll), the bake-radius model (#4396, PR #4401),
-the panel overlap (#4220, PR #4487), the gizmo-owns-paint-pixels call
-resolved by the owner's decision that handles take clicks only in a G
-transform mode (#4420, PR #4492; now `voxel_editor/CLAUDE.md` §Picking
-contract), and the COPY YAW binding (#4402, PR #4694). Two master breaks
-were fixed forward (#4467 by PR #4468, #4642 by PR #4687). Open: #4753
-makes the module paths `author-entity.py` writes into
-`composite_proof/author.json` portable. Every change since the owner's
-2026-09-30 review has been validated by scripted sessions only; no hands-on
-pass has landed. The friction report now also records recipe-handle work in
-Part 4. Scripted feature proofs remain useful regression evidence, but the
-2026-11-01 authoring rework adds task-based evaluation as an agent responsibility;
-the owner's next hands-on pass is no longer the prerequisite for finding ordinary
-workflow blockers.
+Rows 1–5: the five #766 entities (ant, bird in two frames, rock, mushroom,
+tree) and `composite_proof` are committed under `assets/voxel/entities/`, and
+`IRShapeDebug --load-vxs` / `--load-prefab` play them back. The debug-overlay
+`worldToScreen` delegates to `worldPos3DToMouseScreenPx` (PR #4791). The
+module paths `author-entity.py` writes are portable (#4753, PR #4789). The
+entity-creator epic (#3974) closed on 2026-10-13.
 
-The entity creator (#3974) landed its reference proof: the `composite_proof`
-session authors nine parts (a stem and a frame from the fixture module's
-recipes, a baked blob, and six arrayed copies of the frame) with per-part LOD
-bands and the engine's `C_AutoSpin` on the frames. `scripts/author-entity.py
---prefab composite_proof` commits the manifest and parts under
-`assets/voxel/entities/composite_proof/`, and `IRShapeDebug --load-prefab`
-spawns it for the `composite_proof_z1` / `_z4` / `_z16` references. What
-the authoring surfaced is `editor-authoring-friction.md` Part 3.
+Rows 6–10, the 2026-11-01 authoring rework: the features landed with scripted
+sessions. Blank-document sculpting with hover previews and continuous strokes,
+hierarchy and transactional saves (PR #4868); a transformed part sculpted in
+an isolated local canvas (PR #4869); named documents and save checkpoints (PR
+#4872); assembly motion preview that leaves authored poses unchanged (PR
+#4876); aligned placement and construction grids (PR #4882); fill, colour
+picking and dimensioned shapes on a sized work plane (PRs #4895, #4896); saved
+dock layouts, the actions window and persistent keymaps (PRs #4903, #4908);
+upright orbit, cursor-anchored zoom and shape erasing (PRs #4940, #4944). The
+sessions `sculpt_workflow`, `sculpt_single_save`, `hierarchy_workflow`,
+`local_canvas`, `document_workflow`, `motion_preview`, `undo_history`,
+`actions_workflow`, `spatial_navigation` and `shapes_workflow` are in the
+session table. PRs #4868, #4869, #4872 and #4876 each state that their
+scripted evidence is not a source-blind usability pass, and no task-based
+usability trace (row 10) is committed or attached to a merged PR. Rows 6–9
+therefore have regression evidence only, and stay open with row 10.
 
-The owner reviewed the friction report on 2026-09-30. Its picking limits are
-routed to #3982 as a fix rather than held as a blocker; #3974 is the
-objective-linked decomposition for the entity creator.
+Since the rework: native text and panels fitted to its metrics (PRs #5933,
+#6033), one consolidated editor state (PR #5544), the pipeline suites adopted
+(PR #6067), and gizmo fixes (PRs #5992, #5995). Open: #6249, a gizmo press
+lost on OpenGL in `part_gizmo_reach`.
 
 ## Progress ledger
 | Date | Epic / issue | Delta |
@@ -130,3 +113,5 @@ objective-linked decomposition for the entity creator.
 | 2026-10-27 | sweep | re-verified against master `ee85797c0`; audit list drained; row 3 reframed (`worldToScreen` is a dead helper); no Part 4 yet |
 | 2026-10-29 | #4767 / PR #4791 | debug-overlay `worldToScreen` delegates to `worldPos3DToMouseScreenPx`; dead `screenToWorld` removed; Done-means row 3 verifies |
 | 2026-11-01 | owner-directed authoring rework | Added blank-document sculpting, trustworthy editing/persistence, local-part hierarchy, safe motion preview, and task-based usability criteria; existing feature proofs remain complete, the expanded outcome remains open |
+| 2026-11-11 | PRs #4868, #4869, #4872, #4876, #4882, #4895, #4896, #4903, #4908, #4940, #4944 | authoring rework features landed between 2026-11-03 and 2026-11-11 with scripted sessions: blank-document sculpting, hierarchy and transactional saves, local-canvas part sculpting, named documents and checkpoints, motion preview, work-plane shapes, actions and keymaps, spatial navigation. Rows 6–10 stay open: no task-based usability evidence |
+| 2026-12-23 | sweep | re-verified against master `f980aa72e`: 55 named sessions, 20 fixture-module sessions; module paths portable (#4753, PR #4789, 2026-10-30); `main.cpp` 13,086 → 9,611 lines (PR #6156); rows 1–5 stay ticked, rows 6–10 open |
