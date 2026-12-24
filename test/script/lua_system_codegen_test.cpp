@@ -514,6 +514,26 @@ TEST(LuaSystemCodegenLoopError, LoopVariableMisuse) {
     expectRowBodyRejected("for i = 0, 3 do\nend", 7, "shadows the row loop variable");
 }
 
+// Lua reads 42 in the loop; a generated bound of the same name would read 0.
+TEST(LuaSystemCodegenLoopError, NameReservedForGeneratedCode) {
+    const auto message = [](const std::string &name) {
+        return "`" + name + "`: names starting with `_ir_` are reserved";
+    };
+    expectRowBodyRejected(
+        "local _ir_hi_k = 42\nfor k = 0, 0 do\n"
+        "arch.LoopReject:setField(i, 'n', _ir_hi_k)\nend",
+        7,
+        message("_ir_hi_k")
+    );
+    expectRowBodyRejected("for k = 0, 0 do\nlocal _ir_hi_k = 42\nend", 8, message("_ir_hi_k"));
+    expectRowBodyRejected("for _ir_k = 0, 3 do\nend", 7, message("_ir_k"));
+    expectRowBodyRejected(
+        "if s.n > 3 then\nlocal _ir_row_LoopReject = 1\nend",
+        8,
+        message("_ir_row_LoopReject")
+    );
+}
+
 TEST(LuaSystemCodegenLoopError, UnboundedLoopsPointAtTheBoundedFor) {
     const std::string hint = "use a bounded nested `for k = 0, math.min(n, 63) do` with `break`";
     expectRowBodyRejected("while s.n > 3 do\nend", 7, hint);

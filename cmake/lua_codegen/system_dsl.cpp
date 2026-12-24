@@ -313,6 +313,9 @@ std::vector<Token> tokenize(
     return tokens;
 }
 
+// Every identifier the emitter synthesizes into a tick body starts with this.
+constexpr const char *kGeneratedNamePrefix = "_ir_";
+
 // ---- Static loop bounds ----------------------------------------------------
 
 // Largest trip count a nested counted loop may prove. Bounds the work one row
@@ -416,10 +419,22 @@ struct Parser {
         }
     }
 
+    // A name the body introduces. Body names are emitted verbatim, so one that
+    // matched a generated name would silently capture it, or be captured.
+    const Token &expectDeclaredName(const char *what) {
+        const Token &name = expect(TokenKind::NAME, what);
+        if (name.text_.rfind(kGeneratedNamePrefix, 0) == 0) {
+            fail(file_, name.line_,
+                 "`" + name.text_ + "`: names starting with `" + kGeneratedNamePrefix +
+                     "` are reserved for generated code in CODEGEN bodies; rename it");
+        }
+        return name;
+    }
+
     StmtPtr parseLocal() {
         const int line = cur().line_;
         expect(TokenKind::KW_LOCAL, "'local'");
-        const Token &name = expect(TokenKind::NAME, "local variable name");
+        const Token &name = expectDeclaredName("local variable name");
         if (consumeIf(TokenKind::COMMA)) {
             fail(file_, line,
                  "multiple-target `local a, b = ...` is not supported in CODEGEN bodies");
@@ -470,7 +485,7 @@ struct Parser {
     StmtPtr parseFor() {
         const int line = cur().line_;
         expect(TokenKind::KW_FOR, "'for'");
-        const Token &name = expect(TokenKind::NAME, "for-loop variable name");
+        const Token &name = expectDeclaredName("for-loop variable name");
         if (check(TokenKind::COMMA) || check(TokenKind::KW_IN)) {
             fail(file_, line,
                  "only the canonical `for i = lo, hi do` form is supported in CODEGEN bodies "
