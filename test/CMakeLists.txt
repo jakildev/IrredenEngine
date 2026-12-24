@@ -503,6 +503,11 @@ irreden_lua_codegen(IrredenEngineTest
     DEFAULT_MODE CODEGEN
 )
 
+# The test also loads this fixture at runtime under EVAL, to compare modes.
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_SYSTEM_CODEGEN_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_system_codegen_fixtures.lua"
+)
+
 # LodTierLua's CODEGEN fixture: a system reading the active LOD tier through
 # the `IRRender.getActiveLodTier()` intrinsic. Pinned to CODEGEN like the
 # fixture above so the case exercises the lowered C++ read, never EVAL.

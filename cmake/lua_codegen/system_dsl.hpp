@@ -8,10 +8,10 @@
 // a `template <> struct System<NAME>`-shaped C++ specialisation.
 //
 // The DSL subset is intentionally narrow: canonical
-// `for i = 0, arch.length - 1 do` loop, column ops on Lua-defined
-// components, math + comparisons + branches, locals, and a whitelisted
-// intrinsic registry. Anything else is a build-time error pointing at
-// file/line/feature.
+// `for i = 0, arch.length - 1 do` loop, statically bounded nested loops with
+// `break`, column ops on Lua-defined components, math + comparisons +
+// branches, locals, and a whitelisted intrinsic registry. Anything else is a
+// build-time error pointing at file/line/feature.
 
 #pragma once
 
@@ -168,7 +168,8 @@ enum class StmtKind {
     LOCAL_DECL,         // local x = expr
     ASSIGN,             // x = expr,  obj.field = expr,  arch.Comp:setAt(i, val), arch.Comp:setField(i, "f", val)
     IF,                 // if .. then .. (elseif .. then ..)* (else ..)? end
-    FOR_NUMERIC,        // for i = lo, hi do ... end
+    FOR_NUMERIC,        // for i = lo, hi do ... end   (nested: lo and hi prove a bounded trip count)
+    BREAK,              // break   (nested FOR_NUMERIC only; exits the innermost)
     EXPR_STMT,          // standalone call, e.g. doSomething()  — rare in DSL but kept for completeness
     RETURN,             // return [expr]   (allowed only at body's end; v1 forbids inside loops)
 };

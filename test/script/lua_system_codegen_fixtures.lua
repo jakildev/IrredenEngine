@@ -194,6 +194,94 @@ IRSystem.registerSystem({
     end,
 })
 
+-- The back-edge body with a `break` between the read of `a` and the write to
+-- its column.
+IRSystem.registerSystem({
+    name = 'CodegenBreakBackEdge',
+    components = { 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local a = arch.CodegenSysPos:at(i)
+            for j = 0, 9 do
+                local tmp = a.x
+                if j >= 3 then break end
+                arch.CodegenSysPos:setField(i, 'x', tmp + 1.0)
+            end
+        end
+    end,
+})
+
+-- `a` is read only after the loop, which writes its column and leaves early.
+IRSystem.registerSystem({
+    name = 'CodegenBreakExitEdge',
+    components = { 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local a = arch.CodegenSysPos:at(i)
+            for j = 0, 9 do
+                arch.CodegenSysPos:setField(i, 'x', 5.0 + j)
+                if j >= 1 then break end
+            end
+            arch.CodegenSysPos:setField(i, 'y', a.x)
+        end
+    end,
+})
+
+IRComponent.register('CodegenSysScan', {
+    count = 0,
+    limit = { type = 'float', default = 0 },
+    step = { type = 'float', default = 0 },
+    total = { type = 'float', default = 0 },
+    trips = 0,
+})
+
+-- Accumulates until the running total reaches `limit` or the row's own count,
+-- capped at 16, runs out. The global holds the SystemId when the runtime loads
+-- this file under EVAL.
+CodegenBoundedBreakEvalId = IRSystem.registerSystem({
+    name = 'CodegenBoundedBreak',
+    components = { 'CodegenSysScan' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local s = arch.CodegenSysScan:at(i)
+            local n = s.count
+            local total = 0.0
+            local trips = 0
+            for k = 0, math.min(n - 1, 15) do
+                total = total + s.step * (k + 1)
+                trips = trips + 1
+                if total >= s.limit then break end
+            end
+            arch.CodegenSysScan:setAt(i,
+                CodegenSysScan.new(s.count, s.limit, s.step, total, trips))
+        end
+    end,
+})
+
+-- `break` leaves only the innermost loop, a negative literal is a valid lower
+-- bound, and the upper bound is read once: growing `n` in the body does not
+-- extend the loop.
+CodegenNestedBreakEvalId = IRSystem.registerSystem({
+    name = 'CodegenNestedBreak',
+    components = { 'CodegenSysScan' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local s = arch.CodegenSysScan:at(i)
+            local n = s.count
+            local trips = 0
+            for j = -1, math.min(n, 15) do
+                n = n + 1
+                for k = 0, 7 do
+                    if k > j then break end
+                    trips = trips + 1
+                end
+            end
+            arch.CodegenSysScan:setAt(i,
+                CodegenSysScan.new(s.count, s.limit, s.step, s.total, trips))
+        end
+    end,
+})
+
 -- Whitelisted side-effecting engine binding in a CODEGEN tick body.
 -- `IRRender.setSunIntensity(x)` is a void render-glue setter — allowed as a
 -- bare statement (NOT inside an expression) and lowered to the C++ free

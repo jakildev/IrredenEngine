@@ -79,31 +79,31 @@ at `IREnum.DeviceType`. Invalid/duplicate input raises; a typo reads `nil`
 `irreden_lua_codegen(...)` emits each component and its binding, plus `registerCodegenComponents`, `registerCodegenSystems`, and `kDefaultEcsMode`.
 
 - **Field types:** `int32`, `float`, `bool`, `string`, `vec3`, `ivec3`, `vec4`; others
-  are codegen-time errors. **Field order is alphabetical** (struct and `C.new`).
-- The registry is `IRScript::CodegenRegistry::<run id>` (the output stem by
-  default). Qualify when including two runs; override invalid/duplicate ids.
+  fail codegen. **Field order is alphabetical** (struct and `C.new`).
+- The registry is `IRScript::CodegenRegistry::<run id>` (default: output
+  stem). Qualify when including two runs; override invalid/duplicate ids.
 - A `duplicate symbol` on `C_Foo_declared_by_more_than_one_codegen_run_in_this_binary`
-  means two runs declare `C_Foo`. Headers may be included from any number of TUs.
+  means two runs declare `C_Foo`. Many TUs may include a header.
 
 ### CODEGEN system bodies
 
-`IRSystem.registerSystem` in a codegen source lowers to a typed per-row lambda. Anything outside this DSL is a file:line build error:
+A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All else is a file:line build error:
 
-- One top-level `for i = 0, arch.length - 1 do ... end`; no other loop or jump.
+- One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
 - `:at`/`:setAt`/`:getField`/`:setField` (literal names) on Lua-defined
   components of the same run; `C.new(...)`; arithmetic except `^`;
   comparisons; `and`/`or`/`not`; `if`; single-target `local`.
 - `kIntrinsicRegistry` (`cmake/lua_codegen/system_dsl.cpp`) intrinsics:
-  value-returning (`math.*`, `IRRender.getActiveLodTier`) inside expressions only;
-  `isStatement_` setters (`IRRender.setSunIntensity`) as statements only.
+  value-returning (`math.*`, `IRRender.getActiveLodTier`) in expressions;
+  `isStatement_` setters (`IRRender.setSunIntensity`) as statements.
 - No C++-bound component types, upvalues, metatables, dynamic dispatch,
   `require`, varargs, `nil`, `..`/`string.format`; use `mode = "eval"`.
 
 ### Per-system mode override + CODEGEN/EVAL coexistence
 
 `mode = "eval"`/`"codegen"` overrides the default; other values raise. Build default: `DEFAULT_MODE`, else `-DIR_LUA_ECS_DEFAULT_MODE` (`CODEGEN`). Runtime
-default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in order — `bindLuaDrivenEcs()`, `registerCodegenComponents(lua)`,
-`setEcsDefaultMode(kDefaultEcsMode)`, `registerCodegenSystems()`, then `scriptFile` — so codegen systems are not registered twice.
+default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in order: `bindLuaDrivenEcs()`, `registerCodegenComponents(lua)`,
+`setEcsDefaultMode(kDefaultEcsMode)`, `registerCodegenSystems()`, then `scriptFile` — or codegen systems register twice.
 
 ## Lua-defined systems (`IRSystem.registerSystem`)
 

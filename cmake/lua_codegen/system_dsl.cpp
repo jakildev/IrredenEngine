@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
+#include <limits>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -310,6 +313,27 @@ std::vector<Token> tokenize(
     return tokens;
 }
 
+// ---- Static loop bounds ----------------------------------------------------
+
+// Largest trip count a nested counted loop may prove. Bounds the work one row
+// can do, so a tick body always terminates in a predictable time.
+constexpr std::int64_t kMaxNestedLoopTrips = 1024;
+
+// Value of an integer literal or its negation, else nullopt.
+std::optional<std::int64_t> integerLiteralValue(const Expr &e) {
+    if (e.kind_ == ExprKind::NUMBER_LITERAL && e.isInt_) return e.intValue_;
+    if (e.kind_ == ExprKind::UNARY_OP && e.unOp_ == UnOp::NEG &&
+        e.lhs_->kind_ == ExprKind::NUMBER_LITERAL && e.lhs_->isInt_) {
+        return -e.lhs_->intValue_;
+    }
+    return std::nullopt;
+}
+
+bool isMathMinCall(const Expr &e) {
+    return e.kind_ == ExprKind::INTRINSIC_CALL && e.intrinsicNamespace_ == "math" &&
+           e.intrinsicName_ == "min" && e.args_.size() == 2;
+}
+
 // ---- Parser ----------------------------------------------------------------
 //
 // Recursive-descent. Expression operator precedence is handled by precedence
@@ -321,6 +345,8 @@ struct Parser {
     const std::vector<Token> &tokens_;
     const std::string &file_;
     size_t pos_ = 0;
+    // Number of `for` bodies enclosing the cursor. 1 is the canonical row loop.
+    int forDepth_ = 0;
 
     Parser(const std::vector<Token> &tokens, const std::string &file)
         : tokens_(tokens), file_(file) {}
@@ -371,12 +397,14 @@ struct Parser {
             case TokenKind::KW_RETURN:   return parseReturn();
             case TokenKind::KW_WHILE:
                 fail(file_, t.line_,
-                     "`while` loops are not supported in CODEGEN bodies (file a follow-up if a real demo needs them; "
-                     "or mark the system mode='eval')");
+                     "`while` loops are not supported in CODEGEN bodies (use a bounded nested "
+                     "`for k = 0, math.min(n, 63) do` with `break`, or mark the system mode='eval')");
             case TokenKind::KW_REPEAT:
-                fail(file_, t.line_, "`repeat`/`until` loops are not supported in CODEGEN bodies");
+                fail(file_, t.line_,
+                     "`repeat`/`until` loops are not supported in CODEGEN bodies (use a bounded nested "
+                     "`for k = 0, math.min(n, 63) do` with `break`, or mark the system mode='eval')");
             case TokenKind::KW_BREAK:
-                fail(file_, t.line_, "`break` is not supported in CODEGEN bodies");
+                return parseBreak();
             case TokenKind::KW_GOTO:
                 fail(file_, t.line_, "`goto` is not supported in CODEGEN bodies");
             case TokenKind::KW_FUNCTION:
@@ -457,8 +485,11 @@ struct Parser {
                  "for-loop step is not supported in CODEGEN bodies "
                  "(canonical form is `for i = 0, arch.length - 1 do`)");
         }
+        if (forDepth_ > 0) requireStaticTripCount(*lo, *hi, line);
         expect(TokenKind::KW_DO, "'do' after for bounds");
+        ++forDepth_;
         auto body = parseBlockUntilAny({TokenKind::KW_END});
+        --forDepth_;
         expect(TokenKind::KW_END, "'end' to close 'for'");
 
         auto stmt = std::make_unique<Stmt>();
@@ -468,6 +499,45 @@ struct Parser {
         stmt->forLo_ = std::move(lo);
         stmt->forHi_ = std::move(hi);
         stmt->forBody_ = std::move(body);
+        return stmt;
+    }
+
+    // Rejects a nested loop whose trip count is not provable from its literals.
+    void requireStaticTripCount(const Expr &lo, const Expr &hi, int line) const {
+        const auto first = integerLiteralValue(lo);
+        const auto last = integerLiteralValue(isMathMinCall(hi) ? *hi.args_[1] : hi);
+        if (!first || !last) {
+            fail(file_, line,
+                 "a nested `for` in a CODEGEN body needs a static bound: an integer-literal lower "
+                 "bound, and an upper bound that is an integer literal or "
+                 "`math.min(<int expr>, <integer literal>)`");
+        }
+        // The int32 maximum itself is excluded: `v <= max` never turns false.
+        constexpr std::int64_t kLimit = std::numeric_limits<std::int32_t>::max();
+        const auto fitsLoopVar = [](std::int64_t v) { return v > -kLimit && v < kLimit; };
+        if (!fitsLoopVar(*first) || !fitsLoopVar(*last)) {
+            fail(file_, line, "nested `for` bounds in a CODEGEN body must fit in int32");
+        }
+        const std::int64_t trips = *last - *first + 1;
+        if (trips > kMaxNestedLoopTrips) {
+            fail(file_, line,
+                 "a nested `for` in a CODEGEN body may run at most " +
+                     std::to_string(kMaxNestedLoopTrips) + " trips; this one allows " +
+                     std::to_string(trips));
+        }
+    }
+
+    StmtPtr parseBreak() {
+        const int line = cur().line_;
+        expect(TokenKind::KW_BREAK, "'break'");
+        if (forDepth_ < 2) {
+            fail(file_, line,
+                 "`break` in a CODEGEN body is only valid inside a nested `for`; the row loop "
+                 "visits every row (guard the row with `if` instead)");
+        }
+        auto stmt = std::make_unique<Stmt>();
+        stmt->kind_ = StmtKind::BREAK;
+        stmt->line_ = line;
         return stmt;
     }
 
@@ -893,6 +963,7 @@ enum class ExprType {
 struct Symbol {
     ExprType type_ = ExprType::UNKNOWN;
     std::string componentName_;   // when type_ == COMPONENT
+    bool isLoopVar_ = false;      // a nested `for`'s counter; not assignable
 };
 
 ExprType fieldTypeToExprType(FieldType t) {
@@ -995,7 +1066,8 @@ bool blockWritesComponent(const std::vector<StmtPtr> &stmts, const std::string &
 // `cWritten` OR-ed with whether its body writes `comp`, so a write-then-read
 // across the loop back-edge is caught; the enclosing loop needs no such
 // treatment because the binding's decl re-runs (refreshing a copy) at the
-// top of every iteration.
+// top of every iteration. A `break` edge lands after the loop, where
+// `cWritten` already covers every write in the loop body, so it adds no case.
 void analyzeForward(const std::vector<StmtPtr> &stmts, std::size_t startIdx,
                     const std::string &name, const std::string &comp,
                     bool cWritten, bool &unsafe) {
@@ -1050,6 +1122,8 @@ void analyzeForward(const std::vector<StmtPtr> &stmts, std::size_t startIdx,
             case StmtKind::EXPR_STMT:
                 if (s.exprStmt_ && exprReadsName(*s.exprStmt_, name) && cWritten)
                     unsafe = true;
+                break;
+            case StmtKind::BREAK:
                 break;
         }
     }
@@ -1471,6 +1545,24 @@ struct Emitter {
         return ExprType::UNKNOWN;
     }
 
+    // Emit a nested loop's upper bound: a literal, or `math.min(expr, literal)`
+    // whose first argument must be an integer (a float bound would be truncated).
+    void emitLoopUpperBound(const Expr &hi, int line) {
+        if (!isMathMinCall(hi)) {
+            emitExpr(hi);
+            return;
+        }
+        out_ << resolveIntrinsic(hi).cppExpression_ << "(";
+        if (emitExpr(*hi.args_[0]) != ExprType::INT32) {
+            fail(file_, line,
+                 "the first argument of a nested `for`'s `math.min(...)` bound must be an int32 "
+                 "expression in CODEGEN bodies");
+        }
+        out_ << ", ";
+        emitExpr(*hi.args_[1]);
+        out_ << ")";
+    }
+
     void emitStmt(const Stmt &s) {
         switch (s.kind_) {
             case StmtKind::LOCAL_DECL: {
@@ -1538,6 +1630,13 @@ struct Emitter {
                             fail(file_, s.line_,
                                  "assignment to unknown name `" + s.assignTarget_.name_ +
                                      "` (CODEGEN bodies must `local`-declare before assign)");
+                        }
+                        // Lua assigns a per-iteration copy; the lowered C++ counter
+                        // drives the loop, so a write would change the trip count.
+                        if (it->second.isLoopVar_) {
+                            fail(file_, s.line_,
+                                 "assignment to loop variable `" + s.assignTarget_.name_ +
+                                     "` is not supported in CODEGEN bodies (copy it into a `local`)");
                         }
                         out_ << s.assignTarget_.name_ << " = ";
                         emitExpr(*s.assignRhs_);
@@ -1644,15 +1743,24 @@ struct Emitter {
                 return;
             }
             case StmtKind::FOR_NUMERIC: {
+                // Column ops recognise the row index by name.
+                if (s.forVar_ == loopVarName_) {
+                    fail(file_, s.line_,
+                         "nested `for` variable `" + s.forVar_ +
+                             "` shadows the row loop variable; rename it");
+                }
+                // Lua evaluates the bounds once, before the loop variable exists, so
+                // the upper bound is latched ahead of the counter.
+                const std::string hiName = "_ir_hi_" + s.forVar_;
                 writeIndent();
-                out_ << "for (std::int32_t " << s.forVar_ << " = ";
+                out_ << "for (std::int32_t " << hiName << " = ";
+                emitLoopUpperBound(*s.forHi_, s.line_);
+                out_ << ", " << s.forVar_ << " = ";
                 emitExpr(*s.forLo_);
-                out_ << "; " << s.forVar_ << " <= ";
-                emitExpr(*s.forHi_);
-                out_ << "; ++" << s.forVar_ << ") {\n";
+                out_ << "; " << s.forVar_ << " <= " << hiName << "; ++" << s.forVar_ << ") {\n";
                 ++indent_;
                 auto savedSymbols = symbols_;
-                symbols_[s.forVar_] = Symbol{ExprType::INT32, ""};
+                symbols_[s.forVar_] = Symbol{ExprType::INT32, "", /*isLoopVar_=*/true};
                 for (const auto &bs : s.forBody_) emitStmt(*bs);
                 symbols_ = std::move(savedSymbols);
                 --indent_;
@@ -1681,6 +1789,11 @@ struct Emitter {
                 writeIndent();
                 emitIntrinsicCall(e, intr);
                 out_ << ";\n";
+                return;
+            }
+            case StmtKind::BREAK: {
+                writeIndent();
+                out_ << "break;\n";
                 return;
             }
             case StmtKind::RETURN: {
