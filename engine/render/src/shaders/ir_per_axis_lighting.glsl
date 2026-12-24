@@ -12,8 +12,8 @@
 // editing it. All include it AFTER ir_iso_common.glsl (whose helpers —
 // trixelFrameOffset, trixelOriginOffsetZ1, isoPixelToPos3D,
 // effectiveTrixelSubdivisionScale — this builds on). GLSL's include resolver
-// is recursive with a visited-set cycle guard (opengl_shader.cpp
-// `resolveShaderIncludes`), so this fragment self-includes ir_iso_common.glsl
+// is recursive with a visited-set cycle guard (shader_sources.cpp
+// `ShaderSources::expand`), so this fragment self-includes ir_iso_common.glsl
 // to resolve those helpers and stay self-contained; a wrapper's earlier
 // include of ir_iso_common.glsl makes this a suppressed duplicate (mirrors
 // ir_per_axis_lighting.metal).
