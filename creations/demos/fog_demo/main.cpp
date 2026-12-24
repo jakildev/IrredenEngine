@@ -133,8 +133,6 @@ using IRMath::vec3;
 using IRMath::vec4;
 using namespace FogDemo;
 
-IREntity::EntityId createEdgeGroundSlab(IRMath::ivec2 footprint = {60, 60});
-
 namespace {
 
 // The visible reveal radius (Euclidean) and the explored memory band sit just
@@ -661,28 +659,12 @@ void probeLightingDensity(int shotIndex) {
 
 constexpr int kFogPaintProbeTolerance = 2;
 
-// Every channel of @p color within @p tolerance (in 0..255) of the
-// normalized @p expected.
-bool colorNear(Color color, vec3 expected, float tolerance) {
-    const auto near = [tolerance](std::uint8_t channel, float target) {
-        return IRMath::abs(static_cast<float>(channel) - target * 255.0f) <= tolerance;
-    };
-    return near(color.red_, expected.x) && near(color.green_, expected.y) &&
-           near(color.blue_, expected.z);
-}
-
 bool matchesFogDebugColor(Color color) {
     return colorNear(
         color,
         vec3(IRMath::colorToVec4(kFogDebugUnexploredColor)),
         static_cast<float>(kFogPaintProbeTolerance)
     );
-}
-
-// Whether a raw carrier names @p entity, decoded in full; for probes that
-// also read the carrier's flag bits. Identity-only probes read decoded ids.
-bool carrierIsEntity(IRMath::uvec2 carrier, IREntity::EntityId entity) {
-    return IRRender::decodeCarrierEntityId(carrier) == entity;
 }
 
 // Adds the texels of one canvas plane whose decoded id is any entity in
@@ -1613,28 +1595,6 @@ void snapshotBodyProbeBeforeFog() {
     textures.readColorsSynced(g_fogDemo.bodyProbe_.beforeColors_);
 }
 
-// The voxel raster's subdivision for @p frameData's frame.
-int rasterScale(const IRRender::FrameDataVoxelToCanvas &frameData) {
-    return frameData.voxelRenderOptions_.x != 0 ? IRMath::max(frameData.voxelRenderOptions_.y, 1)
-                                                : 1;
-}
-
-// CPU twin of the fog pass's pixel → world recovery on the cardinal
-// single-canvas route (yaw 0): iso = pixel - frame offset, then the iso
-// inverse at the stored depth, then the subdivision rescale.
-vec3 canvasTexelToWorld(
-    IRMath::ivec2 texel, int encoded, const IRRender::FrameDataVoxelToCanvas &frameData
-) {
-    const int scale = rasterScale(frameData);
-    const IRMath::ivec2 frameOffset =
-        frameData.trixelCanvasOffsetZ1_ +
-        IRMath::ivec2(IRMath::floor(frameData.cameraTrixelOffset_ * static_cast<float>(scale)));
-    const IRMath::ivec2 isoRel = texel - frameOffset;
-    const int rawDepth = encoded >> 3;
-    return IRMath::isoPixelToPos3D(isoRel.x, isoRel.y, static_cast<float>(rawDepth)) /
-           static_cast<float>(scale);
-}
-
 void probeEntityRevealBodies() {
     if (++g_fogDemo.bodyProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
         g_fogDemo.bodyProbe_.beforeColors_.empty()) {
@@ -1902,34 +1862,6 @@ constexpr IRVideo::AutoScreenshotShot kCeilingShadowCurvedShots[] = {
 constexpr IRVideo::AutoScreenshotShot kOcclusionHighGroundSoftTreatedShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_high_ground_soft_treated"},
 };
-// A readback channel within this of its prediction matches it.
-constexpr float kSurfaceProbeColorTolerance = 3.0f;
-// The fog pass's hard-disc rim lift, mirrored from ir_fog_apply
-// (kFogRimFadeCells, kFogRimFadeLevel).
-constexpr float kFogRimFadeCells = 8.0f;
-constexpr float kFogRimFadeLevel = 0.75f;
-
-void requireSurfaceProbe(bool condition, const char *message) {
-    requireFogProbe("FOG-SURFACE-PROBE", condition, message);
-}
-
-bool colorMatches(Color color, vec3 expected) {
-    return colorNear(color, expected, kSurfaceProbeColorTolerance);
-}
-
-bool colorEquals(Color a, Color b) {
-    return a.red_ == b.red_ && a.green_ == b.green_ && a.blue_ == b.blue_;
-}
-
-// CPU twin of the fog pass's FIELD colour apply for a texel the grid reads
-// unexplored: the state curve, the hard-disc rim lift at @p hardDistPastRim
-// (the soft discs here never lift), and, for a top face, no radial cap.
-vec3 predictFieldColor(float state, vec3 source, vec3 unexplored, float hardDistPastRim) {
-    vec3 color = IRPrefab::Fog::detail::revealStateColor(state, source, unexplored);
-    const float u = 1.0f - IRMath::smoothstep(0.0f, kFogRimFadeCells, hardDistPastRim);
-    return IRMath::mix(color, source, kFogRimFadeLevel * u * u);
-}
-
 struct SurfaceLevelCount {
     int lit_ = 0;
     int partial_ = 0;
@@ -2672,10 +2604,6 @@ void probeEntityRevealIds() {
     );
 }
 
-#define FOG_DEMO_OCCLUSION_IMPLEMENTATION
-#include "scenes/occlusion.cpp"
-#undef FOG_DEMO_OCCLUSION_IMPLEMENTATION
-
 // --los-query-bench: on one warm frame of the --occlusion ground scene, time
 // the public point-query paths from the ground observer's eye to a grid of
 // targets spanning the ridge, over kLosBenchRounds interleaved rounds of four
@@ -2690,7 +2618,7 @@ constexpr float kLosBenchTargetSpan = 24.0f;
 constexpr float kLosBenchTargetZ = 4.0f;
 
 vec3 losBenchEye() {
-    return vec3(kOcclusionGroundObserver, kOcclusionGroundZ - kOcclusionEyeHeight);
+    return FogDemo::occlusionGroundEye();
 }
 
 double losBenchMicros() {
@@ -2806,6 +2734,10 @@ void runLosQueryBench() {
 }
 
 } // namespace
+
+void probeOcclusionHoles(int shotIndex) {
+    FogDemo::probeOcclusionHoles(g_fogDemo, shotIndex);
+}
 
 void initSystems();
 void initCommands();
@@ -3171,7 +3103,8 @@ int main(int argc, char **argv) {
         g_fogDemo.exploredDecay_.enabled_) {
         g_fogDemo.misc_.fogDebugColor_ = true;
     }
-    g_fogDemo.occlusion_.scene_ = parseOcclusionScene(IREngine::args().getEnum("--occlusion"));
+    g_fogDemo.occlusion_.scene_ =
+        FogDemo::parseOcclusionScene(IREngine::args().getEnum("--occlusion"));
     g_fogDemo.losBench_.enabled_ =
         IREngine::args().getFlag("--los-query-bench") && !g_fogDemo.luaProbe_.selftest_ &&
         !g_fogDemo.worldPan_.enabled_ && !g_fogDemo.depthSlab_.enabled_ &&
@@ -3455,7 +3388,7 @@ void initSystems() {
             IRSystem::createFrameSystem("FogBodyProbeBeforeSnapshot", [occlusionSurfaceProbe]() {
                 snapshotBodyProbeBeforeFog();
                 if (occlusionSurfaceProbe) {
-                    snapshotOcclusionHoleBefore();
+                    FogDemo::snapshotOcclusionHoleBefore(g_fogDemo);
                 }
             })
         );
@@ -3505,7 +3438,7 @@ void initSystems() {
     if (g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE &&
         g_fogDemo.capture_.warmupFrames_ > 0) {
         renderPipeline.push_front(IRSystem::createFrameSystem("FogOcclusionLineOfSightProbe", []() {
-            probeOcclusionLineOfSight();
+            FogDemo::probeOcclusionLineOfSight(g_fogDemo);
         }));
     }
 
@@ -3538,13 +3471,13 @@ void initSystems() {
     }
     if (occlusionSurfaceProbe && g_fogDemo.capture_.warmupFrames_ > 1) {
         renderPipeline.push_front(IRSystem::createFrameSystem("FogOcclusionSurfaceProbe", []() {
-            probeOcclusionSurface();
-            driveOcclusionHoleControl();
+            FogDemo::probeOcclusionSurface(g_fogDemo);
+            FogDemo::driveOcclusionHoleControl(g_fogDemo);
         }));
     }
     if (columnTopProbe && g_fogDemo.capture_.warmupFrames_ > 1) {
         renderPipeline.push_front(IRSystem::createFrameSystem("FogColumnTopProbe", []() {
-            probeColumnTop();
+            FogDemo::probeColumnTop(g_fogDemo);
         }));
     }
 
@@ -3778,7 +3711,7 @@ createFieldShape(vec3 position, IRRender::ShapeType type, vec4 params, Color col
 // fully interior and the whole cut arc runs through pool voxels the occlusion
 // bitfield knows — an off-origin slab covers only part of the arc and the
 // uncovered segments cut to black.
-IREntity::EntityId createEdgeGroundSlab(IRMath::ivec2 footprint) {
+IREntity::EntityId FogDemo::createEdgeGroundSlab(IRMath::ivec2 footprint) {
     return IREntity::createEntity(
         C_LocalTransform{vec3(0.0f, 0.0f, 5.0f)},
         C_VoxelSetNew{IRMath::ivec3{footprint, 3}, Color{90, 100, 120, 255}, true},
@@ -4077,7 +4010,7 @@ void initEntities() {
         return;
     }
     if (occlusionScene) {
-        initOcclusionScene();
+        FogDemo::initOcclusionScene(g_fogDemo);
         return;
     }
     if (g_fogDemo.ceiling_.treatment_) {

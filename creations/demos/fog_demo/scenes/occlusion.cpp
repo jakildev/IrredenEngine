@@ -1,4 +1,39 @@
-#ifdef FOG_DEMO_OCCLUSION_IMPLEMENTATION
+#include "scenes.hpp"
+
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_math.hpp>
+#include <irreden/ir_render.hpp>
+#include <irreden/ir_video.hpp>
+#include <irreden/ir_window.hpp>
+
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/components/component_canvas_fog_of_war.hpp>
+#include <irreden/render/components/component_fog_field.hpp>
+#include <irreden/render/components/component_light_blocker.hpp>
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
+#include <irreden/render/fog_of_war.hpp>
+#include <irreden/render/systems/system_voxel_to_trixel.hpp>
+#include <irreden/voxel/components/component_shape_descriptor.hpp>
+#include <irreden/voxel/components/component_voxel_set.hpp>
+
+#include <array>
+#include <cstdlib>
+#include <utility>
+
+using namespace IRComponents;
+using IRMath::Color;
+using IRMath::vec2;
+using IRMath::vec3;
+using IRMath::vec4;
+
+namespace FogDemo {
+
+namespace {
+
+constexpr float kRevealTreatmentDensity = 0.5f;
+constexpr float kRevealTreatmentTone = 0.5f;
+
+} // namespace
 
 constexpr float kOcclusionRadius = 12.0f;
 constexpr float kOcclusionGroundZ = 4.5f;
@@ -20,29 +55,29 @@ constexpr vec2 kOcclusionSourceB{7.0f, 6.0f};
 constexpr Color kOcclusionRidgeColor{200, 170, 120, 255};
 constexpr Color kOcclusionBlockerColor{200, 120, 220, 255};
 
-constexpr IRVideo::AutoScreenshotShot kOcclusionGroundShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionGroundShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_ground"},
 };
-constexpr IRVideo::AutoScreenshotShot kOcclusionHighGroundShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionHighGroundShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_high_ground"},
 };
-constexpr IRVideo::AutoScreenshotShot kOcclusionBlockerShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionBlockerShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_blocker"},
 };
-constexpr IRVideo::AutoScreenshotShot kOcclusionBlockerInertShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionBlockerInertShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_blocker_inert"},
 };
-constexpr IRVideo::AutoScreenshotShot kOcclusionTwoSourcesShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionTwoSourcesShots[] = {
     {5.0f, vec2(0, 0), 0.0f, "fog_occlusion_two_sources"},
 };
-constexpr IRVideo::AutoScreenshotShot kOcclusionFlatShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionFlatShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_flat"},
 };
-constexpr IRVideo::AutoScreenshotShot kOcclusionGroundLosOffShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionGroundLosOffShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_ground_los_off"},
 };
 // The high-ground pose under --los-softness, named apart from the hard row.
-constexpr IRVideo::AutoScreenshotShot kOcclusionHighGroundSoftShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionHighGroundSoftShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_high_ground_soft"},
 };
 
@@ -80,14 +115,17 @@ constexpr float kColumnTopCeilingPlaneZ = kColumnTopGroundPlaneZ - kColumnTopFoo
 constexpr Color kColumnTopPlateauColor{225, 180, 95, 255};
 constexpr Color kColumnTopControlColor{120, 200, 215, 255};
 constexpr float kColumnTopShotYaw = 0.35f;
-constexpr IRVideo::AutoScreenshotShot kOcclusionColumnTopShots[] = {
+const IRVideo::AutoScreenshotShot kOcclusionColumnTopShots[] = {
     {8.0f, vec2(0, 0), 0.0f, "fog_occlusion_column_top"},
     {8.0f, vec2(0, 0), kColumnTopShotYaw, "fog_occlusion_column_top_yaw"},
 };
 
+namespace {
+
 constexpr float columnTopSquaredDistance(vec2 a, vec2 b) {
     return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
 }
+
 constexpr float columnTopSquared(float value) {
     return value * value;
 }
@@ -134,8 +172,10 @@ static_assert(
 constexpr IRMath::ivec3 kOcclusionNearProbe{-3, 0, 4};
 constexpr IRMath::ivec3 kOcclusionFarProbe{6, 0, 4};
 
-void probeOcclusionLineOfSight() {
-    if (++g_fogDemo.occlusion_.probeFrame_ != g_fogDemo.capture_.warmupFrames_) {
+} // namespace
+
+void probeOcclusionLineOfSight(State &state) {
+    if (++state.occlusion_.probeFrame_ != state.capture_.warmupFrames_) {
         return;
     }
     const vec3 eye(kOcclusionGroundObserver, kOcclusionGroundZ - kOcclusionEyeHeight);
@@ -145,6 +185,8 @@ void probeOcclusionLineOfSight() {
         IRPrefab::Fog::lineOfSight(eye, vec3(kOcclusionFarProbe)) ? 1 : 0
     );
 }
+
+namespace {
 
 // The high-ground scene's authored geometry, read by the hole oracle below
 // instead of the published column field. A voxel box of `size` centred on
@@ -271,27 +313,29 @@ struct HoleOracleCell {
     float clearance_ = 0.0f;
 };
 
-int holeProbeCaptureFrame() {
-    return g_fogDemo.capture_.warmupFrames_ + 1 + g_fogDemo.capture_.settleFrames_;
+int holeProbeCaptureFrame(const State &state) {
+    return state.capture_.warmupFrames_ + 1 + state.capture_.settleFrames_;
 }
+
+} // namespace
 
 // Render front: the frame ahead of the capture renders untreated, and the
 // capture frame restores the treatment after reading that frame back.
-void driveOcclusionHoleControl() {
-    ++g_fogDemo.holeProbe_.frame_;
-    if (g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame() - 1) {
+void driveOcclusionHoleControl(State &state) {
+    ++state.holeProbe_.frame_;
+    if (state.holeProbe_.frame_ == holeProbeCaptureFrame(state) - 1) {
         IRPrefab::Fog::clearRevealSurfaceTreatment();
-    } else if (g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame()) {
+    } else if (state.holeProbe_.frame_ == holeProbeCaptureFrame(state)) {
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity())
-            .readColors(g_fogDemo.holeProbe_.controlColors_);
+            .readColors(state.holeProbe_.controlColors_);
         IRPrefab::Fog::setRevealSurfaceTreatment(kRevealTreatmentDensity, kRevealTreatmentTone);
     }
 }
 
-void snapshotOcclusionHoleBefore() {
-    if (g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame()) {
+void snapshotOcclusionHoleBefore(State &state) {
+    if (state.holeProbe_.frame_ == holeProbeCaptureFrame(state)) {
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity())
-            .readColorsSynced(g_fogDemo.holeProbe_.beforeColors_);
+            .readColorsSynced(state.holeProbe_.beforeColors_);
     }
 }
 
@@ -304,7 +348,7 @@ void snapshotOcclusionHoleBefore() {
 // treatment dissolves, so the holes are exactly the treated difference, and
 // the lit composite under each hole is the slab's own: the geometry, depth
 // winner and lighting are intact before the fog pass paints it.
-void probeOcclusionHoles(int) {
+void probeOcclusionHoles(State &state, int) {
     const auto canvas = IRRender::getActiveCanvasEntity();
     const auto &textures = IREntity::getComponent<C_TriangleCanvasTextures>(canvas);
     const auto &fog = IREntity::getComponent<C_CanvasFogOfWar>(canvas);
@@ -315,9 +359,9 @@ void probeOcclusionHoles(int) {
     textures.readColorsSynced(colors);
     textures.readDistances(distances);
     requireSurfaceProbe(
-        g_fogDemo.holeProbe_.frame_ == holeProbeCaptureFrame() &&
-            g_fogDemo.holeProbe_.controlColors_.size() == colors.size() &&
-            g_fogDemo.holeProbe_.beforeColors_.size() == colors.size(),
+        state.holeProbe_.frame_ == holeProbeCaptureFrame(state) &&
+            state.holeProbe_.controlColors_.size() == colors.size() &&
+            state.holeProbe_.beforeColors_.size() == colors.size(),
         "the hole oracle's controls were not taken at the capture pose"
     );
     const auto &frameData =
@@ -329,8 +373,8 @@ void probeOcclusionHoles(int) {
     const OcclusionRidgeBounds ridge = snappedOcclusionRidge(scale);
     const vec3 unexplored(fog.observers_.unexploredColor_);
     const vec2 centre(kOcclusionRidgeObserver);
-    const IREntity::EntityId slab = g_fogDemo.occlusion_.slab_;
-    const float softness = g_fogDemo.occlusion_.losSoftness_;
+    const IREntity::EntityId slab = state.occlusion_.slab_;
+    const float softness = state.occlusion_.losSoftness_;
     const float density = fog.observers_.dissolveDensity();
     const float gradedRadius = kOcclusionRadius - 1.0f;
 
@@ -375,8 +419,7 @@ void probeOcclusionHoles(int) {
                 low
             };
             const bool hidden = colorMatches(colors[i], unexplored);
-            const bool controlHidden =
-                colorMatches(g_fogDemo.holeProbe_.controlColors_[i], unexplored);
+            const bool controlHidden = colorMatches(state.holeProbe_.controlColors_[i], unexplored);
             const auto hiddenUnder = [&](HoleOraclePolicy policy, IRMath::ivec3 at) {
                 return holeOracleHidden(policy, clearance, at, softness, density);
             };
@@ -396,7 +439,7 @@ void probeOcclusionHoles(int) {
                 ++treatedHoles;
                 holesOutsideDissolve += dissolved ? 0 : 1;
                 holesUnlitBefore +=
-                    colorMatches(g_fogDemo.holeProbe_.beforeColors_[i], unexplored) ? 1 : 0;
+                    colorMatches(state.holeProbe_.beforeColors_[i], unexplored) ? 1 : 0;
             }
             if (controlHidden && visibility >= kHoleOracleMinRetainedState) {
                 ++controlRemoved;
@@ -546,9 +589,9 @@ void probeOcclusionHoles(int) {
 // hard disc, so the untreated prediction carries the hard-disc rim lift and
 // no cap. The dissolve is graded against the oracle's own hash decision per
 // texel, and the band must stay a thin strip of the slab.
-void probeOcclusionSurface() {
-    if (++g_fogDemo.surfaceProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
-        g_fogDemo.bodyProbe_.beforeColors_.empty()) {
+void probeOcclusionSurface(State &state) {
+    if (++state.surfaceProbe_.frame_ != state.capture_.warmupFrames_ ||
+        state.bodyProbe_.beforeColors_.empty()) {
         return;
     }
     const auto &textures =
@@ -566,7 +609,7 @@ void probeOcclusionSurface() {
         );
     const vec3 unexplored(fog.observers_.unexploredColor_);
     const vec2 centre(kOcclusionRidgeObserver);
-    const IREntity::EntityId expected = g_fogDemo.occlusion_.slab_;
+    const IREntity::EntityId expected = state.occlusion_.slab_;
 
     int slabTexels = 0;
     int hidden = 0;
@@ -586,7 +629,7 @@ void probeOcclusionSurface() {
                 continue;
             }
             ++slabTexels;
-            const Color before = g_fogDemo.bodyProbe_.beforeColors_[i];
+            const Color before = state.bodyProbe_.beforeColors_[i];
             const bool gpuHidden = colorMatches(colors[i], unexplored);
             const bool gpuLit = colorEquals(colors[i], before);
             gpuPartial += !gpuHidden && !gpuLit ? 1 : 0;
@@ -663,6 +706,8 @@ void probeOcclusionSurface() {
     );
 }
 
+namespace {
+
 // A plateau's camera-facing wall texels above the foot source's ceiling.
 struct ColumnTopBandCount {
     int texels_ = 0;
@@ -677,26 +722,28 @@ struct ColumnTopBandCount {
     int lit_ = 0;
 };
 
+} // namespace
+
 // The column-top fixture's band, GPU against oracle: on the main plateau
 // every band texel is hidden by its own verdict and revealed through its
 // column top, on both the oracle and the readback; on the control plateau,
 // whose top no source reveals, the whole band stays painted.
-void probeColumnTop() {
-    ++g_fogDemo.surfaceProbe_.frame_;
+void probeColumnTop(State &state) {
+    ++state.surfaceProbe_.frame_;
     const auto &textures =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getActiveCanvasEntity());
-    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 2) {
+    if (state.surfaceProbe_.frame_ == state.capture_.warmupFrames_ - 2) {
         IRPrefab::Fog::setVisionCircleCeiling(1, -1.0f);
         return;
     }
-    if (g_fogDemo.surfaceProbe_.frame_ == g_fogDemo.capture_.warmupFrames_ - 1) {
-        textures.readEntityIdCarriers(g_fogDemo.ceiling_.uncutCarriers_);
-        textures.readDistances(g_fogDemo.ceiling_.uncutDistances_);
+    if (state.surfaceProbe_.frame_ == state.capture_.warmupFrames_ - 1) {
+        textures.readEntityIdCarriers(state.ceiling_.uncutCarriers_);
+        textures.readDistances(state.ceiling_.uncutDistances_);
         IRPrefab::Fog::setVisionCircleCeiling(1, kColumnTopFootCeiling);
         return;
     }
-    if (g_fogDemo.surfaceProbe_.frame_ != g_fogDemo.capture_.warmupFrames_ ||
-        g_fogDemo.bodyProbe_.beforeColors_.empty())
+    if (state.surfaceProbe_.frame_ != state.capture_.warmupFrames_ ||
+        state.bodyProbe_.beforeColors_.empty())
         return;
     const auto &fog = IREntity::getComponent<C_CanvasFogOfWar>(IRRender::getActiveCanvasEntity());
     std::vector<IRMath::uvec2> carriers;
@@ -756,20 +803,20 @@ void probeColumnTop() {
                 count.ownHidden_ += own <= 0.0f ? 1 : 0;
                 count.oracleHidden_ += withColumnTop <= 0.0f ? 1 : 0;
                 count.painted_ += colorMatches(colors[i], unexplored) ? 1 : 0;
-                count.lit_ += colorEquals(colors[i], g_fogDemo.bodyProbe_.beforeColors_[i]) ? 1 : 0;
+                count.lit_ += colorEquals(colors[i], state.bodyProbe_.beforeColors_[i]) ? 1 : 0;
             }
         }
         return count;
     };
 
     const ColumnTopBandCount band =
-        countBand(g_fogDemo.occlusion_.columnTopPlateau_, kColumnTopPlateauMin);
+        countBand(state.occlusion_.columnTopPlateau_, kColumnTopPlateauMin);
     const ColumnTopBandCount control =
-        countBand(g_fogDemo.occlusion_.columnTopControl_, kColumnTopControlMin);
+        countBand(state.occlusion_.columnTopControl_, kColumnTopControlMin);
     int controlCap = 0, controlCore = 0, controlHollow = 0;
-    const IREntity::EntityId controlId = g_fogDemo.occlusion_.columnTopControl_;
+    const IREntity::EntityId controlId = state.occlusion_.columnTopControl_;
     requireSurfaceProbe(
-        g_fogDemo.ceiling_.uncutCarriers_.size() == carriers.size(),
+        state.ceiling_.uncutCarriers_.size() == carriers.size(),
         "column-top control missing"
     );
     for (std::size_t i = 0; i < carriers.size(); ++i) {
@@ -777,10 +824,10 @@ void probeColumnTop() {
                               (carriers[i].y & IRRender::kEntityIdCutFaceMaskInHighWord) != 0u
                           ? 1
                           : 0;
-        if (carrierIsEntity(g_fogDemo.ceiling_.uncutCarriers_[i], controlId)) {
+        if (carrierIsEntity(state.ceiling_.uncutCarriers_[i], controlId)) {
             const vec3 world = canvasTexelToWorld(
                 IRMath::ivec2(i % textures.size_.x, i / textures.size_.x),
-                g_fogDemo.ceiling_.uncutDistances_[i],
+                state.ceiling_.uncutDistances_[i],
                 stage1->frameData_
             );
             if (world.z > kColumnTopCeilingPlaneZ + 1.0f &&
@@ -831,145 +878,4 @@ void probeColumnTop() {
     );
 }
 
-// A gated vision circle for the --occlusion scenes: the plain disc (no height
-// cost) so line of sight is the only term that differs between scenes.
-// Returns its slot.
-int addOcclusionSource(
-    vec2 center, float observerZ, float radius, bool lineOfSight, float edge = kFogVisionEdgeDefault
-) {
-    const int slot = IRPrefab::Fog::addVisionCircle(center.x, center.y, radius, edge, observerZ);
-    IR_ASSERT(slot >= 0, "occlusion scene vision circle was rejected");
-    if (lineOfSight) {
-        IRPrefab::Fog::setVisionCircleLineOfSight(
-            slot,
-            kOcclusionEyeHeight,
-            g_fogDemo.occlusion_.losSoftness_
-        );
-    }
-    return slot;
-}
-
-// A FIELD voxel box centred on @p center: the --occlusion scenes' terrain.
-IREntity::EntityId createOcclusionTerrain(vec3 center, IRMath::ivec3 size, Color color) {
-    return IREntity::createEntity(
-        C_LocalTransform{center},
-        C_VoxelSetNew{size, color, true},
-        C_FogField{}
-    );
-}
-
-// A column-top plateau whose drawn boxes start at @p minXY and stand on the
-// ground slab's top plane.
-IREntity::EntityId createColumnTopPlateau(vec2 minXY, Color color) {
-    const vec3 firstVoxel(minXY, kColumnTopTopPlaneZ);
-    return createOcclusionTerrain(
-        firstVoxel + vec3(kColumnTopPlateauSize - IRMath::ivec3(1)) * 0.5f,
-        kColumnTopPlateauSize,
-        color
-    );
-}
-
-void createOcclusionWall(IRMath::ivec3 size) {
-    createOcclusionTerrain(kOcclusionRidgeCenter, size, kOcclusionRidgeColor);
-}
-
-OcclusionScene parseOcclusionScene(const std::string &name) {
-    if (name == "ground")
-        return OcclusionScene::GROUND;
-    if (name == "high-ground")
-        return OcclusionScene::HIGH_GROUND;
-    if (name == "blocker")
-        return OcclusionScene::BLOCKER;
-    if (name == "blocker-inert")
-        return OcclusionScene::BLOCKER_INERT;
-    if (name == "two-sources")
-        return OcclusionScene::TWO_SOURCES;
-    if (name == "flat")
-        return OcclusionScene::FLAT;
-    if (name == "ground-los-off")
-        return OcclusionScene::GROUND_LOS_OFF;
-    if (name == "column-top")
-        return OcclusionScene::COLUMN_TOP;
-    return OcclusionScene::NONE;
-}
-void initOcclusionScene() {
-    g_fogDemo.occlusion_.slab_ = createEdgeGroundSlab();
-    IRPrefab::Fog::clearVisionCircles();
-    if (g_fogDemo.ceiling_.revealTreatment_) {
-        IRPrefab::Fog::setRevealSurfaceTreatment(kRevealTreatmentDensity, kRevealTreatmentTone);
-    }
-    switch (g_fogDemo.occlusion_.scene_) {
-    case OcclusionScene::GROUND:
-    case OcclusionScene::GROUND_LOS_OFF:
-        createOcclusionWall(kOcclusionRidgeSize);
-        addOcclusionSource(
-            kOcclusionGroundObserver,
-            kOcclusionGroundZ,
-            kOcclusionRadius,
-            g_fogDemo.occlusion_.scene_ == OcclusionScene::GROUND
-        );
-        break;
-    case OcclusionScene::HIGH_GROUND:
-        createOcclusionWall(kOcclusionRidgeSize);
-        addOcclusionSource(
-            vec2(kOcclusionRidgeObserver),
-            kOcclusionRidgeObserver.z,
-            kOcclusionRadius,
-            true
-        );
-        break;
-    case OcclusionScene::BLOCKER:
-    case OcclusionScene::BLOCKER_INERT: {
-        // FIELD: the ridge is terrain, the same tier as the voxel ridge wall.
-        const IREntity::EntityId blocker = IREntity::createEntity(
-            C_LocalTransform{kOcclusionBlockerCenter},
-            C_ShapeDescriptor{
-                IRRender::ShapeType::BOX,
-                kOcclusionBlockerSize,
-                kOcclusionBlockerColor
-            },
-            C_FogField{}
-        );
-        IREntity::setComponent(
-            blocker,
-            C_LightBlocker{g_fogDemo.occlusion_.scene_ == OcclusionScene::BLOCKER, false, 1.0f}
-        );
-        addOcclusionSource(kOcclusionGroundObserver, kOcclusionGroundZ, kOcclusionRadius, true);
-        break;
-    }
-    case OcclusionScene::TWO_SOURCES:
-        createOcclusionWall(kOcclusionLongWallSize);
-        addOcclusionSource(kOcclusionSourceA, kOcclusionGroundZ, kOcclusionTwoSourcesRadius, true);
-        addOcclusionSource(kOcclusionSourceB, kOcclusionGroundZ, kOcclusionTwoSourcesRadius, true);
-        break;
-    case OcclusionScene::FLAT:
-        addOcclusionSource(vec2(0.0f), kOcclusionGroundZ, kOcclusionRadius, true);
-        break;
-    case OcclusionScene::COLUMN_TOP: {
-        g_fogDemo.occlusion_.columnTopPlateau_ =
-            createColumnTopPlateau(kColumnTopPlateauMin, kColumnTopPlateauColor);
-        g_fogDemo.occlusion_.columnTopControl_ =
-            createColumnTopPlateau(kColumnTopControlMin, kColumnTopControlColor);
-        addOcclusionSource(
-            kColumnTopTopObserver,
-            kColumnTopTopPlaneZ,
-            kColumnTopTopRadius,
-            true,
-            kColumnTopEdge
-        );
-        const int footSlot = addOcclusionSource(
-            kColumnTopFootObserver,
-            kColumnTopGroundPlaneZ,
-            kColumnTopFootRadius,
-            true,
-            kColumnTopEdge
-        );
-        IRPrefab::Fog::setVisionCircleCeiling(footSlot, kColumnTopFootCeiling);
-        break;
-    }
-    case OcclusionScene::NONE:
-        break;
-    }
-}
-
-#endif
+} // namespace FogDemo

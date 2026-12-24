@@ -3,6 +3,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_FOG_DEMO_RUNTIME_DIR})
 add_executable(IRFogDemo
     main.cpp
     scenes/occlusion.cpp
+    scenes/occlusion_scene.cpp
+    scenes/scene_support.cpp
 )
 target_link_libraries(IRFogDemo PUBLIC IrredenEngine)
 
