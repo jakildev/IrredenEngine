@@ -190,4 +190,4 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `System<GRAVITY_3D>::gravity()` — use the `C_Gravity3D` singleton;
   owner-approved removal is tracked by issue #5289.
 - `C_OverlapContactBatch` and `ContactPair` — use `C_ContactBuffer`; removal
-  remains owner-gated and is tracked by issue #5686.
+  remains owner-gated and is tracked by issue #6440.
