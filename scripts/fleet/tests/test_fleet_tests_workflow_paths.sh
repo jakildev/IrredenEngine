@@ -75,6 +75,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/script/third_party/luajit/resolve_git_ref.cmake'
     'cmake/ir_functions.cmake'
     'cmake/ir_dependency_pins.cmake'
+    'cmake/prefab_header_expectation.sh'
     'engine/audio/CMakeLists.txt'
     'engine/audio/patches/**'
     'engine/tools/bin/ir-perf-grid'
