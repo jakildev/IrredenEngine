@@ -346,6 +346,74 @@ TEST_F(MetalFrameOverlapTest, ANullDrawableAcquisitionIsASkippedFrameWithNoWaitS
     pool->release();
 }
 
+TEST_F(MetalFrameOverlapTest, LiveResizeFramesUseNewDrawablesWithoutBlockedPollTime) {
+    using namespace IRRender;
+    NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
+    CA::MetalLayer *layer = CA::MetalLayer::layer()->retain();
+    layer->setDevice(metalDevice());
+    layer->setPixelFormat(MTL::PixelFormatBGRA8Unorm);
+    layer->setDrawableSize(CGSizeMake(4, 4));
+    setMetalLayerForTesting(layer);
+    resetMetalDeviceErrorStatsForTesting();
+    device_->setGpuFrameTimingEnabled(true);
+
+    device_->prepareCpuFrame(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    device_->beginFrame();
+    device_->setPresentingFrame(1);
+    device_->present();
+    const auto blockedControl = device_->frameOverlapRecord();
+    ASSERT_TRUE(blockedControl.has_value());
+    EXPECT_GE(blockedControl->cpuSampleMs_, 100.0f);
+
+    const std::uint64_t skippedBefore = metalDeviceErrorStats().skippedFrames_;
+    for (int frame = 0; frame < 120; ++frame) {
+        const int extent = 4 + frame % 2;
+        resizeMetalDrawable(extent, extent + 1);
+        device_->prepareCpuFrame(true);
+        device_->setLiveResizePresent(true);
+        device_->beginFrame();
+        auto *drawable = metalDrawable();
+        ASSERT_NE(drawable, nullptr);
+        EXPECT_EQ(drawable->texture()->width(), static_cast<NS::UInteger>(extent));
+        EXPECT_EQ(drawable->texture()->height(), static_cast<NS::UInteger>(extent + 1));
+        device_->setPresentingFrame(static_cast<std::uint64_t>(frame + 2));
+        device_->present();
+        device_->setLiveResizePresent(false);
+
+        const auto record = device_->frameOverlapRecord();
+        ASSERT_TRUE(record.has_value());
+        EXPECT_LT(record->cpuSampleMs_, 100.0f);
+        EXPECT_LE(device_->framesInFlight(), 1u);
+        EXPECT_EQ(metalDeviceErrorStats().skippedFrames_, skippedBefore);
+    }
+    device_->finish();
+    device_->setGpuFrameTimingEnabled(false);
+    setMetalLayerForTesting(nullptr);
+    layer->release();
+    pool->release();
+}
+
+TEST_F(MetalFrameOverlapTest, RecordingCommandBufferSurvivesAnAutoreleasePoolDrain) {
+    using namespace IRRender;
+    Buffer upload(nullptr, sizeof(std::uint32_t), BUFFER_STORAGE_DYNAMIC);
+    for (std::uint32_t frame = 0; frame < 50; ++frame) {
+        NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
+        device_->prepareCpuFrame(true);
+        upload.subData(0, sizeof(frame), &frame);
+        device_->setPresentingFrame(frame * 2 + 1);
+        device_->present();
+        pool->release();
+
+        const std::uint32_t next = frame + 1;
+        device_->prepareCpuFrame(true);
+        upload.subData(0, sizeof(next), &next);
+        device_->setPresentingFrame(frame * 2 + 2);
+        device_->present();
+    }
+    device_->finish();
+}
+
 double threadCpuSeconds() {
     return static_cast<double>(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) * 1e-9;
 }

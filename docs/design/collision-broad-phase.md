@@ -1,8 +1,9 @@
 # Collision broad phase: a tiered collider index and one contact buffer
 
-**Status:** design. The repository owner decided its questions on 2026-12-09
-(the table below); sleep and region cadence still need a design of their own
-before their slices. Nothing here is implemented.
+**Status:** design as decided. The repository owner decided its questions on
+2026-12-09 (the table below). The later [collision sleep](collision-sleep.md)
+and [cadence classes](cadence-classes.md) designs, with their readings in
+[collider scaling](../perf/collider-scaling.md), complete its slices.
 
 The engine has two systems that test colliders against colliders: one visits
 every pair each tick, the other every solid for every moving body. This
@@ -589,6 +590,6 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 
 | Question for the owner | What bears on it |
 |---|---|
-| **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | The tag is decided; slice 9a answers these. Until sleep lands every resting body is an awake mover |
+| **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | Answered by [collision sleep](collision-sleep.md). |
 | **How exact must a contact between cadence classes be?** Answered on 2026-12-20: within k × v × dt, the slow body's travel over its interval ([`cadence-classes.md`](cadence-classes.md#the-owners-answer)) | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
 | **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |

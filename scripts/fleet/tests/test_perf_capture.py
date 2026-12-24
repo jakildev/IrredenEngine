@@ -82,6 +82,15 @@ def request_data(**updates):
     return value
 
 
+MILLION_CHECKOUT = {
+    "name": "release",
+    "commit": "a" * 40,
+    "ref": "pr-head",
+    "build": "release",
+    "targets": ["IRPerfGrid"],
+}
+
+
 def body(value=None):
     return "intro\n```fleet-perf-capture\n" + json.dumps(value or request_data()) + "\n```\n"
 
@@ -216,6 +225,20 @@ class RequestParserTests(unittest.TestCase):
                     ["--build-dir", "{head.build}", "--repeats", "2"],
                 ),
                 (
+                    "scripts/perf/million_controls.py",
+                    [MILLION_CHECKOUT],
+                    [
+                        "--tree",
+                        "{release.build}",
+                        "--rounds",
+                        "3",
+                        "--frames",
+                        "300",
+                        "--timeout",
+                        "120",
+                    ],
+                ),
+                (
                     "scripts/perf/repeat_profile.py",
                     [
                         {
@@ -262,10 +285,51 @@ class RequestParserTests(unittest.TestCase):
                     )
                     self.assertTrue(native)
 
+    def test_million_controls_refuses_an_undeclared_or_missing_tree_before_a_build(self):
+        rounds = ["--rounds", "3"]
+        cases = (
+            (["--tree", "build-release", *rounds], "accepted an undeclared path argument", ""),
+            (
+                ["--tree", "{release.checkout}", *rounds],
+                "does not accept checkout placeholders",
+                "",
+            ),
+            (
+                ["--tree", "{release.build}", "--rounds", "0"],
+                "rejected its arguments",
+                "must be positive",
+            ),
+            (rounds, "rejected its arguments", "required: --tree"),
+        )
+        candidate = RUNNER.Candidate(
+            "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+            "2026-12-19T00:00:01Z", (LABEL,), "master"
+        )
+        for args, refusal, usage in cases:
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                with mock.patch.object(RUNNER, "build_checkouts") as build, mock.patch.object(
+                    RUNNER, "run_tool"
+                ) as run, mock.patch("sys.stderr", io.StringIO()) as stderr:
+                    with self.assertRaisesRegex(RequestError, refusal):
+                        request = parse_request(body(request_data(
+                            tool="scripts/perf/million_controls.py",
+                            checkouts=[MILLION_CHECKOUT],
+                            args=args,
+                        )))
+                        RUNNER.perform_attempt(
+                            "jakildev/IrredenEngine", candidate, request, root,
+                            root, 1, root / "active.json", root / "state.json"
+                        )
+                self.assertIn(usage, stderr.getvalue())
+                build.assert_not_called()
+                run.assert_not_called()
+
     def test_each_allowlisted_tool_loads_in_a_fresh_process(self):
         for tool in (
             "scripts/perf/stage_capture.py",
             "scripts/perf/collider_controls.py",
+            "scripts/perf/million_controls.py",
             "scripts/perf/repeat_profile.py",
         ):
             with self.subTest(tool=tool):
@@ -354,6 +418,7 @@ class StateAndReportTests(unittest.TestCase):
         self.assertTrue(idle_ready(0, 15 * 60, 15 * 60))
         self.assertEqual(acquisition_layer("scripts/perf/stage_capture.py"), "tool")
         self.assertEqual(acquisition_layer("scripts/perf/collider_controls.py"), "fleet-run")
+        self.assertEqual(acquisition_layer("scripts/perf/million_controls.py"), "fleet-run")
         self.assertEqual(acquisition_layer("scripts/perf/repeat_profile.py"), "fleet-run")
 
     def test_real_dispatch_records_and_witness_report_live_overlap(self):

@@ -357,8 +357,7 @@ void registerLuaBindings() {
         // Pre-bind C_LocalTransform so an EVAL-mode wave-tick body could
         // touch it via `arch.C_LocalTransform` if a future revision inlines
         // the position update — currently the wave system writes to its own
-        // Lua-defined component only, but the binding is cheap and matches
-        // lua_pipeline_demo's component-pack pattern.
+        // Lua-defined component only, but the binding is cheap.
         script.registerTypeFromTraits<IRComponents::C_LocalTransform>();
 
         // Pre-register every Lua-defined component declared

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile the million control across build tree, stage profiling and pose.
+"""Profile the million control across build tree, stage profiling, present mode and pose.
 
 Every case runs once per round, forward then reverse, so host drift lands on
 every case instead of on the last group. The summary prints each case's
@@ -15,6 +15,7 @@ import json
 import os
 import re
 import statistics
+import sys
 from pathlib import Path
 
 from compare_perf_runs import parse_report
@@ -31,6 +32,12 @@ PRESETS = {
     "on": "configs/perf/million.lua",
     "off": "configs/perf/million-profiling-off.lua",
 }
+# The stage-profiling-off scene with Metal's blocking present, frozen only. The
+# key it sets is read by the Metal device alone, so on another backend the arm
+# would repeat "off" under a name that claims a different present mode.
+BLOCKING_ARM = "off-blocking"
+BLOCKING_PRESET = "configs/perf/million-profiling-off-blocking.lua"
+METAL_HOST = sys.platform == "darwin"
 # The sweep advances 1.2 degrees a frame from a cardinal, a full turn at the
 # default 300 frames, because a real turn crosses the cardinals and the
 # crossing frames are its tail (docs/perf/continuous-yaw-sweep.md).
@@ -49,23 +56,35 @@ MILLION_ZOOM = 4.0
 
 
 def cases(builds: list[str], motion: str = "frozen") -> dict[str, list[str]]:
-    """Case name -> demo arguments, named <build>-profiling-<on|off>-yaw<pose>[-moving]."""
+    """Case name -> demo arguments, named <build>-profiling-<arm>-yaw<pose>[-moving]."""
     motions = ("frozen", "moving") if motion == "all" else (motion,)
+    arms = [(arm, preset, motions) for arm, preset in PRESETS.items()]
+    if METAL_HOST and "frozen" in motions:
+        arms.append((BLOCKING_ARM, BLOCKING_PRESET, ("frozen",)))
     return {
-        f"{build}-profiling-{profiling}-yaw{pose}"
+        f"{build}-profiling-{arm}-yaw{pose}"
         f"{'-moving' if current_motion == 'moving' else ''}": [
             "--config-preset", preset,
             *pose_args,
         ]
         for build in builds
-        for profiling, preset in PRESETS.items()
+        for arm, preset, arm_motions in arms
         for pose, pose_args in POSES.items()
-        for current_motion in motions
+        for current_motion in arm_motions
     }
 
 
 def moving_case(name: str) -> bool:
     return name.endswith("-moving")
+
+
+def blocking_case(name: str) -> bool:
+    return f"-profiling-{BLOCKING_ARM}-" in name
+
+
+def frames_in_flight(report) -> int | None:
+    """Most submitted frames unfinished at a frame's start; None when not measured."""
+    return None if report.input_latency is None else report.input_latency.max_frames_in_flight
 
 
 def pose_for(name: str) -> str:
@@ -147,140 +166,109 @@ def conditions(output: Path, selected: dict[str, list[str]]) -> list[str]:
     ]
 
 
-def summarize(output: Path, selected: dict[str, list[str]]) -> None:
-    lines = conditions(output, selected) + [
+def pooled_steady(reports) -> list[float]:
+    """Every report's steady frames; empty unless each report states its warm-up."""
+    series = [report.steady_frame_times_ms() for report in reports]
+    return [ms for frames in series for ms in frames] if all(series) else []
+
+
+def case_row(name: str, reports) -> str:
+    frames = [report.frame.avg for report in reports]
+    envelopes = [
+        metric.avg_ms
+        for report in reports
+        for metric in report.gpu_frame.metrics
+        if metric.name == "envelope"
+    ]
+    ticks = [report.update_ticks_avg for report in reports]
+    steady = pooled_steady(reports)
+    steady_text = (
+        f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
+        f"{percentile(steady, 99):.2f} ({len(steady)})"
+        if steady
+        else "—"
+    )
+    witnesses = [report.witness for report in reports]
+    if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
+        yaw_text = overflow_text = "unwitnessed"
+    else:
+        yaw_text = "/".join(
+            sorted(
+                {
+                    f"{w.yaw_first_deg:.3f}"
+                    + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
+                    for w in witnesses
+                }
+            )
+        )
+        overflow_text = (
+            f"{max(w.overflow_max_entries for w in witnesses)} / "
+            f"{max(w.overflow_max_dropped for w in witnesses)}"
+        )
+    in_flight = [frames_in_flight(report) for report in reports]
+    in_flight_text = "not measured" if None in in_flight else str(max(in_flight))
+    return (
+        f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
+        f"| {steady_text} "
+        f"| {min(r.frame.p99 for r in reports):.2f}–{max(r.frame.p99 for r in reports):.2f} "
+        f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
+        f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
+        f"| {yaw_text} | {overflow_text} | {in_flight_text} |"
+    )
+
+
+def case_table(output: Path, names: list[str]) -> list[str]:
+    """One row per case that completed a round, under the shared header."""
+    lines = [
         "| Case | Frame mean ms (round range) | Per-round means ms "
         "| Steady mean / p95 / p99 ms (frames pooled) | All-frame p99 ms "
         "| GPU frame envelope ms | Updates / frame | Yaw deg "
-        "| Overflow max entries / dropped |",
-        "|---|---:|---|---:|---:|---:|---:|---:|---:|",
+        "| Overflow max entries / dropped | Max frames in flight |",
+        "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for name in selected:
-        if moving_case(name):
-            continue
-        rounds = load(output, name)
-        if not rounds:
-            continue
-        reports = [report for _, report in rounds]
-        frames = [report.frame.avg for report in reports]
-        envelopes = [
-            metric.avg_ms
-            for report in reports
-            for metric in report.gpu_frame.metrics
-            if metric.name == "envelope"
+    for name in names:
+        reports = [report for _, report in load(output, name)]
+        if reports:
+            lines.append(case_row(name, reports))
+    return lines
+
+
+def moving_delta_rows(output: Path, moving: list[str]) -> list[str]:
+    """Steady-frame cost of motion for each moving case whose frozen twin also ran."""
+    rows = []
+    for name in moving:
+        arms = [
+            [report for _, report in load(output, arm)]
+            for arm in (name, name.removesuffix("-moving"))
         ]
-        ticks = [report.update_ticks_avg for report in reports]
-        steady_series = [report.steady_frame_times_ms() for report in reports]
-        steady = [ms for series in steady_series for ms in series]
-        steady_text = (
-            f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
-            f"{percentile(steady, 99):.2f} ({len(steady)})"
-            if all(steady_series)
+        if not all(arms):
+            continue
+        moving_steady, frozen_steady = map(pooled_steady, arms)
+        delta = (
+            f"{statistics.mean(moving_steady) - statistics.mean(frozen_steady):+.2f}"
+            if moving_steady and frozen_steady
             else "—"
         )
-        witnesses = [r.witness for r in reports]
-        if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
-            yaw_text = overflow_text = "unwitnessed"
-        else:
-            yaw_text = "/".join(
-                sorted(
-                    {
-                        f"{w.yaw_first_deg:.3f}"
-                        + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
-                        for w in witnesses
-                    }
-                )
-            )
-            overflow_text = (
-                f"{max(w.overflow_max_entries for w in witnesses)} / "
-                f"{max(w.overflow_max_dropped for w in witnesses)}"
-            )
-        lines.append(
-            f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
-            f"| {steady_text} "
-            f"| {min(r.frame.p99 for r in reports):.2f}–{max(r.frame.p99 for r in reports):.2f} "
-            f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
-            f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
-            f"| {yaw_text} | {overflow_text} |"
-        )
+        rows.append(f"| {name} | {delta} |")
+    return rows
+
+
+def summarize(output: Path, selected: dict[str, list[str]]) -> None:
+    frozen = [name for name in selected if not moving_case(name)]
     moving = [name for name in selected if moving_case(name)]
+    lines = conditions(output, selected) + case_table(output, frozen)
     if moving:
-        lines += [
-            "",
-            "## Moving population",
-            "",
-            "| Case | Frame mean ms (round range) | Per-round means ms "
-            "| Steady mean / p95 / p99 ms (frames pooled) | All-frame p99 ms "
-            "| GPU frame envelope ms | Updates / frame | Yaw deg "
-            "| Overflow max entries / dropped |",
-            "|---|---:|---|---:|---:|---:|---:|---:|---:|",
-        ]
-        for name in moving:
-            rounds = load(output, name)
-            if not rounds:
-                continue
-            reports = [report for _, report in rounds]
-            frames = [report.frame.avg for report in reports]
-            envelopes = [
-                metric.avg_ms
-                for report in reports
-                for metric in report.gpu_frame.metrics
-                if metric.name == "envelope"
-            ]
-            ticks = [report.update_ticks_avg for report in reports]
-            steady_series = [report.steady_frame_times_ms() for report in reports]
-            steady = [ms for series in steady_series for ms in series]
-            steady_text = (
-                f"{statistics.mean(steady):.2f} / {percentile(steady, 95):.2f} / "
-                f"{percentile(steady, 99):.2f} ({len(steady)})"
-                if all(steady_series)
-                else "—"
-            )
-            witnesses = [report.witness for report in reports]
-            if any(w.yaw_first_deg is None or w.overflow_max_dropped is None for w in witnesses):
-                yaw_text = overflow_text = "unwitnessed"
-            else:
-                yaw_text = "/".join(
-                    sorted(
-                        {
-                            f"{w.yaw_first_deg:.3f}"
-                            + (f" +{w.yaw_travel_deg:.1f}" if w.yaw_travel_deg else "")
-                            for w in witnesses
-                        }
-                    )
-                )
-                overflow_text = (
-                    f"{max(w.overflow_max_entries for w in witnesses)} / "
-                    f"{max(w.overflow_max_dropped for w in witnesses)}"
-                )
-            lines.append(
-                f"| {name} | {span(frames)} | {' / '.join(f'{value:.2f}' for value in frames)} "
-                f"| {steady_text} "
-                f"| {min(r.frame.p99 for r in reports):.2f}–"
-                f"{max(r.frame.p99 for r in reports):.2f} "
-                f"| {span(envelopes) if len(envelopes) == len(reports) else '—'} "
-                f"| {span(ticks, 1) if all(t is not None for t in ticks) else '—'} "
-                f"| {yaw_text} | {overflow_text} |"
-            )
-        deltas = []
-        for name in moving:
-            frozen = name.removesuffix("-moving")
-            moving_rounds = load(output, name)
-            frozen_rounds = load(output, frozen)
-            if moving_rounds and frozen_rounds:
-                moving_mean = statistics.mean(report.frame.avg for _, report in moving_rounds)
-                frozen_mean = statistics.mean(report.frame.avg for _, report in frozen_rounds)
-                delta = moving_mean - frozen_mean
-                deltas.append((name, delta))
+        lines += ["", "## Moving population", "", *case_table(output, moving)]
+        deltas = moving_delta_rows(output, moving)
         if deltas:
             lines += [
                 "",
                 "### Moving minus frozen",
                 "",
-                "| Case | Frame mean delta ms |",
+                "| Case | Steady mean delta ms |",
                 "|---|---:|",
+                *deltas,
             ]
-            lines.extend(f"| {name} | {delta:+.2f} |" for name, delta in deltas)
 
     (output / "summary.md").write_text("\n".join(lines) + "\n")
 
@@ -331,6 +319,13 @@ def verify_cases(output: Path) -> None:
         profiled = "-profiling-on-" in name
         if bool(report.gpu_stages) != profiled:
             raise ValueError(f"{name}: GPU stage rows {'missing' if profiled else 'present'}")
+        in_flight = frames_in_flight(report)
+        if blocking_case(name) and in_flight != 0:
+            raise ValueError(
+                f"{name}: max frames in flight "
+                f"{'not measured' if in_flight is None else in_flight}, "
+                "not the blocking present's 0"
+            )
         logged = manifest["runs"][0]["engine_logged"]
         if logged == (manifest["build_type"] == "Release"):
             raise ValueError(f"{name}: a {manifest['build_type']} build logged={logged}")
@@ -379,14 +374,15 @@ def verify_poses(output: Path) -> None:
             raise ValueError(f"yaw{pose}: builds disagree on the culled counts {sorted(found)}")
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--tree",
         action="append",
         type=Path,
-        help="configured build tree, repeatable (default: build); named by its CMAKE_BUILD_TYPE",
+        required=True,
+        help="configured build tree, repeatable; named by its CMAKE_BUILD_TYPE",
     )
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--frames", type=int, default=300)
@@ -398,18 +394,43 @@ def main() -> int:
         help="seconds per run, counted from the benchmark lock's acquisition",
     )
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    return parser
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The arguments alone: the capture lane calls this before the trees they name exist."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.rounds < 1 or args.frames < 1 or args.timeout < 1:
         parser.error("rounds, frames and timeout must be positive")
-    root = Path(__file__).resolve().parents[2]
+    return args
+
+
+def configured_trees(paths: list[Path]) -> dict[str, Path]:
+    """Lowercase build type -> resolved tree."""
     trees = {}
-    for tree in args.tree or [root / "build"]:
+    for tree in paths:
         build_type = cmake_build_type(tree.resolve())
         if build_type is None:
-            parser.error(f"{tree} is not a configured tree with a CMAKE_BUILD_TYPE")
+            raise ValueError(f"{tree} is not a configured tree with a CMAKE_BUILD_TYPE")
         if build_type.lower() in trees:
-            parser.error(f"two trees are both {build_type}")
+            raise ValueError(f"two trees are both {build_type}")
         trees[build_type.lower()] = tree.resolve()
+    return trees
+
+
+def main() -> int:
+    args = parse_args()
+    root = Path(__file__).resolve().parents[2]
+    try:
+        trees = configured_trees(args.tree)
+    except ValueError as error:
+        build_parser().error(str(error))
+    if not METAL_HOST and args.motion != "moving":
+        print(
+            f"leaving out the {BLOCKING_ARM} cases: only the Metal device has a blocking present",
+            file=sys.stderr,
+        )
     selected = cases(list(trees), args.motion)
     common = {name: common_for(name, args.frames) for name in selected}
     if args.dry_run:
@@ -417,6 +438,8 @@ def main() -> int:
             json.dumps({name: common[name] + extra for name, extra in selected.items()}, indent=2)
         )
         return 0
+    if args.motion == "frozen":
+        common = common_for(next(iter(selected)), args.frames)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     write_cases(

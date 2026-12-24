@@ -12,6 +12,7 @@ tree:
                                          own ref_ms (same SKU, so the ratio is
                                          load and nothing else).
     Different fingerprint              → informational only, pass.
+    Different manifest `demo_args`     → informational only, pass.
     No baseline at all                 → informational only, pass (seed-new).
 
 With --baseline-history (CI always passes it) the baseline is not the branch
@@ -70,6 +71,7 @@ from compare_perf_runs import (  # noqa: E402
     LockstepFlag,
     build_host_note,
     calibration_ref_ms,
+    changed_demo_args,
     changed_workload_cells,
     class_match_head_scale,
     frame_avg_improved,
@@ -124,9 +126,9 @@ def _no_class_match_body(slug: str, head_ref_ms: float, match: ClassMatch) -> st
         f"No capture of `{slug}` on the baseline branch is in this head's "
         f"calibration class (head ref_ms {head_ref_ms:.2f}; a capture qualifies "
         f"within {LOAD_FACTOR_TRUST_NORMALIZED:.2f}× of it, finished at most "
-        f"{CLASS_MATCH_MAX_AGE_DAYS} days before this head started, same matrix "
-        "and frame count, every cell measured). The next master push that lands on this runner "
-        "class files one. Gate is informational this PR.",
+        f"{CLASS_MATCH_MAX_AGE_DAYS} days before this head started, same matrix, "
+        "frame count and demo arguments, every cell measured). The next master push "
+        "that lands on this runner class files one. Gate is informational this PR.",
     ]
     if match.captures:
         lines += ["", "Captures considered:", ""]
@@ -277,21 +279,26 @@ def main() -> int:
         and head_slug_str
         and base_slug == head_slug_str
     )
-    if not same_host:
+    demo_args_change = changed_demo_args(base_manifest, head_manifest)
+    if not same_host or demo_args_change:
         print(render_markdown(
             base_dir, head_dir, base, head,
             args.regress_pct, args.improve_pct,
             args.gpu_only, args.cpu_only,
             host_note=host_note, load_flags=load_flags,
+            demo_args_change=demo_args_change,
         ), end="")
         if load_flags:
             print(f"check_regression: {len(load_flags)} load-flagged cell(s) informational, "
                   f"not graded: {_describe_flags(load_flags)}", file=sys.stderr)
-        print(
-            f"check_regression: host mismatch — informational only (baseline "
-            f"slug '{base_slug}', head slug '{head_slug_str}'); no gate fired.",
-            file=sys.stderr,
+        reason = (
+            f"demo_args mismatch — informational only (baseline {demo_args_change[0]}, "
+            f"head {demo_args_change[1]})"
+            if same_host else
+            f"host mismatch — informational only (baseline slug '{base_slug}', "
+            f"head slug '{head_slug_str}')"
         )
+        print(f"check_regression: {reason}; no gate fired.", file=sys.stderr)
         _write_improved_cells(args.improved_cells_out, [])
         return 0
 

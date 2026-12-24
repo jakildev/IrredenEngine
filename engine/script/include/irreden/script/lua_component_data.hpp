@@ -22,9 +22,14 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/script/ir_script_utils.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
+#include <span>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -75,11 +80,14 @@ struct LuaFieldSchema {
     std::string name_;
     LuaFieldType type_;
     sol::object default_; // bound to the schema's owning sol::state
+    int count_ = 1;       // elements per row; above 1 only for INT32 and FLOAT
 };
 
 // One IComponentDataLuaTyped impl owns one column-vector per declared
 // field. The variant is matched 1:1 to LuaFieldType ordering so
-// dispatch is a switch on the enum.
+// dispatch is a switch on the enum. Row `r` of a field with `count_ == K`
+// is the contiguous elements `[r * K, (r + 1) * K)`, so every helper that
+// touches a row takes `K`.
 using LuaFieldColumn = std::variant<
     std::vector<std::int32_t>,
     std::vector<float>,
@@ -117,19 +125,68 @@ inline LuaFieldColumn makeEmptyColumn(LuaFieldType t) {
     return std::vector<std::int32_t>{};
 }
 
-inline int columnSize(const LuaFieldColumn &c) {
-    return std::visit([](const auto &v) { return static_cast<int>(v.size()); }, c);
+// Element types a field can hold more than one of per row.
+template <typename Elem>
+inline constexpr bool kIsNumericElement =
+    std::is_same_v<Elem, std::int32_t> || std::is_same_v<Elem, float>;
+
+template <typename Elem> std::optional<Elem> numberFromLua(const sol::object &value) {
+    static_assert(kIsNumericElement<Elem>);
+    if (!value.is<Elem>()) {
+        return std::nullopt;
+    }
+    return value.as<Elem>();
 }
 
-inline void columnAppendDefault(LuaFieldColumn &c, const sol::object &defaultValue) {
+// True for a table holding exactly the keys `1..n`, `n <= count`, each with a
+// number `Elem` can store. The empty table qualifies.
+template <typename Elem> bool isNumberSequence(const sol::object &value, int count) {
+    // Exact type: `is<sol::table>()` is true for userdata.
+    if (value.get_type() != sol::type::table) {
+        return false;
+    }
+    int entries = 0;
+    int lastIndex = 0;
+    for (const auto &entry : value.as<sol::table>()) {
+        const std::optional<std::int32_t> index = numberFromLua<std::int32_t>(entry.first);
+        if (!index || *index < 1 || *index > count || !numberFromLua<Elem>(entry.second)) {
+            return false;
+        }
+        ++entries;
+        lastIndex = IRMath::max(lastIndex, *index);
+    }
+    return entries == lastIndex;
+}
+
+// Writes a sequence of up to `dest.size()` numbers; the elements past its end
+// take `fallback`. Any other value leaves `dest` unchanged.
+template <typename Elem>
+void writeNumberSequence(const sol::object &value, std::span<Elem> dest, Elem fallback) {
+    if (!isNumberSequence<Elem>(value, static_cast<int>(dest.size()))) {
+        return;
+    }
+    const sol::table sequence = value.as<sol::table>();
+    for (std::size_t element = 0; element < dest.size(); ++element) {
+        const sol::object entry = sequence[element + 1];
+        dest[element] = numberFromLua<Elem>(entry).value_or(fallback);
+    }
+}
+
+inline int columnSize(const LuaFieldColumn &c, int count) {
+    return std::visit([count](const auto &v) { return static_cast<int>(v.size()) / count; }, c);
+}
+
+inline void columnAppendDefault(LuaFieldColumn &c, const sol::object &defaultValue, int count) {
     std::visit(
         [&](auto &v) {
             using V = std::decay_t<decltype(v)>;
             using Elem = typename V::value_type;
-            if constexpr (std::is_same_v<Elem, std::int32_t>) {
-                v.push_back(defaultValue.is<int>() ? defaultValue.as<int>() : 0);
-            } else if constexpr (std::is_same_v<Elem, float>) {
-                v.push_back(defaultValue.is<float>() ? defaultValue.as<float>() : 0.0f);
+            if constexpr (kIsNumericElement<Elem>) {
+                v.insert(
+                    v.end(),
+                    static_cast<std::size_t>(count),
+                    numberFromLua<Elem>(defaultValue).value_or(Elem{})
+                );
             } else if constexpr (std::is_same_v<Elem, std::uint8_t>) {
                 v.push_back(defaultValue.is<bool>() ? (defaultValue.as<bool>() ? 1u : 0u) : 0u);
             } else if constexpr (std::is_same_v<Elem, std::string>) {
@@ -161,15 +218,28 @@ inline void columnAppendDefault(LuaFieldColumn &c, const sol::object &defaultVal
     );
 }
 
-inline void columnMoveAndPack(LuaFieldColumn &src, LuaFieldColumn &dest, int srcIdx) {
+template <typename Column> void swapRemoveRow(Column &column, int row, int count) {
+    const auto lastRow = column.end() - count;
+    const auto removedRow = column.begin() + static_cast<std::ptrdiff_t>(row) * count;
+    if (removedRow != lastRow) {
+        std::move(lastRow, column.end(), removedRow);
+    }
+    column.erase(lastRow, column.end());
+}
+
+inline void columnMoveAndPack(LuaFieldColumn &src, LuaFieldColumn &dest, int srcIdx, int count) {
     std::visit(
-        [srcIdx](auto &s, auto &d) {
+        [srcIdx, count](auto &s, auto &d) {
             using S = std::decay_t<decltype(s)>;
             using D = std::decay_t<decltype(d)>;
             if constexpr (std::is_same_v<S, D>) {
-                d.push_back(std::move(s[srcIdx]));
-                s[srcIdx] = std::move(s.back());
-                s.pop_back();
+                const auto row = s.begin() + static_cast<std::ptrdiff_t>(srcIdx) * count;
+                d.insert(
+                    d.end(),
+                    std::make_move_iterator(row),
+                    std::make_move_iterator(row + count)
+                );
+                swapRemoveRow(s, srcIdx, count);
             }
         },
         src,
@@ -177,13 +247,14 @@ inline void columnMoveAndPack(LuaFieldColumn &src, LuaFieldColumn &dest, int src
     );
 }
 
-inline void columnPushCopy(const LuaFieldColumn &src, LuaFieldColumn &dest, int srcIdx) {
+inline void columnPushCopy(const LuaFieldColumn &src, LuaFieldColumn &dest, int srcIdx, int count) {
     std::visit(
-        [srcIdx](const auto &s, auto &d) {
+        [srcIdx, count](const auto &s, auto &d) {
             using S = std::decay_t<decltype(s)>;
             using D = std::decay_t<decltype(d)>;
             if constexpr (std::is_same_v<S, D>) {
-                d.push_back(s[srcIdx]);
+                const auto row = s.begin() + static_cast<std::ptrdiff_t>(srcIdx) * count;
+                d.insert(d.end(), row, row + count);
             }
         },
         src,
@@ -210,14 +281,8 @@ inline void columnMoveAll(LuaFieldColumn &src, LuaFieldColumn &dest) {
     );
 }
 
-inline void columnSwapRemove(LuaFieldColumn &c, int idx) {
-    std::visit(
-        [idx](auto &v) {
-            v[idx] = std::move(v.back());
-            v.pop_back();
-        },
-        c
-    );
+inline void columnSwapRemove(LuaFieldColumn &c, int idx, int count) {
+    std::visit([idx, count](auto &v) { swapRemoveRow(v, idx, count); }, c);
 }
 
 } // namespace detail
@@ -235,7 +300,7 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
     int size() const override {
         if (m_columns.empty())
             return 0;
-        return detail::columnSize(m_columns.front());
+        return detail::columnSize(m_columns.front(), m_schema.front().count_);
     }
 
     IREntity::smart_ComponentData cloneEmpty() const override {
@@ -249,7 +314,12 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
             "Lua-typed component archetype move: schema-arity mismatch"
         );
         for (std::size_t i = 0; i < m_columns.size(); ++i) {
-            detail::columnMoveAndPack(m_columns[i], castedDest->m_columns[i], indexSource);
+            detail::columnMoveAndPack(
+                m_columns[i],
+                castedDest->m_columns[i],
+                indexSource,
+                m_schema[i].count_
+            );
         }
     }
 
@@ -267,13 +337,18 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
     void pushCopyData(IREntity::IComponentData *dest, const int indexSource) override {
         auto *castedDest = static_cast<IComponentDataLuaTyped *>(dest);
         for (std::size_t i = 0; i < m_columns.size(); ++i) {
-            detail::columnPushCopy(m_columns[i], castedDest->m_columns[i], indexSource);
+            detail::columnPushCopy(
+                m_columns[i],
+                castedDest->m_columns[i],
+                indexSource,
+                m_schema[i].count_
+            );
         }
     }
 
     void removeDataAndPack(const int index) override {
-        for (auto &col : m_columns) {
-            detail::columnSwapRemove(col, index);
+        for (std::size_t i = 0; i < m_columns.size(); ++i) {
+            detail::columnSwapRemove(m_columns[i], index, m_schema[i].count_);
         }
     }
 
@@ -285,7 +360,7 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
 
     bool appendDefaultRow() override {
         for (std::size_t i = 0; i < m_columns.size(); ++i) {
-            detail::columnAppendDefault(m_columns[i], m_schema[i].default_);
+            detail::columnAppendDefault(m_columns[i], m_schema[i].default_, m_schema[i].count_);
         }
         return true;
     }
@@ -340,18 +415,19 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
     // second: `is<sol::table>()` is true for userdata, so a table-first test
     // admits every wrong-typed userdata and hands it to the helper, which
     // zero-defaults it into the column. Silently zeroing a field is not "no
-    // write".
+    // write". An array field takes a sequence of up to `count_` numbers; the
+    // elements past its end take the schema default.
     void writeFieldAt(int row, int fieldIdx, const sol::object &value) {
+        if (m_schema[fieldIdx].count_ > 1) {
+            writeArrayAt(row, fieldIdx, value);
+            return;
+        }
         std::visit(
             [&](auto &v) {
                 using V = std::decay_t<decltype(v)>;
                 using Elem = typename V::value_type;
-                if constexpr (std::is_same_v<Elem, std::int32_t>) {
-                    if (value.is<int>())
-                        v[row] = value.as<int>();
-                } else if constexpr (std::is_same_v<Elem, float>) {
-                    if (value.is<float>())
-                        v[row] = value.as<float>();
+                if constexpr (detail::kIsNumericElement<Elem>) {
+                    v[row] = detail::numberFromLua<Elem>(value).value_or(v[row]);
                 } else if constexpr (std::is_same_v<Elem, std::uint8_t>) {
                     if (value.is<bool>())
                         v[row] = value.as<bool>() ? 1u : 0u;
@@ -379,7 +455,16 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
         );
     }
 
+    // An array field reads as a fresh 1-based sequence of `count_` numbers.
     sol::object readFieldAt(int row, int fieldIdx, sol::state_view lua) const {
+        const int count = m_schema[fieldIdx].count_;
+        if (count > 1) {
+            sol::table sequence = lua.create_table(count, 0);
+            for (int element = 0; element < count; ++element) {
+                sequence[element + 1] = readElementAt(row, fieldIdx, element);
+            }
+            return sequence;
+        }
         return std::visit(
             [&](const auto &v) -> sol::object {
                 using V = std::decay_t<decltype(v)>;
@@ -410,6 +495,37 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
         );
     }
 
+    // One element of an INT32 or FLOAT field, `element` in `[0, count_)`. Both
+    // element types are exact in a Lua number.
+    lua_Number readElementAt(int row, int fieldIdx, int element) const {
+        const int index = elementIndex(row, fieldIdx, element);
+        return std::visit(
+            [index](const auto &v) -> lua_Number {
+                using Elem = typename std::decay_t<decltype(v)>::value_type;
+                if constexpr (detail::kIsNumericElement<Elem>) {
+                    return static_cast<lua_Number>(v[index]);
+                } else {
+                    return 0;
+                }
+            },
+            m_columns[fieldIdx]
+        );
+    }
+
+    // Leaves the element unchanged when the field cannot store @p value.
+    void writeElementAt(int row, int fieldIdx, int element, const sol::object &value) {
+        const int index = elementIndex(row, fieldIdx, element);
+        std::visit(
+            [index, &value](auto &v) {
+                using Elem = typename std::decay_t<decltype(v)>::value_type;
+                if constexpr (detail::kIsNumericElement<Elem>) {
+                    v[index] = detail::numberFromLua<Elem>(value).value_or(v[index]);
+                }
+            },
+            m_columns[fieldIdx]
+        );
+    }
+
     sol::table readRowAsTable(int row, sol::state_view lua) const {
         sol::table t = lua.create_table();
         for (std::size_t i = 0; i < m_schema.size(); ++i) {
@@ -419,6 +535,34 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
     }
 
   private:
+    int elementIndex(int row, int fieldIdx, int element) const {
+        const LuaFieldSchema &field = m_schema[fieldIdx];
+        IR_ASSERT(
+            field.type_ == LuaFieldType::INT32 || field.type_ == LuaFieldType::FLOAT,
+            "element access needs an int32 or float field"
+        );
+        IR_ASSERT(element >= 0 && element < field.count_, "array element index out of range");
+        return row * field.count_ + element;
+    }
+
+    void writeArrayAt(int row, int fieldIdx, const sol::object &value) {
+        const LuaFieldSchema &field = m_schema[fieldIdx];
+        const int first = elementIndex(row, fieldIdx, 0);
+        std::visit(
+            [&](auto &v) {
+                using Elem = typename std::decay_t<decltype(v)>::value_type;
+                if constexpr (detail::kIsNumericElement<Elem>) {
+                    detail::writeNumberSequence<Elem>(
+                        value,
+                        std::span{v}.subspan(first, field.count_),
+                        detail::numberFromLua<Elem>(field.default_).value_or(Elem{})
+                    );
+                }
+            },
+            m_columns[fieldIdx]
+        );
+    }
+
     std::vector<LuaFieldSchema> m_schema;
     std::vector<LuaFieldColumn> m_columns;
 };

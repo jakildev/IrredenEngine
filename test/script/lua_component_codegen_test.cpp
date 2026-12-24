@@ -29,11 +29,13 @@
 // this one. Declares only plain types, so it does not re-share the include.
 #include "lua_component_codegen_second_tu.hpp"
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <typeinfo>
 
@@ -285,6 +287,66 @@ TEST_F(LuaComponentCodegenTest, AddLuaComponentHonorsVec4Override) {
     EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.5f);
     EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.75f);
     EXPECT_FLOAT_EQ(quaternion.rotation_.w, 0.125f);
+}
+
+// ---- Inline array fields ---------------------------------------------------
+
+using TrailXs = std::array<float, 8>;
+using TrailIds = std::array<std::int32_t, 3>;
+
+TEST_F(LuaComponentCodegenTest, ArrayFieldsAreInlineStdArraysFilledWithTheDefault) {
+    static_assert(std::is_same_v<decltype(IRComponents::C_CodegenTrail::xs_), TrailXs>);
+    static_assert(std::is_same_v<decltype(IRComponents::C_CodegenTrail::ids_), TrailIds>);
+    static_assert(std::is_trivially_copyable_v<IRComponents::C_CodegenTrail>);
+    const IRComponents::C_CodegenTrail trail;
+    EXPECT_EQ(trail.xs_, (TrailXs{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}));
+    EXPECT_EQ(trail.ids_, (TrailIds{-2, -2, -2}));
+    EXPECT_EQ(IRComponents::C_CodegenOnlyArray{}.hist_, (std::array<float, 4>{}));
+}
+
+TEST_F(LuaComponentCodegenTest, NewTakesOnlyTheScalarFields) {
+    static_assert(std::is_constructible_v<IRComponents::C_CodegenTrail, std::int32_t, float>);
+    static_assert(
+        !std::
+            is_constructible_v<IRComponents::C_CodegenTrail, std::int32_t, TrailIds, TrailXs, float>
+    );
+    auto &lua = m_lua.lua();
+    auto result = lua.safe_script(R"lua(
+        local trail = CodegenTrail.new(1, 2.5)
+        return trail.before, trail.zAfter, CodegenOnlyArray.new() ~= nil
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    const auto [before, zAfter, onlyArray] = result.get<std::tuple<int, float, bool>>();
+    EXPECT_EQ(before, 1);
+    EXPECT_FLOAT_EQ(zAfter, 2.5f);
+    EXPECT_TRUE(onlyArray);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentFillsAnArrayFromASequence) {
+    // Attaches with `overrides`, a Lua table constructor, and returns the row.
+    const auto attach = [this](const std::string &overrides) {
+        auto &lua = m_lua.lua();
+        const IREntity::EntityId e = IREntity::createEntity();
+        lua["testEntity"] = IRScript::LuaEntity{e};
+        const auto result = lua.safe_script(
+            "IREntity.addLuaComponent(testEntity, IRComponent.CodegenTrail, " + overrides + ")"
+        );
+        EXPECT_TRUE(result.valid()) << overrides;
+        return IREntity::getComponent<IRComponents::C_CodegenTrail>(e);
+    };
+    const TrailXs defaults = IRComponents::C_CodegenTrail{}.xs_;
+
+    const auto partial = attach("{ xs = { 1, 2, 3 }, ids = { 4, 5, 6 }, before = 7 }");
+    EXPECT_EQ(partial.xs_, (TrailXs{1.0f, 2.0f, 3.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}));
+    EXPECT_EQ(partial.ids_, (TrailIds{4, 5, 6}));
+    EXPECT_EQ(partial.before_, 7);
+    EXPECT_FLOAT_EQ(partial.zAfter_, 9.0f);
+
+    EXPECT_EQ(attach("{ before = 7 }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = 3 }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = { 1, 'two' } }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = { [1] = 1, [3] = 3 } }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = { 1, 2, 3, 4, 5, 6, 7, 8, 9 } }").xs_, defaults);
 }
 
 TEST_F(LuaComponentCodegenTest, AddLuaComponentVec4PartialOverridePreservesIdentityW) {
@@ -646,6 +708,19 @@ TEST(LuaComponentCodegenSchemaError, RecognizedRuntimeOnlyTagsReportEvalOnly) {
             << tag << ": " << result.output_;
         EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
     }
+}
+
+TEST(LuaComponentCodegenSchemaError, ArrayOfANonNumericTypeIsRejectedAtItsSourceLine) {
+    const std::string stem = "ir_lua_codegen_array_field";
+    const CodegenRunResult result = runCodegenSource(
+        stem,
+        "local count = 8\n"
+        "IRComponent.register('Trail', { hist = { type = 'bool', count = count } })\n"
+    );
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(result.output_.find(stem + ".lua:2: "), std::string::npos) << result.output_;
+    EXPECT_NE(result.output_.find("hist"), std::string::npos) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
 }
 
 TEST(LuaComponentCodegenSchemaError, UnknownTagStillReportsUnknown) {

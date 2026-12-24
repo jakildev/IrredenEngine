@@ -779,7 +779,7 @@ class Handle {
             throw sol::error{
                 "IREditor session expectComponentValue: unknown field '" + field + "'"
             };
-        if (found->type_ == IRScript::LuaFieldType::FUNCTION ||
+        if (found->count_ > 1 || found->type_ == IRScript::LuaFieldType::FUNCTION ||
             found->type_ == IRScript::LuaFieldType::TABLE) {
             throw sol::error{
                 "IREditor session expectComponentValue: field '" + field + "' is not comparable"

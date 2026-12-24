@@ -1,14 +1,26 @@
 """The million matrix must interleave honestly and refuse a moved fingerprint."""
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from million_controls import PRESETS, cases, common_for, summarize, verify_artifacts
+from million_controls import (
+    BLOCKING_PRESET,
+    PRESETS,
+    cases,
+    common_for,
+    main,
+    parse_args,
+    summarize,
+    verify_artifacts,
+)
 
 REPORT = (
-    "Frame time:   avg={avg:.2f}ms   p50=1.00ms   p95=2.00ms   p99={p99:.2f}ms   "
+    "Frame time:   avg={mean:.2f}ms   p50=1.00ms   p95=2.00ms   p99={p99:.2f}ms   "
     "min=0.50ms   max=9.00ms\n"
     "{steady}"
     "Update ticks: avg=3.0/frame  max=5\n"
@@ -23,7 +35,14 @@ REPORT = (
     "Population: static={static} settling=0 settled={static}\n"
     "Position upload: bytes=1280000 max_frame_bytes=160000 "
     "frames={position_frames} of {pool_frames}\n"
+    "{latency}"
     "{witness}"
+)
+# The section up to the row under test; None writes no section at all.
+LATENCY = (
+    "--- Input latency ---\n"
+    "End event: gpu-complete\n"
+    "Frames in flight at frame start: {in_flight}\n"
 )
 STEADY = (
     "Steady frame time (first 1 of 4 frames excluded):   avg=1.00ms   p50=1.00ms   "
@@ -36,7 +55,7 @@ WITNESS = (
     "Camera pivot: explicit focus on {pinned} of 4 frames\n"
     "Per-axis overflow: maxEntries=500 maxDropped={drops} cap=8388608 samples={lane}\n"
     "--- Frame times (ms, in order) ---\n"
-    "90.000 {avg:.3f} {avg:.3f} {tail:.3f}\n"
+    "{first_frame:.3f} {avg:.3f} {avg:.3f} {tail:.3f}\n"
 )
 STAGES = "--- GPU stage timing ---\nvoxelStage1 1.000 0.500 2.000 8\n"
 
@@ -63,6 +82,9 @@ def write_round(
     static=None,
     position_frames=None,
     pool_frames=4,
+    first_frame=90.0,
+    mean=None,
+    in_flight="max=1",
 ):
     """One completed round; by default a well-formed run of the case the name says."""
     release = name.startswith("release-")
@@ -81,6 +103,7 @@ def write_round(
         pinned=pinned,
         drops=drops,
         lane=3 if pose or sweeping else 0,
+        first_frame=first_frame,
         avg=avg,
         tail=avg + 2,
     )
@@ -90,13 +113,14 @@ def write_round(
     directory.mkdir(parents=True)
     (directory / "run-1.txt").write_text(
         REPORT.format(
-            avg=avg,
+            mean=avg if mean is None else mean,
             p99=avg + 4,
             envelope=envelope,
             visible=visible,
             entities=entities,
             stages=STAGES if stages else "",
             witness=witness if witnessed else "",
+            latency="" if in_flight is None else LATENCY.format(in_flight=in_flight),
             steady=STEADY if steady else "",
             static=0 if moving and static is None else 1_000_177 if static is None else static,
             position_frames=(
@@ -133,7 +157,152 @@ def write_round(
     )
 
 
+def metal_host(value):
+    return patch("million_controls.METAL_HOST", value)
+
+
+FROZEN = [
+    "debug-profiling-on-yaw0",
+    "debug-profiling-on-yaw45",
+    "debug-profiling-on-yawsweep",
+    "debug-profiling-off-yaw0",
+    "debug-profiling-off-yaw45",
+    "debug-profiling-off-yawsweep",
+]
+BLOCKING = [
+    "debug-profiling-off-blocking-yaw0",
+    "debug-profiling-off-blocking-yaw45",
+    "debug-profiling-off-blocking-yawsweep",
+]
+
+
+class BlockingArmTest(unittest.TestCase):
+    def dry_run(self, *arguments):
+        """(case name -> arguments, stderr) of one dry run over a Debug tree."""
+        argv = ["controls", "--output", "unused", "--tree", "build", "--dry-run", *arguments]
+        with patch("sys.argv", argv), \
+                patch("million_controls.cmake_build_type", return_value="Debug"), \
+                contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(), 0)
+        return json.loads(stdout.getvalue()), stderr.getvalue()
+
+    def test_metal_adds_the_blocking_present_at_every_pose_beside_the_six(self):
+        with metal_host(False):
+            six = cases(["debug"])
+        with metal_host(True):
+            nine = cases(["debug"])
+            printed, stderr = self.dry_run()
+        self.assertEqual(list(nine), [*FROZEN, *BLOCKING])
+        self.assertEqual({name: nine[name] for name in FROZEN}, six)
+        for blocking in BLOCKING:
+            overlapped = blocking.replace("-blocking", "")
+            self.assertEqual(
+                nine[blocking], ["--config-preset", BLOCKING_PRESET, *nine[overlapped][2:]]
+            )
+        self.assertEqual(
+            printed, {name: common_for(name, 300) + extra for name, extra in nine.items()}
+        )
+        self.assertEqual(stderr, "")
+
+    def test_the_blocking_arm_is_the_off_preset_with_the_overlap_key_false(self):
+        demo = Path(__file__).resolve().parents[2] / "creations/demos/perf_grid"
+        self.assertEqual(
+            (demo / BLOCKING_PRESET).read_text().split("\n"),
+            [f'dofile("{PRESETS["off"]}")', "config.metal_frame_overlap = false", ""],
+        )
+
+    def test_another_backend_leaves_the_arm_out_and_says_why_once(self):
+        with metal_host(False):
+            printed, stderr = self.dry_run()
+            _, moving_stderr = self.dry_run("--motion", "moving")
+        self.assertEqual(list(printed), FROZEN)
+        self.assertEqual(len(stderr.splitlines()), 1)
+        self.assertIn("only the Metal device has a blocking present", stderr)
+        self.assertEqual(moving_stderr, "")
+
+    def test_the_blocking_arm_never_moves(self):
+        with metal_host(True):
+            mixed, moving = cases(["debug"], "all"), cases(["debug"], "moving")
+        self.assertEqual(len(mixed), 15)
+        self.assertEqual([name for name in mixed if "-blocking-" in name], BLOCKING)
+        self.assertEqual(list(moving), [f"{name}-moving" for name in FROZEN])
+
+    def test_a_blocking_run_is_refused_unless_it_measured_zero_in_flight(self):
+        for in_flight, reading in (
+            ("max=1", "max frames in flight 1,"),
+            ("not measured", "max frames in flight not measured,"),
+            (None, "max frames in flight not measured,"),
+        ):
+            for name in BLOCKING:
+                with self.subTest(in_flight=in_flight, name=name), \
+                        tempfile.TemporaryDirectory() as temporary:
+                    write_round(Path(temporary), name, 1, 30.0, in_flight=in_flight)
+                    with self.assertRaisesRegex(ValueError, f"{name}: {reading}"):
+                        verify_artifacts(Path(temporary), ["debug"])
+
+    def test_zero_in_flight_is_required_of_the_blocking_arm_alone(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            for name in BLOCKING:
+                write_round(output, name, 1, 30.0, in_flight="max=0")
+            for name in FROZEN:
+                write_round(output, name, 1, 30.0, in_flight="max=1")
+            verify_artifacts(output, ["debug"])
+
+    def test_the_summary_tells_the_present_modes_apart(self):
+        overlapped, blocking = FROZEN[3], BLOCKING[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            for index, in_flight in ((1, "max=0"), (2, "max=1")):
+                write_round(output, overlapped, index, 30.0, in_flight=in_flight)
+                write_round(output, blocking, index, 30.0, in_flight="max=0")
+            summarize(output, {overlapped: [], blocking: []})
+            text = (output / "summary.md").read_text().splitlines()
+            self.assertTrue(text[2].endswith("| Max frames in flight |"))
+            self.assertEqual(text[2].count("|"), text[3].count("|"))
+            self.assertTrue(text[4].startswith(f"| {overlapped} |"))
+            self.assertTrue(text[4].endswith("| 1 |"))
+            self.assertTrue(text[5].startswith(f"| {blocking} |"))
+            self.assertTrue(text[5].endswith("| 0 |"))
+
+    def test_an_unmeasured_round_is_never_summarised_as_zero_in_flight(self):
+        for in_flight in ("not measured", None):
+            with self.subTest(in_flight=in_flight), \
+                    tempfile.TemporaryDirectory() as temporary:
+                output = Path(temporary)
+                write_round(output, BLOCKING[0], 1, 30.0, in_flight="max=0")
+                write_round(output, BLOCKING[0], 2, 30.0, in_flight=in_flight)
+                summarize(output, {BLOCKING[0]: []})
+                self.assertTrue(
+                    (output / "summary.md").read_text().endswith("| not measured |\n")
+                )
+
+
+class ParserTest(unittest.TestCase):
+    def test_a_tree_must_be_named_and_need_not_exist_yet(self):
+        args = parse_args(["--output", "unused", "--tree", "/no/such/tree"])
+        self.assertEqual(args.tree, [Path("/no/such/tree")])
+        with contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                self.assertRaises(SystemExit):
+            parse_args(["--output", "unused"])
+        self.assertIn("required: --tree", stderr.getvalue())
+
+    def test_an_unconfigured_tree_is_refused_when_the_matrix_starts(self):
+        argv = ["controls", "--output", "unused", "--tree", "/no/such/tree"]
+        with patch("sys.argv", argv), \
+                contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                self.assertRaises(SystemExit):
+            main()
+        self.assertIn("/no/such/tree is not a configured tree", stderr.getvalue())
+
+
 class CasesTest(unittest.TestCase):
+    def setUp(self):
+        host = metal_host(False)
+        host.start()
+        self.addCleanup(host.stop)
+
     def test_default_cases_keep_the_exact_frozen_names_and_arguments(self):
         selected = cases(["debug"])
         composed = {
@@ -273,6 +442,61 @@ class SummaryTest(unittest.TestCase):
             self.assertIn(f"| {moving} |", text)
             self.assertIn("### Moving minus frozen", text)
             self.assertIn(f"| {moving} | +12.00 |", text)
+
+    def test_the_moving_delta_leaves_out_the_startup_frame(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            frozen = "debug-profiling-off-yaw0"
+            moving = f"{frozen}-moving"
+            write_round(output, frozen, 1, 30.0)
+            write_round(
+                output, moving, 1, 42.0,
+                first_frame=2400.0, mean=(2400.0 + 42.0 + 42.0 + 44.0) / 4,
+            )
+            summarize(output, {frozen: [], moving: []})
+            self.assertIn(f"| {moving} | +12.00 |", (output / "summary.md").read_text())
+
+    def test_a_moving_pair_without_a_warm_up_has_no_delta(self):
+        for missing in ("", "-moving"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temporary:
+                output = Path(temporary)
+                frozen = "debug-profiling-off-yaw0"
+                moving = f"{frozen}-moving"
+                for name in (frozen, moving):
+                    write_round(output, name, 1, 30.0, steady=name != f"{frozen}{missing}")
+                summarize(output, {frozen: [], moving: []})
+                self.assertIn(f"| {moving} | — |", (output / "summary.md").read_text())
+
+
+class CasesFileTest(unittest.TestCase):
+    def record(self, motion):
+        """(cases.json, the arguments the runner got) for one --motion matrix."""
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "matrix"
+            argv = [
+                "controls", "--output", str(output), "--tree", "build", "--motion", motion,
+            ]
+            with patch("sys.argv", argv), \
+                    patch("million_controls.cmake_build_type", return_value="Debug"), \
+                    patch("million_controls.run_rounds") as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(), 0)
+            return json.loads((output / "cases.json").read_text()), run.call_args.args[2]
+
+    def test_the_default_matrix_records_one_common_argument_list(self):
+        recorded, common = self.record("frozen")
+        self.assertEqual(
+            recorded["common"],
+            ["--wave-freeze", "--no-overlay", "--pivot-origin", "--auto-profile", "300"],
+        )
+        self.assertNotIn("case_common", recorded)
+        self.assertEqual(common, recorded["common"])
+
+    def test_a_mixed_matrix_records_the_common_arguments_per_case(self):
+        recorded, common = self.record("all")
+        self.assertNotIn("common", recorded)
+        self.assertEqual(set(recorded["case_common"]), set(recorded["cases"]))
+        self.assertEqual(common, recorded["case_common"])
 
 
 class FingerprintTest(unittest.TestCase):

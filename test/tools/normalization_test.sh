@@ -2,7 +2,8 @@
 # normalization_test.sh — exercises compare_perf_runs's calibration helpers
 # (normalize_ms, load_factor, host_slug, resolve_baseline, build_host_note),
 # the per-cell load gate (load_flagged_cells), the lockstep load signal
-# (lockstep_flagged_cells), and the gate decision tree in check_regression.py.
+# (lockstep_flagged_cells), the gate decision tree in check_regression.py, and
+# demo_args matching between runs.
 #
 # Pure stdlib python — no engine build needed. Synthesizes baseline + head
 # manifest.json fixtures under a temp dir and asserts the comparator picks
@@ -727,6 +728,106 @@ pr_gate L11 "$WORK/pr_render" "$WORK/ls_base" "$WORK/ls_slow" --strict-load
 check "L11: --strict-load → exit 2" '[[ "$(rc_of L11)" == 2 ]]'
 check "L11: no table, no verdict" \
       '[[ ! -s "$WORK/L11.out" ]] && grep -q "LOAD-FLAGGED — 1 cell(s)" "$WORK/L11.err" && ! grep -q "PASS\|FAIL" "$WORK/L11.err"'
+
+# ---------------------------------------------------------------------------
+# [7] demo_args: runs with different lists are never graded against each other
+# ---------------------------------------------------------------------------
+
+echo "[7] demo_args matching"
+
+# write_args_run <dir> <demo_args JSON|-> <frame avg ms> [finished_at] [matrix]
+# "-" writes a manifest with no demo_args key.
+write_args_run() {
+    python3 - "$@" <<'PY'
+import json, sys
+from pathlib import Path
+run, args, avg = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+finished = sys.argv[4] if len(sys.argv) > 4 else "2026-01-02T00:00:00Z"
+matrix = sys.argv[5] if len(sys.argv) > 5 else "quick"
+run.mkdir(parents=True, exist_ok=True)
+manifest = {
+    "matrix": matrix, "frames": 100,
+    "started_at": finished, "finished_at": finished,
+    "cells": [{"id": "smoke", "target": "IRPerfGrid", "report": "smoke.txt"}],
+    "calibration": {"host_slug": "a-slug", "ref_ms": 50.0, "ref_target_ms": 50.0},
+}
+if args != "-":
+    manifest["demo_args"] = json.loads(args)
+(run / "manifest.json").write_text(json.dumps(manifest))
+(run / "smoke.txt").write_text(
+    f"Frame time: avg={avg}ms p50={avg}ms p95={avg}ms p99={avg}ms min=0.5ms max=99.0ms\n"
+    "Entity count: 1 (1 archetypes)\n=== END REPORT\n")
+PY
+}
+
+# compare <case> <baseline dir> <head dir> → $WORK/<case>.out
+compare() {
+    python3 "$SCRIPTS_PERF/compare_perf_runs.py" "$2" "$3" >"$WORK/$1.out"
+}
+
+YAW='["--yaw", "0.785"]'
+write_args_run "$WORK/da_base/a-slug" '[]' 10.0
+write_args_run "$WORK/da_head_yaw_slow" "$YAW" 12.0
+write_args_run "$WORK/da_head_yaw_fast" "$YAW" 5.0
+
+for speed in slow fast; do
+    gate "H_$speed" "$WORK/da_base" "$WORK/da_head_yaw_$speed" \
+        --improved-cells-out "$WORK/H_$speed.improved"
+    compare "Hc_$speed" "$WORK/da_base/a-slug" "$WORK/da_head_yaw_$speed"
+    check "H: yawed $speed head vs [] baseline → exit 0" '[[ "$(rc_of H_$speed)" == 0 ]]'
+    check "H: $speed head earns no improved cell" '[[ ! -s "$WORK/H_$speed.improved" ]]'
+    for out in "H_$speed" "Hc_$speed"; do
+        check "H: $out prints both lists" \
+            'grep -qF -- "- baseline: \`[]\`" "$WORK/$out.out" && grep -qF -- "- head: \`[\"--yaw\", \"0.785\"]\`" "$WORK/$out.out"'
+        check "H: $out grades no cell" '! grep -q "⚠\|↓\|load-flagged" "$WORK/$out.out"'
+    done
+done
+check "H: gate stderr names both lists, no verdict" \
+      'grep -qF "(baseline [], head ['"'"'--yaw'"'"', '"'"'0.785'"'"'])" "$WORK/H_slow.err" && ! grep -q "PASS\|FAIL" "$WORK/H_slow.err"'
+
+# Order is part of the configuration.
+write_args_run "$WORK/da_base_order/a-slug" '["0.785", "--yaw"]' 10.0
+gate I "$WORK/da_base_order" "$WORK/da_head_yaw_slow"
+check "I: reordered list → informational" \
+      '[[ "$(rc_of I)" == 0 ]] && grep -q "demo_args mismatch" "$WORK/I.err"'
+
+# Equal lists, and a manifest with no key against an empty list, grade as usual.
+write_args_run "$WORK/da_base_yaw/a-slug" "$YAW" 10.0
+write_args_run "$WORK/da_base_legacy/a-slug" - 10.0
+write_args_run "$WORK/da_head_empty_slow" '[]' 12.0
+gate J "$WORK/da_base_yaw" "$WORK/da_head_yaw_slow"
+compare Jc "$WORK/da_base_yaw/a-slug" "$WORK/da_head_yaw_slow"
+gate K "$WORK/da_base_legacy" "$WORK/da_head_empty_slow"
+compare Kc "$WORK/da_base_legacy/a-slug" "$WORK/da_head_empty_slow"
+check "J: equal lists, regression → exit 1" '[[ "$(rc_of J)" == 1 ]]'
+check "K: no key vs [], regression → exit 1" '[[ "$(rc_of K)" == 1 ]]'
+for out in J Jc K Kc; do
+    check "$out: graded row, no demo-argument section" \
+        'grep -q "⚠" "$WORK/$out.out" && ! grep -q "different demo arguments" "$WORK/$out.out"'
+done
+
+# History selection: a different list is rejected with its own reason.
+HIST="$WORK/da_history/a-slug"
+write_args_run "$HIST/aaaa" '[]' 10.0 2026-01-01T00:00:00Z
+write_args_run "$HIST/bbbb" "$YAW" 10.0 2026-01-01T00:00:00Z full
+gate M "$WORK/da_base" "$WORK/da_head_yaw_slow" --baseline-history "$WORK/da_history"
+check "M: no capture with the head's list → informational" \
+      '[[ "$(rc_of M)" == 0 ]] && grep -q "NO CLASS-MATCHED BASELINE" "$WORK/M.err"'
+check "M: rejected for its demo arguments" \
+      'grep -q "aaaa.* — different demo arguments" "$WORK/M.out"'
+check "M: matrix mismatch keeps its own reason" \
+      'grep -q "bbbb.* — different matrix or frame count" "$WORK/M.out"'
+
+# An older capture with the head's list wins over a newer one without it.
+write_args_run "$HIST/cccc" "$YAW" 10.0 2025-12-31T00:00:00Z
+gate N "$WORK/da_base" "$WORK/da_head_yaw_slow" --baseline-history "$WORK/da_history"
+check "N: graded against the capture with the same list → exit 1" \
+      '[[ "$(rc_of N)" == 1 ]] && grep -q "perf-baseline@cccc" "$WORK/N.out"'
+
+write_args_run "$WORK/da_history_legacy/a-slug/dddd" - 10.0 2026-01-01T00:00:00Z
+gate O "$WORK/da_base" "$WORK/da_head_empty_slow" --baseline-history "$WORK/da_history_legacy"
+check "O: a capture with no key matches a [] head → exit 1" \
+      '[[ "$(rc_of O)" == 1 ]] && grep -q "perf-baseline@dddd" "$WORK/O.out"'
 
 echo
 echo "normalization_test.sh: $pass passed, $fail failed"

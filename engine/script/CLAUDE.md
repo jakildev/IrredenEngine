@@ -30,12 +30,12 @@ creation lists its types in `lua_component_pack.hpp`; unlisted types are hidden.
 ## Lua-defined components (`IRComponent.register`)
 
 `IRComponent.register("Hp", { current = 100, max = { type = "float", default = 100 } })`
-declares a component with native per-field columns in the C++ `ComponentId` space.
+declares native per-field columns in the C++ `ComponentId` space.
 
 - **Type inference:** integer → `int32`, fractional → `float`, string, bool,
-  function. Explicit tags: `int32`, `float`, `bool`, `string`, `table` (opaque
-  opt-in), `vec3`, `ivec3`, `vec4` (`quat`/`quaternion` alias it). A nested
-  short-form table or an unclassifiable default raises.
+  function. Tags: `int32`, `float`, `bool`, `string`, `table` (opaque
+  opt-in), `vec3`, `ivec3`, `vec4` (`quat`/`quaternion` alias it). `count = K`
+  (1..64) makes an `int32`/`float` array. A nested short-form table raises.
 - A duplicate name raises; a C++-bound one returns its handle unless
   `setCodegenCoexistence(false)`. `IRComponent.list()` lists the Lua-typed rest.
 - Scalar `int32`/`float`/`bool` fields expose `C.fields.<f>.bindingId` for
@@ -48,12 +48,12 @@ declares a component with native per-field columns in the C++ `ComponentId` spac
 
 Reads allocate `{x,y,z[,w]}` tables; writes take a table or IRMath userdata.
 `vec4` defaults to identity; `vec2` is unsupported. CODEGEN reads
-`.x/.y/.z[/.w]` and writes `vec3.new(...)`/`ivec3.new(...)`/`vec4.new(...)`.
+`.x/.y/.z[/.w]` and writes `vec3.new(...)` (`ivec3`, `vec4`).
 
 ### Two-tier accessor contract
 
 `addLuaComponent(e, C, overrides)` and `getLuaComponent` build string-keyed
-tables: setup and inspection only. Per tick, resolve `C.fields.f.index` once and
+tables: setup and inspection. Per tick, resolve `C.fields.f.index` once and
 call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 
 ### Which view do I get, and what can I call on it?
@@ -61,12 +61,11 @@ call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 | Declared as | Tick column view | `*LuaField`, `getLuaComponent` | Attach from Lua | `bindingId` |
 |---|---|---|---|---|
 | Codegen'd (`register` in an `irreden_lua_codegen` source) | `LuaCppColumnView`: `:at(i)`, `:setAt(i, C.new(...))` | raise | ✓ | ✗ |
-| Lua-typed (`register` at runtime) | `LuaTypedColumnView`: `:getField`/`:setField(i, "f")`, `:getRow`/`:setRow` | ✓ | ✓ | scalars |
+| Lua-typed (`register` at runtime) | `LuaTypedColumnView`: `:getField`/`:setField(i, "f")`, `:getElem`/`:setElem(i, "f", k)`, `:getRow`/`:setRow` | ✓ | ✓ | scalars |
 | Hand-written `*_lua.hpp` | `LuaCppColumnView` | raise | via `registerComponentAttachFactory` | ✗ |
 
 `removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three.
-A `:setField` tick body over codegen'd components cannot run under EVAL: pin it
-with `mode = "codegen"`.
+`:setField`/`:*Elem` on codegen'd components need `mode = "codegen"`.
 
 ## Lua-defined enums (`IREnum.register`)
 
@@ -79,29 +78,30 @@ at `IREnum.DeviceType`. Invalid/duplicate input raises; a typo reads `nil`
 `irreden_lua_codegen(...)` emits each component and its binding, plus `registerCodegenComponents`, `registerCodegenSystems`, and `kDefaultEcsMode`.
 
 - **Field types:** `int32`, `float`, `bool`, `string`, `vec3`, `ivec3`, `vec4`; others
-  fail codegen. **Field order is alphabetical** (struct and `C.new`).
+  fail codegen. **Field order is alphabetical** (struct and `C.new`, which omits arrays).
 - The registry is `IRScript::CodegenRegistry::<run id>` (default: output
   stem). Qualify when including two runs; override invalid/duplicate ids.
-- A `duplicate symbol` on `C_Foo_declared_by_more_than_one_codegen_run_in_this_binary`
-  means two runs declare `C_Foo`. Many TUs may include a header.
+- `C_Foo_declared_by_more_than_one…` at link: rename one.
 
 ### CODEGEN system bodies
 
-A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All else is a file:line build error:
+A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All else is a build error:
 
 - One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
-- Lua-defined rows, named by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
-  `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, and single-target `local`.
+- Lua-defined rows, by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
+  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, single-target `local`.
 - `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
-- C++-bound access requires a `kEngineComponentRegistry` row and allows only
-  `:getField`/`:setField`; read-only rows belong under `reads`. Upvalues,
-  metatables, dynamic dispatch, `require`, varargs, `nil`, and string operations require EVAL.
+- `arch.entityAt(i)` only feeds `IREntity.deferredSetComponent(e, C, { f = expr }?)` and
+  `deferredRemoveComponent(e, C)`; this run declares `C`.
+- C++-bound access needs a `kEngineComponentRegistry` row and allows only
+  `:getField`/`:setField`; read-only rows go under `reads`. Upvalues,
+  metatables, `require`, varargs, `nil`, and string operations need EVAL.
 
 ### Per-system mode override + CODEGEN/EVAL coexistence
 
 `mode = "eval"`/`"codegen"` overrides the default; other values raise. Build default: `DEFAULT_MODE`, else `-DIR_LUA_ECS_DEFAULT_MODE` (`CODEGEN`). Runtime
-default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in order: `bindLuaDrivenEcs()`, `registerCodegenComponents(lua)`,
-`setEcsDefaultMode(kDefaultEcsMode)`, `registerCodegenSystems()`, then `scriptFile` — or codegen systems register twice.
+default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, init in order: `bindLuaDrivenEcs()`, `registerCodegenComponents(lua)`,
+`setEcsDefaultMode(kDefaultEcsMode)`, `registerCodegenSystems()`, then `scriptFile`, or codegen systems register twice.
 
 ## Lua-defined systems (`IRSystem.registerSystem`)
 
@@ -110,7 +110,7 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize in or
 - Name components by handle (`IRComponent.C_LocalTransform`, or the value
   `IRComponent.register` returned); strings resolve but hide typos. A listed component counts as written unless it is under `reads` (read-only column: `:at` returns a copy, a write raises), and a system that writes a pose component never matches a [static resident](../../docs/design/static-residents.md); registering `C_Static` installs `IRStatic` (`freeze`, `thaw`, `resettle`, `isStatic`, `isSettled`, `stats`).
 - `tick` runs once per matched archetype over `arch.length`, `arch.entityAt(i)`,
-  and the column views; structural changes use `IREntity.deferred*`.
+  and the column views.
 - `concurrency` takes `IRSystem.Concurrency.*`; EVAL runs `PARALLEL_FOR` as
   `MAIN_THREAD`. No begin/end ticks yet.
 - `IRSystem.replaceSystemBody(id, fn)` swaps an EVAL Lua system's tick; other

@@ -3,8 +3,10 @@
 
 ---@class _IRLuaCppColumnView
 ---@field at any
+---@field getElem any
 ---@field length any
 ---@field setAt any
+---@field setElem any
 _IRLuaCppColumnView = {}
 ---@return _IRLuaCppColumnView
 function _IRLuaCppColumnView.new(...) end

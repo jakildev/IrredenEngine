@@ -13,7 +13,11 @@ manifests, the runtime configuration and complete tables are retained in
 The `parity` suite holds the zoom-1, FULL, frozen 64³ cell fixed at cardinal
 and 45° yaw, then adds a 45° grid-71 arm. Its `cases.json` records each arm's
 projected lattice-hull area. The generated summary reports both the raw
-45°/0° frame-time ratio and the ratio after normalising by projected area.
+45°/0° frame-time ratio and the ratio after normalising by projected area,
+alongside GPU-envelope and drawable-wait means. Frame time cannot read below
+the display refresh interval: presentation waits after an arm completes early.
+When an arm reports drawable wait, read the GPU ratio rather than treating a
+near-equal frame-time ratio as equal rendering work.
 Grid 71 is the closest integer edge to the cardinal grid-64 projected area;
 the area calculation covers the undisplaced lattice, so the frozen wave's
 amplitude-5 displacement does not redefine the control. At zoom 1 every arm's

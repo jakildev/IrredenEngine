@@ -81,6 +81,12 @@ The largest CPU system at both poses is `SingleVoxelToCanvasFirst` (4.55 and
   reads the preset after `config.lua`, so no ignored runtime config has to be
   edited by hand and restored. `--wave-freeze` and `--yaw` stay on the command
   line (the first is a CLI-only switch, the second is the axis under test).
+- `million-profiling-off-blocking.lua` is the third arm: the profiling-off scene
+  with `config.metal_frame_overlap = false`, which only the Metal device reads.
+  Its cases are named `<build>-profiling-off-blocking-yaw<pose>`; elsewhere the
+  tool leaves them out and says so on stderr. The summary's `Max frames in
+  flight` column is the report's `Frames in flight at frame start` reading. The
+  tool stops unless every blocking run reads 0; the default present may read 1.
 - Every arm passes `--pivot-origin`, which pins the camera's yaw pivot at the
   grid centre so the static and swept poses frame the scene alike
   ([continuous-yaw-sweep.md](continuous-yaw-sweep.md) § A driven yaw pins its
@@ -90,14 +96,16 @@ The largest CPU system at both poses is `SingleVoxelToCanvasFirst` (4.55 and
   and reverse on even. Its summary prints each case's per-round means beside
   the mean, so drift is shown, not averaged away, and it stops if a tree's
   binary, the shaders, the runtime scripts or the power source change under it.
-  The default `--motion frozen` matrix keeps `--wave-freeze` and its existing
-  six cases per build. `--motion moving` instead leaves the wave live, and
-  `--motion all` interleaves both arms. Moving case names end in `-moving`;
-  their summary has its own table and reports each moving-minus-frozen frame
-  mean where its paired frozen arm ran. A moving report must have no static
-  residents and must upload positions on every pool frame. Frozen reports
-  require at least one million static residents. The default 900-second timeout
-  still covers a 300-frame moving case at 30 ms per frame.
+  The default `--motion frozen` matrix keeps `--wave-freeze` and runs nine
+  cases per build on macOS, six elsewhere. `--motion moving` instead leaves the
+  wave live in the six cases without the blocking present, and `--motion all`
+  interleaves both arms. Moving case names end in `-moving`;
+  their summary has its own table and, where the paired frozen arm ran, the
+  moving steady mean minus the frozen one, pooled over every run's steady
+  frames so the start-up frame is not counted as motion. A moving report must
+  have no static residents and must upload positions on every pool frame.
+  Frozen reports require at least one million static residents. The default
+  900-second timeout still covers a 300-frame moving case at 30 ms per frame.
 - The profile report carries a **run witness**: the camera yaw of the first
   and last rendered frame and the yaw travelled between them, the zoom, and the
   per-axis overflow lane's worst frame (live entries, dropped entries, cap,

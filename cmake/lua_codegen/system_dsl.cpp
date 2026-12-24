@@ -346,6 +346,12 @@ std::vector<Token> tokenize(
 // Every identifier the emitter synthesizes into a tick body starts with this.
 constexpr const char *kGeneratedNamePrefix = "_ir_";
 
+// The tick's entity parameter, present only when the body names the entity.
+constexpr const char *kEntityParamName = "_ir_entity";
+
+constexpr const char *kDeferredSetName = "deferredSetComponent";
+constexpr const char *kDeferredRemoveName = "deferredRemoveComponent";
+
 // ---- Static loop bounds ----------------------------------------------------
 
 // Largest trip count a nested counted loop may prove. Bounds the work one row
@@ -612,8 +618,8 @@ struct Parser {
     StmtPtr parseAssignOrExprStmt() {
         const int line = cur().line_;
 
-        // Detect column-write method call: NAME '.' NAME ':' setAt|setField '(' ... ')'
-        // or: NAME '.' NAME ':' at|getField — these are read calls inside expressions,
+        // Detect column-write method call: NAME '.' NAME ':' setAt|setField|setElem '(' ... ')'
+        // or: NAME '.' NAME ':' at|getField|getElem — these are read calls inside expressions,
         // not statements; bare-method-call statements (other than setters) are rare and
         // we reject them as out-of-DSL.
         if (check(TokenKind::NAME) && lookahead(1).kind_ == TokenKind::DOT &&
@@ -622,25 +628,21 @@ struct Parser {
             const std::string archName = cur().text_;
             const std::string compName = lookahead(2).text_;
             const std::string methodName = lookahead(4).text_;
-            if (methodName == "setAt" || methodName == "setField") {
+            if (methodName == "setAt" || methodName == "setField" || methodName == "setElem") {
                 if (archName != "arch") {
                     fail(file_, line,
                          "column-write must be on `arch` (the tick parameter): `arch.Comp:setAt(...)` / "
-                         "`arch.Comp:setField(...)`");
+                         "`arch.Comp:setField(...)` / `arch.Comp:setElem(...)`");
                 }
                 pos_ += 5; // NAME . NAME : NAME
                 expect(TokenKind::LPAREN, "'('");
                 ExprPtr indexExpr = parseExpr();
                 std::string fieldNameLit;
-                if (methodName == "setField") {
-                    expect(TokenKind::COMMA, "',' (after row index in setField)");
-                    if (!check(TokenKind::STRING)) {
-                        fail(file_, cur().line_,
-                             "setField requires a string-literal field name (CODEGEN does not support "
-                             "dynamic field names)");
-                    }
-                    fieldNameLit = cur().text_;
-                    ++pos_;
+                ExprPtr elemIndexExpr;
+                if (methodName != "setAt") fieldNameLit = parseFieldNameArg(methodName);
+                if (methodName == "setElem") {
+                    expect(TokenKind::COMMA, "',' (between field name and element index in setElem)");
+                    elemIndexExpr = parseExpr();
                 }
                 expect(TokenKind::COMMA, "',' (before value in column setter)");
                 ExprPtr valueExpr = parseExpr();
@@ -649,15 +651,28 @@ struct Parser {
                 auto stmt = std::make_unique<Stmt>();
                 stmt->kind_ = StmtKind::ASSIGN;
                 stmt->line_ = line;
-                stmt->assignTarget_.kind_ = (methodName == "setAt")
-                                                ? AssignTargetKind::COLUMN_SET_AT
-                                                : AssignTargetKind::COLUMN_SET_FIELD;
+                stmt->assignTarget_.kind_ = methodName == "setAt" ? AssignTargetKind::COLUMN_SET_AT
+                                            : methodName == "setField"
+                                                ? AssignTargetKind::COLUMN_SET_FIELD
+                                                : AssignTargetKind::COLUMN_SET_ELEM;
                 stmt->assignTarget_.componentName_ = compName;
                 stmt->assignTarget_.fieldNameLiteral_ = fieldNameLit;
                 stmt->assignTarget_.indexExpr_ = std::move(indexExpr);
+                stmt->assignTarget_.elemIndexExpr_ = std::move(elemIndexExpr);
                 stmt->assignTarget_.line_ = line;
                 stmt->assignRhs_ = std::move(valueExpr);
                 return stmt;
+            }
+        }
+
+        if (check(TokenKind::NAME) && cur().text_ == "IREntity" &&
+            lookahead(1).kind_ == TokenKind::DOT && lookahead(2).kind_ == TokenKind::NAME &&
+            lookahead(3).kind_ == TokenKind::LPAREN) {
+            if (lookahead(2).text_ == kDeferredSetName) {
+                return parseDeferredComponentStmt(StmtKind::DEFERRED_SET);
+            }
+            if (lookahead(2).text_ == kDeferredRemoveName) {
+                return parseDeferredComponentStmt(StmtKind::DEFERRED_REMOVE);
             }
         }
 
@@ -692,7 +707,8 @@ struct Parser {
             fail(file_, line,
                  "the only supported assignment targets in CODEGEN bodies are "
                  "bare locals (`x = expr`), column rows (`arch.Comp:setAt(i, val)`), "
-                 "and column fields (`arch.Comp:setField(i, \"f\", val)`)");
+                 "column fields (`arch.Comp:setField(i, \"f\", val)`), "
+                 "and array elements (`arch.Comp:setElem(i, \"f\", k, val)`)");
         }
         if (e->kind_ == ExprKind::INTRINSIC_CALL) {
             auto stmt = std::make_unique<Stmt>();
@@ -703,8 +719,69 @@ struct Parser {
         }
         fail(file_, line,
              "bare expression statements are not supported in CODEGEN bodies; valid "
-             "statements are `local`, assignment, `if`, `for`, column-write calls, and "
+             "statements are `local`, assignment, `if`, `for`, column-write calls, "
+             "`IREntity.deferredSetComponent` / `IREntity.deferredRemoveComponent`, and "
              "whitelisted side-effecting engine bindings (e.g. `IRRender.setSunIntensity(x)`)");
+    }
+
+    // The `, "field"` argument of a column op, after its row index.
+    std::string parseFieldNameArg(const std::string &methodName) {
+        expect(TokenKind::COMMA,
+               ("',' (between row index and field name in " + methodName + ")").c_str());
+        if (!check(TokenKind::STRING)) {
+            fail(file_, cur().line_,
+                 methodName + " requires a string-literal field name (CODEGEN does not support "
+                              "dynamic field names)");
+        }
+        return tokens_[pos_++].text_;
+    }
+
+    // `IREntity.deferredSetComponent(e, C, { ... }?)` or
+    // `IREntity.deferredRemoveComponent(e, C)`.
+    StmtPtr parseDeferredComponentStmt(StmtKind kind) {
+        auto stmt = std::make_unique<Stmt>();
+        stmt->kind_ = kind;
+        stmt->line_ = cur().line_;
+        pos_ += 3; // IREntity . NAME
+        expect(TokenKind::LPAREN, "'('");
+        stmt->entityExpr_ = parseExpr();
+        expect(TokenKind::COMMA, "',' between the entity and the component");
+        stmt->componentName_ = parseComponentRef();
+        if (kind == StmtKind::DEFERRED_SET && consumeIf(TokenKind::COMMA)) {
+            stmt->overrides_ = parseFieldOverrides();
+        }
+        expect(TokenKind::RPAREN, "')' to close the deferred component call");
+        return stmt;
+    }
+
+    // A component handle: `C`, or `IRComponent.C`.
+    std::string parseComponentRef() {
+        const Token &name = expect(TokenKind::NAME, "a component handle (`C` or `IRComponent.C`)");
+        if (name.text_ != "IRComponent" || !consumeIf(TokenKind::DOT)) return name.text_;
+        return expect(TokenKind::NAME, "component name after `IRComponent.`").text_;
+    }
+
+    // `{ field = expr, ... }`: the one table constructor a body may hold.
+    std::vector<FieldOverride> parseFieldOverrides() {
+        const char *shape = "the overrides of `IREntity.deferredSetComponent` must be a table "
+                            "constructor of named fields (`{ field = expr, ... }`) in CODEGEN bodies";
+        if (!check(TokenKind::LBRACE)) fail(file_, cur().line_, shape);
+        ++pos_;
+        std::vector<FieldOverride> overrides;
+        while (!check(TokenKind::RBRACE)) {
+            if (!check(TokenKind::NAME) || lookahead(1).kind_ != TokenKind::ASSIGN) {
+                fail(file_, cur().line_, shape);
+            }
+            FieldOverride entry;
+            entry.field_ = cur().text_;
+            entry.line_ = cur().line_;
+            pos_ += 2; // NAME =
+            entry.value_ = parseExpr();
+            overrides.push_back(std::move(entry));
+            if (!consumeIf(TokenKind::COMMA) && !consumeIf(TokenKind::SEMI)) break;
+        }
+        expect(TokenKind::RBRACE, "'}' to close the overrides table");
+        return overrides;
     }
 
     // Precedence climbing for binary expressions. Lower number = lower precedence.
@@ -832,6 +909,14 @@ struct Parser {
                         while (consumeIf(TokenKind::COMMA)) call->args_.push_back(parseExpr());
                     }
                     expect(TokenKind::RPAREN, "')' to close intrinsic call");
+                    if (ns == "arch" && fname == "entityAt") {
+                        if (call->args_.size() != 1) {
+                            fail(file_, line,
+                                 "`arch.entityAt(...)` expects 1 argument, the row loop "
+                                 "variable; got " + std::to_string(call->args_.size()));
+                        }
+                        call->kind_ = ExprKind::ENTITY_AT;
+                    }
                     base = std::move(call);
                     continue;
                 }
@@ -845,7 +930,8 @@ struct Parser {
                 continue;
             }
             if (check(TokenKind::COLON)) {
-                // method call: `arch.Comp:at(i)` or `arch.Comp:getField(i, "name")`
+                // method call: `arch.Comp:at(i)`, `arch.Comp:getField(i, "name")` or
+                // `arch.Comp:getElem(i, "name", k)`
                 // The base must be `arch.<CompName>` (an INDEX).
                 const int line = cur().line_;
                 ++pos_;
@@ -869,27 +955,28 @@ struct Parser {
                     base = std::move(call);
                     continue;
                 }
-                if (methodTok.text_ == "getField") {
+                if (methodTok.text_ == "getField" || methodTok.text_ == "getElem") {
+                    const bool isElem = methodTok.text_ == "getElem";
                     auto call = std::make_unique<Expr>();
-                    call->kind_ = ExprKind::COLUMN_GET_FIELD;
+                    call->kind_ = isElem ? ExprKind::COLUMN_GET_ELEM : ExprKind::COLUMN_GET_FIELD;
                     call->line_ = line;
                     call->componentName_ = compName;
                     call->args_.push_back(parseExpr());
-                    expect(TokenKind::COMMA, "',' (between row index and field name in getField)");
-                    if (!check(TokenKind::STRING)) {
-                        fail(file_, cur().line_,
-                             "getField requires a string-literal field name (CODEGEN does not support "
-                             "dynamic field names)");
+                    call->fieldNameLiteral_ = parseFieldNameArg(methodTok.text_);
+                    if (isElem) {
+                        expect(TokenKind::COMMA,
+                               "',' (between field name and element index in getElem)");
+                        call->args_.push_back(parseExpr());
                     }
-                    call->fieldNameLiteral_ = cur().text_;
-                    ++pos_;
-                    expect(TokenKind::RPAREN, "')' to close arch.Comp:getField(i, \"...\")");
+                    expect(TokenKind::RPAREN,
+                           isElem ? "')' to close arch.Comp:getElem(i, \"...\", k)"
+                                  : "')' to close arch.Comp:getField(i, \"...\")");
                     base = std::move(call);
                     continue;
                 }
                 fail(file_, line,
                      std::string{"unknown column op `:"} + methodTok.text_ + "` "
-                     "(supported: `at`, `setAt`, `getField`, `setField`)");
+                     "(supported: `at`, `setAt`, `getField`, `setField`, `getElem`, `setElem`)");
             }
             if (check(TokenKind::LPAREN)) {
                 fail(file_, cur().line_,
@@ -1003,12 +1090,23 @@ enum class ExprType {
     VEC3,             // IRMath::vec3 — from a vec3 field or `vec3.new(x,y,z)`
     IVEC3,            // IRMath::ivec3 — from an ivec3 field or `ivec3.new(x,y,z)`
     VEC4,             // IRMath::vec4 — from a vec4 field or `vec4.new(x,y,z,w)`
+    ENTITY,           // the row's id, opaque — from `arch.entityAt(i)`
+};
+
+// The literal bounds of a nested `for`. `last_` is inclusive.
+struct LoopRange {
+    std::int64_t first_ = 0;
+    std::int64_t last_ = 0;
+    // False for a `math.min(expr, last)` bound: the loop may stop earlier, so
+    // `last_` limits the counter without being reached.
+    bool reachesLast_ = true;
 };
 
 struct Symbol {
     ExprType type_ = ExprType::UNKNOWN;
     std::string componentName_;   // when type_ == COMPONENT
-    bool isLoopVar_ = false;      // a nested `for`'s counter; not assignable
+    // Set for a nested `for`'s counter, which is not assignable.
+    std::optional<LoopRange> loopRange_ = std::nullopt;
 };
 
 ExprType fieldTypeToExprType(FieldType t) {
@@ -1048,8 +1146,8 @@ const char *cppTypeForExprType(ExprType t) {
 // Soundness rests on one fact about the DSL: a component-typed local cannot
 // be mutated through field assignment — `a.x = ...` is rejected by the
 // parser, so the only way component C's row changes mid-body is a
-// `setAt`/`setField` on `arch.C`. A copy freezes the row at bind time; an
-// alias tracks live writes. They diverge exactly when a read of `a` is
+// `setAt`/`setField`/`setElem` on `arch.C`. A copy freezes the row at bind
+// time; an alias tracks live writes. They diverge exactly when a read of `a` is
 // sequenced AFTER a write to C's row. The analysis below emits an alias only
 // when the binding is never reassigned and no read of it can follow a write
 // to its component; any uncertainty falls back to the safe by-value copy.
@@ -1069,7 +1167,9 @@ bool exprReadsName(const Expr &e, const std::string &name) {
         case ExprKind::INTRINSIC_CALL:
         case ExprKind::COLUMN_AT:
         case ExprKind::COLUMN_GET_FIELD:
+        case ExprKind::COLUMN_GET_ELEM:
         case ExprKind::COMPONENT_NEW:
+        case ExprKind::ENTITY_AT:
             for (const auto &a : e.args_) if (a && exprReadsName(*a, name)) return true;
             return false;
         default:                // literals
@@ -1080,12 +1180,11 @@ bool exprReadsName(const Expr &e, const std::string &name) {
 bool blockWritesComponent(const std::vector<StmtPtr> &stmts, const std::string &comp);
 
 // True if statement `s` (recursing into nested if/for bodies) writes
-// component `comp` via `arch.comp:setAt`/`setField`.
+// component `comp` via `arch.comp:setAt`/`setField`/`setElem`.
 bool stmtWritesComponent(const Stmt &s, const std::string &comp) {
     switch (s.kind_) {
         case StmtKind::ASSIGN:
-            return (s.assignTarget_.kind_ == AssignTargetKind::COLUMN_SET_AT ||
-                    s.assignTarget_.kind_ == AssignTargetKind::COLUMN_SET_FIELD) &&
+            return s.assignTarget_.kind_ != AssignTargetKind::NAME &&
                    s.assignTarget_.componentName_ == comp;
         case StmtKind::IF: {
             for (const auto &br : s.ifBranches_)
@@ -1126,19 +1225,19 @@ void analyzeForward(const std::vector<StmtPtr> &stmts, std::size_t startIdx,
                 if (s.localName_ == name) unsafe = true;   // shadow → fall back to copy
                 break;
             case StmtKind::ASSIGN: {
-                // Index + RHS are evaluated before the column write takes effect.
+                // Indexes + RHS are evaluated before the column write takes effect.
                 if (s.assignTarget_.indexExpr_ &&
                     exprReadsName(*s.assignTarget_.indexExpr_, name) && cWritten)
+                    unsafe = true;
+                if (s.assignTarget_.elemIndexExpr_ &&
+                    exprReadsName(*s.assignTarget_.elemIndexExpr_, name) && cWritten)
                     unsafe = true;
                 if (s.assignRhs_ && exprReadsName(*s.assignRhs_, name) && cWritten)
                     unsafe = true;
                 if (s.assignTarget_.kind_ == AssignTargetKind::NAME &&
                     s.assignTarget_.name_ == name)
                     unsafe = true;                          // reassignment
-                if ((s.assignTarget_.kind_ == AssignTargetKind::COLUMN_SET_AT ||
-                     s.assignTarget_.kind_ == AssignTargetKind::COLUMN_SET_FIELD) &&
-                    s.assignTarget_.componentName_ == comp)
-                    cWritten = true;
+                if (stmtWritesComponent(s, comp)) cWritten = true;
                 break;
             }
             case StmtKind::IF:
@@ -1168,6 +1267,12 @@ void analyzeForward(const std::vector<StmtPtr> &stmts, std::size_t startIdx,
                 if (s.exprStmt_ && exprReadsName(*s.exprStmt_, name) && cWritten)
                     unsafe = true;
                 break;
+            case StmtKind::DEFERRED_SET:
+                for (const FieldOverride &o : s.overrides_) {
+                    if (exprReadsName(*o.value_, name) && cWritten) unsafe = true;
+                }
+                break;
+            case StmtKind::DEFERRED_REMOVE:
             case StmtKind::BREAK:
                 break;
         }
@@ -1231,6 +1336,13 @@ struct Emitter {
     // Merged into outRequiredIncludes by emitSystem.
     std::set<std::string> requiredIncludes_;
 
+    // True once the body names the row's entity, which selects the
+    // entity-id tick form.
+    bool usesEntity_ = false;
+
+    // C++ types the body stages a removal of.
+    std::set<std::string> removedCppTypes_;
+
     Emitter(
         const std::string &file,
         const std::vector<ComponentSchema> &registry,
@@ -1273,10 +1385,124 @@ struct Emitter {
 
     // True when this expression is exactly the per-row loop variable
     // reference (used to validate column-op index args in per-row mode).
+    // The row loop variable is never in `symbols_`; a body local that shadows
+    // it is.
     bool isLoopVarRef(const Expr &e) const {
         return !loopVarName_.empty() &&
                e.kind_ == ExprKind::NAME_REF &&
-               e.name_ == loopVarName_;
+               e.name_ == loopVarName_ &&
+               symbols_.count(e.name_) == 0;
+    }
+
+    bool isEntityExpr(const Expr &e) const {
+        if (e.kind_ == ExprKind::ENTITY_AT) return true;
+        if (e.kind_ != ExprKind::NAME_REF) return false;
+        const auto it = symbols_.find(e.name_);
+        return it != symbols_.end() && it->second.type_ == ExprType::ENTITY;
+    }
+
+    // Emits an entity expression. `emitExpr` rejects every entity, so only the
+    // positions that call this one accept an id.
+    void emitEntityExpr(const Expr &e) {
+        usesEntity_ = true;
+        if (e.kind_ == ExprKind::NAME_REF) {
+            out_ << e.name_;
+            return;
+        }
+        if (!isLoopVarRef(*e.args_[0])) {
+            fail(file_, e.line_,
+                 "`arch.entityAt(...)` index must be the canonical loop variable `" +
+                     loopVarName_ + "`");
+        }
+        out_ << kEntityParamName;
+    }
+
+    // The schema a deferred statement stages; fails unless the component is
+    // Lua-defined in this run.
+    const ComponentSchema &resolveDeferredComponent(const Stmt &s, const std::string &verb) const {
+        if (symbols_.count(s.componentName_) != 0) {
+            fail(file_, s.line_,
+                 verb + ": `" + s.componentName_ + "` is a `local` of this body, not a component");
+        }
+        const ComponentSchema *schema = findComponent(s.componentName_);
+        if (!schema) {
+            fail(file_, s.line_,
+                 verb + ": component `" + s.componentName_ +
+                     "` is not declared via `IRComponent.register(...)`");
+        }
+        if (schema->engineBound_) {
+            fail(file_, s.line_,
+                 verb + ": `" + s.componentName_ +
+                     "` is an engine component; CODEGEN bodies stage only components declared via "
+                     "`IRComponent.register(...)` (use `mode = \"eval\"`)");
+        }
+        return *schema;
+    }
+
+    // Lua numbers convert between int32 and float; every other type is exact.
+    static bool canAssign(FieldType field, ExprType value) {
+        const ExprType want = fieldTypeToExprType(field);
+        const auto isNumber = [](ExprType t) {
+            return t == ExprType::INT32 || t == ExprType::FLOAT;
+        };
+        return want == value || (isNumber(want) && isNumber(value));
+    }
+
+    void emitDeferredComponentStmt(const Stmt &s) {
+        const bool isSet = s.kind_ == StmtKind::DEFERRED_SET;
+        const std::string verb =
+            std::string{"`IREntity."} + (isSet ? kDeferredSetName : kDeferredRemoveName) + "`";
+        const ComponentSchema &schema = resolveDeferredComponent(s, verb);
+        if (!isEntityExpr(*s.entityExpr_)) {
+            fail(file_, s.line_,
+                 verb + ": the first argument must be the row's entity "
+                        "(`arch.entityAt(" + loopVarName_ + ")`, or a `local` holding it)");
+        }
+        const std::string cppType = "IRComponents::C_" + schema.name_;
+        writeIndent();
+        if (!isSet) {
+            removedCppTypes_.insert(cppType);
+            out_ << "IREntity::removeComponentDeferred<" << cppType << ">(";
+            emitEntityExpr(*s.entityExpr_);
+            out_ << ");\n";
+            return;
+        }
+        if (s.overrides_.empty()) {
+            out_ << "IREntity::setComponentDeferred(";
+            emitEntityExpr(*s.entityExpr_);
+            out_ << ", " << cppType << "{});\n";
+            return;
+        }
+        // Braced so that two sets in one block do not declare the row twice.
+        out_ << "{\n";
+        ++indent_;
+        writeIndent();
+        out_ << cppType << " _ir_value{};\n";
+        for (const FieldOverride &o : s.overrides_) {
+            const ComponentField *field = findField(schema, o.field_);
+            if (!field) {
+                fail(file_, o.line_,
+                     "component `" + schema.name_ + "` has no field `" + o.field_ + "`");
+            }
+            requireScalarField(schema, *field, o.line_);
+            writeIndent();
+            out_ << "_ir_value." << cppMember(*field) << " = static_cast<"
+                 << cppTypeForFieldType(field->type_) << ">(";
+            if (!canAssign(field->type_, emitExpr(*o.value_))) {
+                fail(file_, o.line_,
+                     "override `" + schema.name_ + "." + o.field_ +
+                         "` does not match the field's type (" +
+                         cppTypeForFieldType(field->type_) + ")");
+            }
+            out_ << ");\n";
+        }
+        writeIndent();
+        out_ << "IREntity::setComponentDeferred(";
+        emitEntityExpr(*s.entityExpr_);
+        out_ << ", _ir_value);\n";
+        --indent_;
+        writeIndent();
+        out_ << "}\n";
     }
 
     const ComponentSchema *findComponent(const std::string &name) const {
@@ -1293,8 +1519,135 @@ struct Emitter {
         return field.cppMember_.empty() ? field.name_ + "_" : field.cppMember_;
     }
 
+    // Every site that names a whole field calls this: the type tracking below
+    // describes an array field by its element type, so it cannot tell them apart.
+    void requireScalarField(
+        const ComponentSchema &schema, const ComponentField &field, int line
+    ) const {
+        if (field.count_ == 1) return;
+        fail(file_, line,
+             "field `" + schema.name_ + "." + field.name_ + "` is an array (count = " +
+                 std::to_string(field.count_) + "); CODEGEN bodies access one element at a time "
+                 "with `:getElem(i, \"" + field.name_ + "\", k)` / `:setElem(i, \"" +
+                 field.name_ + "\", k, v)`");
+    }
+
+    void requireNotUnderReads(const std::string &componentName, int line) const {
+        if (readOnlyComponents_.count(componentName) == 0) return;
+        fail(file_, line,
+             "component `" + componentName + "` is declared under `reads` and cannot be written");
+    }
+
+    // The array field an element op names; fails unless the op is on the
+    // current row of a component with that array.
+    const ComponentField &resolveElementField(
+        const std::string &method, const std::string &componentName,
+        const std::string &fieldName, const Expr &rowIndex, int line
+    ) const {
+        const ComponentSchema *schema = findComponent(componentName);
+        if (!schema) {
+            fail(file_, line,
+                 "component `" + componentName +
+                     "` is not declared via `IRComponent.register(...)`");
+        }
+        const ComponentField *field = findField(*schema, fieldName);
+        if (!field) {
+            fail(file_, line,
+                 "component `" + schema->name_ + "` has no field `" + fieldName + "`");
+        }
+        if (field->count_ == 1) {
+            fail(file_, line,
+                 "`:" + method + "` on `" + schema->name_ + "." + fieldName +
+                     "`: the field is not an array (use `:getField` / `:setField`)");
+        }
+        if (!isLoopVarRef(rowIndex)) {
+            fail(file_, line,
+                 "`arch." + componentName + ":" + method +
+                     "(...)` index must be the canonical loop variable `" + loopVarName_ + "`");
+        }
+        return *field;
+    }
+
+    // Whether every value of `index` is inside `field`, so that the access
+    // needs no runtime guard. Fails when the literals prove one is outside.
+    bool elementIndexIsProven(
+        const Expr &index, const std::string &componentName, const ComponentField &field
+    ) const {
+        LoopRange range;
+        if (const auto literal = integerLiteralValue(index)) {
+            range = {*literal, *literal, true};
+        } else {
+            if (index.kind_ != ExprKind::NAME_REF) return false;
+            const auto it = symbols_.find(index.name_);
+            if (it == symbols_.end() || !it->second.loopRange_) return false;
+            range = *it->second.loopRange_;
+        }
+        const bool neverRuns = range.first_ > range.last_;
+        if (neverRuns || (range.first_ >= 0 && range.last_ < field.count_)) return true;
+        if (!range.reachesLast_) return false;
+        const std::string reached =
+            range.first_ == range.last_
+                ? std::to_string(range.first_)
+                : "`" + index.name_ + "` in " + std::to_string(range.first_) + ".." +
+                      std::to_string(range.last_);
+        fail(file_, index.line_,
+             "element index " + reached + " is outside `" + componentName + "." + field.name_ +
+                 "`, whose elements are 0.." + std::to_string(field.count_ - 1));
+    }
+
+    // Emits a proven index as a bare subscript, any other as an argument of the
+    // guarded accessor.
+    void emitElementIndex(const Expr &index, bool proven) {
+        if (const auto literal = integerLiteralValue(index); proven && literal) {
+            out_ << *literal;
+            return;
+        }
+        if (emitExpr(index) != ExprType::INT32) {
+            fail(file_, index.line_,
+                 "an element index must be an int32 expression in CODEGEN bodies");
+        }
+    }
+
+    ExprType emitGetElem(const Expr &e) {
+        const ComponentField &field = resolveElementField(
+            "getElem", e.componentName_, e.fieldNameLiteral_, *e.args_[0], e.line_);
+        const Expr &index = *e.args_[1];
+        const std::string member = "_ir_row_" + e.componentName_ + "." + cppMember(field);
+        const bool proven = elementIndexIsProven(index, e.componentName_, field);
+        out_ << (proven ? member + "[" : "IRScript::elementOr(" + member + ", ");
+        emitElementIndex(index, proven);
+        out_ << (proven ? "]" : ", " + field.elemDefault_ + ")");
+        return fieldTypeToExprType(field.type_);
+    }
+
+    void emitSetElem(const Stmt &s) {
+        const AssignTarget &target = s.assignTarget_;
+        const ComponentField &field = resolveElementField(
+            "setElem", target.componentName_, target.fieldNameLiteral_, *target.indexExpr_, s.line_);
+        requireNotUnderReads(target.componentName_, s.line_);
+        const std::string member = "_ir_row_" + target.componentName_ + "." + cppMember(field);
+        const bool proven =
+            elementIndexIsProven(*target.elemIndexExpr_, target.componentName_, field);
+        out_ << (proven ? member + "[" : "IRScript::setElement(" + member + ", ");
+        emitElementIndex(*target.elemIndexExpr_, proven);
+        out_ << (proven ? "] = " : ", ") << "static_cast<" << cppTypeForFieldType(field.type_)
+             << ">(";
+        if (!canAssign(field.type_, emitExpr(*s.assignRhs_))) {
+            fail(file_, s.line_,
+                 "the value of `:setElem` on `" + target.componentName_ + "." + field.name_ +
+                     "` must be a number");
+        }
+        out_ << (proven ? ");\n" : "));\n");
+    }
+
     // Emit an expression. Returns its inferred type for caller chaining.
     ExprType emitExpr(const Expr &e) {
+        if (isEntityExpr(e)) {
+            fail(file_, e.line_,
+                 "an entity from `arch.entityAt(...)` can only be held in a `local` or passed as "
+                 "the first argument of `IREntity.deferredSetComponent` / "
+                 "`IREntity.deferredRemoveComponent` in CODEGEN bodies");
+        }
         switch (e.kind_) {
             case ExprKind::NUMBER_LITERAL:
                 if (e.isInt_) {
@@ -1431,7 +1784,8 @@ struct Emitter {
                 if (e.receiver_->kind_ == ExprKind::NAME_REF && e.receiver_->name_ == "arch") {
                     fail(file_, e.line_,
                          "`arch." + e.field_ + "` must be followed by a method call "
-                         "(`:at(i)`, `:setAt(i, v)`, `:getField(i, \"f\")`, `:setField(i, \"f\", v)`)");
+                         "(`:at(i)`, `:setAt(i, v)`, `:getField(i, \"f\")`, `:setField(i, \"f\", v)`, "
+                         "`:getElem(i, \"f\", k)`, `:setElem(i, \"f\", k, v)`)");
                 }
                 // var.field — must be a known component-typed local
                 if (e.receiver_->kind_ != ExprKind::NAME_REF) {
@@ -1476,6 +1830,7 @@ struct Emitter {
                     fail(file_, e.line_,
                          "component `" + schema->name_ + "` has no field `" + e.field_ + "`");
                 }
+                requireScalarField(*schema, *field, e.line_);
                 out_ << recvName << "." << cppMember(*field);
                 return fieldTypeToExprType(field->type_);
             }
@@ -1538,6 +1893,7 @@ struct Emitter {
                     fail(file_, e.line_,
                          "component `" + schema->name_ + "` has no field `" + e.fieldNameLiteral_ + "`");
                 }
+                requireScalarField(*schema, *field, e.line_);
                 if (!loopVarName_.empty()) {
                     if (!isLoopVarRef(*e.args_[0])) {
                         fail(file_, e.line_,
@@ -1553,6 +1909,8 @@ struct Emitter {
                 out_ << "]." << cppMember(*field);
                 return fieldTypeToExprType(field->type_);
             }
+            case ExprKind::COLUMN_GET_ELEM:
+                return emitGetElem(e);
             case ExprKind::COMPONENT_NEW: {
                 // Built-in vector constructors: `vec3.new(x, y, z)`,
                 // `ivec3.new(x, y, z)`, and `vec4.new(x, y, z, w)`. These are not registered components —
@@ -1589,22 +1947,30 @@ struct Emitter {
                          "component `" + e.componentName_ +
                              "` cannot be constructed in CODEGEN bodies");
                 }
-                if (e.args_.size() != schema->fields_.size()) {
+                std::vector<const ComponentField *> scalarFields;
+                for (const ComponentField &field : schema->fields_) {
+                    if (field.count_ == 1) scalarFields.push_back(&field);
+                }
+                if (e.args_.size() != scalarFields.size()) {
+                    const bool hasArrays = scalarFields.size() != schema->fields_.size();
                     fail(file_, e.line_,
                          "`" + e.componentName_ + ".new(...)` expects " +
-                             std::to_string(schema->fields_.size()) + " argument(s), got " +
+                             std::to_string(scalarFields.size()) + " argument(s)" +
+                             (hasArrays ? " (array fields take their default)" : "") + ", got " +
                              std::to_string(e.args_.size()));
                 }
                 out_ << "IRComponents::C_" << e.componentName_ << "(";
                 for (size_t i = 0; i < e.args_.size(); ++i) {
                     if (i) out_ << ", ";
-                    out_ << "static_cast<" << cppTypeForFieldType(schema->fields_[i].type_) << ">(";
+                    out_ << "static_cast<" << cppTypeForFieldType(scalarFields[i]->type_) << ">(";
                     emitExpr(*e.args_[i]);
                     out_ << ")";
                 }
                 out_ << ")";
                 return ExprType::COMPONENT;
             }
+            case ExprKind::ENTITY_AT:
+                break;
         }
         return ExprType::UNKNOWN;
     }
@@ -1631,6 +1997,13 @@ struct Emitter {
         switch (s.kind_) {
             case StmtKind::LOCAL_DECL: {
                 writeIndent();
+                if (isEntityExpr(*s.localInit_)) {
+                    out_ << "const IREntity::EntityId " << s.localName_ << " = ";
+                    emitEntityExpr(*s.localInit_);
+                    out_ << ";\n";
+                    symbols_[s.localName_] = Symbol{ExprType::ENTITY, ""};
+                    return;
+                }
                 // Track type for the local before emitting.
                 Symbol sym;
                 ExprType t = ExprType::UNKNOWN;
@@ -1697,10 +2070,16 @@ struct Emitter {
                         }
                         // Lua assigns a per-iteration copy; the lowered C++ counter
                         // drives the loop, so a write would change the trip count.
-                        if (it->second.isLoopVar_) {
+                        if (it->second.loopRange_) {
                             fail(file_, s.line_,
                                  "assignment to loop variable `" + s.assignTarget_.name_ +
                                      "` is not supported in CODEGEN bodies (copy it into a `local`)");
+                        }
+                        if (it->second.type_ == ExprType::ENTITY) {
+                            fail(file_, s.line_,
+                                 "assignment to entity local `" + s.assignTarget_.name_ +
+                                     "` is not supported in CODEGEN bodies (declare another "
+                                     "`local`)");
                         }
                         out_ << s.assignTarget_.name_ << " = ";
                         emitExpr(*s.assignRhs_);
@@ -1719,11 +2098,7 @@ struct Emitter {
                                  "component `" + s.assignTarget_.componentName_ +
                                      "` exposes only `:getField`/`:setField` in CODEGEN bodies");
                         }
-                        if (readOnlyComponents_.count(s.assignTarget_.componentName_) != 0) {
-                            fail(file_, s.line_,
-                                 "component `" + s.assignTarget_.componentName_ +
-                                     "` is declared under `reads` and cannot be written");
-                        }
+                        requireNotUnderReads(s.assignTarget_.componentName_, s.line_);
                         if (!loopVarName_.empty()) {
                             if (!isLoopVarRef(*s.assignTarget_.indexExpr_)) {
                                 fail(file_, s.line_,
@@ -1756,16 +2131,13 @@ struct Emitter {
                                  "component `" + schema->name_ + "` has no field `" +
                                      s.assignTarget_.fieldNameLiteral_ + "`");
                         }
+                        requireScalarField(*schema, *field, s.line_);
                         if (!field->writable_) {
                             fail(file_, s.line_,
                                  "field `" + schema->name_ + "." + field->name_ +
                                      "` is read-only in CODEGEN bodies");
                         }
-                        if (readOnlyComponents_.count(s.assignTarget_.componentName_) != 0) {
-                            fail(file_, s.line_,
-                                 "component `" + s.assignTarget_.componentName_ +
-                                     "` is declared under `reads` and cannot be written");
-                        }
+                        requireNotUnderReads(s.assignTarget_.componentName_, s.line_);
                         if (!loopVarName_.empty()) {
                             if (!isLoopVarRef(*s.assignTarget_.indexExpr_)) {
                                 fail(file_, s.line_,
@@ -1788,6 +2160,9 @@ struct Emitter {
                         out_ << ");\n";
                         return;
                     }
+                    case AssignTargetKind::COLUMN_SET_ELEM:
+                        emitSetElem(s);
+                        return;
                 }
                 return;
             }
@@ -1844,7 +2219,13 @@ struct Emitter {
                 out_ << "; " << s.forVar_ << " <= " << hiName << "; ++" << s.forVar_ << ") {\n";
                 ++indent_;
                 auto savedSymbols = symbols_;
-                symbols_[s.forVar_] = Symbol{ExprType::INT32, "", /*isLoopVar_=*/true};
+                const bool clamped = isMathMinCall(*s.forHi_);
+                const Expr &last = clamped ? *s.forHi_->args_[1] : *s.forHi_;
+                symbols_[s.forVar_] = Symbol{
+                    ExprType::INT32,
+                    "",
+                    LoopRange{*integerLiteralValue(*s.forLo_), *integerLiteralValue(last), !clamped}
+                };
                 for (const auto &bs : s.forBody_) emitStmt(*bs);
                 symbols_ = std::move(savedSymbols);
                 --indent_;
@@ -1875,6 +2256,10 @@ struct Emitter {
                 out_ << ";\n";
                 return;
             }
+            case StmtKind::DEFERRED_SET:
+            case StmtKind::DEFERRED_REMOVE:
+                emitDeferredComponentStmt(s);
+                return;
             case StmtKind::BREAK: {
                 writeIndent();
                 out_ << "break;\n";
@@ -2057,8 +2442,29 @@ void emitSystem(
 
     Emitter emitter(record.sourceFile_, componentRegistry, record.reads_);
 
+    // The body decides the tick form and the tags, so it is emitted ahead of the
+    // signature.
+    emitter.loopVarName_ = perRowLoop->forVar_;
+    emitter.indent_ = 3;
+    // Decide which `arch.C:at(i)` bindings can alias the row instead of
+    // copying it, before emitting the body.
+    collectRefSafeColumnAtDecls(perRowLoop->forBody_, emitter.refSafeColumnAtDecls_);
+    for (const auto &s : perRowLoop->forBody_) emitter.emitStmt(*s);
+
+    // A PARALLEL_FOR tick that takes the entity id must assert that it looks no
+    // entity up. A body cannot: the id reaches only the deferred staging calls.
+    const bool needsParallelSafe =
+        emitter.usesEntity_ && record.concurrency_ == Concurrency::PARALLEL_FOR;
+
     std::ostringstream sig;
     sig << "inline IRSystem::SystemId createSystem_" << record.name_ << "() {\n";
+    if (needsParallelSafe) {
+        // Staging a removal resolves the component id on the worker, where a
+        // first-time registration would race.
+        for (const std::string &type : emitter.removedCppTypes_) {
+            sig << "    IREntity::getEntityManager().getComponentType<" << type << ">();\n";
+        }
+    }
     const auto readOnly = [&record](const std::string &component) {
         return std::find(record.reads_.begin(), record.reads_.end(), component) !=
                record.reads_.end();
@@ -2075,7 +2481,7 @@ void emitSystem(
             << cppType(record.components_[i]);
         const bool moreComponents = (i + 1 < record.components_.size());
         const bool hasExcludes = !record.excludes_.empty();
-        if (moreComponents || hasExcludes) sig << ",";
+        if (moreComponents || hasExcludes || needsParallelSafe) sig << ",";
         sig << "\n";
     }
     if (!record.excludes_.empty()) {
@@ -2085,25 +2491,22 @@ void emitSystem(
             if (i + 1 < record.excludes_.size()) sig << ",";
             sig << "\n";
         }
-        sig << "        >\n";
+        sig << "        >" << (needsParallelSafe ? "," : "") << "\n";
     }
+    if (needsParallelSafe) sig << "        IRSystem::ParallelSafe\n";
     sig << "    >(\n";
     sig << "        \"" << record.name_ << "\",\n";
     sig << "        [](";
+    if (emitter.usesEntity_) {
+        sig << "IREntity::EntityId " << kEntityParamName;
+    }
     for (size_t i = 0; i < record.components_.size(); ++i) {
-        if (i) sig << ",\n           ";
+        if (i || emitter.usesEntity_) sig << ",\n           ";
         sig << (readOnly(record.components_[i]) ? "const " : "")
             << cppType(record.components_[i]) << "& _ir_row_" << record.components_[i];
     }
     sig << ") {\n";
     out += sig.str();
-
-    emitter.loopVarName_ = perRowLoop->forVar_;
-    emitter.indent_ = 3;
-    // Decide which `arch.C:at(i)` bindings can alias the row instead of
-    // copying it, before emitting the body.
-    collectRefSafeColumnAtDecls(perRowLoop->forBody_, emitter.refSafeColumnAtDecls_);
-    for (const auto &s : perRowLoop->forBody_) emitter.emitStmt(*s);
 
     // Surface the engine-binding headers this body's whitelisted
     // side-effecting calls need, so main.cpp can #include them.

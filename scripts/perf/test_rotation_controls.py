@@ -133,9 +133,20 @@ class ParityControlsTest(unittest.TestCase):
             import rotation_controls
             original = rotation_controls.parse_report
             try:
-                rotation_controls.parse_report = lambda path, name: SimpleNamespace(
-                    frame=SimpleNamespace(avg=10 if "cardinal" in name else 12)
-                )
+                def report(path, name):
+                    cardinal = "cardinal" in name
+                    return SimpleNamespace(
+                        frame=SimpleNamespace(avg=8.3 if cardinal else 8.8),
+                        gpu_frame=SimpleNamespace(metrics=[SimpleNamespace(
+                            name="envelope", avg_ms=5.6 if cardinal else 7.8
+                        )]),
+                        input_latency=SimpleNamespace(metrics={
+                            "presented_drawable_wait": SimpleNamespace(
+                                mean=4.15 if cardinal else 0.57
+                            )
+                        }),
+                    )
+                rotation_controls.parse_report = report
                 summarize_parity(output, areas)
             finally:
                 rotation_controls.parse_report = original
@@ -143,11 +154,47 @@ class ParityControlsTest(unittest.TestCase):
         self.assertIn("Projected area", summary)
         self.assertIn("Raw 45°/0°", summary)
         self.assertIn("Area-normalised 45°/0°", summary)
-        self.assertIn("1.200x", summary)
-        self.assertIn("1.491x", summary)
-        self.assertIn("1.212x", summary)
+        self.assertIn("1.060x", summary)
+        self.assertIn("1.317x", summary)
+        self.assertIn("1.071x", summary)
+        self.assertIn("5.600", summary)
+        self.assertIn("7.800", summary)
+        self.assertIn("1.393x", summary)
+        self.assertIn("1.731x", summary)
+        self.assertIn("4.150", summary)
+        self.assertIn("0.570", summary)
         self.assertIn("19777.238", summary)
         self.assertIn("24340.101", summary)
+
+    def test_parity_summary_marks_missing_gpu_and_drawable_wait_metrics(self):
+        selected = cases("parity")
+        areas = parity_areas(selected)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            (output / "summary.md").write_text("base summary\n")
+            for name in selected:
+                path = output / name / "round-1"
+                path.mkdir(parents=True)
+                (path / "run-1.txt").write_text(name)
+            import rotation_controls
+            original = rotation_controls.parse_report
+            try:
+                rotation_controls.parse_report = lambda path, name: SimpleNamespace(
+                    frame=SimpleNamespace(avg=8.3 if "cardinal" in name else 8.8),
+                    gpu_frame=SimpleNamespace(metrics=[]),
+                    input_latency=None,
+                )
+                summarize_parity(output, areas)
+            finally:
+                rotation_controls.parse_report = original
+            summary = (output / "summary.md").read_text()
+        cardinal_row = "| 0 | cardinal-grid64 | 24576.000 | 8.300 | — | — | — | — | — | — |"
+        diagonal_row = (
+            "| 0 | diagonal-grid64 | 19777.238 | 8.800 | 1.060x | 1.317x | "
+            "— | — | — | — |"
+        )
+        self.assertIn(cardinal_row, summary)
+        self.assertIn(diagonal_row, summary)
 
 
 if __name__ == "__main__":

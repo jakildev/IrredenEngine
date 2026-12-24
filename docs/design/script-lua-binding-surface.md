@@ -148,9 +148,9 @@ typo until the missing system is noticed much later.
 
 **Overlap events** are keyed by layer pair and held in `DISPATCH_LUA_OVERLAP`'s
 state, so a destroyed entity simply stops producing contacts and no handler
-refers to a dead entity. Enter and exit are derived per pair. Registering the
-system creates the `C_OverlapContactBatch` singleton, which is what switches
-pair emission on in the producer.
+refers to a dead entity. Enter and exit are derived per pair. The dispatcher
+reads `C_ContactBuffer`, which `COLLISION_NOTE_PLATFORM` creates and fills
+whether or not the dispatcher is registered.
 
 **Sim clock** events are polled flags raised on the firing tick, matching the
 events-as-components model; names are registry keys because a world has a

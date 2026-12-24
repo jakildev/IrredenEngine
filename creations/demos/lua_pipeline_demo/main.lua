@@ -1,9 +1,8 @@
--- Sample creation: entire initSystems lives here. No C++ initSystems.
--- Demonstrates IRSystem.registerPipeline + IRSystem.systemId mixing prefab
--- systems with one Lua-defined system in the UPDATE pipeline. The full
--- modifier-resolver chain is in the same UPDATE list so any consumer
--- system can read C_ResolvedFields downstream of it. The unit test at
--- test/script/lua_pipeline_test.cpp covers IRModifier.add's resolved-
+-- Sample creation with no C++: the generic Lua host runs this file.
+-- Composes the UPDATE and RENDER pipelines from prefab systems and two
+-- Lua-defined systems. The full modifier-resolver chain is in the UPDATE list so
+-- any consumer system can read C_ResolvedFields downstream of it. The unit test
+-- at test/script/lua_pipeline_register_test.cpp covers IRModifier.add's resolved-
 -- value composition against a Lua-defined component; here we just prove
 -- the wiring runs end-to-end through the game loop.
 --
@@ -14,7 +13,34 @@
 
 local SystemName = IRSystem.SystemName
 
-local tickCounterSysId = IRSystem.registerSystem({
+IRCapture.setShots({
+    { zoom = 4.0, x = 0, y = 0, label = "lua_pipeline_demo_zoom4" },
+})
+
+local lifetime = IRPipeline.system(SystemName.LIFETIME)
+local update = IRPipeline.voxelUpdate({
+    omit = {
+        SystemName.LOD_UPDATE,
+        SystemName.REBUILD_GRID_VOXELS,
+        SystemName.REBUILD_GRID_VOXELS_IMPLICIT,
+    },
+})
+local render = IRPipeline.unlitWorld()
+local present = IRPipeline.present({ with = { SystemName.DEBUG_OVERLAY } })
+
+table.insert(update, lifetime)
+for _, name in ipairs({
+    SystemName.MODIFIER_DECAY,
+    SystemName.GLOBAL_MODIFIER_DECAY,
+    SystemName.LAMBDA_MODIFIER_DECAY,
+    SystemName.MODIFIER_RESOLVE_GLOBAL,
+    SystemName.MODIFIER_RESOLVE_EXEMPT,
+    SystemName.MODIFIER_RESOLVE_LAMBDA,
+}) do
+    table.insert(update, IRPipeline.system(name))
+end
+
+table.insert(update, IRSystem.registerSystem({
     name = "TickCounterLua",
     -- The procedural voxel entity exercises this Lua-defined system alongside
     -- prefab SystemIds in the same pipeline.
@@ -23,20 +49,9 @@ local tickCounterSysId = IRSystem.registerSystem({
         -- Reading the matching archetype proves the Lua tick executes.
         local _ = arch.length
     end,
-})
+}))
 
-IRSystem.registerPipeline(IRTime.UPDATE, {
-    IRSystem.systemId(SystemName.PROPAGATE_TRANSFORM),
-    IRSystem.systemId(SystemName.UPDATE_VOXEL_SET_CHILDREN),
-    IRSystem.systemId(SystemName.LIFETIME),
-    IRSystem.systemId(SystemName.MODIFIER_DECAY),
-    IRSystem.systemId(SystemName.GLOBAL_MODIFIER_DECAY),
-    IRSystem.systemId(SystemName.LAMBDA_MODIFIER_DECAY),
-    IRSystem.systemId(SystemName.MODIFIER_RESOLVE_GLOBAL),
-    IRSystem.systemId(SystemName.MODIFIER_RESOLVE_EXEMPT),
-    IRSystem.systemId(SystemName.MODIFIER_RESOLVE_LAMBDA),
-    tickCounterSysId,
-})
+IRSystem.registerPipeline(IRTime.UPDATE, update)
 
 -- Render-glue setters. The render manager exists by the time
 -- main.lua runs, so these drive lighting from Lua without a per-creation
@@ -126,11 +141,8 @@ local hudDrawSysId = IRSystem.registerSystem({
     end,
 })
 
-IRSystem.registerPipeline(IRTime.RENDER, {
-    IRSystem.systemId(SystemName.VOXEL_TO_TRIXEL_STAGE_1),
-    hudDrawSysId,
-    IRSystem.systemId(SystemName.TRIXEL_TO_FRAMEBUFFER),
-    IRSystem.systemId(SystemName.DEBUG_OVERLAY),
-    IRSystem.systemId(SystemName.FRAMEBUFFER_TO_SCREEN),
-    IRSystem.systemId(SystemName.GUI_CANVAS_TO_SCREEN),
-})
+table.insert(render, hudDrawSysId)
+for _, id in ipairs(present) do
+    table.insert(render, id)
+end
+IRSystem.registerPipeline(IRTime.RENDER, render)
