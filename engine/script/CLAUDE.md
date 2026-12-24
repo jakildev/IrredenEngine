@@ -30,12 +30,12 @@ creation lists its types in `lua_component_pack.hpp`; unlisted types are hidden.
 ## Lua-defined components (`IRComponent.register`)
 
 `IRComponent.register("Hp", { current = 100, max = { type = "float", default = 100 } })`
-declares a component with native per-field columns in the C++ `ComponentId` space.
+declares native per-field columns in the C++ `ComponentId` space.
 
 - **Type inference:** integer → `int32`, fractional → `float`, string, bool,
-  function. Explicit tags: `int32`, `float`, `bool`, `string`, `table` (opaque
-  opt-in), `vec3`, `ivec3`, `vec4` (`quat`/`quaternion` alias it). A nested
-  short-form table or an unclassifiable default raises.
+  function. Tags: `int32`, `float`, `bool`, `string`, `table` (opaque
+  opt-in), `vec3`, `ivec3`, `vec4` (`quat`/`quaternion` alias it). `count = K`
+  (1..64) makes an EVAL-only `int32`/`float` array. A nested short-form table raises.
 - A duplicate name raises; a C++-bound one returns its handle unless
   `setCodegenCoexistence(false)`. `IRComponent.list()` lists the Lua-typed rest.
 - Scalar `int32`/`float`/`bool` fields expose `C.fields.<f>.bindingId` for
@@ -61,12 +61,11 @@ call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 | Declared as | Tick column view | `*LuaField`, `getLuaComponent` | Attach from Lua | `bindingId` |
 |---|---|---|---|---|
 | Codegen'd (`register` in an `irreden_lua_codegen` source) | `LuaCppColumnView`: `:at(i)`, `:setAt(i, C.new(...))` | raise | ✓ | ✗ |
-| Lua-typed (`register` at runtime) | `LuaTypedColumnView`: `:getField`/`:setField(i, "f")`, `:getRow`/`:setRow` | ✓ | ✓ | scalars |
+| Lua-typed (`register` at runtime) | `LuaTypedColumnView`: `:getField`/`:setField(i, "f")`, `:getElem`/`:setElem(i, "f", k)`, `:getRow`/`:setRow` | ✓ | ✓ | scalars |
 | Hand-written `*_lua.hpp` | `LuaCppColumnView` | raise | via `registerComponentAttachFactory` | ✗ |
 
 `removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three.
-A `:setField` tick body over codegen'd components cannot run under EVAL: pin it
-with `mode = "codegen"`.
+`:setField` over codegen'd components needs `mode = "codegen"`.
 
 ## Lua-defined enums (`IREnum.register`)
 

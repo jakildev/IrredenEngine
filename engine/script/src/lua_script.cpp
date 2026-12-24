@@ -68,15 +68,22 @@ luaPrintArgumentText(const sol::protected_function &tostring, const sol::object 
 
 // Modifier-targetable field types — only these auto-register a
 // FieldBindingId because the modifier resolver writes float scalars
-// (see docs/design/modifiers.md). String / function / table fields are
-// stored natively but cannot be modifier targets.
-bool isModifierTargetable(LuaFieldType t) {
-    return t == LuaFieldType::INT32 || t == LuaFieldType::FLOAT || t == LuaFieldType::BOOL;
+// (see docs/design/modifiers.md). String / function / table / array fields
+// are stored natively but cannot be modifier targets.
+bool isModifierTargetable(const LuaFieldSchema &field) {
+    const LuaFieldType t = field.type_;
+    return field.count_ == 1 &&
+           (t == LuaFieldType::INT32 || t == LuaFieldType::FLOAT || t == LuaFieldType::BOOL);
 }
 
-// The values writeFieldAt stores for `type`; anything else it would skip.
-bool fieldAcceptsValue(LuaFieldType type, const sol::object &value) {
-    switch (type) {
+// The values writeFieldAt stores in `field`; anything else it would skip.
+bool fieldAcceptsValue(const LuaTypedComponentField &field, const sol::object &value) {
+    if (field.count_ > 1) {
+        return field.type_ == LuaFieldType::INT32
+                   ? detail::isNumberSequence<std::int32_t>(value, field.count_)
+                   : detail::isNumberSequence<float>(value, field.count_);
+    }
+    switch (field.type_) {
     case LuaFieldType::INT32:
         return value.get_type() == sol::type::number &&
                value.as<double>() == IRMath::floor(value.as<double>());
@@ -118,7 +125,11 @@ makeLuaTypedFieldValidator(std::string componentName, std::vector<LuaTypedCompon
             if (field == fields.end()) {
                 return "'" + componentName + "' has no field '" + *key + "'";
             }
-            if (!fieldAcceptsValue(field->type_, kv.second)) {
+            if (!fieldAcceptsValue(*field, kv.second)) {
+                if (field->count_ > 1) {
+                    return "'" + componentName + "." + *key + "' expects a sequence of up to " +
+                           std::to_string(field->count_) + " " + toString(field->type_) + " values";
+                }
                 return "'" + componentName + "." + *key + "' expects a " + toString(field->type_) +
                        " value";
             }
@@ -579,14 +590,19 @@ void LuaScript::bindLuaDrivenEcs() {
         schema.reserve(parsedFields.size());
         for (const LuaEcsSchema::Field &field : parsedFields) {
             schema.push_back(
-                LuaFieldSchema{field.name_, toLuaFieldType(field.kind_), field.default_}
+                LuaFieldSchema{
+                    field.name_,
+                    toLuaFieldType(field.kind_),
+                    field.default_,
+                    field.count_
+                }
             );
         }
 
         std::vector<IRComponents::FieldBindingId> fieldIds;
         fieldIds.reserve(schema.size());
         for (const auto &f : schema) {
-            if (!isModifierTargetable(f.type_)) {
+            if (!isModifierTargetable(f)) {
                 fieldIds.push_back(IRComponents::kInvalidFieldId);
                 continue;
             }
@@ -616,7 +632,7 @@ void LuaScript::bindLuaDrivenEcs() {
         info.componentId_ = componentId;
         info.fields_.reserve(schema.size());
         for (const auto &f : schema) {
-            info.fields_.push_back(LuaTypedComponentField{f.name_, f.type_});
+            info.fields_.push_back(LuaTypedComponentField{f.name_, f.type_, f.count_});
         }
         // A manifest's `components = { <name> = { ... } }` spawns this component
         // through the same attach path as `addLuaComponent`.
@@ -637,6 +653,7 @@ void LuaScript::bindLuaDrivenEcs() {
             sol::table fieldEntry = m_lua.create_table();
             fieldEntry["name"] = schema[i].name_;
             fieldEntry["type"] = std::string{toString(schema[i].type_)};
+            fieldEntry["count"] = static_cast<lua_Integer>(schema[i].count_);
             fieldEntry["bindingId"] = static_cast<lua_Integer>(fieldIds[i]);
             fieldEntry["index"] = static_cast<lua_Integer>(i);
             fieldsTable[schema[i].name_] = fieldEntry;
@@ -657,7 +674,9 @@ void LuaScript::bindLuaDrivenEcs() {
                     "name",
                     info.fields_[f].name_,
                     "type",
-                    std::string{toString(info.fields_[f].type_)}
+                    std::string{toString(info.fields_[f].type_)},
+                    "count",
+                    static_cast<lua_Integer>(info.fields_[f].count_)
                 );
             }
             out[i + 1] = m_lua.create_table_with(
@@ -1133,6 +1152,10 @@ void LuaScript::bindLuaDrivenSystems() {
         &LuaCppColumnView::at,
         "setAt",
         &LuaCppColumnView::setAt,
+        "getElem",
+        &LuaCppColumnView::getElem,
+        "setElem",
+        &LuaCppColumnView::setElem,
         "length",
         &LuaCppColumnView::length
     );
@@ -1144,6 +1167,10 @@ void LuaScript::bindLuaDrivenSystems() {
         &LuaTypedColumnView::getField,
         "setField",
         &LuaTypedColumnView::setField,
+        "getElem",
+        &LuaTypedColumnView::getElem,
+        "setElem",
+        &LuaTypedColumnView::setElem,
         "getRow",
         &LuaTypedColumnView::getRow,
         "setRow",

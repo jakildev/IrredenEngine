@@ -719,9 +719,9 @@ exact cache-hostile shape native-SoA storage exists to avoid, and it cannot
 lower to CODEGEN's flat struct. Do **not** add an unbounded per-entity column.
 Two honest paths cover the real need:
 
-1. **Fixed-capacity inline arrays** (`waypoints = { type = "float[8]" }`) for
-   bounded per-entity lists — these lower to flat columns and stay
-   CODEGEN-native.
+1. **Fixed-capacity inline arrays**
+   (`waypoints = { type = "float", count = 8, default = 0 }`) for bounded
+   per-entity lists — these lower to flat columns and stay CODEGEN-native.
 2. **Genuinely variable-length data stays engine-owned or EVAL-table.** A
    *path* is the output of the pathfinder primitive (G3), held in an engine
    handle, not re-stored as an unbounded Lua column; an author who insists on a
@@ -729,16 +729,25 @@ Two honest paths cover the real need:
    `sol::table` cost on purpose (Q1's opaque-table opt-in).
 
 - **Actionable as (engine task):** a bounded inline-array field type
-  (`"float[K]"` / `"int32[K]"`), CODEGEN-lowerable to a flat struct.
+  (`float` or `int32` with `count = K`), CODEGEN-lowerable to a flat struct.
   Unbounded ragged columns stay out of scope.
+- **EVAL shape.** `count` is a whole number in 1..64 (`count = 1` is a plain
+  scalar field) and `default` is one number for every element. The column holds
+  `rows x K` contiguous elements. A tick reads and writes one element with
+  `arch.C:getElem(i, "f", k)` / `:setElem(i, "f", k, v)`, `k` 0-based; an index
+  outside `0..K-1` raises. Whole-field and whole-row access uses a 1-based Lua
+  sequence; one shorter than `K` fills the rest with the default, and one that is
+  longer, holed or non-numeric leaves the field unchanged. `C.fields.f.count`
+  reports `K`, and an array is not modifier-targetable. The CODEGEN tool rejects
+  an array field until its lowering lands.
 - **Status (#1368): variable-length array fields ruled out, not implemented.**
   #1368's second concrete shape — a per-entity A* waypoint list
   (`std::vector<IRMath::ivec3>`) — is the unbounded ragged case above and stays
   out of scope per this ruling: an A* path is the output of the G3 pathfinder
   primitive, engine-owned, not re-stored as a per-entity Lua column. An author
-  who needs a bounded per-entity list gets the `"float[K]"` inline-array field
-  (filed separately, not yet built); one who needs genuinely variable-length
-  data uses the EVAL `table` type and pays the `sol::table` cost deliberately.
+  who needs a bounded per-entity list gets the inline-array field above; one who
+  needs genuinely variable-length data uses the EVAL `table` type and pays the
+  `sol::table` cost deliberately.
   #1368 implements only G1a (`vec3` / `ivec3`).
 
 ### G2 — cross-entity / shared-index capability → engine-primitive (already decided)
@@ -855,7 +864,7 @@ for.
 | Gap | Capability | Decision | Actionable as |
 |-----|------------|----------|---------------|
 | G1a | `vec2/vec3/ivec3/quat` packed fields | **Lua-expresses** | add vec/quat to `LuaFieldType` + `LuaFieldColumn` + CODEGEN field set |
-| G1b | per-entity variable-length list | **Engine/bounded** | bounded inline-array field (`"float[K]"`); unbounded out of scope |
+| G1b | per-entity variable-length list | **Engine/bounded** | bounded inline-array field (`count = K`); unbounded out of scope |
 | G2  | spatial index / neighbour query | **Engine-primitive** (decided) | spatial-index impl (blocked on #1354 doc); field-grid sibling later |
 | G2′ | Lua `beginTick`/`endTick` shared accumulator | **Deferred** | covered by engine primitives; not exposed |
 | G3  | graph-search / iterative control-flow | **Engine-primitive** | pathfinder/field primitive; bounded nested `for` + `break` in CODEGEN |

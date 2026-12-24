@@ -648,6 +648,19 @@ TEST(LuaComponentCodegenSchemaError, RecognizedRuntimeOnlyTagsReportEvalOnly) {
     }
 }
 
+TEST(LuaComponentCodegenSchemaError, ArrayFieldIsRejectedAtItsSourceLine) {
+    const std::string stem = "ir_lua_codegen_array_field";
+    const CodegenRunResult result = runCodegenSource(
+        stem,
+        "local count = 8\n"
+        "IRComponent.register('Trail', { hist = { type = 'float', count = count } })\n"
+    );
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(result.output_.find(stem + ".lua:2: "), std::string::npos) << result.output_;
+    EXPECT_NE(result.output_.find("'Trail.hist' is an array"), std::string::npos) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
+}
+
 TEST(LuaComponentCodegenSchemaError, UnknownTagStillReportsUnknown) {
     const CodegenRunResult result = runCodegenSource(
         "ir_lua_codegen_unknown_tag",

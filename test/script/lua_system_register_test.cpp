@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -718,6 +719,149 @@ TEST_F(LuaSystemRegisterTest, ConcurrencyDefaultsToSerialWhenFieldOmitted) {
     ASSERT_TRUE(regResult.valid()) << sol::error{regResult}.what();
     const IRSystem::SystemId sysId = regResult.get<lua_Integer>();
     EXPECT_EQ(m_system_manager.getConcurrency(sysId), IRSystem::Concurrency::SERIAL);
+}
+
+// ---- Inline array fields ---------------------------------------------------
+
+class LuaSystemRegisterArrayTest : public LuaSystemRegisterTest {
+  protected:
+    void run(const std::string &source) {
+        auto result = m_lua.lua().safe_script(source, sol::script_pass_on_error);
+        ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    }
+
+    void tick(const char *systemGlobal) {
+        const IRSystem::SystemId id = m_lua.lua()[systemGlobal].get<lua_Integer>();
+        m_system_manager.registerPipeline(IRTime::Events::UPDATE, {id});
+        m_system_manager.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    // Runs @p body once as the tick of a system over `Trail` and returns the
+    // message it raised, empty when it raised nothing.
+    std::string tickError(const std::string &body) {
+        run("caught = nil\n"
+            "probe = IRSystem.registerSystem({ name = 'Probe" +
+            std::to_string(m_probes++) +
+            "', components = { 'Trail', 'TestPos' }, tick = function(arch)\n"
+            "    local ok, message = pcall(function() " +
+            body +
+            " end)\n"
+            "    caught = ok and '' or tostring(message)\n"
+            "end })");
+        tick("probe");
+        return m_lua.lua()["caught"].get<sol::optional<std::string>>().value_or("no tick ran");
+    }
+
+    void makeTrail() {
+        run("Trail = IRComponent.register('Trail', {\n"
+            "    hist = { type = 'float', count = 8, default = 0 },\n"
+            "    ids = { type = 'int32', count = 2, default = 5 },\n"
+            "    speed = 0.5,\n"
+            "    label = 'x',\n"
+            "})");
+        const IREntity::EntityId entity = IREntity::createEntity(TestPos{});
+        m_entity_manager.addComponentDynamic(
+            entity,
+            m_entity_manager.getComponentTypeByName("Trail")
+        );
+    }
+
+    int m_probes = 0;
+};
+
+TEST_F(LuaSystemRegisterArrayTest, ElementWrittenInOneTickReadsBackInALaterOne) {
+    makeTrail();
+    run(R"(
+        writer = IRSystem.registerSystem({
+            name = 'TrailWrite', components = { 'Trail' },
+            tick = function(arch)
+                for i = 0, arch.length - 1 do
+                    arch.Trail:setElem(i, 'hist', 3, 2.5)
+                    arch.Trail:setElem(i, 'ids', 1, 41)
+                end
+            end,
+        })
+        reader = IRSystem.registerSystem({
+            name = 'TrailRead', components = { 'Trail' },
+            tick = function(arch)
+                seen = {}
+                for k = 0, 7 do seen[k + 1] = arch.Trail:getElem(0, 'hist', k) end
+                seenIds = { arch.Trail:getElem(0, 'ids', 0), arch.Trail:getElem(0, 'ids', 1) }
+                seenSpeed = arch.Trail:getElem(0, 'speed', 0)
+            end,
+        })
+    )");
+    tick("writer");
+    tick("reader");
+    EXPECT_EQ(
+        m_lua.lua()["seen"].get<std::vector<double>>(),
+        (std::vector<double>{0, 0, 0, 2.5, 0, 0, 0, 0})
+    );
+    EXPECT_EQ(m_lua.lua()["seenIds"].get<std::vector<int>>(), (std::vector<int>{5, 41}));
+    EXPECT_DOUBLE_EQ(m_lua.lua()["seenSpeed"].get<double>(), 0.5);
+}
+
+TEST_F(LuaSystemRegisterArrayTest, SetRowWithAShortSequenceLeavesNoStaleElements) {
+    makeTrail();
+    EXPECT_EQ(
+        tickError(
+            "arch.Trail:setRow(0, { ids = { 1, 2 } })\n"
+            "arch.Trail:setRow(0, { ids = { 3 } })\n"
+            "row = arch.Trail:getRow(0)"
+        ),
+        ""
+    );
+    EXPECT_EQ(m_lua.lua()["row"]["ids"].get<std::vector<int>>(), (std::vector<int>{3, 5}));
+    EXPECT_EQ(m_lua.lua()["row"]["hist"].get<std::vector<double>>().size(), 8u);
+}
+
+TEST_F(LuaSystemRegisterArrayTest, AnUnstorableElementValueLeavesTheElementUnchanged) {
+    makeTrail();
+    EXPECT_EQ(
+        tickError(
+            "arch.Trail:setElem(0, 'ids', 0, 1.5)\n"
+            "arch.Trail:setElem(0, 'ids', 1, 'x')\n"
+            "row = arch.Trail:getRow(0)"
+        ),
+        ""
+    );
+    EXPECT_EQ(m_lua.lua()["row"]["ids"].get<std::vector<int>>(), (std::vector<int>{5, 5}));
+}
+
+TEST_F(LuaSystemRegisterArrayTest, BadElementAccessRaises) {
+    makeTrail();
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {"arch.Trail:getElem(0, 'hist', 8)", "element 8 is outside 0..7"},
+        {"arch.Trail:setElem(0, 'hist', 8, 1)", "element 8 is outside 0..7"},
+        {"arch.Trail:getElem(0, 'hist', -1)", "element -1 is outside 0..7"},
+        {"arch.Trail:getElem(1, 'hist', 0)", "row 1 is outside 0..0"},
+        {"arch.Trail:getElem(0, 'label', 0)", "not an array"},
+        {"arch.Trail:getElem(0, 'missing', 0)", "does not exist"},
+        {"arch.TestPos:getElem(0, 'x', 0)", "mode = \"codegen\""},
+        {"arch.TestPos:setElem(0, 'x', 0, 1)", "mode = \"codegen\""},
+    };
+    for (const auto &[body, expected] : cases) {
+        const std::string error = tickError(body);
+        EXPECT_NE(error.find(expected), std::string::npos) << body << ": " << error;
+    }
+}
+
+TEST_F(LuaSystemRegisterArrayTest, ReadOnlyColumnRejectsElementWrites) {
+    makeTrail();
+    run(R"(
+        readOnly = IRSystem.registerSystem({
+            name = 'TrailReadOnly', components = { 'TestPos' }, reads = { Trail },
+            tick = function(arch)
+                local ok, message = pcall(function() arch.Trail:setElem(0, 'hist', 0, 1) end)
+                caught = ok and '' or tostring(message)
+                value = arch.Trail:getElem(0, 'hist', 0)
+            end,
+        })
+    )");
+    tick("readOnly");
+    const std::string error = m_lua.lua()["caught"].get<std::string>();
+    EXPECT_NE(error.find("'reads'"), std::string::npos) << error;
+    EXPECT_DOUBLE_EQ(m_lua.lua()["value"].get<double>(), 0.0);
 }
 
 } // namespace
