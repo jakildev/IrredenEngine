@@ -106,7 +106,9 @@ TEST_F(LuaSystemCoexistenceTest, CodegenRegistrationReturnsIdForLuaPipeline) {
     using IRComponents::C_CoexistPos;
     const auto entity = IREntity::createEntity(C_CoexistPos(0.0f));
 
+    (void)IRSystem::createFrameSystem("Throwaway", []() {});
     const auto ids = IRScript::CodegenRegistry::registerCodegenSystems();
+    ASSERT_NE(ids.CoexistAddOneCodegen, IRSystem::SystemId{0});
     m_lua.scriptFile(fixturePath().c_str());
 
     const sol::object luaIdObject = m_lua.lua()["CoexistCodegenSysId"];

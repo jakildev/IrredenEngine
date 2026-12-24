@@ -1106,9 +1106,10 @@ void LuaScript::bindLuaDrivenSystems() {
         }
         if (resolvedMode == EcsMode::CODEGEN) {
             const IRSystem::SystemId id = IRSystem::findSystemByName(systemName);
+            const bool isEvalSystem = m_luaSystemTicks.contains(id);
             return sol::make_object(
                 m_lua,
-                static_cast<lua_Integer>(id == IRSystem::kNullSystemId ? 0 : id)
+                static_cast<lua_Integer>(id == IRSystem::kNullSystemId || isEvalSystem ? 0 : id)
             );
         }
 

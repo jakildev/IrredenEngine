@@ -233,6 +233,37 @@ TEST_F(LuaSystemRegisterTest, CodegenModeReturnsZeroWithoutRegisteredName) {
     EXPECT_EQ(result.get<lua_Integer>(), 0);
 }
 
+TEST_F(LuaSystemRegisterTest, CodegenModeReturnsZeroForEvalSystemWithSameName) {
+    (void)IRSystem::createFrameSystem("Throwaway", []() {});
+    auto evalResult = m_lua.lua().safe_script(
+        R"(
+        return IRSystem.registerSystem({
+            name = 'Same',
+            mode = 'eval',
+            components = { IRComponent.TestPos },
+            tick = function() end,
+        })
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(evalResult.valid()) << sol::error{evalResult}.what();
+    ASSERT_NE(evalResult.get<lua_Integer>(), 0);
+
+    m_lua.setEcsDefaultMode(IRScript::EcsMode::CODEGEN);
+    auto codegenResult = m_lua.lua().safe_script(
+        R"(
+        return IRSystem.registerSystem({
+            name = 'Same',
+            components = { IRComponent.TestPos },
+            tick = function() end,
+        })
+    )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(codegenResult.valid()) << sol::error{codegenResult}.what();
+    EXPECT_EQ(codegenResult.get<lua_Integer>(), 0);
+}
+
 // ---- Acceptance criterion 3 -------------------------------------------------
 //
 // Unbound C++ component name fails fast at registerSystem, with an

@@ -40,8 +40,8 @@ struct LuaEntity {
 /// dispatch agree. See `engine/script/CLAUDE.md` "Per-system mode
 /// override + CODEGEN/EVAL coexistence".
 enum class EcsMode {
-    CODEGEN, ///< Default. Runtime registration is a no-op; the codegen-emitted
-             ///< `createSystem_<NAME>()` already created the system.
+    CODEGEN, ///< Default. Runtime registration returns the codegen-emitted
+             ///< system's id when `registerCodegenSystems()` ran first.
     EVAL,    ///< Runtime registers via `IRSystem::createSystemDynamic`; body
              ///< is hot-reloadable via `IRSystem.replaceSystemBody`.
 };
