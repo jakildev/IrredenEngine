@@ -1617,6 +1617,10 @@ MTL::BlitCommandEncoder *createMetalBlitEncoder() {
     return createBlitEncoder(metalCommandBuffer());
 }
 
+MTL::ComputeCommandEncoder *createMetalComputeEncoder() {
+    return createComputeEncoder(metalCommandBuffer());
+}
+
 MTL::Buffer *metalTextureClearSource(
     MTL::Texture *texture, std::size_t pixelBytes, const void *data
 ) {

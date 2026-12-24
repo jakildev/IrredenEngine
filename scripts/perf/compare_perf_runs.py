@@ -132,6 +132,7 @@ STATIC_COST_RE = re.compile(
 STATIC_POSITION_RE = re.compile(
     r"^Position upload: bytes=(\d+) max_frame_bytes=(\d+) frames=(\d+) of (\d+)$"
 )
+STATIC_POSITION_COPIES_RE = re.compile(r"^Position copies: total=(\d+) max_frame=(\d+)$")
 STATIC_CULL_RE = re.compile(
     r"^Cull bounds: slots_rebuilt=(\d+) max_frame_slots=(\d+) frames=(\d+) of (\d+)$"
 )
@@ -199,6 +200,8 @@ class StaticResidents:
     position_bytes: Optional[int] = None
     position_max_frame_bytes: Optional[int] = None
     position_upload_frames: Optional[int] = None
+    position_copies: Optional[int] = None
+    position_max_frame_copies: Optional[int] = None
     cull_slots: Optional[int] = None
     cull_max_frame_slots: Optional[int] = None
     cull_rebuild_frames: Optional[int] = None
@@ -540,6 +543,11 @@ def parse_report(path: Path, cell_id: str) -> CellReport:
                 (residents.position_bytes, residents.position_max_frame_bytes,
                  residents.position_upload_frames, residents.pool_frames) = (
                     int(m.group(i)) for i in range(1, 5))
+                continue
+            m = STATIC_POSITION_COPIES_RE.match(s)
+            if m:
+                residents.position_copies = int(m.group(1))
+                residents.position_max_frame_copies = int(m.group(2))
                 continue
             m = STATIC_CULL_RE.match(s)
             if m:

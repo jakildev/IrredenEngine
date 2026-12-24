@@ -25,8 +25,8 @@ namespace IRSystem {
 ///
 /// Per matched canvas (one entity owning a `C_GPUParticlePool`):
 ///   1. Flush any spawn writes queued this frame via
-///      `C_GPUParticlePool::writeSlot` — one `subData` per contiguous
-///      run of touched slot indices; typical case is one call total.
+///      `C_GPUParticlePool::writeSlot` — one sparse write containing every
+///      contiguous run of touched slot indices.
 ///   2. Upload per-frame data (deltaTime, particleCount).
 ///   3. Bind particle SSBO + UBO; dispatch the update kernel with one thread
 ///      per particle slot.

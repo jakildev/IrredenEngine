@@ -169,6 +169,10 @@ struct StaticResidentsSummary {
     uint64_t positionBytes_ = 0;
     uint64_t maxFramePositionBytes_ = 0;
     uint32_t positionUploadFrames_ = 0;
+    /// GPU copy operations used by position uploads: run total and largest frame.
+    uint64_t positionCopies_ = 0;
+    uint64_t maxFramePositionCopies_ = 0;
+    bool positionCopiesSupported_ = false;
     /// Cull-bound slots rebuilt, in the same three figures.
     uint64_t cullSlots_ = 0;
     uint64_t maxFrameCullSlots_ = 0;

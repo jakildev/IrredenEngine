@@ -235,8 +235,12 @@ A submit exchanges them only after the preceding submission completes.
 Completion recycles only the submitted set, preserving slices already written
 for the frame the CPU is recording. Buffer writes consult both encoded sets.
 Each buffer upload polls completion before deciding which rule applies.
-Whole writes replace backings; aligned partial writes use staged GPU copies;
-unaligned writes deliberately drain before writing.
+Whole writes replace backings; aligned partial writes use bounded blits or one
+scatter dispatch from packed payload and destination-index staging slices;
+unaligned writes deliberately drain before writing. The scatter encoder binds
+its resources directly and leaves the engine's sticky bind tables and active
+pipeline untouched. Every staged path marks the destination backing encoded,
+so a later CPU write cannot pass queued GPU work.
 
 Texture clears and 2D/3D uploads use ordered blits while a command buffer is
 open. A buffer remains open between overlapped frames, including a frame with

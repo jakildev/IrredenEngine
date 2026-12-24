@@ -31,6 +31,10 @@ struct BufferWriteStats {
     // Partial writes copied into the buffer on the GPU timeline from staging.
     std::uint64_t stagedPatches_ = 0;
     std::uint64_t stagedBytes_ = 0;
+    // GPU operations used by staged patches: one per blit or scatter dispatch,
+    // plus the bytes occupied by scatter destination indices.
+    std::uint64_t stagedGpuCopies_ = 0;
+    std::uint64_t stagedIndexBytes_ = 0;
     // Writes covering the whole buffer, served by a fresh backing.
     std::uint64_t fullReplacements_ = 0;
     // Writes that waited for the GPU to drain before landing.
