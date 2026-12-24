@@ -194,6 +194,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/perf/ci_gate.py'
     'scripts/perf/collider_controls.py'
     'scripts/perf/cross_axis_contact_ao_timing.py'
+    'scripts/perf/million_controls.py'
     'scripts/perf/perf_grid_matrix.sh'
     'scripts/perf/repeat_profile.py'
     'scripts/perf/sdf_controls.py'

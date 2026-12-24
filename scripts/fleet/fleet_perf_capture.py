@@ -67,6 +67,9 @@ TOOL_REGISTRY = {
     "scripts/perf/collider_controls.py": ToolSpec(
         "collider_controls", "--output", "summary.md", frozenset({"build"}), "fleet-run"
     ),
+    "scripts/perf/million_controls.py": ToolSpec(
+        "million_controls", "--output", "summary.md", frozenset({"build"}), "fleet-run"
+    ),
     "scripts/perf/repeat_profile.py": ToolSpec(
         "repeat_profile", "--output", "summary.md", frozenset({"build"}), "fleet-run"
     ),
