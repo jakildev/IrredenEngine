@@ -5,6 +5,7 @@
 
 #include <irreden/render/lit_canvas_check.hpp>
 #include <irreden/render/pipeline_suite_create.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 
 #include <stdexcept>
 #include <vector>
@@ -21,8 +22,7 @@ using IRPrefab::Pipeline::StageOptions;
 using IRSystem::SystemName;
 using Names = std::vector<SystemName>;
 
-// `resolve()` never calls a factory, so a null one keeps these tests free of
-// every system header.
+// `resolve()` never calls a factory, so option-resolution tests can use a null one.
 Stage named(SystemName name) {
     return {name, nullptr};
 }
