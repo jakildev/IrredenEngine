@@ -28,5 +28,8 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/random_voxels/main.cpp", "note": "Presentation suite reference adopter"}
+  ]
 }

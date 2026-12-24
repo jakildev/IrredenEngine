@@ -73,6 +73,12 @@ inline constexpr StageRow kPresent[] = {
     {IRSystem::SCREEN_TEXT, false},
 };
 
+/// RENDER: standard player-facing chrome, after text and before compositing.
+inline constexpr StageRow kPresentation[] = {
+    {IRSystem::PERF_HUD, true},
+    {IRSystem::HELP_OVERLAY, true},
+};
+
 /// A consumer whose `create()` looks up a named resource its provider's
 /// `create()` makes. `getNamedResource` asserts on a miss in a debug build and
 /// is undefined in release, so the provider must be created first.

@@ -55,6 +55,14 @@ void exitIfAutoCaptureVerbUnhandled() {
     if (!unhandled.any()) {
         return;
     }
+    if (args().getFlag("--help-probe") && unhandled.screenshot_) {
+        IRE_LOG_ERROR(
+            "--help-probe was requested but no presentation probe was appended; call "
+            "IRPrefab::Presentation::appendProbeIfRequested before registerPipeline."
+        );
+        g_world.reset();
+        std::exit(EXIT_FAILURE);
+    }
     IRE_LOG_ERROR(
         "No capture handler registered for {}: this run could never capture or exit, so "
         "it fails before the first frame. Wire capture with "

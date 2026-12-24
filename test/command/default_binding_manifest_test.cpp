@@ -114,6 +114,7 @@ TEST_F(DefaultBindingManifestTest, SuiteDefaultsReportsEveryRowIncludingReleased
     EXPECT_EQ(releasedRows, 4);
 
     EXPECT_EQ(IRCommand::suiteDefaults(Suite::CAPTURE).size(), 3u);
+    EXPECT_EQ(IRCommand::suiteDefaults(Suite::PRESENTATION).size(), 4u);
 }
 
 TEST_F(DefaultBindingManifestTest, CameraPanPairsShareOneButtonPerAxis) {

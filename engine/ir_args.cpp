@@ -241,6 +241,7 @@ Parser::Parser(const char *programDescription, Common common)
         "Headless capture: cycle the shot table then exit; optional warmup frame count",
         kDefaultAutoScreenshotWarmup
     );
+    flag("--help-probe", "Drive and verify the standard presentation chrome");
     optionalInt(
         "--auto-record",
         "Headless capture: record an mp4 clip then exit; optional frame count",
@@ -784,7 +785,14 @@ const std::vector<std::string> &Parser::positionalArgs() const {
 }
 
 int Parser::autoScreenshotWarmupFrames() const {
-    return wasProvided("--auto-screenshot") ? getInt("--auto-screenshot") : 0;
+    return wasProvided("--auto-screenshot") && !getFlag("--help-probe")
+               ? getInt("--auto-screenshot")
+               : 0;
+}
+
+int Parser::helpProbeWarmupFrames() const {
+    return getFlag("--help-probe") && wasProvided("--auto-screenshot") ? getInt("--auto-screenshot")
+                                                                       : 0;
 }
 
 int Parser::autoRecordFrames() const {
@@ -810,7 +818,8 @@ bool Parser::autoRecordRealTime() const {
 
 bool Parser::isScriptedRun() const {
     return wasProvided("--auto-screenshot") || wasProvided("--auto-record") ||
-           wasProvided("--auto-profile") || wasProvided("--auto-record-realtime");
+           wasProvided("--auto-profile") || wasProvided("--auto-record-realtime") ||
+           getFlag("--help-probe");
 }
 
 std::string Parser::configPreset() const {

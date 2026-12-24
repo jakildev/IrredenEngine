@@ -16,10 +16,10 @@
 // query's `Exclude<C_Locked>` filter) and they stay white while the field
 // changes: a live, self-explaining demonstration of the exclude semantics.
 //
-// The help text in the top-left is the engine's registry-driven help overlay
-// (`IRPrefab::HelpOverlay`), open from frame 0 in an interactive run and
-// toggled with G. It lists every registered key binding with its description,
-// so the scene is self-documenting with no bespoke HUD code. This is the
+// The help text in the top-left comes from the standard presentation suite.
+// F1 and backtick toggle it, F3 toggles the performance HUD, and Escape opens
+// settings. It lists every registered key binding with its description, so
+// the scene is self-documenting with no bespoke HUD code. This is the
 // growth seam: any new scene-mutation command registered in `initCommands()`
 // automatically appears in that overlay — add a command, get a labelled,
 // described hotkey for free.
@@ -33,6 +33,7 @@
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_constants.hpp>
@@ -61,11 +62,10 @@
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/camera_controls.hpp>
 
 // COMMANDS
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
 #include <irreden/voxel/commands/command_randomize_voxels.hpp>
 
 #include <list>
@@ -88,8 +88,6 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {2.0f, IRMath::vec2(0, 0), 0.0f, "zoom2_random_voxels"},
     {4.0f, IRMath::vec2(0, 0), 0.0f, "zoom4_random_voxels"},
 };
-
-int g_autoWarmupFrames = 0;
 
 // Per-voxel color transforms for the demo-local recolor commands. Each is a
 // pure function of the input color; alpha is preserved by registerVoxelRecolor,
@@ -158,17 +156,11 @@ void initEntities();
 int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: random_voxels");
     IREngine::init(argc, argv);
-    g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
 
     initSystems();
     initCommands();
     initEntities();
-
-    // Interactive runs open the help overlay from the first frame so the
-    // hotkeys are discoverable; TOGGLE HELP (G) hides it. Scripted captures
-    // keep it closed: the render-verify references gate the lit scene, not
-    // overlay text.
-    IRPrefab::HelpOverlay::setVisible(g_autoWarmupFrames == 0);
+    IRPrefab::Presentation::applyDefaultView(kShots[0]);
 
     IREngine::gameLoop();
     return 0;
@@ -180,6 +172,7 @@ int main(int argc, char **argv) {
 // RENDER is the full lighting stack, with TEXT_TO_TRIXEL inserted before the
 // framebuffer composite so the overlay lands on screen.
 void initSystems() {
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
     IRSystem::registerPipeline(IRTime::Events::UPDATE, IRPrefab::Pipeline::voxelUpdate());
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
@@ -190,11 +183,16 @@ void initSystems() {
     );
     // TEXT_TO_TRIXEL owns the shared text resources HELP_OVERLAY batches into.
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
-    renderPipeline.push_back(IRSystem::System<IRSystem::PERF_HUD>::create());
-    renderPipeline.push_back(IRSystem::System<IRSystem::HELP_OVERLAY>::create());
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({
+            .with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()},
+        })
+    );
 
-    IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
+    IREngine::appendCaptureSystems(renderPipeline, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -226,13 +224,8 @@ void initCommands() {
         grayscaleColor
     );
 
-    // G opens the F1-standard help overlay. Kept on G rather than F1
-    // here because the overlay is this demo's whole HUD and G is what the
-    // file-doc above advertises; registerToggleCommand takes the key.
-    IRPrefab::HelpOverlay::registerToggleCommand(IRInput::kKeyButtonG);
-    IRPrefab::PerfHud::registerToggleCommand();
-
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
+    IRPrefab::Presentation::registerCommands();
 }
 
 // A gridN x gridN carpet of gradient-colored cubes. The four corners are taller
