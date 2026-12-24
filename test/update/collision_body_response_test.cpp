@@ -907,6 +907,33 @@ TEST_F(CollisionBodyResponseTest, WakingASupportWakesWhatSleepsOnIt) {
     EXPECT_GT(world(pile[1]).z, -1.5f);
 }
 
+// The lift passes a sleeper that no body's own path reaches, so the batch never
+// holds it.
+TEST_F(CollisionBodyResponseTest, RepairLiftsOverASleeperBeyondEveryPath) {
+    Body sleeper;
+    sleeper.position_ = vec3(0, 0, -3.0f);
+    sleeper.response_.floorZ_ = -2.5f;
+    const EntityId high = spawn(sleeper);
+    ASSERT_TRUE(sleepAll({high}));
+
+    Body pillar;
+    pillar.position_ = vec3(0, 0, -1.2f);
+    pillar.halfExtents_ = vec3(0.5f, 0.5f, 1.2f);
+    pillar.gravity_ = 0.0f;
+    Body inside;
+    inside.position_ = vec3(0, 0, -0.75f);
+    inside.gravity_ = 0.0f;
+    const EntityId low = spawn(pillar);
+    const EntityId lifted = spawn(inside);
+    tick();
+    EXPECT_EQ(counts().bodies_, 2u);
+    EXPECT_EQ(counts().repairs_, 1u);
+    EXPECT_EQ(world(low), pillar.position_);
+    EXPECT_EQ(world(high), sleeper.position_);
+    EXPECT_EQ(world(lifted), vec3(0, 0, -4.0f));
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(high));
+}
+
 TEST_F(CollisionBodyResponseTest, RiderCrossesFromABodyOntoAFlushSolid) {
     Body platform;
     platform.position_ = vec3(0, 0, -0.5f);

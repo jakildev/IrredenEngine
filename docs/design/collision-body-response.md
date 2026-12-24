@@ -207,6 +207,9 @@ pair search. Sleep is what takes resting bodies out.
   component still gains gravity's velocity for that tick.
 - **A solid pushed into a body lifts what stands on that body** through the
   repair, and that lift has no contact record.
+- **A lift past a sleeper that no body's path reached** clears it, but neither
+  wakes it nor records a contact in that update. The next update holds the pair
+  if they still touch.
 
 Not covered: rotation and torque, per-body mass, non-box shapes (see
 [`collision-shapes.md`](collision-shapes.md)), joints and other constraints, and
