@@ -18,8 +18,8 @@
 
 namespace IRSystem {
 
-// Editor gizmo drag — drives the interaction state machine from
-// current hover or an event-pixel query when the presented pick is stale. One drag is active at a
+// Editor gizmo drag — drives the interaction state machine from the pick read
+// at the press, or an event-pixel query when that pick is stale. One drag is active at a
 // time; the dragged handle's anchor entity (typically the gizmo group)
 // gets its C_LocalTransform / accumulated rotation / accumulated scale
 // updated until the mouse button releases.
@@ -83,7 +83,7 @@ template <> struct System<GIZMO_DRAG> {
     // Per-drag readouts for the rotate / scale gestures. applyDrag()
     // OVERWRITES each frame with a fresh delta from THAT drag's press
     // point — successive drags do NOT numerically stack here. Storage
-    // is keyed by anchor so beginDrag() can reset to identity when the
+    // is keyed by anchor so captureDragStart() can reset to identity when the
     // gizmo target changes, keeping stale values from a previous
     // gizmo's drag from appearing as the new gizmo's current state.
     // endTick() reads these on the press→release transition to log the
@@ -159,15 +159,19 @@ template <> struct System<GIZMO_DRAG> {
     PressStats pressStats_;
     Press press_;
     IREntity::EntityId resolvedHandle_ = IREntity::kNullEntity;
-    bool useHover_ = false;
+    // The press-time pick was current, so the drag starts at the live cursor
+    // instead of a retained press_.
+    bool pressIsCurrent_ = false;
 
     // A result belongs to one button-down interval. Only expose it to this
     // tick's live handle iteration, even when it names a non-handle.
     template <class Queries>
-    void updatePress(Queries &queries, bool blocked, bool stale, const Press &event) {
+    void updatePress(
+        Queries &queries, bool blocked, const IRRender::MouseTrixelPick &pick, const Press &event
+    ) {
         constexpr auto consumer = IRRender::PickConsumer::GIZMO;
         resolvedHandle_ = IREntity::kNullEntity;
-        useHover_ = false;
+        pressIsCurrent_ = false;
         const bool accepting = enabled_ && !cameraGestureOwned_ && mouseLeftDown_ && !blocked;
         if (press_.frameId_ && (!accepting || mouseLeftPressedThisFrame_)) {
             queries.cancelMouseTrixelPickQuery(press_.frameId_, press_.pixel_, consumer);
@@ -176,8 +180,11 @@ template <> struct System<GIZMO_DRAG> {
         if (!accepting)
             return;
         if (mouseLeftPressedThisFrame_) {
-            if (!stale) {
-                useHover_ = true;
+            if (!pick.stale_) {
+                // C_GizmoHandle::hover_ comes from an earlier pick call, which
+                // can have served an older frame than this one.
+                resolvedHandle_ = pick.entity_;
+                pressIsCurrent_ = true;
                 return;
             }
             if (queries.requestMouseTrixelPickQuery(event.frameId_, event.pixel_, consumer)) {
@@ -204,7 +211,7 @@ template <> struct System<GIZMO_DRAG> {
 
     void resolvePress() {
         if (!mouseLeftPressedThisFrame_ && !press_.frameId_) {
-            useHover_ = false;
+            pressIsCurrent_ = false;
             resolvedHandle_ = IREntity::kNullEntity;
             return;
         }
@@ -219,9 +226,11 @@ template <> struct System<GIZMO_DRAG> {
             blocked = blocked ||
                       IRInput::checkKeyMouseButton(IRInput::kKeyButtonEscape, IRInput::PRESSED);
         }
+        IRRender::MouseTrixelPick pick;
+        if (starting && !blocked)
+            pick = IRRender::getMouseTrixelPick();
         Press event;
-        const bool stale = starting && !blocked && IRRender::getMouseTrixelPick().stale_;
-        if (stale) {
+        if (pick.stale_) {
             event = {
                 IRRender::device()->presentingFrameId(),
                 IRRender::mouseMainFramebufferPixel(),
@@ -230,7 +239,7 @@ template <> struct System<GIZMO_DRAG> {
                 mouseCanvasIso_
             };
         }
-        updatePress(IRRender::getRenderManager(), blocked, stale, event);
+        updatePress(IRRender::getRenderManager(), blocked, pick, event);
     }
 
     void beginTick() {
@@ -273,17 +282,13 @@ template <> struct System<GIZMO_DRAG> {
     void tick(IREntity::EntityId id, IRComponents::C_GizmoHandle &handle) {
         if (!enabled_ || cameraGestureOwned_)
             return;
-        const bool selected = useHover_ ? handle.hover_ : id == resolvedHandle_;
-        if (dragHandle_ == IREntity::kNullEntity && selected &&
-            handle.anchorEntity_ != IREntity::kNullEntity &&
-            IREntity::entityExists(handle.anchorEntity_)) {
-            beginDrag(id, handle);
-        }
+        if (claimDrag(id, handle))
+            captureDragStart();
 
         // 2) Drag-update: this handle is the active one, mouse still down.
         if (dragHandle_ == id && mouseLeftDown_) {
             applyDrag();
-            if (id == resolvedHandle_) {
+            if (id == resolvedHandle_ && !pressIsCurrent_) {
                 ++pressStats_.resolvedHandles_;
                 pressStats_.pixel_ = press_.pixel_;
                 pressStats_.handle_ = id;
@@ -331,12 +336,21 @@ template <> struct System<GIZMO_DRAG> {
         prevDragHandle_ = dragHandle_;
     }
 
-    void beginDrag(IREntity::EntityId id, const IRComponents::C_GizmoHandle &handle) {
+    // Makes @p handle the active drag when this tick's press resolved to it and
+    // its anchor is live. True only on the tick the drag starts.
+    bool claimDrag(IREntity::EntityId id, const IRComponents::C_GizmoHandle &handle) {
+        if (dragHandle_ != IREntity::kNullEntity || id != resolvedHandle_ ||
+            handle.anchorEntity_ == IREntity::kNullEntity ||
+            !IREntity::entityExists(handle.anchorEntity_))
+            return false;
         dragHandle_ = id;
         dragAnchor_ = handle.anchorEntity_;
         dragKind_ = handle.kind_;
         dragAxis_ = handle.axis_;
+        return true;
+    }
 
+    void captureDragStart() {
         auto &anchorLocal = IREntity::getComponent<IRComponents::C_LocalTransform>(dragAnchor_);
         auto &anchorWorldTransform =
             IREntity::getComponent<IRComponents::C_WorldTransform>(dragAnchor_);
@@ -353,10 +367,10 @@ template <> struct System<GIZMO_DRAG> {
         dragStartAnchorRot_ = anchorLocal.rotation_;
         dragPlaneIsoDepth_ = IRRender::canvasIsoDepthOfWorldPos(anchorWorld);
         dragStartCursorWorld_ =
-            useHover_
+            pressIsCurrent_
                 ? IRRender::mouseWorldPos3DAtIsoDepth(dragPlaneIsoDepth_)
                 : IRRender::windowPointWorldPos3DAtIsoDepth(press_.window_, dragPlaneIsoDepth_);
-        dragStartCursorScreen_ = useHover_ ? mouseScreen_ : press_.screen_;
+        dragStartCursorScreen_ = pressIsCurrent_ ? mouseScreen_ : press_.screen_;
         dragAnchorScreenIso_ = anchorIsoPosition(anchorWorld);
 
         // Reset per-anchor accumulators when the anchor changes so the
@@ -369,7 +383,8 @@ template <> struct System<GIZMO_DRAG> {
             accumScalePerAxis_ = IRMath::vec3(1.0f);
         }
 
-        dragStartRotateAngle_ = cursorCanvasAngle(useHover_ ? mouseCanvasIso_ : press_.canvasIso_);
+        dragStartRotateAngle_ =
+            cursorCanvasAngle(pressIsCurrent_ ? mouseCanvasIso_ : press_.canvasIso_);
     }
 
     void applyDrag() {
