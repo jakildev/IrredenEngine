@@ -2,9 +2,10 @@
 #define COLLISION_OVERLAP_DEMO_PLAYGROUND_SCENE_H
 
 // The playground: a walled arena of 300 mixed-shape bodies that bounce off
-// fixed solids, flash on a hit and are launched again when they rest.
+// fixed solids and each other, flash on a hit and are launched again when they rest.
 //
-// A run prints `PLAYGROUND bodies=<b> shapes=<s> hits=<h>` after 900 updates.
+// A run prints `PLAYGROUND bodies=<b> shapes=<s> hits=<h> body_hits=<bh>
+// overlapping_pairs=<o>` after 900 updates.
 // A longevity run prints `PLAYGROUND_LONGEVITY tick=1800 hits_last_300=<h>`
 // after 1800 updates and closes the window.
 

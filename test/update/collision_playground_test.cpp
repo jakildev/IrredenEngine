@@ -11,6 +11,7 @@
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
@@ -22,11 +23,11 @@ namespace {
 using namespace IRComponents;
 
 struct World {
-    explicit World(int workers) {
+    explicit World(int workers, std::size_t bodies = 4) {
         if (workers > 0) {
             jobs_ = std::make_unique<IRJob::JobManager>(workers);
         }
-        Playground::Simulation simulation = Playground::createSimulation(4);
+        Playground::Simulation simulation = Playground::createSimulation(bodies);
         hits_ = simulation.hits_;
         systems_.registerPipeline(IRTime::Events::UPDATE, simulation.systems_);
     }
@@ -46,12 +47,13 @@ struct BodySpec {
     vec3 position_;
     vec3 velocity_ = vec3(0.0f);
     bool hasFloor_ = false;
+    bool bodyContact_ = false;
 };
 
 IREntity::EntityId spawnBody(const BodySpec &spec) {
     C_CollisionResponse response{0.5f, 0.0f, true, 0.0f};
     response.hasFloor_ = spec.hasFloor_;
-    return IREntity::createEntity(
+    const IREntity::EntityId body = IREntity::createEntity(
         C_LocalTransform{spec.position_},
         C_Velocity3D{spec.velocity_},
         C_Acceleration3D{0.0f, 0.0f, 0.0f},
@@ -65,6 +67,10 @@ IREntity::EntityId spawnBody(const BodySpec &spec) {
         response,
         C_PlaygroundBody{}
     );
+    if (spec.bodyContact_) {
+        IREntity::setComponent(body, C_BodyContactResponse{});
+    }
+    return body;
 }
 
 int flashTicks(IREntity::EntityId body) {
@@ -136,7 +142,8 @@ TEST_P(CollisionPlaygroundTest, ARestedBodyIsLaunchedInTheSameUpdate) {
     const IREntity::EntityId body = spawnBody(
         {.position_ = vec3(0.0f, 0.0f, -1.01f),
          .velocity_ = vec3(0.0f, 0.0f, 1.0f),
-         .hasFloor_ = true}
+         .hasFloor_ = true,
+         .bodyContact_ = true}
     );
     world.update();
     EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(body).relaunches_, 1);
@@ -146,6 +153,42 @@ TEST_P(CollisionPlaygroundTest, ARestedBodyIsLaunchedInTheSameUpdate) {
     );
     world.update();
     EXPECT_LT(IREntity::getComponent<C_LocalTransform>(body).translation_.z, -1.0f);
+}
+
+TEST_P(CollisionPlaygroundTest, OptedInBodiesHitFlashAndFinishApart) {
+    World world{GetParam(), 2};
+    const IREntity::EntityId left = spawnBody(
+        {.position_ = vec3(-2.0f, 0.0f, 0.0f),
+         .velocity_ = vec3(6.0f, 0.0f, 0.0f),
+         .bodyContact_ = true}
+    );
+    const IREntity::EntityId right = spawnBody(
+        {.position_ = vec3(2.0f, 0.0f, 0.0f),
+         .velocity_ = vec3(-6.0f, 0.0f, 0.0f),
+         .bodyContact_ = true}
+    );
+
+    for (int tick = 0; tick < 30 && world.hits_->bodyHits() == 0; ++tick) {
+        world.update();
+    }
+
+    ASSERT_GT(world.hits_->bodyHits(), 0u);
+    EXPECT_GT(flashTicks(left), 0);
+    EXPECT_GT(flashTicks(right), 0);
+    EXPECT_EQ(world.hits_->overlappingPairs(), 0u);
+}
+
+TEST_P(CollisionPlaygroundTest, BodiesWithoutTheOptInTagDoNotReportPhysicalHits) {
+    World world{GetParam(), 2};
+    spawnBody({.position_ = vec3(-2.0f, 0.0f, 0.0f), .velocity_ = vec3(6.0f, 0.0f, 0.0f)});
+    spawnBody({.position_ = vec3(2.0f, 0.0f, 0.0f), .velocity_ = vec3(-6.0f, 0.0f, 0.0f)});
+
+    for (int tick = 0; tick < 15; ++tick) {
+        world.update();
+    }
+
+    EXPECT_EQ(world.hits_->bodyHits(), 0u);
+    EXPECT_GT(world.hits_->overlappingPairs(), 0u);
 }
 
 INSTANTIATE_TEST_SUITE_P(Workers, CollisionPlaygroundTest, ::testing::Values(0, 2));
