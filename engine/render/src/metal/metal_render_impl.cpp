@@ -390,6 +390,7 @@ class MetalRenderDevice final : public RenderDevice {
   public:
     void init(MTL::Device *device, CA::MetalLayer *layer) {
         m_loadingScreenPending = true;
+        m_liveResizePresent = false;
         m_overlap = false;
         m_timingStarted = false;
         m_cpuSeconds = 0.0;
@@ -637,6 +638,13 @@ class MetalRenderDevice final : public RenderDevice {
         }
     }
 
+    void setLiveResizePresent(bool enabled) override {
+        m_liveResizePresent = enabled;
+        if (auto *layer = metalLayer(); layer != nullptr) {
+            setMetalPresentsWithTransaction(layer, enabled);
+        }
+    }
+
     void beginFrame() override {
         ++m_frameNumber;
         collectSubmittedFrame(false);
@@ -710,11 +718,14 @@ class MetalRenderDevice final : public RenderDevice {
             return;
         }
         endMetalRenderPass();
-        if (auto *drawable = metalDrawable(); drawable != nullptr) {
+        auto *drawable = metalDrawable();
+        if (drawable != nullptr) {
             if (m_loadingScreenPending) {
                 m_loadingScreenPending = dismissMetalLoadingScreenOnPresent(drawable);
             }
-            commandBuffer->presentDrawable(drawable);
+            if (!m_liveResizePresent) {
+                commandBuffer->presentDrawable(drawable);
+            }
         }
         m_frameCompletions.submitted(steadyClockSeconds);
         m_submitSeconds = steadyClockSeconds();
@@ -724,6 +735,10 @@ class MetalRenderDevice final : public RenderDevice {
         m_submittedSerial = m_submissionSerial++;
         submitMetalResources();
         commandBuffer->commit();
+        if (drawable != nullptr && m_liveResizePresent) {
+            commandBuffer->waitUntilScheduled();
+            drawable->present();
+        }
         setMetalDrawable(nullptr);
         setMetalCommandBuffer(nullptr);
         // A CPU-bound frame keeps the serialized cadence: otherwise more frames
@@ -1552,6 +1567,7 @@ class MetalRenderDevice final : public RenderDevice {
     // The serial assigned to the recording command buffer when it is committed.
     std::uint64_t m_submissionSerial = 1;
     bool m_loadingScreenPending = true;
+    bool m_liveResizePresent = false;
     std::uint64_t m_frameNumber = 0;
     std::uint64_t m_submittedFrameNumber = 0;
     std::uint64_t m_completedSerial = 0;

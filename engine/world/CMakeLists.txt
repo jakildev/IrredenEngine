@@ -1,5 +1,6 @@
 add_library(IrredenEngineWorld STATIC
     src/world.cpp
+    src/live_resize_frame_hook.cpp
     src/command_prefab_dispatch.cpp
     src/render_manager_voxel_pool.cpp
     src/run_verdict.cpp

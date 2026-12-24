@@ -203,6 +203,12 @@ class RenderDevice {
     // Makes a backend command stream available without acquiring a drawable.
     // INPUT-side GPU work must preserve the normal beginFrame() acquire point.
     virtual void prepareFrameCommands() {}
+    // Presents the current frame inside the host window's live-resize
+    // transaction when supported. Call before beginFrame() and clear after
+    // present(); backends without such a transaction ignore it.
+    virtual void setLiveResizePresent(bool enabled) {
+        static_cast<void>(enabled);
+    }
     virtual void beginFrame() = 0;
     virtual void present() = 0;
 
