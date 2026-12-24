@@ -9,9 +9,90 @@ No build or renderer configuration mutation is performed.
 import argparse
 import json
 import math
+import statistics
 from pathlib import Path
 
+from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, summarize, verify_artifacts, write_cases
+
+
+def projected_lattice_area(edge: int, yaw: float) -> float:
+    """Return the isometric area of the cube enclosing an undisplaced lattice."""
+    points = []
+    cosine, sine = math.cos(yaw), math.sin(yaw)
+    for x in (0, edge):
+        for y in (0, edge):
+            for z in (0, edge):
+                view_x = cosine * x + sine * y
+                view_y = -sine * x + cosine * y
+                points.append((-view_x + view_y, -view_x - view_y + 2 * z))
+    ordered = sorted(set(points))
+
+    def cross(origin, first, second):
+        return ((first[0] - origin[0]) * (second[1] - origin[1])
+                - (first[1] - origin[1]) * (second[0] - origin[0]))
+
+    def half(sequence):
+        hull = []
+        for point in sequence:
+            while len(hull) >= 2 and cross(hull[-2], hull[-1], point) <= 0:
+                hull.pop()
+            hull.append(point)
+        return hull[:-1]
+
+    hull = half(ordered) + half(reversed(ordered))
+    return abs(sum(x * next_y - y * next_x
+                   for (x, y), (next_x, next_y) in zip(hull, hull[1:] + hull[:1]))) / 2
+
+
+def parity_areas(selected: dict[str, list[str]]) -> dict[str, float]:
+    """Calculate the projected area for every arm in the parity suite."""
+    areas = {}
+    for name, arguments in selected.items():
+        if not name.startswith("parity-"):
+            continue
+        edge = int(arguments[arguments.index("--grid-size") + 1])
+        yaw = float(arguments[arguments.index("--yaw") + 1])
+        areas[name] = projected_lattice_area(edge, yaw)
+    return areas
+
+
+def summarize_parity(output: Path, projected_areas: dict[str, float]) -> None:
+    """Append area-aware 45-degree frame-time ratios to the matrix summary."""
+    lines = [
+        "", "## Projected-area parity", "",
+        "| Wave | Arm | Projected area | Frame mean ms | Raw 45°/0° | Area-normalised 45°/0° |",
+        "|---:|---|---:|---:|---:|---:|",
+    ]
+    for wave in (0, 5):
+        names = {
+            "cardinal-grid64": f"parity-wave{wave}-cardinal-grid64",
+            "diagonal-grid64": f"parity-wave{wave}-diagonal-grid64",
+            "diagonal-grid71": f"parity-wave{wave}-diagonal-grid71",
+        }
+        means = {
+            arm: statistics.mean(
+                parse_report(path, name).frame.avg
+                for path in sorted((output / name).glob("round-*/run-1.txt"))
+            )
+            for arm, name in names.items()
+        }
+        cardinal_area = projected_areas[names["cardinal-grid64"]]
+        cardinal_mean = means["cardinal-grid64"]
+        for arm, name in names.items():
+            if arm == "cardinal-grid64":
+                raw_ratio = normalised_ratio = "—"
+            else:
+                raw = means[arm] / cardinal_mean
+                normalised = raw * cardinal_area / projected_areas[name]
+                raw_ratio = f"{raw:.3f}x"
+                normalised_ratio = f"{normalised:.3f}x"
+            lines.append(
+                f"| {wave} | {arm} | {projected_areas[name]:.3f} | {means[arm]:.3f} | "
+                f"{raw_ratio} | {normalised_ratio} |"
+            )
+    summary = output / "summary.md"
+    summary.write_text(summary.read_text() + "\n".join(lines) + "\n")
 
 
 def cases(suite: str, frames: int = 300) -> dict[str, list[str]]:
@@ -27,6 +108,17 @@ def cases(suite: str, frames: int = 300) -> dict[str, list[str]]:
                         "--yaw", "0.785398163" if pose == "diagonal" else "0",
                         *(["--yaw-step", str(math.tau / frames)] if pose == "sweep" else []),
                     ]
+    if suite in ("all", "parity"):
+        for wave in (0, 5):
+            for pose, edge, yaw in (("cardinal", 64, "0"),
+                                    ("diagonal", 64, "0.785398163"),
+                                    ("diagonal", 71, "0.785398163")):
+                result[f"parity-wave{wave}-{pose}-grid{edge}"] = [
+                    "--grid-size", str(edge), "--zoom", "4",
+                    "--subdivision-mode", "full", "--base-subdivisions", "4",
+                    "--wave-amplitude", str(wave), "--pivot-origin", "--no-overlay",
+                    "--yaw", yaw,
+                ]
     if suite in ("all", "density"):
         for yaw, angle in (("cardinal", "0"), ("near", "0.017453293"), ("rotated", "0.785398163")):
             for base in (1, 4):
@@ -92,7 +184,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--suite", choices=("all", "motion", "density", "zoom", "extent", "culling"), default="all"
+        "--suite",
+        choices=("all", "motion", "parity", "density", "zoom", "extent", "culling"),
+        default="all",
     )
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--frames", type=int, default=300)
@@ -110,10 +204,19 @@ def main() -> int:
         return 0
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    write_cases(output, args.rounds, common, selected)
+    projected_areas = parity_areas(selected) if args.suite in ("all", "parity") else None
+    write_cases(
+        output,
+        args.rounds,
+        common,
+        selected,
+        **({"projected_areas": projected_areas} if projected_areas is not None else {}),
+    )
     def after_round():
         verify_artifacts(output)
         summarize(output, selected)
+        if projected_areas is not None:
+            summarize_parity(output, projected_areas)
 
     run_rounds(
         output,
