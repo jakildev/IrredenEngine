@@ -7456,7 +7456,7 @@ void initEntities() {
         });
         IREntity::createEntity(
             C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
-            C_VoxelSetNew{ivec3(5), Color{180, 180, 180, 255}, true}
+            C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
         );
         setupCanvasLighting();
         return;

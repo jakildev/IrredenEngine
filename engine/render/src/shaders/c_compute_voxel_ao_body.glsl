@@ -117,19 +117,38 @@ vec3 singleCanvasPixelToWorld3D(ivec2 pixel, int rawDepth, int cardinalIndex) {
 #endif
 }
 
-bool voxelOcclusionGetBit(ivec3 worldCell) {
+bool voxelOcclusionCellCovered(ivec3 worldCell) {
     const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
     const int halfExtent = kLightOcclusionGridHalfExtent;
-    if (any(lessThan(local, ivec3(-halfExtent))) ||
-        any(greaterThanEqual(local, ivec3(halfExtent)))) {
-        return false;
-    }
-    const uvec3 cell = uvec3(local + ivec3(halfExtent));
+    return !any(lessThan(local, ivec3(-halfExtent))) &&
+           !any(greaterThanEqual(local, ivec3(halfExtent)));
+}
+
+bool voxelOcclusionGetBit(ivec3 worldCell) {
+    if (!voxelOcclusionCellCovered(worldCell)) return false;
+    const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
+    const uvec3 cell = uvec3(local + ivec3(kLightOcclusionGridHalfExtent));
     const uint flatIndex =
         (cell.z * uint(kLightOcclusionGridSize) + cell.y) *
         uint(kLightOcclusionGridSize) + cell.x;
     const uint bits = occlusionBits[flatIndex >> 5u];
     return ((bits >> (flatIndex & 31u)) & 1u) != 0u;
+}
+
+int loadPerAxisDistance(int axis, ivec2 pixel) {
+    if (axis == 0) return imageLoad(perAxisDistancesX, pixel).x;
+    if (axis == 1) return imageLoad(perAxisDistancesY, pixel).x;
+    return imageLoad(perAxisDistancesZ, pixel).x;
+}
+
+bool contactGridCoversFace(vec3 receiverOrigin, int receiverFaceId, ivec3 t1, ivec3 t2) {
+    const ivec3 tangents[4] = ivec3[4](t1, -t1, t2, -t2);
+    for (int i = 0; i < 4; ++i) {
+        const vec3 candidate =
+            perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangents[i]);
+        if (!voxelOcclusionCellCovered(roundHalfUp(candidate))) return false;
+    }
+    return true;
 }
 
 float crossAxisContactOcclusion(
@@ -152,6 +171,47 @@ float crossAxisContactOcclusion(
     );
     const float occluderFacing = max(
         dot(-separation, vec3(faceOutwardNormal6I(candidateFaceId))), 0.0
+    );
+    const float facing = receiverFacing * occluderFacing;
+    if (facing <= 0.0) return 0.0;
+    const float rangeWeight = 1.0 - distanceSquared / kAORadiusSquared;
+    return facing / distanceSquared * rangeWeight * rangeWeight;
+}
+
+float crossAxisContactOcclusionFromStore(
+    vec3 receiverOrigin,
+    int receiverFaceId,
+    ivec3 tangent,
+    ivec2 storeSize
+) {
+    const int candidateFaceId = perAxisContactFaceId(tangent);
+    const vec3 candidateOrigin =
+        perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
+    const ivec2 candidateCell =
+        perAxisFaceOriginToStoreCell(candidateOrigin, perAxisStoreFrame);
+    if (!isInsideCanvas(candidateCell, storeSize)) return 0.0;
+
+    const int encoded = loadPerAxisDistance(candidateFaceId >> 1, candidateCell);
+    if (encoded == 0x7FFFFFFF) return 0.0;
+    const int recoveredFaceId = visibleFaceIds[decodeSlot(encoded)] ^ decodeFlipPerAxis(encoded);
+    if (recoveredFaceId != candidateFaceId) return 0.0;
+
+    const vec3 recoveredOrigin = perAxisCellToWorld3DSubCell(
+        candidateCell, encoded, recoveredFaceId, perAxisStoreFrame
+    );
+    const vec3 originError = recoveredOrigin - candidateOrigin;
+    if (dot(originError, originError) > 0.004) return 0.0;
+
+    const vec3 separation = perAxisFaceCenter(recoveredOrigin, recoveredFaceId) -
+                            perAxisFaceCenter(receiverOrigin, receiverFaceId);
+    const float distanceSquared = dot(separation, separation);
+    if (distanceSquared <= kAOMinDistanceSquared || distanceSquared >= kAORadiusSquared)
+        return 0.0;
+    const float receiverFacing = max(
+        dot(separation, vec3(faceOutwardNormal6I(receiverFaceId))), 0.0
+    );
+    const float occluderFacing = max(
+        dot(-separation, vec3(faceOutwardNormal6I(recoveredFaceId))), 0.0
     );
     const float facing = receiverFacing * occluderFacing;
     if (facing <= 0.0) return 0.0;
@@ -260,14 +320,20 @@ void main() {
         deltaT2 = pos3DtoPos2DIso(t2View) * scale;
     }
 
+    const bool gridCoversContact = contactGridCoversFace(pos3D, faceId, t1, t2);
     float occlusion = 0.0;
-    if (perAxis || cardinalWorldVoxel) {
+    if ((perAxis || cardinalWorldVoxel) && gridCoversContact) {
         occlusion += crossAxisContactOcclusion(pos3D, faceId, t1);
         occlusion += crossAxisContactOcclusion(pos3D, faceId, -t1);
         occlusion += crossAxisContactOcclusion(pos3D, faceId, t2);
         occlusion += crossAxisContactOcclusion(pos3D, faceId, -t2);
+    } else if (perAxis) {
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t1, size);
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t1, size);
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t2, size);
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t2, size);
     }
-    if (cardinalWorldVoxel) {
+    if (cardinalWorldVoxel && gridCoversContact) {
         const float ao = 1.0 - occlusion * 0.25;
         imageStore(canvasAO, pixel, vec4(ao, 0.0, 0.0, 0.0));
         return;
@@ -320,8 +386,9 @@ void main() {
         // front), whereas a real crease meets a multi-cell perpendicular wall
         // that does not. Single-canvas path only — a per-axis canvas holds a
         // single face, so its stair-step neighbours already fail the
-        // different-face test, and the GRID solids this targets raster
-        // cardinal (perAxisRoute == 0).
+        // different-face test. This remains for unmarked single-canvas
+        // producers; marked attached-world GRID faces take the canonical
+        // occupancy path above.
         if (!perAxis) {
             ivec2 beyondPixel = pixel + 2 * delta;
             if (beyondPixel.x >= 0 && beyondPixel.x < size.x &&

@@ -60,6 +60,7 @@ template <> struct System<COMPUTE_VOXEL_AO> {
     Buffer *shapeReceiverFallbackBuf_ = nullptr;
     Buffer *animationParamsBuf_ = nullptr;
     Buffer *shapeProducerFrameBuf_ = nullptr;
+    Buffer *worldOccupancyBuf_ = nullptr;
 
     // Smooth camera Z-yaw state, re-resolved every frame.
     IREntity::EntityId perAxisCanvasEntity_ = IREntity::kNullEntity;
@@ -150,6 +151,10 @@ template <> struct System<COMPUTE_VOXEL_AO> {
                 kBufferIndex_FrameDataVoxelToCanvas
             );
             sunFrameDataBuf_->bindBase(BufferTarget::UNIFORM, kBufferIndex_FrameDataSun);
+            worldOccupancyBuf_->bindBase(
+                BufferTarget::SHADER_STORAGE,
+                kBufferIndex_LightOcclusionGrid
+            );
 
             const int groupsX = IRMath::divCeil(canvasTextures.size_.x, kComputeVoxelAOGroupSize);
             const int groupsY = IRMath::divCeil(canvasTextures.size_.y, kComputeVoxelAOGroupSize);
@@ -310,6 +315,7 @@ template <> struct System<COMPUTE_VOXEL_AO> {
         p->shapeSmoothYawProgram_ =
             IRRender::getNamedResource<ShaderProgram>("ComputeVoxelAOShapesSmoothYawProgram");
         p->voxelFrameDataBuf_ = IRRender::getNamedResource<Buffer>("SingleVoxelFrameData");
+        p->worldOccupancyBuf_ = IRRender::getNamedResource<Buffer>("LightOcclusionGridBuffer");
         // NOT observer-tagged: the tick owns GpuSubStageScopes, which
         // reuse the observer's timestamp attachment slot.
         return systemId;

@@ -1166,12 +1166,6 @@
   {
     "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
-    "name": "occlusion",
-    "constant": "kBufferIndex_LightOcclusionGrid"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_compute_voxel_ao_body.metal",
     "name": "receiverFrame",
     "constant": "kBufferIndex_ShapesFrameData"
   },
