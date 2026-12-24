@@ -329,8 +329,8 @@ def dependent_impacts(open_issues, open_prs, repo_key):
     for number, pr in open_prs.items():
         for issue in fleet_branch_match.split_closed_issue_refs(
                 pr.get("body") or "", repo_key)[0]:
-            for dependent in impacts.get(f"pr:{number}", []):
-                add(f"issue:{issue}", dependent["kind"], dependent["number"])
+            for dependent in impacts.get(f"issue:{issue}", []):
+                add(f"pr:{number}", dependent["kind"], dependent["number"])
     return impacts
 
 

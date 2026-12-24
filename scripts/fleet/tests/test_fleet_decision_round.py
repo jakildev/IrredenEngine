@@ -5,10 +5,12 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SUBJECT = Path(__file__).parent.parent / "fleet-decisions"
 MODULE = Path(__file__).parent.parent / "fleet_decision_round.py"
@@ -91,11 +93,13 @@ class DecisionRoundTest(unittest.TestCase):
         base.update(survey_repo)
         self.survey.write_text(json.dumps({"repos": {"engine": base}}), encoding="utf-8")
 
-    def invoke(self, *extra):
+    def invoke(self, *extra, use_survey=True):
         argv = ["--round-check", "--fleet-home", str(self.home), "--now", NOW,
                 "--state", str(self.state), "--issues", f"engine={self.issues}",
-                "--prs", f"engine={self.prs}", "--events", f"engine={self.events}",
-                "--survey", str(self.survey), *extra]
+                "--prs", f"engine={self.prs}", "--events", f"engine={self.events}"]
+        if use_survey:
+            argv += ["--survey", str(self.survey)]
+        argv += list(extra)
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             try:
@@ -140,6 +144,15 @@ class DecisionRoundTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("gates 5", output)
 
+    def test_pr_closing_issue_inherits_five_real_survey_dependents(self):
+        rows = [issue(10)] + [issue(number, body="**Blocked by:** #10")
+                              for number in range(11, 16)]
+        pull = pr(20, "fleet:needs-human", body="Closes #10")
+        self.write_fixture(rows, [pull], {20: [event("fleet:needs-human")]}, {})
+        status, output = self.invoke(use_survey=False)
+        self.assertEqual(status, 0)
+        self.assertIn("gates 5", output)
+
     def test_early_checks_skip_without_reading_the_listings(self):
         cases = [
             ("profile", "satellite\n", None, "host profile"),
@@ -171,6 +184,20 @@ class DecisionRoundTest(unittest.TestCase):
                 status = rounds.main(argv)
             self.assertEqual(status, 3)
             self.assertIn(expected, out.getvalue())
+
+    def test_setting_unset_and_profile_file_absent_skip_before_listings(self):
+        self.issues.unlink()
+        (self.home / "fleet-up.conf").write_text("FLEET_DESIGN_ANSWERER=0\n",
+                                                   encoding="utf-8")
+        status, output = self.invoke()
+        self.assertEqual(status, 3)
+        self.assertIn("disabled", output)
+        (self.home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=1\n",
+                                                   encoding="utf-8")
+        (self.home / "state" / "host-profile").unlink()
+        status, output = self.invoke()
+        self.assertEqual(status, 3)
+        self.assertIn("host profile is absent", output)
 
     def test_interval_names_next_open_time(self):
         rounds.write_atomic(self.home / "state" / "decision-round.json", {
@@ -210,6 +237,29 @@ class DecisionRoundTest(unittest.TestCase):
             status = rounds.main(argv)
         self.assertEqual(status, 2)
         self.assertIn("missing PR listing for game", out.getvalue())
+
+    def test_one_repository_fetch_failure_fails_even_if_other_meets_threshold(self):
+        self.state.write_text(json.dumps({
+            "generated_at": "2026-12-24T19:59:00Z",
+            "repos": {"engine": {}, "game": {}},
+        }), encoding="utf-8")
+        engine_issues = [issue(number, "fleet:needs-human") for number in range(1, 5)]
+
+        def read_listing(args):
+            slug = args[args.index("--repo") + 1]
+            if slug == rounds.REPO_SLUGS["game"]:
+                raise rounds.ReadFailure("game listing failed")
+            return engine_issues if args[0:2] == ["issue", "list"] else []
+
+        argv = ["--round-check", "--fleet-home", str(self.home), "--now", NOW,
+                "--state", str(self.state), "--survey", str(self.survey)]
+        out = io.StringIO()
+        with mock.patch.object(rounds, "_run_json", side_effect=read_listing), \
+                mock.patch.object(rounds, "_trusted_listing", side_effect=lambda rows, _: rows), \
+                contextlib.redirect_stdout(out):
+            status = rounds.main(argv)
+        self.assertEqual(status, 2)
+        self.assertIn("game listing failed", out.getvalue())
 
     def test_counting_deduplicates_labels_and_names_exclusions(self):
         rows = [issue(1, "fleet:needs-human", "fleet:triage-recommend"),
@@ -288,6 +338,37 @@ class DecisionRoundTest(unittest.TestCase):
         _, output = self.invoke("--json")
         self.assertEqual(json.loads(output)["count"], 1)
 
+    def test_feedback_proposals_use_status_age_and_answered_state(self):
+        feedback = self.home / "feedback"
+        feedback.mkdir()
+        rows = [
+            {"id": "waiting", "source_pass": "weekly", "outcome": "propose",
+             "status": "proposed", "proposed_at": "2026-12-24T13:00:00Z"},
+            {"id": "applied", "source_pass": "weekly", "outcome": "propose",
+             "status": "applied", "proposed_at": "2026-12-24T13:00:00Z"},
+            {"id": "closed", "source_pass": "weekly", "outcome": "propose",
+             "status": "closed", "proposed_at": "2026-12-24T13:00:00Z"},
+            {"id": "dropped", "source_pass": "weekly", "outcome": "propose",
+             "status": "dropped", "proposed_at": "2026-12-24T13:00:00Z"},
+        ]
+        (feedback / ".fix-log.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        status, output = self.invoke("--json")
+        payload = json.loads(output)
+        self.assertEqual(status, 0)
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["items"][0]["waiting_since"], "2026-12-24T13:00:00Z")
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        ledger.parent.mkdir()
+        ledger.write_text(json.dumps({
+            "outcome": "answered",
+            "item": {"repo": "host", "kind": "proposal", "proposal_id": "waiting",
+                     "label_event_at": "2026-12-24T13:00:00Z"},
+        }) + "\n", encoding="utf-8")
+        status, output = self.invoke("--json")
+        self.assertEqual(status, 3)
+        self.assertEqual(json.loads(output)["count"], 0)
+
     def test_check_does_not_touch_digest_or_seen_markers(self):
         markers = [self.home / "digest" / "automerge-cursor",
                    self.home / "digest" / "last-hash",
@@ -295,15 +376,54 @@ class DecisionRoundTest(unittest.TestCase):
                    self.home / "reconcile" / ".decisions-seen",
                    self.home / "feedback" / ".weekly-filed-seen"]
         before = {}
-        for index, path in enumerate(markers):
+        for path in markers:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(f"marker-{index}\n".encode())
+            payload = b"0\n" if path.name == "automerge-cursor" else b"{}\n"
+            path.write_bytes(payload)
             before[path] = path.read_bytes()
-        self.invoke()
+        stub_dir = Path(self.temp.name) / "bin"
+        stub_dir.mkdir()
+        gh = stub_dir / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import json
+import sys
+
+args = sys.argv[1:]
+if args[:2] in (["pr", "list"], ["issue", "list"]):
+    print(json.dumps([]))
+    raise SystemExit(0)
+print(f"gh stub: unexpected invocation: {' '.join(args)}", file=sys.stderr)
+raise SystemExit(64)
+""", encoding="utf-8")
+        gh.chmod(0o755)
+        triage_log = self.home / "triage" / "log.jsonl"
+        triage_log.write_text(json.dumps({
+            "repo": "jakildev/IrredenEngine", "issue": 99,
+            "labels": ["fleet:agent-approved", "fleet:sonnet"],
+            "ts": "2026-12-24T18:00:00Z", "mode": "stamp", "class": "rebless",
+        }) + "\n", encoding="utf-8")
+        closed_log = self.home / "reconcile" / "closed-delivered.jsonl"
+        closed_log.write_text(json.dumps({
+            "repo": "jakildev/IrredenEngine", "issue": 98, "title": "delivered",
+            "pr": 97, "ts": "2026-12-24T18:00:00Z", "reason": "shipped",
+            "residuals": [], "commented": True,
+        }) + "\n", encoding="utf-8")
+        env = dict(os.environ, FLEET_HOME=str(self.home),
+                   PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+        (self.home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=0\n",
+                                                   encoding="utf-8")
+        result = subprocess.run([shutil.which("bash") or "bash", SUBJECT, "--round-check"],
+                                env=env, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 3)
         self.assertEqual({path: path.read_bytes() for path in markers}, before)
-        wrapper = (Path(__file__).parent.parent / "fleet-decisions").read_text(encoding="utf-8")
-        self.assertLess(wrapper.index("--round-check|--round-open|--round-record"),
-                        wrapper.index("workdir=$(mktemp"))
+        result = subprocess.run([shutil.which("bash") or "bash", SUBJECT,
+                                 "--repo", "engine"], env=env, text=True,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("## Agent-approved since last digest", result.stdout)
+        self.assertIn("## Auto-closed as delivered since last digest", result.stdout)
+        self.assertNotEqual({path: path.read_bytes() for path in markers}, before,
+                            "the report-path mutation must consume seen markers")
 
     def test_round_state_missing_or_damaged_means_no_previous_round(self):
         state_path = self.home / "state" / "decision-round.json"
@@ -322,6 +442,11 @@ class DecisionRoundTest(unittest.TestCase):
         args = rounds.parser().parse_args([
             "--round-open", "--fleet-home", str(self.home), "--now", NOW])
         self.assertEqual(rounds.open_round(args), 0)
+        status, output = self.invoke()
+        self.assertEqual(status, 3)
+        self.assertIn("next round may open", output)
+        self.assertEqual(len(rounds.read_json(
+            self.home / "state" / "decision-round.json", {})["carried_items"]), 2)
         for number, outcome in ((1, "answered"), (2, "skipped")):
             record = {"asked_at": "2026-12-24T20:00:00Z", "item": items[number - 1],
                       "options": ["yes", "no"], "recommendation": "yes",

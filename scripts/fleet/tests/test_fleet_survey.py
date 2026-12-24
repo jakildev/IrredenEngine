@@ -466,8 +466,24 @@ class Queue(FleetSurveyFixture):
             {"kind": "issue", "number": 12},
             {"kind": "pr", "number": 22},
         ])
-        self.assertEqual(impacts["pr:20"], [{"kind": "pr", "number": 21}])
-        self.assertEqual(impacts["issue:13"], [{"kind": "pr", "number": 21}])
+        self.assertEqual(impacts["pr:20"], [
+            {"kind": "pr", "number": 21},
+        ])
+        self.assertEqual(impacts["issue:13"], [])
+
+    def test_pr_inherits_dependents_of_each_issue_it_closes(self):
+        issues = {10: {"body": ""}}
+        issues.update({number: {"body": "**Blocked by:** #10"}
+                       for number in range(11, 16)})
+        prs = {
+            20: {"body": "Closes #10", "headRefName": "codex/20-gate",
+                 "baseRefName": "master"},
+        }
+        impacts = _mod.dependent_impacts(issues, prs, "engine")
+        self.assertEqual(impacts["pr:20"], [
+            {"kind": "issue", "number": number} for number in range(11, 16)
+        ])
+        self.assertEqual(len(impacts["issue:10"]), 5)
 
     def test_a_gl_host_claims_the_gl_pin_and_loses_the_mac_pin(self):
         self.assertEqual(self.ids("claimable_here", "linux"), ["#100", "#104", "#109"])

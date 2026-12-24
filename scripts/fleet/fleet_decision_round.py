@@ -184,10 +184,6 @@ def _feedback_proposals(fleet_home):
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
-    try:
-        file_time = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    except OSError:
-        file_time = datetime.now(timezone.utc)
     proposals = []
     for line in lines:
         try:
@@ -195,8 +191,7 @@ def _feedback_proposals(fleet_home):
         except json.JSONDecodeError:
             continue
         if row.get("source_pass") and row.get("outcome") == "propose" \
-                and not row.get("tracking_issue"):
-            row["_waiting_since"] = iso_time(file_time)
+                and row.get("status") == "proposed" and not row.get("tracking_issue"):
             proposals.append(row)
     return proposals
 
@@ -294,8 +289,7 @@ def collect_items(listings, survey, conf, fleet_home, event_reader):
                                       for d in item["dependents"]})
             items.append(item)
     for proposal in _feedback_proposals(fleet_home):
-        when = parse_time(proposal.get("ts") or proposal.get("created_at")
-                          or proposal.get("_waiting_since"))
+        when = parse_time(proposal.get("proposed_at"))
         if not when:
             continue
         items.append({"repo": "host", "kind": "proposal",
