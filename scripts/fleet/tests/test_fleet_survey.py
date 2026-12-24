@@ -445,6 +445,30 @@ class Queue(FleetSurveyFixture):
             106: {"body": "**Blocked by:** #101"},
         }, ghosts), {101: [106]})
 
+    def test_direct_dependents_cover_blockers_parks_epics_and_pr_bases(self):
+        issues = {
+            10: {"body": ""},
+            11: {"body": "**Blocked by:** #10"},
+            12: {"body": "**Part of epic:** #10"},
+            13: {"body": ""},
+        }
+        prs = {
+            20: {"body": "Closes #13", "headRefName": "codex/20-parent",
+                 "baseRefName": "master"},
+            21: {"body": "", "headRefName": "codex/21-child",
+                 "baseRefName": "codex/20-parent"},
+            22: {"body": "Parked-until: #10", "headRefName": "codex/22-park",
+                 "baseRefName": "master"},
+        }
+        impacts = _mod.dependent_impacts(issues, prs, "engine")
+        self.assertEqual(impacts["issue:10"], [
+            {"kind": "issue", "number": 11},
+            {"kind": "issue", "number": 12},
+            {"kind": "pr", "number": 22},
+        ])
+        self.assertEqual(impacts["pr:20"], [{"kind": "pr", "number": 21}])
+        self.assertEqual(impacts["issue:13"], [{"kind": "pr", "number": 21}])
+
     def test_a_gl_host_claims_the_gl_pin_and_loses_the_mac_pin(self):
         self.assertEqual(self.ids("claimable_here", "linux"), ["#100", "#104", "#109"])
         self.assertEqual(self.ids("pinned_away", "linux"), ["#103", "#105"])

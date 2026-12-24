@@ -268,6 +268,12 @@ Parallel-agent fleet (tmux + Claude)
                                  merge queue (and what the auto-merge lane
                                  takes), outside pull requests, parked
                                  decisions, backlog cues, unread feedback
+  fleet-decisions --round-check [--json]
+                                 decide whether a timed owner-decision round
+                                 should open; exits 0 open, 3 skip, 2 unreadable
+  fleet-decisions --round-open   persist the last open check as the active round
+  fleet-decisions --round-record --record-file <path>
+                                 append one asked-item record to the ledger
   fleet-triage-sweep list --repo …   [--json]
   fleet-triage-sweep apply --repo … <staging-file> [--dry-run]
                                  architect-managed triage sweep: enumerate a

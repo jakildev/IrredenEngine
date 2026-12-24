@@ -295,6 +295,45 @@ def blocker_impacts(open_issues, ghosts):
     return impacts
 
 
+def dependent_impacts(open_issues, open_prs, repo_key):
+    """Direct open issue/PR dependents keyed by the item that gates them."""
+    impacts = {f"issue:{number}": [] for number in open_issues}
+    impacts.update({f"pr:{number}": [] for number in open_prs})
+
+    def add(key, kind, number):
+        if key not in impacts or key == f"{kind}:{number}":
+            return
+        row = {"kind": kind, "number": number}
+        if row not in impacts[key]:
+            impacts[key].append(row)
+
+    for number, issue in open_issues.items():
+        for slug, ref in fleet_blocked_by.blocker_refs(
+                issue.get("body") or "", REPO_SLUGS[repo_key], number):
+            if slug == REPO_SLUGS[repo_key]:
+                add(f"issue:{int(ref)}", "issue", number)
+        for parent in fleet_epic_membership.canonical_epic_refs(issue.get("body") or ""):
+            add(f"issue:{parent}", "issue", number)
+
+    branch_owners = {pr.get("headRefName"): number for number, pr in open_prs.items()
+                     if pr.get("headRefName")}
+    for number, pr in open_prs.items():
+        for ref_slug, ref in fleet_branch_match.parked_until_refs(
+                pr.get("body") or "", REPO_SLUGS[repo_key]):
+            if ref_slug == REPO_SLUGS[repo_key]:
+                add(f"issue:{ref}", "pr", number)
+                add(f"pr:{ref}", "pr", number)
+        parent = branch_owners.get(pr.get("baseRefName"))
+        if parent:
+            add(f"pr:{parent}", "pr", number)
+    for number, pr in open_prs.items():
+        for issue in fleet_branch_match.split_closed_issue_refs(
+                pr.get("body") or "", repo_key)[0]:
+            for dependent in impacts.get(f"pr:{number}", []):
+                add(f"issue:{issue}", dependent["kind"], dependent["number"])
+    return impacts
+
+
 def stranded_section(prs, cached_prs=()):
     """Unowned `fleet:wip` PRs from the live listing, then reviewed-but-
     unverdicted PRs from the scout cache — the live listing carries no
@@ -419,6 +458,7 @@ def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
             "approval_gap": approval_section(open_issues),
             "epics": epics_section(open_issues, ghosts, prs_by_issue),
             "untriaged": untriaged_section(open_issues),
+            "dependents": dependent_impacts(open_issues, open_prs, key),
         }
     return report
 

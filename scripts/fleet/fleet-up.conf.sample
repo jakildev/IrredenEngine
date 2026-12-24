@@ -531,6 +531,15 @@
 # FLEET_EFFORT_DESIGN_ANSWERER=xhigh
 # FLEET_MODEL_DESIGN_ANSWERER=       # defaults to the fable class model
 
+# --- Timed owner decision rounds ------------------------------------------
+#
+# FLEET_DECISION_ROUNDS=1 lets the full-profile main host check whether an
+# owner decision round should open. Default off; satellite profiles always
+# skip. Thresholds and quiet hours are printed by fleet-decisions
+# --round-check --json.
+
+# FLEET_DECISION_ROUNDS=0
+
 # --- Weekly fleet-feedback review -----------------------------------------
 #
 # Host-local feedback is reviewed only on hosts that opt in. The scout fires

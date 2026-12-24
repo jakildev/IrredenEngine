@@ -103,6 +103,9 @@
 #   fleet-decisions                  # engine + game
 #   fleet-decisions --repo engine    # one repo only
 #   fleet-decisions --repo game
+#   fleet-decisions --round-check [--json]
+#   fleet-decisions --round-open
+#   fleet-decisions --round-record --record-file <path>
 #
 # Source of truth: scripts/fleet/fleet-decisions in the engine repo.
 # Installed to ~/bin/fleet-decisions by scripts/fleet/install.sh.
@@ -119,6 +122,12 @@ unset _fleet_decisions_self
 FLEET_HOME="${FLEET_HOME:-$HOME/.fleet}"
 export FLEET_HOME
 REPOS=("jakildev/IrredenEngine" "jakildev/irreden")
+
+case "${1:-}" in
+    --round-check|--round-open|--round-record)
+        exec python3 "$FLEET_LIB_DIR/fleet_decision_round.py" "$@"
+        ;;
+esac
 
 resolve_repo() {
     case "$1" in
@@ -141,7 +150,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         *)
-            echo "Usage: fleet-decisions [--repo engine|game|<owner/name>]" >&2
+            echo "Usage: fleet-decisions [--repo engine|game|<owner/name>] | --round-check [--json] | --round-open | --round-record --record-file <path>" >&2
             exit 1
             ;;
     esac
