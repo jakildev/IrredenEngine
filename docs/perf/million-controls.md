@@ -90,6 +90,14 @@ The largest CPU system at both poses is `SingleVoxelToCanvasFirst` (4.55 and
   and reverse on even. Its summary prints each case's per-round means beside
   the mean, so drift is shown, not averaged away, and it stops if a tree's
   binary, the shaders, the runtime scripts or the power source change under it.
+  The default `--motion frozen` matrix keeps `--wave-freeze` and its existing
+  six cases per build. `--motion moving` instead leaves the wave live, and
+  `--motion all` interleaves both arms. Moving case names end in `-moving`;
+  their summary has its own table and reports each moving-minus-frozen frame
+  mean where its paired frozen arm ran. A moving report must have no static
+  residents and must upload positions on every pool frame. Frozen reports
+  require at least one million static residents. The default 900-second timeout
+  still covers a 300-frame moving case at 30 ms per frame.
 - The profile report carries a **run witness**: the camera yaw of the first
   and last rendered frame and the yaw travelled between them, the zoom, and the
   per-axis overflow lane's worst frame (live entries, dropped entries, cap,
