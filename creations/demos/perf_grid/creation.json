@@ -12,7 +12,7 @@
     {
       "name": "IRPerfGrid",
       "display": "Performance grid",
-      "description": "Renders the dense performance grid scene.",
+      "description": "Verifies renderer and scene throughput over a dense voxel grid with a fixed workload; perf runs the measurement fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/perf_grid/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

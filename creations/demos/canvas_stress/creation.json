@@ -12,7 +12,7 @@
     {
       "name": "IRCanvasStress",
       "display": "Canvas stress",
-      "description": "Exercises dense canvas and detached-canvas render stress scenes.",
+      "description": "Verifies dense and detached canvas residency, revoxelization, and rotation under stress; render-verify runs its captured scenes.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/canvas_stress/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

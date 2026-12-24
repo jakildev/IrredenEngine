@@ -12,7 +12,7 @@
     {
       "name": "IRLowresPan",
       "display": "Low-resolution pan",
-      "description": "Shows camera panning in the low-resolution render configuration.",
+      "description": "Verifies low-resolution viewport panning and camera movement remain stable; render-verify runs the fixed capture sequence.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/lowres_pan/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

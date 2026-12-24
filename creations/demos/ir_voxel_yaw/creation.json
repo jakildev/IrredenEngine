@@ -12,7 +12,7 @@
     {
       "name": "IRVoxelYaw",
       "display": "Voxel yaw",
-      "description": "Exercises yawed voxel compositing with shadows, ambient occlusion, and lamps.",
+      "description": "Verifies continuous voxel Z-yaw compositing with shadows, ambient occlusion, and lamps; render-verify runs the scene sweep.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/ir_voxel_yaw/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

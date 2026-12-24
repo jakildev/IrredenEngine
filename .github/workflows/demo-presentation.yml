@@ -1,0 +1,46 @@
+name: Demo Presentation
+
+on:
+  pull_request:
+    paths:
+      - 'creations/**'
+      - 'scripts/lint_demo_presentation.py'
+      - 'scripts/lint_demo_presentation_baseline.json'
+      - 'scripts/tests/test_lint_demo_presentation.py'
+      - 'scripts/ratchet_registry.py'
+      - '.github/workflows/demo-presentation.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: demo-presentation-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  RATCHET_TIGHT_BASE: ${{ github.repository == 'jakildev/IrredenEngine' && '1' || '0' }}
+  RATCHET_ALLOW_BASELINE_RAISE: ${{ contains(github.event.pull_request.labels.*.name, 'human:baseline-raise') && '1' || '0' }}
+
+permissions:
+  contents: read
+
+jobs:
+  demo-presentation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Resolve the tree to measure against
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "AGAINST_ARGS=--against HEAD^1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Demo presentation lint suite
+        run: python3 scripts/tests/test_lint_demo_presentation.py
+
+      - name: Demo presentation ratchet
+        run: python3 scripts/lint_demo_presentation.py $AGAINST_ARGS

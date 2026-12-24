@@ -13,7 +13,7 @@
     {
       "name": "IRLuaPipelineDemo",
       "display": "Lua pipeline demo",
-      "description": "Runs the Lua-defined pipeline and its voxel scene.",
+      "description": "Verifies Lua-defined pipeline composition, entity creation, and frame ordering; pipeline-verify runs the fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,6 +27,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/lua_pipeline_demo/main.lua",
+      "note": "Start here for this creation."
     }
   ]
 }

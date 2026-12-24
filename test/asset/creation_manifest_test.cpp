@@ -111,6 +111,8 @@ TEST(CreationManifestTest, DesignDocExample) {
     EXPECT_EQ(m.group_, "render/shapes");
     EXPECT_EQ(m.tags_, (std::vector<std::string>{"reference", "render-verify"}));
     EXPECT_EQ(m.kind_, CreationKind::DEMO);
+    EXPECT_EQ(m.tier_, CreationTier::UNSPECIFIED);
+    EXPECT_TRUE(m.sources_.empty());
     EXPECT_EQ(m.thumbnail_, "test/references/macos-debug/zoom4_origin.png");
     EXPECT_EQ(m.docs_, (std::vector<std::string>{"docs/design/voxel-and-sdf-rendering.md"}));
 
@@ -146,6 +148,8 @@ TEST(CreationManifestTest, MinimalManifestTakesDefaults) {
     ASSERT_EQ(m.targets_.size(), 1u);
     EXPECT_EQ(m.targets_[0].display_, "IRTiny");
     EXPECT_TRUE(m.targets_[0].description_.empty());
+    EXPECT_EQ(m.targets_[0].tier_, CreationTier::UNSPECIFIED);
+    EXPECT_TRUE(m.targets_[0].sources_.empty());
     EXPECT_FALSE(m.targets_[0].package_);
     EXPECT_TRUE(m.targets_[0].presets_.empty());
 }
@@ -164,6 +168,68 @@ TEST(CreationManifestTest, PackageFlagReachesTheTarget) {
     EXPECT_TRUE(m.targets_[0].package_);
     EXPECT_FALSE(m.targets_[1].package_);
     EXPECT_FALSE(m.targets_[2].package_);
+}
+
+TEST(CreationManifestTest, TierAndSourceOverridesReachTheTarget) {
+    const CreationManifest m = parseOk(R"({
+  "version": 1,
+  "name": "Presentation",
+  "description": "Creation description",
+  "tier": "showcase",
+  "source": [{"path": "creations/demos/x/main.cpp", "note": "Scene entry."}],
+  "targets": [
+    {"name": "IRInherited"},
+    {
+      "name": "IROverridden",
+      "description": "Target description",
+      "tier": "fixture",
+      "source": [{"path": "creations/demos/x/probe.cpp", "note": "Probe entry."}]
+    }
+  ]
+})");
+    ASSERT_EQ(m.targets_.size(), 2u);
+    EXPECT_EQ(m.tier_, CreationTier::SHOWCASE);
+    ASSERT_EQ(m.sources_.size(), 1u);
+    EXPECT_EQ(m.sources_[0].path_, "creations/demos/x/main.cpp");
+    EXPECT_EQ(effectiveTier(m, m.targets_[0]), CreationTier::SHOWCASE);
+    EXPECT_EQ(effectiveSources(m, m.targets_[0])[0].note_, "Scene entry.");
+    EXPECT_EQ(effectiveDescription(m, m.targets_[0]), "Creation description");
+    EXPECT_EQ(effectiveTier(m, m.targets_[1]), CreationTier::FIXTURE);
+    EXPECT_EQ(effectiveSources(m, m.targets_[1])[0].path_, "creations/demos/x/probe.cpp");
+    EXPECT_EQ(effectiveDescription(m, m.targets_[1]), "Target description");
+    EXPECT_EQ(findTarget(m, "IROverridden"), &m.targets_[1]);
+    EXPECT_EQ(findTarget(m, "IRMissing"), nullptr);
+}
+
+TEST(CreationManifestTest, EveryTierParsesAndUnknownTierNamesItsPath) {
+    const std::pair<std::string_view, CreationTier> cases[] = {
+        {"showcase", CreationTier::SHOWCASE},
+        {"example", CreationTier::EXAMPLE},
+        {"fixture", CreationTier::FIXTURE},
+        {"tool", CreationTier::TOOL},
+    };
+    for (const auto &[name, tier] : cases) {
+        const std::string text =
+            R"({"version": 1, "name": "T", "tier": ")" + std::string(name) + R"(", "targets": []})";
+        EXPECT_EQ(parseOk(text).tier_, tier) << name;
+    }
+    expectKeyError(R"({"version": 1, "name": "T", "tier": "sample", "targets": []})", "tier");
+    expectKeyError(
+        R"({"version": 1, "name": "T", "targets": [{"name": "IRT", "tier": "sample"}]})",
+        "targets[0].tier"
+    );
+}
+
+TEST(CreationManifestTest, SourceValidatesShapeAndPath) {
+    expectKeyError(R"({"version": 1, "name": "S", "source": [], "targets": []})", "source");
+    expectKeyError(
+        R"({"version": 1, "name": "S", "source": [{"path": "../main.cpp", "note": "Entry"}], "targets": []})",
+        "source[0].path"
+    );
+    expectKeyError(
+        R"({"version": 1, "name": "S", "source": [{"path": "main.cpp"}], "targets": []})",
+        "source[0].note"
+    );
 }
 
 TEST(CreationManifestTest, NonBooleanPackageFailsTheManifest) {

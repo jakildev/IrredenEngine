@@ -12,7 +12,7 @@
     {
       "name": "IRPersistRoundtrip",
       "display": "Persistence round trip",
-      "description": "Verifies persisted scene state through a save and reload cycle.",
+      "description": "Verifies creation state survives a save and reload cycle without drift; engine-tests runs the persistence fixture.",
       "package": true,
       "presets": [
         {
@@ -27,6 +27,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/persist_roundtrip/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

@@ -41,5 +41,12 @@
         }
       ]
     }
+  ],
+  "tier": "example",
+  "source": [
+    {
+      "path": "creations/demos/collision_overlap_demo/main.lua",
+      "note": "Start here for this creation."
+    }
   ]
 }

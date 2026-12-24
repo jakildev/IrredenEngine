@@ -12,7 +12,7 @@
     {
       "name": "IRSceneReset",
       "display": "Scene reset",
-      "description": "Repeats gameplay scene resets while checking render and voxel-pool stability.",
+      "description": "Verifies repeated gameplay scene resets keep the render stack and voxel pool stable; engine-tests runs the idempotence fixture.",
       "package": true,
       "presets": [
         {
@@ -27,6 +27,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/scene_reset/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

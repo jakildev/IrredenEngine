@@ -27,5 +27,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/sprite_demo/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

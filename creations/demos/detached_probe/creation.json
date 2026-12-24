@@ -12,7 +12,7 @@
     {
       "name": "IRDetachedProbe",
       "display": "Detached probe",
-      "description": "Checks detached and revoxelized totems against grid reference placement.",
+      "description": "Verifies detached-canvas orientation, clipping, and placement against grid references; render-verify runs the parity probe.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/detached_probe/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

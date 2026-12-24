@@ -26,5 +26,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/audio_playback/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

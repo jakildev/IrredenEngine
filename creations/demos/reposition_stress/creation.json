@@ -11,13 +11,20 @@
     {
       "name": "IRRepositionStress",
       "display": "Reposition stress",
-      "description": "Exercises live entity repositioning, churn, and stale-handle probes.",
+      "description": "Verifies repeated voxel-entity repositioning, churn, and stale-handle safety; engine-tests runs the headless stress harness.",
       "presets": [
         {
           "name": "Interactive",
           "args": []
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/reposition_stress/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

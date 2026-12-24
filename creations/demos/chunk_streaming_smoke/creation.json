@@ -12,7 +12,7 @@
     {
       "name": "IRChunkStreamingSmoke",
       "display": "Chunk streaming smoke",
-      "description": "Validates chunk disk round trips against live voxel residency.",
+      "description": "Verifies chunk persistence, live residency, and voxel-pool allocation through disk round trips; engine-tests runs the smoke harness.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/chunk_streaming_smoke/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

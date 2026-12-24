@@ -43,6 +43,11 @@ RATCHETS = (
         ("python3", "scripts/lint_creation_pipelines.py", "--update-baseline"),
     ),
     Ratchet(
+        "scripts/lint_demo_presentation_baseline.json",
+        "nested-counts",
+        ("python3", "scripts/lint_demo_presentation.py", "--update-baseline"),
+    ),
+    Ratchet(
         "scripts/lint_instruction_refs_baseline.json",
         "string-lists",
         ("python3", "scripts/lint_instruction_refs.py", "--update-baseline"),

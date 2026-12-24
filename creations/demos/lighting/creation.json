@@ -26,6 +26,12 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_ao.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
@@ -43,6 +49,12 @@
             "--auto-screenshot",
             "5"
           ]
+        }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_sun_shadow.cpp",
+          "note": "Start with this lighting scene."
         }
       ]
     },
@@ -62,6 +74,12 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_emissive.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
@@ -80,12 +98,18 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_combined.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
       "name": "IRLightingDebugOverlays",
       "display": "Lighting: debug overlays",
-      "description": "Displays diagnostic overlays for lighting intermediate buffers.",
+      "description": "Verifies diagnostic overlays expose the expected lighting intermediate buffers; light-verify runs the overlay fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -98,7 +122,14 @@
             "5"
           ]
         }
-      ]
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_debug_overlays.cpp",
+          "note": "Start with this lighting scene."
+        }
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingPoint",
@@ -115,6 +146,12 @@
             "--auto-screenshot",
             "5"
           ]
+        }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_point.cpp",
+          "note": "Start with this lighting scene."
         }
       ]
     },
@@ -134,6 +171,12 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_spot.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
@@ -152,12 +195,18 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_directional.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
       "name": "IRLightingSunShading",
       "display": "Lighting: sun shading",
-      "description": "Shows sun shading across the voxel and shape scene.",
+      "description": "Verifies sun shading across the voxel and shape reference scene; light-verify runs the shading fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -170,7 +219,14 @@
             "5"
           ]
         }
-      ]
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_sun_shading.cpp",
+          "note": "Start with this lighting scene."
+        }
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingSdfCascade",
@@ -188,12 +244,18 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_sdf_cascade.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
       "name": "IRLightingSdfBlocker",
       "display": "Lighting: SDF blocker",
-      "description": "Places an SDF blocker to inspect its shadow contribution.",
+      "description": "Verifies an SDF blocker contributes the expected shadow footprint; light-verify runs the blocker fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -206,7 +268,14 @@
             "5"
           ]
         }
-      ]
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_sdf_blocker.cpp",
+          "note": "Start with this lighting scene."
+        }
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingSunOrbit",
@@ -223,6 +292,12 @@
             "--auto-screenshot",
             "5"
           ]
+        }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_sun_orbit.cpp",
+          "note": "Start with this lighting scene."
         }
       ]
     },
@@ -242,12 +317,18 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_sun_elevation_orbit.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
       "name": "IRLightingPerCanvasScope",
       "display": "Lighting: per-canvas scope",
-      "description": "Scopes lighting independently for each render canvas.",
+      "description": "Verifies lighting remains independently scoped to each render canvas; light-verify runs the multi-canvas fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -260,7 +341,14 @@
             "5"
           ]
         }
-      ]
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_per_canvas_scope.cpp",
+          "note": "Start with this lighting scene."
+        }
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingHDR",
@@ -278,12 +366,18 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_hdr.cpp",
+          "note": "Start with this lighting scene."
+        }
       ]
     },
     {
       "name": "IRLightingOccludedBoundary",
       "display": "Lighting: occluded boundary",
-      "description": "Exercises occluded boundaries in the lighting volume.",
+      "description": "Verifies occluded lighting-volume boundaries retain the expected visibility; light-verify runs the boundary fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -296,12 +390,19 @@
             "5"
           ]
         }
-      ]
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_occluded_boundary.cpp",
+          "note": "Start with this lighting scene."
+        }
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingPerLightFalloff",
       "display": "Lighting: per-light falloff",
-      "description": "Compares isolated radius-8 and radius-32 local-light footprints.",
+      "description": "Verifies isolated radius-8 and radius-32 local lights keep distinct falloff footprints; light-verify runs the comparison fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -314,7 +415,21 @@
             "5"
           ]
         }
-      ]
+      ],
+      "source": [
+        {
+          "path": "creations/demos/lighting/main_per_light_falloff.cpp",
+          "note": "Start with this lighting scene."
+        }
+      ],
+      "tier": "fixture"
+    }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/lighting/common/lighting_demo_main.hpp",
+      "note": "Start here for this creation."
     }
   ]
 }

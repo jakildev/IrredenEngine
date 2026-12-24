@@ -27,5 +27,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/day_cycle/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

@@ -34,5 +34,12 @@
         }
       ]
     }
+  ],
+  "tier": "tool",
+  "source": [
+    {
+      "path": "creations/editors/font_maker/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

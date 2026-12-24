@@ -28,5 +28,12 @@
         }
       ]
     }
+  ],
+  "tier": "example",
+  "source": [
+    {
+      "path": "creations/demos/fog_demo/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

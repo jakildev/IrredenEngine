@@ -12,7 +12,7 @@
     {
       "name": "IRAnalyticOracle",
       "display": "Analytic oracle",
-      "description": "Renders the analytic shadow oracle scene and structural metric probe.",
+      "description": "Verifies deterministic analytic shadow occupancy and structural metrics; render-verify runs the oracle across supported backends.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/analytic_oracle/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

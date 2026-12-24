@@ -27,5 +27,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/lua_widgets/main.lua",
+      "note": "Start here for this creation."
+    }
   ]
 }

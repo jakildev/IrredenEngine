@@ -85,6 +85,11 @@ targets (the lighting family). Schema v1:
   "group": "render/shapes",
   "tags": ["reference", "render-verify"],
   "kind": "demo",
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/shape_debug/main.cpp", "note": "Start with the reference scene."},
+    {"path": "engine/prefabs/irreden/render/pipeline_suite_registry.hpp", "note": "Rendering pipeline suites."}
+  ],
   "thumbnail": "test/references/macos-debug/zoom4_origin.png",
   "docs": ["docs/design/voxel-and-sdf-rendering.md"],
   "targets": [
@@ -104,6 +109,15 @@ targets (the lighting family). Schema v1:
 
 - `group` is a slash path; the tree is built from it. `kind` is one of
   `demo | editor | game | tool | test`. `tags` are free strings for filters.
+- `tier` is one of `showcase | example | fixture | tool`. It is required on a
+  tracked manifest and optional on a target, where it overrides the creation
+  value. The C++ reader accepts its absence as `UNSPECIFIED` so private and
+  older manifests remain forward compatible.
+- `source` is one to three `{path, note}` objects. Each path is relative to the
+  tool root, names a tracked file, and tells a reader where to start; a target's
+  list replaces the creation list. It is optional because fixture and tool
+  targets do not all expose a code pointer yet. Both keys are additive in v1,
+  so an older reader ignores them.
 - `targets[].name` is the CMake / `ir-run` name; `display` decouples the
   shown name from the target name, so the inconsistent target names are a
   separate cleanup, not a launcher blocker.
@@ -115,10 +129,10 @@ targets (the lighting family). Schema v1:
   knows it. `lint_creation_manifests.py --build-dir` requires the flag and the
   configured `<name>Package` target to agree in both directions. It is an
   additive v1 key: an older reader ignores it.
-- The two path keys have different bases. `thumbnail` (optional) is
+- The path keys have two bases. `thumbnail` (optional) is
   relative to the **creation directory**: a manifest need not know its own
   location, and thumbnails live under the creation's `test/references/`.
-  Each `docs` entry is relative to the **tool root** (D4), the checkout:
+  Each `docs` and `source[].path` entry is relative to the **tool root** (D4), the checkout:
   docs are repo-level files outside creation directories by convention,
   `..` is banned, and the root is the one base that names both
   `docs/design/x.md` and `creations/demos/x/README.md`. The example above

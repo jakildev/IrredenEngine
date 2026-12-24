@@ -13,7 +13,7 @@
     {
       "name": "IRMetalClearTest",
       "display": "Metal clear test",
-      "description": "Runs the minimal Metal clear test scene.",
+      "description": "Verifies the Metal backend can clear and present a minimal frame without scene content; fleet-run runs the backend smoke fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,6 +27,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/metal_clear_test/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

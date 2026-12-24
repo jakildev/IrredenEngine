@@ -11,7 +11,7 @@
     {
       "name": "IRLuaPerfGrid",
       "display": "Lua performance grid",
-      "description": "Builds and updates the Lua performance grid scene.",
+      "description": "Verifies Lua-authored entity creation and update throughput over a dense grid; perf runs the profiling fixture.",
       "presets": [
         {
           "name": "Interactive",
@@ -25,6 +25,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/lua_perf_grid/main.lua",
+      "note": "Start here for this creation."
     }
   ]
 }

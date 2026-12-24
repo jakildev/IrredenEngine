@@ -38,6 +38,7 @@ class CreationManifestLintTest(unittest.TestCase):
                         "group": "test",
                         "tags": [],
                         "kind": "demo",
+                        "tier": "fixture",
                         "targets": [
                             {
                                 "name": FIXTURE_TARGETS[directory],
@@ -91,6 +92,7 @@ class CreationManifestLintTest(unittest.TestCase):
                         "group": "test",
                         "tags": [],
                         "kind": "bad",
+                        "tier": "fixture",
                         "targets": [],
                     }
                 )
@@ -183,6 +185,25 @@ class CreationManifestLintTest(unittest.TestCase):
             self.assertIn(
                 "launcher/creation.json: missing required key(s): description", result.stderr
             )
+
+    def test_tier_is_required_and_source_names_tracked_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            manifest = root / "creations/demos/valid/creation.json"
+            data = json.loads(manifest.read_text())
+            data.pop("tier")
+            manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "missing required key(s): tier")
+
+            data["tier"] = "fixture"
+            data["source"] = [{"path": TRACKED_DOC, "note": "Read the rendering design."}]
+            manifest.write_text(json.dumps(data))
+            self.assertEqual(self.run_lint(root).returncode, 0)
+
+            data["source"][0]["path"] = "docs/untracked.md"
+            manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "source[0].path", "tracked file")
 
     def test_target_name_and_display_rules(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -347,13 +368,17 @@ class CreationManifestLintTest(unittest.TestCase):
             manifest = root / "creations/demos/valid/creation.json"
             for fixture in sorted((CORPUS / "invalid").glob("*.json")):
                 with self.subTest(fixture=fixture.name):
-                    manifest.write_text(fixture.read_text())
+                    data = json.loads(fixture.read_text())
+                    data.setdefault("tier", "fixture")
+                    manifest.write_text(json.dumps(data))
                     result = self.run_lint(root)
                     self.assertNotEqual(result.returncode, 0)
                     expected_key = fixture.stem.split("__", maxsplit=1)[0]
                     self.assertIn(expected_key, result.stderr)
 
-            manifest.write_text((CORPUS / "accepted_target_names.json").read_text())
+            data = json.loads((CORPUS / "accepted_target_names.json").read_text())
+            data["tier"] = "fixture"
+            manifest.write_text(json.dumps(data))
             self.assertEqual(self.run_lint(root).returncode, 0)
 
     def test_tracked_paths_use_their_own_bases(self) -> None:

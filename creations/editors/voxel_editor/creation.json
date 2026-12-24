@@ -27,5 +27,12 @@
         }
       ]
     }
+  ],
+  "tier": "tool",
+  "source": [
+    {
+      "path": "creations/editors/voxel_editor/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

@@ -26,5 +26,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/skeletal_demo/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

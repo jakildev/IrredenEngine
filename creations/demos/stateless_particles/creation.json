@@ -27,5 +27,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/stateless_particles/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }

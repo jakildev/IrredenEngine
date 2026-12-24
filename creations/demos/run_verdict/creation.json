@@ -12,7 +12,7 @@
     {
       "name": "IRRunVerdict",
       "display": "Lua run verdict",
-      "description": "Runs a short Lua check and returns its verdict as the process exit status.",
+      "description": "Verifies scripted pass, failure, unresolved-check, and load-error process verdicts; fleet-run runs each exit-status case.",
       "presets": [
         {
           "name": "Pass",
@@ -26,6 +26,13 @@
           ]
         }
       ]
+    }
+  ],
+  "tier": "fixture",
+  "source": [
+    {
+      "path": "creations/demos/run_verdict/main.cpp",
+      "note": "Start here for this creation."
     }
   ]
 }

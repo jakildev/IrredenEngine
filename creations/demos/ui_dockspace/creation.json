@@ -26,5 +26,12 @@
         }
       ]
     }
+  ],
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/ui_dockspace/main.cpp",
+      "note": "Start here for this creation."
+    }
   ]
 }
