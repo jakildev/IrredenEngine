@@ -5215,7 +5215,8 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
         // the rotation-coverage shots for scene-scale smoothness;
         // pass --zoom to sweep at high zoom (e.g. 16), where rotation-only
         // parity glitches (black faces, checkerboard) are
-        // visible at full pixel scale. The regression set baselines both.
+        // visible at full pixel scale. The regression set baselines zoom 16
+        // only (manifest pass spin_yaw_zoom16).
         const float sweepZoom = g_state.initialZoom_ > 0.0f ? g_state.initialZoom_ : 4.0f;
         const int n = IRMath::max(2, g_state.spinYawShotCount_);
         // In --spin-shape mode the single shape is screen-centred under
