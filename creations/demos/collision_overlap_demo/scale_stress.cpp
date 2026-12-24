@@ -8,6 +8,7 @@
 
 #include <irreden/common/static_residents.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/spatial/collider_grid.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
@@ -299,6 +300,7 @@ void onUpdateEnd() {
 void registerArgs() {
     IRArgs::Parser &args = IREngine::args();
     args.flag("--scale-stress", "Run the collider scaling scene (scale_stress.lua)");
+    args.flag("--collider-maintenance-probe", "Measure collider teardown and response scratch");
     args.integer("--scale-colliders", "Scaling scene: unit colliders on the lattice", 1000);
     args.integer("--scale-movers", "Scaling scene: how many of them move", 100);
     args.flag("--scale-static", "Scaling scene: declare the non-movers C_Static");
@@ -318,6 +320,78 @@ void registerArgs() {
         modeNames,
         kModes[0].name_
     );
+}
+
+bool maintenanceRequested() {
+    return IREngine::args().getFlag("--collider-maintenance-probe");
+}
+
+void runMaintenanceProbe() {
+    using IRPrefab::Spatial::ColliderBox;
+    using IRPrefab::Spatial::ColliderGrid;
+    using IRPrefab::Spatial::ColliderGridRemoval;
+    using IRPrefab::Spatial::ColliderRecord;
+
+    for (const IREntity::EntityId count : {400u, 4000u, 32000u}) {
+        ColliderGrid grid;
+        std::vector<ColliderGridRemoval> removals;
+        removals.reserve(count);
+        for (IREntity::EntityId id = 1; id <= count; ++id) {
+            const IREntity::EntityId cell = id - 1;
+            const IRMath::vec3 min{
+                static_cast<float>(cell % 32u),
+                static_cast<float>((cell / 32u) % 32u),
+                static_cast<float>(cell / 1024u)
+            };
+            const ColliderBox box{min, min + IRMath::vec3(0.5f)};
+            grid.insertStatic(ColliderRecord{id, box, 1u, 1u, 0u});
+            removals.push_back(ColliderGridRemoval{id, box});
+        }
+        grid.build();
+        const Clock::time_point start = Clock::now();
+        for (const ColliderGridRemoval &removal : removals) {
+            grid.removeStatics(std::span<const ColliderGridRemoval>(&removal, 1));
+        }
+        grid.build();
+        const double elapsedMs =
+            std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        const auto [compactions, records] =
+            IRPrefab::Spatial::detail::ColliderGridMaintenanceProbe::work(grid);
+        std::printf(
+            "COLLIDER_MAINTENANCE_DESTROY count=%llu ms=%.4f compactions=%llu records=%llu "
+            "remaining=%llu\n",
+            static_cast<unsigned long long>(count),
+            elapsedMs,
+            static_cast<unsigned long long>(compactions),
+            static_cast<unsigned long long>(records),
+            static_cast<unsigned long long>(grid.staticEntryCount())
+        );
+    }
+
+    IRSystem::System<IRSystem::COLLISION_RESPONSE> response;
+    response.solidCount_ = 100000u;
+    response.clearScratch();
+    std::size_t aggregateBytes = 0;
+    for (const auto &slot : response.candidatesByWorker_) {
+        aggregateBytes += slot.capacity() * sizeof(IRSystem::detail::CollisionCandidate);
+    }
+    std::printf(
+        "COLLIDER_MAINTENANCE_CANDIDATES solids=100000 workers=%d slots=%llu candidate_size=%llu "
+        "aggregate_bytes=%llu capacities=",
+        IRJob::workerCount(),
+        static_cast<unsigned long long>(response.candidatesByWorker_.size()),
+        static_cast<unsigned long long>(sizeof(IRSystem::detail::CollisionCandidate)),
+        static_cast<unsigned long long>(aggregateBytes)
+    );
+    for (std::size_t slot = 0; slot < response.candidatesByWorker_.size(); ++slot) {
+        std::printf(
+            "%s%llu",
+            slot == 0 ? "" : ",",
+            static_cast<unsigned long long>(response.candidatesByWorker_[slot].capacity())
+        );
+    }
+    std::printf("\n");
+    std::fflush(stdout);
 }
 
 bool requested() {

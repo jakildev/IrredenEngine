@@ -203,6 +203,48 @@ TEST(ColliderGridTest, RemovedStaticsLeaveEveryCellTheyWereFiledIn) {
     EXPECT_EQ(hits.front().record_.id_, inside.id_);
 }
 
+TEST(ColliderGridTest, SingletonRemovalBurstIsInvisibleBeforeOneBuildAndReusesCapacity) {
+    constexpr IREntity::EntityId kCount = 4096;
+    ColliderGrid grid;
+    std::vector<ColliderRecord> records;
+    records.reserve(kCount);
+    for (IREntity::EntityId id = 1; id <= kCount; ++id) {
+        const IREntity::EntityId cell = id - 1;
+        const IRMath::vec3 min{
+            static_cast<float>(cell % 16u) * 2.0f,
+            static_cast<float>((cell / 16u) % 16u) * 2.0f,
+            static_cast<float>(cell / 256u) * 2.0f
+        };
+        records.push_back(record(id, min, min + IRMath::vec3(0.5f)));
+        grid.insertStatic(records.back());
+    }
+    grid.build();
+
+    const auto removeOneAtATime = [&]() {
+        for (const ColliderRecord &item : records) {
+            const ColliderGridRemoval removal{item.id_, item.box_};
+            grid.removeStatics(std::span<const ColliderGridRemoval>(&removal, 1));
+        }
+    };
+    removeOneAtATime();
+
+    std::vector<ColliderHit> hits;
+    grid.query(ColliderHit{record(kCount + 1, IRMath::vec3(0.0f), IRMath::vec3(32.0f))}, hits);
+    EXPECT_TRUE(hits.empty());
+    EXPECT_EQ(grid.staticEntryCount(), 0u);
+    grid.build();
+    EXPECT_EQ(grid.staticEntryCount(), 0u);
+
+    for (const ColliderRecord &item : records) {
+        grid.insertStatic(item);
+    }
+    grid.build();
+    const ColliderGridCapacity warmCapacity = grid.capacity();
+    removeOneAtATime();
+    grid.build();
+    EXPECT_EQ(grid.capacity(), warmCapacity);
+}
+
 TEST(ColliderGridTest, StraddlingBoxAndMoverSweepAreFoundOnce) {
     ColliderGrid grid;
     const ColliderRecord straddling = record(1, IRMath::vec3(3.0f), IRMath::vec3(5.0f));
