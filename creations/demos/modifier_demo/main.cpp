@@ -17,10 +17,10 @@
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
 // Systems
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/canvas_clear.hpp>
@@ -370,11 +370,8 @@ void initSystems() {
     );
 
     // HUD: combined per-cube status panel + extended help overlay.
-    // Typed on C_TextSegment so beginTick fires once per tick.
-    auto hudId = IRSystem::createSystem<C_TextSegment>(
-        "ModDemo_HudUpdate",
-        [](const C_TextSegment &) {},
-        []() {
+    auto hudId =
+        IRSystem::createFrameSystem("ModDemo_HudUpdate", []() {
             using namespace IRModifierDemo;
 
             if (g_hudStatusEntity == IREntity::kNullEntity)
@@ -473,23 +470,30 @@ void initSystems() {
                     IREntity::getComponent<IRComponents::C_TextSegment>(g_hudHelpEntity).text_ = "";
                 }
             }
-        }
-    );
+        });
 
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {
-            seedId,
-            resolver.modifierDecay_,
-            resolver.globalModifierDecay_,
-            resolver.modifierResolveGlobal_,
-            resolver.modifierResolveExempt_,
-            resolver.modifierResolveLambda_,
-            consumeId,
-            hudId,
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-        }
+    std::list<IRSystem::SystemId> updatePipeline = {
+        seedId,
+        resolver.modifierDecay_,
+        resolver.globalModifierDecay_,
+        resolver.modifierResolveGlobal_,
+        resolver.modifierResolveExempt_,
+        resolver.modifierResolveLambda_,
+        consumeId,
+        hudId,
+    };
+    updatePipeline.splice(
+        updatePipeline.end(),
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(

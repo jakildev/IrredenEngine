@@ -12,12 +12,9 @@
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/render/components/component_camera.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
@@ -26,6 +23,7 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 
 #include "common.hpp"
 
@@ -70,48 +68,47 @@ int main(int argc, char **argv) {
 void initSystems() {
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>()}
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
     );
-    // Mouse-driven yaw + click detection.  Anchored on C_Camera so
-    // endTick fires exactly once per frame regardless of entity count.
-    auto mouseYawSystem = IRSystem::createSystem<C_Camera>(
-        "MouseYawRotate",
-        [](C_Camera &) {},
-        []() {
-            // R toggles rotation
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButtonR, IRInput::PRESSED)) {
-                g_rotationActive = !g_rotationActive;
-                g_firstMouseFrame = true;
-                IR_LOG_INFO("Z-yaw mouse rotation: {}", g_rotationActive ? "ON" : "OFF");
-            }
-
-            vec2 mouseScreen = IRInput::getMousePositionScreen();
-
-            if (!g_firstMouseFrame && g_rotationActive) {
-                float deltaX = mouseScreen.x - g_prevMouseX;
-                IRPrefab::Camera::rotateYaw(deltaX * kMouseRotationSensitivity);
-            }
-            g_prevMouseX = mouseScreen.x;
-            g_firstMouseFrame = false;
-
-            // Per-voxel entity pick + left-click flash effect
-            IREntity::EntityId hovered = IRRender::getEntityIdAtMouseTrixel();
-            bool leftClick =
-                IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
-            if (leftClick && hovered != IREntity::kNullEntity) {
-                g_clickFlashFrames = kClickFlashDuration;
-                IR_LOG_INFO("Entity {} clicked (per-voxel pick confirmed)", hovered);
-            }
-
-            if (g_clickFlashFrames > 0) {
-                --g_clickFlashFrames;
-                IRRender::setSunDirection(kSunDirFlash);
-            } else {
-                IRRender::setSunDirection(kSunDirNormal);
-            }
+    // Mouse-driven yaw + click detection.
+    auto mouseYawSystem = IRSystem::createFrameSystem("MouseYawRotate", []() {
+        // R toggles rotation
+        if (IRInput::checkKeyMouseButton(IRInput::kKeyButtonR, IRInput::PRESSED)) {
+            g_rotationActive = !g_rotationActive;
+            g_firstMouseFrame = true;
+            IR_LOG_INFO("Z-yaw mouse rotation: {}", g_rotationActive ? "ON" : "OFF");
         }
-    );
+
+        vec2 mouseScreen = IRInput::getMousePositionScreen();
+
+        if (!g_firstMouseFrame && g_rotationActive) {
+            float deltaX = mouseScreen.x - g_prevMouseX;
+            IRPrefab::Camera::rotateYaw(deltaX * kMouseRotationSensitivity);
+        }
+        g_prevMouseX = mouseScreen.x;
+        g_firstMouseFrame = false;
+
+        // Per-voxel entity pick + left-click flash effect
+        IREntity::EntityId hovered = IRRender::getEntityIdAtMouseTrixel();
+        bool leftClick = IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
+        if (leftClick && hovered != IREntity::kNullEntity) {
+            g_clickFlashFrames = kClickFlashDuration;
+            IR_LOG_INFO("Entity {} clicked (per-voxel pick confirmed)", hovered);
+        }
+
+        if (g_clickFlashFrames > 0) {
+            --g_clickFlashFrames;
+            IRRender::setSunDirection(kSunDirFlash);
+        } else {
+            IRRender::setSunDirection(kSunDirNormal);
+        }
+    });
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_front(mouseYawSystem);
