@@ -170,7 +170,9 @@ python3 scripts/perf/repeat_profile.py --release --target IRPerfGrid --repeats 1
 python3 scripts/perf/repeat_profile.py --release --target IRPerfGrid --repeats 1 --output <output> -- --auto-profile 300 --config-preset configs/perf/million-profiling-off.lua --yaw 0 --wave-freeze --no-overlay --pivot-origin
 ```
 
-Repeat those commands with `--yaw 45` for the second million pose. These
+Repeat those commands with `--yaw 45` for the second million pose. `--yaw`
+takes radians, so that pose renders at 58.31°; every "45°" row in this record
+and its follow-ups names it, not a 45° view. These
 presets use 1,048,576 entities, zoom 4, frozen wave, origin pivot and the
 same default lighting/shadows in both arms; the full report records the
 visible population. For the CPU-bound 64³ per-cell wave scene:
@@ -253,6 +255,10 @@ submission. The CPU fallback avoids that rise in the CPU-bound fixture.
   the main thread on efficiency cores through the pacing sleep. Staging and
   waits are ruled out; the record maps a correction proposal to the open
   gates.
+- [Presented overlap correction](presented-correction/README.md): long lead
+  also needs the latest CPU sample to support it. In the presented million
+  scene slow runs got shorter and cheaper but still start, and the all-frame
+  latency mean is 0.005 ms over its bound.
 
 These experiments used other binaries and are not mixed into the final matrix.
 

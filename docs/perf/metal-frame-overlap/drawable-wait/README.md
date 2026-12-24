@@ -12,7 +12,8 @@ spread.
 What lands is the telemetry only. The subtraction is a rejected experiment:
 the Metal predictor, its EMA consumers, the CPU-bound admission predicate,
 the leads and the input-poll scheduling stay as they were. The presented
-latency regression is unresolved; #5860 investigates it.
+latency regression is diagnosed in the
+[presented-diagnosis record](../presented-diagnosis/README.md).
 
 ## Provenance and method
 
