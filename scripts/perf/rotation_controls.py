@@ -114,7 +114,8 @@ def cases(suite: str, frames: int = 300) -> dict[str, list[str]]:
                                     ("diagonal", 64, "0.785398163"),
                                     ("diagonal", 71, "0.785398163")):
                 result[f"parity-wave{wave}-{pose}-grid{edge}"] = [
-                    "--grid-size", str(edge), "--zoom", "4",
+                    "--config-preset", "configs/perf/million.lua",
+                    "--grid-size", str(edge), "--zoom", "1",
                     "--subdivision-mode", "full", "--base-subdivisions", "4",
                     "--wave-amplitude", str(wave), "--pivot-origin", "--no-overlay",
                     "--yaw", yaw,

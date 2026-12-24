@@ -67,7 +67,21 @@ class MotionControlsTest(unittest.TestCase):
 class ParityControlsTest(unittest.TestCase):
     def test_parity_matrix_matches_projected_extent(self):
         selected = cases("parity")
-        self.assertEqual(len(selected), 6)
+        expected = {}
+        for wave in (0, 5):
+            for pose, edge, yaw in (
+                ("cardinal", 64, "0"),
+                ("diagonal", 64, "0.785398163"),
+                ("diagonal", 71, "0.785398163"),
+            ):
+                expected[f"parity-wave{wave}-{pose}-grid{edge}"] = [
+                    "--config-preset", "configs/perf/million.lua",
+                    "--grid-size", str(edge), "--zoom", "1",
+                    "--subdivision-mode", "full", "--base-subdivisions", "4",
+                    "--wave-amplitude", str(wave), "--pivot-origin", "--no-overlay",
+                    "--yaw", yaw,
+                ]
+        self.assertEqual(selected, expected)
         areas = parity_areas(selected)
         self.assertAlmostEqual(projected_lattice_area(64, 0), 6 * 64 ** 2)
         self.assertAlmostEqual(
@@ -85,6 +99,21 @@ class ParityControlsTest(unittest.TestCase):
                 self.assertIn("--pivot-origin", arguments)
                 self.assertIn("--no-overlay", arguments)
                 self.assertGreater(areas[name], 0)
+                edge = int(arguments[arguments.index("--grid-size") + 1])
+                zoom = float(arguments[arguments.index("--zoom") + 1])
+                yaw = float(arguments[arguments.index("--yaw") + 1])
+                cosine, sine = math.cos(yaw), math.sin(yaw)
+                projected = []
+                for x in (0, edge):
+                    for y in (0, edge):
+                        for z in (0, edge):
+                            view_x = cosine * x + sine * y
+                            view_y = -sine * x + cosine * y
+                            projected.append((-view_x + view_y, -view_x - view_y + 2 * z))
+                width = max(point[0] for point in projected) - min(point[0] for point in projected)
+                height = max(point[1] for point in projected) - min(point[1] for point in projected)
+                self.assertLess(width, 1280 / (2 * zoom))
+                self.assertLess(height, 720 / zoom)
             self.assertLess(
                 abs(areas[f"parity-wave{wave}-diagonal-grid71"]
                     / areas[f"parity-wave{wave}-cardinal-grid64"] - 1),
@@ -115,6 +144,10 @@ class ParityControlsTest(unittest.TestCase):
         self.assertIn("Raw 45°/0°", summary)
         self.assertIn("Area-normalised 45°/0°", summary)
         self.assertIn("1.200x", summary)
+        self.assertIn("1.491x", summary)
+        self.assertIn("1.212x", summary)
+        self.assertIn("19777.238", summary)
+        self.assertIn("24340.101", summary)
 
 
 if __name__ == "__main__":
