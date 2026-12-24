@@ -126,11 +126,15 @@ template <> struct System<HOVER_HELP> {
                     return info->description_;
                 }
             }
+            return idleText();
         }
 
-        IREntity::EntityId scene = hoveredSceneEntity(topWidget);
+        const IREntity::EntityId scene = hoveredSceneEntity();
         if (scene != IREntity::kNullEntity) {
-            return std::string{sceneText(scene)};
+            const std::string_view text = sceneText(scene);
+            if (!text.empty()) {
+                return std::string{text};
+            }
         }
         return idleText();
     }
@@ -162,7 +166,11 @@ template <> struct System<HOVER_HELP> {
         std::string_view fitted = value;
         while (!fitted.empty() &&
                IRPrefab::Text::measure(fitted, textSpec_).size_.x > prefixWidth) {
-            fitted.remove_suffix(1);
+            unsigned char removed = 0;
+            do {
+                removed = static_cast<unsigned char>(fitted.back());
+                fitted.remove_suffix(1);
+            } while (!fitted.empty() && (removed & 0xC0U) == 0x80U);
         }
         return std::string{fitted} + std::string{kEllipsis};
     }
@@ -184,27 +192,24 @@ template <> struct System<HOVER_HELP> {
         return help_->texts_[(*component)->textId_];
     }
 
-    static IREntity::EntityId hoveredSceneEntity(IREntity::EntityId topWidget) {
+    static IREntity::EntityId hoveredSceneEntity() {
         const SystemId hoverSystem = IRSystem::findSystem(IRSystem::ENTITY_HOVER_DETECT);
         if (hoverSystem != kNullSystemId) {
             const auto *hover =
                 IRSystem::getSystemParams<IRSystem::System<IRSystem::ENTITY_HOVER_DETECT>>(
                     hoverSystem
                 );
-            if (hover != nullptr && hover->hoveredEntity() != IREntity::kNullEntity &&
-                hover->hoveredEntity() != topWidget) {
-                return hover->hoveredEntity();
-            }
+            return hover == nullptr ? IREntity::kNullEntity : hover->hoveredEntity();
         }
         return IRRender::getEntityIdAtMouseTrixel();
     }
 
     std::string idleText() const {
         std::string value{IRPrefab::Identity::title()};
+        const std::string helpName = IRCommand::commandNameToString(IRCommand::TOGGLE_HELP_OVERLAY);
         for (const IRCommand::CommandRegistration &registration :
              IRCommand::getCommandManager().getCommandRegistrations()) {
-            if (registration.id ==
-                static_cast<IRCommand::CommandId>(IRCommand::TOGGLE_HELP_OVERLAY)) {
+            if (registration.name == helpName) {
                 if (!value.empty()) {
                     value += " · ";
                 }

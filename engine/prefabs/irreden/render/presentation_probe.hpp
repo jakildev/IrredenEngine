@@ -57,6 +57,19 @@ inline void pressAndRelease(IRInput::KeyMouseButtons button) {
     IRInput::injectButton(button, IRInput::RELEASED);
 }
 
+inline bool idleLineHasHelpKey(std::string_view idle) {
+    const std::string helpName = IRCommand::commandNameToString(IRCommand::TOGGLE_HELP_OVERLAY);
+    for (const auto &registration : IRCommand::getCommandManager().getCommandRegistrations()) {
+        if (registration.name != helpName) {
+            continue;
+        }
+        const std::string expected = std::string{Identity::title()} + " · " +
+                                     IRCommand::keyButtonToString(registration.button) + " help";
+        return idle.rfind(expected, 0) == 0;
+    }
+    return false;
+}
+
 inline bool aimHoverProbe(ProbeState &state) {
     IREntity::EntityId target = HoverHelp::probeTarget();
     if (target == IREntity::kNullEntity) {
@@ -118,8 +131,7 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
         }
         if (step == 1) {
             const std::string idle{HoverHelp::currentText()};
-            const std::string title{Identity::title()};
-            report("strip.idle_is_title", idle.rfind(title, 0) == 0, idle);
+            report("strip.idle_is_title", idleLineHasHelpKey(idle), idle);
             aimHoverProbe(*state);
             return;
         }
