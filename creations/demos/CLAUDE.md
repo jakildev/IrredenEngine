@@ -60,6 +60,14 @@ drops its hand attach.
   own config or a top-level `main.lua`. Command-line flags are fine
   for debug toggles but should never be required.
 
+## Presentation
+
+What a demo shows in its own window (title, description, help panel, hover
+help, tiers) is set by
+[`docs/design/demo-presentation-standard.md`](../../docs/design/demo-presentation-standard.md).
+Its facilities are still landing; the lint it names is the check once they
+have.
+
 ## Gotchas
 
 - **Runtime DLL copying is not free.** Every demo that links against
