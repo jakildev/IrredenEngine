@@ -178,7 +178,8 @@ inline GuiRect textLineRect(int line) {
             ? requestedOrigin
             : IRRender::parityAlignedPosition(requestedOrigin, system->canvas_->size_);
     return GuiRect{
-        textOrigin + IRMath::ivec2(0, line * IRPrefab::Text::lineHeight(spec)),
+        textOrigin +
+            IRMath::ivec2(0, bodyRowOffset(line, IRPrefab::Text::lineHeight(system->textSpec_))),
         IRPrefab::Text::measure(std::string_view(text).substr(lineStart, lineEnd - lineStart), spec)
             .size_
     };

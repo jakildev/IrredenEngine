@@ -2,6 +2,7 @@
 
 #include <irreden/render/help_overlay_layout.hpp>
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -177,6 +178,87 @@ TEST(HelpOverlayLayoutTest, AboutBlockMovesTheFirstCommandRowByItsHeight) {
 
     EXPECT_EQ(baselineFirst, 2);
     EXPECT_EQ(movedFirst - baselineFirst, about.second + 1);
+}
+
+TEST(HelpOverlayLayoutTest, TitleRectUsesBodyRowSpacing) {
+    constexpr int kTitleLine = 2;
+    constexpr int kBodyLineHeight = 12;
+
+    EXPECT_EQ(
+        IRPrefab::HelpOverlay::bodyRowOffset(kTitleLine, kBodyLineHeight),
+        kTitleLine * kBodyLineHeight
+    );
+}
+
+TEST(HelpOverlayLayoutTest, CodeSectionAlignsNotesAfterTheLongestPath) {
+    const std::array sources{
+        IRAsset::CreationSource{"main.cpp", "entry point"},
+        IRAsset::CreationSource{"src/presentation.cpp", "presentation"}
+    };
+    WrappedText wrapped;
+
+    const auto range = IRPrefab::HelpOverlay::appendCodeSection(wrapped, sources, 48);
+
+    const std::vector<std::string> lines = linesOf(wrapped);
+    ASSERT_EQ(lines.size(), 4u);
+    EXPECT_EQ(lines[0], "CODE");
+    EXPECT_EQ(lines[1], "");
+    EXPECT_EQ(lines[2], "main.cpp              entry point");
+    EXPECT_EQ(lines[3], "src/presentation.cpp  presentation");
+    EXPECT_EQ(range, IRPrefab::HelpOverlay::LineRange(0, wrapped.lineCount_));
+}
+
+TEST(HelpOverlayLayoutTest, CodeSectionWrapsAPathLongerThanThePanel) {
+    constexpr int kBudget = 12;
+    const std::array sources{
+        IRAsset::CreationSource{"src/a_path_longer_than_the_panel.cpp", "entry point"}
+    };
+    WrappedText wrapped;
+
+    IRPrefab::HelpOverlay::appendCodeSection(wrapped, sources, kBudget);
+
+    for (const std::string &line : linesOf(wrapped)) {
+        EXPECT_LE(static_cast<int>(line.size()), kBudget);
+    }
+    EXPECT_NE(
+        withoutSpaces(wrapped.text_).find(withoutSpaces(sources[0].path_)),
+        std::string::npos
+    );
+    EXPECT_NE(
+        withoutSpaces(wrapped.text_).find(withoutSpaces(sources[0].note_)),
+        std::string::npos
+    );
+}
+
+TEST(HelpOverlayLayoutTest, EmptyCodeSectionLeavesLayoutUntouched) {
+    WrappedText wrapped;
+    wrapped.appendLine("COMMANDS");
+    const std::string before = wrapped.text_;
+
+    const auto range = IRPrefab::HelpOverlay::appendCodeSection(
+        wrapped,
+        std::span<const IRAsset::CreationSource>{},
+        30
+    );
+
+    EXPECT_EQ(range, IRPrefab::HelpOverlay::kEmptyLineRange);
+    EXPECT_EQ(wrapped.text_, before);
+    EXPECT_EQ(wrapped.lineCount_, 1);
+}
+
+TEST(HelpOverlayLayoutTest, CodeRangeIncludesTheFirstColumnOffset) {
+    WrappedText firstColumn;
+    firstColumn.appendLine("COMMANDS");
+    firstColumn.appendLine("");
+    firstColumn.appendLine("F1  TOGGLE HELP");
+    const std::array sources{IRAsset::CreationSource{"main.cpp", "entry point"}};
+    WrappedText secondColumn;
+
+    const auto range =
+        IRPrefab::HelpOverlay::appendCodeSection(secondColumn, sources, 30, firstColumn.lineCount_);
+
+    EXPECT_EQ(range.first, firstColumn.lineCount_);
+    EXPECT_EQ(range.second, firstColumn.lineCount_ + secondColumn.lineCount_);
 }
 
 } // namespace

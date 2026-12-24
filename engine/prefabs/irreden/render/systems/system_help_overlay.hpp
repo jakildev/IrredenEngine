@@ -332,12 +332,6 @@ template <> struct System<HELP_OVERLAY> {
         }
     }
 
-    static void appendSeparator(IRPrefab::HelpOverlay::WrappedText &output) {
-        if (!output.text_.empty()) {
-            output.appendLine("");
-        }
-    }
-
     void
     appendMouseSection(IRPrefab::HelpOverlay::WrappedText &output, int width, int globalOffset) {
         std::vector<std::pair<std::string, std::string>> rows;
@@ -356,7 +350,7 @@ template <> struct System<HELP_OVERLAY> {
         if (rows.empty()) {
             return;
         }
-        appendSeparator(output);
+        IRPrefab::HelpOverlay::appendSectionSeparator(output);
         const int first = globalOffset + output.lineCount_;
         IRPrefab::HelpOverlay::appendSectionHeading(output, "MOUSE");
         for (const auto &[binding, body] : rows) {
@@ -374,21 +368,8 @@ template <> struct System<HELP_OVERLAY> {
         if (!IRPrefab::Identity::loaded() || sources.empty()) {
             return;
         }
-        appendSeparator(output);
-        const int first = globalOffset + output.lineCount_;
-        IRPrefab::HelpOverlay::appendSectionHeading(output, "CODE");
-        std::size_t pathWidth = 0;
-        for (const auto &source : sources) {
-            pathWidth = IRMath::max(pathWidth, source.path_.size());
-        }
-        const int noteColumn = static_cast<int>(pathWidth) + 2;
-        for (const auto &source : sources) {
-            output.appendRow(source.path_, source.note_, noteColumn, width);
-        }
-        sectionRanges_[sectionIndex(IRPrefab::HelpOverlay::Section::CODE)] = {
-            first,
-            globalOffset + output.lineCount_
-        };
+        sectionRanges_[sectionIndex(IRPrefab::HelpOverlay::Section::CODE)] =
+            IRPrefab::HelpOverlay::appendCodeSection(output, sources, width, globalOffset);
     }
 
     void buildColumns(
@@ -415,7 +396,7 @@ template <> struct System<HELP_OVERLAY> {
 
         leftCommandCount = IRMath::min(leftCommandCount, commands.size());
         if (!commands.empty()) {
-            appendSeparator(layout_);
+            IRPrefab::HelpOverlay::appendSectionSeparator(layout_);
             const int first = layout_.lineCount_;
             firstCommandLine_ = IRPrefab::HelpOverlay::appendSectionHeading(layout_, "COMMANDS");
             appendCommandRows(layout_, commands.first(leftCommandCount), width);
