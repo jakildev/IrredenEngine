@@ -142,4 +142,41 @@ TEST(HelpOverlayLayoutTest, ClearResetsTheMeasurements) {
     EXPECT_EQ(wrapped.maxLineChars_, 0);
 }
 
+TEST(HelpOverlayLayoutTest, AboutDescriptionWrapsInsideThePanelWidth) {
+    constexpr int kBudget = 24;
+    WrappedText wrapped;
+    const auto range = IRPrefab::HelpOverlay::appendAboutSection(
+        wrapped,
+        "Identity title",
+        "A description long enough to wrap across several panel lines without overflowing.",
+        kBudget,
+        2
+    );
+
+    EXPECT_EQ(range.first, 0);
+    EXPECT_EQ(range.second, wrapped.lineCount_);
+    for (const std::string &line : linesOf(wrapped)) {
+        EXPECT_LE(static_cast<int>(line.size()), kBudget);
+    }
+}
+
+TEST(HelpOverlayLayoutTest, AboutBlockMovesTheFirstCommandRowByItsHeight) {
+    WrappedText commandsOnly;
+    const int baselineFirst = IRPrefab::HelpOverlay::appendSectionHeading(commandsOnly, "COMMANDS");
+
+    WrappedText withAbout;
+    const auto about = IRPrefab::HelpOverlay::appendAboutSection(
+        withAbout,
+        "Demo title",
+        "A paragraph that identifies the running creation.",
+        30,
+        2
+    );
+    withAbout.appendLine("");
+    const int movedFirst = IRPrefab::HelpOverlay::appendSectionHeading(withAbout, "COMMANDS");
+
+    EXPECT_EQ(baselineFirst, 2);
+    EXPECT_EQ(movedFirst - baselineFirst, about.second + 1);
+}
+
 } // namespace

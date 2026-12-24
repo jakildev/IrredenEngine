@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // Character-grid line layout for the help overlay's command list. Pure string
 // work with no canvas or GPU dependency, so a headless test can pin it.
@@ -15,6 +16,12 @@ namespace IRPrefab::HelpOverlay {
 // budget that leaves less than this beside the body column wraps flush left
 // instead of into an unreadably narrow column.
 inline constexpr int kMinHangingLineChars = 8;
+
+enum class Section : std::size_t { ABOUT = 0, COMMANDS, MOUSE, CODE, COUNT };
+
+using LineRange = std::pair<int, int>;
+
+inline constexpr LineRange kEmptyLineRange{-1, -1};
 
 // A block of '\n'-terminated lines and the measurements a panel sized around
 // it needs.
@@ -109,6 +116,29 @@ struct WrappedText {
         }
     }
 };
+
+inline int appendSectionHeading(WrappedText &output, std::string_view heading) {
+    output.appendRow("", heading, 0, 0);
+    output.appendLine("");
+    return output.lineCount_;
+}
+
+inline LineRange appendAboutSection(
+    WrappedText &output,
+    std::string_view title,
+    std::string_view description,
+    int maxLineChars,
+    int titleLineSpan = 1
+) {
+    const int first = output.lineCount_;
+    appendSectionHeading(output, "ABOUT");
+    output.appendLine(title);
+    for (int line = 1; line < titleLineSpan; ++line) {
+        output.appendLine("");
+    }
+    output.appendRow("", description, 0, maxLineChars);
+    return {first, output.lineCount_};
+}
 
 } // namespace IRPrefab::HelpOverlay
 

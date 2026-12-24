@@ -385,6 +385,7 @@ endfunction()
 #               whole each build so it holds exactly the current manifest's
 #               programs (Metal backend only; see irreden_add_generated_metal)
 #   scripts/<f> for each SCRIPTS file (resolved from the caller's source dir)
+#   creation.json when one exists in the caller's source directory
 #   <dst>/   for each EXTRA_DIRS (src dst) pair
 # On Windows it also POST_BUILD-copies $<TARGET_RUNTIME_DLLS:target> next to the
 # exe via irreden_stage_runtime_dlls (inert off-Windows). Defines a
@@ -415,6 +416,11 @@ function(irreden_bundle_assets target)
     # per-script copy cheap on incremental builds.
     list(APPEND _asset_cmds
         COMMAND ${CMAKE_COMMAND} -E make_directory ${_exedir}/scripts)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/creation.json")
+        list(APPEND _asset_cmds
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_CURRENT_SOURCE_DIR}/creation.json ${_exedir}/creation.json)
+    endif()
     if(IRBA_SCRIPTS)
         foreach(_s IN LISTS IRBA_SCRIPTS)
             if(IS_ABSOLUTE "${_s}")
@@ -578,6 +584,11 @@ function(irreden_package_target target)
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${_exedir}/shaders ${_stage}/shaders
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${_exedir}/scripts ${_stage}/scripts
     )
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/creation.json")
+        list(APPEND _pkg_cmds
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${_exedir}/creation.json ${_stage}/creation.json)
+    endif()
 
     if(WIN32)
         if(NOT CMAKE_OBJDUMP)
