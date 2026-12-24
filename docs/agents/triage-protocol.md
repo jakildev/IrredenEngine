@@ -12,7 +12,7 @@ share the same inputs and judgment:
 | **Architect-managed sweep** | an architect session, on human cue | a staged report under `~/.fleet/triage/`, labels applied after the human confirms | the human's, executed by the session; a graduated entry stamps `fleet:agent-approved` |
 
 The dispatched mode never writes `human:approved`; a human-cued sweep
-applies it only under the owner-cued stamp rule in
+applies it only under the owner-cued stamp and standing approval rules in
 [`TASK-FILING.md`](TASK-FILING.md). The five graduated classes
 (§ Graduation) stamp `fleet:agent-approved` through one executable judge;
 every other verdict waits for the human.
