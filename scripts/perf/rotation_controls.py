@@ -61,8 +61,10 @@ def summarize_parity(output: Path, projected_areas: dict[str, float]) -> None:
     """Append area-aware 45-degree frame-time ratios to the matrix summary."""
     lines = [
         "", "## Projected-area parity", "",
-        "| Wave | Arm | Projected area | Frame mean ms | Raw 45°/0° | Area-normalised 45°/0° |",
-        "|---:|---|---:|---:|---:|---:|",
+        "| Wave | Arm | Projected area | Frame mean ms | Raw 45°/0° | "
+        "Area-normalised 45°/0° | GPU envelope mean ms | GPU raw 45°/0° | "
+        "GPU area-normalised 45°/0° | Drawable wait mean ms |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for wave in (0, 5):
         names = {
@@ -70,29 +72,77 @@ def summarize_parity(output: Path, projected_areas: dict[str, float]) -> None:
             "diagonal-grid64": f"parity-wave{wave}-diagonal-grid64",
             "diagonal-grid71": f"parity-wave{wave}-diagonal-grid71",
         }
-        means = {
-            arm: statistics.mean(
-                parse_report(path, name).frame.avg
+        reports = {
+            arm: [
+                parse_report(path, name)
                 for path in sorted((output / name).glob("round-*/run-1.txt"))
-            )
+            ]
             for arm, name in names.items()
+        }
+        means = {
+            arm: statistics.mean(report.frame.avg for report in arm_reports)
+            for arm, arm_reports in reports.items()
+        }
+        gpu_means = {
+            arm: optional_metric_mean(
+                arm_reports,
+                lambda report: next(
+                    (metric.avg_ms for metric in report.gpu_frame.metrics
+                     if metric.name == "envelope"),
+                    None,
+                ),
+            )
+            for arm, arm_reports in reports.items()
+        }
+        drawable_wait_means = {
+            arm: optional_metric_mean(
+                arm_reports,
+                lambda report: getattr(report.input_latency.metrics.get("presented_drawable_wait"),
+                                       "mean", None),
+            )
+            for arm, arm_reports in reports.items()
         }
         cardinal_area = projected_areas[names["cardinal-grid64"]]
         cardinal_mean = means["cardinal-grid64"]
         for arm, name in names.items():
             if arm == "cardinal-grid64":
                 raw_ratio = normalised_ratio = "—"
+                gpu_raw_ratio = gpu_normalised_ratio = "—"
             else:
                 raw = means[arm] / cardinal_mean
                 normalised = raw * cardinal_area / projected_areas[name]
                 raw_ratio = f"{raw:.3f}x"
                 normalised_ratio = f"{normalised:.3f}x"
+                cardinal_gpu_mean = gpu_means["cardinal-grid64"]
+                if cardinal_gpu_mean is None or gpu_means[arm] is None:
+                    gpu_raw_ratio = gpu_normalised_ratio = "—"
+                else:
+                    gpu_raw = gpu_means[arm] / cardinal_gpu_mean
+                    gpu_normalised = gpu_raw * cardinal_area / projected_areas[name]
+                    gpu_raw_ratio = f"{gpu_raw:.3f}x"
+                    gpu_normalised_ratio = f"{gpu_normalised:.3f}x"
+            gpu_mean = "—" if gpu_means[arm] is None else f"{gpu_means[arm]:.3f}"
+            drawable_wait_mean = (
+                "—" if drawable_wait_means[arm] is None
+                else f"{drawable_wait_means[arm]:.3f}"
+            )
             lines.append(
                 f"| {wave} | {arm} | {projected_areas[name]:.3f} | {means[arm]:.3f} | "
-                f"{raw_ratio} | {normalised_ratio} |"
+                f"{raw_ratio} | {normalised_ratio} | {gpu_mean} | {gpu_raw_ratio} | "
+                f"{gpu_normalised_ratio} | {drawable_wait_mean} |"
             )
     summary = output / "summary.md"
     summary.write_text(summary.read_text() + "\n".join(lines) + "\n")
+
+
+def optional_metric_mean(reports, metric):
+    """Return a metric mean only when every report provides that metric."""
+    values = [metric(report) for report in reports]
+    return (
+        statistics.mean(values)
+        if values and all(value is not None for value in values)
+        else None
+    )
 
 
 def cases(suite: str, frames: int = 300) -> dict[str, list[str]]:
