@@ -31,32 +31,36 @@ macOS-only bridge files (`metal_cocoa_bridge.mm` et al.) — those are
 by-design asymmetric.
 
 ## Current state
-Shader coverage is paired file for file: 133 GLSL and 123 Metal files in
-`engine/render/src/shaders/` and `shaders/metal/` — 58/58 `c_*` compute
-stages, the `ir_*` includes paired by name, and 16 raster `.metal` bundles
-covering 9 `v_`/`f_` pairs and 7 fragment-only stages. Five files have no
-counterpart by design and are recorded with their reasons in
-`parity_allowlist.json`: the source-face scatter stages bundled in
-`ir_source_face_scatter_body.metal`, the lighting frame-data block
-co-located in `ir_world_lighting.metal`, and the Metal-only per-axis scatter
-interface. `scripts/shader_parity_audit.py` reports clean on master, and the
-`shader-parity` workflow runs it on every shader PR and master push, so rows
-1 and 3 verify. Detached world-placed entities rotate through
-`RotationMode::DETACHED_REVOXELIZE` and receive world AO, sun shadow and
-light volume (`system_lighting_to_trixel.hpp`,
+Checked against master `f980aa72e` on 2026-12-23. Shader sources: 187 GLSL
+files in `engine/render/src/shaders/` (75 `c_*`, 69 `ir_*`, 13 `v_*`, 30
+`f_*`) and 145 Metal files in `shaders/metal/` (60 `c_*`, 55 `ir_*`, 30 raster
+bundles). `scripts/shader_parity_audit.py` reports clean: both backends
+compile 8 shared files, 15 Metal programs are generated from their GLSL
+(`generated_metal.json`; epic #5466 under one-home-per-concept), 52 `ir_*`
+includes and 3 `c_*` stages are declared hand-written twins, and 12 files have
+no counterpart by design, with their reasons in `parity_allowlist.json`. The
+`shader-parity` workflow runs the audit on every shader PR and master push and
+fails an unmatched `.glsl` or an undeclared new twin, so rows 1 and 3 verify.
+The audit pairs by presence; it does not compare a twin's contents.
+
+Row 2 verifies as before: detached world-placed entities rotate through
+`RotationMode::DETACHED_REVOXELIZE`, receive world AO, sun shadow and light
+volume (`system_lighting_to_trixel.hpp`,
 `c_lighting_to_trixel_body.{glsl,metal}`) and cast into the shared sun map
-(`system_bake_sun_shadow_map.hpp`,
-`c_resolve_world_placed_depth.{glsl,metal}`) on both backends, with the
-`so3_wide_parity` and `revoxelize_solids` canvas_stress references blessed on
-all three presets; the plain forward-scatter `DETACHED` mode casts nothing
-by design (`engine/prefabs/irreden/render/CLAUDE.md` §Rotation modes), and
-only the screen-locked overlay path composites raw albedo, so row 2
-verifies. The `backend-parity` skill carries the port procedure and the
-no-port-without-target-backend-smoke rule. What's missing is the GL half of
-the perf story: hosted-CI llvmpipe baselines exist on the `perf-baseline`
-branch, but no hardware OpenGL-host `perf_grid` capture sits beside
-`docs/perf/metal_perf_grid_baseline.md`, which still records the GL side as
-uncaptured (#3814 and #4155 are parked on a quieted Windows host).
+(`system_bake_sun_shadow_map.hpp`, `c_resolve_world_placed_depth.glsl`, whose
+Metal is now generated) on both backends, with the `so3_wide_parity` and
+`revoxelize_solids` canvas_stress references blessed on all three presets. The
+plain forward-scatter `DETACHED` mode casts nothing by design
+(`engine/prefabs/irreden/render/CLAUDE.md` §Rotation modes). The
+`backend-parity` skill carries the port procedure and the
+no-port-without-target-backend-smoke rule.
+
+Row 4 is open. `docs/perf/metal_perf_grid_baseline.md` still records the GL
+side as uncaptured, and no hardware OpenGL-host `perf_grid` capture sits
+beside it; #3814 and #4155 are open, parked for the owner. What exists: seven
+hosted-CI `linux-x86_64-*` baselines without a GPU on the `perf-baseline`
+branch, and a Metal capture of master with a 4% noise bound
+(`docs/perf/single-source-shaders/2ed93c669/`, PR #5567).
 
 ## Progress ledger
 | Date | Epic / issue | Delta |
@@ -68,3 +72,5 @@ uncaptured (#3814 and #4155 are parked on a quieted Windows host).
 | 2026-08-22 | #2816 / PR #3025 | sub-cell fraction applied on the per-axis cast bridge |
 | 2026-10-26 | #4729 | shader counterpart audit and `shader-parity` workflow; row 3 done |
 | 2026-10-27 | #4729 / PR #4751 | the audit and workflow above merged; rows 1 and 3 verify; sweep re-verified every row against master `ee85797c0` |
+| 2026-12-10 | #5471 / PR #5567 | Metal `perf_grid` capture of master `2ed93c669` with a 4% noise bound; the OpenGL side of row 4 is still uncaptured |
+| 2026-12-23 | sweep | re-verified against master `f980aa72e`: 187 GLSL and 145 Metal files, audit clean (8 shared, 15 generated Metal programs, 52 `ir_*` and 3 `c_*` declared twins, 12 by-design gaps); rows 1–3 stay ticked; row 4 open on #3814 and #4155 |

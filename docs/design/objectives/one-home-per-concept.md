@@ -35,12 +35,12 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
   content check: a twin is single-sourced, or the parity audit compares its
   contents. Today `scripts/shader_parity_audit.py` pairs files and never
   compares them.
-- [ ] Third-party pins have one manifest, and a lint fails a pin that breaks
+- [x] Third-party pins have one manifest, and a lint fails a pin that breaks
   the written policy or a dependency page that disagrees with CMake. Today
   pins sit in eleven CMake files behind four fetch mechanisms.
 - [x] A duplicate-definition check runs in CI with a baseline that only
   shrinks.
-- [ ] One build description is tracked. Today thirteen Bazel files describe
+- [x] One build description is tracked. Today thirteen Bazel files describe
   a second build that nothing uses.
 
 ## Non-goals
@@ -51,35 +51,51 @@ owner's decision ([Engine API removal rule](../../agents/CLAUDE-BASELINE.md#engi
 Rewrites for style. Private creations.
 
 ## Current state
-Measured against master `e94ff3913` on 2026-12-08 by a module-by-module
-audit whose findings were each re-checked against the code by a second
-pass: 314 of 320 held, 263 of them sized for one pull request.
+Measured against master `f980aa72e` on 2026-12-23; each count is a command run
+on that tree. Rows 2, 3, 7, 8 and 9 verify; rows 1, 4, 5 and 6 are open.
 
-Rules: `cpp-systems.md` lists five sites. PR #5291 moves four of them onto
-`System<N>` members; the fifth, `GRAVITY_3D`, has its static behind a
-public accessor and waits on #5289. `cpp-ecs.md` lists
-`system_spring_platform.hpp`; `cpp-lua-enums.md` lists two grandfathered
-schema tags. `cpp-math.md`, `cpp-globals.md` and `cpp-text-metrics.md` read
-none. No workflow runs a rule's sweep.
+Rules: `rules-sweep.yml` runs every Detection sweep against its register
+(`scripts/fleet/lint_rules_sweeps.py`, PR #5606) and passes. Three registers
+hold entries: `cpp-ecs.md` one (`system_spring_platform.hpp`),
+`cpp-lua-enums.md` two grandfathered schema tags, and `cpp-ecs-smells.md` 13
+wrapper calls in five system headers. `cpp-systems.md` went from five to none
+(PRs #5291, #5593).
 
-Creations hold about 73,000 lines of C++ in 144 files. The five largest
-entry files grew from 4,403 to 33,668 lines between June and December, and
-about 40% of the voxel editor is its own scripted-session test harness. The
-measurements, and the reason a shared harness alone removes only about 800
-net lines, are in the creation-harness design (PR #5345).
+Ratchets that verify: `prefab-header-compile` in `engine-tests.yml`;
+`scripts/lint_include_layering.py`, 0 violating module edges across 8,600
+resolved includes (epic #5698 closed 2026-12-23, PR #6216);
+`scripts/lint_duplicate_functions.py`, 20 clusters inside its baseline.
 
-Shaders: 178 GLSL and 164 Metal files; 265 of the 283 shader commits since
-June edited both. The single-source shaders design (PR #5303) holds the
-options and asks the owner for the decision.
+Creations hold 77,596 lines of C++ in 174 files. Four entry files exceed 2,000
+lines: `voxel_editor/main.cpp` 9,611 (13,086 before PR #6156),
+`shape_debug/main.cpp` 8,000, `fog_demo/main.cpp` 5,682 and
+`canvas_stress/main.cpp` 4,223. `scripts/lint_creation_size.py` ratchets every
+file and directory total. Epic #6266 (24 children, #6268–#6290 and #6292,
+filed 2026-12-23) splits the four files in move-only seams and then makes the
+cap a rule no baseline entry can admit. Stage order: `kWorldRender` is the one
+definition, and creations still hand-list 101 suite stages in 29 files and
+keep 7 empty-tick systems; 30 of those calls, in 20 files, name a
+`kWorldRender` stage (17 are `VOXEL_TO_TRIXEL_STAGE_1`). Epic #6267 (12
+children, #6293–#6296 and #6298–#6305, filed 2026-12-23) adopts the suites
+everywhere and then removes the baseline of
+`scripts/lint_creation_pipelines.py`.
 
-Dependencies: fifteen fetches and four vendored copies, most pins current;
-the pin policy is prose in the root `CMakeLists.txt` with no check (#5295).
-RtAudio and RtMidi track `master`, and the RtMidi patch no longer applies
-to a fresh clone (#5292). The unused Bazel build is removed by PR #5299.
+Shaders: 187 GLSL and 145 Metal files. `scripts/shader_parity_audit.py` is
+clean and still pairs by presence only. Both backends compile 8 shared files,
+15 Metal programs are generated from their GLSL (`generated_metal.json`), and
+52 `ir_*` includes are still written twice with no content check; the audit
+fails a new twin. Epic #5466 (design PR #5303) has 11 of 18 children closed;
+#5970 and #5972–#5977 are open.
 
-Toolchain: Linux is the only host with CI. Twenty-five C++23 features
-compile on gcc 13 and fail on Apple clang, so a pull request using one is
-green on every check it sees.
+Dependencies: `cmake/ir_dependency_pins.cmake` is the one pin manifest (PR
+#5820), and `scripts/lint_dependency_pins.py` (PR #5597,
+`dependency-pins.yml`) passes over 17 declarations of 16 pinned dependencies
+and 20 dependency pages. RtAudio and RtMidi are pinned to commit archives (PR
+#5302). The tree tracks no Bazel file (PR #5299).
+
+Toolchain: every workflow job runs on Linux. `scripts/lint_cpp_portability.py`
+(PR #5633, `cpp-portability.yml`) fails a pull request that uses one of the 25
+C++ features gcc 13 accepts and Apple clang rejects.
 
 ## Progress ledger
 | Date | Epic / issue | Delta |
@@ -87,3 +103,5 @@ green on every check it sees.
 | 2026-12-08 | — | objective seeded from the coherence audit |
 | 2026-12-18 | #5380 | line budget: five entry files over 2,000 lines became four (`voxel_editor` 13,196 → 13,091, `shape_debug` 7,477 → 8,005, `fog_demo` 5,951 → 5,688, `canvas_stress` 4,514 → 4,225; `perf_grid` 2,550 → 1,942); `scripts/lint_creation_size.py` ratchets every file and directory total. Lit stage order: 18 hand-listed copies became one (`kWorldRender`), no creation lists `LIGHTING_TO_TRIXEL` by hand, 20 creation files still create some stage of the table themselves (mostly `VOXEL_TO_TRIXEL_STAGE_1` in unlit demos); `scripts/lint_creation_pipelines.py` hand-listed suite stages 143 → 120, empty-tick systems 52 → 23. Measured on master `ea8b1a1d2`; neither creation checkbox ticks |
 | 2026-12-23 | #5698 | include graph: upward includes 74 lines in 23 module pairs → 0 lines in 0; foundation, kernel, and service includes naming prefab headers 70 → 0; no forwarding headers before the migration, eight transitional headers added and removed, 0 now. Two cross-module cycles (a 22-module cycle spanning kernel through composition, plus 2 foundation modules) → two layer-local cycles (5 unordered prefab domains and 4 composition modules). A prefab include planted in `engine/render/src/render_manager.cpp` compiled before and now fails with file not found because only composition targets link `IrredenEnginePrefabs`. `scripts/lint_include_layering.py` ratchets the layer order. Measured on master `9bb7653a2`; the include-graph checkbox remains ticked. |
+| 2026-12-23 | sweep | re-verified against master `f980aa72e`. Pin row ticked: one manifest (`cmake/ir_dependency_pins.cmake`, PR #5820, 2026-12-12) and `scripts/lint_dependency_pins.py` in CI (PR #5597, 2026-12-11), 17 declarations of 16 dependencies and 20 pages passing; RtAudio and RtMidi pinned to commit archives (PR #5302). Build-description row ticked: thirteen Bazel files → 0 (PR #5299, 2026-12-09). Rules row stays open: the sweeps run in CI (`rules-sweep.yml`, PR #5606, 2026-12-13) and `cpp-systems.md` went five → none (PRs #5291, #5593), but `cpp-ecs.md` holds one entry, `cpp-lua-enums.md` two and `cpp-ecs-smells.md` five headers. Shader row stays open: 15 Metal programs generated, 52 `ir_*` twins without a content check (epic #5466, 11 of 18 children closed) |
+| 2026-12-23 | #6266, #6267 | epics filed for the two creation rows. Line budget: `voxel_editor/main.cpp` 13,086 → 9,611 (PR #6156, 2026-12-19); four entry files remain over 2,000 lines; #6266 holds the remaining seams in 24 children. Stage order: hand-listed suite stages 120 → 101, empty-tick systems 23 → 7; #6267 holds the adoption in 12 children. Neither creation checkbox ticks |
