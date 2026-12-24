@@ -1294,7 +1294,10 @@ engine_root   = sys.argv[4]
 tool_shell    = sys.argv[5]
 
 baseline = [
-    "Edit(*)",
+    # The bare tool name allows every path. `Edit(*)` is a narrower rule:
+    # Claude Code scopes it to the working directories and warns about it at
+    # startup.
+    "Edit",
     "Bash(grep:*)",
     "Bash(find:*)",
     "Bash(head:*)",
@@ -1396,6 +1399,10 @@ baseline = [
     "Bash(rm -rf /tmp/fleet-:*)",
 ]
 
+# Spellings the baseline holds in another form. One found in an existing file
+# is the fleet's own entry, not a user grant, so it is not carried forward.
+SUPERSEDED_ALLOWS = {"Edit(*)"}
+
 # Preserve any user-granted "always allow" entries from previous sessions,
 # but skip ones that look like specific inline python3 -c commands — those
 # are session-specific one-liners that shouldn't outlive a session, and
@@ -1408,8 +1415,9 @@ if os.path.isfile(settings_file):
     try:
         d = json.load(open(settings_file))
         for a in d.get("permissions", {}).get("allow", []):
-            if a not in baseline and 'python3 -c' not in a:
-                existing_extra.append(a)
+            if a in baseline or a in SUPERSEDED_ALLOWS or 'python3 -c' in a:
+                continue
+            existing_extra.append(a)
         if isinstance(d.get("hooks"), dict):
             existing_hooks = d["hooks"]
         if isinstance(d.get("env"), dict):
