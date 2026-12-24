@@ -43,6 +43,7 @@
 #include <irreden/update/components/component_velocity_3d.hpp>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -993,7 +994,7 @@ inline BuildCounts build() {
     detail::ensureDestroyHook(index);
     const bool rebuild = index.tick_ == tick;
     if (rebuild) {
-        index.previousMovers_ = index.movers_;
+        std::swap(index.previousMovers_, index.movers_);
     }
     if (!rebuild) {
         index.previousTick_ = index.tick_;

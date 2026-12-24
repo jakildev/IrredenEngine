@@ -34,6 +34,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <list>
 #include <memory>
 #include <span>
 #include <string>
@@ -2195,10 +2196,14 @@ TEST_F(CollisionSleepTest, SleeperRoundTripRestoresAuthoredStateAwake) {
     EXPECT_EQ(restoredIndex.movers_[mover.record_].displacement_, vec3(0.0f));
 }
 
-class CollisionSleepDetectionTest : public testing::TestWithParam<int> {
+class CollisionSleepDetectionTest : public testing::TestWithParam<std::tuple<int, bool>> {
   protected:
     CollisionSleepDetectionTest()
-        : m_jobs{GetParam() == 0 ? nullptr : std::make_unique<IRJob::JobManager>(GetParam())}
+        : m_jobs{
+              std::get<0>(GetParam()) == 0
+                  ? nullptr
+                  : std::make_unique<IRJob::JobManager>(std::get<0>(GetParam()))
+          }
         , m_response{IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()} {
         const IRSystem::SystemId wakeAfterBuild = IRSystem::createSystem<C_WakeAfterColliderBuild>(
             "WakeAfterColliderBuild",
@@ -2210,16 +2215,21 @@ class CollisionSleepDetectionTest : public testing::TestWithParam<int> {
                 trigger.armed_ = false;
             }
         );
-        m_systemManager.registerPipeline(
-            IRTime::Events::UPDATE,
-            {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
-             IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-             IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
-             wakeAfterBuild,
+        std::list<IRSystem::SystemId> pipeline{
+            IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+            IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>()
+        };
+        if (std::get<1>(GetParam())) {
+            pipeline.push_back(IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>());
+        }
+        pipeline.insert(
+            pipeline.end(),
+            {wakeAfterBuild,
              IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
              m_response}
         );
+        m_systemManager.registerPipeline(IRTime::Events::UPDATE, std::move(pipeline));
     }
 
     void tick() {
@@ -2399,7 +2409,11 @@ TEST_P(CollisionSleepDetectionTest, DetectionWakeDoesNotReenterUnrelatedSteadyCo
     EXPECT_FALSE(IRPrefab::Collision::isSleeping(sleeper));
 }
 
-INSTANTIATE_TEST_SUITE_P(InlineAndTwoWorkers, CollisionSleepDetectionTest, testing::Values(0, 2));
+INSTANTIATE_TEST_SUITE_P(
+    InlineAndTwoWorkers,
+    CollisionSleepDetectionTest,
+    testing::Combine(testing::Values(0, 2), testing::Bool())
+);
 
 TEST_F(CollisionSleepTest, DestroyedSupportWakesInThatUpdate) {
     registerStaticRoundProbe();
