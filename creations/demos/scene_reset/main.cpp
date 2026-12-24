@@ -27,6 +27,7 @@
 #include <irreden/ir_window.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_profile.hpp>
@@ -37,10 +38,6 @@
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/render/systems/system_lod_update.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/voxel/systems/system_voxel_squash_stretch.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
@@ -145,13 +142,13 @@ int main(int argc, char **argv) {
 // RENDER pipelines. The RENDER pipeline is registered ONCE and never cleared —
 // clearing it mid-scene would stop rendering. Only UPDATE is swapped per scene.
 void setupSystemsOnce() {
-    g_systems.lodUpdate_ = IRSystem::createSystem<IRSystem::LOD_UPDATE>();
-    g_systems.propagateTransform_ = IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>();
-    g_systems.updateVoxelSetChildren_ =
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>();
-    g_systems.rebuildGridVoxels_ = IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>();
+    IRPrefab::Pipeline::voxelUpdate();
+    g_systems.lodUpdate_ = IRSystem::findSystem(IRSystem::LOD_UPDATE);
+    g_systems.propagateTransform_ = IRSystem::findSystem(IRSystem::PROPAGATE_TRANSFORM);
+    g_systems.updateVoxelSetChildren_ = IRSystem::findSystem(IRSystem::UPDATE_VOXEL_SET_CHILDREN);
+    g_systems.rebuildGridVoxels_ = IRSystem::findSystem(IRSystem::REBUILD_GRID_VOXELS);
     g_systems.rebuildGridVoxelsImplicit_ =
-        IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>();
+        IRSystem::findSystem(IRSystem::REBUILD_GRID_VOXELS_IMPLICIT);
     g_systems.squashStretch_ = IRSystem::createSystem<IRSystem::VOXEL_SQUASH_STRETCH>();
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();

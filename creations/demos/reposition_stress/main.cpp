@@ -51,13 +51,10 @@
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/render/systems/system_lod_update.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
@@ -291,16 +288,15 @@ void readArgs() {
 }
 
 void initSystems() {
-    std::list<IRSystem::SystemId> update = {
-        IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-    };
+    std::list<IRSystem::SystemId> update = IRPrefab::Pipeline::voxelUpdate();
 
     if (g_drive == Drive::COLUMN) {
         // Dense-column write: the reposition every set gets, with zero
         // per-entity lookups. Isolates the pool/flush half of the pipeline
         // from the id-lookup half the LOOKUP arm adds.
-        update.push_back(
+        IRSystem::insertBefore(
+            update,
+            IRSystem::UPDATE_VOXEL_SET_CHILDREN,
             IRSystem::createSystem<C_LocalTransform, C_VoxelSetNew>(
                 "reposition_stress_column",
                 [](IREntity::EntityId entity, C_LocalTransform &xform, C_VoxelSetNew &) {
@@ -314,7 +310,9 @@ void initSystems() {
     // over C_VoxelPool ticks exactly once per frame — the home for the
     // once-per-tick driver walks and the horizon counter.
     if (g_drive == Drive::LOOKUP) {
-        update.push_back(
+        IRSystem::insertBefore(
+            update,
+            IRSystem::UPDATE_VOXEL_SET_CHILDREN,
             IRSystem::createSystem<C_VoxelPool>("reposition_stress_lookup", [](C_VoxelPool &) {
                 // The reporting shape: resolve each set by stored EntityId and
                 // write its transform through getComponent. One walk per tick
@@ -344,7 +342,9 @@ void initSystems() {
         // fix — would make it a duplicate of `--drive=column` and delete the
         // only arm that mirrors the report. Do not "fix" it; the arm is the
         // fixture. Every other reposition site in this demo follows the rule.
-        update.push_back(
+        IRSystem::insertBefore(
+            update,
+            IRSystem::UPDATE_VOXEL_SET_CHILDREN,
             IRSystem::createSystemDynamic(
                 "reposition_stress_node",
                 IREntity::getArchetype<C_LocalTransform, C_VoxelSetNew>(),
@@ -361,7 +361,9 @@ void initSystems() {
     }
 
     if (g_churn) {
-        update.push_back(
+        IRSystem::insertBefore(
+            update,
+            IRSystem::UPDATE_VOXEL_SET_CHILDREN,
             IRSystem::createSystem<C_VoxelPool>("reposition_stress_churn", [](C_VoxelPool &) {
                 // Retire last tick's transients, then spawn this tick's. The
                 // destroys drive swap-remove bookkeeping
@@ -392,10 +394,6 @@ void initSystems() {
             })
         );
     }
-
-    update.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>());
-    update.push_back(IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>());
-    update.push_back(IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>());
 
     // Horizon counter runs LAST in UPDATE so a tick is only counted once every
     // system above has run against this tick's state.

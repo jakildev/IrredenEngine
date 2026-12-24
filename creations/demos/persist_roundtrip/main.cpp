@@ -33,6 +33,7 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/ir_constants.hpp>
 
@@ -53,10 +54,7 @@
 #include <irreden/voxel/voxel_set_serialize.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/render/systems/system_lod_update.hpp>
 #include <irreden/voxel/systems/system_seed_staged_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
@@ -231,15 +229,16 @@ int main(int argc, char **argv) {
 // the UPDATE pipeline. SEED_STAGED_VOXELS leads UPDATE so a freshly-loaded
 // staged set attaches to the pool before UPDATE_VOXEL_SET_CHILDREN uploads it.
 void setupSystemsOnce() {
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {
-            IRSystem::createSystem<IRSystem::SEED_STAGED_VOXELS>(),
-            IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-        }
+    std::list<IRSystem::SystemId> updatePipeline = {
+        IRSystem::createSystem<IRSystem::SEED_STAGED_VOXELS>(),
+    };
+    updatePipeline.splice(
+        updatePipeline.end(),
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {IRSystem::REBUILD_GRID_VOXELS, IRSystem::REBUILD_GRID_VOXELS_IMPLICIT}}
+        )
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.splice(
