@@ -1527,8 +1527,11 @@ TEST_P(CollisionCadenceClassTest, RestingListenerDeclaredStaticAfterTheIndexBuil
     ASSERT_TRUE(eventOf(listener).touching_);
     ASSERT_TRUE(eventOf(floor).touching_);
 
+    world.tickToFarDue();
+    world.tick(3);
     IREntity::getComponent<C_ChangeListenerAfterColliderBuild>(trigger).armed_ = true;
     world.tick();
+    EXPECT_EQ(eventOf(listener).tick_, world.buffer().tick_);
     EXPECT_TRUE(eventOf(listener).stayed_);
     EXPECT_TRUE(eventOf(floor).stayed_);
     world.tick();
@@ -1575,7 +1578,10 @@ TEST_P(CollisionCadenceClassTest, RestingListenerFallsAsleepAfterTheIndexBuild) 
 
 TEST_P(CollisionCadenceClassTest, FirstSeenListenerWithoutAnIndexBuildGetsItsEvent) {
     World world(kFarCadence, GetParam(), false);
+    world.tickToFarDue();
+    world.tick(3);
     const EntityId listener = makeUnclassedMover(vec3(16.0f, 16.0f, 16.0f));
+    IREntity::setComponent(listener, C_CadenceClass<1>{});
     const EntityId wall = IREntity::createEntity(
         C_LocalTransform{vec3(17.0f, 16.0f, 16.0f)},
         C_ColliderIso3DAABB{vec3(0.5f)},
