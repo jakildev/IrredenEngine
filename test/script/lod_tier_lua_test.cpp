@@ -11,7 +11,6 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
-#include <irreden/common/components/component_selected.hpp>
 #include <irreden/render/components/component_lod_tier_override.hpp>
 #include <irreden/render/components/component_lod_tier_override_lua.hpp>
 #include <irreden/render/lod_tier_snapshot.hpp>
@@ -48,6 +47,8 @@ using IRMath::Color;
 using IRMath::ivec3;
 using IRMath::vec2;
 using IRRender::LodLevel;
+
+struct C_LodTierSecondArchetype {};
 
 // LuaScript first so its sol::state outlives the managers.
 class LodTierLua : public testing::Test {
@@ -354,7 +355,7 @@ TEST_F(LodTierLua, WarmCaptureAllocatesNothing) {
     for (int i = 0; i < kPinsPerArchetype; ++i) {
         pinned.push_back(IREntity::createEntity(C_LodTierOverride{LodLevel::LOD_0}));
         pinned.push_back(
-            IREntity::createEntity(C_LodTierOverride{LodLevel::LOD_1}, IRComponents::C_Selected{})
+            IREntity::createEntity(C_LodTierOverride{LodLevel::LOD_1}, C_LodTierSecondArchetype{})
         );
     }
     const IREntity::EntityId free = IREntity::createEntity();
