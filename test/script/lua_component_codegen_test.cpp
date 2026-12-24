@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_codegen_run.hpp"
 #include "common/scoped_temp_dir.hpp"
 
 #include <irreden/ir_entity.hpp>
@@ -29,23 +30,12 @@
 #include "lua_component_codegen_second_tu.hpp"
 
 #include <cstdint>
-#include <memory>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
-
-// MSVC names the POSIX pipe-spawn helpers with a leading underscore.
-#ifdef _WIN32
-#define ir_popen _popen
-#define ir_pclose _pclose
-#else
-#define ir_popen popen
-#define ir_pclose pclose
-#endif
 
 namespace {
 
@@ -64,35 +54,8 @@ class LuaComponentCodegenTest : public testing::Test {
     IREntity::EntityManager m_entity_manager;
 };
 
-struct CodegenRunResult {
-    int status_;
-    std::string output_;
-    std::filesystem::path outputPath_;
-    std::unique_ptr<IRTest::ScopedTempDir> dir_;
-};
-
-CodegenRunResult runCodegenSource(const std::string &stem, const std::string &source) {
-    auto dir = std::make_unique<IRTest::ScopedTempDir>("lua-codegen");
-    const std::filesystem::path sourcePath = *dir / (stem + ".lua");
-    const std::filesystem::path outputPath = *dir / (stem + ".hpp");
-    {
-        std::ofstream sourceFile{sourcePath};
-        sourceFile << source;
-    }
-    const std::string command = std::string{IR_LUA_CODEGEN_BINARY} + " --out " +
-                                outputPath.string() + " " + sourcePath.string() + " 2>&1";
-    FILE *pipe = ir_popen(command.c_str(), "r");
-    if (pipe == nullptr) {
-        return {-1, "failed to spawn ir_lua_codegen", outputPath, std::move(dir)};
-    }
-    std::string output;
-    char buffer[256];
-    while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
-        output += buffer;
-    }
-    const int status = ir_pclose(pipe);
-    return {status, output, outputPath, std::move(dir)};
-}
+using IRTest::CodegenRunResult;
+using IRTest::runCodegenSource;
 
 // ---- Type inference (compile-time + default value checks) ------------------
 

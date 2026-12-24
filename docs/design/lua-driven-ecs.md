@@ -771,8 +771,9 @@ actually exists rather than speculatively.
 
 ### G3 — CODEGEN control-flow for iterative kernels → engine-primitive (solvers stay C++)
 
-CODEGEN allows exactly one canonical counted loop — `for i = 0, arch.length - 1
-do ... end` — and forbids `while` / `repeat` / `break` / generic-`for`
+CODEGEN allows one canonical row loop — `for i = 0, arch.length - 1 do ... end` —
+and, inside it, counted loops with a static bound and `break`. It forbids
+`while` / `repeat` / generic-`for`
 (`engine/script/CLAUDE.md` §"CODEGEN system bodies"). Dijkstra / A*-class
 frontier loops and incremental field propagation cannot lower. These are
 cross-entity stateful solvers — the architectural boundary the ruling draws.
@@ -784,17 +785,14 @@ cross-entity state the engine should own. Instead the graph-search / field
 solvers stay **C++ engine primitives Lua composes** — `Nav.findPath(start,
 goal) -> path`, `propagateField(...)` — mirroring the G2 spatial-index decision.
 
-An *optional, narrow* CODEGEN extension is compatible with the boundary: a
-**bounded** counted loop with `break` (e.g. `for k = 0, maxIter - 1 do ... if
-done then break end end`) is still statically bounded and CODEGEN-safe. It is
-worth landing only if a real **bounded per-entity** iterative kernel (a fixed
-relaxation step, not open-ended graph search) appears — filed separately, not
-blocking, and explicitly *not* a license for unbounded `while`.
+A **bounded** counted loop with `break` is compatible with the boundary: `for k
+= 0, math.min(n - 1, 15) do ... if done then break end end` proves its trip
+count from literals, capped at 1024. It serves a **bounded per-entity** kernel
+(a fixed relaxation step, not open-ended graph search) and is explicitly *not* a
+license for unbounded `while`.
 
 - **Actionable as (engine task):** a pathfinder / flow-field primitive surface
   (C++ core + Lua binding returning a batched result) when a consumer needs it.
-  Optional secondary task: a bounded-`break` counted-loop CODEGEN extension,
-  gated on a concrete bounded-iteration kernel.
 
 ### G4 — structural change in a Lua tick → Lua-expresses (deferred-command shim)
 
@@ -861,7 +859,7 @@ for.
 | G1b | per-entity variable-length list | **Engine/bounded** | bounded inline-array field (`"float[K]"`); unbounded out of scope |
 | G2  | spatial index / neighbour query | **Engine-primitive** (decided) | spatial-index impl (blocked on #1354 doc); field-grid sibling later |
 | G2′ | Lua `beginTick`/`endTick` shared accumulator | **Deferred** | covered by engine primitives; not exposed |
-| G3  | graph-search / iterative control-flow | **Engine-primitive** | pathfinder/field primitive; optional bounded-`break` CODEGEN ext |
+| G3  | graph-search / iterative control-flow | **Engine-primitive** | pathfinder/field primitive; bounded nested `for` + `break` in CODEGEN |
 | G4  | structural change mid-tick | **Lua-expresses** | bind deferred ECS ops to Lua + CODEGEN lowering |
 
 These follow-ups are filed as engine tasks from this doc once the human
