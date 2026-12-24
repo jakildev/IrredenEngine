@@ -24,9 +24,9 @@
 #     nothing
 #   - a clang-format whose version differs from requirements-dev.txt is
 #     refused before anything is formatted or written, even when nothing
-#     changed, and the CLANG_FORMAT_BIN environment override outranks the -D
-#     path in both directions; a formatter other than CI's disagrees with the
-#     gate while looking green
+#     changed. The CLANG_FORMAT_BIN environment override, then the developer
+#     virtual environment under $HOME, outrank the -D path in both directions;
+#     a formatter other than CI's disagrees with the gate while looking green
 #
 # The version arms drive stub binaries against a fixture-local pin, so they
 # need only CMake and Git and run on every host. The arms that check real
@@ -62,6 +62,13 @@ source "$(dirname "$0")/lib_clang_format_pin.sh"
 
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
+
+# The checker looks for a virtual environment under $HOME, so every arm runs
+# with a home that has none unless the arm installs a stub there. Only the
+# search for a real formatter uses the caller's.
+REAL_HOME="${HOME:-}"
+export HOME="$TMPROOT/home"
+mkdir -p "$HOME"
 
 # A misformatted line, distinctive enough to grep for before and after.
 BAD_B='int  b( int x ){return x   +2;}'
@@ -201,11 +208,85 @@ case "$(uname -s)" in
             "the diagnostic names the override as the source"
         assert_never_ran "$RIGHT_LOG" "the -D formatter is not a fallback"
         assert_never_ran "$WRONG_LOG" "the refused override never formats"
+
+        VENV_LOG="$STUBS/venv.log"
+        # install_venv_stub <home> <version>
+        install_venv_stub() {
+            mkdir -p "$1/.venvs/irreden-dev/bin"
+            make_stub "$1/.venvs/irreden-dev/bin/clang-format" "$2" "$VENV_LOG"
+        }
+        GOOD_HOME="$TMPROOT/home good"
+        install_venv_stub "$GOOD_HOME" "$FIXTURE_PIN_VERSION"
+        STALE_HOME="$TMPROOT/home stale"
+        install_venv_stub "$STALE_HOME" "$WRONG_VERSION"
+
+        echo " T0e: the virtual environment's formatter outranks a wrong -D path"
+        REPO="$TMPROOT/t0e"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$WRONG_LOG" "$VENV_LOG"
+        OUT=$(HOME="$GOOD_HOME" run_stub_shim "$REPO" "" "$WRONG")
+        assert_eq "$?" "0" "passes with no override and a mismatching -D path"
+        assert_contains "$OUT" "$GOOD_HOME/.venvs/irreden-dev/bin/clang-format" \
+            "names the virtual environment's formatter"
+        assert_contains "$(cat "$VENV_LOG" 2>/dev/null)" "plain.hpp" \
+            "the virtual environment's formatter is the one that formats"
+        assert_never_ran "$WRONG_LOG" "the -D formatter is not used"
+
+        echo " T0f: a stale virtual environment fails rather than falling back"
+        REPO="$TMPROOT/t0f"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$WRONG_LOG" "$VENV_LOG"
+        OUT=$(HOME="$STALE_HOME" run_stub_shim "$REPO" "" "$RIGHT")
+        assert_failed "$?" "a mismatching virtual environment fails over a matching -D path"
+        assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" \
+            "(developer virtual environment)" \
+            "the diagnostic names the virtual environment as the source"
+        assert_never_ran "$RIGHT_LOG" "the -D formatter is not a fallback"
+        assert_never_ran "$VENV_LOG" "the refused formatter never formats"
+
+        echo " T0g: the environment override outranks the virtual environment"
+        REPO="$TMPROOT/t0g"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$WRONG_LOG" "$VENV_LOG"
+        OUT=$(HOME="$STALE_HOME" run_stub_shim "$REPO" "$RIGHT" "$WRONG")
+        assert_eq "$?" "0" "a matching override passes over a stale virtual environment"
+        assert_contains "$(cat "$RIGHT_LOG" 2>/dev/null)" "plain.hpp" \
+            "the override's formatter is the one that formats"
+        OUT=$(HOME="$GOOD_HOME" run_stub_shim "$REPO" "$WRONG" "$RIGHT")
+        assert_failed "$?" "a wrong override is not masked by a matching virtual environment"
+        assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" \
+            "CLANG_FORMAT_BIN is set and outranks that install; unset it." \
+            "the remedy says the override has to go"
+        assert_never_ran "$VENV_LOG" "the virtual environment's formatter never formats"
+
+        echo " T0h: with no virtual environment the -D path is used"
+        REPO="$TMPROOT/t0h"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG"
+        OUT=$(run_stub_shim "$REPO" "" "$RIGHT")
+        assert_eq "$?" "0" "a matching -D path passes"
+        assert_contains "$(cat "$RIGHT_LOG" 2>/dev/null)" "plain.hpp" \
+            "the -D formatter is the one that formats"
+
+        echo " T0i: no formatter anywhere names the one command that installs it"
+        REPO="$TMPROOT/t0i"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        OUT=$(run_stub_shim "$REPO" "" "clang-format-NOTFOUND")
+        assert_failed "$?" "exits non-zero"
+        assert_contains "$OUT" "clang-format not found" "says what is missing"
+        INSTALL=$(printf '%s\n' "$OUT" | grep -F 'python3 -m venv')
+        assert_contains "$INSTALL" \
+            'python3 -m venv "$HOME/.venvs/irreden-dev" && "$HOME/.venvs/irreden-dev/bin/python" -m pip install -r "' \
+            "one line creates the virtual environment and installs into it"
+        assert_contains "$INSTALL" 'requirements-dev.txt"' "from the pin file"
+        assert_absent "$OUT" "CLANG_FORMAT_BIN" "and no override is asked for"
+        assert_eq "$(git -C "$REPO" status --porcelain)" \
+            " M engine/include/irreden/plain.hpp" "the tree is left as it was"
         ;;
 esac
 
 echo ""
-if ! resolve_pinned_clang_format "$SCRIPT_DIR"; then
+if ! HOME="$REAL_HOME" resolve_pinned_clang_format "$SCRIPT_DIR"; then
     echo "SKIP: T1-T4 need the pinned clang-format — $CF_SKIP_REASON" >&2
     summarize "changed-lines clang-format standalone entry point"
     exit

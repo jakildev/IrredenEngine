@@ -51,12 +51,12 @@ _LINTER_BODY = '#!/usr/bin/env python3\n_SCAN_ROOT = "scripts/"\n'
 def _committed_tracked():
     """Tracked paths for the real-tree case, via the module's manifest seam.
 
-    `fleet-positive-control` stages with `git archive`, so the stage has no
-    .git and `git ls-files` cannot answer there. A control exports
-    FLEET_TEST_SUBJECTS_MANIFEST pinned to the control commit; unpinned, this
-    reads the checkout's own index. Never a silent fallback between the two —
-    borrowing the caller's index would describe a different tree than the one
-    staged, and the control would calibrate against the wrong thing.
+    A tree unpacked by hand from `git archive` has no .git, so `git ls-files`
+    cannot answer there and the caller exports FLEET_TEST_SUBJECTS_MANIFEST
+    pinned to that tree's commit. Unpinned, this reads the checkout's own
+    index, which a `fleet-positive-control` stage has. Never a silent fallback
+    between the two — borrowing the caller's index would describe a different
+    tree than the one under test.
     """
     manifest = os.environ.get(fts._MANIFEST_ENV)
     if manifest:

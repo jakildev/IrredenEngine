@@ -76,11 +76,11 @@ if args[:2] == ["issue", "view"]:
     n = args[2] if len(args) > 2 else ""
     bodies = {
         "780": '{"title":"fleet: gate landed after queuing","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:needs-plan"}],"comments":[]}',
-        "781": '{"title":"fleet: plan bounced after queuing","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:plan-review"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
-        "782": '{"title":"fleet: gate landed on a claimed issue","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:plan-review"},{"name":"fleet:claim-mac-pool-3"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
-        "783": '{"title":"fleet: reviewer cleared the gate first","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
-        "784": '{"title":"fleet: another host retracted first","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:plan-review"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
-        "785": '{"title":"fleet: ordinary approved task","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
+        "781": '{"title":"fleet: plan bounced after queuing","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:plan-review"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
+        "782": '{"title":"fleet: gate landed on a claimed issue","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:plan-review"},{"name":"fleet:claim-mac-pool-3"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
+        "783": '{"title":"fleet: reviewer cleared the gate first","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:queued"},{"name":"fleet:opus"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
+        "784": '{"title":"fleet: another host retracted first","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:plan-review"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
+        "785": '{"title":"fleet: ordinary approved task","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[],"comments":[]}'))
 elif args[:2] == ["issue", "edit"]:

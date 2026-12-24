@@ -46,8 +46,32 @@ while [[ $# -gt 0 ]]; do
 done
 
 raw=$(gh issue list --repo "$REPO" --label "fleet:queued" --state open \
-    --json number,title,labels,body --limit 200 2>/dev/null) || {
+    --json number,title,labels,body,author --limit 200 2>/dev/null) || {
     echo "fleet-queue-list: failed to query GitHub issues" >&2
+    exit 1
+}
+
+# An outside account's issue is in no queue, whatever labels it carries: its
+# author can rewrite it after the label lands.
+raw=$(printf '%s' "$raw" | FLEET_LIB_DIR="$FLEET_LIB_DIR" PYTHONIOENCODING=utf-8 python3 -c '
+import json, os, sys
+sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_github, fleet_trust
+slug = sys.argv[1]
+text = sys.stdin.buffer.read().decode("utf-8")
+rows = json.loads(text)
+unvouched = fleet_trust.unvouched_rows(
+    rows, slug, fleet_github.rest_reader(slug),
+    "issues?labels=fleet:queued&state=open&per_page=100")
+for verdict, why in ((False, "from outside accounts"), (None, "author could not be read")):
+    numbers = " ".join("#%d" % n for n in sorted(unvouched) if unvouched[n] is verdict)
+    if numbers:
+        print("fleet-queue-list: not listed, %s: %s" % (why, numbers), file=sys.stderr)
+if unvouched:
+    text = json.dumps([row for row in rows if row["number"] not in unvouched])
+print(text)
+' "$REPO" | tr -d '\r') || {
+    echo "fleet-queue-list: could not read the issue list" >&2
     exit 1
 }
 

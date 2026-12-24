@@ -8,36 +8,45 @@ Humans start it with `ir-launcher` ([`docs/agents/BUILD.md`](../../docs/agents/B
 ## Validators
 
 ```bash
-luajit creations/launcher/test/project_browser.lua   # luajit: build/_deps/luajit_src-src/src/luajit
-luajit creations/launcher/test/catalog_scroll.lua
-luajit creations/launcher/test/launch_descriptor.lua
+fleet-luajit creations/launcher/test/project_browser.lua
+fleet-luajit creations/launcher/test/catalog_scroll.lua
+fleet-luajit creations/launcher/test/text_scale_layout.lua
+fleet-luajit creations/launcher/test/launch_descriptor.lua
+fleet-luajit creations/launcher/test/update_status.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
-python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> \
+python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout-check \
     --catalog-root creations/launcher/test/fixture_root
-python3 scripts/gui-verify.py IRLauncher -- --gui-session multi_root
+python3 scripts/gui-verify.py IRLauncher -- --gui-session multi_root --gui-layout-check
 python3 scripts/render-verify.py --target IRLauncher
 bash scripts/fleet/tests/run_all.sh --only ir_launcher
 ```
 
 Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
-`settings_roundtrip`, `asset_preview`, `thumbnail_chain`, and
-`dockspace_roundtrip` (`main_lua.cpp` shot tables) take the fixture
+`settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`, and
+`dockspace_roundtrip` (`session_shots.hpp`) take the fixture
 `--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
 on PATH first, or an `ir-run` that knows `--result-file`.
+
+`--config-preset test/presets/text_scale_1.lua` (or `_2`) pins the text scale,
+which otherwise follows the display; a layout change passes every session at both.
 
 ## Layout
 
 - `main_lua.cpp` — pipelines, the tool root (`IR_LAUNCHER_ROOT`, set before
   any script), the launcher-local `IRLauncher` table (`selectRoot`,
-  `spawnBaseTool`), the session shot tables.
+  `spawnBaseTool`), the session assertions.
 - `main.lua` — the app: catalog, Build / Package / Run / editor flows, keyboard,
   systems.
+- `session_shots.hpp` — the session shot tables; `session_targets.hpp` — their
+  click targets: a control's name, resolved to its live position when the
+  pointer moves.
 - `scripts/launcher_layout.lua` — the dock tree's leaf-relative widget geometry.
-  The session shot tables click at these numbers; move both together.
 - `scripts/catalog_view.lua`, `details.lua`, `log_panel.lua`, `settings.lua`,
   `assets.lua` — one zone each; `scripts/widget_list.lua` is the shared
   destroy-and-empty helper for a zone's widget ids.
+- `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
+  names, or `--update-failed` without one, into the header row.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
@@ -64,3 +73,12 @@ on PATH first, or an `ir-run` that knows `--result-file`.
 - **One configured root renders the v1 tree and header.** The root tier and
   the picker appear at two roots, so v1 sessions and the reference never
   see them.
+- **Text scales with the display; the dock tree does not.** A length that holds
+  text is a measured extent plus padding, and a caption goes through `L.fit` /
+  `L.fitTail` / `L.pick`. Measure a `SMALL` caption with no spec: it draws at
+  the body size, but `IRText.measure` reads `SMALL` as the lattice glyphs.
+- **The first layout is provisional.** Native extents exist only after the first
+  RENDER, so `reflow` lays every zone out again when `L.refreshMetrics()` reports
+  a change. State that must survive a relayout lives on the zone, not a widget.
+- **A session clicks what `WidgetList.mark` names.** A new clickable control a
+  session needs is marked where it is built; never click a position.

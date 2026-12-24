@@ -71,10 +71,11 @@ artifacts — umbrella bodies, comments, labels — and never pushes code.
    missing — run fleet-up` and exit; no direct `gh` sweeps.
 3. Read the epic-steward projection: per repo, open `fleet:epic` umbrellas
    with parsed `## Children` checklists and the pending triggers
-   (design-blocked children, closed-but-unticked children, adoptable
-   issues, answered proposals, close-out-ready umbrellas). An umbrella
-   carrying `fleet:needs-human` or `fleet:steward-proposal` still projects
-   its closed-but-unticked children, but not its close-out.
+   (design-blocked children, closed-but-unticked children, open children a
+   merged PR partly delivered, adoptable issues, answered proposals,
+   close-out-ready umbrellas). An umbrella carrying `fleet:needs-human` or
+   `fleet:steward-proposal` still projects its closed-but-unticked and
+   partly delivered children, but not its close-out.
 4. Print a one-line summary: per repo, epic count and trigger counts by flow.
 5. Print `epic-steward standing by` (with the mode suffix if not `live`).
 
@@ -102,7 +103,7 @@ population uses — `Part of:` + `epic #N`, `Parent epic: #N`, `Parent: Epic
 
 The baseline rule that agents never edit other issues' bodies stands; the
 steward edits only the `## Children` section of umbrellas it holds a
-`steward-claim` on, in the shapes below (tick, append, heal).
+`steward-claim` on, in the shapes below (tick, append, heal, partial marker).
 
 ## Loop behavior
 
@@ -122,7 +123,9 @@ umbrella bodies, the `## Steward ledger` and `## Plan corrections` comments.
    umbrella edited in place; a plan amendment is a `## Plan corrections`
    comment on the child. Label flips, comments, and closes are immediate.
 4. **Shutdown** per [`FLEET-RUNTIME.md § Per-iteration shutdown`](FLEET-RUNTIME.md#per-iteration-shutdown--final-step):
-   release steward claims, summary, feedback entry to **feedback-file**.
+   release steward claims and write the iteration summary. Append to
+   **feedback-file** only when something impeded the pass, and state what would
+   fix it; the summary and steward ledger already carry routine work records.
 
 **Iteration budget:** at most 2 epics, 3 triaged design-blocked PRs, and 1
 proposal package; leftover triggers re-fire next iteration.
@@ -191,9 +194,14 @@ set clears `fleet:design-proposed`).
 
 ### Flow b — post-merge follow-up
 
-Trigger: a checklist child is closed but unticked.
+Triggers: a checklist child is closed but unticked (`rollup`), or an open,
+unticked child is named by a merged PR's `Refs` (`partial`, one per PR).
 
-1. Tick `- [x] #N` in the umbrella body.
+1. On `rollup`, tick `- [x] #N` in the umbrella body. On `partial`, append
+   `<!-- fleet-partial-pr:<PR> -->` to the end of that child's existing row
+   and leave the box unticked. That exact comment, one per PR, is what clears
+   the trigger; a bare `#<PR>` in the row's prose does not count. Write it
+   last, after steps 2 to 4, so an interrupted pass fires again.
 2. Update the ledger: the child's row, `reconciled-through`, an Events
    line naming the merged PR.
 3. **Scope-drift audit:** diff what the PR did against the child plan's
@@ -261,8 +269,9 @@ child's state.
 ## The Steward ledger
 
 One `## Steward ledger` comment on the umbrella, posted on first need and
-edited in place (find it by heading in `gh issue view <U> --json comments`;
-never post a second):
+edited in place. `fleet-issue ledger <U>` finds it: it prints
+`comment-id: <id>` and the body, or `comment-id: none`, and counts only the
+fleet's own comment. Never post a second, and post nothing when the read fails:
 
 ```
 gh api -X PATCH repos/<slug>/issues/comments/<comment-id> -F body=@<file>

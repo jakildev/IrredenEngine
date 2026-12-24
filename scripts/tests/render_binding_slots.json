@@ -38,12 +38,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_bake_sun_shadow_map_body.glsl",
     "name": "SunShadowDepthMap",
     "constant": "kBufferIndex_SunShadowDepthMap"
   },
@@ -134,12 +128,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_compute_sun_shadow_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_compute_sun_shadow_body.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
   },
@@ -176,12 +164,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
   },
@@ -190,12 +172,6 @@
     "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
     "name": "PerAxisCellIndirect",
     "constant": "kBufferIndex_PerAxisCellIndirect"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_fog_overflow_faces.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",
@@ -206,12 +182,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_fog_to_trixel_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_fog_to_trixel_body.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
   },
@@ -220,12 +190,6 @@
     "path": "engine/render/src/shaders/c_fog_to_trixel_body.glsl",
     "name": "PerAxisCellIndirect",
     "constant": "kBufferIndex_PerAxisCellIndirect"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",
@@ -238,12 +202,6 @@
     "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
     "name": "OverflowLightingScratch",
     "constant": "kBufferIndex_OverflowLightingScratch"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",
@@ -332,12 +290,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_per_axis_overflow_sort.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_per_axis_overflow_sort.glsl",
     "name": "OverflowSortArgs",
     "constant": "kBufferIndex_IndirectDispatchParams"
   },
@@ -404,12 +356,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_resolve_per_axis_screen_depth.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_resolve_per_axis_screen_depth.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
   },
@@ -430,12 +376,6 @@
     "path": "engine/render/src/shaders/c_resolve_world_placed_depth.glsl",
     "name": "DetachedShadowFrame",
     "constant": "kBufferIndex_RevoxelizeDetachedParams"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_resolve_world_placed_depth.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",
@@ -644,12 +584,6 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_1_body.glsl",
     "name": "IndirectDispatchParams",
     "constant": "kBufferIndex_IndirectDispatchParams"
   },
@@ -682,12 +616,6 @@
     "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
     "name": "EntityIdBuffer",
     "constant": "kBufferIndex_VoxelEntityIds"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_voxel_to_trixel_stage_2_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",
@@ -736,12 +664,6 @@
     "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
     "name": "FogObserverData",
     "constant": "kBufferIndex_FogObservers"
-  },
-  {
-    "backend": "glsl",
-    "path": "engine/render/src/shaders/c_voxel_visibility_compact_body.glsl",
-    "name": "FrameDataVoxelToTrixel",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",
@@ -844,6 +766,12 @@
     "path": "engine/render/src/shaders/ir_fog_shadow_caster.glsl",
     "name": "FogShadowObserverData",
     "constant": "kBufferIndex_FogObservers"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/ir_frame_data_voxel_to_trixel.glsl",
+    "name": "FrameDataVoxelToTrixel",
+    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
   },
   {
     "backend": "glsl",

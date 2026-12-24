@@ -32,10 +32,10 @@ Two jobs, both keyed on one predicate (`is_refusal`, REFUSAL_RE):
   labels, createdAt, updatedAt; pr adds headRefName, headRefOid, baseRefName,
   isDraft, mergedAt, and `pr view` adds mergeable. `comments` is modeled only
   as the sole field of a view with `--jq`, on an item with at most 100
-  comments, for an audited census program that reads nothing but `.body`
-  (COMMENTS_CENSUS_RE): REST cannot supply gh's minimization, reaction, edit
-  and viewer keys, and no value probe can prove an arbitrary program
-  ignores them.
+  comments, for an audited census program that reads nothing but `.body` and
+  `.authorAssociation` (COMMENTS_CENSUS_RE): REST cannot supply gh's
+  minimization, reaction, edit and viewer keys, and no value probe can prove
+  an arbitrary program ignores them.
   `author` is not modeled: gh's author object carries a `name` REST cannot
   supply.
 
@@ -120,18 +120,22 @@ PR_VIEW_ONLY_FIELDS = {
     "mergeable": '(if .mergeable == true then "MERGEABLE" '
                  'elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end)',
 }
-# The census shapes the fleet runs over `--json comments` (fleet-claim's
-# `## Plan` count, the merger's last-verdict read): filter on `.body` alone,
-# then print a count or the last match's body. Each reads only `.body`, so the
-# projection carries only `.body`. The `test` pattern is one string literal
-# without `\(` interpolation.
+# The census shape that the fleet runs over `--json comments` is fleet-claim's
+# `## Plan` count: filter on `.body` and on who wrote the comment, then print
+# the count. The projection carries the two fields it reads. The `test` pattern
+# is one string literal without `\(` interpolation.
 _JQ_STRING = r'"(?:[^"\\]|\\[^(])*"'
+_BODY_TEST = r"\.body\s*\|\s*test\(\s*" + _JQ_STRING + r"\s*\)"
 COMMENTS_CENSUS_RE = re.compile(
-    r"\[\s*\.comments\[\]\s*\|\s*select\(\s*\.body\s*\|\s*test\(\s*"
-    + _JQ_STRING
-    + r"\s*\)\s*\)\s*\]\s*\|\s*(?:length|last\s*\|\s*\.body)"
+    r"\[\s*\.comments\[\]\s*\|\s*"
+    r'(?:select\(\s*\.authorAssociation\s*\|\s*'
+    r'IN\("[A-Z_]+"(?:,\s*"[A-Z_]+")*\)\s*\)\s*\|\s*)?'
+    r"select\(\s*(?:" + _BODY_TEST
+    + r'|\.authorAssociation == "[A-Z_]+" and \(\s*' + _BODY_TEST + r"\s*\))\s*\)"
+    r"\s*\]\s*\|\s*length"
 )
-_COMMENTS = '{comments: map({body: (.body // "")})}'
+_COMMENTS = ('{comments: map({body: (.body // ""), '
+             'authorAssociation: .author_association})}')
 
 _SHORT_FLAGS = {
     "-R": "--repo", "-q": "--jq", "-L": "--limit", "-s": "--state",

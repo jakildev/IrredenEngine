@@ -2,8 +2,8 @@
 
 The sonnet lane's slice stamps each candidate PR with `review_class` from
 its cached changed-file list: "opus" when a path is under a core-area
-directory or is a public `ir_*.hpp`, "sonnet" otherwise, and no stamp on a
-detail-cache miss (the router keeps the lane's class). fleet_runtime.route
+directory or is a public `ir_*.hpp`, "sonnet" otherwise, and "opus" on a
+detail-cache miss. fleet_runtime.route
 reads the stamp, so a core PR gets one opus-class review that is final
 instead of a sonnet pass plus an opus recheck of the same surface.
 
@@ -73,7 +73,8 @@ class SliceStampsReviewClass(unittest.TestCase):
             by_number = {pr["number"]: pr for pr in out["candidate_prs"]}
             self.assertEqual(by_number[11]["review_class"], "opus")
             self.assertEqual(by_number[12]["review_class"], "sonnet")
-            self.assertNotIn("review_class", by_number[13], "a cache miss leaves no stamp")
+            self.assertEqual(by_number[13]["review_class"], "opus",
+                             "a cache miss cannot silently run at sonnet class")
 
     def test_opus_lane_slice_is_untouched(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(_mod, "PRS_DIR", Path(tmp)):

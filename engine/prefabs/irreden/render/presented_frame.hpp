@@ -7,8 +7,9 @@
 // `FRAMEBUFFER_GLITCH`, then `FRAMEBUFFER_POST_EFFECTS`. Each draws an output
 // image, the composite's twin, only on a tick it is enabled, and each reads
 // the image presented before it. The last one that drew owns the presented
-// image; `FRAMEBUFFER_TO_SCREEN` places it on screen and the recorder reads
-// it, so a clip carries what the screen showed.
+// image; `FRAMEBUFFER_TO_SCREEN` places it on screen. The recorder reads the
+// same image from `IRRender::presentedMainColorOrNull()`, which each pass
+// publishes as it draws, so a clip carries what the screen showed.
 
 #include <irreden/render/glitch.hpp>
 #include <irreden/render/post_effects.hpp>

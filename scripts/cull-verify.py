@@ -458,10 +458,13 @@ def main(argv: list[str] | None = None) -> int:
     exe = verify_common.find_exe(build_dir, TARGET, DEMO_NAME)
     shots_dir = exe.parent / SCREENSHOT_SUBDIR
 
-    run_cmd = [
-        "fleet-run", "--timeout", str(args.timeout), TARGET,
+    run_cmd = ["fleet-run"]
+    if args.build_dir:
+        run_cmd.extend(["--build-dir", str(build_dir.resolve())])
+    run_cmd.extend([
+        "--timeout", str(args.timeout), TARGET,
         "--cull-validate", "--auto-screenshot", str(args.warmup),
-    ]
+    ])
     # run_pass clears shots_dir itself and streams the demo's output instead of
     # swallowing it — the freeze guard below reads that output, so it has to
     # reach us whether or not the run exits clean.

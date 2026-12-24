@@ -16,6 +16,17 @@ target_compile_definitions(IRLauncher PRIVATE
     IR_LAUNCHER_PRESET="${IR_LAUNCHER_PRESET}"
 )
 
+# GLFW names the app menu from the main bundle's CFBundleName. The installed
+# copy runs outside any bundle, so the executable carries its own. It sets no
+# CFBundleIdentifier: the Dock app owns that identity.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(IR_LAUNCHER_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist)
+    target_link_options(IRLauncher PRIVATE
+        "LINKER:-sectcreate,__TEXT,__info_plist,${IR_LAUNCHER_PLIST}"
+    )
+    set_property(TARGET IRLauncher APPEND PROPERTY LINK_DEPENDS ${IR_LAUNCHER_PLIST})
+endif()
+
 irreden_bundle_assets(IRLauncher SCRIPTS
     main.lua
     config.lua
@@ -29,5 +40,7 @@ irreden_bundle_assets(IRLauncher SCRIPTS
     scripts/settings.lua
     scripts/assets.lua
     scripts/widget_list.lua
+    scripts/update_status.lua
+    EXTRA_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/test/presets test/presets
 )
 irreden_args_descriptor(IRLauncher)

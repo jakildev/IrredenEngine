@@ -1,0 +1,966 @@
+#!/usr/bin/env python3
+"""Run authorized engine performance captures during idle macOS windows."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+ENGINE_ROOT = SCRIPT_DIR.parents[1]
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
+from fleet_perf_capture import (  # noqa: E402
+    LABEL,
+    CaptureRequest,
+    RequestError,
+    acquisition_layer,
+    atomic_json,
+    authorize_revision,
+    fetch_reachable_commit,
+    idle_ready,
+    live_dispatches,
+    missing_report_parts,
+    parse_request,
+    prune_terminal,
+    redact_report,
+    report_parts,
+    request_root,
+    substitute_args,
+    tool_result_contract,
+    utc_now,
+    validate_ref_selector,
+    validate_tool_args,
+    within_window,
+)
+
+
+class PostPending(RuntimeError):
+    """A sanitized report exists locally but is not fully visible on GitHub."""
+
+
+QUERY = """
+query($owner:String!,$name:String!,$label:String!,$issueAfter:String,$prAfter:String) {
+  repository(owner:$owner,name:$name) {
+    issues(first:50,after:$issueAfter,states:OPEN,labels:[$label],
+           orderBy:{field:CREATED_AT,direction:ASC}) {
+      nodes { number body createdAt lastEditedAt authorAssociation author{__typename login}
+        labels(first:100){nodes{name}}
+        timelineItems(last:100,itemTypes:[LABELED_EVENT]) { nodes {
+          ... on LabeledEvent { createdAt label { name } }
+        } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+    pullRequests(first:50,after:$prAfter,states:OPEN,labels:[$label],
+                 orderBy:{field:CREATED_AT,direction:ASC}) {
+      nodes { number body createdAt lastEditedAt authorAssociation author{__typename login}
+        baseRefName headRefOid isCrossRepository
+        labels(first:100){nodes{name}}
+        timelineItems(last:100,itemTypes:[LABELED_EVENT]) { nodes {
+          ... on LabeledEvent { createdAt label { name } }
+        } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    kind: str
+    number: int
+    body: str
+    created_at: str
+    last_edited_at: str | None
+    label_applied_at: str
+    labels: tuple[str, ...]
+    base_ref: str | None = None
+    # A pull request whose head branch is in a fork. `refs/pull/<N>/head`
+    # serves a fork's commits like any other, and a capture builds and runs
+    # what it fetches.
+    from_fork: bool = False
+
+
+def gh(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return fleet_github.run(args, check=check, capture_output=True, text=True, timeout=30)
+
+
+_outside_items_logged: set[tuple[str, int]] = set()
+
+
+def opened_by_trusted(kind: str, node: dict) -> bool:
+    """Whether GitHub says a trusted account opened a candidate node. Logs the
+    first refusal of each item."""
+    author = node.get("author") or {}
+    if fleet_trust.rest_trusted({
+        "user": {"type": author.get("__typename")},
+        "author_association": node.get("authorAssociation"),
+    }) is True:
+        return True
+    key = (kind, int(node["number"]))
+    if key not in _outside_items_logged:
+        _outside_items_logged.add(key)
+        print(
+            f"fleet-perf-capture: {kind} #{key[1]} was opened by "
+            f"{author.get('login') or 'an unreadable account'}, not known to be one of the "
+            "repository's own accounts; its request is not read",
+            file=sys.stderr,
+            flush=True,
+        )
+    return False
+
+
+def fetch_candidates(repo: str) -> list[Candidate]:
+    """The open items carrying the capture label that a trusted account opened."""
+    owner, name = repo.split("/", 1)
+    candidates_by_key: dict[tuple[str, int], Candidate] = {}
+    issue_cursor = None
+    pr_cursor = None
+    for _page in range(10):
+        command = [
+            "api",
+            "graphql",
+            "-f",
+            f"query={QUERY}",
+            "-F",
+            f"owner={owner}",
+            "-F",
+            f"name={name}",
+            "-F",
+            f"label={LABEL}",
+        ]
+        if issue_cursor:
+            command += ["-F", f"issueAfter={issue_cursor}"]
+        if pr_cursor:
+            command += ["-F", f"prAfter={pr_cursor}"]
+        result = gh(command)
+        repository = json.loads(result.stdout)["data"]["repository"]
+        for kind, connection in (("issue", "issues"), ("pr", "pullRequests")):
+            for node in repository[connection]["nodes"]:
+                events = [
+                    event["createdAt"]
+                    for event in node["timelineItems"]["nodes"]
+                    if event.get("label", {}).get("name") == LABEL
+                ]
+                if not events or not opened_by_trusted(kind, node):
+                    continue
+                candidate = Candidate(
+                    kind,
+                    int(node["number"]),
+                    node.get("body") or "",
+                    node["createdAt"],
+                    node.get("lastEditedAt"),
+                    max(events),
+                    tuple(label["name"] for label in node["labels"]["nodes"]),
+                    node.get("baseRefName"),
+                    # Anything but a plain false reads as a fork.
+                    kind == "pr" and node.get("isCrossRepository") is not False,
+                )
+                candidates_by_key[(kind, candidate.number)] = candidate
+        issue_page = repository["issues"]["pageInfo"]
+        pr_page = repository["pullRequests"]["pageInfo"]
+        issue_cursor = issue_page["endCursor"] or issue_cursor
+        pr_cursor = pr_page["endCursor"] or pr_cursor
+        if not issue_page["hasNextPage"] and not pr_page["hasNextPage"]:
+            break
+    else:
+        raise RequestError("capture candidate query exceeded its ten-page bound")
+    return sorted(candidates_by_key.values(), key=lambda candidate: candidate.label_applied_at)
+
+
+def lock_command(
+    common: Path, function: str, lock: Path, *args: str
+) -> subprocess.CompletedProcess[str]:
+    shell = shutil.which("bash") or "bash"
+    program = f'source "$1"\n{function} "$2" "${{@:3}}"'
+    return subprocess.run(
+        [shell, "-c", program, "fleet-perf-capture", str(common), str(lock), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+class AdmissionLock:
+    def __init__(self, state_dir: Path) -> None:
+        self.path = state_dir / "dispatch-admission.lock.d"
+        self.common = SCRIPT_DIR / "fleet-common.sh"
+        self.token = ""
+
+    def acquire(self) -> bool:
+        result = lock_command(self.common, "fleet_pid_lock_acquire", self.path, str(os.getpid()))
+        if result.returncode != 0:
+            return False
+        try:
+            self.token = (self.path / "token").read_text().strip()
+        except OSError:
+            return False
+        return bool(self.token)
+
+    def release(self) -> None:
+        if not self.token:
+            return
+        result = lock_command(self.common, "fleet_pid_lock_release", self.path, self.token)
+        if result.returncode != 0:
+            raise RuntimeError("could not release dispatch-admission lock")
+        self.token = ""
+
+
+def trusted_ref(candidate: Candidate, checkout_ref: str, repo: str) -> str:
+    if candidate.kind == "pr":
+        if candidate.from_fork:
+            raise RequestError(
+                "declaring PR has its head branch in a fork, and a fork's code is never captured"
+            )
+
+        def declaring_base(_number: int) -> str:
+            if not candidate.base_ref:
+                raise RequestError("declaring PR has no resolved base branch")
+            return candidate.base_ref
+
+        return validate_ref_selector(
+            candidate.kind,
+            candidate.number,
+            checkout_ref,
+            resolve_pr_base=declaring_base,
+        )
+
+    def issue_pr_base(pr_number: int) -> str:
+        pull = json.loads(gh(["api", f"repos/{repo}/pulls/{pr_number}"]).stdout)
+        if (
+            pull.get("state") != "open"
+            or pull.get("base", {}).get("repo", {}).get("full_name") != repo
+        ):
+            raise RequestError(f"declared PR {pr_number} is not an open engine PR")
+        if ((pull.get("head") or {}).get("repo") or {}).get("full_name") != repo:
+            raise RequestError(
+                f"declared PR {pr_number} has its head branch in a fork, "
+                "and a fork's code is never captured"
+            )
+        return pull["base"]["ref"]
+
+    return validate_ref_selector(
+        candidate.kind,
+        candidate.number,
+        checkout_ref,
+        resolve_pr_base=issue_pr_base,
+    )
+
+
+def write_comment(repo: str, candidate: Candidate, body: str, state_dir: Path) -> None:
+    comment = state_dir / "perf-capture-comment.md"
+    comment.write_text(body)
+    subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_DIR / "fleet_public_text.py"),
+            "--target-repo",
+            repo,
+            "--text-file",
+            str(comment),
+            "--git-root",
+            str(ENGINE_ROOT),
+        ],
+        check=True,
+        timeout=30,
+    )
+    gh(["api", f"repos/{repo}/issues/{candidate.number}/comments", "-F", f"body=@{comment}"])
+
+
+def existing_comments(repo: str, candidate: Candidate) -> list[str]:
+    """Bodies of the fleet's own comments: another account's copy of a report
+    part must not read as that part already posted."""
+    result = gh(
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repo}/issues/{candidate.number}/comments?per_page=100",
+        ]
+    )
+    pages = json.loads(result.stdout)
+    return [str(comment.get("body") or "") for page in pages for comment in page
+            if fleet_trust.from_fleet(comment)]
+
+
+def publish_report(
+    repo: str,
+    candidate: Candidate,
+    state_dir: Path,
+    bundle_path: Path,
+    parts: list[str] | None = None,
+    outcome: str | None = None,
+) -> str:
+    if bundle_path.exists():
+        bundle = json.loads(bundle_path.read_text())
+    else:
+        if parts is None or outcome is None:
+            raise RequestError("capture report bundle is missing")
+        bundle = {"outcome": outcome, "parts": parts}
+        atomic_json(bundle_path, bundle)
+    stored_parts = bundle.get("parts")
+    stored_outcome = bundle.get("outcome")
+    if not isinstance(stored_parts, list) or stored_outcome not in {"clean", "disturbed"}:
+        raise RequestError("capture report bundle is invalid")
+    try:
+        current = existing_comments(repo, candidate)
+        for part in missing_report_parts(stored_parts, current):
+            write_comment(repo, candidate, part, state_dir)
+            current = existing_comments(repo, candidate)
+            if part in missing_report_parts([part], current):
+                raise PostPending("posted capture part is not visible yet")
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        raise PostPending(f"capture report publication is incomplete: {error}") from error
+    return stored_outcome
+
+
+def remove_label(repo: str, candidate: Candidate) -> None:
+    gh(
+        [
+            "api",
+            "--method",
+            "DELETE",
+            f"repos/{repo}/issues/{candidate.number}/labels/{LABEL.replace(':', '%3A')}",
+        ]
+    )
+
+
+def diagnostic_once(
+    repo: str,
+    candidate: Candidate,
+    state_dir: Path,
+    marker: Path,
+    request_hash: str,
+    message: str,
+) -> None:
+    signature = f"{request_hash}:{candidate.label_applied_at}:{message}"
+    if marker.exists() and marker.read_text() == signature:
+        return
+    body = (
+        f"<!-- fleet-perf-capture:{request_hash}:diagnostic -->\n"
+        f"Performance capture request is parked: {message}. Remove and reapply "
+        f"`{LABEL}` after correcting the block.\n"
+    )
+    write_comment(repo, candidate, body, state_dir)
+    marker.write_text(signature)
+
+
+def build_checkouts(
+    request: CaptureRequest,
+    candidate: Candidate,
+    repo: str,
+    roots: dict[str, dict[str, Path]],
+    active: Path,
+    state_path: Path,
+) -> dict[str, dict[str, Path]]:
+    for checkout in request.checkouts:
+        ref = trusted_ref(candidate, checkout.ref, repo)
+        fetch_reachable_commit(
+            ENGINE_ROOT,
+            checkout,
+            item_kind=candidate.kind,
+            item_number=candidate.number,
+            trusted_ref=ref,
+        )
+        checkout_root = roots[checkout.name]["checkout"]
+        build_root = roots[checkout.name]["build"]
+        checkout_root.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(ENGINE_ROOT),
+                "worktree",
+                "add",
+                "--detach",
+                str(checkout_root),
+                checkout.commit,
+            ],
+            check=True,
+            timeout=60,
+        )
+        if request.tool == "scripts/perf/stage_capture.py":
+            stage_build = checkout_root / "build"
+            if not stage_build.exists():
+                stage_build.symlink_to(build_root, target_is_directory=True)
+        for target in checkout.targets:
+            command = [str(checkout_root / "scripts" / "fleet" / "fleet-build")]
+            if checkout.build == "release":
+                command.append("--release")
+            command += ["--target", target]
+            environment = {**os.environ, "IRREDEN_BUILD_DIR": str(build_root)}
+            run_attempt_process(
+                command,
+                cwd=checkout_root,
+                env=environment,
+                check=True,
+                timeout=3600,
+                active=active,
+                state_path=state_path,
+                request_hash=request.request_hash,
+            )
+    return roots
+
+
+def cleanup_worktrees(roots: dict[str, dict[str, Path]]) -> None:
+    for values in roots.values():
+        checkout = values["checkout"]
+        if checkout.exists():
+            subprocess.run(
+                ["git", "-C", str(ENGINE_ROOT), "worktree", "remove", "--force", str(checkout)],
+                check=False,
+                timeout=60,
+            )
+
+
+def cleanup_request_trees(root: Path) -> None:
+    for path in root.glob("event-*/attempt-*/worktrees"):
+        shutil.rmtree(path, ignore_errors=True)
+    for path in root.glob("event-*/attempt-*/builds"):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def label_event_id(label_applied_at: str) -> str:
+    return hashlib.sha256(label_applied_at.encode()).hexdigest()[:16]
+
+
+def prepare_attempt(
+    attempt_root: Path, roots: dict[str, dict[str, Path]], witness: Path
+) -> None:
+    cleanup_worktrees(roots)
+    for name in ("worktrees", "builds", "output"):
+        shutil.rmtree(attempt_root / name, ignore_errors=True)
+    witness.unlink(missing_ok=True)
+
+
+def process_group_alive(process_group: int) -> bool:
+    if process_group <= 0:
+        return False
+    try:
+        os.killpg(process_group, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def stop_process_group(process_group: int) -> None:
+    if not process_group_alive(process_group):
+        return
+    os.killpg(process_group, signal.SIGTERM)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            waited, _status = os.waitpid(process_group, os.WNOHANG)
+            if waited == process_group:
+                return
+        except ChildProcessError:
+            pass
+        if not process_group_alive(process_group):
+            return
+        time.sleep(0.05)
+    try:
+        os.killpg(process_group, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+
+
+def mark_interrupted(state_path: Path, attempt: int, label_applied_at: str = "") -> None:
+    state = {
+        "attempt": attempt,
+        "resume_attempt": attempt,
+        "status": "interrupted",
+        "terminal": False,
+    }
+    if label_applied_at:
+        state["label_applied_at"] = label_applied_at
+    atomic_json(state_path, state)
+
+
+def clear_stale_active(active: Path, capture_root: Path) -> bool:
+    if not active.exists():
+        return True
+    try:
+        record = json.loads(active.read_text())
+        pid = int(record["pid"])
+        request_hash = str(record["request_hash"])
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        pass
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+    process_group = int(record.get("process_group", 0))
+    if process_group_alive(process_group):
+        return False
+    state_paths = list(capture_root.glob(f"owed/*/{request_hash}/state.json"))
+    recorded_state_path = record.get("state_path")
+    if isinstance(recorded_state_path, str) and recorded_state_path:
+        state_path = Path(recorded_state_path)
+        if state_path not in state_paths:
+            state_paths.append(state_path)
+    if not state_paths:
+        return False
+    for state_path in state_paths:
+        try:
+            state = json.loads(state_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return False
+        if state.get("status") == "running":
+            mark_interrupted(
+                state_path,
+                int(state.get("attempt", record.get("attempt", 1))),
+                str(state.get("label_applied_at", record.get("label_applied_at", ""))),
+            )
+    active.unlink()
+    return True
+
+
+def _set_active_process_group(
+    active: Path, request_hash: str, process_group: int | None, state_path: Path
+) -> None:
+    if process_group is None and not active.exists():
+        return
+    record = json.loads(active.read_text())
+    if record.get("pid") != os.getpid() or record.get("request_hash") != request_hash:
+        raise RuntimeError("performance-capture active record changed during an attempt")
+    record["state_path"] = str(state_path)
+    if process_group is None:
+        record.pop("process_group", None)
+    else:
+        record["process_group"] = process_group
+    atomic_json(active, record)
+
+
+def run_attempt_process(
+    command: list[str],
+    *,
+    active: Path,
+    state_path: Path,
+    request_hash: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int,
+    check: bool,
+) -> int:
+    process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+    process_group = os.getpgid(process.pid)
+    _set_active_process_group(active, request_hash, process_group, state_path)
+    try:
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_process_group(process_group)
+            process.wait()
+            raise
+        if check and returncode != 0:
+            raise subprocess.CalledProcessError(returncode, command)
+        return returncode
+    finally:
+        _set_active_process_group(active, request_hash, None, state_path)
+
+
+def handle_termination(signum: int, _frame: object) -> None:
+    state_dir = Path(os.environ.get("FLEET_STATE_DIR", Path.home() / ".fleet" / "state"))
+    active = state_dir / "perf-capture-active.json"
+    try:
+        record = json.loads(active.read_text())
+    except (OSError, json.JSONDecodeError):
+        raise SystemExit(128 + signum) from None
+    if record.get("pid") == os.getpid():
+        stop_process_group(int(record.get("process_group", 0)))
+        state_path_value = record.get("state_path")
+        if isinstance(state_path_value, str) and state_path_value:
+            mark_interrupted(
+                Path(state_path_value),
+                int(record.get("attempt", 1)),
+                str(record.get("label_applied_at", "")),
+            )
+        active.unlink(missing_ok=True)
+    raise SystemExit(128 + signum)
+
+
+def run_tool(
+    request: CaptureRequest,
+    argv: list[str],
+    output_dir: Path,
+    witness: Path,
+    state_dir: Path,
+    active: Path,
+    state_path: Path,
+) -> int:
+    environment = {
+        **os.environ,
+        "FLEET_PERF_WITNESS_FILE": str(witness),
+        "FLEET_PERF_RUN_ID": request.request_hash[:12],
+        "FLEET_DISPATCH_DIR": str(state_dir / "dispatch"),
+    }
+    command = [sys.executable, str(ENGINE_ROOT / request.tool), *argv]
+    return run_attempt_process(
+        command,
+        cwd=ENGINE_ROOT,
+        env=environment,
+        timeout=request.timeout_seconds,
+        check=False,
+        active=active,
+        state_path=state_path,
+        request_hash=request.request_hash,
+    )
+
+
+def perform_attempt(
+    repo: str,
+    candidate: Candidate,
+    request: CaptureRequest,
+    root: Path,
+    state_dir: Path,
+    attempt: int,
+    active: Path,
+    state_path: Path,
+) -> str:
+    event_id = label_event_id(candidate.label_applied_at)
+    attempt_root = root / f"event-{event_id}" / f"attempt-{attempt}"
+    output_dir = attempt_root / "output"
+    witness = attempt_root / "witness.jsonl"
+    bundle_path = attempt_root / "comments.json"
+    if bundle_path.exists():
+        return publish_report(repo, candidate, state_dir, bundle_path)
+    roots = {
+        checkout.name: {
+            "checkout": attempt_root / "worktrees" / checkout.name,
+            "build": attempt_root / "builds" / checkout.name,
+        }
+        for checkout in request.checkouts
+    }
+    prepare_attempt(attempt_root, roots, witness)
+    try:
+        # Native parsers must accept the fully substituted argv before the
+        # runner creates a worktree or starts a build.
+        args = substitute_args(request, roots)
+        argv = validate_tool_args(request, ENGINE_ROOT, args, output_dir)
+        build_checkouts(request, candidate, repo, roots, active, state_path)
+        status = run_tool(request, argv, output_dir, witness, state_dir, active, state_path)
+        report_name, accepted_statuses = tool_result_contract(request, argv)
+        report_path = output_dir / report_name
+        if status not in accepted_statuses or not report_path.exists():
+            raise RequestError(f"capture tool exited {status} without a complete report")
+        rows = (
+            [json.loads(line) for line in witness.read_text().splitlines()]
+            if witness.exists()
+            else []
+        )
+        if not rows:
+            raise RequestError("capture tool produced no host witness rows")
+        disturbed = [row["run_id"] for row in rows if row.get("overlap")]
+        host_lines = [
+            f"- Tool: `{request.tool}` (acquisition: `{acquisition_layer(request.tool)}`)",
+            "- Tool commit: `"
+            + subprocess.run(
+                ["git", "-C", str(ENGINE_ROOT), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            + "`",
+            f"- Attempt: {attempt}; runs: {len(rows)}; disturbed: {', '.join(disturbed) or 'none'}",
+        ]
+        for row in rows:
+            host_lines.append(
+                f"- Run `{row['run_id']}`: CPU busy {row['cpu']['busy_percent']}%, "
+                f"agents before/after {len(row['dispatch_before'])}/{len(row['dispatch_after'])}; "
+                f"overlap {', '.join(row['overlap']) or 'none'}"
+            )
+        replacements = {ENGINE_ROOT: "{tool.checkout}", output_dir: "{capture.output}"}
+        for name, values in roots.items():
+            replacements[values["checkout"]] = f"{{{name}.checkout}}"
+            replacements[values["build"]] = f"{{{name}.build}}"
+        report = redact_report(report_path.read_text(), replacements)
+        parts = report_parts(
+            report,
+            request_hash=request.request_hash,
+            label_event=event_id,
+            attempt=attempt,
+            host_lines=host_lines,
+        )
+        outcome = "disturbed" if disturbed else "clean"
+        return publish_report(repo, candidate, state_dir, bundle_path, parts=parts, outcome=outcome)
+    finally:
+        cleanup_worktrees(roots)
+
+
+def read_request(candidate: Candidate) -> CaptureRequest:
+    authorize_revision(
+        created_at=candidate.created_at,
+        last_edited_at=candidate.last_edited_at,
+        label_applied_at=candidate.label_applied_at,
+        labels=candidate.labels,
+    )
+    return parse_request(candidate.body)
+
+
+def reread_candidate(repo: str, candidate: Candidate, request: CaptureRequest) -> Candidate:
+    matches = [
+        item
+        for item in fetch_candidates(repo)
+        if (item.kind, item.number) == (candidate.kind, candidate.number)
+    ]
+    if len(matches) != 1:
+        raise RequestError("declaring item or capture label changed during the attempt")
+    current = matches[0]
+    if read_request(current).request_hash != request.request_hash:
+        raise RequestError("capture request changed during the attempt")
+    return current
+
+
+def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state_dir: Path) -> bool:
+    try:
+        request = read_request(candidate)
+        candidate = reread_candidate(repo, candidate, request)
+    except RequestError as error:
+        fallback_hash = "invalid"
+        root = request_root(capture_root, candidate.kind, candidate.number, fallback_hash)
+        root.mkdir(parents=True, exist_ok=True)
+        diagnostic_once(repo, candidate, state_dir, root / "diagnostic", fallback_hash, str(error))
+        atomic_json(
+            root / "state.json",
+            {
+                "attempt": 0,
+                "status": "invalid",
+                "terminal": True,
+                "terminal_at": time.time(),
+                "label_applied_at": candidate.label_applied_at,
+            },
+        )
+        return False
+    root = request_root(capture_root, candidate.kind, candidate.number, request.request_hash)
+    root.mkdir(parents=True, exist_ok=True)
+    state_path = root / "state.json"
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    if state and state.get("label_applied_at") != candidate.label_applied_at:
+        cleanup_request_trees(root)
+        state = {}
+    attempt = int(state.get("resume_attempt") or (int(state.get("attempt", 0)) + 1))
+    if state.get("terminal") or attempt > 2:
+        return False
+    lock = AdmissionLock(state_dir)
+    if not lock.acquire():
+        return False
+    active = state_dir / "perf-capture-active.json"
+    try:
+        if not clear_stale_active(active, capture_root):
+            return False
+        if live_dispatches(state_dir / "dispatch"):
+            return False
+        atomic_json(
+            active,
+            {
+                "pid": os.getpid(),
+                "request_hash": request.request_hash,
+                "attempt": attempt,
+                "started_at": utc_now(),
+                "state_path": str(state_path),
+                "label_applied_at": candidate.label_applied_at,
+            },
+        )
+    finally:
+        lock.release()
+    atomic_json(
+        state_path,
+        {
+            "attempt": attempt,
+            "status": "running",
+            "terminal": False,
+            "label_applied_at": candidate.label_applied_at,
+        },
+    )
+    try:
+        outcome = perform_attempt(
+            repo, candidate, request, root, state_dir, attempt, active, state_path
+        )
+        if outcome == "clean":
+            try:
+                current = reread_candidate(repo, candidate, request)
+                remove_label(repo, current)
+            except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+                raise PostPending(f"capture cleanup is incomplete: {error}") from error
+            cleanup_request_trees(root)
+            atomic_json(
+                state_path,
+                {
+                    "attempt": attempt,
+                    "status": "clean",
+                    "terminal": True,
+                    "terminal_at": time.time(),
+                    "label_applied_at": candidate.label_applied_at,
+                },
+            )
+        elif attempt == 1:
+            atomic_json(
+                state_path,
+                {
+                    "attempt": attempt,
+                    "status": "retry",
+                    "terminal": False,
+                    "label_applied_at": candidate.label_applied_at,
+                },
+            )
+        else:
+            cleanup_request_trees(root)
+            atomic_json(
+                state_path,
+                {
+                    "attempt": attempt,
+                    "status": "disturbed",
+                    "terminal": True,
+                    "terminal_at": time.time(),
+                    "label_applied_at": candidate.label_applied_at,
+                },
+            )
+        return True
+    except PostPending:
+        atomic_json(
+            state_path,
+            {
+                "attempt": attempt,
+                "resume_attempt": attempt,
+                "status": "post-pending",
+                "terminal": False,
+                "label_applied_at": candidate.label_applied_at,
+            },
+        )
+        return True
+    except Exception as error:
+        diagnostic_once(
+            repo,
+            candidate,
+            state_dir,
+            root / "diagnostic",
+            request.request_hash,
+            f"capture attempt failed in the trusted pipeline ({type(error).__name__})",
+        )
+        atomic_json(
+            state_path,
+            {
+                "attempt": attempt,
+                "status": "failed",
+                "terminal": True,
+                "terminal_at": time.time(),
+                "label_applied_at": candidate.label_applied_at,
+            },
+        )
+        cleanup_request_trees(root)
+        return True
+    finally:
+        try:
+            active_record = json.loads(active.read_text())
+        except (OSError, json.JSONDecodeError):
+            active_record = {}
+        if (
+            active_record.get("pid") == os.getpid()
+            and active_record.get("request_hash") == request.request_hash
+        ):
+            active.unlink(missing_ok=True)
+
+
+def tick(args: argparse.Namespace) -> bool:
+    if platform.system() != "Darwin" and not os.environ.get("FLEET_CAPTURE_TEST_PLATFORM"):
+        return False
+    capture_root = Path(os.environ.get("FLEET_CAPTURE_ROOT", Path.home() / ".fleet" / "captures"))
+    state_dir = Path(os.environ.get("FLEET_STATE_DIR", Path.home() / ".fleet" / "state"))
+    prune_terminal(capture_root)
+    admission = AdmissionLock(state_dir)
+    if not admission.acquire():
+        return False
+    try:
+        if not clear_stale_active(state_dir / "perf-capture-active.json", capture_root):
+            return False
+    finally:
+        admission.release()
+    idle_stamp = state_dir / "perf-capture-idle-since"
+    if live_dispatches(state_dir / "dispatch"):
+        idle_stamp.unlink(missing_ok=True)
+        return False
+    candidates = fetch_candidates(args.repo)
+    if not candidates:
+        return False
+    now = datetime.now().astimezone()
+    window = os.environ.get("FLEET_CAPTURE_WINDOW", "00:00-07:00")
+    idle_seconds = int(os.environ.get("FLEET_CAPTURE_IDLE_SECONDS", "900"))
+    if not idle_stamp.exists():
+        idle_stamp.parent.mkdir(parents=True, exist_ok=True)
+        idle_stamp.write_text(str(time.time()))
+        return False
+    if not idle_ready(float(idle_stamp.read_text()), time.time(), idle_seconds):
+        return False
+    for candidate in candidates:
+        try:
+            request = read_request(candidate)
+        except RequestError:
+            request = None
+        timeout = request.timeout_seconds if request else 1
+        if within_window(now, window, timeout):
+            if process_candidate(args.repo, candidate, capture_root, state_dir):
+                idle_stamp.unlink(missing_ok=True)
+                return True
+    return False
+
+
+def parse_cli(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="run one polling tick")
+    parser.add_argument("--repo", default="jakildev/IrredenEngine")
+    parser.add_argument("--interval", type=int, default=60)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    args = parse_cli(argv)
+    if args.once:
+        tick(args)
+        return 0
+    signal.signal(signal.SIGTERM, handle_termination)
+    signal.signal(signal.SIGINT, handle_termination)
+    state_dir = Path(os.environ.get("FLEET_STATE_DIR", Path.home() / ".fleet" / "state"))
+    (state_dir / "perf-capture-idle-since").unlink(missing_ok=True)
+    alert = Path(
+        os.environ.get("FLEET_ALERTS_DIR", Path.home() / ".fleet" / "alerts")
+    ) / "perf-capture-error"
+    reported_error = ""
+    while True:
+        try:
+            tick(args)
+            alert.unlink(missing_ok=True)
+            reported_error = ""
+        except Exception as error:
+            message = f"fleet-perf-capture: {error}"
+            try:
+                alert.parent.mkdir(parents=True, exist_ok=True)
+                alert.write_text(f"{utc_now()} {message}\n")
+            except OSError:
+                pass
+            if message != reported_error:
+                print(message, file=sys.stderr, flush=True)
+                reported_error = message
+        time.sleep(max(5, args.interval))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

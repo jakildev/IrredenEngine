@@ -16,7 +16,8 @@
 # Modes, first match wins:
 #   fleet stack   `fleet-claim molecule resume <basename>` prints an issue id:
 #                 the new branch bases on the CURRENT branch (the just-opened
-#                 PR's head) and is named claude/<id>-<slug-of-issue-title>.
+#                 PR's head) and is named claude/<id>-<slug-of-issue-title>, or
+#                 claude/<id>-next when no trusted account opened the issue.
 #   standard      the new branch bases on origin/master.
 # The cursor-stack mode of the skill is a conversation cue and stays with the
 # skill; this tool never records a cursor-stack-base.
@@ -128,7 +129,8 @@ if [[ "$molecule_id" =~ ^[0-9]+$ ]]; then
     [[ "$base" != "HEAD" ]] || base="$head_sha"
     slug=""
     if command -v gh >/dev/null 2>&1; then
-        slug=$(slugify "$(gh issue view "$molecule_id" --json title --jq .title 2>/dev/null || true)")
+        # An outside account's title names no branch (fleet_trust.py's rule).
+        slug=$(slugify "$(gh api "repos/{owner}/{repo}/issues/$molecule_id" --jq 'select(.user.type == "Bot" or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))) | .title' 2>/dev/null || true)")
     fi
     new_branch="claude/$molecule_id-${slug:-next}"
 else

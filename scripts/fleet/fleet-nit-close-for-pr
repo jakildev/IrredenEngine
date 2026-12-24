@@ -18,12 +18,16 @@
 # Emits one line per closed issue to stdout so the caller (e.g. the merger)
 # can append it to the audit log.
 #
+# Only an issue the repository's owner or a bot opened is read: an outside
+# account can rewrite its `**Nit of PR:**` line after the label lands. The
+# others are named on stderr and left open.
+#
 # Source of truth: scripts/fleet/fleet-nit-close-for-pr in the engine repo.
 # Installed to ~/bin/fleet-nit-close-for-pr by scripts/fleet/install.sh.
 
 set -euo pipefail
 
-# The inline python imports fleet_github from this script's real directory.
+# The inline python imports the fleet modules from this script's real directory.
 _nit_close_self="${BASH_SOURCE[0]}"
 while [[ -L "$_nit_close_self" ]]; do _nit_close_self="$(readlink "$_nit_close_self")"; done
 FLEET_LIB_DIR="$(cd "$(dirname "$_nit_close_self")" && pwd)"
@@ -51,7 +55,7 @@ issues_json=$(gh issue list \
     --state open \
     --label "fleet:nit-of-pr" \
     --limit "$((MAX_CLOSURES * 3))" \
-    --json number,body 2>/dev/null) || {
+    --json number,body,author 2>/dev/null) || {
     echo "fleet-nit-close-for-pr: gh issue list failed (label may not exist yet)" >&2
     exit 0
 }
@@ -63,11 +67,12 @@ fi
 # Process each issue via Python — avoids repeated subshell spawns and keeps
 # the JSON parsing straightforward. Pass JSON via env var so double-quotes in
 # the payload can't break the inline heredoc string literal.
-ISSUES_JSON="$issues_json" python3 - "$REPO" "$DRY_RUN" "$MAX_CLOSURES" <<PYEOF
+ISSUES_JSON="$issues_json" python3 - "$REPO" "$DRY_RUN" "$MAX_CLOSURES" <<'PYEOF'
 import json, os, re, sys
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github
+import fleet_trust
 
 issues_json = os.environ["ISSUES_JSON"]
 repo = sys.argv[1]
@@ -81,6 +86,10 @@ for issue in issues:
     if closed >= max_closures:
         break
     issue_num = str(issue["number"])
+    if fleet_trust.author_trusted(issue.get("author"), repo) is not True:
+        print(f"nit-close: issue #{issue_num} left open: not opened by the "
+              "repository's owner or a bot", file=sys.stderr)
+        continue
     body = issue.get("body") or ""
 
     # Parse **Nit of PR:** #N

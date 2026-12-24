@@ -9,6 +9,7 @@ import re
 import subprocess
 
 import fleet_github
+import fleet_merge_class
 import fleet_not_started
 
 FAILED = {"failure", "timed_out", "startup_failure"}
@@ -17,6 +18,7 @@ DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
 WORKFLOW_DIR = ".github/workflows"
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
+SUITE_TOKEN_RE = re.compile(r"[A-Za-z0-9][\w.-]*(?:@[\w?.-]*)?")
 MASTER_WALK_LIMIT = 20
 # The provenance check fleet_restack_carry.py writes on a patch-equal restacked
 # head. Its external id is CARRY_PREFIX + the old head's full sha.
@@ -38,7 +40,8 @@ REBASE_SKIP_LABEL_RE = re.compile(
     r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
     r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
     r"fleet:amending-|fleet:claim-|"
-    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human"
+    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human|"
+    r"fleet:needs-perf-capture"
 )
 
 
@@ -174,7 +177,9 @@ class GateReader:
         self.gates = None
         self.head_runs = {}
         self.master = {}
+        self.master_listings = {}
         self.suites = {}
+        self.malformed_suites = set()
         self.started = {}
         self.not_started = {}
 
@@ -209,18 +214,28 @@ class GateReader:
             raise Unreadable(f"repos/{self.slug} not found")
         self.branch = info["default_branch"]
 
-    def master_run(self, path):
-        if path not in self.master:
+    def completed_master_runs(self, path):
+        if path not in self.master_listings:
             name = path.rsplit("/", 1)[-1]
             runs = gh_api(
                 f"repos/{self.slug}/actions/workflows/{name}/runs"
                 f"?branch={self.branch}&status=completed"
                 f"&per_page={MASTER_WALK_LIMIT}"
             )
+            self.master_listings[path] = (
+                (runs or {}).get("workflow_runs") or []
+            )[:MASTER_WALK_LIMIT]
+        return self.master_listings[path]
+
+    def master_run(self, path, skip_cancelled=False):
+        """Master's newest completed run that did its work, or None. A
+        cancelled run is returned as it is unless `skip_cancelled`."""
+        key = (path, skip_cancelled)
+        if key not in self.master:
             graded = None
-            for run in ((runs or {}).get("workflow_runs") or [])[
-                :MASTER_WALK_LIMIT
-            ]:
+            for run in self.completed_master_runs(path):
+                if skip_cancelled and run.get("conclusion") == "cancelled":
+                    continue
                 if run.get("conclusion") != "success":
                     graded = run
                     break
@@ -230,8 +245,8 @@ class GateReader:
                 if not any(job.get("conclusion") == "skipped" for job in jobs):
                     graded = run
                     break
-            self.master[path] = graded
-        return self.master[path]
+            self.master[key] = graded
+        return self.master[key]
 
     def master_conclusion(self, path):
         run = self.master_run(path)
@@ -287,7 +302,10 @@ class GateReader:
                 if annotation.get("title") != SUITES_ANNOTATION_TITLE:
                     continue
                 found = found or set()
-                for token in (annotation.get("message") or "").split():
+                tokens = (annotation.get("message") or "").split()
+                if not tokens or not all(map(SUITE_TOKEN_RE.fullmatch, tokens)):
+                    self.malformed_suites.add(run_id)
+                for token in tokens:
                     suite, _, identity = token.partition("@")
                     found.add((suite, identity or UNITEMIZED))
         self.suites[run_id] = found
@@ -304,12 +322,31 @@ class GateReader:
             if identity == UNITEMIZED or (suite, identity) not in master
         }
 
+    def suite_split(self, head_run, master_run):
+        """`(shared, head_only)`: the head run's failed suites as sorted
+        `<suite>@<identity>` tokens, split by whether master's run fails a suite
+        of the same name. None when either run lacks a well-formed list, which
+        is never evidence that no suite failed."""
+        head = self.failed_suites(head_run["id"])
+        master = self.failed_suites(master_run["id"])
+        if not head or not master or self.malformed_suites & {head_run["id"], master_run["id"]}:
+            return None
+        master_names = {suite for suite, _ in master}
+        shared, head_only = [], []
+        for suite, identity in sorted(head):
+            (shared if suite in master_names else head_only).append(f"{suite}@{identity}")
+        return shared, head_only
+
     def all_runs(self, sha):
         if sha not in self.head_runs:
             self.head_runs[sha] = gh_api_list(
                 f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs"
             )
         return self.head_runs[sha]
+
+    def in_flight(self, sha):
+        return any(run.get("status") in {"queued", "in_progress"}
+                   for run in self.all_runs(sha))
 
     def latest_runs(self, sha):
         latest = {}
@@ -354,6 +391,20 @@ class GateReader:
         )
         return source if FULL_SHA_RE.match(source) and source != sha else None
 
+    def unfinished(self, sha):
+        """Workflows with a run on `sha` that has not completed. Path-filtered
+        workflows count: GitHub reports UNSTABLE for them too. The re-review
+        run does not, because `fleet-decisions` holds on it separately."""
+        return {
+            run.get("path", "").split("@", 1)[0]
+            for run in self.all_runs(sha)
+            if run.get("status") != "completed"
+            and fleet_merge_class.rereview_state(
+                run.get("name"), run.get("status"), run.get("conclusion")
+            )
+            is None
+        }
+
     def carry_missing(self, sha, latest):
         """Fill `latest`'s missing workflows from the head a restack-carry check
         names, following up to CARRY_HOPS checks back; `{path: source sha}` for
@@ -362,8 +413,9 @@ class GateReader:
         carried = {}
         seen = {sha}
         source = sha
+        wanted = self.unfinished(sha).union(self.gates)
         for _ in range(CARRY_HOPS):
-            if all(path in latest for path in self.gates):
+            if all(path in latest for path in wanted):
                 break
             source = self.carry_source(source)
             if source is None or source in seen:
@@ -410,6 +462,14 @@ class GateReader:
             f"restack-carry check on head {short} proves its patch equals that head's"
             for source, paths in carried_by_source(carried)
         ]
+        if carried:
+            # A carry note accounts for UNSTABLE, so a running workflow that
+            # no head in the chain finished needs a hold of its own.
+            holds += [
+                f"{path} is still running on head {short} and no carried head "
+                "finished it — nothing to trigger"
+                for path in sorted(self.unfinished(sha) - set(latest) - set(self.gates))
+            ]
         head_not_started = False
         for path, run in sorted(latest.items()):
             on = f"head {short}" + (
@@ -456,7 +516,7 @@ class GateReader:
         """Return stale run descriptions, or an exclusion reason."""
         self.load_branch()
         runs = self.all_runs(sha)
-        if any(run.get("status") in {"queued", "in_progress"} for run in runs):
+        if self.in_flight(sha):
             return [], "head has an in-flight run"
         latest = {}
         for run in runs:
@@ -519,7 +579,7 @@ def label_names(pr):
     }
 
 
-def _check_run_unfinished(check):
+def check_run_unfinished(check):
     """Whether a rollup row is an unfinished CheckRun, not a StatusContext."""
     kind = check.get("__typename")
     if kind == "StatusContext" or (kind is None and "status" not in check):
@@ -578,7 +638,7 @@ def stranded_state(reader, pr):
         return {"state": "no", "reason": "head has a failed run", "missing": missing}
     if any(_check_failed(check) for check in pr.get("statusCheckRollup") or []):
         return {"state": "no", "reason": "head has a failed check", "missing": missing}
-    if any(_check_run_unfinished(check) for check in pr.get("statusCheckRollup") or []):
+    if any(check_run_unfinished(check) for check in pr.get("statusCheckRollup") or []):
         return {"state": "no", "reason": "head has an in-flight check run", "missing": missing}
 
     events = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/events")

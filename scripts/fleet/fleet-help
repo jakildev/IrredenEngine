@@ -106,6 +106,16 @@ witness — polls ~/.fleet/heartbeats for stale mtimes.
 See scripts/fleet/witness header.
 EOF
             ;;
+        fleet-luajit)
+            cat <<'EOF'
+fleet-luajit — run LuaJIT; every argument goes to the interpreter.
+
+  fleet-luajit creations/launcher/test/project_browser.lua
+
+Uses luajit on PATH, else the newest build*/_deps/luajit_src-src/src/luajit of
+the checkout it runs in, else exits 2. Never builds anything.
+EOF
+            ;;
         fleet-edit)
             cat <<'EOF'
 fleet-edit — exact string replacement via Python3.
@@ -196,6 +206,10 @@ Engine build / run (everyday dev)
       the pane worktrees' build*/ and git-ignored or __pycache__ paths, and
       reaping an orphan the pane owns (cwd in those roots; not via fleet-jobs).
 
+  fleet-luajit <script.lua> [args...]
+      Runs LuaJIT: the one on PATH, else the newest one this checkout's
+      build trees hold. For headless Lua validators.
+
   fleet-debug [--batch] <target-or-exe> [-- program-args...]
       Builds with fleet-build, cd's beside data/shaders/scripts, then starts
       lldb/gdb. Use --batch to run once and print all thread backtraces.
@@ -250,8 +264,9 @@ Parallel-agent fleet (tmux + Claude)
   fleet-queue-list [--repo …] [--json]
                                  human-readable task queue from GitHub Issues
   fleet-decisions [--repo …]     everything waiting on the human in one read:
-                                 merge queue, parked decisions, backlog cues,
-                                 unread feedback
+                                 merge queue (and what the auto-merge lane
+                                 takes), outside pull requests, parked
+                                 decisions, backlog cues, unread feedback
   fleet-triage-sweep list --repo …   [--json]
   fleet-triage-sweep apply --repo … <staging-file> [--dry-run]
                                  architect-managed triage sweep: enumerate a
@@ -301,6 +316,7 @@ Parallel-agent fleet (tmux + Claude)
                                  role woke / didn't wake without hand-reading
                                  ~/.fleet/state/{triggers,seen-hashes,projections}
   fleet-dispatcher               assigned-job dispatcher (generic worker pool)
+  fleet-perf-capture             macOS no-model idle performance-capture daemon
   fleet-codex --help             Codex worker/architect launch and permission checks
   fleet-runtime --help           provider routing and PR author provenance
   fleet-pr-stamp <PR> --repo <engine|game|owner/repo> [--runtime claude|codex | --infer]
@@ -343,11 +359,17 @@ Parallel-agent fleet (tmux + Claude)
                                  (dispatcher-only, denied to every role)
                                  merges at most one eligible PR of an enabled
                                  class (FLEET_AUTOMERGE_CLASSES in
-                                 fleet-up.conf; default off) in an enabled
-                                 repo (FLEET_AUTOMERGE_REPOS; default
-                                 engine); --reconcile records revert PRs in
+                                 fleet-up.conf; default off; `all` is every
+                                 path) in an enabled repo
+                                 (FLEET_AUTOMERGE_REPOS; default engine) that
+                                 a lane account opened
+                                 (FLEET_AUTOMERGE_AUTHORS; default the repo
+                                 owner); --reconcile records revert PRs in
                                  the audit ledger (docs/agents/FLEET.md
                                  "Who merges")
+  fleet-ratchet-tighten          daemon-only master ratchet pass; while the
+                                 ratchet class is enabled, runs every registered
+                                 check and opens one lowers-only baseline PR
   fleet-merge-preview [--repo engine|game|owner/name]
                                  the same --dry-run partition, the one form
                                  of the lane a role may run; refuses every
@@ -414,7 +436,8 @@ Parallel-agent fleet (tmux + Claude)
                                  Refuses before moving HEAD when the current
                                  HEAD carries commits no ref reaches (#2734);
                                  --discard is the opt-out for commits it
-                                 reports as already merged/superseded
+                                 reports as already merged/superseded.
+                                 Refuses a PR whose head is in a fork
   fleet-pr-amend-push [--continue]
                                  push a detached-HEAD amendment (from
                                  fleet-pr-checkout-detached) back to the PR's
@@ -534,7 +557,10 @@ Parallel-agent fleet (tmux + Claude)
                                  line that pushes to master/main of a fleet
                                  repository, merges a PR (gh pr merge, the
                                  merge API, fleet-automerge), skips git hooks,
-                                 or commits on master/main; fails open on
+                                 commits on master/main, reads a thread's
+                                 comments or reviews with gh (fleet-pr and
+                                 fleet-issue screen them), or moves a pane's
+                                 session out of its worktree; fails open on
                                  anything else (reads JSON on stdin, logs
                                  failures to ~/.fleet/logs/guard-bash.log)
   fleet-worktree-busy-branches [--exclude <path>] [--repo <path>]...
@@ -567,11 +593,14 @@ Meta / housekeeping
                                  fleet:reviewing-<host>-<agent> claim on the PR
                                  (misroute guard); omit --agent for interactive
                                  human review
-  fleet-positive-control <test-file> <ref> [--include <pathspec>]...
-                                 stage <ref>'s scripts/fleet with git archive,
-                                 run your working-tree suite against it, and
-                                 report MEANINGFUL vs VACUOUS. Use this instead
-                                 of hand-staging a positive control: a partial
+  fleet-positive-control <test-file> <ref> [--minimal [--include <pathspec>]...]
+                                 run your working-tree suite on a stage of the
+                                 whole tree at <ref> and on a stage of the
+                                 working tree, and report MEANINGFUL vs VACUOUS
+                                 with the count of cases that fail only at
+                                 <ref>. --minimal stages scripts/fleet plus
+                                 each --include. Use this instead of
+                                 hand-staging a positive control: a partial
                                  stage prints a plausible-but-wrong tally
                                  rather than an error (#2713)
   fleet-positive-control --parse-tally <file>

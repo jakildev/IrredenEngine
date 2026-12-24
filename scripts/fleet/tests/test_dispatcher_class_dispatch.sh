@@ -172,6 +172,9 @@ sub="${1:-}"; num="${2:-}"
 replan=""
 [[ "${4:-}" == "--replan" ]] && replan=1
 key="$repo:$num"
+if [[ -n "${STUB_CAPTURE_ON_CLAIM:-}" && "$sub" != *-release && "$sub" != release ]]; then
+    printf '{"pid":%s}\n' "$$" > "$FLEET_STATE_DIR/perf-capture-active.json"
+fi
 case "$sub" in
     *-release|release) exit 0 ;;
     reservation-role)
@@ -1108,11 +1111,21 @@ write_slice sonnet-reviewer '{"candidate_prs":[{"number":3074,"repo":"engine","l
 out=$(tick sonnet-reviewer 1 FLEET_USAGE_NOW="$RETEST_NOW")
 assert_contains "$(cat "$SEND_LOG")" 'claude-opus-4-8\[1m\]' \
     "review class routing selects the Opus model"
+assert_contains "$out" "stamp=opus class=opus target=review:engine:3074" \
+    "review dispatch names the stamp it read and the class it runs"
 assert_contains "$(<"$FLEET_STATE_DIR/dispatch/pane-1.json")" \
     '"usage_retest_record":"seven_day_opus.rejected.json"' \
     "the launch-boundary gate acquires the routed model's retest"
 rm -f "$FLEET_STATE_DIR/usage/seven_day_opus.rejected.json"
 rm -rf "$FLEET_STATE_DIR/usage/.retest"
+
+echo "T36b.1: empty fleet-up overrides preserve the alias model for routing"
+write_slice sonnet-reviewer '{"candidate_prs":[{"number":3074,"repo":"engine","labels":["fleet:author-codex"],"review_class":"opus"}]}'
+out=$(tick sonnet-reviewer 1 FLEET_ENV_OVERRIDES=)
+assert_contains "$(cat "$SEND_LOG")" 'opus\[1m\]' \
+    "empty fleet-up overrides route reviews with the Opus alias"
+assert_contains "$out" "stamp=opus class=opus target=review:engine:3074" \
+    "empty fleet-up overrides still dispatch the stamped review"
 
 echo "T36c: account retest on a Claude-only host claims only the launched target"
 unset FLEET_RUNTIMES
@@ -1214,5 +1227,47 @@ assert_contains "$out" "target=task:engine:5858] runtime=claude" \
 rm -f "$FLEET_STATE_DIR/usage/github-user-core.json" \
     "$FLEET_STATE_DIR/usage/github-user-graphql.json"
 unset FLEET_RUNTIMES
+
+echo "T40: capture admission preserves the trigger and releases a raced pre-claim"
+write_slice worker '{"tasks_open":[{"issue":"#920","model":"opus","effort":null,"owner":"free","blocked":false,"repo":"engine"}],"feedback_prs":[],"needs_plan":[]}'
+rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
+: > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"; : > "$FLEET_STATE_DIR/triggers/worker"
+out=$(STUB_CAPTURE_ON_CLAIM=1 tick worker 1)
+assert_contains "$(cat "$FLEET_CLAIM_LOG")" "claim 920 pool-1" \
+    "the forced interleaving lets assignment win before capture publication"
+assert_contains "$(cat "$FLEET_CLAIM_LOG")" "release 920" \
+    "the capture recheck releases the assignment it cannot launch"
+[[ ! -s "$SEND_LOG" && -f "$FLEET_STATE_DIR/triggers/worker" ]] \
+    && ok "capture winner sends no model and keeps the trigger" \
+    || bad "capture winner consumed the trigger or launched a model"
+rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
+
+echo "T40b: a published capture gate prevents assignment"
+: > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"; : > "$FLEET_STATE_DIR/triggers/worker"
+printf '{"pid":%s}\n' "$$" > "$FLEET_STATE_DIR/perf-capture-active.json"
+out=$(tick worker 1)
+[[ ! -s "$FLEET_CLAIM_LOG" && ! -s "$SEND_LOG" && -f "$FLEET_STATE_DIR/triggers/worker" ]] \
+    && ok "capture gate blocks before claim and preserves the edge" \
+    || bad "published capture gate claimed, launched, or consumed the edge"
+rm -f "$FLEET_STATE_DIR/perf-capture-active.json"
+
+echo "T40c: a capture lock race preserves a pinned resume"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+: > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"; : > "$FLEET_STATE_DIR/triggers/worker"
+write_slice worker "$OWNED_SLICE"
+printf '{"task":"#10","role":"worker"}\n' > "$FLEET_RESERVATIONS_DIR/pool-2.json"
+ADMISSION_LOCK="$FLEET_STATE_DIR/dispatch-admission.lock.d"
+bash -c 'source "$1"; fleet_pid_lock_acquire "$2" "$3"' \
+    capture-lock "$SCRIPT_DIR/fleet-common.sh" "$ADMISSION_LOCK" "$$"
+ADMISSION_TOKEN=$(cat "$ADMISSION_LOCK/token")
+out=$(STUB_RESERVATION_ROLE=worker tick worker 1)
+[[ -f "$FLEET_RESERVATIONS_DIR/pool-2.json" && ! -s "$SEND_LOG" ]] \
+    && ok "capture lock contention keeps the pinned session and sends no model" \
+    || bad "capture lock contention abandoned the pin or launched a model"
+assert_absent "$(cat "$FLEET_CLAIM_LOG")" "abandon" \
+    "a transient capture race does not abandon pinned work"
+bash -c 'source "$1"; fleet_pid_lock_release "$2" "$3"' \
+    capture-unlock "$SCRIPT_DIR/fleet-common.sh" "$ADMISSION_LOCK" "$ADMISSION_TOKEN"
+rm -f "$FLEET_RESERVATIONS_DIR/pool-2.json"
 
 summarize "fleet-dispatcher class-dispatch tests"

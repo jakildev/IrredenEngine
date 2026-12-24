@@ -1,6 +1,7 @@
 """Hermetic tests for fleet_merge_class.py: the auto-merge lane's path classes,
-its canonical label predicate (and its drift guard against the merger ladder's
-park sets), the enablement parser, and the historical 100-PR profile fixture."""
+its lane-account and red-master predicates, its canonical label predicate (and
+its drift guard against the merger ladder's park sets), the enablement parser,
+the touched-path summary, and the historical 100-PR profile fixture."""
 
 import json
 import os
@@ -46,6 +47,35 @@ def load_fixture():
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
+class MergeRefusal(unittest.TestCase):
+    def test_github_answers_are_refusals(self):
+        for error in (
+            "GraphQL: Resource not accessible by integration (mergePullRequest)",
+            "GraphQL: Pull request is not mergeable (mergePullRequest)",
+            "GraphQL: Unable to determine if workflow can be created or updated due to timeout; "
+            "workflows scope may be required. (mergePullRequest)",
+            "GraphQL: This pull request is part of a stack and must be merged using the "
+            "asynchronous merge REST API. (mergePullRequest)",
+            "asynchronous merge unsettled after 300s",
+        ):
+            with self.subTest(error=error):
+                self.assertTrue(mc.is_merge_refusal(error))
+
+    def test_failures_without_a_github_answer_are_transient(self):
+        for error in (
+            "HTTP 403: API rate limit exceeded for installation",
+            "HTTP 502: upstream unavailable",
+            'Post "https://api.github.com/graphql": read tcp '
+            '10.0.0.94:54971->172.182.252.137:443: read: operation timed out',
+            'Put "https://api.github.com/repos/example/project/pulls/10/merge-async": '
+            'context deadline exceeded',
+            "error connecting to api.github.com",
+            "GitHub could not update the pull request. Please try the merge again.",
+        ):
+            with self.subTest(error=error):
+                self.assertFalse(mc.is_merge_refusal(error))
+
+
 class ProfileFixture(unittest.TestCase):
     def test_fixture_shape(self):
         fx = load_fixture()
@@ -64,18 +94,27 @@ class ProfileFixture(unittest.TestCase):
         self.assertEqual(counts, EXPECTED_PROFILE)
         self.assertEqual(members["rebless"], REBLESS_PRS)
 
-    def test_only_rebless_rows_are_auto_today(self):
+    def test_every_row_has_a_class_and_only_all_holds_the_rest(self):
         kinds = {}
+        granted = {"rebless": 0, "docs": 0, "all": 0}
         for pr in load_fixture()["prs"]:
-            kind = mc.classify_paths(pr["files"]).kind
-            kinds[kind] = kinds.get(kind, 0) + 1
-        self.assertEqual(kinds["auto:rebless"], EXPECTED_PROFILE["rebless"])
-        self.assertEqual(kinds["auto:docs"], 2)
-        self.assertNotIn("auto:mixed", kinds)
-        self.assertEqual(kinds["human"], 90)
+            verdict = mc.classify_paths(pr["files"])
+            kinds[verdict.kind] = kinds.get(verdict.kind, 0) + 1
+            for name in granted:
+                granted[name] += mc.grant(verdict, {name})[0]
+        self.assertEqual(kinds, {"auto:rebless": EXPECTED_PROFILE["rebless"], "auto:docs": 2,
+                                 "auto:all": 90})
+        self.assertEqual(granted, {"rebless": 8, "docs": 2, "all": 100})
 
 
 class ClassifyPaths(unittest.TestCase):
+    RATCHET = ["scripts/lint_instruction_size_baseline.json"]
+
+    def test_registered_ratchet_path_has_its_own_class(self):
+        verdict = mc.classify_paths(self.RATCHET)
+        self.assertEqual(verdict.kind, "auto:ratchet")
+        self.assertEqual(verdict.classes, frozenset({"ratchet"}))
+
     def test_rebless_set(self):
         v = mc.classify_paths(REBLESS_SET)
         self.assertEqual(v.kind, "auto:rebless")
@@ -94,9 +133,10 @@ class ClassifyPaths(unittest.TestCase):
         self.assertEqual(v.kind, "human")
         self.assertIn("no changed files", v.reason)
 
-    def test_one_code_file_drops_a_rebless_set_to_human(self):
+    def test_one_code_file_makes_a_rebless_set_the_all_class(self):
         v = mc.classify_paths(REBLESS_SET + ["engine/render/src/trixel.cpp"])
-        self.assertEqual(v.kind, "human")
+        self.assertEqual(v.kind, "auto:all")
+        self.assertEqual(v.classes, frozenset({"all"}))
         self.assertIn("engine/render/src/trixel.cpp", v.reason)
 
     def test_docs_exclusions(self):
@@ -107,7 +147,7 @@ class ClassifyPaths(unittest.TestCase):
                      "docs/design/diagram.png", "docs/design/notes.txt"):
             with self.subTest(path=path):
                 self.assertFalse(mc.is_docs_path(path))
-                self.assertEqual(mc.classify_paths(DOCS_SET + [path]).kind, "human")
+                self.assertEqual(mc.classify_paths(DOCS_SET + [path]).kind, "auto:all")
 
     def test_rebless_boundaries(self):
         for path in ("creations/demos/x/test/references/a/b.png", "docs/pr-screenshots/x/y.png",
@@ -137,6 +177,11 @@ class Grant(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(reason, "auto:rebless")
 
+    def test_ratchet_class_is_disabled_until_explicitly_enabled(self):
+        verdict = mc.classify_paths(["scripts/lint_instruction_size_baseline.json"])
+        self.assertFalse(mc.grant(verdict, {"rebless"})[0])
+        self.assertTrue(mc.grant(verdict, {"ratchet"})[0])
+
     def test_docs_needs_its_own_class(self):
         ok, reason = mc.grant(mc.classify_paths(DOCS_SET), {"rebless"})
         self.assertFalse(ok)
@@ -148,22 +193,54 @@ class Grant(unittest.TestCase):
         self.assertFalse(mc.grant(mixed, {"docs"})[0])
         self.assertTrue(mc.grant(mixed, {"rebless", "docs"})[0])
 
-    def test_human_never_grants(self):
-        ok, _ = mc.grant(mc.classify_paths(["engine/a.cpp"]), {"rebless", "docs"})
+    def test_the_narrow_classes_never_grant_a_code_set(self):
+        ok, reason = mc.grant(mc.classify_paths(["engine/a.cpp"]), {"rebless", "docs"})
         self.assertFalse(ok)
+        self.assertEqual(reason, "engine/a.cpp is outside the rebless and docs classes; "
+                                 "class all not enabled")
+
+    def test_all_grants_every_non_empty_set_under_its_own_class(self):
+        for paths, kind in ((["engine/a.cpp"], "auto:all"), (REBLESS_SET, "auto:rebless"),
+                            (DOCS_SET, "auto:docs"), (REBLESS_SET + DOCS_SET, "auto:mixed"),
+                            ([".claude/commands/role-fixture.md"], "auto:all")):
+            with self.subTest(kind=kind):
+                self.assertEqual(mc.grant(mc.classify_paths(paths), {"all"}), (True, kind))
+
+    def test_an_empty_set_never_grants(self):
+        ok, reason = mc.grant(mc.classify_paths([]), {"all", "rebless", "docs"})
+        self.assertFalse(ok)
+        self.assertIn("no changed files", reason)
 
 
-NON_BLOCKING = ["fleet:human-deferred", "fleet:needs-macos-smoke", "fleet:needs-windows-smoke",
-                "fleet:verified-windows", "fleet:authored-on-macos", "fleet:author-claude",
-                "fleet:author-codex", "fleet:runtime-claude"]
+SMOKE_DEBT = ["fleet:needs-macos-smoke", "fleet:needs-windows-smoke", "fleet:needs-linux-smoke"]
+NON_BLOCKING = ["fleet:human-deferred", *SMOKE_DEBT, "fleet:verified-windows",
+                "fleet:authored-on-macos", "fleet:author-claude", "fleet:author-codex",
+                "fleet:runtime-claude", "fleet:needs-macos-host"]
 
 
 class LabelPredicate(unittest.TestCase):
     def test_approved_alone_admits(self):
         self.assertIsNone(mc.label_block_reason(["fleet:approved"]))
 
-    def test_non_blocking_debt_admits(self):
+    def test_non_blocking_labels_admit(self):
         self.assertIsNone(mc.label_block_reason(["fleet:approved", *NON_BLOCKING]))
+        for label in NON_BLOCKING:
+            with self.subTest(label=label):
+                self.assertFalse(mc.covers(label))
+
+    def test_owed_smoke_refuses_only_where_the_lane_waits_for_it(self):
+        for label in SMOKE_DEBT:
+            with self.subTest(label=label):
+                self.assertIsNone(mc.label_block_reason(["fleet:approved", label]))
+                self.assertEqual(
+                    mc.label_block_reason(["fleet:approved", label], smoke_waits=True),
+                    f"smoke still owed ({label}; FLEET_AUTOMERGE_SMOKE_DEBT=wait)")
+        waiting = [label for label in NON_BLOCKING if label not in SMOKE_DEBT]
+        self.assertIsNone(mc.label_block_reason(["fleet:approved", *waiting], smoke_waits=True))
+        for label in ("fleet:needs-windows-smoke-extra", "fleet:needs--smoke", "needs-macos-smoke",
+                      "fleet:needs-macos-host"):
+            with self.subTest(label=label):
+                self.assertFalse(mc.is_smoke_debt(label))
 
     def test_missing_approval_refuses(self):
         self.assertEqual(mc.label_block_reason(NON_BLOCKING), "missing fleet:approved")
@@ -198,6 +275,186 @@ class LabelPredicate(unittest.TestCase):
     def test_covers_is_falsifiable(self):
         self.assertFalse(mc.covers("fleet:no-such-label"))
         self.assertFalse(mc.covers("fleet:no-such-prefix-"))
+
+
+class LaneAccounts(unittest.TestCase):
+    AUTHORS = frozenset({"jakildev"})
+
+    def test_a_lane_account_on_a_repository_branch_admits(self):
+        for login in ("jakildev", "JakilDev"):
+            with self.subTest(login=login):
+                self.assertIsNone(mc.author_block_reason(login, False, self.AUTHORS))
+
+    def test_every_other_shape_refuses(self):
+        rows = (("stranger", False, "opened by stranger, not a lane account"),
+                ("jakildev-impostor", False, "not a lane account"),
+                ("jakildev", True, "head branch is in a fork"),
+                ("jakildev", None, "head branch is in a fork"),
+                ("", False, "PR author unreadable"),
+                (None, False, "PR author unreadable"))
+        for login, cross, fragment in rows:
+            with self.subTest(login=login, cross=cross):
+                self.assertIn(fragment, mc.author_block_reason(login, cross, self.AUTHORS))
+
+
+class MasterRed(unittest.TestCase):
+    def test_green_master_admits(self):
+        self.assertIsNone(mc.master_red_block_reason([], [7]))
+        self.assertIsNone(mc.master_red_block_reason([], []))
+
+    def test_a_tracker_holds_all_but_its_fix(self):
+        self.assertEqual(mc.master_red_block_reason([905, 900, 905], [7]),
+                         "master is red (#900, #905): only a PR that closes it merges")
+        self.assertIsNotNone(mc.master_red_block_reason([900], []))
+        self.assertIsNone(mc.master_red_block_reason([900, 905], [7, 905]))
+
+
+class ClosingNumbers(unittest.TestCase):
+    SLUG = "example-owner/Example"
+
+    @staticmethod
+    def ref(number, owner=None, name=None):
+        ref = {"number": number}
+        if owner is not None:
+            ref["repository"] = {"name": name, "owner": {"login": owner}}
+        return ref
+
+    def test_same_repo_references_in_any_case(self):
+        pr = {"closingIssuesReferences": [self.ref(7, "Example-Owner", "example"),
+                                          self.ref(8, "example-owner", "Example")]}
+        self.assertEqual(mc.closing_numbers(pr, self.SLUG), {7, 8})
+
+    def test_another_repository_is_not_closed_here(self):
+        pr = {"closingIssuesReferences": [self.ref(7, "example-owner", "Other")]}
+        self.assertEqual(mc.closing_numbers(pr, self.SLUG), set())
+
+    def test_a_reference_without_its_repository_counts_as_this_one(self):
+        self.assertEqual(mc.closing_numbers({"closingIssuesReferences": [self.ref(9)]},
+                                            self.SLUG), {9})
+
+    def test_missing_or_malformed_references_close_nothing(self):
+        for refs in (None, [], ["9"], [{"number": "9"}], [{}]):
+            with self.subTest(refs=refs):
+                self.assertEqual(
+                    mc.closing_numbers({"closingIssuesReferences": refs}, self.SLUG), set())
+        self.assertEqual(mc.closing_numbers({}, self.SLUG), set())
+
+
+class DropSupersededCancelled(unittest.TestCase):
+    GREEN = ("SUCCESS", "SKIPPED")
+
+    @staticmethod
+    def run_(conclusion, started, name="lint", workflow="Lint", status="COMPLETED"):
+        return {"__typename": "CheckRun", "name": name, "workflowName": workflow,
+                "status": status, "conclusion": conclusion, "startedAt": started}
+
+    def kept(self, rollup):
+        return [(r.get("conclusion"), r.get("startedAt"))
+                for r in mc.drop_superseded_cancelled(rollup, self.GREEN)]
+
+    def test_a_cancelled_run_a_later_green_run_replaced_is_dropped(self):
+        for conclusion in self.GREEN:
+            with self.subTest(conclusion=conclusion):
+                rollup = [self.run_("CANCELLED", "2026-01-01T00:00:01Z"),
+                          self.run_(conclusion, "2026-01-01T00:00:02Z")]
+                self.assertEqual(self.kept(rollup), [(conclusion, "2026-01-01T00:00:02Z")])
+
+    def test_listing_order_does_not_matter(self):
+        rollup = [self.run_("SUCCESS", "2026-01-01T00:00:02Z"),
+                  self.run_("CANCELLED", "2026-01-01T00:00:01Z")]
+        self.assertEqual(self.kept(rollup), [("SUCCESS", "2026-01-01T00:00:02Z")])
+
+    def test_a_cancelled_run_that_is_the_newest_stays(self):
+        rollup = [self.run_("SUCCESS", "2026-01-01T00:00:01Z"),
+                  self.run_("CANCELLED", "2026-01-01T00:00:02Z")]
+        self.assertEqual(len(self.kept(rollup)), 2)
+        same_second = [self.run_("SUCCESS", "2026-01-01T00:00:01Z"),
+                       self.run_("CANCELLED", "2026-01-01T00:00:01Z")]
+        self.assertEqual(len(self.kept(same_second)), 2)
+
+    def test_only_a_green_successor_supersedes(self):
+        for conclusion in ("FAILURE", "NEUTRAL", "CANCELLED", "TIMED_OUT", None):
+            with self.subTest(conclusion=conclusion):
+                rollup = [self.run_("CANCELLED", "2026-01-01T00:00:01Z"),
+                          self.run_(conclusion, "2026-01-01T00:00:02Z")]
+                self.assertEqual(len(self.kept(rollup)), 2)
+        running = [self.run_("CANCELLED", "2026-01-01T00:00:01Z"),
+                   self.run_("SUCCESS", "2026-01-01T00:00:02Z", status="IN_PROGRESS")]
+        self.assertEqual(len(self.kept(running)), 2)
+
+    def test_nothing_but_a_cancelled_run_is_ever_dropped(self):
+        for conclusion in ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED",
+                           "STALE", "NEUTRAL"):
+            with self.subTest(conclusion=conclusion):
+                rollup = [self.run_(conclusion, "2026-01-01T00:00:01Z"),
+                          self.run_("SUCCESS", "2026-01-01T00:00:02Z")]
+                self.assertEqual(len(self.kept(rollup)), 2)
+        unfinished = [self.run_("CANCELLED", "2026-01-01T00:00:01Z", status="IN_PROGRESS"),
+                      self.run_("SUCCESS", "2026-01-01T00:00:02Z")]
+        self.assertEqual(len(self.kept(unfinished)), 2)
+
+    def test_another_check_or_workflow_supersedes_nothing(self):
+        cancelled = self.run_("CANCELLED", "2026-01-01T00:00:01Z")
+        for other in (self.run_("SUCCESS", "2026-01-01T00:00:02Z", name="build"),
+                      self.run_("SUCCESS", "2026-01-01T00:00:02Z", workflow="Other")):
+            with self.subTest(other=(other["name"], other["workflowName"])):
+                self.assertEqual(len(self.kept([cancelled, other])), 2)
+
+    def test_a_run_with_no_start_time_is_never_ordered(self):
+        green = self.run_("SUCCESS", "2026-01-01T00:00:02Z")
+        for started in (None, "", "0001-01-01T00:00:00Z", 5):
+            with self.subTest(started=started):
+                self.assertEqual(len(self.kept([self.run_("CANCELLED", started), green])), 2)
+        cancelled = self.run_("CANCELLED", "2026-01-01T00:00:01Z")
+        for started in (None, "", "0001-01-01T00:00:00Z"):
+            with self.subTest(green_started=started):
+                self.assertEqual(len(self.kept([cancelled, self.run_("SUCCESS", started)])), 2)
+
+    def test_other_entries_pass_through_in_order(self):
+        status = {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS"}
+        untyped = {"name": "lint", "workflowName": "Lint", "status": "COMPLETED",
+                   "conclusion": "CANCELLED", "startedAt": "2026-01-01T00:00:01Z"}
+        rollup = ["junk", status, untyped, self.run_("SUCCESS", "2026-01-01T00:00:02Z")]
+        self.assertEqual(mc.drop_superseded_cancelled(rollup, self.GREEN), rollup)
+
+    def test_an_empty_or_missing_rollup_is_an_empty_list(self):
+        self.assertEqual(mc.drop_superseded_cancelled(None, self.GREEN), [])
+        self.assertEqual(mc.drop_superseded_cancelled([], self.GREEN), [])
+
+
+class SummarizePaths(unittest.TestCase):
+    def test_areas_order_by_file_count_and_cap(self):
+        paths = (["engine/render/src/a.cpp", "engine/render/src/b.cpp", "engine/render/c.hpp",
+                  "engine/world/a.cpp", "engine/world/b.cpp", "creations/demos/x/main.cpp",
+                  "test/a.cpp", "cmake/x.cmake", "README.md", "engine/toplevel.txt"])
+        summary = mc.summarize_paths(paths)
+        self.assertEqual(summary["files"], 10)
+        self.assertEqual(summary["areas"], ["engine/render", "engine/world", "(root)", "cmake"])
+        self.assertEqual(len(summary["areas"]), mc.MAX_AREAS)
+        self.assertEqual(summary["flags"], [])
+
+    def test_area_boundaries(self):
+        rows = (("README.md", "(root)"), ("engine/toplevel.txt", "engine"),
+                ("engine/render/a.cpp", "engine/render"), ("scripts/fleet/x", "scripts/fleet"),
+                ("scripts/x.py", "scripts"), ("docs/design/a.md", "docs/design"),
+                ("test/render/a.cpp", "test"), (".github/workflows/a.yml", ".github"))
+        for path, area in rows:
+            with self.subTest(path=path):
+                self.assertEqual(mc.path_area(path), area)
+
+    def test_flags(self):
+        rows = ((["engine/a/x.cpp"], []),
+                (["scripts/fleet/fleet-x"], ["fleet-control"]),
+                ([".github/workflows/a.yml"], ["fleet-control"]),
+                (["docs/agents/FLEET.md"], ["fleet-control"]),
+                (["docs/design/objectives/a.md"], ["fleet-control"]),
+                (["engine/render/CLAUDE.md"], ["instructions"]),
+                (["AGENTS.md"], ["instructions"]),
+                ([".claude/commands/role-x.md", "CLAUDE.md"], ["fleet-control", "instructions"]),
+                (["scripts/fleet_adjacent/x", "docs/agents.md"], []))
+        for paths, flags in rows:
+            with self.subTest(paths=paths):
+                self.assertEqual(mc.summarize_paths(paths)["flags"], flags)
 
 
 class RereviewState(unittest.TestCase):
@@ -390,6 +647,47 @@ class Enablement(unittest.TestCase):
         os.environ["FLEET_AUTOMERGE_CLASSES"] = "rebless"
         self.assertFalse(mc.read_enablement(self.conf).enabled)
         self.assertFalse(self.read("FLEET_RUNTIMES=claude\n").enabled)
+
+    def test_smoke_debt_policy(self):
+        for text, waits in (("", False), ("FLEET_AUTOMERGE_SMOKE_DEBT=merge\n", False),
+                            ('FLEET_AUTOMERGE_SMOKE_DEBT=""\n', False),
+                            ('FLEET_AUTOMERGE_SMOKE_DEBT="wait"  # until verified\n', True)):
+            with self.subTest(text=text):
+                en = self.read("FLEET_AUTOMERGE_CLASSES=all\n" + text)
+                self.assertTrue(en.enabled)
+                self.assertEqual(en.smoke_waits, waits)
+        for text, problem in (("FLEET_AUTOMERGE_SMOKE_DEBT=block\n", "not merge or wait"),
+                              ("FLEET_AUTOMERGE_SMOKE_DEBT=WAIT\n", "not merge or wait"),
+                              ('FLEET_AUTOMERGE_SMOKE_DEBT="wait\n', "malformed")):
+            with self.subTest(text=text):
+                en = self.read("FLEET_AUTOMERGE_CLASSES=all\n" + text)
+                self.assertFalse(en.enabled)
+                self.assertFalse(en.smoke_waits)
+                self.assertTrue(any(problem in p for p in en.problems))
+
+    def test_authors_default_to_empty_and_resolve_to_the_owner(self):
+        en = self.read("FLEET_AUTOMERGE_CLASSES=all\n")
+        self.assertEqual(en.classes, frozenset({"all"}))
+        self.assertEqual(en.authors, frozenset())
+        self.assertEqual(mc.lane_authors(en, "JakilDev/IrredenEngine"), frozenset({"jakildev"}))
+
+    def test_authors_are_lower_cased_logins(self):
+        en = self.read('FLEET_AUTOMERGE_CLASSES=all\n'
+                       'FLEET_AUTOMERGE_AUTHORS="JakilDev, app/Fleet-Bot dependabot[bot]"\n')
+        self.assertEqual(en.authors, frozenset({"jakildev", "app/fleet-bot", "dependabot[bot]"}))
+        self.assertEqual(mc.lane_authors(en, "other/repo"), en.authors)
+
+    def test_malformed_authors_enable_nothing(self):
+        for text, problem in (("FLEET_AUTOMERGE_AUTHORS=owner/repository\n", "not an account"),
+                              ("FLEET_AUTOMERGE_AUTHORS=-lead\n", "not an account"),
+                              ("FLEET_AUTOMERGE_AUTHORS=a*\n", "not an account"),
+                              ('FLEET_AUTOMERGE_AUTHORS="jakildev\n', "malformed"),
+                              ("FLEET_AUTOMERGE_AUTHORS=jakildev other\n", "malformed")):
+            with self.subTest(text=text):
+                en = self.read("FLEET_AUTOMERGE_CLASSES=all\n" + text)
+                self.assertFalse(en.enabled)
+                self.assertEqual(en.authors, frozenset())
+                self.assertTrue(any(problem in p for p in en.problems))
 
     def test_repos_default_to_engine(self):
         for text in ("FLEET_AUTOMERGE_CLASSES=rebless\n",

@@ -176,17 +176,17 @@ file(s) examined)` / `<N> changed file(s) examined, 0 on the quality list`.
 
 Root `requirements-dev.txt` pins clang-format, ruff and Pillow; CI installs it,
 and every format target refuses another clang-format version (naming the
-selected path and both versions) before touching a file. A set
-`CLANG_FORMAT_BIN` outranks the build cache's binary on every run, so no
-reconfigure is needed. Install into a venv (PEP 668 blocks a system pip),
-export the formatter in the profile fleet panes start from (`~/.zshrc`,
-`~/.bashrc`), and restart the fleet:
+selected path and both versions) before touching a file. One-time setup:
 
 ```bash
-python3 -m venv ~/.venvs/irreden-dev
-~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
-export CLANG_FORMAT_BIN="$HOME/.venvs/irreden-dev/bin/clang-format"
+python3 -m venv ~/.venvs/irreden-dev && ~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
 ```
+
+Each run uses `CLANG_FORMAT_BIN` if set, else that venv's clang-format, else
+the build cache's. A wrong version at the first one present fails.
+
+**LuaJIT.** `fleet-luajit <script.lua>` runs the `luajit` on PATH, else (the
+macOS case) the newest `build*/_deps/luajit_src-src/src/luajit` in your checkout.
 
 Python under `scripts/` is linted with that ruff (`ruff check [--fix]
 scripts/`; CI: `python-lint.yml`); `ruff.toml` pins the rules and enumerates
@@ -342,11 +342,10 @@ and launches with the correct working directory.
 
 `ir-launcher` builds and runs `IRLauncher`, the GUI hub for this checkout
 (`--update` rebuilds and reinstalls without launching; non-zero on failure).
-- It builds into `build-launcher/`, apart from `build/`, and runs the copy
-  `build-launcher/installed/current` names; a build is installed only after it
-  succeeds, and the old copy goes only once the new one is live.
-- "Update launcher" exits the app; the script rebuilds and relaunches. A failed
-  update relaunches the old copy with a banner and `build-launcher/update.log`.
+- It builds into `build-launcher/` and runs the copy `installed/current` names there.
+- "Update" exits the app; the script rebuilds and relaunches. A failed update
+  relaunches the old copy with a banner and `build-launcher/update.log`. The build
+  takes 4 CPU slots, at most half the budget; `IR_BUILD_JOBS` or `per_build_max` overrides it.
 - One launcher per checkout: a second `ir-launcher` prints the holder's pid and
   exits 1. Design: [`engine-launcher.md`](../design/engine-launcher.md) §D6.
 - Settings → WORKTREES adds this checkout's `.claude/worktrees/*`; the header
@@ -360,8 +359,9 @@ Install from the engine checkout the app should follow, then keep it in the Dock
 engine/tools/bin/ir-launcher --install-app
 open "$HOME/Applications/Irreden.app"
 ```
-The stable path is `$HOME/Applications/Irreden.app` and the identifier is `dev.jakil.irreden.launcher`. Dock launches fast-forward only a clean default-branch checkout, preserve all local work and fall back offline or after a failed build (`build-launcher/update.log`).
-Reopen after recovery, use `engine/tools/bin/ir-launcher --update` to refresh only the launcher, or `--uninstall-app` to remove only the managed app. Uninstall retains the checkout and `build-launcher/` (logs and settings included); remove that directory separately to discard state.
+`--install-app` records the caller's `PATH`: run it from the terminal whose tools the app should use, and again after changing that `PATH`. The stable path is `$HOME/Applications/Irreden.app` and the identifier is `dev.jakil.irreden.launcher`.
+A Dock launch opens the installed copy at once, then fast-forwards a clean default-branch checkout and builds the update behind the window; "Restart" or the next launch opens it. Local work is preserved. Diagnose a launch that shows nothing in `build-launcher/launch.log`: source refresh, revisions, update decision and outcome.
+Use `engine/tools/bin/ir-launcher --update` to refresh only the launcher, or `--uninstall-app` to remove only the managed app. Uninstall retains the checkout and `build-launcher/` (logs and settings included); remove that directory separately to discard state.
 Install and uninstall refuse a foreign app at the stable path.
 
 ## Packaging a distributable bundle
@@ -378,9 +378,20 @@ The archive holds one `<target>/` folder — the executable, its `data/`,
 `shaders/`, `scripts/` (the exe-relative layout `IREngine::init` resolves
 via `current_path(exeDir)`), and the platform runtime libraries — so it
 runs by double-click on a clean box. `IRShapeDebug` is the reference.
+**These archives are internal:** each bundles GPL and LGPL libraries without
+their source or an offer of it, so none leaves the project. Before a first public
+release the owner must choose: publish the source with each release, ship a written
+offer, or bundle an LGPL-only FFmpeg (no x264/x265; needs another H.264 encoder).
 
-- **Linux** — FetchContent deps default to static (top-level
-  `CMakeLists.txt`); `$ORIGIN` rpath covers any remaining `.so`.
+- **Linux** — `cmake/linux_bundle_so.cmake` copies the exe's transitive ELF
+  closure (FFmpeg, its codecs) next to it with `RUNPATH=$ORIGIN`, except the
+  platform runtime in `cmake/linux_system_library_allowlist.txt`. A listed
+  library is copied too when anything it needs is: a host library never looks
+  in the bundle. `licenses/` holds the Debian copyright files, the common
+  license texts they name, and `manifest.tsv` (each library's source package
+  and version). Needs `patchelf` and a Debian-family host; an unresolved or
+  conflicting dependency or a missing notice fails with no archive. The
+  `IRShapeDebug` debug zip is ~158 MiB (~460 MiB extracted, 140 libraries).
 - **Windows** — `cmake/windows_bundle_dlls.cmake` walks the exe's PE imports
   transitively (`file(GET_RUNTIME_DEPENDENCIES)` with the toolchain's
   `objdump`) and copies every DLL resolved outside `%SystemRoot%` next to the
@@ -391,19 +402,17 @@ runs by double-click on a clean box. `IRShapeDebug` is the reference.
   and the previous zip is deleted first, so a failed run leaves no archive.
   The FFmpeg closure dominates the DLL payload: the `IRShapeDebug`
   debug-preset bundle is ~104 DLLs / ~168 MiB uncompressed (~59 MiB
-  compressed) beside a ~278 MiB debug exe, a ~124 MiB zip. To check a
-  bundle, run `python3 scripts/package-verify.py [--target <target>]`
-  (resolver probe over the built exe plus a closure audit of the unzipped
-  package), then the clean-box smoke below.
+  compressed) beside a ~278 MiB debug exe, a ~124 MiB zip.
 - **macOS** — `cmake/macos_bundle_dylibs.cmake` uses CMake's Mach-O runtime
   resolver to copy the complete non-system dylib closure next to the exe. It
   rewrites every non-system load edge and copied install ID to
   `@loader_path/<leaf>`, removes package-manager-prefix rpaths, and ad-hoc
   signs each dylib before signing the executable. Unresolved dependencies or
-  conflicting leaf names fail before archive creation. Run
-  `python3 scripts/package-verify.py [--target <target>]` after packaging to
-  exercise the recursive resolver and audit every extracted Mach-O, including
-  signatures, load commands, rpaths, and the transitive-only count.
+  conflicting leaf names fail before archive creation.
+
+**Closure check.** After packaging, `python3 scripts/package-verify.py
+[--target <target>]` probes the resolver over the built exe and audits the
+extracted archive's closure. `linux-package.yml` runs it in hosted CI.
 
 **Clean-box smoke.** After `fleet-build --target <target>Package`, run
 `python3 scripts/package-smoke.py --target <target> --build-dir build`. It
@@ -415,7 +424,7 @@ prints `ir-run: RESULT=CLEAN`, then `package-smoke: RESULT=PASS`; another
 verdict prints `RESULT=FAIL`. macOS also prints `isolation=applied` (Homebrew
 reads denied) or `isolation=skipped`, which is not clean-box evidence: run it
 from a normal shell, as a sandboxed process cannot nest `sandbox-exec`. The
-macOS and Windows arms are measured; `scripts/tests/test_package_smoke.py`
-pins Linux until a native run.
+macOS and Windows arms are measured on fleet hosts; the Linux arm runs under
+Xvfb in `linux-package.yml` and has no fleet-host run yet.
 
 Packaging never runs as part of a normal `--target <exe>` build.

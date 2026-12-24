@@ -3,11 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include "../common/env_var.hpp"
 #include "../common/executable_file.hpp"
 #include "../common/wait_for.hpp"
 
-#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -17,22 +18,13 @@ namespace {
 class LuaSpawnToolTest : public testing::Test {
   protected:
     LuaSpawnToolTest()
-        : m_root(
-              std::filesystem::temp_directory_path() /
-              ("ir_lua_spawn_" +
-               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))
-          )
+        : m_root("lua-spawn")
         , m_service(makeRoot()) {
         m_wrapper = std::make_unique<IRTest::ScopedEnv>(
             "IR_RUN_WRAPPER",
             (m_root / "bin" / "ir-run").string().c_str()
         );
         IREngine::bindToolSpawnLua(m_lua, m_service, [this]() { return m_mainThread; });
-    }
-
-    ~LuaSpawnToolTest() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
     }
 
     std::filesystem::path makeRoot() {
@@ -44,7 +36,7 @@ class LuaSpawnToolTest : public testing::Test {
             "printf 'done\\n'\n"
         );
         IRTest::writeExecutableFile(m_root / "bin" / "ir-run", "#!/usr/bin/env bash\nexit 0\n");
-        return m_root;
+        return m_root.path();
     }
 
     void expectRaises(const char *source, const std::string &message) {
@@ -55,7 +47,7 @@ class LuaSpawnToolTest : public testing::Test {
     }
 
     IRScript::LuaScript m_lua;
-    std::filesystem::path m_root;
+    IRTest::ScopedTempDir m_root;
     IREngine::ToolService m_service;
     std::unique_ptr<IRTest::ScopedEnv> m_wrapper;
     bool m_mainThread = true;

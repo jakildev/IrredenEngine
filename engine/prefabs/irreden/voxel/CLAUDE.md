@@ -6,7 +6,8 @@ API contracts; this file owns cross-header and pipeline constraints.
 
 - A `C_VoxelPool` belongs only on a canvas entity, one pool per canvas; each `C_VoxelSetNew` owns one
   contiguous span and captures its target canvas at construction. Detached entity canvases, absent
-  from the named-canvas map, use the entity-keyed `IRPrefab::VoxelPool` facade. Set mutators reach
+  from the named-canvas map, use the entity-keyed `IRPrefab::VoxelPool` facade; its by-name forms own the
+  named-canvas pool work. Set mutators reach
   the pool only through that facade keyed by `canvasEntity_`: the "span handle into an owner
   resource" exception in [`../../CLAUDE.md`](../../CLAUDE.md) § "Documented exceptions".
 - `canAllocateVoxels` is a non-mutating query following the exact freed-span-or-tail policy (a larger
@@ -182,8 +183,6 @@ an optional editor/animation key; vector order remains authoritative.
 
 ## Deprecated
 
-- `components/component_voxel.hpp` forwards to
-  `engine/render/include/irreden/render/components/component_voxel.hpp` during the module-layering migration (epic #5698).
 - Replace `C_JointHierarchy` with `C_Skeleton` plus joint entities.
 <!-- lint: ref-ok C_VoxelPool::getPositionGlobalsBasePtr() -- Removed API kept as a one-release migration note. --> <!-- lint: ref-ok markChunkWorldBoundsDirty() -- Removed API kept as a one-release migration note. --> <!-- lint: ref-ok markChunkBoundsDirty() -- Removed API kept as a one-release migration note. -->
 - For one release after #3293's grace period, `C_VoxelPool::getPositionGlobalsBasePtr()` is removed in favor of capturing `VoxelPoolAllocation::startIndex_` at `allocateVoxels` time; `markChunkWorldBoundsDirty()` and `markChunkBoundsDirty()` are removed in favor of `markCullBoundsDirty(start, count)`.

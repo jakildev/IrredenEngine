@@ -260,17 +260,26 @@ class WatchRun(unittest.TestCase):
     def test_red_with_tracker_edits_it_and_files_nothing(self):
         marker = watch.TRACKER_MARKER.format(preset="macos-debug")
         gh = RecordingGh([{"number": 42, "title": watch._tracker_title("macos-debug"),
-                           "body": marker}])
+                           "body": marker, "author": {"login": "app/fleet", "is_bot": True}}])
         with self.patched(gh, self.sweep()):
             self.assertEqual(watch.run_watch(COMMIT), 0)
         verbs = [call[1] for call in gh.calls]
         self.assertEqual(verbs, ["list", "edit"])
         self.assertEqual(json.loads(self.control().read_text())["tracker"], 42)
 
+    def test_an_outside_accounts_marker_is_no_tracker(self):
+        marker = watch.TRACKER_MARKER.format(preset="macos-debug")
+        gh = RecordingGh([{"number": 42, "title": watch._tracker_title("macos-debug"),
+                           "body": marker, "author": {"login": "someone-else", "is_bot": False}}])
+        with self.patched(gh, self.sweep()):
+            self.assertEqual(watch.run_watch(COMMIT), 0)
+        self.assertEqual([call[1] for call in gh.calls], ["list", "create"])
+        self.assertEqual(json.loads(self.control().read_text())["tracker"], 77)
+
     def test_green_closes_the_open_tracker(self):
         marker = watch.TRACKER_MARKER.format(preset="macos-debug")
         gh = RecordingGh([{"number": 42, "title": watch._tracker_title("macos-debug"),
-                           "body": marker}])
+                           "body": marker, "author": {"login": "app/fleet", "is_bot": True}}])
         with self.patched(gh, self.sweep(self.result(rows=[]), rc=0)):
             self.assertEqual(watch.run_watch(COMMIT), 0)
         self.assertEqual([call[1] for call in gh.calls], ["list", "comment", "edit"])

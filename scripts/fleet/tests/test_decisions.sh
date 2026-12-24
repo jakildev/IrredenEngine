@@ -20,6 +20,16 @@
 #     awaiting (informational below); feedback cue flips to OVERDUE when the
 #     .last-reviewed marker is >= 14 days old or absent (informational when
 #     fresh) — both arms of each threshold exercised
+#   - auto-merge lane reading: where the lane serves a repo, a PR it takes
+#     is listed under "auto-merging" and leaves the headline count; one it
+#     leaves alone (another account, a fork, an unreadable author, smoke
+#     owed under FLEET_AUTOMERGE_SMOKE_DEBT=wait, red master) stays ready
+#     with the reason; a kill switch or a repo outside the opt-in prints no
+#     reading
+#   - outside pull requests: one opened by another account or from a fork is
+#     listed apart and counted, lane or no lane
+#   - auto-merged section: touched areas, the by-area roll-up and the
+#     fleet-control / instructions call-outs
 #   - merge queue split: an approved PR with no hold is listed under the
 #     ready section, one with a hold under the held section with its hold
 #     lines, and the headline gives the two counts
@@ -27,6 +37,12 @@
 #     re-review run is unfinished or ended neither success nor skipped, ready
 #     with no such run or a kept one, and the hold survives a stale-check
 #     rewrite
+#   - a red head reconcile R12 routed: the first one is in no held row and is
+#     admitted by the author lane, a parked one is a decision, and a routed
+#     head approved again while still red is a decision, not a hold; with no
+#     marker for the head it stays held, and an unreadable ledger is a hold
+#   - a red stack child stays held even with a marker, and its first hold names
+#     the parent PR it waits on, or says that its base has no open PR
 #   - headline decision count = merge queue + decisions
 #   - unreachable repo is skipped with a warning, not fatal
 #   - both repos reachable at once: each repo's manifest-indexed artifacts
@@ -59,7 +75,9 @@
 #     Update-branch advice, and BLOCKED with no carry adds none; a wrong-app,
 #     malformed or failed marker never substitutes, a partial source leaves
 #     the gate it lacks held, and the head's own completed run supersedes a
-#     carried one
+#     carried one; with every gate finished, a path-filtered workflow still
+#     running on the head is read from the old head, and is held when no head
+#     in the chain finished it
 #   - jobs GitHub never started: one uncounted repo line above the merge
 #     queue and no failed / later-failure / missing-run holds, read from every
 #     PR's runs (an unapproved PR's refused run included) whatever the order,
@@ -175,8 +193,17 @@ put(f"repos/{slug}/contents/.github/workflows?ref=master", [
 for name, text in spec["workflows"].items():
     put(f"repos/{slug}/contents/.github/workflows/{name}?ref=master",
         {"content": base64.b64encode(text.encode()).decode()})
+registry_oid = "1" * 40
+checker_oid = "2" * 40
+put(f"repos/{slug}/contents/scripts/ratchet_registry.py?ref=master", {"sha": registry_oid})
+put(f"repos/{slug}/contents/scripts/check_ratchet_baseline_edits.py?ref=master",
+    {"sha": checker_oid})
 for sha, runs in spec["runs"].items():
     put_list(f"repos/{slug}/actions/runs?head_sha={sha}&per_page=100", runs, "workflow_runs")
+    status = spec.get("statuses", {}).get(sha, {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:0;r:{registry_oid};c:{checker_oid}"})
+    put(f"repos/{slug}/commits/{sha}/status", {"statuses": [status]})
 default_ids = iter(range(80000, 90000))
 for name, value in spec.get("master", {}).items():
     runs = [{"id": next(default_ids), **(run if isinstance(run, dict) else {"conclusion": run})}
@@ -215,7 +242,8 @@ def run(i, name, conclusion, created="2026-01-02T00:00:00Z"):
 
 runs = {sha: [run(i, name, "success") for i, name in enumerate(gates)]
         for sha in ("aaaaaaaaa1010000000000000000000000000000",
-                    "aaaaaaaaa1060000000000000000000000000000")}
+                    "aaaaaaaaa1060000000000000000000000000000",
+                    "aaaaaaaaa4060000000000000000000000000000")}
 runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(1, "comment-refs.yml", "failure", "2026-01-01T00:00:00Z"),
     run(2, "comment-refs.yml", "success", "2026-01-02T00:00:00Z"),
@@ -223,13 +251,21 @@ runs["aaaaaaaaa1020000000000000000000000000000"] = [
     run(4, "no-plan-files.yml", "success")]
 spec = {"workflows": {**{name: unfiltered for name in gates},
                       "format-check.yml": filtered, "header-checks.yml": filtered},
-        "runs": runs}
+        "runs": runs,
+        "statuses": {
+            "aaaaaaaaa4060000000000000000000000000000": {
+                "context": "baseline-edits",
+                "state": "SUCCESS",
+                "description": f"b:{'9' * 40};l:0;r:{'1' * 40};c:{'2' * 40}",
+            }
+        }}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(spec, f)
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-default" "$TMP/api-default.json"
 cat > "$TMP/api-default/repos_jakildev_IrredenEngine_issues_209_comments_per_page_100" <<'EOF'
-[{"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."}]
+[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."},
+ {"user":{"login":"someone-else","type":"User"},"author_association":"COLLABORATOR","body":"<!-- fleet-master-ci run=799 conclusion=red -->"}]
 EOF
 
 # --- gh stub (fails closed) -------------------------------------------------
@@ -243,7 +279,7 @@ mkdir -p "$TMP/bin"
 export FIXTURES_DIR="$TMP"
 cat > "$TMP/bin/gh" << 'PYEOF'
 #!/usr/bin/env python3
-import os, sys
+import json, os, re, sys
 
 FIXTURES = os.environ["FIXTURES_DIR"]
 args = sys.argv[1:]
@@ -253,6 +289,14 @@ for arg in args:
     if prev == "--repo":
         repo = arg
     prev = arg
+
+if args[:1] == ["api"] and args[2:] == ["--paginate"] and args[1].endswith("/issues?state=open&per_page=100"):
+    rows = os.environ.get("GH_STUB_OPEN_ISSUES_REST")
+    if not rows:
+        sys.stderr.write("gh: Bad Gateway (HTTP 502)\n")
+        sys.exit(1)
+    sys.stdout.write(rows)
+    sys.exit(0)
 
 if args[:1] == ["api"]:
     # `gh api <path>`: a GET with no flags. Anything else is a call this stub
@@ -274,6 +318,20 @@ if args[:1] == ["api"]:
     if os.path.isfile(f):
         with open(f, "r", encoding="utf-8") as fh:
             sys.stdout.write(fh.read())
+        sys.exit(0)
+    if re.fullmatch(r"repos_jakildev_IrredenEngine_commits_[0-9a-f]+_status", translated):
+        registry_oid, checker_oid = "1" * 40, "2" * 40
+        head = translated.removeprefix("repos_jakildev_IrredenEngine_commits_").removesuffix("_status")
+        prs_path = os.environ.get("GH_STUB_ENGINE_PRS") or os.path.join(FIXTURES, "engine-prs.json")
+        with open(prs_path, encoding="utf-8") as fh:
+            pr = next((row for row in json.load(fh) if row.get("headRefOid") == head), {})
+        base = "9" * 40 if pr.get("baseRefName", "master") != "master" else "master"
+        sys.stdout.write(json.dumps({"statuses": [{
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:{base};l:0;r:{registry_oid};c:{checker_oid}"}]}))
+        sys.exit(0)
+    if translated.startswith("repos_jakildev_IrredenEngine_git_ref_heads_"):
+        sys.stdout.write(json.dumps({"object": {"sha": "9" * 40}}))
         sys.exit(0)
     sys.stderr.write("gh: Not Found (HTTP 404)\n")
     sys.exit(1)
@@ -387,6 +445,50 @@ assert_absent  "$out" "failed on head" \
     "a failed run superseded by a later success on the same head is no hold"
 assert_absent  "$out" "gate coverage unreadable" "a readable coverage answer prints no unreadable hold"
 
+# --- baseline-edits ready-list holds ---------------------------------------
+
+python3 - "$TMP/api-default.json" "$TMP/api-baseline.json" "$TMP/engine-prs-baseline.json" <<'PYEOF'
+import json
+import sys
+
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+red_head = "b" * 40
+held_head = "c" * 40
+gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
+spec["runs"] = {
+    head: [
+        {"id": index + 1, "path": f".github/workflows/{name}",
+         "status": "completed", "conclusion": "success",
+         "created_at": "2026-01-02T00:00:00Z"}
+        for index, name in enumerate(gates)
+    ]
+    for head in (red_head, held_head)
+}
+spec["statuses"] = {
+    red_head: {"context": "baseline-edits", "state": "FAILURE",
+               "description": f"b:master;l:0;r:{'1' * 40};c:{'2' * 40}"},
+    held_head: {"context": "baseline-edits", "state": "SUCCESS",
+                "description": f"b:master;l:0;r:{'3' * 40};c:{'2' * 40}"},
+}
+json.dump(spec, open(sys.argv[2], "w", encoding="utf-8"))
+json.dump([
+    {"number": 1101, "title": "red baseline answer", "url": "u",
+     "headRefOid": red_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+    {"number": 1102, "title": "held baseline answer", "url": "u",
+     "headRefOid": held_head, "baseRefName": "master", "mergeStateStatus": "CLEAN",
+     "labels": [{"name": "fleet:approved"}]},
+], open(sys.argv[3], "w", encoding="utf-8"))
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-baseline" "$TMP/api-baseline.json"
+status=$(GH_STUB_API="$TMP/api-baseline" GH_STUB_ENGINE_PRS="$TMP/engine-prs-baseline.json" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "baseline-answer ready-list fixture exits 0"
+assert_contains "$out" "baseline-edits is current and red" "a red baseline answer holds the ready list"
+assert_contains "$out" "baseline-edits registry input changed" "a held baseline answer names its stale input"
+assert_contains "$out" "(0 ready to merge, 2 held)" "neither red nor held baseline answer is ready"
+
 decisions_source=$(cat "$FLEET_DECISIONS")
 assert_contains "$decisions_source" 'survey_args=(--state "$FLEET_HOME/state/state.json" --json --require-fresh)' \
     "decisions requests the survey JSON contract"
@@ -396,6 +498,44 @@ assert_absent "$decisions_source" "parked_until_issue_numbers" \
     "decisions carries no Parked-until parser"
 parked_tokens=$(grep -c 'Parked-until' "$FLEET_DECISIONS")
 assert_eq "$parked_tokens" "1" "Parked-until appears only in the rendered survey result"
+
+# Capture debt is informational before two hours and overdue at two hours.
+cat > "$TMP/engine-issues-captures.json" <<'EOF'
+[
+  {"number": 6101, "title": "capture: almost overdue", "url": "u",
+   "labels": [{"name": "fleet:needs-perf-capture"}]},
+  {"number": 6102, "title": "capture: overdue", "url": "u",
+   "labels": [{"name": "fleet:needs-perf-capture"}]}
+]
+EOF
+cp -R "$TMP/api-default" "$TMP/api-captures"
+python3 - "$TMP/api-captures" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+root = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+for number, seconds in ((6101, 7140), (6102, 7200)):
+    stamp = (now - timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+    name = f"repos_jakildev_IrredenEngine_issues_{number}_events_per_page_100"
+    (root / name).write_text(json.dumps([
+        {"event": "labeled", "created_at": stamp,
+         "label": {"name": "fleet:needs-perf-capture"}}
+    ]))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "capture-debt run exits 0"
+assert_contains "$out" "Owed performance captures (2)" "capture debt gets its own section"
+almost_line=$(grep "capture: almost overdue" "$TMP/out.txt")
+overdue_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_contains "$almost_line" "119m old" "a 1h59m capture remains informational"
+assert_absent "$almost_line" "OVERDUE" "a 1h59m capture is not overdue"
+assert_contains "$overdue_line" "OVERDUE" "a two-hour capture is overdue"
+assert_contains "$overdue_line" "waiting-hours" "capture debt names its runner state"
 
 rm -f "$TMP/fleet-home/state/declined/task-engine-204"
 status=$(run_decisions --repo=engine)
@@ -791,6 +931,124 @@ assert_contains "$out" \
     "hold: .github/workflows/instruction-size.yml failed on head fffffffff (master: success)" \
     "an uncovered red head keeps the pre-fix hold text"
 
+# --- red heads reconcile R12 routed -------------------------------------------
+#
+# Every head failed a gate that is green on master and not stale. 4301 is the
+# author's (first red head), 4302 a human's (a later one). 4303 to 4305 are
+# approved: 4303's head is in the ledger, 4304 has an entry for an earlier head
+# only, and 4305 has none. 4308 and 4309 are approved, in the ledger and without
+# the label: only 4308's was added after its entry, so 4309 was not sent back
+# yet. 4306 is an approved child of 4305 whose head is in the
+# ledger, and 4307 a child of a branch with no open PR. 4310 and 4311 match 4303
+# and 4308, but a stranger posted their entries. A fleet App posted 4308's.
+
+python3 - "$TMP/api-default.json" "$TMP/api-routed.json" "$TMP/engine-prs-routed.json" << 'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    spec = json.load(f)
+labels = {4301: ["fleet:needs-fix", "fleet:checks-red"],
+          4302: ["fleet:needs-human", "fleet:checks-red"],
+          4303: ["fleet:approved", "fleet:checks-red"],
+          4304: ["fleet:approved"], 4305: ["fleet:approved"],
+          4306: ["fleet:approved", "fleet:checks-red"], 4307: ["fleet:approved"],
+          4308: ["fleet:approved"], 4309: ["fleet:approved"],
+          4310: ["fleet:approved", "fleet:checks-red"], 4311: ["fleet:approved"]}
+bases = {4306: "feature-4305", 4307: "feature-gone"}
+heads = {number: f"{number}" * 10 for number in labels}
+gates = ["comment-refs.yml", "instruction-size.yml", "no-plan-files.yml"]
+for number, head in heads.items():
+    spec["runs"][head] = [
+        {"id": number * 10 + i, "path": f".github/workflows/{name}", "status": "completed",
+         "conclusion": "failure" if i == 0 else "success",
+         "created_at": "2026-01-02T00:00:00Z"} for i, name in enumerate(gates)]
+spec["master"] = {name: {"conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}
+                  for name in gates}
+spec["events"] = {number: [{"event": "labeled", "label": {"name": "fleet:checks-red"},
+                            "created_at": at}]
+                  for number, at in ((4308, "2026-01-02T02:00:00Z"),
+                                     (4311, "2026-01-02T02:00:00Z"),
+                                     (4309, "2026-01-01T00:00:00Z"))}
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    json.dump([{"number": number, "title": f"engine: red {number}", "url": "u",
+                "headRefOid": heads[number], "headRefName": f"feature-{number}",
+                "baseRefName": bases.get(number, "master"), "mergeable": "MERGEABLE",
+                "mergeStateStatus": "UNSTABLE",
+                "labels": [{"name": name} for name in labels[number]]}
+               for number in labels], f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-routed" "$TMP/api-routed.json"
+PYTHONPATH="$SCRIPT_DIR" python3 - "$TMP/api-routed" << 'PYEOF'
+import json
+import sys
+from pathlib import Path
+
+import fleet_checks_red
+
+owner = {"user": {"login": "jakildev", "type": "User"}, "performed_via_github_app": None}
+app = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+       "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+stranger = {"user": {"login": "stranger", "type": "User"}, "performed_via_github_app": None}
+for number, head, author in (
+        (4303, "4303" * 10, owner), (4304, "a" * 40, owner), (4306, "4306" * 10, owner),
+        (4308, "4308" * 10, app), (4309, "4309" * 10, owner),
+        (4310, "4310" * 10, stranger), (4311, "4311" * 10, stranger)):
+    body = fleet_checks_red.evidence_body(
+        {"route": "author", "head": head, "runs": [["comment-refs", "u"]]})
+    (Path(sys.argv[1]) / f"repos_jakildev_IrredenEngine_issues_{number}_comments_per_page_100"
+     ).write_text(json.dumps([{**author, "body": body, "created_at": "2026-01-02T01:00:00Z"}]))
+PYEOF
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
+    run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "routed-head reading exits 0"
+held_section=$(awk '/^## Merge queue: held/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+decision_section=$(awk '/^## Decisions/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+assert_absent "$out" "PR #4301" "a first red head is the author's, so the digest does not list it"
+owned=$(python3 - "$SCRIPT_DIR" "$TMP/engine-prs-routed.json" << 'PYEOF'
+import importlib.machinery
+import importlib.util
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("scout", sys.argv[1] + "/fleet-state-scout")
+scout = importlib.util.module_from_spec(importlib.util.spec_from_loader("scout", loader))
+loader.exec_module(scout)
+print(" ".join(str(pr["number"]) for pr in json.load(open(sys.argv[2], encoding="utf-8"))
+               if scout.worker_feedback_labels({label["name"] for label in pr["labels"]})))
+PYEOF
+)
+assert_eq "$owned" "4301" "the author lane admits the first red head and only that one"
+assert_contains "$decision_section" "engine PR #4302  engine: red 4302  [needs human]" \
+    "a later red head is a human decision"
+assert_contains "$decision_section" \
+    "engine PR #4303  engine: red 4303  [approved again with checks still red" \
+    "a routed head approved again while red is a human decision"
+assert_absent "$held_section" "#4303" "and is not a held row"
+assert_contains "$decision_section" "engine PR #4308  engine: red 4308  [approved again" \
+    "a routed head whose label came off since is still a human decision"
+for number in 4304 4305 4309 4310 4311; do
+    assert_contains "$held_section" "engine PR #$number" "unrouted red head $number stays held"
+    assert_absent "$decision_section" "#$number" "unrouted red head $number is no decision"
+done
+first_hold() { grep -A1 "engine PR #$1 " <<< "$held_section" | tail -1; }
+assert_contains "$(first_hold 4306)" "hold: waits on parent PR #4305 (feature-4305)" \
+    "a red stack child's first hold names its parent PR"
+assert_absent "$decision_section" "#4306" "a stack child in the ledger is no decision"
+assert_contains "$(first_hold 4307)" "hold: its base feature-gone has no open PR" \
+    "a red child of a branch with no open PR says so"
+assert_absent "$(first_hold 4305)" "waits on" "a red head on master names no parent"
+status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-routed.json" GH_STUB_API="$TMP/api-routed" \
+    GH_STUB_API_FAIL_PATH="repos_jakildev_IrredenEngine_issues_4303_comments_per_page_100" \
+    run_decisions --repo=engine)
+held_section=$(awk '/^## Merge queue: held/{on=1; print; next} /^## /{on=0} on' "$TMP/out.txt")
+assert_contains "$held_section" "hold: red-head handoffs unreadable" \
+    "an unreadable ledger keeps the row held and says so"
+
 # --- re-review of the pushed head: held until it settles ---------------------
 #
 # A push keeps fleet:approved until the head's re-review run has looked at it.
@@ -1096,7 +1354,10 @@ assert_eq "$stale_lines" "1" "only the head whose green predates master's failur
 # 6d.. (BLOCKED), 6e.. (UNKNOWN) and 6f.. (CLEAN) carry from 61..: the merge
 # box still holds the first two, the third reads as UNSTABLE does. 71.. walks
 # five markers (71 -> 72 -> 73 -> 74 -> 75 -> 61). 76.. is BLOCKED with runs
-# of its own and no marker. 77.. and 78.. name each other.
+# of its own and no marker. 77.. and 78.. name each other. 79.., 7a.. and 7b..
+# have finished both gates while path-filtered workflows still run: 79.. reads
+# engine-tests from 81.., 7a.. reads 82..'s engine-tests failure, and 7b.. also
+# runs perf-gate, which 81.. never finished. 7c.. is 79.. without a marker.
 
 python3 - "$TMP/api-carry.json" "$TMP/engine-prs-carry.json" << 'PYEOF'
 import json
@@ -1109,11 +1370,22 @@ PART_OLD, PART_NEW, FRESH, CHAIN, HOP = "68" * 20, "69" * 20, "6a" * 20, "6b" * 
 BLOCKED, UNKNOWN, CLEAN = "6d" * 20, "6e" * 20, "6f" * 20
 LONG = [f"{n}" * 20 for n in range(71, 76)]
 OWN_BLOCKED, LOOP_A, LOOP_B = "76" * 20, "77" * 20, "78" * 20
+LATE, LATE_RED, LATE_UNREAD, LATE_BARE = "79" * 20, "7a" * 20, "7b" * 20, "7c" * 20
+LATE_OLD, LATE_RED_OLD = "81" * 20, "82" * 20
+filtered = "on:\n  pull_request:\n    paths:\n      - 'engine/**'\n"
 
 
 def run(i, name, conclusion):
     return {"id": i, "path": f".github/workflows/{name}", "status": "completed",
             "conclusion": conclusion, "created_at": "2026-03-01T00:00:00Z"}
+
+
+def running(i, name):
+    return {**run(i, name, None), "status": "in_progress"}
+
+
+def own_gates(i):
+    return [run(i, "comment-refs.yml", "success"), run(i + 1, "instruction-size.yml", "success")]
 
 
 def marker(source, app=15368, conclusion="success", run_id=7000):
@@ -1122,8 +1394,10 @@ def marker(source, app=15368, conclusion="success", run_id=7000):
 
 
 spec = {
-    "workflows": {"comment-refs.yml": unfiltered, "instruction-size.yml": unfiltered},
-    "master": {"comment-refs.yml": "success", "instruction-size.yml": "success"},
+    "workflows": {"comment-refs.yml": unfiltered, "instruction-size.yml": unfiltered,
+                  "engine-tests.yml": filtered, "perf-gate.yml": filtered},
+    "master": {"comment-refs.yml": "success", "instruction-size.yml": "success",
+               "engine-tests.yml": "success"},
     "runs": {
         OLD: [run(61, "comment-refs.yml", "success"), run(62, "instruction-size.yml", "success")],
         FAIL_OLD: [run(63, "comment-refs.yml", "failure"),
@@ -1132,6 +1406,14 @@ spec = {
         FRESH: [run(69, "instruction-size.yml", "failure")],
         OWN_BLOCKED: [run(76, "comment-refs.yml", "success"),
                       run(77, "instruction-size.yml", "success")],
+        LATE_OLD: own_gates(810) + [run(812, "engine-tests.yml", "success"),
+                                    running(813, "perf-gate.yml")],
+        LATE_RED_OLD: own_gates(820) + [run(822, "engine-tests.yml", "failure")],
+        LATE: own_gates(790) + [running(792, "engine-tests.yml")],
+        LATE_RED: own_gates(794) + [running(796, "engine-tests.yml")],
+        LATE_UNREAD: own_gates(800) + [running(802, "engine-tests.yml"),
+                                       running(803, "perf-gate.yml")],
+        LATE_BARE: own_gates(805) + [running(807, "engine-tests.yml")],
     },
     "carry_checks": {
         NEW: [{"id": 6999, "name": "restack-carry", "app": {"id": 15368}, "status": "completed",
@@ -1151,13 +1433,18 @@ spec = {
         **{head: marker(source) for head, source in zip(LONG, [*LONG[1:], OLD])},
         LOOP_A: marker(LOOP_B),
         LOOP_B: marker(LOOP_A),
+        LATE: marker(LATE_OLD),
+        LATE_RED: marker(LATE_RED_OLD),
+        LATE_UNREAD: marker(LATE_OLD),
     },
 }
 titles = {NEW: "carried green", FAIL_NEW: "carried red", WRONG_APP: "wrong-app marker",
           MALFORMED: "malformed marker", MARKER_FAILED: "failed marker",
           PART_NEW: "partial carry", FRESH: "fresh run wins", CHAIN: "two-hop carry",
           BLOCKED: "blocked carry", UNKNOWN: "unknown carry", CLEAN: "clean carry",
-          LONG[0]: "five-hop carry", OWN_BLOCKED: "blocked own runs", LOOP_A: "marker cycle"}
+          LONG[0]: "five-hop carry", OWN_BLOCKED: "blocked own runs", LOOP_A: "marker cycle",
+          LATE: "late filtered run", LATE_RED: "late filtered red",
+          LATE_UNREAD: "late filtered unread", LATE_BARE: "late filtered no marker"}
 states = {BLOCKED: "BLOCKED", UNKNOWN: "UNKNOWN", CLEAN: "CLEAN", OWN_BLOCKED: "BLOCKED",
           LOOP_A: "CLEAN"}
 prs = [{"number": 750 + i, "title": f"engine: {title}", "url": "u", "headRefOid": sha,
@@ -1227,8 +1514,21 @@ assert_contains "$out" \
     "hold: .github/workflows/comment-refs.yml has no completed run on head 777777777 — Update branch to trigger it" \
     "a cycle of markers carries nothing"
 unstable_lines=$(grep -c "mergeStateStatus UNSTABLE" "$TMP/out.txt")
-assert_eq "$unstable_lines" "3" \
-    "a carry note accounts for UNSTABLE; only the three untrusted-marker heads keep the unread hold"
+assert_eq "$unstable_lines" "4" \
+    "a carry note accounts for UNSTABLE; only the four heads without a trusted marker keep the unread hold"
+assert_contains "$out" \
+    "note: 1 workflow reading(s) carried from 818181818: a restack-carry check on head 797979797" \
+    "with every gate finished, a filtered workflow still running is read from the old head"
+assert_absent "$out" "still running on head 797979797" \
+    "a running workflow the old head finished is not held"
+assert_contains "$out" \
+    "hold: .github/workflows/engine-tests.yml failed on head 7a7a7a7a7 (carried from 828282828) (master: success)" \
+    "a filtered workflow's old-head failure is carried as a failure"
+assert_contains "$out" \
+    "hold: .github/workflows/perf-gate.yml is still running on head 7b7b7b7b7 and no carried head finished it — nothing to trigger" \
+    "a running workflow no carried head finished keeps a hold beside the carry note"
+assert_absent "$out" "a restack-carry check on head 7c7c7c7c7" \
+    "a running workflow without a marker is not carried"
 
 # --- master's reading steps over skipped-job greens -------------------------
 #
@@ -1797,5 +2097,246 @@ assert_contains "$(cat "$TMP/out.txt")" "## Auto-merged since last digest (2)" "
 rm -f "$AM_LEDGER" "$AM_CURSOR"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "Auto-merged since last digest" "no ledger, no section"
+
+# --- auto-merged section: what each merge touched --------------------------------
+
+mkdir -p "$(dirname "$AM_LEDGER")" "$(dirname "$AM_CURSOR")"
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T12:00:00Z","event":"merge","repo":"jakildev/IrredenEngine","pr":311,"class":"all","title":"render: trim a pass","provenance":{"review_author":"jakildev"},"files":4,"areas":["engine/render","test"],"flags":[]}
+{"ts":"2026-10-21T12:05:00Z","event":"merge","repo":"jakildev/IrredenEngine","pr":312,"class":"all","title":"fleet: tune a lane","provenance":{"review_author":"jakildev"},"files":3,"areas":["scripts/fleet","docs/agents"],"flags":["fleet-control"]}
+{"ts":"2026-10-21T12:10:00Z","event":"merge","repo":"jakildev/IrredenEngine","pr":313,"class":"all","title":"render: note a pattern","provenance":{"review_author":"jakildev"},"files":2,"areas":["engine/render"],"flags":["instructions"]}
+{"ts":"2026-10-21T12:11:00Z","event":"merge-pending","repo":"jakildev/IrredenEngine","pr":314,"class":"all","title":"stack bottom"}
+EOF
+rm -f "$AM_CURSOR"
+run_decisions --repo=engine > /dev/null
+section=$(am_section "$(cat "$TMP/out.txt")")
+assert_contains "$(cat "$TMP/out.txt")" "## Auto-merged since last digest (3)" "a merge still in flight is not a merge yet"
+assert_contains "$section" "by area: engine/render 2 · scripts/fleet 1" "merges roll up by their largest area"
+assert_contains "$section" "touching fleet-control: #312" "a merge into the fleet's own tooling is called out"
+assert_contains "$section" "touching instructions: #313" "a merge into an agent-instruction file is called out"
+assert_contains "$section" "touched: 4 file(s) in engine/render, test" "each merge names its file count and areas"
+assert_contains "$section" "touched: 3 file(s) in scripts/fleet, docs/agents  [fleet-control]" "flags ride on the touched line"
+assert_absent "$section" "#314" "the pending request renders nowhere"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
+
+# --- auto-merge lane reading and outside pull requests -------------------------------
+
+# Every fixture PR shares the head of the default fixture's clean approved
+# PR, which the default API fixtures read as green on every gate, so no CI
+# hold stands between a row and the lane reading under test.
+LANE_CONF="$TMP/fleet-home/fleet-up.conf"
+cat > "$TMP/lane-prs.json" << 'EOF'
+[
+  {"number": 401, "title": "render: lane takes this", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "JakilDev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}]},
+  {"number": 402, "title": "render: smoke still owed", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}, {"name": "fleet:needs-windows-smoke"}]},
+  {"number": 403, "title": "docs: a stranger's fix", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "stranger"}, "isCrossRepository": true,
+   "labels": [{"name": "fleet:approved"}]},
+  {"number": 404, "title": "docs: a stranger's draft", "url": "u", "baseRefName": "master",
+   "author": {"login": "other-person"}, "isCrossRepository": false, "labels": []},
+  {"number": 405, "title": "engine: author field missing", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "labels": [{"name": "fleet:approved"}]},
+  {"number": 406, "title": "engine: stack child", "url": "u", "baseRefName": "claude/400-parent",
+   "headRefOid": "aaaaaaaaa4060000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}]}
+]
+EOF
+printf '[]\n' > "$TMP/lane-issues.json"
+run_lane() {
+    GH_STUB_ENGINE_PRS="${LANE_PRS:-$TMP/lane-prs.json}" GH_STUB_ENGINE_ISSUES="${LANE_ISSUES:-$TMP/lane-issues.json}" \
+        run_decisions --repo=engine > /dev/null
+    cat "$TMP/out.txt"
+}
+section_of() {
+    printf '%s\n' "$1" | awk -v head="$2" 'index($0, head) == 1 {p=1; print; next} /^## /{p=0} p'
+}
+
+rm -f "$LANE_CONF"
+out=$(run_lane)
+assert_absent "$out" "auto-merge lane" "with the lane off no PR carries a lane reading"
+assert_absent "$out" "auto-merging" "with the lane off nothing is listed as auto-merging"
+assert_contains "$out" "(5 ready to merge, 0 held)" "with the lane off every approved PR is the human's"
+assert_contains "$out" "## Outside pull requests (2)" "outside pull requests are listed with the lane off"
+outside=$(section_of "$out" "## Outside pull requests")
+assert_contains "$outside" "engine PR #403  docs: a stranger's fix  [opened by stranger, from a fork]" "a fork PR names its author and origin"
+assert_contains "$outside" "engine PR #404  docs: a stranger's draft  [opened by other-person, from a branch of this repository]" "another account's branch PR is outside too, approved or not"
+assert_contains "$outside" "no fleet lane merges it: review and merge it yourself, or close it" "the outside row says whose move it is"
+assert_absent "$outside" "#401" "the owner's PR, in any letter case, is not outside"
+assert_absent "$outside" "#405" "a PR whose author this digest cannot read is not called outside"
+lane_off_total=$(printf '%s\n' "$out" | head -1 | awk '{print $2}')
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(3 ready to merge, 0 held, 2 auto-merging)" "smoke debt does not keep a PR from the lane by default"
+assert_absent "$out" "FLEET_AUTOMERGE_SMOKE_DEBT" "by default the lane names no smoke hold"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_SMOKE_DEBT=wait\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(4 ready to merge, 0 held, 1 auto-merging)" "the headline splits off what the lane takes"
+assert_eq "$(printf '%s\n' "$out" | head -1 | awk '{print $2}')" "$((lane_off_total - 1))" "a PR the lane takes is not waiting on the human"
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "## Merge queue: auto-merging (1)" "the auto-merging section carries its count"
+assert_contains "$taking" "engine PR #401" "the owner's clean approved PR is the lane's"
+assert_contains "$taking" "note: the auto-merge lane merges this once every check on the head is green" "the lane's row says when it merges"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_absent "$ready_section" "#401" "a PR the lane takes leaves the ready section"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: smoke still owed (fleet:needs-windows-smoke; FLEET_AUTOMERGE_SMOKE_DEBT=wait)" "owed smoke is the lane's reason where it waits"
+assert_contains "$ready_section" "note: fleet:needs-windows-smoke rides onto the merged PR as smoke debt (not a gate)" "the human's merge is still not gated on smoke"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: opened by stranger, not a lane account (FLEET_AUTOMERGE_AUTHORS)" "another account is the lane's reason"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: PR author unreadable" "an unreadable author is never the lane's"
+assert_contains "$ready_section" "note: the auto-merge lane leaves this to you: base claude/400-parent (it waits for the retarget to master)" "a stack child waits for its retarget"
+
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: workflow update due to timeout;\nworkflows scope may be required"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"HTTP 502: upstream unavailable"}
+EOF
+printf '0\n' > "$AM_CURSOR"
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(4 ready to merge, 0 held, 1 auto-merging)" "a refused head returns to the owner's headline count"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_contains "$ready_section" "engine PR #401" "a refused head is ready for the owner"
+assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: workflow update due to timeout; workflows scope may be required; merge this yourself" "the ready row carries GitHub's refusal text"
+assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#401" "a refused head is absent from auto-merging"
+wc -c < "$AM_LEDGER" | tr -d ' ' > "$AM_CURSOR"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: ready")" "GitHub refused the auto-merge lane" "the refusal reading ignores the digest cursor"
+
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "GitHub refused the auto-merge lane" "a narrower lane still returns a refused PR to the owner"
+
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"bbbbbbbbb1010000000000000000000000000000","error":"older head refused"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"Post \"https://api.github.com/graphql\": EOF"}
+EOF
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "an older-head refusal and a lone transport failure do not displace the lane"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:02:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"current head refused"}
+{"ts":"2026-10-21T14:03:00Z","event":"merge-pending","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000"}
+EOF
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "merge-pending after a refusal says the lane is working again"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
+
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_absent "$out" "auto-merging" "without the all class this digest cannot say the lane takes a PR"
+assert_contains "$out" "the auto-merge lane leaves this to you: opened by stranger" "a narrower lane still names what it leaves alone"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_AUTHORS="stranger"\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "the auto-merge lane leaves this to you: opened by JakilDev, not a lane account" "configured accounts replace the owner"
+assert_contains "$out" "the auto-merge lane leaves this to you: head branch is in a fork" "a lane account's fork PR is still left alone"
+assert_absent "$out" "auto-merging" "nothing is the lane's when the owner is not a lane account"
+outside=$(section_of "$out" "## Outside pull requests")
+assert_absent "$outside" "#401" "the repository owner is never outside, whatever the lane accounts"
+assert_contains "$outside" "engine PR #403" "a lane account's fork PR is still outside"
+assert_contains "$out" "## Outside pull requests (2)" "the lane accounts widen who is inside, never narrow it"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-red-issues.json"
+out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
+assert_absent "$out" "auto-merging" "a red master pauses the lane"
+assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
+
+# An outside account's issue keeps its row and loses its text. The gh stub
+# ignores --json, so the field request is pinned on the source as well.
+printf '%s\n' '[{"number": 491, "title": "INJECTED title", "url": "u", "body": "INJECTED body", "author": {"login": "stranger", "is_bot": false}, "labels": [{"name": "fleet:needs-human"}]}]' > "$TMP/outside-issues.json"
+opened_by() {  # <association>
+    printf '[{"number": 491, "user": {"login": "stranger", "type": "User"}, "author_association": "%s"}]' "$1"
+}
+out=$(GH_STUB_OPEN_ISSUES_REST=$(opened_by NONE) LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+assert_absent "$out" "INJECTED" "an outside account's issue title is not printed"
+assert_contains "$out" "issue #491  (withheld)" "the withheld issue keeps its row"
+out=$(LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+assert_contains "$out" "issue #491  (withheld)" "an issue whose author cannot be read is withheld"
+for association in MEMBER COLLABORATOR; do
+    out=$(GH_STUB_OPEN_ISSUES_REST=$(opened_by "$association") LANE_ISSUES="$TMP/outside-issues.json" run_lane)
+    assert_contains "$out" "issue #491  INJECTED title" "a $association's issue is printed"
+done
+assert_contains "$(<"$FLEET_DECISIONS")" "url,body,createdAt,updatedAt,author --limit 200" \
+    "the issue query asks for the author"
+
+# The lane exempts a PR that closes the tracker (the shared
+# master_red_block_reason), so the digest lists it as the lane's. The gh stub
+# ignores --json, so the field request is pinned on the source as well.
+cat > "$TMP/lane-red-prs.json" << 'EOF'
+[
+  {"number": 411, "title": "fleet: fix the red master", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}],
+   "closingIssuesReferences": [{"number": 490, "repository": {"name": "IrredenEngine", "owner": {"login": "jakildev"}}}]},
+  {"number": 412, "title": "game: closes the game's own 490", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}],
+   "closingIssuesReferences": [{"number": 490, "repository": {"name": "irreden", "owner": {"login": "jakildev"}}}]},
+  {"number": 413, "title": "render: unrelated", "url": "u", "baseRefName": "master",
+   "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+   "author": {"login": "jakildev"}, "isCrossRepository": false,
+   "labels": [{"name": "fleet:approved"}]}
+]
+EOF
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T15:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":413,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: current head refused"}
+EOF
+out=$(LANE_PRS="$TMP/lane-red-prs.json" LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "## Merge queue: auto-merging (1)" "only the tracker-closing PR is the lane's while master is red"
+assert_contains "$taking" "engine PR #411" "a PR that closes the red-master tracker stays the lane's"
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_absent "$ready_section" "#411" "the tracker-closing PR is not put back in the human queue"
+assert_contains "$ready_section" "engine PR #412" "closing another repository's issue of the same number is no exemption"
+assert_contains "$ready_section" "engine PR #413" "a PR that closes nothing stays paused"
+assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: current head refused" "a refused PR keeps GitHub's text while master is red"
+assert_contains "$ready_section" "the auto-merge lane is paused while master is red" "the red-master reason stays beside the refusal"
+assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
+    "the PR list requests the closing references the red-master exemption reads"
+rm -f "$AM_LEDGER" "$AM_CURSOR"
+
+touch "$TMP/fleet-home/automerge.off"
+out=$(run_lane)
+assert_absent "$out" "auto-merge lane" "the kill switch silences every lane reading"
+rm -f "$TMP/fleet-home/automerge.off"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_REPOS=game\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_absent "$out" "auto-merge lane" "a repo outside the opt-in carries no lane reading"
+rm -f "$LANE_CONF"
+
+cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" <<'EOF'
+{"id":"fix-901","source_pass":"pass-a","outcome":"propose","proposal":"owner must choose a rule","tracking_issue":null}
+{"id":"fix-902","source_pass":"pass-a","outcome":"carried","proposal":"over-cap defect","tracking_issue":null}
+{"id":"fix-903","source_pass":"pass-a","outcome":"file","proposal":"filed defect","tracking_issue":"https://example.test/issues/903"}
+{"id":"fix-904","source_pass":"pass-b","outcome":"file","proposal":"same issue","tracking_issue":"https://example.test/issues/903"}
+EOF
+cat > "$TMP/fleet-home/feedback/.weekly-filed.jsonl" <<'EOF'
+{"pass_id":"pass-a","row":"feedback-a","repo":"engine","url":"https://example.test/issues/903"}
+{"pass_id":"pass-b","row":"feedback-b","repo":"engine","url":"https://example.test/issues/903"}
+EOF
+status=$(run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "weekly-feedback rows run exits 0"
+assert_contains "$out" "11 decision(s) waiting" "standing owner proposal is counted"
+assert_contains "$out" "proposal fix-901: owner must choose a rule" "standing proposal is listed"
+assert_absent "$out" "over-cap defect" "carried rows are not owner decisions"
+filed_count=$(grep -c 'https://example.test/issues/903' "$TMP/out.txt")
+assert_eq "$filed_count" "1" "a filed issue is shown once"
+run_decisions --repo=engine > /dev/null
+assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
 
 summarize "fleet-decisions tests"

@@ -86,6 +86,10 @@ concurrency:
   group: header-checks-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  RATCHET_TIGHT_BASE: ${{ github.repository == 'jakildev/IrredenEngine' && '1' || '0' }}
+  RATCHET_ALLOW_BASELINE_RAISE: ${{ contains(github.event.pull_request.labels.*.name, 'human:baseline-raise') && '1' || '0' }}
+
 permissions:
   contents: read
 
@@ -120,6 +124,10 @@ jobs:
       - name: Tick singleton-accessor ratchet
         if: github.event_name != 'push'
         run: python3 scripts/fleet/lint_tick_singletons.py $AGAINST_ARGS
+
+      - name: Grade CMake text ratchets against the measured base
+        if: github.event_name != 'push'
+        run: python3 scripts/check_cmake_ratchets_against.py $AGAINST_ARGS
 
       - name: Pipeline create-edge lint
         run: python3 scripts/lint_pipeline_create_edges.py

@@ -37,6 +37,7 @@
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/post_effects.hpp>
 #include <irreden/render/presented_frame.hpp>
+#include <irreden/render/presented_main_color.hpp>
 #include <irreden/render/render_device.hpp>
 #include <irreden/render/settings_menu.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
@@ -315,8 +316,13 @@ class GlitchRecordingEncoder final : public IRSystem::GlitchEncoder {
         m_log.push_back("glitch:drawOutput");
     }
 
+    const IRRender::Texture2D *outputColorOrNull() const override {
+        return outputColor_;
+    }
+
     int liveImages_ = 0;
     IRMath::ivec2 imageSize_{0};
+    const IRRender::Texture2D *outputColor_ = nullptr;
 
   private:
     RenderOpLog &m_log;
@@ -696,11 +702,16 @@ class PostEffectsRecordingEncoder final : public IRSystem::PostEffectsEncoder {
         }
     }
 
+    const IRRender::Texture2D *outputColorOrNull() const override {
+        return outputColor_;
+    }
+
     bool hasOutput_ = false;
     bool hasBlur_ = false;
     bool hasBloom_ = false;
     int uploads_ = 0;
     IRMath::ivec2 imageSize_{0};
+    const IRRender::Texture2D *outputColor_ = nullptr;
 
   private:
     RenderOpLog &m_log;
@@ -952,6 +963,106 @@ TEST_F(PostEffectsScheduleProbeTest, RunsAfterTheGlitchAndIsTheImagePresented) {
     EXPECT_EQ(m_blit->presented_.source_, IRPrefab::PresentedFrame::Source::GLITCH);
     EXPECT_EQ(m_blit->glitchOutputBlitCount_, 1u);
     EXPECT_EQ(m_blit->postEffectsOutputBlitCount_, 1u);
+}
+
+// ---- Presented main colour slot -----------------------------------------------
+//
+// The slot the recorder reads and `PresentedFrame::mainColor()` are two
+// readings of one fact; these cases hold them to the same pass.
+
+// Names an image no backend made. The passes and the slot only copy and compare
+// the pointer; no texture exists behind it, so nothing may read through it.
+class TextureToken {
+  public:
+    const IRRender::Texture2D *get() const {
+        return reinterpret_cast<const IRRender::Texture2D *>(m_storage);
+    }
+
+  private:
+    alignas(IRRender::Texture2D) std::byte m_storage[sizeof(IRRender::Texture2D)]{};
+};
+
+class PresentedMainColorSlotTest : public PostEffectsScheduleProbeTest {
+  protected:
+    PresentedMainColorSlotTest() {
+        IRRender::setHeadlessPresentedMainColorSlot(&m_slot);
+        m_encoder.outputColor_ = m_glitchOutput.get();
+        m_postEncoder.outputColor_ = m_postOutput.get();
+    }
+    ~PresentedMainColorSlotTest() override {
+        IRRender::setHeadlessPresentedMainColorSlot(nullptr);
+    }
+
+    // The recording encoders leave the passes' own images null, so
+    // `PresentedFrame` is held to the pass it names rather than to a colour.
+    void
+    expectPresented(const IRRender::Texture2D *color, IRPrefab::PresentedFrame::Source source) {
+        EXPECT_EQ(IRRender::presentedMainColorOrNull(), color);
+        EXPECT_EQ(IRPrefab::PresentedFrame::mainColor().source_, source);
+    }
+
+    IRRender::PresentedMainColorSlot m_slot;
+    TextureToken m_glitchOutput;
+    TextureToken m_postOutput;
+};
+
+TEST_F(PresentedMainColorSlotTest, CompositeFrameReadsNull) {
+    renderPostFrame();
+    expectPresented(nullptr, IRPrefab::PresentedFrame::Source::COMPOSITE);
+}
+
+TEST_F(PresentedMainColorSlotTest, GlitchFrameReadsTheGlitchOutput) {
+    enableHoldGlitch();
+    renderPostFrame();
+    expectPresented(m_glitchOutput.get(), IRPrefab::PresentedFrame::Source::GLITCH);
+}
+
+TEST_F(PresentedMainColorSlotTest, PostEffectsFrameReadsThePostEffectsOutput) {
+    state().gradeEnabled_ = true;
+    renderPostFrame();
+    expectPresented(m_postOutput.get(), IRPrefab::PresentedFrame::Source::POST_EFFECTS);
+}
+
+TEST_F(PresentedMainColorSlotTest, TheLastPassToDrawInATickOwnsTheSlot) {
+    auto &glitchState = enableHoldGlitch();
+    state().gradeEnabled_ = true;
+    renderPostFrame();
+    expectPresented(m_postOutput.get(), IRPrefab::PresentedFrame::Source::POST_EFFECTS);
+
+    state().gradeEnabled_ = false;
+    renderPostFrame();
+    expectPresented(m_glitchOutput.get(), IRPrefab::PresentedFrame::Source::GLITCH);
+
+    glitchState.intensity_ = 0.0f;
+    renderPostFrame();
+    expectPresented(nullptr, IRPrefab::PresentedFrame::Source::COMPOSITE);
+}
+
+TEST_F(PresentedMainColorSlotTest, APublishHoldsForItsOwnRenderTickOnly) {
+    enableHoldGlitch();
+    renderPostFrame();
+    expectPresented(m_glitchOutput.get(), IRPrefab::PresentedFrame::Source::GLITCH);
+    advanceRenderTick();
+    expectPresented(nullptr, IRPrefab::PresentedFrame::Source::COMPOSITE);
+}
+
+// A resize inside a tick the glitch already published on republishes the
+// replacement image.
+TEST_F(PresentedMainColorSlotTest, AResizedPassPublishesItsReplacementImage) {
+    enableHoldGlitch();
+    renderPostFrame();
+    const TextureToken replacement;
+    m_encoder.outputColor_ = replacement.get();
+    m_glitch->encodeFrame(m_encoder, kProbeFramebufferSize * 2, kProbeTrixelStep);
+    expectPresented(replacement.get(), IRPrefab::PresentedFrame::Source::GLITCH);
+}
+
+TEST_F(PresentedMainColorSlotTest, WithNoSlotAPublishIsDroppedAndTheReadIsNull) {
+    IRRender::setHeadlessPresentedMainColorSlot(nullptr);
+    ASSERT_EQ(IRRender::g_renderManager, nullptr);
+    enableHoldGlitch();
+    renderPostFrame();
+    EXPECT_EQ(IRRender::presentedMainColorOrNull(), nullptr);
 }
 
 // ---- TRIXEL_GLITCH ------------------------------------------------------------

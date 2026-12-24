@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "../common/scoped_temp_dir.hpp"
+
 #include "../common/multi_root_fixture.hpp"
 
 #include <algorithm>
@@ -52,10 +54,9 @@ std::size_t issuesAbout(const IRCatalog::ProjectInventory &inventory, const std:
 // creation whose data it links.
 class InventoryTree {
   public:
-    explicit InventoryTree(const std::string &name)
-        : m_root(std::filesystem::temp_directory_path() / name) {
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
+    explicit InventoryTree(const std::string &label)
+        : m_dir(label)
+        , m_root(m_dir.path()) {
         const auto owner = m_root / "creations/demos/owner";
         for (const char *path :
              {"README.md",         "main.lua",       "CMakeLists.txt",    "CLAUDE.md",
@@ -79,11 +80,6 @@ class InventoryTree {
         );
     }
 
-    ~InventoryTree() {
-        std::error_code error;
-        std::filesystem::remove_all(m_root, error);
-    }
-
     InventoryTree(const InventoryTree &) = delete;
     InventoryTree &operator=(const InventoryTree &) = delete;
 
@@ -96,6 +92,7 @@ class InventoryTree {
     }
 
   private:
+    IRTest::ScopedTempDir m_dir;
     std::filesystem::path m_root;
 };
 
@@ -177,9 +174,9 @@ TEST(CatalogInventoryTest, MissingDuplicateOwnedAndUnclassifiedLinksAreIssues) {
 
 TEST(CatalogInventoryTest, SymlinksAreNeverWalkedAndEscapingLinksAreIssues) {
     const InventoryTree tree("ir_catalog_inventory_symlink_test");
-    const auto outside = tree.root().parent_path() / "ir_catalog_inventory_symlink_outside";
+    const IRTest::ScopedTempDir outsideDir("catalog-inventory-symlink-outside");
+    const auto outside = outsideDir.path();
     std::error_code error;
-    std::filesystem::remove_all(outside, error);
     writeText(outside / "outside.vxs", "outside");
     writeText(tree.root() / "assets/voxel/entities/real.vxs", "voxels");
     const auto owner = tree.root() / kOwner;
@@ -219,7 +216,6 @@ TEST(CatalogInventoryTest, SymlinksAreNeverWalkedAndEscapingLinksAreIssues) {
     EXPECT_EQ(files.at("assets/voxel/entities/real.vxs").second, ProjectFileOrigin::SHARED);
     EXPECT_EQ(inventory.issues_.size(), 1u);
 
-    std::filesystem::remove_all(outside, error);
 }
 
 TEST(CatalogInventoryTest, LinksResolveInsideTheCreationsOwnWorktree) {

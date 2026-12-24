@@ -41,6 +41,7 @@ import sys
 # cwd — same idiom fleet-queue-ingest uses for fleet_scope_shipped.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_validate_stack import (  # noqa: E402
     check_checklist,
     discover_children,
@@ -80,16 +81,22 @@ def _gh_json(args):
 
 
 def fetch_bodies(slug, numbers):
-    """Fetch {number, title, body, state} for an explicit list of issues."""
+    """Fetch {number, title, body, state} for an explicit list of issues, with
+    the title and body withheld on each one no trusted account is known to
+    have opened."""
+    rest = fleet_github.rest_reader(slug)
     children = []
     for n in numbers:
         detail = _gh_json([
             "issue", "view", str(n), "--repo", slug,
-            "--json", "number,title,body,state",
+            "--json", "number,title,body,state,author",
         ])
         if detail is None:
             warn("could not fetch issue #%s — skipping" % n)
             continue
+        if fleet_trust.screen_issue(detail, slug, rest):
+            warn("issue #%s was not opened by a trusted account; its title "
+                 "and body are withheld" % n)
         children.append(detail)
     return children
 
@@ -135,9 +142,13 @@ def main():
     if args.check_checklist:
         umbrella_detail = _gh_json([
             "issue", "view", str(args.umbrella), "--repo", slug,
-            "--json", "body",
+            "--json", "number,body,author",
         ])
-        if umbrella_detail:
+        if fleet_trust.screen_issue(umbrella_detail, slug,
+                                    fleet_github.rest_reader(slug)):
+            warn("umbrella #%d was not opened by a trusted account; its "
+                 "checklist is not read" % args.umbrella)
+        elif umbrella_detail:
             child_numbers = [c["number"] for c in children]
             checklist_drift = check_checklist(umbrella_detail.get("body", ""),
                                               child_numbers)

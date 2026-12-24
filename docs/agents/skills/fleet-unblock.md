@@ -70,7 +70,9 @@ points here and answers the delta keys below
 | Orphan claim labels, a stack whose base merged | `architect-protocol.md` self-heal step | nothing |
 | Epic whose only remaining children are ghosts or closed | nothing: reconcile R13 closes the ghosts (ghost-row fallback for a skipped one) and the steward closes the umbrella | nothing |
 | `fleet:approved` PR in the merge queue | nothing | merges |
-| `fleet:approved` PR labeled `fleet:checks-red` | nothing: a check failed on its head, so it is not listed as ready to merge | nothing until the head is green |
+| PR labeled `fleet:checks-red` and `fleet:needs-fix` (its first red head) | nothing: reconcile R12 sent it to the author lane and named the failed runs in a comment | nothing |
+| PR labeled `fleet:checks-red` and `fleet:needs-human` (a later red head), or approved again on a red head R12 already routed | nothing: lists it with the runs R12's comment names | merges it as it is, or replaces the verdict label with `fleet:needs-fix` (back to the author); removing `fleet:needs-human` returns it to review |
+| `fleet:approved` stack child whose checks are red | nothing: its red can come from its parent's branch, so it keeps its approval; the hold names the parent PR | nothing until the parent merges |
 | Human-filed issue that should close as not planned, fleet self-config, an objective amendment | asks; closes, files or edits on the answer | answers |
 
 ## Step 1 — Survey

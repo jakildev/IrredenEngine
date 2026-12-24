@@ -8,9 +8,12 @@ declined `review:` target. This module is the one definition of that state,
 shared by the scout projections, the sonnet-reviewer picker, fleet-survey and
 fleet-review-verdict's `--replay` mode:
 
-  head review    the newest submitted review on the PR's current head, from
-                 any author. Only it is considered: a later comment-review by
-                 someone else on the same head means a human is in the loop.
+  head review    the newest submitted review on the PR's current head that the
+                 repository's own people wrote (`fleet_trust.insider_rows`).
+                 Only it is considered: a later comment-review by another of
+                 them on the same head means a human is in the loop. Anyone
+                 can review a public pull request, so an outside account's
+                 review neither is one nor hides one.
   fleet review   a head review authored by a FLEET_REVIEW_ACTORS login, with a
                  non-empty body carrying exactly the structure review-pr
                  writes: a `**Verdict:**` line and a `Reviewed by` footer.
@@ -31,12 +34,17 @@ CLI (fleet-review-verdict is bash; it shells out here rather than re-parsing):
       prints one tab-separated line for the head review:
       `<author>\\t<fleet 0|1>\\t<edge|->\\t<reason>\\t<dispatch|->\\t<agent|->`
       exit 1 when no submitted review pins <oid>.
+  fleet_review_replay.py pinned --reviews <rest-reviews.json> --head <oid> [--fleet]
+      exit 0 when a submitted review by a trusted account pins <oid>, 1 when
+      none does; with --fleet, only a FLEET_REVIEW_ACTORS login's counts.
 """
 import argparse
 import json
 import os
 import re
 import sys
+
+import fleet_trust
 
 VERDICT_EVENT_LABELS = frozenset({
     "fleet:approved", "fleet:has-nits", "fleet:needs-fix", "fleet:needs-opus-recheck",
@@ -83,12 +91,12 @@ def _fields(review):
 
 
 def head_review(reviews, head_oid):
-    """The newest submitted review pinning `head_oid`, or None."""
+    """The newest submitted insider review pinning `head_oid`, or None."""
     if not head_oid:
         return None
     best = None
     best_key = None
-    for index, review in enumerate(reviews or ()):
+    for index, review in enumerate(fleet_trust.insider_rows(reviews)):
         _author, commit, submitted, state, _body = _fields(review)
         if commit != head_oid or not submitted or state in UNSUBMITTED_STATES:
             continue
@@ -108,6 +116,24 @@ def is_fleet_review(review, actors=None):
         return False
     author, _commit, _submitted, _state, body = _fields(review)
     return author in (actors or review_actors()) and is_structured(body)
+
+
+def head_pinned(reviews, head_oid, fleet=False):
+    """Whether a review that may back a verdict stamp pins `head_oid`: one a
+    trusted account submitted or, with `fleet`, one with a body from a
+    FLEET_REVIEW_ACTORS login. The body need not be `is_structured`: the
+    caller names the edge here, and a reviewer may spell the verdict line
+    another way (`**Verdict: approve.**`)."""
+    for review in reviews:
+        author, commit, _submitted, state, body = _fields(review)
+        if commit != head_oid or state in UNSUBMITTED_STATES:
+            continue
+        if fleet:
+            if author in review_actors() and body.strip():
+                return True
+        elif fleet_trust.rest_trusted(review) is True:
+            return True
+    return False
 
 
 def _has_substantive_nits(body):
@@ -200,13 +226,7 @@ def load_review_pages(text):
     return [review for page in pages for review in page]
 
 
-def _cmd_inspect(args):
-    try:
-        with open(args.reviews, encoding="utf-8") as handle:
-            reviews = load_review_pages(handle.read())
-    except (OSError, ValueError) as exc:
-        print(f"fleet_review_replay: cannot read reviews: {exc}", file=sys.stderr)
-        return 2
+def _cmd_inspect(args, reviews):
     review = head_review(reviews, args.head)
     if review is None:
         print(f"fleet_review_replay: no submitted review pins {args.head}", file=sys.stderr)
@@ -221,6 +241,10 @@ def _cmd_inspect(args):
     return 0
 
 
+def _cmd_pinned(args, reviews):
+    return 0 if head_pinned(reviews, args.head, args.fleet) else 1
+
+
 def main(argv):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(newline="\n")
@@ -229,8 +253,21 @@ def main(argv):
     inspect = sub.add_parser("inspect", help="describe the head review of a PR")
     inspect.add_argument("--reviews", required=True, help="REST pulls/<N>/reviews JSON")
     inspect.add_argument("--head", required=True, help="the PR's current headRefOid")
+    inspect.set_defaults(run=_cmd_inspect)
+    pinned = sub.add_parser("pinned", help="whether a review backs a verdict on a head")
+    pinned.add_argument("--reviews", required=True, help="REST pulls/<N>/reviews JSON")
+    pinned.add_argument("--head", required=True, help="the PR's current headRefOid")
+    pinned.add_argument("--fleet", action="store_true",
+                        help="count only a review from a FLEET_REVIEW_ACTORS login")
+    pinned.set_defaults(run=_cmd_pinned)
     args = parser.parse_args(argv[1:])
-    return _cmd_inspect(args)
+    try:
+        with open(args.reviews, encoding="utf-8") as handle:
+            reviews = load_review_pages(handle.read())
+    except (OSError, ValueError) as exc:
+        print(f"fleet_review_replay: cannot read reviews: {exc}", file=sys.stderr)
+        return 2
+    return args.run(args, reviews)
 
 
 if __name__ == "__main__":

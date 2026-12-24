@@ -220,6 +220,7 @@ inline sol::table catalogToLua(sol::state_view lua, const IRCatalog::Catalog &ca
             targetTable["name"] = target.name_;
             targetTable["display"] = target.display_;
             targetTable["built"] = target.built_;
+            targetTable["rebuildSuggested"] = target.rebuildSuggested_;
             targetTable["exePath"] = target.exePath_;
             targetTable["mtime"] = target.mtime_;
             targetTable["packagePath"] = target.packagePath_;

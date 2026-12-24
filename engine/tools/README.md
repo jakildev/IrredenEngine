@@ -73,11 +73,12 @@ Three resource types, plus the gate that serializes CPU slot walks:
 
 - `cpu/slot-{1..budget}/` — N independent slot dirs, one per core in the
   budget. Acquiring N slots = grabbing N free slot dirs.
-- `cpu/walk/` — exclusive gate over one slot walk. A requester grabs free
-  slots and, when it comes up short, hands the partial set back, all under
-  the gate; a held gate counts as a failed attempt and is retried. Two
-  ungated walks that overlap leapfrog each other into a livelock on a
-  many-core host. `ir-acquire --info` prints `cpu walk gate: held by …`
+- `cpu/walk/` — exclusive gate over one slot walk. A requester first counts
+  the free slots, a dead holder's included, and takes none when there are too
+  few, so a queued request never holds slots it cannot use. The count and the
+  walk run under the gate; a held gate counts as a failed attempt and is
+  retried. Two ungated walks that overlap leapfrog each other into a livelock
+  on a many-core host. `ir-acquire --info` prints `cpu walk gate: held by …`
   while it is held.
 - `gpu/lock/` — single exclusive lock dir.
 - `perf/lock/` — single exclusive lock dir.

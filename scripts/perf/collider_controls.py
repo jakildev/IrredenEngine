@@ -957,7 +957,7 @@ def selected_cells(subset: str, names: list[str]) -> list[Cell]:
     return list(SUBSETS[subset])
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     build = parser.add_mutually_exclusive_group()
@@ -980,10 +980,25 @@ def main() -> int:
     parser.add_argument("--baseline", type=Path, action="append", default=[],
                         help="a recorded summary table whose SCALE_STRESS lines rule 5 compares "
                              "against, apart from converted counters; repeatable")
-    args = parser.parse_args()
+    return parser
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.rule4_master_build_dir is not None and (args.build_dir is None or args.release):
+        parser.error("--rule4-master-build-dir requires --build-dir for the slice tree")
+    if not args.release and args.build_dir is None and not args.list and not args.resummarize:
+        parser.error("one of --release or --build-dir is required")
+    if args.repeats < 2:
+        parser.error("the upper bound needs at least two repeats")
+    return args
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parse_args()
     if args.rule4_master_build_dir is not None:
-        if args.build_dir is None or args.release:
-            parser.error("--rule4-master-build-dir requires --build-dir for the slice tree")
         return run_rule4(
             RULE4_CELLS[args.rule4_cell],
             args.output.resolve(),
@@ -999,10 +1014,6 @@ def main() -> int:
         resummarize(args.output.resolve(), baseline)
         print(args.output.resolve() / "summary.md")
         return 0
-    if not args.release and args.build_dir is None:
-        parser.error("one of --release or --build-dir is required")
-    if args.repeats < 2:
-        parser.error("the upper bound needs at least two repeats")
     output = args.output.resolve()
     try:
         cells = (resumed_cells(output) if args.resume

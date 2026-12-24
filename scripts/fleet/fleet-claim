@@ -147,7 +147,7 @@ unset _fleet_claim_self
 # python3's ModuleNotFoundError propagating through a pipefail command substitution.
 # A missing module would otherwise fail OPEN in the --stackable-on guard below
 # (empty reason -> claim proceeds), so fail loud here instead.
-for _fleet_lib in fleet_branch_match.py fleet_stack_base.py fleet_blocked_by.py fleet_model_field.py fleet_claim_liveness.py fleet_checks_red.py fleet_checks_aggregate.py fleet_close_delivered.py fleet_public_text.py fleet_github.py fleet-common.sh; do
+for _fleet_lib in fleet_branch_match.py fleet_stack_base.py fleet_blocked_by.py fleet_model_field.py fleet_claim_liveness.py fleet_checks_red.py fleet_checks_aggregate.py fleet_gate_reader.py fleet_not_started.py fleet_close_delivered.py fleet_public_text.py fleet_github.py fleet_trust.py fleet-common.sh; do
     if [[ ! -f "$FLEET_LIB_DIR/$_fleet_lib" ]]; then
         echo "fleet-claim: $_fleet_lib not found in FLEET_LIB_DIR=$FLEET_LIB_DIR" >&2
         echo "             Ensure fleet-claim's real script dir is scripts/fleet/ in the engine repo." >&2
@@ -365,6 +365,21 @@ _refuse_if_closed() {
     state=$(gh issue view "$issue" --repo "$repo" --json state --jq .state 2>/dev/null || echo "")
     if [[ "$state" == "CLOSED" ]]; then
         echo "fleet-claim ${context}: #${issue} is CLOSED — refusing (stale queue entry?)" >&2
+        return 1
+    fi
+    return 0
+}
+
+_refuse_if_perf_capture_parked() {
+    local target="$1" repo="$2" context="$3" labels
+    [[ "$target" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
+    if ! labels=$(gh api "repos/${repo}/issues/${target}/labels" --paginate \
+            --jq '.[].name' 2>/dev/null); then
+        echo "fleet-claim $context: could not confirm performance-capture park state on $repo#$target" >&2
+        return 1
+    fi
+    if [[ $'\n'"$labels"$'\n' == *$'\nfleet:needs-perf-capture\n'* ]]; then
+        echo "fleet-claim $context: $repo#$target is parked for an owed performance capture" >&2
         return 1
     fi
     return 0
@@ -1264,6 +1279,42 @@ if (isinstance(raw_state, str) and raw_state
 ' | tr -d '\r'
 }
 
+# _issue_author_vouched <number> [repo]
+#   True when GitHub says a trusted account opened the issue or pull request
+#   (`fleet_trust.rest_trusted`). A label is the owner's word and the body under
+#   it is not, so a gate asks this before it acts on a body, and one that gets
+#   no yes refuses instead of reading the field as absent. The reason goes to
+#   stderr. An author never changes, so a yes holds for the whole process.
+declare -A _VOUCHED_AUTHORS=()
+_issue_author_vouched() {
+    local num="$1" repo="${2:-$(repo_from_ns)}" row verdict
+    [[ -n "${_VOUCHED_AUTHORS["$repo#$num"]:-}" ]] && return 0
+    row=$(gh api "repos/${repo}/issues/${num}" 2>/dev/null) || row=""
+    verdict=$(printf '%s' "$row" | python3 -c '
+import json, os, sys
+sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+import fleet_trust
+try:
+    trusted = fleet_trust.rest_trusted(json.load(sys.stdin))
+except ValueError:
+    trusted = None
+print({True: "trusted", False: "outside"}.get(trusted, "unread"))
+' | tr -d '\r')
+    case "$verdict" in
+        trusted)
+            _VOUCHED_AUTHORS["$repo#$num"]=1
+            return 0
+            ;;
+        outside)
+            echo "fleet-claim: #${num} was opened by an account outside ${repo}; its text is not read" >&2
+            ;;
+        *)
+            echo "fleet-claim: could not read who opened #${num} in ${repo}; its text is not read" >&2
+            ;;
+    esac
+    return 1
+}
+
 # --- dependency checking --------------------------------------------------
 
 check_blockers() {
@@ -1278,7 +1329,8 @@ check_blockers() {
     #
     # Returns 0 = clear; 1 = blocked (with stderr diagnostic).
     # Soft no-op (return 0) when gh is unavailable or the issue can't be
-    # fetched — gracefully degrade (return 0) so claim proceeds.
+    # fetched — gracefully degrade (return 0) so claim proceeds. A body that
+    # was fetched but whose author no read vouches for refuses the claim.
     local issue_num="$1"
     local skip_ids="${2:-}"
 
@@ -1296,6 +1348,7 @@ check_blockers() {
     if [[ -z "$body_b64" ]]; then
         return 0
     fi
+    _issue_author_vouched "$issue_num" || return 1
 
     BODY_B64="$body_b64" SKIP_IDS="$skip_ids" REPO=$(repo_from_ns) ISSUE_NUM="$issue_num" \
     python3 <<'PYEOF'
@@ -1369,6 +1422,8 @@ check_model_tag() {
     # Gate is opt-in: no-op when FLEET_ROLE_MODEL is unset/empty, when the
     # issue has neither label nor body field, or when the issue can't be
     # fetched.
+    # The body is read only when a trusted account opened the issue; without
+    # that and without a class label the claim is refused.
     local issue_num="$1"
     local role_model="${FLEET_ROLE_MODEL:-}"
 
@@ -1396,6 +1451,7 @@ check_model_tag() {
     esac
 
     if [[ -z "$task_model" && -n "$body_b64" ]]; then
+        _issue_author_vouched "$issue_num" || return 1
         task_model=$(BODY_B64="$body_b64" python3 <<'PYEOF'
 import base64, os
 import sys
@@ -1554,6 +1610,7 @@ check_host_capability() {
     esac
     if [[ "$context" == "pr" && "$gl_residual" -eq 1 && -n "$body_b64" ]]; then
         local body_host parse_status script_dir
+        _issue_author_vouched "$issue_num" || return 1
         script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
         body_host=$(printf '%s' "$body_b64" | python3 -c '
 import base64, os, sys
@@ -1588,7 +1645,7 @@ if len(hosts) == 1:
     esac
 
     if [[ "$context" == "issue" && "$host" == "mac" ]] \
-        && backend_symmetric_issue "$labels" "$body_b64"; then
+        && backend_symmetric_issue "$issue_num" "$labels" "$body_b64"; then
         return 0
     fi
 
@@ -1659,13 +1716,14 @@ backend_symmetric_issue() {
     # `fleet-state-scout` — a bash/python implementation pair for one predicate
     # is a drift risk, so the suites pin BOTH layers against the
     # same fixture body text.
-    local labels="$1" body_b64="$2"
+    local issue_num="$1" labels="$2" body_b64="$3"
 
     case " $labels " in
         *" fleet:backend-symmetric "*) return 0 ;;
     esac
 
     [[ -z "$body_b64" ]] && return 1
+    _issue_author_vouched "$issue_num" || return 1
 
     printf '%s' "$body_b64" | python3 -c '
 import base64, re, sys
@@ -1727,6 +1785,7 @@ cmd_claim() {
     if ! _refuse_if_closed "$issue_num" "$(repo_from_ns)" "claim"; then
         return 1
     fi
+    _refuse_if_perf_capture_parked "$issue_num" "$(repo_from_ns)" "claim" || return 1
 
     # Freshness gate: refuse the claim if the main clone — whose
     # blocked_by parser + stack-base resolver this script imports — is behind
@@ -2212,6 +2271,7 @@ cmd_find_stackable_blockers() {
     repo=$(repo_from_ns)
     [[ -z "$repo" ]] && return 0
     command -v gh >/dev/null 2>&1 || return 0
+    _issue_author_vouched "$issue_num" || return 0
 
     local blocker
     blocker=$(BODY_B64="$body_b64" REPO="$repo" python3 <<'PYEOF'
@@ -2538,7 +2598,7 @@ cmd_release() {
                         echo "fleet-claim release: REFUSING to release #${issue_num}: open PR #${pr_num} still has fleet:wip." >&2
                         echo "Finalize it first: fleet-transition hand-to-review ${pr_num} --repo ${repo}" >&2
                     done <<< "$wip_pr_numbers"
-                    echo "Pass --wip-ok only when the PR is genuinely still mid-task." >&2
+                    echo "Pass --wip-ok when the PR is genuinely still mid-task, or when it is parked fleet:awaiting-infra (that park keeps fleet:wip and releases the claim)." >&2
                     return 1
                 fi
             fi
@@ -2685,6 +2745,10 @@ _cross_lane_precheck() {
     [[ "$err_file" == /dev/null ]] || rm -f "$err_file"
     [[ -n "$info" ]] || return 1
     labels=$(_issue_info_field labels "$info")
+    if [[ " $labels " == *" fleet:needs-perf-capture "* ]]; then
+        echo "fleet-claim ${cmd_name}: PR#${target} is parked for an owed performance capture" >&2
+        return 1
+    fi
     host=$(derive_host)
     suffix="${host}-${agent}"
     own_label="${prefix}${suffix}"
@@ -2721,7 +2785,7 @@ _cross_lane_precheck() {
 AMEND_HUMAN_FEEDBACK_LABELS="human:needs-fix human:blocker fleet:human-amending"
 AMEND_FLEET_FEEDBACK_LABELS="fleet:needs-fix fleet:has-nits fleet:design-unblocked"
 AMEND_ABSOLUTE_PARK_LABELS="human:wip fleet:gated"
-AMEND_SUPPRESSIBLE_PARK_LABELS="fleet:needs-opus-recheck fleet:design-blocked fleet:design-proposed fleet:awaiting-infra fleet:needs-human"
+AMEND_SUPPRESSIBLE_PARK_LABELS="fleet:needs-opus-recheck fleet:design-blocked fleet:design-proposed fleet:awaiting-infra fleet:needs-human fleet:needs-perf-capture"
 
 # _amend_live_feedback_gate <pr>
 #   Refuse a stale amend dispatch before it acquires the amend lock or mutates
@@ -3031,11 +3095,16 @@ cmd_steward_release() { _cmd_pr_label_release "fleet:stewarding-" "steward-relea
 # double-plan race. Same labels endpoint + tie-break as steward-claim;
 # targets the issue, label-only. The cheap already-planned early-out is "a
 # `## Plan` comment already exists": if planning already happened on a prior
-# tick, no claim is needed (return 3).
+# tick, no claim is needed (return 3). Only a comment the repository's own
+# people wrote counts (`fleet_trust.insider_rows` is the same rule): a plan
+# heading from an outside account, or from one GitHub names no association
+# for, plans nothing.
 _issue_has_plan_comment() {
     local repo="$1" issue="$2" cnt
     cnt=$(gh issue view "$issue" --repo "$repo" --json comments \
-        --jq '[.comments[] | select(.body | test("(?m)^#{2,} +Plan\\b"))] | length' \
+        --jq '[.comments[]
+               | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
+               | select(.body | test("(?m)^#{2,} +Plan\\b"))] | length' \
         2>/dev/null || echo 0)
     [[ "${cnt:-0}" =~ ^[0-9]+$ && "${cnt:-0}" -gt 0 ]]
 }
@@ -4401,13 +4470,15 @@ cmd_check_stale() {
 # is parked in the design lane, so the opus+-only resume tier has a
 # permitted class to dispatch; R10 removes this host's fleet:amending-* label
 # whose owner is provably gone or unvouched past the TTL; R11 flags a queued
-# task whose same-repo Blocked-by ref 404s; R12 adds and removes the
-# informational fleet:checks-red on an approved PR whose head failed a check
-# of its own; R13 closes a queued issue a merged PR delivered and a worker
-# declined as delivered by that PR; R14 removes a PR's host pin when a
+# task whose same-repo Blocked-by ref 404s; R12 takes fleet:approved off a
+# master-based PR whose head failed a check of its own, to the author lane the
+# first time and to a human on a later head; R13 closes a queued issue a merged PR delivered
+# and a worker declined as delivered by that PR; R14 removes a PR's host pin when a
 # feedback tier was applied after it, so any host can take the review; R15
 # marks a fleet PR ready when it is a GitHub draft without a WIP label, and
-# escalates like R2 when the repair keeps failing. The periodic scout spawn
+# escalates like R2 when the repair keeps failing; R16 reports, and never acts
+# on, an open issue a merged PR names with `Refs` and a queued master-red
+# incident whose workflow is green again. The periodic scout spawn
 # lives in fleet-state-scout.
 
 # reconcile_fs_claims_json
@@ -4477,8 +4548,8 @@ cmd_reconcile() {
     # Usage: fleet-claim reconcile [--apply] [--repo <owner/repo>] ...
     # Report-only by default (detect + report, mutate nothing). With --apply,
     # perform only the host-local, TTL/corroboration-gated auto-fixes
-    # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed label write and R13's
-    # live-confirmed close; R2, R6 and R11 stay report-only.
+    # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed handoff and R13's
+    # live-confirmed close; R2, R6, R11 and R16 stay report-only.
     local do_apply=0
     local -a repos=()
     while [[ $# -gt 0 ]]; do
@@ -5183,14 +5254,17 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
                     "scout recorded blocked_by_unresolvable=%s; task stays blocked"
                     % refs)
 
-# ---- R12: own-failure label and inherited-master report -------------------
-# Information only (fleet_checks_red.py has the predicates). Candidates come
+# ---- R12: own-failure handoff and inherited-master report -----------------
+# fleet_checks_red.py has the predicates and the per-head ledger. Candidates come
 # from the fresh scout snapshot, each is confirmed by a live read here, and
 # the apply arm re-reads before writing. The master-CI alerts that exclude an
 # inherited red exist only where the scout's master-CI lane runs, so a host
 # whose lane marker is stale reports and writes nothing, and only for the
 # engine repo, whose master is the one that lane watches.
 import fleet_checks_red as checks_red
+import fleet_gate_reader as gate_reader
+R12_VERBS = {"route": "hand off", "remove": "remove " + checks_red.LABEL,
+             "comment": "report inherited failure"}
 if (isinstance(snapshot, dict) and snapshot.get("repos")
         and topology.state_age_seconds(snapshot.get("generated_at"), 0,
                                        now=now) <= STATE_MAX_AGE_S
@@ -5203,6 +5277,7 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
         master_red, by_name, issue_by_file = context
         records = ((snapshot["repos"].get(slug_to_key.get(repo)) or {}).get("prs") or [])
         listed = {p.get("number"): labelset(p) for p in repo_data[repo]["prs"]}
+        gates = gate_reader.GateReader(repo)
         for record in records:
             n = record.get("number")
             if n not in listed or not checks_red.cached_candidate(record, listed[n], master_red):
@@ -5210,17 +5285,25 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
             live = checks_red.live_read(repo, n)
             if live is None:
                 continue
-            op, why, sig = checks_red.decide(
+            checks_red.attach_suite_readings(gates, live)
+            op, why, sig, evidence = checks_red.decide(
                 record, live, lambda: checks_red.read_events(repo, n),
-                lambda: checks_red.read_comments(repo, n), master_red, by_name,
-                issue_by_file)
+                lambda: checks_red.read_comments(repo, n),
+                lambda own: checks_red.gate_reading(gates, live, records, own),
+                master_red, by_name, issue_by_file)
             if op is None:
+                if why:
+                    print("fleet-claim reconcile: R12 wrote nothing on %s PR#%s: %s"
+                          % (repo, n, why), file=sys.stderr)
                 continue
-            verb = "report inherited failure" if op == "comment" else op
-            add("R12", repo, n, "pr", ["label", "pr"],
-                "%s%s: %s" % (verb, " " + checks_red.LABEL if op != "comment" else "", why),
+            verb = R12_VERBS[op]
+            if evidence:
+                verb += " to the author lane" if evidence["route"] == "author" else " to a human"
+            add("R12", repo, n, "pr", ["label", "pr"], "%s: %s" % (verb, why),
                 "approved=%s, own failed checks=%d" % (sig["approved"], len(sig["own"])),
                 apply={"type": "checks_red", "op": op, "repo": repo, "pr": n,
+                       "route": (evidence or {}).get("route", ""),
+                       "evidence": json.dumps(evidence, sort_keys=True),
                        "sig": json.dumps(sig, sort_keys=True)})
 
 # ---- R13: a queued issue a merged PR delivered ----
@@ -5314,6 +5397,38 @@ for repo in repos:
             "fleet-owned draft, no fleet:wip or human:wip",
             apply={"type": "mark_ready", "repo": repo, "pr": pr.get("number")},
             escalate_unrepaired=True)
+
+# ---- R16 (report only): merged work on an issue that stays open ----
+# A `Refs` merge leaves its issue open on purpose and an incident closes only
+# through its fixing PR, so both are expected state: no apply action, and
+# escalate=False keeps them out of the drift tracker.
+if (isinstance(snapshot, dict) and snapshot.get("repos")
+        and topology.state_age_seconds(snapshot.get("generated_at"), 0,
+                                       now=now) <= STATE_MAX_AGE_S):
+    for repo in repos:
+        repo_state = snapshot["repos"].get(REPO_NS.get(repo)) or {}
+        for row in repo_state.get("merged_refs") or []:
+            merged = topology.parse_generated_at(row.get("mergedAt"))
+            if merged is None:
+                continue
+            add("R16", repo, row["issue"], "issue", ["pr"],
+                "open, and merged PR #%d names it with Refs (merged %d day(s) "
+                "ago); check what that PR left"
+                % (row["pr"], max(0, int(now - merged)) // 86400),
+                "report-only (R16)", escalate=False)
+
+# Only the engine repo's master is watched, and only a fresh watch with every
+# alert read can show that no workflow is still red for an incident.
+import fleet_master_ci as master_ci
+incidents = [n for n, labs in repo_data.get(checks_red.ENGINE_SLUG, {})
+             .get("issue_labels", {}).items() if master_ci.TRACKER_LABEL in labs]
+if incidents and checks_red.master_watch_fresh(state_dir, now=now):
+    alerted = master_ci.alerted_issues(checks_red.alerts_dir())
+    if alerted is not None:
+        for n in sorted(set(incidents) - alerted):
+            add("R16", checks_red.ENGINE_SLUG, n, "issue", ["label"],
+                "green on master, not closed by a PR; check which merge fixed it",
+                "report-only (R16)", escalate=False)
 
 for f in findings:
     print(json.dumps(f))
@@ -5481,10 +5596,14 @@ PYEOF
                     ;;
                 checks_red)
                     # R12 writes only while the live labels, head and rollup
-                    # still read as the classifier saw them. Label failures
-                    # are reported without a local retry; inherited comments
-                    # re-read their dedup marker immediately before posting.
-                    local k_repo k_pr k_op k_sig k_flag k_done k_err
+                    # still read as the classifier saw them. The evidence
+                    # comment is posted before the verdict moves, so no head is
+                    # sent back without a ledger entry: a pass that dies between
+                    # the two leaves an approved PR, which the next pass routes
+                    # without a second comment. Posting takes long enough for a
+                    # claim to land, so the state is confirmed again after it.
+                    # Both comments re-read their marker before posting.
+                    local k_repo k_pr k_op k_sig k_err k_route k_edge k_evidence
                     k_repo=$(reconcile_apply_field "$line" repo)
                     k_pr=$(reconcile_apply_field "$line" pr)
                     k_op=$(reconcile_apply_field "$line" op)
@@ -5500,12 +5619,26 @@ PYEOF
                             "$k_repo" "$k_pr" "$k_sig" >/dev/null 2>&1; then
                         echo "  reconcile --apply: R12 left $k_repo PR#$k_pr alone (its labels, head or checks moved since the read)"
                     else
-                        k_flag="--remove-label" k_done="removed"
-                        [[ "$k_op" == "add" ]] && k_flag="--add-label" k_done="added"
-                        if k_err=$(gh issue edit "$k_pr" --repo "$k_repo" "$k_flag" "fleet:checks-red" 2>&1 >/dev/null); then
-                            echo "  reconcile --apply: R12 $k_done fleet:checks-red on $k_repo PR#$k_pr"
+                        k_route=$(reconcile_apply_field "$line" route)
+                        k_evidence=$(reconcile_apply_field "$line" evidence)
+                        k_edge="checks-red-needs-fix"
+                        [[ "$k_route" == "human" ]] && k_edge="checks-red-needs-human"
+                        if [[ "$k_op" == "remove" ]]; then
+                            if k_err=$(gh issue edit "$k_pr" --repo "$k_repo" --remove-label "fleet:checks-red" 2>&1 >/dev/null); then
+                                echo "  reconcile --apply: R12 removed fleet:checks-red on $k_repo PR#$k_pr"
+                            else
+                                echo "  reconcile --apply: R12 could not remove fleet:checks-red on $k_repo PR#$k_pr (retries next pass): ${k_err//$'\n'/ }"
+                            fi
+                        elif ! k_err=$(python3 "$FLEET_LIB_DIR/fleet_checks_red.py" evidence \
+                                "$k_repo" "$k_pr" "$k_evidence" 2>&1); then
+                            echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone because its evidence comment failed (retries next pass): ${k_err//$'\n'/ }"
+                        elif ! python3 "$FLEET_LIB_DIR/fleet_checks_red.py" confirm \
+                                "$k_repo" "$k_pr" "$k_sig" >/dev/null 2>&1; then
+                            echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone (its labels, head or checks moved while the evidence was posted)"
+                        elif ! k_err=$("$FLEET_LIB_DIR/fleet-transition" "$k_edge" "$k_pr" --repo "$k_repo" 2>&1); then
+                            echo "  reconcile --apply: R12 could not apply $k_edge on $k_repo PR#$k_pr (retries next pass; a missing label is created by fleet-labels): ${k_err//$'\n'/ }"
                         else
-                            echo "  reconcile --apply: R12 could not $k_op fleet:checks-red on $k_repo PR#$k_pr (not retried; a missing label is created by fleet-labels): ${k_err//$'\n'/ }"
+                            echo "  reconcile --apply: R12 handed $k_repo PR#$k_pr to the $k_route lane and named its failed runs"
                         fi
                     fi
                     ;;
@@ -6903,8 +7036,12 @@ if "fleet:sonnet" in labels:
 body = d.get("body", "") or ""
 model = declared_class(body)
 if model:
-    print(model)
+    print("body:" + model)
 ' | tr -d '\r')
+        if [[ "$model" == body:* ]]; then
+            _issue_author_vouched "$issue_num" "$repo" || model=""
+            model="${model#body:}"
+        fi
         [[ -n "$model" ]] && break
     done
 
@@ -7306,7 +7443,8 @@ commands:
                                 sweep in `cleanup --gh` is the TTL
                                 safety net. Refuses release while a
                                 matching open PR has `fleet:wip`; pass
-                                --wip-ok to override for unfinished work.
+                                --wip-ok to override for unfinished work
+                                or a fleet:awaiting-infra park.
   check <issue-number>          check if free (exit 0=free, 1=taken).
   list                          list all active claims.
   host [uname-string]           print this host's canonical key
@@ -7555,12 +7693,19 @@ commands:
                                   R11   (flag-only) task whose same-repo
                                         Blocked-by ref 404s in state.json
                                         (`blocked_by_unresolvable`);
-                                  R12   approved PR whose head has a failed
+                                  R12   approved PR on master (never a
+                                        stack child) whose head has a failed
                                         check of its own (not red on master,
-                                        not a job GitHub never started) →
-                                        add fleet:checks-red, once per
-                                        failure; remove it when that stops
-                                        being true. Live-confirmed before
+                                        not a job GitHub never started, not
+                                        stale runs tier-0 refreshes) → swap
+                                        fleet:approved for fleet:needs-fix,
+                                        or for fleet:needs-human when an
+                                        earlier head was already sent back,
+                                        with one comment per head naming the
+                                        runs; fleet:checks-red marks the
+                                        routed head. Waits while a check
+                                        runs, the PR is unmergeable or a
+                                        claim is held. Live-confirmed before
                                         each write; engine repo only, on the
                                         host whose master-CI watch is fresh;
                                   R13   queued issue whose current worker
@@ -7583,7 +7728,13 @@ commands:
                                         mark it ready (the review lane skips
                                         drafts). A repair still failing after
                                         N ticks joins the fleet:state-drift
-                                        tracker.
+                                        tracker;
+                                  R16   (report-only) open issue a merged PR
+                                        names with Refs, one line per PR with
+                                        its age in days, and a queued
+                                        fleet:master-red issue no standing
+                                        alert names while this host's
+                                        master-CI watch is fresh.
                                 R2 (orphaned WIP/feedback PR with no claim,
                                 read as R7 reads it for a WIP PR, naming any
                                 host pin that keeps it off this host;

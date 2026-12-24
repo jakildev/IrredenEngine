@@ -222,8 +222,10 @@ local function showWorktrees(app, settings)
     local pages = math.ceil(#worktrees / r.rows)
     settings.rootsPage = (settings.rootsPage or 0) % pages
     local first = settings.rootsPage * r.rows
-    add(settings, IRGui.makeLabel(r.title.x, r.title.y, L.details.compact and "Roots" or string.format("WORKTREES %d-%d OF %d",
-        first + 1, math.min(first + r.rows, #worktrees), #worktrees), nil, SMALL))
+    local title = string.format("WORKTREES %d-%d OF %d", first + 1,
+        math.min(first + r.rows, #worktrees), #worktrees)
+    add(settings, IRGui.makeLabel(r.title.x, r.title.y,
+        L.details.compact and "Roots" or L.fit(title, r.title.w), nil, SMALL))
     if pages > 1 then
         add(settings, IRGui.makeButton(r.more.x, r.more.y, r.more.w, r.more.h, "MORE", function()
             settings.rootsPage = settings.rootsPage + 1
@@ -233,10 +235,10 @@ local function showWorktrees(app, settings)
     for slot = 1, math.min(#worktrees - first, r.rows) do
         local root = worktrees[first + slot]
         local y = r.top + (slot - 1) * r.step
-        add(settings, IRGui.makeButton(r.x, y, r.buttonW, r.buttonH,
-            settings.roots[root] and "DROP" or "ADD", function()
+        add(settings, WidgetList.mark("worktree" .. slot - 1, IRGui.makeButton(r.x, y,
+            r.buttonW, r.buttonH, settings.roots[root] and "DROP" or "ADD", function()
                 app.toggleRoot(root)
-            end, SMALL))
+            end, SMALL)))
         add(settings, IRGui.makeLabel(r.x + r.labelDx, y + 6, L.fit(root, L.details.w - r.labelDx - 20), nil, SMALL))
     end
 end
@@ -244,9 +246,11 @@ end
 function M.show(app, settings)
     M.close(settings)
     settings.open = true
-    add(settings, IRGui.makeLabel(L.settings.title.x, L.settings.title.y, "Settings", L.accent, L.title))
+    local width = L.details.w - 20
+    add(settings, IRGui.makeLabel(L.settings.title.x, L.settings.title.y,
+        L.fit("Settings", width, L.title), L.accent, L.title))
     add(settings, IRGui.makeLabel(L.settings.editorLabel.x, L.settings.editorLabel.y,
-        "Preferred editor", L.section, SMALL))
+        L.pick({ "Preferred editor", "Editor" }, width), L.section, SMALL))
     settings.editors = IREngine.toolEditors()
     local items = {}
     for index, entry in ipairs(settings.editors) do
@@ -255,8 +259,8 @@ function M.show(app, settings)
     -- 0 (nothing selected) when no entry is on PATH: the stored name stays.
     local selected = M.editorChoice(settings.editors, settings.editor) or 0
     local e = L.settings.editor
-    settings.dropdown = add(settings,
-        IRGui.makeDropdown(e.x, e.y, e.w, e.h, items, selected, e.h, SMALL))
+    settings.dropdown = add(settings, WidgetList.mark("editor",
+        IRGui.makeDropdown(e.x, e.y, e.w, e.h, L.dropdownItems(items, e.w), selected, e.h, SMALL)))
     settings.placed = { x = e.x, y = e.y, w = e.w, h = e.h }
     settings.selected = selected
     if selected > 0 then
@@ -266,23 +270,22 @@ function M.show(app, settings)
         L.settings.favourites.y, "", nil, SMALL))
     M.refreshFavourites(settings)
     showWorktrees(app, settings)
-    local s, r, c = L.settings.save, L.settings.revert, L.settings.close
-    add(settings, IRGui.makeButton(s.x, s.y, s.w, s.h, "Save", function()
+    local function button(name, r, text, fn)
+        add(settings, WidgetList.mark(name, IRGui.makeButton(r.x, r.y, r.w, r.h, text, fn, SMALL)))
+    end
+    button("settingsSave", L.settings.save, "Save", function()
         app.log(M.save(settings) and "settings saved" or "settings could not be saved")
-    end, SMALL))
-    add(settings, IRGui.makeButton(r.x, r.y, r.w, r.h, "Revert", function()
-        app.revertSettings()
-    end, SMALL))
-    add(settings, IRGui.makeButton(c.x, c.y, c.w, c.h, "Close", function()
-        app.closeSettings()
-    end, SMALL))
+    end)
+    button("settingsRevert", L.settings.revert, "Revert", function() app.revertSettings() end)
+    button("settingsClose", L.settings.close, "Close", function() app.closeSettings() end)
     M.report(settings)
 end
 
 function M.refreshFavourites(settings)
     if settings.favouritesLabel then
         IRGui.setLabelText(settings.favouritesLabel,
-            string.format("Favourites   %d", #sortedKeys(settings.favourites)))
+            L.fit(string.format("Favourites   %d", #sortedKeys(settings.favourites)),
+                L.details.w - 20))
     end
 end
 

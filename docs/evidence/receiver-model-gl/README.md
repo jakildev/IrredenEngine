@@ -11,8 +11,9 @@ readings these compare with are in `docs/design/voxel-receiver-yaw-continuity.md
 - **Configuration:** default on both arms (`IR_PERAXIS_SURFACE_LIGHTING` unset)
   unless a row names the switch.
 
-Every figure below is in [results.json](results.json), with each graded frame's
-SHA-256. The drivers are retained as text: [run.py](run.py.txt) (captures and
+The original measurements and frame hashes are in [results.json](results.json).
+Criterion 3 gives the updated verdicts under #5195.
+The original capture scripts include [run.py](run.py.txt) (captures and
 grades every criterion), [cross2x.py](cross2x.py.txt) (the crossing capture at
 output scale 2), [lone.py](lone.py.txt) (the lone-frame count) and
 [collect.py](collect.py.txt) (writes `results.json`). Their absolute scratch
@@ -75,38 +76,34 @@ the neighbours agree.
 | Cardinal | Parent pairs (px) | Parent | Head pairs (px) | Head | Lone px, parent / head |
 |---|---|---|---|---|---:|
 | 0° | 0 / 224 / 224 / 0 | FAIL | 8 / 6 / 4 / 4 | PASS | 224 / 0 |
-| 90° | 0 / 222 / 222 / 0 | FAIL | 4 / 2 / 6 / 3 | **FAIL** | 222 / 0 |
+| 90° | 0 / 222 / 222 / 0 | FAIL | 4 / 2 / 6 / 3 | PASS | 222 / 0 |
 | 180° | 0 / 224 / 224 / 0 | FAIL | 8 / 6 / 4 / 4 | PASS | 224 / 0 |
-| 270° | 0 / 222 / 222 / 0 | FAIL | 4 / 2 / 6 / 3 | **FAIL** | 222 / 0 |
+| 270° | 0 / 222 / 222 / 0 | FAIL | 4 / 2 / 6 / 3 | PASS | 222 / 0 |
 
-The head reads `RESULT=FAIL` at 90° and 270°, and that is not a discontinuity:
+All eight sets have valid coverage. The rule from #5195 requires valid
+coverage and zero `lone_cardinal_px`. The head passes every crossing and the
+parent fails all four. The shadow edge moves continuously on the head. At 90°
+and 270° the larger central step is 6 pixels and the larger outer step is 4.
+The old rule recorded a failure there even though no pixel changed only at
+the cardinal.
 
-- **No model switch.** The head has no lone pixel at any cardinal. Each
-  differing pixel is an isolated pixel on the cube's shadow silhouette, which
-  is the edge moving a fraction of a pixel per step. The parent's per-face
-  receiver shows 222 to 224 lone pixels at every cardinal.
-- **The same on Metal.** At output scale 2 (the overlay, `cross2x.py`) the head
-  reads 32 / 24 / 16 / 16 at 0°, PR #5119's Metal head reading to the pixel, and
-  16 / 8 / 24 / 12 at 90°, still FAIL. Each figure is exactly 4× the 1x count.
-  The 1x parent counts are exactly a quarter of Metal's 0 / 896 / 896 / 0.
-  PR #5119 posts one reading per arm, at the script's default 0° cardinal, so
-  Metal's 90° and 270° figures are untaken.
-- **Not the #5119 default.** At 90°, head with the switch at `1`, parent with
-  the switch at `1` and head unset write byte-identical frames. The continuous
-  route read 4 / 2 / 6 / 3 there as an opt-in before PR #5119.
+For #5138, the grader at `d2b9c4fa2` read the retained 0° and 90° frames
+from `crossing-0/<arm>` and `crossing-90/<arm>` with
+`python3 scripts/render-yaw-crossing-metric.py grade <dir> --cardinal-deg <c>`.
+For 180° and 270° we ran the capture command above with
+`IRREDEN_BUILD_DIR` pointing to fresh builds of `IRCanvasStress` from each arm.
+All 20 fresh frames match their SHA-256 hashes in `results.json`. The 270°
+images differ from the 90° images even though their counts agree.
 
-The metric passes a cardinal only when its larger step is no larger than the
-larger rotated step, so an edge step of 6 against 4 fails it. The pass rule is
-filed as #5184. The kept frames are in `crossing-0/` and `crossing-90/`, one
-directory per arm, and
-`python3 scripts/render-yaw-crossing-metric.py grade <dir> --cardinal-deg <c>`
-replays each reading offline.
+Two additional controls from #5185 help interpret the counts.
 
-Criterion 3 is therefore not met at 90° and 270°, and #5138 stays open on
-#5184. If #5184 changes only the pass rule, the 0° and 90° readings replay from
-the kept frames. The 180° and 270° frames are not kept (their hashes are in
-`results.json`; the 270° frames differ from the 90° ones), so those two
-cardinals need a fresh capture on an OpenGL host.
+- At output scale 2 (`cross2x.py` with the window overlay), the head reads
+  32 / 24 / 16 / 16 at 0°, matching PR #5119's Metal head, and
+  16 / 8 / 24 / 12 at 90°. Each count is four times its scale-1 value.
+  The scale-1 parent at 0° reads one quarter of Metal's 0 / 896 / 896 / 0.
+- At 90°, the head and parent with `IR_PERAXIS_SURFACE_LIGHTING=1` and the
+  head with it unset write byte-identical frames. The opt-in route already
+  read 4 / 2 / 6 / 3 before PR #5119.
 
 ## Criterion 4: unit tests
 

@@ -38,6 +38,9 @@ Thumbs.db
 .overlap-*.md
 .pr-comment*.md
 .plan-body*.md
+.plan-review-body.md
+.blocked-body.md
+.review-gate-comment.md
 # run_header_checks_standalone.cmake's scratch file list; it cleans up on
 # success, but a FATAL_ERROR on a real violation leaves it behind.
 .header-checks-files.cmake

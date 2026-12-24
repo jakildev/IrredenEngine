@@ -26,26 +26,7 @@ layout(rg32ui, binding = 4) readonly uniform uimage2D fogShadowWindow;
 const int kEmptyDistanceEncoded = 65535;
 
 // Destination layout only; private-canvas recovery uses DetachedShadowFrame.
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;   // MAIN canvas origin (unused; bases size-derived)
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;       // MAIN canvas size
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;              // camera cardinal raster yaw (main projection)
-    uniform float residualYaw;
-    uniform float _yawPadding;
-    uniform vec4 _faceDeformPadding[3];   // faceDeform[3] in the full UBO
-    uniform ivec4 visibleFaceIds;
-    uniform vec4 _voxelDepthAxisPadding;  // voxelDepthAxis_ in the full UBO
-    // Unused tail retained for the shared frame's layout.
-    uniform vec4 detachedWorldReceive;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 // Input: ONE opt-in detached re-voxelize canvas (model-frame cardinal store, R32I).
 layout(r32i, binding = 0) readonly uniform iimage2D detachedDistances;

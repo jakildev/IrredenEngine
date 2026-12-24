@@ -10,9 +10,9 @@ of running its own `gh` / `git` list queries.
 |---|---|---|---|
 | `state.json` | scout | every role | open PRs (labels, reviews, mergeable), needs-plan / approved issues, open `fleet:queued` rows; compact JSON, under 256 KB (below); per-section field sets and caps in "`state.json` sections" |
 | `projections/<role>.json` | scout | the named role | pre-filtered per-role slice, ~5 KB; prefer it over `state.json` |
-| `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail; refreshed when the list's `updatedAt` advances |
+| `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail, with what an outside account wrote withheld ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)); refreshed when the list's `updatedAt` advances or the file predates the screen |
 | `diffs/<repo>/<N>-<sha>.diff` | scout | `fleet-pr diff` | raw diff keyed by head SHA; old SHAs GC'd |
-| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues; resilience only |
+| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved issues, screened the same way; resilience only |
 | `repos.json` | `fleet-up` | reviewer / merger | `{"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}` |
 | `triggers/<role>` | scout | `fleet-babysit` | touched when the role's projection changed |
 | `seen-hashes/<role>` | scout | scout, `fleet-debug triggers` | last-projection fingerprint: a bare 16-hex hash, or `{"fmt":2,"kinds":{…}}` for `PER_KIND_TRIGGER_ROLES` (`worker`); an unparseable file reads as all-new and fires once |
@@ -52,13 +52,14 @@ section grows a field — that is the omission this table exists to close.
 
 | Section | Fields | Cap |
 |---|---|---|
-| `prs` | `number, title, headRefName, headRefOid, baseRefName, author, labels, mergeable, checks, isDraft, reviews[], updatedAt, closes_issues, closes_cross_repo, refs_issues, stack_position, fleet_review_at, verdict_event_at, not_started, schema` | open PRs, up to `OPEN_PR_FETCH_LIMIT` (200); `checks` = the head's `statusCheckRollup` reduced to `red` (a check failed) / `unread` (one has not concluded) / `green`; `reviews[]` keeps a body only on the latest review per PR; `closes_issues` = closing refs to the PR's own repo (bare ints), `closes_cross_repo` = `{repo, number}` for GitHub's `Closes owner/repo#N` naming the other fleet repo; `refs_issues` = own-repo `Refs #N` bare ints (non-closing link, read only by the feedback host pin); `stack_position` = the native stack position from the REST detector, or null; `fleet_review_at` = `submittedAt` of the newest current-head review when it is a fleet review (`fleet_review_replay.py`), else `""`; `verdict_event_at` = the newest labeled/unlabeled event on a verdict label (`""` for none), read only for a PR with a `fleet_review_at` a reviewer lane admits, else `null` (also on a failed read; never replay work); `not_started` = the failure-level annotation text when every failed check on a `red` head is a job GitHub refused to start (`failure`, no steps; `fleet_not_started.py`), key omitted otherwise or when a read failed |
+| `prs` | `number, title, headRefName, headRefOid, baseRefName, author, labels, mergeable, checks, isDraft, isCrossRepository, reviews[], updatedAt, closes_issues, closes_cross_repo, refs_issues, stack_position, fleet_review_at, verdict_event_at, not_started, schema` | open PRs whose head is in the repository itself (a fork's gets no record: [`fleet-tooling-contracts.md` § Pull requests from forks](../design/fleet-tooling-contracts.md#pull-requests-from-forks)), up to `OPEN_PR_FETCH_LIMIT` (200); `checks` = the head's `statusCheckRollup` reduced to `red` (a check failed) / `unread` (one has not concluded) / `green`, not counting a cancelled run that a later green run of the same check replaced; `reviews[]` keeps a body only on the latest review per PR; `closes_issues` = closing refs to the PR's own repo (bare ints), `closes_cross_repo` = `{repo, number}` for GitHub's `Closes owner/repo#N` naming the other fleet repo; `refs_issues` = own-repo `Refs #N` bare ints (non-closing link, read only by the feedback host pin); `stack_position` = the native stack position from the REST detector, or null; `fleet_review_at` = `submittedAt` of the newest current-head review when it is a fleet review (`fleet_review_replay.py`), else `""`; `verdict_event_at` = the newest labeled/unlabeled event on a verdict label (`""` for none), read only for a PR with a `fleet_review_at` a reviewer lane admits, else `null` (also on a failed read; never replay work); `not_started` = the failure-level annotation text when every failed check on a `red` head is a job GitHub refused to start (`failure`, no steps; `fleet_not_started.py`), key omitted otherwise or when a read failed |
 | `needs_plan` | `number, title, labels, updatedAt, blocked` | `fleet:needs-plan` open issues, one REST page (100) |
 | `plan_review` | `number, title, labels, updatedAt` | `fleet:plan-review` open issues, one REST page (100) |
 | `human_approved` | `number, title, labels, updatedAt, blocked` | `human:approved` + `fleet:agent-approved` open issues, deduped; up to 300 each (600 combined) |
 | `closed_fleet_queued` | `number` | closed `fleet:queued` issues, newest 100 |
 | `recent_merged_prs` | `number, title, headRefName, baseRefName, mergedAt` | newest 30 merges by `mergedAt` (any PR number), from up to 3 newest-updated closed pages; a cap hit writes `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-recent-merged-<owner>-<repo>` while it holds |
-| `epics` | `number, title, labels, updatedAt, checklist, managed` | open `fleet:epic` issues, one REST page (100) |
+| `merged_refs` | `issue, pr, mergedAt`, and `baseRefName` when it is not `master` | one row per (open issue, merged PR whose body says `Refs` and not `Closes`), newest merge first, 64 rows per repo across all issues; no `fleet:epic` issue. Built from the `recent_merged_prs` pages and the `epic_backrefs` scan, and carried forward until a complete scan shows the issue closed; either read failing leaves the section as it was. Past the cap the oldest rows go and `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-merged-refs-<owner>-<repo>` is written while it holds |
+| `epics` | `number, title, labels, updatedAt, checklist, managed` | open `fleet:epic` issues, one REST page (100); `checklist[]` = `number, checked, partial_prs, closed`, where `partial_prs` lists the PRs named by `<!-- fleet-partial-pr:N -->` markers on that child's row |
 | `epic_backrefs` | `number, title, epics, approved` | open issues (any labels) whose body declares epic membership (`fleet_epic_membership.py`), from up to 10 REST pages (1000 issues + PRs); a cap hit writes `${FLEET_ALERTS_DIR:-~/.fleet/alerts}/state-scout-epic-backrefs-<owner>-<repo>` while it holds |
 | `tasks.open` / `tasks.in_progress` | `status, title, summary, id, model, effort, labels, owner, area, blocked_by, blocked, has_open_blocker, needs_gl_host, needs_host, backend_symmetric, issue, updatedAt` | open `fleet:queued` issues minus `fleet:needs-human`/`fleet:plan-review`/`fleet:gated`, up to 200 (2 REST pages) |
 | `tasks.done` | `id` | one record per `closed_fleet_queued` entry — same 100-item cap, not an independent population |
@@ -68,17 +69,19 @@ section grows a field — that is the omission this table exists to close.
 
 | Wrapper | Policy | Replaces |
 |---|---|---|
-| `fleet-pr view <N> [--repo engine\|game]` | snapshot (stamp on stderr; `cache miss … falling back to gh` on a miss) | `gh pr view <N> --comments` |
+| `fleet-pr view <N> [--repo engine\|game]` | snapshot (stamp on stderr; a miss is read live and screened) | `gh pr view <N> --comments` |
 | `fleet-pr diff <N> [--repo engine\|game]` | snapshot | `gh pr diff <N>` |
 | `fleet-pr comments <N> [--repo engine\|game]` | live-first | `gh pr view --json comments,reviews` + the review-comments API |
 | `fleet-pr fork-of <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | the merger's per-PR `git merge-base --is-ancestor` loop + `gh api repos/<slug>/commits/<sha>/pulls` |
 | `fleet-issue view <N> [--repo engine\|game]` | live-first | `gh issue view --json number,title,state,labels,body,comments` |
+| `fleet-issue ledger <N> [--repo engine\|game]` | live-only, no cache fallback (a failure exits non-zero with empty stdout) | finding `## Steward ledger` in `gh issue view --json comments` |
 
 Live-first exists because those callers were woken by the very item they
 need (the verdict review that stamped a label, the `## Plan` comment),
 which postdates the snapshot. On a `gh` failure they serve the cached
 record with `serving cached snapshot from <_cached_at>; newer
-comments/reviews may be missing` on stderr — one attempt, no retry loop.
+comments/reviews may be missing` on stderr — one attempt, no retry loop. A
+record without the current `_screened` stamp counts as no record.
 The two scripts share no code; `test_fleet_cache_reader_freshness.sh` pins
 the mirrored wording. Stays direct: all writes, `gh pr diff --name-only`,
 `gh pr list --state merged`, and the issue timeline API.
@@ -141,10 +144,21 @@ fresh worker on this repo can advance the work, so the dispatcher does not
 elect the task and `fleet-claim claim` refuses it. A `claude/<N>-…` / `codex/<N>-…` branch or
 a bare `Closes #N` in the other repo is that repo's #N and never tags here.
 
-Coverage is the fresh-merge window only: the scout reads the already-cached
-`recent_merged_prs[]` (30 records per repo), so an older shadowing merge leaves
-no tag. Absence of the field is
-not evidence that nothing shipped.
+The branch match covers the fresh-merge window only: the scout reads the
+already-cached `recent_merged_prs[]` (30 records per repo), so an older
+shadowing merge leaves no tag. Absence of the field is not evidence that
+nothing shipped.
+
+### `merged_refs`: partial deliveries
+
+A merged PR that says `Refs #N` leaves #N open, and this section is the record.
+Three readers use it: the launch prompt of a `task`, `stack` or `plan` target
+names the PRs and asks for a comparison before any other work;
+`fleet-claim reconcile` R16 prints one line per row; and an open, unticked epic
+child with a row its `partial_prs` does not name raises the steward's `partial`
+trigger. It is advisory. It never gates pickup and is never closing evidence,
+and a missing row may be an evicted one, so absence does not prove that nothing
+was partly delivered.
 
 ## Repo slug discovery
 
@@ -185,6 +199,13 @@ tick stale (rely on `fleet-claim`'s live duplicate-PR backstop for
 pickup; flagged PRs surface next tick) and never read a degraded snapshot
 as "no work". Ingest and `reconcile --apply` are suppressed during
 degraded ticks.
+
+A snapshot whose top-level `_screened` is not the scout's current
+`fleet_trust.STATE_SCREEN` was read before the fleet checked who wrote its
+text, so neither this arm nor the next one republishes a section of it: the
+section is empty and listed in `degraded`. An unchanged (304) open-PR list is
+fetched again instead of reused. A follower self-polls instead of taking such
+a bundle.
 
 A label-filtered list that answers `200 []` while the previous snapshot
 held rows takes the same arm for one tick (GitHub's label-filtered

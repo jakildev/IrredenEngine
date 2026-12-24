@@ -263,6 +263,7 @@ class TestScoutBuildState(unittest.TestCase):
     def test_follower_consumes_bundle_zero_github(self):
         self.scout.POLL_CFG = T.PollConfig("follower", 8477, "leader.lan", 90)
         leader_state = {"generated_at": _stamp(5),
+                        "_screened": self.scout.fleet_trust.STATE_SCREEN,
                         "repos": {"engine": {"path": "/leader/eng", "prs": [{"number": 1}]}}}
         files = {"state.json": json.dumps(leader_state),
                  "prs/engine/1.json": '{"number": 1}'}
@@ -276,6 +277,8 @@ class TestScoutBuildState(unittest.TestCase):
         self.assertEqual(state["repos"]["engine"]["path"], str(self.scout.ENGINE))
         self.assertEqual(state["repos"]["engine"]["prs"], [{"number": 1}])
         self.assertIn("clone_freshness", state)
+        # The stamp survives the overlay: the next self-poll reads it back.
+        self.assertTrue(self.scout.fleet_trust.is_state_screened(state))
         # Detail cache mirrored to the follower's state dir.
         self.assertTrue((self.state_dir / "prs" / "engine" / "1.json").exists())
 
@@ -299,6 +302,20 @@ class TestScoutBuildState(unittest.TestCase):
             _state, served = self.scout.build_state()
         self.assertFalse(served)
         self._collect.assert_called_once()
+
+    def test_follower_refuses_a_leader_that_does_not_screen_authors(self):
+        self.scout.POLL_CFG = T.PollConfig("follower", 8477, "leader.lan", 90)
+        unscreened = {"generated_at": _stamp(5), "repos": {"engine": {
+            "path": "/l", "needs_plan": [{"number": 1, "title": "OUTSIDE_TEXT"}]}}}
+        files = {"state.json": json.dumps(unscreened), "prs/engine/1.json": '{"number": 1}'}
+        with patch.object(self.scout.fleet_poll_topology, "fetch_from_leader",
+                          return_value=(200, '"etag-a"', files)):
+            state, served = self.scout.build_state()
+        self.assertFalse(served)
+        self._collect.assert_called_once()
+        self.assertNotIn("OUTSIDE_TEXT", json.dumps(state))
+        self.assertFalse((self.state_dir / "prs").exists())
+        self.assertIsNone(self.scout._FOLLOWER_ETAG["value"])
 
     def test_follower_304_reuses_fresh_on_disk(self):
         self.scout.POLL_CFG = T.PollConfig("follower", 8477, "leader.lan", 90)

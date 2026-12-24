@@ -10,9 +10,15 @@
     },
     {
       "name": "fleet:needs-human",
+      "scope": "issue+pr",
+      "color": "fbca04",
+      "description": "Fleet can't complete this autonomously (e.g. a gated self-config edit, or a second approved head of one PR with red checks of its own); a human must act. Parks the issue out of the queue while KEEPING human:approved; clears when the human resolves it (ingest re-queues) or closes the issue"
+    },
+    {
+      "name": "fleet:needs-perf-capture",
       "scope": "issue",
       "color": "fbca04",
-      "description": "Fleet can't complete this autonomously (e.g. a gated self-config edit); a human must act. Parks the issue out of the queue while KEEPING human:approved; clears when the human resolves it (ingest re-queues) or closes the issue"
+      "description": "PR or issue owes an authorized idle-host performance capture; every fleet lane parks until the no-model runner posts a clean report"
     },
     {
       "name": "fleet:state-drift",
@@ -312,7 +318,7 @@
       "name": "fleet:checks-red",
       "scope": "pr",
       "color": "e99695",
-      "description": "Information only: an approved PR whose head has a completed, failed check of its own (not red on master, not a job GitHub never started). fleet-claim reconcile R12 adds it once per failure and removes it when the head has no such failure or fleet:approved is gone. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
+      "description": "Evidence, not an owner: fleet-claim reconcile R12 took fleet:approved off this PR, based on master, because its head has a completed, failed check of its own (not one whose failed suites all fail on master too, not a job GitHub never started, not stale runs tier-0 refreshes). The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. A stack child keeps fleet:approved and waits on its parent PR. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
     },
     {
       "name": "fleet:human-deferred",
@@ -387,6 +393,12 @@
       "description": "Human hold on a PR: the tier-0 auto-merge lane (fleet-automerge) never merges it; never removed by an agent"
     },
     {
+      "name": "human:baseline-raise",
+      "scope": "pr",
+      "color": "5319e7",
+      "description": "Owner permits this PR to raise a registered ratchet baseline; agents never apply or remove"
+    },
+    {
       "name": "fleet:auto-merged",
       "scope": "pr",
       "color": "0e8a16",
@@ -459,6 +471,47 @@
         "fleet:needs-fix"
       ],
       "note": "Reviewer flags correctness/quality issues to address before merge. Drops a host pin: the review is new work no pane has sized by host yet, and the pane that takes it re-stamps the pin if what is left needs that host."
+    },
+    {
+      "name": "checks-red-needs-fix",
+      "scope": "pr",
+      "owner": "reconcile",
+      "remove": [
+        "fleet:approved",
+        "fleet:has-nits",
+        "fleet:needs-opus-recheck",
+        "fleet:awaiting-upstream-review",
+        "fleet:changes-made",
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host"
+      ],
+      "add": [
+        "fleet:checks-red",
+        "fleet:needs-fix"
+      ],
+      "note": "Reconcile R12: the first approved head of a PR based on master with a failed check of its own goes to the author lane. Never applied to a stack child: the orphaned-base repair needs its fleet:approved. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs is posted first, and its marker keeps R12 from routing the same head twice."
+    },
+    {
+      "name": "checks-red-needs-human",
+      "scope": "pr",
+      "owner": "reconcile",
+      "remove": [
+        "fleet:approved",
+        "fleet:needs-fix",
+        "fleet:has-nits",
+        "fleet:needs-opus-recheck",
+        "fleet:awaiting-upstream-review",
+        "fleet:changes-made",
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host"
+      ],
+      "add": [
+        "fleet:checks-red",
+        "fleet:needs-human"
+      ],
+      "note": "Reconcile R12: a later, distinct approved head of the same PR, still based on master, failed a check of its own, so a human decides instead of a second author round. Replacing fleet:needs-human with fleet:needs-fix returns it to the author; removing fleet:needs-human returns it to review."
     },
     {
       "name": "verdict-needs-opus-recheck",

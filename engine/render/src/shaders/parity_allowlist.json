@@ -37,6 +37,12 @@
       "reason": "GLSL declares the FrameDataLightingToTrixel uniform block in its own include; the Metal struct is co-located in metal/ir_world_lighting.metal."
     },
     {
+      "stem": "ir_frame_data_voxel_to_trixel",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "The shared Metal struct FrameDataVoxelToTrixel lives in metal/ir_iso_common.metal."
+    },
+    {
       "stem": "ir_source_face_scatter_vertex",
       "side": "glsl",
       "kind": "by-design",

@@ -42,6 +42,11 @@
 #   T24: a swept claim stays refused for a different dispatch, agent, author,
 #        head, a pre-claim id, or another reviewer's standing claim
 #   T25: --replay reads a reviews list gh emits as one document per page
+#   T26: an outside account's later review neither hides a stranded verdict
+#        from --replay nor blocks a swept-claim re-take; a collaborator's does
+#   T27: the review-body guard takes the fleet's review under --agent, a
+#        trusted account's without it, an outside account's never, and a
+#        dismissed review never
 
 set -euo pipefail
 
@@ -135,26 +140,6 @@ if [[ "${1:-}" == "api" && "$#" -eq 3 && "${3:-}" == "--paginate" ]]; then
     [[ -f "$file" ]] || exit 1
     cat "$file"; exit 0
 fi
-if [[ "${1:-}" == "api" ]]; then
-    path="${2:-}"; shift 2
-    paginate=0; jq_expr=""
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --paginate) paginate=1; shift ;;
-            --jq) jq_expr="${2:-}"; shift 2 ;;
-            *) exit 2 ;;
-        esac
-    done
-    [[ "$paginate" -eq 1 ]] || exit 2
-    [[ "$jq_expr" == '.[] | select(.state != "PENDING") | .commit_id' ]] || exit 2
-    [[ "$path" =~ /pulls/([0-9]+)/reviews$ ]] || exit 2
-    file="$STORE/reviews-${BASH_REMATCH[1]}"
-    [[ -f "$file" ]] || exit 1
-    while read -r commit_id state _submitted_at; do
-        [[ -n "$commit_id" && "$state" != "PENDING" ]] && printf '%s\n' "$commit_id"
-    done < "$file"
-    exit 0
-fi
 exit 2
 GHEOF
 chmod +x "$BIN/gh"
@@ -207,11 +192,13 @@ set_labels() {  # set_labels <N> <label...>
 set_review_data() {  # set_review_data <N> <head> [<commit> <state> <submitted-at>]...
     local num="$1" head="$2"; shift 2
     printf '%s\n' "$head" >"$STORE/head-${num}"
-    : >"$STORE/reviews-${num}"
-    while [[ $# -gt 0 ]]; do
-        printf '%s %s %s\n' "$1" "$2" "$3" >>"$STORE/reviews-${num}"
-        shift 3
-    done
+    python3 - "$STORE/reviews-json-$num" "$@" <<'PY'
+import json, sys
+out, *cells = sys.argv[1:]
+json.dump([{"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER",
+            "body": "a review", "commit_id": commit, "state": state, "submitted_at": at}
+           for commit, state, at in zip(*[iter(cells)] * 3)], open(out, "w"))
+PY
 }
 get_labels() { sort "$STORE/labels-${1}" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 ft_calls() { grep -c . "$FT_LOG" 2>/dev/null || true; }
@@ -222,15 +209,31 @@ reset_logs() {
     : >"$FC_LOG"
     rm -f "$FLEET_CLAIMS_DIR/_review-verdict-worker-2"
 }
+# add_review <N> <author> <association> <body> — append a later review of
+# the PR's current head, in REVIEW_STATE (default COMMENTED).
+add_review() {
+    python3 - "$STORE/reviews-json-$1" "$(cat "$STORE/head-$1")" "${REVIEW_STATE:-COMMENTED}" \
+        "${@:2}" <<'PY'
+import json, sys
+path, head, state, author, association, body = sys.argv[1:]
+rows = json.load(open(path))
+rows.append({"user": {"login": author, "type": "User"}, "author_association": association,
+             "body": body, "commit_id": head, "state": state,
+             "submitted_at": "2026-10-19T00:00:00Z"})
+json.dump(rows, open(path, "w"))
+PY
+}
 # set_head_review <N> <head> <body-file> [<author> <commit>] — one submitted
-# review, served both to the commit-id guard and as the full reviews list.
+# review of the head.
 set_head_review() {
     local num="$1" head="$2" body="$3" author="${4:-jakildev}" commit="${5:-$2}"
     set_review_data "$num" "$head" "$commit" COMMENTED 2026-10-17T20:02:57Z
     python3 - "$STORE/reviews-json-$num" "$body" "$author" "$commit" <<'PY'
 import json, sys
 out, body, author, commit = sys.argv[1:]
-json.dump([{"user": {"login": author}, "body": open(body, encoding="utf-8").read(),
+json.dump([{"user": {"login": author, "type": "User"},
+            "author_association": "OWNER" if author == "jakildev" else "COLLABORATOR",
+            "body": open(body, encoding="utf-8").read(),
             "commit_id": commit, "state": "COMMENTED",
             "submitted_at": "2026-10-17T20:02:57Z"}], open(out, "w"))
 PY
@@ -394,7 +397,7 @@ assert_eq "$(grep -c -- '--json headRefOid' "$GH_LOG" 2>/dev/null || true)" "0" 
 echo "T17: reviews read failure → exit 1"
 reset_logs
 set_labels 115 fleet:reviewing-mac-worker-2
-printf '%s\n' head-115 >"$STORE/head-115"              # reviews-115 absent
+printf '%s\n' head-115 >"$STORE/head-115"              # reviews-json-115 absent
 assert_eq "$(run verdict-needs-fix 115 --agent worker-2)" "1" "T17 fails closed"
 assert_eq "$(ft_calls)" "0" "T17 does not delegate"
 
@@ -508,7 +511,9 @@ json.dump({
                        "base": "master", "draft": False, "merged_at": None,
                        "mergeable": True}},
     "reviews": {number: [{"commit_id": head if reviewed == "head" else reviewed,
-                          "state": "COMMENTED"}]},
+                          "state": "COMMENTED", "body": "a review",
+                          "author_association": "OWNER",
+                          "user": {"login": "jakildev", "type": "User"}}]},
 }, open(out, "w"), indent=1, sort_keys=True)
 PY
 }
@@ -709,6 +714,39 @@ with open(path, "w") as out:
 PY
 assert_eq "$(run --replay 550 --agent worker-2)" "0" "T25 one document per page: replay exits 0"
 assert_eq "$(cat "$FT_LOG")" "verdict-approve 550" "T25 applies the last page's head-review edge"
+
+echo "T26: an outside account's later review does not stand in for the fleet's"
+stage_510 needs-fix
+add_review 510 stranger NONE "looks fine to me"
+assert_eq "$(run --replay 510 --agent worker-2)" "0" "T26 outside review after it: replay exits 0"
+assert_eq "$(cat "$FT_LOG")" "verdict-needs-fix 510" "T26 applies the fleet review's edge"
+stage_510 needs-fix
+add_review 510 stranger CONTRIBUTOR "$(cat "$BODIES/approve")"
+assert_eq "$(run --replay 510 --agent worker-2)" "0" "T26 outside copy of a fleet body: replay exits 0"
+assert_eq "$(cat "$FT_LOG")" "verdict-needs-fix 510" "T26 the copied approve is not the edge applied"
+stage_510 needs-fix
+add_review 510 teammate COLLABORATOR "hold on"
+refuse_arm "a collaborator's later review" 6
+stage_540 escalation
+add_review 540 stranger NONE "hm"
+assert_eq "$(FLEET_DISPATCH_ID=disp-123 run verdict-needs-opus-recheck 540 --agent worker-2)" "0" \
+    "T26 swept claim: an outside review does not block the re-take"
+assert_eq "$(fc_calls)" "1" "T26 swept claim: re-taken once"
+
+echo "T27: whose review satisfies the review-body guard"
+guard_arm() {  # guard_arm <what> <author> <association> <body> <rc with --agent> <rc without>
+    reset_logs
+    set_labels 560 fleet:reviewing-mac-worker-2
+    set_review_data 560 head-560
+    add_review 560 "$2" "$3" "$4"
+    assert_eq "$(run verdict-approve 560 --agent worker-2)" "$5" "T27 $1: --agent exits $5"
+    assert_eq "$(run verdict-approve 560)" "$6" "T27 $1: without --agent exits $6"
+}
+guard_arm "the fleet's review" jakildev OWNER "a smoke note" 0 0
+guard_arm "a collaborator's review" teammate COLLABORATOR "lgtm" 5 0
+guard_arm "an outside account's review" stranger NONE "$(cat "$BODIES/approve")" 5 5
+guard_arm "the fleet's review with no body" jakildev OWNER "" 5 0
+REVIEW_STATE=DISMISSED guard_arm "the fleet's dismissed review" jakildev OWNER "$(cat "$BODIES/approve")" 5 5
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

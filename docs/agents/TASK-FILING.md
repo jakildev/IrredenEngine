@@ -85,6 +85,11 @@ A fleet role filing a **follow-up for defect-shaped work it verified
 itself** may enter the queue without `human:approved`. All of these hold,
 or the issue files unlabeled:
 
+The weekly [`feedback-review`](feedback-review-protocol.md) lane uses this same
+bar. Its recorded incident plus a fresh master check satisfy the session-evidence
+requirement; its filing command fails closed to an owner proposal when any field
+or repository-boundary check is missing.
+
 - **You verified the finding this session** — a repro you ran, output you
   observed, a source read you performed. A hunch or a feature idea is not
   eligible.

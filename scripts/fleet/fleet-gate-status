@@ -140,6 +140,7 @@ fi
 
 export USAGE_DIR RATE_LIMIT_DIR USAGE_STALE_SECONDS RESET_GRACE_SECONDS USAGE_RETEST_SECONDS \
        LIMIT_DELAY POLL_INTERVAL_SECONDS JSON GATE_APP_CONFIGURED GATE_APP_TOKEN
+export CODEX_USAGE_RECORD="$STATE_DIR/codex-rate-limits.json"
 
 QUIET_WINDOW_JSON='{"state":"off","leases":[],"busy":0,"parked":0}'
 if command -v ir-acquire >/dev/null 2>&1; then
@@ -178,6 +179,10 @@ retest_s = int(os.environ.get("USAGE_RETEST_SECONDS", "21600"))
 limit_delay = int(os.environ.get("LIMIT_DELAY", "900"))
 poll_s = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
 emit_json = os.environ.get("JSON") == "1"
+try:
+    codex_usage = json.loads(pathlib.Path(os.environ["CODEX_USAGE_RECORD"]).read_text())
+except (OSError, ValueError):
+    codex_usage = {}
 try:
     quiet_window = json.loads(os.environ.get("QUIET_WINDOW_JSON", ""))
 except (TypeError, ValueError):
@@ -511,6 +516,7 @@ if emit_json:
         "github_lane_identities": lane_identities,
         "github_lane_gates": lane_gates,
         "cooldowns": cooldowns,
+        "codex_usage": codex_usage,
         "thresholds_in_effect": {
             "five_hour": threshold_for("five_hour"),
             "seven_day": threshold_for("seven_day"),
@@ -533,6 +539,17 @@ print("GitHub routing: " + ", ".join(f"{lane}={identity}" for lane, identity in 
 for lane, gate in lane_gates.items():
     detail = "; ".join(gate["reasons"])
     print(f"GitHub {lane} gate [{gate['identity']}]: {gate['state']}" + (f" ({detail})" if detail else ""))
+print()
+if codex_usage:
+    state = "CLOSED" if codex_usage.get("limit_reached") else "OPEN"
+    probe_at = codex_usage.get("last_probe_at")
+    probe_age = fmt_duration(max(0, now - probe_at)) if isinstance(probe_at, int) else "unknown"
+    threshold = os.environ.get("FLEET_CODEX_USAGE_THRESHOLD", "95")
+    print(f"Codex usage gate: {state}; threshold={threshold}%; last probe={probe_age} ago")
+    for name, window in sorted(codex_usage.get("windows", {}).items()):
+        print(f"  {name}: {window.get('used_percent')}% / {window.get('window_minutes')}m; reset={window.get('resets_at')}")
+else:
+    print("Codex usage gate: no reading yet")
 print()
 
 quiet_state = quiet_window.get("state", "off")

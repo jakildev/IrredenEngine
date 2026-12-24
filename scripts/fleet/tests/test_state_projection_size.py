@@ -72,6 +72,7 @@ def _body(with_phrase: bool) -> str:
 def _review(day: int, with_phrase: bool = False, author: str = "jakildev") -> dict:
     return {
         "author": {"login": author},
+        "authorAssociation": "OWNER",
         "body": _body(with_phrase),
         "state": "COMMENTED",
         "submittedAt": f"2026-08-{day:02d}T00:00:00Z",
@@ -635,7 +636,7 @@ class TestReuseGuardSchemaMarker(unittest.TestCase):
 # TestFiveSectionSizeBound: one combined engine+game state at a worst-realistic
 # mix, emitted through the shipped emit_state. check_state_size gates the whole
 # file, so every section competes for the same STATE_SIZE_WARN_BYTES budget and
-# none may be omitted just because its shape is not under test here. Three tiers:
+# none may be omitted just because its shape is not under test here. Four tiers:
 #
 # - prs: the suite's _pr() records through the shipped _fetch_prs_graphql.
 # - closed_fleet_queued / tasks.done: REST items at the cap (100 per repo) and at
@@ -645,7 +646,11 @@ class TestReuseGuardSchemaMarker(unittest.TestCase):
 #   sized to that section's live footprint. `pad` is not a field of any real
 #   record; those sections' shapes belong to their own suites.
 #
-# The pre- and post-trim arms share tiers 1 and 3 byte for byte, so the pair
+# - merged_refs: the shipped build_merged_refs fed more pairs than it keeps, each
+#   with the optional base key at a long branch name, so the section is at its
+#   cap and at its widest record.
+#
+# The pre- and post-trim arms share every other tier byte for byte, so the pair
 # attributes the threshold crossing to the closed_fleet_queued / tasks.done
 # record shapes alone.
 
@@ -714,6 +719,17 @@ def _closed_list_stub(items):
     return stub
 
 
+def _capped_merged_refs():
+    count = _mod.MERGED_REFS_CAP + 1
+    pulls = [{"number": 60000 + i, "body": f"Refs #{50000 + i}",
+              "merged_at": "2026-09-12T00:00:00Z",
+              "base": {"ref": "claude/50000-" + "x" * 47}} for i in range(count)]
+    scan = {"eligible": {50000 + i: True for i in range(count)}, "complete": True}
+    rows, _truncated = _mod.build_merged_refs(
+        [], _mod._merged_refs_by_pr(pulls, _REPO), scan)
+    return rows
+
+
 def _repo_state(repo_key, pre_trim):
     mix = _REPO_MIX[repo_key]
     repo = {"prs": _project([_pr(n) for n in range(_FIRST_PR, _FIRST_PR + mix["prs"])])}
@@ -723,6 +739,7 @@ def _repo_state(repo_key, pre_trim):
             tasks[section.split(".", 1)[1]] = _filler(count, pad)
         else:
             repo[section] = _filler(count, pad)
+    repo["merged_refs"] = _capped_merged_refs()
     items = _closed_rest_items(mix)
     if pre_trim:
         closed = [_mod._rest_issue_summary(i) for i in items]
@@ -780,6 +797,7 @@ class TestFiveSectionSizeBound(unittest.TestCase):
                     self.assertTrue(repo[section], f"{key}.{section} is empty")
                 for section in ("open", "in_progress", "done"):
                     self.assertTrue(repo["tasks"][section], f"{key}.tasks.{section} is empty")
+                self.assertEqual(len(repo["merged_refs"]), 64)
                 self.assertEqual(len(repo["closed_fleet_queued"]), _CLOSED_CAP)
                 self.assertEqual(len(repo["tasks"]["done"]), _CLOSED_CAP)
 

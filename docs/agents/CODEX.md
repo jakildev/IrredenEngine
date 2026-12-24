@@ -125,16 +125,20 @@ intentional duplicate costs one extra no-op guard invocation.
 
 Codex does not run Claude hooks. Its generated prefix policy refuses the
 guard classes that fixed argv prefixes can identify: protected-ref pushes
-from the assigned checkout, fixed merge commands, and an immediately
+from the assigned checkout, fixed merge commands, an immediately
 positioned `--no-verify` or `-n` on `git commit` (or `--no-verify` on `git
-merge` or `git push`). Prefix rules cannot distinguish a protected REST
+merge` or `git push`), and an immediately positioned `--comments` or `-c` on
+`gh pr view` or `gh issue view`. Prefix rules cannot distinguish a protected REST
 endpoint from unrelated writes when `gh api -X/--method` precedes the
 endpoint, inspect GraphQL query text, resolve the current branch for author
 commits, follow an arbitrary `git -C` directory or remote, or find a flag or
 endpoint after arbitrary intervening arguments. REST and GraphQL writes,
 branch-dependent author commits, and those reordered command shapes remain
 guarded in Claude and by repository branch protection, but are residual
-Codex-policy coverage.
+Codex-policy coverage. So is a thread read whose comments flag follows the
+number, or that names its fields or a REST endpoint: Claude refuses it, and
+a Codex role has only its instructions to read through `fleet-pr` and
+`fleet-issue`.
 
 ## Host setup and rollout
 
@@ -271,7 +275,7 @@ Every host must enable cross-provider review; a Claude-only host declares
 `FLEET_RUNTIMES="claude"` and waits when the required reviewer is Codex. A
 PR last amended by Codex goes to Claude and vice versa.
 
-The target-less `epic-steward` and `design-answerer` stay on Claude while the
+The target-less `epic-steward`, `design-answerer`, and `feedback-review` stay on Claude while the
 Claude usage gate is open and fall back to Codex when it closes.
 `FLEET_WORKER_RUNTIME=claude` pins them to Claude and makes them wait at a
 closed gate; `codex` moves them to Codex even while Claude is available.
@@ -294,8 +298,17 @@ Claims stay the cross-host authority; provider choice precedes claim and
 launch. Reservations resume the original Codex target, model, effort, and
 class; no target-bearing projection means no fresh live worker. GitHub
 quota gates both providers, Claude usage gates only Claude, Codex
-quota/rate failures start a 15-minute host-local cooldown, and model/auth
-failures use the existing dispatch-failure and target circuit breakers.
+usage is polled from the model-free `account/rateLimits/read` app-server
+method every five minutes by the dispatcher. At 95 percent, or when ordinary
+usage is refused, Codex routing closes; unfixed choices fall over to Claude,
+while runtime pins and cross-provider reviews wait. A below-threshold probe
+reopens routing without restarting `fleet-up`. Codex quota/rate deaths are
+provider events: they do not consume a target dispatch grant or create an
+abandon handoff, and a mid-task session remains resumable. Ambiguous 429s
+also receive the provider-event fold but keep the 15-minute transient
+cooldown. `fleet-gate-status` shows the latest windows and probe time.
+Model and authentication failures use the existing dispatch-failure and
+target circuit breakers.
 Host identities are OS keys; two machines with the same OS need a
 separate stable machine identity (claims, cleanup, heartbeats,
 reservations together) before that topology is safe — never repurpose

@@ -4,16 +4,20 @@
     rule that stops firing turns its own table red even where another rule
     still denies the line.
   * One allow table.
-  * `RuleMutation` drops each rule in turn: the other three tables stay
+  * `RuleMutation` drops each rule in turn: the other tables stay
     attributed, and the dropped rule's leading case is allowed outright.
   * The repository lookups run against fixture repositories under a temp
     directory (fake remotes, no network); a failing, a hung and an absent
     `git` are driven through the module's lookup seam.
   * The shim end to end, under every bash on the host.
 
-`@name@` in a command is replaced by that fixture repository's path.
+`@name@` in a command is replaced by that fixture's path. The `pane*` fixtures
+are directories of one assigned worktree, or where its session has drifted:
+a case run from one has FLEET_ASSIGNED_WORKTREE set, and every other case has
+it unset.
 """
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -76,7 +80,7 @@ def setUpModule():
         "GIT_CONFIG_NOSYSTEM": "1",
     })
     env.start()
-    for name in ("GIT_DIR", "GIT_WORK_TREE"):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "FLEET_ASSIGNED_WORKTREE", "CDPATH"):
         os.environ.pop(name, None)
     _STATE.update(tmp=tmp, root=root, env=env, log=home / ".fleet" / "logs" / "guard-bash.log")
 
@@ -101,6 +105,25 @@ def setUpModule():
     _git("-C", str(base), "worktree", "add", "-q", "-b", "main", str(worktree))
     REPOS["fleet_worktree_main"] = str(worktree)
 
+    # Mostly never created: the worktree rule reads paths, not the filesystem,
+    # except to find a directory through CDPATH.
+    clone = root / "clone"
+    worktrees = clone / ".claude" / "worktrees"
+    REPOS.update({name: str(path) for name, path in {
+        "home": home,
+        "pane": worktrees / "pool-1",
+        "pane_subdir": worktrees / "pool-1" / "engine" / "render",
+        "pane_drifted": clone,
+        "main_clone": clone,
+        "sibling": worktrees / "pool-2",
+        "sibling_prefix": worktrees / "pool-10",
+        "second_repo": clone / "creations" / "game" / ".claude" / "worktrees" / "pool-1",
+        "shelf": root / "shelf",
+    }.items()})
+    for name, child in (("pane", "engine"), ("pane", "tools"), ("shelf", "tools"),
+                        ("home", "nook")):
+        Path(REPOS[name], child).mkdir(parents=True)
+
 
 def tearDownModule():
     _STATE["env"].stop()
@@ -113,15 +136,31 @@ def expand(command):
     return command
 
 
+def pane_env(where):
+    """The environment a case run from fixture `where` adds to the suite's own."""
+    return {"FLEET_ASSIGNED_WORKTREE": REPOS["pane"]} if where.startswith("pane") else {}
+
+
+def verdict_for(command, where="fleet_feature"):
+    """The guard's (rule name, reason) for `command` run from fixture `where`, or None."""
+    with mock.patch.dict(os.environ, pane_env(where)):
+        return guard.evaluate(expand(command), REPOS[where])
+
+
 def rule_for(command, where="fleet_feature"):
     """The name of the rule that denies `command` run from fixture `where`, or None."""
-    verdict = guard.evaluate(expand(command), REPOS[where])
+    verdict = verdict_for(command, where)
     return verdict[0] if verdict else None
 
 
 def log_text():
     log = _STATE["log"]
     return log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+def commands_from_base(line):
+    """The commands `line` runs when its shell starts in `/base`."""
+    return guard.simple_commands(line, guard._Shell.fresh("/base", os.environ.get("HOME"), None))
 
 
 def cases(default, *rows):
@@ -138,6 +177,7 @@ DENY["push-protected"] = cases(
     "fleet_feature",
     # Every refspec spelling whose destination is a protected branch.
     "git push origin master",
+    'git pu""sh origin master',
     "git push origin main",
     "git push origin HEAD:master",
     "git push origin HEAD:main",
@@ -195,6 +235,9 @@ DENY["push-protected"] = cases(
     "env GIT_TRACE=1 git push origin master",
     "env -i PATH=/usr/bin git push origin master",
     "env -u GIT_TRACE git push origin master",
+    'env "GIT_TRACE=1" git push origin master',
+    "\\time git push origin master",
+    "X=1 time git push origin master",
     "command git push origin master",
     "exec git push origin master",
     "nohup git push origin master",
@@ -247,6 +290,14 @@ DENY["push-protected"] = cases(
     "bash -o pipefail -c 'git fetch | cat; git push origin master'",
     "bash -c \"bash -c 'git push origin master'\"",
     "env bash -c 'git push origin master'",
+    # In a function the line calls.
+    "f() { git push origin master; }; f",
+    "f() {\n  git push origin master\n}\nf | tail -1",
+    "(f() { case x in x) git push origin master ;; esac; }; f)",
+    "x=`f() { git push origin master; }; f`",
+    "x=`f() { :; }`; git push origin master",
+    "f() { git push origin master; }; export -f f; bash -c f",
+    "f() { git push origin master; }; declare -fx f; timeout 60 bash -c f",
     'eval "git push origin master"',
     "eval git push origin master",
     # Quoting.
@@ -321,6 +372,7 @@ DENY["merge"] = cases(
     "fleet_feature",
     # gh pr merge.
     "gh pr merge",
+    "gh pr mer\\ge 123",
     "gh pr merge 123",
     "gh pr merge 123 --squash",
     "gh pr merge 123 --squash --delete-branch",
@@ -518,6 +570,7 @@ DENY["skip-hooks"] = cases(
 DENY["commit-protected"] = cases(
     "fleet_master",
     "git commit",
+    "git com'm'it",
     'git commit -m "wip"',
     'git commit -am "wip"',
     "git commit -a -m wip",
@@ -529,6 +582,8 @@ DENY["commit-protected"] = cases(
     "git commit -m \"$(printf 'subject\\n\\nbody')\"",
     ("git commit -m wip", "game_main"),
     ("git commit -m wip", "fleet_worktree_main"),
+    "f() { git commit -m wip; }; f",
+    "f() { git checkout claude/x; }; git commit -m wip",
     'git add -A && git commit -m "wip"',
     "git add src && git status && git commit -m wip",
     "git add -A; git commit -m wip; git push",
@@ -547,6 +602,532 @@ DENY["commit-protected"] = cases(
     "(git commit -m wip)",
 )
 
+# (command, the directory its refusal names[, fixture]), run from the pane's
+# worktree unless a fixture is given.
+DENY["thread-read"] = cases(
+    "fleet_feature",
+    # The comments flag, in each spelling and position.
+    "gh pr view 123 --comments",
+    'gh pr view 123 --comm""ents',
+    "gh pr view --comments 123",
+    "gh pr view --comments",
+    "gh pr view 123 -c",
+    "gh pr view -c 123",
+    "gh issue view 123 --comments",
+    "gh issue view 123 -c",
+    'gh pr view "$N" --comments',
+    "gh pr view 123 --comments --json title",
+    "gh pr view 123 --comments | head -50",
+    "body=$(gh issue view 123 --comments)",
+    "bash -c 'gh pr view 123 --comments'",
+    "GH_PAGER=cat gh pr view 123 --comments",
+    # A fleet repository named outright, or the checkout's own by default.
+    "gh pr view 123 --comments --repo jakildev/IrredenEngine",
+    "gh pr view 123 -R jakildev/irreden --comments",
+    "gh pr view 123 --repo=https://github.com/jakildev/IrredenEngine --comments",
+    "gh -R jakildev/IrredenEngine pr view 123 --comments",
+    "gh pr view https://github.com/jakildev/IrredenEngine/pull/123 --comments",
+    # The same text as JSON fields.
+    "gh pr view 123 --json comments",
+    "gh pr view 123 --json=comments",
+    "gh pr view 123 --json title,comments",
+    "gh pr view 123 --json reviews --jq '.reviews[-1].body'",
+    "gh pr view 123 --json latestReviews",
+    "gh pr view 123 --json comments -q '[.comments[] | select(.authorAssociation == \"OWNER\")]'",
+    'gh pr view 123 --json "comments,$MORE"',
+    "gh issue view 123 --json title,body,comments",
+    "gh pr list --json number,reviews",
+    "gh issue list --state open --json number,comments --limit 50",
+    # The REST endpoints behind them, read.
+    "gh api repos/jakildev/IrredenEngine/issues/123/comments",
+    "gh api /repos/jakildev/IrredenEngine/issues/123/comments",
+    "gh api repos/{owner}/{repo}/issues/123/comments",
+    "gh api repos/:owner/:repo/pulls/123/comments",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/reviews",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/reviews/9",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/reviews/9/comments",
+    "gh api repos/jakildev/IrredenEngine/issues/comments/777",
+    "gh api repos/jakildev/IrredenEngine/pulls/comments",
+    "gh api repos/jakildev/irreden/issues/123/timeline",
+    "gh api --paginate repos/jakildev/IrredenEngine/issues/123/comments --jq '.[].body'",
+    "gh api -X GET repos/jakildev/IrredenEngine/issues/123/comments -f per_page=100",
+    "gh api --method=get repos/jakildev/IrredenEngine/issues/123/comments",
+    "gh api 'repos/jakildev/IrredenEngine/issues/123/comments?per_page=100'",
+    "gh api https://api.github.com/repos/jakildev/IrredenEngine/issues/123/comments",
+    'gh api "repos/jakildev/IrredenEngine/issues/$N/comments"',
+)
+
+LEAVES = [
+    # Absolute targets.
+    ("cd /tmp", "/tmp"),
+    ("cd @main_clone@", "@main_clone@"),
+    ("cd @sibling@", "@sibling@"),
+    ("cd @sibling_prefix@", "@sibling_prefix@"),
+    ("cd @sibling@/engine", "@sibling@/engine"),
+    ("cd @pane@/../..", "@main_clone@/.claude"),
+    ("cd /tmp/@second_repo@/../../x", "/tmp@main_clone@/creations/game/.claude/x"),
+    ("cd ~/.fleet", "@home@/.fleet"),
+    ("cd", "@home@"),
+    ("cd;", "@home@"),
+    ("cd && ls", "@home@"),
+    # Relative targets.
+    ("cd ../pool-2", "@sibling@"),
+    ("cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine && cd ../..", "@main_clone@/.claude/worktrees"),
+    ("cd ../../../..", "@main_clone@/.claude", "pane_subdir"),
+    ("cd engine", "@main_clone@/engine", "pane_drifted"),
+    ("cd /tmp $NONE", "/tmp"),
+    # Spellings of the call.
+    ("pushd /tmp", "/tmp"),
+    ("cd -P /tmp", "/tmp"),
+    ("cd -- /tmp", "/tmp"),
+    ("cd '/tmp/a b'", "/tmp/a b"),
+    ("cd $'/tmp/a\\nb'", "/tmp/a b"),
+    ("command cd /tmp", "/tmp"),
+    ("builtin cd /tmp", "/tmp"),
+    ("X=1 cd /tmp", "/tmp"),
+    ("cd /tmp 2>/dev/null", "/tmp"),
+    ('eval "cd /tmp"', "/tmp"),
+    # Wrappers that run the builtin in the same shell, with their options.
+    ("time cd /tmp", "/tmp"),
+    ("time -p cd /tmp", "/tmp"),
+    ("time -- cd /tmp", "/tmp"),
+    ("time -p -- cd /tmp", "/tmp"),
+    ("time ! cd /tmp", "/tmp"),
+    ("time X=1 cd /tmp", "/tmp"),
+    ("time { cd /tmp; }", "/tmp"),
+    ("time -p { ls; cd /tmp; }", "/tmp"),
+    ("command -p cd /tmp", "/tmp"),
+    ("command -- cd /tmp", "/tmp"),
+    ("command -p -- cd /tmp", "/tmp"),
+    ("command -p pushd /tmp", "/tmp"),
+    ("builtin -- cd /tmp", "/tmp"),
+    ("builtin command -p cd /tmp", "/tmp"),
+    ("command -p builtin -- cd /tmp", "/tmp"),
+    ('eval -- "cd /tmp"', "/tmp"),
+    ('builtin eval "cd /tmp"', "/tmp"),
+    ('builtin -- eval "cd /tmp"', "/tmp"),
+    ('command -p eval "cd /tmp"', "/tmp"),
+    ('time -p eval "cd /tmp"', "/tmp"),
+    # Quoting a builtin's name, an assigned value or an option changes nothing.
+    ("\\builtin cd /tmp", "/tmp"),
+    ('"command" "-p" cd /tmp', "/tmp"),
+    ('X="1" cd /tmp', "/tmp"),
+    ("ti\\\nme cd /tmp", "/tmp"),
+    ("time >/dev/null cd /tmp", "/tmp"),
+    (">/dev/null X=1 cd /tmp", "/tmp"),
+    # Quoted braces group nothing, so the pipe takes only the last command.
+    ('"{" x; cd /tmp; "}" | cat', "/tmp"),
+    # Quoting inside the command word.
+    ("c\\d /tmp", "/tmp"),
+    ("\\c\\d /tmp", "/tmp"),
+    ('c""d /tmp', "/tmp"),
+    ("c''d /tmp", "/tmp"),
+    ('"c"d /tmp', "/tmp"),
+    ("'c''d' /tmp", "/tmp"),
+    ("c$''d /tmp", "/tmp"),
+    ('c$"d" /tmp', "/tmp"),
+    ("c\\\nd /tmp", "/tmp"),
+    ('pu""shd /tmp', "/tmp"),
+    ("p\\ushd /tmp", "/tmp"),
+    ("eval 'c\"\"d /tmp'", "/tmp"),
+    ('eval "c\\\\d /tmp"', "/tmp"),
+    # Anywhere on the line.
+    ("git status\ncd /tmp\nls", "/tmp"),
+    ("cd /tmp && git status", "/tmp"),
+    ("git status; cd /tmp", "/tmp"),
+    ("cd /tmp && ls | head", "/tmp"),
+    ("ls | head; cd /tmp", "/tmp"),
+    ("sleep 1 & cd /tmp", "/tmp"),
+    ("(ls) && cd /tmp", "/tmp"),
+    ("ls | (cat)\ncd /tmp", "/tmp"),
+    ("cd /tmp && ls && cd @pane@", "/tmp"),
+    ("if true; then cd /tmp; fi", "/tmp"),
+    ("{ ls; cd /tmp; }", "/tmp"),
+    ("ls | while read f; do echo $f; done; cd /tmp", "/tmp"),
+    ("case x in x) cd /tmp ;; esac", "/tmp"),
+]
+
+# (command, the directory it leaves a session in that starts in the pane's
+# worktree). `cd` reads HOME and CDPATH, which the line itself may set.
+VARIABLES = [
+    # CDPATH before the command, for that command only.
+    ("CDPATH=@shelf@ cd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@ pushd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@ command -p cd tools", "@shelf@/tools"),
+    ("time CDPATH=@shelf@ cd tools", "@shelf@/tools"),
+    ('CDPATH=@shelf@ eval "cd tools"', "@shelf@/tools"),
+    ("CDPATH=@shelf@ true; cd tools", "@pane@/tools"),
+    ('CDPATH=@shelf@ eval "cd engine"; cd ../tools', "@pane@/tools"),
+    # Which entry wins, and the names it does not apply to.
+    ("CDPATH=@shelf@/none:@shelf@ cd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@ cd engine", "@pane@/engine"),
+    ("CDPATH=:@shelf@ cd tools", "@pane@/tools"),
+    ("CDPATH=@shelf@ cd ./tools", "@pane@/tools"),
+    ("CDPATH=@shelf@ cd @pane@/tools", "@pane@/tools"),
+    ("CDPATH=.. cd pool-1", "@pane@"),
+    ("CDPATH=~ cd nook", "@home@/nook"),
+    ('CDPATH="@shelf@/none:~" cd nook', "@home@/nook"),
+    # CDPATH set earlier on the line.
+    ("CDPATH=@shelf@; cd tools", "@shelf@/tools"),
+    ("export CDPATH=@shelf@ && cd tools", "@shelf@/tools"),
+    ('builtin declare -x "CDPATH=@shelf@"; cd tools', "@shelf@/tools"),
+    ("CDPATH=@shelf@/none; CDPATH+=:@shelf@; cd tools", "@shelf@/tools"),
+    ('eval "CDPATH=@shelf@"; cd tools', "@shelf@/tools"),
+    ("CDPATH=@shelf@; unset -f CDPATH; cd tools", "@shelf@/tools"),
+    ("CDPATH=@shelf@; unset CDPATH; cd tools", "@pane@/tools"),
+    ("(CDPATH=@shelf@); cd tools", "@pane@/tools"),
+    ("CDPATH=@shelf@ | true; cd tools", "@pane@/tools"),
+    # HOME.
+    ("HOME=/tmp cd", "/tmp"),
+    ("HOME=/tmp; cd", "/tmp"),
+    ("export HOME=/tmp; cd", "/tmp"),
+    ("HOME=~/nook cd", "@home@/nook"),
+    ("HOME=@pane@ true; cd", "@home@"),
+    ("HOME=@pane@/tools cd ~", "@home@"),
+    ("HOME=@pane@/tools cd; cd", "@home@"),
+    ('HOME=@pane@/tools eval "cd"; cd', "@home@"),
+    ("HOME=@pane@/tools cd", "@pane@/tools"),
+    ("HOME=@pane@/tools; cd", "@pane@/tools"),
+    ("export HOME=@pane@/tools; cd", "@pane@/tools"),
+    ('HOME=@pane@/tools eval "cd"', "@pane@/tools"),
+    ("HOME=tools cd", "@pane@/tools"),
+    ("unset HOME; cd", "@pane@"),
+    # Values the line does not show.
+    ("printf -v HOME %s @pane@/tools; cd", "@pane@/tools"),
+    ("for HOME in @pane@/tools; do cd; done", "@pane@/tools"),
+    ('D=@pane@/tools; HOME="$D" cd', "@pane@/tools"),
+    # A directory `eval` moved to is where the next command starts.
+    ('eval "cd engine"; cd ..', "@pane@"),
+]
+
+# (command, the directory it leaves that session in). A function runs in the
+# shell that calls it, so a `cd` in its body moves that shell.
+FUNCTIONS = [
+    # Every way to write the definition.
+    ("f() { cd /tmp; }; f", "/tmp"),
+    ("f () { cd /tmp; }\nf", "/tmp"),
+    ("f ( )\n\n# body\n{\n  cd /tmp\n}\nf", "/tmp"),
+    ("function f { cd /tmp; }; f", "/tmp"),
+    ("function f() { cd /tmp; }; f", "/tmp"),
+    ("function f\n{ cd /tmp; }; f", "/tmp"),
+    ("f() if true; then cd /tmp; fi; f", "/tmp"),
+    ("f() { cd /tmp; } >/dev/null; f", "/tmp"),
+    ("my-go.to() { cd /tmp; }; my-go.to", "/tmp"),
+    ("f() { if true; then { cd /tmp; }; fi; }; f", "/tmp"),
+    ("f() { case x in y) ;; x) cd /tmp ;; esac; }; f", "/tmp"),
+    ("f() { cat <<EOF\n}\nEOF\ncd /tmp; }; f", "/tmp"),
+    ("f() { pushd /tmp; }; f", "/tmp"),
+    ("if true; then f() { cd /tmp; }; fi; f", "/tmp"),
+    ("{ f() { cd /tmp; }; f; }", "/tmp"),
+    ("true && f() { cd /tmp; } && f", "/tmp"),
+    ('eval "f() { cd /tmp; }"; f', "/tmp"),
+    # Every way to call it in the same shell.
+    ("f() { cd /tmp; }; f one two", "/tmp"),
+    ("f() { cd /tmp; }; X=1 f >/dev/null", "/tmp"),
+    ("f() { cd /tmp; }; time -p f", "/tmp"),
+    ("f() { cd /tmp; }; ! f", "/tmp"),
+    ('f() { cd /tmp; }; eval "f"', "/tmp"),
+    ('f() { cd /tmp; }; \\f; ""f', "/tmp"),
+    ("f() { cd /tmp; }; if f; then :; fi", "/tmp"),
+    ("g() { f; }; f() { cd /tmp; }; g", "/tmp"),
+    ("f() { g() { cd /tmp; }; }; f; g", "/tmp"),
+    ("f() { f() { cd /tmp; }; f; }; f", "/tmp"),
+    ("f() { [ -n \"$1\" ] || { cd /tmp; f x; }; }; f", "/tmp"),
+    # Where the body starts, and where the caller goes on from.
+    ("f() { cd tools; }; f", "@pane@/tools"),
+    ("f() { cd ..; }; f", "@main_clone@/.claude/worktrees"),
+    ("f() { cd ..; }; cd engine; f", "@pane@"),
+    ("f() { cd engine; }; f; cd ..", "@pane@"),
+    ("f() { cd engine; }; f; cd ../..", "@main_clone@/.claude/worktrees"),
+    # Which definition is in effect.
+    ("f() { cd engine; }; f() { cd tools; }; f", "@pane@/tools"),
+    ("f() { cd engine; }; f() { cd /tmp; }; f", "/tmp"),
+    ("f() { cd /tmp; }; f() { :; }; f", "@pane@"),
+    ("cd() { :; }; cd /tmp", "@pane@"),
+    ("cd() { :; }; builtin cd /tmp", "/tmp"),
+    ("cd() { :; }; command cd /tmp", "/tmp"),
+    ("cd() { :; }; unset -f cd; cd /tmp", "/tmp"),
+    ("f() { cd /tmp; }; unset -v f; f", "/tmp"),
+    ("f() { cd /tmp; }; unset -f f; f", "@pane@"),
+    ("f() { cd /tmp; }; unset f; f", "@pane@"),
+    # Defined but not called, or not in this shell.
+    ("f() { cd /tmp; }", "@pane@"),
+    ("f() {\n  cd /tmp\n}\ncd engine", "@pane@/engine"),
+    ("f() { cd /tmp; }; command f", "@pane@"),
+    ("f() { cd /tmp; }; env f", "@pane@"),
+    ("f() { cd /tmp; }; \\time f", "@pane@"),
+    ("f() { cd /tmp; }; (f)", "@pane@"),
+    ("f() { cd /tmp; }; f | cat", "@pane@"),
+    ("f() { cd /tmp; }; f & wait", "@pane@"),
+    ('f() { cd /tmp; }; x="$(f)"', "@pane@"),
+    ("f() { cd /tmp; }; export -f f; bash -c f", "@pane@"),
+    ("f() (cd /tmp); f", "@pane@"),
+    ("f() { (cd /tmp); }; f", "@pane@"),
+    ('"f"() { cd /tmp; }; f', "@pane@"),
+    ("f() { cd /tmp; } | cat; f", "@pane@"),
+    ("f() { cd /tmp; } & wait; f", "@pane@"),
+    ("(f() { cd /tmp; }); f", "@pane@"),
+    ("x=`f() { cd /tmp; }; f`", "@pane@"),
+    # HOME and CDPATH around a call.
+    ("f() { cd tools; }; CDPATH=@shelf@ f", "@shelf@/tools"),
+    ("f() { cd; }; HOME=@pane@/tools f", "@pane@/tools"),
+    ("f() { :; }; HOME=@pane@ f; cd", "@home@"),
+    ("f() { HOME=@pane@/tools; }; f; cd", "@pane@/tools"),
+    ("f() { HOME=@pane@/tools; }; HOME=/ f; cd", "@home@"),
+    ("f() { local HOME=@pane@/tools; cd; }; f", "@pane@/tools"),
+    ("f() { local HOME=@pane@/tools; }; f; cd", "@home@"),
+    ("f() { declare HOME=@pane@; HOME=@pane@/tools; }; f; cd", "@home@"),
+    ("f() { export HOME=@pane@/tools; }; f; cd", "@pane@/tools"),
+    ("g() { HOME=@pane@/tools; }; f() { local HOME=/; g; cd; }; f", "@pane@/tools"),
+    ("g() { HOME=@pane@/tools; }; f() { local HOME=/; g; }; f; cd", "@home@"),
+    ("f() { local CDPATH; cd tools; }; CDPATH=@shelf@; f", "@pane@/tools"),
+    ("f() { local HOME=/; local HOME=@pane@; }; f; cd", "@home@"),
+    ("f() { declare -p HOME; cd; }; HOME=/tmp; f", "/tmp"),
+    ("local HOME=/tmp; cd", "@home@"),
+    # A local hides the caller's value until its function returns or a callee unsets it.
+    ("f() { local HOME=@pane@; export HOME=/tmp; }; f; cd", "@home@"),
+    ("f() { local HOME=@pane@; unset HOME; HOME=/tmp; }; f; cd", "@home@"),
+    ("g() { unset HOME; HOME=/tmp; }; f() { local HOME=@pane@; g; }; f; cd", "/tmp"),
+    ("g() { unset HOME; cd; }; f() { local HOME=/tmp; g; }; HOME=@pane@/tools; f", "@pane@/tools"),
+    ("f() { local HOME; cd; }; HOME=/tmp f", "/tmp"),
+    ("f() { local HOME; cd; }; HOME=/tmp; f", "@pane@"),
+    ("f() { local CDPATH=@shelf@; local CDPATH+=/none; cd tools; }; f", "@pane@/tools"),
+    # An assignment before a command is a scope of its own.
+    ("f() { unset HOME; HOME=/tmp; }; HOME=@pane@ f; cd", "/tmp"),
+    ('HOME=@pane@ eval "unset HOME; HOME=/tmp"; cd', "/tmp"),
+    ('HOME=@pane@ eval "HOME=/tmp"; cd', "@home@"),
+    ("HOME=/tmp unset HOME; cd", "@home@"),
+    ("HOME=/tmp export HOME; cd", "/tmp"),
+    ("f() { local HOME=/; HOME=@pane@/tools export HOME; cd; }; f", "@pane@/tools"),
+    ("HOME=@pane@/tools declare -x HOME; cd", "@pane@/tools"),
+    ("HOME=/tmp declare HOME; cd", "@home@"),
+    ("HOME=/ export HOME+=/tmp; cd", "/tmp"),
+    ('HOME=@pane@/tools eval "declare -x HOME"; cd', "@pane@/tools"),
+]
+
+# The same, for `declare -g`, which needs bash 4.2: it writes the shell's own
+# variable, whatever local or assignment hides it.
+GLOBAL_WRITES = [
+    ("f() { local HOME=@pane@; declare -g HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local HOME=@pane@; typeset -g HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local HOME=@pane@; local -g HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local HOME=@pane@; declare -gx HOME=/tmp; }; f; cd", "/tmp"),
+    ("f() { local CDPATH=@pane@; declare -g CDPATH=@shelf@; }; f; cd tools", "@shelf@/tools"),
+    ("g() { declare -g HOME=/tmp; }; f() { local HOME=@pane@; g; }; f; cd", "/tmp"),
+    ("f() { declare -g HOME=/tmp; }; HOME=@pane@ f; cd", "/tmp"),
+    ('HOME=@pane@ eval "declare -g HOME=/tmp"; cd', "/tmp"),
+    ("f() { local HOME=/; declare -g HOME+=/tmp; }; HOME=; f; cd", "/tmp"),
+    ("g() { unset HOME; cd; }; f() { local HOME=@pane@; declare -g HOME=/tmp; g; }; f", "/tmp"),
+    ("f() { local HOME=/tmp; declare -g HOME=@pane@/tools; }; f; cd", "@pane@/tools"),
+    ("f() { local HOME=@pane@/tools; declare -g HOME=/tmp; cd; }; f", "@pane@/tools"),
+    ("f() { local HOME=/tmp; declare -g HOME; }; HOME=@pane@/tools; f; cd", "@pane@/tools"),
+]
+
+# The same, for a local that starts from the value it hides, and for `unset` of
+# a caller's local, which need bash 5.0.
+SCOPE_OPTIONS = [
+    ("HOME=/tmp; f() { local -I HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { declare -I HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { typeset -xI HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { local -x -I -- HOME; cd; }; f", "/tmp"),
+    ("HOME=/tmp; f() { local +I HOME; cd; }; f", "/tmp"),
+    ("HOME=/; f() { local -I HOME+=tmp; cd; }; f", "/tmp"),
+    ("CDPATH=@shelf@; f() { local -I CDPATH; cd tools; }; f", "@shelf@/tools"),
+    ("g() { local -I HOME; cd; }; f() { local HOME=/tmp; g; }; f", "/tmp"),
+    ("g() { local -I HOME; cd; }; f() { local HOME=/; HOME=/tmp g; }; f", "/tmp"),
+    ("f() { HOME=/tmp local -I HOME; cd; }; f", "/tmp"),
+    ("f() { local -I HOME; HOME=@pane@; }; HOME=/tmp; f; cd", "/tmp"),
+    ("HOME=@pane@/tools; f() { local -I HOME; cd; }; f", "@pane@/tools"),
+    ("HOME=/tmp; f() { local -I HOME=@pane@/tools; cd; }; f", "@pane@/tools"),
+    ("HOME=/tmp; f() { local HOME; local -I HOME; cd; }; f", "@pane@"),
+    ("HOME=/tmp; f() { local -I HOME; unset HOME; cd; }; f", "@pane@"),
+    ("f() { local -I HOME; HOME=/tmp; }; HOME=@pane@/tools; f; cd", "@pane@/tools"),
+    ("shopt -s localvar_inherit; HOME=/tmp; f() { local HOME; cd; }; f", "/tmp"),
+    ("g() { shopt -qs nullglob localvar_inherit; }; g; HOME=/tmp; f() { local HOME; cd; }; f",
+     "/tmp"),
+    ("shopt -s localvar_inherit; shopt -u localvar_inherit; HOME=/tmp; f() { local HOME; cd; }; f",
+     "@pane@"),
+    ("(shopt -s localvar_inherit); HOME=/tmp; f() { local HOME; cd; }; f", "@pane@"),
+    ("shopt -s nullglob; HOME=/tmp; f() { local HOME; cd; }; f", "@pane@"),
+    ("shopt -s localvar_inherit; shopt -q localvar_inherit; HOME=/tmp; f() { local HOME; cd; }; f",
+     "/tmp"),
+    ("shopt -s localvar_unset; g() { unset HOME; HOME=/tmp; }; f() { local HOME=/; g; cd; }; f",
+     "/tmp"),
+    ("shopt -s localvar_unset; g() { unset HOME; cd; }; f() { local HOME=/; g; }; HOME=/tmp; f",
+     "@pane@"),
+    ("shopt -s localvar_unset; g() { unset HOME; HOME=@pane@; }; f() { local HOME=/; g; }; "
+     "HOME=/tmp; f; cd", "/tmp"),
+    ("shopt -s localvar_unset; f() { unset HOME; cd; }; HOME=/tmp; HOME=@pane@ f", "/tmp"),
+]
+# The same, for calls bash rejects and calls that only edit the directory stack.
+# The shell stays where it is, so a relative `cd` after one starts from there.
+UNMOVED = [
+    ("unset HOME; cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; cd -P; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; CDPATH=@shelf@; cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("HOME=; cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("HOME= cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; command -p cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; eval cd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("f() { local HOME; cd; }; f; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine; unset HOME; cd; cd ../..", "@main_clone@/.claude/worktrees"),
+    ("cd ''; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd ''; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd -z engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd -Lz engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd -P engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd -n engine; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd +1; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd -- -1; cd ..", "@main_clone@/.claude/worktrees"),
+    ("popd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("(pushd engine); popd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine; popd; cd ../..", "@main_clone@/.claude/worktrees"),
+    ("pushd; popd; cd ..", "@main_clone@/.claude/worktrees"),
+    ("unset HOME; cd", "@pane@"),
+    ("unset HOME; cd; cd engine; cd ..", "@pane@"),
+    ("cd engine; unset HOME; cd; cd ..", "@pane@"),
+    ("cd ''", "@pane@"),
+    ("cd -z", "@pane@"),
+    ("cd -z /tmp", "@pane@"),
+    ("pushd -P /tmp", "@pane@"),
+    ("pushd -n /tmp", "@pane@"),
+    ("pushd engine; popd", "@pane@"),
+    ("pushd engine; pushd", "@pane@"),
+    ("pushd -n engine; popd; cd ..", "@pane@"),
+    ("pushd engine; pushd +1", "@pane@"),
+]
+# The same, for a second argument, which bash ignores before 4.4.
+EXTRA_ARGUMENTS = [
+    ("cd engine tools; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd engine ''; cd ..", "@main_clone@/.claude/worktrees"),
+    ("pushd engine tools; cd ..", "@main_clone@/.claude/worktrees"),
+    ("cd /tmp x", "@pane@"),
+    ("cd -- /tmp x", "@pane@"),
+    ("cd engine $NONE; cd ..", "@pane@"),
+]
+# Each table that needs a newer bash, with a command only such a bash accepts.
+NEEDS_BASH = [
+    ("! cd / /", EXTRA_ARGUMENTS),
+    ("declare -g X=1", GLOBAL_WRITES),
+    ("shopt -s localvar_inherit localvar_unset && f() { local -I X; } && f", SCOPE_OPTIONS),
+]
+MOVES = VARIABLES + FUNCTIONS + GLOBAL_WRITES + SCOPE_OPTIONS + UNMOVED + EXTRA_ARGUMENTS
+LEAVES += [row for row in MOVES if not row[1].startswith("@pane@")]
+
+DENY["leave-worktree"] = [(row[0], row[2] if len(row) > 2 else "pane") for row in LEAVES]
+
+# Each looks like a keyword or an assignment before `cd`, but the shell reads it
+# as the name of a program, which then gets `cd` as an argument.
+NOT_SYNTAX = [
+    "\\time cd /tmp",
+    '"time" cd /tmp',
+    "'time' -p cd /tmp",
+    't""ime cd /tmp',
+    "\\time pushd /tmp",
+    '\\time eval "cd /tmp"',
+    'eval "\\time cd /tmp"',
+    "{ \\time cd /tmp; }",
+    "if \\time cd /tmp; then :; fi",
+    "X=1 time cd /tmp",
+    "time X=1 time cd /tmp",
+    ">/dev/null time cd /tmp",
+    "time 2>/dev/null time cd /tmp",
+    'time "-p" cd /tmp',
+    "time \\-- cd /tmp",
+    "time -p -p cd /tmp",
+    "\\! cd /tmp",
+    "X=1 ! cd /tmp",
+    '"{" cd /tmp',
+    "\\if cd /tmp",
+    "'then' cd /tmp",
+    '"X=1" cd /tmp',
+    "X\\=1 cd /tmp",
+]
+
+MOVES_INSIDE = [command for command, target in MOVES if target.startswith("@pane@")]
+
+STAYS = cases(
+    "pane",
+    *MOVES_INSIDE,
+    # Inside the pane's own worktree, in either repository.
+    "cd @pane@",
+    "cd @pane@/",
+    "cd engine/render",
+    "cd ./engine && cd ..",
+    "cd @second_repo@",
+    "cd @second_repo@/engine && git status",
+    "cd /tmp/../@pane@/docs",
+    ("cd ../..", "pane_subdir"),
+    ("cd @pane@", "pane_drifted"),
+    ("cd .claude/worktrees/pool-1", "pane_drifted"),
+    ("ls", "pane_drifted"),
+    ("unset HOME; cd", "pane_drifted"),
+    ("popd", "pane_drifted"),
+    # Run in a subshell.
+    "(cd /tmp && ls)",
+    "(cd /tmp; ls) && git status",
+    "( (cd /tmp) )",
+    "echo $(cd /tmp && pwd)",
+    'x="$(cd /tmp && pwd)"',
+    "echo `cd /tmp`",
+    "diff <(cd /tmp && ls) <(ls)",
+    "cd /tmp | cat",
+    "ls | cd /tmp",
+    "ls |\n  cd /tmp",
+    "cd /tmp &",
+    "cd /tmp && sleep 1 &",
+    "cd /tmp &&\n  sleep 1 &",
+    "{ cd /tmp; ls; } | head",
+    "{ cd /tmp; ls; } &",
+    "ls | while read f; do echo $f; cd /tmp; done",
+    "for d in a b; do cd /tmp; ls; done | sort",
+    "if true; then ls; cd /tmp; fi | { cat; cd /tmp; }",
+    "cd /tmp && ls & cd engine",
+    # Run by a child shell or another program.
+    "bash -c 'cd /tmp && ls'",
+    "sh -c 'cd /tmp && ls'",
+    "zsh -c 'cd /tmp && ls'",
+    "bash -c \"eval 'cd /tmp'\"",
+    "env -C /tmp ls",
+    "git -C /tmp status",
+    "command -v cd",
+    "command -pv cd /tmp",
+    "builtin -p cd /tmp",
+    "command time -p cd /tmp",
+    "env eval 'cd /tmp'",
+    "time { ls; cd /tmp; } | cat",
+    "time -p { ls; cd /tmp; } &",
+    "time -p ls /tmp",
+    *NOT_SYNTAX,
+    # A target only the shell knows.
+    'cd "$D"',
+    'cd "$D" && cd ..',
+    'CDPATH="$D" cd tools',
+    'CDPATH="$D:@shelf@" cd tools',
+    "HOME=$(mktemp -d) cd",
+    "read HOME; cd",
+    "HOME=@pane@; cd ~/engine",
+    "HOME=/tmp; cd ~",
+    "cd $(mktemp -d)",
+    'go() { cd "$1"; }; go /tmp',
+    'cd() { builtin cd "$@"; }; cd /tmp',
+    "cd -",
+    "popd",
+    "pushd",
+    # Text, not a command.
+    "echo 'cd /tmp'",
+    'echo "run cd /tmp first"',
+    "echo cd /tmp",
+    "# cd /tmp",
+    "cat <<'EOF'\ncd /tmp\nEOF",
+    "bash <<EOF\ncd /tmp\nEOF",
+    "case $1 in pushd) ls ;; cd) ls ;; esac",
+    # A line the splitter cannot read.
+    "cd /tmp && echo 'open",
+)
+
 ALLOW = cases(
     "fleet_feature",
     # Pushing a feature branch.
@@ -560,6 +1141,11 @@ ALLOW = cases(
     "git push origin HEAD:claude/feature",
     "git push origin HEAD:refs/heads/claude/feature",
     "git push origin claude/feature:claude/feature",
+    # In a function the line does not call, or that the called shell may not have.
+    "f() {\n  git push origin master\n}",
+    "f() { git push origin master; }; bash -c f",
+    "f() { git push origin master; }; export -f f; zsh -c f",
+    ("f() { git checkout claude/x; }; f; git commit -m wip", "fleet_master"),
     "git push --force-with-lease origin claude/feature",
     "git push --force-with-lease",
     "git push --force-with-lease=claude/feature origin claude/feature",
@@ -768,7 +1354,6 @@ ALLOW = cases(
     "gh -R jakildev/IrredenEngine pr view 123",
     'gh issue create --title "merge queue" --body x',
     'gh issue list --search "pr merge"',
-    "gh issue view 123 --comments",
     "gh search prs merge --repo jakildev/IrredenEngine",
     "gh run list --workflow merge.yml",
     "gh repo view --json mergeCommitAllowed",
@@ -888,6 +1473,51 @@ ALLOW = cases(
     "git branch --show-current | grep -qx master && echo on-master",
     'test "$(git symbolic-ref --short HEAD)" = master && echo yes',
     '[ "$branch" = master ] && git status',
+    # A title and a body are not a thread.
+    "gh pr view 123 --json title,body,labels,headRefOid",
+    "gh pr view 123 --json reviewDecision,statusCheckRollup",
+    "gh issue view 123",
+    "gh issue view 123 --json title,state,body",
+    "gh pr list --json number,title,labels",
+    "gh pr list --search comments",
+    "gh pr list --label reviews --json number",
+    "gh pr diff 123",
+    "gh pr checks 123",
+    # A field list or a repository only the shell knows.
+    'gh pr view 123 --json "$FIELDS"',
+    'gh pr view 123 --comments --repo "$REPO"',
+    'gh api "repos/$REPO/issues/123/comments"',
+    'gh api -X "$METHOD" repos/jakildev/IrredenEngine/issues/123/comments',
+    # Another repository's thread.
+    "gh pr view 123 --comments --repo cli/cli",
+    "gh -R cli/cli pr view 123 --comments",
+    "gh pr view https://github.com/cli/cli/pull/9 --comments",
+    "gh issue view 9 -R github.com/cli/cli -c",
+    "gh api repos/cli/cli/issues/9/comments",
+    # Writing to a thread, and what a thread's endpoints sit beside.
+    "gh pr comment 123 --body-file .body.md",
+    "gh issue comment 123 --body-file .body.md",
+    "gh pr review 123 --comment --body-file .review.md",
+    "gh pr review 123 -c -b text",
+    "gh api repos/jakildev/IrredenEngine/issues/123/comments -f body=text",
+    "gh api -X POST repos/jakildev/IrredenEngine/issues/123/comments --input body.json",
+    "gh api -X PATCH repos/jakildev/IrredenEngine/issues/comments/777 -F body=@f",
+    "gh api -X DELETE repos/jakildev/IrredenEngine/issues/comments/777",
+    "gh api repos/jakildev/IrredenEngine/issues/123/events",
+    "gh api repos/jakildev/IrredenEngine/issues/123/labels",
+    "gh api repos/jakildev/IrredenEngine/issues/comments/777/reactions",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/files",
+    "gh api repos/jakildev/IrredenEngine/pulls/123/commits",
+    "gh api repos/jakildev/IrredenEngine/issues/123",
+    # A GraphQL query's text is not read.
+    "gh api graphql -f query='query { viewer { issueComments(first: 5) { nodes { body } } } }'",
+    # The screened viewers, and the words anywhere else.
+    "fleet-pr comments 123",
+    "fleet-pr view 123 --repo game",
+    "fleet-issue view 123",
+    "echo gh pr view 123 --comments",
+    "git log --grep comments",
+    "hub pr view 123 --comments",
 )
 
 REASONS = {
@@ -895,6 +1525,7 @@ REASONS = {
     "merge": {guard.MERGE_REASON, guard.API_WRITE_REASON},
     "skip-hooks": {guard.SKIP_HOOKS_REASON},
     "commit-protected": {guard.COMMIT_REASON},
+    "thread-read": {guard.THREAD_READ_REASON},
 }
 
 
@@ -917,8 +1548,103 @@ class DenyTables(unittest.TestCase):
     def test_committing_on_a_protected_branch(self):
         self.check("commit-protected")
 
+    def test_reading_a_thread_unscreened(self):
+        self.check("thread-read")
+
     def test_every_rule_has_a_table(self):
         self.assertEqual(set(DENY), {name for name, _ in guard.RULES})
+
+
+class LeaveWorktree(unittest.TestCase):
+    def test_leaving_the_worktree(self):
+        self.assertGreater(len(LEAVES), 20)
+        for (command, target, *_), (_, where) in zip(LEAVES, DENY["leave-worktree"]):
+            with self.subTest(command=command, where=where):
+                name, reason = verdict_for(command, where) or (None, "")
+                self.assertEqual(name, "leave-worktree")
+                self.assertNotIn("\n", reason)
+                self.assertIn(" to %s, " % expand(target), reason)
+                for form in ("`git -C <path>`", "an absolute path", "`(cd <dir> && ...)`"):
+                    self.assertIn(form, reason)
+
+    def test_staying_in_the_worktree(self):
+        self.assertGreater(len(STAYS), 30)
+        for command, where in STAYS:
+            with self.subTest(command=command, where=where):
+                self.assertIsNone(rule_for(command, where))
+
+    def test_the_shell_itself_does_not_move_on_what_is_not_syntax(self):
+        probe = 'cd / && eval "$1" >/dev/null 2>&1; [ "$PWD" = / ] && echo stayed || echo moved'
+        moving = ("cd /tmp", "time cd /tmp", "{ time -p cd /tmp; }", '"{" x; cd /tmp; "}" | cat')
+        for bash in BASHES:
+            for command in (*moving, *NOT_SYNTAX):
+                with self.subTest(bash=bash, command=command):
+                    done = subprocess.run([bash, "--norc", "-c", probe, "probe", command],
+                                          stdin=subprocess.DEVNULL, capture_output=True,
+                                          text=True, timeout=60)
+                    self.assertEqual(done.stdout.strip(),
+                                     "moved" if command in moving else "stayed")
+
+    def test_the_shell_itself_goes_where_the_tables_say(self):
+        probe = 'eval "$1" >/dev/null; printf %s "$PWD"'
+        for bash in BASHES:
+            unsupported = []
+            for needs, table in NEEDS_BASH:
+                done = subprocess.run([bash, "--norc", "-c", needs], stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=60)
+                unsupported += table if done.returncode else []
+            for command, target in MOVES:
+                if (command, target) in unsupported:
+                    continue
+                with self.subTest(bash=bash, command=command):
+                    done = subprocess.run(
+                        [bash, "--norc", "-c", probe, "probe", expand(command)],
+                        cwd=REPOS["pane"], stdin=subprocess.DEVNULL, capture_output=True,
+                        text=True, timeout=60)
+                    self.assertEqual(os.path.realpath(done.stdout),
+                                     os.path.realpath(expand(target)))
+
+    def test_inherited_variables_count(self):
+        for name, value, command, refused in (
+                ("CDPATH", "@shelf@", "cd tools", True),
+                ("CDPATH", "@shelf@", "CDPATH= cd tools", False),
+                ("HOME", "@pane@/engine", "cd", False),
+                ("HOME", "@pane@/engine", "cd ~/..", False),
+        ):
+            with self.subTest(name=name, command=command), \
+                    mock.patch.dict(os.environ, {name: expand(value)}):
+                self.assertEqual(rule_for(command, "pane"), "leave-worktree" if refused else None)
+
+    def test_an_unknown_directory_leaves_a_relative_target_unread(self):
+        with mock.patch.dict(os.environ, pane_env("pane")):
+            self.assertIsNone(guard.evaluate("cd ..", None))
+            self.assertEqual(guard.evaluate("cd /tmp", None)[0], "leave-worktree")
+
+    def test_no_usable_assignment_turns_the_rule_off(self):
+        for command, where in DENY["leave-worktree"]:
+            with self.subTest(command=command):
+                self.assertNotIn("FLEET_ASSIGNED_WORKTREE", os.environ)
+                self.assertIsNone(guard.evaluate(expand(command), REPOS[where]))
+        for assigned in ("", "/", ".", "..", "/somewhere/else", "/x/.claude/worktrees/"):
+            with self.subTest(assigned=assigned), \
+                    mock.patch.dict(os.environ, {"FLEET_ASSIGNED_WORKTREE": assigned}):
+                self.assertIsNone(guard.evaluate("cd /tmp", REPOS["pane"]))
+
+    def test_native_windows_spellings(self):
+        pane = "C:\\src\\Engine\\.claude\\worktrees\\pool-1"
+        for assigned in (pane, "/c/src/Engine/.claude/worktrees/pool-1"):
+            with mock.patch.object(os, "path", ntpath), \
+                    mock.patch.dict(os.environ, {"FLEET_ASSIGNED_WORKTREE": assigned}):
+                for command, refused in (
+                        ("cd /c/src/Engine/.claude/worktrees/pool-1/engine", False),
+                        ("cd C:/src/Engine/.claude/worktrees/pool-1", False),
+                        ("cd engine", False),
+                        ("cd ../pool-2", True),
+                        ("cd C:/src/Engine", True),
+                        ("cd /tmp", True),
+                ):
+                    with self.subTest(assigned=assigned, command=command):
+                        self.assertEqual(bool(guard.evaluate(command, pane)), refused)
 
 
 class AllowTable(unittest.TestCase):
@@ -932,7 +1658,7 @@ class AllowTable(unittest.TestCase):
 class RuleMutation(unittest.TestCase):
     """Each rule alone carries its table.
 
-    With one rule dropped, the other three tables stay attributed case for
+    With one rule dropped, the other tables stay attributed case for
     case, and the dropped rule's leading case is allowed outright: no other
     rule was shadowing it. That its whole table then fails `DenyTables`
     follows from the attribution those tests assert.
@@ -1026,7 +1752,7 @@ class LookupSeam(unittest.TestCase):
 class Splitting(unittest.TestCase):
     def split(self, line):
         return [(command.name, command.argv[1:], command.cwd)
-                for command in guard.simple_commands(line, "/base")]
+                for command in commands_from_base(line)]
 
     def test_words_lose_their_quoting(self):
         self.assertEqual(
@@ -1072,6 +1798,11 @@ class Splitting(unittest.TestCase):
                 ("cd ~/x && git status", home + "/x"),
                 ("cd && git status", home),
                 ("pushd a && git status", "/base/a"),
+                ("f() { cd a; }; f && git status", "/base/a"),
+                ("f() { declare -g HOME=/h; }; f; cd; git status", "/h"),
+                ('HOME=/x bash -c "declare -g HOME=/h; cd; git status"', "/h"),
+                ("g() { unset HOME; cd; }; f() { local HOME=/; g; }; HOME=/h; HOME=/x f;"
+                 "git status", "/h"),
                 ("(cd a && true); git status", "/base"),
                 ("(cd a && git status)", "/base/a"),
                 ("echo $(cd a && true) && git status", "/base"),
@@ -1085,7 +1816,12 @@ class Splitting(unittest.TestCase):
                 ('cd "$X" && git status', None),
                 ('cd "$X" && git -C /abs status', "/abs"),
                 ("cd - && git status", None),
-                ("popd && git status", None),
+                ("popd; git status", "/base"),
+                ("pushd a; popd; git status", None),
+                ("pushd a; pushd; git status", None),
+                ("cd -$X a; git status", None),
+                ("CDPATH=/x; cd ''; git status", None),
+                ('cd "$X"; popd; git status', None),
                 ('git -C "$X" status', None),
                 ("git --git-dir=/x/.git status", None),
                 ("git --work-tree /x status", None),
@@ -1093,16 +1829,17 @@ class Splitting(unittest.TestCase):
                 ("env GIT_WORK_TREE=/x git status", None),
         ):
             with self.subTest(line=line):
-                last = list(guard.simple_commands(line, "/base"))[-1]
+                last = list(commands_from_base(line))[-1]
                 self.assertEqual(last.git.sub, "status")
                 self.assertEqual(last.git.cwd, expected)
 
     def test_unbalanced_lines_raise(self):
         for line in ('echo "open', "echo 'open", "echo $(open", "echo `open", "echo ${open",
-                     "echo $((open", "echo $'open", "(echo open", "cat << $X"):
+                     "echo $((open", "echo $'open", "(echo open", "cat << $X",
+                     "f() { echo open"):
             with self.subTest(line=line):
                 with self.assertRaises(guard.Unparseable):
-                    list(guard.simple_commands(line, "/base"))
+                    list(commands_from_base(line))
 
 
 class FleetRepoUrls(unittest.TestCase):
@@ -1145,6 +1882,8 @@ class ReasonText(unittest.TestCase):
         for reason in (guard.PUSH_REASON, guard.COMMIT_REASON, guard.API_WRITE_REASON):
             self.assertIn("commit-and-push skill", reason)
         self.assertIn("the human merges", guard.MERGE_REASON)
+        for viewer in ("`fleet-pr comments <N>`", "`fleet-issue view <N>`"):
+            self.assertIn(viewer, guard.THREAD_READ_REASON)
 
 
 class HookDocument(unittest.TestCase):
@@ -1245,6 +1984,14 @@ class PolicyProcess(unittest.TestCase):
 
 
 class Shim(unittest.TestCase):
+    def deny_reason(self, done):
+        """The reason in the shim's output, after checking the document around it."""
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        hook = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(hook["hookEventName"], "PreToolUse")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        return hook["permissionDecisionReason"]
+
     def shim(self, bash, raw, env=None):
         return subprocess.run([bash, str(SHIM)], input=raw.encode("utf-8"),
                               capture_output=True, env=env, timeout=60)
@@ -1267,15 +2014,27 @@ class Shim(unittest.TestCase):
 
     def test_one_case_from_each_rule_is_denied_with_its_reason(self):
         for bash in BASHES:
-            for rule, table in DENY.items():
-                command, where = table[0]
+            for rule, reasons in REASONS.items():
+                command, where = DENY[rule][0]
                 with self.subTest(bash=bash, rule=rule):
                     done = self.shim(bash, self.payload(expand(command), where))
-                    self.assertEqual((done.returncode, done.stderr), (0, b""))
-                    hook = json.loads(done.stdout)["hookSpecificOutput"]
-                    self.assertEqual(hook["hookEventName"], "PreToolUse")
-                    self.assertEqual(hook["permissionDecision"], "deny")
-                    self.assertIn(hook["permissionDecisionReason"], REASONS[rule])
+                    self.assertIn(self.deny_reason(done), reasons)
+
+    def test_every_way_out_of_the_worktree_is_refused_through_the_shim(self):
+        for bash in BASHES:
+            for command, where in DENY["leave-worktree"]:
+                with self.subTest(bash=bash, command=command):
+                    done = self.shim(bash, self.payload(expand(command), where),
+                                     dict(os.environ, **pane_env(where)))
+                    self.assertIn("out of the pane's worktree", self.deny_reason(done))
+
+    def test_what_only_looks_like_leaving_is_allowed_through_the_shim(self):
+        env = dict(os.environ, **pane_env("pane"))
+        for bash in BASHES:
+            for command in (*NOT_SYNTAX, *MOVES_INSIDE):
+                with self.subTest(bash=bash, command=command):
+                    done = self.shim(bash, self.payload(expand(command), "pane"), env)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
     def test_an_allowed_command_prints_nothing(self):
         for bash in BASHES:
@@ -1295,7 +2054,9 @@ class Shim(unittest.TestCase):
         for bash in BASHES:
             env, marker = self.python_stub()
             for command in ("ls -la", "fleet-build --target IRShapeDebug", "grep -rn foo docs",
-                            "git status", "gh pr view 123", "git log --oneline -5"):
+                            "git status", "gh pr view 123", "git log --oneline -5",
+                            "gh pr view 123 --json title,body -q .title",
+                            "fleet-pr view 123 --repo game"):
                 with self.subTest(bash=bash, command=command):
                     done = self.shim(bash, self.payload(command, "/fixture/cwd"), env)
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
@@ -1340,15 +2101,16 @@ class Shim(unittest.TestCase):
                 self.assertIn("Usage: fleet-guard-bash < hook-input.json", text)
                 self.assertNotIn("set -uo pipefail", text)
 
-    def test_every_denied_command_carries_a_trigger_word(self):
-        found = re.search(r"^TRIGGER_RE='([^']+)'$", SHIM.read_text(encoding="utf-8"), re.M)
-        self.assertIsNotNone(found, "TRIGGER_RE not found in the shim")
-        self.assertGreaterEqual(len(found.group(1).split("|")), 3)
-        trigger = re.compile(found.group(1), re.I)
-        for rule, table in DENY.items():
-            for command, _ in table:
-                with self.subTest(rule=rule, command=command):
-                    self.assertRegex(json.dumps(expand(command)), trigger)
+    def test_every_denied_command_starts_the_policy(self):
+        self.assertGreaterEqual(len(DENY), 5)
+        for bash in BASHES:
+            env, marker = self.python_stub()
+            for rule, table in DENY.items():
+                for command, _ in table:
+                    with self.subTest(bash=bash, rule=rule, command=command):
+                        self.shim(bash, self.payload(expand(command), "/fixture/cwd"), env)
+                        self.assertTrue(marker.exists(), "the shim skipped the policy")
+                    marker.unlink(missing_ok=True)
 
 
 class Registration(unittest.TestCase):

@@ -20,12 +20,17 @@ PLAN = "## Plan: fixture\n\n### Acceptance criteria\n\n" + "\n".join(
 )
 
 
+def owned(comments):
+    """The rows as GitHub sends them for comments the owner wrote."""
+    return [{"author_association": "OWNER", **row} for row in comments]
+
+
 def snapshot(number=ISSUE, body="", comments=None, complete=True):
     return {
         "number": number,
         "title": "Fixture issue",
         "body": body,
-        "comments": comments if comments is not None else [{"body": PLAN}],
+        "comments": owned(comments if comments is not None else [{"body": PLAN}]),
         "comments_complete": complete,
     }
 
@@ -74,7 +79,7 @@ class FleetPrBodyLintTests(unittest.TestCase):
         # https://github.com/jakildev/IrredenEngine/pull/2897
         for number in (2488, 2563):
             issue = snapshot(number=number)
-            issue["comments"] = [{"body": PLAN}]
+            issue["comments"] = owned([{"body": PLAN}])
             result = self.run_lint(
                 f"Claiming issue. Work in progress.\n\nCloses #{number}\n",
                 issue=issue,
@@ -536,7 +541,7 @@ class FleetPrBodyLintTests(unittest.TestCase):
         source = LINT.read_text(encoding="utf-8")
         self.assertNotIn('== "criterion"', source)
 
-    def run_live_fetch(self, issue_reply):
+    def run_live_fetch(self, issue_reply, comment_pages=None):
         """Run the live fetch against a stub whose GraphQL `issue view` is refused.
 
         Returns (result, snapshot or None, recorded gh calls).
@@ -545,7 +550,8 @@ class FleetPrBodyLintTests(unittest.TestCase):
             temp_path = Path(temp)
             calls = temp_path / "calls"
             gh = temp_path / "gh"
-            late_plan = json.dumps([[{"body": "ordinary"}], [{"body": PLAN}]])
+            late_plan = json.dumps(
+                comment_pages or [owned([{"body": "ordinary"}]), owned([{"body": PLAN}])])
             issue_route = f"repos/jakildev/IrredenEngine/issues/{ISSUE}"
             gh.write_text(
                 "#!/usr/bin/env python3\n"
@@ -589,7 +595,8 @@ class FleetPrBodyLintTests(unittest.TestCase):
             return result, written, calls.read_text(encoding="utf-8")
 
     def test_live_fetch_paginates_and_matches_cached_mode(self):
-        rest_issue = {"number": ISSUE, "title": "x", "body": "", "node_id": "I_x"}
+        rest_issue = {"number": ISSUE, "title": "x", "body": "", "node_id": "I_x",
+                      "author_association": "OWNER"}
         result, written, call_text = self.run_live_fetch(rest_issue)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("required=6, present=6", result.stdout)
@@ -603,6 +610,36 @@ class FleetPrBodyLintTests(unittest.TestCase):
         self.assertNotIn("issue view", call_text)
         self.assertIn("api --paginate --slurp", call_text)
         self.assertIn("per_page=100", call_text)
+
+    def test_live_snapshot_stores_no_outside_title_body_or_comment(self):
+        outside = {"user": {"login": "someone-else", "type": "User"},
+                   "author_association": "NONE"}
+        owner = {"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
+        result, written, _calls = self.run_live_fetch(
+            dict(outside, number=ISSUE, title="OUTSIDE-TITLE", body="OUTSIDE-BODY"),
+            [[dict(outside, body="OUTSIDE-COMMENT")], [dict(owner, body=PLAN)]],
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((written["title"], written["body"]), ("(withheld)", ""))
+        self.assertEqual([row["body"] for row in written["comments"]], [PLAN])
+        self.assertNotIn("OUTSIDE-", json.dumps(written))
+
+    def test_live_snapshot_keeps_an_insiders_title_and_comments(self):
+        owner = {"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
+        _result, written, _calls = self.run_live_fetch(
+            dict(owner, number=ISSUE, title="ours", body="our body"),
+            [[dict(owner, body="a note")], [dict(owner, body=PLAN)]],
+        )
+        self.assertEqual((written["title"], written["body"]), ("ours", "our body"))
+        self.assertEqual(len(written["comments"]), 2)
+
+    def test_live_snapshot_withholds_what_names_no_association(self):
+        _result, written, _calls = self.run_live_fetch(
+            {"number": ISSUE, "title": "UNSETTLED-TITLE", "body": "UNSETTLED-BODY"},
+            [[{"body": "UNSETTLED-COMMENT"}], owned([{"body": PLAN}])],
+        )
+        self.assertEqual((written["title"], written["body"]), ("(withheld)", ""))
+        self.assertNotIn("UNSETTLED-", json.dumps(written))
 
     def test_live_fetch_maps_a_null_rest_body_to_empty(self):
         result, written, _calls = self.run_live_fetch({"number": ISSUE, "title": "x", "body": None})
@@ -694,7 +731,8 @@ class FleetPrBodyLintTests(unittest.TestCase):
             bin_path = temp_path / "bin"
             bin_path.mkdir()
             (temp_path / ".pr-body.md").write_text(evidence_body(rows), encoding="utf-8")
-            (temp_path / "comments.json").write_text(json.dumps([comments]), encoding="utf-8")
+            pages = json.dumps([owned(comments)])
+            (temp_path / "comments.json").write_text(pages, encoding="utf-8")
 
             lint_link = bin_path / "fleet-pr-body-lint"
             lint_link.symlink_to(LINT)

@@ -14,7 +14,7 @@ fleet workflow.
   (queue-manager scratch, pool panes 7–9, witness, terminal). The
   architect panes auto-launch `claude`; pool panes sit at bash and
   `fleet-dispatcher` routes transient roles (worker, reviewers,
-  merger, smoke-worker, epic-steward, design-answerer) into whichever pool pane is
+  merger, smoke-worker, epic-steward, design-answerer, feedback-review) into whichever pool pane is
   idle. Per-role `FLEET_CONCURRENCY_<ROLE>` caps reserve each role's
   share of the pool: elastic by default (every launch leaves a free pane
   for each other pending under-cap role, so a role at cap can still take
@@ -95,6 +95,10 @@ fleet workflow.
   `__pycache__` paths holding no tracked file (all arguments checked before
   any is deleted); `reap <pid>` stops one process the caller owns whose
   working directory is in those roots. `fleet-scratch --help` for the rules.
+- **`fleet-luajit`** — runs a Lua file under LuaJIT on a host with no
+  `luajit` on PATH: it execs the PATH one when there is one, else the newest
+  `build*/_deps/luajit_src-src/src/luajit` of the checkout it runs in, else
+  exits 2 naming both places.
 - **`fleet-health`** — read-only report on whether the fleet is spending
   its panes on work. Per role: dispatches launched vs productive vs no-op
   (with durations and the claude/codex split), who armed each trigger

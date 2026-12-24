@@ -3,7 +3,8 @@
 #include <irreden/asset/binary_io.hpp>
 #include <irreden/asset/voxel_set_format.hpp>
 
-#include <chrono>
+#include "common/scoped_temp_dir.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -15,19 +16,9 @@ using namespace IRAsset;
 
 class VoxelAnimationFrames : public testing::Test {
   protected:
-    void SetUp() override {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        m_directory =
-            std::filesystem::temp_directory_path() / ("ir_vxs_frames_" + std::to_string(stamp));
-        ASSERT_TRUE(std::filesystem::create_directory(m_directory));
-    }
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_directory, error);
-    }
 
     std::string framePath(int frame) const {
-        return voxelFramePath(m_directory.string(), "anim", frame);
+        return voxelFramePath(m_dir.path().string(), "anim", frame);
     }
 
     // A frame whose every voxel carries @p red, so frame order is observable.
@@ -62,13 +53,12 @@ class VoxelAnimationFrames : public testing::Test {
                 << "frame " << frame;
         }
     }
-
-    std::filesystem::path m_directory;
+    IRTest::ScopedTempDir m_dir{"vxs-frames"};
 };
 
 TEST_F(VoxelAnimationFrames, FileNameAndPathSpellTheFrameFormat) {
     EXPECT_EQ(voxelFrameFileName("anim", 3), "anim_frame_3.vxs");
-    EXPECT_EQ(std::filesystem::path(framePath(3)), m_directory / "anim_frame_3.vxs");
+    EXPECT_EQ(std::filesystem::path(framePath(3)), m_dir.path() / "anim_frame_3.vxs");
 }
 
 TEST_F(VoxelAnimationFrames, DeclaredSetLoadsInOrderFromAnyFramePath) {
@@ -121,7 +111,7 @@ TEST_F(VoxelAnimationFrames, UndeclaredSiblingsAreProbedContiguously) {
 
 TEST_F(VoxelAnimationFrames, PathWithoutFrameSuffixLoadsAsOneFrame) {
     writeSet(2, "2");
-    const std::string single = (m_directory / "anim.vxs").string();
+    const std::string single = (m_dir.path() / "anim.vxs").string();
     ASSERT_TRUE(saveDenseVoxelSet(single, makeFrame(70)).ok());
     expectFrameColours(loadDenseVoxelFrames(single), {70});
 }

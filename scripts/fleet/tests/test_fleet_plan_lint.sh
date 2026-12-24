@@ -48,6 +48,7 @@ builds + tests
 none'
 
 # PATH-shim fake gh: emits {"title":...,"comments":[{"body":...}]} per issue.
+# A fixture comment that names no association is sent as the owner's.
 # The fixture is read from $GOOD_PLAN at runtime (quoted heredoc — no expansion).
 export GOOD_PLAN
 mkdir -p "$TMPROOT/bin"
@@ -300,12 +301,87 @@ PARK_IN_GOTCHAS = GOOD.replace(
 PARK_IN_PHASE0 = GOOD.replace(
     "### Gotchas\nnone",
     "### Gotchas\nnone\n\n### Phase 0\nBail: comment the reading, release the claim, and add `fleet:needs-human`.")
+MISSING_COMMANDS = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `fleet-does-not-exist` and `scripts/does_not_exist.py` report clean")
+TRACKED_COMMANDS = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `fleet-plan-lint` checks `scripts/fleet/fleet-plan-lint`")
+FLAT_RATCHET = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `python3 scripts/lint_instruction_size.py` passes")
+AGAINST_RATCHET = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `python3 scripts/lint_instruction_size.py --against origin/master` passes")
+MISPLACED_CONTROL = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `render-verify --all --record-control` passes on the PR head")
+ROUTED_CONTROL = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- `render-verify --all --record-control` runs on master after the merge")
+EXCLUDED_WORKFLOW = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `docs/agents/PLANNING-PROTOCOL.md`").replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- The Perf Gate workflow is green")
+MATCHED_WORKFLOW = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `engine/render/src/example.cpp`").replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- The Perf Gate workflow is green")
+FENCED_COMMAND_SHAPES = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\nCommands rejected from this plan:\n\n"
+    "```\nfleet-does-not-exist\npython3 scripts/lint_instruction_size.py passes\n"
+    "render-verify --record-control\nThe Perf Gate workflow is green\n```")
+REJECTED_COMMAND_SHAPES = GOOD.replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n"
+    "- Rejected alternative:\n  `fleet-does-not-exist`\n"
+    "- Rejected alternative: `python3 scripts/lint_instruction_size.py` passes\n"
+    "- Rejected alternative: `render-verify --record-control`\n"
+    "- Rejected alternative: the Perf Gate workflow is green")
+EVIDENCE_SCOPE_QUIET = GOOD.replace(
+    "## Plan: good", "## Plan: validate acceptance commands with fleet-lint").replace(
+    "### Acceptance criteria\nbuilds + tests",
+    "### Acceptance criteria\n- CI runs through `.github/workflows/fleet-tests.yml`")
+GATED_AFFECTED = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n"
+    "- `.claude/commands/role-worker.md` - one sentence\n"
+    "- `.claude/agents/foo.md` - one sentence\n"
+    "- `.claude/skills/foo/SKILL.md` - one sentence\n"
+    "- `foo.cpp`")
+GATED_UNNORMALIZED = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n"
+    "- `.claude/commands/../commands/role-worker.md` - one sentence\n"
+    "- `./.claude/commands/role-worker.md` - the same file again\n"
+    "- `docs/../.claude//agents/foo.md` - one sentence\n"
+    "- `.claude/agents/../rules/comments.md` - resolves outside the gate")
+GATED_BACKSLASH = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `.claude\\commands\\role-worker.md` - one sentence\n- `foo.cpp`")
+NON_GATED_CLAUDE = GOOD.replace(
+    "### Affected files\n- foo.cpp",
+    "### Affected files\n- `.claude/rules/comments.md` - one sentence\n- `foo.cpp`")
+GATED_IN_PROSE = GOOD.replace(
+    "### Gotchas\nnone",
+    "### Gotchas\nDo not touch .claude/commands/role-worker.md.")
 F = {
   "100": {"title": "sound task", "comments": [{"body": GOOD}]},
   "101": {"title": "defer task", "comments": [{"body": DEFER}]},
   "102": {"title": "no plan", "comments": [{"body": "just a normal comment, no plan here"}]},
+  "9901": {"title": "outside plan only", "comments": [{"body": GOOD, "authorAssociation": "NONE"}]},
+  "9902": {"title": "outside plan after ours", "comments": [
+      {"body": GOOD, "authorAssociation": "OWNER"},
+      {"body": "## Plan: skeletal\n\nwe should do it somehow", "authorAssociation": "CONTRIBUTOR"}]},
+  "9903": {"title": "a collaborator's plan", "comments": [{"body": GOOD, "authorAssociation": "COLLABORATOR"}]},
   "103": {"title": "skeletal", "comments": [{"body": "## Plan: skeletal\n\nwe should do it somehow"}]},
   "104": {"title": "investigation spike for X", "comments": [{"body": SPIKE}]},
+  "9904": {"title": "investigation spike for X", "author": {"login": "jakildev"}, "comments": [{"body": DEFER}]},
+  "9905": {"title": "investigation spike for X", "author": {"login": "someone-else"}, "comments": [{"body": DEFER}]},
+  "9906": {"title": "investigation spike for X", "comments": [{"body": DEFER}]},
   "105": {"title": "tbd task", "comments": [{"body": GOOD + "\n\nopen question: TBD"}]},
   "106": {"title": "lever task", "comments": [{"body": LEVER}]},
   "107": {"title": "lever cited task", "comments": [{"body": LEVER_CITED}]},
@@ -338,8 +414,27 @@ F = {
   "133": {"title": "long plan task", "comments": [{"body": LONG_PLAN}]},
   "134": {"title": "park in gotchas task", "comments": [{"body": PARK_IN_GOTCHAS}]},
   "135": {"title": "park in phase 0 task", "comments": [{"body": PARK_IN_PHASE0}]},
+  "136": {"title": "missing commands task", "comments": [{"body": MISSING_COMMANDS}]},
+  "137": {"title": "tracked commands task", "comments": [{"body": TRACKED_COMMANDS}]},
+  "138": {"title": "flat ratchet task", "comments": [{"body": FLAT_RATCHET}]},
+  "139": {"title": "against ratchet task", "comments": [{"body": AGAINST_RATCHET}]},
+  "140": {"title": "misplaced control task", "comments": [{"body": MISPLACED_CONTROL}]},
+  "141": {"title": "routed control task", "comments": [{"body": ROUTED_CONTROL}]},
+  "142": {"title": "excluded workflow task", "comments": [{"body": EXCLUDED_WORKFLOW}]},
+  "143": {"title": "matched workflow task", "comments": [{"body": MATCHED_WORKFLOW}]},
+  "144": {"title": "fenced command shapes task", "comments": [{"body": FENCED_COMMAND_SHAPES}]},
+  "145": {"title": "rejected command shapes task", "comments": [{"body": REJECTED_COMMAND_SHAPES}]},
+  "146": {"title": "command evidence scope task", "comments": [{"body": EVIDENCE_SCOPE_QUIET}]},
+  "147": {"title": "gated affected files task", "comments": [{"body": GATED_AFFECTED}]},
+  "148": {"title": "non-gated claude path task", "comments": [{"body": NON_GATED_CLAUDE}]},
+  "149": {"title": "gated path in prose task", "comments": [{"body": GATED_IN_PROSE}]},
+  "150": {"title": "unnormalized gated path task", "comments": [{"body": GATED_UNNORMALIZED}]},
+  "151": {"title": "backslash gated path task", "comments": [{"body": GATED_BACKSLASH}]},
 }
-print(json.dumps(F.get(num, {"title": "missing", "comments": []})))
+view = F.get(num, {"title": "missing", "comments": []})
+for comment in view["comments"]:
+    comment.setdefault("authorAssociation", "OWNER")
+print(json.dumps(view))
 PYEOF
 chmod +x "$TMPROOT/bin/gh"
 # Native-Windows twin: fleet-plan-lint invokes `gh` from PYTHON (subprocess),
@@ -362,8 +457,14 @@ set +e
 "$LINT" 100 >/dev/null 2>&1; assert_exit $? 0 "sound plan -> exit 0"
 "$LINT" 101 >/dev/null 2>&1; assert_exit $? 1 "deferred-approach phrase -> hard fail"
 "$LINT" 102 >/dev/null 2>&1; assert_exit $? 1 "no ## Plan comment -> hard fail"
+"$LINT" 9901 >/dev/null 2>&1; assert_exit $? 1 "a sound plan an outside account posted is no plan -> hard fail"
+"$LINT" 9902 >/dev/null 2>&1; assert_exit $? 0 "a later plan from an outside account does not replace ours -> exit 0"
+"$LINT" 9903 >/dev/null 2>&1; assert_exit $? 0 "a collaborator's plan counts -> exit 0"
 "$LINT" 103 >/dev/null 2>&1; assert_exit $? 1 "skeletal (missing core sections) -> hard fail"
 "$LINT" 104 >/dev/null 2>&1; assert_exit $? 0 "investigation spike: defer phrase downgraded to warn -> exit 0"
+"$LINT" 9904 >/dev/null 2>&1; assert_exit $? 0 "investigation spike named only in the owner's title still downgrades -> exit 0"
+"$LINT" 9905 >/dev/null 2>&1; assert_exit $? 1 "an outside account's title downgrades nothing -> exit 1"
+"$LINT" 9906 >/dev/null 2>&1; assert_exit $? 1 "a title with no author downgrades nothing -> exit 1"
 "$LINT" 105 >/dev/null 2>&1; assert_exit $? 1 "TBD in plan -> hard fail"
 pass_out=$("$LINT" 100 2>&1 || true)
 case "$pass_out" in *"PASS #100"*) ok "sound plan prints PASS line";; *) bad "sound PASS line missing: [$pass_out]";; esac
@@ -507,6 +608,111 @@ case "$park_out" in *"pickup choreography in 'Gotchas'"*) ok "pickup-choreograph
 "$LINT" 135 >/dev/null 2>&1; assert_exit $? 0 "phase-0 bail path -> exit 0"
 phase0_out=$("$LINT" 135 2>&1 || true)
 case "$phase0_out" in *"pickup choreography"*) bad "pickup-choreography warn fired on a phase-0 bail path: [$phase0_out]";; *) ok "phase-0 bail path does not fire the pickup-choreography warn";; esac
+
+# Static acceptance-command warnings remain advisory (exit 0), with a
+# firing and quiet twin for each detector.
+"$LINT" 136 >/dev/null 2>&1; assert_exit $? 0 "missing tracked command sources -> exit 0 (warn only)"
+missing_commands_out=$("$LINT" 136 2>&1 || true)
+case "$missing_commands_out" in
+    *"no tracked source: fleet-does-not-exist"*)
+        case "$missing_commands_out" in *"no tracked source: scripts/does_not_exist.py"*) ok "missing fleet and scripts command warnings fire";; *) bad "missing scripts command warning absent: [$missing_commands_out]";; esac;;
+    *) bad "missing fleet command warning absent: [$missing_commands_out]";;
+esac
+tracked_commands_out=$("$LINT" 137 2>&1 || true)
+case "$tracked_commands_out" in *"no tracked source"*) bad "tracked command source false-fired: [$tracked_commands_out]";; *) ok "tracked fleet and scripts commands stay quiet";; esac
+
+"$LINT" 138 >/dev/null 2>&1; assert_exit $? 0 "flat ratchet promised green -> exit 0 (warn only)"
+flat_ratchet_out=$("$LINT" 138 2>&1 || true)
+case "$flat_ratchet_out" in *"ratchet promised green without --against"*) ok "flat ratchet warning fires";; *) bad "flat ratchet warning absent: [$flat_ratchet_out]";; esac
+against_ratchet_out=$("$LINT" 139 2>&1 || true)
+case "$against_ratchet_out" in *"ratchet promised green"*) bad "against ratchet false-fired: [$against_ratchet_out]";; *) ok "ratchet with --against stays quiet";; esac
+
+"$LINT" 140 >/dev/null 2>&1; assert_exit $? 0 "misplaced record-control -> exit 0 (warn only)"
+misplaced_control_out=$("$LINT" 140 2>&1 || true)
+case "$misplaced_control_out" in *"--record-control lacks an explicit master-after-merge route"*) ok "record-control route warning fires";; *) bad "record-control route warning absent: [$misplaced_control_out]";; esac
+routed_control_out=$("$LINT" 141 2>&1 || true)
+case "$routed_control_out" in *"master-after-merge route"*) bad "routed record-control false-fired: [$routed_control_out]";; *) ok "master-after-merge record-control stays quiet";; esac
+
+"$LINT" 142 >/dev/null 2>&1; assert_exit $? 0 "path-excluded green workflow -> exit 0 (warn only)"
+excluded_workflow_out=$("$LINT" 142 2>&1 || true)
+case "$excluded_workflow_out" in *"pull-request paths match no Affected files"*"perf-gate.yml"*) ok "workflow path-filter warning fires";; *) bad "workflow path-filter warning absent: [$excluded_workflow_out]";; esac
+matched_workflow_out=$("$LINT" 143 2>&1 || true)
+case "$matched_workflow_out" in *"pull-request paths match no Affected files"*) bad "matched workflow false-fired: [$matched_workflow_out]";; *) ok "workflow with a matching Affected file stays quiet";; esac
+
+# Commands inside examples or explicitly rejected alternatives are evidence
+# exclusions, not runnable criteria.
+for excluded_issue in 144 145; do
+    excluded_out=$("$LINT" "$excluded_issue" 2>&1 || true)
+    case "$excluded_out" in
+        *"no tracked source"*|*"ratchet promised green"*|*"master-after-merge route"*|*"pull-request paths match no Affected files"*)
+            bad "excluded command shape warned for issue $excluded_issue: [$excluded_out]";;
+        *) ok "excluded command shapes stay quiet for issue $excluded_issue";;
+    esac
+done
+evidence_scope_out=$("$LINT" 146 2>&1 || true)
+case "$evidence_scope_out" in *"no tracked source"*) bad "plan title or workflow filename treated as a command: [$evidence_scope_out]";; *) ok "command checks stay scoped to acceptance evidence, not titles or workflow filenames";; esac
+
+# Gated self-config named in Affected files warns (one line per path, naming
+# the owner route and the partly-gated pointer) and never changes the exit code.
+"$LINT" 147 >/dev/null 2>&1; assert_exit $? 0 "gated Affected files -> exit 0 (warn only)"
+gated_out=$("$LINT" 147 2>&1 || true)
+for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/foo/SKILL.md; do
+    case "$gated_out" in
+        *"gated self-config $gated_path: no dispatched role may edit it"*) ok "gated-path warning names $gated_path";;
+        *) bad "gated-path warning absent for $gated_path: [$gated_out]";;
+    esac
+done
+case "$gated_out" in
+    *"owner or a session the owner is driving"*"Owner action"*"fleet:gated"*"FLEET-FEEDBACK-HANDLING.md"*) ok "gated-path warning carries the owner route and the partly-gated pointer";;
+    *) bad "gated-path warning lacks the owner route or pointer: [$gated_out]";;
+esac
+case "$gated_out" in *"gated self-config foo.cpp"*) bad "non-gated foo.cpp flagged: [$gated_out]";; *) ok "gated-path warning skips the non-gated sibling";; esac
+unnormalized_out=$("$LINT" 150 2>&1 || true)
+unnormalized_count=$(printf '%s\n' "$unnormalized_out" | grep -c "gated self-config .claude/commands/role-worker.md:" || true)
+if [ "$unnormalized_count" = 1 ]; then ok "two spellings of one gated path warn once, under its normalized name"; else bad "expected one role-worker.md warning, got $unnormalized_count: [$unnormalized_out]"; fi
+case "$unnormalized_out" in *"gated self-config .claude/agents/foo.md:"*) ok "gated path behind .. and // still warns";; *) bad "unnormalized .claude/agents path evaded the warning: [$unnormalized_out]";; esac
+case "$unnormalized_out" in *"comments.md"*) bad "path that resolves outside the gate was flagged: [$unnormalized_out]";; *) ok "path that resolves outside the gate stays quiet";; esac
+backslash_out=$("$LINT" 151 2>&1 || true)
+case "$backslash_out" in *"gated self-config .claude/commands/role-worker.md:"*) ok "backslash spelling of a gated path warns under its slash name";; *) bad "backslash spelling evaded the warning: [$backslash_out]";; esac
+
+# Native Windows on any host: the lint's python starts with os.path.normpath
+# replaced by ntpath's, which returns backslashes.
+WINPATH_SHIM="$TMPROOT/winpath-shim"
+mkdir -p "$WINPATH_SHIM"
+cat > "$WINPATH_SHIM/sitecustomize.py" <<'PYEOF'
+import ntpath
+import os
+import types
+
+windows_path = types.ModuleType("os.path")
+windows_path.__dict__.update(os.path.__dict__)
+windows_path.normpath = ntpath.normpath
+os.path = windows_path
+PYEOF
+winpath_probe=$(PYTHONPATH="$WINPATH_SHIM" python3 -c 'import os; print(os.path.normpath("a/b"))' | tr -d '\r')
+if [ "$winpath_probe" = 'a\b' ]; then ok "Windows normpath shim is active"; else bad "Windows normpath shim inactive: [$winpath_probe]"; fi
+winpath_out=$(PYTHONPATH="$WINPATH_SHIM" "$LINT" 147 2>&1 || true)
+for gated_path in .claude/commands/role-worker.md .claude/agents/foo.md .claude/skills/foo/SKILL.md; do
+    case "$winpath_out" in
+        *"gated self-config $gated_path:"*) ok "Windows normpath: warning names $gated_path";;
+        *) bad "Windows normpath: warning absent for $gated_path: [$winpath_out]";;
+    esac
+done
+non_gated_out=$("$LINT" 148 2>&1 || true)
+case "$non_gated_out" in *"gated self-config"*) bad "non-gated .claude/rules path false-fired: [$non_gated_out]";; *) ok "non-gated .claude/rules/comments.md stays quiet";; esac
+prose_out=$("$LINT" 149 2>&1 || true)
+case "$prose_out" in *"gated self-config"*) bad "gated path in prose outside Affected files fired: [$prose_out]";; *) ok "gated path outside Affected files stays quiet";; esac
+
+# The scout and the lint read one definition: neither carries a gate-pattern
+# literal, both import the shared module, and the shared module owns the set.
+SHARED="$SCRIPT_DIR/fleet_gated_self_config.py"
+SCOUT="$SCRIPT_DIR/fleet-state-scout"
+for consumer in "$LINT" "$SCOUT"; do
+    name=$(basename "$consumer")
+    if grep -q "from fleet_gated_self_config import" "$consumer"; then ok "$name imports the shared gated-self-config predicate"; else bad "$name does not import fleet_gated_self_config"; fi
+    if grep -v -E '^[[:space:]]*#' "$consumer" | grep -q -E 'role-\*\.md|\.claude/agents/|/SKILL\.md'; then bad "$name carries its own gate-pattern literal"; else ok "$name carries no gate-pattern literal"; fi
+done
+if grep -q -E 'role-\*\.md' "$SHARED" && grep -q '\.claude/agents/' "$SHARED" && grep -q '/SKILL\.md' "$SHARED"; then ok "shared module owns all three gate shapes"; else bad "shared module is missing a gate shape"; fi
 set -e
 
 echo "================================"

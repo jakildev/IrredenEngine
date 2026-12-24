@@ -756,7 +756,7 @@ ivec2 trixelCanvasPixelToIsoRel(
 
 // Cardinal Z-yaw helpers.
 // FrameDataVoxelToTrixel.rasterYaw is guaranteed to be a multiple of pi/2 by
-// the camera-side split helper (engine/prefabs/irreden/render/camera.hpp); the
+// the camera-side split helper (engine/render/include/irreden/render/camera.hpp); the
 // renderer uses one of four basis-vector permutations selected by an integer
 // index in [0, 3] so integer voxel positions still land on integer trixel
 // pixels post-rotation. residualYaw is absorbed by faceDeform[] in the trixel

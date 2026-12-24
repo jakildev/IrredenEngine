@@ -30,6 +30,8 @@ on:
   workflow_run:
     workflows:
       - Auto re-review on push to approved PR
+      - Baseline Edits Grader
+      - Baseline Edits Label Trigger
       - Comment Refs
       - Creation Size
       - Cpp Portability
@@ -43,6 +45,7 @@ on:
       - Include Layering
       - Instruction Refs
       - Instruction Size
+      - Linux Package
       - No Plan Files
       - Perf Gate
       - PR Closes Lint

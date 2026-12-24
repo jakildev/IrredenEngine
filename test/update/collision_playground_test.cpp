@@ -1,0 +1,153 @@
+#include <gtest/gtest.h>
+
+#include <collision_overlap_demo/playground_hits.hpp>
+
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_job.hpp>
+#include <irreden/ir_system.hpp>
+#include <irreden/ir_time.hpp>
+#include <irreden/job/job_manager.hpp>
+#include <irreden/time/time_manager.hpp>
+
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_collider_iso3d_aabb.hpp>
+#include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_contact_event.hpp>
+
+#include <memory>
+
+namespace {
+
+using namespace IRComponents;
+
+struct World {
+    explicit World(int workers) {
+        if (workers > 0) {
+            jobs_ = std::make_unique<IRJob::JobManager>(workers);
+        }
+        Playground::Simulation simulation = Playground::createSimulation(4);
+        hits_ = simulation.hits_;
+        systems_.registerPipeline(IRTime::Events::UPDATE, simulation.systems_);
+    }
+
+    void update() {
+        systems_.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    IRTime::TimeManager time_;
+    IREntity::EntityManager entities_;
+    IRSystem::SystemManager systems_;
+    std::unique_ptr<IRJob::JobManager> jobs_;
+    const Playground::HitTracker *hits_ = nullptr;
+};
+
+struct BodySpec {
+    vec3 position_;
+    vec3 velocity_ = vec3(0.0f);
+    bool hasFloor_ = false;
+};
+
+IREntity::EntityId spawnBody(const BodySpec &spec) {
+    C_CollisionResponse response{0.5f, 0.0f, true, 0.0f};
+    response.hasFloor_ = spec.hasFloor_;
+    return IREntity::createEntity(
+        C_LocalTransform{spec.position_},
+        C_Velocity3D{spec.velocity_},
+        C_Acceleration3D{0.0f, 0.0f, 0.0f},
+        C_ColliderIso3DAABB{vec3(1.0f)},
+        C_CollisionLayer{
+            Playground::kBodyLayer,
+            Playground::kBodyLayer | Playground::kArenaLayer,
+            true
+        },
+        C_ContactEvent{},
+        response,
+        C_PlaygroundBody{}
+    );
+}
+
+int flashTicks(IREntity::EntityId body) {
+    return IREntity::getComponent<C_PlaygroundBody>(body).flashTicks_;
+}
+
+const C_ContactEvent &contact(IREntity::EntityId body) {
+    return IREntity::getComponent<C_ContactEvent>(body);
+}
+
+class CollisionPlaygroundTest : public ::testing::TestWithParam<int> {};
+
+// A wall the body's box is flush with keeps its event touching without a
+// response, so the visitor joins a contact set that is already open.
+TEST_P(CollisionPlaygroundTest, ABodyJoiningAnOpenContactSetIsOneHitOnEach) {
+    World world{GetParam()};
+    IREntity::createEntity(
+        C_LocalTransform{vec3(2.0f, 0.0f, 0.0f)},
+        C_ColliderIso3DAABB{vec3(1.0f)},
+        C_CollisionLayer{Playground::kArenaLayer, Playground::kBodyLayer, true}
+    );
+    const IREntity::EntityId held = spawnBody({.position_ = vec3(0.0f)});
+    const IREntity::EntityId visitor =
+        spawnBody({.position_ = vec3(-2.5f, 0.0f, 0.0f), .velocity_ = vec3(15.0f, 0.0f, 0.0f)});
+
+    world.update();
+    ASSERT_TRUE(contact(held).touching_);
+    ASSERT_EQ(world.hits_->hits(), 0);
+
+    int enteredAtPairStart = -1;
+    for (int tick = 0; tick < 6; ++tick) {
+        world.update();
+        if (world.hits_->hits() > 0 && enteredAtPairStart < 0) {
+            enteredAtPairStart = contact(held).entered_ ? 1 : 0;
+            EXPECT_EQ(flashTicks(held), Playground::kFlashTicks);
+            EXPECT_EQ(flashTicks(visitor), Playground::kFlashTicks);
+        }
+    }
+    EXPECT_EQ(enteredAtPairStart, 0);
+    EXPECT_EQ(world.hits_->hits(), 2);
+    EXPECT_LT(flashTicks(held), Playground::kFlashTicks);
+}
+
+// The floor plane is no entity: it files no contact, so only the velocity the
+// response changed reports the bounce.
+TEST_P(CollisionPlaygroundTest, AFloorBounceIsOneHit) {
+    World world{GetParam()};
+    const IREntity::EntityId body = spawnBody(
+        {.position_ = vec3(0.0f, 0.0f, -1.6f),
+         .velocity_ = vec3(0.0f, 0.0f, 15.0f),
+         .hasFloor_ = true}
+    );
+    for (int tick = 0; tick < 6; ++tick) {
+        world.update();
+        EXPECT_FALSE(contact(body).touching_);
+    }
+    EXPECT_EQ(world.hits_->hits(), 1);
+    EXPECT_GT(flashTicks(body), 0);
+
+    for (int tick = 0; tick < Playground::kFlashTicks; ++tick) {
+        world.update();
+    }
+    EXPECT_EQ(world.hits_->hits(), 1);
+    EXPECT_EQ(flashTicks(body), 0);
+}
+
+TEST_P(CollisionPlaygroundTest, ARestedBodyIsLaunchedInTheSameUpdate) {
+    World world{GetParam()};
+    const IREntity::EntityId body = spawnBody(
+        {.position_ = vec3(0.0f, 0.0f, -1.01f),
+         .velocity_ = vec3(0.0f, 0.0f, 1.0f),
+         .hasFloor_ = true}
+    );
+    world.update();
+    EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(body).relaunches_, 1);
+    EXPECT_EQ(
+        IREntity::getComponent<C_Velocity3D>(body).velocity_,
+        Playground::launchVelocity(0, 1)
+    );
+    world.update();
+    EXPECT_LT(IREntity::getComponent<C_LocalTransform>(body).translation_.z, -1.0f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Workers, CollisionPlaygroundTest, ::testing::Values(0, 2));
+
+} // namespace

@@ -95,8 +95,9 @@ comments() { printf '%s\n' "$1" > "$FIX/comments.json"; }
 timeline() { printf '%s\n' "$1" > "$FIX/timeline.json"; }
 prs()      { printf '%s\n' "$1" > "$FIX/prs.json"; }
 pull()     { printf '%s\n' "$1" > "$FIX/pull.json"; }
-issue ''; comments '[]'; timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'; prs '[]'
+issue ''; comments '[]'; timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'; prs '[]'
 DISPATCHED=$(python3 -c 'import calendar,time;print(calendar.timegm(time.strptime("2026-09-06T17:00:00Z","%Y-%m-%dT%H:%M:%SZ")))')
+BY_OWNER='"user":{"login":"jakildev","type":"User"}'
 DECLINE_BODY='declined: worker/opus @mac-pool-3 needs a mac host'
 CLAIM='{"name":"fleet:claim-mac-pool-3"}'
 assess() {  # prints the verdict; the full line lands in $TMPROOT/line
@@ -110,7 +111,7 @@ assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "finished" "claim labe
 timeline '[{"event":"labeled","created_at":"2026-09-06T17:01:00Z","label":{"name":"fleet:reviewing-mac-pool-4"}},{"event":"unlabeled","created_at":"2026-09-06T17:02:00Z","label":{"name":"fleet:reviewing-mac-pool-4"}}]'
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "noop" \
     "released claim with only foreign claim-label churn -> noop"
-timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 issue "$CLAIM,{\"name\":\"fleet:queued\"}"
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "abandoned" "label standing, no PR, no record -> abandoned"
 prs '[{"number":50,"headRefName":"claude/42-fix","body":""}]'
@@ -118,7 +119,7 @@ assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "finished" "an open PR
 assert_eq "$(assess stack:engine:42:50 pool-3 "$DISPATCHED")" "finished" \
     "an open PR referencing a stacked task remains finished"
 prs '[]'
-comments "[{\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"$DECLINE_BODY\"}]"
+comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"$DECLINE_BODY\"}]"
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "declined" "a declined: comment from this pane since dispatch -> declined"
 assert_eq "$(cat "$TMPROOT/line")" "declined	2026-09-06T18:30:00Z	declined this iteration: needs a mac host" \
     "the line carries the issue's updated_at and the reason"
@@ -161,7 +162,7 @@ issue '{"name":"fleet:merger-cooldown"}' "2026-09-06T17:30:00Z"
 assert_eq "$(assess merge:engine:77 pool-3 "$DISPATCHED")" "finished" "fleet:merger-cooldown with updated_at after dispatch -> finished"
 issue '{"name":"fleet:merger-cooldown"}' "2026-09-06T16:00:00Z"
 assert_eq "$(assess merge:engine:77 pool-3 "$DISPATCHED")" "abandoned" "a cooldown older than the dispatch is not this iteration's"
-comments '[{"created_at":"2026-09-06T17:20:00Z","body":"Merger: rebased onto current master without conflicts. — fleet merger"}]'
+comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:20:00Z\",\"body\":\"Merger: rebased onto current master without conflicts. — fleet merger\"}]"
 assert_eq "$(assess merge:engine:77 pool-3 "$DISPATCHED")" "finished" "a merger comment since dispatch -> finished"
 comments '[]'
 pull '{"state":"open","merged":false,"mergeable":true}'
@@ -169,7 +170,7 @@ assert_eq "$(assess merge:engine:77 pool-3 "$DISPATCHED")" "finished" "PR now ME
 pull '{"state":"closed","merged":true,"mergeable":null}'
 assert_eq "$(assess merge:engine:77 pool-3 "$DISPATCHED")" "finished" "PR merged -> finished"
 pull '{"state":"open","merged":false,"mergeable":false}'
-comments "[{\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: merger/sonnet @mac-pool-3 base branch gone\"}]"
+comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: merger/sonnet @mac-pool-3 base branch gone\"}]"
 assert_eq "$(assess merge:engine:77 pool-3 "$DISPATCHED")" "declined" "a declined: comment -> declined"
 comments '[]'
 rm -f "$FIX/pull.json"
@@ -183,7 +184,7 @@ assert_eq "$(STUB_TIMELINE_DOWN=1 assess task:engine:42 pool-3 "$DISPATCHED")" "
     "unreadable timeline -> unknown"
 printf '{' > "$FIX/timeline.json"
 assert_eq "$(assess task:engine:42 pool-3 "$DISPATCHED")" "unknown" "truncated timeline JSON -> unknown"
-timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 assert_eq "$(assess bogus:engine:42 pool-3 "$DISPATCHED")" "unknown" "unknown kind -> unknown"
 assert_eq "$(cat "$GH_LOG")" "" "a malformed target never reaches gh"
 
@@ -435,7 +436,7 @@ assert_contains "$out" "outcome=yes, target=task:engine:42, verdict=finished" "l
 
 echo "T8: declined is an empty exit that writes the decline memory; the dispatch counter stands"
 printf '3' > "$COUNTS_DIR/task-engine-42"
-comments "[{\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"$DECLINE_BODY\"}]"
+comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"$DECLINE_BODY\"}]"
 record 1 task:engine:42 "" "" 900 codex
 out=$(complete)
 comments '[]'
@@ -477,7 +478,7 @@ out=$(complete)
 assert_contains "$out" "outcome=no, target=review:engine:42, verdict=noop" \
     "noop is logged as non-productive"
 assert_eq "$(cat "$COUNTS_DIR/review-engine-42")" "1" "noop keeps the dispatch counter"
-timeline '[{"event":"reviewed","submitted_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"reviewed","submitted_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 printf '2' > "$COUNTS_DIR/review-engine-42"
 record 1 review:engine:42
 out=$(complete)
@@ -487,7 +488,7 @@ assert_contains "$out" "outcome=yes, target=review:engine:42, verdict=finished" 
     && ok "progress clears the dispatch counter" || bad "progress left the dispatch counter"
 
 echo "T8c: five temporary declines park task, feedback, and review targets with the last reason"
-timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z"}]'
+timeline '[{"event":"commented","created_at":"2026-09-06T18:00:00Z","user":{"login":"jakildev","type":"User"},"author_association":"OWNER"}]'
 for target_kind in task feedback review; do
     target="$target_kind:engine:42"
     counter="$COUNTS_DIR/${target//:/-}"
@@ -495,7 +496,7 @@ for target_kind in task feedback review; do
     rm -f "$NOOP_STREAK" "$counter" "$memory"
     for n in 1 2 3 4 5; do
         printf '%s' "$n" > "$counter"
-        comments "[{\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 last $target_kind decline\"}]"
+        comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 last $target_kind decline\"}]"
         record 1 "$target"
         complete >/dev/null
         assert_contains "$(sed -n 2p "$memory")" "last $target_kind decline" \
@@ -573,7 +574,11 @@ assert_contains "$out" "dispatch for worker on %1 completed" "dead wrapper: comp
 # launches into the session wall released the claim and wrote a handoff).
 RL_DIR="$FLEET_STATE_DIR/rate-limit"; mkdir -p "$RL_DIR"
 STREAK="$FLEET_STATE_DIR/empty-streak/worker__opus"
-quota_marker() { date +%s > "$RL_DIR/pane-$1.ts"; }
+quota_marker() {
+    local suffix=""
+    [[ "${2:-claude}" == codex ]] && suffix=".codex"
+    date +%s > "$RL_DIR/pane-$1${suffix}.ts"
+}
 
 echo "T15: a wall exit mid-task hands the grant back and keeps claim + session"
 issue "$CLAIM"                                   # label standing: the contract would say abandoned
@@ -596,6 +601,20 @@ assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "2" "the pre-launch grant is han
 [[ ! -f "$FLEET_STATE_DIR/dispatch/pane-1.json" ]] && ok "record consumed" || bad "record left"
 git -C "$WT" checkout -q -- tracked.txt
 
+echo "T15b: a Codex wall marker keeps mid-task work and returns its grant"
+printf '2' > "$COUNTS_DIR/task-engine-42"
+printf '{"session":"codex-abc"}\n' > "$FLEET_SESSIONS_DIR/pool-3.session.json"
+printf 'mid-task Codex edit\n' > "$WT/tracked.txt"
+record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
+out=$(complete)
+assert_contains "$out" "target=task:engine:42, verdict=quota" "Codex marker gives verdict=quota"
+assert_contains "$out" "usage limit hit by pool-3 mid-task — claim and session kept" "Codex mid-task claim kept"
+assert_eq "$(cat "$CLAIM_LOG")" "" "Codex mid-task claim left standing"
+assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "1" "Codex pre-launch grant handed back"
+[[ -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "Codex session sidecar kept" || bad "Codex sidecar cleared"
+git -C "$WT" checkout -q -- tracked.txt
+rm -f "$RL_DIR/pane-1.codex.ts"
+
 echo "T16: a wall exit before any work releases the claim so another provider can take it"
 git -C "$WT" checkout -q -b claude/pool-3-scratch      # idle: scratch branch, clean tree
 printf '1' > "$COUNTS_DIR/task-engine-42"
@@ -606,6 +625,16 @@ assert_eq "$(cat "$CLAIM_LOG")" "release 42" "task claim released (lock, label, 
 [[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "a lone grant is cleared outright" || bad "dispatch counter left at $(cat "$COUNTS_DIR/task-engine-42")"
 [[ ! -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "sidecar cleared — next launch goes fresh" || bad "sidecar left"
 [[ ! -f "$STREAK" ]] && ok "empty-exit streak untouched" || bad "empty-exit streak bumped"
+
+echo "T16b: a Codex wall before work releases the claim and returns its grant"
+printf '1' > "$COUNTS_DIR/task-engine-42"
+record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
+out=$(complete)
+assert_contains "$out" "target=task:engine:42, verdict=quota" "idle Codex marker gives verdict=quota"
+assert_contains "$out" "usage limit hit by pool-3 before any work — claim released" "idle Codex claim released"
+assert_eq "$(cat "$CLAIM_LOG")" "release 42" "idle Codex task claim released"
+[[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "idle Codex grant cleared" || bad "idle Codex dispatch counter left"
+rm -f "$RL_DIR/pane-1.codex.ts"
 
 echo "T17: a marker older than the dispatch is not this dispatch's verdict"
 printf '%s' "$(( DISPATCHED - 60 ))" > "$RL_DIR/pane-1.ts"

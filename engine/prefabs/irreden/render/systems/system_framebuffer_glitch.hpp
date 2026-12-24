@@ -139,6 +139,9 @@ class GlitchEncoder {
     virtual void copyHistory() = 0;
     virtual void bindAndClearOutput() = 0;
     virtual void drawOutput(const FrameDataFramebufferGlitch &frameData) = 0;
+    // The colour of the output `drawOutput` drew, which the pass publishes as
+    // the presented image.
+    virtual const IRRender::Texture2D *outputColorOrNull() const = 0;
 
   protected:
     ~GlitchEncoder() = default;
@@ -210,6 +213,10 @@ class GlitchGpuEncoder final : public GlitchEncoder {
         IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 
+    const IRRender::Texture2D *outputColorOrNull() const override {
+        return m_output.second != nullptr ? &m_output.second->getTextureColor() : nullptr;
+    }
+
   private:
     const C_TrixelCanvasFramebuffer &m_source;
     std::pair<IRRender::ResourceId, IRRender::Texture2D *> &m_history;
@@ -223,9 +230,9 @@ class GlitchGpuEncoder final : public GlitchEncoder {
 // size on enabled frames: one fullscreen fragment reads the composed main
 // colour, its depth attachment and a history snapshot. `FRAMEBUFFER_TO_SCREEN`
 // then presents the output in place of the composite, and the recorder reads
-// the same output, so a clip carries what the screen showed
-// (`IRPrefab::Glitch::presentedMainColorOrNull`). Owns two images, the history
-// texture and the output framebuffer. Off frames encode no GPU work.
+// the same output (`IRRender::presentedMainColorOrNull`), so a clip carries
+// what the screen showed. Owns two images, the history texture and the output
+// framebuffer. Off frames encode no GPU work.
 template <> struct System<FRAMEBUFFER_GLITCH> {
     IRRender::Buffer *frameDataBuf_ = nullptr;
     IRRender::ShaderProgram *program_ = nullptr;
@@ -324,6 +331,7 @@ template <> struct System<FRAMEBUFFER_GLITCH> {
         ++frameDraws_;
         ++drawCount_;
         publication_.publish();
+        IRRender::publishPresentedMainColor(encoder.outputColorOrNull());
     }
 
     void tick(const C_TrixelCanvasFramebuffer &framebuffer, const C_Name &name) {

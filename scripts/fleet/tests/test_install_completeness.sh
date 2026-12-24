@@ -11,11 +11,10 @@
 #
 # Enumerates tracked files via `git ls-files` rather than a filesystem walk —
 # a pool worktree nests other checkouts and a find-style walk picks them up.
-# That enumeration needs a git working tree, which `fleet-positive-control`'s
-# git-archive staging deliberately does not provide; falling back to a
-# `find -maxdepth 1` scoped to scripts/fleet/ itself is safe there because the
-# walk never descends into a subdirectory, so it cannot cross into a nested
-# checkout.
+# That enumeration needs a git working tree, which a tree unpacked by hand from
+# `git archive` lacks; falling back to a `find -maxdepth 1` scoped to
+# scripts/fleet/ itself is safe there because the walk never descends into a
+# subdirectory, so it cannot cross into a nested checkout.
 
 set -euo pipefail
 
@@ -43,6 +42,7 @@ ALLOWLIST=(
                                    # module beside its own path, so a ~/bin
                                    # symlink would not work
     "fleet-migrate-plan-files"    # one-off migration, run by path from the repo
+    "fleet-ratchet-grade"         # trusted workflow job, invoked by repository path
 )
 
 is_allowlisted() {
@@ -66,7 +66,7 @@ tracked_top_level() {
                 echo "$rel"
             done
     else
-        # No .git here (fleet-positive-control's staged tree) — find is safe
+        # No .git here (a hand-unpacked archive) — find is safe
         # because it never recurses past $dir itself.
         find "$REPO_ROOT/$dir" -maxdepth 1 -type f -perm -u+x \
             | while IFS= read -r p; do basename "$p"; done
@@ -109,15 +109,15 @@ step0_missing() {
 # steps123_missing_chmod <install_sh> — declared _SRC vars (excluding
 # completions/) absent from the chmod loop, one var name per line.
 steps123_missing_chmod() {
-    local install="$1" chmod_line needle
-    chmod_line=$(grep -m1 '^for src in ' "$install") || chmod_line=""
+    local install="$1" chmod_lines needle
+    chmod_lines=$(grep '^for src in ' "$install") || chmod_lines=""
     while IFS= read -r var; do
         [[ -z "$var" ]] && continue
         if grep -qE "^${var}_SRC=\"\\\$SCRIPT_DIR/completions/" "$install"; then
             continue  # sourced, not executed — exempt from chmod
         fi
         needle="\"\$${var}_SRC\""
-        [[ "$chmod_line" == *"$needle"* ]] || echo "$var"
+        [[ "$chmod_lines" == *"$needle"* ]] || echo "$var"
     done < <(declared_src_varnames "$install")
 }
 

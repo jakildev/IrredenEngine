@@ -45,13 +45,16 @@ batches turn the verdict round into a wholesale approve.
 
 ```
 gh issue list --repo <repo> --label fleet:coding-improvement --state open \
-  --json number,title,body,comments
+  --json number
 gh issue list --repo <repo> --label fleet:coding-improvement --state closed \
-  --limit 50 --json number,title,body,stateReason
+  --limit 50 --json number,title,stateReason
 ```
 
-`comments` returns full bodies, so `Recurred:` entries are already present
-— count them as occurrences. The **observations-ledger** issue
+Read every open ticket, and a closed one whose title matches in Step 2, with
+`fleet-issue view <N>` (`--repo game` for game), which withholds what an
+outside account wrote. It prints the whole thread, so `Recurred:` entries are
+present — count them as occurrences, and drop a ticket whose own body is
+withheld. The **observations-ledger** issue
 (`assess-coding-improvement.md` Step 4) carries `human:owned`, not this
 label, so it is outside the sweep; ungraduated ledger entries on a
 cluster's target artifact may count as extra occurrence evidence.

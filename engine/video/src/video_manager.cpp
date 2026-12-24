@@ -13,7 +13,6 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/render/presented_frame.hpp>
 
 #include "video_backend.hpp"
 
@@ -584,7 +583,7 @@ const IRRender::Texture2D &
 VideoManager::presentedMainColor(const IRComponents::C_TrixelCanvasFramebuffer &framebuffer) const {
     return *captureSource(
         m_capturePostEffects,
-        IRPrefab::PresentedFrame::mainColor().color_,
+        IRRender::presentedMainColorOrNull(),
         &framebuffer.getTextureColor()
     );
 }

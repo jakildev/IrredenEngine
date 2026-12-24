@@ -439,11 +439,34 @@ HOLDER_PID=""
 OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"state": "off"' "a killed requester is reaped to off"
 
-IR_QUIET_LINGER=.5 "$IR_ACQUIRE" benchmark -- true
-OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
+RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
+    --pid "$BASHPID" --owner linger-edge --linger .5 --maximum 10 --drain 1 \
+    --settle-cpu .25 --settle-sample .05)
+python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD"
+python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" finish "$RECORD" 0
+RELEASED_AT=$(python3 - "$IR_LOCK_ROOT/quiet/records/$RECORD/record.json" <<'PY'
+import json
+import pathlib
+import sys
+
+print(json.loads(pathlib.Path(sys.argv[1]).read_text())["released_at"])
+PY
+)
+LINGER_NOW=$(python3 - "$RELEASED_AT" <<'PY'
+import sys
+
+print(float(sys.argv[1]) + 0.25)
+PY
+)
+OUT=$(IR_QUIET_NOW="$LINGER_NOW" "$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"state": "linger"' "released request holds the stamped linger edge"
-sleep .6
-OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
+EXPIRED_NOW=$(python3 - "$RELEASED_AT" <<'PY'
+import sys
+
+print(float(sys.argv[1]) + 0.75)
+PY
+)
+OUT=$(IR_QUIET_NOW="$EXPIRED_NOW" "$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"state": "off"' "gate opens after linger expires"
 
 REPORT="$TMP_ROOT/cap.report"
@@ -591,8 +614,9 @@ assert_eq "$BENCH_RC" "0" "budget fixture benchmark exits guarded"
 assert_eq "$RC" "1" "pre-window plus post-window contention reaches one budget"
 assert_contains "$(cat "$TMP_ROOT/budget-waiter.out")" \
     "timeout waiting for lock lock (gpu, 4s)" "combined eligible contention names the timeout"
-assert_eq "$(( POST_ELAPSED < 4 ))" "1" \
-    "pre-window contention is retained after the window (${POST_ELAPSED}s < 4s)"
+# A waiter that forgot its pre-window contention would read at least 5 here.
+assert_eq "$(( POST_ELAPSED < 5 ))" "1" \
+    "pre-window contention is retained after the window (${POST_ELAPSED}s < 5s)"
 assert_eq "$(( TOTAL_ELAPSED > 4 ))" "1" \
     "quiet time extends wall wait beyond the eligible budget (${TOTAL_ELAPSED}s > 4s)"
 touch "$TMP_ROOT/budget-holder-b.release"

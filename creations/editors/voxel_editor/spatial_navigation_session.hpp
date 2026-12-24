@@ -3,6 +3,7 @@
 
 #include "palette.hpp"
 #include "session_builder.hpp"
+#include "session_checks/session_check_binding.hpp"
 
 #include <irreden/render/camera.hpp>
 
@@ -161,21 +162,20 @@ inline IRMath::vec2 spatialNavigationAim() {
     return {800, 650};
 }
 
-// main.cpp owns the authored document and gesture state. Its preparation
+// session_checks/ prepares the authored document and gesture state. Preparation
 // seeds a non-empty document, applies this case's initial pose and zoom,
 // records its authored hash and anchor pixels, then leaves replay to the UI.
-// Its witness checks unchanged authored data for every case, pivot continuity
+// The witness checks unchanged authored data for every case, pivot continuity
 // for orbit/zoom, nonzero pan without orbit, reset framing and UI ownership.
-void prepareSpatialNavigation(int shot);
-bool evaluateSpatialNavigationEditorWitness(int shot, std::string &actual);
-IREntity::EntityId spatialNavigationEditableEntity();
+bool evaluateSpatialNavigationEditorWitness(EditorState &editor, int shot, std::string &actual);
+IREntity::EntityId spatialNavigationEditableEntity(const EditorState &editor);
 
 // Samples actual NORMALS framebuffer pixels, independently of a projected
 // fixture aim. Three-by-three face interiors avoid raster-edge coverage
 // ambiguity. The CPU ray at each displayed pixel must enter the same signed
 // world face; underside views therefore have to draw and pick positive Z.
-inline bool evaluateSpatialNavigationSurface(const void *, std::string &actual) {
-    const auto entity = spatialNavigationEditableEntity();
+inline bool evaluateSpatialNavigationSurface(const void *context, std::string &actual) {
+    const auto entity = spatialNavigationEditableEntity(boundEditor(context));
     const auto &set = IREntity::getComponent<IRComponents::C_VoxelSetNew>(entity);
     if (set.globalPositions_.empty()) {
         actual = "no voxel positions";
@@ -315,7 +315,7 @@ inline void resolveSpatialNavigationDragAims(Segment &segment, int shot) {
 }
 
 inline bool evaluateSpatialNavigation(const void *context, std::string &actual) {
-    const int shot = *static_cast<const int *>(context);
+    const auto [state, shot] = boundCheck<int>(context);
     const auto &spec = spatialNavigationCases()[shot];
     const auto pose = IRPrefab::Camera::getOrbitAngles();
     const auto &expected = spec.expected_;
@@ -325,7 +325,7 @@ inline bool evaluateSpatialNavigation(const void *context, std::string &actual) 
         IRMath::abs(pose.elevation_ - expected.elevation_) < .0002f &&
         IRMath::abs(IRMath::wrapAnglePi(pose.roll_ - expected.roll_)) < .0002f;
     std::string editor;
-    const bool editorMatches = evaluateSpatialNavigationEditorWitness(shot, editor);
+    const bool editorMatches = evaluateSpatialNavigationEditorWitness(state, shot, editor);
     actual =
         "az=" + std::to_string(pose.azimuth_) + " elevation=" + std::to_string(pose.elevation_) +
         " roll=" + std::to_string(pose.roll_) + " zoom=" + std::to_string(zoom) + " expected=(" +

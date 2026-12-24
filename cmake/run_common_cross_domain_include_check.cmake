@@ -23,7 +23,11 @@ get_filename_component(PROJECT_ROOT "${PROJECT_ROOT}" ABSOLUTE)
 
 set(prefab_include_root "${PROJECT_ROOT}/engine/prefabs")
 set(common_domain_dir "engine/prefabs/irreden/common")
-set(common_domain_baseline "${PROJECT_ROOT}/cmake/common_cross_domain_include_baseline.txt")
+set(ratchet_baseline_root "${PROJECT_ROOT}")
+if(DEFINED RATCHET_BASELINE_ROOT AND NOT RATCHET_BASELINE_ROOT STREQUAL "")
+    set(ratchet_baseline_root "${RATCHET_BASELINE_ROOT}")
+endif()
+set(common_domain_baseline "${ratchet_baseline_root}/cmake/common_cross_domain_include_baseline.txt")
 
 if(NOT EXISTS "${common_domain_baseline}")
     message(FATAL_ERROR
@@ -75,6 +79,7 @@ endforeach()
 list(LENGTH baseline_paths baseline_entry_count)
 
 set(failures "")
+set(tightened_rows "")
 set(offender_paths "")
 set(total_includes 0)
 set(uncounted_includes 0)
@@ -106,6 +111,7 @@ foreach(file IN LISTS common_files)
     endif()
     math(EXPR total_includes "${total_includes} + ${offending_count}")
     list(APPEND offender_paths "${relative_file}")
+    list(APPEND tightened_rows "${relative_file} ${offending_count}")
 
     list(FIND baseline_paths "${relative_file}" baseline_index)
     if(baseline_index EQUAL -1)
@@ -126,9 +132,8 @@ endforeach()
 foreach(path IN LISTS baseline_paths)
     list(FIND offender_paths "${path}" offender_index)
     if(offender_index EQUAL -1)
-        string(APPEND failures
-            "\n${path}: stale baseline entry (file missing or no cross-domain prefab includes left)"
-            "\n  remedy: delete the entry from cmake/common_cross_domain_include_baseline.txt.")
+        message(STATUS
+            "${path}: stale baseline entry; master tightening will remove it")
     endif()
 endforeach()
 
@@ -141,4 +146,13 @@ message(STATUS
 
 if(NOT failures STREQUAL "")
     message(FATAL_ERROR "Common cross-domain include check failed:${failures}")
+endif()
+
+if(UPDATE_RATCHET_BASELINES)
+    list(SORT tightened_rows)
+    string(JOIN "\n" tightened_body ${tightened_rows})
+    file(WRITE "${common_domain_baseline}"
+        "# Shrink-only baseline for run_common_cross_domain_include_check.cmake:\n"
+        "# <repo-relative path> <count of cross-domain prefab includes>.\n"
+        "${tightened_body}\n")
 endif()

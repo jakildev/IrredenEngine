@@ -371,8 +371,9 @@ class _GhIssueStub:
                    "--state", "-t", "--template", "-R", "--repo"}
     _VIEW_FLAGS = {"-q", "--jq", "--json", "-t", "--template", "-R", "--repo"}
 
-    def __init__(self, issues):
+    def __init__(self, issues, associations=None):
         self.issues = issues
+        self.associations = associations or {}
         self.calls = []
 
     @staticmethod
@@ -431,6 +432,13 @@ class _GhIssueStub:
             row = {k: v for k, v in match[0].items() if k in fields}
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(row),
                                                stderr="")
+        if argv[:2] == ["gh", "api"] and argv[3:] == ["--paginate"]:
+            number = int(argv[2].removeprefix("repos/o/r/issues/"))
+            if number not in self.associations:
+                return self._fail(argv, "gh: Bad Gateway (HTTP 502)")
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(
+                {"number": number, "user": {"login": "someone-else", "type": "User"},
+                 "author_association": self.associations[number]}), stderr="")
         raise AssertionError("unmodeled gh invocation: %r" % (argv,))
 
 
@@ -451,8 +459,8 @@ ALL_CLOSED = [
 
 
 class Cli(unittest.TestCase):
-    def _run(self, issues, *argv):
-        stub = _GhIssueStub(issues)
+    def _run(self, issues, *argv, associations=None):
+        stub = _GhIssueStub(issues, associations)
         out, err = io.StringIO(), io.StringIO()
         with patch.object(subprocess, "run", stub), \
                 patch.object(_cli, "repo_slug", return_value="o/r"), \
@@ -482,6 +490,32 @@ class Cli(unittest.TestCase):
         for n in (7201, 7202, 7203, 7204):
             self.assertIn("#%d" % n, out)
 
+    def test_an_outside_accounts_issue_is_no_child(self):
+        def by(row, login, is_bot=False):
+            return {**row, "author": {"login": login, "is_bot": is_bot}}
+
+        claim = "**Model:** opus\n**Part of epic:** #7200\n"
+        issues = [by(row, "o") for row in ALL_CLOSED] + [
+            by(_issue(7205, claim, state="OPEN"), "someone-else"),
+            by(_issue(7206, claim), "app/example-fleet-app", is_bot=True),
+            by(_issue(7207, claim), "a-member"), by(_issue(7208, claim), "a-collaborator")]
+        code, out, calls = self._run(issues, "7200", associations={
+            7205: "NONE", 7207: "MEMBER", 7208: "COLLABORATOR"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("7 child issue(s) (0 open, 7 closed)", out)
+        self.assertNotIn("#7205", out)
+        for number in ("#7206", "#7207", "#7208"):
+            self.assertIn(number, out)
+        listing = next(c for c in calls if c[:3] == ["gh", "issue", "list"])
+        self.assertIn("author", listing[listing.index("--json") + 1].split(","))
+
+    def test_a_child_whose_author_cannot_be_read_is_kept_without_its_text(self):
+        row = {**_issue(7205, "**Model:** opus\n**Part of epic:** #7200\n", state="OPEN"),
+               "author": {"login": "someone-else", "is_bot": False}}
+        _code, out, _calls = self._run([*ALL_CLOSED, row], "7200")
+        self.assertIn("5 child issue(s) (1 open, 4 closed)", out)
+        self.assertNotIn("child 7205", out)
+
     def test_open_filter_on_all_closed_epic_names_the_filter(self):
         code, out, _calls = self._run(ALL_CLOSED, "7200", "--state", "open")
         self.assertEqual(code, 0)
@@ -498,6 +532,29 @@ class Cli(unittest.TestCase):
         views = [c for c in calls if c[:3] == ["gh", "issue", "view"]]
         self.assertTrue(all("state" in c[c.index("--json") + 1].split(",")
                             for c in views))
+
+    def test_children_path_withholds_an_outside_accounts_issue(self):
+        outside = {**_issue(7201, "**Model:** opus\n**Part of epic:** #7200\n"),
+                   "author": {"login": "someone-else", "is_bot": False}}
+        ours = {**_issue(7202, "**Model:** opus\n**Part of epic:** #7200\n"),
+                "author": {"login": "o", "is_bot": False}}
+        code, out, calls = self._run([outside, ours], "7200", "--children", "7201", "7202",
+                                     associations={7201: "NONE"})
+        self.assertNotIn("child 7201", out)
+        self.assertIn("child 7202", out)
+        views = [c for c in calls if c[:3] == ["gh", "issue", "view"]]
+        self.assertTrue(all("author" in c[c.index("--json") + 1].split(",") for c in views))
+
+    def test_an_outside_accounts_umbrella_checklist_is_not_read(self):
+        def umbrella(login):
+            return [{**ALL_CLOSED[0], "body": "## Children\n- [x] #7201\n- [x] #7999\n",
+                     "author": {"login": login, "is_bot": False}}, *ALL_CLOSED[1:]]
+
+        _code, ours, _calls = self._run(umbrella("o"), "7200", "--check-checklist")
+        self.assertIn("7999", ours)
+        _code, theirs, _calls = self._run(umbrella("someone-else"), "7200", "--check-checklist",
+                                          associations={7200: "NONE"})
+        self.assertNotIn("7999", theirs)
 
     def test_open_variant_child_fails_the_stack(self):
         issues = ALL_CLOSED + [_issue(7205, "**Model:** opus\n"

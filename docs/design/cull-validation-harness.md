@@ -9,7 +9,7 @@ phase 1 of the camera-yaw cull epic (#1437); the closed-form cull rewrite
 
 The render cull viewport is world-scoped state: `IRRender::CullViewportState`,
 held on the `IRComponents::C_CullViewport` singleton and reached through the
-accessors in `engine/prefabs/irreden/render/cull_viewport_state.hpp`. Each frame
+accessors in `engine/render/include/irreden/render/cull_viewport_state.hpp`. Each frame
 `VOXEL_TO_TRIXEL_STAGE_1` calls `updateCullViewport(liveCameraIso, liveZoom,
 canvasSize)`, which tracks the live camera **unless the cull is frozen**, in
 which case it pins the viewport at the pose captured on the freeze transition.

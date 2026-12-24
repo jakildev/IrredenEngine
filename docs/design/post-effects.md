@@ -58,8 +58,9 @@ presented when it runs.
 main framebuffer on the current RENDER tick and which pass drew it: the post
 output, else the glitch output, else the composite. `FRAMEBUFFER_TO_SCREEN`
 places it with the blit's own placement, so the screen target is still
-cleared and drawn once per frame, and `VideoManager` records it. The config
-key `video_capture_post_effects = false` still records the raw composite.
+cleared and drawn once per frame. `VideoManager` records the same image,
+which each pass publishes through `IRRender::publishPresentedMainColor`. The
+config key `video_capture_post_effects = false` still records the raw composite.
 
 Sprites and the on-screen GUI composite draw after the blit and are not
 affected. A GUI composited into the main framebuffer is.

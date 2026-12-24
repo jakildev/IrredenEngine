@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ir-acquire liveness while queued: CPU slot walks serialize on the cpu/walk
-# gate, two full-budget benchmarks both get their slots, and a signal ends a
-# queued requester or a no-command hold instead of resuming it.
+# gate, a request short of slots holds none, two full-budget benchmarks both
+# get their slots, and a signal ends a queued requester or a no-command hold
+# instead of resuming it.
 #
 # Every case runs on its own lock root. SIGINT is not exercised: a background
 # job of a non-interactive shell starts with it ignored, and bash cannot trap
@@ -120,6 +121,32 @@ assert_eq "$([[ -e "$CASE/M" ]] && echo ran || echo held)" "ran" "the command ra
 assert_eq "$([[ -e "$IR_LOCK_ROOT/cpu/walk/owner" ]] && echo held || echo free)" "free" \
     "the gate is released once the walk ends"
 
+echo "== a request too large for the free slots holds none of them"
+case_root short
+export IR_CPU_BUDGET=14
+"$ACQUIRE" cpu 8 -- sh -c 'echo $$ > "$1"; exec sleep 300' _ "$CASE/held-pid" & holder=$!
+PIDS+=("$holder")
+wait_for 5 test -f "$IR_LOCK_ROOT/cpu/slot-8/owner"
+"$ACQUIRE" --timeout 30 cpu 10 -- touch "$CASE/M" 2>"$CASE/err" & waiter=$!
+PIDS+=("$waiter")
+wait_for 5 test -d "$IR_LOCK_ROOT/.held/$waiter"
+samples=0 seen=0
+until (( SECONDS >= ${sample_end:=$(( SECONDS + 3 ))} )); do
+    samples=$(( samples + 1 ))
+    [[ $'\n'"$(slot_owners)"$'\n' != *$'\n'"$waiter"$'\n'* ]] || seen=$(( seen + 1 ))
+done
+(( samples >= 50 )) && ok "the slots were read $samples times" || bad "only $samples reads"
+assert_eq "$seen" "0" "no read shows a slot the waiter took"
+small_rc=0
+"$ACQUIRE" --timeout 5 cpu 2 -- true 2>/dev/null || small_rc=$?
+assert_eq "$small_rc" "0" "a two-slot request is granted while it waits"
+assert_eq "$([[ -e "$CASE/M" ]] && echo ran || echo waiting)" "waiting" "the large request is still waiting"
+kill -KILL "$holder" "$(cat "$CASE/held-pid")" 2>/dev/null
+wait "$holder" 2>/dev/null
+wait_bounded "$waiter" 15
+assert_eq "$WAIT_RC" "0" "a dead holder's slots count as free"
+unset IR_CPU_BUDGET
+
 echo "== two full-budget benchmarks both get their slots"
 case_root livelock
 IR_CPU_BUDGET=14 "$ACQUIRE" --timeout 20 benchmark -- true >"$CASE/a.out" 2>&1 & a_pid=$!
@@ -173,5 +200,40 @@ assert_eq "$([[ -e "$IR_LOCK_ROOT/gpu/lock" ]] && echo held || echo free)" "free
 sleeper_left=false
 [[ -z "$sleeper" ]] || wait_for 1 sh -c '! kill -0 "$1"' _ "$sleeper" || sleeper_left=true
 assert_eq "$sleeper_left" "false" "the hold leaves no sleep child behind"
+
+# bound_case <stamp> <wait...> — runs <wait> with a 1 s bound against a lock
+# another process holds. The clock reads 100 once, then <stamp>; the first retry
+# sleep frees the lock. Prints `granted` or `expired`.
+bound_case() {
+    local stamp="$1"; shift
+    bash -c '
+        source "$1"; stamp="$2"; shift 2
+        export IR_CPU_BUDGET=1 IR_QUEUE_TIMEOUT=1
+        clock="$IR_LOCK_ROOT/clock-read"
+        contended="$IR_LOCK_ROOT/gpu/lock"
+        [[ "$1" != ir_acquire_cpu ]] || contended="$IR_LOCK_ROOT/cpu/slot-1"
+        mkdir -p "${contended%/*}"
+        _ir_try_lock "$contended" "$PPID" "$(ir_owner_token_for_pid "$PPID")" || exit 9
+        if [[ "$1" == _ir_lease_reacquire ]]; then
+            lease="$(_ir_lease_dir "$(ir_gpu_lease_create)")"
+            mkdir "$lease/released"
+            set -- "$1" "$lease" 1
+        fi
+        date() { if [[ -e "$clock" ]]; then echo "$stamp"; else : > "$clock"; echo 100; fi; }
+        sleep() { _ir_lock_detach "$contended"; }
+        "$@" 2>/dev/null && echo granted || echo expired
+    ' _ "$HELPERS" "$stamp" "$@"
+}
+
+echo "== a second boundary does not end a wait before its bound"
+for wait_call in "ir_acquire_exclusive lock gpu" "ir_acquire_cpu 1" "_ir_lease_reacquire"; do
+    name="${wait_call%% *}"
+    case_root "bound-early-$name"
+    # shellcheck disable=SC2086
+    assert_eq "$(bound_case 101 $wait_call)" "granted" "$name: one boundary inside a 1 s bound keeps waiting"
+    case_root "bound-late-$name"
+    # shellcheck disable=SC2086
+    assert_eq "$(bound_case 102 $wait_call)" "expired" "$name: a reading above the bound gives up"
+done
 
 summarize "ir-acquire queue tests"

@@ -103,6 +103,7 @@ LABELS=(
     "fleet:runtime-claude|d4c5f9|Assign this item to Claude"
     "fleet:scope-shipped|fbca04|Issue scope already landed under a different T-NNN; queue-manager skipped ingest; human should close"
     "fleet:needs-human|fbca04|Fleet can't finish autonomously (e.g. gated self-config); human acts. Held, keeps human:approved"
+    "fleet:needs-perf-capture|fbca04|PR or issue owes an idle-host performance capture; all fleet action is parked"
     "fleet:state-drift|fbca04|reconcile found claim-surface drift persisting N ticks; one deduped tracking issue for a human"
     "fleet:coding-improvement|c2e0c6|Worker-filed: a fix revealed a generalizable rule for the fleet's dev procedures; human triages"
     "fleet:triage-recommend|d4c5f9|Dry-run triage verdict posted as a ## Triage comment; inert - human reads, decides, removes"
@@ -129,7 +130,7 @@ LABELS=(
     "fleet:needs-opus-recheck|1d76db|Sonnet approved but flagged 'Opus recheck required'; wakes the opus-reviewer, which removes it"
     "fleet:semantic-conflict|d73a4a|Merger hit non-mechanical conflict; opus+-class worker resolves or escalates"
     "fleet:merger-cooldown|bfdadc|Merger touched this PR; skip until next iteration"
-    "fleet:checks-red|e99695|Info only: approved PR whose head has a failed check of its own; reconcile R12 adds and removes it"
+    "fleet:checks-red|e99695|Reconcile R12 sent this red head to fleet:needs-fix (first) or fleet:needs-human (a later head)"
     "fleet:auto-merged|0e8a16|Tier-0 fleet-automerge squash-merged this PR (class in its audit comment); permanent audit trail"
     "fleet:sweep-cooldown|bfdadc|cleanup --gh swept a claim it could not vouch was dead; dispatcher defers the PR ~30 min"
     "fleet:design-blocked|fbca04|Worker escalated for architectural input mid-task; architect should respond"
@@ -161,6 +162,7 @@ LABELS=(
     "human:needs-fix|d4c5f9|Human flagged a fix request; agent should address"
     "human:blocker|d4c5f9|Human flagged a blocker; do not merge"
     "human:re-review|5319e7|Human pushed changes; reviewer agent should re-review"
+    "human:baseline-raise|5319e7|Owner permits this PR to raise a registered ratchet baseline; agents never apply or remove"
     "human:hold|5319e7|Human hold: fleet-automerge never merges this PR; never removed by an agent"
     # NOTE: fleet:reviewing-<host>-<agent> is dynamic — it encodes host +
     # agent identity, and there's a combinatorial explosion of valid names

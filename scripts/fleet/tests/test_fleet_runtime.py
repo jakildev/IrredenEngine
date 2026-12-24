@@ -19,6 +19,27 @@ import fleet_runtime as runtime
 
 
 class Routing(unittest.TestCase):
+    def test_closed_codex_gate_moves_only_unfixed_choices(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "codex"}
+        self.assertEqual(runtime.choose_runtime("task", {}, "task:engine:1", env,
+                                               codex_gate="closed"), "codex")
+        balanced = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced"}
+        codex_target = next(
+            f"task:engine:{number}" for number in range(1, 100)
+            if runtime.choose_runtime("task", {}, f"task:engine:{number}", balanced) == "codex")
+        self.assertEqual(runtime.choose_runtime("task", {}, codex_target, balanced,
+                                               codex_gate="closed"), "claude")
+        self.assertEqual(runtime.choose_runtime("task", {}, codex_target, balanced,
+                                               claude_gate="closed", codex_gate="closed"),
+                         "codex")
+
+    def test_closed_codex_gate_keeps_cross_provider_review_fixed(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced",
+               "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        record = {"labels": ["fleet:author-claude"]}
+        self.assertEqual(runtime.choose_runtime("review", record, "review:engine:2", env,
+                                               codex_gate="closed"), "codex")
+
     def test_targetless_role_routing(self):
         cases = (
             ({}, "epic-steward", "opus", "opus", "xhigh", "open",
@@ -137,14 +158,14 @@ class Routing(unittest.TestCase):
         data = {"candidate_prs": [core, plain, bare]}
         self.assertEqual(first_pass(data, 902), ("codex", "opus", "gpt-5.6-sol", "medium"))
         self.assertEqual(first_pass(data, 903)[1:3], ("sonnet", "gpt-5.6-terra"))
-        self.assertEqual(first_pass(data, 904)[1], "sonnet", "no stamp keeps the lane's class")
-        # Claude side: a Codex-authored core PR upgrades only when the class
-        # has a model knob to name.
+        self.assertEqual(first_pass(data, 904)[1], "opus",
+                         "no stamp fails safe to opus class")
+        # Claude side: a Codex-authored core PR holds until the class has a
+        # model knob to name; it must never silently keep the Sonnet model.
         core_codex = {"number": 905, "labels": ["fleet:author-codex"], "review_class": "opus"}
         data = {"candidate_prs": [core_codex]}
-        self.assertEqual(first_pass(data, 905, "claude-sonnet-5")[1:3],
-                         ("sonnet", "claude-sonnet-5"),
-                         "no FLEET_MODEL_OPUS: stay at the lane's model")
+        with self.assertRaisesRegex(ValueError, "FLEET_MODEL_OPUS"):
+            first_pass(data, 905, "claude-sonnet-5")
         env = dict(self.env, FLEET_MODEL_OPUS="claude-opus-5[1m]")
         self.assertEqual(first_pass(data, 905, "claude-sonnet-5", env),
                          ("claude", "opus", "claude-opus-5[1m]", "high"))
@@ -339,8 +360,9 @@ class Routing(unittest.TestCase):
     def test_namespace_collision(self):
         data = {"candidate_prs": [{"number": 8, "repo": "engine"},
                                  {"number": 8, "repo": "game", "labels": ["fleet:author-codex"]}]}
+        env = dict(self.env, FLEET_MODEL_OPUS="claude-opus-5[1m]")
         self.assertEqual(runtime.route(data, "review:game:8", "sonnet-reviewer", "",
-                                       "sonnet", "high", self.env)[0], "claude")
+                                       "sonnet", "high", env)[0], "claude")
 
     def test_cooldown_does_not_use_token_usage_as_quota(self):
         with tempfile.TemporaryDirectory() as temp:

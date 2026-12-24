@@ -107,15 +107,15 @@ if args[:2] == ["issue", "view"]:
         sys.exit(0)
     n3 = args[2] if len(args) > 2 else ""
     bodies = {
-        "730": '{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
-        "731": '{"body":"**Model:** sonnet\\n**Blocked by:** #719","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
-        "732": '{"body":"**Model:** opus\\n**Blocked by:** #718","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
+        "730": '{"body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
+        "731": '{"body":"**Model:** sonnet\\n**Blocked by:** #719","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
+        "732": '{"body":"**Model:** opus\\n**Blocked by:** #718","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
         "733": '{"body":"**Blocked by:** #717","labels":[{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:blocked"}]}',
         "734": '{"body":"**Blocked by:** #719","labels":[{"name":"fleet:queued"},{"name":"fleet:opus"},{"name":"fleet:blocked"}]}',
-        "735": '{"body":"**Model:** opus\\n**Blocked by:** jakildev/irreden#777","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
-        "736": '{"body":"**Model:** opus\\n**Blocked by:** jakildev/irreden#778","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
-        "737": '{"body":"**Model:** opus\\nPart of epic #174 (Phase D). [opus] Blocked by: #719.","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
-        "738": '{"body":"**Model:** opus\\n**Blocked by:** https://github.com/jakildev/IrredenEngine/pull/202","labels":[{"name":"human:approved"}],"comments":[{"body":"## Plan: stub\\n\\nstep one"}]}',
+        "735": '{"body":"**Model:** opus\\n**Blocked by:** jakildev/irreden#777","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
+        "736": '{"body":"**Model:** opus\\n**Blocked by:** jakildev/irreden#778","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
+        "737": '{"body":"**Model:** opus\\nPart of epic #174 (Phase D). [opus] Blocked by: #719.","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
+        "738": '{"body":"**Model:** opus\\n**Blocked by:** https://github.com/jakildev/IrredenEngine/pull/202","labels":[{"name":"human:approved"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan: stub\\n\\nstep one"}]}',
     }
     print(bodies.get(n3, '{"body":"","labels":[]}'))
     sys.exit(0)

@@ -31,11 +31,17 @@ IR_RUN="$SCRIPT_DIR/../../engine/tools/bin/ir-run"
 export FLEET_UNATTENDED=1
 
 if [[ -x "$IR_RUN" ]]; then
+    if [[ -n "${FLEET_PERF_WITNESS_FILE:-}" ]]; then
+        exec python3 "$SCRIPT_DIR/fleet_perf_witness.py" -- "$IR_RUN" "$@"
+    fi
     exec "$IR_RUN" "$@"
 fi
 
 # Fall back to PATH-resolved ir-run (~/bin/ir-run after install.sh).
 if command -v ir-run >/dev/null 2>&1; then
+    if [[ -n "${FLEET_PERF_WITNESS_FILE:-}" ]]; then
+        exec python3 "$SCRIPT_DIR/fleet_perf_witness.py" -- ir-run "$@"
+    fi
     exec ir-run "$@"
 fi
 

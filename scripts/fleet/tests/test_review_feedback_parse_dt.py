@@ -71,8 +71,7 @@ class TestParseDt(unittest.TestCase):
 
 
 class TestRecurrenceFires(unittest.TestCase):
-    """End-to-end: an applied fix with Z-suffixed applied_at must flip to
-    recurring when a fresh entry lands after it."""
+    """Digest identifies candidates but explicit assignments own transitions."""
 
     def _entry(self, ts):
         return Entry(ts=ts, role="opus-worker-1", headline="snag recurred")
@@ -91,8 +90,7 @@ class TestRecurrenceFires(unittest.TestCase):
             [cluster], rows, now)
         self.assertEqual(len(recurring), 1, "applied fix with fresh entry must recur")
         self.assertEqual(recurring[0]["row"]["id"], "fix-006")
-        self.assertTrue(any(m["op"] == "flip-to-recurring" and m["id"] == "fix-006"
-                            for m in mutations))
+        self.assertFalse(any(m["op"] == "flip-to-recurring" for m in mutations))
 
     def test_quiet_applied_with_z_stamp_auto_closes(self):
         # No cluster this run, applied long ago with a Z stamp -> must auto-close.
@@ -105,8 +103,7 @@ class TestRecurrenceFires(unittest.TestCase):
         now = datetime(2026, 6, 13, 12, 0, 0, tzinfo=timezone.utc)
         _rec, _still, closed, _fresh, _singles, mutations = cross_reference([], rows, now)
         self.assertEqual(len(closed), 1, "quiet applied fix must auto-close")
-        self.assertTrue(any(m["op"] == "flip-to-closed" and m["id"] == "fix-008"
-                            for m in mutations))
+        self.assertFalse(any(m["op"] == "flip-to-closed" for m in mutations))
 
 
 class TestGlHostStarvationSignature(unittest.TestCase):

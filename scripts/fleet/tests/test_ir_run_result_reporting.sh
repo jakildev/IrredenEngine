@@ -79,6 +79,7 @@ make_exe sleeper 'sleep 30'
 # exec so the watchdog's kill lands on the sleep itself, not a parent shell.
 make_exe hang 'exec sleep 30'
 make_exe short-run 'sleep 1; exit 0'
+make_exe ran-marker 'touch "$IR_STUB_DIR/ran-marker.ran"'
 make_exe breach-hold 'touch "$IR_BREACH_STARTED"; while [[ ! -f "$IR_BREACH_RELEASE" ]]; do sleep .02; done'
 # The status both Windows bashes report for a hang-closed process.
 make_exe exit127 'exit 127'
@@ -157,6 +158,20 @@ assert_eq "$RC" "0" "clean exit propagates rc 0"
 assert_contains "$OUT" "RESULT=CLEAN exe=clean-exit exit=0" "CLEAN verdict line"
 assert_contains "$OUT" "ir-run: run clock started" \
     "a no-acquire launch emits the run-clock marker"
+
+SLOW_SHIM="$FAKE_BUILD/slow-shim.sh"
+printf '[[ "$0" == ir-run-launch ]] && sleep 1.5\n' > "$SLOW_SHIM"
+echo "unlocked slow launch with the host-closed check:"
+export BASH_ENV="$SLOW_SHIM"
+run_ir --timeout 10 clean-exit
+unset BASH_ENV
+assert_eq "$RC" "0" "slow unlocked launch propagates rc 0"
+assert_contains "$OUT" "RESULT=CLEAN exe=clean-exit exit=0" \
+    "slow unlocked launch reports CLEAN"
+assert_absent "$OUT" "queued on the" \
+    "slow unlocked launch does not report lock contention"
+assert_absent "$OUT" "unbound variable" \
+    "slow unlocked launch does not read an unset lock bound"
 
 echo "guarded benchmark result:"
 run_ir clean-exit --auto-profile 1
@@ -378,6 +393,23 @@ assert_contains "$OUT" "timeout waiting for lock lock (gpu, 1s)" \
 assert_contains "$OUT" "RESULT=LOCK-FAILED exe=short-run" \
     "LOCK-FAILED verdict, not a watchdog verdict"
 assert_absent "$OUT" "ALIVE-TIMEOUT" "lock failure is not reported as ALIVE-TIMEOUT"
+
+echo "a self-terminating run that never gets its lock reports LOCK-FAILED:"
+rm -f "$FAKE_BUILD/ran-marker.ran"
+hold_gpu_lock 8
+OUT="$(IR_QUEUE_TIMEOUT=1 "$IR_RUN" --build-dir "$FAKE_BUILD" \
+    ran-marker --auto-screenshot 1 2>&1)"
+RC=$?
+release_holder
+assert_eq "$RC" "1" "no-timeout run whose lock is never granted exits 1"
+assert_contains "$OUT" "RESULT=LOCK-FAILED exe=ran-marker" \
+    "no-timeout lock failure reports LOCK-FAILED"
+assert_absent "$OUT" "RESULT=CRASH" "no-timeout lock failure is not reported as a crash"
+if [[ -e "$FAKE_BUILD/ran-marker.ran" ]]; then
+    bad "the exe never ran when its lock was not granted"
+else
+    ok "the exe never ran when its lock was not granted"
+fi
 
 echo "a quiet-window park does not consume the lock wait's bound:"
 sleep 30 &

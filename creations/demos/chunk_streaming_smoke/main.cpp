@@ -19,6 +19,7 @@
 // COMPONENTS
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/voxel/voxel_pool_api.hpp>
 
 // SYSTEMS
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -31,7 +32,9 @@
 // COMMAND SUITES
 #include <irreden/common/command_suite_capture.hpp>
 
+#include <cstdint>
 #include <list>
+#include <stdexcept>
 
 namespace {
 
@@ -49,6 +52,7 @@ void initSystems();
 void initCommands();
 void initEntities();
 void runChunkSmokeTest();
+void runVoxelPoolCompatSmokeTest();
 
 int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: chunk_streaming_smoke");
@@ -59,6 +63,7 @@ int main(int argc, char **argv) {
     // Run smoke test before initEntities so the 32768-voxel allocation is
     // returned to the pool before the visual cube claims its own slice.
     runChunkSmokeTest();
+    runVoxelPoolCompatSmokeTest();
     initEntities();
     IREngine::gameLoop();
     return g_smokeFailCount > 0 ? 1 : 0;
@@ -101,10 +106,10 @@ void runChunkSmokeTest() {
     IRWorld::ChunkResidencyManager::Config cfg{};
     cfg.voxelsPerChunk_ = kVolumeSize;
     cfg.poolAllocator_ = [](unsigned int size) -> IRRender::VoxelPoolAllocation {
-        return IRRender::allocateVoxels(size, "main");
+        return IRPrefab::VoxelPool::allocate(size, "main");
     };
     cfg.poolDeallocator_ = [](const IRRender::VoxelPoolAllocation &alloc) {
-        IRRender::deallocateVoxels(alloc.startIndex_, alloc.voxels_.size(), "main");
+        IRPrefab::VoxelPool::deallocate(alloc.startIndex_, alloc.voxels_.size(), "main");
     };
     cfg.persistence_ = &persistence;
 
@@ -194,6 +199,154 @@ void runChunkSmokeTest() {
     } else {
         IR_LOG_ERROR("[chunk_smoke] {} smoke test(s) FAILED", g_smokeFailCount);
     }
+}
+
+namespace {
+
+void checkSmoke(bool ok, const char *what) {
+    if (ok) {
+        IR_LOG_INFO("[chunk_smoke] PASS: {}", what);
+    } else {
+        IR_LOG_ERROR("[chunk_smoke] FAIL: {}", what);
+        ++g_smokeFailCount;
+    }
+}
+
+IRComponents::C_VoxelPool *namedPool(const std::string &canvasName) {
+    if (!IRRender::hasCanvas(canvasName)) {
+        return nullptr;
+    }
+    auto poolOpt =
+        IREntity::getComponentOptional<IRComponents::C_VoxelPool>(IRRender::getCanvas(canvasName));
+    return poolOpt.has_value() ? poolOpt.value() : nullptr;
+}
+
+bool activeBit(const IRComponents::C_VoxelPool &pool, std::size_t index) {
+    const std::uint32_t word = pool.getActiveMask()[index / IRComponents::kVoxelActiveMaskBits];
+    return ((word >> (index % IRComponents::kVoxelActiveMaskBits)) & 1u) != 0;
+}
+
+std::size_t countActive(const IRComponents::C_VoxelPool &pool, std::size_t start, std::size_t n) {
+    std::size_t active = 0;
+    for (std::size_t i = start; i < start + n; ++i) {
+        active += activeBit(pool, i) ? 1 : 0;
+    }
+    return active;
+}
+
+// The pool ops through one API surface, so the members and the free functions
+// run the same checks.
+struct PoolOps {
+    IRRender::VoxelPoolAllocation (*allocate_)(unsigned int, std::string);
+    void (*deallocate_)(size_t, size_t, std::string);
+    void (*markRangeActive_)(size_t, size_t, std::string);
+    void (*markRangeInactive_)(size_t, size_t, std::string);
+    void (*markVoxelActive_)(size_t, bool, std::string);
+    void (*resyncRangeFromColors_)(size_t, size_t, std::string);
+};
+
+void checkPoolOps(const PoolOps &ops, const std::string &canvasName, const char *surface) {
+    constexpr unsigned int kSpan = 8;
+    IR_LOG_INFO("[chunk_smoke] voxel-pool ops through {}", surface);
+    auto *pool = namedPool(canvasName);
+    if (pool == nullptr) {
+        checkSmoke(false, "pool ops: canvas owns a pool");
+        return;
+    }
+
+    IRRender::VoxelPoolAllocation alloc = ops.allocate_(kSpan, canvasName);
+    checkSmoke(alloc.voxels_.size() == kSpan, "allocate returns the requested span");
+    const std::size_t start = alloc.startIndex_;
+
+    ops.markRangeActive_(start, kSpan, canvasName);
+    checkSmoke(countActive(*pool, start, kSpan) == kSpan, "markRangeActive sets every bit");
+
+    ops.markRangeInactive_(start, kSpan, canvasName);
+    checkSmoke(countActive(*pool, start, kSpan) == 0, "markRangeInactive clears every bit");
+
+    ops.markVoxelActive_(start + 3, true, canvasName);
+    checkSmoke(
+        activeBit(*pool, start + 3) && countActive(*pool, start, kSpan) == 1,
+        "markVoxelActive sets one bit by pool index"
+    );
+
+    for (std::size_t i = 0; i < kSpan; ++i) {
+        alloc.voxels_[i].color_ =
+            IRMath::Color{10, 20, 30, i == 5 ? std::uint8_t{255} : std::uint8_t{0}};
+    }
+    ops.resyncRangeFromColors_(start, kSpan, canvasName);
+    checkSmoke(
+        activeBit(*pool, start + 5) && countActive(*pool, start, kSpan) == 1,
+        "resyncRangeFromColors follows voxel alpha"
+    );
+
+    ops.deallocate_(start, kSpan, canvasName);
+    checkSmoke(countActive(*pool, start, kSpan) == 0, "deallocate clears the span's bits");
+    IRRender::VoxelPoolAllocation reused = ops.allocate_(kSpan, canvasName);
+    checkSmoke(reused.startIndex_ == start, "deallocate returns the span for reuse");
+    ops.deallocate_(reused.startIndex_, kSpan, canvasName);
+}
+
+template <typename Fn> bool throwsRuntimeError(Fn &&fn) {
+    try {
+        fn();
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+// The voxel-pool names kept through the module-layering deprecation window:
+// the six `RenderManager` members, the six `IRRender::` functions forwarding
+// to them, and the constructor and `createCanvas` building pool canvases in
+// engine/world. Each must behave as the `IRPrefab::VoxelPool` function it
+// forwards to, asserts included.
+void runVoxelPoolCompatSmokeTest() {
+    checkSmoke(namedPool("main") != nullptr, "the constructor's main canvas owns a pool");
+
+    const std::string kCanvas = "chunk_smoke_pool";
+    IRRender::createCanvas(kCanvas, IRMath::ivec3{4, 4, 4}, IRMath::ivec2{16, 16});
+    checkSmoke(namedPool(kCanvas) != nullptr, "createCanvas builds a canvas that owns a pool");
+
+    checkPoolOps(
+        PoolOps{
+            [](unsigned int size, std::string name) {
+                return IRPrefab::VoxelPool::allocate(size, name);
+            },
+            [](size_t start, size_t size, std::string name) {
+                IRPrefab::VoxelPool::deallocate(start, size, name);
+            },
+            [](size_t start, size_t count, std::string name) {
+                IRPrefab::VoxelPool::markRangeActive(start, count, name);
+            },
+            [](size_t start, size_t count, std::string name) {
+                IRPrefab::VoxelPool::markRangeInactive(start, count, name);
+            },
+            [](size_t index, bool active, std::string name) {
+                IRPrefab::VoxelPool::markVoxelActive(0, index, active, name);
+            },
+            [](size_t start, size_t count, std::string name) {
+                IRPrefab::VoxelPool::resyncRangeFromColors(start, count, name);
+            },
+        },
+        kCanvas,
+        "the voxel-pool API"
+    );
+
+#ifndef IR_RELEASE
+    const std::string kUnknown = "chunk_smoke_no_such_canvas";
+    checkSmoke(
+        throwsRuntimeError([&] { IRPrefab::VoxelPool::allocate(1, kUnknown); }),
+        "allocate asserts on an unknown canvas"
+    );
+    checkSmoke(!IRRender::hasCanvas(kUnknown), "allocate does not insert an unknown canvas name");
+    checkSmoke(
+        throwsRuntimeError([] { IRPrefab::VoxelPool::allocate(1, "gui"); }),
+        "allocate asserts on a canvas with no pool"
+    );
+#endif
 }
 
 void initEntities() {

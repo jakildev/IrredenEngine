@@ -2,11 +2,12 @@
 #include <voxel_editor/palette_panel.hpp>
 
 #include <gtest/gtest.h>
+
+#include "common/scoped_temp_dir.hpp"
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/utility/file_utils.hpp>
 #include <irreden/render/components/component_voxel.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -117,23 +118,12 @@ TEST(VoxelEditorPalette, CapacityIsBoundedAndFullPaletteRemainsUsable) {
 
 class VoxelEditorPaletteFile : public testing::Test {
   protected:
-    void SetUp() override {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        m_directory =
-            std::filesystem::temp_directory_path() / ("ir_palette_" + std::to_string(stamp));
-        ASSERT_TRUE(std::filesystem::create_directory(m_directory));
-    }
-
-    void TearDown() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_directory, error);
-    }
-
     static std::string read(const std::filesystem::path &path) {
         return IRUtility::readFile(path).value_or(std::string{});
     }
 
-    std::filesystem::path m_directory;
+    IRTest::ScopedTempDir m_tempDir{"palette"};
+    const std::filesystem::path &m_directory = m_tempDir.path();
 };
 
 TEST_F(VoxelEditorPaletteFile, GplRoundTripKeepsColorsNamesAndSafelyReplacesExistingFile) {

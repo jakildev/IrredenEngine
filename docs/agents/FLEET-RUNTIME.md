@@ -6,6 +6,9 @@ here. The architect (`role-opus-architect.md`) is interactive and skips
 the loop ceremonies (heartbeat, reservation check, per-iteration
 shutdown) but shares the cache read and the feedback file.
 
+The target-less `feedback-review` batch role follows the same ceremonies; its
+host-local weekly pass is defined in [feedback-review-protocol.md](feedback-review-protocol.md).
+
 ---
 
 ## The dispatch target — one item per launch
@@ -53,6 +56,12 @@ task/stack has an open PR), `noop` when a released claim left only claim-label
 churn on the target, `declined` for the explicit record above, `abandoned` for
 a standing claim with no record, and `unknown` when the timeline cannot be
 read. Noop, declined, and abandoned exits count as empty for lane backoff.
+
+A provider usage-wall death is folded before those target verdicts for both
+Claude and Codex. It returns the dispatch grant and leaves lane backoff and
+handoff state untouched. An idle launch releases its claim; a launch with
+in-flight work keeps its claim and resumable session until that provider's
+gate reopens.
 
 | kind | the dispatcher ran | you release with |
 |---|---|---|

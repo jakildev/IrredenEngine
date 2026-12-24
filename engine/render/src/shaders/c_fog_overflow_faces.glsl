@@ -7,39 +7,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define IR_FOG_LOS_BINDING 4
 #include "ir_fog_common.glsl"
 
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    vec2 frameCanvasOffset;
-    ivec2 _trixelCanvasOffsetZ1;
-    ivec2 voxelRenderOptions;
-    ivec2 _voxelDispatchGrid;
-    int _voxelCount;
-    int _perAxisRoute;
-    ivec2 canvasSizePixels;
-    ivec2 _cullIsoMin;
-    ivec2 _cullIsoMax;
-    float _visualYaw;
-    float _rasterYaw;
-    float _residualYaw;
-    float _isDetachedCanvas;
-    vec4 _faceDeform[3];
-    ivec4 visibleFaceIds;
-    vec4 _voxelDepthAxis;
-    vec4 _detachedWorldReceive;
-    ivec4 _visibleIsoBounds;
-    int _resolveMode;
-    int _occlusionCullMipCount;
-    int _feederSubCap;
-    int _feederPassTailBase;
-    ivec4 overflowScratchLayout;
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    ivec4 _overflowSortStepPadding;
-    vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    ivec4 perAxisStoreFrame;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(std430, binding = 8) buffer OverflowFogScratch {
     uint overflowScratch[];

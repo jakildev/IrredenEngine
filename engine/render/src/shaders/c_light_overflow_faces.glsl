@@ -34,45 +34,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #include "ir_surface_material.glsl"
 
 #include "ir_lighting_frame_data.glsl"
-
-// Prefix of FrameDataVoxelToCanvas (binding 7) through perAxisStoreFrame_
-// (offset 256). Only the fields this pass reads are named; every other field is
-// padded so the std140 offsets stay in lockstep with the C++ struct and the
-// c_lighting_to_trixel.glsl declaration this mirrors.
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    vec2  frameCanvasOffset;
-    ivec2 _trixelCanvasOffsetZ1;
-    ivec2 voxelRenderOptions;
-    ivec2 _voxelDispatchGrid;
-    int   _voxelCount;
-    int   perAxisRoute;
-    ivec2 canvasSizePixels;
-    ivec2 _cullIsoMin;
-    ivec2 _cullIsoMax;
-    float _visualYaw;
-    float _rasterYaw;
-    float _residualYaw;
-    float _isDetachedCanvas;
-    vec4  _faceDeformPadding[3];
-    ivec4 visibleFaceIds;
-    vec4  _voxelDepthAxisUnused;
-    vec4  _detachedWorldReceive;
-    ivec4 _visibleIsoBounds;
-    int   _resolveMode;
-    int   _occlusionCullMipCount;
-    int   _feederSubCap;
-    int   _feederPassTailBase;
-    ivec4 overflowScratchLayout;   // .x reserved, .y ctrl base, .z entry base, .w cap
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    ivec4 _overflowSortStepPadding;
-    vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into, .w = overflow AO-only dispatch. FrameDataVoxelToCanvas::
-    // perAxisStoreFrame_ (offset 256).
-    ivec4 perAxisStoreFrame;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(std140, binding = 23) uniform LightVolumeParams {
     int   _gridSize;

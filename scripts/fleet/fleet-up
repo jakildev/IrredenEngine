@@ -341,12 +341,25 @@ export FLEET_CONCURRENCY_WORKER
 export FLEET_CONCURRENCY_OPUS_WORKER FLEET_CONCURRENCY_SONNET_AUTHOR  # deprecated
 export FLEET_CONCURRENCY_SONNET_REVIEWER FLEET_CONCURRENCY_OPUS_REVIEWER
 export FLEET_CONCURRENCY_MERGER
+for _feedback_knob in FLEET_FEEDBACK_REVIEW FLEET_FEEDBACK_REVIEW_DAYS \
+    FLEET_FEEDBACK_REVIEW_MIN_ENTRIES FLEET_FEEDBACK_REVIEW_MAX_ISSUES \
+    FLEET_FEEDBACK_REVIEW_MAX_SLICES FLEET_FEEDBACK_REVIEW_SLICE_BYTES \
+    FLEET_CONCURRENCY_FEEDBACK_REVIEW FLEET_MODEL_FEEDBACK_REVIEW \
+    FLEET_EFFORT_FEEDBACK_REVIEW; do
+    [[ -v "$_feedback_knob" ]] && export "$_feedback_knob"
+done
+unset _feedback_knob
 # Per-run launch knobs ir-run reads in every pane (fleet-up.conf.sample
 # documents both). Sourced from the conf above; exported here so a pane's
 # `fleet-run` sees them without the operator also wiring them into shell
 # init. Unset knobs stay unset (ir-run then applies its own defaults).
 if [[ -n "${FLEET_RUN_DEFAULT_TIMEOUT:-}" ]]; then export FLEET_RUN_DEFAULT_TIMEOUT; fi
 if [[ -n "${FLEET_WINDOW_MODE:-}" ]]; then export FLEET_WINDOW_MODE; fi
+if [[ -n "${FLEET_CAPTURE_IDLE_SECONDS:-}" ]]; then export FLEET_CAPTURE_IDLE_SECONDS; fi
+if [[ -n "${FLEET_CAPTURE_WINDOW:-}" ]]; then export FLEET_CAPTURE_WINDOW; fi
+if [[ -n "${FLEET_CAPTURE_OVERDUE_SECONDS:-}" ]]; then
+    export FLEET_CAPTURE_OVERDUE_SECONDS
+fi
 # Every launch from a pane is unattended, so a direct ir-run there (perf
 # scripts, a Codex runtime) keeps demos off the screen exactly as fleet-run
 # does; a human's own shell never carries the marker.
@@ -1215,7 +1228,22 @@ unset _p
 # ----------------------------------------------------------------------
 # Step 3: write per-worktree .claude/settings.local.json
 # ----------------------------------------------------------------------
-#
+
+# worktree_tool_shell — print the shell a pane's Bash tool should run under, or
+# nothing to leave the harness's own choice. The harness otherwise runs the host
+# user's login shell; under zsh, unquoted variables do not split and "$V:h" is a
+# history modifier, so bash-shaped commands misread without an error. Native
+# Windows already uses Git Bash, and macOS's system bash 3.2 lacks what the
+# fleet's commands assume.
+worktree_tool_shell() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    esac
+    if (( BASH_VERSINFO[0] >= 4 )) && [[ "$BASH" == /* && -x "$BASH" ]]; then
+        printf '%s\n' "$BASH"
+    fi
+}
+
 # Worktrees are treated as separate projects by Claude Code. Without
 # additionalDirectories, any access to the main clone (build/, test/,
 # engine/) triggers a path-scope prompt that blocks unattended operation.
@@ -1243,13 +1271,15 @@ write_worktree_settings() {
     # prone session cwd). argv[4] = $ENGINE — the guard hook lives under the engine
     # clone's scripts/fleet, which game-side worktrees (repo_root=$GAME) can't reach
     # via repo_root; the engine root is the stable source for the hook path.
-    python3 - "$settings_file" "$repo_root" "$wt" "$ENGINE" <<'PYEOF'
+    # argv[5] = the shell for the pane's Bash tool, empty for the harness default.
+    python3 - "$settings_file" "$repo_root" "$wt" "$ENGINE" "$(worktree_tool_shell)" <<'PYEOF'
 import json, sys, os
 
 settings_file = sys.argv[1]
 repo_root     = sys.argv[2]
 worktree      = sys.argv[3]
 engine_root   = sys.argv[4]
+tool_shell    = sys.argv[5]
 
 baseline = [
     "Edit(*)",
@@ -1325,6 +1355,9 @@ baseline = [
     "Bash(fleet-debug:*)",
     "Bash(fleet-edit:*)",
     "Bash(fleet-feedback:*)",
+    # The LuaJIT resolver for headless Lua validators on a host with no
+    # `luajit` on PATH.
+    "Bash(fleet-luajit:*)",
     # Read-only env introspection: role docs print startup context from
     # FLEET_* vars, but a `$VAR` expansion inside any command can never
     # prefix-match an allowlist rule, so on sandbox-less hosts the idiom
@@ -1486,9 +1519,13 @@ for event, groups in existing_hooks.items():
 # env: the authoritative worktree-identity signal for the edit guard and every
 # Bash call in sessions launched from this worktree. Hand-added env entries
 # survive regeneration (same contract as allow/hooks); fleet wins only on
-# its own key.
+# its own keys. CLAUDE_CODE_SHELL is the harness's setting for the Bash tool's
+# shell alone; SHELL would reach every child program too.
 env_out = dict(existing_env)
 env_out["FLEET_ASSIGNED_WORKTREE"] = worktree
+env_out.pop("CLAUDE_CODE_SHELL", None)
+if tool_shell:
+    env_out["CLAUDE_CODE_SHELL"] = tool_shell
 
 out = {
     "permissions": {
@@ -1927,6 +1964,9 @@ def epic_steward_actionable(p):
 def design_answerer_actionable(p):
     return bool(p.get("triggers"))
 
+def feedback_review_actionable(p):
+    return bool(p.get("triggers"))
+
 # Host profile: the dispatcher serves only FLEET_DISPATCH_ROLES when it is
 # set, so a bootstrap trigger for any other role would sit unread forever.
 served = os.environ.get("FLEET_DISPATCH_ROLES", "").replace(",", " ").split()
@@ -1939,6 +1979,7 @@ for role, predicate in [
     ("smoke-worker", smoke_worker_actionable),
     ("epic-steward", epic_steward_actionable),
     ("design-answerer", design_answerer_actionable),
+    ("feedback-review", feedback_review_actionable),
 ]:
     if served and role not in served:
         continue
@@ -1975,7 +2016,7 @@ seed_sidecar_resume_triggers() {
         [[ -f "$sc" ]] || continue
         sc_role=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("role",""))' "$sc" 2>/dev/null | tr -d '\r' || true)
         case "$sc_role" in
-            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer)
+            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review)
                 mkdir -p "$trig_dir"
                 touch "$trig_dir/$sc_role"
                 echo "fleet-up: bootstrap-triggered $sc_role (session sidecar $(basename "$sc") pending resume)"
@@ -2043,6 +2084,34 @@ else
     nohup env ${_dispatcher_env[@]+"${_dispatcher_env[@]}"} "$dispatcher_cmd" >>"$dispatcher_log" 2>&1 &
     disown
     echo "fleet-up: launched fleet-dispatcher (pid $!, log $dispatcher_log)"
+fi
+
+# The macOS capture lane is a no-model daemon. Its own idle/window gates keep
+# it dormant until an authorized request can run.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    perf_capture_cmd=""
+    if command -v fleet-perf-capture >/dev/null 2>&1; then
+        perf_capture_cmd="fleet-perf-capture"
+    elif [[ -x "$ENGINE/scripts/fleet/fleet-perf-capture" ]]; then
+        perf_capture_cmd="$ENGINE/scripts/fleet/fleet-perf-capture"
+    fi
+    if [[ -n "$perf_capture_cmd" ]]; then
+        perf_capture_pid_file="$HOME/.fleet/state/perf-capture.pid"
+        if [[ -f "$perf_capture_pid_file" ]]; then
+            old_pid=$(cat "$perf_capture_pid_file" 2>/dev/null || true)
+            if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+                kill -TERM "$old_pid" 2>/dev/null || true
+                sleep 1
+            fi
+        fi
+        perf_capture_log="$HOME/.fleet/logs/perf-capture.log"
+        nohup env FLEET_GH_ACTOR=perf-capture \
+            ${_gh_daemon_env[@]+"${_gh_daemon_env[@]}"} \
+            "$perf_capture_cmd" >>"$perf_capture_log" 2>&1 &
+        printf '%s\n' "$!" >"$perf_capture_pid_file"
+        disown
+        echo "fleet-up: launched fleet-perf-capture (pid $!, log $perf_capture_log)"
+    fi
 fi
 
 # ----------------------------------------------------------------------

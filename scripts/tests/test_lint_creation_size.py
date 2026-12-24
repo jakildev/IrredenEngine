@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -153,6 +154,44 @@ class CreationSizeTest(unittest.TestCase):
                     1,
                 )
 
+    def tight_against(self, base_lines, recorded=None):
+        """The one-file tree graded under a tight base that held `base_lines`."""
+        rel, root = "creations/demos/tight/main.cpp", "creations/demos/tight"
+        files = {} if recorded is None else {rel: recorded}
+        directories = {} if recorded is None else {root: recorded}
+        self.seed(files, directories)
+        counts = lint.scan_tree()
+        baseline = lint.load_baseline()
+        current = lint.budgets(counts, baseline)
+        base = {"files": {rel: base_lines}, "directories": {root: base_lines}}
+        output = io.StringIO()
+        with patch.object(lint, "scan_ref", return_value=(base, current, baseline)), patch.dict(
+            os.environ, {"RATCHET_TIGHT_BASE": "1", "RATCHET_ALLOW_BASELINE_RAISE": "0"}
+        ), redirect_stdout(output):
+            result = lint.report_against("base", counts, current, baseline)
+        return result, output.getvalue()
+
+    def test_tight_base_lets_a_file_grow_up_to_the_cap(self):
+        rel = "creations/demos/tight/main.cpp"
+        self.add(rel, 1000)
+        self.assertEqual(self.tight_against(36)[0], 0)
+        (self.root / rel).write_text("x\n" * 1001)
+        result, output = self.tight_against(36)
+        self.assertEqual(result, 1)
+        self.assertIn("main.cpp: 1001 lines, budget 1000 (+1)", output)
+
+    def test_tight_base_refuses_a_climb_back_to_the_recorded_entry(self):
+        rel = "creations/demos/tight/main.cpp"
+        self.add(rel, 1400)
+        result, output = self.tight_against(1100, recorded=1400)
+        self.assertEqual(result, 1)
+        self.assertIn("::error", output)
+        self.assertIn("main.cpp: 1400 lines, budget 1100 (+300)", output)
+        (self.root / rel).write_text("x\n" * 1110)
+        result, output = self.tight_against(1100, recorded=1400)
+        self.assertEqual(result, 0)
+        self.assertIn("::warning", output)
+
     def test_directory_total_raise_fails(self):
         root = "creations/demos/large"
         large = f"{root}/main.cpp"
@@ -291,13 +330,21 @@ class CreationSizeTest(unittest.TestCase):
         self.assertEqual(counts["flags"], {self.ROOT: 2})
         self.assertEqual(counts["flag_names"], {self.ROOT: ["--a", "--b"]})
 
-    def test_stale_flags_entry_fails(self):
+    def test_stale_flags_entry_passes_with_notice(self):
         self.add(f"{self.ROOT}/main.cpp", 5)
         self.seed(flags={self.ROOT: 1, "creations/demos/gone": 3})
-        result, _, errors = self.run_main()
+        result, output, errors = self.run_main()
+        self.assertEqual(result, 0, output + errors)
+        self.assertIn("notice: baseline flags entry creations/demos/gone is stale", output)
+
+    def test_stale_flags_entry_does_not_hide_a_regression(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("old", "new"))
+        self.seed(flags={self.ROOT: 1, "creations/demos/gone": 3})
+        result, output, errors = self.run_main()
         self.assertEqual(result, 1)
-        self.assertIn("creations/demos/gone", errors)
-        self.assertIn("no tracked source", errors)
+        self.assertIn("notice: baseline flags entry creations/demos/gone is stale", output)
+        self.assertIn(f"creation {self.ROOT}: 2 argument declaration(s), budget 1", output)
+        self.assertIn("ratchet failed", errors)
 
     def test_declaration_moved_to_sibling_keeps_count(self):
         main = f"{self.ROOT}/main.cpp"
@@ -356,6 +403,59 @@ class CreationSizeTest(unittest.TestCase):
         data = json.loads(self.baseline.read_text())
         self.assertEqual(data["flags"], {root: 1})
         self.assertEqual(data["files"], {rel: 1101})
+
+    def test_at_wall_update_keeps_in_band_entries_and_lowers_others(self):
+        counts = {
+            "files": {
+                "creations/demos/held/main.cpp": 1005,
+                "creations/demos/lowered/main.cpp": 1050,
+            },
+            "directories": {
+                "creations/demos/held": 1005,
+                "creations/demos/lowered": 1050,
+            },
+            "flags": {},
+        }
+        prior = {
+            "files": {
+                "creations/demos/held/main.cpp": 1000,
+                "creations/demos/lowered/main.cpp": 1100,
+            },
+            "directories": {
+                "creations/demos/held": 1000,
+                "creations/demos/lowered": 1100,
+            },
+            "flags": {},
+        }
+        self.baseline.write_text(json.dumps(prior))
+        self.assertEqual(lint.write_baseline(counts, prior, at_wall=True), 0)
+        updated = json.loads(self.baseline.read_text())
+        self.assertEqual(updated["files"]["creations/demos/held/main.cpp"], 1000)
+        self.assertEqual(updated["directories"]["creations/demos/held"], 1000)
+        self.assertEqual(updated["files"]["creations/demos/lowered/main.cpp"], 1050)
+
+    def test_owner_label_allows_flag_raise_against_base(self):
+        self.add_text(f"{self.ROOT}/main.cpp", self.declare("a", "b"))
+        self.seed(flags={self.ROOT: 2})
+        counts = lint.scan_tree()
+        baseline = lint.load_baseline()
+        current = lint.budgets(counts, baseline)
+        base_counts = {
+            "files": counts["files"],
+            "directories": counts["directories"],
+            "flags": {self.ROOT: 1},
+            "flag_names": {self.ROOT: ["--a"]},
+        }
+        with patch.object(
+            lint,
+            "scan_ref",
+            return_value=(
+                base_counts,
+                current,
+                {"files": {}, "directories": {}, "flags": {self.ROOT: 1}},
+            ),
+        ), patch.dict(os.environ, {"RATCHET_ALLOW_BASELINE_RAISE": "1"}):
+            self.assertEqual(lint.report_against("base", counts, current, baseline), 0)
 
     def test_against_prints_flag_baseline_raise(self):
         self.add_text(f"{self.ROOT}/main.cpp", self.declare("a", "b"))

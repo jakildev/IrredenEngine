@@ -561,7 +561,7 @@ class IngestRetractPath(unittest.TestCase):
         self.assertIn({"repo": "engine", "issue": 811, "op": "retract"}, items)
 
 
-def _open_pr(num, labels, checks, head="a" * 40, not_started=None):
+def _open_pr(num, labels, checks, head="a" * 40, not_started=None, **fields):
     pr = {"number": num, "title": f"pr {num}", "headRefName": f"claude/{num}-x",
           "headRefOid": head, "baseRefName": "master", "labels": sorted(labels),
           "mergeable": "MERGEABLE", "isDraft": False, "author": "bot",
@@ -570,6 +570,7 @@ def _open_pr(num, labels, checks, head="a" * 40, not_started=None):
           "fleet_review_at": "", "verdict_event_at": "", "schema": 9}
     if not_started:
         pr["not_started"] = not_started
+    pr.update(fields)
     return pr
 
 
@@ -586,8 +587,8 @@ class ApprovedRedEdge(unittest.TestCase):
 
     def test_approved_red_head_is_an_item(self):
         items = project_queue_manager(_pr_state([_open_pr(7, ["fleet:approved"], "red")]))
-        self.assertIn({"kind": "approved_red", "repo": "engine", "pr": 7, "head": "a" * 40},
-                      items)
+        self.assertIn({"kind": "approved_red", "repo": "engine", "pr": 7, "head": "a" * 40,
+                       "waiting": "", "recheck": 0}, items)
 
     def test_each_end_of_the_red_flips_the_hash(self):
         red = _hash(_pr_state([_open_pr(7, ["fleet:approved"], "red")]))
@@ -600,6 +601,38 @@ class ApprovedRedEdge(unittest.TestCase):
                                                       not_started="spending limit")]))):
             with self.subTest(label=label):
                 self.assertNotEqual(red, _hash(state))
+
+    def test_a_waiting_head_becoming_decidable_flips_the_hash(self):
+        decidable = _hash(_pr_state([_open_pr(7, ["fleet:approved"], "red")]))
+        for label, pr in (
+                ("another check running",
+                 _open_pr(7, ["fleet:approved"], "red", checks_running=True)),
+                ("a claim held",
+                 _open_pr(7, ["fleet:approved", "fleet:amending-mac-pool-1"], "red")),
+                ("stacked on an open parent",
+                 _open_pr(7, ["fleet:approved"], "red", baseRefName="claude/parent")),
+                ("mergeability unknown",
+                 _open_pr(7, ["fleet:approved"], "red", mergeable="UNKNOWN"))):
+            with self.subTest(label=label):
+                self.assertNotEqual(_hash(_pr_state([pr])), decidable)
+
+    def test_only_a_decidable_head_is_rechecked_on_a_period(self):
+        def at(stamp, **fields):
+            state = _pr_state([_open_pr(7, ["fleet:approved"], "red", **fields)])
+            state["generated_at"] = stamp
+            return _hash(state)
+        first, same, later = ("2026-12-19T14:00:00Z", "2026-12-19T14:09:30Z",
+                              "2026-12-19T14:10:00Z")
+        self.assertEqual(at(first), at(same))
+        self.assertNotEqual(at(first), at(later))
+        self.assertEqual(at(first, checks_running=True), at(later, checks_running=True))
+
+    def test_the_period_alone_is_no_edge(self):
+        def at(stamp):
+            state = _pr_state([_open_pr(7, ["fleet:needs-fix"], "red")])
+            state["generated_at"] = stamp
+            return _hash(state)
+        self.assertEqual(at("2026-12-19T14:00:00Z"), at("2026-12-19T15:00:00Z"))
 
     def test_unapproved_or_green_is_no_item(self):
         state = _pr_state([_open_pr(7, ["fleet:needs-fix"], "red"),
@@ -640,8 +673,8 @@ class MasterRedEdge(unittest.TestCase):
 
 
 class TriggerHashesIgnoreChecksRed(unittest.TestCase):
-    """fleet:checks-red is information only: no role's trigger hash reads it,
-    so R12's own writes never wake a lane."""
+    """fleet:checks-red names no owner: no role's trigger hash reads it. The
+    verdict label R12 adds beside it is what wakes a lane."""
 
     def _states(self, checks):
         prs = [_open_pr(1, ["fleet:approved"], checks),

@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 _SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS))
@@ -159,6 +160,32 @@ class LitCanvasCountTest(unittest.TestCase):
                 "PIPELINE INPUT: A#1\n")
         self.assertEqual(_pv.lit_canvas_warning_count(text), 1)
         self.assertEqual(_pv.lit_canvas_warning_count(RECORDED), 0)
+
+
+class LaunchArgvTest(unittest.TestCase):
+    def test_build_dir_is_forwarded_only_when_selected(self):
+        worktree = Path("/tmp/worktree")
+        build_dir = worktree / "second-build"
+        for selected, expected in (
+            (None, []),
+            (build_dir, ["--build-dir", str(build_dir.resolve())]),
+        ):
+            with self.subTest(selected=selected), patch.object(
+                _pv.verify_common, "run_capture", return_value=(0, RECORDED)
+            ) as run:
+                _pv.run_target(
+                    fleet_run="fleet-run",
+                    target="IRPipelineDebug",
+                    config="interactive",
+                    timeout=1,
+                    demo_args=[],
+                    worktree=worktree,
+                    build_dir=selected,
+                )
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[1:3] if selected else [], expected)
+            if selected is None:
+                self.assertNotIn("--build-dir", cmd)
 
 
 class CompareCliTest(unittest.TestCase):

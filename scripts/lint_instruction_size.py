@@ -20,10 +20,8 @@ Class caps, in lines: `CLAUDE.md` 200; `SKILL.md` 500; `.claude/rules/` 200;
 baseline has its class cap as its budget; a file listed there has the recorded
 count. The baselines therefore name only files above their caps, and
 `--update-baseline` may lower an entry or drop one whose file has come back
-under its cap, never raise one. A deliberate raise is a hand edit of the JSON,
-so it shows in the PR diff where a reviewer weighs it. The baseline is regenerated only when
-the population or the caps change (`write_baseline(scan_tree()[0])` from a
-Python prompt), in the same PR.
+under its cap, never raise one. The master-side ratchet job owns reductions; a
+deliberate raise requires the repository owner's `human:baseline-raise` label.
 
 A line is what `splitlines` yields: an unterminated last line counts.
 
@@ -57,9 +55,10 @@ flat run at the wall `--against` enforces instead, so a tree every pull request
 was allowed to build is green; an excess inside the band is listed, not failed.
 
 `--against` also prints every budget the head raises above the ref's
-(`budget raised: file: A -> B`), so a hand edit of the JSON is read, not
-merely diffed.
+(`budget raised: file: A -> B`), so the owner-labelled exception remains
+visible.
 """
+
 import argparse
 import io
 import json
@@ -71,8 +70,7 @@ import ratchet_against
 
 REPO = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).resolve().with_name("lint_instruction_size_baseline.json")
-BYTE_BASELINE = Path(__file__).resolve().with_name(
-    "lint_instruction_size_bytes_baseline.json")
+BYTE_BASELINE = Path(__file__).resolve().with_name("lint_instruction_size_bytes_baseline.json")
 
 CLASS_CAPS = {
     "CLAUDE.md": 200,
@@ -89,8 +87,9 @@ CLAUDE_DIRS = ("rules", "agents", "commands")
 
 
 def tracked_files():
-    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, text=True, check=True
+    ).stdout
     return [p for p in out.split("\0") if p]
 
 
@@ -102,8 +101,11 @@ def instruction_class(rel, on_disk=True):
     `on_disk=False` is a path from a ref's tree, which has already dropped
     its symlinks."""
     p = Path(rel)
-    if p.suffix != ".md" or rel.startswith(SKIP_PREFIXES) or (
-            on_disk and (REPO / rel).is_symlink()):
+    if (
+        p.suffix != ".md"
+        or rel.startswith(SKIP_PREFIXES)
+        or (on_disk and (REPO / rel).is_symlink())
+    ):
         return None
     if p.name in ("CLAUDE.md", "SKILL.md"):
         return p.name
@@ -168,20 +170,28 @@ def scan_bytes():
 def scan_ref(ref):
     """`(counts, budgets)` for `ref`'s tree, each budget read from the
     baseline committed at `ref`."""
-    files = {rel: oid for rel, oid in ratchet_against.ref_files(REPO, ref).items()
-             if instruction_class(rel, on_disk=False) is not None}
+    files = {
+        rel: oid
+        for rel, oid in ratchet_against.ref_files(REPO, ref).items()
+        if instruction_class(rel, on_disk=False) is not None
+    }
     blobs = ratchet_against.read_blobs(REPO, files.values())
     text = ratchet_against.ref_text(REPO, ref, BASELINE.relative_to(REPO).as_posix())
     baseline = json.loads(text) if text is not None else {}
-    counts = {rel: sum(1 for _ in io.StringIO(ratchet_against.decode(blobs[oid])))
-              for rel, oid in files.items()}
+    counts = {
+        rel: sum(1 for _ in io.StringIO(ratchet_against.decode(blobs[oid])))
+        for rel, oid in files.items()
+    }
     return counts, {rel: baseline.get(rel, class_cap(rel)) for rel in counts}
 
 
 def scan_ref_bytes(ref):
     """`(counts, budgets)` for LF-normalized bytes in `ref`'s tree."""
-    files = {rel: oid for rel, oid in ratchet_against.ref_files(REPO, ref).items()
-             if instruction_class(rel, on_disk=False) is not None}
+    files = {
+        rel: oid
+        for rel, oid in ratchet_against.ref_files(REPO, ref).items()
+        if instruction_class(rel, on_disk=False) is not None
+    }
     blobs = ratchet_against.read_blobs(REPO, files.values())
     text = ratchet_against.ref_text(REPO, ref, BYTE_BASELINE.relative_to(REPO).as_posix())
     baseline = json.loads(text) if text is not None else {}
@@ -202,27 +212,47 @@ def write_baseline(counts, path=None, cap=class_cap):
     its cap needs no entry: the cap is its budget."""
     if path is None:
         path = BASELINE
-    path.write_text(json.dumps(dict(sorted(
-        (rel, n) for rel, n in counts.items() if n > cap(rel))), indent=1) + "\n")
+    path.write_text(
+        json.dumps(dict(sorted((rel, n) for rel, n in counts.items() if n > cap(rel))), indent=1)
+        + "\n"
+    )
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--update-baseline", action="store_true",
-                    help="lower recorded budgets to match the tree and drop files that are "
-                         "back under their class cap; never raises one")
-    ap.add_argument("--against", metavar="REF",
-                    help="split the offenders into those introduced relative to REF's tree "
-                         "and those inherited from it; exit 1 only on an introduced one")
-    ap.add_argument("--at-wall", action="store_true",
-                    help="grade the flat run at budget plus the warning band, the wall "
-                         "--against enforces, instead of at the budget")
-    ap.add_argument("--warn-band", metavar="LINES", type=int, default=WARN_BAND,
-                    help="with --against or --at-wall, an excess of at most LINES is a "
-                         "warning, not a failure (default %(default)s; 0 disables)")
-    ap.add_argument("--root", metavar="DIR", type=Path,
-                    help="measure the git tree at DIR, against the baselines under "
-                         "DIR/scripts/ (default: the checkout holding this script)")
+    ap.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="lower recorded budgets to match the tree and drop files that are "
+        "back under their class cap; never raises one",
+    )
+    ap.add_argument(
+        "--against",
+        metavar="REF",
+        help="split the offenders into those introduced relative to REF's tree "
+        "and those inherited from it; exit 1 only on an introduced one",
+    )
+    ap.add_argument(
+        "--at-wall",
+        action="store_true",
+        help="grade the flat run at budget plus the warning band, the wall "
+        "--against enforces, instead of at the budget",
+    )
+    ap.add_argument(
+        "--warn-band",
+        metavar="LINES",
+        type=int,
+        default=WARN_BAND,
+        help="with --against or --at-wall, an excess of at most LINES is a "
+        "warning, not a failure (default %(default)s; 0 disables)",
+    )
+    ap.add_argument(
+        "--root",
+        metavar="DIR",
+        type=Path,
+        help="measure the git tree at DIR, against the baselines under "
+        "DIR/scripts/ (default: the checkout holding this script)",
+    )
     args = ap.parse_args(argv)
     if args.root is not None:
         if not args.root.is_dir():
@@ -233,9 +263,10 @@ def main(argv):
         BYTE_BASELINE = REPO / "scripts" / BYTE_BASELINE.name
     if args.against and args.update_baseline:
         ap.error("--against does not combine with --update-baseline")
-    if args.at_wall and (args.against or args.update_baseline):
-        ap.error("--at-wall grades a flat run; it does not combine with --against "
-                 "or --update-baseline")
+    if args.at_wall and args.against:
+        ap.error(
+            "--at-wall grades a flat run; it does not combine with --against"
+        )
 
     counts, caps = scan_tree()
     byte_counts, byte_caps = scan_bytes()
@@ -246,8 +277,12 @@ def main(argv):
 
     if args.update_baseline:
         raised = []
-        merged = update_baseline(counts, budgets, raised, "lines")
-        byte_merged = update_baseline(byte_counts, byte_budgets, raised, "bytes")
+        line_band = args.warn_band if args.at_wall else 0
+        byte_band = BYTE_WARN_BAND if args.at_wall else 0
+        merged = update_baseline(counts, budgets, raised, "lines", line_band)
+        byte_merged = update_baseline(
+            byte_counts, byte_budgets, raised, "bytes", byte_band
+        )
         write_baseline(merged)
         write_baseline(byte_merged, BYTE_BASELINE, class_byte_cap)
         if raised:
@@ -257,36 +292,45 @@ def main(argv):
             return 1
         recorded = {rel: n for rel, n in merged.items() if n > caps[rel]}
         byte_recorded = {rel: n for rel, n in byte_merged.items() if n > byte_caps[rel]}
-        print(f"baseline updated: {len(recorded)} file(s) above their class cap carry a "
-              f"budget, {sum(recorded.values())} line(s) in all; {len(byte_recorded)} "
-              f"byte budget(s) recorded")
+        print(
+            f"baseline updated: {len(recorded)} file(s) above their class cap carry a "
+            f"budget, {sum(recorded.values())} line(s) in all; {len(byte_recorded)} "
+            f"byte budget(s) recorded"
+        )
         return 0
 
     if args.against:
         line_rc = report_against(args.against, counts, budgets, args.warn_band)
-        byte_rc = report_against(args.against, byte_counts, byte_budgets, BYTE_WARN_BAND,
-                                "bytes", scan_ref_bytes)
+        byte_rc = report_against(
+            args.against, byte_counts, byte_budgets, BYTE_WARN_BAND, "bytes", scan_ref_bytes,
+            class_byte_cap,
+        )
         if line_rc is not None or byte_rc is not None:
             if line_rc == 2 or byte_rc == 2:
                 return 2
             return 1 if line_rc == 1 or byte_rc == 1 else 0
 
     over = flat_offenders(counts, budgets, "lines", args.warn_band if args.at_wall else 0)
-    byte_over = flat_offenders(byte_counts, byte_budgets, "bytes",
-                               BYTE_WARN_BAND if args.at_wall else 0)
+    byte_over = flat_offenders(
+        byte_counts, byte_budgets, "bytes", BYTE_WARN_BAND if args.at_wall else 0
+    )
     if over or byte_over:
-        print(f"\n{len({*over, *byte_over})} instruction file(s) grew past its budget. "
-              "Trim the file — "
-              "point, don't dump (docs/agents/CLAUDE-BASELINE.md §\"What belongs in "
-              "agent-facing docs\") — or, for a deliberate raise, edit its entry in "
-              "scripts/lint_instruction_size_baseline.json by hand so the raise shows in "
-              "the PR diff; `--update-baseline` only lowers.", file=sys.stderr)
+        print(
+            f"\n{len({*over, *byte_over})} instruction file(s) grew past its budget. "
+            "Trim the file — "
+            "point, don't dump (docs/agents/CLAUDE-BASELINE.md §\"What belongs in "
+            'agent-facing docs"); a deliberate baseline raise requires the repository '
+            "owner's human:baseline-raise label.",
+            file=sys.stderr,
+        )
         return 1
     recorded = sum(1 for rel, n in counts.items() if n > caps[rel])
     byte_recorded = sum(1 for rel, n in byte_counts.items() if n > byte_caps[rel])
-    print(f"ok: {len(counts)} instruction file(s), {recorded} above the class cap under a "
-          f"recorded budget, {byte_recorded} above the byte cap under a recorded budget, "
-          f"none above its {'wall' if args.at_wall else 'budget'}")
+    print(
+        f"ok: {len(counts)} instruction file(s), {recorded} above the class cap under a "
+        f"recorded budget, {byte_recorded} above the byte cap under a recorded budget, "
+        f"none above its {'wall' if args.at_wall else 'budget'}"
+    )
     return 0
 
 
@@ -304,19 +348,22 @@ def flat_offenders(counts, budgets, unit, band):
     return past
 
 
-def update_baseline(counts, budgets, raised, unit):
+def update_baseline(counts, budgets, raised, unit, band=0):
     merged = {}
     for rel, n in counts.items():
-        if n > budgets[rel]:
+        if n > budgets[rel] + band:
             raised.append((rel, budgets[rel], n, unit))
+            merged[rel] = budgets[rel]
+        elif n > budgets[rel]:
             merged[rel] = budgets[rel]
         else:
             merged[rel] = n
     return merged
 
 
-def report_against(ref, counts, budgets, warn_band=WARN_BAND, unit="lines",
-                   ref_scan=scan_ref):
+def report_against(
+    ref, counts, budgets, warn_band=WARN_BAND, unit="lines", ref_scan=scan_ref, cap=class_cap
+):
     """The `--against` report and its exit code, or None when nothing is over
     budget and the flat `ok:` line is the whole report. Annotation lines print
     before the offender sections so each section stays a plain list."""
@@ -327,47 +374,64 @@ def report_against(ref, counts, budgets, warn_band=WARN_BAND, unit="lines",
         return 2
     for rel in sorted(budgets):
         if rel in base_budgets and budgets[rel] > base_budgets[rel]:
-            print(f"::notice file={rel}::budget raised: {rel}: "
-                  f"{base_budgets[rel]} -> {budgets[rel]}")
+            print(
+                f"::notice file={rel}::budget raised: {rel}: {base_budgets[rel]} -> {budgets[rel]}"
+            )
+    base = {rel: (n, base_budgets[rel]) for rel, n in base_counts.items()}
+    floors = {rel: cap(rel) for rel in counts}
     introduced, inherited = ratchet_against.split(
-        {rel: (n, budgets[rel]) for rel, n in counts.items()},
-        {rel: (n, base_budgets[rel]) for rel, n in base_counts.items()})
+        {rel: (n, budgets[rel]) for rel, n in counts.items()}, base, floors
+    )
+    budgets = {
+        rel: ratchet_against.effective_budget(budget, base.get(rel), floors[rel])
+        for rel, budget in budgets.items()
+    }
     if not introduced and not inherited:
         return None
     blocking = [rel for rel in introduced if counts[rel] - budgets[rel] > warn_band]
     warned = [rel for rel in introduced if rel not in blocking]
     band_unit = "line" if unit == "lines" else "byte"
-    baseline_name = BASELINE.name if unit == "lines" else BYTE_BASELINE.name
     for rel in warned:
-        print(f"::warning file={rel}::{rel}: {counts[rel]} {unit}, budget {budgets[rel]} "
-              f"(+{counts[rel] - budgets[rel]}, within the {warn_band}-{band_unit} band)")
+        print(
+            f"::warning file={rel}::{rel}: {counts[rel]} {unit}, budget {budgets[rel]} "
+            f"(+{counts[rel] - budgets[rel]}, within the {warn_band}-{band_unit} band)"
+        )
     for rel in blocking:
-        print(f"::error file={rel}::{rel}: {counts[rel]} {unit}, budget {budgets[rel]} "
-              f"(+{counts[rel] - budgets[rel]}, past the {warn_band}-{band_unit} band)")
+        print(
+            f"::error file={rel}::{rel}: {counts[rel]} {unit}, budget {budgets[rel]} "
+            f"(+{counts[rel] - budgets[rel]}, past the {warn_band}-{band_unit} band)"
+        )
     suffix = "" if unit == "lines" else f" {unit}"
-    for header, rels in ((f"introduced{suffix}:", introduced),
-                         (f"inherited{suffix}:", inherited)):
+    for header, rels in ((f"introduced{suffix}:", introduced), (f"inherited{suffix}:", inherited)):
         print(header)
         for rel in rels:
             print(f"{rel}: {counts[rel]} {unit}, budget {budgets[rel]}")
     if blocking:
         plural_unit = "line(s)" if unit == "lines" else "byte(s)"
-        print(f"\n{len(blocking)} instruction file(s) grew more than {warn_band} "
-              f"{plural_unit} past its budget beyond what {ref} already carries. Trim the file — "
-              "point, don't dump (docs/agents/CLAUDE-BASELINE.md "
-              "§\"What belongs in agent-facing docs\") "
-              "— or, for a deliberate raise, edit its entry in "
-              f"scripts/{baseline_name} by hand so the raise shows in "
-              "the PR diff; `--update-baseline` only lowers.", file=sys.stderr)
+        print(
+            f"\n{len(blocking)} instruction file(s) grew more than {warn_band} "
+            f"{plural_unit} past its budget beyond what {ref} already carries. Trim the file — "
+            "point, don't dump (docs/agents/CLAUDE-BASELINE.md "
+            '§"What belongs in agent-facing docs") '
+            "— a deliberate baseline raise requires the repository owner's "
+            "human:baseline-raise label.",
+            file=sys.stderr,
+        )
         return 1
     if warned:
         plural_unit = "line(s)" if unit == "lines" else "byte(s)"
-        print(f"\n{len(warned)} instruction file(s) grew past its budget by at most "
-              f"{warn_band} {plural_unit}: annotated, not failed. Trim it before the next "
-              "addition reaches the wall.", file=sys.stderr)
+        print(
+            f"\n{len(warned)} instruction file(s) grew past its budget by at most "
+            f"{warn_band} {plural_unit}: annotated, not failed. Trim it before the next "
+            "addition reaches the wall.",
+            file=sys.stderr,
+        )
         return 0
-    print(f"\n{len(inherited)} inherited offender(s): over budget on {ref} already and "
-          "not worsened here, so they are not this change's to fix.", file=sys.stderr)
+    print(
+        f"\n{len(inherited)} inherited offender(s): over budget on {ref} already and "
+        "not worsened here, so they are not this change's to fix.",
+        file=sys.stderr,
+    )
     return 0
 
 

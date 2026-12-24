@@ -17,6 +17,7 @@ local Project = require("project")
 local logPanel = require("log_panel")
 local settingsModule = require("settings")
 local assetsModule = require("assets")
+local updateStatus = require("update_status")
 local WidgetList = require("widget_list")
 
 local SMALL = IRText.Size.SMALL
@@ -85,6 +86,7 @@ end
 app.tree = catalogView.new(app)
 app.tree.collapsed = app.settings.collapsed
 app.details = details.new(app)
+app.updateStatus = updateStatus.new(IRLauncher.updateFailedLog())
 app.assetBrowser = assetsModule.new(app)
 
 local fraction = function(value, minPx, maxPx)
@@ -101,7 +103,7 @@ IRLayout.makeLeaf(top, fraction(1, 200), app.details.panel, "details")
 IRLayout.makeLeaf(top, fixed(136, 110, 240), app.assetBrowser.panel, "assets")
 local activity = IRLayout.makeLeaf(right, fixed(176, 112), app.logView.panel, "log")
 IRLayout.buildSplitters()
-IRLayout.setRoot(root, 0, 50, 640, 670)
+IRLayout.setRoot(root, 0, L.dockTop, 640, 720 - L.dockTop)
 if app.settings.layout ~= "" then
     IRLayout.deserialize(app.settings.layout)
 end
@@ -201,10 +203,12 @@ function app.refreshPicker()
                 picker.selected = index
             end
         end
-        local hp = IRLauncher.updateFailedLog() and L.header.pickerBesideBanner or L.header.picker
-        picker.id = IRGui.makeDropdown(hp.x, hp.y, hp.w, hp.h, picker.roots, picker.selected, hp.h,
-            SMALL)
-        picker.widgets[1] = picker.id
+        local hp = L.header.picker
+        if hp then
+            picker.id = WidgetList.mark("picker", IRGui.makeDropdown(hp.x, hp.y, hp.w, hp.h,
+                L.dropdownItems(picker.roots, hp.w), picker.selected, hp.h, SMALL))
+            picker.widgets[1] = picker.id
+        end
     end
     if IRTest then
         IRTest.report("picker", picker.id and table.concat(picker.roots, "|") or "none")
@@ -556,54 +560,85 @@ function app.revertSettings()
     app.log("settings reverted to the saved copy")
 end
 
--- Header: title, settings, the supervised-only update button, and the banner
--- a failed update relaunches with.
+-- Header: title, settings, the supervised-only update button, and the banner.
 local headerWidgets = {}
-local function fitWindow()
-    local width, height = IRLauncher.fitWindow()
-    if height <= 50 or width <= 0 then return end
-    if width == L.header.w and #headerWidgets > 0 then return end
-    L.header.w = width
-    L.header.settings.x = width - 72
-    L.header.update.x = width - 140
-    L.header.openLog.x = width - 220
-    L.header.pickerBesideBanner.x = width < 548 and 214 or 272
-    L.header.pickerBesideBanner.w = math.min(140, L.header.openLog.x - L.header.pickerBesideBanner.x - 4)
+local function buildHeader(width)
+    local banner = app.updateStatus.row
+    L.updateHeader(width, banner, app.updateStatus.windowsShortcut)
     WidgetList.clear(headerWidgets)
     local widgets = headerWidgets
     widgets[#widgets + 1] = IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
-    widgets[#widgets + 1] = IRGui.makeLabel(10, 11, "Irreden", L.accent, L.title)
-    widgets[#widgets + 1] = IRGui.makeLabel(60, 13, "Launcher", nil, L.heading)
-    if not IRLauncher.updateFailedLog() and width >= 640 then
-        widgets[#widgets + 1] = IRGui.makeLabel(width - 290, 15, "/ Search    B Build    Enter Run", L.muted, L.body)
+    local name, product, hint = L.header.name, L.header.product, L.header.hint
+    widgets[#widgets + 1] = IRGui.makeLabel(name.x, name.y, "Irreden", L.accent, L.title)
+    if product then
+        widgets[#widgets + 1] = IRGui.makeLabel(product.x, product.y, "Launcher", nil, L.heading)
+    end
+    if hint then
+        widgets[#widgets + 1] = IRGui.makeLabel(hint.x, hint.y, hint.text, L.muted, L.body)
     end
     local hs = L.header.settings
-    widgets[#widgets + 1] = IRGui.makeButton(hs.x, hs.y, hs.w, hs.h, "Settings", function() app.openSettings() end, SMALL)
+    widgets[#widgets + 1] = WidgetList.mark("settings", IRGui.makeButton(hs.x, hs.y, hs.w, hs.h,
+        "Settings", function() app.openSettings() end, SMALL))
     if IRLauncher.requestUpdate then
-        local hu = L.header.update
-        widgets[#widgets + 1] = IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, "Update", function()
+        local hu, caption = L.header.update, L.header.updateText
+        widgets[#widgets + 1] = IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, caption, function()
+            if busy(caption) or app.pendingRun then return end
             settingsModule.save(app.settings)
             IRLauncher.requestUpdate()
         end, SMALL)
     end
-    local failedLog = IRLauncher.updateFailedLog()
-    if failedLog then
-        widgets[#widgets + 1] = IRGui.makeLabel(L.header.banner.x, L.header.banner.y, width < 548 and "Update failed" or "Update failed. Previous version", L.warning,
-            SMALL)
-        local ho = L.header.openLog
-        widgets[#widgets + 1] = IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
-            openTool("editor", nil, failedLog, "OPEN " .. failedLog)
-        end, SMALL)
+    if banner then
+        local hb, ho = L.header.banner, L.header.openLog
+        widgets[#widgets + 1] = IRGui.makeLabel(hb.x, hb.y, hb.text, L.warning, SMALL)
+        if ho then
+            widgets[#widgets + 1] = IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
+                openTool("editor", nil, banner.log, "OPEN " .. banner.log)
+            end, SMALL)
+        end
+    end
+    if IRTest then
+        IRTest.report("updateRow", banner and L.header.banner.text or "none")
+        IRTest.report("updateLog", banner and banner.log or "none")
+        IRTest.report("updateButton", IRLauncher.requestUpdate and L.header.updateText or "none")
     end
 
     app.refreshPicker()
 end
+
+-- Returns true when the supervisor's status changed.
+local function pollUpdateStatus()
+    local status = updateStatus.poll(app.updateStatus, IRLauncher.startupSeconds(),
+        IRLauncher.scripted(), IRLauncher.supervisorStatus)
+    if not status then
+        return false
+    end
+    if status.mode == "windows" then
+        app.log(status.reason)
+    elseif app.updateStatus.row and status.state ~= "checking" then
+        app.log("UPDATE " .. status.state .. ": " .. status.reason)
+    end
+    return true
+end
+
+local function fitWindow(metricsChanged)
+    local width, height = IRLauncher.fitWindow(L.dockTop)
+    if height <= L.dockTop or width <= 0 then return end
+    if width == L.header.w and #headerWidgets > 0 and not metricsChanged then return end
+    buildHeader(width)
+end
+pollUpdateStatus()
 fitWindow()
 
 -- Keyboard: / focuses the filter, Enter runs the selected target's preset, B
 -- builds it, Escape clears the filter and the selection. A focused text input
 -- captures keys, so typing into the filter never fires these.
 local KEY, PRESSED = IRInput.InputType.KEY_MOUSE, IRInput.ButtonStatus.PRESSED
+IRCommand.createCommand(KEY, PRESSED, IRInput.Key.F5, function()
+    IREntity.deferredCall(function()
+        if app.loading or busy("Refresh") then return end
+        app.rescan()
+    end)
+end, nil, nil, "Refresh", "Refresh target build status")
 IRCommand.createCommand(KEY, PRESSED, IRInput.Key.SLASH, function()
     IRGui.focus(app.tree.filter)
 end, nil, nil, "Filter", "Focus the catalog filter")
@@ -632,19 +667,20 @@ local function changed(r, x, y, w, h)
 end
 
 local function reflow()
-    fitWindow()
+    local metricsChanged = L.refreshMetrics()
+    fitWindow(metricsChanged)
     local revision = IRLayout.revision()
-    if revision ~= app.layoutRevision then
+    if revision ~= app.layoutRevision or metricsChanged then
         app.layoutRevision = revision
         app.defaultLayout = app.defaultLayout or IRLayout.serialize()
         local tx, ty, tw, th = IRLayout.leafRect(app.tree.panel)
         local dx, dy, dw, dh = IRLayout.leafRect(app.details.panel)
         local ax, ay, aw, ah = IRLayout.leafRect(app.assetBrowser.panel)
         local lx, ly, lw, lh = IRLayout.leafRect(app.logView.panel)
-        local treeChanged = changed(L.tree, tx, ty, tw, th)
-        local detailsChanged = changed(L.details, dx, dy, dw, dh)
-        local assetsChanged = changed(L.assets, ax, ay, aw, ah)
-        local logChanged = changed(L.log, lx, ly, lw, lh)
+        local treeChanged = metricsChanged or changed(L.tree, tx, ty, tw, th)
+        local detailsChanged = metricsChanged or changed(L.details, dx, dy, dw, dh)
+        local assetsChanged = metricsChanged or changed(L.assets, ax, ay, aw, ah)
+        local logChanged = metricsChanged or changed(L.log, lx, ly, lw, lh)
         L.update(
             { x = tx, y = ty, w = tw, h = th },
             { x = dx, y = dy, w = dw, h = dh },
@@ -670,6 +706,7 @@ local function reflow()
             end
             IRTest.report("layoutWidths", table.concat(app.layoutWidths, "|"))
             IRTest.report("layoutPanelXs", string.format("%d|%d", ax, dx))
+            IRTest.report("layoutSwappedXs", string.format("%d|%d", tw + 6, L.header.w - 136))
             -- Each `placed` rect is copied when its zone last built that widget,
             -- so a zone that skipped its reflow reports its old leaf here.
             local function inside(r, x, y, w, h)
@@ -683,8 +720,11 @@ local function reflow()
                 inside(preview, ax, ay, aw, ah) and
                 inside(app.logView.placed, lx, ly, lw, lh)
             IRTest.report("layoutContained", contained and "true" or "false")
-            IRTest.report("layoutPreviewRect", preview and
-                string.format("%d,%d,%d,%d", preview.x, preview.y, preview.w, preview.h) or "none")
+            local function text(r)
+                return r and string.format("%d,%d,%d,%d", r.x, r.y, r.w, r.h) or "none"
+            end
+            IRTest.report("layoutPreviewRect", text(preview))
+            IRTest.report("layoutPreviewSlot", text(L.assets.preview))
         end
     end
     if IRTest and app.settings.layout ~= "" then
@@ -704,6 +744,7 @@ IRSystem.insertSystemBefore(IRTime.RENDER, IRSystem.registerSystem({
 
 local function poll()
     if app.loading then app.pollStartup() end
+    if pollUpdateStatus() then buildHeader(L.header.w) end
     local tool = app.tool
     if tool then
         local lines = tool.handle:poll()

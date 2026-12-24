@@ -113,6 +113,76 @@ Executables findExecutables(const std::filesystem::path &buildDir) {
     return executables;
 }
 
+bool isBuildInput(const std::filesystem::path &path) {
+    const auto extension = path.extension();
+    return path.filename() == "CMakeLists.txt" || extension == ".cmake" || extension == ".c" ||
+           extension == ".cc" || extension == ".cpp" || extension == ".cxx" || extension == ".h" ||
+           extension == ".hh" || extension == ".hpp" || extension == ".hxx" ||
+           extension == ".inl" || extension == ".ipp" || extension == ".tpp" || extension == ".m" ||
+           extension == ".mm";
+}
+
+double newestBuildInput(const std::filesystem::path &directory, bool recursive) {
+    double newest = 0.0;
+    std::error_code error;
+    std::filesystem::recursive_directory_iterator iterator(
+        directory,
+        std::filesystem::directory_options::skip_permission_denied,
+        error
+    );
+    const std::filesystem::recursive_directory_iterator end;
+    while (!error && iterator != end) {
+        const auto &path = iterator->path();
+        const auto status = iterator->symlink_status(error);
+        if (std::filesystem::is_directory(status)) {
+            if (!recursive || detail::skipDirectory(path) || path.filename() == "test" ||
+                path.filename() == "save_files")
+                iterator.disable_recursion_pending();
+        } else if (std::filesystem::is_regular_file(status) && isBuildInput(path)) {
+            if (const double modified = detail::modifiedTime(path); modified > newest)
+                newest = modified;
+        }
+        iterator.increment(error);
+    }
+    return newest;
+}
+
+bool hasNewerStagedScript(
+    const std::filesystem::path &sourceDir, const std::filesystem::path &stagedDir
+) {
+    std::error_code error;
+    if (!std::filesystem::is_directory(std::filesystem::symlink_status(sourceDir, error)) ||
+        !std::filesystem::is_directory(std::filesystem::symlink_status(stagedDir, error))) {
+        return false;
+    }
+    const std::filesystem::directory_iterator scripts(
+        sourceDir,
+        std::filesystem::directory_options::skip_permission_denied,
+        error
+    );
+    for (auto iterator = scripts; !error && iterator != std::filesystem::directory_iterator{};
+         iterator.increment(error)) {
+        const auto &source = iterator->path();
+        if (source.extension() != ".lua" ||
+            !std::filesystem::is_regular_file(iterator->symlink_status(error))) {
+            continue;
+        }
+        const auto staged = stagedDir / source.filename();
+        std::error_code stagedError;
+        if (!std::filesystem::is_regular_file(
+                std::filesystem::symlink_status(staged, stagedError)
+            ) ||
+            detail::modifiedTime(source) <= detail::modifiedTime(staged)) {
+            continue;
+        }
+        const auto original = detail::readText(source);
+        const auto copy = detail::readText(staged);
+        if (original && copy && *original != *copy)
+            return true;
+    }
+    return false;
+}
+
 struct PackageArchive {
     std::string filename_;
     std::filesystem::path path_;
@@ -389,6 +459,22 @@ void CatalogService::scanTree(
 ) const {
     const auto executables = findExecutables(resolvedBuildDir);
     const auto archives = findArchives(resolvedBuildDir);
+    double sharedInputTime = 0.0;
+    if (!executables.empty()) {
+        const double sharedInputs[] = {
+            detail::modifiedTime(resolvedRoot / "CMakeLists.txt"),
+            newestBuildInput(resolvedRoot / "engine", true),
+            newestBuildInput(resolvedRoot / "cmake", true),
+        };
+        sharedInputTime = *std::ranges::max_element(sharedInputs);
+    }
+    std::map<std::pair<std::filesystem::path, bool>, double> sourceTimes;
+    const auto sourceTime = [&sourceTimes](const std::filesystem::path &path, bool recursive) {
+        const auto [time, inserted] = sourceTimes.try_emplace({path, recursive});
+        if (inserted)
+            time->second = newestBuildInput(path, recursive);
+        return time->second;
+    };
 
     for (const auto &directory : creationCandidates(resolvedRoot)) {
         Creation creation;
@@ -433,6 +519,23 @@ void CatalogService::scanTree(
                 state.built_ = true;
                 state.exePath_ = detail::relativeString(executable->second, m_toolRoot);
                 state.mtime_ = detail::modifiedTime(executable->second);
+                const auto outputDir =
+                    executable->second.parent_path().lexically_relative(resolvedBuildDir);
+                const auto sourceDir =
+                    IRUtility::resolveContainedPath(resolvedRoot, outputDir.generic_string());
+                state.rebuildSuggested_ =
+                    state.mtime_ != 0.0 &&
+                    (sharedInputTime > state.mtime_ || sourceTime(directory, false) > state.mtime_);
+                if (!state.rebuildSuggested_ && sourceDir) {
+                    const auto relative = sourceDir->lexically_relative(directory);
+                    if (!relative.empty() && *relative.begin() != "..") {
+                        const auto stagedScripts = executable->second.parent_path() / "scripts";
+                        state.rebuildSuggested_ =
+                            (state.mtime_ != 0.0 && sourceTime(*sourceDir, true) > state.mtime_) ||
+                            hasNewerStagedScript(*sourceDir, stagedScripts) ||
+                            hasNewerStagedScript(*sourceDir / "scripts", stagedScripts);
+                    }
+                }
                 state.launchDescriptor_ = readLaunchDescriptor(
                     executable->second.parent_path() / (target.name_ + ".irargs.json"),
                     state.mtime_

@@ -1,0 +1,5 @@
+state=ready
+installed=1111111111111111111111111111111111111111
+source=2222222222222222222222222222222222222222
+reason=the installed copy is behind the source
+log=build-launcher/launch.log

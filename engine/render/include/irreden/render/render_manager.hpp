@@ -8,13 +8,14 @@
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/default_pivot_latch.hpp>
 #include <irreden/render/gpu_readback_ring.hpp>
+#include <irreden/render/presented_main_color.hpp>
 #include <irreden/render/presented_pick.hpp>
 #include <irreden/render/render_settings.hpp>
 #include <irreden/render/renderer_impl.hpp>
 #include <irreden/render/spatial_pivot_state.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
 
-#include <irreden/voxel/components/component_voxel.hpp>
+#include <irreden/render/components/component_voxel.hpp>
 
 #include <array>
 #include <chrono>
@@ -27,7 +28,20 @@ using namespace IREntity;
 namespace IRRender {
 
 class RenderManager {
+  private:
+    /// Builds a canvas entity that owns a voxel pool and parents it to
+    /// @p framebuffer. The manager's constructor calls it before
+    /// `g_renderManager` is set: it may use the ECS and the render device only.
+    using VoxelPoolCanvasFactory =
+        EntityId (*)(std::string name, ivec3 voxelPoolSize, ivec2 trixelSize, EntityId framebuffer);
+
+    RenderManager(
+        ivec2 gameResolution, VoxelPoolCanvasFactory voxelPoolCanvasFactory, FitMode fitMode
+    );
+
   public:
+    // Defined in engine/world, which may name the voxel-pool canvas builder;
+    // it delegates to the private constructor with that builder.
     RenderManager(ivec2 gameResolution, FitMode fitMode = FitMode::FIT);
     ~RenderManager();
 
@@ -156,10 +170,18 @@ class RenderManager {
         return m_settings;
     }
 
+    PresentedMainColorSlot &presentedMainColorSlot() {
+        return m_presentedMainColorSlot;
+    }
+
     void beginFrame();
     // A higher layer decides whether framebuffer targets follow the window
     // and owns any prefab resources that must follow the same resize.
     void beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2));
+    // `rectangularGuiDisplay` is re-applied every frame, and the shorter
+    // overloads apply false: a caller that wants it passes it each frame.
+    void
+    beginFrame(bool followViewport, void (*onFramebufferResize)(ivec2), bool rectangularGuiDisplay);
     void renderFrame();
     void presentFrame();
     // Acquire the depth-aware default pivot focus if this frame starts a
@@ -169,18 +191,6 @@ class RenderManager {
     // the readback the latch admits.
     void updateDefaultRotationPivotFocus();
     void printRenderInfo();
-
-    VoxelPoolAllocation allocateVoxels(unsigned int size, std::string canvasName = "main");
-
-    void deallocateVoxels(size_t startIndex, size_t size, std::string canvasName = "main");
-
-    void markVoxelPoolRangeActive(size_t startIndex, size_t count, std::string canvasName = "main");
-    void
-    markVoxelPoolRangeInactive(size_t startIndex, size_t count, std::string canvasName = "main");
-    void markVoxelPoolVoxelActive(size_t voxelIndex, bool active, std::string canvasName = "main");
-    void resyncVoxelPoolRangeFromColors(
-        size_t startIndex, size_t count, std::string canvasName = "main"
-    );
 
     EntityId createCanvas(
         std::string name, ivec3 voxelPoolSize, ivec2 trixelSize, EntityId framebuffer = EntityId{}
@@ -197,6 +207,7 @@ class RenderManager {
 
   private:
     std::unique_ptr<RenderImpl> m_renderImpl;
+    VoxelPoolCanvasFactory m_voxelPoolCanvasFactory;
     // tmp
     GlobalConstantsGLSL m_globalConstantsGLSL;
     Buffer m_bufferUniformConstantsGLSL;
@@ -207,6 +218,7 @@ class RenderManager {
     EntityId m_backgroundCanvas;
     int m_guiScale = 1;
     bool m_guiFullResolution = false;
+    bool m_rectangularGuiDisplay = false;
     EntityId m_guiCanvas;
     // EntityId m_playerCanvas;
     EntityId m_camera;
@@ -253,6 +265,7 @@ class RenderManager {
     void drainCompletedMouseTrixelPicks();
     int m_voxelRenderSubdivisions = 1;
     RenderSettings m_settings;
+    PresentedMainColorSlot m_presentedMainColorSlot;
 
     void initRenderingSystems();
     void initRenderingResources();

@@ -79,7 +79,21 @@ STATE_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}"
 export FLEET_STATE_DIR="$STATE_DIR"
 TRIGGERS_DIR="$STATE_DIR/triggers"
 DISPATCH_DIR="$STATE_DIR/dispatch"
+DISPATCH_ADMISSION_LOCK="$STATE_DIR/dispatch-admission.lock.d"
+PERF_CAPTURE_ACTIVE="$STATE_DIR/perf-capture-active.json"
 RATE_LIMIT_DIR="$STATE_DIR/rate-limit"
+
+# Poll the supported model-free Codex account endpoint from the dispatcher,
+# which runs outside agent sandboxes. The helper self-throttles host-wide.
+codex_usage_probe() {
+    [[ "${FLEET_RUNTIMES:-claude}" == *codex* ]] || return 0
+    # Hermetic dispatcher suites set FLEET_DISPATCHER_TEST_* seams; they must
+    # never fall through to the host account transport.
+    if compgen -A variable FLEET_DISPATCHER_TEST_ | grep -q .; then
+        return 0
+    fi
+    python3 "$FLEET_LIB_DIR/fleet_codex_usage.py" probe "$STATE_DIR" >/dev/null 2>&1 || true
+}
 USAGE_DIR="$STATE_DIR/usage"
 RESERVATIONS_DIR="${FLEET_RESERVATIONS_DIR:-$HOME/.fleet/reservations}"
 LOG_FILE="$HOME/.fleet/logs/dispatcher.log"
@@ -160,6 +174,7 @@ else
     # The singleton lock refuses rather than falling back to the external
     # `mkdir`, which is not exclusive under uutils coreutils.
     fleet_pid_lock_acquire() { return 1; }
+    fleet_pid_lock_release() { return 1; }
     FLEET_PID_LOCK_BROKEN=""
     FLEET_MKDIR_EXCL_MISSING=1
     # Unreachable in practice (fleet_parse_target refuses above, so no lane
@@ -194,9 +209,11 @@ FLEET_UP_RESOLVED_KNOBS=(
     FLEET_CONCURRENCY_WORKER FLEET_CONCURRENCY_OPUS_WORKER
     FLEET_CONCURRENCY_SONNET_AUTHOR FLEET_CONCURRENCY_SONNET_REVIEWER
     FLEET_CONCURRENCY_OPUS_REVIEWER FLEET_CONCURRENCY_MERGER
+    FLEET_CONCURRENCY_FEEDBACK_REVIEW
     FLEET_EFFORT
     FLEET_MODEL_FABLE FLEET_MODEL_OPUS FLEET_MODEL_SONNET
     FLEET_MODEL_MERGER FLEET_MODEL_OPUS_REVIEWER FLEET_FABLE_FALLBACK
+    FLEET_MODEL_FEEDBACK_REVIEW FLEET_EFFORT_FEEDBACK_REVIEW
     FLEET_GH_IDENTITY
     OPUS_MODEL SONNET_MODEL
 )
@@ -221,6 +238,7 @@ _env_merger="${FLEET_CONCURRENCY_MERGER:-}"
 _env_smoke_worker="${FLEET_CONCURRENCY_SMOKE_WORKER:-}"
 _env_epic_steward="${FLEET_CONCURRENCY_EPIC_STEWARD:-}"
 _env_design_answerer="${FLEET_CONCURRENCY_DESIGN_ANSWERER:-}"
+_env_feedback_review="${FLEET_CONCURRENCY_FEEDBACK_REVIEW:-}"
 # Same capture-before-source guard for per-role effort (FLEET_EFFORT_<ROLE>),
 # consumed by the ROLE_EFFORT map further down. Caller env wins over conf.
 _env_effort_worker="${FLEET_EFFORT_WORKER:-}"
@@ -233,6 +251,7 @@ _env_effort_merger="${FLEET_EFFORT_MERGER:-}"
 _env_effort_smoke_worker="${FLEET_EFFORT_SMOKE_WORKER:-}"
 _env_effort_epic_steward="${FLEET_EFFORT_EPIC_STEWARD:-}"
 _env_effort_design_answerer="${FLEET_EFFORT_DESIGN_ANSWERER:-}"
+_env_effort_feedback_review="${FLEET_EFFORT_FEEDBACK_REVIEW:-}"
 # Same guard for the model-class knobs (consumed by the class table and
 # ROLE_MODEL map further down) and the fable concurrency cap.
 # INVARIANT: every FLEET_MODEL_<ROLE> knob must appear in all THREE sites —
@@ -247,6 +266,7 @@ _env_model_merger="${FLEET_MODEL_MERGER:-}"
 _env_model_opus_reviewer="${FLEET_MODEL_OPUS_REVIEWER:-}"
 _env_model_epic_steward="${FLEET_MODEL_EPIC_STEWARD:-}"
 _env_model_design_answerer="${FLEET_MODEL_DESIGN_ANSWERER:-}"
+_env_model_feedback_review="${FLEET_MODEL_FEEDBACK_REVIEW:-}"
 # `-`, not `:-`: an explicit empty FLEET_MODEL_FABLE_FALLBACK disables the
 # fallback chain, the same spelling fleet-up honors.
 _env_model_fable_fallback="${FLEET_MODEL_FABLE_FALLBACK-__unset__}"
@@ -286,6 +306,7 @@ FLEET_MODEL_MERGER="${_env_model_merger:-${FLEET_MODEL_MERGER:-}}"
 FLEET_MODEL_OPUS_REVIEWER="${_env_model_opus_reviewer:-${FLEET_MODEL_OPUS_REVIEWER:-}}"
 FLEET_MODEL_EPIC_STEWARD="${_env_model_epic_steward:-${FLEET_MODEL_EPIC_STEWARD:-}}"
 FLEET_MODEL_DESIGN_ANSWERER="${_env_model_design_answerer:-${FLEET_MODEL_DESIGN_ANSWERER:-}}"
+FLEET_MODEL_FEEDBACK_REVIEW="${_env_model_feedback_review:-${FLEET_MODEL_FEEDBACK_REVIEW:-}}"
 if [[ "$_env_model_fable_fallback" != "__unset__" ]]; then
     FLEET_MODEL_FABLE_FALLBACK="$_env_model_fable_fallback"
 fi
@@ -305,7 +326,7 @@ if [[ "$FLEET_WORKER_HOST_PINNED_ONLY" != "1" ]]; then
 fi
 export FLEET_WORKER_HOST_PINNED_ONLY
 unset _env_model_fable _env_model_opus _env_model_sonnet \
-      _env_model_merger _env_model_opus_reviewer _env_model_epic_steward _env_model_design_answerer \
+      _env_model_merger _env_model_opus_reviewer _env_model_epic_steward _env_model_design_answerer _env_model_feedback_review \
       _env_model_fable_fallback _env_fable_cap _env_dispatch_roles _env_pinned_only
 # Unified worker cap (P2). FLEET_CONCURRENCY_WORKER wins (env > conf); when
 # it's unset, sum the deprecated per-lane caps if an operator set either
@@ -330,11 +351,12 @@ declare -A ROLE_CONCURRENCY=(
     ["smoke-worker"]="${_env_smoke_worker:-${FLEET_CONCURRENCY_SMOKE_WORKER:-1}}"
     ["epic-steward"]="${_env_epic_steward:-${FLEET_CONCURRENCY_EPIC_STEWARD:-1}}"
     ["design-answerer"]="${_env_design_answerer:-${FLEET_CONCURRENCY_DESIGN_ANSWERER:-1}}"
+    ["feedback-review"]="${_env_feedback_review:-${FLEET_CONCURRENCY_FEEDBACK_REVIEW:-1}}"
 )
 unset _env_worker _worker_cap _dep_opus _dep_sonnet \
       _env_opus_worker _env_sonnet_author _env_sonnet_reviewer \
       _env_opus_reviewer _env_queue_manager _env_merger _env_smoke_worker \
-      _env_epic_steward _env_design_answerer
+      _env_epic_steward _env_design_answerer _env_feedback_review
 # How a per-role cap binds. `elastic` (default): the cap is a reservation —
 # every launch holds back one free pane for each OTHER role with a standing
 # trigger and headroom under its own cap, and a role at its cap may take
@@ -363,6 +385,7 @@ declare -A HARD_CAP_ROLES=(
     ["epic-steward"]=1
     ["merger"]=1
     ["design-answerer"]=1
+    ["feedback-review"]=1
 )
 
 # Tracks per-role "deferred-by-cap" log throttling so the at-cap message
@@ -659,7 +682,7 @@ fi
 # broke elsewhere: it failed for the worker because that role doc mandates a
 # multi-minute queue walk before a legitimate decline. A role with no such walk
 # still exits fast when idle and runs long when busy.
-NO_CLAIM_FABRIC_ROLES="${FLEET_DISPATCHER_NO_CLAIM_FABRIC_ROLES:-merger}"
+NO_CLAIM_FABRIC_ROLES="${FLEET_DISPATCHER_NO_CLAIM_FABRIC_ROLES:-merger feedback-review}"
 EMPTY_EXIT_SECONDS="${FLEET_DISPATCHER_EMPTY_EXIT_SECONDS:-60}"
 EMPTY_STREAK_CAP="${FLEET_DISPATCHER_EMPTY_STREAK_CAP:-3}"
 EMPTY_STREAK_DIR="$STATE_DIR/empty-streak"
@@ -764,6 +787,9 @@ fi
 if [[ "${FLEET_DESIGN_ANSWERER:-0}" == "1" ]]; then
     DISPATCHED_ROLES+=("design-answerer")
 fi
+if [[ "${FLEET_FEEDBACK_REVIEW:-0}" == "1" ]]; then
+    DISPATCHED_ROLES+=("feedback-review")
+fi
 # Host profile: FLEET_DISPATCH_ROLES (conf or env; space- or comma-separated)
 # is the EXACT set of roles this host serves, replacing the default list and
 # the opt-in flags above — naming smoke-worker here enables it, omitting
@@ -776,7 +802,7 @@ fi
 # `roles=none` on every `config:` line rather than failing the boot. A cap
 # of 0 means UNCAPPED (dispatch_role), so this list — not a zero cap — is
 # how a lane is switched off.
-ALL_DISPATCHABLE_ROLES=(merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer)
+ALL_DISPATCHABLE_ROLES=(merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer feedback-review)
 if [[ -n "${FLEET_DISPATCH_ROLES:-}" ]]; then
     _wanted=" ${FLEET_DISPATCH_ROLES//,/ } "
     _kept=()
@@ -839,6 +865,7 @@ declare -A ROLE_MODEL=(
     ["smoke-worker"]="$SONNET_MODEL"
     ["epic-steward"]="${FLEET_MODEL_EPIC_STEWARD:-$OPUS_MODEL}"
     ["design-answerer"]="${FLEET_MODEL_DESIGN_ANSWERER:-$FABLE_MODEL}"
+    ["feedback-review"]="${FLEET_MODEL_FEEDBACK_REVIEW:-$OPUS_MODEL}"
 )
 # The worker lane resolves a per-task class from its projection slice,
 # mapped to the class assumed when a task carries no model tag.
@@ -865,11 +892,12 @@ declare -A ROLE_EFFORT=(
     ["smoke-worker"]="${_env_effort_smoke_worker:-${FLEET_EFFORT_SMOKE_WORKER:-${FLEET_EFFORT:-high}}}"
     ["epic-steward"]="${_env_effort_epic_steward:-${FLEET_EFFORT_EPIC_STEWARD:-${FLEET_EFFORT:-xhigh}}}"
     ["design-answerer"]="${_env_effort_design_answerer:-${FLEET_EFFORT_DESIGN_ANSWERER:-${FLEET_EFFORT:-xhigh}}}"
+    ["feedback-review"]="${_env_effort_feedback_review:-${FLEET_EFFORT_FEEDBACK_REVIEW:-${FLEET_EFFORT:-xhigh}}}"
 )
 unset _env_effort_worker _env_effort_opus_worker _env_effort_sonnet_author \
       _env_effort_sonnet_reviewer _env_effort_opus_reviewer \
       _env_effort_merger _env_effort_smoke_worker \
-      _env_effort_epic_steward _env_effort_design_answerer
+      _env_effort_epic_steward _env_effort_design_answerer _env_effort_feedback_review
 
 # --- Self-reload source surface --------------------------------------------
 #
@@ -1950,8 +1978,9 @@ abandon_release() {
 # True when the pane's dispatch ended on the usage wall: the marker exists
 # and is no older than the dispatch. $1 = pane id, $2 = dispatched_epoch.
 dispatch_hit_usage_limit() {
-    local ts_file ts
-    ts_file="$RATE_LIMIT_DIR/$(pane_id_to_key "$1").ts"
+    local ts_file ts runtime="${3:-claude}" suffix=""
+    [[ "$runtime" == codex ]] && suffix=".codex"
+    ts_file="$RATE_LIMIT_DIR/$(pane_id_to_key "$1")${suffix}.ts"
     [[ -f "$ts_file" ]] || return 1
     ts=$(cat "$ts_file" 2>/dev/null || printf '0')
     [[ "$ts" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] || return 1
@@ -2173,7 +2202,7 @@ cleanup_stale_dispatches() {
         shadow=$(sed -n 's/.*"shadow_merged_pr":\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)
         consume_launch_gate "$agent" "$wrapper_pid" "$dispatched_epoch"
         # A usage wall comes after the gate, so it outranks a refusal.
-        if [[ "${runtime:-claude}" == claude ]] && dispatch_hit_usage_limit "$pane" "$dispatched_epoch"; then
+        if dispatch_hit_usage_limit "$pane" "$dispatched_epoch" "${runtime:-claude}"; then
             # Provider event: neither productive nor empty for the lane's
             # backoff, and not the target's fault (see handle_quota_target).
             verdict=quota
@@ -3444,6 +3473,7 @@ assign_pinned_target() {
         class="$ASSIGN_CLASS"
     elif (( rc == 2 )); then
         ASSIGN_PIN_MODEL=$(reserved_claude_model "$sidecar" worker)
+        codex_usage_probe
         if [[ "${FLEET_RUNTIMES:-claude}" == *codex* ]]; then
             gate=$(usage_gate_status claude "$ASSIGN_PIN_MODEL")
         else
@@ -3498,6 +3528,7 @@ assign_for_pane() {
     reset_claim_walk_refusals
     ASSIGNMENT=""
     ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
+    ASSIGN_REVIEW_STAMP=""
     ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
     [[ "$DISPATCH_MODE" == "live" ]] || return 1
     [[ -n "${ROLE_TARGET_BOUND[$role]+x}" ]] || return 1
@@ -3567,9 +3598,13 @@ assign_for_pane() {
         if [[ -n "${FLEET_RUNTIMES:-}" ]]; then
             local route
             local route_rc=0
-            route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
+            local route_codex_gate="open"
+            python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || route_codex_gate="closed"
+            route=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
+                python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
-                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate") || route_rc=$?
+                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate" \
+                "$route_codex_gate" --explain) || route_rc=$?
             if (( route_rc != 0 )); then
                     (( route_rc == 3 )) && continue
                     if [[ "$role" == "merger" ]]; then
@@ -3583,7 +3618,8 @@ assign_for_pane() {
                     ASSIGN_BLOCK_REASON="route-failed"; runtime_blocked=1; continue;
             fi
             route="${route//$'\r'/}"
-            read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT <<< "$route"
+            read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT \
+                ASSIGN_REVIEW_STAMP <<< "$route"
             if [[ "$ASSIGN_RUNTIME" == claude ]]; then
                 if [[ -z "$claude_gate" || "$claude_gate_model" != "$ASSIGN_MODEL" ]]; then
                     claude_gate=$(usage_gate_status claude "$ASSIGN_MODEL")
@@ -3971,6 +4007,21 @@ count_panes_reserved_for_other_roles() {
     printf '%s\n' "$reserved"
 }
 
+release_unlaunched_assignment() {
+    local target_arg="$1" pane_basename="$2" reason="$3" keep_pinned="${4:-}"
+    if [[ -n "$USAGE_RETEST_RECORD" ]]; then
+        usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
+            "$USAGE_RETEST_TOKEN" || true
+    fi
+    if [[ -n "$ASSIGN_PINNED" && "$keep_pinned" == "keep-pinned" ]]; then
+        return
+    elif [[ -n "$ASSIGN_PINNED" ]]; then
+        abandon_release "$target_arg" "$pane_basename" "$reason"
+    elif [[ -n "$target_arg" ]]; then
+        fleet_release_assignment "$target_arg" "$pane_basename"
+    fi
+}
+
 dispatch_role() {
     local role="$1"
     local trigger_file="$TRIGGERS_DIR/$role"
@@ -4041,13 +4092,17 @@ dispatch_role() {
             # runs once per repo: FLEET_AUTOMERGE_REPOS in that conf decides
             # which of them it may merge in (default engine only).
             if command -v fleet-automerge >/dev/null 2>&1; then
-                nohup bash -c 'for repo in engine game; do \
+                nohup bash -c 'if command -v fleet-ratchet-tighten >/dev/null 2>&1; then \
+                        fleet-ratchet-tighten \
+                            >>"$HOME/.fleet/logs/fleet-ratchet-tighten.log" 2>&1; \
+                    fi; \
+                    for repo in engine game; do \
                         fleet-automerge --auto --repo "$repo" \
                             >>"$HOME/.fleet/logs/fleet-automerge.log" 2>&1; \
                     done; \
                     exec fleet-rebase --auto --rearm-trigger' \
                     >>"$HOME/.fleet/logs/fleet-rebase.log" 2>&1 &
-                log "merger: tier-0 auto-merge pass runs first (fleet-automerge --auto)"
+                log "merger: tier-0 ratchet tightening and auto-merge run before fleet-rebase"
             else
                 nohup fleet-rebase --auto --rearm-trigger \
                     >>"$HOME/.fleet/logs/fleet-rebase.log" 2>&1 &
@@ -4347,6 +4402,11 @@ dispatch_role() {
             gap_blocked=1
             break
         fi
+        if [[ -f "$PERF_CAPTURE_ACTIVE" ]]; then
+            ASSIGN_BLOCK_REASON="performance-capture-active"
+            assign_budget_hit=1
+            break
+        fi
         # Assignment before launch: a live dispatch of a target-bound role
         # carries exactly one pre-claimed item. Attempted here — after every
         # skip/stagger gate above — so a claim is never taken for a pane that
@@ -4404,8 +4464,9 @@ dispatch_role() {
                     && resume_rc=0 || resume_rc=$?
                 if (( resume_rc == 0 )); then
                     read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT target_arg <<< "$resume_route"
-                    if ! command -v codex >/dev/null 2>&1                         || ! python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR"; then
-                        ASSIGN_BLOCK_REASON="codex-unavailable"; assign_budget_hit=1; break
+                    if ! command -v codex >/dev/null 2>&1 \
+                        || ! python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR"; then
+                        ASSIGN_BLOCK_REASON="codex-unavailable"; reserved_held=1; continue
                     fi
                 elif (( resume_rc == 2 )); then
                     claude_resume=1
@@ -4421,9 +4482,11 @@ dispatch_role() {
                 local batch_route
                 batch_claude_gate=$(usage_gate_status claude "${ROLE_MODEL[$role]}")
                 usage_gate_route_open "$batch_claude_gate" && batch_route_claude_gate="open"
+                local batch_codex_gate="open"
+                python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || batch_codex_gate="closed"
                 batch_route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route-role \
                     "$role" "$(class_of_model "${ROLE_MODEL[$role]}")" \
-                    "${ROLE_MODEL[$role]}" "${ROLE_EFFORT[$role]}" "$batch_route_claude_gate") || {
+                    "${ROLE_MODEL[$role]}" "${ROLE_EFFORT[$role]}" "$batch_route_claude_gate" "$batch_codex_gate") || {
                         ASSIGN_BLOCK_REASON="route-failed"; assign_budget_hit=1; break;
                     }
                 batch_route="${batch_route//$'\r'/}"
@@ -4480,6 +4543,9 @@ dispatch_role() {
         if [[ -n "$DISPATCH_CLASS" ]]; then
             launch_note="class=$DISPATCH_CLASS effort=$DISPATCH_EFFORT"
         fi
+        if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_STAMP" ]]; then
+            launch_note="${launch_note:+$launch_note }stamp=$ASSIGN_REVIEW_STAMP class=$ASSIGN_CLASS"
+        fi
         if [[ -n "$target_arg" ]]; then
             launch_note="${launch_note:+$launch_note }target=$target_arg"
         fi
@@ -4517,25 +4583,39 @@ dispatch_role() {
         # Only the target-bound branch above resolves the basename; every
         # record carries it, so a targetless launch resolves it here.
         [[ -n "$pane_basename" ]] || pane_basename=$(pane_worktree_basename "$pane_id") || true
+        if ! fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK" "$$"; then
+            ASSIGN_BLOCK_REASON="capture-admission-lock-held"
+            assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "capture admission lock held before launch" keep-pinned
+            break
+        fi
+        local admission_token
+        admission_token=$(cat "$DISPATCH_ADMISSION_LOCK/token" 2>/dev/null || true)
+        if [[ -f "$PERF_CAPTURE_ACTIVE" ]]; then
+            fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || true
+            ASSIGN_BLOCK_REASON="performance-capture-active"
+            assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "performance capture won admission before launch" keep-pinned
+            break
+        fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
             "$pane_basename" "$launch_runtime" "${ASSIGN_RUNTIME:+$ASSIGN_CLASS}" \
             "$USAGE_RETEST_RECORD" "$USAGE_RETEST_OBSERVED" "$USAGE_RETEST_STARTED" "$USAGE_RETEST_TOKEN"
+        fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || {
+            rm -f "$(dispatch_record "$pane_id")"
+            ASSIGN_BLOCK_REASON="capture-admission-release-failed"
+            assign_budget_hit=1
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "capture admission lock release failed before launch" keep-pinned
+            break
+        }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then
             log "send-keys timeout/failed for $role -> $pane_id; trying next idle pane"
             rm -f "$(dispatch_record "$pane_id")"
-            if [[ -n "$USAGE_RETEST_RECORD" ]]; then
-                usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
-                    "$USAGE_RETEST_TOKEN" || true
-            fi
-            # Error-path release: the launch failed AFTER a successful
-            # pre-claim. Release under the same basename (any other name
-            # would no-op) and let the next pane re-attempt the claim. A
-            # pinned target also loses the session it was held for.
-            if [[ -n "$ASSIGN_PINNED" ]]; then
-                abandon_release "$target_arg" "$pane_basename" "pinned resume failed to launch"
-            elif [[ -n "$target_arg" ]]; then
-                fleet_release_assignment "$target_arg" "$pane_basename"
-            fi
+            release_unlaunched_assignment "$target_arg" "$pane_basename" \
+                "pinned resume failed to launch"
             continue
         fi
         LAST_DISPATCH_EPOCH=$now_epoch
@@ -5340,6 +5420,7 @@ case "${1:-}" in
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
         for (( _tick = 0; _tick < ${2:-1}; _tick++ )); do
+            codex_usage_probe
             for _role in "${DISPATCHED_ROLES[@]}"; do
                 dispatch_role "$_role"
             done

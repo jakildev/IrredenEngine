@@ -20,7 +20,9 @@ TIMELINE_UNSET = object()
 
 
 def comment(body, created="2026-09-06T18:00:00Z"):
-    return {"created_at": created, "body": body}
+    """A REST comment row as a pane posts it, under the owner's login."""
+    return {"created_at": created, "body": body,
+            "user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
 
 
 def event(kind, created="2026-09-06T18:00:00Z", **fields):
@@ -55,14 +57,9 @@ class DeclineGrammar(unittest.TestCase):
                                        "2026-09-06T16:00:00Z")],
                               HOST_AGENT, DISPATCHED))
 
-    def test_camel_case_created_at_and_unparseable_stamps(self):
-        self.assertEqual(
-            fc.declined_since([{"createdAt": "2026-09-06T18:00:00Z",
-                                "body": "declined: a/b @mac-pool-3 ok"}],
-                              HOST_AGENT, DISPATCHED),
-            "ok")
+    def test_an_unparseable_stamp_does_not_count(self):
         self.assertIsNone(
-            fc.declined_since([{"createdAt": "garbage", "body": "declined: a/b @mac-pool-3 ok"}],
+            fc.declined_since([comment("declined: a/b @mac-pool-3 ok", "garbage")],
                               HOST_AGENT, DISPATCHED))
 
 
@@ -85,9 +82,11 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(detail, "claim released without target progress")
 
     def test_progress_event_since_dispatch_is_finished(self):
+        owner = {"user": {"login": "jakildev", "type": "User"},
+                 "author_association": "OWNER"}
         progress = [
-            event("commented"),
-            {"event": "reviewed", "submitted_at": "2026-09-06T18:00:00Z"},
+            event("commented", **owner),
+            {"event": "reviewed", "submitted_at": "2026-09-06T18:00:00Z", **owner},
             event("labeled", label={"name": "fleet:approved"}),
             event("head_ref_force_pushed"),
             {"event": "committed", "committer": {"date": "2026-09-06T18:00:00Z"}},
@@ -102,7 +101,8 @@ class Verdicts(unittest.TestCase):
     def test_progress_before_dispatch_does_not_count(self):
         self.assertEqual(
             fc.assess(LABEL, [], [], HOST_AGENT, DISPATCHED,
-                      timeline=[event("commented", "2026-09-06T16:00:00Z")])[0],
+                      timeline=[event("head_ref_force_pushed",
+                                      "2026-09-06T16:00:00Z")])[0],
             fc.VERDICT_NOOP)
 
     def test_unavailable_timeline_is_unknown(self):
@@ -253,6 +253,16 @@ class Cli(unittest.TestCase):
         self.assertEqual(self._run(issue, [], timeline=[])[0], "noop")
         self.assertEqual(self._run(issue, [], timeline=None)[0], "unknown")
 
+    def test_an_outside_comment_leaves_a_released_claim_a_noop(self):
+        issue = {"labels": [], "updated_at": "2026-09-06T18:30:00Z",
+                 "repository_url": "https://api.github.com/repos/jakildev/IrredenEngine"}
+        outside = event("commented", user={"login": "someone-else", "type": "User"},
+                        author_association="NONE")
+        ours = event("commented", user={"login": "jakildev", "type": "User"},
+                     author_association="OWNER")
+        self.assertEqual(self._run(issue, [], timeline=[outside])[0], "noop")
+        self.assertEqual(self._run(issue, [], timeline=[outside, ours])[0], "finished")
+
     def test_kind_merge_selects_the_claimless_contract(self):
         issue = {"labels": [], "updated_at": "2026-09-06T16:00:00Z"}
         self.assertEqual(self._run(issue, [], kind="merge",
@@ -266,6 +276,148 @@ class Cli(unittest.TestCase):
         self.assertEqual(self._run({"labels": ["fleet:merger-cooldown"],
                                     "updated_at": "2026-09-06T17:30:00Z"}, [], kind="merge")[0],
                          "finished")
+
+
+class TimelineAuthors(unittest.TestCase):
+    """An event only a bystander made is not progress on the target."""
+
+    HOME = "https://api.github.com/repos/jakildev/IrredenEngine"
+    OWNER = {"user": {"login": "jakildev", "type": "User"}, "author_association": "OWNER"}
+    OUTSIDE = {"user": {"login": "someone-else", "type": "User"}, "author_association": "NONE"}
+    BOT = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+           "author_association": "CONTRIBUTOR"}
+    # Rows that do not say who wrote them.
+    UNSETTLED = ({}, {"user": None, "author_association": None},
+                 {"user": {"login": "jakildev", "type": "User"}})
+
+    def progress(self, *events, home=HOME):
+        return fc.timeline_progress_since(list(events), DISPATCHED, home)
+
+    def test_an_outside_comment_or_review_is_not_progress(self):
+        for kind in ("commented", "reviewed"):
+            self.assertIsNone(self.progress(event(kind, **self.OUTSIDE)), kind)
+            self.assertEqual(self.progress(event(kind, **self.OWNER)), kind)
+            self.assertEqual(self.progress(event(kind, **self.BOT)), kind)
+
+    def test_text_whose_author_cannot_be_settled_is_not_progress(self):
+        for author in self.UNSETTLED:
+            source = {"issue": dict(author, repository_url=self.HOME)}
+            owner = self.OWNER["user"]
+            for row in (event("commented", **author), event("reviewed", **author),
+                        event("cross-referenced", actor=owner, source=source),
+                        event("line-commented", comments=[author]),
+                        event("commit-commented", comments=[author, self.OUTSIDE])):
+                with self.subTest(event=row["event"], author=author):
+                    self.assertIsNone(self.progress(row))
+        for comments in ({}, {"comments": None}, {"comments": []}):
+            with self.subTest(comments=comments):
+                self.assertIsNone(self.progress(event("line-commented", **comments)))
+
+    def test_a_subscription_or_a_mention_is_nobodys_progress(self):
+        for kind in ("mentioned", "subscribed", "unsubscribed"):
+            self.assertIsNone(self.progress(event(kind, actor={"login": "jakildev"})), kind)
+
+    def reference(self, actor, author, repository_url=HOME):
+        return event("cross-referenced", actor=actor,
+                     source={"issue": dict(author, repository_url=repository_url)})
+
+    def test_a_cross_reference_counts_only_from_an_insider_in_this_repository(self):
+        owner = self.OWNER["user"]
+        self.assertEqual(self.progress(self.reference(owner, self.OWNER)), "cross-referenced")
+        self.assertIsNone(self.progress(self.reference(owner, self.OUTSIDE)))
+        # The owner of another repository is not this one's.
+        elsewhere = "https://api.github.com/repos/someone-else/fork"
+        self.assertIsNone(self.progress(self.reference(owner, self.OWNER, elsewhere)))
+        self.assertIsNone(self.progress(self.reference(owner, self.OWNER), home=None))
+        self.assertIsNone(self.progress(event("cross-referenced", actor=owner)))
+
+    def test_a_cross_reference_is_judged_by_who_made_it(self):
+        """Any account can comment on the owner's issue; the source issue
+        still reads OWNER."""
+        member = {"user": {"login": "a-member", "type": "User"},
+                  "author_association": "MEMBER"}
+        for actor in (self.OUTSIDE["user"], None, {}, {"type": "User"}, member["user"]):
+            with self.subTest(actor=actor):
+                self.assertIsNone(self.progress(self.reference(actor, self.OWNER)))
+        nameless = dict(self.OWNER, user=None)
+        self.assertIsNone(self.progress(self.reference({"type": "User"}, nameless)))
+        for actor, author in ((self.BOT["user"], self.OWNER), (self.OWNER["user"], self.BOT),
+                              (member["user"], member)):
+            with self.subTest(actor=actor):
+                self.assertEqual(self.progress(self.reference(actor, author)),
+                                 "cross-referenced")
+
+    def test_a_commit_reference_counts_only_from_this_repository(self):
+        """A commit pushed to anyone's fork puts `referenced` on the thread."""
+        def commit(url, home=self.HOME):
+            return self.progress(event("referenced", actor=self.OWNER["user"], commit_url=url),
+                                 home=home)
+
+        self.assertEqual(commit(f"{self.HOME}/commits/abc"), "referenced")
+        self.assertIsNone(commit("https://api.github.com/repos/someone-else/IrredenEngine/commits/abc"))
+        self.assertIsNone(commit(f"{self.HOME}-fork/commits/abc"))
+        self.assertIsNone(commit(None))
+        self.assertIsNone(commit(f"{self.HOME}/commits/abc", home=None))
+
+    def test_grouped_inline_comments_count_when_an_insider_wrote_one(self):
+        self.assertIsNone(self.progress(event("line-commented", comments=[self.OUTSIDE])))
+        self.assertEqual(
+            self.progress(event("line-commented", comments=[self.OUTSIDE, self.OWNER])),
+            "line-commented")
+
+    def test_an_event_that_takes_write_access_still_counts(self):
+        self.assertEqual(self.progress(event("labeled", label={"name": "fleet:needs-plan"})),
+                         "labeled")
+        self.assertEqual(self.progress(event("committed")), "committed")
+
+    def test_an_insider_event_is_found_past_an_outside_one(self):
+        self.assertEqual(
+            self.progress(event("commented", **self.OUTSIDE), event("closed")), "closed")
+
+
+class MarkerAuthors(unittest.TestCase):
+    """A marker counts only from the fleet's own accounts."""
+
+    DECLINE = "declined: worker/opus @mac-pool-3 not today"
+    SIGNOFF = "Merger: resolved. " + fc.MERGER_SIGNOFF
+
+    @staticmethod
+    def app(login, owner):
+        return {"user": {"login": login, "type": "Bot"}, "author_association": "CONTRIBUTOR",
+                "performed_via_github_app": {"owner": {"login": owner}}}
+
+    def rows(self, body):
+        def person(association):
+            return dict(comment(body), user={"login": "someone-else", "type": "User"},
+                        author_association=association)
+
+        ours = [comment(body), dict(comment(body), **self.app("fleet-mac[bot]", "jakildev"))]
+        others = [person("NONE"), person("MEMBER"), person("COLLABORATOR"),
+                  dict(comment(body), **self.app("github-actions[bot]", "github")),
+                  {"created_at": "2026-09-06T18:00:00Z", "body": body},
+                  dict(comment(body), user=None)]
+        return ours, others
+
+    def test_only_the_fleet_declines(self):
+        ours, others = self.rows(self.DECLINE)
+        for row in ours:
+            with self.subTest(user=row["user"]):
+                self.assertEqual(fc.declined_since([row], HOST_AGENT, DISPATCHED), "not today")
+        for row in others:
+            with self.subTest(row=row):
+                self.assertIsNone(fc.declined_since([row], HOST_AGENT, DISPATCHED))
+
+    def test_only_the_fleets_merger_signoff_finishes(self):
+        def verdict(row):
+            return fc.assess_merge([], [row], HOST_AGENT, DISPATCHED, mergeable=False)[0]
+
+        ours, others = self.rows(self.SIGNOFF)
+        for row in ours:
+            with self.subTest(user=row["user"]):
+                self.assertEqual(verdict(row), fc.VERDICT_FINISHED)
+        for row in others:
+            with self.subTest(row=row):
+                self.assertEqual(verdict(row), fc.VERDICT_ABANDONED)
 
 
 if __name__ == "__main__":

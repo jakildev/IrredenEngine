@@ -12,6 +12,7 @@ from pathlib import Path
 
 import fleet_github
 import fleet_public_text
+import fleet_trust
 
 ENGINE_REPO = "jakildev/IrredenEngine"
 TRACKER_LABEL = "fleet:master-red"
@@ -80,6 +81,30 @@ def read_alerts(alerts_dir: Path) -> dict[str, dict]:
     except (OSError, UnicodeDecodeError, ValueError):
         return {}
     return alerts
+
+
+def alerted_issues(alerts_dir: Path) -> set[int] | None:
+    """Tracker numbers the standing alerts name, or None when the set is
+    unknown: the directory or an alert cannot be read, or an alert names no
+    tracker. Unlike `read_alerts`, an empty result means master is green."""
+    issues = set()
+    try:
+        names = os.listdir(alerts_dir)
+    except FileNotFoundError:
+        return issues
+    except OSError:
+        return None
+    for name in names:
+        if not name.startswith(ALERT_PREFIX):
+            continue
+        try:
+            payload = parse_alert((Path(alerts_dir) / name).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if not payload["issue"]:
+            return None
+        issues.add(payload["issue"])
+    return issues
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
@@ -168,10 +193,19 @@ def _evidence(workflow: str, run: dict, details: dict, conclusion: str) -> str:
         f"Failed jobs: {', '.join(f'`{name}`' for name in jobs) if jobs else '(none reported)'}",
     ]
     if suites:
-        lines.append(f"Failed Fleet Tests suites: {', '.join(f'`{suite}`' for suite in suites)}")
+        lines.append(f"Failed suites: {', '.join(f'`{suite}`' for suite in suites)}")
     else:
-        lines.append("Failed Fleet Tests suites: no suite annotation was reported.")
+        lines.append("Failed suites: no suite annotation was reported.")
     return "\n".join(lines) + "\n"
+
+
+def suite_split_lines(shared: list[str], head_only: list[str]) -> list[str]:
+    """Nested list items naming a head run's failed suites by whether master
+    fails them too."""
+    def row(title: str, suites: list[str]) -> str:
+        return f"  - {title}: {', '.join(f'`{suite}`' for suite in suites) or 'none'}"
+
+    return [row("Also red on master", shared), row("Red only on this head", head_only)]
 
 
 def _tracker_body(workflow: str, run: dict, details: dict) -> str:
@@ -226,7 +260,8 @@ def _trackers(workflow: str) -> list[dict]:
     marker = _workflow_marker(workflow)
     return [
         issue for issue in _rest_list(endpoint)
-        if "pull_request" not in issue and marker in str(issue.get("body") or "")
+        if "pull_request" not in issue and fleet_trust.opened_by_fleet(issue)
+        and marker in str(issue.get("body") or "")
     ]
 
 
@@ -239,7 +274,8 @@ def _comments(number: int) -> list[dict]:
 def _events(issue: dict, comments: list[dict]) -> list[tuple[int, str]]:
     events = []
     texts = [str(issue.get("body") or "")]
-    texts.extend(str(comment.get("body") or "") for comment in comments)
+    texts.extend(str(comment.get("body") or "") for comment in comments
+                 if fleet_trust.from_fleet(comment))
     for text in texts:
         events.extend((int(run_id), conclusion)
                       for run_id, conclusion in RUN_MARKER_RE.findall(text))

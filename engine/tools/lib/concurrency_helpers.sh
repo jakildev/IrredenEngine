@@ -690,6 +690,13 @@ _ir_lock_detach() {
     rm -rf "$gone" 2>/dev/null || true
 }
 
+# _ir_wait_expired <elapsed> <bound> — true once a wait has lasted <bound>
+# seconds. <elapsed> is a difference of whole-second stamps, so it can read one
+# more than the time that passed; only a reading above the bound proves it.
+_ir_wait_expired() {
+    (( $1 > $2 ))
+}
+
 # Acquire a single named exclusive lock. Blocks until available or timeout.
 # Usage: ir_acquire_exclusive <name> <subdir> [--nonblock] [--timeout SECS]
 ir_acquire_exclusive() {
@@ -729,7 +736,7 @@ ir_acquire_exclusive() {
             return 1
         fi
         now="$(date +%s)"
-        if (( eligible_elapsed + now - eligible_started >= timeout )); then
+        if _ir_wait_expired "$(( eligible_elapsed + now - eligible_started ))" "$timeout"; then
             echo "ir-acquire: timeout waiting for lock $name ($subdir, ${timeout}s)" >&2
             return 1
         fi
@@ -737,15 +744,50 @@ ir_acquire_exclusive() {
     done
 }
 
+# _ir_lock_free <lockdir> — 0 when an attempt on the lock would not meet a
+# live holder: no dir, no record, or a dead holder's. Reads only, so a
+# contender can still take the lock before the caller does.
+_ir_lock_free() {
+    local lockdir="$1" legacy
+    [[ -d "$lockdir" ]] || return 0
+    if _ir_lock_rec_read "$lockdir/owner"; then
+        ! _ir_holder_alive "$_IR_REC_PID" "$_IR_REC_TOKEN"
+        return $?
+    fi
+    [[ ! -e "$lockdir/owner" ]] || return 1
+    _ir_read_line "$lockdir/pid"
+    legacy="$_IR_LINE"
+    [[ -n "$legacy" ]] || return 0
+    _ir_read_line "$lockdir/winpid"
+    ! _ir_holder_alive "$legacy" "$_IR_LINE"
+    return $?
+}
+
+# _ir_cpu_slots_free <want> <budget> — 0 when at least <want> slots are free.
+_ir_cpu_slots_free() {
+    local want="$1" budget="$2" free=0 i
+    for (( i = 1; i <= budget; i++ )); do
+        (( free < want )) || return 0
+        (( free + budget - i + 1 >= want )) || return 1
+        if _ir_lock_free "$IR_LOCK_ROOT/cpu/slot-$i"; then
+            free=$(( free + 1 ))
+        fi
+    done
+    (( free >= want ))
+}
+
 # Acquire N CPU slot locks out of the configured budget. Slots are
 # represented as slot-N dirs; we walk 1..budget and grab the first N free
 # ones. Slot identity is meaningless — only the count matters.
 #
-# One attempt (the walk, and on a shortfall handing the partials back) runs
-# under the cpu/walk gate. Two ungated walks that overlap leapfrog each
-# other, both come up short, and the fixed retry sleep keeps them in phase:
-# a livelock once a walk outlasts the sleep. A held gate is a failed
+# One attempt (the count, the walk, and on a shortfall handing the partials
+# back) runs under the cpu/walk gate. Two ungated walks that overlap leapfrog
+# each other, both come up short, and the fixed retry sleep keeps them in
+# phase: a livelock once a walk outlasts the sleep. A held gate is a failed
 # attempt. The gate is never held across a park, a sleep or the command.
+# The count comes first so that a request too large for the free slots takes
+# none of them: a partial set is unusable to the waiter and reads as busy to
+# everyone else.
 # Usage: ir_acquire_cpu <count> [--nonblock] [--timeout SECS]
 ir_acquire_cpu() {
     local want="$1"
@@ -780,16 +822,19 @@ ir_acquire_cpu() {
         (( defer != 0 )) || started="$(date +%s)"
         if _ir_try_lock "$gate"; then
             _ir_record_held "$gate"
-            local i
-            for (( i=1; i<=budget; i++ )); do
-                (( ${#got[@]} >= want )) && break
-                local slot="$IR_LOCK_ROOT/cpu/slot-$i"
-                if _ir_try_lock "$slot"; then
-                    got+=("$slot")
-                    _ir_record_held "$slot"
-                fi
-            done
-            # Couldn't get enough — release the partials before the gate.
+            local i slot
+            if _ir_cpu_slots_free "$want" "$budget"; then
+                for (( i=1; i<=budget; i++ )); do
+                    (( ${#got[@]} >= want )) && break
+                    slot="$IR_LOCK_ROOT/cpu/slot-$i"
+                    if _ir_try_lock "$slot"; then
+                        got+=("$slot")
+                        _ir_record_held "$slot"
+                    fi
+                done
+            fi
+            # A slot that read as free can still refuse the take (an older
+            # helper copy walks ungated): release the partials before the gate.
             if (( ${#got[@]} < want )); then
                 for slot in ${got[@]+"${got[@]}"}; do
                     _ir_release_one "$slot"
@@ -805,7 +850,7 @@ ir_acquire_cpu() {
         local now elapsed
         now="$(date +%s)"
         elapsed=$(( now - started ))
-        if (( elapsed >= timeout )); then
+        if _ir_wait_expired "$elapsed" "$timeout"; then
             echo "ir-acquire: timeout waiting for $want CPU slots (${timeout}s)" >&2
             return 1
         fi
@@ -1121,7 +1166,7 @@ _ir_lease_reacquire() {
         # owner exits.
         _ir_try_lock "$lockdir" "$holder" "$owner" && break
         now="$(date +%s)"
-        if (( now - started >= timeout )); then
+        if _ir_wait_expired "$(( now - started ))" "$timeout"; then
             echo "ir-acquire: timeout reacquiring the gpu lock (${timeout}s)" >&2
             return 1
         fi

@@ -19,18 +19,22 @@ _loader.exec_module(_mod)
 _parse_epic_checklist = _mod._parse_epic_checklist
 
 
+def _row(number, checked, *partial_prs):
+    return {"number": number, "checked": checked, "partial_prs": list(partial_prs)}
+
+
 class BasicRows(unittest.TestCase):
     def test_unchecked_row(self):
         self.assertEqual(_parse_epic_checklist("- [ ] #1662 — P1: docs"),
-                         [{"number": 1662, "checked": False}])
+                         [_row(1662, False)])
 
     def test_checked_lower_x(self):
         self.assertEqual(_parse_epic_checklist("- [x] #1663 — P2"),
-                         [{"number": 1663, "checked": True}])
+                         [_row(1663, True)])
 
     def test_checked_upper_x(self):
         self.assertEqual(_parse_epic_checklist("- [X] #1664 — P3"),
-                         [{"number": 1664, "checked": True}])
+                         [_row(1664, True)])
 
     def test_document_order_preserved(self):
         body = "- [x] #3 done\n- [ ] #1 first\n- [ ] #2 second"
@@ -41,15 +45,15 @@ class BasicRows(unittest.TestCase):
 class RefExtraction(unittest.TestCase):
     def test_bold_wrapped_ref(self):
         self.assertEqual(_parse_epic_checklist("- [x] **#1527 — mechanism**"),
-                         [{"number": 1527, "checked": True}])
+                         [_row(1527, True)])
 
     def test_first_ref_per_row_wins(self):
         self.assertEqual(_parse_epic_checklist("- [ ] #10 supersedes #11 and #12"),
-                         [{"number": 10, "checked": False}])
+                         [_row(10, False)])
 
     def test_indented_sub_bullet_counts(self):
         self.assertEqual(_parse_epic_checklist("  - [ ] #99 nested child"),
-                         [{"number": 99, "checked": False}])
+                         [_row(99, False)])
 
 
 class NonRowsIgnored(unittest.TestCase):
@@ -72,6 +76,31 @@ class NonRowsIgnored(unittest.TestCase):
         self.assertEqual(_parse_epic_checklist(None), [])
 
 
+class PartialMarkers(unittest.TestCase):
+    """`<!-- fleet-partial-pr:N -->` on the child's own row is the only
+    spelling that records a partial merge."""
+
+    def test_markers_are_collected_sorted_and_deduped(self):
+        self.assertEqual(
+            _parse_epic_checklist(
+                "- [ ] #10 — part one <!-- fleet-partial-pr:31 -->"
+                " <!-- fleet-partial-pr:30 --> <!-- fleet-partial-pr:31 -->\n"
+                "- [x] #11 <!-- fleet-partial-pr:32 -->\r\n"),
+            [_row(10, False, 30, 31), _row(11, True, 32)])
+
+    def test_prose_and_near_misses_do_not_count(self):
+        for tail in ("see #30", "PR #30 merged", "<!-- fleet-partial-pr:#30 -->",
+                     "fleet-partial-pr:30"):
+            with self.subTest(tail):
+                self.assertEqual(_parse_epic_checklist(f"- [ ] #10 {tail}"),
+                                 [_row(10, False)])
+
+    def test_marker_on_another_line_belongs_to_no_row(self):
+        self.assertEqual(
+            _parse_epic_checklist("- [ ] #10\n<!-- fleet-partial-pr:30 -->\n- [ ] #11"),
+            [_row(10, False), _row(11, False)])
+
+
 class RealUmbrellaShape(unittest.TestCase):
     def test_epic_1661_children_section_shape(self):
         body = (
@@ -83,9 +112,9 @@ class RealUmbrellaShape(unittest.TestCase):
             "## Closing criteria\n\n- All seven children merged.\n"
         )
         self.assertEqual(_parse_epic_checklist(body), [
-            {"number": 1662, "checked": False},
-            {"number": 1663, "checked": False},
-            {"number": 1664, "checked": True},
+            _row(1662, False),
+            _row(1663, False),
+            _row(1664, True),
         ])
 
 

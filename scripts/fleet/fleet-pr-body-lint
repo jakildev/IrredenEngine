@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_public_text  # noqa: E402
+import fleet_trust  # noqa: E402
 
 REPO_SLUGS = {
     "engine": "jakildev/IrredenEngine",
@@ -160,7 +161,7 @@ def parse_criteria(lines, source):
 
 def criteria_from_thread(issue):
     body = issue["body"]
-    comments = issue["comments"]
+    comments = fleet_trust.insider_rows(issue["comments"])
     selected = None
     source = None
     plan_error = None
@@ -363,15 +364,20 @@ def fetch_issue(issue_number, repo, issue):
         pages = json.loads(comments_result.stdout)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         raise LintInputError(f"GitHub issue fetch failed: {exc}") from exc
-    # REST sends an empty body as null.
+    # REST sends an empty body as null. Only a trusted account's body sets
+    # criteria, and the publishing agent reads the snapshot back, so it
+    # stores neither the title nor a comment of anyone else.
+    body = issue.get("body")
+    trusted = fleet_trust.rest_trusted(issue) is True
     data = {
         "number": issue.get("number"),
-        "title": issue.get("title"),
-        "body": issue.get("body") if issue.get("body") is not None else "",
+        "title": issue.get("title") if trusted else "(withheld)",
+        "body": body if body is not None and trusted else "",
     }
     if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
         raise LintInputError("GitHub comments pagination returned an invalid shape")
-    data["comments"] = [comment for page in pages for comment in page]
+    data["comments"] = fleet_trust.insider_rows(
+        [comment for page in pages for comment in page])
     data["comments_complete"] = True
     return validate_snapshot(data, issue_number)
 

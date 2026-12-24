@@ -88,7 +88,8 @@ RESULT_PATH = r"build/[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*
 # --update-references, --update-baselines and --force rewrite committed
 # references behind a prompt the closed stdin cannot answer.
 VALUE_OPTS = {
-    "render-verify": {"--target": IDENT, "--demo": IDENT, "--warmup": COUNT,
+    "render-verify": {"--target": IDENT, "--demo": IDENT, "--extra-run": IDENT,
+                      "--warmup": COUNT,
                       "--timeout": COUNT, "--demo-arg": None,
                       "--json-out": RESULT_PATH, "--tracker": COUNT},
     "light-verify": {"--target": IDENT, "--warmup": COUNT, "--timeout": COUNT,

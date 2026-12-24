@@ -12,13 +12,6 @@ local M = {}
 local RING = 2000
 local SMALL = IRText.Size.SMALL
 
-local function clip(text, cols)
-    if #text <= cols then
-        return text
-    end
-    return text:sub(1, cols - 3) .. "..."
-end
-
 local function maxScroll(log)
     return math.max(0, log.count - L.log.rows)
 end
@@ -27,23 +20,32 @@ function M.new(app)
     local log = {
         lines = {}, head = 0, count = 0, scroll = 0, labels = {}, widgets = {}, dirty = true,
     }
-    log.panel = IRGui.makePanel(L.log.x, L.log.y, L.log.w, L.log.h, "Activity")
+    log.panel = WidgetList.mark("logPanel",
+        IRGui.makePanel(L.log.x, L.log.y, L.log.w, L.log.h, "Activity"))
     M.reflow(log, app)
     return log
 end
 
 function M.reflow(log, app)
     WidgetList.clear(log.widgets)
-    log.labels = {}
-    log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y, clip(log.lastResult or "Ready", L.log.cols), L.accent, SMALL)
-    log.widgets[#log.widgets + 1] = log.result
-    Scroll.frame(log.widgets, {x=L.log.result.x, y=L.log.lineTop, w=L.log.w-16, h=L.log.rows*L.log.lineStep})
+    WidgetList.title(log.panel, "Activity", L.log.w)
+    log.labels, log.result = {}, nil
+    if L.log.result then
+        log.result = IRGui.makeLabel(L.log.result.x, L.log.result.y,
+            L.fit(log.lastResult or "Ready", L.log.width), L.accent, SMALL)
+        log.widgets[#log.widgets + 1] = log.result
+    end
+    local list = { x = L.log.left, y = L.log.lineTop, w = L.log.width, h = L.log.rows * L.log.lineStep }
+    Scroll.frame(log.widgets, list)
+    log.placed = list
+    log.dirty = true
     for row = 1, L.log.rows do
         log.labels[row] = IRGui.makeLabel(
-            L.log.result.x, L.log.lineTop + (row - 1) * L.log.lineStep, "", L.muted, SMALL)
+            L.log.left, L.log.lineTop + (row - 1) * L.log.lineStep, "", L.muted, SMALL)
         log.widgets[#log.widgets + 1] = log.labels[row]
     end
     log.scroll = math.min(log.scroll, maxScroll(log))
+    if not L.log.open then return end
     local half = math.max(1, math.floor(L.log.rows / 2))
     log.widgets[#log.widgets + 1] = IRGui.makeButton(
         L.log.up.x, L.log.up.y, L.log.up.w, L.log.up.h, "Up", function()
@@ -65,7 +67,6 @@ function M.reflow(log, app)
         open.x, open.y, open.w, open.h, "Open log",
         function() app.openLogInEditor() end, SMALL)
     log.placed = { x = open.x, y = open.y, w = open.w, h = open.h }
-    log.dirty = true
 end
 
 function M.append(log, line)
@@ -95,7 +96,9 @@ end
 
 function M.setResult(log, text)
     log.lastResult = "Last run   " .. text
-    IRGui.setLabelText(log.result, clip(log.lastResult, L.log.cols))
+    if log.result then
+        IRGui.setLabelText(log.result, L.fit(log.lastResult, L.log.width))
+    end
 end
 
 function M.render(log)
@@ -109,7 +112,7 @@ function M.render(log)
         local index = first + row - 1
         local text = ""
         if index <= last then
-            text = clip(M.line(log, index), L.log.cols)
+            text = L.fit(M.line(log, index), L.log.width)
         end
         IRGui.setLabelText(log.labels[row], text)
     end

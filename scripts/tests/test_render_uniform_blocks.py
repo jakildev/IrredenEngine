@@ -24,7 +24,6 @@ BASELINE = {
     "FrameDataGpuParticles": 2,
     "FrameDataIsoTriangles": 7,
     "FrameDataSun": 5,
-    "FrameDataVoxelToTrixel": 13,
     "GlobalConstants": 2,
     "LightVolumeParams": 4,
 }

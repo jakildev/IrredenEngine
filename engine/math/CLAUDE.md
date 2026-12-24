@@ -110,7 +110,7 @@ formulas. The convention is world→view = R\_z(−yaw), so view→world = R\_z(
   un-yawed depth and is singular at ±120°. For interactive pans use
   [`IRRender::panCamera`](../../docs/design/camera-yaw-pivot.md#panning-under-a-pivot).
 
-**Split helpers** (live in `engine/prefabs/irreden/render/camera.hpp`):
+**Split helpers** (live in `engine/render/include/irreden/render/camera.hpp`):
 
 - `IRPrefab::Camera::computeYawSplit(visualYaw)` — returns `{rasterYaw, residualYaw}`:
   rasterYaw is the nearest π/2 cardinal; residualYaw is the leftover in [−π/4, π/4].

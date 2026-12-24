@@ -237,7 +237,7 @@ class SdfWinnerTest(unittest.TestCase):
     def test_election_and_clear_order(self):
         system = (ROOT / "engine/prefabs/irreden/render/systems" /
                   "system_shapes_to_trixel.hpp").read_text()
-        geometry = (ROOT / "engine/prefabs/irreden/render/components" /
+        geometry = (ROOT / "engine/render/include/irreden/render/components" /
                     "canvas_shape_geometry.hpp").read_text()
         self.assertLess(geometry.index("memoryBarrier(IRRender::BarrierType::ALL)"),
                         geometry.index("fillBuffer(sampleOwners_.second, bytes, 0xFF)"))

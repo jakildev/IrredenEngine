@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "../common/scoped_temp_dir.hpp"
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -47,19 +49,10 @@ std::string replaced(std::string text, const std::string &from, const std::strin
 
 class LaunchDescriptorTest : public testing::Test {
   protected:
-    LaunchDescriptorTest()
-        : m_dir(std::filesystem::temp_directory_path() / "ir_catalog_launch_descriptor_test") {
-        std::error_code error;
-        std::filesystem::remove_all(m_dir, error);
-        std::filesystem::create_directories(m_dir);
+    LaunchDescriptorTest() {
         m_exe = m_dir / "IRFixture";
         writeFile(m_exe, "exe");
         m_descriptor = m_dir / "IRFixture.irargs.json";
-    }
-
-    ~LaunchDescriptorTest() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_dir, error);
     }
 
     static void writeFile(const std::filesystem::path &path, const std::string &text) {
@@ -87,7 +80,8 @@ class LaunchDescriptorTest : public testing::Test {
         return std::chrono::duration<double>(system.time_since_epoch()).count();
     }
 
-    std::filesystem::path m_dir;
+    IRTest::ScopedTempDir m_tempDir{"catalog-launch-descriptor"};
+    const std::filesystem::path m_dir = m_tempDir.path();
     std::filesystem::path m_exe;
     std::filesystem::path m_descriptor;
 };
@@ -306,9 +300,9 @@ void writeText(const std::filesystem::path &path, const std::string &text) {
 }
 
 TEST(CatalogLaunchDescriptorScanTest, ScanFillsEachBuiltTargetsDescriptorStatus) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_launch_descriptor_scan";
+    const IRTest::ScopedTempDir tempDir("catalog-launch-descriptor-scan");
+    const auto base = tempDir.path();
     std::error_code error;
-    std::filesystem::remove_all(base, error);
 
     writeText(
         base / "creations/demos/described/creation.json",
@@ -351,7 +345,6 @@ TEST(CatalogLaunchDescriptorScanTest, ScanFillsEachBuiltTargetsDescriptorStatus)
     EXPECT_FALSE(targets[2].built_);
     EXPECT_EQ(targets[2].launchDescriptor_.status_, LaunchDescriptorStatus::MISSING);
 
-    std::filesystem::remove_all(base, error);
 }
 
 } // namespace

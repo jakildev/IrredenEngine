@@ -110,6 +110,11 @@
 #   - a wrapped declaration whose head line carries a trailing comment with
 #     a paren in it                                 → exit 1 (the comment's
 #     `(` must not read as a function-declaration guard hit)
+#   - a non-inline namespace-scope `const std::vector` → exit 1, file named
+#   - `inline const std::vector` and a const-container function declaration
+#                                                    → exit 0
+#   - a wrapped const container                     → exit 1
+#   - an indented const container local             → exit 0
 #
 #   - more than 10 `//`-only lines in a .hpp        → exit 1, names the path
 #   - more than 10 `#`-only lines in a CMakeLists   → exit 1, names the path
@@ -551,16 +556,16 @@ printf '#pragma once\nusing namespace IRMath;\n' \
 write_using_baseline "$USING_STALE_COUNT" "engine/include/irreden/using_old.hpp=2"
 using_stale_count_out=$(run_checker "$USING_STALE_COUNT")
 using_stale_count_rc=$?
-assert_eq "1" "$using_stale_count_rc" "a baseline entry above the file's count exits 1"
-assert_contains "$using_stale_count_out" "stale baseline entry" "stale-count failure says stale"
+assert_eq "0" "$using_stale_count_rc" "a baseline entry above the file's count exits 0"
+assert_contains "$using_stale_count_out" "stale baseline entry" "stale-count notice says stale"
 
 USING_STALE_FILE="$TMPROOT/using-stale-file"
 make_fixture "$USING_STALE_FILE"
 write_using_baseline "$USING_STALE_FILE" "engine/include/irreden/using_gone.hpp=1"
 using_stale_file_out=$(run_checker "$USING_STALE_FILE")
 using_stale_file_rc=$?
-assert_eq "1" "$using_stale_file_rc" "a baseline entry for a missing file exits 1"
-assert_contains "$using_stale_file_out" "using_gone.hpp" "stale-file failure names the entry"
+assert_eq "0" "$using_stale_file_rc" "a baseline entry for a missing file exits 0"
+assert_contains "$using_stale_file_out" "using_gone.hpp" "stale-file notice names the entry"
 
 assert_contains "$clean_out" "Test source list check compared 2 test source file(s)" \
     "test source list check runs on the CI path and counts what it compared"
@@ -668,9 +673,9 @@ echo 'engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp' \
     > "$INCLUDE_STALE/cmake/include_resolution_baseline.txt"
 include_stale_out=$(run_checker "$INCLUDE_STALE")
 include_stale_rc=$?
-assert_eq "1" "$include_stale_rc" "stale include baseline exits 1"
+assert_eq "0" "$include_stale_rc" "stale include baseline exits 0"
 assert_contains "$include_stale_out" "Stale include-resolution baseline" \
-    "stale include baseline explains the failure"
+    "stale include baseline explains the notice"
 assert_contains "$include_stale_out" \
     "engine/include/irreden/components_fixture.hpp:irreden/nonexistent.hpp" \
     "stale include baseline names the line to delete"
@@ -759,7 +764,7 @@ echo 'engine/include/irreden/gone.hpp' \
     >> "$COMMENTED_STALE_GONE/cmake/commented_file_baseline.txt"
 commented_stale_gone_out=$(run_checker "$COMMENTED_STALE_GONE")
 commented_stale_gone_rc=$?
-assert_eq "1" "$commented_stale_gone_rc" "a baseline entry for a deleted file exits 1"
+assert_eq "0" "$commented_stale_gone_rc" "a baseline entry for a deleted file exits 0"
 assert_contains "$commented_stale_gone_out" "engine/include/irreden/gone.hpp" \
     "stale deleted entry is named"
 assert_contains "$commented_stale_gone_out" "stale baseline entry" \
@@ -771,7 +776,7 @@ echo 'engine/include/irreden/clean.hpp' \
     >> "$COMMENTED_STALE_LIVE/cmake/commented_file_baseline.txt"
 commented_stale_live_out=$(run_checker "$COMMENTED_STALE_LIVE")
 commented_stale_live_rc=$?
-assert_eq "1" "$commented_stale_live_rc" "a baseline entry for a live file exits 1"
+assert_eq "0" "$commented_stale_live_rc" "a baseline entry for a live file exits 0"
 assert_contains "$commented_stale_live_out" "entirely comments" \
     "stale live entry explains itself"
 
@@ -847,9 +852,9 @@ cat > "$COMMON_STALE/engine/prefabs/irreden/common/baselined.hpp" <<'EOF'
 EOF
 common_stale_out=$(run_checker "$COMMON_STALE")
 common_stale_rc=$?
-assert_eq "1" "$common_stale_rc" "a baseline entry whose file no longer offends exits 1"
-assert_contains "$common_stale_out" "stale baseline entry" "stale failure says stale"
-assert_contains "$common_stale_out" "baselined.hpp" "stale failure names the entry"
+assert_eq "0" "$common_stale_rc" "a baseline entry whose file no longer offends exits 0"
+assert_contains "$common_stale_out" "stale baseline entry" "stale notice says stale"
+assert_contains "$common_stale_out" "baselined.hpp" "stale notice names the entry"
 
 # A second entry for one path would overwrite the first entry's count while
 # both still pass the stale-entry pass, so the allowance changes silently.
@@ -2157,6 +2162,84 @@ assert_eq "1" "$parencomment_rc" \
     "a paren inside a wrapped head line's trailing comment does not exempt the global"
 assert_contains "$parencomment_out" "g_parenCommentRegistry" \
     "failure names the paren-comment-wrapped declaration"
+
+# --- const std containers need one program-wide definition -----------------
+CONST_CONTAINER="$TMPROOT/const-container"
+make_fixture "$CONST_CONTAINER"
+cat > "$CONST_CONTAINER/engine/include/irreden/const_container.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+const std::vector<int> kX = {1};
+}
+EOF
+const_container_out=$(run_checker "$CONST_CONTAINER")
+const_container_rc=$?
+assert_eq "1" "$const_container_rc" "non-inline const std container exits 1"
+assert_contains "$const_container_out" "const_container.hpp" \
+    "const-container failure names its header"
+assert_contains "$const_container_out" "kX" \
+    "const-container failure names its declaration"
+
+CONST_CONTAINER_INLINE="$TMPROOT/const-container-inline"
+make_fixture "$CONST_CONTAINER_INLINE"
+cat > "$CONST_CONTAINER_INLINE/engine/include/irreden/const_container_inline.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+inline const std::vector<int> kX = {1};
+}
+EOF
+const_container_inline_out=$(run_checker "$CONST_CONTAINER_INLINE")
+const_container_inline_rc=$?
+assert_eq "0" "$const_container_inline_rc" "inline const std container stays allowed"
+assert_contains "$const_container_inline_out" "scanned 9 header file(s)" \
+    "inline const container header entered the scan"
+
+CONST_CONTAINER_FUNCTION="$TMPROOT/const-container-function"
+make_fixture "$CONST_CONTAINER_FUNCTION"
+cat > "$CONST_CONTAINER_FUNCTION/engine/include/irreden/const_container_function.hpp" <<'EOF'
+#pragma once
+#include <string>
+namespace IRFixture {
+const std::string &f();
+}
+EOF
+const_container_function_out=$(run_checker "$CONST_CONTAINER_FUNCTION")
+const_container_function_rc=$?
+assert_eq "0" "$const_container_function_rc" \
+    "const std container function declaration stays allowed"
+
+CONST_CONTAINER_WRAPPED="$TMPROOT/const-container-wrapped"
+make_fixture "$CONST_CONTAINER_WRAPPED"
+cat > "$CONST_CONTAINER_WRAPPED/engine/include/irreden/const_container_wrapped.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+const std::vector<int>
+    kWrapped = {1};
+}
+EOF
+const_container_wrapped_out=$(run_checker "$CONST_CONTAINER_WRAPPED")
+const_container_wrapped_rc=$?
+assert_eq "1" "$const_container_wrapped_rc" "wrapped const std container exits 1"
+assert_contains "$const_container_wrapped_out" "kWrapped" \
+    "wrapped const-container failure names its declaration"
+
+CONST_CONTAINER_LOCAL="$TMPROOT/const-container-local"
+make_fixture "$CONST_CONTAINER_LOCAL"
+cat > "$CONST_CONTAINER_LOCAL/engine/include/irreden/const_container_local.hpp" <<'EOF'
+#pragma once
+#include <vector>
+namespace IRFixture {
+inline void f() {
+    const std::vector<int> local = {1};
+}
+}
+EOF
+const_container_local_out=$(run_checker "$CONST_CONTAINER_LOCAL")
+const_container_local_rc=$?
+assert_eq "0" "$const_container_local_rc" "indented const std container local stays allowed"
 
 # --- mutable function-local statics are a site-keyed ratchet ----------------
 FUNCTION_STATIC_DIRTY="$TMPROOT/function-static-dirty"

@@ -150,6 +150,15 @@ table against the plan.
 
 ## Finalize the PR
 
+**`Closes` or `Refs`.** Write `Closes #N` when every acceptance criterion is
+met, including when the only action left is the cross-host smoke a
+`fleet:needs-<host>-smoke` label already tracks. Write `Refs #N` when this PR
+leaves a criterion unmet, because part of the work is held back or a reading
+is still owed; the body then names what is left and who can complete it. A
+merged `Refs` keeps the issue open and queued, and the next worker's launch
+prompt sends them to that body
+([`FLEET-CACHE.md`](FLEET-CACHE.md) § "`merged_refs`: partial deliveries").
+
 `commit-and-push` pushes to the existing PR branch (cwd's repo). Then drop
 the WIP label, strip a trailing `[WIP]` from the title (a squash-merge
 writes the title into master's history), and release the claim.

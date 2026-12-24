@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "../common/multi_root_fixture.hpp"
+#include "../common/scoped_temp_dir.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -41,6 +42,54 @@ std::string manifestWithPaths(const std::string &thumbnail, const std::string &d
            docs + R"json("],
   "targets": [{"name": "IRPathFixture"}]
 })json";
+}
+
+TEST(CatalogScanTest, SuggestsRebuildForNewerTargetAndSharedInputs) {
+    const IRTest::ScopedTempDir tree("catalog-rebuild");
+    const auto project = std::filesystem::path("creations/demos/family");
+    tree.write(
+        project / "creation.json",
+        R"json({"version":1,"name":"Family","targets":[{"name":"IRA"},{"name":"IRB"},{"name":"IRC"}]})json"
+    );
+    const auto aExecutable = tree / "build" / project / "first/IRA.exe";
+    const auto bExecutable = tree / "build" / project / "second/IRB.exe";
+    IRTest::writeExecutableFile(aExecutable, "exe");
+    IRTest::writeExecutableFile(bExecutable, "exe");
+    const auto aSource = tree.write(project / "first/main.cpp", "");
+    const auto engineSource = tree.write("engine/shared.cpp", "");
+    const auto time = std::filesystem::file_time_type::clock::now();
+    const auto older = time - std::chrono::hours(1);
+    std::filesystem::last_write_time(aExecutable, older);
+    std::filesystem::last_write_time(bExecutable, older);
+    std::filesystem::last_write_time(aSource, time);
+    std::filesystem::last_write_time(engineSource, older);
+
+    const IRCatalog::CatalogService service(tree.path());
+    const auto first = service.scan();
+    ASSERT_EQ(first.creations_.size(), 1u);
+    const auto &targets = first.creations_.front().targets_;
+    ASSERT_EQ(targets.size(), 3u);
+    EXPECT_TRUE(targets[0].rebuildSuggested_);
+    EXPECT_FALSE(targets[1].rebuildSuggested_);
+    EXPECT_FALSE(targets[2].built_);
+    EXPECT_FALSE(targets[2].rebuildSuggested_);
+
+    std::filesystem::last_write_time(engineSource, time);
+    const auto shared = service.scan();
+    EXPECT_TRUE(shared.creations_.front().targets_[1].rebuildSuggested_);
+    std::filesystem::last_write_time(bExecutable, time + std::chrono::hours(1));
+    const auto rebuilt = service.scan();
+    EXPECT_FALSE(rebuilt.creations_.front().targets_[1].rebuildSuggested_);
+
+    const auto staged = tree.write("build" / project / "second/scripts/main.lua", "return 1");
+    const auto script = tree.write(project / "second/main.lua", "return 2");
+    std::filesystem::last_write_time(staged, older);
+    std::filesystem::last_write_time(script, time);
+    const auto scriptEdited = service.scan();
+    EXPECT_TRUE(scriptEdited.creations_.front().targets_[1].rebuildSuggested_);
+    std::filesystem::copy_file(script, staged, std::filesystem::copy_options::overwrite_existing);
+    const auto scriptStaged = service.scan();
+    EXPECT_FALSE(scriptStaged.creations_.front().targets_[1].rebuildSuggested_);
 }
 
 TEST(CatalogScanTest, FixtureTree) {
@@ -101,9 +150,9 @@ TEST(CatalogScanTest, WindowsExecutableWalkHonorsDepthCaseAndFirstPath) {
 #endif
 
 TEST(CatalogScanTest, MtimeIsUnixSeconds) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_mtime_test";
+    const IRTest::ScopedTempDir tempDir("catalog-mtime-test");
+    const auto base = tempDir.path();
     std::error_code error;
-    std::filesystem::remove_all(base, error);
 
     writeText(base / "docs/design/x.md", "fixture");
     writeText(base / "creations/demos/timed/thumbnail.png", "thumbnail");
@@ -137,7 +186,6 @@ TEST(CatalogScanTest, MtimeIsUnixSeconds) {
     ASSERT_EQ(assets.entries_.size(), 1u);
     EXPECT_NEAR(assets.entries_[0].mtime_, now, 86400.0);
 
-    std::filesystem::remove_all(base, error);
 }
 
 const IRCatalog::TargetState *
@@ -151,9 +199,8 @@ findTarget(const IRCatalog::Creation &creation, const std::string &name) {
 }
 
 TEST(CatalogScanTest, PackagePathNamesTheNewestExactArchive) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_package_test";
-    std::error_code error;
-    std::filesystem::remove_all(base, error);
+    const IRTest::ScopedTempDir tempDir("catalog-package-test");
+    const auto base = tempDir.path();
 
     writeText(base / "creations/demos/packaged/creation.json", R"json({
   "version": 1,
@@ -207,7 +254,6 @@ TEST(CatalogScanTest, PackagePathNamesTheNewestExactArchive) {
     ASSERT_NE(tiedPack, nullptr);
     EXPECT_EQ(tiedPack->packagePath_, "build/IRPack-linux-x86_64.zip");
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(CatalogScanTest, RefusesPathsOutsideToolRoot) {
@@ -244,11 +290,11 @@ TEST(CatalogScanTest, DocsResolve) {
 }
 
 TEST(CatalogScanTest, SharedEscapeFailsTheManifestAndMissingDoesNot) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_shared_scan_test";
+    const IRTest::ScopedTempDir tempDir("catalog-shared-scan-test");
+    const auto base = tempDir.path();
     const auto root = base / "root";
     const auto outside = base / "outside";
     std::error_code error;
-    std::filesystem::remove_all(base, error);
 
     const auto sharedManifest = [](const std::string &shared) {
         return R"json({"version": 1, "name": "Shared", "shared": ["assets/ok.vxs", ")json" +
@@ -259,7 +305,6 @@ TEST(CatalogScanTest, SharedEscapeFailsTheManifestAndMissingDoesNot) {
     writeText(root / "creations/demos/missing/creation.json", sharedManifest("assets/gone.vxs"));
     std::filesystem::create_symlink(outside / "outside.vxs", root / "assets/escape.vxs", error);
     if (error) {
-        std::filesystem::remove_all(base, error);
         GTEST_SKIP() << "host cannot create file symlinks";
     }
     writeText(root / "creations/demos/escape/creation.json", sharedManifest("assets/escape.vxs"));
@@ -280,15 +325,14 @@ TEST(CatalogScanTest, SharedEscapeFailsTheManifestAndMissingDoesNot) {
     ASSERT_TRUE(escape->error_.has_value());
     EXPECT_EQ(escape->error_->path_, "shared[1]");
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(CatalogScanTest, ManifestPathEscape) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_manifest_path_test";
+    const IRTest::ScopedTempDir tempDir("catalog-manifest-path-test");
+    const auto base = tempDir.path();
     const auto root = base / "root";
     const auto outside = base / "outside";
     std::error_code error;
-    std::filesystem::remove_all(base, error);
 
     writeText(root / "docs/design/x.md", "fixture");
     writeText(outside / "outside.png", "outside");
@@ -339,15 +383,14 @@ TEST(CatalogScanTest, ManifestPathEscape) {
     ASSERT_TRUE(badDocsCreation->error_.has_value());
     EXPECT_EQ(badDocsCreation->error_->path_, "docs[0]");
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(CatalogScanTest, SymlinkOutOfRoot) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_walk_symlink_test";
+    const IRTest::ScopedTempDir tempDir("catalog-walk-symlink-test");
+    const auto base = tempDir.path();
     const auto root = base / "root";
     const auto outside = base / "outside";
     std::error_code error;
-    std::filesystem::remove_all(base, error);
 
     writeText(
         root / "creations/demos/visible/creation.json",
@@ -373,15 +416,14 @@ TEST(CatalogScanTest, SymlinkOutOfRoot) {
     ASSERT_EQ(catalog.creations_.size(), 1u);
     EXPECT_NE(findCreation(catalog, "creations/demos/visible"), nullptr);
 
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(CatalogScanTest, RefusesSymlinkEscape) {
-    const auto base = std::filesystem::temp_directory_path() / "ir_catalog_containment_test";
+    const IRTest::ScopedTempDir tempDir("catalog-containment-test");
+    const auto base = tempDir.path();
     const auto root = base / "root";
     const auto outside = base / "outside";
     std::error_code error;
-    std::filesystem::remove_all(base, error);
     std::filesystem::create_directories(root, error);
     ASSERT_FALSE(error);
     std::filesystem::create_directories(outside, error);
@@ -393,7 +435,6 @@ TEST(CatalogScanTest, RefusesSymlinkEscape) {
 
     const IRCatalog::CatalogService service(root);
     EXPECT_THROW(service.scan("escape", "build"), std::invalid_argument);
-    std::filesystem::remove_all(base, error);
 }
 
 TEST(CatalogScanTest, DiscoversOnlyLiveImmediateWorktrees) {

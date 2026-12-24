@@ -122,6 +122,12 @@ issues["131"]["comments"] = [
     {"id": 13, "body": "stale note", "user": "c", "created_at": stamp(3),
      "minimized_reason": "OUTDATED"},
 ]
+issues["133"]["comments"] = [
+    {"id": 21, "body": "## Plan\n\nours", "user": "a", "created_at": stamp(1)},
+    {"id": 22, "body": "a verdict - ours \u2014 fleet merger", "user": "a", "created_at": stamp(2)},
+    {"id": 23, "body": "## Plan\n\ntheirs \u2014 fleet merger", "user": "x", "created_at": stamp(3),
+     "association": "NONE"},
+]
 json.dump({"repo": "acme/widgets", "labels": labels, "pulls": pulls, "issues": issues,
            "reviews": {}}, open(sys.argv[1], "w"), indent=1, sort_keys=True)
 PY
@@ -198,10 +204,16 @@ printf 'from a file\n\n- with <markup> & "quotes"\n' > "$BODY_FILE"
 TSV='[.state, .baseRefName, ([.labels[].name] | join(","))] | @tsv'
 # The census programs verbatim from their callers, so a caller edit that
 # leaves the audited shape fails here rather than silently going unmodeled.
-PLAN=$(grep -o '\[\.comments\[\] | select(.body | test("[^'"'"']*"))\] | length' "$SCRIPT_DIR/fleet-claim" || true)
-MERGER=$(grep -o '\[\.comments\[\] | select(.body | test("[^'"'"']*"))\] | last | \.body' \
-    "$SCRIPT_DIR/../../.claude/commands/role-merger.md" || true)
-[[ -n "$PLAN" && -n "$MERGER" ]] || { echo "test setup: a census program was not found in its caller" >&2; exit 2; }
+census_program() {
+    python3 - "$1" "$2" <<'PY' | tr -d '\r'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+found = re.findall(r"--jq '(\[\.comments\[\][^']*\] \| " + re.escape(sys.argv[2]) + ")'", text)
+print(found[0] if len(found) == 1 else "")
+PY
+}
+PLAN=$(census_program "$SCRIPT_DIR/fleet-claim" 'length')
+[[ -n "$PLAN" ]] || { echo "test setup: a census program was not found in its caller" >&2; exit 2; }
 
 echo "T1: modeled shapes are identical over REST"
 identity "issue view" issue view 200 --json number,title,body,state,url,labels,createdAt,updatedAt
@@ -212,9 +224,8 @@ identity "pr view, null body + draft" pr view 77 -R acme/widgets --json body,isD
 identity "pr view --jq @tsv" pr view 20 --json state,baseRefName,labels --jq "$TSV"
 identity "pr view -q labels" pr view 5 --json labels -q '.labels[].name'
 identity "issue view comments, fleet-claim plan count" issue view 131 --json comments --jq "$PLAN"
-identity "pr view comments, no match prints null" pr view 12 --json comments \
-    --jq '[.comments[] | select(.body | test("ordinary"))] | last | .body'
-identity "issue view comments, merger program" issue view 131 --json comments --jq "$MERGER"
+identity "issue view comments, an outside plan" issue view 133 --json comments --jq "$PLAN"
+assert_eq "$(cat "$OUT/rest.out")" "1" "throttled plan count leaves an outside plan out"
 identity "issue view null body --jq" issue view 135 --json body --jq .body
 identity "pr list, default limit" pr list --json number,title
 identity "pr list --state all across pages" pr list --state all --limit 120 --json number,state,isDraft,mergedAt
@@ -244,6 +255,9 @@ refused_verbatim "body from stdin" issue comment 131 --body-file -
 for prog in '.comments[0].includesCreatedEdit' '.comments' '.comments[0] | tojson' \
     '.comments[0] | keys | join(",")' \
     '[.comments[] | select(.body | test("x\(.isMinimized)"))] | length' \
+    '[.comments[] | select(.isMinimized == "OWNER" and (.body | test("x")))] | length' \
+    '[.comments[] | select((.authorAssociation // "OWNER") | IN("OWNER")) | select(.body | test("x"))] | length' \
+    '[.comments[] | select(.body | test("ordinary"))] | last | .body' \
     '[.comments[] | select(.body | test("Plan"))] | last'; do
     refused_verbatim "comments --jq outside the census: '$prog'" issue view 131 --json comments --jq "$prog"
 done

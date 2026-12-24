@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 issues=$(gh issue list --repo "$REPO" --label "fleet:queued" --state open \
-    --json number,labels,body --limit 500 2>/dev/null) || {
+    --json number,labels,body,author --limit 500 2>/dev/null) || {
     echo "failed to query GitHub issues" >&2
     exit 1
 }
@@ -49,6 +49,7 @@ import json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(os.environ["BACKFILL_SELF"])))
 import fleet_github
+import fleet_trust
 from fleet_model_field import declared_class
 
 issues = json.loads(sys.argv[1])
@@ -64,6 +65,12 @@ for issue in issues:
     body = issue.get("body", "") or ""
 
     if "fleet:fable" in labels or "fleet:opus" in labels or "fleet:sonnet" in labels:
+        skipped += 1
+        continue
+
+    if fleet_trust.author_trusted(issue.get("author"), repo) is not True:
+        print(f"WARN issue {repo}#{num}: not opened by the repository's owner or a bot; "
+              "left unlabeled", file=sys.stderr)
         skipped += 1
         continue
 
@@ -87,5 +94,5 @@ for issue in issues:
             print(f"  FAILED: #{num}: {r.stderr.strip()}", file=sys.stderr)
     added += 1
 
-print(f"\n{added} labeled, {skipped} already had model label")
+print(f"\n{added} labeled, {skipped} skipped")
 PYEOF

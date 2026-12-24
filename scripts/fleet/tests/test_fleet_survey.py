@@ -31,6 +31,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -659,6 +660,49 @@ class Epics(FleetSurveyFixture):
 class Untriaged(FleetSurveyFixture):
     def test_predicate_is_no_fleet_or_human_label(self):
         self.assertEqual(self.run_survey()["repos"]["engine"]["untriaged"], [400])
+
+
+class OutsideAccounts(FleetSurveyFixture):
+    OUTSIDER = {"login": "stranger", "is_bot": False}
+
+    def survey_with(self, *numbers, association="NONE"):
+        issues = [dict(issue, author=self.OUTSIDER) if issue["number"] in numbers else issue
+                  for issue in copy.deepcopy(ISSUES)]
+        rest = [{"number": n, "user": {"login": "stranger", "type": "User"},
+                 "author_association": association} for n in numbers]
+
+        def reader(slug):
+            self.assertEqual(slug, "jakildev/IrredenEngine")
+            return {_mod.fleet_trust.OPEN_ISSUES: rest}.__getitem__
+
+        with mock.patch.object(sys.modules[__name__], "ISSUES", issues), \
+                mock.patch.object(_mod.fleet_github, "rest_reader", reader):
+            return self.run_survey()
+
+    def test_a_members_or_collaborators_issue_reads_as_the_owners(self):
+        expected = self.run_survey()
+        for association in ("MEMBER", "COLLABORATOR"):
+            self.assertEqual(self.survey_with(202, 301, 400, association=association), expected)
+
+    def test_an_outside_issue_is_neither_approvable_nor_untriaged(self):
+        report = self.survey_with(202, 400)
+        engine = report["repos"]["engine"]
+        self.assertNotIn(202, [row["issue"] for row in engine["approval_gap"]])
+        self.assertEqual(engine["untriaged"], [])
+        self.assertNotIn("unapproved child", _mod.render(report))
+
+    def test_an_outside_epic_names_no_children(self):
+        rows = {r["epic"]: r for r in self.survey_with(301)["repos"]["engine"]["epics"]}
+        self.assertEqual((rows[301]["title"], rows[301]["children"]), ("(withheld)", 0))
+        self.assertFalse(rows[301]["close_out_ready"])
+
+    def test_an_outside_child_still_reads_as_open(self):
+        rows = {r["epic"]: r for r in self.survey_with(202)["repos"]["engine"]["epics"]}
+        self.assertEqual(rows[300]["left"], {202: "open"})
+        self.assertFalse(rows[300]["close_out_ready"])
+
+    def test_the_live_listing_asks_for_the_author(self):
+        self.assertIn("author", _mod.ISSUE_FIELDS.split(","))
 
 
 class ParkParserDriftGuard(unittest.TestCase):

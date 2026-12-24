@@ -258,7 +258,7 @@ SIDECAR="$SESSIONS_DIR/$worktree_name.session.json"
 # a continuation of finished work.
 _resume_role=0
 case "$ROLE" in
-    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|smoke-worker) _resume_role=1 ;;
+    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|smoke-worker) _resume_role=1 ;;
 esac
 
 # Is there genuine unfinished work in this worktree that a resumed session should
@@ -565,6 +565,18 @@ fi
 mkdir -p "$STATE_DIR/dispatch-current" 2>/dev/null || true
 printf '%s\n' "$DISPATCH_ID" > "$STATE_DIR/dispatch-current/$worktree_name" 2>/dev/null || true
 
+# The checkout directory this script lives in, through the ~/bin symlink: the
+# python modules beside it are not installed there.
+_runtime_dir() {
+    local self="${BASH_SOURCE[0]}" dir
+    while [[ -L "$self" ]]; do
+        dir="$(cd "$(dirname "$self")" && pwd)"
+        self="$(readlink "$self")"
+        [[ "$self" = /* ]] || self="$dir/$self"
+    done
+    (cd "$(dirname "$self")" && pwd)
+}
+
 # --fallback-model only exists in print mode, which is exactly this path. When
 # the dispatcher hands us a chain (fresh fable dispatch), claude retries on the
 # fallback model(s) if $MODEL is overloaded. Resume targets one specific session,
@@ -582,6 +594,14 @@ else
         CLAUDE_ARGS+=(--fallback-model "$FALLBACK_MODEL")
     fi
     PROMPT="/role-$ROLE $ROLE_MODE"
+    # A target issue that merged work already names with `Refs` is briefed
+    # below the slash command. fleet_codex.py adds the same text itself.
+    if [[ "$FLEET_RUNTIME" == claude && "${FLEET_DISPATCH_KIND:-}" =~ ^(task|stack|plan)$ ]]; then
+        _brief=$(python3 "$(_runtime_dir)/fleet_task_class.py" --merged-refs-brief \
+            "$STATE_DIR/state.json" "$FLEET_DISPATCH_TARGET" 2>/dev/null | tr -d '\r') || _brief=""
+        [[ -z "$_brief" ]] || PROMPT+=$'\n\n'"$_brief"
+        unset _brief
+    fi
     if (( _resume_role )); then
         [[ "$FLEET_RUNTIME" == codex ]] && SESSION_ID=""
         _sidecar_tmp=$(mktemp "$SESSIONS_DIR/.session.XXXXXX")
@@ -631,15 +651,8 @@ if [[ "${FLEET_GH_ACCOUNTING:-}" == "1" && -f "${FLEET_GH_LAUNCHER:-}" ]]; then
 fi
 
 if [[ "$FLEET_RUNTIME" == codex ]]; then
-    _runtime_self="${BASH_SOURCE[0]}"
-    while [[ -L "$_runtime_self" ]]; do
-        _runtime_dir="$(cd "$(dirname "$_runtime_self")" && pwd)"
-        _runtime_self="$(readlink "$_runtime_self")"
-        [[ "$_runtime_self" = /* ]] || _runtime_self="$_runtime_dir/$_runtime_self"
-    done
-    _runtime_dir="$(cd "$(dirname "$_runtime_self")" && pwd)"
     export FLEET_CODEX_SIDECAR="$SIDECAR"
-    python3 "$_runtime_dir/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
+    python3 "$(_runtime_dir)/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
         --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
     rc=$?
 else
@@ -651,7 +664,7 @@ TRIGGERS_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}/triggers"
 QUOTA_SEEN=0
 [[ -f "$FLEET_QUOTA_FLAG" ]] && QUOTA_SEEN=1
 rm -f "$FLEET_QUOTA_FLAG"
-if [[ "$FLEET_RUNTIME" == claude ]] && { [[ "$rc" == "2" ]] || (( rc != 0 && QUOTA_SEEN )); }; then
+if { [[ "$FLEET_RUNTIME" == claude && "$rc" == "2" ]] || (( rc != 0 && QUOTA_SEEN )); }; then
     # Usage-limit (quota) exit — long cooldown via the .ts marker, and re-arm
     # the role. The dispatcher consumed the trigger at launch, and nothing
     # else re-arms a mid-task resume: the claim took the item out of the
@@ -663,10 +676,14 @@ if [[ "$FLEET_RUNTIME" == claude ]] && { [[ "$rc" == "2" ]] || (( rc != 0 && QUO
     # the launching call has returned, and keeps the trigger while the
     # reserved pane cools down, until the window reopens.
     mkdir -p "$TRIGGERS_DIR"
-    date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.ts"
+    if [[ "$FLEET_RUNTIME" == codex ]]; then
+        date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.codex.ts"
+    else
+        date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.ts"
+    fi
     touch "$TRIGGERS_DIR/$ROLE"
     echo "fleet-dispatch-wrap: usage limit on $ROLE ($PANE_KEY, rc=$rc); wrote usage-limit cooldown + re-armed $ROLE" >&2
-elif [[ "$FLEET_RUNTIME" == codex && "$ROLE" =~ ^(merger|epic-steward|design-answerer)$ ]] \
+elif [[ "$FLEET_RUNTIME" == codex && "$ROLE" =~ ^(merger|epic-steward|design-answerer|feedback-review)$ ]] \
     && { [[ "$ROLE" == merger && "$rc" != "0" ]] || [[ "$rc" == "2" ]] \
         || ! fleet-runtime ready "$STATE_DIR" >/dev/null 2>&1; }; then
     mkdir -p "$TRIGGERS_DIR"

@@ -6,20 +6,6 @@ owns data types and header-only service APIs. It must not include a header
 that exists under another prefab domain (engine-module headers are fine);
 `cmake/common_cross_domain_include_baseline.txt` ratchets the offenders down.
 
-## Deprecated
-
-- `components/component_local_transform.hpp` forwards to
-  `engine/entity/include/irreden/entity/components/component_local_transform.hpp`
-  during the module-layering migration (epic #5698).
-- `components/component_world_transform.hpp` forwards to
-  `engine/entity/include/irreden/entity/components/component_world_transform.hpp`
-  during the module-layering migration (epic #5698).
-- `components/component_persistent.hpp` forwards to
-  `engine/entity/include/irreden/entity/components/component_persistent.hpp`
-  during the module-layering migration (epic #5698).
-- `components/component_position_2d_iso.hpp`, `component_size_triangles.hpp`, and `component_name.hpp` forward to `engine/render/include/irreden/render/components/` during the module-layering migration (epic #5698).
-- `C_GuiCanvas` lives in `engine/render/include/irreden/render/components/component_gui_canvas.hpp` during the module-layering migration (epic #5698).
-
 ## SQT transform pair + propagation
 
 `IREntity::createEntity(...)` always attaches `C_LocalTransform` and

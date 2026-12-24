@@ -60,8 +60,13 @@ if args[:2] == ["pr", "list"]:
     print("[]")
 elif args[:2] == ["issue", "list"]:
     print(json.dumps([
-        {"number": number, "labels": [{"name": "fleet:queued"}], "body": body}
+        {"number": number, "labels": [{"name": "fleet:queued"}], "body": body,
+         "author": {"login": "jakildev", "is_bot": False}}
         for number, body in BODIES.items()
+    ] + [
+        {"number": 2112, "labels": [{"name": "fleet:queued"}], "body": "**Model:** fable",
+         "author": {"login": "stranger", "is_bot": False}},
+        {"number": 2113, "labels": [{"name": "fleet:queued"}], "body": "**Model:** fable"},
     ]))
 elif args[:2] == ["issue", "view"]:
     num = int(args[2]) if len(args) > 2 else 0
@@ -108,5 +113,8 @@ for issue in {2101..2111}; do
     assert_contains "$ingest_line" "$expected" "ingest #$issue stamps $expected"
     assert_contains "$backfill_line" "$expected" "backfill #$issue stamps $expected"
 done
+
+assert_eq "$(grep -cE '^backfill\|issue edit (2112|2113) ' "$EDIT_LOG" || true)" "0" \
+    "backfill labels no issue from an outside account or with no author"
 
 summarize "model field minters"

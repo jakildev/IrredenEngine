@@ -57,9 +57,30 @@ would have gone red on the bug. Hand-staging that control is unreliable
 because the wrappers dispatch to the `fleet_*.py` modules beside them: a
 partial stage aborts every invocation on the lib-dir preflight, the suite
 scores those aborts as ordinary assertion failures, and the result is a
-plausible but wrong tally rather than an error. `fleet-positive-control`
-stages the whole directory and dispatches on the file extension exactly as
-`run_all.sh` does, because neither suite type carries a shebang.
+plausible but wrong tally rather than an error. Staging only `scripts/fleet`
+has the same flaw one level out: a suite that reads a document, a workflow or
+a `scripts/` subject fails for want of the file, and such a read is often
+transitive (`fleet-transition` and its edge table), so neither a list kept in
+the suite nor a scan of its source finds them all. `fleet-positive-control`
+therefore stages the whole tracked tree, in a git repository of its own
+because a suite may ask `git ls-files`, and dispatches on the file extension
+exactly as `run_all.sh` does, because neither suite type carries a shebang.
+
+It also runs the suite on the working tree, staged the same way, and counts
+only the cases that fail at the ref and not there. Building both sides alike
+makes a staging artefact cancel even when nothing in the output names it. The
+counts are kept apart because only the first is evidence: cases that fail only
+at the ref, cases that fail on both, cases that could not run, and skips.
+A run whose total falls short of the other's is missing cases. When it is the
+working tree, some of the ref's failures may be cases it never ran (a suite's
+`setup || bad "fixture"` reports only on failure), so each one comes off the
+first count; when none is left, the control is a setup failure.
+Equal totals do not prove the same cases ran: unittest leaves the tests behind
+a setup fixture that raised out of its total, so those are also found by name.
+`--minimal` is the one mode that can leave a file off the stage, so a failing
+ref run whose output names a path the ref has and the stage lacks is refused
+there rather than scored.
+
 `lib_preflight.sh` is the backstop for controls still run by hand, and its
 adoption is ratcheted tree-wide rather than remembered: a guard scoped to
 the file it lives in left more than half the hazard-bearing suites
@@ -439,13 +460,16 @@ higher pull request of a native stack merges everything below it in one
 action, with no restack in between, so it has no wait.
 
 **What `fleet-decisions` carries.** For a gate with no completed run on the
-head, it follows trusted `restack-carry` checks back through earlier restacks
-and reads the first head that ran the gate. Trusted means: from the Actions
-app, passing, and naming a full sha. The walk is bounded at 16 markers,
-because the child at position p is restacked p−1 times before its turn.
-Failures carry as failures, and every carried reading names its source head.
-The carry saves the wait on the gates GitHub does not require. `fleet-tests`
-alone runs about 20 minutes when it is not path-skipped.
+head, and for any other workflow still running there, it follows trusted
+`restack-carry` checks back through earlier restacks and reads the first head
+that ran it. The second kind matters because the long checks are path-filtered,
+so they are not gates, and they are what keeps the merge box `UNSTABLE` after
+the lints finish. Trusted means: from the Actions app, passing, and naming a
+full sha. The walk is bounded at 16 markers, because the child at position p is
+restacked p−1 times before its turn. Failures carry as failures, and every
+carried reading names its source head. The carry saves the wait on the gates
+GitHub does not require. `fleet-tests` alone runs about 20 minutes when it is
+not path-skipped.
 
 **What it never carries.**
 - It never replaces a completed run on the head itself.
@@ -456,6 +480,178 @@ alone runs about 20 minutes when it is not path-skipped.
   `UNKNOWN` (GitHub has not computed the state) are holds that name the
   restacked head and say there is nothing to trigger. `UNSTABLE` is accounted
   for by the carry note, and `CLEAN` passes as it would anyway.
+- It never lets the carry note cover a workflow nothing has read. One still
+  running on the head that no head in the chain finished is a hold of its own.
 - It never makes a carried failure a stale-refresh candidate. Tier-0's
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.
+
+## Pull requests from forks
+
+The repository is public, so anyone can open a pull request from a fork.
+Pushing a branch to the repository itself takes write access; a fork's head
+is code and text from an account the owner never admitted. The fleet takes
+no action on one, and a human reads it:
+
+- **No record.** `_drop_fork_prs` removes it from the scout's open list
+  before anything is derived, so no lane is dispatched for it, nothing polls
+  its checks and nothing caches its diff. It cannot mark a queued task in
+  flight either: an outside account does not park the queue by opening a
+  pull request that names an issue. Only an explicit `isCrossRepository:
+  true` drops a row. An unreadable field keeps it, because an emptied list
+  reads as every pull request having closed.
+- **No checkout.** `fleet-pr-checkout-detached` refuses unless GitHub
+  answers a plain `false`, before any fetch. `origin/<head-ref>` would not
+  name a fork's commits in any case: it resolves in the repository, so a
+  fork branch that shares a name with one there would check out the wrong
+  code silently.
+- **No capture.** `fleet-perf-capture` parks a request declared on a fork's
+  pull request, and one an issue declares against it. `refs/pull/<N>/head`
+  serves a fork's commits like any other, and a capture builds and runs
+  what it fetches.
+- **No merge.** The auto-merge lane refuses it, and counts only a lane
+  account's review as an approval ([`auto-merge-lane.md`](auto-merge-lane.md)).
+
+The label-gated lanes need no gate of their own. Applying a label takes
+triage permission, so a `fleet:*` label on a pull request is the act of an
+account the owner admitted; what an outside account controls is the head
+branch, the title, the body and its own comments.
+
+`fleet-decisions` lists every open fork pull request under "Outside pull
+requests". To hand one to the fleet, the owner pushes its commits to a
+branch in the repository and opens a pull request from that branch: the push
+is the act of admitting the code. A human-cued review stops at the
+`review-pr` bail check.
+
+## Text from outside accounts
+
+Anyone can also open an issue, comment on any thread and submit a review.
+None of that takes a label, and an issue's author can rewrite its body after
+a label lands, so a label vouches for the moment it was applied and not for
+the text under it. The fleet reads an issue, a comment or a review only when
+GitHub says a trusted account wrote it (`fleet_trust.py`):
+
+- the repository's owner, a member or a collaborator, by the association
+  GitHub computes for every author; or
+- a bot, which writes to a repository only through an App its owner
+  installed there or through one of the repository's own workflows.
+
+`gh --json` gives a comment's association and a login with no account type,
+so a bot reads there like any outside account. Its REST row settles it,
+matched on the node id both spellings carry; a login alone never does, since
+a person can register a bot's bare name. `gh issue list --json` gives no
+association at all, so a member or a collaborator reads there like an outside
+account and is settled the same way (`unvouched_rows`).
+
+- **No record of the issue.** `_drop_outside_issues` removes an outside
+  account's issue from every REST issue list the scout reads, so it is in no
+  queue, no epic and no untriaged count, whatever labels it carries. As with
+  a fork, only a row GitHub marks as outside is dropped. An epic's children
+  (`discover_children`) leave out an outside account's issue, because anyone
+  can write the line that names the epic; one whose author cannot be read
+  stays, without its text, because a missing child reads as delivered.
+  `fleet-pr-body-lint` takes criteria only from a trusted account's issue
+  body.
+- **No triage.** `fleet-triage-sweep` lists, stamps and applies only issues
+  the owner or a bot opened, and names the others by number alone.
+- **No standing in a live list.** A tool that lists issues itself does not
+  pass through the scout. `fleet-nit-close-for-pr` and
+  `fleet-queue-backfill-model-labels` write from an issue's body, so they
+  touch only an issue the owner or a bot opened. `fleet-queue-list` drops an
+  outside account's and names it on stderr, and `fleet-campaign-status` does
+  not count it. `fleet-survey` and `fleet-decisions` keep the row and withhold
+  its title and body (`withhold_listing`), because an issue missing from an
+  open list reads as closed; the survey offers none for approval or triage.
+  These readers take a member's or a collaborator's issue as the owner's. When
+  the read that would settle an author fails, the queue list leaves the issue
+  out and says so, and the other two withhold its text.
+- **No text read by number.** A tool handed an issue's number settles its
+  author before it reads the title or the body (`screen_issue`).
+  `fleet-epic-status` withholds such an umbrella's title and checklist,
+  `fleet-validate-stack` a named child's text and the umbrella's checklist,
+  and `fleet-pr-overlap` follows no `Blocked by:` line out of it.
+  `fleet-pr-body-lint` stores neither the title nor a comment of anyone else
+  in the snapshot the publishing agent reads back. `fleet-plan-lint` lets a
+  title relax a check only on an issue the owner or a bot opened. A read that
+  cannot settle the author withholds.
+- **No say in a claim.** `fleet-claim` settles the author before it acts on a
+  body (`_issue_author_vouched`). A claim that needs `Blocked by:`, `Model:`,
+  the cited shader files or a pull request's `Host:` is refused when no trusted
+  account is known to have opened the item: read as absent, the field would
+  clear the gate it feeds. Labels are read whoever opened it. `fleet-issue
+  set-field` refuses such an issue, and `fleet-start-next-task` takes no branch
+  name from its title.
+- **No progress.** A dispatch that left nothing on its target but a
+  bystander's comment, review, cross-reference, mention or subscription made
+  no progress (`timeline_progress_since`), and text whose author cannot be
+  settled is a bystander's. A cross-reference counts only when the account
+  that made it and the one that opened the thread it was made in are both
+  trusted, and only from this repository, because an association is relative
+  to the repository its row lives in. A commit's reference counts only from
+  this repository too: anyone can push one to a fork.
+- **No text in a thread.** `fleet-issue view`, `fleet-pr view` and
+  `fleet-pr comments` withhold what an outside account wrote: the comment,
+  review or inline note keeps its place and its body is replaced. The scout
+  screens a thread the same way before caching it and stamps the record
+  `_screened`. A record without the current stamp is fetched again by the
+  scout and never printed by a viewer, not even when GitHub cannot be read. A
+  read that cannot settle an author withholds.
+- **No review in a record.** The scout leaves an outside account's review
+  out of a pull request's record, so its body is in no state file and it
+  never stands in for the fleet's latest review.
+- **No text carried forward.** A state snapshot is stamped with the version
+  of these rules it was read under (`STATE_SCREEN`). When a fetch fails or
+  answers empty, the scout republishes the last snapshot's section only when
+  the stamp is current, since a section does not say who wrote its text. An
+  open pull request list GitHub reports as unchanged is reused only under a
+  current stamp too, and fetched again otherwise. A follower refuses a
+  leader's bundle by the same test.
+- **No say in a verdict.** The replay of a review whose verdict label never
+  landed passes over an outside account's review (`head_review`), so a later
+  one does not hide the fleet's. `fleet-review-verdict` stamps an agent's
+  verdict only over a review from a `FLEET_REVIEW_ACTORS` login, and a
+  person's only over a trusted account's.
+- **No plan.** A `## Plan` or `## Plan corrections` comment counts only when
+  the repository's own people wrote it, in every reader: queue ingest,
+  `fleet-plan-lint`, `fleet-pr-body-lint`, the planner's claim and
+  `fleet-epic-status`. A plan or a review that names no association counts as
+  an outside account's (`insider_rows`).
+- **No ledger.** An umbrella's `## Steward ledger` counts only when the fleet
+  itself wrote it (`is_steward_ledger`). The steward finds it with
+  `fleet-issue ledger`, which prints the comment's id for the in-place edit.
+- **No marker.** A `declined:` line, a merger signoff, a master-CI run marker
+  and a checks-red ledger entry are read only from the fleet's own comments
+  (`from_fleet`): the owner's, or those of an App the owner owns. A member's,
+  a collaborator's, a workflow's and one that names no author do not count. A
+  master-CI tracker is an issue the owner or a bot opened (`opened_by_fleet`),
+  because GitHub does not name the App on an issue row; `fleet-render-watch`
+  holds its own tracker to the same.
+- **No capture request.** `fleet-perf-capture` takes a request only from an
+  item a trusted account opened. It parses the body only once the label is
+  known to cover the last edit, because its parked-request comment quotes a
+  parse error.
+- **No false "already done".** A tool that skips a write because its comment
+  is already on the thread looks only at comments the fleet could have
+  written: the triage stamp (`insider_rows`), and the plan-file migration, the
+  auto-merge audit and the performance-capture report (`from_fleet`).
+
+A role reads a thread through those wrappers, never `gh pr view --comments`
+or `gh issue view --comments`, which print every account's text.
+`fleet-guard-bash` refuses those and the other `gh` spellings of the same
+read in a Claude session (its `thread-read` rule): the comments flag, the
+`comments`, `reviews` and `latestReviews` fields, and a read of the comment,
+review and timeline REST endpoints. It is the seatbelt the rest of that guard
+is, for the habit and not against intent: a GraphQL query, `curl` and a
+field list held in a variable pass, and a Codex role is refused only the
+flag in leading position. To take up what an outside account reported, the
+owner opens an issue of their own.
+
+**Pull requests are not screened by author; GitHub keeps outside ones out.**
+The scout drops a pull request whose head is in a fork, and the lane merges
+only the owner's. A tool that lists pull requests itself (`fleet-claim`,
+`fleet_close_delivered.py`) matches on a branch name and on a `Closes` line,
+both of which a fork's pull request can carry, so one could hold an issue's
+claim until a human closed it. What prevents that is a repository setting and
+not this code: `pull_request_creation_policy: collaborators_only` lets only
+collaborators open a pull request, and it does not expire. With it at `all`,
+an interaction limit is all that stands in the way, for six months at most.

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 FLEET_DIR = Path(__file__).resolve().parent.parent
@@ -394,6 +395,36 @@ class Launcher(Base):
             self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": raw}), 0, raw)
         self.assertEqual(fleet_github._launch_depth({}), 0)
         self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": "5"}), 5)
+
+
+class LoadPages(unittest.TestCase):
+    def test_merged_and_separate_array_pages_read_the_same(self):
+        for text in ('[{"id": 1}, {"id": 2}]', '[{"id": 1}][{"id": 2}]',
+                     '[{"id": 1}]\n[{"id": 2}]\r\n', '[{"id": 1}]\n[]\n[{"id": 2}]'):
+            self.assertEqual(fleet_github.load_pages(text), [{"id": 1}, {"id": 2}], text)
+
+    def test_a_lone_document_is_returned_as_it_is(self):
+        self.assertEqual(fleet_github.load_pages('{"id": 1}\n'), {"id": 1})
+        self.assertEqual(fleet_github.load_pages("[]"), [])
+
+    def test_anything_else_is_refused(self):
+        for text in ("", " \n", "[1][2", "[1] oops", '{"id": 1}{"id": 2}', '[1]{"id": 2}'):
+            with self.assertRaises(ValueError, msg=text):
+                fleet_github.load_pages(text)
+
+    def test_the_reader_tells_a_failed_read_from_an_empty_list(self):
+        def read(returncode, stdout):
+            done = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+            with unittest.mock.patch.object(fleet_github, "run", return_value=done) as run:
+                rows = fleet_github.rest_reader("o/r")("issues?state=open")
+            self.assertEqual(run.call_args.args[0],
+                             ["api", "repos/o/r/issues?state=open", "--paginate"])
+            return rows
+
+        self.assertEqual(read(0, "[]"), [])
+        self.assertEqual(read(0, '[{"id": 1}][{"id": 2}]'), [{"id": 1}, {"id": 2}])
+        self.assertIsNone(read(1, "[]"))
+        self.assertIsNone(read(0, "not json"))
 
 
 if __name__ == "__main__":

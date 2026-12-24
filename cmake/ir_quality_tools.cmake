@@ -413,9 +413,10 @@ function(irreden_add_quality_targets)
 
     # The cached path is only the fallback: each run re-selects through
     # ir_clang_format_pin.cmake, where a CLANG_FORMAT_BIN environment variable
-    # wins and the version must match requirements-dev.txt. So the targets
-    # exist even when nothing is found here, and a pinned install made after
-    # configure works without editing this cache.
+    # and then the developer virtual environment win, and the version must
+    # match requirements-dev.txt. So the targets exist even when nothing is
+    # found here, and a pinned install made after configure works without
+    # editing this cache.
     find_program(IRREDEN_CLANG_FORMAT_BIN NAMES clang-format HINTS ${IRREDEN_CLANG_TOOL_HINTS})
     add_custom_target(format
         COMMAND ${CMAKE_COMMAND}

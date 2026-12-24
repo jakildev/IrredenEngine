@@ -1,7 +1,7 @@
 # scripts/fleet/ — fleet tooling
 
-Bash + Python tooling for the autonomous fleet (scout, dispatcher, claim,
-install, per-tool wrappers) and its tests under `tests/`. Style and comments:
+Fleet tooling (scout, dispatcher, claims, install, wrappers) and its tests
+under `tests/`. Style and comments:
 [`CODE-CONVENTIONS.md`](../../docs/agents/CODE-CONVENTIONS.md) §Style,
 [`.claude/rules/comments.md`](../../.claude/rules/comments.md). Rationale the code cannot
 show: [`docs/design/fleet-tooling-contracts.md`](../../docs/design/fleet-tooling-contracts.md).
@@ -10,15 +10,15 @@ show: [`docs/design/fleet-tooling-contracts.md`](../../docs/design/fleet-tooling
 
 | Check | Run |
 |---|---|
-| Whole fleet suite | `bash scripts/fleet/tests/run_all.sh [--only <substring>]` |
+| Long fleet suite | `fleet-jobs start fleet-tests [--only <substring>]` |
 | Positive control for a new suite | `fleet-positive-control <test-file> <pre-fix-ref>` |
 | Python lint | `ruff check scripts/` |
 | `state.json` mtime ratchet | `python3 scripts/fleet/lint_state_mtime.py` |
 | CRLF-producer ratchet (native-tool stdout feeding Bash text consumers) | `python3 scripts/fleet/lint_crlf_producers.py` |
 
-Suites are glob-discovered (no registration) and run only by
-`fleet-tests.yml`, path-filtered to `scripts/**` plus its listed out-of-tree
-subjects; `ctest` never sees them. Validator index: [`VALIDATION.md`](../../docs/agents/VALIDATION.md).
+Focused: `bash scripts/fleet/tests/run_all.sh --only <substring>`; long jobs use the terminal [wait contract](../../docs/agents/FLEET-RUNTIME.md#long-running-jobs).
+Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
+[`VALIDATION.md`](../../docs/agents/VALIDATION.md).
 
 ## Test conventions
 
@@ -66,9 +66,9 @@ subjects; `ctest` never sees them. Validator index: [`VALIDATION.md`](../../docs
   `tests/test_suite_tally_forms.sh` ratchets this; its `OWN_TALLY_BASELINE`
   is shrink-only.
 - **Positive-control a new suite with `fleet-positive-control`, never by
-  hand**: it stages the whole directory, dispatches as `run_all.sh` does, and
-  reads tallies through the `--parse-tally` grammar shared with
-  `tests/test_positive_control.sh` and `tests/test_suite_tally_forms.sh`.
+  hand**: it runs the suite on the whole tree at the ref and on the working
+  tree, as `run_all.sh` does, and counts the cases that fail only at the ref.
+  Tallies go through the `--parse-tally` grammar `tests/test_suite_tally_forms.sh` shares.
   Report coverage beside any before/after drift count. Prove an exclusion
   assertion by mutation instead: delete the exclusion and watch it go red
   ([`CODE-CONVENTIONS.md`](../../docs/agents/CODE-CONVENTIONS.md) §"Encode contracts in code, not in comments").
@@ -124,7 +124,8 @@ subjects; `ctest` never sees them. Validator index: [`VALIDATION.md`](../../docs
   `fleet-guard-worktree-edit` and `fleet-edit` allow a mutation only inside that
   worktree (engine or game, by basename) or an allowlist mirroring the settings'
   `additionalDirectories` (extend both together); unset means legacy cwd-derived
-  behavior. Mutating git wrappers call `fleet-assert-worktree`; scout, ingest,
+  behavior. `fleet-guard-bash` refuses a session `cd` out of it (no allowlist;
+  unset: off). Mutating git wrappers call `fleet-assert-worktree`; scout, ingest,
   claim and rebase run unasserted from the main clone by design.
 - **Config-file generators preserve hand-edits under every emitted key**
   (`fleet-up`'s `write_worktree_settings`); a new key extends the

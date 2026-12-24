@@ -28,42 +28,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 const int kEmptyDistanceEncoded = 65535;
 
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // Smooth-camera-Z-yaw per-axis route selector (mirrors
-    // FrameDataVoxelToCanvas::perAxisRoute_). 0 = single canvas; nonzero = a
-    // per-axis canvas bake, reconstruct world-pos face-locally.
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    uniform float _yawPadding;            // isDetachedCanvas in the full UBO
-    uniform vec4 _faceDeformPadding[3];   // faceDeform[3] in the full UBO
-    // Per-slot world FaceId (0..5); used only on the per-axis path.
-    uniform ivec4 visibleFaceIds;
-    // Members between here and perAxisStoreFrame are declared only to reach
-    // its std140 offset.
-    uniform vec4 _voxelDepthAxisPadding;
-    uniform vec4 _detachedWorldReceivePadding;
-    uniform ivec4 _visibleIsoBoundsPadding;
-    uniform ivec4 _resolveFeederPadding;
-    uniform ivec4 _overflowScratchLayoutPadding;
-    uniform ivec4 _overflowSortStepPadding;
-    uniform vec4 _detachedViewToWorldPadding;
-    // Frame the per-axis store is keyed in: .xy = store cell of the frame's iso
-    // origin, .z = cardinal index of the view the key positions are rotated
-    // into. FrameDataVoxelToCanvas::perAxisStoreFrame_ (offset 256).
-    uniform ivec4 perAxisStoreFrame;
-    ivec4 _fogCeilingPadding;
-    vec4 cameraViewRotation;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(r32i, binding = 0) readonly uniform iimage2D trixelDistances;
 layout(rgba8, binding = 1) writeonly uniform image2D canvasSunShadow;

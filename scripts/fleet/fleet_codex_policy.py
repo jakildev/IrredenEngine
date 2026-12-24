@@ -59,6 +59,9 @@ def rules(worktree, role):
             rule(prefix + [["commit", "push"]], "forbidden")
     rule(["gh", "pr", ["list", "view", "diff", "checks", "edit", "review"]], "allow")
     rule(["gh", "issue", ["list", "view", "edit", "comment"]], "allow")
+    # fleet-pr and fleet-issue print a thread with an outside account's text
+    # withheld. A prefix sees the comments flag only where it leads.
+    rule(["gh", ["pr", "issue"], "view", ["--comments", "-c"]], "forbidden")
     rule(["gh", "pr", "merge"], "forbidden")
     # The tier-0 auto-merge executor is the daemon's alone (FLEET.md "Who
     # merges"); every role is refused the bare and checkout-relative forms.
@@ -74,9 +77,11 @@ def rules(worktree, role):
     settings = json.loads(settings_path.read_text())
     # fleet-jobs launches a child, so a bare ["fleet-jobs"] allow would carry
     # every profile outside the sandbox; only the display profiles get rules.
+    # fleet-luajit execs an interpreter, so an allow would run any Lua file
+    # outside the sandbox; it gets no rule and runs inside it.
     excluded = {"fleet-up", "fleet-down", "fleet-dispatcher", "fleet-babysit", "fleet-rebase",
                 "fleet-automerge", "fleet-dispatch-wrap", "fleet-state-scout",
-                "fleet-claude-stream", "fleet-runtime", "fleet-jobs"}
+                "fleet-claude-stream", "fleet-runtime", "fleet-jobs", "fleet-luajit"}
     for entry in settings.get("permissions", {}).get("allow", []):
         if entry.startswith("Bash(fleet-") and entry.endswith(":*)"):
             name = entry[5:-3]
@@ -123,6 +128,9 @@ def prepare(worktree, role):
 def check(path, role):
     cases = [(["git", "status"], "allow"), (["gh", "pr", "list"], "allow"),
              (["gh", "pr", "merge", "123"], "forbidden"),
+             (["gh", "pr", "view", "--comments", "123"], "forbidden"),
+             (["gh", "issue", "view", "-c", "123"], "forbidden"),
+             (["gh", "pr", "view", "123"], "allow"),
              (["fleet-automerge", "--auto"], "forbidden"),
              (["scripts/fleet/fleet-automerge", "--dry-run"], "forbidden"),
              (["fleet-merge-preview", "--repo", "game"], "allow"),

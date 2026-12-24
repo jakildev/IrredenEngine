@@ -47,6 +47,7 @@ mkdir -p "$FAKE_HOME/.fleet/state/prs/engine" \
          "$SHIM_BIN"
 
 STAMP="2026-08-04T05:44:25Z"
+SCREEN=$(PYTHONPATH="$SCRIPT_DIR" python3 -c 'import fleet_trust; print(fleet_trust.THREAD_SCREEN)' | tr -d '\r')
 
 # ----------------------------------------------------------------------
 # Fixtures. The cached records carry ONLY the pre-verdict material, exactly
@@ -55,6 +56,7 @@ STAMP="2026-08-04T05:44:25Z"
 cat > "$FAKE_HOME/.fleet/state/prs/engine/2683.json" <<EOF
 {
   "_cached_at": "$STAMP",
+  "_screened": $SCREEN,
   "number": 2683,
   "title": "cached title",
   "body": "cached body",
@@ -63,11 +65,11 @@ cat > "$FAKE_HOME/.fleet/state/prs/engine/2683.json" <<EOF
   "files": [],
   "inlineComments": [],
   "comments": [
-    {"author": {"login": "jakildev"}, "createdAt": "2026-08-04T05:22:31Z",
+    {"author": {"login": "jakildev"}, "authorAssociation": "OWNER", "createdAt": "2026-08-04T05:22:31Z",
      "body": "STALE_ONLY_COMMENT"}
   ],
   "reviews": [
-    {"author": {"login": "jakildev"}, "state": "APPROVED",
+    {"author": {"login": "jakildev"}, "authorAssociation": "OWNER", "state": "APPROVED",
      "submittedAt": "2026-08-04T05:30:00Z", "body": "STALE_APPROVE_REVIEW"}
   ]
 }
@@ -76,6 +78,7 @@ EOF
 cat > "$FAKE_HOME/.fleet/state/issues/engine/2565.json" <<EOF
 {
   "_cached_at": "$STAMP",
+  "_screened": $SCREEN,
   "number": 2565,
   "title": "cached issue title",
   "state": "OPEN",
@@ -83,7 +86,7 @@ cat > "$FAKE_HOME/.fleet/state/issues/engine/2565.json" <<EOF
   "labels": ["fleet:needs-plan", "fleet:planning-mac-pool-3"],
   "body": "cached issue body",
   "comments": [
-    {"author": {"login": "jakildev"}, "createdAt": "2026-07-28T00:00:00Z",
+    {"author": {"login": "jakildev"}, "authorAssociation": "OWNER", "createdAt": "2026-07-28T00:00:00Z",
      "body": "STALE_ONLY_ISSUE_COMMENT"}
   ]
 }
@@ -117,14 +120,14 @@ if [[ "${1:-}" == "api" ]]; then
     if (( paginate )); then
         cat <<'JSON'
 [{"path": "engine/render/src/foo.cpp", "line": 42,
-  "user": {"login": "jakildev"}, "body": "LIVE_INLINE_ITEM"},
+  "user": {"login": "jakildev"}, "author_association": "OWNER", "body": "LIVE_INLINE_ITEM"},
  {"path": "engine/render/src/bar.cpp", "line": 7,
-  "user": {"login": "jakildev"}, "body": "LIVE_INLINE_PAGE2_ITEM"}]
+  "user": {"login": "jakildev"}, "author_association": "OWNER", "body": "LIVE_INLINE_PAGE2_ITEM"}]
 JSON
     else
         cat <<'JSON'
 [{"path": "engine/render/src/foo.cpp", "line": 42,
-  "user": {"login": "jakildev"}, "body": "LIVE_INLINE_ITEM"}]
+  "user": {"login": "jakildev"}, "author_association": "OWNER", "body": "LIVE_INLINE_ITEM"}]
 JSON
     fi
     exit 0
@@ -133,10 +136,10 @@ fi
 if [[ "${1:-}" == "pr" && "${2:-}" == "view" ]]; then
     cat <<'JSON'
 {"number": 2683,
- "comments": [{"author": {"login": "jakildev"},
+ "comments": [{"author": {"login": "jakildev"}, "authorAssociation": "OWNER",
                "createdAt": "2026-08-04T05:46:28Z",
                "body": "LIVE_NEW_COMMENT"}],
- "reviews": [{"author": {"login": "jakildev"}, "state": "CHANGES_REQUESTED",
+ "reviews": [{"author": {"login": "jakildev"}, "authorAssociation": "OWNER", "state": "CHANGES_REQUESTED",
               "submittedAt": "2026-08-04T05:45:51Z",
               "body": "LIVE_TRIGGERING_REVIEW"}]}
 JSON
@@ -146,9 +149,10 @@ fi
 if [[ "${1:-}" == "issue" && "${2:-}" == "view" ]]; then
     cat <<'JSON'
 {"number": 2565, "title": "live issue title", "state": "OPEN",
+ "author": {"login": "jakildev", "is_bot": false},
  "labels": [{"name": "fleet:plan-review"}, {"name": "human:approved"}],
  "body": "live issue body",
- "comments": [{"author": {"login": "jakildev"},
+ "comments": [{"author": {"login": "jakildev"}, "authorAssociation": "OWNER",
                "createdAt": "2026-08-04T17:27:20Z",
                "body": "LIVE_PLAN_COMMENT"}]}
 JSON
@@ -211,7 +215,7 @@ err=$(cat "$ERRFILE")
 assert_eq "$rc" "0" "comments exits 0 when only the inline endpoint fails"
 assert_contains "$out" "LIVE_TRIGGERING_REVIEW" \
     "the fresh conversation still renders with no cached record to fall back on"
-assert_contains "$err" "no cached record exists" \
+assert_contains "$err" "no usable cached record exists" \
     "the no-cache inline degradation says the cache is absent"
 assert_absent "$err" "cached snapshot (unknown)" \
     "it does not report an unresolved snapshot timestamp for a cache that does not exist"

@@ -61,10 +61,10 @@ args = sys.argv[1:]
 if args[:2] == ["issue", "view"]:
     n = args[2] if len(args) > 2 else ""
     bodies = {
-        "770": '{"title":"fleet: raced filing","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:needs-plan"},{"name":"fleet:plan-review"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
-        "771": '{"title":"fleet: bounced plan","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:needs-plan"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
+        "770": '{"title":"fleet: raced filing","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:needs-plan"},{"name":"fleet:plan-review"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
+        "771": '{"title":"fleet: bounced plan","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"fleet:agent-approved"},{"name":"fleet:needs-plan"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
         "772": '{"title":"fleet: genuinely needs a plan","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:needs-plan"}],"comments":[]}',
-        "773": '{"title":"fleet: plan awaiting vetting","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:plan-review"}],"comments":[{"body":"## Plan\\n\\nstep one"}]}',
+        "773": '{"title":"fleet: plan awaiting vetting","body":"**Model:** opus\\n**Blocked by:** (none)","labels":[{"name":"human:approved"},{"name":"fleet:plan-review"}],"comments":[{"authorAssociation":"OWNER","body":"## Plan\\n\\nstep one"}]}',
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[],"comments":[]}'))
 elif args[:2] == ["issue", "edit"]:

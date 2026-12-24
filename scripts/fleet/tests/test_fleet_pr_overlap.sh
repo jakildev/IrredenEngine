@@ -215,7 +215,24 @@ def issue_view(argv):
     json.dump({f: issues[number][f] for f in fields if f in issues[number]}, sys.stdout)
 
 
+def rest_issue(number):
+    """`api repos/<slug>/issues/<n> --paginate`: the REST row that carries the
+    author association, from rest-issues.json; a number it lacks is a 502."""
+    path = os.path.join(FIX, "rest-issues.json")
+    known = json.load(open(path)) if os.path.exists(path) else {}
+    if number not in known:
+        print("gh: Bad Gateway (HTTP 502)", file=sys.stderr)
+        sys.exit(1)
+    json.dump({"number": int(number), "user": {"login": "someone-else", "type": "User"},
+               "author_association": known[number]}, sys.stdout)
+
+
 def api(argv):
+    prefix = f"repos/{SLUG}/issues/"
+    if len(argv) == 2 and argv[0].startswith(prefix) and argv[1] == "--paginate" \
+            and argv[0][len(prefix):].isdigit():
+        rest_issue(argv[0][len(prefix):])
+        return
     if not argv or argv[0] != "graphql":
         print(f"gh stub: unexpected invocation: api {argv}", file=sys.stderr)
         sys.exit(99)
@@ -302,7 +319,8 @@ pr_json() {
 
 reset_stub() {
     rm -f "$GH_STUB_DIR"/prs*.json "$GH_STUB_DIR"/issues*.json \
-        "$GH_STUB_DIR/calls" "$GH_STUB_DIR/issue-calls" "$GH_STUB_DIR/totalcount"
+        "$GH_STUB_DIR/calls" "$GH_STUB_DIR/issue-calls" "$GH_STUB_DIR/totalcount" \
+        "$GH_STUB_DIR/rest-issues.json"
 }
 
 # issue_row <N> <OPEN|CLOSED> [label]... — one `gh issue view` record.
@@ -313,8 +331,9 @@ issue_row() {
         labels+="${labels:+,}{\"name\":\"$label\"}"
     done
     local body="${ISSUE_ROW_BODY_JSON:-\"\"}"
-    printf '{"number":%s,"state":"%s","labels":[%s],"body":%s}' \
-        "$n" "$state" "$labels" "$body"
+    printf '{"number":%s,"state":"%s","labels":[%s],"body":%s%s}' \
+        "$n" "$state" "$labels" "$body" \
+        "${ISSUE_ROW_AUTHOR:+,\"author\":{\"login\":\"$ISSUE_ROW_AUTHOR\",\"is_bot\":false\}}"
 }
 
 # stub_fixtures <prs-file> <issues-file> — a fresh stub serving both files to every call.
@@ -593,6 +612,12 @@ run_tool --pr-json "$TMP/prs-7.json" --base master
 assert_rc 2 "T7b the accidental-fork condition exits 2"
 assert_contains "$ERR" "#201 (p) is in HEAD but not in --base master; pass --base p or rebase" "T7b the error names the parent and its branch"
 assert_absent "$OUT" "VERDICT:" "T7b no verdict"
+run_tool --pr-json "$TMP/prs-7.json" --base origin/master
+assert_rc 2 "T7f a remote-qualified default base exits as the bare form does"
+assert_contains "$ERR" "#201 (p) is in HEAD but not in --base master; pass --base p or rebase" "T7f the qualified base reads as the bare branch"
+run_tool --pr-json "$TMP/prs-7.json" --base origin/p
+assert_rc 3 "T7f a remote-qualified parent base matches the bare result"
+assert_contains "$OUT" "#201 docs/agents/VALIDATION.md upstream" "T7f the qualified parent base grades the same rows"
 echo "--- 7 (stale default ref): the widening merge-base uses the fetched default tip ---"
 branch_from r2 master
 write_file src/v.txt "v line 1 r2"
@@ -950,6 +975,25 @@ stub_fixtures "$TMP/prs-12m.json" "$DIRECT_ISSUES_12"
 run_tool
 assert_rc 1 "T12m an issue blocked by self sequences its parked competitor"
 assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #5734 -> blocked by #3988)" "T12m the direct issue chain is named"
+
+# The same chain, with the link issue opened by another account: its
+# `Blocked by:` line is read only when GitHub marks that account as trusted.
+AUTHORED_ISSUES_12="$TMP/issues-12m-authored.json"
+pr_json "$AUTHORED_ISSUES_12" \
+    "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
+    "$(ISSUE_ROW_AUTHOR=someone-else ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${BACKING_ISSUE_12}\"" issue_row "$DIRECT_ISSUE_12" OPEN)"
+stub_fixtures "$TMP/prs-12m.json" "$AUTHORED_ISSUES_12"
+printf '{"%s":"NONE"}' "$DIRECT_ISSUE_12" > "$GH_STUB_DIR/rest-issues.json"
+run_tool
+assert_rc 3 "T12m an outside account's issue sequences nothing"
+assert_contains "$OUT" "#402 src/y.txt conflicts" "T12m the competitor of an outside account's chain still conflicts"
+stub_fixtures "$TMP/prs-12m.json" "$AUTHORED_ISSUES_12"
+run_tool
+assert_rc 3 "T12m an issue whose author cannot be read sequences nothing"
+stub_fixtures "$TMP/prs-12m.json" "$AUTHORED_ISSUES_12"
+printf '{"%s":"COLLABORATOR"}' "$DIRECT_ISSUE_12" > "$GH_STUB_DIR/rest-issues.json"
+run_tool
+assert_rc 1 "T12m a collaborator's issue still sequences its parked competitor"
 
 UNRELATED_ISSUES_12="$TMP/issues-12n.json"
 pr_json "$UNRELATED_ISSUES_12" \

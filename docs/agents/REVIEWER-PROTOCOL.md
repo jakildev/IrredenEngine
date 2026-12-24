@@ -114,11 +114,11 @@ fleet-review-verdict verdict-needs-fix <N> --agent <your-worktree-name>
 
 For a non-default repository, append `--repo engine|game|<owner/name>`.
 
-On a PR whose every changed file falls in an enabled auto-merge class
-([`FLEET.md`](FLEET.md) § Who merges; first wave: reference re-blesses and
-PR screenshots), `verdict-approve` is the merge decision: the tier-0 lane
-squash-merges it on the next merger tick with no human click, so grade the
-before/after pairs as if your approval were the merge. `verdict-approve-nits`
+On a lane account's PR in an enabled auto-merge class ([`FLEET.md`](FLEET.md)
+§ Who merges; under `all` that is every path, the fleet's own tooling and
+instructions included), `verdict-approve` is the merge decision: the tier-0
+lane squash-merges it on the next merger tick with no human click, so grade
+it as if your approval were the merge. `verdict-approve-nits`
 holds it (`fleet:has-nits` refuses the lane) until the nits are cleared.
 
 A send-back is always `verdict-needs-fix` — there is no severity-specific
@@ -129,8 +129,8 @@ at fable class; when the call is architectural, escalate with
 
 `--agent` is the basename you gave `review-claim`: the wrapper refuses
 unless you hold `fleet:reviewing-<host>-<agent>` on that PR, refuses with
-exit 5 unless a submitted review pins the PR's current `headRefOid` (post
-the body first), then delegates to `fleet-transition`, which computes the
+exit 5 unless the fleet's own submitted review pins the PR's current
+`headRefOid` (post the body first), then delegates to `fleet-transition`, which computes the
 delta against the live label set, writes it in one `gh pr edit`, verifies,
 and retries once. Every edge also removes `fleet:awaiting-upstream-review`
 and `fleet:needs-opus-recheck` and consumes the re-review triggers
@@ -308,6 +308,6 @@ On top of
   commands"), whose predicate already excludes a cleared verdict. A prior verdict with no current label may have been cleared
   legitimately (an author push, an ESCALATE handoff, a worker mid-claim):
   check live for a commit since your last review's `submittedAt`, a new
-  author comment, a recent UNLABELED event (`gh api
-  repos/<owner>/<repo>/issues/<N>/timeline`), or `fleet:changes-made`; if
+  author comment, a recent `unlabeled` event (`gh api --paginate
+  repos/<owner>/<repo>/issues/<N>/events`), or `fleet:changes-made`; if
   any is present, review afresh; otherwise leave the label alone.

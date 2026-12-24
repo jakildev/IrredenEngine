@@ -1,8 +1,8 @@
 -- Run with LuaJIT from the repository root. Exercise the catalog without a GPU.
 package.path = "creations/launcher/scripts/?.lua;" .. package.path
-IRText = { Size = { SMALL = 1 }, measure = function() return 4 end }
+IRText = { Size = { SMALL = 1 }, measure = function() return 4, 16 end }
 local x, y, wheel, pressed = 80, 150, 0, false
-IRLauncher = { pointer = function() return x, y end }
+IRLauncher = { pointer = function() return x, y end, setPanelTitle = function() end }
 IRInput = { scrollOffset = function() return 0, wheel end }
 local function widget() return 1 end
 IRGui = {
@@ -65,7 +65,6 @@ for _, wh in ipairs(windows) do
     local w, h = math.floor(wh[1] / 2), wh[2]
     local left = math.min(200, w - 350)
     for _, top in ipairs({384, h - 56 - 176, h - 56 - 112}) do
-        L.header.w = w
         L.update(
             { x = 0, y = 50, w = left, h = h - 50 },
             { x = left + 6, y = 50, w = w - left - 148, h = top },

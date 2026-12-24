@@ -60,6 +60,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_poll_topology import state_age_seconds  # noqa: E402
 
 STATE_DIR = os.path.join(os.path.expanduser("~"), ".fleet", "state")
@@ -752,12 +753,14 @@ def stale_now(now_text, closed):
 def issues_naming(issues, paths, acknowledged):
     """Open issues whose body names one of `paths` as a full repo-relative
     path. The boundary keeps `engine/engine.cpp` from matching inside
-    `creations/engine/engine.cpp`; a bare basename never matches."""
+    `creations/engine/engine.cpp`; a bare basename never matches. An outside
+    account's issue names nothing the campaign has to answer."""
     patterns = [(path, re.compile(r"(?<![\w./-])%s(?![\w/-])" % re.escape(path)))
                 for path in sorted(paths)]
     out = []
     for row in issues:
-        if "pull_request" in row or row.get("number") is None:
+        if ("pull_request" in row or row.get("number") is None
+                or fleet_trust.rest_outside(row)):
             continue
         body = row.get("body") or ""
         hits = [path for path, pattern in patterns if pattern.search(body)]

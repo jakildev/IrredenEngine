@@ -39,34 +39,7 @@ layout(std430, binding = 28) restrict buffer SunShadowDepthMap {
 #include "ir_sun_depth_slab_window.glsl"
 #endif
 
-layout(std140, binding = 7) uniform FrameDataVoxelToTrixel {
-    uniform vec2 frameCanvasOffset;
-    uniform ivec2 trixelCanvasOffsetZ1;
-    uniform ivec2 voxelRenderOptions;
-    uniform ivec2 voxelDispatchGrid;
-    uniform int voxelCount;
-    // Shared frame ABI; this pass consumes only single-canvas depth.
-    uniform int perAxisRoute;
-    uniform ivec2 canvasSizePixels;
-    uniform ivec2 cullIsoMin;
-    uniform ivec2 cullIsoMax;
-    uniform float visualYaw;
-    uniform float rasterYaw;
-    uniform float residualYaw;
-    uniform float _yawPadding;            // isDetachedCanvas in the full UBO
-    uniform vec4 _faceDeformPadding[3];   // faceDeform[3] in the full UBO
-    uniform ivec4 visibleFaceIds;
-    uniform vec4 _voxelDepthAxisPadding;
-    uniform vec4 _detachedWorldReceivePadding;
-    uniform ivec4 _visibleIsoBoundsPadding;
-    uniform ivec4 _resolveFeederPadding;
-    uniform ivec4 _overflowScratchLayoutPadding;
-    uniform ivec4 _overflowSortStepPadding;
-    uniform vec4 _detachedViewToWorldPadding;
-    uniform ivec4 perAxisStoreFrame;
-    ivec4 _fogCeilingPadding;
-    vec4 cameraViewRotation;
-};
+#include "ir_frame_data_voxel_to_trixel.glsl"
 
 layout(std140, binding = 29) uniform FrameDataSun {
     uniform vec4 sunDirection;

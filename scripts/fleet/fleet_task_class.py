@@ -1081,6 +1081,50 @@ def target_shadow(slice_data, target):
     return None
 
 
+# The target kinds whose launch prompt carries a merged-work brief.
+BRIEF_KINDS = ("task", "stack", "plan")
+
+
+def merged_refs_brief(state, target):
+    """The launch-prompt text for a target issue that merged PRs already name
+    with `Refs`, or "" when state.json's `merged_refs` has no row for it.
+    Advisory: a missing row may be an evicted one, never proof of no PR."""
+    parts = target.split(":")
+    if (len(parts) < 3 or parts[0] not in BRIEF_KINDS
+            or parts[1] not in ("engine", "game") or not parts[2].isdigit()):
+        return ""
+    kind, repo, number = parts[0], parts[1], int(parts[2])
+    repo_state = (state.get("repos") or {}).get(repo) or {}
+    prs = []
+    for row in repo_state.get("merged_refs") or []:
+        if row.get("issue") != number:
+            continue
+        base = row.get("baseRefName")
+        into = f" into `{base}`, not `master`" if base else ""
+        prs.append(f"PR #{row['pr']} (merged {str(row.get('mergedAt'))[:10]}{into})")
+    if not prs:
+        return ""
+    flag = " --repo game" if repo == "game" else ""
+    return (
+        f"Check this before any other work: {repo} issue #{number} is open, but merged "
+        f"work already names it with a `Refs` line: {', '.join(prs)}. Read each one "
+        f"(`fleet-pr view <PR>{flag}`) and compare it with the issue's acceptance "
+        "criteria before you branch or plan, then do only what remains. If nothing "
+        f"remains, run `fleet-claim{flag} decline {kind} {number} --reason \"<why>\" "
+        "--delivered-by <PR>` and stop."
+    )
+
+
+def merged_refs_brief_from(state_path, target):
+    """`merged_refs_brief` over a state file; an unreadable or malformed one
+    gives no text, because a launch never waits on its advisory."""
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            return merged_refs_brief(json.load(f), target)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return ""
+
+
 def shadowed_closeouts(state, repo):
     repo_state = (state.get("repos") or {}).get(repo) or {}
     rows = []
@@ -1117,6 +1161,15 @@ def main(argv):
         shadow = target_shadow(slice_data, argv[3])
         if shadow is not None:
             print(shadow)
+        return 0
+    if argv[1:2] == ["--merged-refs-brief"]:
+        if len(argv) != 4:
+            print("usage: fleet_task_class.py --merged-refs-brief <state.json> "
+                  "<target>", file=sys.stderr)
+            return 2
+        brief = merged_refs_brief_from(argv[2], argv[3])
+        if brief:
+            print(brief)
         return 0
     if argv[1:2] == ["--shadowed-closeouts"]:
         if len(argv) != 4 or argv[3] not in ("engine", "game"):

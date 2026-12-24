@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""fleet-issue — live-first issue reads, and the validated routing-line write.
+"""fleet-issue — live-first issue reads, the steward ledger, and the validated routing-line write.
 
 Subcommands:
-  view <N>       full issue body + comments + labels + state
+  view <N>       full issue body + comments + labels + state, with what an
+                 account outside the repository wrote withheld (fleet_trust.py)
+  ledger <N>     the umbrella's `## Steward ledger` comment: `comment-id: <id>`,
+                 a blank line and the body, or `comment-id: none`. Only a
+                 comment the fleet's own accounts wrote counts. Live only;
+                 a failed read exits non-zero with empty stdout, so it is
+                 never taken for an umbrella with no ledger
   set-field <N>  (--blocked-by <ref>... | --host <os>) --reason <text> [--dry-run]
                  write the issue's standalone `**Blocked by:**` or `**Host:**`
                  line(s) and record the change in an issue comment
@@ -21,6 +27,7 @@ Cache policy (#2837):
   On a `gh` failure the cached record is served with a loud stderr warning
   naming the snapshot time. One live attempt, never a retry loop (#1394). The
   per-issue cache is therefore a resilience layer, not the primary reader.
+  A cached record the current screen did not pass counts as no record.
 
 Keep the cache-fallback wording in sync with fleet-pr: the two scripts are
 standalone by install design and share no code, so the policy is mirrored and
@@ -30,10 +37,11 @@ set-field policy:
   It never falls back to the cache: the edit is composed against the live
   body. The result is accepted only when the readers dispatch uses
   (`fleet_blocked_by`, `fleet_issue_fields`) read back exactly the requested
-  value, every blocker reference resolves on GitHub, and the issue is open and
-  not `human:owned`. The record comment is posted before the body, so a
-  failure between the two leaves a record and a re-run finishes the edit. A
-  change that already holds writes nothing. The comment carries only the
+  value, every blocker reference resolves on GitHub, and the issue is open,
+  not `human:owned` and opened by a trusted account (`fleet_trust`). The
+  record comment is posted before the body, so a failure between the two
+  leaves a record and a re-run finishes the edit. A change that already
+  holds writes nothing. The comment carries only the
   caller's reason, the two line values and the caller's fleet identity: the
   engine repository is public.
 
@@ -53,6 +61,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
 import fleet_public_text  # noqa: E402
 import fleet_task_class  # noqa: E402
+import fleet_trust  # noqa: E402
 from fleet_blocked_by import blocker_refs, has_blocked_by_field  # noqa: E402
 from fleet_issue_fields import (  # noqa: E402
     HOST_KEYS,
@@ -96,12 +105,25 @@ def snapshot_stamp(detail):
 def read_cached_issue(repo_key, issue_number):
     path = ISSUES_DIR / repo_key / f"{issue_number}.json"
     try:
-        return json.loads(path.read_text())
+        detail = json.loads(path.read_text())
     except FileNotFoundError:
         return None
     except json.JSONDecodeError as e:
         warn(f"cache file {path} is corrupt: {e}")
         return None
+    if not fleet_trust.is_screened(detail):
+        warn(f"cache file {path} does not carry the current outside-text "
+             f"screen; not serving it")
+        return None
+    return detail
+
+
+def screen(slug, detail):
+    """Withhold what an outside account wrote before any of it is printed."""
+    withheld = fleet_trust.screen_thread(detail, slug, fleet_github.rest_reader(slug))
+    if withheld:
+        warn(f"withheld {withheld} text(s) an outside account wrote on "
+             f"#{detail.get('number')}; a human reads those on GitHub")
 
 
 def fetch_live_issue(slug, issue_number):
@@ -109,7 +131,7 @@ def fetch_live_issue(slug, issue_number):
         [
             "issue", "view", str(issue_number),
             "--repo", slug,
-            "--json", "number,title,state,labels,body,comments",
+            "--json", "number,title,state,labels,author,body,comments",
         ],
         capture_output=True, text=True,
     )
@@ -121,6 +143,7 @@ def fetch_live_issue(slug, issue_number):
     except json.JSONDecodeError as e:
         warn(f"gh json output is corrupt: {e}")
         return None
+    screen(slug, detail)
     # gh returns labels as [{name, color, ...}]; normalize to strings so both
     # paths render identically (the scout already stores them as strings).
     detail["labels"] = [
@@ -143,7 +166,7 @@ def cmd_view(args):
         detail = read_cached_issue(args.repo, args.issue_number)
         if detail is None:
             warn(
-                f"live fetch failed and no cached record for "
+                f"live fetch failed and no usable cached record for "
                 f"{args.repo}#{args.issue_number}"
             )
             return 1
@@ -162,6 +185,28 @@ def cmd_view(args):
         author = (c.get("author") or {}).get("login", "?")
         print(f"\n## {author} at {c.get('createdAt', '')}")
         print(c.get("body", ""))
+    return 0
+
+
+def cmd_ledger(args):
+    slug = repo_slug(args.repo)
+    if slug is None:
+        warn(f"unknown repo key: {args.repo}")
+        return 2
+    rows = fleet_github.rest_reader(slug)(f"issues/{args.issue_number}/comments?per_page=100")
+    if not isinstance(rows, list):
+        warn(f"ledger: could not read the comments of {args.repo}#{args.issue_number}")
+        return 1
+    found = [row for row in rows if fleet_trust.is_steward_ledger(row)]
+    if not found:
+        print("comment-id: none")
+        return 0
+    if len(found) > 1:
+        others = ", ".join(str(row["id"]) for row in found[:-1])
+        warn(f"ledger: #{args.issue_number} has {len(found)} ledgers; "
+             f"printing the newest, not {others}")
+    print(f"comment-id: {found[-1]['id']}\n")
+    print(found[-1]["body"])
     return 0
 
 
@@ -284,6 +329,10 @@ def cmd_set_field(args):
     labels = [(la["name"] if isinstance(la, dict) else la) for la in issue.get("labels", [])]
     if "human:owned" in labels:
         return refuse("issue carries human:owned")
+    opened = fleet_github.rest_reader(slug)(f"issues/{args.issue_number}")
+    if fleet_trust.rest_trusted(opened) is not True:
+        return refuse("no trusted account is known to have opened it, and the edit "
+                      "would republish its text under the fleet's name")
 
     body = issue.get("body") or ""
     if args.host is not None:
@@ -345,7 +394,7 @@ def cmd_set_field(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Live-first issue reads, scout cache as fallback; "
+        description="Live-first issue reads, scout cache as fallback; the steward ledger; "
                     "validated routing-line writes.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -355,6 +404,11 @@ def main():
         "--repo", default="engine", choices=["engine", "game"],
         help="Which repo to read (default: engine).",
     )
+    lp = sub.add_parser(
+        "ledger", help="Print the fleet's steward ledger comment and its id.")
+    lp.add_argument("issue_number", type=int)
+    lp.add_argument("--repo", default="engine", choices=["engine", "game"],
+                    help="Which repo the umbrella is in (default: engine).")
     sf = sub.add_parser(
         "set-field",
         help="Write an issue's **Blocked by:** or **Host:** line, recorded in a comment.",
@@ -373,7 +427,8 @@ def main():
     sf.add_argument("--dry-run", action="store_true",
                     help="Print the old line, the new line and the comment; write nothing.")
     args = parser.parse_args()
-    sys.exit(cmd_set_field(args) if args.cmd == "set-field" else cmd_view(args))
+    handlers = {"view": cmd_view, "ledger": cmd_ledger, "set-field": cmd_set_field}
+    sys.exit(handlers[args.cmd](args))
 
 
 if __name__ == "__main__":

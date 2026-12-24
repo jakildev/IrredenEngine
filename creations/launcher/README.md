@@ -6,6 +6,21 @@ builds it. Build + Run always builds first. The target folder and project
 editor buttons open the selected target's directory and the whole project,
 respectively. VS Code is preferred when installed. Settings can override it.
 
+## Updates and rebuilds
+
+The Windows shortcut checks for source updates at startup. Use **Pull updates**
+to check again and reopen the launcher. The check can fast-forward a clean
+checkout on the remote's default branch. The Activity panel shows the result
+after reopening. Launching with `Irreden.cmd --offline` skips the fetch.
+
+**Rebuild** marks a target when a native source, header or CMake input is newer
+than its executable, or when a newer Lua script differs from its staged copy.
+The check includes shared native engine inputs and the target's source
+directory when it mirrors its build output directory. This is a timestamp
+estimate for the build shown by the catalog. Press F5 to refresh
+after editing or building outside the launcher. Use **Build + Run** to build
+before running.
+
 ## Run options
 
 **Target options** come from the selected target's IRArgs declarations and
@@ -66,6 +81,7 @@ exact selection in the configured editor. Drag voxel previews to rotate them.
   way. Invalid links appear in Activity. Links are references and do not copy
   data or change packaging.
 
-Run `luajit creations/launcher/test/project_browser.lua`,
-`luajit creations/launcher/test/catalog_scroll.lua` and
-`luajit creations/launcher/test/launch_descriptor.lua` from the repository root.
+Run `fleet-luajit creations/launcher/test/project_browser.lua`,
+`fleet-luajit creations/launcher/test/catalog_scroll.lua`,
+`fleet-luajit creations/launcher/test/update_status.lua` and
+`fleet-luajit creations/launcher/test/launch_descriptor.lua` from the repository root.

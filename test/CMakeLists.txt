@@ -44,6 +44,7 @@ add_executable(IrredenEngineTest
   common/command_registry_test.cpp
   common/ir_args_test.cpp
   common/ir_platform_test.cpp
+  common/scoped_temp_dir_test.cpp
   ecs/archetype_move_storage_test.cpp
   ecs/chunk_bounds_eviction_test.cpp
   ecs/chunked_field_test.cpp
@@ -177,6 +178,7 @@ add_executable(IrredenEngineTest
   render/offscreen_frame_pacer_test.cpp
   render/gpu_encoder_intervals_test.cpp
   render/gpu_timestamp_poll_test.cpp
+  render/gpu_stage_registry_test.cpp
   render/glyph_atlas_test.cpp
   render/light_volume_boundary_seed_test.cpp
   render/light_volume_dispatch_test.cpp
@@ -361,6 +363,7 @@ add_executable(IrredenEngineTest
   update/collider_index_test.cpp
   update/collision_cadence_class_test.cpp
   update/collision_contact_trace_test.cpp
+  update/collision_playground_test.cpp
   update/collision_scale_scene_test.cpp
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
@@ -445,6 +448,7 @@ target_link_libraries(IrredenEngineTest PUBLIC
 # the engine shaders it includes by relative path from this directory.
 target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
+    IR_TEST_ENGINE_DIR="${CMAKE_SOURCE_DIR}/engine"
     IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
     IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
     IR_TEST_OUTLINE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/proggy_clean"
@@ -534,7 +538,8 @@ target_include_directories(IrredenEngineTest PRIVATE
 # editors/font_maker/font_maker_bdf_test.cpp drives its BDF source model on copies of the
 # committed strikes (IR_TEST_FONT_DATA_DIR).
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/editors)
-# update/collision_scale_scene_test.cpp builds the collider scaling scene's cells.
+# update/collision_scale_scene_test.cpp builds the collider scaling scene's cells;
+# update/collision_playground_test.cpp runs the playground's simulation stages.
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/demos)
 target_compile_definitions(IrredenEngineTest PRIVATE
     IR_TEST_FONT_HEADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/include/irreden/render"

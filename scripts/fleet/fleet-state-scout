@@ -13,7 +13,6 @@ Installed to ~/bin/fleet-state-scout by scripts/fleet/install.sh.
 """
 
 import argparse
-import fnmatch
 import hashlib
 import json
 import os
@@ -49,12 +48,16 @@ if sys.platform == "win32" and not os.environ.get("PYTHONUTF8"):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fleet_alerts
 import fleet_checks_aggregate
+import fleet_checks_red
+import fleet_feedback_review
 import fleet_gh_fallback
 import fleet_github
 import fleet_master_ci
+import fleet_merge_class
 import fleet_not_started
 import fleet_poll_topology
 import fleet_review_replay
+import fleet_trust
 from fleet_blocked_by import (
     is_no_blocker_value,
     parse_blocked_by,
@@ -68,6 +71,7 @@ from fleet_branch_match import (
 )
 from fleet_epic_membership import epic_refs
 from fleet_gate_reader import CLAIM_PREFIXES as STALE_REFRESH_CLAIM_PREFIXES
+from fleet_gated_self_config import is_gated_self_config as _is_gated_self_config
 
 # Conditional-REST polling core — see the fetcher section below.
 # ETAG_DIR aliases the module's shared etag-cache default so the two never
@@ -135,6 +139,8 @@ ISSUES_DIR = STATE_DIR / "issues"
 PID_FILE = STATE_DIR / "scout.pid"
 STATE_FILE = STATE_DIR / "state.json"
 SHUTDOWN_FLAG = Path.home() / ".fleet" / "shutdown-in-progress"
+AUTOMERGE_CONF = Path.home() / ".fleet" / "fleet-up.conf"
+AUTOMERGE_KILL_SWITCH = Path.home() / ".fleet" / "automerge.off"
 
 # Residual blocker/epic references are not bounded by the list-shaped state
 # slices. Their conditional REST bodies therefore have their own lifecycle:
@@ -643,6 +649,31 @@ def _rest_issue_summary(issue, with_body=False, with_created_at=False):
     return summary
 
 
+_outside_issues_logged = set()
+
+
+def _drop_outside_issues(repo, rows):
+    """`rows` of a REST issue list minus every one an outside account opened.
+
+    Anyone can open an issue on a public repository and rewrite its body
+    later, so a label on one does not make its text the owner's. Such a row
+    gets no record: no lane is elected for it, no projection carries its
+    title and nothing caches its thread. A human reads it, and takes it up by
+    opening an issue of their own. Only a row GitHub marks as an outside
+    account's is dropped (`fleet_trust.rest_outside`): an emptied list reads
+    as every issue having closed."""
+    outside = {(repo, row.get("number")): row
+               for row in rows if fleet_trust.rest_outside(row)}
+    for key in sorted(outside.keys() - _outside_issues_logged, key=lambda k: k[1] or 0):
+        login = (outside[key].get("user") or {}).get("login") or "an unreadable account"
+        log(f"{repo}: #{key[1]} was opened by {login}, an account outside the "
+            f"repository — left to a human; no fleet lane sees it")
+    _outside_issues_logged.update(outside)
+    if not outside:
+        return rows
+    return [row for row in rows if not fleet_trust.rest_outside(row)]
+
+
 def _is_pull_request(issue):
     # REST GET /issues returns PRs too (they carry a `pull_request` key); the
     # GraphQL issue list did not, so drop them or PRs leak into
@@ -725,7 +756,27 @@ def derive_closes_refs(body, repo):
 # 9 -> 10: host_field_keys added. Worker feedback slicing reads it after the
 # PR body is stripped, and a schema-9 record would leave explicit PR host pins
 # invisible until the next ETag flip.
-PR_RECORD_SCHEMA = 10
+#
+# 10 -> 11: checks_running added (key omitted when false). The queue-manager
+# projection reads it; a schema-10 record would read a red head whose other
+# checks still run as settled.
+#
+# 11 -> 12: isCrossRepository added. The auto-merge lane's wake predicate
+# reads it; a schema-11 record lacks it and would refuse every PR as a fork
+# until the next ETag flip.
+#
+# 12 -> 13: no record is emitted for a pull request whose head is in a fork
+# (_drop_fork_prs). A schema-12 list can carry one, and the reuse path would
+# serve it to every lane until the next ETag flip.
+#
+# 13 -> 14: checks narrowed. A cancelled run that a later green run of the
+# same check replaced is no longer a reading, so a schema-13 record can carry
+# `unread` for a head that reads `green`, and would until the next ETag flip.
+#
+# 14 -> 15: reviews narrowed. A review an outside account submitted is no
+# longer in the record, so a schema-14 record can carry one, body included,
+# and the reuse path would serve it to every role until the next ETag flip.
+PR_RECORD_SCHEMA = 15
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -739,9 +790,11 @@ _STATUS_CONTEXT_RED = frozenset({"FAILURE", "ERROR"})
 def _reduce_checks(rollup):
     """"red" when any check on the head failed, else "unread" when any has
     not concluded green (queued, running, cancelled, a status still
-    EXPECTED), else "green" — a head with no checks included."""
+    EXPECTED), else "green" — a head with no checks included. A cancelled
+    run that a later green run of the same check replaced is not counted,
+    as in the auto-merge lane's own gate."""
     reading = "green"
-    for check in rollup or ():
+    for check in fleet_merge_class.drop_superseded_cancelled(rollup, _CHECK_RUN_GREEN):
         if check.get("__typename") == "StatusContext":
             state = check.get("state")
             red, green = state in _STATUS_CONTEXT_RED, state == "SUCCESS"
@@ -867,7 +920,7 @@ _PR_LIST_FIELDS = (
     # head oid invalidates the cached detail/diff). It rides the same list
     # poll, so requesting it costs no extra call.
     "number,title,headRefName,headRefOid,baseRefName,author,labels,mergeable,"
-    "isDraft,reviews,updatedAt,body"
+    "isDraft,isCrossRepository,reviews,updatedAt,body"
 )
 
 
@@ -935,6 +988,34 @@ def _verdict_event_at(repo, pr):
     return fleet_review_replay.newest_verdict_event(events)
 
 
+# (repo, number) of every open fork pull request the log already names.
+_fork_prs_logged = set()
+
+
+def _drop_fork_prs(repo, prs):
+    """`prs` minus every pull request whose head branch is in a fork.
+
+    A branch in the repository itself takes write access to push; a fork's
+    head is code and text from an account the owner never admitted. It gets
+    no record, so no lane is dispatched for it, nothing polls its checks and
+    nothing caches its diff: a human reads it, and `fleet-decisions` lists
+    it. Only an explicit True drops a row. An unreadable field keeps it,
+    because an emptied list reads as every pull request having closed, and
+    the wrappers that act on a pull request read the field live."""
+    forks = {(repo, pr.get("number")): pr for pr in prs
+             if pr.get("isCrossRepository") is True}
+    for key in sorted(forks.keys() - _fork_prs_logged, key=lambda k: k[1] or 0):
+        login = (forks[key].get("author") or {}).get("login") or "an unreadable account"
+        log(f"{repo}: PR #{key[1]} has its head in a fork (opened by {login}) "
+            f"— left to a human; no fleet lane sees it")
+    _fork_prs_logged.difference_update(
+        {key for key in _fork_prs_logged if key[0] == repo} - forks.keys())
+    _fork_prs_logged.update(forks)
+    if not forks:
+        return prs
+    return [pr for pr in prs if pr.get("isCrossRepository") is not True]
+
+
 def _fetch_prs_graphql(repo, keep=None):
     global _last_capture_stderr
     denied = _rollup_denied(repo)
@@ -967,6 +1048,7 @@ def _fetch_prs_graphql(repo, keep=None):
         log(f"gh pr list {repo}: returned {len(prs)} PRs at the "
             f"{OPEN_PR_FETCH_LIMIT} cap — open-PR list may be truncated; "
             f"raise OPEN_PR_FETCH_LIMIT")
+    prs = _drop_fork_prs(repo, prs)
     for pr in prs:
         pr["labels"] = sorted(label["name"] for label in pr.get("labels", []))
         pr["author"] = pr.get("author", {}).get("login", "")
@@ -975,6 +1057,8 @@ def _fetch_prs_graphql(repo, keep=None):
         else:
             rollup = pr.pop("statusCheckRollup", None)
             pr["checks"] = _reduce_checks(rollup)
+        if fleet_checks_red.checks_running(rollup):
+            pr["checks_running"] = True
         if pr["checks"] == "red":
             not_started = _not_started_reading(repo, rollup)
             if not_started:
@@ -987,7 +1071,10 @@ def _fetch_prs_graphql(repo, keep=None):
         # state.json — enough to push the file past the 256 KB Read-tool cap that
         # every role hits at startup. The schema is unchanged (older entries keep
         # the key, valued ""), so neither predicate moves.
-        raw_reviews = pr.get("reviews", []) or []
+        # Anyone can submit a review on an open pull request. An outside
+        # account's never reaches the record: its body would be read by every
+        # role, and as the newest review it would stand in for the fleet's.
+        raw_reviews = fleet_trust.insider_rows(pr.get("reviews"))
         # Derived while every review body is live; see _verdict_event_at.
         pr["fleet_review_at"] = fleet_review_replay.fleet_review_at(
             raw_reviews, pr.get("headRefOid"))
@@ -1107,11 +1194,20 @@ HEAD_CHECKS_MAX_PAGES = 3
 _CHECK_READ_SIGNALS = frozenset({"merge-ready", "checks-red", "checks-unread"})
 
 
-def _check_reading_prs(prs):
-    return [pr for pr in prs if _merger_action_signal(
-        set(pr.get("labels") or ()), pr.get("mergeable"),
-        pr.get("baseRefName", "master"), pr.get("checks"),
-    ) in _CHECK_READ_SIGNALS]
+def _check_reading_prs(repo, prs):
+    """The PRs whose `checks` some lane acts on: the merger signal's, and
+    every approved engine head reconcile R12 could route, pending smoke or
+    not."""
+    def read(pr):
+        labels = set(pr.get("labels") or ())
+        if _merger_action_signal(labels, pr.get("mergeable"),
+                                 pr.get("baseRefName", "master"),
+                                 pr.get("checks")) in _CHECK_READ_SIGNALS:
+            return True
+        return (repo == fleet_checks_red.ENGINE_SLUG and "fleet:approved" in labels
+                and not fleet_checks_red.wait_reason(
+                    labels, pr.get("mergeable"), False, fleet_checks_red.stack_base(pr)))
+    return [pr for pr in prs if read(pr)]
 
 
 def _rest_check_as_rollup_node(surface, item):
@@ -1173,7 +1269,7 @@ def _check_state_moved(repo, prs, keep):
     the shas polled. A record with no head sha reads as moved."""
     moved = False
     polled = set()
-    for pr in _check_reading_prs(prs):
+    for pr in _check_reading_prs(repo, prs):
         sha = pr.get("headRefOid")
         if not sha:
             moved = True
@@ -1190,7 +1286,7 @@ def _prime_fetched_heads(repo, fresh, polled, keep):
     two reads would leave its ETag ahead of the record; its REST reading must
     therefore agree with the record's `checks`, and a disagreement bypasses
     the next reuse, whose pre-fetch poll then covers the head."""
-    for pr in _check_reading_prs(fresh):
+    for pr in _check_reading_prs(repo, fresh):
         sha = pr.get("headRefOid")
         if not sha or sha in polled:
             continue
@@ -1587,6 +1683,7 @@ _TASK_QUEUE_PARK_LABELS = frozenset({
     "fleet:gated",
     "fleet:scope-shipped",
     "human:owned",
+    "fleet:needs-perf-capture",
 })
 
 # The ingest holds deliberately left inside fetch_human_approved's result. The
@@ -1654,6 +1751,7 @@ def fetch_issues_by_label(repo, filter_label, exclude_labels=None,
                      per_page=per_page, max_pages=max_pages)
     if raw is None:
         return None
+    raw = _drop_outside_issues(repo, raw)
     issues = [
         _rest_issue_summary(i, with_body=with_body,
                             with_created_at=with_created_at)
@@ -1737,7 +1835,7 @@ _EPIC_ADOPT_APPROVAL_LABELS = frozenset({"human:approved",
                                          "fleet:agent-approved"})
 
 
-def fetch_epic_backrefs(repo):
+def fetch_epic_backrefs(repo, open_scan=None):
     # Every open issue that declares epic membership, reduced at fetch time to
     # {number, title, epics, approved} — bodies never reach state.json.
     # Label-blind on purpose: a follow-up filed unlabeled (the TASK-FILING.md
@@ -1748,28 +1846,40 @@ def fetch_epic_backrefs(repo):
     # can wait for the verdict the protocol requires. PRs are dropped before
     # parsing: their bodies carry prose back-refs that are not membership
     # declarations.
+    #
+    # `open_scan`, when given, is filled with what build_merged_refs needs from
+    # the same read: `eligible` maps every open number seen to whether it can
+    # carry a merged_refs row (an issue, not a PR and not an epic umbrella),
+    # and `complete` is False when the page cap cut the window. A failed read
+    # leaves it empty.
     raw = _rest_list(repo, "issues", {"state": "open"},
                      per_page=EPIC_BACKREFS_PER_PAGE,
                      max_pages=EPIC_BACKREFS_MAX_PAGES)
     if raw is None:
         return None
+    complete = len(raw) < EPIC_BACKREFS_PER_PAGE * EPIC_BACKREFS_MAX_PAGES
+    raw = _drop_outside_issues(repo, raw)
     _note_page_cap(
         "epic_backrefs", "epic-backrefs", _epic_backrefs_truncated_streak,
-        repo, len(raw) < EPIC_BACKREFS_PER_PAGE * EPIC_BACKREFS_MAX_PAGES,
-        EPIC_BACKREFS_MAX_PAGES)
+        repo, complete, EPIC_BACKREFS_MAX_PAGES)
     backrefs = []
+    eligible = {}
     for issue in raw:
         if _is_pull_request(issue):
+            eligible[issue.get("number", 0)] = False
             continue
+        names = {label.get("name") if isinstance(label, dict) else label
+                 for label in issue.get("labels") or []}
+        eligible[issue.get("number", 0)] = "fleet:epic" not in names
         epics = epic_refs(issue.get("body"))
         if epics:
-            names = {label.get("name") if isinstance(label, dict) else label
-                     for label in issue.get("labels") or []}
             backrefs.append({"number": issue.get("number", 0),
                              "title": issue.get("title", "") or "",
                              "epics": epics,
                              "approved": bool(
                                  names & _EPIC_ADOPT_APPROVAL_LABELS)})
+    if open_scan is not None:
+        open_scan.update(eligible=eligible, complete=complete)
     backrefs.sort(key=lambda issue: issue["number"])
     return backrefs
 
@@ -1838,7 +1948,7 @@ def fetch_closed_fleet_queued(repo, limit=100):
     if raw is None:
         return None
     issues = []
-    for issue in raw:
+    for issue in _drop_outside_issues(repo, raw):
         if _is_pull_request(issue):
             continue
         record = {"number": issue.get("number", 0)}
@@ -1861,6 +1971,7 @@ RECENT_MERGED_INCOMPLETE_REPEAT_TICKS = 120
 # like _state_size_over_streak: the scout is a loop.
 _recent_merged_incomplete_streak = {}
 _epic_backrefs_truncated_streak = {}
+_merged_refs_truncated_streak = {}
 
 
 def _page_cap_alert_path(alert_tag, repo) -> Path:
@@ -1868,7 +1979,13 @@ def _page_cap_alert_path(alert_tag, repo) -> Path:
 
 
 def _note_page_cap(field, alert_tag, streaks, repo, complete, pages):
-    """Escalate-then-quiet for a paginated fetch that hit its page cap.
+    """`_note_window_cap` for a paginated fetch that hit its page cap."""
+    _note_window_cap(field, alert_tag, streaks, repo, complete,
+                     f"window incomplete after {pages} pages", f"pages={pages}")
+
+
+def _note_window_cap(field, alert_tag, streaks, repo, complete, reason, detail):
+    """Escalate-then-quiet for a section that could not hold its whole window.
 
     Loud on the tick that crosses and every Nth tick after; the alert file is
     rewritten every capped tick (once stderr is quiet it is the only
@@ -1888,8 +2005,7 @@ def _note_page_cap(field, alert_tag, streaks, repo, complete, pages):
     streak += 1
     streaks[repo] = streak
     if streak == 1 or streak % RECENT_MERGED_INCOMPLETE_REPEAT_TICKS == 0:
-        log(f"{repo} {field}: window incomplete after {pages} pages "
-            f"[tick {streak}]")
+        log(f"{repo} {field}: {reason} [tick {streak}]")
     try:
         path = _page_cap_alert_path(alert_tag, repo)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1897,14 +2013,74 @@ def _note_page_cap(field, alert_tag, streaks, repo, complete, pages):
             path,
             f"{field} window guard\n"
             f"repo={repo}\n"
-            f"pages={pages}\n"
+            f"{detail}\n"
             f"consecutive_ticks={streak}\n",
         )
     except OSError:
         pass
 
 
-def fetch_recent_merged_prs(repo, limit=30):
+# Rows `merged_refs` keeps per repository, across every issue. One aggregate
+# bound, so no mix of issues can spend the state.json size budget.
+MERGED_REFS_CAP = 64
+
+
+def _merged_refs_by_pr(pulls, repo):
+    """{PR number: its merged_refs rows} for REST records of merged PRs.
+
+    A PR that names no issue maps to an empty list: having been read is itself
+    evidence, since its current body replaces whatever was carried for it. An
+    issue the same body also closes gets no row."""
+    out = {}
+    for pr in pulls:
+        number = pr.get("number")
+        body = pr.get("body") or ""
+        closed, _other_repo = split_closed_issue_refs(body, repo)
+        base = (pr.get("base") or {}).get("ref", "") or ""
+        rows = []
+        for issue in body_referenced_issue_numbers(body, repo):
+            if issue in closed:
+                continue
+            row = {"issue": issue, "pr": number, "mergedAt": pr["merged_at"]}
+            if base != "master":
+                row["baseRefName"] = base
+            rows.append(row)
+        out[number] = rows
+    return out
+
+
+def build_merged_refs(previous, merged_by_pr, open_scan, closed_numbers=frozenset()):
+    """`(rows, truncated)`: the merged_refs section for one repository.
+
+    `previous` is the section as last written, `merged_by_pr` this tick's
+    _merged_refs_by_pr, `open_scan` what fetch_epic_backrefs filled, and
+    `closed_numbers` issues this tick read as closed. Either scan empty means
+    that read failed: openness or the references are unknown, so the previous
+    section stands unchanged. A capped open scan says nothing about a number it
+    did not list, so such a row is admitted and kept until a complete scan
+    settles it, unless the issue is known closed.
+    """
+    if merged_by_pr is None or not open_scan:
+        return previous, False
+    eligible = open_scan["eligible"]
+    rows = [row for row in previous if row.get("pr") not in merged_by_pr]
+    for pr_rows in merged_by_pr.values():
+        rows.extend(pr_rows)
+
+    def keeps(row):
+        issue = row.get("issue")
+        if issue in eligible:
+            return eligible[issue]
+        return not open_scan["complete"] and issue not in closed_numbers
+
+    rows = sorted((row for row in rows if keeps(row)),
+                  key=lambda row: (row.get("mergedAt", ""), row.get("pr", 0),
+                                   row.get("issue", 0)),
+                  reverse=True)
+    return rows[:MERGED_REFS_CAP], len(rows) > MERGED_REFS_CAP
+
+
+def fetch_recent_merged_prs(repo, limit=30, refs_scan=None):
     # Most recent N merged PRs, used by the queue-manager projection so a
     # fresh merge changes the projection hash and fires queue-manager via
     # the normal scout-driven trigger path. Without this signal,
@@ -1955,6 +2131,10 @@ def fetch_recent_merged_prs(repo, limit=30):
     # label/comment churn that moves a merge between pages changes the
     # fetch cost but not the projection — the quiescence property above
     # (no spurious re-fire while no new PR merges) holds.
+    #
+    # `refs_scan`, when given, receives `by_pr`: the `Refs` rows of every
+    # merged PR on the pages read, past the `limit` window included. Its
+    # presence never changes which pages are read.
     per_page = 100
     max_pages = 3
     seen = {}
@@ -1980,6 +2160,8 @@ def fetch_recent_merged_prs(repo, limit=30):
                 break
     _note_page_cap("recent_merged_prs", "recent-merged",
                    _recent_merged_incomplete_streak, repo, complete, max_pages)
+    if refs_scan is not None:
+        refs_scan["by_pr"] = _merged_refs_by_pr(seen.values(), repo)
 
     merged = sorted(seen.values(), key=lambda pr: pr["merged_at"],
                     reverse=True)[:limit]
@@ -2168,14 +2350,28 @@ def _epic_is_managed(body):
     return bool(_EPIC_CHILDREN_HEADING_RE.search(body or ""))
 
 
+# The steward's record, on a child's own checklist row, that it has accounted
+# for a merged PR that left the child open. The only spelling that counts: a
+# bare `#N` later on the row is prose.
+_PARTIAL_PR_MARKER_RE = re.compile(r"<!-- fleet-partial-pr:(\d+) -->")
+
+
 def _parse_epic_checklist(body):
-    """[{number, checked}] for every `- [ ] #N` / `- [x] #N` row in an
-    umbrella body, in document order. Indented sub-bullets count; lines
-    without a checkbox or without a `#N` ref do not."""
-    return [
-        {"number": int(m.group(2)), "checked": m.group(1) in "xX"}
-        for m in _EPIC_CHECKLIST_RE.finditer(body or "")
-    ]
+    """[{number, checked, partial_prs}] for every `- [ ] #N` / `- [x] #N` row
+    in an umbrella body, in document order. Indented sub-bullets count; lines
+    without a checkbox or without a `#N` ref do not. `partial_prs` is the
+    sorted PR numbers the row's `fleet-partial-pr` markers name."""
+    body = body or ""
+    out = []
+    for m in _EPIC_CHECKLIST_RE.finditer(body):
+        row = body[m.start():].split("\n", 1)[0]
+        out.append({
+            "number": int(m.group(2)),
+            "checked": m.group(1) in "xX",
+            "partial_prs": sorted(
+                {int(n) for n in _PARTIAL_PR_MARKER_RE.findall(row)}),
+        })
+    return out
 
 
 # Blocker-declaration parsing — canonical `**Blocked by:** #N`, inline-bold
@@ -2198,7 +2394,8 @@ def fetch_task_queue(repo_slug):
     if issues is None:
         return None
     # REST /issues returns PRs too — drop them (the GraphQL issue list did not).
-    issues = [i for i in issues if not _is_pull_request(i)]
+    issues = [i for i in _drop_outside_issues(repo_slug, issues)
+              if not _is_pull_request(i)]
 
     # `plan_gated` is NOT a task section — it is a flat list of issue numbers
     # feeding the ingest retract round-trip. It is captured inside this
@@ -2399,7 +2596,7 @@ def _populate_tasks_done(repo_state):
 def fetch_pr_view(repo_slug, pr_number):
     out = run_capture([
         "gh", "pr", "view", str(pr_number), "--repo", repo_slug,
-        "--json", "number,headRefOid,body,comments,reviews,files,updatedAt",
+        "--json", "number,headRefOid,author,body,comments,reviews,files,updatedAt",
     ])
     if out is None:
         return None
@@ -2425,8 +2622,8 @@ def fetch_pr_inline_comments(repo_slug, pr_number):
     if out is None:
         return []
     try:
-        return json.loads(out)
-    except json.JSONDecodeError as e:
+        return fleet_github.load_pages(out)
+    except ValueError as e:
         log(f"gh api .../pulls/{pr_number}/comments: bad JSON: {e}")
         return []
 
@@ -2440,7 +2637,7 @@ def fetch_pr_diff(repo_slug, pr_number):
 def fetch_issue_detail(repo_slug, issue_number):
     out = run_capture([
         "gh", "issue", "view", str(issue_number), "--repo", repo_slug,
-        "--json", "number,title,body,comments,labels,updatedAt,state",
+        "--json", "number,title,author,body,comments,labels,updatedAt,state",
     ])
     if out is None:
         return None
@@ -2453,15 +2650,40 @@ def fetch_issue_detail(repo_slug, issue_number):
     return detail
 
 
+def _screen_cached_thread(repo_slug, detail):
+    """Withhold what an outside account wrote in a thread about to be cached
+    (`fleet_trust.screen_thread`), so no role reads it from the cache."""
+    def rest(path):
+        out = run_capture(["gh", "api", f"repos/{repo_slug}/{path}", "--paginate"])
+        if out is None:
+            return None
+        try:
+            return fleet_github.load_pages(out)
+        except ValueError as e:
+            log(f"gh api repos/{repo_slug}/{path}: bad JSON: {e}")
+            return None
+
+    withheld = fleet_trust.screen_thread(detail, repo_slug, rest)
+    if withheld:
+        log(f"{repo_slug}#{detail.get('number')}: withheld {withheld} text(s) "
+            f"an outside account wrote")
+    fleet_trust.mark_screened(detail)
+
+
 def _read_cached_updated_at(path):
+    """The `updatedAt` a cached thread was fetched at; None, which refetches
+    it, for a missing or unreadable file and for one cached unscreened."""
     try:
         text = path.read_text()
     except FileNotFoundError:
         return None
     try:
-        return json.loads(text).get("updatedAt") or None
+        cached = json.loads(text)
     except json.JSONDecodeError:
         return None
+    if not fleet_trust.is_screened(cached):
+        return None
+    return cached.get("updatedAt") or None
 
 
 def refresh_pr_detail(repo_key, pr_summary):
@@ -2482,6 +2704,7 @@ def refresh_pr_detail(repo_key, pr_summary):
         view = fetch_pr_view(repo_slug, pr_number)
         if view is not None:
             view["inlineComments"] = fetch_pr_inline_comments(repo_slug, pr_number)
+            _screen_cached_thread(repo_slug, view)
             view["_cached_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             pr_dir.mkdir(parents=True, exist_ok=True)
             write_atomic(pr_path, json.dumps(view, indent=2, sort_keys=True) + "\n")
@@ -2521,6 +2744,7 @@ def refresh_issue_detail(repo_key, issue_summary):
     detail = fetch_issue_detail(repo_slug, issue_number)
     if detail is None:
         return False
+    _screen_cached_thread(repo_slug, detail)
     detail["_cached_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     issue_dir.mkdir(parents=True, exist_ok=True)
     write_atomic(issue_path, json.dumps(detail, indent=2, sort_keys=True) + "\n")
@@ -2677,6 +2901,7 @@ SEMANTIC_CONFLICT_EXCLUDE_LABELS = frozenset({
     "fleet:wip", "human:wip", "human:needs-fix", "human:blocker",
     "fleet:awaiting-base",
     "fleet:fork-of-other-pr", "fleet:design-blocked", "fleet:design-proposed",
+    "fleet:needs-perf-capture",
 })
 # What makes a stacked child's upstream count as reviewed for the
 # fleet:awaiting-upstream-review gate (REVIEWER-PROTOCOL.md step 3).
@@ -2721,6 +2946,7 @@ REVIEW_SKIP_LABELS = frozenset({
     # and no blocker change. Resume signal is `fleet-claim reconcile`'s
     # auto-un-park removing the label once the blocker closes.
     "fleet:awaiting-infra",
+    "fleet:needs-perf-capture",
 })
 # Dynamic per-host claim prefixes that also bar reviewer pickup. A worker
 # amending a fleet:needs-fix PR holds fleet:amending-<host>-<agent> (minted
@@ -2842,17 +3068,6 @@ def _blocker_pr_files(repo_key, pr_number):
     except (FileNotFoundError, json.JSONDecodeError):
         return []
     return [f.get("path", "") for f in data.get("files", [])]
-
-
-def _is_gated_self_config(path):
-    # Auto-mode self-edit gate (role-worker.md step 8b) — deterministic across
-    # all worker classes. Keep in sync with role-worker.md step 8b and
-    # FLEET-FEEDBACK-HANDLING.md § DEFER (gated-self-config).
-    return (
-        fnmatch.fnmatch(path, ".claude/commands/role-*.md")
-        or path.startswith(".claude/agents/")
-        or (path.startswith(".claude/skills/") and path.endswith("/SKILL.md"))
-    )
 
 
 def _pr_all_gated_self_config(repo_key, pr_number):
@@ -3675,6 +3890,7 @@ SEMANTIC_CONFLICT_SKIP_PREFIXES = WORKER_SKIP_PREFIXES + (
 WORKER_SKIP_LABELS = frozenset({
     "fleet:needs-opus-recheck", "fleet:design-blocked", "fleet:design-proposed",
     "fleet:awaiting-infra", "fleet:needs-human",
+    "fleet:needs-perf-capture",
 })
 # Only the fleet-owned tiers are suppressible by transient lane state.
 # human:needs-fix / human:blocker outrank that state, but persistent PR
@@ -3964,20 +4180,38 @@ def project_opus_reviewer(state):
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 
-def _checks_red_edge_items(repo, repo_state, master_ci_red):
-    """Reconcile R12's edges: an approved head turning red, the end of it,
-    and, while any such head exists, a master-CI alert raised or cleared (it
-    moves which of those failures are the PR's own).
+# How often reconcile looks again at an approved red head it could have routed
+# and did not: a run GitHub still lists as running after its last job ended, a
+# failed read or write, or a refresh tier-0 has not made.
+CHECKS_RED_RECHECK_SECONDS = 600
 
-    Reads fleet:approved and the checks reading, never the fleet:checks-red
-    label R12 writes, so its own write cannot re-fire it. R12 covers the
-    engine repo only, the one whose master the alerts describe."""
+
+def _checks_red_edge_items(repo, repo_state, master_ci_red, generated_at=None):
+    """Reconcile R12's edges: an approved head turning red, the end of it, the
+    end of whatever R12 waits for on it (`waiting`: a stack parent, a running
+    check, a claim, mergeability), and, while any such head exists, a
+    master-CI alert raised or cleared (it moves which of those failures are
+    the PR's own). A head with nothing to wait for also changes once per
+    recheck period.
+
+    Never reads the fleet:checks-red label R12 writes. Its handoff removes
+    fleet:approved, so it ends the item: one more pass, which finds the
+    handoff done. An interrupted one leaves the approval, so the recheck
+    period retries it. R12 covers the engine repo only, the one
+    whose master the alerts describe."""
     approved_red = [pr for pr in repo_state.get("prs", [])
                     if "fleet:approved" in (pr.get("labels") or ())
                     and pr.get("checks") == "red" and not pr.get("not_started")]
-    items = [{"kind": "approved_red", "repo": repo,
-              "pr": pr.get("number"), "head": pr.get("headRefOid", "")}
-             for pr in approved_red]
+    period = int(fleet_poll_topology.parse_generated_at(generated_at)
+                 or 0) // CHECKS_RED_RECHECK_SECONDS
+    items = []
+    for pr in approved_red:
+        waiting = fleet_checks_red.wait_reason(
+            pr.get("labels") or (), pr.get("mergeable"), pr.get("checks_running"),
+            fleet_checks_red.stack_base(pr))
+        items.append({"kind": "approved_red", "repo": repo,
+                      "pr": pr.get("number"), "head": pr.get("headRefOid", ""),
+                      "waiting": waiting, "recheck": 0 if waiting else period})
     if approved_red:
         items.append({"kind": "master_red", "repo": repo,
                       "workflows": list(master_ci_red or ())})
@@ -4001,7 +4235,8 @@ def project_queue_manager(state):
                           "pr": pr["number"],
                           "base": pr.get("baseRefName", "")})
         if repo == "engine":
-            items += _checks_red_edge_items(repo, repo_state, state.get("master_ci_red"))
+            items += _checks_red_edge_items(repo, repo_state, state.get("master_ci_red"),
+                                            state.get("generated_at"))
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 
@@ -4037,6 +4272,7 @@ _MERGER_PROJECTION_SKIP_LABELS = frozenset({
     # re-entry is the human removing the label, not the merger re-finding
     # the same target on the next projection.
     "fleet:needs-human",
+    "fleet:needs-perf-capture",
 })
 
 
@@ -4056,6 +4292,8 @@ def _merger_action_signal(labels, mergeable, base_ref, checks=None):
     human's merge click (FLEET.md § Who merges): the merger has no action
     on it, so project_merger leaves it out of the trigger hash — its
     appearance, and the merge that removes it, must never arm the lane.
+    The one exception is a PR the auto-merge lane takes (`_automerge_takes`),
+    which project_merger rows on its own.
     The slice still carries it for the role to read. `checks-red` and
     `checks-unread` are the same non-action with the reading the human
     merges against: a PR whose head has a failed or unconcluded check is
@@ -4128,6 +4366,44 @@ def _merger_action_signal(labels, mergeable, base_ref, checks=None):
 # is merger-set state and must not move its hash.
 _MERGER_LLM_SKIP_LABELS = frozenset({"fleet:semantic-conflict"})
 _MERGER_LLM_SKIP_PREFIXES = ("fleet:amending-", "fleet:claim-")
+def _automerge_lane():
+    """{repo key: {"authors": [...], "smoke_waits": bool}} for each repo
+    whose every approved PR the auto-merge lane may take: the lane enabled
+    for the `all` class there and not stopped on this host. A narrower class
+    is granted on changed paths, which no PR record carries, so it wakes
+    nothing and is served by the ticks other merger work arms."""
+    if AUTOMERGE_KILL_SWITCH.exists():
+        return {}
+    lane = fleet_merge_class.read_enablement(AUTOMERGE_CONF)
+    if not lane.enabled or fleet_merge_class.ALL_CLASS not in lane.classes:
+        return {}
+    return {repo: {"authors": sorted(fleet_merge_class.lane_authors(lane, slug)),
+                   "smoke_waits": lane.smoke_waits}
+            for repo, slug in REPO_SWEEP_SLUGS.items() if repo in lane.repos}
+
+
+def _automerge_takes(lane, pr, labels):
+    """True when nothing a PR record carries stands between `pr` and the
+    auto-merge lane: tier-0's first rung merges it on the next merger tick.
+
+    Account, fork and labels are the lane's own predicates. The lane's remaining
+    gates (changed files read, approval provenance, a red master) are its own
+    to read: a row it refuses stays put, arms nothing further, and is retried
+    by the stalled-projection re-arm. A merger-set label that refuses the lane
+    removes the row, and tier-0 only ever takes such a label off a mergeable
+    PR, so the row cannot re-arm itself. A record with no `checks` or
+    `isCrossRepository` reading wakes nothing."""
+    if not lane:
+        return False
+    if (pr.get("isDraft") or pr.get("baseRefName", "master") != "master"
+            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != "green"):
+        return False
+    if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
+                                             frozenset(lane["authors"])):
+        return False
+    return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"]) is None
+
+
 def project_merger(state):
     """Stable hash-input rows that represent work requiring a merger tick.
 
@@ -4136,8 +4412,14 @@ def project_merger(state):
     by a push-before-retarget. Two unapproved conflicts also wake tier-0 so it
     can route the PR to the LLM pass: a conflicting native-stack root, and a
     conflicting stacked child whose open upstream is approved. Merger-toggled
-    labels remain outside every row predicate.
+    labels remain outside every one of those row predicates.
+
+    Where the auto-merge lane takes every approved PR of a repo
+    (`state["automerge_lane"]`), a PR it can merge is a row too: its
+    appearance wakes tier-0 to merge it, and the merge that removes it wakes
+    tier-0 for the next one, since the lane merges one PR a run.
     """
+    lanes = state.get("automerge_lane") or {}
     items = []
     for repo, repo_state in state["repos"].items():
         repo_prs = repo_state.get("prs", [])
@@ -4222,6 +4504,8 @@ def project_merger(state):
                         pr, repo_prs, _MERGER_PROJECTION_SKIP_LABELS,
                         open_parent_heads):
                     signal = "orphan-check"
+                elif _automerge_takes(lanes.get(repo), pr, labels):
+                    signal = "auto-merge"
                 else:
                     continue
             items.append({"repo": repo, "pr": pr["number"], "signal": signal})
@@ -4487,6 +4771,11 @@ def project_epic_steward(state):
                    nothing (no perma-trigger).
     - rollup     — unchecked checklist child that is closed; gone when the
                    steward ticks the box.
+    - partial    — open, unticked checklist child a merged PR names with
+                   `Refs` (a `merged_refs` row), one per PR; gone when the
+                   steward marks that PR on the child's own checklist row
+                   (`partial_prs`). Both inputs are in state.json, so a
+                   follower projects what its leader does.
     - adopt      — APPROVED open issue (human:approved or
                    fleet:agent-approved) whose body declares membership in #U
                    (the label-blind `epic_backrefs` scan) absent from that
@@ -4508,9 +4797,9 @@ def project_epic_steward(state):
     item: the steward has already audited it and recorded the park, so
     re-arming on it only re-audits. The label's removal is the re-fire edge —
     the same shape _epic_design_prs gives a design-proposed PR whose proposal
-    is pending. rollup, adopt and design keep their own rules: a rollup is a
-    child-state edge the steward has not yet seen, and the label stays on
-    while the epic's other children keep merging.
+    is pending. rollup, partial, adopt and design keep their own rules: a
+    rollup or a partial is a child-state edge the steward has not yet seen, and
+    the label stays on while the epic's other children keep merging.
     """
     items = []
     for repo, repo_state in state["repos"].items():
@@ -4519,6 +4808,9 @@ def project_epic_steward(state):
             continue
         adopt = _epic_adopt_candidates(repo_state)
         adopting = {cand["epic"] for cand in adopt}
+        merged_by_issue = {}
+        for row in repo_state.get("merged_refs", []):
+            merged_by_issue.setdefault(row.get("issue"), []).append(row.get("pr"))
         for epic in epics:
             number = epic.get("number")
             checklist = epic.get("checklist", [])
@@ -4528,10 +4820,18 @@ def project_epic_steward(state):
                                   "epic": number})
                 continue
             for entry in checklist:
-                if entry.get("closed") and not entry.get("checked"):
+                if entry.get("checked"):
+                    continue
+                child = entry.get("number")
+                if entry.get("closed"):
                     items.append({"kind": "rollup", "repo": repo,
-                                  "epic": number,
-                                  "child": entry.get("number")})
+                                  "epic": number, "child": child})
+                    continue
+                for pr in merged_by_issue.get(child, []):
+                    if pr not in entry.get("partial_prs", []):
+                        items.append({"kind": "partial", "repo": repo,
+                                      "epic": number, "child": child,
+                                      "pr": pr})
             if set(epic.get("labels", [])) & _EPIC_PARKED_LABELS:
                 continue
             if (all(entry.get("closed") for entry in checklist)
@@ -4601,6 +4901,44 @@ def project_design_answerer(state):
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 
+def project_feedback_review(_state):
+    """Project one host-local weekly pass without adding feedback to state.json."""
+    if os.environ.get("FLEET_FEEDBACK_REVIEW", "0") != "1":
+        return []
+    feedback_dir = Path(os.environ.get(
+        "FLEET_FEEDBACK_DIR", str(Path.home() / ".fleet" / "feedback")
+    ))
+    marker_path = feedback_dir / ".last-reviewed"
+    marker_text = marker_path.read_text().strip() if marker_path.exists() else ""
+    attempt_key = marker_text or "cold-start"
+    attempts_path = feedback_dir / ".weekly-attempts.json"
+    attempts = {}
+    if attempts_path.exists():
+        try:
+            attempts = json.loads(attempts_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            attempts = {}
+    alert_dir = Path(os.environ.get("FLEET_ALERTS_DIR", str(feedback_dir.parent / "alerts")))
+    alert = alert_dir / "feedback-review-attempt-cap"
+    if attempts.get("marker") == attempt_key and int(attempts.get("count", 0)) >= 3:
+        alert_dir.mkdir(parents=True, exist_ok=True)
+        alert.write_text(f"marker={attempt_key} attempts={attempts.get('count')}\n")
+        return []
+    alert.unlink(missing_ok=True)
+    marker = fleet_feedback_review.parse_time(marker_text) if marker_text else None
+    now_text = os.environ.get("FLEET_FEEDBACK_REVIEW_NOW")
+    now = fleet_feedback_review.parse_time(now_text) if now_text else datetime.now(timezone.utc)
+    entries = fleet_feedback_review.read_entries(feedback_dir)
+    reviewed = fleet_feedback_review.load_reviewed(feedback_dir / ".reviewed-entries")
+    unread, _seed = fleet_feedback_review.unread_entries(entries, reviewed, marker, now)
+    if not fleet_feedback_review.due(
+            marker, len(unread), now,
+            int(os.environ.get("FLEET_FEEDBACK_REVIEW_DAYS", "7")),
+            int(os.environ.get("FLEET_FEEDBACK_REVIEW_MIN_ENTRIES", "20"))):
+        return []
+    return [{"kind": "weekly", "marker": marker_text or "cold-start"}]
+
+
 PROJECTORS = {
     "worker": project_worker,
     "sonnet-reviewer": project_sonnet_reviewer,
@@ -4611,6 +4949,7 @@ PROJECTORS = {
     "smoke-worker": project_smoke_worker,
     "epic-steward": project_epic_steward,
     "design-answerer": project_design_answerer,
+    "feedback-review": project_feedback_review,
 }
 
 # Roles whose wake suppression is evaluated PER SUB-LANE instead of over the
@@ -4791,10 +5130,10 @@ def review_class_for_paths(paths):
 
 
 def _review_class(repo_key, pr):
-    """The slice's `review_class` for a PR from its cached file list, or None
-    on a detail-cache miss (the router then keeps the lane's class)."""
+    """The slice's `review_class` from cached files, defaulting to opus when
+    the detail cache cannot prove the PR is outside every core path."""
     paths = _blocker_pr_files(repo_key, pr.get("number"))
-    return review_class_for_paths(paths) if paths else None
+    return review_class_for_paths(paths) if paths else "opus"
 
 
 def slice_sonnet_reviewer(state):
@@ -4809,9 +5148,7 @@ def slice_sonnet_reviewer(state):
                     # fleet_task_class.pick_role emits `verdict-replay:` for it.
                     record["verdict_replay"] = True
                 else:
-                    review_cls = _review_class(repo_key, pr)
-                    if review_cls is not None:
-                        record["review_class"] = review_cls
+                    record["review_class"] = _review_class(repo_key, pr)
                 out["candidate_prs"].append(record)
     return out
 
@@ -5004,6 +5341,10 @@ def slice_design_answerer(state):
     return out
 
 
+def slice_feedback_review(state):
+    return {"triggers": project_feedback_review(state)}
+
+
 SLICERS = {
     "worker": slice_worker,
     "sonnet-reviewer": slice_sonnet_reviewer,
@@ -5014,6 +5355,7 @@ SLICERS = {
     "merger": slice_merger,
     "epic-steward": slice_epic_steward,
     "design-answerer": slice_design_answerer,
+    "feedback-review": slice_feedback_review,
 }
 
 
@@ -6184,6 +6526,11 @@ def collect_state():
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     _prev_repos = _prev_state.get("repos", {})
+    # A section read before the current screen may hold an outside account's
+    # text and does not say whose it is, so a fetch that fails over one
+    # publishes an empty section, still degraded, and an unchanged PR list
+    # is fetched again rather than reused.
+    _prev_screened = fleet_trust.is_state_screened(_prev_state)
     # Slices the PREVIOUS tick held as a suspected transient empty; the same
     # empty answer this tick confirms it and is written through.
     _prev_held = set(_prev_state.get("held_empty", []))
@@ -6192,41 +6539,53 @@ def collect_state():
     if (GAME / ".git").exists():
         repos["game"] = {"path": str(GAME)}
 
-    def _prev(repo_key, field):
-        # Prior parsed value for fetch_prs's 304-reuse fast path (skip the
+    def _prev_prs(repo_key):
+        # Prior parsed list for fetch_prs's 304-reuse fast path (skip the
         # GraphQL query when the open-PR list is unchanged). None on first run /
-        # ETag-cache desync → fetch_prs falls through to a live GraphQL fetch.
-        return _prev_repos.get(repo_key, {}).get(field)
+        # ETag-cache desync / a snapshot from before the current screen →
+        # fetch_prs falls through to a live GraphQL fetch.
+        return _prev_repos.get(repo_key, {}).get("prs") if _prev_screened else None
+
+    # What two fetchers below learn beyond their own section; merged_refs is
+    # built from the pair once both have returned.
+    refs_scans = {key: {} for key in repos}
+    open_scans = {key: {} for key in repos}
 
     fetch_specs = []
     if "engine" in repos:
         fetch_specs += [
             ("engine", "prs",
-             lambda: fetch_prs("jakildev/IrredenEngine", prev=_prev("engine", "prs"))),
+             lambda: fetch_prs("jakildev/IrredenEngine", prev=_prev_prs("engine"))),
             ("engine", "needs_plan", lambda: fetch_needs_plan("jakildev/IrredenEngine")),
             ("engine", "plan_review", lambda: fetch_plan_review("jakildev/IrredenEngine")),
             ("engine", "human_approved", lambda: fetch_human_approved("jakildev/IrredenEngine")),
             ("engine", "closed_fleet_queued",
              lambda: fetch_closed_fleet_queued("jakildev/IrredenEngine")),
             ("engine", "recent_merged_prs",
-             lambda: fetch_recent_merged_prs("jakildev/IrredenEngine")),
+             lambda: fetch_recent_merged_prs(
+                 "jakildev/IrredenEngine", refs_scan=refs_scans["engine"])),
             ("engine", "tasks", lambda: fetch_task_queue("jakildev/IrredenEngine")),
             ("engine", "epics", lambda: fetch_epics("jakildev/IrredenEngine")),
             ("engine", "epic_backrefs",
-             lambda: fetch_epic_backrefs("jakildev/IrredenEngine")),
+             lambda: fetch_epic_backrefs(
+                 "jakildev/IrredenEngine", open_scan=open_scans["engine"])),
         ]
     if "game" in repos:
         fetch_specs += [
             ("game", "prs",
-             lambda: fetch_prs("jakildev/irreden", prev=_prev("game", "prs"))),
+             lambda: fetch_prs("jakildev/irreden", prev=_prev_prs("game"))),
             ("game", "needs_plan", lambda: fetch_needs_plan("jakildev/irreden")),
             ("game", "plan_review", lambda: fetch_plan_review("jakildev/irreden")),
             ("game", "human_approved", lambda: fetch_human_approved("jakildev/irreden")),
             ("game", "closed_fleet_queued", lambda: fetch_closed_fleet_queued("jakildev/irreden")),
-            ("game", "recent_merged_prs", lambda: fetch_recent_merged_prs("jakildev/irreden")),
+            ("game", "recent_merged_prs",
+             lambda: fetch_recent_merged_prs(
+                 "jakildev/irreden", refs_scan=refs_scans["game"])),
             ("game", "tasks", lambda: fetch_task_queue("jakildev/irreden")),
             ("game", "epics", lambda: fetch_epics("jakildev/irreden")),
-            ("game", "epic_backrefs", lambda: fetch_epic_backrefs("jakildev/irreden")),
+            ("game", "epic_backrefs",
+             lambda: fetch_epic_backrefs(
+                 "jakildev/irreden", open_scan=open_scans["game"])),
         ]
 
     _degraded = []
@@ -6247,10 +6606,13 @@ def collect_state():
             key = f"{repo_key}.{field}"
             prev_value = _prev_repos.get(repo_key, {}).get(field)
             if result is None:
-                if prev_value is not None:
+                if prev_value is not None and _prev_screened:
                     log(f"degraded: preserving last-known-good for {key}")
                     repos[repo_key][field] = prev_value
                 else:
+                    if prev_value is not None:
+                        log(f"degraded: {key} is empty this tick (the last "
+                            f"snapshot was read before the current author screen)")
                     repos[repo_key][field] = (
                         {"open": [], "in_progress": [], "done": [],
                          "plan_gated": []}
@@ -6270,13 +6632,37 @@ def collect_state():
                     and key not in _prev_held
                     and _slice_is_empty(field, result)
                     and not _slice_is_empty(field, prev_value)):
-                log(f"degraded: preserving last-known-good for {key} "
-                    f"(200 [] over a populated slice; confirming next tick)")
-                repos[repo_key][field] = prev_value
+                if _prev_screened:
+                    log(f"degraded: preserving last-known-good for {key} "
+                        f"(200 [] over a populated slice; confirming next tick)")
+                    repos[repo_key][field] = prev_value
+                else:
+                    log(f"degraded: {key} is empty this tick (200 [] over a slice "
+                        f"read before the current author screen; confirming next tick)")
+                    repos[repo_key][field] = result
                 _degraded.append(key)
                 _held_empty.append(key)
                 continue
             repos[repo_key][field] = result
+
+    for repo_key, repo_state in repos.items():
+        # A suspected transient empty proves no issue closed, and a section
+        # served from the last snapshot proves nothing about this tick.
+        open_scan = ({} if f"{repo_key}.epic_backrefs" in _held_empty
+                     else open_scans[repo_key])
+        closed = (frozenset() if f"{repo_key}.closed_fleet_queued" in _degraded
+                  else _closed_issue_numbers(repo_state))
+        rows, truncated = build_merged_refs(
+            _prev_repos.get(repo_key, {}).get("merged_refs") or [],
+            refs_scans[repo_key].get("by_pr"), open_scan,
+            {int(number) for number in closed})
+        repo_state["merged_refs"] = rows
+        if refs_scans[repo_key] and open_scan:
+            _note_window_cap(
+                "merged_refs", "merged-refs", _merged_refs_truncated_streak,
+                REPO_SWEEP_SLUGS[repo_key], not truncated,
+                f"more than {MERGED_REFS_CAP} rows; the oldest were dropped",
+                f"cap={MERGED_REFS_CAP}")
 
     state = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -6285,6 +6671,7 @@ def collect_state():
         # + parsers live). rev-parse only, no fetch.
         "clone_freshness": clone_freshness(ENGINE),
     }
+    fleet_trust.mark_state_screened(state)
     if _degraded:
         state["degraded"] = sorted(_degraded)
     if _held_empty:
@@ -6335,8 +6722,9 @@ def build_state():
 def _fetch_follower_state(cfg):
     """Consume the leader's bundle → its resolved state overlaid with THIS
     host's local fields, or None to signal the caller should self-poll (leader
-    unreachable, its generated_at stale, a malformed bundle, or no prior state
-    to reuse on a 304)."""
+    unreachable, its generated_at stale, a malformed bundle, one whose text was
+    read without this scout's author screen, or no prior state to reuse on a
+    304)."""
     now = fleet_poll_topology.now_epoch()
     status, etag, files = fleet_poll_topology.fetch_from_leader(
         cfg, _FOLLOWER_ETAG["value"])
@@ -6355,6 +6743,10 @@ def _fetch_follower_state(cfg):
         if fleet_poll_topology.is_stale(
                 leader_state.get("generated_at"), now, cfg.leader_stale_seconds):
             log("poll: leader bundle generated_at is stale — self-polling")
+            return None
+        if not fleet_trust.is_state_screened(leader_state):
+            log("poll: leader bundle was read without the current author screen "
+                "— self-polling")
             return None
         # Mirror the leader's prs/ diffs/ issues/ caches so follower fleet-pr /
         # fleet-issue drill-ins hit the cache, never a live gh call.
@@ -6530,6 +6922,12 @@ def tick_once():
     # it raised or cleared moves the queue-manager hash on the same tick.
     # state.json was emitted above and never carries it.
     state["master_ci_red"] = _master_ci_red_workflows()
+    # Projection input only, read from the host's own conf every tick: the
+    # lane's enablement is this host's, never a leader's.
+    try:
+        state["automerge_lane"] = _automerge_lane()
+    except Exception as e:
+        log(f"auto-merge lane reading failed: {e}")
 
     triggers_fired = []
     for role, projector in PROJECTORS.items():

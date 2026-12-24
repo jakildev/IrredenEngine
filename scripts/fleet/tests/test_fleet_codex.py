@@ -1,5 +1,6 @@
 """Codex transport tests use synthetic events and never launch a paid model."""
 
+import contextlib
 import io
 import json
 import re
@@ -30,9 +31,58 @@ class Transport(unittest.TestCase):
         self.assertIn("fleet-pr-stamp", text)
         self.assertNotIn("fleet-runtime stamp", text)
 
+    def test_merged_refs_brief_precedes_the_work_instructions(self):
+        rows = [{"issue": 123, "pr": 30, "mergedAt": "2026-12-03T10:00:00Z"}]
+
+        def launched(state_text, target, *extra):
+            """(the prompt --print-launch carries, the prompt with no brief)"""
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                worktree = root / ".claude/worktrees/pool-1"
+                commands = worktree / ".claude/commands"
+                commands.mkdir(parents=True)
+                (commands / "role-worker.md").write_text("role\n")
+                state = root / "state"
+                state.mkdir()
+                if state_text is not None:
+                    (state / "state.json").write_text(state_text)
+                env = {"FLEET_STATE_DIR": str(state), "FLEET_DISPATCH_TARGET": target,
+                       "HOME": str(root), "PATH": codex.os.environ["PATH"]}
+                out = io.StringIO()
+                with patch.dict(codex.os.environ, env, clear=True), \
+                        patch.object(codex.Path, "cwd", return_value=worktree), \
+                        patch.object(codex, "writable_roots", return_value=[]), \
+                        contextlib.redirect_stdout(out):
+                    self.assertEqual(
+                        codex.main(["--role", "worker", "--print-launch", *extra]), 0)
+                return (json.loads(out.getvalue())[-1],
+                        codex.prompt("worker", "live", target, worktree))
+
+        text = json.dumps({"repos": {"engine": {"merged_refs": rows}}})
+        for target in ("task:engine:123", "plan:engine:123", "stack:engine:123:9"):
+            with self.subTest(target):
+                briefed, plain = launched(text, target)
+                self.assertNotEqual(briefed, plain)
+                self.assertIn("PR #30 (merged 2026-12-03)", briefed)
+                self.assertLess(briefed.index("PR #30"),
+                                briefed.index("Follow FLEET-RUNTIME.md"))
+        for state_text, target, extra in (
+                (text, "task:engine:124", ()), (text, "feedback:engine:123", ()),
+                (None, "task:engine:123", ()), ("{not json", "task:engine:123", ()),
+                (text, "task:engine:123", ("--resume", "sid"))):
+            with self.subTest(target=target, extra=extra):
+                launch, plain = launched(state_text, target, *extra)
+                self.assertEqual(launch, plain)
+
     def test_batch_role_prompts_and_target_guards(self):
         for role in codex.BATCH_ROLES:
             with self.subTest(role=role):
+                role_path = codex.ROOT / ".claude" / "commands" / f"role-{role}.md"
+                if not role_path.is_file():
+                    self.assertEqual(role, "feedback-review")
+                    with self.assertRaisesRegex(ValueError, "missing role instructions"):
+                        codex.prompt(role, "live", "")
+                    continue
                 text = codex.prompt(role, "live", "")
                 self.assertIn(f"role-{role}.md", text)
                 self.assertIn("has no dispatch target", text)
@@ -291,6 +341,21 @@ class Transport(unittest.TestCase):
                     self.assertEqual(text.count('"fleet-jobs"'), len(policy.DISPLAY_PROFILES))
                     self.assertIn('pattern=["fleet-build"], decision="allow"', text)
 
+    def test_fleet_luajit_gets_no_rule(self):
+        # A settings entry for fleet-luajit must not become a prefix allow:
+        # the tool execs an interpreter, so the allow would run any Lua file
+        # outside the sandbox.
+        settings = json.dumps({"permissions": {"allow": [
+            "Bash(fleet-luajit:*)", "Bash(fleet-build:*)"]}})
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(policy.Path, "read_text", return_value=settings):
+            root = Path(temp).resolve()
+            for role in ("worker", "sonnet-reviewer", "opus-reviewer", "merger"):
+                with self.subTest(role=role):
+                    text = policy.rules(root, role)
+                    self.assertNotIn("fleet-luajit", text)
+                    self.assertIn('pattern=["fleet-build"], decision="allow"', text)
+
     @unittest.skipUnless(shutil.which("codex"), "codex CLI absent; text-level case above")
     def test_fleet_jobs_profiles_keep_their_execpolicy_decisions(self):
         cases = (
@@ -373,6 +438,7 @@ class Transport(unittest.TestCase):
                 ["git", "commit", "--no-verify"],
                 ["git", "commit", "-n"],
                 ["git", "-C", str(root), "push", "origin", "master"],
+                ["gh", ["pr", "issue"], "view", ["--comments", "-c"]],
             )
             for role in codex.ROLES:
                 text = policy.rules(root, role)
@@ -438,19 +504,33 @@ class Transport(unittest.TestCase):
         drivers.add("scripts/perf/cross_axis_contact_ao_timing.py")
         self.assertEqual(drivers, set(policy.DISPLAY_VALIDATORS))
 
-    def test_stderr_quota_and_stdout_notice(self):
-        for rc, error in ((1, "rate limit exceeded"), (0, "startup warning")):
-            with self.subTest(rc=rc), tempfile.TemporaryDirectory() as temp:
+    def test_run_classifies_only_failed_explicit_limit_events(self):
+        cases = (
+            ("stderr usage wall", 1, "You've hit your usage limit", (), 1,
+             "usage", True),
+            ("stderr 429", 1, "429 Too Many Requests", (), 1, "429", False),
+            ("failed event", 1, "", ({"type": "turn.failed",
+                                      "error": {"message": "quota exceeded"}},),
+             1, "usage", True),
+            ("generic rate limit", 1, "rate limit exceeded", (), 1, None, False),
+            ("completed after error", 0, "", (
+                {"type": "error", "message": "You've hit your usage limit"},
+                {"type": "turn.completed"}), 1, None, False),
+        )
+        for name, rc, error, events, expected_rc, kind, wall in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp).resolve()
                 worktree = root / ".claude/worktrees/pool-1"
                 state = root / "state"
+                quota_flag = root / "quota.flag"
                 args = SimpleNamespace(prepare=False, check=False, doctor=False, role="worker",
                                        model="gpt-6-astra", effort="xhigh", mode="live",
                                        resume="", interactive=False, print_launch=False)
 
                 def launch(*_args, **kwargs):
                     kwargs["stderr"].write(error)
-                    return Mock(stdout=iter(['notice\n', '{"type":"turn.completed"}\n']),
+                    stdout = [json.dumps(event) + "\n" for event in events]
+                    return Mock(stdout=iter(stdout),
                                 wait=Mock(return_value=rc), poll=Mock(return_value=rc))
 
                 with patch.object(codex.Path, "cwd", return_value=worktree), \
@@ -461,10 +541,16 @@ class Transport(unittest.TestCase):
                         patch.object(codex.subprocess, "Popen", side_effect=launch), \
                         patch.object(codex.sys, "stderr", io.StringIO()), \
                         patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(state),
+                                                      "FLEET_QUOTA_FLAG": str(quota_flag),
                                                       "FLEET_DISPATCH_TARGET": "task:engine:901"},
                                    clear=True):
-                    self.assertEqual(codex.run(args), rc)
-                self.assertEqual((state / "runtime-cooldown/codex.json").exists(), bool(rc))
+                    self.assertEqual(codex.run(args), expected_rc)
+                cooldown = state / "runtime-cooldown/codex.json"
+                self.assertEqual(cooldown.exists(), kind is not None)
+                self.assertEqual(quota_flag.exists(), kind is not None)
+                if kind is not None:
+                    self.assertEqual(json.loads(cooldown.read_text())["kind"], kind)
+                self.assertEqual((state / "codex-usage-wall.json").exists(), wall)
 
     def test_write_roots_cover_claim_lifecycle_without_main_source(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -655,7 +741,9 @@ class Transport(unittest.TestCase):
             event = {"type": "turn.failed", "error": {"message": "quota exceeded"}}
             self.assertTrue(codex.observe(event,
                                          sidecar, state, "gpt-6-astra"))
-            self.assertTrue((state / "runtime-cooldown/codex.json").is_file())
+            # Classification happens after the stream ends, so an error event
+            # followed by turn.completed cannot close the provider.
+            self.assertFalse((state / "runtime-cooldown/codex.json").exists())
 
     def test_unknown_effort_and_role_rejected(self):
         with self.assertRaises(ValueError):

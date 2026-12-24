@@ -344,6 +344,14 @@ class RemedyExecutes(LintCase):
         self.assertExit(self.lint_base(), 0)
         self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), tree)
 
+    def test_remote_qualified_base_matches_the_bare_branch_name(self):
+        bare = self.lint_base()
+        qualified = self.run_lint("--base", "origin/master", "--title", "docs: fixture",
+                                  "--body-file", self.body, cwd=self.repo)
+        self.assertExit(bare, 1)
+        self.assertExit(qualified, 1)
+        self.assertEqual(qualified.stdout, bare.stdout)
+
     def test_base_mode_combines_with_a_declaring_body(self):
         self.body = self.write("body.md", "Summary.\n\nCloses #51\n")
         self.assertExit(self.lint_base(), 0)
