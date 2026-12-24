@@ -13,8 +13,7 @@ fast the developer's inner loop runs.
   1:1 counterpart; raster `v_`/`f_` pairs map to their bundled `.metal`
   equivalents; the `backend-parity` audit reports zero unexplained gaps.
 - [x] Detached (world-placed) rotating entities receive and cast per-axis
-  lighting on both backends (#1375 receive, #1376 cast) — today they
-  composite raw unlit voxel color on both.
+  lighting on both backends (#1375 receive, #1376 cast).
 - [x] A CI parity guard exists: a PR adding a `.glsl` that Metal neither
   compiles as a shared file nor matches with a `.metal` (or an acknowledged
   deferral + follow-up reference) fails a workflow check instead of relying

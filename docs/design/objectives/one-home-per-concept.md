@@ -18,11 +18,9 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
   three registers hold entries: `cpp-systems.md` five, `cpp-ecs.md` one,
   `cpp-lua-enums.md` two.
 - [x] Every header under `engine/prefabs/` compiles on its own in CI, so a
-  header no creation includes cannot rot. Today eight prefab headers include
-  `irreden/ir_ecs.hpp`, which no longer exists, and nothing reports it.
+  header no creation includes cannot rot.
 - [x] A committed check holds the module include graph to the documented
-  layering. Today the graph is one 20-module cycle: seven engine-core
-  modules include prefab headers 66 times.
+  layering.
 - [ ] No tracked creation source grows past a recorded line budget, budgets
   only lower, and no creation entry file exceeds 2,000 lines. Today five
   exceed it: `voxel_editor/main.cpp` 13,196, `shape_debug/main.cpp` 7,477,
@@ -36,12 +34,10 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
   contents. Today `scripts/shader_parity_audit.py` pairs files and never
   compares them.
 - [x] Third-party pins have one manifest, and a lint fails a pin that breaks
-  the written policy or a dependency page that disagrees with CMake. Today
-  pins sit in eleven CMake files behind four fetch mechanisms.
+  the written policy or a dependency page that disagrees with CMake.
 - [x] A duplicate-definition check runs in CI with a baseline that only
   shrinks.
-- [x] One build description is tracked. Today thirteen Bazel files describe
-  a second build that nothing uses.
+- [x] One build description is tracked.
 
 ## Non-goals
 Modernization for its own sake: a newer language feature is in scope only
@@ -52,11 +48,9 @@ Rewrites for style. Private creations.
 
 ## Current state
 Measured against master `f980aa72e` on 2026-12-23; each count is a command run
-on that tree. Rows 2, 3, 7, 8 and 9 verify; rows 1, 4, 5 and 6 are open. Each
-"Today" clause under "Done means" is the baseline the objective was seeded with
-on 2026-12-08, not a current reading. Rows 7 and 9 have moved past theirs: the
-eleven CMake files that still declare a dependency read its pin from the one
-manifest, and no Bazel file is tracked.
+on that tree. Rows 2, 3, 7, 8 and 9 verify; rows 1, 4, 5 and 6 are open. The
+"Today" clause on each open row is the baseline the objective was seeded with
+on 2026-12-08, not a current reading.
 
 Rules: `rules-sweep.yml` runs every Detection sweep against its register
 (`scripts/fleet/lint_rules_sweeps.py`, PR #5606) and passes. Three registers
