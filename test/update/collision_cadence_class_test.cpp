@@ -810,8 +810,8 @@ TEST_P(CollisionCadenceClassTest, GravityWakeRebuildKeepsDueSlowClassSweepAndFir
     world.tickToFarDue();
     ASSERT_TRUE(isFar(mover));
     setVelocity(mover, vec3(600.0f, 0.0f, 0.0f));
-    IREntity::getComponent<C_ChangeGravityAfterColliderBuild>(gravityChange).armed_ = true;
     world.tick(kFarCadence - 1);
+    IREntity::getComponent<C_ChangeGravityAfterColliderBuild>(gravityChange).armed_ = true;
     world.tick();
     ASSERT_TRUE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
 
