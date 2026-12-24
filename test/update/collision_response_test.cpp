@@ -24,6 +24,7 @@
 #include <irreden/update/components/component_gravity_3d.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_acceleration.hpp>
+#include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_collision_response.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -33,6 +34,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <list>
 #include <memory>
 #include <span>
 #include <string>
@@ -77,6 +79,17 @@ struct BodySpec {
 };
 
 struct C_SleepRoundProbe {};
+
+struct C_WakeAfterColliderBuild {
+    EntityId body_ = IREntity::kNullEntity;
+    bool armed_ = false;
+};
+
+enum class SleepRebuildTrigger {
+    GRAVITY,
+    GLOBAL_MODIFIER,
+    EXPLICIT_WAKE,
+};
 
 class CollisionResponseTest : public testing::Test {
   protected:
@@ -2183,18 +2196,40 @@ TEST_F(CollisionSleepTest, SleeperRoundTripRestoresAuthoredStateAwake) {
     EXPECT_EQ(restoredIndex.movers_[mover.record_].displacement_, vec3(0.0f));
 }
 
-class CollisionSleepDetectionTest : public testing::Test {
+class CollisionSleepDetectionTest : public testing::TestWithParam<std::tuple<int, bool>> {
   protected:
     CollisionSleepDetectionTest()
-        : m_response{IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()} {
-        m_systemManager.registerPipeline(
-            IRTime::Events::UPDATE,
-            {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
-             IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+        : m_jobs{
+              std::get<0>(GetParam()) == 0
+                  ? nullptr
+                  : std::make_unique<IRJob::JobManager>(std::get<0>(GetParam()))
+          }
+        , m_response{IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()} {
+        const IRSystem::SystemId wakeAfterBuild = IRSystem::createSystem<C_WakeAfterColliderBuild>(
+            "WakeAfterColliderBuild",
+            [](C_WakeAfterColliderBuild &trigger) {
+                if (!trigger.armed_) {
+                    return;
+                }
+                IRPrefab::Collision::wake(trigger.body_);
+                trigger.armed_ = false;
+            }
+        );
+        std::list<IRSystem::SystemId> pipeline{
+            IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+            IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>()
+        };
+        if (std::get<1>(GetParam())) {
+            pipeline.push_back(IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>());
+        }
+        pipeline.insert(
+            pipeline.end(),
+            {wakeAfterBuild,
              IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
              m_response}
         );
+        m_systemManager.registerPipeline(IRTime::Events::UPDATE, std::move(pipeline));
     }
 
     void tick() {
@@ -2227,13 +2262,74 @@ class CollisionSleepDetectionTest : public testing::Test {
         );
     }
 
+    void expectSweepSurvivesRebuild(SleepRebuildTrigger trigger) {
+        const EntityId sleeper = makeFloorSleeper(500.0f);
+        if (trigger == SleepRebuildTrigger::GRAVITY) {
+            IREntity::setComponent(sleeper, IRComponents::C_HasGravity{});
+        } else if (trigger == SleepRebuildTrigger::GLOBAL_MODIFIER) {
+            IREntity::setComponent(sleeper, IRComponents::C_Modifiers{});
+            IREntity::setComponent(sleeper, IRComponents::C_ResolvedFields{});
+        }
+        const EntityId wakeTrigger =
+            IREntity::createEntity(C_WakeAfterColliderBuild{sleeper, false});
+        for (int result = 0; result < 40 && !IRPrefab::Collision::isSleeping(sleeper); ++result) {
+            tick();
+        }
+        ASSERT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+
+        const EntityId wall = IREntity::createEntity(
+            C_LocalTransform{vec3(0.0f)},
+            C_ColliderIso3DAABB{vec3(0.05f, 2.0f, 2.0f)},
+            C_CollisionLayer{kBoxLayer, kBodyLayer, true},
+            C_ContactEvent{}
+        );
+        const EntityId mover = makeCollider(
+            vec3(-15.0f, 0.0f, 0.0f),
+            vec3(0.5f),
+            kBodyLayer,
+            kBoxLayer,
+            vec3(600.0f, 0.0f, 0.0f)
+        );
+        tick();
+        ASSERT_FALSE(IREntity::getComponent<C_ContactEvent>(wall).touching_);
+
+        if (trigger == SleepRebuildTrigger::GRAVITY) {
+            auto &gravity = IREntity::singleton<IRComponents::C_Gravity3D>();
+            gravity.setMagnitude(gravity.magnitude_.magnitude_ + 1.0f);
+        } else if (trigger == SleepRebuildTrigger::GLOBAL_MODIFIER) {
+            ++IREntity::singleton<IRComponents::C_GlobalModifiers>().revision_;
+        } else {
+            IREntity::getComponent<C_WakeAfterColliderBuild>(wakeTrigger).armed_ = true;
+        }
+        tick();
+
+        const C_ContactEvent &event = IREntity::getComponent<C_ContactEvent>(wall);
+        EXPECT_TRUE(event.entered_);
+        const auto &records = IREntity::singleton<C_ContactBuffer>().records_;
+        EXPECT_EQ(
+            std::count_if(
+                records.begin(),
+                records.end(),
+                [wall, mover](const auto &record) {
+                    return record.self_ == wall && record.other_ == mover;
+                }
+            ),
+            1
+        );
+        const auto &state = IREntity::getComponent<IRComponents::C_ColliderMover>(mover);
+        const auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+        ASSERT_LT(state.record_, index.movers_.size());
+        EXPECT_NE(index.movers_[state.record_].displacement_, vec3(0.0f));
+    }
+
     IRTime::TimeManager m_timeManager;
     IREntity::EntityManager m_entityManager;
     IRSystem::SystemManager m_systemManager;
+    std::unique_ptr<IRJob::JobManager> m_jobs;
     IRSystem::SystemId m_response;
 };
 
-TEST_F(CollisionSleepDetectionTest, SleepRebuildKeepsUnrelatedFastMoverSweep) {
+TEST_P(CollisionSleepDetectionTest, SleepRebuildKeepsUnrelatedFastMoverSweep) {
     const EntityId sleeper = makeFloorSleeper(500.0f);
     bool readyToSleep = false;
     for (int result = 0; result < 40; ++result) {
@@ -2270,7 +2366,19 @@ TEST_F(CollisionSleepDetectionTest, SleepRebuildKeepsUnrelatedFastMoverSweep) {
     EXPECT_TRUE(IREntity::getComponent<C_ContactEvent>(wall).entered_);
 }
 
-TEST_F(CollisionSleepDetectionTest, DetectionWakeDoesNotReenterUnrelatedSteadyContact) {
+TEST_P(CollisionSleepDetectionTest, GravityWakeRebuildKeepsUnrelatedFastMoverSweep) {
+    expectSweepSurvivesRebuild(SleepRebuildTrigger::GRAVITY);
+}
+
+TEST_P(CollisionSleepDetectionTest, ModifierWakeRebuildKeepsUnrelatedFastMoverSweep) {
+    expectSweepSurvivesRebuild(SleepRebuildTrigger::GLOBAL_MODIFIER);
+}
+
+TEST_P(CollisionSleepDetectionTest, ExplicitWakeRebuildKeepsUnrelatedFastMoverSweep) {
+    expectSweepSurvivesRebuild(SleepRebuildTrigger::EXPLICIT_WAKE);
+}
+
+TEST_P(CollisionSleepDetectionTest, DetectionWakeDoesNotReenterUnrelatedSteadyContact) {
     const EntityId sleeper = makeFloorSleeper(500.0f);
     const EntityId listener = IREntity::createEntity(
         C_LocalTransform{vec3(200.0f, 0.0f, 0.0f)},
@@ -2300,6 +2408,12 @@ TEST_F(CollisionSleepDetectionTest, DetectionWakeDoesNotReenterUnrelatedSteadyCo
     EXPECT_FALSE(steady.entered_);
     EXPECT_FALSE(IRPrefab::Collision::isSleeping(sleeper));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    InlineAndTwoWorkers,
+    CollisionSleepDetectionTest,
+    testing::Combine(testing::Values(0, 2), testing::Bool())
+);
 
 TEST_F(CollisionSleepTest, DestroyedSupportWakesInThatUpdate) {
     registerStaticRoundProbe();

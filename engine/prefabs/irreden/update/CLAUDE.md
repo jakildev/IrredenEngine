@@ -102,7 +102,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   it was filed from) and not visited once settled. Every other collider is an
   awake mover, re-binned when its class is due; `setClassCollides` takes a class
   out. `C_ColliderMover` holds its sweep start and record. Slot: right after `PROPAGATE_TRANSFORM`;
-  a second build in one update is a no-op, and the system asserts on it.
+  a second build in one update is normally a no-op, and the system asserts on
+  that pipeline-order error. A queued wake instead requires a rebuild; movers
+  sampled earlier in the update keep their existing sweeps.
 - The collision scans and the build count one dispatch's work in `rows_` and
   `pairs_` (read with `getSystemParams`; the response sums per-worker slots in
   `endTick`). The direct path counts its list once in `rows_` and every test in

@@ -22,6 +22,7 @@
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
+#include <irreden/update/components/component_gravity_3d.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_acceleration.hpp>
 #include <irreden/update/systems/system_build_collider_index.hpp>
@@ -56,6 +57,7 @@ using IRComponents::C_CollisionLayer;
 using IRComponents::C_CollisionResponse;
 using IRComponents::C_ContactBuffer;
 using IRComponents::C_ContactEvent;
+using IRComponents::C_HasGravity;
 using IRComponents::C_LocalTransform;
 using IRComponents::C_Static;
 using IRComponents::C_Velocity3D;
@@ -70,11 +72,27 @@ constexpr ivec3 kFarChunk{1, 0, 0};
 constexpr IRSystem::CadenceClassId kFarClass = 1;
 constexpr int kFarCadence = 4;
 
+struct C_ChangeGravityAfterColliderBuild {
+    bool armed_ = false;
+};
+
 struct World {
     explicit World(int farCadence = kFarCadence, int workers = 0)
         : jobs_{workers == 0 ? nullptr : std::make_unique<IRJob::JobManager>(workers)} {
         detection_ = IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>();
         response_ = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
+        const IRSystem::SystemId changeGravity =
+            IRSystem::createSystem<C_ChangeGravityAfterColliderBuild>(
+                "ChangeGravityAfterColliderBuild",
+                [](C_ChangeGravityAfterColliderBuild &trigger) {
+                    if (!trigger.armed_) {
+                        return;
+                    }
+                    auto &gravity = IREntity::singleton<IRComponents::C_Gravity3D>();
+                    gravity.setMagnitude(gravity.magnitude_.magnitude_ + 1.0f);
+                    trigger.armed_ = false;
+                }
+            );
         systems_.registerPipeline(
             IRTime::Events::UPDATE,
             {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
@@ -82,6 +100,7 @@ struct World {
              IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
              IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>(),
              IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
+             changeGravity,
              detection_,
              response_,
              IRSystem::createSystem<IRSystem::ASSIGN_CADENCE_CLASS>()}
@@ -740,6 +759,70 @@ TEST_P(CollisionCadenceClassTest, ANewColliderOfAnUnsampledClassIsFiledWhereItSt
     const std::uint32_t record =
         IREntity::getComponent<IRComponents::C_ColliderMover>(second).record_;
     EXPECT_EQ(world.index().movers_[record].displacement_.x, positionOf(second).x - 48.0f);
+}
+
+TEST_P(CollisionCadenceClassTest, SameUpdateRebuildKeepsDueSlowClassSweep) {
+    World world(kFarCadence, GetParam());
+    const EntityId mover = makeMover(vec3(48.0f, 4.0f, 4.0f));
+    world.tickToFarDue();
+    setVelocity(mover, vec3(60.0f, 0.0f, 0.0f));
+    world.tickToFarDue();
+
+    const auto &before = world.index().partitions_[0].movers_;
+    const auto prior = std::find_if(before.begin(), before.end(), [mover](const auto &hit) {
+        return hit.record_.id_ == mover;
+    });
+    ASSERT_NE(prior, before.end());
+    ASSERT_NE(prior->displacement_, vec3(0.0f));
+    const vec3 expected = prior->displacement_;
+
+    auto &index = IREntity::singleton<C_ColliderIndex>();
+    index.rebuildRequired_ = true;
+    ASSERT_TRUE(IRPrefab::ColliderIndex::build().built_);
+    const auto &after = index.partitions_[0].movers_;
+    const auto rebuilt = std::find_if(after.begin(), after.end(), [mover](const auto &hit) {
+        return hit.record_.id_ == mover;
+    });
+    ASSERT_NE(rebuilt, after.end());
+    EXPECT_EQ(rebuilt->displacement_, expected);
+}
+
+TEST_P(CollisionCadenceClassTest, GravityWakeRebuildKeepsDueSlowClassSweepAndFirstSeenRowsUnswept) {
+    World world(kFarCadence, GetParam());
+    const EntityId sleeper = makeBody(vec3(4.0f, 4.0f, 19.0f), 20.0f);
+    IREntity::setComponent(sleeper, C_HasGravity{});
+    makeFloor(vec3(4.0f, 4.0f, 20.0f), true);
+    for (int update = 0; update < 40 && !IRPrefab::Collision::isSleeping(sleeper); ++update) {
+        world.tick();
+    }
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+
+    const EntityId wall = IREntity::createEntity(
+        C_LocalTransform{vec3(48.0f, 4.0f, 4.0f)},
+        C_ColliderIso3DAABB{vec3(0.05f, 2.0f, 2.0f)},
+        C_CollisionLayer{kLayer, kLayer, true},
+        C_ContactEvent{},
+        C_Static{}
+    );
+    const EntityId mover = makeMover(vec3(43.0f, 4.0f, 4.0f));
+    const EntityId gravityChange = IREntity::createEntity(C_ChangeGravityAfterColliderBuild{false});
+
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(mover));
+    setVelocity(mover, vec3(600.0f, 0.0f, 0.0f));
+    world.tick(kFarCadence - 1);
+    IREntity::getComponent<C_ChangeGravityAfterColliderBuild>(gravityChange).armed_ = true;
+    world.tick();
+    ASSERT_TRUE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+
+    EXPECT_TRUE(eventOf(wall).entered_);
+    const auto &moverState = IREntity::getComponent<IRComponents::C_ColliderMover>(mover);
+    const auto &sleeperState = IREntity::getComponent<IRComponents::C_ColliderMover>(sleeper);
+    const auto &index = world.index();
+    ASSERT_LT(moverState.record_, index.movers_.size());
+    ASSERT_LT(sleeperState.record_, index.movers_.size());
+    EXPECT_NE(index.movers_[moverState.record_].displacement_, vec3(0.0f));
+    EXPECT_EQ(index.movers_[sleeperState.record_].displacement_, vec3(0.0f));
 }
 
 TEST_P(CollisionCadenceClassTest, SlowBodySleepsAfterThirtyOfItsOwnDispatches) {
