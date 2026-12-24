@@ -275,6 +275,7 @@ add_executable(IrredenEngineTest
   script/lua_collision_response_test.cpp
   script/lua_catalog_test.cpp
   script/lua_command_test.cpp
+  script/lua_creation_host_test.cpp
   script/lua_cursor_position_test.cpp
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
@@ -433,6 +434,7 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 target_link_libraries(IrredenEngineTest PUBLIC
     IrredenEngine
+    IrredenEngineLuaHost
     ir_lua_system_dsl
     gtest_main
 )
@@ -492,6 +494,15 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_LUA_CODEGEN_COMPONENT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_component_codegen_fixtures.lua"
 )
 add_dependencies(IrredenEngineTest ir_lua_codegen)
+
+# LuaCreationHostGpuTest creates the engine's lit stages, which load
+# `shaders/...` relative to the working directory, so it runs from the hosted
+# fixture's staged layout.
+add_subdirectory(script/lua_creation_host_fixture)
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_HOST_FIXTURE_DIR="$<TARGET_FILE_DIR:IRLuaCreationHostFixture>"
+)
+add_dependencies(IrredenEngineTest IRLuaCreationHostFixtureAssets)
 
 # Build lua_system_codegen_fixtures.hpp from the sibling .lua fixture.
 # The codegen tool processes IRSystem.registerSystem({...}) calls, slices

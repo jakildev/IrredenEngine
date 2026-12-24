@@ -14,7 +14,8 @@ No opt-outs.
 ## Reference demos
 
 Canonical starting points: `shape_debug` (C++-only reference and visual-regression
-smoke target), `default` (minimal Lua-driven), `lua_perf_grid` (codegen toolchain
+smoke target), `default` (minimal Lua-driven), `lua_pipeline_demo` (Lua only,
+no C++, on the generic host), `lua_perf_grid` (codegen toolchain
 reference, T-106..T-108 pattern). Use `Glob creations/demos/*/` to see the full list.
 
 ## Adding a new demo

@@ -7,7 +7,7 @@ page; PR evidence records each run. A criterion without one is not done.
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos |
 | Unit tests | engine behaviour under `test/`, `LuaIntrinsicParity` (codegen/EVAL) | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
-| Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` | CI builds it; runs are authoring-time |
+| Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` or `IRLuaCreationHostFixture` | engine-tests.yml (fixture only) |
 | Whitespace | no added whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
 | No plan files | no committed plans or PR screenshots | none | required no-plan-files.yml |
 | Fleet tool tests | fleet scripts/workflows | focused: `bash scripts/fleet/tests/run_all.sh --only <substring>`; long: `fleet-jobs start fleet-tests [--only <substring>]`, then terminal [wait](FLEET-RUNTIME.md#long-running-jobs) | fleet-tests.yml |
