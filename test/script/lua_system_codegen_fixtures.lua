@@ -452,3 +452,27 @@ IRSystem.registerSystem({
         end
     end,
 })
+
+-- With no included component the row's entity is the tick's only parameter.
+-- Removals, because an empty include set also matches the engine's own entities.
+IRSystem.registerSystem({
+    name = 'CodegenExcludeOnlyUnmark',
+    components = {},
+    excludes = { 'CodegenSysSkip' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysMark)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenUnmarkEverything',
+    components = {},
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysMark)
+        end
+    end,
+})

@@ -887,6 +887,34 @@ TEST_F(LuaSystemCodegenTest, ComponentUnderReadsCanBeRemoved) {
     EXPECT_FALSE(IREntity::getComponentOptional<C_CodegenSysStamp>(entity).has_value());
 }
 
+TEST_F(LuaSystemCodegenPoolTest, EntityIsTheOnlyParameterWithNoIncludedComponent) {
+    using IRComponents::C_CodegenSysMark;
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_CodegenSysSkip;
+
+    const auto marked = [](IREntity::EntityId entity) {
+        return IREntity::getComponentOptional<C_CodegenSysMark>(entity).has_value();
+    };
+    const auto bare = IREntity::createEntity(C_CodegenSysMark{});
+    const auto placed = IREntity::createEntity(C_CodegenSysPos(1.0f, 0.0f), C_CodegenSysMark{});
+    const auto skipped = IREntity::createEntity(C_CodegenSysMark{}, C_CodegenSysSkip{});
+
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenExcludeOnlyUnmark()
+    );
+    EXPECT_TRUE(marked(bare) && marked(placed)) << "a removal was visible before the flush";
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_FALSE(marked(bare));
+    EXPECT_FALSE(marked(placed));
+    EXPECT_TRUE(marked(skipped));
+
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenUnmarkEverything()
+    );
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_FALSE(marked(skipped));
+}
+
 // The entity-id tick form is emitted only for a body that names the entity.
 TEST_F(LuaSystemCodegenTest, EntityIdTickFormFollowsTheBody) {
     const auto usesEntityId = [this](IRSystem::SystemId sys) {

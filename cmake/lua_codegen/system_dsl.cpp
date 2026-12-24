@@ -2340,10 +2340,10 @@ void emitSystem(
     sig << "        \"" << record.name_ << "\",\n";
     sig << "        [](";
     if (emitter.usesEntity_) {
-        sig << "IREntity::EntityId " << kEntityParamName << ",\n           ";
+        sig << "IREntity::EntityId " << kEntityParamName;
     }
     for (size_t i = 0; i < record.components_.size(); ++i) {
-        if (i) sig << ",\n           ";
+        if (i || emitter.usesEntity_) sig << ",\n           ";
         sig << (readOnly(record.components_[i]) ? "const " : "")
             << cppType(record.components_[i]) << "& _ir_row_" << record.components_[i];
     }
