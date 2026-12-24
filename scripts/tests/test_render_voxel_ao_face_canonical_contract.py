@@ -21,6 +21,8 @@ def assert_shader_contract(source):
         raise AssertionError("AO world-occupancy grid is missing or has the wrong buffer slot")
     if "isCardinalVoxelSurface(" not in source or "cardinalWorldVoxel" not in source:
         raise AssertionError("face-canonical cardinal AO is not provenance-gated")
+    if "cardinalVoxelSurfaceCenter(" not in source:
+        raise AssertionError("cardinal AO must recover the exact receiver surface")
     if "roundHalfUp(candidateOrigin)" not in source:
         raise AssertionError("contact candidates are not keyed by canonical world origin")
     if source.count("crossAxisContactOcclusion(pos3D, faceId,") != 4:
@@ -44,6 +46,11 @@ def assert_system_contract(source):
         raise AssertionError("AO must rebind world occupancy after geometry borrows slot 28")
 
 
+def assert_grid_system_contract(source):
+    if "Exclude<C_CanvasCamera, C_DetachedCanvas>" not in source:
+        raise AssertionError("world occupancy must exclude every private canvas pool")
+
+
 class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
     def test_glsl_and_metal_share_face_canonical_contract(self):
         source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
@@ -65,16 +72,27 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
 
     def test_grid_is_live_without_local_lights_and_ordered_before_ao(self):
         grid = GRID_SYSTEM.read_text()
+        assert_grid_system_contract(grid)
         self.assertIn("if (IRRender::getAOEnabled())", grid)
         self.assertIn("includeOcclusionWindow(", grid)
         self.assertIn(
             "{IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_VOXEL_AO}",
             PIPELINE.read_text(),
         )
+        mutant = grid.replace(
+            "Exclude<C_CanvasCamera, C_DetachedCanvas>",
+            "Exclude<C_CanvasCamera>",
+            1,
+        )
+        with self.assertRaises(AssertionError):
+            assert_grid_system_contract(mutant)
 
     def test_contact_probe_has_an_isolated_cube_mask(self):
         source = SHAPE_DEBUG.read_text()
         self.assertIn("Color{80, 120, 220, 255}", source)
+        self.assertIn('"aoContactDetached"', source)
+        for shot in ("ao_contact_yaw90", "ao_contact_yaw180", "ao_contact_yaw270"):
+            self.assertIn(shot, source)
 
 
 if __name__ == "__main__":

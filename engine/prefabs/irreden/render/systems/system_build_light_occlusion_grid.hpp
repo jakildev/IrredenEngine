@@ -34,6 +34,7 @@
 
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>
+#include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/camera.hpp>
@@ -488,13 +489,13 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
             kBufferIndex_LightOcclusionGrid
         );
 
-        // A canvas with its own camera holds a private model-space pool, never
-        // world occluders.
+        // Camera-owned and detached canvases hold private model-space pools,
+        // never world occluders.
         SystemId systemId = registerSystem<
             BUILD_LIGHT_OCCLUSION_GRID,
             C_VoxelPool,
             C_TrixelCanvasRenderBehavior,
-            Exclude<C_CanvasCamera>>("BuildLightOcclusionGrid");
+            Exclude<C_CanvasCamera, C_DetachedCanvas>>("BuildLightOcclusionGrid");
         auto *p = getSystemParams<System<BUILD_LIGHT_OCCLUSION_GRID>>(systemId);
         p->ssbo_ = IRRender::getNamedResource<Buffer>("LightOcclusionGridBuffer");
         p->voxelBitfield_.assign(kLightOcclusionBitfieldUintCount, 0u);

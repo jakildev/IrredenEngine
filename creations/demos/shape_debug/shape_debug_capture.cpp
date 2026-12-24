@@ -76,6 +76,9 @@ constexpr IRVideo::AutoScreenshotShot kAoContactShots[] = {
     {4.0f, vec2(0.0f), IRMath::kQuarterPi, "ao_contact_yaw45"},
     {4.0f, vec2(0.0f), IRMath::kPi / 3.0f, "ao_contact_yaw60"},
     {4.0f, vec2(0.0f), 5.0f * IRMath::kPi / 12.0f, "ao_contact_yaw75"},
+    {4.0f, vec2(0.0f), IRMath::kHalfPi, "ao_contact_yaw90"},
+    {4.0f, vec2(0.0f), IRMath::kPi, "ao_contact_yaw180"},
+    {4.0f, vec2(0.0f), 3.0f * IRMath::kHalfPi, "ao_contact_yaw270"},
 };
 
 constexpr IRVideo::AutoScreenshotShot kMovingCasterShots[] = {

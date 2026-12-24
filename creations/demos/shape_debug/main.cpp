@@ -2552,6 +2552,17 @@ void initEntities() {
             C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
             C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
         );
+        C_EntityCanvas detached =
+            IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
+        IREntity::createEntity(
+            C_LocalTransform{vec3(0.0f)},
+            C_VoxelSetNew{ivec3(4), Color{80, 200, 120, 255}, true, detached.canvasEntity_}
+        );
+        IREntity::createEntity(
+            C_LocalTransform{vec3(-12.0f, 0.0f, 0.0f)},
+            C_RotationMode{RotationMode::DETACHED},
+            detached
+        );
         setupCanvasLighting();
         return;
     }

@@ -1,13 +1,12 @@
 // Four face-tangent depth samples approximate local ambient visibility.
 // Contributions require mutually facing surfaces and decay with separation.
-// A rotated GRID / REBUILD_GRID solid is real voxels, so its tilted-flat
-// surface is a true staircase whose tread and riser meet in a concave
-// corner that is locally indistinguishable from a genuine crease; the
-// tilt-aware resample on the single-canvas path suppresses it.
+// Unmarked single-canvas receivers use the tilt-aware resample to suppress
+// staircase AO. Marked cardinal voxel receivers use exact world occupancy.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 #include "ir_iso_common.glsl"
+#include "ir_cardinal_voxel_receiver.glsl"
 #include "ir_per_axis_lighting.glsl"
 #include "ir_per_axis_cell_dispatch.glsl"
 #if IR_AO_SHAPE_RECEIVER
@@ -280,7 +279,16 @@ void main() {
     const bool cardinalWorldVoxel =
         !perAxis && !spatialSingle && isCardinalVoxelSurface(imageLoad(trixelEntityIds, pixel).xy);
     if (cardinalWorldVoxel) {
-        pos3D = vec3(roundHalfUp(pos3D));
+        pos3D = vec3(roundHalfUp(
+            cardinalVoxelSurfaceCenter(
+                pixel,
+                encoded,
+                trixelCanvasOffsetZ1,
+                frameCanvasOffset,
+                voxelRenderOptions,
+                cardinalIndex
+            ) + 0.5 * faceOutOfPlaneUnitAxis(faceId >> 1)
+        ));
     }
 
     // World-frame outward normal + in-plane tangents for the camera-visible
