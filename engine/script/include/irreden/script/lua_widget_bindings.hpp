@@ -97,18 +97,6 @@
 
 namespace IRScript::detail {
 
-// A widget's text spec: the lattice set it names (a font spec's is LARGE) and
-// the font a font spec names (none for an `IRText.Size`, so the theme's).
-struct LuaWidgetText {
-    IRRender::TextSize size_ = IRRender::TextSize::LARGE;
-    IRComponents::WidgetFont font_{};
-};
-
-inline LuaWidgetText widgetTextFromLua(const sol::object &value, const char *caller) {
-    const IRPrefab::Text::TextSpec spec = textSpecFromLua(value, caller);
-    return {spec.size_, {spec.font_, spec.sizePx_}};
-}
-
 inline constexpr std::array<std::string_view, 3> kSliderOptionKeys{
     "default",
     "step",

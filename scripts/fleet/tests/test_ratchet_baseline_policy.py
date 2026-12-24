@@ -221,6 +221,12 @@ class TightBasePolicy(unittest.TestCase):
         with mock.patch.dict(os.environ, {"RATCHET_TIGHT_BASE": "1"}, clear=False):
             self.assertEqual(ratchet_against.split(head, base), (["a"], []))
 
+    def test_floor_bounds_the_tightened_budget(self):
+        head = {"a": (9, 10), "b": (11, 10)}
+        base = {"a": (3, 10), "b": (3, 10)}
+        with mock.patch.dict(os.environ, {"RATCHET_TIGHT_BASE": "1"}, clear=False):
+            self.assertEqual(ratchet_against.split(head, base, {"a": 10, "b": 10}), (["b"], []))
+
     def test_owner_override_keeps_recorded_budget(self):
         head = {"a": (4, 10)}
         base = {"a": (3, 10)}

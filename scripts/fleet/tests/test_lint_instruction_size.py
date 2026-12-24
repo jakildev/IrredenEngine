@@ -326,9 +326,9 @@ class AgainstRef(unittest.TestCase):
         self.git("commit", "-qm", "base")
         return self.git("rev-parse", "HEAD")
 
-    def run_main(self, *argv):
+    def run_main(self, *argv, tight="0"):
         out, err = io.StringIO(), io.StringIO()
-        env = {"RATCHET_TIGHT_BASE": "0", "RATCHET_ALLOW_BASELINE_RAISE": "0"}
+        env = {"RATCHET_TIGHT_BASE": tight, "RATCHET_ALLOW_BASELINE_RAISE": "0"}
         with patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
             rc = lint.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
@@ -365,6 +365,22 @@ class AgainstRef(unittest.TestCase):
                           f"{self.COMMAND}: 324 lines, budget 311",
                           f"{self.SCRIPTS}: 456 lines, budget 450"])
         self.assertIn("3 inherited offender(s)", err)
+
+    def test_a_tight_base_lets_a_file_grow_up_to_its_cap(self):
+        cap = lint.class_cap(self.COMMAND)
+        base = self.commit_base({self.COMMAND: 10}, {self.FLEET: 464})
+        self.write({self.COMMAND: cap}, {self.FLEET: 464})
+        rc, out, _ = self.run_main("--against", base, tight="1")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("introduced", out)
+
+    def test_a_tight_base_refuses_a_climb_back_to_the_recorded_budget(self):
+        base = self.commit_base({self.FLEET: 420})
+        self.write({self.FLEET: 460})
+        rc, out, _ = self.run_main("--against", base, tight="1")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.section(out, "introduced:"),
+                         [f"{self.FLEET}: 460 lines, budget 420"])
 
     def test_without_the_flag_the_same_head_is_flat_red(self):
         self.commit_base(self.BASE_ROWS)

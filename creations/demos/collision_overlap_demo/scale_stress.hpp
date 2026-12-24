@@ -23,6 +23,9 @@ void spawn();
 // composes the UPDATE pipeline for it.
 bool responseMode();
 bool sleepMode();
+// True when the cell's colliders take the cadence class of their chunk, which
+// needs the chunk systems in the UPDATE pipeline.
+bool classedMode();
 
 // The scene systems that bracket the UPDATE pipeline: the first stamps the
 // update's start; the last prints the SCALE_STRESS line at UPDATE tick 100,
@@ -30,6 +33,12 @@ bool sleepMode();
 // first two updates takes longer than 250 ms.
 IRSystem::SystemId startSystem();
 IRSystem::SystemId summarySystem();
+
+// The scene systems that bracket ASSIGN_CADENCE_CLASS. The second runs after
+// the structural flush that ends its group; in the chunk-change cell the two
+// time what one chunk's class change costs and print it.
+IRSystem::SystemId assignStartSystem();
+IRSystem::SystemId assignEndSystem();
 
 } // namespace ScaleStress
 

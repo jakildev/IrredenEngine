@@ -18,9 +18,10 @@ The deterministic work lives in
 [`scripts/fleet/review-fleet-feedback`](../../../scripts/fleet/review-fleet-feedback);
 this skill runs it, reads its JSON, and separates two kinds of decisions:
 
-- **Mechanical transitions** (`pending_mutations` in the digest —
-  merged-PR flips, 7-day auto-closures, recurrence flags): applied
-  without asking; the script detected them from GitHub state.
+- **Mechanical transitions** (`pending_mutations` in the digest): merged-PR
+  flips are applied without asking. Regex clusters are hints only; recurrence
+  and seven-day closure use explicit `cluster_assignments`, and closure requires
+  a complete read.
 - **Human-judgment decisions** (which new proposals to log, whether to
   drop a proposed fix): asked.
 
@@ -65,8 +66,10 @@ the directory is missing or empty, report "no fleet feedback yet" and exit.
    Open fix-log: <P> proposed, <A> applied, <R> recurring, <C> closed.
    ```
    List 3–5 interesting singletons in a collapsed block at most.
-4. **Reconcile.** Mechanical transitions go into the decisions JSON
-   unconditionally. Ask only for: ≤ 4 new proposals → one
+4. **Reconcile.** Merged-PR transitions go into the decisions JSON
+   unconditionally. Assign every read cluster to an existing fix-log row or a
+   new proposal in `cluster_assignments`; set `complete_read` false whenever
+   any snapshot entry remains unread. Ask only for: ≤ 4 new proposals → one
    `AskUserQuestion` with each as a multi-select option; > 4 → one bulk
    question (log all / top N / none / let me pick); manual drops and
    manual applied-confirms only when the human raises them or a
@@ -103,8 +106,8 @@ the directory is missing or empty, report "no fleet feedback yet" and exit.
 | `proposed` | `applied` | merged PR on the tracking issue (`pending_mutations`) | no |
 | `proposed` | `applied` | human confirms a fix merged outside the issue | yes |
 | `proposed` | `dropped` | human drops in step 4 (requires `notes`) | yes |
-| `applied` | `recurring` | fresh entries after `applied_at` (`pending_mutations`) | no |
-| `applied` | `closed` | no recurrence for ≥ 7 days (`pending_mutations`) | no |
+| `applied` | `recurring` | a cluster assignment contains a fresh entry after `applied_at` | no |
+| `applied` / `recurring` | `closed` | a complete read assigns no entry for ≥ 7 days | no |
 | `recurring` | `applied` / `dropped` | human re-applies a tweaked fix / gives up | yes |
 
 Never auto-close on the same run a fix was applied; never re-propose a

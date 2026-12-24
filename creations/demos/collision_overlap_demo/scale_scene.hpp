@@ -6,7 +6,9 @@
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/ir_system.hpp>
 
+#include <irreden/common/components/component_chunk_membership.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
@@ -15,6 +17,8 @@
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/world/cadence_class.hpp>
+#include <irreden/world/chunk_coord.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -25,6 +29,18 @@
 namespace ScaleStress {
 
 enum class Mode { EVENTS_ALL, EVENTS_MOVERS, RESPONSE, RESPONSE_SLEEP };
+
+// Which of the scene's chunks run in the slow cadence class.
+enum class SlowChunks {
+    // No collider belongs to a chunk, so none takes a class.
+    UNCLASSED,
+    ALL,
+    // None at first; `slowFirstChunk` puts the first one in.
+    FIRST_LATER
+};
+
+inline constexpr IRSystem::CadenceClassId kSlowClass = 1;
+inline constexpr int kSlowCadence = 4;
 
 // 400 unit colliders a 32-block chunk: a 20 x 20 lattice at 1.6 blocks.
 inline constexpr int kLatticeSide = 20;
@@ -54,6 +70,7 @@ struct SceneSpec {
     bool declareStatic_ = false;
     // Response only: movers kPackedMoverStride apart instead of spread evenly.
     bool packed_ = false;
+    SlowChunks slowChunks_ = SlowChunks::UNCLASSED;
 };
 
 struct Scene {
@@ -133,6 +150,37 @@ inline IREntity::EntityId spawnRestingBody(IRMath::vec3 position) {
     );
 }
 
+// A body resting on the floor may sit a rounding step above it, in the chunk
+// over its own, so a column of the scene is the two chunks around z = 0.
+inline void slowColumn(int column, int row) {
+    IRPrefab::CadenceClass::setChunkClass(IRMath::ivec3(column, row, 0), kSlowClass);
+    IRPrefab::CadenceClass::setChunkClass(IRMath::ivec3(column, row, -1), kSlowClass);
+}
+
+inline void slowFirstChunk() {
+    slowColumn(0, 0);
+}
+
+inline void joinChunks(const Scene &scene, SlowChunks slowChunks) {
+    using namespace IRComponents;
+    IRSystem::setCadenceClass(kSlowClass, kSlowCadence);
+    for (const IREntity::EntityId collider : scene.colliders_) {
+        const IRMath::ivec3 chunk = IRWorld::Chunk::worldToChunk(
+            IRMath::ivec3(
+                IRMath::floor(IREntity::getComponent<C_LocalTransform>(collider).translation_)
+            )
+        );
+        IREntity::setComponent(collider, C_ChunkMembership{chunk});
+        if (slowChunks == SlowChunks::ALL) {
+            // Movers travel along x, so the outermost ones leave the chunk they
+            // start in for a neighbour no collider starts in.
+            for (int column = chunk.x - 1; column <= chunk.x + 1; ++column) {
+                slowColumn(column, chunk.y);
+            }
+        }
+    }
+}
+
 inline Scene spawnScene(const SceneSpec &spec) {
     const int chunks = (spec.colliders_ + kLatticePerChunk - 1) / kLatticePerChunk;
     int chunksPerRow = 1;
@@ -171,6 +219,9 @@ inline Scene spawnScene(const SceneSpec &spec) {
         } else {
             scene.colliders_.push_back(spawnNonMover(position, spec.declareStatic_));
         }
+    }
+    if (spec.slowChunks_ != SlowChunks::UNCLASSED) {
+        joinChunks(scene, spec.slowChunks_);
     }
     return scene;
 }

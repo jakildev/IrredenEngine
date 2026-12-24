@@ -81,6 +81,39 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         self.assertIn("stopSound", rendered["IRAudio.lua"])
         self.assertNotIn("playSound", rendered["IRAudio.lua"])
 
+    def test_function_docs_precede_their_function(self):
+        rendered = self.generator.render_definitions(
+            dump(
+                {
+                    "IRText": node(
+                        "table",
+                        members={
+                            "loadFont": node("function"),
+                            "measure": node("function"),
+                            "measureCaption": node("function"),
+                        },
+                    )
+                }
+            )
+        )
+        lines = rendered["IRText.lua"].splitlines()
+        for name in ("IRText.measure", "IRText.measureCaption"):
+            function = lines.index(f"function {name}(...) end")
+            docs = [f"--- {text}".rstrip() for text in self.generator.FUNCTION_DOCS[name]]
+            self.assertEqual(lines[function - len(docs) : function], docs)
+        self.assertEqual(lines[lines.index("function IRText.loadFont(...) end") - 1], "")
+        self.assertEqual(self.generator.stale_function_docs(rendered), [])
+
+    def test_docs_for_an_unbound_function_are_reported(self):
+        rendered = self.generator.render_definitions(self.sample_dump())
+        self.assertEqual(
+            self.generator.stale_function_docs(rendered),
+            [
+                f"documented function is not in the dump: {name}"
+                for name in sorted(self.generator.FUNCTION_DOCS)
+            ],
+        )
+
     def test_generate_then_check_passes(self):
         dump_path = self.write_json("dump.json", self.sample_dump())
         out = self.root / "defs"

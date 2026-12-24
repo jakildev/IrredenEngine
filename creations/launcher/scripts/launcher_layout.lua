@@ -18,11 +18,9 @@ local function rect(x, y, w, h)
     return { x = x, y = y, w = w, h = h }
 end
 
--- @p spec is nil for a caption drawn at `IRText.Size.SMALL`: widgets draw that
--- in the default font at the body size, while IRText.measure reads it as the
--- fixed lattice glyphs.
+-- @p spec is the caption's text spec, nil for `IRText.Size.SMALL`.
 function L.width(text, spec)
-    return (IRText.measure(text, spec or L.body))
+    return (IRText.measureCaption(text, spec or IRText.Size.SMALL))
 end
 
 function L.columns(width, spec)
@@ -132,7 +130,7 @@ end
 function L.refreshMetrics()
     local key = {}
     for _, name in ipairs({ "body", "heading", "title" }) do
-        local width, height = IRText.measure("M", L[name])
+        local width, height = IRText.measureCaption("M", L[name])
         L[name .. "H"] = height
         key[#key + 1] = width .. "x" .. height
     end

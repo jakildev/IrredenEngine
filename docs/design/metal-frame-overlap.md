@@ -108,6 +108,36 @@ hysteresis keeps transient short-frame spikes from changing modes while the
 45° control retains enough overlap to satisfy the longer-half gate. Fixed
 updates still consume input through the same `runMainLoopFrame` sequence.
 
+Both thresholds read two CPU values: the smoothed estimate and the latest
+frame's own sample. Long lead starts only when both reach the entry ratio and
+continues only while both stay at the exit ratio, so an estimate that is still
+high from earlier frames cannot hold the mode by itself. A missing CPU or GPU
+sample never justifies long lead. The latest sample decides the mode and
+nothing else: the smoothed estimate still sizes the lead and feeds CPU-bound
+admission, with the drawable wait left in, and a preset's lead override
+bypasses the check. The qualification is Metal's own until
+[#5283](https://github.com/jakildev/IrredenEngine/issues/5283) moves Metal onto
+the shared scheduler, which must carry it over unchanged.
+
+The qualifier is a bounded improvement
+([presented-correction record](../perf/metal-frame-overlap/presented-correction/README.md)).
+In the presented million scene a slow run spent 69 to 82 of 225 steady frames
+in long lead against 193 to 225 without it, and cost less latency. It has two
+limits:
+
+- A run can still be slow and in long lead after the warm-up. An
+  efficiency-core frame's own sample is above the threshold too, so the check
+  releases the mode only once a frame's CPU time falls again. One offscreen run
+  held long lead for all 225 steady frames.
+- Against blocking, the all-frame `input_to_present_ms` mean reads
+  +0.123 ± 0.036 ms at 60 rounds, 0.005 ms over its 0.118 ms bound. Without
+  the qualifier it reads +0.176 ± 0.048 ms. The p99 is within its bound.
+
+That gate grades two populations. All frames is the contract's row. Fresh-input
+frames, which ran a fixed update and present their own poll, separate input
+delay from cadence: faster rendering makes more frames reuse an earlier poll,
+which raises the all-frame mean without making any frame wait longer.
+
 OpenGL uses 15% entry and 12% exit thresholds for long-lead mode. Its
 short-lead controller adds 0.38 ms on a miss and removes 0.02 ms on a hit,
 up to a 4 ms adjustment. The 19:1 step ratio targets a 95% hit rate when
@@ -191,10 +221,11 @@ The drawable-wait subtraction was a rejected experiment, not an estimator
 change: see the [drawable-wait record](../perf/metal-frame-overlap/drawable-wait/README.md),
 the [architect direction](https://github.com/jakildev/IrredenEngine/pull/5859#issuecomment-7663729008),
 and [#5734](https://github.com/jakildev/IrredenEngine/issues/5734). The
-presented-window latency gate remains unresolved in
-[#5860](https://github.com/jakildev/IrredenEngine/issues/5860). This leaves the
+presented-window latency gate is still 0.005 ms short in the million scene; the
+rest of that gap belongs to
+[#5964](https://github.com/jakildev/IrredenEngine/issues/5964). The
 one-executing-submission bound, backend-specific admission, CPU-bound fallback,
-and measurement-only `metal_cpu_bound_overlap` unchanged.
+and measurement-only `metal_cpu_bound_overlap` are unchanged.
 
 ## Resource ownership
 

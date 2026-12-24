@@ -32,6 +32,9 @@ IRSystem.SystemName.ANGULAR_VELOCITY_DAMPED = nil
 IRSystem.SystemName.ANIMATION_COLOR = nil
 
 ---@type integer
+IRSystem.SystemName.ASSIGN_CADENCE_CLASS = nil
+
+---@type integer
 IRSystem.SystemName.AUTO_SPIN_LOCAL_TRANSFORM = nil
 
 ---@type integer

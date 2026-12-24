@@ -286,6 +286,7 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
 
     introduced = []
     inherited = []
+    graded_budgets = {}
     for kind in ("files", "directories"):
         head = {
             name: (counts[kind][name], budget)
@@ -296,14 +297,19 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
             for name, budget in base_budgets[kind].items()
             if name in base_counts[kind]
         }
-        new, old = ratchet_against.split(head, base)
+        floors = dict.fromkeys(head, FILE_CAP if kind == "files" else 0)
+        graded_budgets[kind] = {
+            name: ratchet_against.effective_budget(budget, base.get(name), floors[name])
+            for name, (_, budget) in head.items()
+        }
+        new, old = ratchet_against.split(head, base, floors)
         introduced.extend((kind, name) for name in new)
         inherited.extend((kind, name) for name in old)
 
     blocking = []
     for kind, name in introduced:
         actual = counts[kind][name]
-        budget = current_budgets[kind][name]
+        budget = graded_budgets[kind][name]
         excess = actual - budget
         annotation = (
             "warning"
@@ -340,7 +346,7 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
             for kind, name in entries:
                 print(
                     f"{singular(kind)} {name}: {counts[kind][name]} lines, "
-                    f"budget {current_budgets[kind][name]}"
+                    f"budget {graded_budgets[kind][name]}"
                 )
     if not introduced and not inherited and not flag_blocking:
         suffix = "; baseline raise(s) printed above" if raised else ""

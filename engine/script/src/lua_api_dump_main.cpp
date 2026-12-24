@@ -16,10 +16,8 @@
 #include <irreden/audio/components/component_midi_note_lua.hpp>
 #include <irreden/audio/components/component_midi_sequence_lua.hpp>
 #include <irreden/common/components/component_auto_spin_lua.hpp>
-#include <irreden/common/components/component_controllable_unit_lua.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_modifiers_lua.hpp>
-#include <irreden/common/components/component_selected_lua.hpp>
 #include <irreden/common/components/component_static_lua.hpp>
 #include <irreden/common/components/component_world_transform_lua.hpp>
 #include <irreden/input/components/component_hitbox_2d_lua.hpp>
@@ -69,7 +67,6 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_MidiNote,
         C_MidiSequence,
         C_AutoSpin,
-        C_ControllableUnit,
         C_LocalTransform,
         Modifier,
         LambdaModifier,
@@ -79,7 +76,6 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_NoGlobalModifiers,
         C_LambdaModifiers,
         C_ResolvedFields,
-        C_Selected,
         C_Static,
         C_WorldTransform,
         C_HitBox2D,

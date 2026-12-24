@@ -22,19 +22,30 @@ class RefError(Exception):
     """The `--against` ref, or a blob under it, could not be read."""
 
 
-def split(head, base):
+def effective_budget(budget, before, floor=0):
+    """The budget a head count is graded at. `before` is the base's
+    `(count, budget)`, or None for a path the base lacks. Under a tight base
+    this is the smallest of the three numbers, so a head cannot spend what the
+    base has already paid off; `floor` is a size ratchet's class cap, below
+    which a file carries no debt and may grow."""
+    tight_base = os.environ.get("RATCHET_TIGHT_BASE") == "1"
+    allow_raise = os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") == "1"
+    if before is None or not tight_base or allow_raise:
+        return budget
+    return min(budget, max(floor, min(before)))
+
+
+def split(head, base, floors=None):
     """`(introduced, inherited)`, each a sorted list of the paths over budget
     in `head`. Both arguments map a path to `(count, budget)`; a path absent
     from `base` has an excess of 0 there. A path is introduced when its excess
-    on the head is above the base's excess floored at 0, else inherited."""
+    on the head is above the base's excess floored at 0, else inherited.
+    `floors` maps a path to its `effective_budget` floor, 0 where absent."""
     introduced, inherited = [], []
-    tight_base = os.environ.get("RATCHET_TIGHT_BASE") == "1"
-    allow_raise = os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") == "1"
+    floors = floors or {}
     for rel, (count, budget) in sorted(head.items()):
         before = base.get(rel)
-        if before and tight_base and not allow_raise:
-            budget = min(budget, before[0], before[1])
-        over = count - budget
+        over = count - effective_budget(budget, before, floors.get(rel, 0))
         if over <= 0:
             continue
         prior = max(before[0] - before[1], 0) if before else 0

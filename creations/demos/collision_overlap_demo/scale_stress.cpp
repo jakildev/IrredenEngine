@@ -12,12 +12,14 @@
 #include <irreden/update/systems/system_build_collider_index.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_collision_response.hpp>
+#include <irreden/world/systems/system_assign_cadence_class.hpp>
 
 #include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace ScaleStress {
 
@@ -28,13 +30,31 @@ using Clock = std::chrono::steady_clock;
 constexpr int kSummaryTick = 100;
 constexpr int kTimedTicks = 2;
 constexpr double kOverCapMs = 250.0;
+// The slow class is due in updates 48 and 52: the chunk changed after update 50
+// changes class in update 52, read against the same step of update 48.
+constexpr int kQuietAssignTick = 48;
+constexpr int kChunkChangeTick = 50;
 
 // The mode that runs the response scene with its movers packed.
 constexpr const char *kPackedResponseName = "response-packed";
 constexpr const char *kSleepResponseName = "response-sleep";
 
-const char *const kModeNames[] = {
-    "events-all", "events-movers", "response", kPackedResponseName, kSleepResponseName
+struct NamedMode {
+    const char *name_;
+    Mode mode_;
+    SlowChunks slowChunks_ = SlowChunks::UNCLASSED;
+};
+
+constexpr NamedMode kModes[] = {
+    {"events-all", Mode::EVENTS_ALL},
+    {"events-movers", Mode::EVENTS_MOVERS},
+    {"response", Mode::RESPONSE},
+    {kPackedResponseName, Mode::RESPONSE},
+    {kSleepResponseName, Mode::RESPONSE_SLEEP},
+    {"events-all-cadence4", Mode::EVENTS_ALL, SlowChunks::ALL},
+    {"events-movers-cadence4", Mode::EVENTS_MOVERS, SlowChunks::ALL},
+    {"response-cadence4", Mode::RESPONSE, SlowChunks::ALL},
+    {"events-movers-chunk-change", Mode::EVENTS_MOVERS, SlowChunks::FIRST_LATER},
 };
 
 Scene g_scene{};
@@ -43,20 +63,21 @@ int g_updates = 0;
 bool g_reported = false;
 bool g_settleReported = false;
 bool g_sleepBeforeReported = false;
+SlowChunks g_slowChunks = SlowChunks::UNCLASSED;
+Clock::time_point g_assignStart{};
+double g_quietAssignMs = 0.0;
 IRSystem::SystemId g_startSystem = IRSystem::kNullSystemId;
 IRSystem::SystemId g_summarySystem = IRSystem::kNullSystemId;
+IRSystem::SystemId g_assignStartSystem = IRSystem::kNullSystemId;
+IRSystem::SystemId g_assignEndSystem = IRSystem::kNullSystemId;
 
-Mode parseMode(const std::string &name) {
-    if (name == kModeNames[1]) {
-        return Mode::EVENTS_MOVERS;
+const NamedMode &parseMode(const std::string &name) {
+    for (const NamedMode &mode : kModes) {
+        if (name == mode.name_) {
+            return mode;
+        }
     }
-    if (name == kModeNames[2] || name == kPackedResponseName) {
-        return Mode::RESPONSE;
-    }
-    if (name == kSleepResponseName) {
-        return Mode::RESPONSE_SLEEP;
-    }
-    return Mode::EVENTS_ALL;
+    return kModes[0];
 }
 
 struct Counters {
@@ -64,6 +85,16 @@ struct Counters {
     std::uint64_t rows_;
     std::uint64_t pairs_;
 };
+
+struct Totals {
+    std::uint64_t rows_ = 0;
+    std::uint64_t pairs_ = 0;
+    std::uint64_t buildRows_ = 0;
+};
+
+// The counters of every update so far. A classed cell does a class's work only
+// in the updates it is due in, so one update's counters do not describe it.
+Totals g_totals{};
 
 Counters readCounters() {
     using namespace IRSystem;
@@ -134,11 +165,69 @@ void reportSettled() {
     std::fflush(stdout);
 }
 
+void addTotals() {
+    const Counters counters = readCounters();
+    g_totals.rows_ += counters.rows_;
+    g_totals.pairs_ += counters.pairs_;
+    g_totals.buildRows_ +=
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::BUILD_COLLIDER_INDEX>>(
+            IRSystem::findSystem(IRSystem::BUILD_COLLIDER_INDEX)
+        )
+            ->rows_;
+}
+
+void printTotals() {
+    const char *system = readCounters().system_;
+    std::printf(
+        "SCALE_STRESS_TOTALS updates=%d %s.rows=%llu %s.pairs=%llu BuildColliderIndex.rows=%llu\n",
+        g_updates,
+        system,
+        static_cast<unsigned long long>(g_totals.rows_),
+        system,
+        static_cast<unsigned long long>(g_totals.pairs_),
+        static_cast<unsigned long long>(g_totals.buildRows_)
+    );
+    std::fflush(stdout);
+}
+
+// Runs before the update is counted, so update n reads g_updates == n - 1.
+void onAssignEnd() {
+    if (g_reported || g_slowChunks != SlowChunks::FIRST_LATER) {
+        return;
+    }
+    const int update = g_updates + 1;
+    const double ms =
+        std::chrono::duration<double, std::milli>(Clock::now() - g_assignStart).count();
+    if (update == kQuietAssignTick) {
+        g_quietAssignMs = ms;
+        return;
+    }
+    const std::uint64_t rows =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::ASSIGN_CADENCE_CLASS>>(
+            IRSystem::findSystem(IRSystem::ASSIGN_CADENCE_CLASS)
+        )
+            ->retagged_;
+    if (update > kChunkChangeTick && rows > 0) {
+        std::printf(
+            "SCALE_STRESS_CHUNK_CHANGE update=%d rows=%llu ms=%.4f quiet_ms=%.4f\n",
+            update,
+            static_cast<unsigned long long>(rows),
+            ms,
+            g_quietAssignMs
+        );
+        std::fflush(stdout);
+    }
+}
+
 void onUpdateEnd() {
     if (g_reported) {
         return;
     }
     ++g_updates;
+    addTotals();
+    if (g_slowChunks == SlowChunks::FIRST_LATER && g_updates == kChunkChangeTick) {
+        slowFirstChunk();
+    }
     if (g_scene.mode_ == Mode::RESPONSE_SLEEP && !g_sleepBeforeReported) {
         g_sleepBeforeReported = true;
         const Counters response = readCounters();
@@ -166,6 +255,7 @@ void onUpdateEnd() {
     }
     if (g_updates == kSummaryTick) {
         printSummary("");
+        printTotals();
         g_reported = true;
     }
 }
@@ -178,14 +268,20 @@ void registerArgs() {
     args.integer("--scale-colliders", "Scaling scene: unit colliders on the lattice", 1000);
     args.integer("--scale-movers", "Scaling scene: how many of them move", 100);
     args.flag("--scale-static", "Scaling scene: declare the non-movers C_Static");
+    std::vector<const char *> modeNames;
+    for (const NamedMode &mode : kModes) {
+        modeNames.push_back(mode.name_);
+    }
     args.enumValue(
         "--scale-mode",
         "Scaling scene: events-all (every collider listens) | events-movers (only movers "
         "listen) | response (movers are bodies, non-movers solids) | response-packed (response "
         "with the movers ten lattice positions apart) | response-sleep (all bodies rest on the "
-        "floor and leave the awake tier)",
-        {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3], kModeNames[4]},
-        kModeNames[0]
+        "floor and leave the awake tier) | <mode>-cadence4 (every chunk in a class that runs "
+        "every fourth update) | events-movers-chunk-change (the first chunk joins that class "
+        "after update 50)",
+        modeNames,
+        kModes[0].name_
     );
 }
 
@@ -196,8 +292,10 @@ bool requested() {
 void spawn() {
     const IRArgs::Parser &args = IREngine::args();
     const std::string modeName = args.getEnum("--scale-mode");
+    const NamedMode &mode = parseMode(modeName);
     SceneSpec spec;
-    spec.mode_ = parseMode(modeName);
+    spec.mode_ = mode.mode_;
+    spec.slowChunks_ = mode.slowChunks_;
     spec.colliders_ = IRMath::max(1, args.getInt("--scale-colliders"));
     spec.movers_ = IRMath::clamp(args.getInt("--scale-movers"), 0, spec.colliders_);
     spec.declareStatic_ = args.getFlag("--scale-static");
@@ -207,6 +305,7 @@ void spawn() {
     // --auto-profile window whatever the display's refresh rate or the cell's
     // cost.
     IRTime::getTimeManager().enableFixedStep();
+    g_slowChunks = spec.slowChunks_;
     g_scene = spawnScene(spec);
 }
 
@@ -216,6 +315,10 @@ bool responseMode() {
 
 bool sleepMode() {
     return g_scene.mode_ == Mode::RESPONSE_SLEEP;
+}
+
+bool classedMode() {
+    return g_slowChunks != SlowChunks::UNCLASSED;
 }
 
 IRSystem::SystemId startSystem() {
@@ -231,6 +334,22 @@ IRSystem::SystemId summarySystem() {
         g_summarySystem = IRSystem::createFrameSystem("ScaleStressSummary", onUpdateEnd);
     }
     return g_summarySystem;
+}
+
+IRSystem::SystemId assignStartSystem() {
+    if (g_assignStartSystem == IRSystem::kNullSystemId) {
+        g_assignStartSystem = IRSystem::createFrameSystem("ScaleStressAssignStart", []() {
+            g_assignStart = Clock::now();
+        });
+    }
+    return g_assignStartSystem;
+}
+
+IRSystem::SystemId assignEndSystem() {
+    if (g_assignEndSystem == IRSystem::kNullSystemId) {
+        g_assignEndSystem = IRSystem::createFrameSystem("ScaleStressAssignEnd", onAssignEnd);
+    }
+    return g_assignEndSystem;
 }
 
 } // namespace ScaleStress
