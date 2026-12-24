@@ -811,7 +811,9 @@ TEST_P(CollisionCadenceClassTest, GravityWakeRebuildKeepsDueSlowClassSweepAndFir
     ASSERT_TRUE(isFar(mover));
     setVelocity(mover, vec3(600.0f, 0.0f, 0.0f));
     IREntity::getComponent<C_ChangeGravityAfterColliderBuild>(gravityChange).armed_ = true;
-    world.tickToFarDue();
+    world.tick(kFarCadence - 1);
+    world.tick();
+    ASSERT_TRUE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
 
     EXPECT_TRUE(eventOf(wall).entered_);
     const auto &moverState = IREntity::getComponent<IRComponents::C_ColliderMover>(mover);
