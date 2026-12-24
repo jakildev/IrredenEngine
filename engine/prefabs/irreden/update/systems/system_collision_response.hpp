@@ -844,7 +844,7 @@ template <> struct System<COLLISION_RESPONSE> {
         }
         for (auto evidence = index_->sleepEvidence_.begin();
              evidence != index_->sleepEvidence_.end();) {
-            if (evidence->second.lastTick_ == tick) {
+            if (evidence->second.lastTick_ + evidence->second.interval_ > tick) {
                 ++evidence;
             } else {
                 evidence = index_->sleepEvidence_.erase(evidence);
