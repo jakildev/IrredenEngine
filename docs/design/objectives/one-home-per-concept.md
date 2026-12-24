@@ -52,7 +52,11 @@ Rewrites for style. Private creations.
 
 ## Current state
 Measured against master `f980aa72e` on 2026-12-23; each count is a command run
-on that tree. Rows 2, 3, 7, 8 and 9 verify; rows 1, 4, 5 and 6 are open.
+on that tree. Rows 2, 3, 7, 8 and 9 verify; rows 1, 4, 5 and 6 are open. Each
+"Today" clause under "Done means" is the baseline the objective was seeded with
+on 2026-12-08, not a current reading. Rows 7 and 9 have moved past theirs: the
+eleven CMake files that still declare a dependency read its pin from the one
+manifest, and no Bazel file is tracked.
 
 Rules: `rules-sweep.yml` runs every Detection sweep against its register
 (`scripts/fleet/lint_rules_sweeps.py`, PR #5606) and passes. Three registers

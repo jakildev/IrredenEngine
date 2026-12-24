@@ -54,7 +54,9 @@ update, so each measured figure below is its last recorded value.
   (tightest: sphere 3.78, headroom 0.22), and under `RENDER=both` or
   `RENDER=voxel` a voxel row over `MAX_JITTER` fails the sweep; the control
   `MAX_JITTER=0.5` on sphere and torus exits non-zero. The sweep defaults to
-  `RENDER=sdf` and runs on a host, not in CI. Row 2 verifies.
+  `RENDER=sdf` and runs on a host, not in CI. Row 2 verifies; its closing
+  clause, "the gate waits on the table being stable", is the
+  condition recorded with the 2026-10-27 capture, which PR #4862 met.
 - Row 3: no OpenGL or Linux jitter baseline exists. The harness doc lists it
   as a follow-up for both sweeps, and no issue is open for it.
 - Picking, row 4: PR #4864 (#4820) stages rotation picking on depth-tested
