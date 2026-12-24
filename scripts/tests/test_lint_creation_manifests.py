@@ -38,6 +38,7 @@ class CreationManifestLintTest(unittest.TestCase):
                         "group": "test",
                         "tags": [],
                         "kind": "demo",
+                        "tier": "showcase",
                         "targets": [
                             {
                                 "name": FIXTURE_TARGETS[directory],
@@ -91,6 +92,7 @@ class CreationManifestLintTest(unittest.TestCase):
                         "group": "test",
                         "tags": [],
                         "kind": "bad",
+                        "tier": "showcase",
                         "targets": [],
                     }
                 )
@@ -183,6 +185,20 @@ class CreationManifestLintTest(unittest.TestCase):
             self.assertIn(
                 "launcher/creation.json: missing required key(s): description", result.stderr
             )
+
+    def test_tracked_manifest_requires_a_known_tier(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            manifest = root / "creations/demos/valid/creation.json"
+            data = json.loads(manifest.read_text())
+            data.pop("tier")
+            manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "missing required key(s): tier")
+
+            data["tier"] = "gallery"
+            manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "tier must be one of")
 
     def test_target_name_and_display_rules(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -347,13 +363,17 @@ class CreationManifestLintTest(unittest.TestCase):
             manifest = root / "creations/demos/valid/creation.json"
             for fixture in sorted((CORPUS / "invalid").glob("*.json")):
                 with self.subTest(fixture=fixture.name):
-                    manifest.write_text(fixture.read_text())
+                    data = json.loads(fixture.read_text())
+                    data["tier"] = "showcase"
+                    manifest.write_text(json.dumps(data))
                     result = self.run_lint(root)
                     self.assertNotEqual(result.returncode, 0)
                     expected_key = fixture.stem.split("__", maxsplit=1)[0]
                     self.assertIn(expected_key, result.stderr)
 
-            manifest.write_text((CORPUS / "accepted_target_names.json").read_text())
+            data = json.loads((CORPUS / "accepted_target_names.json").read_text())
+            data["tier"] = "showcase"
+            manifest.write_text(json.dumps(data))
             self.assertEqual(self.run_lint(root).returncode, 0)
 
     def test_tracked_paths_use_their_own_bases(self) -> None:
@@ -381,6 +401,28 @@ class CreationManifestLintTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("docs[0]", result.stderr)
             self.assertIn("tracked file", result.stderr)
+
+    def test_source_entries_name_tracked_repository_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            manifest = root / "creations/demos/valid/creation.json"
+            data = json.loads(manifest.read_text())
+            data["source"] = [{"path": "CMakeLists.txt", "note": "Build entry point"}]
+            manifest.write_text(json.dumps(data))
+            self.assertEqual(self.run_lint(root).returncode, 0)
+
+            data["targets"][0]["source"] = [{"path": TRACKED_DOC, "note": "Target design"}]
+            manifest.write_text(json.dumps(data))
+            self.assertEqual(self.run_lint(root).returncode, 0)
+
+            data["source"] = []
+            manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "source must be an array of one to three entries")
+
+            data["source"] = [{"path": "untracked.cpp", "note": "Missing"}]
+            manifest.write_text(json.dumps(data))
+            self.assert_fails(root, "source[0].path", "tracked file")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 KINDS = {"demo", "editor", "game", "tool", "test"}
+TIERS = {"showcase", "example", "fixture", "tool"}
 WINDOWS_DEVICE_PATTERN = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")
 # The editors .gitignore tracks; every other creations/editors/* is private.
 TRACKED_EDITORS = ("font_maker", "voxel_editor")
@@ -122,6 +123,30 @@ def validate_shared(path: Path, data: dict, root: Path, tracked_files: set[str])
     return True
 
 
+def validate_source(
+    path: Path, key: str, value: object, root: Path, tracked_files: set[str]
+) -> bool:
+    if not isinstance(value, list) or not 1 <= len(value) <= 3:
+        fail(path, f"{key} must be an array of one to three entries")
+        return False
+    for index, entry in enumerate(value):
+        entry_key = f"{key}[{index}]"
+        if not isinstance(entry, dict):
+            fail(path, f"{entry_key} must be an object")
+            return False
+        if not {"path", "note"} <= set(entry):
+            fail(path, f"{entry_key} must contain path and note")
+            return False
+        if not validate_tracked_path(
+            path, f"{entry_key}.path", entry["path"], root, root, tracked_files
+        ):
+            return False
+        if not isinstance(entry["note"], str) or not entry["note"]:
+            fail(path, f"{entry_key}.note must be a non-empty string")
+            return False
+    return True
+
+
 def legacy_links(root: Path, tracked_files: set[str]) -> bool:
     valid = True
     for relative in sorted(tracked_files):
@@ -147,7 +172,16 @@ def validate(path: Path, root: Path, tracked_files: set[str]) -> list[tuple[str,
     if not isinstance(data, dict):
         fail(path, "manifest must be an object")
         return None
-    required = ("version", "name", "description", "group", "tags", "kind", "targets")
+    required = (
+        "version",
+        "name",
+        "description",
+        "group",
+        "tags",
+        "kind",
+        "tier",
+        "targets",
+    )
     missing = [key for key in required if key not in data]
     if missing:
         fail(path, f"missing required key(s): {', '.join(missing)}")
@@ -157,6 +191,9 @@ def validate(path: Path, root: Path, tracked_files: set[str]) -> list[tuple[str,
         return None
     if not isinstance(data["kind"], str) or data["kind"] not in KINDS:
         fail(path, f"kind must be one of: {', '.join(sorted(KINDS))}")
+        return None
+    if not isinstance(data["tier"], str) or data["tier"] not in TIERS:
+        fail(path, f"tier must be one of: {', '.join(sorted(TIERS))}")
         return None
     for key in ("name", "description", "group"):
         if not isinstance(data[key], str) or not data[key]:
@@ -178,6 +215,10 @@ def validate(path: Path, root: Path, tracked_files: set[str]) -> list[tuple[str,
                 return None
     if "shared" in data and not validate_shared(path, data, root, tracked_files):
         return None
+    if "source" in data and not validate_source(
+        path, "source", data["source"], root, tracked_files
+    ):
+        return None
     if not isinstance(data["targets"], list) or not data["targets"]:
         fail(path, "targets must be a non-empty array")
         return None
@@ -193,6 +234,15 @@ def validate(path: Path, root: Path, tracked_files: set[str]) -> list[tuple[str,
             if key in target and not isinstance(target[key], str):
                 fail(path, f"{target_key}.{key} must be a string")
                 return None
+        if "tier" in target and (
+            not isinstance(target["tier"], str) or target["tier"] not in TIERS
+        ):
+            fail(path, f"{target_key}.tier must be one of: {', '.join(sorted(TIERS))}")
+            return None
+        if "source" in target and not validate_source(
+            path, f"{target_key}.source", target["source"], root, tracked_files
+        ):
+            return None
         package = target.get("package", False)
         if not isinstance(package, bool):
             fail(path, f"{target_key}.package must be a boolean")

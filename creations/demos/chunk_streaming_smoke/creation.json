@@ -12,7 +12,7 @@
     {
       "name": "IRChunkStreamingSmoke",
       "display": "Chunk streaming smoke",
-      "description": "Validates chunk disk round trips against live voxel residency.",
+      "description": "Verifies chunk disk round trips preserve live voxel residency; the fleet-run harness executes the streaming smoke sequence.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

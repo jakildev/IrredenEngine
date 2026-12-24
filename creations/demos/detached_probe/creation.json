@@ -12,7 +12,7 @@
     {
       "name": "IRDetachedProbe",
       "display": "Detached probe",
-      "description": "Checks detached and revoxelized totems against grid reference placement.",
+      "description": "Verifies detached and revoxelized totems retain their orientation and grid-relative placement; fleet-run executes the probe assertions.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

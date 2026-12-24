@@ -85,6 +85,11 @@ targets (the lighting family). Schema v1:
   "group": "render/shapes",
   "tags": ["reference", "render-verify"],
   "kind": "demo",
+  "tier": "showcase",
+  "source": [
+    { "path": "creations/demos/shape_debug/main.cpp", "note": "Scene entry point" },
+    { "path": "engine/prefabs/irreden/render/pipeline_suite_registry.hpp", "note": "Render stages" }
+  ],
   "thumbnail": "test/references/macos-debug/zoom4_origin.png",
   "docs": ["docs/design/voxel-and-sdf-rendering.md"],
   "targets": [
@@ -107,6 +112,12 @@ targets (the lighting family). Schema v1:
 - `targets[].name` is the CMake / `ir-run` name; `display` decouples the
   shown name from the target name, so the inconsistent target names are a
   separate cleanup, not a launcher blocker.
+- `tier` is one of `showcase | example | fixture | tool`. It is optional to
+  the reader for forward compatibility with private manifests and required by
+  the tracked-manifest lint. A target may override it.
+- `source` is an optional list of one to three `{path, note}` objects. Each
+  path is relative to the tool root and names a tracked file; the note tells a
+  viewer why to read it. A target's list replaces the creation-level list.
 - `presets[].args` are the exe's own arguments; the first preset is the Run
   button's default.
 - `targets[].package` (optional boolean, default `false`) says the creation
@@ -168,7 +179,8 @@ targets (the lighting family). Schema v1:
     pattern, where `*`, `?` and `[` select other binaries. It is also the
     stem of the D5 result file, where `/` or `\` would leave
     `ir-run-results/`.
-  - `thumbnail` and each `docs` entry go through the D4 path model, each
+  - `thumbnail`, each `source[].path` and each `docs` entry go through the D4
+    path model, each
     against its own base. The parser sees only the text, so it rejects the
     lexical cases on both keys (empty, a NUL byte, absolute, any `..`
     component). The D3 scan knows both bases: it resolves symlinks, and an

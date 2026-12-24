@@ -49,6 +49,8 @@ jobs:
             lint: scripts/lint_creation_size.py
           - ratchet: creation-pipelines
             lint: scripts/lint_creation_pipelines.py
+          - ratchet: demo-presentation
+            lint: scripts/lint_demo_presentation.py
           - ratchet: tick-singletons
             lint: scripts/fleet/lint_tick_singletons.py
           - ratchet: cmake-text-ratchets
