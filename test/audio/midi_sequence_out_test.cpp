@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "midi_output_count.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
@@ -26,16 +28,6 @@ class MidiSequenceOutTest : public testing::Test {
         for (int i = 0; i < count; ++i) {
             m_systemManager.executePipeline(IRTime::Events::UPDATE);
         }
-    }
-
-    int outputCount() const {
-        int count = 0;
-        IRSystem::executeQuery<IRComponents::C_MidiOut, IRComponents::C_MidiMessage>(
-            [&count](const IRComponents::C_MidiOut &, const IRComponents::C_MidiMessage &) {
-                ++count;
-            }
-        );
-        return count;
     }
 
     static C_MidiSequence &sequenceOf(IREntity::EntityId entity) {
@@ -79,14 +71,14 @@ TEST_F(MidiSequenceOutTest, LoopingSequenceRewindsByOneLengthAndReplays) {
 
     tick(119);
     EXPECT_DOUBLE_EQ(sequenceOf(entity).tickCount_, 1904.0);
-    EXPECT_EQ(outputCount(), 2);
+    EXPECT_EQ(IRTest::midiOutputCount(), 2);
 
     tick();
     EXPECT_DOUBLE_EQ(sequenceOf(entity).tickCount_, 0.0);
     EXPECT_EQ(sequenceOf(entity).nextMessageIndex_, 0);
 
     tick();
-    EXPECT_EQ(outputCount(), 3);
+    EXPECT_EQ(IRTest::midiOutputCount(), 3);
 }
 
 TEST_F(MidiSequenceOutTest, NonLoopingSequenceStopsAtItsBoundary) {

@@ -53,9 +53,7 @@ struct C_MidiSequence {
         , tickCount_{0}
         , looping_{looping}
         , lengthMidiTicks_{IRAudio::midiSequenceLengthTicks(
-              timeSignature_.first,
-              timeSignature_.second,
-              lengthMeasures_
+              timeSignature_.first, timeSignature_.second, lengthMeasures_
           )} {}
 
     C_MidiSequence(float bpm, int tsNum, int tsDen, int lengthMeasures, bool looping = true)

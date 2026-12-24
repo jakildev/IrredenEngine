@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "midi_output_count.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
@@ -25,16 +27,6 @@ class MidiDelayProcessTest : public testing::Test {
         m_systemManager.executePipeline(IRTime::Events::UPDATE);
     }
 
-    int outputCount() const {
-        int count = 0;
-        IRSystem::executeQuery<IRComponents::C_MidiOut, IRComponents::C_MidiMessage>(
-            [&count](const IRComponents::C_MidiOut &, const IRComponents::C_MidiMessage &) {
-                ++count;
-            }
-        );
-        return count;
-    }
-
     IREntity::EntityManager m_entityManager;
     IRSystem::SystemManager m_systemManager;
     IRSystem::SystemId m_system;
@@ -45,15 +37,15 @@ TEST_F(MidiDelayProcessTest, EmitsOnceOnTheFrameTheDelayReachesZero) {
     const IREntity::EntityId entity = IREntity::createEntity(message, IRComponents::C_MidiDelay{2});
 
     tick();
-    EXPECT_EQ(outputCount(), 0);
+    EXPECT_EQ(IRTest::midiOutputCount(), 0);
     EXPECT_EQ(IREntity::getComponent<IRComponents::C_MidiDelay>(entity).framesRemaining_, 1);
 
     tick();
-    EXPECT_EQ(outputCount(), 1);
+    EXPECT_EQ(IRTest::midiOutputCount(), 1);
     EXPECT_EQ(IREntity::getComponent<IRComponents::C_MidiDelay>(entity).framesRemaining_, -1);
 
     tick();
-    EXPECT_EQ(outputCount(), 1);
+    EXPECT_EQ(IRTest::midiOutputCount(), 1);
 }
 
 } // namespace
