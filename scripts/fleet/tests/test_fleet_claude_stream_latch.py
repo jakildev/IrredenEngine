@@ -419,7 +419,7 @@ class AuthFlag(unittest.TestCase):
             sys.stdin = stdin
 
     def test_synthetic_assistant_failure_touches_auth_flag(self):
-        self._feed({"type": "assistant", "message": {"content": [
+        self._feed({"type": "assistant", "message": {"model": "<synthetic>", "content": [
             {"type": "text", "text": self.AUTH_FAILURE}
         ]}})
         self.assertTrue(self._flag.exists())
@@ -432,6 +432,12 @@ class AuthFlag(unittest.TestCase):
     def test_ordinary_assistant_quote_does_not_touch_auth_flag(self):
         self._feed({"type": "assistant", "message": {"content": [
             {"type": "text", "text": f"The diagnostic said: {self.AUTH_FAILURE}"}
+        ]}})
+        self.assertFalse(self._flag.exists())
+
+    def test_real_model_bare_failure_does_not_touch_auth_flag(self):
+        self._feed({"type": "assistant", "message": {"model": "claude-opus", "content": [
+            {"type": "text", "text": self.AUTH_FAILURE}
         ]}})
         self.assertFalse(self._flag.exists())
 

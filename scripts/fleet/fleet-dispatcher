@@ -2283,6 +2283,7 @@ cleanup_stale_dispatches() {
             && dispatch_hit_auth_fault "$pane" "$dispatched_epoch"; then
             verdict=auth
             claimed=""
+            claude_auth_warn "$(claude_auth_marker_epoch)"
             if [[ -n "$role" ]]; then
                 mkdir -p "$TRIGGERS_DIR" && touch "$TRIGGERS_DIR/$role" || true
             fi
@@ -2330,7 +2331,7 @@ cleanup_stale_dispatches() {
                 abandoned) claimed=no; handle_abandoned_target "$target" "$agent" "$role" ;;
             esac
         fi
-        if [[ "${runtime:-claude}" == claude && "$verdict" != auth ]]; then
+        if [[ "${runtime:-claude}" == claude && "$verdict" != auth && "$verdict" != refused ]]; then
             claude_auth_canary_finish "$(pane_id_to_key "$pane")" no
         fi
         [[ "$GATE_VERDICT" == passed ]] && pane_refusal_all_clear "$agent"
@@ -3549,7 +3550,7 @@ claim_target() {
 # is released (salvaged, handed off) and the pane takes normal assignment.
 ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
 assign_pinned_target() {
-    local agent="$1" target sidecar route rc=0 class gate
+    local agent="$1" pane_key="$2" target sidecar route rc=0 class gate
     target=$(fleet_abandon_pin_target "$agent") || return 1
     sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
     if ! sidecar_resumes_target "$agent" worker "$target"; then
@@ -3572,6 +3573,8 @@ assign_pinned_target() {
             gate=$(usage_gate_status scoped "$ASSIGN_PIN_MODEL")
         fi
         usage_gate_route_open "$gate" || return 4
+        claude_auth_gate_acquire "$pane_key" || return 4
+        ASSIGN_AUTH_PRECHECKED=1
         class=$(sidecar_field "$sidecar" class)
     else
         abandon_release "$target" "$agent" "pinned resume has no launchable route"
@@ -3579,6 +3582,7 @@ assign_pinned_target() {
     fi
     ASSIGN_PIN_EPOCH=$(abandon_pin_epoch "$agent")
     if ! DISPATCH_CLASS="${class:-$DISPATCH_CLASS}" claim_target "$target" "$agent"; then
+        claude_auth_canary_rollback "$pane_key"
         log "worker: pinned re-acquire of $target under $agent refused: $CLAIM_TARGET_ERROR"
         ASSIGN_RUNTIME="" ASSIGN_CLASS="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_PIN_MODEL=""
         abandon_release "$target" "$agent" "pinned re-acquire refused ($CLAIM_TARGET_ERROR)" 1
@@ -3616,7 +3620,7 @@ print(data.get(sys.argv[2], "") if isinstance(data, dict) else "")' "$1" "$2" 2>
 # costs no claim attempt. Never claims outside live mode: dry-run/review-only
 # iterations do no lane work, so a claim there would only strand a lock.
 assign_for_pane() {
-    local role="$1" agent="$2" pin_rc=0
+    local role="$1" agent="$2" pane_key="$3" pin_rc=0
     reset_claim_walk_refusals
     ASSIGNMENT=""
     ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
@@ -3625,7 +3629,7 @@ assign_for_pane() {
     [[ "$DISPATCH_MODE" == "live" ]] || return 1
     [[ -n "${ROLE_TARGET_BOUND[$role]+x}" ]] || return 1
     if [[ "$role" == worker ]]; then
-        assign_pinned_target "$agent" || pin_rc=$?
+        assign_pinned_target "$agent" "$pane_key" || pin_rc=$?
         (( pin_rc == 1 )) || return "$pin_rc"
     fi
     local slice="$STATE_DIR/projections/$role.json"
@@ -3650,6 +3654,9 @@ assign_for_pane() {
     fi
     prune_claim_refusals_for_walk "$role" "$DISPATCH_CLASS" "$PICKS_CACHE"
     [[ -n "$PICKS_CACHE" ]] || return 1
+    local auth_route_open=1
+    claude_auth_gate_acquire "$pane_key" || auth_route_open=0
+    ASSIGN_AUTH_PRECHECKED=1
     # In-flight targets, read once per walk. A record is written for every
     # launch before the next pane is considered, so the records alone are the
     # dedup; the one launch path without a record (send-keys failed) releases
@@ -3660,6 +3667,7 @@ assign_for_pane() {
     local refusal_key claim_rc
     local claude_only_gate="" claude_only_scope="scoped"
     local route_class="$DISPATCH_CLASS" route_claude_gate="open"
+    (( auth_route_open )) || route_claude_gate="closed"
     # Every role routes against the gate that binds its launch model (account
     # windows plus that model's family windows): a closed reading moves each
     # unfixed Claude choice to Codex rather than holding it at the gate.
@@ -3713,6 +3721,9 @@ assign_for_pane() {
             read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT \
                 ASSIGN_REVIEW_STAMP <<< "$route"
             if [[ "$ASSIGN_RUNTIME" == claude ]]; then
+                (( auth_route_open )) || {
+                    ASSIGN_BLOCK_REASON="claude-auth-fault"; runtime_blocked=1; continue;
+                }
                 if [[ -z "$claude_gate" || "$claude_gate_model" != "$ASSIGN_MODEL" ]]; then
                     claude_gate=$(usage_gate_status claude "$ASSIGN_MODEL")
                     claude_gate_model="$ASSIGN_MODEL"
@@ -3735,18 +3746,20 @@ assign_for_pane() {
             [[ -z "$USAGE_ACCOUNT_RETEST_STATUS" ]] || claude_only_scope="claude"
             [[ -n "$claude_only_gate" ]] || claude_only_gate=$(usage_gate_status "$claude_only_scope" \
                 "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}")
-            usage_gate_route_open "$claude_only_gate" || {
+            (( auth_route_open )) && usage_gate_route_open "$claude_only_gate" || {
                 ASSIGN_BLOCK_REASON="claude-quota-closed"; runtime_blocked=1; continue;
             }
         fi
         if (( CLAIM_ATTEMPTS_LEFT <= 0 )); then
             ASSIGN_BLOCK_REASON="claim-attempts-exhausted"
+            claude_auth_canary_rollback "$pane_key"
             return 3
         fi
         CLAIM_ATTEMPTS_LEFT=$(( CLAIM_ATTEMPTS_LEFT - 1 ))
         if claim_target "$line" "$agent"; then
             ASSIGNMENT="$line"
             unset "CLAIM_REFUSED_AT[$refusal_key]" "CLAIM_REFUSED_REASON[$refusal_key]"
+            [[ "${ASSIGN_RUNTIME:-claude}" == claude ]] || claude_auth_canary_rollback "$pane_key"
             return 0
         else
             claim_rc=$?
@@ -3758,6 +3771,7 @@ assign_for_pane() {
         note_claim_walk_refusal "$CLAIM_TARGET_ERROR"
         CLAIM_REFUSED_AT[$refusal_key]=$now
     done <<< "$PICKS_CACHE"
+    claude_auth_canary_rollback "$pane_key"
     (( runtime_blocked )) && return 3
     return 1
 }
@@ -4100,7 +4114,8 @@ count_panes_reserved_for_other_roles() {
 }
 
 release_unlaunched_assignment() {
-    local target_arg="$1" pane_basename="$2" reason="$3" keep_pinned="${4:-}"
+    local target_arg="$1" pane_basename="$2" reason="$3" keep_pinned="${4:-}" pane_key="${5:-}"
+    [[ -z "$pane_key" ]] || claude_auth_canary_rollback "$pane_key"
     if [[ -n "$USAGE_RETEST_RECORD" ]]; then
         usage_retest_rollback "$USAGE_RETEST_RECORD" "$USAGE_RETEST_STARTED" \
             "$USAGE_RETEST_TOKEN" || true
@@ -4510,12 +4525,13 @@ dispatch_role() {
         local target_arg="" pane_basename="" resume_model="" claude_resume=""
         ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
         ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
+        ASSIGN_AUTH_PRECHECKED=""
         if [[ -n "${ROLE_TARGET_BOUND[$role]+x}" && "$DISPATCH_MODE" == "live" ]]; then
             if ! pane_basename=$(pane_worktree_basename "$pane_id"); then
                 continue
             fi
             if [[ "$role" != "worker" ]] || ! worktree_is_reserved "$pane_basename"; then
-                assign_for_pane "$role" "$pane_basename" && assign_rc=0 || assign_rc=$?
+                assign_for_pane "$role" "$pane_basename" "$pane_key" && assign_rc=0 || assign_rc=$?
                 assignment_walked=1
                 merge_claim_walk_refusals
                 # The elected class has no claimable candidate left (every one
@@ -4530,7 +4546,7 @@ dispatch_role() {
                     && [[ "$role" == "worker" && -n "$DISPATCH_CLASS" ]] \
                     && elect_next_class "$role" "has no claimable candidate left"; do
                     dispatched_class=0
-                    assign_for_pane "$role" "$pane_basename" && assign_rc=0 || assign_rc=$?
+                    assign_for_pane "$role" "$pane_basename" "$pane_key" && assign_rc=0 || assign_rc=$?
                     assignment_walked=1
                     merge_claim_walk_refusals
                 done
@@ -4572,8 +4588,12 @@ dispatch_role() {
             && "${FLEET_RUNTIMES:-claude}" == *codex* ]]; then
             if (( ! batch_route_checked )); then
                 local batch_route
+                local batch_auth_open=1
+                claude_auth_gate_acquire "$pane_key" || batch_auth_open=0
+                ASSIGN_AUTH_PRECHECKED=1
                 batch_claude_gate=$(usage_gate_status claude "${ROLE_MODEL[$role]}")
                 usage_gate_route_open "$batch_claude_gate" && batch_route_claude_gate="open"
+                (( batch_auth_open )) || batch_route_claude_gate="closed"
                 local batch_codex_gate="open"
                 python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || batch_codex_gate="closed"
                 batch_route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" route-role \
@@ -4585,7 +4605,11 @@ dispatch_role() {
                 read -r batch_runtime batch_class batch_model batch_effort <<< "$batch_route"
                 batch_route_checked=1
             fi
+            if [[ "$batch_runtime" == claude ]] && (( ! batch_auth_open )); then
+                ASSIGN_BLOCK_REASON="claude-auth-fault"; assign_budget_hit=1; break
+            fi
             if [[ "$batch_runtime" == codex ]]; then
+                claude_auth_canary_rollback "$pane_key"
                 command -v codex >/dev/null 2>&1 || {
                     ASSIGN_BLOCK_REASON="codex-unavailable"; assign_budget_hit=1; break;
                 }
@@ -4600,7 +4624,7 @@ dispatch_role() {
         if [[ "${ASSIGN_RUNTIME:-claude}" == claude ]]; then
             local launch_model="${resume_model:-${ASSIGN_MODEL:-${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}}}"
             local claude_gate_now=""
-            if ! claude_auth_gate_acquire "$pane_key"; then
+            if [[ -z "$ASSIGN_AUTH_PRECHECKED" ]] && ! claude_auth_gate_acquire "$pane_key"; then
                 if [[ -n "$claude_resume" || -n "$ASSIGN_PINNED" ]]; then
                     reserved_held=1
                     continue
@@ -4693,7 +4717,7 @@ dispatch_role() {
             ASSIGN_BLOCK_REASON="capture-admission-lock-held"
             assign_budget_hit=1
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "capture admission lock held before launch" keep-pinned
+                "capture admission lock held before launch" keep-pinned "$pane_key"
             break
         fi
         local admission_token
@@ -4703,7 +4727,7 @@ dispatch_role() {
             ASSIGN_BLOCK_REASON="performance-capture-active"
             assign_budget_hit=1
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "performance capture won admission before launch" keep-pinned
+                "performance capture won admission before launch" keep-pinned "$pane_key"
             break
         fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
@@ -4714,7 +4738,7 @@ dispatch_role() {
             ASSIGN_BLOCK_REASON="capture-admission-release-failed"
             assign_budget_hit=1
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "capture admission lock release failed before launch" keep-pinned
+                "capture admission lock release failed before launch" keep-pinned "$pane_key"
             break
         }
         if ! dispatch_send_keys -t "$pane_id" C-u "$cmd" C-m; then
@@ -4722,7 +4746,7 @@ dispatch_role() {
             log "send-keys timeout/failed for $role -> $pane_id; trying next idle pane"
             rm -f "$(dispatch_record "$pane_id")"
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
-                "pinned resume failed to launch"
+                "pinned resume failed to launch" "" "$pane_key"
             continue
         fi
         LAST_DISPATCH_EPOCH=$now_epoch
@@ -5572,7 +5596,7 @@ case "${1:-}" in
         DISPATCH_MODE="$(read_dispatch_mode)"
         resolve_worker_class "$2"
         CLAIM_ATTEMPTS_LEFT=$CLAIM_ATTEMPTS_PER_TICK
-        assign_for_pane "$2" "$3" || true
+        assign_for_pane "$2" "$3" "test-$3" || true
         echo "target=$ASSIGNMENT"
         exit 0
         ;;
@@ -5675,6 +5699,7 @@ case "${1:-}" in
             echo "usage: fleet-dispatcher --claim-target <target> <agent>" >&2
             exit 2
         fi
+        DISPATCH_CLASS="${4:-${DISPATCH_CLASS:-}}"
         if claim_target "$2" "$3"; then
             echo claimed
         else

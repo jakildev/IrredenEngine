@@ -70,7 +70,8 @@ def handle_assistant(event):
     """Tool calls (text blocks are already streamed via deltas)."""
     msg = event.get("message", {})
     for block in msg.get("content", []):
-        if block.get("type") == "text" and auth_failure_match(block.get("text", "")):
+        if (msg.get("model") == "<synthetic>" and block.get("type") == "text"
+                and auth_failure_match(block.get("text", ""))):
             note_auth_failure()
         if block.get("type") == "tool_use":
             name = block.get("name", "?")
@@ -354,6 +355,16 @@ def note_auth_failure():
     touch_flag("FLEET_AUTH_FLAG")
 
 
+def auth_failure_file_match(path):
+    """True when a print-mode result envelope reports expired credentials."""
+    try:
+        event = json.loads(pathlib.Path(path).read_text(errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return (isinstance(event, dict) and event.get("is_error") is True
+            and auth_failure_match(event.get("result", "")))
+
+
 # The usage wall (5-hour / weekly / per-model quota). Distinct from the
 # throttle above: claude exits rc=1 here, not the rc=2 the wrapper's
 # usage-limit cooldown was keyed on, so without this flag a wall death read as
@@ -453,8 +464,7 @@ def main():
 if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "--auth-failure-file":
-            probe_text = pathlib.Path(sys.argv[2]).read_text(errors="replace")
-            sys.exit(0 if auth_failure_match(probe_text) else 1)
+            sys.exit(0 if auth_failure_file_match(sys.argv[2]) else 1)
         if len(sys.argv) != 1:
             sys.exit("usage: fleet-claude-stream [--auth-failure-file <path>]")
         main()

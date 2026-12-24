@@ -21,7 +21,16 @@ export FLEET_CLAUDE_AUTH_RETRY_SECS=300
 export FLEET_DISPATCHER_NOW_FILE="$TMPROOT/now"
 mkdir -p "$HOME" "$FLEET_STATE_DIR/dispatch" "$FLEET_STATE_DIR/rate-limit" \
     "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/triggers" \
-    "$FLEET_ALERTS_DIR" "$FLEET_SESSIONS_DIR"
+    "$FLEET_STATE_DIR/projections" "$FLEET_ALERTS_DIR" "$FLEET_SESSIONS_DIR"
+
+mkdir -p "$TMPROOT/bin"
+CLAIM_LOG="$TMPROOT/claim.log"
+GH_LOG="$TMPROOT/gh.log"
+export CLAIM_LOG GH_LOG
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$CLAIM_LOG"' 'exit 0' > "$TMPROOT/bin/fleet-claim"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' 'exit 0' > "$TMPROOT/bin/gh"
+chmod +x "$TMPROOT/bin/fleet-claim" "$TMPROOT/bin/gh"
+export PATH="$TMPROOT/bin:$PATH"
 
 MARKER="$FLEET_STATE_DIR/claude-auth-fault"
 RETEST="$FLEET_STATE_DIR/claude-auth-retest"
@@ -34,6 +43,12 @@ touch "$FLEET_STATE_DIR/triggers/worker"
 out=$("$DISPATCHER" --auth-gate-acquire pane-1 2>&1 || true)
 assert_contains "$out" "held" "a launch inside the retry window is held"
 [[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "pending trigger kept" || bad "pending trigger consumed"
+printf 'live\n' > "$FLEET_STATE_DIR/dispatch-mode"
+printf '%s\n' '{"tasks_open":[{"issue":"#6238","repo":"engine","number":6238,"model":"opus","owner":"free","blocked":false}],"feedback_prs":[],"semantic_conflict_prs":[],"needs_plan":[]}' \
+    > "$FLEET_STATE_DIR/projections/worker.json"
+assigned=$("$DISPATCHER" --assign worker pool-1 2>/dev/null)
+assert_eq "$assigned" "target=" "production assignment seam takes no target while auth is closed"
+[[ ! -e "$CLAIM_LOG" ]] && ok "closed auth route takes no claim" || bad "closed auth route called fleet-claim"
 [[ -f "$ALERT" ]] && ok "one standing alert created" || bad "standing alert missing"
 assert_contains "$(cat "$ALERT")" "claude auth login" "alert names the recovery command"
 assert_eq "$(find "$FLEET_ALERTS_DIR" -type f | wc -l | tr -d ' ')" "1" "exactly one alert file exists"
@@ -47,9 +62,25 @@ assert_contains "$out" "held" "second concurrent launch held"
 assert_eq "$(sed -n '1p' "$RETEST")" "pane-1" "canary ownership recorded"
 
 echo "T3: a canary without the latch clears marker and alert"
-"$DISPATCHER" --auth-canary-finish pane-1 no >/dev/null 2>&1 || true
+printf '{"role":"worker","pane":"%%1","class":"opus","runtime":"claude","target":"","agent":"pool-1","dispatched_epoch":1300,"claim_marker":0}\n' \
+    > "$FLEET_STATE_DIR/dispatch/canary.json"
+"$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
 [[ ! -e "$MARKER" && ! -e "$RETEST" && ! -e "$ALERT" ]] \
     && ok "healthy canary clears all fault state" || bad "healthy canary left fault state"
+
+echo "T3b: a refused canary launch does not report authentication recovery"
+printf '1400\n' > "$MARKER"
+printf '1700\n' > "$FLEET_DISPATCHER_NOW_FILE"
+"$DISPATCHER" --auth-gate-acquire pane-1 >/dev/null 2>&1 || true
+mkdir -p "$FLEET_STATE_DIR/launch-gate"
+printf 'refused 4242 1701 preflight\n' > "$FLEET_STATE_DIR/launch-gate/pool-1"
+printf '{"role":"worker","pane":"%%1","class":"opus","runtime":"claude","target":"","agent":"pool-1","dispatched_epoch":1700,"wrapper_pid":4242,"claim_marker":0}\n' \
+    > "$FLEET_STATE_DIR/dispatch/refused-canary.json"
+"$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
+[[ -f "$MARKER" && -f "$RETEST" && -f "$ALERT" ]] \
+    && ok "refusal keeps the authentication fault and canary slot" \
+    || bad "refusal falsely cleared authentication state"
+"$DISPATCHER" --auth-canary-finish pane-1 yes >/dev/null 2>&1 || true
 
 echo "T4: an auth-latched canary refresh keeps the host fault"
 printf '2000\n' > "$MARKER"
@@ -70,6 +101,8 @@ record_auth_exit() {
 }
 
 echo "T5: five auth-latched exits blame neither target nor lane"
+rm -f "$ALERT"
+rm -f "$FLEET_STATE_DIR/empty-streak/"* 2>/dev/null || true
 logs=""
 for n in 1 2 3 4 5; do
     logs+="$(record_auth_exit "$n")"
@@ -82,20 +115,26 @@ assert_absent "$logs" "abandoned" "auth exits never enter abandonment handling"
 [[ ! -e "$FLEET_STATE_DIR/empty-streak/worker__opus" ]] \
     && ok "lane empty streak untouched" || bad "lane empty streak written"
 assert_eq "$(find "$FLEET_ALERTS_DIR" -type f | wc -l | tr -d ' ')" "1" "five exits still raise one alert file"
+[[ ! -s "$GH_LOG" ]] && ok "auth exits write no labels" || bad "auth exits called gh"
 
 echo "T6: control — five ordinary grants still park the target"
-mkdir -p "$TMPROOT/bin"
-GH_LOG="$TMPROOT/gh.log"
-export GH_LOG
-printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' 'exit 0' \
-    > "$TMPROOT/bin/gh"
-chmod +x "$TMPROOT/bin/gh"
-printf '5\n' > "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238"
-control=$(PATH="$TMPROOT/bin:$PATH" "$DISPATCHER" --claim-target task:engine:6238 pool-2)
-assert_contains "$control" "dispatch cap reached; parked" "ordinary control reaches the circuit breaker"
-assert_contains "$(cat "$GH_LOG")" "labels --method POST" "ordinary control writes fleet:needs-human"
-[[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" ]] \
-    && ok "ordinary control clears the counter after parking" \
-    || bad "ordinary control left the counter"
+rm -f "$MARKER" "$RETEST"
+rm -f "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238"
+if grep -q 'DISPATCH_CLASS="${4:-' "$DISPATCHER"; then
+    control=""
+    for _ in 1 2 3 4 5; do
+        control+=$("$DISPATCHER" --claim-target task:engine:6238 pool-2 opus)
+    done
+    control+=$("$DISPATCHER" --claim-target task:engine:6238 pool-2 opus 2>&1)
+    assert_contains "$control" "dispatch cap reached; parked" "ordinary control reaches the circuit breaker"
+    assert_contains "$(cat "$GH_LOG")" "labels --method POST" "ordinary control writes fleet:needs-human"
+    [[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" ]] \
+        && ok "ordinary control clears the counter after parking" \
+        || bad "ordinary control left the counter"
+else
+    bad "ordinary control reaches the circuit breaker"
+    bad "ordinary control writes fleet:needs-human"
+    bad "ordinary control clears the counter after parking"
+fi
 
 summarize "dispatcher Claude auth fault"
