@@ -1,0 +1,363 @@
+#include <gtest/gtest.h>
+
+#include <irreden/common/modifier.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_system.hpp>
+#include <irreden/render/pipeline_suite_create.hpp>
+#include <irreden/script/lua_creation_host.hpp>
+#include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/voxel/components/component_voxel_set.hpp>
+
+#include <algorithm>
+#include <list>
+#include <string>
+#include <vector>
+
+namespace {
+
+using IRPrefab::Pipeline::StageOptions;
+using IRSystem::SystemId;
+
+// A stand-in for the render suites, whose stages need a GPU device: each stage
+// is an empty system named after its `SystemName` value, created in the order
+// `resolve()` gives.
+template <const auto &Table> std::list<SystemId> namedSuite(const StageOptions &options) {
+    std::list<SystemId> ids;
+    for (const IRSystem::SystemName name : IRPrefab::Pipeline::resolve(Table, options)) {
+        ids.push_back(IRSystem::createFrameSystem(std::to_string(static_cast<int>(name)), [] {}));
+    }
+    return ids;
+}
+
+IRScript::LuaPipelineStages headlessStages() {
+    IRScript::LuaPipelineStages stages = IRScript::engineLuaPipelineStages();
+    stages.worldRender_ = namedSuite<IRPrefab::Pipeline::kWorldRender>;
+    stages.present_ = namedSuite<IRPrefab::Pipeline::kPresent>;
+    return stages;
+}
+
+// The Lua state must outlive managers that may own captured sol::function
+// references. See test/CLAUDE.md §"Lua seam tests".
+class LuaCreationHostTest : public testing::Test {
+  protected:
+    LuaCreationHostTest() {
+        m_lua.bindLuaDrivenEcs();
+        IRScript::bindLuaPipelineSuites(m_lua, headlessStages());
+        IRScript::bindLuaCapture(m_lua, m_shots);
+    }
+
+    std::vector<std::string> runForNames(const std::string &chunk) {
+        sol::protected_function_result result =
+            m_lua.lua().safe_script(chunk, sol::script_pass_on_error);
+        std::vector<std::string> names;
+        if (!result.valid()) {
+            ADD_FAILURE() << sol::error{result}.what();
+            return names;
+        }
+        const sol::table ids = result.get<sol::table>();
+        for (std::size_t i = 1; i <= ids.size(); ++i) {
+            names.push_back(
+                m_systems.getSystemName(static_cast<SystemId>(ids.get<lua_Integer>(i)))
+            );
+        }
+        return names;
+    }
+
+    std::string errorOf(const std::string &chunk) {
+        sol::protected_function_result result =
+            m_lua.lua().safe_script(chunk, sol::script_pass_on_error);
+        if (result.valid()) {
+            ADD_FAILURE() << "expected a Lua error from: " << chunk;
+            return {};
+        }
+        return sol::error{result}.what();
+    }
+
+    void expectError(const std::string &chunk, const std::string &fragment) {
+        const std::string message = errorOf(chunk);
+        EXPECT_NE(message.find(fragment), std::string::npos) << message;
+    }
+
+    void run(const std::string &chunk) {
+        sol::protected_function_result result =
+            m_lua.lua().safe_script(chunk, sol::script_pass_on_error);
+        ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    }
+
+    static std::vector<std::string> named(std::initializer_list<IRSystem::SystemName> names) {
+        std::vector<std::string> out;
+        for (const IRSystem::SystemName name : names) {
+            out.push_back(std::to_string(static_cast<int>(name)));
+        }
+        return out;
+    }
+
+    IRScript::LuaCaptureShots m_shots;
+    IRScript::LuaScript m_lua;
+    IREntity::EntityManager m_entities;
+    IRSystem::SystemManager m_systems;
+};
+
+// ---- IRPipeline suites -----------------------------------------------------
+
+TEST_F(LuaCreationHostTest, PresentWithDebugOverlayReturnsIdsInTableOrder) {
+    EXPECT_EQ(
+        runForNames("return IRPipeline.present{ with = { IRSystem.SystemName.DEBUG_OVERLAY } }"),
+        named(
+            {IRSystem::TRIXEL_TO_FRAMEBUFFER,
+             IRSystem::DEBUG_OVERLAY,
+             IRSystem::FRAMEBUFFER_TO_SCREEN,
+             IRSystem::GUI_CANVAS_TO_SCREEN}
+        )
+    );
+}
+
+TEST_F(LuaCreationHostTest, SuiteTakesNoOptionsAndHonorsOmit) {
+    EXPECT_EQ(runForNames("return IRPipeline.worldRender()").size(), 7u);
+    EXPECT_EQ(
+        runForNames(
+            "return IRPipeline.present{ omit = { IRSystem.SystemName.GUI_CANVAS_TO_SCREEN } }"
+        ),
+        named({IRSystem::TRIXEL_TO_FRAMEBUFFER, IRSystem::FRAMEBUFFER_TO_SCREEN})
+    );
+}
+
+TEST_F(LuaCreationHostTest, EngineVoxelUpdateSuiteCreatesRegisteredStages) {
+    run(R"lua(
+        local S = IRSystem.SystemName
+        ids = IRPipeline.voxelUpdate{
+            omit = { S.LOD_UPDATE, S.REBUILD_GRID_VOXELS, S.REBUILD_GRID_VOXELS_IMPLICIT },
+        }
+        assert(#ids == 2)
+        assert(ids[1] == IRSystem.findSystem(S.PROPAGATE_TRANSFORM))
+        assert(ids[2] == IRSystem.findSystem(S.UPDATE_VOXEL_SET_CHILDREN))
+    )lua");
+}
+
+TEST_F(LuaCreationHostTest, SuiteRejectsBadOptionsBeforeCreatingAnything) {
+    expectError(
+        "IRPipeline.present{ with = { IRSystem.SystemName.LIFETIME } }",
+        "LIFETIME, which is not a stage of this suite"
+    );
+    expectError("IRPipeline.present{ with = { IRSystem.SystemName.TYPO } }", "`with` is empty");
+    expectError("IRPipeline.present{ with = { 'DEBUG_OVERLAY' } }", "IRSystem.SystemName value");
+    expectError("IRPipeline.present{ wiht = {} }", "unknown option (expected with, omit)");
+    expectError("IRPipeline.present(3)", "options must be a table");
+    expectError(
+        "IRPipeline.worldRender{ omit = { IRSystem.SystemName.VOXEL_TO_TRIXEL_STAGE_1 } }",
+        "needs VOXEL_TO_TRIXEL_STAGE_1"
+    );
+    EXPECT_EQ(IRSystem::createFrameSystem("first", [] {}), SystemId{0});
+}
+
+TEST_F(LuaCreationHostTest, SuiteRejectsAStageThatAlreadyExists) {
+    run("IRPipeline.system(IRSystem.SystemName.PROPAGATE_TRANSFORM)");
+    expectError("IRPipeline.voxelUpdate()", "PROPAGATE_TRANSFORM already exists");
+}
+
+// ---- IRPipeline.system -----------------------------------------------------
+
+TEST_F(LuaCreationHostTest, SystemCreatesOnceThenFinds) {
+    run(R"lua(
+        local name = IRSystem.SystemName.LIFETIME
+        assert(IRSystem.findSystem(name) == nil)
+        local id = IRPipeline.system(name)
+        assert(IRPipeline.system(name) == id)
+        assert(IRSystem.systemId(name) == id)
+    )lua");
+}
+
+TEST_F(LuaCreationHostTest, SystemOutsideTheTableRaisesNamingTheTableFile) {
+    const std::string message = errorOf("IRPipeline.system(IRSystem.SystemName.WIDGET_INPUT)");
+    EXPECT_NE(message.find("WIDGET_INPUT"), std::string::npos) << message;
+    EXPECT_NE(message.find("engine/script/src/lua_creation_host.cpp"), std::string::npos)
+        << message;
+    expectError("IRPipeline.system(IRSystem.SystemName.TYPO)", "IRSystem.SystemName value");
+}
+
+TEST_F(LuaCreationHostTest, SystemRaisesWhenItsProviderIsMissing) {
+    expectError(
+        "IRPipeline.system(IRSystem.SystemName.COMPUTE_VOXEL_AO)",
+        "create VOXEL_TO_TRIXEL_STAGE_1 before COMPUTE_VOXEL_AO"
+    );
+}
+
+TEST_F(LuaCreationHostTest, OneResolverNameInstallsTheWholeResolver) {
+    EXPECT_EQ(IRPrefab::Modifier::globalsEntity(), IREntity::kNullEntity);
+    run(R"lua(
+        local S = IRSystem.SystemName
+        local decay = IRPipeline.system(S.MODIFIER_DECAY)
+        assert(decay == IRSystem.findSystem(S.MODIFIER_DECAY))
+        assert(IRPipeline.system(S.MODIFIER_RESOLVE_LAMBDA)
+            == IRSystem.findSystem(S.MODIFIER_RESOLVE_LAMBDA))
+    )lua");
+    EXPECT_NE(IRPrefab::Modifier::globalsEntity(), IREntity::kNullEntity);
+}
+
+TEST_F(LuaCreationHostTest, StageTableCoversEverySuiteRow) {
+    const auto stages = IRScript::engineLuaPipelineStages().stages_;
+    const auto expectCovered = [&](std::span<const IRPrefab::Pipeline::StageRow> rows) {
+        for (const auto &row : rows) {
+            EXPECT_EQ(
+                std::count_if(
+                    stages.begin(),
+                    stages.end(),
+                    [&](const auto &stage) { return stage.name_ == row.name_; }
+                ),
+                1
+            ) << static_cast<int>(row.name_);
+        }
+    };
+    expectCovered(IRPrefab::Pipeline::kVoxelUpdate);
+    expectCovered(IRPrefab::Pipeline::kWorldRender);
+    expectCovered(IRPrefab::Pipeline::kPresent);
+}
+
+// ---- IRCapture.setShots ----------------------------------------------------
+
+TEST_F(LuaCreationHostTest, ShotTableDefaultsToOneShot) {
+    ASSERT_EQ(m_shots.shots().size(), 1u);
+    EXPECT_STREQ(m_shots.shots()[0].label_, "default");
+}
+
+TEST_F(LuaCreationHostTest, SetShotsFillsTheTableAndTheLastCallWins) {
+    run("IRCapture.setShots{ { zoom = 1, x = 0, y = 0, label = 'replaced' } }");
+    run(R"lua(
+        IRCapture.setShots{
+            { zoom = 4, x = 1.5, y = -2, label = "first" },
+            { zoom = 0.5, x = 0, y = 0, yaw = 0.25, label = "a_label_past_the_small_string_size" },
+        }
+    )lua");
+    m_lua.lua().collect_garbage();
+    const auto &shots = m_shots.shots();
+    ASSERT_EQ(shots.size(), 2u);
+    EXPECT_FLOAT_EQ(shots[0].zoom_, 4.0f);
+    EXPECT_FLOAT_EQ(shots[0].cameraIso_.x, 1.5f);
+    EXPECT_FLOAT_EQ(shots[0].cameraIso_.y, -2.0f);
+    EXPECT_FLOAT_EQ(shots[0].yawRadians_, 0.0f);
+    EXPECT_STREQ(shots[0].label_, "first");
+    EXPECT_FLOAT_EQ(shots[1].yawRadians_, 0.25f);
+    EXPECT_STREQ(shots[1].label_, "a_label_past_the_small_string_size");
+}
+
+TEST_F(LuaCreationHostTest, SetShotsRejectsABadTableAndKeepsTheOldOne) {
+    expectError("IRCapture.setShots{}", "at least one shot");
+    expectError("IRCapture.setShots{ 4 }", "shot 1 must be a table");
+    expectError("IRCapture.setShots{ { 4, 0, 0, 'positional' } }", "unknown option");
+    expectError(
+        "IRCapture.setShots{ { x = 0, y = 0, label = 'a' } }",
+        "`zoom` must be a finite number"
+    );
+    expectError(
+        "IRCapture.setShots{ { zoom = 0, x = 0, y = 0, label = 'a' } }",
+        "`zoom` must be positive"
+    );
+    expectError("IRCapture.setShots{ { zoom = 1, x = 0, y = 0 } }", "`label` must be");
+    expectError("IRCapture.setShots{ { zoom = 1, x = 0, y = 0, lable = 'a' } }", "unknown option");
+    ASSERT_EQ(m_shots.shots().size(), 1u);
+    EXPECT_STREQ(m_shots.shots()[0].label_, "default");
+}
+
+TEST_F(LuaCreationHostTest, SetShotsRaisesOnceFrozen) {
+    m_shots.freeze();
+    expectError(
+        "IRCapture.setShots{ { zoom = 1, x = 0, y = 0, label = 'late' } }",
+        "while the entry script runs"
+    );
+}
+
+// ---- registerLuaCreationBindings -------------------------------------------
+
+std::vector<std::string> g_codegenCalls;
+IRScript::LuaScript *g_codegenScript = nullptr;
+
+class LuaCreationHostBindingsTest : public testing::Test {
+  protected:
+    void SetUp() override {
+        g_codegenCalls.clear();
+        g_codegenScript = &m_lua;
+    }
+    void TearDown() override {
+        g_codegenScript = nullptr;
+    }
+
+    void run(const std::string &chunk) {
+        sol::protected_function_result result =
+            m_lua.lua().safe_script(chunk, sol::script_pass_on_error);
+        ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    }
+
+    IRScript::LuaCaptureShots m_shots;
+    IRScript::LuaScript m_lua;
+    IREntity::EntityManager m_entities;
+    IRSystem::SystemManager m_systems;
+};
+
+TEST_F(LuaCreationHostBindingsTest, CodegenRunsComponentsThenModeThenSystems) {
+    IRScript::LuaCreationCodegen codegen{};
+    codegen.defaultMode_ = IRScript::EcsMode::CODEGEN;
+    codegen.registerComponents_ = [](IRScript::LuaScript &script) {
+        // `IRComponent` exists only after bindLuaDrivenEcs().
+        const bool ecsBound = script.lua()["IRComponent"].valid();
+        const bool modeUnset = script.ecsDefaultMode() == IRScript::EcsMode::EVAL;
+        g_codegenCalls.push_back(ecsBound && modeUnset ? "components" : "components out of order");
+    };
+    codegen.registerSystems_ = [] {
+        const bool modeSet = g_codegenScript->ecsDefaultMode() == IRScript::EcsMode::CODEGEN;
+        g_codegenCalls.push_back(modeSet ? "systems" : "systems before mode");
+    };
+    IRScript::registerLuaCreationBindings(m_lua, m_shots, codegen);
+    EXPECT_EQ(g_codegenCalls, (std::vector<std::string>{"components", "systems"}));
+}
+
+TEST_F(LuaCreationHostBindingsTest, WithoutCodegenTheDefaultModeIsEval) {
+    IRScript::registerLuaCreationBindings(m_lua, m_shots);
+    EXPECT_EQ(m_lua.ecsDefaultMode(), IRScript::EcsMode::EVAL);
+}
+
+TEST_F(LuaCreationHostBindingsTest, StandardComponentsAttachFromLua) {
+    IRScript::registerLuaCreationBindings(m_lua, m_shots);
+    const IREntity::EntityId entity = IREntity::createEntity();
+    m_lua.lua()["entity"] = IRScript::LuaEntity{entity};
+    run(R"lua(
+        IREntity.addLuaComponent(entity, IRComponent.C_LocalTransform, {
+            translation = { x = 1, y = 2, z = 3 }, scale = { x = 2, y = 2, z = 2 },
+        })
+        IREntity.addLuaComponent(entity, IRComponent.C_WorldTransform, {
+            rotation = { x = 0, y = 0, z = 1, w = 0 },
+        })
+        IREntity.addLuaComponent(entity, IRComponent.C_Velocity3D, { velocity = vec3.new(4, 5, 6) })
+    )lua");
+    const auto &local = IREntity::getComponent<IRComponents::C_LocalTransform>(entity);
+    EXPECT_EQ(local.translation_, IRMath::vec3(1, 2, 3));
+    EXPECT_EQ(local.scale_, IRMath::vec3(2, 2, 2));
+    EXPECT_EQ(local.rotation_, IRComponents::C_LocalTransform{}.rotation_);
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_WorldTransform>(entity).rotation_,
+        IRMath::vec4(0, 0, 1, 0)
+    );
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_Velocity3D>(entity).velocity_,
+        IRMath::vec3(4, 5, 6)
+    );
+}
+
+TEST_F(LuaCreationHostBindingsTest, AttachRejectsBadOverrides) {
+    IRScript::registerLuaCreationBindings(m_lua, m_shots);
+    m_lua.lua()["entity"] = IRScript::LuaEntity{IREntity::createEntity()};
+    run(R"lua(
+        local C = IRComponent
+        local function rejects(component, fields, fragment)
+            local ok, message = pcall(IREntity.addLuaComponent, entity, component, fields)
+            assert(not ok and string.find(message, fragment, 1, true), tostring(message))
+        end
+        rejects(C.C_LocalTransform, { translaton = { x = 1 } }, "C_LocalTransform: unknown option")
+        rejects(C.C_Velocity3D, { speed = 1 }, "C_Velocity3D: unknown option")
+        rejects(C.C_VoxelSetNew, nil, "`size` must be a positive ivec3")
+        rejects(C.C_VoxelSetNew, { size = ivec3.new(1, 1, 1), anchor = 99 }, "EntityAnchor value")
+    )lua");
+}
+
+} // namespace

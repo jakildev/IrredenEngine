@@ -2,6 +2,7 @@
 #include <irreden/script/lua_audio_bindings.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_collision_bindings.hpp>
+#include <irreden/script/lua_creation_host.hpp>
 #include <irreden/script/lua_debug_overlay_bindings.hpp>
 #include <irreden/script/lua_hierarchy_bindings.hpp>
 #include <irreden/script/lua_layout_bindings.hpp>
@@ -67,7 +68,6 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_MidiNote,
         C_MidiSequence,
         C_AutoSpin,
-        C_LocalTransform,
         Modifier,
         LambdaModifier,
         ResolvedField,
@@ -77,7 +77,6 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_LambdaModifiers,
         C_ResolvedFields,
         C_Static,
-        C_WorldTransform,
         C_HitBox2D,
         C_MouseScroll,
         C_EntityCanvas,
@@ -118,14 +117,12 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_RhythmicLaunch,
         C_RotationTarget,
         C_SpringPlatform,
-        C_Velocity3D,
         C_BindPoints,
         C_ShapeDescriptor,
-        C_VoxelSetNew,
         C_VoxelSquashStretch>();
 }
 
-void registerEngineBindings(IRScript::LuaScript &script) {
+void registerEngineBindings(IRScript::LuaScript &script, IRScript::LuaCaptureShots &shots) {
     IRScript::registerStandardBindings(script);
     script.bindLuaDrivenEcs();
     script.bindLuaCommands();
@@ -140,13 +137,19 @@ void registerEngineBindings(IRScript::LuaScript &script) {
     script.bindLuaCatalog(std::filesystem::current_path());
     script.bindLuaSave(std::filesystem::temp_directory_path() / "irreden-lua-api-dump");
     script.bindLuaInput();
+    IRScript::registerLuaCreationComponentPack(script);
+    IRScript::bindLuaPipelineSuites(script);
+    IRScript::bindLuaCapture(script, shots);
     registerPrefabBindings(script);
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
-    IREngine::registerLuaBindings(registerEngineBindings);
+    IRScript::LuaCaptureShots shots;
+    IREngine::registerLuaBindings([&shots](IRScript::LuaScript &script) {
+        registerEngineBindings(script, shots);
+    });
     IREngine::init(argc, argv, "data/configs/default.irconf");
     IREngine::gameLoop();
     return 0;

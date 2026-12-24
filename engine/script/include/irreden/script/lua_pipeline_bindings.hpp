@@ -144,7 +144,8 @@ inline void bindRegisterPipelineAndSystemId(LuaScript &script) {
                 "IRSystem.systemId: unknown SystemName " + std::to_string(name) +
                 " — the C++ creation must call "
                 "LuaScript::registerPrefabSystem<...>() (or IRSystem::createSystem<...>()) "
-                "for this system before main.lua references it"
+                "for this system before main.lua references it; a creation on the Lua host "
+                "calls IRPipeline.system(...) instead"
             };
         }
         return static_cast<lua_Integer>(id);
