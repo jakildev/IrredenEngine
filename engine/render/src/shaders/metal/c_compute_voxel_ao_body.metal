@@ -19,13 +19,6 @@ constant float kAOMinDistanceSquared = 1.0e-6;
 // voxel geometry; any value strictly between a coplanar return (d ~ 0) and
 // the next tread (d ~ 1) works.
 constant float kAOStaircaseStepHeight = 0.5;
-constant int kLightOcclusionGridSize = 256;
-constant int kLightOcclusionGridHalfExtent = 128;
-
-struct LightOcclusionData {
-    int4 worldOriginVoxel;
-    uint bits[1];
-};
 
 
 // Mirrors `FrameDataSun` from ir_render_types.hpp. Only `aoEnabled` is
@@ -109,23 +102,6 @@ inline float3 singleCanvasPixelToWorld3D(
 #endif
 }
 
-inline bool voxelOcclusionGetBit(
-    int3 worldCell,
-    device const LightOcclusionData *occlusion
-) {
-    const int3 local = worldCell - occlusion->worldOriginVoxel.xyz;
-    const int halfExtent = kLightOcclusionGridHalfExtent;
-    if (any(local < int3(-halfExtent)) || any(local >= int3(halfExtent))) {
-        return false;
-    }
-    const uint3 cell = uint3(local + int3(halfExtent));
-    const uint flatIndex =
-        (cell.z * uint(kLightOcclusionGridSize) + cell.y) *
-        uint(kLightOcclusionGridSize) + cell.x;
-    const uint bits = occlusion->bits[flatIndex >> 5u];
-    return ((bits >> (flatIndex & 31u)) & 1u) != 0u;
-}
-
 kernel void IR_AO_KERNEL_NAME(
 #if IR_AO_SHAPE_RECEIVER
     constant ShapeProjectionData &receiverFrame [[buffer(23)]],
@@ -134,13 +110,11 @@ kernel void IR_AO_KERNEL_NAME(
 #endif
     constant FrameDataVoxelToTrixel &frameData [[buffer(7)]],
     constant FrameDataSun &sunFrameData [[buffer(29)]],
-    device const LightOcclusionData *occlusion [[buffer(28)]],
     texture2d<int, access::read> trixelDistances [[texture(0)]],
     texture2d<float, access::write> canvasAO [[texture(1)]],
     texture2d<int, access::read> perAxisDistancesX [[texture(2)]],
     texture2d<int, access::read> perAxisDistancesY [[texture(3)]],
     texture2d<int, access::read> perAxisDistancesZ [[texture(4)]],
-    texture2d<uint, access::read> trixelEntityIds [[texture(5)]],
     const device uint* compactedCells [[buffer(25)]],
     const device uint* cellDrawArgs [[buffer(26)]],
     uint3 globalId [[thread_position_in_grid]],
@@ -208,11 +182,6 @@ kernel void IR_AO_KERNEL_NAME(
             , receiverFrame, receiverOwners, receiverTiles
 #endif
         );
-    const bool cardinalWorldVoxel = !perAxis && !spatialSingle &&
-        isCardinalVoxelSurface(trixelEntityIds.read(uint2(pixel)).xy);
-    if (cardinalWorldVoxel) {
-        pos3D = float3(roundHalfUp(pos3D));
-    }
 
     // World-frame outward normal + in-plane tangents for the camera-visible
     // face this pixel rendered. Tangents are rotated through R_z(-rasterYaw)
@@ -249,7 +218,7 @@ kernel void IR_AO_KERNEL_NAME(
     }
 
     float occlusion = 0.0;
-    if (perAxis || cardinalWorldVoxel) {
+    if (perAxis) {
         const float3 receiverCenter = perAxisFaceCenter(pos3D, faceId);
         const int3 tangents[4] = {t1, -t1, t2, -t2};
         for (int contact = 0; contact < 4; ++contact) {
@@ -257,11 +226,28 @@ kernel void IR_AO_KERNEL_NAME(
             const int candidateFaceId = perAxisContactFaceId(tangent);
             const float3 candidateOrigin =
                 perAxisContactCandidateOrigin(pos3D, faceId, tangent);
-            if (!voxelOcclusionGetBit(
-                    roundHalfUp(candidateOrigin),
-                    occlusion
-                )) continue;
-            const float3 separation = perAxisFaceCenter(candidateOrigin, candidateFaceId) -
+            const int2 candidateCell = perAxisFaceOriginToStoreCell(
+                candidateOrigin, frameData.perAxisStoreFrame
+            );
+            if (!isInsideCanvas(candidateCell, size)) continue;
+            int candidateEncoded;
+            const int candidateAxis = candidateFaceId >> 1;
+            if (candidateAxis == 0)
+                candidateEncoded = perAxisDistancesX.read(uint2(candidateCell)).x;
+            else if (candidateAxis == 1)
+                candidateEncoded = perAxisDistancesY.read(uint2(candidateCell)).x;
+            else
+                candidateEncoded = perAxisDistancesZ.read(uint2(candidateCell)).x;
+            if (candidateEncoded == 0x7FFFFFFF) continue;
+            const int recoveredFaceId = frameData.visibleFaceIds[decodeSlot(candidateEncoded)] ^
+                decodeFlipPerAxis(candidateEncoded);
+            if (recoveredFaceId != candidateFaceId) continue;
+            const float3 recoveredOrigin = perAxisCellToWorld3DSubCell(
+                candidateCell, candidateEncoded, recoveredFaceId, frameData.perAxisStoreFrame
+            );
+            const float3 originError = recoveredOrigin - candidateOrigin;
+            if (dot(originError, originError) > 0.004f) continue;
+            const float3 separation = perAxisFaceCenter(recoveredOrigin, recoveredFaceId) -
                                       receiverCenter;
             const float distanceSquared = dot(separation, separation);
             if (distanceSquared <= kAOMinDistanceSquared || distanceSquared >= kAORadiusSquared)
@@ -270,18 +256,13 @@ kernel void IR_AO_KERNEL_NAME(
                 dot(separation, float3(faceOutwardNormal6I(faceId))), 0.0f
             );
             const float occluderFacing = max(
-                dot(-separation, float3(faceOutwardNormal6I(candidateFaceId))), 0.0f
+                dot(-separation, float3(faceOutwardNormal6I(recoveredFaceId))), 0.0f
             );
             const float facing = receiverFacing * occluderFacing;
             if (facing <= 0.0f) continue;
             const float rangeWeight = 1.0f - distanceSquared / kAORadiusSquared;
             occlusion += facing / distanceSquared * rangeWeight * rangeWeight;
         }
-    }
-    if (cardinalWorldVoxel) {
-        const float ao = 1.0f - occlusion * 0.25f;
-        canvasAO.write(float4(ao, 0.0f, 0.0f, 0.0f), uint2(pixel));
-        return;
     }
     for (int dir = 0; dir < 4; ++dir) {
         int2 delta;

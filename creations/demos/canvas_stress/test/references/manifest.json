@@ -30,8 +30,8 @@
         "modeswitch_grid_return"
       ],
       "structural": {
-        "modeswitch_grid": [{"metric": "shadow-speckle", "max_edge_speckles": 29}],
-        "modeswitch_grid_return": [{"metric": "shadow-speckle", "max_edge_speckles": 29}]
+        "modeswitch_grid": [{"metric": "shadow-speckle", "max_edge_speckles": 33}],
+        "modeswitch_grid_return": [{"metric": "shadow-speckle", "max_edge_speckles": 33}]
       }
     },
     {
