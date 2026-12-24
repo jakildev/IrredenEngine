@@ -37,7 +37,9 @@
 #include <irreden/world/systems/system_propagate_chunk_membership.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -89,6 +91,7 @@ enum class ListenerChange : std::uint8_t {
     TO_CLASS_ONE,
     TO_CLASS_TWO,
     STATIC,
+    ASLEEP,
     DISABLE_CLASS,
     DESTROY
 };
@@ -100,7 +103,7 @@ struct C_ChangeListenerAfterColliderBuild {
 };
 
 struct World {
-    explicit World(int farCadence = kFarCadence, int workers = 0)
+    explicit World(int farCadence = kFarCadence, int workers = 0, bool registerColliderBuild = true)
         : jobs_{workers == 0 ? nullptr : std::make_unique<IRJob::JobManager>(workers)} {
         detection_ = IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>();
         response_ = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
@@ -153,35 +156,46 @@ struct World {
                     case ListenerChange::STATIC:
                         IREntity::setComponent(trigger.listener_, C_Static{});
                         return;
+                    case ListenerChange::ASLEEP: {
+                        const std::array<EntityId, 1> rested{trigger.listener_};
+                        EXPECT_EQ(IRPrefab::Collision::sleepRested(rested), 0u);
+                        return;
+                    }
                     case ListenerChange::DISABLE_CLASS:
                         IRPrefab::Collision::setClassCollides(kFarClass, false);
                         return;
                     case ListenerChange::DESTROY:
-                        IREntity::destroyEntity(trigger.listener_);
+                        IREntity::getEntityManager().destroyEntity(trigger.listener_);
                         return;
                     }
                 }
             );
-        systems_.registerPipeline(
-            IRTime::Events::UPDATE,
-            {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
-             IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-             IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>(),
-             IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
-             wake,
+        const std::list<IRSystem::SystemId> beforeIndex{
+            IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+            IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+            IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>()
+        };
+        std::list<IRSystem::SystemId> updatePipeline = beforeIndex;
+        if (registerColliderBuild) {
+            updatePipeline.push_back(IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>());
+        }
+        updatePipeline.insert(
+            updatePipeline.end(),
+            {wake,
              changeGravity,
              changeListener,
              detection_,
              response_,
              IRSystem::createSystem<IRSystem::ASSIGN_CADENCE_CLASS>()}
         );
+        systems_.registerPipeline(IRTime::Events::UPDATE, std::move(updatePipeline));
         systems_.registerPipeline(
             IRTime::Events::RENDER,
             {IRSystem::createFrameSystem("CadenceTestRender", []() {})}
         );
         IRSystem::setCadenceClass(kFarClass, static_cast<std::uint32_t>(farCadence));
-        IRSystem::setCadenceClass(2, 8u);
+        IRSystem::setCadenceClass(2, 16u);
         IRPrefab::CadenceClass::setChunkClass(kFarChunk, kFarClass);
     }
 
@@ -1444,33 +1458,140 @@ TEST_P(CollisionCadenceClassTest, ListenerChangesAfterTheIndexBuildKeepOneEventW
         SCOPED_TRACE(static_cast<int>(change));
         World world(kFarCadence, GetParam());
         const bool startsInClassZero = change == ListenerChange::TO_CLASS_ONE;
-        const EntityId listener = startsInClassZero ? makeUnclassedMover(vec3(32.5f, 16.0f, 16.0f))
-                                                    : makeMover(vec3(32.5f, 16.0f, 16.0f));
-        const EntityId other = makeUnclassedMover(vec3(30.0f, 16.0f, 16.0f));
+        const bool becomesStatic = change == ListenerChange::STATIC;
+        const vec3 listenerPosition = vec3(becomesStatic ? 48.0f : 32.5f, 16.0f, 16.0f);
+        const EntityId listener =
+            startsInClassZero ? makeUnclassedMover(listenerPosition) : makeMover(listenerPosition);
+        const EntityId other = becomesStatic ? IREntity::createEntity(
+                                                   C_LocalTransform{vec3(50.5f, 16.0f, 16.0f)},
+                                                   C_ColliderIso3DAABB{vec3(0.5f)},
+                                                   C_CollisionLayer{kLayer, kLayer, true},
+                                                   C_Static{},
+                                                   C_ContactEvent{}
+                                               )
+                                             : makeUnclassedMover(vec3(30.0f, 16.0f, 16.0f));
         const EntityId trigger =
             IREntity::createEntity(C_ChangeListenerAfterColliderBuild{listener, change, false});
         world.tickToFarDue();
         ASSERT_EQ(isFar(listener), !startsInClassZero);
         const float dt = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
-        setVelocity(other, vec3(0.4f / dt, 0.0f, 0.0f));
+        setVelocity(becomesStatic ? listener : other, vec3(0.4f / dt, 0.0f, 0.0f));
         world.tick(3);
         ASSERT_FALSE(eventOf(other).touching_);
         IREntity::getComponent<C_ChangeListenerAfterColliderBuild>(trigger).armed_ = true;
         world.tick();
 
-        EXPECT_TRUE(eventOf(other).entered_);
-        EXPECT_TRUE(eventOf(other).touching_);
-        if (change != ListenerChange::DESTROY) {
+        if (change == ListenerChange::TO_CLASS_TWO) {
+            EXPECT_FALSE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, 2));
+        }
+        if (change == ListenerChange::DESTROY) {
+            EXPECT_FALSE(IREntity::entityExists(listener));
+            EXPECT_TRUE(eventOf(other).entered_);
+            EXPECT_TRUE(eventOf(other).touching_);
+            world.tick();
+            EXPECT_TRUE(eventOf(other).exited_);
+            EXPECT_FALSE(eventOf(other).touching_);
+        } else {
             EXPECT_TRUE(eventOf(listener).entered_);
             EXPECT_TRUE(eventOf(listener).touching_);
+            EXPECT_TRUE(eventOf(other).entered_);
+            EXPECT_TRUE(eventOf(other).touching_);
             world.tick();
             EXPECT_FALSE(eventOf(listener).entered_);
-            EXPECT_TRUE(eventOf(listener).touching_);
+            EXPECT_FALSE(eventOf(other).entered_);
+            EXPECT_EQ(eventOf(listener).exited_, becomesStatic);
+            EXPECT_EQ(eventOf(listener).touching_, !becomesStatic);
+            const bool counterpartExits = becomesStatic || change == ListenerChange::DISABLE_CLASS;
+            EXPECT_EQ(eventOf(other).exited_, counterpartExits);
+            EXPECT_EQ(eventOf(other).touching_, !counterpartExits);
         }
         if (change == ListenerChange::DISABLE_CLASS) {
             IRPrefab::Collision::setClassCollides(kFarClass, true);
         }
     }
+}
+
+TEST_P(CollisionCadenceClassTest, RestingListenerDeclaredStaticAfterTheIndexBuildExitsOnce) {
+    World world(kFarCadence, GetParam());
+    const EntityId floor = makeFloor(vec3(48.0f, 16.0f, 20.0f), true);
+    const EntityId listener = makeBody(vec3(48.0f, 16.0f, 19.0f), 20.0f);
+    const EntityId trigger = IREntity::createEntity(
+        C_ChangeListenerAfterColliderBuild{listener, ListenerChange::STATIC, false}
+    );
+    for (int update = 0;
+         update < 16 && !IREntity::getComponent<C_CollisionResponse>(listener).resting_;
+         ++update) {
+        world.tick();
+    }
+    ASSERT_TRUE(IREntity::getComponent<C_CollisionResponse>(listener).resting_);
+    ASSERT_TRUE(eventOf(listener).touching_);
+    ASSERT_TRUE(eventOf(floor).touching_);
+
+    IREntity::getComponent<C_ChangeListenerAfterColliderBuild>(trigger).armed_ = true;
+    world.tick();
+    EXPECT_TRUE(eventOf(listener).stayed_);
+    EXPECT_TRUE(eventOf(floor).stayed_);
+    world.tick();
+    EXPECT_TRUE(eventOf(listener).exited_);
+    EXPECT_TRUE(eventOf(floor).exited_);
+    EXPECT_FALSE(eventOf(listener).touching_);
+    EXPECT_FALSE(eventOf(floor).touching_);
+}
+
+TEST_P(CollisionCadenceClassTest, RestingListenerFallsAsleepAfterTheIndexBuild) {
+    World world(kFarCadence, GetParam());
+    const EntityId floor = makeFloor(vec3(48.0f, 16.0f, 20.0f), true);
+    const EntityId listener = makeBody(vec3(48.0f, 16.0f, 19.0f), 20.0f);
+    const EntityId trigger = IREntity::createEntity(
+        C_ChangeListenerAfterColliderBuild{listener, ListenerChange::ASLEEP, false}
+    );
+    for (int update = 0; update < 160; ++update) {
+        world.tick();
+        const auto evidence = world.index().sleepEvidence_.find(listener);
+        if (evidence != world.index().sleepEvidence_.end() &&
+            evidence->second.count_ + 1u == IRPrefab::Collision::kCollisionSleepRestTicks) {
+            break;
+        }
+    }
+    auto &index = IREntity::singleton<C_ColliderIndex>();
+    auto evidence = index.sleepEvidence_.find(listener);
+    ASSERT_NE(evidence, index.sleepEvidence_.end());
+    ASSERT_EQ(evidence->second.count_ + 1u, IRPrefab::Collision::kCollisionSleepRestTicks);
+    ASSERT_FALSE(IRPrefab::Collision::isSleeping(listener));
+    ASSERT_TRUE(eventOf(listener).touching_);
+    ASSERT_TRUE(eventOf(floor).touching_);
+
+    evidence->second.count_ = IRPrefab::Collision::kCollisionSleepRestTicks;
+    IREntity::getComponent<C_Acceleration3D>(listener) = C_Acceleration3D{};
+    IREntity::getComponent<C_ChangeListenerAfterColliderBuild>(trigger).armed_ = true;
+    world.tick();
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(listener));
+    EXPECT_TRUE(eventOf(listener).stayed_);
+    EXPECT_TRUE(eventOf(floor).stayed_);
+    world.tick();
+    EXPECT_TRUE(eventOf(listener).stayed_);
+    EXPECT_TRUE(eventOf(floor).stayed_);
+}
+
+TEST_P(CollisionCadenceClassTest, FirstSeenListenerWithoutAnIndexBuildGetsItsEvent) {
+    World world(kFarCadence, GetParam(), false);
+    const EntityId listener = makeUnclassedMover(vec3(16.0f, 16.0f, 16.0f));
+    const EntityId wall = IREntity::createEntity(
+        C_LocalTransform{vec3(17.0f, 16.0f, 16.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kLayer, kLayer, true},
+        C_Static{},
+        C_ContactEvent{}
+    );
+
+    world.tick();
+    EXPECT_TRUE(eventOf(listener).entered_);
+    EXPECT_TRUE(eventOf(listener).touching_);
+    EXPECT_TRUE(eventOf(wall).entered_);
+    EXPECT_TRUE(eventOf(wall).touching_);
+    world.tick();
+    EXPECT_TRUE(eventOf(listener).stayed_);
+    EXPECT_TRUE(eventOf(wall).stayed_);
 }
 
 TEST_P(CollisionCadenceClassTest, HeldPairsStayInPairOrderWhenContactTimeOpposesIt) {
