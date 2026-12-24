@@ -58,6 +58,7 @@
       "Bash(fleet-pr-overlap:*)", "Bash(fleet-pr-closes-lint:*)",
       "Bash(fleet-campaign-status:*)", "Bash(fleet-start-next-task:*)",
       "Bash(fleet-clip:*)",
+      "Bash(fleet-catchup-state:*)",
       "Bash(fleet-jobs:*)",
       "Bash(fleet-luajit:*)",
       "Bash(fleet-scratch:*)",
