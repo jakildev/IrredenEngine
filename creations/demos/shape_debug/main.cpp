@@ -2534,7 +2534,7 @@ void initEntities() {
         return;
     case Scene::AO_CONTACT_PROBE: {
         const EntityId corner = IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f)},
+            C_LocalTransform{vec3(0.49f)},
             C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
         );
         IREntity::getComponent<C_VoxelSetNew>(corner).carve([](vec3 position) {

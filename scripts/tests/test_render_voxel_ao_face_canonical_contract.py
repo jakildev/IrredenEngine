@@ -20,7 +20,8 @@ def assert_shader_contract(source):
         raise AssertionError("AO entity-ID input is missing or has the wrong slot/access/format")
     if grid_declaration not in source:
         raise AssertionError("AO world-occupancy grid is missing or has the wrong buffer slot")
-    if "isCardinalVoxelSurface(" not in source or "cardinalWorldVoxel" not in source:
+    if ("isCardinalVoxelFaceCanonicalSurface(" not in source or
+            "cardinalFaceCanonicalVoxel" not in source):
         raise AssertionError("face-canonical cardinal AO is not provenance-gated")
     if "cardinalVoxelSurfaceCenter(" not in source:
         raise AssertionError("cardinal AO must recover the exact receiver surface")
@@ -29,10 +30,12 @@ def assert_shader_contract(source):
         raise AssertionError("contact candidate faces are not converted to owning voxel cells")
     if source.count("roundHalfUp(ownerCell)") != 2:
         raise AssertionError("grid coverage and occupancy reads must use the owning voxel cell")
-    if source.count("crossAxisContactOcclusion(pos3D, faceId,") != 4:
+    if source.count("crossAxisContactOcclusion(contactPos3D, faceId,") != 4:
         raise AssertionError("face-canonical AO must retain exactly four tangent candidates")
-    if "if (cardinalWorldVoxel)" not in source:
+    if "if (cardinalFaceCanonicalVoxel)" not in source:
         raise AssertionError("marked cardinal pixels do not broadcast the face result")
+    if "(perAxis || cardinalFaceCanonicalVoxel) &&" not in source:
+        raise AssertionError("unmarked pixels must not query world-grid coverage")
     if "contactGridCoversFace" not in source or "crossAxisContactOcclusionFromStore" not in source:
         raise AssertionError("out-of-window receivers must preserve the prior AO lookup")
 
@@ -53,6 +56,20 @@ def assert_system_contract(source):
 def assert_grid_system_contract(source):
     if "Exclude<C_CanvasCamera, C_DetachedCanvas>" not in source:
         raise AssertionError("world occupancy must exclude every private canvas pool")
+
+
+def assert_lattice_contract(common, stage2):
+    for token in (
+        "kEntityIdCardinalVoxelLatticeMaskInHighWord",
+        "decodeEntityIdCardinalVoxelLattice",
+        "isCardinalVoxelFaceCanonicalSurface",
+        "encodeEntityIdCardinalVoxelLattice",
+        "isIntegerLatticeVoxelPosition",
+    ):
+        if token not in common:
+            raise AssertionError(f"missing lattice provenance contract: {token}")
+    if "if (isIntegerLatticeVoxelPosition(voxelPosition.xyz))" not in stage2:
+        raise AssertionError("fractional cardinal voxels must not receive lattice provenance")
 
 
 class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
@@ -77,6 +94,18 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_system_contract(mutant)
 
+    def test_fractional_cardinal_voxels_keep_per_fragment_ao(self):
+        common = (SHADERS / "ir_iso_common.glsl").read_text()
+        stage2 = (SHADERS / "c_voxel_to_trixel_stage_2_body.glsl").read_text()
+        assert_lattice_contract(common, stage2)
+        mutant = stage2.replace(
+            "if (isIntegerLatticeVoxelPosition(voxelPosition.xyz))",
+            "if (true)",
+            1,
+        )
+        with self.assertRaises(AssertionError):
+            assert_lattice_contract(common, mutant)
+
     def test_grid_is_live_without_local_lights_and_ordered_before_ao(self):
         grid = GRID_SYSTEM.read_text()
         assert_grid_system_contract(grid)
@@ -98,6 +127,7 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
         source = SHAPE_DEBUG.read_text()
         self.assertIn("Color{80, 120, 220, 255}", source)
         self.assertIn('"aoContactDetached"', source)
+        self.assertIn("C_LocalTransform{vec3(0.49f)}", source)
         self.assertIn("detached.visible_ = false", source)
         self.assertIn("position.x < 0.0f && position.y < 0.0f", source)
         self.assertIn("position.x > 0.0f && position.y > 0.0f", source)

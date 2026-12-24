@@ -281,10 +281,11 @@ void main() {
     vec3 pos3D = perAxis
         ? perAxisCellToWorld3DSubCell(pixel, encoded, faceId, perAxisStoreFrame)
         : singleCanvasPixelToWorld3D(pixel, rawDepth, cardinalIndex);
-    const bool cardinalWorldVoxel =
-        !perAxis && !spatialSingle && isCardinalVoxelSurface(imageLoad(trixelEntityIds, pixel).xy);
-    if (cardinalWorldVoxel) {
-        pos3D = vec3(roundHalfUp(
+    const bool cardinalFaceCanonicalVoxel = !perAxis && !spatialSingle &&
+        isCardinalVoxelFaceCanonicalSurface(imageLoad(trixelEntityIds, pixel).xy);
+    vec3 contactPos3D = pos3D;
+    if (cardinalFaceCanonicalVoxel) {
+        contactPos3D = vec3(roundHalfUp(
             cardinalVoxelSurfaceCenter(
                 pixel,
                 encoded,
@@ -333,20 +334,21 @@ void main() {
         deltaT2 = pos3DtoPos2DIso(t2View) * scale;
     }
 
-    const bool gridCoversContact = contactGridCoversFace(pos3D, faceId, t1, t2);
+    const bool gridCoversContact = (perAxis || cardinalFaceCanonicalVoxel) &&
+        contactGridCoversFace(contactPos3D, faceId, t1, t2);
     float occlusion = 0.0;
-    if ((perAxis || cardinalWorldVoxel) && gridCoversContact) {
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, t1);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t1);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, t2);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t2);
+    if (gridCoversContact) {
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, t1);
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, -t1);
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, t2);
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, -t2);
     } else if (perAxis) {
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t1, size);
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t1, size);
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t2, size);
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t2, size);
     }
-    if (cardinalWorldVoxel && gridCoversContact) {
+    if (cardinalFaceCanonicalVoxel && gridCoversContact) {
         const float ao = 1.0 - occlusion * 0.25;
         imageStore(canvasAO, pixel, vec4(ao, 0.0, 0.0, 0.0));
         return;
