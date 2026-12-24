@@ -437,7 +437,8 @@ Marker: `last_outcome = "red"`, `last_verified_commit = <last-green oid>`,
 ### 9. Report
 
 After any outcome's labels and marker, take `batches` and `remaining` from
-`fleet-catchup-state show`, then call `done` unless `start` printed `result=done`.
+`fleet-catchup-state show --state <state>`. Unless `start` printed `result=done`,
+then run `fleet-catchup-state done --state <state> --owner <owner>`.
 
 ```
 platform-catchup: <repo> on <host-tag>
