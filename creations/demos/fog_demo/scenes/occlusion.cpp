@@ -28,33 +28,6 @@ using IRMath::vec4;
 
 namespace FogDemo {
 
-namespace {
-
-constexpr float kRevealTreatmentDensity = 0.5f;
-constexpr float kRevealTreatmentTone = 0.5f;
-
-} // namespace
-
-constexpr float kOcclusionRadius = 12.0f;
-constexpr float kOcclusionGroundZ = 4.5f;
-constexpr float kOcclusionEyeHeight = 1.5f;
-constexpr vec2 kOcclusionGroundObserver{-6.0f, 0.0f};
-// Standing on the ridge's drawn top plane (-0.5), so the eye sits the same
-// kOcclusionEyeHeight above it as the ground observer's eye does above the
-// slab (that observer stands half a voxel into its top slab voxel, whose
-// drawn top plane is 4).
-constexpr vec3 kOcclusionRidgeObserver{0.0f, 0.0f, -0.5f};
-constexpr vec3 kOcclusionRidgeCenter{0.0f, 0.0f, 1.0f};
-constexpr IRMath::ivec3 kOcclusionRidgeSize{2, 16, 4};
-constexpr vec3 kOcclusionBlockerCenter{0.5f, 0.5f, 1.5f};
-constexpr vec4 kOcclusionBlockerSize{2.0f, 16.0f, 4.0f, 0.0f};
-constexpr IRMath::ivec3 kOcclusionLongWallSize{2, 30, 4};
-constexpr float kOcclusionTwoSourcesRadius = 10.0f;
-constexpr vec2 kOcclusionSourceA{-6.0f, -6.0f};
-constexpr vec2 kOcclusionSourceB{7.0f, 6.0f};
-constexpr Color kOcclusionRidgeColor{200, 170, 120, 255};
-constexpr Color kOcclusionBlockerColor{200, 120, 220, 255};
-
 const IRVideo::AutoScreenshotShot kOcclusionGroundShots[] = {
     {6.0f, vec2(0, 0), 0.0f, "fog_occlusion_ground"},
 };
@@ -95,25 +68,9 @@ const IRVideo::AutoScreenshotShot kOcclusionHighGroundSoftShots[] = {
 // ceiling must keep the main plateau's band: its column top is revealed.
 // Both discs are soft-edged: a hard disc would tone a ceiling cut inside it
 // with the radial rim cap instead of leaving it the unexplored colour.
-constexpr IRMath::ivec3 kColumnTopPlateauSize{6, 6, 9};
-// The lower XY corner of each plateau's drawn boxes. At yaw 0 the camera sees
-// a plateau's X_NEG and Y_NEG walls, which lie on those two planes.
-constexpr vec2 kColumnTopPlateauMin{-3.0f, -3.0f};
-constexpr vec2 kColumnTopControlMin{-15.0f, 1.0f};
-constexpr float kColumnTopGroundPlaneZ = 4.0f;
-constexpr float kColumnTopTopPlaneZ =
-    kColumnTopGroundPlaneZ - static_cast<float>(kColumnTopPlateauSize.z);
-constexpr float kColumnTopEdge = 1.0f;
-constexpr vec2 kColumnTopTopObserver{0.0f, 0.0f};
-constexpr float kColumnTopTopRadius = 6.0f;
-constexpr vec2 kColumnTopFootObserver{-8.0f, -8.0f};
-constexpr float kColumnTopFootRadius = 20.0f;
-constexpr float kColumnTopFootCeiling = 4.0f;
 // The foot source's ceiling plane: wall matter above it (a smaller Z) is the
 // band.
 constexpr float kColumnTopCeilingPlaneZ = kColumnTopGroundPlaneZ - kColumnTopFootCeiling;
-constexpr Color kColumnTopPlateauColor{225, 180, 95, 255};
-constexpr Color kColumnTopControlColor{120, 200, 215, 255};
 constexpr float kColumnTopShotYaw = 0.35f;
 const IRVideo::AutoScreenshotShot kOcclusionColumnTopShots[] = {
     {8.0f, vec2(0, 0), 0.0f, "fog_occlusion_column_top"},

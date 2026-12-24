@@ -10,6 +10,40 @@
 namespace FogDemo {
 
 constexpr float kFogRimFadeCells = 8.0f;
+constexpr float kOcclusionRadius = 12.0f;
+constexpr float kOcclusionGroundZ = 4.5f;
+constexpr float kOcclusionEyeHeight = 1.5f;
+constexpr IRMath::vec2 kOcclusionGroundObserver{-6.0f, 0.0f};
+// Both observers stand the same eye height above their drawn surface planes.
+constexpr IRMath::vec3 kOcclusionRidgeObserver{0.0f, 0.0f, -0.5f};
+constexpr IRMath::vec3 kOcclusionRidgeCenter{0.0f, 0.0f, 1.0f};
+constexpr IRMath::ivec3 kOcclusionRidgeSize{2, 16, 4};
+constexpr IRMath::vec3 kOcclusionBlockerCenter{0.5f, 0.5f, 1.5f};
+constexpr IRMath::vec4 kOcclusionBlockerSize{2.0f, 16.0f, 4.0f, 0.0f};
+constexpr IRMath::ivec3 kOcclusionLongWallSize{2, 30, 4};
+constexpr float kOcclusionTwoSourcesRadius = 10.0f;
+constexpr IRMath::vec2 kOcclusionSourceA{-6.0f, -6.0f};
+constexpr IRMath::vec2 kOcclusionSourceB{7.0f, 6.0f};
+constexpr IRMath::Color kOcclusionRidgeColor{200, 170, 120, 255};
+constexpr IRMath::Color kOcclusionBlockerColor{200, 120, 220, 255};
+constexpr IRMath::ivec3 kColumnTopPlateauSize{6, 6, 9};
+// At yaw zero, the visible X_NEG and Y_NEG walls lie on these lower corners.
+constexpr IRMath::vec2 kColumnTopPlateauMin{-3.0f, -3.0f};
+constexpr IRMath::vec2 kColumnTopControlMin{-15.0f, 1.0f};
+constexpr float kColumnTopGroundPlaneZ = 4.0f;
+constexpr float kColumnTopTopPlaneZ =
+    kColumnTopGroundPlaneZ - static_cast<float>(kColumnTopPlateauSize.z);
+constexpr float kColumnTopEdge = 1.0f;
+constexpr IRMath::vec2 kColumnTopTopObserver{0.0f, 0.0f};
+constexpr float kColumnTopTopRadius = 6.0f;
+constexpr IRMath::vec2 kColumnTopFootObserver{-8.0f, -8.0f};
+constexpr float kColumnTopFootRadius = 20.0f;
+constexpr float kColumnTopFootCeiling = 4.0f;
+constexpr IRMath::Color kColumnTopPlateauColor{225, 180, 95, 255};
+constexpr IRMath::Color kColumnTopControlColor{120, 200, 215, 255};
+// Retaining at least one voxel per column keeps treated cut heights aligned.
+constexpr float kRevealTreatmentDensity = 0.5f;
+constexpr float kRevealTreatmentTone = 0.5f;
 
 extern const IRVideo::AutoScreenshotShot kOcclusionGroundShots[1];
 extern const IRVideo::AutoScreenshotShot kOcclusionHighGroundShots[1];

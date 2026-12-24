@@ -20,38 +20,6 @@ using IRMath::vec4;
 namespace FogDemo {
 namespace {
 
-constexpr float kOcclusionRadius = 12.0f;
-constexpr float kOcclusionGroundZ = 4.5f;
-constexpr float kOcclusionEyeHeight = 1.5f;
-constexpr vec2 kOcclusionGroundObserver{-6.0f, 0.0f};
-constexpr vec3 kOcclusionRidgeObserver{0.0f, 0.0f, -0.5f};
-constexpr vec3 kOcclusionRidgeCenter{0.0f, 0.0f, 1.0f};
-constexpr IRMath::ivec3 kOcclusionRidgeSize{2, 16, 4};
-constexpr vec3 kOcclusionBlockerCenter{0.5f, 0.5f, 1.5f};
-constexpr vec4 kOcclusionBlockerSize{2.0f, 16.0f, 4.0f, 0.0f};
-constexpr IRMath::ivec3 kOcclusionLongWallSize{2, 30, 4};
-constexpr float kOcclusionTwoSourcesRadius = 10.0f;
-constexpr vec2 kOcclusionSourceA{-6.0f, -6.0f};
-constexpr vec2 kOcclusionSourceB{7.0f, 6.0f};
-constexpr Color kOcclusionRidgeColor{200, 170, 120, 255};
-constexpr Color kOcclusionBlockerColor{200, 120, 220, 255};
-constexpr IRMath::ivec3 kColumnTopPlateauSize{6, 6, 9};
-constexpr vec2 kColumnTopPlateauMin{-3.0f, -3.0f};
-constexpr vec2 kColumnTopControlMin{-15.0f, 1.0f};
-constexpr float kColumnTopGroundPlaneZ = 4.0f;
-constexpr float kColumnTopTopPlaneZ =
-    kColumnTopGroundPlaneZ - static_cast<float>(kColumnTopPlateauSize.z);
-constexpr float kColumnTopEdge = 1.0f;
-constexpr vec2 kColumnTopTopObserver{0.0f, 0.0f};
-constexpr float kColumnTopTopRadius = 6.0f;
-constexpr vec2 kColumnTopFootObserver{-8.0f, -8.0f};
-constexpr float kColumnTopFootRadius = 20.0f;
-constexpr float kColumnTopFootCeiling = 4.0f;
-constexpr Color kColumnTopPlateauColor{225, 180, 95, 255};
-constexpr Color kColumnTopControlColor{120, 200, 215, 255};
-constexpr float kRevealTreatmentDensity = 0.5f;
-constexpr float kRevealTreatmentTone = 0.5f;
-
 int addOcclusionSource(
     State &state,
     vec2 center,

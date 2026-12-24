@@ -1792,11 +1792,6 @@ constexpr float kCeilingVisionEdge = 2.0f;
 constexpr float kCeilingObserverZ = 4.0f;
 constexpr float kCeilingHeight = 5.0f;
 constexpr float kCeilingFade = 4.0f;
-// Each column must keep a voxel of the band's last level for the treated cut
-// heights to match across columns; the dissolve retains a band voxel with
-// probability at least 1 - density, and FOG-SURFACE-PROBE asserts the match.
-constexpr float kRevealTreatmentDensity = 0.5f;
-constexpr float kRevealTreatmentTone = 0.5f;
 constexpr int kCeilingColumnHeight = 16;
 constexpr int kCeilingColumnFootprint = 4;
 // The rim column's far corner stays inside radius - edge, so its reveal is
