@@ -5,19 +5,29 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/time/time_manager.hpp>
 
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/system/components/component_cadence_class.hpp>
+#include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
+#include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_contact_event_lua.hpp>
 #include <irreden/update/components/component_spring_platform.hpp>
 #include <irreden/update/components/component_spring_platform_lua.hpp>
+#include <irreden/update/components/component_velocity_3d.hpp>
+#include <irreden/update/systems/system_acceleration.hpp>
 #include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
+#include <irreden/update/systems/system_collision_response.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
+#include <irreden/update/systems/system_propagate_transform.hpp>
+#include <irreden/update/systems/system_velocity.hpp>
 
 #include <sol/sol.hpp>
 
@@ -94,6 +104,7 @@ class LuaCollisionBindingsTest : public testing::Test {
     }
 
     IRScript::LuaScript m_lua;
+    IRTime::TimeManager m_time_manager;
     IREntity::EntityManager m_entity_manager;
     IRSystem::SystemManager m_system_manager;
 };
@@ -126,6 +137,70 @@ TEST_F(LuaCollisionBindingsTest, SleepWakeSurfaceIsReachableAndIdempotent) {
     ASSERT_TRUE(result.valid());
     IREntity::flushStructuralChanges();
     EXPECT_FALSE(lua.script("return IRCollision.isSleeping(sleep_entity)").get<bool>());
+}
+
+TEST_F(LuaCollisionBindingsTest, LuaEvalWriterExcludesSleepingBodyAndLuaWakeClearsIt) {
+    const EntityId body = IREntity::createEntity(
+        IRComponents::C_LocalTransform{vec3(0.0f, 0.0f, -0.5f)},
+        IRComponents::C_Velocity3D{vec3(0.0f)},
+        IRComponents::C_Acceleration3D{0.0f, 0.0f, 60.0f},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{IRComponents::COLLISION_LAYER_PARTICLE, 0u, true},
+        IRComponents::C_CollisionResponse{0.0f, 0.0f, true, 0.0f}
+    );
+    m_system_manager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+         IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()}
+    );
+    for (std::uint32_t result = 0; result < IRPrefab::Collision::kCollisionSleepRestTicks + 4u &&
+                                   !IRPrefab::Collision::isSleeping(body);
+         ++result) {
+        tick();
+    }
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
+
+    sol::state &lua = m_lua.lua();
+    m_lua.registerTypeFromTraits<IRComponents::C_LocalTransform>();
+    auto systemResult = lua.safe_script(
+        R"lua(
+        return IRSystem.registerSystem({
+            name = 'SleepingPoseWriter',
+            components = { IRComponent.C_LocalTransform },
+            tick = function(arch)
+                for i = 0, arch.length - 1 do
+                    local row = arch.C_LocalTransform:at(i)
+                    row.translation = { x = 20.0, y = 0.0, z = -0.5 }
+                end
+            end,
+        })
+    )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(systemResult.valid()) << sol::error{systemResult}.what();
+    const IRSystem::SystemId poseWriter = systemResult.get<lua_Integer>();
+    const vec3 sleepingTranslation =
+        IREntity::getComponent<IRComponents::C_LocalTransform>(body).translation_;
+    m_system_manager.executeSystem(poseWriter);
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_LocalTransform>(body).translation_,
+        sleepingTranslation
+    );
+
+    lua["sleep_entity"] = body;
+    auto result = lua.safe_script("IRCollision.wake(sleep_entity)");
+    ASSERT_TRUE(result.valid());
+    IREntity::flushStructuralChanges();
+
+    EXPECT_FALSE(lua.script("return IRCollision.isSleeping(sleep_entity)").get<bool>());
+    EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_ColliderMover>(body));
+    m_system_manager.executeSystem(poseWriter);
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_LocalTransform>(body).translation_,
+        vec3(20.0f, 0.0f, -0.5f)
+    );
 }
 
 TEST_F(LuaCollisionBindingsTest, HeldPairDoesNotFabricateLuaEdges) {
