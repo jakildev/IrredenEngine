@@ -20,7 +20,11 @@
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/common/components/component_local_transform_lua.hpp>
+#include <irreden/common/components/component_world_transform_lua.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/system/components/component_static.hpp>
+#include <irreden/update/components/component_velocity_3d_lua.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -44,6 +48,9 @@ class LuaSystemCodegenTest : public testing::Test {
         , m_system_manager{} {
         m_lua.bindLuaDrivenEcs();
         IRScript::CodegenRegistry::registerCodegenComponents(m_lua);
+        m_lua.registerTypeFromTraits<IRComponents::C_LocalTransform>();
+        m_lua.registerTypeFromTraits<IRComponents::C_WorldTransform>();
+        m_lua.registerTypeFromTraits<IRComponents::C_Velocity3D>();
     }
 
     IRScript::LuaScript m_lua;
@@ -239,6 +246,10 @@ TEST_F(LuaSystemCodegenTest, RegistryReturnsAllCodegenSystemIds) {
     EXPECT_NE(ids.CodegenBoundedBreak, ids.CodegenNestedBreak);
     EXPECT_NE(ids.CodegenNestedBreak, ids.CodegenRenderGlue);
     EXPECT_NE(ids.CodegenRenderGlue, ids.CodegenReadsOnly);
+    EXPECT_NE(ids.CodegenReadsOnly, ids.CodegenEngineTransformStep);
+    EXPECT_NE(ids.CodegenEngineTransformStep, ids.CodegenEngineWorldRead);
+    EXPECT_NE(ids.CodegenEngineWorldRead, ids.CodegenEngineVelocityStep);
+    EXPECT_NE(ids.CodegenEngineVelocityStep, ids.CodegenEngineParallelTransformStep);
 }
 
 // ---- `reads` lowers to a const pack entry --------------------------------
@@ -258,6 +269,77 @@ TEST_F(LuaSystemCodegenTest, ReadsComponentIsDeclaredConstAndStillRead) {
     m_system_manager.executeSystem(sys);
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(e).x_, 11.0f);
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysVel>(e).x_, 10.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, EngineTransformFieldIsReadAndWritten) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_LocalTransform;
+
+    const auto entity = IREntity::createEntity(
+        C_LocalTransform{IRMath::vec3{2.0f, 3.0f, 4.0f}},
+        C_CodegenSysPos{5.0f, 0.0f}
+    );
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenEngineTransformStep()
+    );
+
+    const auto &transform = IREntity::getComponent<C_LocalTransform>(entity);
+    EXPECT_FLOAT_EQ(transform.translation_.x, 7.0f);
+    EXPECT_FLOAT_EQ(transform.translation_.y, 3.0f);
+    EXPECT_FLOAT_EQ(transform.translation_.z, 4.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, EngineTransformWriterSkipsStaticResidents) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_LocalTransform;
+    using IRComponents::C_Static;
+
+    const auto entity = IREntity::createEntity(
+        C_LocalTransform{IRMath::vec3{2.0f, 3.0f, 4.0f}},
+        C_CodegenSysPos{5.0f, 0.0f},
+        C_Static{}
+    );
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenEngineTransformStep()
+    );
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_LocalTransform>(entity).translation_.x, 2.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, EngineWorldTransformFieldIsReadOnlyInput) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_WorldTransform;
+
+    const auto entity = IREntity::createEntity(
+        C_CodegenSysPos{},
+        C_WorldTransform{
+            IRMath::vec3{2.0f, 3.0f, 9.0f},
+            IRMath::vec4{0.0f, 0.0f, 0.0f, 1.0f},
+            IRMath::vec3{1.0f, 1.0f, 1.0f}
+        }
+    );
+    const IRSystem::SystemId system =
+        IRScript::CodegenRegistry::createSystem_CodegenEngineWorldRead();
+    const IRSystem::SystemAccess &access = m_system_manager.getSystemAccess(system);
+    EXPECT_TRUE(access.readsType<C_WorldTransform>());
+    EXPECT_FALSE(access.writesType<C_WorldTransform>());
+
+    m_system_manager.executeSystem(system);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(entity).y_, 9.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, EngineVelocityFieldIsReadAndWritten) {
+    using IRComponents::C_Velocity3D;
+
+    const auto entity = IREntity::createEntity(C_Velocity3D{IRMath::vec3{1.0f, 2.0f, 3.0f}});
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenEngineVelocityStep()
+    );
+
+    const auto &velocity = IREntity::getComponent<C_Velocity3D>(entity).velocity_;
+    EXPECT_FLOAT_EQ(velocity.x, 2.0f);
+    EXPECT_FLOAT_EQ(velocity.y, 4.0f);
+    EXPECT_FLOAT_EQ(velocity.z, 6.0f);
 }
 
 // ---- PARALLEL_FOR registers without FATAL and updates every row --------
@@ -282,6 +364,33 @@ TEST_F(LuaSystemCodegenTest, ParallelIncRegistersAndUpdatesEveryRow) {
             static_cast<float>(i) + 1.0f
         );
         EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(entities[i]).y_, 2.0f);
+    }
+}
+
+TEST_F(LuaSystemCodegenTest, ParallelEngineTransformUpdatesEveryRow) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_LocalTransform;
+
+    constexpr int kCount = 256;
+    std::vector<IREntity::EntityId> entities;
+    entities.reserve(kCount);
+    for (int i = 0; i < kCount; ++i) {
+        entities.push_back(
+            IREntity::createEntity(
+                C_LocalTransform{IRMath::vec3{0.0f, static_cast<float>(i), 0.0f}},
+                C_CodegenSysPos{0.0f, 2.0f}
+            )
+        );
+    }
+
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenEngineParallelTransformStep()
+    );
+    for (int i = 0; i < kCount; ++i) {
+        EXPECT_FLOAT_EQ(
+            IREntity::getComponent<C_LocalTransform>(entities[i]).translation_.y,
+            static_cast<float>(i) + 2.0f
+        );
     }
 }
 
@@ -538,6 +647,88 @@ TEST(LuaSystemCodegenLoopError, UnboundedLoopsPointAtTheBoundedFor) {
     const std::string hint = "use a bounded nested `for k = 0, math.min(n, 63) do` with `break`";
     expectRowBodyRejected("while s.n > 3 do\nend", 7, hint);
     expectRowBodyRejected("repeat\nuntil s.n > 3", 7, hint);
+}
+
+void expectEngineComponentRejected(const std::string &source, const std::string &message) {
+    const IRTest::CodegenRunResult result =
+        IRTest::runCodegenSource("engine_component_reject", source);
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(result.output_.find("engine_component_reject.lua:"), std::string::npos)
+        << result.output_;
+    EXPECT_NE(result.output_.find(message), std::string::npos) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
+}
+
+TEST(LuaSystemCodegenEngineComponentError, ReadOnlyComponentMustBeUnderReads) {
+    expectEngineComponentRejected(
+        "IRSystem.registerSystem({ name = 'BadWorldWrite',\n"
+        "  components = { IRComponent.C_WorldTransform }, tick = function(arch)\n"
+        "    for i = 0, arch.length - 1 do\n"
+        "      local p = arch.C_WorldTransform:getField(i, 'translation')\n"
+        "    end\n"
+        "  end })\n",
+        "is read-only and must be listed under `reads`"
+    );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, ReadOnlyFieldCannotBeWritten) {
+    expectEngineComponentRejected(
+        "IRSystem.registerSystem({ name = 'BadWorldFieldWrite', components = {},\n"
+        "  reads = { IRComponent.C_WorldTransform }, tick = function(arch)\n"
+        "    for i = 0, arch.length - 1 do\n"
+        "      arch.C_WorldTransform:setField(i, 'translation', vec3.new(1, 2, 3))\n"
+        "    end\n"
+        "  end })\n",
+        "field `C_WorldTransform.translation` is read-only"
+    );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, ReadsDeclarationCannotBeWritten) {
+    expectEngineComponentRejected(
+        "IRSystem.registerSystem({ name = 'BadDeclaredReadWrite', components = {},\n"
+        "  reads = { IRComponent.C_LocalTransform }, tick = function(arch)\n"
+        "    for i = 0, arch.length - 1 do\n"
+        "      arch.C_LocalTransform:setField(i, 'translation', vec3.new(1, 2, 3))\n"
+        "    end\n"
+        "  end })\n",
+        "declared under `reads` and cannot be written"
+    );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, NonWhitelistedComponentIsRejected) {
+    expectEngineComponentRejected(
+        "IRSystem.registerSystem({ name = 'UnknownEngineComponent',\n"
+        "  components = { 'C_VoxelSetNew' }, tick = function(arch)\n"
+        "    for i = 0, arch.length - 1 do\n"
+        "      local p = arch.C_VoxelSetNew:getField(i, 'translation')\n"
+        "    end\n"
+        "  end })\n",
+        "references component `C_VoxelSetNew`"
+    );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, UnknownEngineFieldIsRejected) {
+    expectEngineComponentRejected(
+        "IRSystem.registerSystem({ name = 'UnknownEngineField',\n"
+        "  components = { IRComponent.C_LocalTransform }, tick = function(arch)\n"
+        "    for i = 0, arch.length - 1 do\n"
+        "      local p = arch.C_LocalTransform:getField(i, 'rotation')\n"
+        "    end\n"
+        "  end })\n",
+        "component `C_LocalTransform` has no field `rotation`"
+    );
+}
+
+TEST(LuaSystemCodegenEngineComponentError, WholeRowAccessIsRejected) {
+    expectEngineComponentRejected(
+        "IRSystem.registerSystem({ name = 'EngineWholeRow',\n"
+        "  components = { IRComponent.C_LocalTransform }, tick = function(arch)\n"
+        "    for i = 0, arch.length - 1 do\n"
+        "      local transform = arch.C_LocalTransform:at(i)\n"
+        "    end\n"
+        "  end })\n",
+        "exposes only `:getField`/`:setField`"
+    );
 }
 
 // ---- Whitelisted side-effecting engine binding as a bare statement ----
