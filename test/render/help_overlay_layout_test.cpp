@@ -180,16 +180,6 @@ TEST(HelpOverlayLayoutTest, AboutBlockMovesTheFirstCommandRowByItsHeight) {
     EXPECT_EQ(movedFirst - baselineFirst, about.second + 1);
 }
 
-TEST(HelpOverlayLayoutTest, TitleRectUsesBodyRowSpacing) {
-    constexpr int kTitleLine = 2;
-    constexpr int kBodyLineHeight = 12;
-
-    EXPECT_EQ(
-        IRPrefab::HelpOverlay::bodyRowOffset(kTitleLine, kBodyLineHeight),
-        kTitleLine * kBodyLineHeight
-    );
-}
-
 TEST(HelpOverlayLayoutTest, CodeSectionAlignsNotesAfterTheLongestPath) {
     const std::array sources{
         IRAsset::CreationSource{"main.cpp", "entry point"},

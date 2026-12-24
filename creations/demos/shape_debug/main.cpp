@@ -3769,6 +3769,23 @@ bool panelInsideCanvasPredicate(const void *context, std::string &actual) {
 
 constexpr PanelProbe kHelpPanelProbe{&IRPrefab::HelpOverlay::panelRect};
 
+bool helpOverlayTitleRowSpacingPredicate(const void *, std::string &actual) {
+    const int about =
+        IRPrefab::HelpOverlay::sectionLineRange(IRPrefab::HelpOverlay::Section::ABOUT).first;
+    const int command = IRPrefab::HelpOverlay::firstCommandLine();
+    const IRPrefab::HelpOverlay::GuiRect aboutHeading = IRPrefab::HelpOverlay::textLineRect(about);
+    const IRPrefab::HelpOverlay::GuiRect title = IRPrefab::HelpOverlay::textLineRect(about + 2);
+    const IRPrefab::HelpOverlay::GuiRect commandHeading =
+        IRPrefab::HelpOverlay::textLineRect(command);
+    const IRPrefab::HelpOverlay::GuiRect firstCommand =
+        IRPrefab::HelpOverlay::textLineRect(command + 1);
+    const int titleOffset = title.pos_.y - aboutHeading.pos_.y;
+    const int bodyRowHeight = firstCommand.pos_.y - commandHeading.pos_.y;
+    actual = fmt::format("title-offset={} body-row-height={}", titleOffset, bodyRowHeight);
+    return aboutHeading.size_.x > 0 && title.size_.x > 0 && commandHeading.size_.x > 0 &&
+           firstCommand.size_.x > 0 && titleOffset == 2 * bodyRowHeight;
+}
+
 // The screen half: the first command row's glyph box maps inside the screen
 // target, and text-colored pixels are actually there. An overlay composited at
 // the wrong scale or offset keeps every other assertion in this shot green —
@@ -3870,6 +3887,9 @@ const IRPrefab::GuiTest::Assertion kHelpOpenAssertions[] = {
     ),
     IRPrefab::GuiTest::predicate(
         &panelInsideCanvasPredicate, &kHelpPanelProbe, "overlay_bounds_inside_canvas"
+    ),
+    IRPrefab::GuiTest::predicate(
+        &helpOverlayTitleRowSpacingPredicate, nullptr, "title_uses_body_row_spacing"
     ),
     IRPrefab::GuiTest::predicate(
         &helpOverlayFirstRowOnFramePredicate, nullptr, "first_command_row_on_frame"
