@@ -108,6 +108,7 @@ CANONICAL = [
     "epic-steward",
     "design-answerer",
     "feedback-review",
+    "platform-catchup",
     "queue-manager",
     "queue-manager-ingest",
 ]

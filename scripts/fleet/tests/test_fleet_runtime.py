@@ -60,6 +60,12 @@ class Routing(unittest.TestCase):
              ("claude", "fable", "fable", "xhigh")),
             ({"FLEET_WORKER_RUNTIME": "codex"}, "design-answerer", "fable", "fable",
              "xhigh", "open", ("codex", "fable", "gpt-6-astra", "xhigh")),
+            ({}, "platform-catchup", "opus", "opus", "high", "open",
+             ("claude", "opus", "opus", "high")),
+            ({}, "platform-catchup", "opus", "opus", "high", "closed",
+             ("claude", "opus", "opus", "high")),
+            ({"FLEET_WORKER_RUNTIME": "codex"}, "platform-catchup", "opus", "opus",
+             "high", "closed", ("claude", "opus", "opus", "high")),
         )
         for overrides, role, cls, model, effort, gate, expected in cases:
             with self.subTest(role=role, gate=gate, overrides=overrides):
@@ -71,6 +77,9 @@ class Routing(unittest.TestCase):
             runtime.route_role("epic-steward", "opus", "opus", "xhigh", "closed",
                                {"FLEET_RUNTIMES": "codex",
                                 "FLEET_WORKER_RUNTIME": "claude"})
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            runtime.route_role("platform-catchup", "opus", "opus", "high", "open",
+                               {"FLEET_RUNTIMES": "codex"})
         with self.assertRaisesRegex(ValueError, "target-less"):
             runtime.route_role("worker", "sonnet", "sonnet", "high", "closed", self.env)
         with self.assertRaisesRegex(ValueError, "class"):

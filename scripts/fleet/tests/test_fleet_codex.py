@@ -79,7 +79,7 @@ class Transport(unittest.TestCase):
             with self.subTest(role=role):
                 role_path = codex.ROOT / ".claude" / "commands" / f"role-{role}.md"
                 if not role_path.is_file():
-                    self.assertEqual(role, "feedback-review")
+                    self.assertIn(role, ("feedback-review", "platform-catchup"))
                     with self.assertRaisesRegex(ValueError, "missing role instructions"):
                         codex.prompt(role, "live", "")
                     continue
@@ -225,6 +225,7 @@ class Transport(unittest.TestCase):
                                    model="gpt-5.6-sol", effort="high", mode="live",
                                    resume="", interactive=False, print_launch=False)
             stderr = io.StringIO()
+            target = "" if role in codex.BATCH_ROLES else "task:engine:901"
 
             def launch(*_args, **_kwargs):
                 return Mock(stdout=iter(['{"type":"turn.completed"}\n']),
@@ -240,7 +241,7 @@ class Transport(unittest.TestCase):
                     patch.object(codex.subprocess, "Popen", side_effect=launch) as popen, \
                     patch.object(codex.sys, "stderr", stderr), \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
-                                                  "FLEET_DISPATCH_TARGET": "task:engine:901"},
+                                                  "FLEET_DISPATCH_TARGET": target},
                                clear=True):
                 rc = codex.run(args)
             cooldown = root / "state/runtime-cooldown/codex.json"

@@ -88,6 +88,7 @@ OUT_OF_TREE_SUBJECTS=(
     'docs/agents/CLAUDE-BASELINE.md'
     '.claude/rules/**'
     '.claude/skills/simplify/**'
+    '.claude/skills/platform-catchup/SKILL.md'
     '.claude/skills/commit-and-push/procedures/pr-body.md'
     '.claude/skills/commit-and-push/procedures/stackable-on.md'
     '.claude/skills/commit-and-push/procedures/native-stack-link.md'

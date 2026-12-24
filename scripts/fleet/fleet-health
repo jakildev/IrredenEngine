@@ -101,6 +101,7 @@ TARGET_RE = re.compile(r"target=(\S+?)(?:[,\]\s]|$)")
 # Stamped on a launch the dispatcher's elastic cap let through past the
 # role's cap; the value is the cap it exceeded.
 OVER_CAP_RE = re.compile(r"over-cap=(\d+)")
+ROLE_COLUMN_WIDTH = len("platform-catchup")
 
 WINDOW_UNITS = {"m": 60, "h": 3600, "d": 86400}
 
@@ -892,8 +893,10 @@ def render_text(report):
         o.append("  (none in window)")
     for role, s in sorted(roles.items()):
         rt = " ".join(f"{k}={v}" for k, v in sorted(s["runtimes"].items()))
-        line = (f"  {role:16s} launched={s['dispatches']:3d} productive={s['productive']:3d} "
-                f"no-op={s['no_op']:3d}")
+        line = (
+            f"  {role:{ROLE_COLUMN_WIDTH}s} launched={s['dispatches']:3d} "
+            f"productive={s['productive']:3d} no-op={s['no_op']:3d}"
+        )
         if s["unknown"]:
             line += f" unknown={s['unknown']}"
         if s["running"]:
