@@ -85,6 +85,22 @@ git -C "$AUTH" commit -q -m child-noboundary
 git -C "$AUTH" push -q origin child-noboundary
 
 git -C "$AUTH" checkout -q master
+git -C "$AUTH" checkout -q -B parent master
+printf 'parent\n' > "$AUTH/parent.txt"
+printf 'parent\n' > "$AUTH/conflict.txt"
+git -C "$AUTH" add parent.txt conflict.txt
+git -C "$AUTH" commit -q -m parent-rewritten
+PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
+git -C "$AUTH" push -q --force origin parent
+for branch in child-open child-stack child-both; do
+    git -C "$AUTH" checkout -q -B "$branch" parent
+    printf '%s\n' "$branch" > "$AUTH/$branch.txt"
+    git -C "$AUTH" add "$branch.txt"
+    git -C "$AUTH" commit -q -m "$branch"
+    git -C "$AUTH" push -q --force origin "$branch"
+done
+
+git -C "$AUTH" checkout -q master
 git -C "$AUTH" merge -q --squash parent
 git -C "$AUTH" commit -q -m "squash parent"
 PARENT_MERGE=$(git -C "$AUTH" rev-parse HEAD)

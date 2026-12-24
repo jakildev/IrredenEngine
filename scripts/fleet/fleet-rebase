@@ -728,6 +728,36 @@ park_orphaned_base() {
     return 2
 }
 
+derive_net_child_patch() {
+    local wt="$1" parent="$2" head="$3"
+    local marked line marker commit first_child="" child_started=0
+
+    marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
+        --cherry-mark "$parent...$head" 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        marker=${line:0:1}
+        commit=${line:1}
+        case "$marker" in
+            '=')
+                (( child_started == 0 )) || return 1
+                ;;
+            '+')
+                if (( child_started == 0 )); then
+                    first_child="$commit"
+                    child_started=1
+                fi
+                ;;
+            *) return 1 ;;
+        esac
+    done <<< "$marked"
+    [[ -n "$first_child" ]] || return 2
+
+    NET_CHILD_BOUNDARY=$(git -C "$wt" rev-parse "${first_child}^" 2>/dev/null) || return 1
+    NET_CHILD_FILES=$(git -C "$wt" diff --name-only \
+        "$NET_CHILD_BOUNDARY..$head" | sort) || return 1
+}
+
 attempt_orphaned_base() {
     local repo_key="$1" repo_slug="$2" wt="$3" pr="$4" head="$5" base="$6"
     local head_sha="$7" parent_number="$8" parent_head_sha="$9" parent_merge_sha="${10}"
@@ -752,16 +782,17 @@ attempt_orphaned_base() {
         return $?
     fi
 
-    local boundary="$parent_head_sha" fork_point=""
-    if ! git -C "$wt" merge-base --is-ancestor "$parent_head_sha" "$head_sha" 2>/dev/null; then
-        fork_point=$(git -C "$wt" merge-base "$head_sha" "$parent_head_sha" 2>/dev/null || true)
-        if [[ -z "$fork_point" ]] || git -C "$wt" merge-base --is-ancestor \
-                "$fork_point" origin/master 2>/dev/null; then
-            park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-                "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
-            return $?
-        fi
-        boundary="$fork_point"
+    local NET_CHILD_BOUNDARY="" NET_CHILD_FILES=""
+    if ! derive_net_child_patch "$wt" "$parent_head_sha" "$head_sha"; then
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+            "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe child boundary. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
+        return $?
+    fi
+    if git -C "$wt" merge-base --is-ancestor \
+            "$NET_CHILD_BOUNDARY" origin/master 2>/dev/null; then
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+            "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
+        return $?
     fi
 
     if (( DRY_RUN )); then
@@ -770,9 +801,9 @@ attempt_orphaned_base() {
     fi
 
     local pre_files post_files
-    pre_files=$(git -C "$wt" diff --name-only "$boundary..$head_sha" | sort)
+    pre_files="$NET_CHILD_FILES"
     git -C "$wt" checkout --detach "$head_sha" >/dev/null 2>&1 || return 3
-    if ! git -C "$wt" rebase --onto origin/master "$boundary" >/dev/null 2>&1; then
+    if ! git -C "$wt" rebase --onto origin/master "$NET_CHILD_BOUNDARY" >/dev/null 2>&1; then
         git -C "$wt" rebase --abort >/dev/null 2>&1 || true
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}; the child conflicts while replaying onto master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
@@ -1096,7 +1127,16 @@ attempt_pr() {
     # compiled inputs but cannot protect documentation-only content. The
     # merge-range precondition excludes the second.
     local pre_files post_files dropped=""
-    pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
+    if [[ "$target" == "master" ]]; then
+        pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
+    else
+        local NET_CHILD_BOUNDARY="" NET_CHILD_FILES=""
+        if ! derive_net_child_patch "$wt" "origin/$target" "$head_sha"; then
+            log "$repo_key#$pr: cannot establish a patch-equivalent parent prefix; leaving for LLM"
+            return 1
+        fi
+        pre_files="$NET_CHILD_FILES"
+    fi
 
     if ! git -C "$wt" rebase "origin/$target" >/dev/null 2>&1; then
         if ! dropped=$(take_retired_path_deletions "$wt" "$target"); then
@@ -1110,8 +1150,12 @@ attempt_pr() {
     # A PR whose every commit edited only retired paths rebases to nothing.
     # Force-pushing an empty branch would hollow out the PR under the human;
     # it is theirs to close, and no LLM rebase could do better.
-    if [[ -n "$dropped" ]] && git -C "$wt" merge-base --is-ancestor HEAD "origin/$target" 2>/dev/null; then
-        log "$repo_key#$pr: every commit touched only retired paths; nothing left to push — close or re-scope the PR"
+    if git -C "$wt" merge-base --is-ancestor HEAD "origin/$target" 2>/dev/null; then
+        if [[ -n "$dropped" ]]; then
+            log "$repo_key#$pr: every commit touched only retired paths; nothing left to push — close or re-scope the PR"
+        else
+            log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
+        fi
         return 2
     fi
 
