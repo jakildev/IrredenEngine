@@ -11,24 +11,35 @@ PATH_BOUNDARY = (
     r"(?:(?<=-I)|(?<=-L)|(?<=file://)|(?<=\\n)|"
     r"(?<![A-Za-z0-9_$/<>]))"
 )
-ACCOUNT_WITH_SEPARATOR = r"(?P<account><[^>\r\n]+>|[A-Za-z0-9_][^/\\\r\n\"'<>]*?)"
-BARE_ACCOUNT = r"(?P<account><[^>\r\n]+>|[A-Za-z0-9_.-]+)"
+PLACEHOLDER_ACCOUNT = r"<[^>\r\n]+>"
+SIMPLE_ACCOUNT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+SPACE_ACCOUNT = SIMPLE_ACCOUNT + r"(?: [A-Za-z0-9_.-]+)?"
+NATIVE_ACCOUNT = rf"(?P<account>{PLACEHOLDER_ACCOUNT}|{SIMPLE_ACCOUNT})"
+WINDOWS_ACCOUNT = rf"(?P<account>{PLACEHOLDER_ACCOUNT}|{SPACE_ACCOUNT})"
 BARE_END = r"(?P<sep>)(?=$|[\s\"'<>),;\]}])"
-POSIX_HOME_PREFIXES = (r"/Users/", r"/home/", r"(?i:/mnt/[a-z]/Users/)",
-                       r"(?i:/[a-z]/Users/)")
+NATIVE_HOME_PREFIXES = (r"/Users/", r"/home/")
+WINDOWS_POSIX_HOME_PREFIXES = (r"(?i:/mnt/[a-z]/Users/)",
+                               r"(?i:/[a-z]/Users/)")
 WINDOWS_HOME_PREFIX = r"(?i:[a-z]:[\\/]+Users[\\/]+)"
 HOME_PATTERNS = tuple(
     re.compile(PATH_BOUNDARY + rf"(?P<prefix>{prefix})" +
-               ACCOUNT_WITH_SEPARATOR + r"(?P<sep>/)")
-    for prefix in POSIX_HOME_PREFIXES
+               NATIVE_ACCOUNT + r"(?P<sep>/)")
+    for prefix in NATIVE_HOME_PREFIXES
 ) + tuple(
-    re.compile(PATH_BOUNDARY + rf"(?P<prefix>{prefix})" + BARE_ACCOUNT + BARE_END)
-    for prefix in POSIX_HOME_PREFIXES
+    re.compile(PATH_BOUNDARY + rf"(?P<prefix>{prefix})" + NATIVE_ACCOUNT + BARE_END)
+    for prefix in NATIVE_HOME_PREFIXES
+) + tuple(
+    re.compile(PATH_BOUNDARY + rf"(?P<prefix>{prefix})" +
+               WINDOWS_ACCOUNT + r"(?P<sep>/)")
+    for prefix in WINDOWS_POSIX_HOME_PREFIXES
+) + tuple(
+    re.compile(PATH_BOUNDARY + rf"(?P<prefix>{prefix})" + WINDOWS_ACCOUNT + BARE_END)
+    for prefix in WINDOWS_POSIX_HOME_PREFIXES
 ) + (
     re.compile(PATH_BOUNDARY + rf"(?P<prefix>{WINDOWS_HOME_PREFIX})" +
-               ACCOUNT_WITH_SEPARATOR + r"(?P<sep>[\\/]+)"),
+               WINDOWS_ACCOUNT + r"(?P<sep>[\\/]+)"),
     re.compile(PATH_BOUNDARY + rf"(?P<prefix>{WINDOWS_HOME_PREFIX})" +
-               BARE_ACCOUNT + BARE_END),
+               WINDOWS_ACCOUNT + BARE_END),
 )
 ENCODED_ACCOUNT_PATTERNS = (
     re.compile(r"(?P<encoded_prefix>-Users-)(?P<account>[A-Za-z0-9_.-]+?)"

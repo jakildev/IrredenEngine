@@ -1,7 +1,7 @@
 {
   "algorithm": "sha256",
   "files": {
-    "README.md": "5f45167eaf824167983196aa81d86dbb61b9b356353f72f974ee7b0d4ec94d2f",
+    "README.md": "7d9e1a217470a48c21e006d26953a01f6597ef4a8596e57242daf32b562fa93e",
     "artifacts/forced-fallback/CMakeCache.txt.gz": "3acc463b7b62387530989ae43b106d3b8ed864049c2dc0337ccb7e712315a3cd",
     "artifacts/forced-fallback/artifact.json": "9bd8efa60e4264fa48ef605c16e66d9c19403e44200198457e0035ad609af727",
     "artifacts/forced-fallback/overlay-provenance.json": "6e47554f036e30502f6c7a37d4b25045435b9c4704ce4cfd1db8ea0b2b63fc98",
@@ -31,7 +31,7 @@
     "artifacts/guarded-depth/source/engine/render/src/shaders/v_source_face_scatter_early.glsl": "1c79916c2e8a549af88047415afb5d1c09f8560a87e4ba128349f28374743f25",
     "artifacts/guarded-depth/source/engine.patch": "b3a3a4ef33be60133cbf225ccdb14a3471d1f861fd9f9c25e20ab3f0e3e143fd",
     "artifacts/guarded-depth/source/manifest.json": "7a95ee033220b38a2386b2c4c5721fa4fec1818213b63f343f3c8fe097042a78",
-    "captures.json": "e4ce9f61e6fe04d7d7976cd65a8727de4e4434a240c6fcd3f611e2996efbdfa7",
+    "captures.json": "cde8647d0f5e18187a74d53fae43d9d70588b1322fabfe85f4195a3ab0d00f6a",
     "floor-intersect-yaw0/forced-fallback/config.lua": "37d7f56d734d664e4bc1e6960f87ecd4a0e11a7e50b8f707c19904e2d5d39269",
     "floor-intersect-yaw0/forced-fallback/depth-samples.json": "67305b932d339e22d45aa8bc8848cce1ab9fe84c2621543bfc067bb8c6a2af8d",
     "floor-intersect-yaw0/forced-fallback/depth-samples.log.gz": "1aec8c91909fcf61a5b1bd1cb493fa6db547501ba557fa98bfa66ec2063decf9",
@@ -73,7 +73,7 @@
     "images/cfb7faa0663e593208e190c0780ae85dc783b1aff534eadffef5d1b36e1528a5.png": "cfb7faa0663e593208e190c0780ae85dc783b1aff534eadffef5d1b36e1528a5",
     "images/d0d7168ecd28d0db6b72a8c60df62f953862c5f0bc227690f335518ca7ddd388.png": "d0d7168ecd28d0db6b72a8c60df62f953862c5f0bc227690f335518ca7ddd388",
     "images/e5df37bea00a116fc40e0e265f4b008e197b910301280f32972d0bf3fd341089.png": "e5df37bea00a116fc40e0e265f4b008e197b910301280f32972d0bf3fd341089",
-    "manifest.json": "5ed7a93c935045d040698cc0dc71e1cc63937844542c66dd262059bd23235291",
+    "manifest.json": "52e28e32369c18bcddee3ab21a6b2a35723b5c80086d106a280d50298fe0ffb9",
     "shadow-depth-rounding-controls.py": "4decf5fcb47b12393002bd20cca49c9e7d8c08c121b82dff8ec61f1670494f48",
     "source-side-intersect-yaw0/forced-fallback/config.lua": "bf069f88d46d3020c19f572619d74e8a4767a733f2d36ae3d95e26cd7a1b756d",
     "source-side-intersect-yaw0/forced-fallback/depth-samples.json": "67305b932d339e22d45aa8bc8848cce1ab9fe84c2621543bfc067bb8c6a2af8d",

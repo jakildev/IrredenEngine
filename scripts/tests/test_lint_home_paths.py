@@ -75,6 +75,21 @@ class PortablePathsTest(unittest.TestCase):
             "/tmp/irreden-<account>/locks/cpu",
         )))
 
+    def test_bare_home_does_not_consume_following_text(self):
+        text = "\n".join((
+            "HOME=/Users/sampleuser PATH=/usr/bin:/bin",
+            "cd /home/sampleuser && ./build/demo",
+            "root is /home/sampleuser, logs in var/log/x",
+            "HOME=/home/runner PATH=/usr/bin",
+        ))
+        self.assertEqual(neutralize_text(text), "\n".join((
+            "HOME=<home> PATH=/usr/bin:/bin",
+            "cd <home> && ./build/demo",
+            "root is <home>, logs in var/log/x",
+            "HOME=/home/runner PATH=/usr/bin",
+        )))
+        self.assertEqual(scan_text("HOME=/home/runner PATH=/usr/bin"), [])
+
     def test_nested_values_are_commit_ready_without_mutating_input(self):
         value = {"source": "/home/sampleuser/src/IrredenEngine/build",
                  "argv": ["--out", "/home/sampleuser/output"]}
