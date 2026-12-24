@@ -28,6 +28,21 @@ enum class Session {
     MULTI_ROOT,
 };
 
+/// The `--gui-session` spellings, in `Session` order.
+constexpr const char *kSessionNames[] = {
+    "none",
+    "catalog_tree",
+    "details_build",
+    "details_package",
+    "run_hand_off",
+    "settings_roundtrip",
+    "asset_preview",
+    "thumbnail_chain",
+    "dockspace_roundtrip",
+    "update_status",
+    "multi_root"
+};
+
 // Steps name the control they click; the scripts mark each one as they build
 // it, and session_targets.hpp finds its live position.
 

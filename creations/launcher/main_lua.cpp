@@ -56,7 +56,6 @@
 //     root-qualified presets and roots survive a save and revert,
 //     and once the worktree is deleted its stale selection launches nothing.
 
-#include "format_time.hpp"
 #include "session_shots.hpp"
 #include "session_targets.hpp"
 
@@ -144,37 +143,10 @@ int g_updateStatusShot = 0;
 std::unordered_map<std::string, std::string> g_reports;
 
 Session parseSession(const std::string &name) {
-    if (name == "catalog_tree") {
-        return Session::CATALOG_TREE;
-    }
-    if (name == "details_build") {
-        return Session::DETAILS_BUILD;
-    }
-    if (name == "details_package") {
-        return Session::DETAILS_PACKAGE;
-    }
-    if (name == "run_hand_off") {
-        return Session::RUN_HAND_OFF;
-    }
-    if (name == "settings_roundtrip") {
-        return Session::SETTINGS_ROUNDTRIP;
-    }
-    if (name == "asset_preview") {
-        return Session::ASSET_PREVIEW;
-    }
-    if (name == "thumbnail_chain") {
-        return Session::THUMBNAIL_CHAIN;
-    }
-    if (name == "dockspace_roundtrip") {
-        return Session::DOCKSPACE_ROUNDTRIP;
-    }
-    if (name == "update_status") {
-        return Session::UPDATE_STATUS;
-    }
-    if (name == "multi_root") {
-        return Session::MULTI_ROOT;
-    }
-    return Session::NONE;
+    const auto *found = std::find(std::begin(kSessionNames), std::end(kSessionNames), name);
+    return found == std::end(kSessionNames)
+               ? Session::NONE
+               : static_cast<Session>(found - std::begin(kSessionNames));
 }
 
 void setEnvVar(const char *name, const char *value) {
@@ -312,6 +284,25 @@ std::optional<std::string> readSupervisorStatus(const std::filesystem::path &roo
     }
     const auto file = IRUtility::resolveContainedPath(root, path);
     return file ? IRUtility::readFile(*file) : std::nullopt;
+}
+
+std::string formatTime(double seconds) {
+    if (!(seconds > 0.0)) {
+        return "?";
+    }
+    using namespace std::chrono;
+    const sys_seconds point{std::chrono::seconds{static_cast<long long>(seconds)}};
+    const sys_days day = floor<days>(point);
+    const year_month_day date{day};
+    const hh_mm_ss time{point - day};
+    return fmt::format(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        static_cast<int>(date.year()),
+        static_cast<unsigned>(date.month()),
+        static_cast<unsigned>(date.day()),
+        time.hours().count(),
+        time.minutes().count()
+    );
 }
 
 // The run directory relative to the tool root, or nothing when it lies
@@ -829,17 +820,7 @@ int main(int argc, char **argv) {
     IREngine::args().enumValue(
         "--gui-session",
         "Scripted GUI session for gui-verify",
-        {"none",
-         "catalog_tree",
-         "details_build",
-         "details_package",
-         "run_hand_off",
-         "settings_roundtrip",
-         "asset_preview",
-         "thumbnail_chain",
-         "dockspace_roundtrip",
-         "update_status",
-         "multi_root"},
+        IRLauncher::kSessionNames,
         "none"
     );
     IREngine::args().flag(
