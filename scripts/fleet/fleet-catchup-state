@@ -273,31 +273,33 @@ def report_start(result, path, state):
 
 
 def select_run(args, now):
-    """(expired, live) for start: the unfinished runs at another commit that
-    went 72 hours without an update, and the one unfinished run, or None."""
-    expired, live, future = [], [], []
-    for path, state in run_records(args.repo, args.host_tag):
-        if state["phase"] in FINISHED:
-            continue
-        try:
-            age = age_of(path, state, now)
-        except BadState as exc:
-            future.append(str(exc))
-            continue
-        stale = state["master"] != args.master and age > ABANDON_AFTER
-        (expired if stale else live).append((path, state))
-    if future:
-        fail_closed(future)
-    if len(live) > 1:
-        fail_closed([f"{path}: unfinished, owner {state['owner']}" for path, state in live])
-    return expired, live[0] if live else None
+    """(live, expired) for start: the one unfinished run is on one side, None on
+    the other. Expired is a run at another commit that went 72 hours without an
+    update. Two unfinished runs fail closed at any age."""
+    unfinished = [(path, state) for path, state in run_records(args.repo, args.host_tag)
+                  if state["phase"] not in FINISHED]
+    if not unfinished:
+        return None, None
+    if len(unfinished) > 1:
+        fail_closed([f"{path}: unfinished, owner {state['owner']}, "
+                     f"last updated {state['updated_at']}" for path, state in unfinished])
+    path, state = unfinished[0]
+    try:
+        age = age_of(path, state, now)
+    except BadState as exc:
+        fail_closed([str(exc)])
+    if state["master"] != args.master and age > ABANDON_AFTER:
+        return None, (path, state)
+    return (path, state), None
 
 
 def abandon(expired, now):
-    for path, state in expired:
-        write_state(path, {**state, "phase": "abandoned", "updated_at": now.isoformat()})
-        print(f"fleet-catchup-state: abandoned {path}, last updated {state['updated_at']}",
-              file=sys.stderr)
+    if expired is None:
+        return
+    path, state = expired
+    write_state(path, {**state, "phase": "abandoned", "updated_at": now.isoformat()})
+    print(f"fleet-catchup-state: abandoned {path}, last updated {state['updated_at']}",
+          file=sys.stderr)
 
 
 def cmd_start(args):
@@ -309,14 +311,13 @@ def cmd_start(args):
         raise BadState("--item takes distinct <target> or parity:<target> names")
     with run_lock():
         now = now_from(args)
-        expired, live = select_run(args, now)
+        live, expired = select_run(args, now)
         if live:
             path, state = live
             mine = state["owner"] == args.owner
             if not mine and age_of(path, state, now) < LEASE:
                 raise Refused(f"{state['owner']} is running {path}, "
                               f"last updated {state['updated_at']}")
-            abandon(expired, now)
             state.update(owner=args.owner, updated_at=now.isoformat())
             write_state(path, state)
             return report_start("resumed" if mine else "took-over", path, state)

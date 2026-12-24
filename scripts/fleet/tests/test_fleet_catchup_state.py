@@ -160,6 +160,18 @@ class Start(Case):
         self.assertEqual([self.path(OLD).read_bytes(), self.path(NEW).read_bytes()], files)
         self.assertEqual(len(list(self.runs.glob("*.json"))), 2)
 
+    def test_two_unfinished_runs_fail_closed_at_any_age(self):
+        stale = at(hours=-73)
+        for first, second, master in ((stale, stale, "c" * 40), (stale, at(), "c" * 40),
+                                      (stale, at(), NEW), (stale, stale, NEW)):
+            with self.subTest(first=first, second=second, master=master):
+                files = [self.plant(OLD, updated_at=first), self.plant(NEW, updated_at=second)]
+                error = self.start(master=master, code=2)
+                self.assertIn(self.path(OLD).name, error)
+                self.assertIn(self.path(NEW).name, error)
+                self.assertEqual([self.path(OLD).read_bytes(), self.path(NEW).read_bytes()], files)
+                self.assertEqual(len(list(self.runs.glob("*.json"))), 2)
+
     def test_an_untrustworthy_record_fails_closed_naming_the_file(self):
         for changes in (
                 {"updated_at": at(minutes=5)}, {"updated_at": "2026-01-05T12:00:00"},

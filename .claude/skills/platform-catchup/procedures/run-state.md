@@ -116,9 +116,9 @@ may be older than the fetched one, and pass `state` to every later call.
   with the run's own `master` at least every 10 minutes until it returns. If
   the renewal exits 1, another owner has the run: launch nothing more.
 - **Exit 2 names each file it cannot trust:** a malformed record, one dated in
-  the future, or two unfinished runs. Read them, then move the bad file, or
-  the one of the two to drop, out of `runs/` and start again. Until then no run
-  of that repo starts on this host.
+  the future, or two unfinished runs of any age. Read them, then move the bad
+  file, or the one of the two to drop, out of `runs/` and start again. Until
+  then no run of that repo starts on this host.
 
 A resumed batch asserts `git rev-parse HEAD` equals `master` before it
 launches anything.
