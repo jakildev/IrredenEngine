@@ -123,14 +123,6 @@ IRComponent.C_ContactEvent.componentId = nil
 ---@type string
 IRComponent.C_ContactEvent.typeName = nil
 
-IRComponent.C_ControllableUnit = {}
-
----@type integer
-IRComponent.C_ControllableUnit.componentId = nil
-
----@type string
-IRComponent.C_ControllableUnit.typeName = nil
-
 IRComponent.C_EntityCanvas = {}
 
 ---@type integer
@@ -306,14 +298,6 @@ IRComponent.C_RotationTarget.componentId = nil
 
 ---@type string
 IRComponent.C_RotationTarget.typeName = nil
-
-IRComponent.C_Selected = {}
-
----@type integer
-IRComponent.C_Selected.componentId = nil
-
----@type string
-IRComponent.C_Selected.typeName = nil
 
 IRComponent.C_ShapeDescriptor = {}
 
