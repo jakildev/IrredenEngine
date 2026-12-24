@@ -171,7 +171,7 @@ for f in "${discovered_suites[@]}"; do
     [[ -n "$only" && "$name" != *"$only"* ]] && continue
     if [[ -n "$tier" ]]; then
         in_tier=0
-        for tier_entry in "${tier_entries[@]}"; do
+        for tier_entry in ${tier_entries[@]+"${tier_entries[@]}"}; do
             [[ "$name" != "$tier_entry" ]] || in_tier=1
         done
         [[ "$in_tier" -eq 1 ]] || continue
