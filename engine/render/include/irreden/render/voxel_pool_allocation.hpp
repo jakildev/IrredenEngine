@@ -39,8 +39,8 @@ static_assert(
     "VoxelGpuPosition must be standard-layout for memcpy-style GPU upload."
 );
 
-// Result of @c IRRender::allocateVoxels (and @c RenderManager::allocateVoxels /
-// @c C_VoxelPool::allocateVoxels). @c startIndex_ is the source of truth for
+// Result of @c IRPrefab::VoxelPool::allocate (and @c C_VoxelPool::allocateVoxels).
+// @c startIndex_ is the source of truth for
 // where the spans live inside the pool's voxel arrays — consumers must not
 // recompute it from `positions.data() - basePtr`. The caller's cached basePtr
 // can refer to a different pool's allocation (e.g. when an EntityId-keyed

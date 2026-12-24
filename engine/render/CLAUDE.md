@@ -195,6 +195,3 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 
 - `ir_render.hpp` re-exporting `shader_names.hpp`, `shapes_2d.hpp`, `shader.hpp`, `vao.hpp`, `image_data.hpp`:
   include `<irreden/render/ir_render_internal.hpp>` (or the specific header) where you use them. Define `IR_RENDER_STRICT_UMBRELLA` to find dependents; every first-party target defines it. #5537.
-- `allocateVoxels`, `deallocateVoxels`, `markVoxelPoolRangeActive`, `markVoxelPoolRangeInactive`, `markVoxelPoolVoxelActive` and `resyncVoxelPoolRangeFromColors`, as `IRRender::` functions and as `RenderManager` members:
-  call `IRPrefab::VoxelPool::` `allocate`, `deallocate`, `markRangeActive`, `markRangeInactive`, `markVoxelActive` and `resyncRangeFromColors` (`voxel/voxel_pool_api.hpp`).
-  `engine/world/src/render_manager_voxel_pool.cpp` defines the members. Epic #5698.

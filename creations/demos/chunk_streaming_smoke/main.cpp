@@ -313,52 +313,37 @@ void runVoxelPoolCompatSmokeTest() {
     checkPoolOps(
         PoolOps{
             [](unsigned int size, std::string name) {
-                return IRRender::getRenderManager().allocateVoxels(size, name);
+                return IRPrefab::VoxelPool::allocate(size, name);
             },
             [](size_t start, size_t size, std::string name) {
-                IRRender::getRenderManager().deallocateVoxels(start, size, name);
+                IRPrefab::VoxelPool::deallocate(start, size, name);
             },
             [](size_t start, size_t count, std::string name) {
-                IRRender::getRenderManager().markVoxelPoolRangeActive(start, count, name);
+                IRPrefab::VoxelPool::markRangeActive(start, count, name);
             },
             [](size_t start, size_t count, std::string name) {
-                IRRender::getRenderManager().markVoxelPoolRangeInactive(start, count, name);
+                IRPrefab::VoxelPool::markRangeInactive(start, count, name);
             },
             [](size_t index, bool active, std::string name) {
-                IRRender::getRenderManager().markVoxelPoolVoxelActive(index, active, name);
+                IRPrefab::VoxelPool::markVoxelActive(0, index, active, name);
             },
             [](size_t start, size_t count, std::string name) {
-                IRRender::getRenderManager().resyncVoxelPoolRangeFromColors(start, count, name);
+                IRPrefab::VoxelPool::resyncRangeFromColors(start, count, name);
             },
         },
         kCanvas,
-        "the RenderManager members"
-    );
-
-    // Taken by address so the census of qualified `IRRender::` pool calls,
-    // which proves no first-party code still calls them, stays empty.
-    checkPoolOps(
-        PoolOps{
-            &IRRender::allocateVoxels,
-            &IRRender::deallocateVoxels,
-            &IRRender::markVoxelPoolRangeActive,
-            &IRRender::markVoxelPoolRangeInactive,
-            &IRRender::markVoxelPoolVoxelActive,
-            &IRRender::resyncVoxelPoolRangeFromColors,
-        },
-        kCanvas,
-        "the IRRender functions"
+        "the voxel-pool API"
     );
 
 #ifndef IR_RELEASE
     const std::string kUnknown = "chunk_smoke_no_such_canvas";
     checkSmoke(
-        throwsRuntimeError([&] { IRRender::getRenderManager().allocateVoxels(1, kUnknown); }),
+        throwsRuntimeError([&] { IRPrefab::VoxelPool::allocate(1, kUnknown); }),
         "allocate asserts on an unknown canvas"
     );
     checkSmoke(!IRRender::hasCanvas(kUnknown), "allocate does not insert an unknown canvas name");
     checkSmoke(
-        throwsRuntimeError([] { IRRender::getRenderManager().allocateVoxels(1, "gui"); }),
+        throwsRuntimeError([] { IRPrefab::VoxelPool::allocate(1, "gui"); }),
         "allocate asserts on a canvas with no pool"
     );
 #endif

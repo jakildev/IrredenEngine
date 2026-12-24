@@ -192,36 +192,6 @@ class RenderManager {
     void updateDefaultRotationPivotFocus();
     void printRenderInfo();
 
-    // The six voxel-pool members are defined in engine/world, above the prefab
-    // layer that owns the pool.
-
-    // DEPRECATED — use IRPrefab::VoxelPool::allocate instead.
-    // Remove once the module-layering forwarding window closes.
-    VoxelPoolAllocation allocateVoxels(unsigned int size, std::string canvasName = "main");
-
-    // DEPRECATED — use IRPrefab::VoxelPool::deallocate instead.
-    // Remove once the module-layering forwarding window closes.
-    void deallocateVoxels(size_t startIndex, size_t size, std::string canvasName = "main");
-
-    // DEPRECATED — use IRPrefab::VoxelPool::markRangeActive instead.
-    // Remove once the module-layering forwarding window closes.
-    void markVoxelPoolRangeActive(size_t startIndex, size_t count, std::string canvasName = "main");
-
-    // DEPRECATED — use IRPrefab::VoxelPool::markRangeInactive instead.
-    // Remove once the module-layering forwarding window closes.
-    void
-    markVoxelPoolRangeInactive(size_t startIndex, size_t count, std::string canvasName = "main");
-
-    // DEPRECATED — use IRPrefab::VoxelPool::markVoxelActive instead.
-    // Remove once the module-layering forwarding window closes.
-    void markVoxelPoolVoxelActive(size_t voxelIndex, bool active, std::string canvasName = "main");
-
-    // DEPRECATED — use IRPrefab::VoxelPool::resyncRangeFromColors instead.
-    // Remove once the module-layering forwarding window closes.
-    void resyncVoxelPoolRangeFromColors(
-        size_t startIndex, size_t count, std::string canvasName = "main"
-    );
-
     EntityId createCanvas(
         std::string name, ivec3 voxelPoolSize, ivec2 trixelSize, EntityId framebuffer = EntityId{}
     );
