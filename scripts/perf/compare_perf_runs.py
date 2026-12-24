@@ -1571,7 +1571,13 @@ def render_markdown(
         if base_only:
             out.append(f"only in baseline: {', '.join(f'`{c}`' for c in base_only)}")
         if head_only:
-            out.append(f"only in head: {', '.join(f'`{c}`' for c in head_only)}")
+            out.append("only in head:")
+            for cell_id in head_only:
+                frame = head[cell_id].frame
+                out.append(
+                    f"- `{cell_id}` — frame avg {frame.avg:.3f} ms, "
+                    f"p99 {frame.p99:.3f} ms"
+                )
         out.append("")
 
     return "\n".join(out).rstrip() + "\n"

@@ -43,6 +43,8 @@ class PairTest(unittest.TestCase):
         self.addCleanup(self.command_patch.stop)
         self.build()
         self.first = self.matrix("ci")
+        self.matrix("ci-eval", supplemental=True)
+        ci_pair.merge_eval_run(self.root, "ci")
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.root, text=True,
@@ -71,23 +73,35 @@ class PairTest(unittest.TestCase):
                 else:
                     self.assertFalse((directory / "head-only.asset").exists())
 
-    def matrix(self, label):
+    def matrix(self, label, supplemental=False):
         sha = self.head if self.wrong_ref else self.git("rev-parse", "HEAD")
         directory = self.root / "save_files/perf" / (sha[:9] + "-" + label)
         directory.mkdir(parents=True)
         cells = []
-        for target in ci_pair.TARGET_BINARIES:
-            for zoom in (1, 4):
-                cell_id = f"target={target},zoom={zoom},sub_mode=full,sub_base=1"
-                report = cell_id + ".txt"
-                cells.append({"id": cell_id, "status": "ok", "exit_status": 0,
-                              "report": report})
-                (directory / report).write_text(
-                    "Frame time: avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n"
-                    "Steady frame time (first 15 of 60 frames excluded): "
-                    "avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n")
+        targets = (
+            [("IRPerfGrid", 1, 16, True), ("IRLuaPerfGrid", 1, 16, True),
+             ("IRLuaPerfGridEval", 1, 16, True),
+             ("IRLuaPerfGridEval", 1, 64, False)]
+            if supplemental else
+            [("IRPerfGrid", 1, 64, False), ("IRPerfGrid", 4, 64, False),
+             ("IRLuaPerfGrid", 1, 64, False),
+             ("IRLuaPerfGrid", 4, 64, False)]
+        )
+        for target, zoom, grid, explicit_grid in targets:
+            grid_suffix = f",grid={grid}" if explicit_grid else ""
+            cell_id = (
+                f"target={target},zoom={zoom},sub_mode=full,sub_base=1{grid_suffix}"
+            )
+            report = cell_id + ".txt"
+            cells.append({"id": cell_id, "target": target, "grid": grid,
+                          "status": "ok", "exit_status": 0, "report": report})
+            (directory / report).write_text(
+                "Frame time: avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n"
+                "Steady frame time (first 15 of 60 frames excluded): "
+                "avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n")
         (directory / "manifest.json").write_text(json.dumps({
-            "git_sha": sha[:9], "git_dirty": False, "cells": cells}))
+            "git_sha": sha[:9], "git_dirty": False, "cells": cells,
+            "finished_at": "fixture"}))
         return directory
 
     def command(self, command, root, *, capture=False):
@@ -99,7 +113,7 @@ class PairTest(unittest.TestCase):
                 self.build()
             return None
         if command[0] == "ir-perf-grid":
-            self.matrix(command[-1])
+            self.matrix(command[-1], supplemental="--eval-comparison" in command)
             return None
         return self.real_checked(command, root, capture=capture)
 
@@ -156,11 +170,15 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(
             "run: python3 scripts/perf/ci_gate.py matrix --label ci", workflow
         )
-        self.assertEqual(list(ci_pair.TARGET_BINARIES), ["IRPerfGrid", "IRLuaPerfGrid"])
-        self.assertEqual(
-            ci_pair.MATRIX_COMMAND[ci_pair.MATRIX_COMMAND.index("--target") + 1],
-            "both",
-        )
+        self.assertEqual(list(ci_pair.TARGET_BINARIES), [
+            "IRPerfGrid", "IRLuaPerfGrid", "IRLuaPerfGridEval"
+        ])
+        original = ci_pair.matrix_commands("fixture")[0]
+        self.assertEqual(original[original.index("--target") + 1], "both")
+        supplemental = ci_pair.matrix_commands("fixture")[1]
+        self.assertIn("--eval-comparison", supplemental)
+        self.assertEqual(supplemental[supplemental.index("--frames") + 1], "14")
+        self.assertEqual(supplemental[-1], "fixture-eval")
 
     def test_dispatch_cannot_publish_diagnostic_measurements(self):
         workflow = WORKFLOW.read_text()
