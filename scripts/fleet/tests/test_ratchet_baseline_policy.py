@@ -28,6 +28,12 @@ class RegistryPolicy(unittest.TestCase):
         accounted = set(ratchet_registry.registry_paths()) | set(ratchet_registry.LEFT_OUT)
         self.assertEqual(discovered - accounted, set())
 
+    def test_head_registry_parser_matches_runtime_registry(self):
+        self.assertEqual(
+            edits.registry_paths_at(ROOT, "HEAD"),
+            (set(ratchet_registry.registry_paths()), set(ratchet_registry.LEFT_OUT)),
+        )
+
     def test_integer_map_only_lowers_or_drops(self):
         path = "scripts/lint_instruction_size_baseline.json"
         self.assertTrue(ratchet_registry.lowers_only(path, '{"a": 4, "b": 2}', '{"a": 3}')[0])
