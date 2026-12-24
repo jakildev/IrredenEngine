@@ -811,8 +811,14 @@ invariant by construction and reuses existing machinery — no new framework.
   `deferredRemoveComponent`. A set replaces the whole row with the schema
   defaults overlaid with the overrides, and the flush applies removals before
   sets, so a lowered system reproduces both.
-- **Actionable as (engine task):** CODEGEN lowering of those calls to the same
-  deferred C++ entry points.
+- **CODEGEN (lowered):** `deferredSetComponent` and `deferredRemoveComponent`, as
+  statements on the row's entity (`arch.entityAt(i)`), for a component declared in
+  the same codegen run. The id is opaque to the DSL: it reaches only these two
+  calls, which stage into per-worker slots, so a `PARALLEL_FOR` system that takes
+  it is tagged `IRSystem::ParallelSafe`. The overrides are a table constructor of
+  literal field names, lowered to member assignments; an unknown field or a
+  mismatched type is a build error where EVAL ignores it. `deferredCreate`,
+  `deferredDestroy` and `deferredCall` stay EVAL-only.
 
 ### The documented authoring path
 
