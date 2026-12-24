@@ -88,10 +88,11 @@ nothing when no archetype matches. Cadence never gates direct queries.
 the id, filters, params, cadence, concurrency, and pipeline membership unchanged;
 row-iterating systems cannot use it.
 
-`findSystem(SystemName)` returns the enum-registered system id or
-`kNullSystemId`. Dynamic systems are absent. Treat `0` as a valid id and use only
-`kNullSystemId` as the missing sentinel. Registering one name to different ids is
-a debug assertion failure.
+`findSystem(SystemName)` returns the enum-registered system id;
+`findSystemByName(string_view)` returns an id only for one exact record-name match.
+Both return `kNullSystemId` on a miss. Treat `0` as a valid id and use only
+`kNullSystemId` as the missing sentinel. Registering one enum name to different ids
+is a debug assertion failure.
 
 ## Per-system parameters
 

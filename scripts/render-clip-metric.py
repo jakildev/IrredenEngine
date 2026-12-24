@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Clip-detection metric for deterministic render validation.
 
-Sibling to ``render-shadow-metric.py`` (#1765); part of the structural-metric
-suite (epic #1766 T-3). Detects an entity that should be visible inside an
-expected bounding box but isn't — the zoom-clip / cull-clip failure class
-(#1431, #1570, #1740): a solid that drops out of frame (or gets clipped at the
+Sibling to ``render-shadow-metric.py``; part of the structural-metric
+suite. Detects an entity that should be visible inside an
+expected bounding box but isn't — the zoom-clip / cull-clip failure class:
+a solid that drops out of frame (or gets clipped at the
 viewport edge) leaves its expected bbox reading all background.
 
 Two signals, both over the ROI (which *is* the expected bbox — pass it via

@@ -45,9 +45,10 @@ static int headerAdds = 0;
 struct DepthWords {
     std::vector<uint> words;
     uint &operator[](uint i) { return words[i]; }
-    uint length() const { return uint(words.size()); }
 };
 static DepthWords sunDepthBuf;
+// The layout stubs below ignore the word count the GLSL twin passes them.
+static uint sunRecordBufferWords = 0u;
 static std::barrier<> *workgroup = nullptr;
 static void barrier() { workgroup->arrive_and_wait(); }
 static void memoryBarrierShared() {}

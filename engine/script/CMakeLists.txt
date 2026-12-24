@@ -91,6 +91,12 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# The host behind irreden_lua_creation() (cmake/ir_functions.cmake). A library of
+# its own: it pulls in every stage header of the pipeline suites and links the
+# whole engine, which IrredenEngineScripting cannot.
+add_library(IrredenEngineLuaHost STATIC src/lua_creation_host.cpp)
+target_link_libraries(IrredenEngineLuaHost PUBLIC IrredenEngine)
+
 add_executable(IRLuaApiDump src/lua_api_dump_main.cpp)
-target_link_libraries(IRLuaApiDump PRIVATE IrredenEngine)
+target_link_libraries(IRLuaApiDump PRIVATE IrredenEngineLuaHost)
 irreden_bundle_assets(IRLuaApiDump)

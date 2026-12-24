@@ -1,4 +1,4 @@
-"""Tests for _is_gated_self_config and _pr_all_gated_self_config (#1997).
+"""Tests for _is_gated_self_config and _pr_all_gated_self_config.
 
 Pins the gated-self-config dedup contract: a PR whose entire diff matches the
 auto-mode self-edit gate (.claude/commands/role-*.md, .claude/agents/*,

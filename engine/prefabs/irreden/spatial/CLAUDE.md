@@ -117,6 +117,11 @@ The invariant, in one sentence:
 | `field_regions.hpp` | per-chunk connected components + seam-stitching union-find |
 | `field_placement.hpp` | `PlacementField`, seeded Poisson-disk draw, `queryPlacements` + `PlacementQueryStats` |
 
+The navigation sibling in `nav_flow_field.hpp` owns a bounded 8-connected
+integration solve over the same storage. Its cost, goal, and integrated fields
+live in the world-scoped `C_NavFields` singleton; sampling takes that component
+by reference so a parallel caller can cache the singleton once per frame.
+
 Which of those exist yet is tracked in **one** place — the doc's "Migration
 status" table. Don't mirror per-file status here; two owners of the same
 status is how a file table starts lying.

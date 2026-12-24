@@ -18,9 +18,9 @@ reasons that matters for the engine's render-validation:
 Built for SHADOW debug-overlay captures (engine render mode ``SHADOW``:
 black = lit, magenta = shadowed; see ``engine/render/CLAUDE.md``), where
 shadow occupancy is encoded directly as colour and the classification is
-exact. The swiss-cheese / cross-hatch-dithering failure mode (epic #1717
-items 3-4) shows up as a high ``hole_ratio`` and an exploded ``components``
-count; a clean shadow is ~0 holes and a handful of large components.
+exact. The swiss-cheese / cross-hatch-dithering failure mode shows up as a
+high ``hole_ratio`` and an exploded ``components`` count; a clean shadow is
+~0 holes and a handful of large components.
 
 Metrics (within the ROI, default = whole image):
   * shadow_px / lit_px  — classified-pixel counts.

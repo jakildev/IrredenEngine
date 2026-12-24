@@ -96,12 +96,19 @@ export FLEET_STATE_DIR="$TMPROOT/state"
 mkdir -p "$FLEET_SESSIONS_DIR"
 printf '{"session_id":"S1","role":"worker"}\n'   > "$FLEET_SESSIONS_DIR/pool-1.session.json"
 printf '{"session_id":"S2","role":"mystery"}\n'  > "$FLEET_SESSIONS_DIR/pool-2.session.json"
+printf '{"session_id":"S3","role":"platform-catchup"}\n' > "$FLEET_SESSIONS_DIR/pool-3.session.json"
 out=$(seed_sidecar_resume_triggers)
 assert_contains "$out" "bootstrap-triggered worker" "worker trigger reported"
+assert_contains "$out" "bootstrap-triggered platform-catchup" "catch-up trigger reported"
 if [[ -f "$FLEET_STATE_DIR/triggers/worker" ]]; then
     ok "worker trigger file created"
 else
     bad "worker trigger file missing"
+fi
+if [[ -f "$FLEET_STATE_DIR/triggers/platform-catchup" ]]; then
+    ok "catch-up trigger file created"
+else
+    bad "catch-up trigger file missing"
 fi
 if [[ -f "$FLEET_STATE_DIR/triggers/mystery" ]]; then
     bad "unknown role seeded a trigger"

@@ -153,9 +153,14 @@ below the current capacity and never above the ceiling, and the buffer is
 reallocated behind the same `Buffer` (`Buffer::resize`): queued frames keep
 the old storage, every consumer rebinds through the object on its next
 dispatch, and the allocator writes the capacity into the header word before
-the first dispatch that reads it. GLSL recovers the capacity from the bound
-length, keeping the header index runtime-derived for NVIDIA's cold link; Metal
-reads the header word. Every word from the spill counter on is addressed
+the first dispatch that reads it. GLSL recovers the capacity from the buffer's
+word count, which the bake system publishes in
+`FrameDataSun::sunRecordBufferWords_` with every whole-frame upload: growth is
+applied before that upload, and the clear and the hierarchy build bind the
+frame beside the pool. The count is a uniform, so the header index stays
+runtime-derived for NVIDIA's cold link, and no shader asks the driver for the
+length of the bound buffer. Metal reads the header word. Every word from the
+spill counter on is addressed
 through the `sourceFace*Index` helpers, and the hierarchy build dispatches as
 many cooperative passes as the leaf allocation needs (two up to 131,072
 records, three up to the 16,777,216-record dispatch limit), publishing

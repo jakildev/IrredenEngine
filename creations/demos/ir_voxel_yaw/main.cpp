@@ -44,10 +44,6 @@
 #include <irreden/render/components/component_light_source.hpp>
 
 // SYSTEMS
-#include <irreden/render/systems/system_lod_update.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_auto_yaw_rotate.hpp>
@@ -56,6 +52,7 @@
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 
 namespace {
@@ -200,14 +197,7 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>()}
-    );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, IRPrefab::Pipeline::voxelUpdate());
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     // --spin-yaw live mode: drive the camera each frame.
     // In auto-screenshot mode per-shot setYaw() drives rotation instead — running

@@ -11,29 +11,29 @@
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/update/body_contact_solver.hpp>
 #include <irreden/update/collider_index.hpp>
+#include <irreden/update/collision_tolerance.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 
+#include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace IRComponents;
 using namespace IRMath;
 
 namespace IRSystem {
-
-// Rounding allowance, in float ulps of the pair's coordinate magnitude, used
-// only to classify contacts. The sweep start, two separately built faces and
-// the center-space subtractions each lose up to a couple of ulps; 8 doubles
-// that worst case.
-constexpr float kCollisionContactTolUlps = 8.0f;
 
 namespace detail {
 
@@ -146,15 +146,6 @@ class BodyRecordTable {
     std::vector<Slot> slots_;
 };
 
-inline float maxAbsComponent(vec3 value) {
-    const vec3 magnitude = IRMath::abs(value);
-    return IRMath::max(magnitude.x, IRMath::max(magnitude.y, magnitude.z));
-}
-
-inline float collisionContactTolerance(float magnitude, float tolUlps) {
-    return tolUlps * std::numeric_limits<float>::epsilon() * IRMath::max(1.0f, magnitude);
-}
-
 inline CollisionSolid makeCollisionSolid(
     vec3 translation,
     const C_ColliderIso3DAABB &collider,
@@ -234,8 +225,8 @@ applyCollisionContact(vec3 &velocity, C_CollisionResponse &response, int a, floa
 // intervals widened by the contact tolerance, which only decides which faces
 // count: the stop is the face itself, never an offset from it, so a resting
 // body's translation is bit-identical from tick to tick. A solid the body
-// already overlaps at the sweep start is ignored for the tick. `scratch` is
-// cleared on entry.
+// already overlaps at the sweep start is ignored for the tick, and sets
+// `startsInside`. `scratch` is cleared on entry.
 inline void resolveCollisionBody(
     vec3 &translation,
     vec3 &velocity,
@@ -246,9 +237,13 @@ inline void resolveCollisionBody(
     float dt,
     float tolUlps,
     std::vector<CollisionCandidate> &scratch,
-    std::vector<ResolvedCollisionContact> *resolvedContacts = nullptr
+    std::vector<ResolvedCollisionContact> *resolvedContacts = nullptr,
+    bool *startsInside = nullptr
 ) {
     scratch.clear();
+    if (startsInside != nullptr) {
+        *startsInside = false;
+    }
     if (resolvedContacts != nullptr) {
         resolvedContacts->clear();
     }
@@ -294,6 +289,9 @@ inline void resolveCollisionBody(
             if (overlapsOpenWithin(start.x, eMin.x, eMax.x, tol) &&
                 overlapsOpenWithin(start.y, eMin.y, eMax.y, tol) &&
                 overlapsOpenWithin(start.z, eMin.z, eMax.z, tol)) {
+                if (startsInside != nullptr) {
+                    *startsInside = true;
+                }
                 continue;
             }
             scratch.push_back(CollisionCandidate{eMin, eMax, tol, &solid});
@@ -402,13 +400,21 @@ inline void resolveCollisionBody(
 //
 // A body of a cadence class (docs/design/cadence-classes.md) is resolved in the
 // updates its class is due in, over the interval VELOCITY_3D integrated it by.
-// Class 0 is dispatched first in every update: it resolves the solids every
-// class's dispatch reads and starts the update's counts and pending contacts.
+// Class 0 is dispatched first in every update and starts it; the dispatch of
+// the update's last class ends it, so sleep, wakes and contacts are settled
+// once for the bodies of every class.
 //
 // `rows_` and `pairs_` count one update's work, read after it through
 // getSystemParams (docs/design/collision-broad-phase.md, "The measurement
 // slice"). `rows_` is each response body dispatched; `pairs_` is each nearby
 // indexed solid passed to narrow phase.
+//
+// A body that also carries C_BodyContactResponse responds to the other bodies
+// that do. Its row is only resolved against solids during the dispatch; the
+// end of the update then resolves the bodies of every due class against each
+// other and writes them (docs/design/collision-body-response.md).
+// `bodyContacts()` counts that work, which is zero while no opted-in body is
+// due.
 template <> struct System<COLLISION_RESPONSE> {
     static constexpr Concurrency kConcurrency = Concurrency::PARALLEL_FOR;
     static constexpr bool kCadenceClassed = true;
@@ -433,6 +439,51 @@ template <> struct System<COLLISION_RESPONSE> {
         std::size_t supportOffset_ = 0;
         std::size_t supportCount_ = 0;
         bool floorSupport_ = false;
+        CadenceClassId class_ = kDefaultCadenceClass;
+    };
+
+    // A run of one worker's solid contacts.
+    struct ContactRange {
+        std::size_t worker_ = 0;
+        std::size_t offset_ = 0;
+        std::size_t count_ = 0;
+    };
+
+    // One body of the body-contact batch. The pointers are its own columns, or
+    // the components of a body no row brought in, and hold from the row tick to
+    // the end of the update: no structural change runs in between.
+    struct BodyRow {
+        IREntity::EntityId entity_ = IREntity::kNullEntity;
+        C_LocalTransform *local_ = nullptr;
+        C_WorldTransform *world_ = nullptr;
+        C_Velocity3D *velocity_ = nullptr;
+        C_CollisionResponse *response_ = nullptr;
+        C_ColliderIso3DAABB collider_{};
+        C_CollisionLayer layer_{};
+        std::uint32_t flags_ = 0u;
+        // The time its class's dispatch covers.
+        float deltaTime_ = 0.0f;
+        bool sleeping_ = false;
+        ContactRange contacts_{};
+        IRPrefab::Collision::ContactBody body_{};
+    };
+
+    // A body near the batch that no dispatch of this update visits, with its
+    // index record's flags.
+    struct BodyNeighbor {
+        IREntity::EntityId entity_;
+        std::uint32_t flags_;
+    };
+
+    // The opted-in bodies of one cadence class where they stand between two of
+    // its dispatches. The index holds them where they were integrated to, before
+    // the response moved them.
+    struct StandingBodies {
+        IRPrefab::Spatial::ColliderGrid grid_;
+        // The partition filing the grid was made from.
+        std::uint64_t filing_ = 0;
+        // Not due this update, with bodies in it.
+        bool standing_ = false;
     };
 
     // Assert builds check every body's row against its index record, so they
@@ -459,7 +510,7 @@ template <> struct System<COLLISION_RESPONSE> {
     std::size_t directSolidLimit_ = kMaxDirectSolidLimit;
     std::vector<detail::CollisionSolid> directSolids_;
     // Query and narrow-phase scratch per executor, indexed by IRJob::workerId()
-    // (0 = main thread). Capacity is retained between dispatches.
+    // (0 = main thread). Capacity is retained between updates.
     std::vector<std::vector<detail::CollisionCandidate>> candidatesByWorker_;
     std::vector<std::vector<IRPrefab::Spatial::ColliderHit>> hitsByWorker_;
     std::vector<std::vector<detail::CollisionSolid>> solidsByWorker_;
@@ -471,6 +522,19 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<WorkerCounts> countsByWorker_;
     detail::BodyRecordTable bodyRecords_;
     bool useDirectSolids_ = false;
+    bool resolveBodies_ = false;
+    std::vector<std::vector<BodyRow>> bodyRowsByWorker_;
+    std::vector<std::vector<detail::ResolvedCollisionContact>> bodySolidContactsByWorker_;
+    std::vector<std::vector<BodyNeighbor>> bodyNeighborsByWorker_;
+    std::vector<BodyRow> bodyRows_;
+    std::vector<BodyNeighbor> bodyNeighbors_;
+    // Entry c - 1 is cadence class c.
+    std::array<StandingBodies, kCadenceClassCount - 1> standingBodies_;
+    std::vector<IRPrefab::Collision::ContactBody> bodies_;
+    // Pairs of bodies where the second holds the first up, sorted.
+    std::vector<std::pair<std::uint32_t, IREntity::EntityId>> bodySupports_;
+    std::vector<IREntity::EntityId> bodyWakes_;
+    IRPrefab::Collision::BodyContactSolver bodySolver_;
 
     void beginTick() {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
@@ -479,9 +543,46 @@ template <> struct System<COLLISION_RESPONSE> {
         if (class_ == kDefaultCadenceClass) {
             beginUpdate();
         }
-        if (deliverContacts_ || kCheckBodyRows) {
+        if (deliverContacts_ || kCheckBodyRows || resolveBodies_) {
             fillBodyRecords();
         }
+    }
+
+    // What every class's dispatch of the update reads and adds to.
+    void beginUpdate() {
+        rows_ = 0;
+        pairs_ = 0;
+        queriedCandidates_ = 0;
+        IRPrefab::ColliderIndex::build();
+        index_ = &IREntity::singleton<C_ColliderIndex>();
+        contactBuffer_ = IREntity::singletonOrNull<C_ContactBuffer>();
+        deliverContacts_ = contactBuffer_ != nullptr && index_->listenerCount_ > 0u;
+        solidCount_ = index_->solidCount_;
+        IR_ASSERT(
+            directSolidLimit_ <= kMaxDirectSolidLimit,
+            "Collision response direct-solid limit exceeds its fixed maximum"
+        );
+        directSolids_.clear();
+        useDirectSolids_ = solidCount_ <= directSolidLimit_ && index_->sleeperSupports_.empty();
+        if (useDirectSolids_) {
+            IR_ASSERT(
+                index_->responseSolids_.size() == solidCount_,
+                "Collision response direct-solid list differs from its count"
+            );
+            directSolids_.reserve(solidCount_);
+            for (const IRPrefab::Spatial::ColliderRecord &record : index_->responseSolids_) {
+                directSolids_.push_back(detail::makeCollisionSolid(record));
+            }
+            rows_ += directSolids_.size();
+        }
+        resolveBodies_ = index_->bodyContactCount_ > 0u;
+        clearScratch();
+        if (resolveBodies_) {
+            fileStandingBodies();
+        }
+    }
+
+    void clearScratch() {
         const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
         if (candidatesByWorker_.size() < slots) {
             candidatesByWorker_.resize(slots);
@@ -492,6 +593,16 @@ template <> struct System<COLLISION_RESPONSE> {
             sleepResultsByWorker_.resize(slots);
             sleepSupportsByWorker_.resize(slots);
             wakeIdsByWorker_.resize(slots);
+            bodyRowsByWorker_.resize(slots);
+            bodySolidContactsByWorker_.resize(slots);
+            bodyNeighborsByWorker_.resize(slots);
+        }
+        if (resolveBodies_) {
+            for (std::size_t slot = 0; slot < slots; ++slot) {
+                bodyRowsByWorker_[slot].clear();
+                bodySolidContactsByWorker_[slot].clear();
+                bodyNeighborsByWorker_[slot].clear();
+            }
         }
         for (std::vector<detail::CollisionCandidate> &candidates : candidatesByWorker_) {
             candidates.reserve(solidCount_);
@@ -532,39 +643,6 @@ template <> struct System<COLLISION_RESPONSE> {
         }
     }
 
-    // Runs once per update, so a wake class 0's bodies requested does not
-    // rebuild the index under the dispatches after it.
-    void beginUpdate() {
-        rows_ = 0;
-        pairs_ = 0;
-        queriedCandidates_ = 0;
-        IRPrefab::ColliderIndex::build();
-        index_ = &IREntity::singleton<C_ColliderIndex>();
-        contactBuffer_ = IREntity::singletonOrNull<C_ContactBuffer>();
-        if (contactBuffer_ != nullptr) {
-            contactBuffer_->responsePending_.clear();
-        }
-        deliverContacts_ = contactBuffer_ != nullptr && index_->listenerCount_ > 0u;
-        solidCount_ = index_->solidCount_;
-        IR_ASSERT(
-            directSolidLimit_ <= kMaxDirectSolidLimit,
-            "Collision response direct-solid limit exceeds its fixed maximum"
-        );
-        directSolids_.clear();
-        useDirectSolids_ = solidCount_ <= directSolidLimit_ && index_->sleeperSupports_.empty();
-        if (useDirectSolids_) {
-            IR_ASSERT(
-                index_->responseSolids_.size() == solidCount_,
-                "Collision response direct-solid list differs from its count"
-            );
-            directSolids_.reserve(solidCount_);
-            for (const IRPrefab::Spatial::ColliderRecord &record : index_->responseSolids_) {
-                directSolids_.push_back(detail::makeCollisionSolid(record));
-            }
-            rows_ += directSolids_.size();
-        }
-    }
-
     void tick(
         IREntity::EntityId entity,
         C_LocalTransform &localTransform,
@@ -586,50 +664,10 @@ template <> struct System<COLLISION_RESPONSE> {
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
-        solids.clear();
-        std::span<const detail::CollisionSolid> selectedSolids;
-        if (layer.isSolid_ && useDirectSolids_) {
-            selectedSolids = directSolids_;
-        } else if (layer.isSolid_) {
-            const IRPrefab::Spatial::ColliderHit query =
-                gridQuery(entity, worldTransform, velocity, collider, layer, response);
-            const IRPrefab::Spatial::ColliderHit wakeQuery{
-                IRPrefab::ColliderIndex::detail::record(
-                    entity,
-                    worldTransform,
-                    collider,
-                    layer,
-                    0u
-                ),
-                velocity.velocity_ * vec3(deltaTime_)
-            };
-            IRPrefab::ColliderIndex::detail::queryColliders(
-                *index_,
-                query,
-                hits,
-                IRPrefab::ColliderIndex::kSolid,
-                IRPrefab::ColliderIndex::kResponseBody
-            );
-#ifndef IR_RELEASE
-            counts.queriedCandidates_ += hits.size();
-#endif
-            for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
-                if (detail::wakesSleeper(wakeQuery, hit.record_)) {
-                    wakeIds.push_back(hit.record_.id_);
-                }
-                if ((hit.record_.flags_ & IRPrefab::ColliderIndex::kSolid) == 0u ||
-                    (hit.record_.flags_ & IRPrefab::ColliderIndex::kResponseBody) != 0u) {
-                    continue;
-                }
-                solids.push_back(detail::makeCollisionSolid(hit.record_));
-            }
-            selectedSolids = solids;
-        }
-        counts.pairs_ += selectedSolids.size();
 
         std::uint32_t bodyFlags = 0u;
         const std::uint32_t *bodyRecord =
-            deliverContacts_ || kCheckBodyRows
+            deliverContacts_ || kCheckBodyRows || resolveBodies_
                 ? bodyRecords_.find(entity & IREntity::IR_ENTITY_ID_BITS)
                 : nullptr;
         if (bodyRecord != nullptr) {
@@ -646,6 +684,40 @@ template <> struct System<COLLISION_RESPONSE> {
                 "Collision response body row differs from its collider index record"
             );
             bodyFlags = record.flags_;
+        }
+
+        const std::span<const detail::CollisionSolid> selectedSolids = gatherSolids(
+            entity,
+            worldTransform,
+            velocity,
+            collider,
+            layer,
+            response,
+            bodyFlags,
+            deltaTime_,
+            hits,
+            solids,
+            wakeIds,
+            counts
+        );
+        counts.pairs_ += selectedSolids.size();
+
+        if (resolveBodies_ && layer.isSolid_ &&
+            (bodyFlags & IRPrefab::ColliderIndex::kBodyContact) != 0u && isFinite(integrated) &&
+            isFinite(velocity.velocity_)) {
+            gatherBody(
+                entity,
+                localTransform,
+                worldTransform,
+                velocity,
+                collider,
+                layer,
+                response,
+                bodyFlags,
+                selectedSolids,
+                worker
+            );
+            return;
         }
         detail::resolveCollisionBody(
             worldTransform.translation_,
@@ -665,10 +737,6 @@ template <> struct System<COLLISION_RESPONSE> {
         for (const detail::ResolvedCollisionContact &contact : contacts) {
             sleepSupports.push_back(contact.solid_);
         }
-        const bool floorSupport =
-            response.hasFloor_ && response.resting_ &&
-            worldTransform.translation_.z + collider.centerOffset_.z + collider.halfExtents_.z ==
-                response.floorZ_;
         sleepResults.push_back(
             SleepResult{
                 entity,
@@ -680,7 +748,8 @@ template <> struct System<COLLISION_RESPONSE> {
                 response,
                 supportOffset,
                 sleepSupports.size() - supportOffset,
-                floorSupport
+                restsOnFloor(worldTransform.translation_, collider, response),
+                class_
             }
         );
 
@@ -688,44 +757,26 @@ template <> struct System<COLLISION_RESPONSE> {
             return;
         }
         for (const detail::ResolvedCollisionContact &contact : contacts) {
-            if ((bodyFlags & IRPrefab::ColliderIndex::kListener) != 0u) {
-                contactRecords.push_back(
-                    ContactRecord{
-                        entity,
-                        contact.solid_,
-                        -1.0f,
-                        contact.axis_,
-                        contact.sign_,
-                        layer.layer_,
-                        contact.solidLayer_,
-                        class_
-                    }
-                );
-            }
-            if ((contact.solidFlags_ & IRPrefab::ColliderIndex::kListener) != 0u) {
-                contactRecords.push_back(
-                    ContactRecord{
-                        contact.solid_,
-                        entity,
-                        -1.0f,
-                        contact.axis_,
-                        -contact.sign_,
-                        contact.solidLayer_,
-                        layer.layer_,
-                        class_
-                    }
-                );
-            }
+            recordSolidContact(entity, layer.layer_, bodyFlags, contact, class_, contactRecords);
         }
     }
 
     void endTick() {
+        if (class_ == lastDispatchClass(COLLISION_RESPONSE)) {
+            endUpdate();
+        }
+    }
+
+    void endUpdate() {
         for (const WorkerCounts &counts : countsByWorker_) {
             rows_ += counts.rows_;
             pairs_ += counts.pairs_;
 #ifndef IR_RELEASE
             queriedCandidates_ += counts.queriedCandidates_;
 #endif
+        }
+        if (resolveBodies_) {
+            resolveBodyContacts();
         }
         std::vector<IREntity::EntityId> rested;
         std::vector<IREntity::EntityId> wakes;
@@ -737,15 +788,20 @@ template <> struct System<COLLISION_RESPONSE> {
         for (IREntity::EntityId entity : wakes) {
             IRPrefab::Collision::wake(entity);
         }
+        if (resolveBodies_) {
+            for (IREntity::EntityId entity : bodyWakes_) {
+                IRPrefab::Collision::wakePile(entity);
+            }
+        }
         const std::uint64_t tick = IRSystem::getEventTickCount(IRTime::Events::UPDATE);
-        const std::uint64_t interval =
-            class_ == kDefaultCadenceClass
-                ? 1u
-                : IRSystem::cadenceClassTicks(IRTime::Events::UPDATE, class_);
         for (std::size_t worker = 0; worker < sleepResultsByWorker_.size(); ++worker) {
             const std::vector<SleepResult> &results = sleepResultsByWorker_[worker];
             std::vector<IREntity::EntityId> &supports = sleepSupportsByWorker_[worker];
             for (const SleepResult &result : results) {
+                const std::uint64_t interval =
+                    result.class_ == kDefaultCadenceClass
+                        ? 1u
+                        : IRSystem::cadenceClassTicks(IRTime::Events::UPDATE, result.class_);
                 if (IRPrefab::Collision::observeRested(
                         result.entity_,
                         result.local_,
@@ -770,10 +826,11 @@ template <> struct System<COLLISION_RESPONSE> {
         if (contactBuffer_ == nullptr) {
             return;
         }
-        std::size_t recordCount = contactBuffer_->responsePending_.size();
+        std::size_t recordCount = 0;
         for (const std::vector<ContactRecord> &records : contactRecordsByWorker_) {
             recordCount += records.size();
         }
+        contactBuffer_->responsePending_.clear();
         contactBuffer_->responsePending_.reserve(recordCount);
         for (const std::vector<ContactRecord> &records : contactRecordsByWorker_) {
             contactBuffer_->responsePending_
@@ -783,6 +840,620 @@ template <> struct System<COLLISION_RESPONSE> {
 
     std::size_t solidCount() const {
         return solidCount_;
+    }
+
+    // The work of the update's body-against-body batch; all zero without one.
+    IRPrefab::Collision::BodyContactCounts bodyContacts() const {
+        return resolveBodies_ ? bodySolver_.counts() : IRPrefab::Collision::BodyContactCounts{};
+    }
+
+    static bool isFinite(vec3 value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    static bool restsOnFloor(
+        vec3 translation, const C_ColliderIso3DAABB &collider, const C_CollisionResponse &response
+    ) {
+        return response.hasFloor_ && response.resting_ &&
+               translation.z + collider.centerOffset_.z + collider.halfExtents_.z ==
+                   response.floorZ_;
+    }
+
+    // The solids one body is resolved against: the shared list, or its own
+    // grid query into `solids`. The query also collects the sleepers the body
+    // wakes, except those the body batch decides about.
+    std::span<const detail::CollisionSolid> gatherSolids(
+        IREntity::EntityId entity,
+        const C_WorldTransform &worldTransform,
+        const C_Velocity3D &velocity,
+        const C_ColliderIso3DAABB &collider,
+        const C_CollisionLayer &layer,
+        const C_CollisionResponse &response,
+        std::uint32_t bodyFlags,
+        float deltaTime,
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits,
+        std::vector<detail::CollisionSolid> &solids,
+        std::vector<IREntity::EntityId> &wakeIds,
+        WorkerCounts &counts
+    ) const {
+        using namespace IRPrefab::ColliderIndex;
+        solids.clear();
+        if (!layer.isSolid_) {
+            return {};
+        }
+        if (useDirectSolids_) {
+            return directSolids_;
+        }
+        const IRPrefab::Spatial::ColliderHit query =
+            gridQuery(entity, worldTransform, velocity, collider, layer, response, deltaTime);
+        const IRPrefab::Spatial::ColliderHit wakeQuery{
+            IRPrefab::ColliderIndex::detail::record(
+                entity,
+                worldTransform,
+                collider,
+                layer,
+                bodyFlags & kBodyContact
+            ),
+            velocity.velocity_ * vec3(deltaTime)
+        };
+        IRPrefab::ColliderIndex::detail::queryColliders(
+            *index_,
+            query,
+            hits,
+            kSolid,
+            kResponseBody
+        );
+#ifndef IR_RELEASE
+        counts.queriedCandidates_ += hits.size();
+#endif
+        for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+            if (!bodiesRespond(wakeQuery.record_, hit.record_) &&
+                detail::wakesSleeper(wakeQuery, hit.record_)) {
+                wakeIds.push_back(hit.record_.id_);
+            }
+            if (IRPrefab::ColliderIndex::detail::responseSolid(hit.record_.flags_)) {
+                solids.push_back(detail::makeCollisionSolid(hit.record_));
+            }
+        }
+        return solids;
+    }
+
+    static void recordSolidContact(
+        IREntity::EntityId body,
+        std::uint32_t bodyLayer,
+        std::uint32_t bodyFlags,
+        const detail::ResolvedCollisionContact &contact,
+        CadenceClassId clock,
+        std::vector<ContactRecord> &records
+    ) {
+        recordContact(
+            body,
+            bodyLayer,
+            bodyFlags,
+            contact.solid_,
+            contact.solidLayer_,
+            contact.solidFlags_,
+            contact.axis_,
+            contact.sign_,
+            clock,
+            records
+        );
+    }
+
+    // Writes the contact once for each side that listens. `sign` points from
+    // `other` to `self` along `axis`; `clock` is the class whose next dispatch
+    // tests the contact again.
+    static void recordContact(
+        IREntity::EntityId self,
+        std::uint32_t selfLayer,
+        std::uint32_t selfFlags,
+        IREntity::EntityId other,
+        std::uint32_t otherLayer,
+        std::uint32_t otherFlags,
+        int axis,
+        int sign,
+        CadenceClassId clock,
+        std::vector<ContactRecord> &records
+    ) {
+        if ((selfFlags & IRPrefab::ColliderIndex::kListener) != 0u) {
+            records.push_back(
+                ContactRecord{self, other, -1.0f, axis, sign, selfLayer, otherLayer, clock}
+            );
+        }
+        if ((otherFlags & IRPrefab::ColliderIndex::kListener) != 0u) {
+            records.push_back(
+                ContactRecord{other, self, -1.0f, axis, -sign, otherLayer, selfLayer, clock}
+            );
+        }
+    }
+
+    // Resolves an opted-in body against the solids into a batch row, leaving
+    // its columns as integration wrote them.
+    void gatherBody(
+        IREntity::EntityId entity,
+        C_LocalTransform &localTransform,
+        C_WorldTransform &worldTransform,
+        C_Velocity3D &velocity,
+        const C_ColliderIso3DAABB &collider,
+        const C_CollisionLayer &layer,
+        C_CollisionResponse &response,
+        std::uint32_t flags,
+        std::span<const detail::CollisionSolid> solids,
+        std::size_t worker
+    ) {
+        BodyRow row;
+        row.entity_ = entity;
+        row.local_ = &localTransform;
+        row.world_ = &worldTransform;
+        row.velocity_ = &velocity;
+        row.response_ = &response;
+        row.collider_ = collider;
+        row.layer_ = layer;
+        row.flags_ = flags;
+        row.deltaTime_ = deltaTime_;
+        IRPrefab::Collision::ContactBody &body = row.body_;
+        body =
+            contactBody(entity, worldTransform.translation_, velocity, collider, layer, response);
+        body.start_ = body.integrated_ - velocity.velocity_ * vec3(deltaTime_);
+        resolveAgainstSolids(row, body, solids, worker);
+        body.resting_ = response.resting_;
+        bodyRowsByWorker_[worker].push_back(row);
+
+        // A sleeper, or a body whose class is not due, has no row of its own, so
+        // whoever may reach it brings it in.
+        using namespace IRPrefab::ColliderIndex;
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
+        const IRPrefab::Spatial::ColliderHit query =
+            gridQuery(entity, worldTransform, velocity, collider, layer, response, deltaTime_);
+        hits.clear();
+        if (!index_->sleeperSupports_.empty()) {
+            index_->grid_.query(query, hits, kSolid | kSleeper | kBodyContact);
+            std::erase_if(hits, [](const IRPrefab::Spatial::ColliderHit &hit) {
+                return (hit.record_.flags_ & kSleeper) == 0u;
+            });
+        }
+        appendStandingBodies(query, hits);
+        IRPrefab::Spatial::ColliderRecord self = query.record_;
+        self.flags_ = kSolid | kBodyContact;
+        for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+            if (bodiesRespond(self, hit.record_)) {
+                bodyNeighborsByWorker_[worker].push_back(
+                    BodyNeighbor{hit.record_.id_, hit.record_.flags_}
+                );
+            }
+        }
+    }
+
+    // Files the opted-in bodies of each class that is not due, once per filing
+    // of its partition: until the class is due again nothing moves them.
+    void fileStandingBodies() {
+        for (CadenceClassId cls = 1; cls < kCadenceClassCount; ++cls) {
+            const ColliderClassPartition &partition = index_->partitions_[cls - 1];
+            StandingBodies &bodies = standingBodies_[cls - 1];
+            bodies.standing_ =
+                partition.bodyContactCount_ > 0u && !cadenceClassDue(IRTime::Events::UPDATE, cls);
+            if (!bodies.standing_ || bodies.filing_ == partition.filing_) {
+                continue;
+            }
+            bodies.filing_ = partition.filing_;
+            bodies.grid_.clearMovers();
+            for (const IRPrefab::Spatial::ColliderHit &mover : partition.movers_) {
+                if ((mover.record_.flags_ & IRPrefab::ColliderIndex::kBodyContact) == 0u) {
+                    continue;
+                }
+                const IREntity::EntityId entity = mover.record_.id_;
+                const auto world = IREntity::getComponentOptional<C_WorldTransform>(entity);
+                const auto collider = IREntity::getComponentOptional<C_ColliderIso3DAABB>(entity);
+                const auto layer = IREntity::getComponentOptional<C_CollisionLayer>(entity);
+                if (world && collider && layer) {
+                    bodies.grid_.insertMover(
+                        IRPrefab::ColliderIndex::detail::record(
+                            entity,
+                            **world,
+                            **collider,
+                            **layer,
+                            mover.record_.flags_ & ~IRPrefab::ColliderIndex::kSolid
+                        ),
+                        vec3(0.0f)
+                    );
+                }
+            }
+            bodies.grid_.build();
+        }
+    }
+
+    void appendStandingBodies(
+        const IRPrefab::Spatial::ColliderHit &query,
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits
+    ) const {
+        for (const StandingBodies &bodies : standingBodies_) {
+            if (bodies.standing_) {
+                bodies.grid_.appendQuery(query, hits, IRPrefab::ColliderIndex::kSolid);
+            }
+        }
+    }
+
+    static IRPrefab::Collision::ContactBody contactBody(
+        IREntity::EntityId entity,
+        vec3 translation,
+        const C_Velocity3D &velocity,
+        const C_ColliderIso3DAABB &collider,
+        const C_CollisionLayer &layer,
+        const C_CollisionResponse &response
+    ) {
+        IRPrefab::Collision::ContactBody body;
+        body.entity_ = entity;
+        body.start_ = translation;
+        body.integrated_ = translation;
+        body.end_ = translation;
+        body.integratedVelocity_ = velocity.velocity_;
+        body.velocity_ = velocity.velocity_;
+        body.halfExtents_ = collider.halfExtents_;
+        body.centerOffset_ = collider.centerOffset_;
+        body.layer_ = layer.layer_;
+        body.mask_ = layer.collidesWithMask_;
+        body.restitution_ = response.restitution_;
+        body.friction_ = response.friction_;
+        body.restSpeed_ = response.restSpeed_;
+        body.restOnSupport_ = response.restOnSupport_;
+        return body;
+    }
+
+    static float floorTarget(const BodyRow &row) {
+        return row.response_->floorZ_ -
+               (row.collider_.centerOffset_ + row.collider_.halfExtents_).z;
+    }
+
+    // The solid response of one batch body, from `body.end_` as integrated and
+    // `body.velocity_` as the velocity that got it there.
+    void resolveAgainstSolids(
+        BodyRow &row,
+        IRPrefab::Collision::ContactBody &body,
+        std::span<const detail::CollisionSolid> solids,
+        std::size_t worker
+    ) {
+        const C_CollisionResponse &settings = *row.response_;
+        const vec3 start = body.end_ - body.velocity_ * vec3(row.deltaTime_);
+        std::vector<detail::ResolvedCollisionContact> &contacts = contactsByWorker_[worker];
+        bool startsInside = false;
+        detail::resolveCollisionBody(
+            body.end_,
+            body.velocity_,
+            *row.response_,
+            row.collider_,
+            row.layer_,
+            solids,
+            row.deltaTime_,
+            contactTolUlps_,
+            candidatesByWorker_[worker],
+            &contacts,
+            &startsInside
+        );
+        body.checkObstacles_ = startsInside || (settings.hasFloor_ && start.z > floorTarget(row));
+        bool supported = settings.hasFloor_ && body.end_.z == floorTarget(row);
+        std::vector<detail::ResolvedCollisionContact> &kept = bodySolidContactsByWorker_[worker];
+        row.contacts_ = ContactRange{worker, kept.size(), contacts.size()};
+        for (const detail::ResolvedCollisionContact &contact : contacts) {
+            supported = supported || (contact.axis_ == 2 && contact.sign_ < 0);
+            kept.push_back(contact);
+        }
+        body.supported_ = supported;
+    }
+
+    // What the solver asks about the floor and the solids. Main thread, after
+    // the dispatch.
+    struct BodyObstacles {
+        System &system_;
+
+        void resolveHeldAt(IRPrefab::Collision::ContactBody &body, float z) {
+            BodyRow &row = system_.bodyRows_[body.row_];
+            body.end_ = vec3(body.integrated_.x, body.integrated_.y, z);
+            body.velocity_ = vec3(body.integratedVelocity_.x, body.integratedVelocity_.y, 0.0f);
+            C_WorldTransform held = *row.world_;
+            held.translation_ = body.end_;
+            std::vector<IREntity::EntityId> ignoredWakes;
+            const std::span<const detail::CollisionSolid> solids = system_.gatherSolids(
+                row.entity_,
+                held,
+                C_Velocity3D{body.velocity_},
+                row.collider_,
+                row.layer_,
+                *row.response_,
+                row.flags_,
+                row.deltaTime_,
+                system_.hitsByWorker_[0],
+                system_.solidsByWorker_[0],
+                ignoredWakes,
+                system_.countsByWorker_[0]
+            );
+            system_.resolveAgainstSolids(row, body, solids, 0u);
+            body.resting_ = row.response_->resting_;
+        }
+
+        float clearZ(const IRPrefab::Collision::ContactBody &body, float z) {
+            return system_.clearOfObstacles(system_.bodyRows_[body.row_], body, z);
+        }
+    };
+
+    // Climbs from `z` over the floor, the solids, and the sleepers and standing
+    // bodies the body responds to. Each step clears one of finitely many boxes
+    // for good.
+    float
+    clearOfObstacles(const BodyRow &row, const IRPrefab::Collision::ContactBody &body, float z) {
+        using namespace IRPrefab::ColliderIndex;
+        vec3 position(body.position_.x, body.position_.y, z);
+        if (row.response_->hasFloor_) {
+            position.z = IRMath::min(position.z, floorTarget(row));
+        }
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[0];
+        const float nearZ = (row.collider_.centerOffset_ + row.collider_.halfExtents_).z;
+        for (bool climbed = true; climbed;) {
+            climbed = false;
+            C_WorldTransform at = *row.world_;
+            at.translation_ = position;
+            const IRPrefab::Spatial::ColliderRecord self = IRPrefab::ColliderIndex::detail::record(
+                row.entity_,
+                at,
+                row.collider_,
+                row.layer_,
+                kBodyContact
+            );
+            const IRPrefab::Spatial::ColliderHit query{self};
+            // The excluded flag only skips chunks whose movers are all response
+            // bodies. A sleeper is filed as a static, so it is always returned.
+            IRPrefab::ColliderIndex::detail::queryColliders(
+                *index_,
+                query,
+                hits,
+                kSolid,
+                kResponseBody
+            );
+            std::erase_if(hits, [&self](const IRPrefab::Spatial::ColliderHit &hit) {
+                const bool sleeper =
+                    (hit.record_.flags_ & kSleeper) != 0u && bodiesRespond(self, hit.record_);
+                return !sleeper &&
+                       !IRPrefab::ColliderIndex::detail::responseSolid(hit.record_.flags_);
+            });
+            const std::size_t fixed = hits.size();
+            appendStandingBodies(query, hits);
+            hits.erase(
+                std::remove_if(
+                    hits.begin() + static_cast<std::ptrdiff_t>(fixed),
+                    hits.end(),
+                    [&self](const IRPrefab::Spatial::ColliderHit &hit) {
+                        return !bodiesRespond(self, hit.record_);
+                    }
+                ),
+                hits.end()
+            );
+            for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+                const IRPrefab::Spatial::ColliderRecord &other = hit.record_;
+                const float tol = detail::collisionContactTolerance(
+                    IRMath::max(self.contactMagnitude_, other.contactMagnitude_),
+                    contactTolUlps_
+                );
+                const vec3 low = self.box_.min_ + vec3(tol);
+                const vec3 high = self.box_.max_ - vec3(tol);
+                if (low.x < other.box_.max_.x && high.x > other.box_.min_.x &&
+                    low.y < other.box_.max_.y && high.y > other.box_.min_.y &&
+                    low.z < other.box_.max_.z && high.z > other.box_.min_.z) {
+                    position.z = IRMath::min(position.z, other.box_.min_.z - nearZ);
+                    climbed = true;
+                }
+            }
+        }
+        return position.z;
+    }
+
+    void resolveBodyContacts() {
+        IR_PROFILE_SCOPE("resolveBodyContacts");
+        bodyRows_.clear();
+        bodyNeighbors_.clear();
+        for (std::size_t worker = 0; worker < bodyRowsByWorker_.size(); ++worker) {
+            bodyRows_.insert(
+                bodyRows_.end(),
+                bodyRowsByWorker_[worker].begin(),
+                bodyRowsByWorker_[worker].end()
+            );
+            bodyNeighbors_.insert(
+                bodyNeighbors_.end(),
+                bodyNeighborsByWorker_[worker].begin(),
+                bodyNeighborsByWorker_[worker].end()
+            );
+        }
+        std::sort(
+            bodyNeighbors_.begin(),
+            bodyNeighbors_.end(),
+            [](const BodyNeighbor &a, const BodyNeighbor &b) { return a.entity_ < b.entity_; }
+        );
+        bodyNeighbors_.erase(
+            std::unique(
+                bodyNeighbors_.begin(),
+                bodyNeighbors_.end(),
+                [](const BodyNeighbor &a, const BodyNeighbor &b) { return a.entity_ == b.entity_; }
+            ),
+            bodyNeighbors_.end()
+        );
+        for (const BodyNeighbor &neighbor : bodyNeighbors_) {
+            gatherNeighbor(neighbor);
+        }
+        bodies_.clear();
+        for (std::uint32_t row = 0; row < bodyRows_.size(); ++row) {
+            bodies_.push_back(bodyRows_[row].body_);
+            bodies_.back().row_ = row;
+        }
+        bodySolver_.tolUlps_ = contactTolUlps_;
+        BodyObstacles obstacles{*this};
+        bodySolver_.solve(bodies_, obstacles);
+        applyBodyPairs();
+        for (std::uint32_t index = 0; index < bodies_.size(); ++index) {
+            writeBody(index);
+        }
+    }
+
+    // Brings in a sleeper, or a body whose class is not due, that the batch can
+    // reach: one read of its components for the whole batch, however many
+    // bodies reach it. The batch gives it velocity and never moves it.
+    void gatherNeighbor(const BodyNeighbor &neighbor) {
+        const IREntity::EntityId entity = neighbor.entity_;
+        const auto local = IREntity::getComponentOptional<C_LocalTransform>(entity);
+        const auto world = IREntity::getComponentOptional<C_WorldTransform>(entity);
+        const auto velocity = IREntity::getComponentOptional<C_Velocity3D>(entity);
+        const auto collider = IREntity::getComponentOptional<C_ColliderIso3DAABB>(entity);
+        const auto layer = IREntity::getComponentOptional<C_CollisionLayer>(entity);
+        const auto response = IREntity::getComponentOptional<C_CollisionResponse>(entity);
+        if (!local || !world || !velocity || !collider || !layer || !response) {
+            return;
+        }
+        BodyRow row;
+        row.entity_ = entity;
+        row.local_ = *local;
+        row.world_ = *world;
+        row.velocity_ = *velocity;
+        row.response_ = *response;
+        row.collider_ = **collider;
+        row.layer_ = **layer;
+        row.flags_ = neighbor.flags_;
+        row.sleeping_ = (neighbor.flags_ & IRPrefab::ColliderIndex::kSleeper) != 0u;
+        row.body_ = contactBody(
+            entity,
+            (*world)->translation_,
+            **velocity,
+            **collider,
+            **layer,
+            **response
+        );
+        IRPrefab::Collision::ContactBody &body = row.body_;
+        body.fixed_ = true;
+        body.resting_ = row.sleeping_ || (*response)->resting_;
+        body.supported_ = body.resting_ ||
+                          ((*response)->hasFloor_ && (*world)->translation_.z == floorTarget(row));
+        // Its support takes the fall a force has given it since its class was
+        // last due, so it does not sink away from what stands on it.
+        if (body.supported_) {
+            body.velocity_.z = IRMath::min(body.velocity_.z, 0.0f);
+            body.integratedVelocity_ = body.velocity_;
+        }
+        bodyRows_.push_back(row);
+    }
+
+    // The class whose next dispatch resolves the pair again: the one of the
+    // faster class that is awake.
+    static CadenceClassId pairClock(const BodyRow &a, const BodyRow &b) {
+        using namespace IRPrefab::ColliderIndex;
+        const CadenceClassId classA = flagsClass(a.flags_);
+        const CadenceClassId classB = flagsClass(b.flags_);
+        if (a.sleeping_ || b.sleeping_) {
+            return a.sleeping_ ? classB : classA;
+        }
+        return fasterClass(classB, classA) ? classB : classA;
+    }
+
+    // Turns the solver's pairs into contact records, supports and wakes.
+    void applyBodyPairs() {
+        using IRPrefab::Collision::BodyContactKind;
+        bodySupports_.clear();
+        bodyWakes_.clear();
+        for (const IRPrefab::Collision::BodyPair &pair : bodySolver_.pairs()) {
+            if (pair.kind_ == BodyContactKind::NONE) {
+                continue;
+            }
+            const IRPrefab::Collision::ContactBody &a = bodies_[pair.a_];
+            const IRPrefab::Collision::ContactBody &b = bodies_[pair.b_];
+            const BodyRow &rowA = bodyRows_[a.row_];
+            const BodyRow &rowB = bodyRows_[b.row_];
+            if (pair.axis_ == 2) {
+                const bool aIsUpper = pair.side_ > 0;
+                bodySupports_.emplace_back(
+                    aIsUpper ? pair.a_ : pair.b_,
+                    (aIsUpper ? b : a).entity_
+                );
+            }
+            if (pair.kind_ != BodyContactKind::HELD) {
+                if (rowA.sleeping_) {
+                    bodyWakes_.push_back(a.entity_);
+                }
+                if (rowB.sleeping_) {
+                    bodyWakes_.push_back(b.entity_);
+                }
+            }
+            if (deliverContacts_) {
+                recordContact(
+                    a.entity_,
+                    a.layer_,
+                    rowA.flags_,
+                    b.entity_,
+                    b.layer_,
+                    rowB.flags_,
+                    pair.axis_,
+                    -pair.side_,
+                    pairClock(rowA, rowB),
+                    contactRecordsByWorker_[0]
+                );
+            }
+        }
+        std::sort(bodySupports_.begin(), bodySupports_.end());
+        std::sort(bodyWakes_.begin(), bodyWakes_.end());
+        bodyWakes_.erase(std::unique(bodyWakes_.begin(), bodyWakes_.end()), bodyWakes_.end());
+    }
+
+    void writeBody(std::uint32_t index) {
+        const IRPrefab::Collision::ContactBody &body = bodies_[index];
+        const BodyRow &row = bodyRows_[body.row_];
+        if (body.fixed_) {
+            // Only what the batch gave it: the rest of its velocity is still to
+            // be integrated.
+            row.velocity_->velocity_ += body.velocity_ - row.body_.velocity_;
+            return;
+        }
+        row.velocity_->velocity_ = body.velocity_;
+        row.local_->translation_ += body.position_ - row.world_->translation_;
+        row.world_->translation_ = body.position_;
+        row.response_->resting_ = body.resting_;
+
+        std::vector<IREntity::EntityId> &supports = sleepSupportsByWorker_[0];
+        const std::size_t supportOffset = supports.size();
+        const std::vector<detail::ResolvedCollisionContact> &contacts =
+            bodySolidContactsByWorker_[row.contacts_.worker_];
+        for (std::size_t contact = 0; contact < row.contacts_.count_; ++contact) {
+            const detail::ResolvedCollisionContact &solid =
+                contacts[row.contacts_.offset_ + contact];
+            supports.push_back(solid.solid_);
+            if (deliverContacts_) {
+                recordSolidContact(
+                    row.entity_,
+                    row.layer_.layer_,
+                    row.flags_,
+                    solid,
+                    IRPrefab::ColliderIndex::flagsClass(row.flags_),
+                    contactRecordsByWorker_[0]
+                );
+            }
+        }
+        for (auto support = std::lower_bound(
+                 bodySupports_.begin(),
+                 bodySupports_.end(),
+                 std::pair{index, IREntity::EntityId{0}}
+             );
+             support != bodySupports_.end() && support->first == index;
+             ++support) {
+            supports.push_back(support->second);
+        }
+        sleepResultsByWorker_[0].push_back(
+            SleepResult{
+                row.entity_,
+                *row.local_,
+                *row.world_,
+                *row.velocity_,
+                row.collider_,
+                row.layer_,
+                *row.response_,
+                supportOffset,
+                supports.size() - supportOffset,
+                restsOnFloor(body.position_, row.collider_, *row.response_),
+                IRPrefab::ColliderIndex::flagsClass(row.flags_)
+            }
+        );
     }
 
     // The index records of this dispatch's class, whose bodies alone it
@@ -815,7 +1486,8 @@ template <> struct System<COLLISION_RESPONSE> {
         const C_Velocity3D &velocity,
         const C_ColliderIso3DAABB &collider,
         const C_CollisionLayer &layer,
-        const C_CollisionResponse &response
+        const C_CollisionResponse &response,
+        float deltaTime
     ) const {
         const vec3 integrated = worldTransform.translation_;
         IRPrefab::Spatial::ColliderBox queryBox =
@@ -824,7 +1496,7 @@ template <> struct System<COLLISION_RESPONSE> {
             queryBox.min_.z =
                 IRMath::min(queryBox.min_.z, response.floorZ_ - 2.0f * collider.halfExtents_.z);
         }
-        const vec3 start = integrated - velocity.velocity_ * vec3(deltaTime_);
+        const vec3 start = integrated - velocity.velocity_ * vec3(deltaTime);
         const float queryMagnitude =
             IRMath::max(detail::maxAbsComponent(start), detail::maxAbsComponent(integrated)) +
             detail::maxAbsComponent(collider.centerOffset_) +
@@ -844,7 +1516,7 @@ template <> struct System<COLLISION_RESPONSE> {
                 0u,
                 0.0f
             },
-            velocity.velocity_ * vec3(deltaTime_)
+            velocity.velocity_ * vec3(deltaTime)
         };
     }
 

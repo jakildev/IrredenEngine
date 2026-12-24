@@ -54,7 +54,11 @@ struct FrameDataVoxelToCanvas {
  float visualYaw_=0,rasterYaw_=0,residualYaw_=0;
  vec4 cameraViewRotation_;
 };
-struct FrameDataSun {int shadowsEnabled_=1;float sunSplatMaxTexels_=6;ivec4 fogCeilingEnabled_;};
+struct FrameDataSun {
+ int shadowsEnabled_=1;float sunSplatMaxTexels_=6;ivec4 fogCeilingEnabled_;
+ unsigned sunRecordBufferWords_=0;
+};
+struct RecordLayout {unsigned bufferWords()const{return 4242u;}};
 struct Buffer {
  unsigned char bytes[256]{};
  void subData(std::size_t offset,std::size_t count,const void* source){
@@ -139,6 +143,7 @@ struct Adapter {
  ShaderProgram *worldPlacedBlitProgram_=&blit;
  Texture2D resolved{12};std::pair<int,Texture2D*> worldPlacedResolveDepth_{0,&resolved};
  FrameDataSun frameData_;FrameDataVoxelToCanvas voxelFrameScratch_;
+ RecordLayout recordLayout_;
  bool frameUsesFiniteCoverage_=false;int perAxisCanvasEntity_=1;
  C_PerAxisTrixelCanvases* perAxisCanvases_=nullptr;
  const C_TriangleCanvasTextures* mainTextures_=nullptr;
@@ -200,6 +205,7 @@ int main(){
   const auto restored=voxel.read<FrameDataVoxelToCanvas>();
   if(restored.residualYaw_!=yaw||restored.visualYaw_!=yaw)return 16;
   if(world&&sun.read<FrameDataSun>().sunSplatMaxTexels_!=radius)return 17;
+  if(world&&sun.read<FrameDataSun>().sunRecordBufferWords_!=4242u)return 35;
   if(active&&image!=10)return 18;
   if(sun.read<FrameDataSun>().fogCeilingEnabled_.y!=0)return 34;
  }
@@ -228,7 +234,8 @@ def cpu_source():
                         producer, re.S)[0]
     methods = "\n".join(extract_function(driver, name) for name in
                         ("patchFrameYawSplit", "patchSunSplatRadius", "patchFogCasterPrecut",
-                         "bindFogObservers", "tick", "bakeAnalyticCasterDepth"))
+                         "bindFogObservers", "uploadSunFrameData", "tick",
+                         "bakeAnalyticCasterDepth"))
     methods = extract_block(driver, "RasterBakeDispatch rasterBakeDispatch(") + "\n" + methods
     guards = "\n".join(extract_block(driver, "struct " + name) + ";" for name in
                        ("RasterBakeDispatch", "FrameYawRestoreGuard", "SunSplatRestoreGuard",
@@ -488,6 +495,8 @@ class LegacyShadowBakeTest(unittest.TestCase):
             ("per_axis_splat", "patchSunSplatRadius(0.0f);", "", 12),
             ("yaw_restore", yaw_restore, "", 16),
             ("splat_restore", "sys_.patchSunSplatRadius(radiusTexels_);", "", 17),
+            ("record_word_count",
+             "frameData_.sunRecordBufferWords_ = recordLayout_.bufferWords();", "", 35),
         )
         for name, before, after, expected in mutations:
             with self.subTest(mutation=name):

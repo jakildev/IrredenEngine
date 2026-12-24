@@ -83,6 +83,7 @@ COUNT = r"[0-9]+"
 # an option of the script.
 GIT_REF = r"[A-Za-z0-9][A-Za-z0-9._/-]*"
 RESULT_PATH = r"build/[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*"
+CHECKOUT_PATH = r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*"
 # The options a detached verifier run may pass, by profile. --build-dir
 # selects the directory the demo executable is resolved from;
 # --update-references, --update-baselines and --force rewrite committed
@@ -94,7 +95,9 @@ VALUE_OPTS = {
                       "--json-out": RESULT_PATH, "--tracker": COUNT},
     "light-verify": {"--target": IDENT, "--warmup": COUNT, "--timeout": COUNT,
                      "--against": GIT_REF},
-    "gui-verify": {"--warmup-frames": COUNT, "--timeout": COUNT},
+    "gui-verify": {"--warmup-frames": COUNT, "--timeout": COUNT,
+                   "--matrix": CHECKOUT_PATH, "--record": RESULT_PATH,
+                   "--compare": RESULT_PATH},
 }
 FLAGS = {
     "render-verify": ("--all", "--no-build", "--record-control",

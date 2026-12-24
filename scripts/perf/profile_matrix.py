@@ -133,7 +133,7 @@ def write_cases(output: Path, rounds: int, common, selected, **extra) -> None:
         json.dumps(
             {
                 "rounds": rounds,
-                "common": common,
+                **({"common": common} if not isinstance(common, dict) else {"case_common": common}),
                 "cases": selected,
                 **extra,
                 "order": "forward on odd rounds; reverse on even rounds",
@@ -168,7 +168,7 @@ def run_rounds(
                     "1",
                     *runner_options,
                     "--",
-                    *common,
+                    *(common[name] if isinstance(common, dict) else common),
                     *selected[name],
                 ],
                 check=True,

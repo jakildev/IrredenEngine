@@ -109,6 +109,7 @@ class GuiVerifyEmptyPolicyTest(unittest.TestCase):
     def run_main(self, *args: str, output: str = "") -> tuple[str, int | None]:
         argv = ["gui-verify.py", "IRShapeDebug", "--no-build", *args]
         with patch.object(sys, "argv", argv), \
+                patch.object(verify_common, "display_preflight", return_value=None), \
                 patch.object(verify_common, "run_capture", return_value=(0, output)), \
                 redirect_stdout(io.StringIO()) as captured:
             try:
@@ -158,6 +159,7 @@ class GuiVerifyLayoutPolicyTest(unittest.TestCase):
     def run_main(self, *args: str, output: str) -> tuple[str, int | None]:
         argv = ["gui-verify.py", "IRVoxelEditor", "--no-build", *args]
         with patch.object(sys, "argv", argv), \
+                patch.object(verify_common, "display_preflight", return_value=None), \
                 patch.object(verify_common, "run_capture", return_value=(0, output)), \
                 redirect_stdout(io.StringIO()) as captured:
             try:

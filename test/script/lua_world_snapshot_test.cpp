@@ -31,6 +31,7 @@
 #include <irreden/render/systems/system_widget_input.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_goto_easing_3d.hpp>
 #include <irreden/update/components/component_rotation_target.hpp>
@@ -1146,6 +1147,27 @@ TEST_F(LuaWorldSnapshotTest, RoundTripsCollisionResponse) {
     EXPECT_EQ(reloaded.floorZ_, authored.floorZ_);
     EXPECT_TRUE(reloaded.hasFloor_);
     EXPECT_FALSE(reloaded.restOnSupport_);
+}
+
+// The opt-in carries no data, so what has to survive is which bodies have it.
+TEST_F(LuaWorldSnapshotTest, RoundTripsBodyCollisionOptIn) {
+    using IRComponents::C_BodyContactResponse;
+    const EntityId opted = m_entity_manager.createEntity(
+        C_LocalTransform{},
+        C_CollisionResponse{},
+        C_BodyContactResponse{}
+    );
+    const EntityId plain = m_entity_manager.createEntity(C_LocalTransform{}, C_CollisionResponse{});
+
+    const std::string path = tempPath("body_contact_response");
+    ASSERT_TRUE(runOk("assert(IRPersist.saveWorld('" + path + "'))"));
+    m_entity_manager.destroyAllEntities();
+    ASSERT_TRUE(runOk("assert(IRPersist.loadWorld('" + path + "'))"));
+
+    ASSERT_TRUE(m_entity_manager.entityExists(opted));
+    ASSERT_TRUE(m_entity_manager.entityExists(plain));
+    EXPECT_TRUE(m_entity_manager.getComponentOptional<C_BodyContactResponse>(opted).has_value());
+    EXPECT_FALSE(m_entity_manager.getComponentOptional<C_BodyContactResponse>(plain).has_value());
 }
 
 TEST_F(LuaWorldSnapshotTest, RoundTripsAngularVelocityAndKeepsTheDecayLive) {

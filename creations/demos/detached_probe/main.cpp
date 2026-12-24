@@ -16,8 +16,8 @@
 // is deliberately the simplest solid that CANNOT hide that class of bug.
 //
 // --probe-assert: on each settled capture frame (AutoScreenshotConfig::
-// onCaptureFrame_), read back the two detached canvas textures + the main
-// canvas texture and emit machine-readable verdict lines:
+// onCaptureFrame_), read the revoxelized and main canvas textures plus the
+// shared framebuffer and emit machine-readable verdict lines:
 //
 //   [detached-probe-assert] shot=<label> canvas=<name> bands=N/4
 //       orientation=UPRIGHT|INVERTED|UNKNOWN clipped=<list|none> result=PASS|FAIL
@@ -27,12 +27,12 @@
 //       match_vs_seeded=(ex,ey) distinct_vs_identity=(ex,ey) tol=T
 //       matched=yes|no distinct=yes|no result=PASS|FAIL
 //
-//   * band PRESENCE — all four z-bands rasterized into the detached canvas.
-//     A missing WHITE head band means the canvas/lattice clipped the model
-//     (the plain-DETACHED zoom-overflow class caps re-voxelize only).
-//   * band ORDER — the detached canvas's RED->WHITE order along canvas-y must
-//     match the GRID reference's order on the main canvas. Catches detached
-//     content rendering z-inverted.
+//   * band PRESENCE — all four z-bands rasterized on each flavour's first
+//     colour-bearing surface: the framebuffer for plain DETACHED source faces,
+//     and the canvas colour texture for DETACHED_REVOXELIZE local triangles.
+//   * band ORDER — each flavour's RED->WHITE order must match the GRID anchor
+//     on the same kind of surface: framebuffer-to-framebuffer for DETACHED,
+//     canvas-to-canvas for DETACHED_REVOXELIZE.
 //   * placement PARITY — the band centroid delta between the GRID totem and
 //     each detached totem on the shared framebuffer must match the
 //     iso-projected world delta at the shot's zoom. Catches composite desync
@@ -64,7 +64,6 @@
 
 // COMPONENTS
 #include <irreden/entity/components/component_local_transform.hpp>
-#include <irreden/render/components/component_name.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
@@ -78,13 +77,11 @@
 #include <irreden/render/camera_controls.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 
@@ -521,28 +518,12 @@ int sharedBand(
 
 // ---- The per-shot probe -----------------------------------------------------
 
-void assertDetachedCanvas(
+void assertDetachedBands(
     const char *shotLabel,
     const char *canvasName,
-    IREntity::EntityId canvasEntity,
+    const std::array<BandStats, kBandCount> &bands,
     int gridOrientation
 ) {
-    auto texturesOpt = IREntity::getComponentOptional<C_TriangleCanvasTextures>(canvasEntity);
-    if (!texturesOpt.has_value()) {
-        IR_LOG_ERROR(
-            "[detached-probe-assert] shot={} canvas={} missing textures result=FAIL",
-            shotLabel,
-            canvasName
-        );
-        g_anyProbeFailure = true;
-        return;
-    }
-    const C_TriangleCanvasTextures &textures = *texturesOpt.value();
-
-    std::vector<std::array<BandStats, kBandCount>> buckets;
-    accumulateBands(textures.getTextureColors(), textures.size_, {}, buckets);
-    const std::array<BandStats, kBandCount> &bands = buckets[0];
-
     int present = 0;
     std::string clipped;
     for (int b = kRed; b <= kWhite; ++b) {
@@ -575,6 +556,29 @@ void assertDetachedCanvas(
         clipped.empty() ? "none" : clipped.c_str(),
         pass ? "PASS" : "FAIL"
     );
+}
+
+void assertDetachedCanvas(
+    const char *shotLabel,
+    const char *canvasName,
+    IREntity::EntityId canvasEntity,
+    int gridOrientation
+) {
+    auto texturesOpt = IREntity::getComponentOptional<C_TriangleCanvasTextures>(canvasEntity);
+    if (!texturesOpt.has_value()) {
+        IR_LOG_ERROR(
+            "[detached-probe-assert] shot={} canvas={} missing textures result=FAIL",
+            shotLabel,
+            canvasName
+        );
+        g_anyProbeFailure = true;
+        return;
+    }
+    const C_TriangleCanvasTextures &textures = *texturesOpt.value();
+
+    std::vector<std::array<BandStats, kBandCount>> buckets;
+    accumulateBands(textures.getTextureColors(), textures.size_, {}, buckets);
+    assertDetachedBands(shotLabel, canvasName, buckets[0], gridOrientation);
 }
 
 void assertPlacementParity(
@@ -752,6 +756,7 @@ void runProbeAsserts(int shotIndex) {
     if (!g_probeAssert) {
         return;
     }
+    IRRender::device()->finish();
     const IRVideo::AutoScreenshotShot &shot = kShots[shotIndex];
 
     // 1) Reference orientation from the GRID totem on the main canvas.
@@ -773,9 +778,7 @@ void runProbeAsserts(int shotIndex) {
         g_anyProbeFailure = true;
     }
 
-    // 2) Orientation + clipping per detached canvas (canvas-space readback,
-    //    independent of composite placement and depth).
-    assertDetachedCanvas(shot.label_, "probe_detached", g_detachedCanvas, gridOrientation);
+    // 2) Revoxelized local triangles carry colour in their canvas texture.
     assertDetachedCanvas(shot.label_, "probe_revox", g_revoxCanvas, gridOrientation);
 
     // 3) Placement parity on the shared framebuffer (post-composite).
@@ -804,6 +807,8 @@ void runProbeAsserts(int shotIndex) {
     std::vector<std::array<BandStats, kBandCount>> fbBuckets;
     accumulateBands(&framebuffer.getTextureColor(), fbSize, centers, fbBuckets);
 
+    // Plain DETACHED source faces first carry voxel colour in the framebuffer.
+    assertDetachedBands(shot.label_, "probe_detached", fbBuckets[1], orientationSign(fbBuckets[0]));
     assertPlacementParity(shot.label_, shot.zoom_, fbBuckets);
 
     // 4) Implicit-GRID domain state: a component-less totem renders its
@@ -847,26 +852,20 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
+    std::list<IRSystem::SystemId> updatePipeline =
+        IRPrefab::Pipeline::voxelUpdate({.omit_ = {IRSystem::LOD_UPDATE}});
+    updatePipeline.insert(
+        updatePipeline.end(),
         {
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-            IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>(),
             IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>(),
             IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>(),
         }
     );
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
@@ -877,11 +876,8 @@ void initSystems() {
     // Walk must advance per render frame, in lockstep with the capture counter
     // (fog_demo's render-front idiom), not on the wall-clock UPDATE step.
     if (g_walk) {
-        IRSystem::SystemId walkTickId = IRSystem::createSystem<C_Name>(
-            "DetachedProbeWalkTick",
-            [](C_Name &) {},
-            []() { driveWalk(); }
-        );
+        IRSystem::SystemId walkTickId =
+            IRSystem::createFrameSystem("DetachedProbeWalkTick", []() { driveWalk(); });
         renderPipeline.push_front(walkTickId);
     }
 

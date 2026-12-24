@@ -531,6 +531,10 @@ inline SystemId findSystem(SystemName name) {
     return g_systemManager == nullptr ? kNullSystemId : g_systemManager->findEngineSystem(name);
 }
 
+inline SystemId findSystemByName(std::string_view name) {
+    return g_systemManager == nullptr ? kNullSystemId : g_systemManager->findSystemByName(name);
+}
+
 // Free-function wrapper around `SystemManager::createSystemDynamic`. Used by
 // the Lua-driven path where component types are known only at runtime; the
 // caller passes resolved archetype sets (lists of `ComponentId`) and a body
@@ -879,6 +883,15 @@ inline CadenceClassId dispatchClass(SystemId system) {
 inline CadenceClassId dispatchClass(SystemName name) {
     const SystemId system = findSystem(name);
     return system == kNullSystemId ? kDefaultCadenceClass : dispatchClass(system);
+}
+// The last class the running pass of a system dispatches. An end hook compares
+// it with `dispatchClass` to do work once, after the rows of every due class.
+inline CadenceClassId lastDispatchClass(SystemId system) {
+    return getSystemManager().lastDispatchClass(system);
+}
+inline CadenceClassId lastDispatchClass(SystemName name) {
+    const SystemId system = findSystem(name);
+    return system == kNullSystemId ? kDefaultCadenceClass : lastDispatchClass(system);
 }
 // The fixed-step time the running dispatch of the engine system `name` covers:
 // `accumulatedDeltaTime`, and one step for a dispatch no pipeline pass has

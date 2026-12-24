@@ -44,6 +44,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   Lua: `C_CollisionResponse.new(r, f, restOnSupport[, floorZ])`, `restSpeed`
   (setter clamps to ≥ 0) and read-only `resting`; restitution and friction
   are constructor-only.
+- `C_BodyContactResponse` — empty tag: two bodies that both carry it, with
+  masks that select each other, stop, push and rest on each other
+  ([design](../../../../docs/design/collision-body-response.md)). Saved; Lua `C_BodyContactResponse.new()`.
 - `C_PrefabParts` — on a schema-v2 composite prefab root: the parsed parts
   manifest plus one slot per part (live entity, band, resident flag) and the
   tier-settle state. Written by `Prefab.spawn` and `PREFAB_LOD_PARTS` only.
@@ -94,7 +97,8 @@ in the `UPDATE` pipeline unless explicitly noted.
   `C_Velocity3D` writer between** — the sweep start is `world − v·dt`.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
-  `g·dt < restSpeed_`. Resolved listener contacts join the next batch without duplication; `contactTolUlps_` (8) only classifies contacts.
+  `g·dt < restSpeed_`. `C_BodyContactResponse` bodies meet once an update, on
+  `BodyContactSolver` (`body_contact_solver.hpp`); `bodyContacts()` counts that work. Resolved listener contacts join the next batch without duplication; `contactTolUlps_` (8) only classifies contacts.
 - `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
@@ -102,7 +106,9 @@ in the `UPDATE` pipeline unless explicitly noted.
   it was filed from) and not visited once settled. Every other collider is an
   awake mover, re-binned when its class is due; `setClassCollides` takes a class
   out. `C_ColliderMover` holds its sweep start and record. Slot: right after `PROPAGATE_TRANSFORM`;
-  a second build in one update is a no-op, and the system asserts on it.
+  a second build in one update is normally a no-op, and the system asserts on
+  that pipeline-order error. A queued wake instead requires a rebuild; movers
+  sampled earlier in the update keep their existing sweeps.
 - The collision scans and the build count one dispatch's work in `rows_` and
   `pairs_` (read with `getSystemParams`; the response sums per-worker slots in
   `endTick`). The direct path counts its list once in `rows_` and every test in
@@ -184,4 +190,4 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `System<GRAVITY_3D>::gravity()` — use the `C_Gravity3D` singleton;
   owner-approved removal is tracked by issue #5289.
 - `C_OverlapContactBatch` and `ContactPair` — use `C_ContactBuffer`; removal
-  remains owner-gated and is tracked by issue #5686.
+  remains owner-gated and is tracked by issue #6440.

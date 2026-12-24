@@ -10,7 +10,9 @@
 # canonical label predicate (fleet_merge_class.label_block_reason:
 # `fleet:approved` present, nothing parked, held, claimed or human-owned, and
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
-# check rollup with every check SUCCESS or SKIPPED, a changed-file set in an
+# check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
+# status is replaced by the verdict fleet_checks_aggregate computes from the
+# head's live checks, as the last gate), a changed-file set in an
 # ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
@@ -76,6 +78,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fleet_baseline_status  # noqa: E402
+import fleet_checks_aggregate as checks_aggregate  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_review_replay  # noqa: E402
@@ -114,6 +117,27 @@ GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
 VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,mergeable,headRefOid,labels,"
                "reviews,statusCheckRollup,changedFiles,url,author,isCrossRepository,"
                "closingIssuesReferences")
+# Master's commit and its workflow files in one answer, so the always-run set is
+# exactly that commit's.
+WORKFLOW_FILES_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    ref(qualifiedName: "refs/heads/master") {
+      target {
+        oid
+        ... on Commit {
+          file(path: "%s") {
+            object { ... on Tree { entries {
+              name
+              object { ... on Blob { text isTruncated } }
+            } } }
+          }
+        }
+      }
+    }
+  }
+}
+""" % checks_aggregate.WORKFLOW_DIR
 
 
 class GhError(Exception):
@@ -201,13 +225,13 @@ def repo_enabled(paths, slug, enablement):
 
 # --- gh ----------------------------------------------------------------------------------
 
-def gh(args):
-    proc = fleet_github.run(list(args), capture_output=True, text=True)
+def gh(args, **kwargs):
+    proc = fleet_github.run(list(args), capture_output=True, text=True, **kwargs)
     return proc.returncode, proc.stdout.replace("\r", ""), proc.stderr.replace("\r", "")
 
 
-def gh_json(args):
-    rc, out, err = gh(args)
+def gh_json(args, **kwargs):
+    rc, out, err = gh(args, **kwargs)
     if rc != 0:
         raise GhError(f"gh {' '.join(args[:3])} failed (rc={rc}): {err.strip()[:200]}")
     try:
@@ -256,7 +280,7 @@ def append_event(path, **fields):
 
 class Assessment:
     def __init__(self, number, title, kind, reason, eligible, head=None, body="",
-                 provenance=None, touched=None):
+                 provenance=None, touched=None, computed=None):
         self.number = number
         self.title = title
         self.kind = kind
@@ -266,6 +290,7 @@ class Assessment:
         self.body = body
         self.provenance = provenance or {}
         self.touched = touched or {}
+        self.computed = computed
 
     @property
     def class_name(self):
@@ -282,12 +307,22 @@ def pr_files(slug, number):
                      "--jq", ".[].filename"])
 
 
+def is_pending_all_checks(item):
+    return (isinstance(item, dict) and item.get("__typename") == "StatusContext"
+            and item.get("context") == checks_aggregate.CONTEXT
+            and item.get("state") == "PENDING")
+
+
 def check_block_reason(rollup):
+    """Why the rollup is short of green, or None. A pending `all-checks` status
+    is no reason here: `assess` settles it with `computed_all_checks`."""
     if not isinstance(rollup, list) or not rollup:
         return "no checks on the head"
     for item in mc.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
         if not isinstance(item, dict):
             return "unreadable check entry"
+        if is_pending_all_checks(item):
+            continue
         kind = item.get("__typename")
         name = item.get("name") or item.get("context") or "?"
         if kind == "CheckRun":
@@ -300,6 +335,70 @@ def check_block_reason(rollup):
         else:
             return f"check {name} has unknown type {kind!r}"
     return None
+
+
+def master_always_run(slug):
+    """`(commit, {workflow path: name})`: the workflows that run on every pull
+    request head, by the workflow files of master at `commit`. Read from the
+    API because a local checkout may lag master."""
+    owner, name = slug.split("/", 1)
+    answer = gh_json(["api", "graphql", "-f", f"query={WORKFLOW_FILES_QUERY}",
+                      "-f", f"owner={owner}", "-f", f"name={name}"],
+                     encoding="utf-8", timeout=checks_aggregate.API_TIMEOUT_SECONDS)
+    target = answer["data"]["repository"]["ref"]["target"]
+    entries = target["file"]["object"]["entries"]
+    if not entries:
+        raise GhError("master's workflow file listing is empty")
+    with tempfile.TemporaryDirectory() as root:
+        directory = Path(root) / checks_aggregate.WORKFLOW_DIR
+        directory.mkdir(parents=True)
+        for entry in entries:
+            path = directory / entry["name"]
+            if path.suffix not in checks_aggregate.WORKFLOW_SUFFIXES:
+                continue
+            blob = entry["object"]
+            if not isinstance(blob.get("text"), str) or blob.get("isTruncated") is not False:
+                raise GhError(f"master's workflow file {entry['name']} is unreadable")
+            # "x": two names one filesystem folds together must not hide a file.
+            with open(path, "xb") as f:
+                f.write(blob["text"].encode("utf-8"))
+        always_run = checks_aggregate.always_run_workflows(root)
+    if not always_run:
+        raise GhError("master's workflow files name no always-run workflow")
+    return target["oid"], always_run
+
+
+def computed_all_checks(slug, number, head, always_run):
+    """`(passed, text)` for a head whose `all-checks` status is pending: the
+    verdict fleet_checks_aggregate gives the head's checks read now. `text`
+    states the verdict, or why there is none. Every unreadable input raises
+    GhError."""
+    context = checks_aggregate.CONTEXT
+    api = checks_aggregate.GhApi()
+    try:
+        commit, workflows = always_run()
+        statuses = checks_aggregate.commit_statuses(api, slug, head)
+        check_runs, workflow_runs = checks_aggregate.head_runs(api, slug, head)
+        # Last, so a push during any read above is seen.
+        live = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "headRefOid"],
+                       timeout=checks_aggregate.API_TIMEOUT_SECONDS)["headRefOid"]
+        if live != head:
+            return False, (f"head moved from {head[:9]} to {str(live)[:9]} while {context} "
+                           "was computed")
+        posted = next((row for row in statuses if row.get("context") == context), None)
+        if posted is None:
+            return False, f"status {context} is gone from the head"
+        if posted.get("state") not in ("pending", "success"):
+            return False, f"status {context} is {str(posted.get('state') or '?').upper()}"
+        state, description = checks_aggregate.verdict(check_runs, workflow_runs, workflows,
+                                                      statuses)
+        return state == "success", (
+            f"{context} verdict computed as {state}: {description} (workflows of master "
+            f"{commit[:9]}; the posted status is {posted['state']} since "
+            f"{posted.get('updated_at') or '?'}: {posted.get('description') or 'no description'})")
+    except (checks_aggregate.ApiError, OSError, subprocess.SubprocessError, ValueError,
+            LookupError, TypeError, AttributeError) as exc:
+        raise GhError(f"{context} not computed: {type(exc).__name__}: {exc}") from exc
 
 
 def baseline_block_reason(slug, view, labels):
@@ -410,7 +509,7 @@ def once(read):
     return cached
 
 
-def assess(slug, number, enablement, now, master_red, repo_on=True):
+def assess(slug, number, enablement, now, master_red, always_run, repo_on=True):
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", VIEW_FIELDS])
     missing = [f for f in ("state", "isDraft", "baseRefName", "mergeable", "headRefOid", "labels",
                            "statusCheckRollup", "changedFiles", "title", "author",
@@ -478,12 +577,17 @@ def assess(slug, number, enablement, now, master_red, repo_on=True):
             return refuse("no fleet:approved label event in the PR history")
         if age < enablement.hold_secs:
             return refuse(f"hold window: {int(enablement.hold_secs - age)}s left")
+    computed = None
+    if any(is_pending_all_checks(item) for item in view["statusCheckRollup"]):
+        passed, computed = computed_all_checks(slug, number, head, always_run)
+        if not passed:
+            return refuse(computed)
     summary = (f"would merge: approved by {provenance.get('review_author') or '?'} on "
                f"{str(provenance.get('review_sha') or '?')[:9]}"
                + (", auto-rereview kept fleet:approved" if provenance.get("rereview_run") else "")
-               + ", checks green")
+               + ", checks green" + (f", {computed}" if computed else ""))
     return Assessment(number, title, kind, summary, True, head, body, provenance,
-                      mc.summarize_paths(files))
+                      mc.summarize_paths(files), computed)
 
 
 def candidates(slug):
@@ -1040,9 +1144,10 @@ def mode_dry_run(paths, slug):
     latches = read_latches(paths, slug)
     in_flight = pending_merges(read_ledger(paths.ledger), slug)
     master_red = once(lambda: open_master_red(slug))
+    always_run = once(lambda: master_always_run(slug))
     for number in numbers:
         try:
-            a = assess(slug, number, en, now, master_red, repo_on)
+            a = assess(slug, number, en, now, master_red, always_run, repo_on)
         except GhError as exc:
             rows.append(Assessment(number, f"#{number}", "human", f"unreadable: {exc}", False))
             continue
@@ -1104,12 +1209,13 @@ def mode_auto(paths, slug):
             del latches[number]
         merged = 0
         master_red = once(lambda: open_master_red(slug))
+        always_run = once(lambda: master_always_run(slug))
         for number in numbers:
             if number in in_flight:
                 log(f"PR #{number}: refused: asynchronous merge in flight")
                 continue
             try:
-                a = assess(slug, number, en, now, master_red)
+                a = assess(slug, number, en, now, master_red, always_run)
             except GhError as exc:
                 log(f"PR #{number}: refused: unreadable: {exc}")
                 continue
@@ -1122,6 +1228,8 @@ def mode_auto(paths, slug):
                 log(f"PR #{number}: refused: {a.reason}" + (f" (class={a.kind})"
                                                             if a.kind != "human" else ""))
                 continue
+            if a.computed:
+                log(f"PR #{number}: {a.computed}")
             outcome = merge_one(paths, slug, a, en.hold_secs)
             if outcome != "failed":
                 merged = int(outcome == "merged")

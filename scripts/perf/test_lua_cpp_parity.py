@@ -13,12 +13,15 @@ CELL_ID = "zoom=1,sub_mode=off,target={}"
 
 
 class LuaCppParityTest(unittest.TestCase):
-    def write_run(self, directory, cpp_workload=None, lua_workload=None):
+    def write_run(self, directory, cpp_workload=None, lua_workload=None,
+                  include_eval=False):
         run_dir = Path(directory)
         reports = [
             ("cpp.txt", "IRPerfGrid", cpp_workload, "10.000"),
             ("lua.txt", "IRLuaPerfGrid", lua_workload, "15.000"),
         ]
+        if include_eval:
+            reports.append(("eval.txt", "IRLuaPerfGridEval", lua_workload, "40.000"))
         cells = []
         for report_name, target, workload, average in reports:
             lines = ["=== PROFILE REPORT ==="]
@@ -77,6 +80,21 @@ class LuaCppParityTest(unittest.TestCase):
 
         self.assertNotIn("## not compared", output)
         self.assertIn("1.500x ⚠", output)
+
+    def test_eval_target_emits_three_way_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = self.write_run(directory, include_eval=True)
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(run_dir),
+                 "--eval", "IRLuaPerfGridEval"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        self.assertIn("C++/CODEGEN/EVAL parity", result.stdout)
+        self.assertIn("1.500x", result.stdout)
+        self.assertIn("4.000x", result.stdout)
 
 
 if __name__ == "__main__":

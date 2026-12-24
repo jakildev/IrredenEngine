@@ -565,7 +565,7 @@ kernel void IR_STAGE2_KERNEL_NAME(
     // subdivision units on both branches so the encode is the same.
     const int depthBase = frameData.isDetachedCanvas > 0.5f
         ? isoDepthAlongAxis(microPositionFixed, frameData.voxelDepthAxis.xyz)
-        : (microPositionFixed.x + microPositionFixed.y + microPositionFixed.z);
+        : pos3DtoDistance(microPositionFixed);
     const int voxelDistance = encodeDepthWithFace(depthBase, slot, riserFlip);
     const int2 base = frameOffsetFixed + pos3DtoPos2DIso(microPositionFixed);
     emitDeformedFace(
@@ -598,7 +598,7 @@ kernel void IR_STAGE2_KERNEL_NAME(
             faceMicroPositionFixed6(viewFaceId ^ 1, viewCellFixed, u, v, subdivisions);
         const int depthOpposite = frameData.isDetachedCanvas > 0.5f
             ? isoDepthAlongAxis(microOpposite, frameData.voxelDepthAxis.xyz)
-            : (microOpposite.x + microOpposite.y + microOpposite.z);
+            : pos3DtoDistance(microOpposite);
         // Mirror of stage 1: the opposite plane is the non-triplet polarity.
         const int distanceOpposite = encodeDepthWithFace(depthOpposite, slot, riserFlip ^ 1);
         const int2 baseOpposite = frameOffsetFixed + pos3DtoPos2DIso(microOpposite);

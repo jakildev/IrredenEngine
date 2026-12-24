@@ -32,6 +32,10 @@ IRComponent.register('CodegenSysBody', {
     cell = { type = 'ivec3', default = { 0, 0, 0 } },
 })
 
+IRComponent.register('CodegenSysQuat', {
+    rotation = { type = 'quat' },
+})
+
 -- Canonical loop + column at/setAt with constructed value: the smallest
 -- "real" CODEGEN system. Translates to a `IRSystem::createSystem<...>` with
 -- a per-archetype tick body that walks the column vectors directly.
@@ -44,6 +48,19 @@ IRSystem.registerSystem({
             local vel = arch.CodegenSysVel:at(i)
             arch.CodegenSysPos:setAt(i,
                 CodegenSysPos.new(pos.x + vel.x, pos.y + vel.y))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenQuatStep',
+    components = { 'CodegenSysQuat' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local q = arch.CodegenSysQuat:getField(i, 'rotation')
+            arch.CodegenSysQuat:setField(i, 'rotation', vec4.new(q.x + 1.0, q.y + 2.0, q.z + 3.0, q.w + 4.0))
+            local updated = arch.CodegenSysQuat:getField(i, 'rotation')
+            arch.CodegenSysQuat:setField(i, 'rotation', vec4.new(updated.w, updated.x, updated.y, updated.z))
         end
     end,
 })
@@ -177,6 +194,94 @@ IRSystem.registerSystem({
     end,
 })
 
+-- The back-edge body with a `break` between the read of `a` and the write to
+-- its column.
+IRSystem.registerSystem({
+    name = 'CodegenBreakBackEdge',
+    components = { 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local a = arch.CodegenSysPos:at(i)
+            for j = 0, 9 do
+                local tmp = a.x
+                if j >= 3 then break end
+                arch.CodegenSysPos:setField(i, 'x', tmp + 1.0)
+            end
+        end
+    end,
+})
+
+-- `a` is read only after the loop, which writes its column and leaves early.
+IRSystem.registerSystem({
+    name = 'CodegenBreakExitEdge',
+    components = { 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local a = arch.CodegenSysPos:at(i)
+            for j = 0, 9 do
+                arch.CodegenSysPos:setField(i, 'x', 5.0 + j)
+                if j >= 1 then break end
+            end
+            arch.CodegenSysPos:setField(i, 'y', a.x)
+        end
+    end,
+})
+
+IRComponent.register('CodegenSysScan', {
+    count = 0,
+    limit = { type = 'float', default = 0 },
+    step = { type = 'float', default = 0 },
+    total = { type = 'float', default = 0 },
+    trips = 0,
+})
+
+-- Accumulates until the running total reaches `limit` or the row's own count,
+-- capped at 16, runs out. The global holds the SystemId when the runtime loads
+-- this file under EVAL.
+CodegenBoundedBreakEvalId = IRSystem.registerSystem({
+    name = 'CodegenBoundedBreak',
+    components = { 'CodegenSysScan' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local s = arch.CodegenSysScan:at(i)
+            local n = s.count
+            local total = 0.0
+            local trips = 0
+            for k = 0, math.min(n - 1, 15) do
+                total = total + s.step * (k + 1)
+                trips = trips + 1
+                if total >= s.limit then break end
+            end
+            arch.CodegenSysScan:setAt(i,
+                CodegenSysScan.new(s.count, s.limit, s.step, total, trips))
+        end
+    end,
+})
+
+-- `break` leaves only the innermost loop, a negative literal is a valid lower
+-- bound, and the upper bound is read once: growing `n` in the body does not
+-- extend the loop.
+CodegenNestedBreakEvalId = IRSystem.registerSystem({
+    name = 'CodegenNestedBreak',
+    components = { 'CodegenSysScan' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local s = arch.CodegenSysScan:at(i)
+            local n = s.count
+            local trips = 0
+            for j = -1, math.min(n, 15) do
+                n = n + 1
+                for k = 0, 7 do
+                    if k > j then break end
+                    trips = trips + 1
+                end
+            end
+            arch.CodegenSysScan:setAt(i,
+                CodegenSysScan.new(s.count, s.limit, s.step, s.total, trips))
+        end
+    end,
+})
+
 -- Whitelisted side-effecting engine binding in a CODEGEN tick body.
 -- `IRRender.setSunIntensity(x)` is a void render-glue setter — allowed as a
 -- bare statement (NOT inside an expression) and lowered to the C++ free
@@ -212,6 +317,69 @@ IRSystem.registerSystem({
     end,
 })
 
+IRSystem.registerSystem({
+    name = 'CodegenEngineTransformStep',
+    components = { IRComponent.C_LocalTransform, 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local translation = arch.C_LocalTransform:getField(i, 'translation')
+            local mover = arch.CodegenSysPos:at(i)
+            arch.C_LocalTransform:setField(i, 'translation',
+                vec3.new(translation.x + mover.x, translation.y, translation.z))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineWorldRead',
+    components = { 'CodegenSysPos' },
+    reads = { IRComponent.C_WorldTransform },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local world = arch.C_WorldTransform:getField(i, 'translation')
+            arch.CodegenSysPos:setField(i, 'y', world.z)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineVelocityStep',
+    components = { IRComponent.C_Velocity3D },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local velocity = arch.C_Velocity3D:getField(i, 'velocity')
+            arch.C_Velocity3D:setField(i, 'velocity',
+                vec3.new(velocity.x + 1.0, velocity.y + 2.0, velocity.z + 3.0))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineVelocityExcluded',
+    components = { 'CodegenSysPos' },
+    excludes = { IRComponent.C_Velocity3D },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local position = arch.CodegenSysPos:at(i)
+            arch.CodegenSysPos:setField(i, 'x', position.x + 1.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineParallelTransformStep',
+    components = { IRComponent.C_LocalTransform, 'CodegenSysPos' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local translation = arch.C_LocalTransform:getField(i, 'translation')
+            local mover = arch.CodegenSysPos:at(i)
+            arch.C_LocalTransform:setField(i, 'translation',
+                vec3.new(translation.x, translation.y + mover.y, translation.z))
+        end
+    end,
+})
+
 -- An empty write set is valid: reads may supply the entire matched archetype.
 IRSystem.registerSystem({
     name = 'CodegenReadsOnly',
@@ -222,6 +390,198 @@ IRSystem.registerSystem({
             local pos = arch.CodegenSysPos:at(i)
             local observed = pos.x
             observed = observed + 1
+        end
+    end,
+})
+
+-- ---- Row entity + deferred component statements ---------------------------
+
+local CodegenSysStamp = IRComponent.register('CodegenSysStamp', {
+    count = 5,
+    label = 'unset',
+    x = { type = 'float', default = 0 },
+})
+local CodegenSysMark = IRComponent.register('CodegenSysMark', { level = 3 })
+
+-- Stages one set and one removal per row from worker threads. The bare names
+-- are handles, `IRComponent.C` the other accepted spelling.
+IRSystem.registerSystem({
+    name = 'CodegenParallelStamp',
+    components = { 'CodegenSysPos' },
+    excludes = { 'CodegenSysSkip' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            IREntity.deferredSetComponent(arch.entityAt(i), CodegenSysStamp, { x = pos.x })
+            IREntity.deferredRemoveComponent(arch.entityAt(i), IRComponent.CodegenSysMark)
+        end
+    end,
+})
+
+-- `pos` was read before the write, so the stamp carries the old x.
+IRSystem.registerSystem({
+    name = 'CodegenStampAfterWrite',
+    components = { 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            local row = arch.entityAt(i)
+            local e = row
+            arch.CodegenSysPos:setField(i, 'x', pos.x + 100.0)
+            IREntity.deferredSetComponent(e, CodegenSysMark)
+            IREntity.deferredSetComponent(e, CodegenSysStamp, {
+                x = pos.x,
+                label = 'staged';
+                count = 1 + 1,
+            })
+        end
+    end,
+})
+
+-- `reads` limits column writes only: a one-shot row may be read, then removed.
+IRSystem.registerSystem({
+    name = 'CodegenConsumeStamp',
+    components = { 'CodegenSysPos' },
+    reads = { CodegenSysStamp },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local stamp = arch.CodegenSysStamp:at(i)
+            arch.CodegenSysPos:setField(i, 'y', stamp.x)
+            IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysStamp)
+        end
+    end,
+})
+
+-- With no included component the row's entity is the tick's only parameter.
+-- Removals, because an empty include set also matches the engine's own entities.
+IRSystem.registerSystem({
+    name = 'CodegenExcludeOnlyUnmark',
+    components = {},
+    excludes = { 'CodegenSysSkip' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysMark)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenUnmarkEverything',
+    components = {},
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysMark)
+        end
+    end,
+})
+
+-- ---- Inline array fields -------------------------------------------------
+
+local CodegenSysTrail = IRComponent.register('CodegenSysTrail', {
+    before = 5,
+    total = { type = 'float', default = 0 },
+    xs = { type = 'float', count = 8, default = 0.5 },
+    zAfter = { type = 'float', default = 9 },
+})
+IRComponent.register('CodegenSysTrailCursor', {
+    head = 0,
+    sample = { type = 'float', default = 1 },
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailRecord',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail', 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local c = arch.CodegenSysTrailCursor:at(i)
+            arch.CodegenSysTrail:setElem(i, 'xs', c.head, c.sample)
+            arch.CodegenSysTrailCursor:setField(i, 'head', (c.head + 1) % 8)
+            arch.CodegenSysTrailCursor:setField(i, 'sample', c.sample + 1.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailSum',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local sum = 0.0
+            for k = 0, 7 do
+                sum = sum + arch.CodegenSysTrail:getElem(i, 'xs', k)
+            end
+            arch.CodegenSysTrail:setField(i, 'total', sum)
+        end
+    end,
+})
+
+-- `c` was read before the cursor moved, so both accesses use the old head.
+IRSystem.registerSystem({
+    name = 'CodegenTrailIndexAfterMove',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail', 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local c = arch.CodegenSysTrailCursor:at(i)
+            arch.CodegenSysTrailCursor:setField(i, 'head', c.head + 1)
+            arch.CodegenSysTrail:setField(i, 'total', arch.CodegenSysTrail:getElem(i, 'xs', c.head))
+            arch.CodegenSysTrail:setElem(i, 'xs', c.head, -1)
+        end
+    end,
+})
+
+-- `c` was read before `sample` changed, so the element takes the old value.
+IRSystem.registerSystem({
+    name = 'CodegenTrailValueAfterMove',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail', 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local c = arch.CodegenSysTrailCursor:at(i)
+            arch.CodegenSysTrailCursor:setField(i, 'sample', 100.0)
+            arch.CodegenSysTrail:setElem(i, 'xs', 7, c.sample)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailReadHead',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    reads = { 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local head = arch.CodegenSysTrailCursor:getField(i, 'head')
+            arch.CodegenSysTrail:setField(i, 'total', arch.CodegenSysTrail:getElem(i, 'xs', head))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailWriteHead',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    reads = { 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local head = arch.CodegenSysTrailCursor:getField(i, 'head')
+            arch.CodegenSysTrail:setElem(i, 'xs', head, 99.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailReplaceRow',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            arch.CodegenSysTrail:setAt(i, CodegenSysTrail.new(6, 1.5, 2.5))
         end
     end,
 })

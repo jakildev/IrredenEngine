@@ -9,6 +9,8 @@ function IREntity.bindPoint(...) end
 
 function IREntity.clearParent(...) end
 
+function IREntity.createVoxelEntity(...) end
+
 function IREntity.deferredCall(...) end
 
 function IREntity.deferredCreate(...) end
@@ -16,6 +18,10 @@ function IREntity.deferredCreate(...) end
 function IREntity.deferredDestroy(...) end
 
 function IREntity.deferredDestroyTree(...) end
+
+function IREntity.deferredRemoveComponent(...) end
+
+function IREntity.deferredSetComponent(...) end
 
 function IREntity.destroyTree(...) end
 

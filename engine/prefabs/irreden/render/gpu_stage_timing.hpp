@@ -389,12 +389,16 @@ struct RenderRunWitness {
     // fields are the frame in progress; `closePoolFrame` folds them into
     // the run.
     std::uint64_t framePositionBytes_ = 0;
+    std::uint64_t framePositionCopies_ = 0;
     std::uint64_t frameCullSlots_ = 0;
     std::uint64_t frameCullWholeCacheSlots_ = 0;
     std::uint64_t frameCullWriteNotifications_ = 0;
     std::uint64_t positionBytes_ = 0;
     std::uint64_t maxFramePositionBytes_ = 0;
     std::uint32_t positionUploadFrames_ = 0;
+    std::uint64_t positionCopies_ = 0;
+    std::uint64_t maxFramePositionCopies_ = 0;
+    bool positionCopiesSupported_ = false;
     std::uint64_t cullSlots_ = 0;
     std::uint64_t maxFrameCullSlots_ = 0;
     std::uint32_t cullRebuildFrames_ = 0;
@@ -419,6 +423,8 @@ struct RenderRunWitness {
         positionBytes_ += framePositionBytes_;
         maxFramePositionBytes_ = IRMath::max(maxFramePositionBytes_, framePositionBytes_);
         positionUploadFrames_ += framePositionBytes_ != 0 ? 1u : 0u;
+        positionCopies_ += framePositionCopies_;
+        maxFramePositionCopies_ = IRMath::max(maxFramePositionCopies_, framePositionCopies_);
         cullSlots_ += frameCullSlots_;
         maxFrameCullSlots_ = IRMath::max(maxFrameCullSlots_, frameCullSlots_);
         cullRebuildFrames_ += frameCullSlots_ != 0 ? 1u : 0u;
@@ -427,6 +433,7 @@ struct RenderRunWitness {
         cullWriteNotifications_ += frameCullWriteNotifications_;
         cullWriteFrames_ += frameCullWriteNotifications_ != 0 ? 1u : 0u;
         framePositionBytes_ = 0;
+        framePositionCopies_ = 0;
         frameCullSlots_ = 0;
         frameCullWholeCacheSlots_ = 0;
         frameCullWriteNotifications_ = 0;

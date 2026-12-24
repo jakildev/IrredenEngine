@@ -32,10 +32,17 @@ enum class SystemMode : std::uint8_t {
     EVAL,
 };
 
+// Most elements one inline array field can declare.
+inline constexpr int kMaxFieldCount = 64;
+
+// `count_` is the number of `kind_` elements each row holds: 1 for a scalar
+// field, `K` for an inline array declared with `count = K`. `default_` is one
+// scalar, applied to every element.
 struct Field {
     std::string name_;
     FieldKind kind_;
     sol::object default_;
+    int count_ = 1;
 };
 
 struct ComponentReference {
@@ -131,6 +138,31 @@ void validateIntegerDefault(const sol::object &value, const std::string &field, 
     }
 }
 
+// The `count` of an explicit field spec, 1 when absent.
+template <typename Fail>
+int parseFieldCount(const sol::table &spec, FieldKind kind, const std::string &field, Fail &&fail) {
+    const sol::object value = spec["count"];
+    if (value.get_type() == sol::type::lua_nil) {
+        return 1;
+    }
+    if (kind != FieldKind::INT32 && kind != FieldKind::FLOAT) {
+        fail(
+            field + " has a 'count' but type '" + fieldKindName(kind) +
+            "'; only int32 and float fields can be arrays"
+        );
+    }
+    if (!isWholeNumber(value) || value.as<lua_Integer>() < 1 ||
+        value.as<lua_Integer>() > kMaxFieldCount) {
+        fail(field + " 'count' must be a whole number in 1.." + std::to_string(kMaxFieldCount));
+    }
+    const sol::object defaultValue = spec["default"];
+    if (defaultValue.get_type() != sol::type::lua_nil &&
+        defaultValue.get_type() != sol::type::number) {
+        fail(field + " 'default' must be one number, applied to every array element");
+    }
+    return static_cast<int>(value.as<lua_Integer>());
+}
+
 template <typename UserdataClassifier, typename Fail>
 Field parseField(
     const std::string &componentName,
@@ -158,7 +190,8 @@ Field parseField(
         if (kind == FieldKind::INT32) {
             validateIntegerDefault(defaultValue, field, std::forward<Fail>(fail));
         }
-        return Field{fieldName, kind, defaultValue};
+        const int count = parseFieldCount(spec, kind, field, std::forward<Fail>(fail));
+        return Field{fieldName, kind, defaultValue, count};
     }
 
     FieldKind kind;

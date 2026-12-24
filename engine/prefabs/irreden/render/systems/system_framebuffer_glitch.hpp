@@ -209,7 +209,6 @@ class GlitchGpuEncoder final : public GlitchEncoder {
         m_quadVao.bind();
         m_source.bindTextures(0, 1);
         m_history.second->bind(2);
-        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 

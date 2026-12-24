@@ -91,6 +91,14 @@ IRComponent.C_BindPoints.componentId = nil
 ---@type string
 IRComponent.C_BindPoints.typeName = nil
 
+IRComponent.C_BodyContactResponse = {}
+
+---@type integer
+IRComponent.C_BodyContactResponse.componentId = nil
+
+---@type string
+IRComponent.C_BodyContactResponse.typeName = nil
+
 IRComponent.C_ColliderIso3DAABB = {}
 
 ---@type integer

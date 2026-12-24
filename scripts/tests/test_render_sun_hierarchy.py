@@ -451,6 +451,7 @@ FOLD
 enum class BufferTarget {SHADER_STORAGE,UNIFORM};
 enum class BarrierType {SHADER_STORAGE};
 constexpr int kBufferIndex_SunShadowDepthMap=28,kBufferIndex_RevoxelizeDetachedParams=16;
+constexpr int kBufferIndex_FrameDataSun=29;
 struct Grid{
     uint x,y;
     bool operator==(const Grid& other)const{return x==other.x && y==other.y;}
@@ -462,7 +463,7 @@ Grid folded(uint count){const uint x=count<kMaxGroupsX?count:kMaxGroupsX;return 
 struct Buffer{
     int id;
     void bindBase(BufferTarget target,int slot){
-        require(slot==(id==-2?28:16),"dispatch binds the expected buffer slot");
+        require(slot==(id==-2?28:(id==-3?29:16)),"dispatch binds the expected buffer slot");
         require(target==(id==-2?BufferTarget::SHADER_STORAGE:BufferTarget::UNIFORM),
                 "dispatch uses the expected buffer target");
         events.push_back(10+id);
@@ -479,9 +480,10 @@ struct Device{
 };
 namespace IRRender {Device* device(){static Device value;return &value;}}
 struct Fixture{
-    Program program;Buffer depth{-2},restore{-1};
+    Program program;Buffer depth{-2},restore{-1},sunFrame{-3};
     Buffer frames[9]={{0},{1},{2},{3},{4},{5},{6},{7},{8}};
     Program* hierarchyProgram_=&program;Buffer* sunShadowDepthMap_=&depth;
+    Buffer* sunShadowFrameDataBuf_=&sunFrame;
     Buffer* hierarchyFrames_[2][3]={{&frames[0],&frames[1],&frames[2]},
                                     {&frames[3],&frames[4],&frames[5]}};
     Buffer* hierarchyOrderFrames_[3]={&frames[6],&frames[7],&frames[8]};
@@ -499,9 +501,10 @@ int main(){
     Fixture fixture;fixture.buildOverflowHierarchy();
     require(groups==std::vector<Grid>({{64,1},{1,1},{512,1},{1,1},{512,1},{64,1},{1,1}}),
             "CPU dispatch builds unordered, counts, scans, scatters, then builds ordered");
-    require(events==std::vector<int>({1,8,10,20,30,11,20,30,16,20,30,17,20,30,18,20,30,
+    require(events==std::vector<int>({1,8,7,10,20,30,11,20,30,16,20,30,17,20,30,18,20,30,
                                       13,20,30,14,20,30,9}),
-            "each pass binds its immutable parameters then publishes before the next consumer");
+            "the build binds the pool and the frame that sizes it, then each pass binds its "
+            "immutable parameters and publishes before the next consumer");
     const auto size=threadgroupSizeForFunctionName("c_build_sun_hierarchy");
     require(size.width==kSourceFaceHierarchyWorkgroupSize && size.height==1 && size.depth==1,
             "Metal hierarchy workgroup width agrees with the layout");
@@ -586,6 +589,9 @@ class SunHierarchyTest(unittest.TestCase):
         mutations = {
             "omit_publication": (
                 "IRRender::device()->memoryBarrier(BarrierType::SHADER_STORAGE);", ""),
+            "unbound_sun_frame": (
+                "sunShadowFrameDataBuf_->bindBase(BufferTarget::UNIFORM, "
+                "kBufferIndex_FrameDataSun);", ""),
             "reuse_pass_zero_parameters": (
                 "hierarchyFrames_[ordered ? 1 : 0][pass]", "hierarchyFrames_[ordered ? 1 : 0][0]"),
             "omit_second_pass": ("pass < passes", "pass < 1"),

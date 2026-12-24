@@ -117,7 +117,6 @@ class ScreenBlitGpuEncoder final : public ScreenBlitEncoder {
             isMainFramebuffer
         );
         m_frameDataBuf.subData(0, sizeof(IRRender::FrameDataFramebuffer), &frameData);
-        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 

@@ -211,7 +211,10 @@ through the modifier fields `TRANSFORM_TRANSLATION` and `TRANSFORM_SCALE`;
 ## Lua integration
 
 LuaJIT 2.1 + sol2. C++ sets up systems and pipelines; Lua drives entity
-creation, configuration, and runtime logic. A Lua creation carries
+creation, configuration, and runtime logic. A creation with no C++ of its own
+runs on the generic host (`irreden_lua_creation()`,
+`engine/script/include/irreden/script/lua_creation_host.hpp`; reference:
+`creations/demos/lua_pipeline_demo/`). One that adds C++ bindings carries
 `main_lua.cpp` (entry: `registerLuaBindings`, `IREngine::init`, loop),
 `lua_bindings.{hpp,cpp}`, `lua_component_pack.hpp`, `config.lua`,
 `main.lua`, and `scripts/`. `creations/demos/default/` is the reference.

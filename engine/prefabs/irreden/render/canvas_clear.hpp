@@ -14,10 +14,10 @@ namespace IRSystem {
 
 // Per-frame reset of a trixel canvas before its first producer writes: color
 // (or the canvas's authored background), entity ids, and the distance buffer
-// back to kTrixelDistanceMaxDistance. The distance reset goes through
-// C_TriangleCanvasTextures::clearDistancesToEmpty, never Texture2D::clear (see
-// there). Every producer that owns a canvas's clear (the voxel raster, the
-// shape raster of a shape-only canvas) resets through this one path.
+// back to kTrixelDistanceMaxDistance. The colour reset skips the distances, so
+// clearDistancesToEmpty is the frame's only distance clear. Every producer that
+// owns a canvas's clear (the voxel raster, the shape raster of a shape-only
+// canvas) resets through this one path.
 inline void clearCanvasAndDistances(
     IREntity::EntityId canvasEntity, IRComponents::C_TriangleCanvasTextures &canvas
 ) {
@@ -25,9 +25,10 @@ inline void clearCanvasAndDistances(
     auto background =
         IREntity::getComponentOptional<IRComponents::C_TriangleCanvasBackground>(canvasEntity);
     if (background.has_value()) {
-        (*background.value()).clearCanvasWithBackground(canvas);
+        (*background.value())
+            .clearCanvasWithBackground(canvas, IRComponents::CanvasDistanceReset::SKIP);
     } else {
-        canvas.clear();
+        canvas.clear(IRComponents::CanvasDistanceReset::SKIP);
     }
     // The distance buffer resets every frame regardless of whether the
     // background updated the color canvas: clearCanvasWithBackground may skip a

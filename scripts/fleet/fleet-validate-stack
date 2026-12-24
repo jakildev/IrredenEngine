@@ -17,7 +17,7 @@ Run it before stamping ``human:approved`` on a freshly-filed stack:
     fleet-validate-stack 1307 --children 1308 1309 1310 1311
     fleet-validate-stack 72 --repo game
 
-Why it exists (#1312): the architect's hand-filed stacks repeatedly drift from
+Why it exists: the architect's hand-filed stacks repeatedly drift from
 the ``file-epic`` template — prose ``Blocked on ...`` headers the scout can't
 parse, ``**Epic:**`` bullets in place of the canonical membership line,
 multi-ref ``Blocked by:`` lines that never stack-claim. Those defects are

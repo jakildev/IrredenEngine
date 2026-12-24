@@ -27,7 +27,7 @@ Read it first, then apply the deltas below.
 | **objectives-path** | [`docs/design/objectives/`](../../../docs/design/objectives/README.md) (engine only; game objectives live in the game repo and are never cited here) |
 | **triage staging dir** | `~/.fleet/triage/` — files named `<owner>-<repo>-sweep-<date>.json` |
 | **decisions tool** | `fleet-decisions` (`--repo jakildev/irreden` for the game half) |
-| **filing lane** | [`docs/agents/TASK-FILING.md`](../../../docs/agents/TASK-FILING.md) § Agent-approved follow-up lane; `--repo jakildev/irreden` for game-side issues |
+| **filing lane** | [`docs/agents/TASK-FILING.md`](../../../docs/agents/TASK-FILING.md) § Agent-approved follow-up lane; an architect session files approved under § Single issue's standing approval; `--repo jakildev/irreden` for game-side issues |
 | **granted classes** | every row of the authority table, granted by the repo owner to the architect pane's cued runs; revoke by editing this row |
 | **feedback file** | `~/.fleet/feedback/<role>.md` (`opus-architect.md` from the architect pane) |
 

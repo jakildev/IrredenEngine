@@ -57,7 +57,8 @@ class Buffer {
     // One logical upload of several disjoint spans: bytes outside them keep
     // their contents, including queued GPU writes. `ranges` must be sorted by
     // offset, non-overlapping, and inside the buffer. On Metal a partial write
-    // to an encoded buffer is one staged GPU copy per call, not one per range.
+    // to an encoded buffer uses bounded blits for a small batch and one scatter
+    // dispatch for a larger batch.
     void subDataRanges(std::span<const BufferUploadRange> ranges) const;
     void getSubData(std::ptrdiff_t offset, std::size_t size, void *data) const;
     void bindRange(BufferTarget target, std::uint32_t index, std::ptrdiff_t offset, std::size_t size);

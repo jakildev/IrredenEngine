@@ -260,8 +260,15 @@ profile"):
 
 | Knob | Effect |
 |---|---|
-| `FLEET_DISPATCH_ROLES="smoke-worker worker"` | the exact set of roles the dispatcher serves; replaces the default list and the `FLEET_SMOKE_WORKER` / `FLEET_EPIC_STEWARD` / `FLEET_DESIGN_ANSWERER` knobs. The only way to switch a lane off — a zero cap means *uncapped*. |
+| `FLEET_DISPATCH_ROLES="smoke-worker worker platform-catchup"` | the exact set of roles the dispatcher serves; replaces the default list and the `FLEET_SMOKE_WORKER` / `FLEET_EPIC_STEWARD` / `FLEET_DESIGN_ANSWERER` knobs. The only way to switch a lane off — a zero cap means *uncapped*. |
 | `FLEET_WORKER_HOST_PINNED_ONLY=1` | the worker lane elects only items pinned to this host (`needs_host`, inherited by feedback PRs; `fleet:needs-macos-host` on mac; `fleet:needs-gl-host` / `needs_gl_host` with no OS pin on linux or windows); conflicts and plans are never elected; with nothing pinned it stands down rather than launching an unassigned worker. |
+| `FLEET_CATCHUP_ON_BOOT=1` | in live mode, arm one opus-class `platform-catchup` dispatch when any mapped repo's marker is absent, unreadable, or behind its fetched `origin/master`. An explicit 0 from the environment or conf keeps the batch manual and wins over `--satellite`; a full-profile host can opt in with 1. |
+
+The boot predicate reads only local markers and Git refs; it makes no GitHub
+request. It writes one trigger for the whole repo map, and only when the
+owner-installed `role-platform-catchup.md` exists. Dry-run and review-only
+never arm it. The role runs the skill once per mapped repo, whose existing
+marker/backlog short-circuit decides whether that repo needs a cohort run.
 
 On a Windows satellite, feedback pickup follows the same host pins as task
 pickup. While a PR carries `fleet:needs-gl-host`, its explicit single-host
@@ -290,7 +297,7 @@ fleet, pin `**Host:**` only when it does, and never claim unpinned queue
 work — the pane is where the human iterates on creations, scenes, and
 MIDI. The served set and the pinned-only flag print on every `config:`
 line of the dispatcher log. A satellite still runs the scout, so its state
-cache and `platform-catchup` (the batch path above) work as on any host;
+cache and the boot-triggered `platform-catchup` batch work as on any host;
 make it a poll `follower` in `~/.config/irreden/host.toml` when a primary
 fleet already polls for the account ([`FLEET-CACHE.md`](FLEET-CACHE.md)
 § "Centralized cross-device polling").

@@ -334,8 +334,9 @@ contract floating-point operations differently.
 
 ### Body against body
 
-#6114 owns that rule: who moves, how the bounces combine, the opt-in and the
-order. Shapes supply its contacts and change none of it.
+[`collision-body-response.md`](collision-body-response.md) owns that rule: who
+moves, how the bounces combine, the opt-in and the order. Shapes supply its
+contacts and change none of it.
 
 Contacts do not turn bodies. A ball slides rather than rolls, and a voxel body
 on a ledge does not tip. See [owner question 2](#owner-questions).

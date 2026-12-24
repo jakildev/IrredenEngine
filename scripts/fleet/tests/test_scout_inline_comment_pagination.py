@@ -1,11 +1,11 @@
-"""Regression test for the PR #2998 review nit: fetch_pr_inline_comments hit
-`gh api repos/<slug>/pulls/<N>/comments` with no pagination, so REST's default
-30-item window silently truncated the cached inlineComments list on any PR past
+"""Regression test for fetch_pr_inline_comments pagination: an unpaginated
+`gh api repos/<slug>/pulls/<N>/comments` gets REST's default
+30-item window, which silently truncates the cached inlineComments list on any PR past
 30 inline review comments — and `fleet-pr` served that short list as complete.
 
-Same truncation class as #2856 (fetch_human_approved's per_page=30), one
-surface over. The fix is per_page=100 + --paginate, mirrored in fleet-pr's
-fetch_live_pr; tests/test_fleet_cache_reader_freshness.sh covers the live half.
+The same truncation class applies to any REST list fetch. The contract is
+per_page=100 + --paginate, mirrored in fleet-pr's fetch_live_pr;
+tests/test_fleet_cache_reader_freshness.sh covers the live half.
 
 The run_capture stub below emulates the endpoint's paging semantics rather than
 special-casing the fixed call site: it honours per_page/page from the request

@@ -31,7 +31,7 @@ neighbour ahead of it in both rows.
 | `--scale-colliders` | the cell's N |
 | `--scale-movers` | M; every (N / M)th lattice collider moves |
 | `--scale-static` | non-movers carry `C_Static` (declared); without it they are undeclared |
-| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier. `events-all-cadence4`, `events-movers-cadence4`, `response-cadence4`: that mode with every chunk in a cadence class that runs every fourth update. `events-movers-chunk-change`: `events-movers` whose first chunk joins that class after update 50 |
+| `--scale-mode` | `events-all`: every collider listens (`C_ContactEvent`). `events-movers`: only movers listen. `response`: movers are bodies with `C_CollisionResponse` over a floor, and non-movers are solids. `response-packed`: `response` with a mover at every tenth lattice collider until M are placed. `response-sleep`: all 10,000 response bodies rest on the floor and leave the awake tier. `response-bodies`: every collider is a body with `C_BodyContactResponse`, so movers hit other bodies. `events-all-cadence4`, `events-movers-cadence4`, `response-cadence4`: that mode with every chunk in a cadence class that runs every fourth update. `events-movers-chunk-change`: `events-movers` whose first chunk joins that class after update 50 |
 | `--worker-threads` | `0` (`w0`, inline-serial) or `-1` (`wauto`, the automatic count) |
 
 The scene switches on fixed-step pacing, so every cell runs exactly one
@@ -64,6 +64,14 @@ registered before the scene do not move the hash. Lines recorded in
 instead. If one of the first two
 updates takes longer than 250 ms, the line is printed then with
 `over_cap ms=<x>` and the window closes.
+
+A response mode prints a second line, the last update's bodies and tested body
+pairs, then the impacts and start-overlap placements since the scene began. All
+four are zero unless the mode is `response-bodies`:
+
+```
+SCALE_STRESS_BODIES rows=<b> pairs=<p> hits=<h> repairs=<r>
+```
 
 **Counters.** Both are held on the system and reset in its `beginTick`. These
 are master's scans; § "The detection on the index" defines the event scan's
@@ -239,6 +247,21 @@ same cell on `3e3ce3108`, the commit this slice was built on.
 
 Every line of both trees is in
 [`collider-scaling/detection-lines.md`](collider-scaling/detection-lines.md).
+
+### Response keep rule 1
+
+At `response-n100000-m10000-static`, keep rule 1 passes for the response:
+both inline (`w0`) and automatic-worker (`wauto`) runs report
+`CollisionResponse.rows=10000 CollisionResponse.pairs=11000` and
+`hash=bd0be656c71878a5`. That is 10,000 rows for 10,000 movers and 11,000
+pairs against the 640,000-pair bound.
+
+Taken on 2026-12-24 from master `b0713823a`, Release, on
+`darwin-arm64-m4-max-m4-max`:
+
+```
+ir-run --release --counts-only IRCollisionOverlapDemo --scale-stress --scale-mode response --scale-colliders 100000 --scale-movers 10000 --scale-static --worker-threads <0 or -1> --auto-profile 130
+```
 
 ### The timed keep rules
 

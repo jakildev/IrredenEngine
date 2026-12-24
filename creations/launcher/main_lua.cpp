@@ -68,9 +68,7 @@
 
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/common/components/component_local_transform_lua.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set_lua.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/layout.hpp>
@@ -78,9 +76,10 @@
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_sync_viewport_subjects.hpp>
 #include <irreden/render/systems/system_viewport_to_framebuffer.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_layout_compute.hpp>
 #include <irreden/render/systems/system_widget_apply_checkbox.hpp>
@@ -1159,10 +1158,13 @@ void initSystems() {
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
-        {
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-        }
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
     );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
@@ -1170,9 +1172,9 @@ void initSystems() {
         renderPipeline.end(),
         {
             IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
         }
     );
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
          IRComponents::WidgetKind::LABEL,
@@ -1187,13 +1189,8 @@ void initSystems() {
         IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>()
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create(),
-            IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create());
+    renderPipeline.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
@@ -1203,9 +1200,11 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::VIEWPORT_TO_FRAMEBUFFER>());
     renderPipeline.splice(
         renderPipeline.end(),
-        IRPrefab::Pipeline::present({.omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}})
+        IRPrefab::Pipeline::present(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()},
+             .omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}}
+        )
     );
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
 
     if (IRLauncher::g_autoWarmupFrames > 0) {
         IRLauncher::g_script.load(IRLauncher::sessionTable(IRLauncher::g_session).shots_);

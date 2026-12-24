@@ -1,4 +1,4 @@
-"""Tests for _fetch_prs_graphql's open-PR fetch window (#2743).
+"""Tests for _fetch_prs_graphql's open-PR fetch window.
 
 `gh pr list` defaults to --limit 30 and truncates past it silently, keeping the
 NEWEST 30 by number. `repos.<repo>.prs[]` is the fleet's authoritative in-flight
@@ -9,7 +9,7 @@ and the in-flight / stackable enrichers.
 The control that inverts is TestOpenPrFetchWindow: it stubs run_capture with a
 fake that honors --limit the way gh does, so the fetch's own behaviour decides
 the verdict. Asserting `"--limit" in argv` would only be a change-detector on
-the fix's own artifact (the #2723 trap), and an enrich-layer fixture cannot
+the fix's own artifact, and an enrich-layer fixture cannot
 discriminate at all — enrich_inflight_pr_tasks receives prs[] directly, so it
 passes at any fetch limit. TestInflightMatchPastTheDefaultWindow is therefore
 recorded as downstream-harm coverage, not as the control.
@@ -178,7 +178,7 @@ class TestInflightMatchPastTheDefaultWindow(unittest.TestCase):
 
     enrich_inflight_pr_tasks takes prs[] directly, so this passes at any fetch
     limit. It documents what the truncation cost: a task shadowed by an open PR
-    read as owner-free and claimable (#2376).
+    read as owner-free and claimable.
     """
 
     def test_task_shadowed_by_an_old_pr_is_tagged_inflight(self):

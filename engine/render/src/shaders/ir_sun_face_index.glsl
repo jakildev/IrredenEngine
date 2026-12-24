@@ -35,7 +35,7 @@ void indexSourceSunGeometry(vec3 corner, vec3 edgeU, vec3 edgeV, uint type, vec2
     const uint lane = gl_LocalInvocationID.x;
     const uint stride = 64u;
 #endif
-    const uint boundWords = uint(sunDepthBuf.length());
+    const uint boundWords = sunRecordBufferWords;
     const uint capacity = sourceFaceCapacity(boundWords);
     uint faceIndex = 0xFFFFFFFFu;
     for (uint cascade = 0u; cascade < kSourceFaceCascadeCount; ++cascade) {
@@ -111,7 +111,7 @@ void indexSourceSunGeometry(vec3 corner, vec3 edgeU, vec3 edgeV, uint type, vec2
 
 void indexSourceSunGeometryAssigned(vec3 corner, vec3 edgeU, vec3 edgeV, uint type,
                                     vec2 low, vec2 high, uint faceIndex) {
-    const uint boundWords = uint(sunDepthBuf.length());
+    const uint boundWords = sunRecordBufferWords;
     const uint capacity = sourceFaceCapacity(boundWords);
     bool recordWritten = false;
     for (uint cascade = 0u; cascade < kSourceFaceCascadeCount; ++cascade) {

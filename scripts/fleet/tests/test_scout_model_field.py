@@ -1,4 +1,4 @@
-"""Scout routing tests for the shared model-field parser (#2833)."""
+"""Scout routing tests for the shared model-field parser."""
 import importlib.machinery
 import importlib.util
 import unittest

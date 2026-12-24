@@ -719,9 +719,9 @@ exact cache-hostile shape native-SoA storage exists to avoid, and it cannot
 lower to CODEGEN's flat struct. Do **not** add an unbounded per-entity column.
 Two honest paths cover the real need:
 
-1. **Fixed-capacity inline arrays** (`waypoints = { type = "float[8]" }`) for
-   bounded per-entity lists — these lower to flat columns and stay
-   CODEGEN-native.
+1. **Fixed-capacity inline arrays**
+   (`waypoints = { type = "float", count = 8, default = 0 }`) for bounded
+   per-entity lists — these lower to flat columns and stay CODEGEN-native.
 2. **Genuinely variable-length data stays engine-owned or EVAL-table.** A
    *path* is the output of the pathfinder primitive (G3), held in an engine
    handle, not re-stored as an unbounded Lua column; an author who insists on a
@@ -729,16 +729,33 @@ Two honest paths cover the real need:
    `sol::table` cost on purpose (Q1's opaque-table opt-in).
 
 - **Actionable as (engine task):** a bounded inline-array field type
-  (`"float[K]"` / `"int32[K]"`), CODEGEN-lowerable to a flat struct.
+  (`float` or `int32` with `count = K`), CODEGEN-lowerable to a flat struct.
   Unbounded ragged columns stay out of scope.
+- **EVAL shape.** `count` is a whole number in 1..64 (`count = 1` is a plain
+  scalar field) and `default` is one number for every element. The column holds
+  `rows x K` contiguous elements. A tick reads and writes one element with
+  `arch.C:getElem(i, "f", k)` / `:setElem(i, "f", k, v)`, `k` 0-based; an index
+  outside `0..K-1` raises. Whole-field and whole-row access uses a 1-based Lua
+  sequence; one shorter than `K` fills the rest with the default, and one that is
+  longer, holed or non-numeric leaves the field unchanged. `C.fields.f.count`
+  reports `K`, and an array is not modifier-targetable.
+- **CODEGEN shape.** The struct member is a `std::array<T, K>`. `:getElem` is a
+  scalar expression and `:setElem` a statement; a body that names the array any
+  other way is a build error. An index that is an integer literal, or a nested
+  loop variable with literal bounds, is checked at build time and costs nothing
+  at run time. Any other int32 index is guarded: it asserts, and with asserts
+  compiled out an access outside `0..K-1` is skipped, a read giving the default.
+  `C.new(...)` takes only the scalar fields, so `:setAt` and
+  `IREntity.deferredSetComponent` reset the arrays to their default. Attach from
+  Lua takes the same sequence as EVAL.
 - **Status (#1368): variable-length array fields ruled out, not implemented.**
   #1368's second concrete shape — a per-entity A* waypoint list
   (`std::vector<IRMath::ivec3>`) — is the unbounded ragged case above and stays
   out of scope per this ruling: an A* path is the output of the G3 pathfinder
   primitive, engine-owned, not re-stored as a per-entity Lua column. An author
-  who needs a bounded per-entity list gets the `"float[K]"` inline-array field
-  (filed separately, not yet built); one who needs genuinely variable-length
-  data uses the EVAL `table` type and pays the `sol::table` cost deliberately.
+  who needs a bounded per-entity list gets the inline-array field above; one who
+  needs genuinely variable-length data uses the EVAL `table` type and pays the
+  `sol::table` cost deliberately.
   #1368 implements only G1a (`vec3` / `ivec3`).
 
 ### G2 — cross-entity / shared-index capability → engine-primitive (already decided)
@@ -771,8 +788,9 @@ actually exists rather than speculatively.
 
 ### G3 — CODEGEN control-flow for iterative kernels → engine-primitive (solvers stay C++)
 
-CODEGEN allows exactly one canonical counted loop — `for i = 0, arch.length - 1
-do ... end` — and forbids `while` / `repeat` / `break` / generic-`for`
+CODEGEN allows one canonical row loop — `for i = 0, arch.length - 1 do ... end` —
+and, inside it, counted loops with a static bound and `break`. It forbids
+`while` / `repeat` / generic-`for`
 (`engine/script/CLAUDE.md` §"CODEGEN system bodies"). Dijkstra / A*-class
 frontier loops and incremental field propagation cannot lower. These are
 cross-entity stateful solvers — the architectural boundary the ruling draws.
@@ -784,38 +802,40 @@ cross-entity state the engine should own. Instead the graph-search / field
 solvers stay **C++ engine primitives Lua composes** — `Nav.findPath(start,
 goal) -> path`, `propagateField(...)` — mirroring the G2 spatial-index decision.
 
-An *optional, narrow* CODEGEN extension is compatible with the boundary: a
-**bounded** counted loop with `break` (e.g. `for k = 0, maxIter - 1 do ... if
-done then break end end`) is still statically bounded and CODEGEN-safe. It is
-worth landing only if a real **bounded per-entity** iterative kernel (a fixed
-relaxation step, not open-ended graph search) appears — filed separately, not
-blocking, and explicitly *not* a license for unbounded `while`.
+A **bounded** counted loop with `break` is compatible with the boundary: `for k
+= 0, math.min(n - 1, 15) do ... if done then break end end` proves its trip
+count from literals, capped at 1024. It serves a **bounded per-entity** kernel
+(a fixed relaxation step, not open-ended graph search) and is explicitly *not* a
+license for unbounded `while`.
 
 - **Actionable as (engine task):** a pathfinder / flow-field primitive surface
   (C++ core + Lua binding returning a batched result) when a consumer needs it.
-  Optional secondary task: a bounded-`break` counted-loop CODEGEN extension,
-  gated on a concrete bounded-iteration kernel.
 
 ### G4 — structural change in a Lua tick → Lua-expresses (deferred-command shim)
 
-There is no add/remove-component mid-Lua-tick today (e.g. dropping a one-shot
-order component after it is consumed). The engine already forbids the same
-thing in C++ and routes it through the **deferred** ECS API
-(`IREntity::deferredCreate` / `deferredSetComponent` / `deferredRemoveComponent`,
-flushed by `flushStructuralChanges` at pipeline end; `.claude/rules/cpp-ecs.md`
-§"Deferred entity operations"). `engine/script/CLAUDE.md` already states a Lua
-tick "still needs to go through the deferred ECS API, just like a C++ system" —
-the machinery exists; only the Lua binding is missing.
+A Lua tick may need to add or remove a component mid-iteration (e.g. dropping a
+one-shot order component after it is consumed). The engine forbids the eager
+form in C++ and routes it through the **deferred** ECS API
+(`IREntity::setComponentDeferred` / `removeComponentDeferred`, flushed by
+`flushStructuralChanges` at a group boundary; `.claude/rules/cpp-ecs.md`
+§"Deferred entity operations").
 
 Decision: **bind the deferred ops to Lua** so a Lua tick queues structural
-changes that flush safely at pipeline end. This respects the
-no-mid-tick-structural-change invariant by construction and reuses existing
-machinery — no new framework. Lower priority per #1400.
+changes on the same queues. This respects the no-mid-tick-structural-change
+invariant by construction and reuses existing machinery — no new framework.
 
-- **Actionable as (engine task):** Lua bindings for the deferred ECS ops
-  (`IREntity.deferredSetComponent` / `deferredRemoveComponent` /
-  `deferredCreate`), plus CODEGEN lowering of those calls to the same deferred
-  C++ entry points.
+- **EVAL (bound):** `IREntity.deferredCreate`, `deferredSetComponent` and
+  `deferredRemoveComponent`. A set replaces the whole row with the schema
+  defaults overlaid with the overrides, and the flush applies removals before
+  sets, so a lowered system reproduces both.
+- **CODEGEN (lowered):** `deferredSetComponent` and `deferredRemoveComponent`, as
+  statements on the row's entity (`arch.entityAt(i)`), for a component declared in
+  the same codegen run. The id is opaque to the DSL: it reaches only these two
+  calls, which stage into per-worker slots, so a `PARALLEL_FOR` system that takes
+  it is tagged `IRSystem::ParallelSafe`. The overrides are a table constructor of
+  literal field names, lowered to member assignments; an unknown field or a
+  mismatched type is a build error where EVAL ignores it. `deferredCreate`,
+  `deferredDestroy` and `deferredCall` stay EVAL-only.
 
 ### The documented authoring path
 
@@ -858,10 +878,10 @@ for.
 | Gap | Capability | Decision | Actionable as |
 |-----|------------|----------|---------------|
 | G1a | `vec2/vec3/ivec3/quat` packed fields | **Lua-expresses** | add vec/quat to `LuaFieldType` + `LuaFieldColumn` + CODEGEN field set |
-| G1b | per-entity variable-length list | **Engine/bounded** | bounded inline-array field (`"float[K]"`); unbounded out of scope |
+| G1b | per-entity variable-length list | **Engine/bounded** | bounded inline-array field (`count = K`); unbounded out of scope |
 | G2  | spatial index / neighbour query | **Engine-primitive** (decided) | spatial-index impl (blocked on #1354 doc); field-grid sibling later |
 | G2′ | Lua `beginTick`/`endTick` shared accumulator | **Deferred** | covered by engine primitives; not exposed |
-| G3  | graph-search / iterative control-flow | **Engine-primitive** | pathfinder/field primitive; optional bounded-`break` CODEGEN ext |
+| G3  | graph-search / iterative control-flow | **Engine-primitive** | pathfinder/field primitive; bounded nested `for` + `break` in CODEGEN |
 | G4  | structural change mid-tick | **Lua-expresses** | bind deferred ECS ops to Lua + CODEGEN lowering |
 
 These follow-ups are filed as engine tasks from this doc once the human
