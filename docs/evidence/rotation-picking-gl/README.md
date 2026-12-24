@@ -36,7 +36,7 @@ parent branch after that branch had landed and so never reached master.
 | CanvasStress `hover_canary` | 1/1 | 1/1 | met |
 | VoxelEditor default session | 51/51 | 52/52 | met |
 | VoxelEditor `part_gizmo_reach` | 14/24, twice | 18/24, then 24/24 twice | **not met: #6249** |
-| render-verify ShapeDebug, no re-bless | 103 of 103 | 104 of 108 | met, one inherited difference |
+| render-verify ShapeDebug, no re-bless | 103 of 103 | 104 of 108; one pass exits 2 by design | met, one inherited difference |
 | render-verify CanvasStress, no re-bless | 31 of 31 | 31 of 31 | met |
 | `light-verify --if-changed` | not required | not required | met |
 
@@ -103,6 +103,14 @@ Neither target was re-blessed.
   edges on a few shapes. #5238 already lists this row as moved by #5223, reads
   99.9247 % and 105 for the same move on Metal, and owns the re-bless. This run
   did not build #5223's parent, so the attribution is #5238's to confirm.
+- **The `RESULT=CRASH` line in `rv_sd` is a passing check.** The
+  `scene_flag_conflict` pass gives the demo two scene flags and requires it to
+  refuse them. The ShapeDebug manifest sets `expected_exit: 2` and the message
+  the demo must print. `ir-run` reports any non-zero exit as `CRASH`; here it
+  read `exit=2 signal=none`, so the program exited by itself. A wrong exit code
+  or a missing message would print a `FAIL` row. The only four `FAIL` rows are
+  `zoom4_yaw270`, so this pass is one of the 104. Every other ShapeDebug pass
+  ended `RESULT=CLEAN`.
 - **CanvasStress:** all 31 checks pass.
 - 87 ShapeDebug and 28 CanvasStress rows are skipped because no `windows-debug`
   reference is committed for them.
