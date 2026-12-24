@@ -135,6 +135,13 @@ def workflow_files(state, argv):
             or fields["owner"] + "/" + fields["name"] != state["repo"]:
         die("unmodeled query " + " ".join(argv))
     if state.get("fail_read") == "workflow_files": die("gh: Bad Gateway (HTTP 502)", 1)
+    if "graphql_answer" in state:
+        answer = state["graphql_answer"]
+        print(json.dumps(answer))
+        # gh prints a GraphQL error's body and still exits 1.
+        if isinstance(answer, dict) and answer.get("errors"):
+            die("gh: " + answer["errors"][0]["message"], 1)
+        return
     print(json.dumps({"data": {"repository": {"ref": {"target": {
         "oid": "5" * 40, "file": {"object": {"entries": state["workflow_files"]}}}}}}}))
 
@@ -1037,6 +1044,36 @@ class ComputedAllChecks(AutomergeCase):
             with self.subTest(bad=bad):
                 self.head(files=self.FILES + [other, bad])
                 self.refused(fragment)
+
+    def test_a_malformed_graphql_answer_refuses_its_own_head_only(self):
+        """Each answer is an HTTP 200. The next PR needs no workflow file and
+        still merges, so the run was not ended."""
+        def ref(value):
+            return {"data": {"repository": {"ref": value}}}
+
+        error = {"message": "Something went wrong"}
+        for answer, fragment in (
+                ({"errors": [error]}, "gh: Something went wrong"),
+                ({"data": None, "errors": [error]}, "gh: Something went wrong"),
+                ({}, "not computed: KeyError"),
+                ([], "not computed: TypeError"),
+                ({"data": None}, "not computed: TypeError"),
+                ({"data": {"repository": None}}, "not computed: TypeError"),
+                (ref(None), "not computed: TypeError"),
+                (ref({}), "not computed: KeyError"),
+                (ref({"target": {"oid": "5" * 40}}), "not computed: KeyError"),
+                (ref({"target": {"oid": "5" * 40, "file": None}}), "not computed: TypeError")):
+            with self.subTest(answer=answer):
+                self.head(extra={"graphql_answer": answer})
+                self.refused(fragment)
+                self.set_state({"10": self.stale_pr(), "11": eligible_pr(11, HEAD_B)},
+                               graphql_answer=answer)
+                dry = self.run_in_process("--dry-run", "--repo", SLUG)
+                self.assertIn("1 would merge", dry.stdout)
+                auto = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertIn("PR #10: refused: unreadable: ", auto.stderr)
+                self.assertEqual([e["pr"] for e in self.events("merge")], [11])
+                self.ledger.unlink()
 
     def test_an_empty_workflow_listing_refuses(self):
         self.head(files=[])
