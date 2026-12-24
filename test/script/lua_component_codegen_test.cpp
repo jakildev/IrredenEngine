@@ -157,6 +157,21 @@ TEST_F(LuaComponentCodegenTest, Vec3AndIvec3FieldsEmitPackedMembers) {
     EXPECT_EQ(t.cell_.z, 6);
 }
 
+TEST_F(LuaComponentCodegenTest, QuaternionFieldsEmitIdentityVec4Members) {
+    static_assert(
+        std::is_same_v<decltype(IRComponents::C_CodegenQuaternion::rotation_), IRMath::vec4>
+    );
+    const IRComponents::C_CodegenQuaternion quaternion;
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.z, 0.625f);
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.w, 1.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 1.0f);
+}
+
 TEST_F(LuaComponentCodegenTest, Vec3FieldRoundTripsThroughEcsColumn) {
     // Fields sort alphabetically: ctor order is (cell, position).
     IREntity::EntityId e = IREntity::createEntity();
@@ -289,6 +304,60 @@ TEST_F(LuaComponentCodegenTest, AddLuaComponentHonorsVec3Override) {
     EXPECT_EQ(t.cell_.x, 4);
     EXPECT_EQ(t.cell_.y, 5);
     EXPECT_EQ(t.cell_.z, 6);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentHonorsVec4Override) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity();
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(R"lua(
+        IREntity.addLuaComponent(testEntity, IRComponent.CodegenQuaternion, {
+            rotation = { x = 0.25, y = 0.5, z = 0.75, w = 0.125 },
+        })
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &quaternion = IREntity::getComponent<IRComponents::C_CodegenQuaternion>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.25f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.5f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.75f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 0.125f);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentVec4PartialOverridePreservesIdentityW) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity();
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(R"lua(
+        IREntity.addLuaComponent(testEntity, IRComponent.CodegenQuaternion, {
+            rotation = { z = 0.7 },
+        })
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &quaternion = IREntity::getComponent<IRComponents::C_CodegenQuaternion>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.7f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 1.0f);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentVec4WrongTypePreservesSchemaDefault) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity();
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(R"lua(
+        IREntity.addLuaComponent(testEntity, IRComponent.CodegenQuaternion, {
+            rotation = 1,
+        })
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &quaternion = IREntity::getComponent<IRComponents::C_CodegenQuaternion>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 1.0f);
 }
 
 TEST_F(LuaComponentCodegenTest, AddLuaComponentWithNoOverridesUsesSchemaDefaults) {
@@ -541,7 +610,7 @@ TEST(LuaComponentCodegenSchemaError, ShortFormInt32OverflowRaisesError) {
 }
 
 TEST(LuaComponentCodegenSchemaError, RecognizedRuntimeOnlyTagsReportEvalOnly) {
-    for (const std::string &tag : {"vec4", "quat", "table", "function"}) {
+    for (const std::string &tag : {"table", "function"}) {
         const CodegenRunResult result = runCodegenSource(
             "ir_lua_codegen_eval_only_" + tag,
             "IRComponent.register('EvalOnly', { payload = { type = '" + tag + "' } })\n"

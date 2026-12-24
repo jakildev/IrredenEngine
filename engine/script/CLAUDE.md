@@ -44,11 +44,11 @@ declares a component with native per-field columns in the C++ `ComponentId` spac
   wrap builders, rebuilds, and the `setParent`-family verbs in `deferredCall(fn)`,
   which runs at the next main-thread flush; callback errors are logged, not raised.
 
-### Packed vec3 / ivec3 / vec4 fields
+### Packed vector fields
 
 Reads allocate `{x,y,z[,w]}` tables; writes take a table or IRMath userdata.
-`vec4` defaults to identity and is EVAL-only; `vec2` is unsupported. CODEGEN
-reads `.x/.y/.z` and writes `vec3.new(...)`/`ivec3.new(...)`.
+`vec4` defaults to identity; `vec2` is unsupported. CODEGEN reads
+`.x/.y/.z[/.w]` and writes `vec3.new(...)`/`ivec3.new(...)`/`vec4.new(...)`.
 
 ### Two-tier accessor contract
 
@@ -78,7 +78,7 @@ at `IREnum.DeviceType`. Invalid/duplicate input raises; a typo reads `nil`
 
 `irreden_lua_codegen(...)` emits each component and its binding, plus `registerCodegenComponents`, `registerCodegenSystems`, and `kDefaultEcsMode`.
 
-- **Field types:** `int32`, `float`, `bool`, `string`, `vec3`, `ivec3`; others
+- **Field types:** `int32`, `float`, `bool`, `string`, `vec3`, `ivec3`, `vec4`; others
   are codegen-time errors. **Field order is alphabetical** (struct and `C.new`).
 - The registry is `IRScript::CodegenRegistry::<run id>` (the output stem by
   default). Qualify when including two runs; override invalid/duplicate ids.

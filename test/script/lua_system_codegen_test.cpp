@@ -174,6 +174,21 @@ TEST_F(LuaSystemCodegenTest, VecStepReadsComponentsAndWritesPackedFields) {
     EXPECT_EQ(b.cell_.z, 30);
 }
 
+TEST_F(LuaSystemCodegenTest, QuatStepReadsComponentsAndWritesPackedFields) {
+    using IRComponents::C_CodegenSysQuat;
+    const auto e = IREntity::createEntity(C_CodegenSysQuat{IRMath::vec4{1.0f, 2.0f, 3.0f, 4.0f}});
+
+    const IRSystem::SystemId sys = IRScript::CodegenRegistry::createSystem_CodegenQuatStep();
+    m_system_manager.registerPipeline(IRTime::Events::UPDATE, {sys});
+    m_system_manager.executePipeline(IRTime::Events::UPDATE);
+
+    const auto &quaternion = IREntity::getComponent<C_CodegenSysQuat>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 8.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 2.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 4.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 6.0f);
+}
+
 // ---- Field-level column ops (getField / setField) ------------------------
 
 TEST_F(LuaSystemCodegenTest, DamageAppliesFieldGetAndFieldSet) {

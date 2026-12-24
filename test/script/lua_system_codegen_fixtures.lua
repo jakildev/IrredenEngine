@@ -32,6 +32,10 @@ IRComponent.register('CodegenSysBody', {
     cell = { type = 'ivec3', default = { 0, 0, 0 } },
 })
 
+IRComponent.register('CodegenSysQuat', {
+    rotation = { type = 'quat' },
+})
+
 -- Canonical loop + column at/setAt with constructed value: the smallest
 -- "real" CODEGEN system. Translates to a `IRSystem::createSystem<...>` with
 -- a per-archetype tick body that walks the column vectors directly.
@@ -44,6 +48,19 @@ IRSystem.registerSystem({
             local vel = arch.CodegenSysVel:at(i)
             arch.CodegenSysPos:setAt(i,
                 CodegenSysPos.new(pos.x + vel.x, pos.y + vel.y))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenQuatStep',
+    components = { 'CodegenSysQuat' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local q = arch.CodegenSysQuat:getField(i, 'rotation')
+            arch.CodegenSysQuat:setField(i, 'rotation', vec4.new(q.x + 1.0, q.y + 2.0, q.z + 3.0, q.w + 4.0))
+            local updated = arch.CodegenSysQuat:getField(i, 'rotation')
+            arch.CodegenSysQuat:setField(i, 'rotation', vec4.new(updated.w, updated.x, updated.y, updated.z))
         end
     end,
 })
