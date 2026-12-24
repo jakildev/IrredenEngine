@@ -40,6 +40,14 @@ layout(rgba8, binding = 1) writeonly uniform image2D canvasAO;
 layout(r32i, binding = 2) readonly uniform iimage2D perAxisDistancesX;
 layout(r32i, binding = 3) readonly uniform iimage2D perAxisDistancesY;
 layout(r32i, binding = 4) readonly uniform iimage2D perAxisDistancesZ;
+layout(rg32ui, binding = 5) readonly uniform uimage2D trixelEntityIds;
+
+const int kLightOcclusionGridSize = 256;
+const int kLightOcclusionGridHalfExtent = 128;
+layout(std430, binding = 28) readonly buffer LightOcclusionGrid {
+    ivec4 occlusionWorldOrigin;
+    uint occlusionBits[];
+};
 
 // Per-axis compacted occupied-cell list + per-axis indirect-args region.
 // On the per-axis path the dispatch runs over the compacted cells and each
@@ -109,37 +117,32 @@ vec3 singleCanvasPixelToWorld3D(ivec2 pixel, int rawDepth, int cardinalIndex) {
 #endif
 }
 
-int loadPerAxisDistance(int axis, ivec2 pixel) {
-    if (axis == 0) return imageLoad(perAxisDistancesX, pixel).x;
-    if (axis == 1) return imageLoad(perAxisDistancesY, pixel).x;
-    return imageLoad(perAxisDistancesZ, pixel).x;
+bool voxelOcclusionGetBit(ivec3 worldCell) {
+    const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
+    const int halfExtent = kLightOcclusionGridHalfExtent;
+    if (any(lessThan(local, ivec3(-halfExtent))) ||
+        any(greaterThanEqual(local, ivec3(halfExtent)))) {
+        return false;
+    }
+    const uvec3 cell = uvec3(local + ivec3(halfExtent));
+    const uint flatIndex =
+        (cell.z * uint(kLightOcclusionGridSize) + cell.y) *
+        uint(kLightOcclusionGridSize) + cell.x;
+    const uint bits = occlusionBits[flatIndex >> 5u];
+    return ((bits >> (flatIndex & 31u)) & 1u) != 0u;
 }
 
 float crossAxisContactOcclusion(
     vec3 receiverOrigin,
     int receiverFaceId,
-    ivec3 tangent,
-    ivec2 storeSize
+    ivec3 tangent
 ) {
     const int candidateFaceId = perAxisContactFaceId(tangent);
     const vec3 candidateOrigin =
         perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
-    const ivec2 candidateCell =
-        perAxisFaceOriginToStoreCell(candidateOrigin, perAxisStoreFrame);
-    if (!isInsideCanvas(candidateCell, storeSize)) return 0.0;
+    if (!voxelOcclusionGetBit(roundHalfUp(candidateOrigin))) return 0.0;
 
-    const int encoded = loadPerAxisDistance(candidateFaceId >> 1, candidateCell);
-    if (encoded == 0x7FFFFFFF) return 0.0;
-    const int recoveredFaceId = visibleFaceIds[decodeSlot(encoded)] ^ decodeFlipPerAxis(encoded);
-    if (recoveredFaceId != candidateFaceId) return 0.0;
-
-    const vec3 recoveredOrigin = perAxisCellToWorld3DSubCell(
-        candidateCell, encoded, recoveredFaceId, perAxisStoreFrame
-    );
-    const vec3 originError = recoveredOrigin - candidateOrigin;
-    if (dot(originError, originError) > 0.004) return 0.0;
-
-    const vec3 separation = perAxisFaceCenter(recoveredOrigin, recoveredFaceId) -
+    const vec3 separation = perAxisFaceCenter(candidateOrigin, candidateFaceId) -
                             perAxisFaceCenter(receiverOrigin, receiverFaceId);
     const float distanceSquared = dot(separation, separation);
     if (distanceSquared <= kAOMinDistanceSquared || distanceSquared >= kAORadiusSquared)
@@ -148,7 +151,7 @@ float crossAxisContactOcclusion(
         dot(separation, vec3(faceOutwardNormal6I(receiverFaceId))), 0.0
     );
     const float occluderFacing = max(
-        dot(-separation, vec3(faceOutwardNormal6I(recoveredFaceId))), 0.0
+        dot(-separation, vec3(faceOutwardNormal6I(candidateFaceId))), 0.0
     );
     const float facing = receiverFacing * occluderFacing;
     if (facing <= 0.0) return 0.0;
@@ -214,6 +217,11 @@ void main() {
     vec3 pos3D = perAxis
         ? perAxisCellToWorld3DSubCell(pixel, encoded, faceId, perAxisStoreFrame)
         : singleCanvasPixelToWorld3D(pixel, rawDepth, cardinalIndex);
+    const bool cardinalWorldVoxel =
+        !perAxis && !spatialSingle && isCardinalVoxelSurface(imageLoad(trixelEntityIds, pixel).xy);
+    if (cardinalWorldVoxel) {
+        pos3D = vec3(roundHalfUp(pos3D));
+    }
 
     // World-frame outward normal + in-plane tangents for the camera-visible
     // face this pixel rendered. The tangent step is rotated through
@@ -253,11 +261,16 @@ void main() {
     }
 
     float occlusion = 0.0;
-    if (perAxis) {
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, t1, size);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t1, size);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, t2, size);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t2, size);
+    if (perAxis || cardinalWorldVoxel) {
+        occlusion += crossAxisContactOcclusion(pos3D, faceId, t1);
+        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t1);
+        occlusion += crossAxisContactOcclusion(pos3D, faceId, t2);
+        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t2);
+    }
+    if (cardinalWorldVoxel) {
+        const float ao = 1.0 - occlusion * 0.25;
+        imageStore(canvasAO, pixel, vec4(ao, 0.0, 0.0, 0.0));
+        return;
     }
     for (int dir = 0; dir < 4; ++dir) {
         ivec2 delta;

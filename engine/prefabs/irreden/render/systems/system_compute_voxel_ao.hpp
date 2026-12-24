@@ -143,6 +143,8 @@ template <> struct System<COMPUTE_VOXEL_AO> {
                 canvasTextures.getTextureDistances()
                     ->bindAsImage(slot, TextureAccess::READ_ONLY, TextureFormat::R32I);
             }
+            canvasTextures.getTextureEntityIds()
+                ->bindAsImage(5, TextureAccess::READ_ONLY, TextureFormat::RG32UI);
             voxelFrameDataBuf_->bindBase(
                 BufferTarget::UNIFORM,
                 kBufferIndex_FrameDataVoxelToCanvas
@@ -217,6 +219,8 @@ template <> struct System<COMPUTE_VOXEL_AO> {
             mainTextures.getTextureDistances()
                 ->bindAsImage(slot, TextureAccess::READ_ONLY, TextureFormat::R32I);
         }
+        mainTextures.getTextureEntityIds()
+            ->bindAsImage(5, TextureAccess::READ_ONLY, TextureFormat::RG32UI);
     }
 
     void beginTick() {
