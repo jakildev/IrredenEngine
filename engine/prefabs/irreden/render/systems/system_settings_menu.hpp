@@ -21,7 +21,28 @@
 #include <irreden/render/widgets.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace IRPrefab::SettingsMenu::detail {
+
+struct RowLabelEntities {
+    IREntity::EntityId label_ = IREntity::kNullEntity;
+    IREntity::EntityId helpRegion_ = IREntity::kNullEntity;
+};
+
+inline RowLabelEntities
+makeRowLabel(const RowLayout &layout, std::string_view name, std::string_view description) {
+    RowLabelEntities entities;
+    entities.label_ = Widget::makeLabel(layout.labelOrigin_, std::string{name});
+    if (!description.empty()) {
+        entities.helpRegion_ = Widget::makeHitRegion(layout.label_.pos_, layout.label_.size_);
+        HoverHelp::set(entities.helpRegion_, description);
+    }
+    return entities;
+}
+
+} // namespace IRPrefab::SettingsMenu::detail
 
 namespace IRSystem {
 
@@ -69,6 +90,7 @@ template <> struct System<SETTINGS_MENU> {
         IRComponents::SettingEntry::Kind kind_ = IRComponents::SettingEntry::Kind::BOOL;
         IREntity::EntityId control_ = IREntity::kNullEntity;
         IREntity::EntityId label_ = IREntity::kNullEntity;
+        IREntity::EntityId labelHelpRegion_ = IREntity::kNullEntity;
         // Last value seen agreeing on both sides. Distinguishes "the user moved
         // the widget" from "something else moved the setting" without either
         // edit chasing the other.
@@ -119,6 +141,7 @@ template <> struct System<SETTINGS_MENU> {
         // archetype this system iterates, so the tick fires from frame 1.
         IRPrefab::SettingsMenu::ensureStateSingleton();
         IRPrefab::Settings::ensureRegistrySingleton();
+        IRPrefab::HoverHelp::ensureStateSingleton();
         IRPrefab::Widget::ensureThemeSingleton();
         const SystemId systemId =
             registerSystem<SETTINGS_MENU, IRComponents::C_SettingsMenuState, MainThread>(
@@ -237,7 +260,13 @@ template <> struct System<SETTINGS_MENU> {
             );
             break;
         case IRComponents::SettingEntry::Kind::ENUM: {
-            row.label_ = IRPrefab::Widget::makeLabel(layout.labelOrigin_, setting.name_);
+            const auto label = IRPrefab::SettingsMenu::detail::makeRowLabel(
+                layout,
+                setting.name_,
+                setting.description_
+            );
+            row.label_ = label.label_;
+            row.labelHelpRegion_ = label.helpRegion_;
             row.control_ = IRPrefab::Widget::makeDropdown(
                 layout.control_.pos_,
                 layout.control_.size_,
@@ -258,9 +287,6 @@ template <> struct System<SETTINGS_MENU> {
             break;
         }
         if (!setting.description_.empty()) {
-            if (row.label_ != IREntity::kNullEntity) {
-                IRPrefab::HoverHelp::set(row.label_, setting.description_);
-            }
             IRPrefab::HoverHelp::set(row.control_, setting.description_);
         }
         return row;
@@ -270,6 +296,7 @@ template <> struct System<SETTINGS_MENU> {
         for (Row &row : rows_) {
             destroyIfLive(row.control_);
             destroyIfLive(row.label_);
+            destroyIfLive(row.labelHelpRegion_);
         }
         destroyIfLive(panel_);
         destroyIfLive(controlsLabel_);

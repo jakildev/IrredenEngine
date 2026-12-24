@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/common/sim_clock.hpp>
 #include <irreden/entity/entity_manager.hpp>
+#include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/systems/system_settings_menu.hpp>
 
 namespace {
@@ -152,6 +153,46 @@ TEST_F(SettingsMenuResetTest, UnrelatedEntityDestructionLeavesPanelIntact) {
         << "the hook must only reset menu state on an exact panel_ match, not "
            "on any destruction";
     EXPECT_TRUE(params->built_);
+}
+
+TEST_F(SettingsMenuResetTest, EnumLabelPublishesHelpThroughItsMeasuredHitRegion) {
+    const IRPrefab::SettingsMenu::RowLayout describedLayout{
+        {IRMath::ivec2(10, 20), IRMath::ivec2(80, 12)},
+        IRMath::ivec2(10, 20),
+        {}
+    };
+    const auto described = IRPrefab::SettingsMenu::detail::makeRowLabel(
+        describedLayout,
+        "DESCRIBED",
+        "A described setting."
+    );
+    const auto undescribed =
+        IRPrefab::SettingsMenu::detail::makeRowLabel(describedLayout, "UNDESCRIBED", {});
+
+    ASSERT_NE(described.helpRegion_, IREntity::kNullEntity);
+    EXPECT_EQ(undescribed.helpRegion_, IREntity::kNullEntity);
+    auto &hitbox = IREntity::getComponent<IRComponents::C_HitBox2DGui>(described.helpRegion_);
+    EXPECT_EQ(hitbox.size_, describedLayout.label_.size_);
+    hitbox.hovered_ = true;
+
+    IRSystem::System<IRSystem::HOVER_HELP> hoverHelp;
+    hoverHelp.help_ = &IRPrefab::HoverHelp::state();
+    hoverHelp.tick(
+        described.helpRegion_,
+        IREntity::getComponent<IRComponents::C_HoverHelp>(described.helpRegion_),
+        hitbox,
+        IREntity::getComponent<IRComponents::C_Widget>(described.helpRegion_)
+    );
+    EXPECT_EQ(hoverHelp.resolveText(), "A described setting.");
+}
+
+TEST(SettingsMenuProbeTest, EveryRowDescribedFailsWhenOneDescriptionIsEmpty) {
+    std::vector<IRComponents::SettingEntry> settings(2);
+    settings[0].description_ = "A described setting.";
+    EXPECT_FALSE(IRPrefab::Presentation::detail::everySettingsRowDescribed(settings));
+
+    settings[1].description_ = "Another described setting.";
+    EXPECT_TRUE(IRPrefab::Presentation::detail::everySettingsRowDescribed(settings));
 }
 
 } // namespace

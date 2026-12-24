@@ -52,6 +52,18 @@ inline bool rectInsideCanvas(const GuiRect &rect) {
     return contains({IRMath::ivec2(0), GuiCanvas::size()}, rect);
 }
 
+inline bool everySettingsRowDescribed(const std::vector<IRComponents::SettingEntry> &settings) {
+    if (settings.empty()) {
+        return false;
+    }
+    for (const IRComponents::SettingEntry &setting : settings) {
+        if (setting.description_.empty()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline void pressAndRelease(IRInput::KeyMouseButtons button) {
     IRInput::injectButton(button, IRInput::PRESSED);
     IRInput::injectButton(button, IRInput::RELEASED);
@@ -231,13 +243,9 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
         if (step == 10) {
             if (state->settingsExpected_) {
                 const auto &settings = Settings::registry().settings_;
-                bool allRowsDescribed = !settings.empty();
-                for (const IRComponents::SettingEntry &setting : settings) {
-                    allRowsDescribed = allRowsDescribed && !setting.description_.empty();
-                }
                 report(
                     "settings.every_row_described",
-                    allRowsDescribed,
+                    everySettingsRowDescribed(settings),
                     "rows=" + std::to_string(settings.size())
                 );
                 report(
