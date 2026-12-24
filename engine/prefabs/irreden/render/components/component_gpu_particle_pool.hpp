@@ -24,12 +24,8 @@ namespace IRComponents {
 /// Spawn requests (`writeSlot`) append the slot index to a per-frame
 /// pending list and mirror the particle into the CPU `particles_`
 /// vector. The compaction `flushPendingSpawns()` is called once per
-/// frame from `UPDATE_GPU_PARTICLES` and issues one `Buffer::subData`
-/// per contiguous run of pending indices. The common case —
-/// `reserveSlot()`'s linear-scan reclamation hands out sequential
-/// indices — collapses to exactly one `subData/frame` regardless of
-/// spawn count, eliminating the per-spawn upload churn that
-/// would otherwise dominate continuous-emitter workloads.
+/// frame from `UPDATE_GPU_PARTICLES` and submits every contiguous run through
+/// one sparse buffer write.
 ///
 /// We never re-upload "untouched" contiguous ranges because the CPU
 /// mirror's position/lifetime is stale between mutations — only the
@@ -41,7 +37,7 @@ namespace IRComponents {
 /// The CPU-side `particles_` vector exists for two reasons: it drives
 /// `reserveSlot`'s dead-slot search (its `lifetime_` does not track
 /// the GPU's per-frame decay, so a slot stays "taken" from the CPU's
-/// view until `clear()` is called) and it backs the per-run `subData`
+/// view until `clear()` is called) and it backs each sparse upload range's
 /// source pointer in `flushPendingSpawns()`.
 ///
 /// One pool entity per canvas — attach this component to the canvas you want
@@ -64,6 +60,7 @@ struct C_GPUParticlePool {
         // never reallocates (per cpp-ecs.md "No allocations in hot tick
         // paths"). 4 bytes/slot × 4096 = 16 KiB upper bound.
         pendingIndices_.reserve(capacity_);
+        pendingUploadRanges_.reserve(capacity_);
         // Seed the SSBO with the all-zero CPU state so the update kernel's
         // `lifetime <= 0` early-out is well-defined on frame 0 — the
         // `createResource(nullptr, ...)` call above only allocates storage.
@@ -112,8 +109,8 @@ struct C_GPUParticlePool {
     }
 
     /// Flush queued spawn writes to the GPU SSBO. Sorts and dedupes
-    /// `pendingIndices_`, then issues one `Buffer::subData` per
-    /// contiguous run of indices. Only the just-written slots are
+    /// `pendingIndices_`, then issues one `Buffer::subDataRanges` containing
+    /// every contiguous run of indices. Only the just-written slots are
     /// uploaded — never "untouched" interior slots, because their CPU
     /// mirror is stale relative to the GPU update kernel's running
     /// position/lifetime state.
@@ -133,6 +130,7 @@ struct C_GPUParticlePool {
         );
 
         constexpr std::size_t kStride = sizeof(IRRender::GpuParticle);
+        pendingUploadRanges_.clear();
         std::uint32_t runStart = pendingIndices_.front();
         std::uint32_t runEnd = runStart;
         for (std::size_t i = 1; i < pendingIndices_.size(); ++i) {
@@ -142,20 +140,21 @@ struct C_GPUParticlePool {
                 continue;
             }
             const std::size_t count = (runEnd - runStart) + 1u;
-            buffer_.second->subData(
+            pendingUploadRanges_.push_back({
                 static_cast<std::ptrdiff_t>(kStride * runStart),
                 kStride * count,
-                &particles_[runStart]
-            );
+                &particles_[runStart],
+            });
             runStart = idx;
             runEnd = idx;
         }
         const std::size_t tailCount = (runEnd - runStart) + 1u;
-        buffer_.second->subData(
+        pendingUploadRanges_.push_back({
             static_cast<std::ptrdiff_t>(kStride * runStart),
             kStride * tailCount,
-            &particles_[runStart]
-        );
+            &particles_[runStart],
+        });
+        buffer_.second->subDataRanges(pendingUploadRanges_);
 
         pendingIndices_.clear();
     }
@@ -182,6 +181,7 @@ struct C_GPUParticlePool {
     std::pair<IRRender::ResourceId, IRRender::Buffer *> buffer_{0u, nullptr};
     std::uint32_t nextSearchIndex_ = 0u;
     std::vector<std::uint32_t> pendingIndices_;
+    std::vector<IRRender::BufferUploadRange> pendingUploadRanges_;
 };
 
 } // namespace IRComponents

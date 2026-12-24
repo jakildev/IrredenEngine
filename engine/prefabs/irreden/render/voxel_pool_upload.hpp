@@ -99,17 +99,25 @@ inline IRRender::BufferUploadRange positionUploadRange(
     return {static_cast<std::ptrdiff_t>(start * kStride), (end - start) * kStride, &globals[start]};
 }
 
-// One `subDataRanges` per logical flush: Metal encodes one staged copy into an
-// encoded buffer per call, so a call per run costs a blit encoder each.
+// One `subDataRanges` per logical flush lets the backend select bounded blits
+// or one scatter without exposing GPU-owned gaps to the CPU mirror.
 inline void
 submitPositionRanges(IRRender::Buffer *buf, std::vector<IRRender::BufferUploadRange> &ranges) {
     if (!ranges.empty()) {
+        const IRRender::RenderDeviceStats before = IRRender::device()->deviceStats();
         buf->subDataRanges(ranges);
+        const IRRender::RenderDeviceStats after = IRRender::device()->deviceStats();
         std::uint64_t bytes = 0;
         for (const IRRender::BufferUploadRange &range : ranges) {
             bytes += range.size_;
         }
-        IRRender::renderRunWitness().framePositionBytes_ += bytes;
+        IRRender::RenderRunWitness &witness = IRRender::renderRunWitness();
+        witness.framePositionBytes_ += bytes;
+        if (before.supported_ && after.supported_) {
+            witness.positionCopiesSupported_ = true;
+            witness.framePositionCopies_ +=
+                after.bufferWrites_.stagedGpuCopies_ - before.bufferWrites_.stagedGpuCopies_;
+        }
     }
     ranges.clear();
 }

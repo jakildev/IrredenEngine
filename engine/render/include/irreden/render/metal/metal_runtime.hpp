@@ -130,6 +130,8 @@ MTL::CommandQueue *metalCommandQueue();
 MTL::CommandBuffer *metalCommandBuffer();
 // Includes the active GPU timing scope; the caller ends the encoder.
 MTL::BlitCommandEncoder *createMetalBlitEncoder();
+MTL::ComputeCommandEncoder *createMetalComputeEncoder();
+MTL::ComputePipelineState *metalSparsePatchPipeline(std::size_t elementBytes);
 CA::MetalDrawable *metalDrawable();
 MTL::DepthStencilState *currentMetalDepthStencilState();
 
