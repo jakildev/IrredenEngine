@@ -34,9 +34,11 @@ it holds `ir-acquire benchmark` around the whole matrix, captures an
 matrix-mode cell's demo arguments and records them in the manifest as
 `demo_args`; `--presets` and `--threading-baseline` reject it. The default scene
 never rotates the camera, so a per-axis kernel is idle in it: a reading for one
-needs `--demo-arg --yaw --demo-arg 0.35` on both runs. The comparison tools
-match two runs on `(matrix, frames)` and do not read `demo_args`, so compare
-only runs whose manifests carry the same list.
+needs `--demo-arg --yaw --demo-arg 0.35` on both runs. Runs whose manifests
+carry different `demo_args` lists (order included; a manifest without the key
+ran none) are never graded against each other: `compare_perf_runs.py` and
+`check_regression.py` print both lists and grade no cell, and
+`--baseline-history` rejects such a capture as `different demo arguments`.
 
 ## Surface-lighting scene controls
 
