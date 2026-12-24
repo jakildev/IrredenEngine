@@ -8,13 +8,17 @@
 //   local font = IRText.loadFont(path)       -- .bdf, .ttf, .otf or .irfont, run-dir relative
 //   local mono = IRText.builtin()            -- Irreden Mono
 //   IRText.setDefault(font, sizePx)          -- every widget's text
-//   local w, h = IRText.measure(text, spec?, wrapWidth?)  -- GUI trixels
+//   local w, h = IRText.measure(text, spec?, wrapWidth?)  -- free text, GUI trixels
+//   local w, h = IRText.measureCaption(text, spec?)       -- widget text, GUI trixels
 //
 // A font is an integer handle. A text `spec` is an `IRText.Size` value (absent
 // or nil = LARGE) or a font spec `{ font = <font>, size = <px> }`, where an
 // absent `font` or `size` takes the default `setDefault` set. Every call that
 // takes a spec reads it through textSpecFromLua; in-picture text, which keeps
 // the lattice sets, reads an `IRText.Size` alone through textSizeFromLua.
+//
+// `measure` and `measureCaption` part on an `IRText.Size`: free text draws it in
+// that lattice set, a widget draws it in the default font while one draws natively.
 
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
@@ -28,6 +32,8 @@
 #include <irreden/render/text_default.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/voxel_text.hpp>
+#include <irreden/render/widget_draw.hpp>
+#include <irreden/render/widget_theme.hpp>
 
 #include <cstddef>
 #include <limits>
@@ -162,6 +168,18 @@ inline IRRender::VoxelTextFacing voxelFacingFromLua(const sol::object &value, co
 
 namespace detail {
 
+// A widget's text spec: the lattice set it names (a font spec's is LARGE) and
+// the font a font spec names (none for an `IRText.Size`, so the theme's).
+struct LuaWidgetText {
+    IRRender::TextSize size_ = IRRender::TextSize::LARGE;
+    IRComponents::WidgetFont font_{};
+};
+
+inline LuaWidgetText widgetTextFromLua(const sol::object &value, const char *caller) {
+    const IRPrefab::Text::TextSpec spec = textSpecFromLua(value, caller);
+    return {spec.size_, {spec.font_, spec.sizePx_}};
+}
+
 inline void bindText(LuaScript &script) {
     sol::state &lua = script.lua();
     // Extend (never replace) IRText so a creation's own entries survive.
@@ -221,6 +239,24 @@ inline void bindText(LuaScript &script) {
         textSpec.wrapWidth_ = wrapWidth.value_or(0);
         const IRMath::ivec2 extent =
             IRPrefab::Text::measure(str, IRPrefab::Text::resolve(textSpec)).size_;
+        return std::make_tuple(extent.x, extent.y);
+    };
+
+    // Measures the spec a widget built with `spec` draws in. Preparing a font
+    // spec's face here, as the widget builders do, is what lets
+    // `widgetTextSpec` select it before any such widget exists.
+    text["measureCaption"] = [](const std::string &str, sol::object spec) {
+        namespace WidgetDetail = IRPrefab::Widget::detail;
+        const LuaWidgetText caption = widgetTextFromLua(spec, "IRText.measureCaption");
+        WidgetDetail::prepareWidgetFont(caption.font_);
+        const IRPrefab::Text::TextSpec themeText =
+            WidgetDetail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+        const IRMath::ivec2 extent =
+            IRPrefab::Text::measure(
+                str,
+                WidgetDetail::widgetTextSpec(themeText, caption.size_, caption.font_)
+            )
+                .size_;
         return std::make_tuple(extent.x, extent.y);
     };
 }

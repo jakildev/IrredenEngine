@@ -71,8 +71,9 @@ class LuaScript {
     // engine/script/CLAUDE.md.
     void bindLuaDrivenEcs();
 
-    // Bind IRText.Size, IRText.VoxelFacing and IRText.measure, extending an
-    // existing IRText table (a non-table IRText raises). Idempotent;
+    // Bind IRText.Size, IRText.VoxelFacing, IRText.measure (free text) and
+    // IRText.measureCaption (widget text), extending an existing IRText table
+    // (a non-table IRText raises). Idempotent;
     // bindLuaDrivenEcs() calls it, so a creation that replaces IRText
     // afterwards must call it again.
     void bindLuaText();

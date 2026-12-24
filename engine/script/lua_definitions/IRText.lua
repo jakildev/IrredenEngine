@@ -26,6 +26,22 @@ function IRText.builtin(...) end
 
 function IRText.loadFont(...) end
 
+--- `IRText.measure(text, spec?, wrapWidth?) -> width, height`, in GUI trixels.
+---
+--- Measures free text. An `IRText.Size` (absent or nil = `LARGE`) always
+--- measures that lattice glyph set, also under a native default font
+--- (`IRText.setDefault`). A font spec `{ font = <font>, size = <px> }` measures
+--- its own face, or the lattice `LARGE` set when that face cannot draw natively.
+--- For the text of an `IRGui` widget use `IRText.measureCaption`.
 function IRText.measure(...) end
+
+--- `IRText.measureCaption(text, spec?) -> width, height`, in GUI trixels.
+---
+--- Measures unwrapped text as an `IRGui` widget built with the same `spec`
+--- draws it. An `IRText.Size` (absent or nil = `LARGE`) measures the default
+--- font at its pixel size while that font draws natively, else that lattice
+--- glyph set. A font spec `{ font = <font>, size = <px> }` measures its own
+--- face, or the default font, or the lattice `LARGE` set, whichever draws.
+function IRText.measureCaption(...) end
 
 function IRText.setDefault(...) end

@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -71,6 +72,12 @@ class LuaTextFont : public testing::Test {
             m_lua.lua().safe_script(std::string("return ") + expr, sol::script_pass_on_error);
         EXPECT_TRUE(result.valid()) << (result.valid() ? "" : result.get<sol::error>().what());
         return result.valid() ? result.get<T>() : T{};
+    }
+
+    // The `width, height` pair @p expr yields.
+    IRMath::ivec2 evalExtent(const char *expr) {
+        const auto [width, height] = eval<std::tuple<int, int>>(expr);
+        return {width, height};
     }
 
     std::string error(const char *script) {
@@ -157,6 +164,89 @@ TEST_F(LuaTextFont, AFontSpecWithoutAScreenRouteMeasuresAsTheLatticeLargeSet) {
     const IRMath::ivec2 lattice = IRPrefab::Text::measure("Ag", {}).size_;
     EXPECT_EQ(eval<int>("w"), lattice.x);
     EXPECT_EQ(eval<int>("h"), lattice.y);
+}
+
+TEST_F(LuaTextFont, MeasureCaptionMeasuresASizeInTheNativeThemeFont) {
+    enableNativeRoute();
+    run(R"lua(
+        mono = IRText.loadFont(kMonoPath)
+        IRText.setDefault(mono, 12)
+        w, h = IRText.measureCaption('Ag', IRText.Size.SMALL)
+        dw, dh = IRText.measureCaption('Ag')
+        fw, fh = IRText.measure('Ag', IRText.Size.SMALL)
+    )lua");
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    ASSERT_TRUE(IRPrefab::Text::isNative(themeText));
+    const IRMath::ivec2 drawn =
+        IRPrefab::Text::measure(
+            "Ag",
+            IRPrefab::Widget::detail::widgetTextSpec(themeText, IRRender::TextSize::SMALL)
+        )
+            .size_;
+    EXPECT_EQ(evalExtent("w, h"), drawn);
+    EXPECT_EQ(evalExtent("dw, dh"), drawn);
+
+    const IRMath::ivec2 lattice =
+        IRPrefab::Text::measure("Ag", {IRRender::TextSize::SMALL, 1, 0}).size_;
+    EXPECT_EQ(evalExtent("fw, fh"), lattice);
+    EXPECT_NE(drawn, lattice);
+}
+
+TEST_F(LuaTextFont, MeasureCaptionWithoutANativeThemeFontMeasuresTheLatticeSet) {
+    const IRMath::ivec2 small =
+        IRPrefab::Text::measure("Ag", {IRRender::TextSize::SMALL, 1, 0}).size_;
+    const IRMath::ivec2 large = IRPrefab::Text::measure("Ag", {}).size_;
+    ASSERT_NE(small, large);
+
+    // A default font with no live route, then a live route with no default font.
+    run("mono = IRText.loadFont(kMonoPath)\nIRText.setDefault(mono, 12)");
+    EXPECT_EQ(evalExtent("IRText.measureCaption('Ag', IRText.Size.SMALL)"), small);
+    EXPECT_EQ(evalExtent("IRText.measureCaption('Ag', { font = mono, size = 16 })"), large);
+    IRPrefab::Text::setDefault(IRRender::kInvalidFontId, 12);
+    enableNativeRoute();
+    EXPECT_EQ(evalExtent("IRText.measureCaption('Ag', IRText.Size.SMALL)"), small);
+    EXPECT_EQ(evalExtent("IRText.measureCaption('Ag')"), large);
+}
+
+TEST_F(LuaTextFont, MeasureCaptionMeasuresAFontSpecAsItsWidgetDraws) {
+    enableNativeRoute();
+    // Measured before any widget names the 16 px face. The font has no strike
+    // that fits 1 px, so that spec falls back to the default font.
+    run(R"lua(
+        mono = IRText.loadFont(kMonoPath)
+        IRText.setDefault(mono, 12)
+        w, h = IRText.measureCaption('Ag', { font = mono, size = 16 })
+        fw, fh = IRText.measureCaption('Ag', { font = mono, size = 1 })
+        label = IRGui.makeLabel(0, 0, 'Ag', nil, { font = mono, size = 16 })
+        fallback = IRGui.makeLabel(0, 0, 'Ag', nil, { font = mono, size = 1 })
+    )lua");
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    const auto drawn = [&](const char *label) {
+        const IRPrefab::WidgetText::TextRun textRun = IRPrefab::WidgetText::label(
+            IREntity::getComponent<IRComponents::C_WidgetLabel>(eval<IREntity::EntityId>(label)),
+            IRMath::ivec2(0),
+            themeText
+        );
+        return IRPrefab::Text::measure(textRun.text_, *textRun.spec_).size_;
+    };
+    EXPECT_EQ(evalExtent("w, h"), drawn("label"));
+    EXPECT_EQ(evalExtent("fw, fh"), drawn("fallback"));
+    EXPECT_EQ(evalExtent("fw, fh"), IRPrefab::Text::measure("Ag", themeText).size_);
+    EXPECT_NE(drawn("label"), drawn("fallback"));
+}
+
+TEST_F(LuaTextFont, MeasureCaptionRejectsABadSpec) {
+    EXPECT_NE(
+        error("IRText.measureCaption('A', 'SMALL')").find("IRText.measureCaption: size must be"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        error("IRText.measureCaption('A', { px = 12 })")
+            .find("IRText.measureCaption: a font spec takes only the keys font and size"),
+        std::string::npos
+    );
 }
 
 TEST_F(LuaTextFont, ABadFontSpecRaisesWithTheCallersName) {
