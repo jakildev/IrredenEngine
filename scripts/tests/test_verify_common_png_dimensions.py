@@ -1,4 +1,4 @@
-"""Tests for verify_common.png_dimensions (#3016 review follow-up).
+"""Tests for verify_common.png_dimensions.
 
 ``png_dimensions`` reads a PNG's declared width/height straight from its
 IHDR chunk header without decoding pixels — it backs render-verify.py's

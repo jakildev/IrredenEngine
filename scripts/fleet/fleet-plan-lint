@@ -189,7 +189,7 @@ def strip_code(text):
     """Plan text with fenced blocks and inline-code spans replaced by a space,
     for the phrase-shaped checks: a plan that NAMES a deferral phrase as data (a
     test-corpus row, a quoted rejected alternative, a literal it commits to
-    detecting) is the opposite of a deferred decision (#2989). Fences are
+    detecting) is the opposite of a deferred decision. Fences are
     stripped first so a fence's own backtick runs cannot pair with prose
     backticks. Regions become a single space, never empty, so removal cannot
     glue two words into a matching phrase."""
@@ -369,7 +369,7 @@ def is_design_section(heading):
     read. The Decisions keyword is the PLURAL only: the singular appears in
     corpus-measured declarative headings ("Architect decision",
     `.fleet/plans/issue-1596.md`) whose settled decision trees false-fired
-    the pre-scoping matcher — that pin (#121 in the test file) must hold."""
+    the pre-scoping matcher — the test file's pin on that shape must hold."""
     hl = heading.lower()
     return (any(k in hl for k in ("decisions", "approach", "design", "implementation"))
             or "gotcha" in hl)

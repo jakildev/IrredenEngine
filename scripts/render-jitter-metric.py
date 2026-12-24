@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Temporal-jitter metric for the rotated-render validation suite (epic #1881).
+"""Temporal-jitter metric for the rotated-render validation suite.
 
 The structural sibling metrics (``render-silhouette-metric.py`` /
-``render-coverage-metric.py``, epic #1766) each score a *single* capture. This
+``render-coverage-metric.py``) each score a *single* capture. This
 one is **temporal**: it scores a *sequence* of frames captured across a fine
 continuous camera Z-yaw sweep (consecutive frames ≈ a sub-degree yaw step) and
 quantifies how much the rendered surface *shimmers* frame-to-frame.
 
-The artifact it targets (epic #1881): under camera Z-yaw the rendered surface
+The artifact it targets: under camera Z-yaw the rendered surface
 shimmers instead of moving smoothly. Two crawl modes appear — per-axis trixel-
 scatter SEAM crawl on hard edges and flat faces at grazing iso angles (box, wedge),
-and a concentric depth-band crawl on curved SDF surfaces (child #1920, where a
+and a concentric depth-band crawl on curved SDF surfaces (where a
 band flips between adjacent integer depths frame-to-frame), the stronger of the
 two on master (curved_panel crawls hardest, ellipsoid next). Either way an
 interior pixel oscillates dark → light → dark while the camera turns. The

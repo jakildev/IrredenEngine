@@ -1,4 +1,4 @@
-"""Corpus tests for the shared fleet ``Model:`` field reader (#2833)."""
+"""Corpus tests for the shared fleet ``Model:`` field reader."""
 import sys
 import unittest
 from pathlib import Path

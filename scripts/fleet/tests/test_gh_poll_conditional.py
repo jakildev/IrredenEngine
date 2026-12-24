@@ -1,4 +1,4 @@
-"""Tests for fleet_gh_poll.conditional_get — the #1394 Q1 conditional-REST core.
+"""Tests for fleet_gh_poll.conditional_get — the Q1 conditional-REST core.
 
 Covers the four contract paths: 200 (fresh + cached), 304 (unchanged, cached
 body served + If-None-Match sent), stale-etag-without-body (refetch, no

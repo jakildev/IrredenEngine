@@ -201,7 +201,7 @@ class TestEnrichStackableBlockerPrs(unittest.TestCase):
                          state["repos"]["engine"]["tasks"]["open"][0])
 
     def test_prefix_discrimination_no_match(self):
-        """#101 prefix must not match a 1011 branch (trailing dash prevents it)."""
+        """A 101 prefix must not match a 1011 branch (trailing dash prevents it)."""
         tasks = [_task("#102", "#101")]
         prs = [_pr(100, "claude/1011-longer-id")]
         state = _state(engine_tasks=tasks, engine_prs=prs)
@@ -210,7 +210,7 @@ class TestEnrichStackableBlockerPrs(unittest.TestCase):
                          state["repos"]["engine"]["tasks"]["open"][0])
 
     def test_prefix_discrimination_correct_match(self):
-        """#101 with trailing dash matches 101-something but not 1011-something."""
+        """A 101 prefix with a trailing dash matches 101-something but not 1011-something."""
         tasks = [_task("#102", "#101")]
         prs = [
             _pr(100, "claude/1011-longer-id"),
@@ -391,7 +391,7 @@ class TestEnrichStackableBlockerPrs(unittest.TestCase):
                 self.assertEqual(task["stackable_blocker_pr"]["number"], 540)
 
     def test_closes_n_unrelated_issue_not_matched(self):
-        """A PR that Closes a DIFFERENT issue (#999) is not matched for #1111 —
+        """A PR that Closes a DIFFERENT issue is not matched for the blocker —
         the closes-regex is anchored to the exact blocker number."""
         tasks = [_task("#1112", "#1111")]
         prs = [_pr(541, "feature/other", body="Closes #999")]

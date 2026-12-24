@@ -19,7 +19,10 @@ skipped.
 Comments are found by a tokenizer per comment syntax, never one shared across
 languages: what is *not* a comment is what differs between them. Each steps
 over that language's string literals, character literals, raw strings, and
-block comments, so a ticket-shaped value in a string is never a hit — and the
+block comments, so a ticket-shaped value in a string is never a hit. The one
+string read as a comment is a Python docstring, found from the syntax tree as
+the first statement of a module, class or function body; inside it a reference
+in a one-line backtick span is a quoted example and is exempt. The
 shell and CMake tokenizers additionally step over here-documents and bracket
 arguments, whose `#` opens nothing. What an interpreter reads as source is the
 exception: a here-document that feeds one or whose body opens with a shebang,
@@ -46,9 +49,11 @@ object store. Another repository's CI runs this copy against its own checkout
 that way.
 """
 import argparse
+import ast
 import re
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import ratchet_against
@@ -221,13 +226,56 @@ def slash_code(text):
     return _mask_slash(text, keep_code=True)
 
 
+LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+# A span closes on a run of backticks as long as the run that opened it, so
+# `x` and ``x`` each read as one span.
+BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\r\n]*?(?<!`)\1(?!`)")
+DOCSTRING_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _docstring_spans(text):
+    """`{start: end}` offsets into `text` of every docstring: the string that is
+    the first statement of a module, class or function body. Empty when the
+    source does not parse."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return {}
+    starts = [0] + [m.end() for m in LINE_BREAK_RE.finditer(text)]
+
+    def offset(line, byte_col):
+        # `ast` counts columns in UTF-8 bytes, not characters.
+        begin = starts[line - 1]
+        head = text[begin:begin + byte_col].encode()[:byte_col]
+        return begin + len(head.decode())
+
+    spans = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, DOCSTRING_OWNERS) or not node.body:
+            continue
+        first = node.body[0]
+        if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)):
+            doc = first.value
+            spans[offset(doc.lineno, doc.col_offset)] = offset(doc.end_lineno,
+                                                               doc.end_col_offset)
+    return spans
+
+
 def _mask_python(text):
-    """Python and Starlark: `#` to end of line; steps over quoted and
-    triple-quoted strings."""
+    """Python and Starlark: `#` to end of line, and docstrings less their
+    backtick spans; steps over every other quoted and triple-quoted string."""
+    docstrings = _docstring_spans(text)
     out, i, n = [], 0, len(text)
     while i < n:
         ch = text[i]
-        if ch == "#":
+        if i in docstrings:
+            end = docstrings[i]
+            out.append(BACKTICK_SPAN_RE.sub(lambda m: _blank(m.group(0)), text[i:end]))
+            i = end
+        elif ch == "#":
             end = text.find("\n", i)
             end = n if end < 0 else end
             out.append(text[i:end])

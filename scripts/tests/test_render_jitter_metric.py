@@ -3,7 +3,7 @@
 Proves the core claim the metric exists to make: a frame sequence undergoing
 *smooth* motion (a gradient that ramps or pans frame-to-frame) scores a near-
 zero ``jitter_score``, while a sequence whose interior *oscillates* (a crawling-
-band pattern that toggles each frame — the epic #1881 / #1920 artifact) scores
+band pattern that toggles each frame) scores
 an order of magnitude higher and trips the ``--max-jitter`` gate. The second
 temporal difference is what separates the two; a first-difference metric would
 flag both. Synthetic PNGs only — no GL/Metal context. Import via importlib

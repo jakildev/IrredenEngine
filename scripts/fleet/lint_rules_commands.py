@@ -3,22 +3,21 @@
 
 Role, skill, rule, and `docs/agents/**` files prescribe executable commands
 inside fenced code blocks. An instruction can
-land ahead of the tool it cites — #2823: `.claude/rules/cpp-math.md` mandated
-`fleet-rules-sweep` as the *only* correct Detection command a full PR cycle
-before the PR adding that script (#2744) merged, leaving the block
+land ahead of the tool it cites: a rules file can mandate a script as the
+*only* correct Detection command before the PR adding that script has
+merged, leaving the block
 unexecutable by anyone reading master with no signal that it was broken.
 Nothing checked this: `fleet-validate-roles` validates role/wrapper matching,
 not command resolution, and no workflow, test, or CMake target read a rules
 doc's Detection block at all.
 
-Predicate (measured against the tree in #2823 — 34 files, exactly one true
-positive, zero false positives): scan fenced code blocks only; the FIRST
+Predicate: scan fenced code blocks only; the FIRST
 whitespace-delimited token of each line, with an optional leading `$ `
 prompt stripped, is a candidate. A candidate matching `fleet-[\\w-]+` must
 resolve against a git-tracked file's basename or stem (`fleet-common` ->
 `fleet-common.sh`) or a name on `PATH`. Command position only, deliberately
 narrow: a naive "any `fleet-[a-z-]+` token anywhere in the file" predicate
-produced 22 hits in the #2823 audit, all noise — doc filenames like
+produces dozens of hits, all noise — doc filenames like
 `fleet-labels-reference.md`, prose like "fleet-wide", the
 `.git/fleet-amend-ref` sentinel, `.sh`-suffixed script names in running text.
 
