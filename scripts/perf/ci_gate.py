@@ -69,10 +69,7 @@ def merge_eval_run(root: Path, label: str) -> Path:
             if source.exists():
                 shutil.copy2(source, primary / source.name)
     primary_manifest["cells"].extend(added)
-    primary_manifest["frames"] = {
-        "primary": primary_manifest["frames"],
-        "supplemental": supplemental_manifest["frames"],
-    }
+    primary_manifest["supplemental_frames"] = supplemental_manifest["frames"]
     primary_manifest["finished_at"] = supplemental_manifest["finished_at"]
     primary_manifest["supplemental_matrix"] = "eval_comparison"
     (primary / "manifest.json").write_text(

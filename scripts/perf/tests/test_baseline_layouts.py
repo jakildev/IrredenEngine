@@ -153,7 +153,8 @@ def write_capture(run_dir: Path, reading: tuple, *, finished_at: str,
                   stage_ms: float | None = None,
                   system_ms: float | None = None,
                   git_sha: str | None = None,
-                  workloads: tuple[str | None, ...] | None = None) -> Path:
+                  workloads: tuple[str | None, ...] | None = None,
+                  supplemental_frames: dict | None = None) -> Path:
     """A perf-run directory shaped like a real CI capture: two zoom cells and
     the manifest fields the class-matched resolver filters on."""
     ref_ms, *avgs = reading
@@ -184,7 +185,7 @@ def write_capture(run_dir: Path, reading: tuple, *, finished_at: str,
                     f"TestStage {stage_ms:.3f} {stage_ms:.3f}\n"
                 )
             (run_dir / f"{cell_id}.txt").write_text(report + "=== END REPORT ===\n")
-    (run_dir / "manifest.json").write_text(json.dumps({
+    manifest = {
         "matrix": "quick",
         "frames": frames,
         "git_sha": git_sha or run_dir.name[:9],
@@ -193,7 +194,10 @@ def write_capture(run_dir: Path, reading: tuple, *, finished_at: str,
         "cells": cells,
         "calibration": {"host_slug": slug, "ref_ms": ref_ms,
                         "ref_target_ms": 50.0},
-    }))
+    }
+    if supplemental_frames is not None:
+        manifest["supplemental_frames"] = supplemental_frames
+    (run_dir / "manifest.json").write_text(json.dumps(manifest))
     return run_dir
 
 
@@ -696,6 +700,34 @@ def arm_o_frames_mismatch(tmp: Path) -> None:
           f"a capture with another frame count is excluded (rc {r.returncode})")
     check("O", "different matrix or frame count" in r.stdout,
           "the exclusion is named")
+
+    legacy_work = tmp / "o-legacy"
+    root, history = split_fixture(legacy_work, SLOW_3AE)
+    head = write_head(
+        legacy_work,
+        supplemental_frames={"grid_16": 60, "grid_64": 14},
+    )
+    r = run_checker(root, head, history)
+    check("O", r.returncode == 0 and "`perf-baseline@3ae85adf8`" in r.stdout,
+          "a legacy primary-only capture matches a merged head")
+
+    mismatch_work = tmp / "o-supplemental"
+    root, history = split_fixture(mismatch_work, {
+        "3ae85adf8": (
+            SLOW_CAPTURE,
+            "2026-09-25T23:10:00Z",
+            {"supplemental_frames": {"grid_16": 60, "grid_64": 10}},
+        ),
+    })
+    head = write_head(
+        mismatch_work,
+        supplemental_frames={"grid_16": 60, "grid_64": 14},
+    )
+    r = run_checker(root, head, history)
+    check("O", "NO CLASS-MATCHED BASELINE" in r.stderr,
+          "published supplemental frame-count mismatches are excluded")
+    check("O", "different supplemental frame count" in r.stdout,
+          "the supplemental exclusion is named")
 
 
 def arm_p_step_forwards_history(tmp: Path) -> None:

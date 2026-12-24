@@ -225,9 +225,10 @@ class EvalMergeTest(unittest.TestCase):
         manifest = json.loads((merged / "manifest.json").read_text())
 
         self.assertEqual(len(manifest["cells"]), 8)
-        self.assertEqual(manifest["frames"], {
-            "primary": 60,
-            "supplemental": {"grid_16": 60, "grid_64": 14},
+        self.assertEqual(manifest["frames"], 60)
+        self.assertEqual(manifest["supplemental_frames"], {
+            "grid_16": 60,
+            "grid_64": 14,
         })
         self.assertEqual(manifest["finished_at"], "abc-ci-eval")
         self.assertEqual(manifest["supplemental_matrix"], "eval_comparison")
