@@ -115,6 +115,26 @@ jobs:
               raise SystemExit("GPU probe was skipped instead of executed")
           PYTEST
 
+      # The unit test calls the engine's own worldRender through `IRPipeline`;
+      # the fixture is a hosted creation with CODEGEN_SOURCES and exits non-zero
+      # when one of its checks fails or never runs.
+      - name: Lua creation host on OpenGL
+        run: |
+          xvfb-run --auto-servernum build/IrredenEngineTest \
+            --gtest_filter='LuaCreationHostGpuTest.*' \
+            --gtest_output=json:build/lua-creation-host-gpu.json
+          python3 - <<'PYTEST'
+          import json
+          with open("build/lua-creation-host-gpu.json") as report:
+              result = json.load(report)
+          cases = [case for suite in result["testsuites"] for case in suite["testsuite"]]
+          if not cases or any(case.get("result") != "COMPLETED" for case in cases):
+              raise SystemExit("Lua creation host GPU test was skipped instead of executed")
+          PYTEST
+          cmake --build build --target IRLuaCreationHostFixture -j $(nproc)
+          (cd build/test/script/lua_creation_host_fixture && xvfb-run --auto-servernum -- \
+            timeout 300 ./IRLuaCreationHostFixture)
+
       - name: Build smoke target (IRShapeDebug)
         run: cmake --build build --target IRShapeDebug -j $(nproc)
 

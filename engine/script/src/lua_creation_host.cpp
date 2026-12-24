@@ -10,6 +10,7 @@
 #include <irreden/voxel/components/component_voxel_set_lua.hpp>
 
 #include <irreden/common/modifier.hpp>
+#include <irreden/render/active_canvas.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
@@ -122,7 +123,8 @@ const Stage kStages[] = {
 std::list<IRSystem::SystemId> createWorldRender(const StageOptions &options) {
     std::list<IRSystem::SystemId> ids =
         IRPrefab::Pipeline::detail::createSuite<kWorldRender>(options);
-    IRPrefab::Lighting::attachToCanvas(IRRender::getActiveCanvasEntity());
+    // OrNull, so a headless test can name the canvas.
+    IRPrefab::Lighting::attachToCanvas(IRRender::getActiveCanvasEntityOrNull());
     return ids;
 }
 

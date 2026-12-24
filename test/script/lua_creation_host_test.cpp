@@ -1,17 +1,30 @@
 #include <gtest/gtest.h>
 
+// metal-cpp must precede the engine headers that open `IRRender`, whose `Buffer`
+// it would otherwise name.
+#include "../common/headless_gpu.hpp"
+
 #include <irreden/common/modifier.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
+#include <irreden/render/active_canvas.hpp>
+#include <irreden/render/components/component_canvas_ao_texture.hpp>
+#include <irreden/render/components/component_canvas_light_volume.hpp>
+#include <irreden/render/components/component_canvas_sun_shadow.hpp>
+#include <irreden/render/components/component_triangle_canvas_textures.hpp>
+#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/pipeline_suite_create.hpp>
+#include <irreden/render/rendering_rm.hpp>
 #include <irreden/script/lua_creation_host.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -213,6 +226,89 @@ TEST_F(LuaCreationHostTest, StageTableCoversEverySuiteRow) {
     expectCovered(IRPrefab::Pipeline::kVoxelUpdate);
     expectCovered(IRPrefab::Pipeline::kWorldRender);
     expectCovered(IRPrefab::Pipeline::kPresent);
+}
+
+// ---- the engine's worldRender on a real device -------------------------------
+
+// Everything a hosted script's `IRPipeline` touches, on the live test device.
+// Declaration order is teardown order reversed: the Lua state outlives the
+// managers, and the GPU resources outlive the entities that release them.
+struct GpuHost {
+    GpuHost() {
+        lua_.bindLuaDrivenEcs();
+        IRScript::bindLuaPipelineSuites(lua_);
+    }
+
+    IRScript::LuaScript lua_;
+    IRRender::RenderingResourceManager resources_;
+    IREntity::EntityManager entities_;
+    IRSystem::SystemManager systems_;
+};
+
+class LuaCreationHostGpuTest : public IRTest::HeadlessGpuTest {
+  protected:
+    void SetUp() override {
+        IRTest::HeadlessGpuTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        m_previousDirectory = std::filesystem::current_path();
+        std::filesystem::current_path(IR_LUA_HOST_FIXTURE_DIR);
+        m_host = std::make_unique<GpuHost>();
+    }
+
+    void TearDown() override {
+        IRRender::setHeadlessActiveCanvasEntity(IREntity::kNullEntity);
+        m_host.reset();
+        if (!m_previousDirectory.empty()) {
+            std::filesystem::current_path(m_previousDirectory);
+        }
+        IRTest::HeadlessGpuTest::TearDown();
+    }
+
+    std::unique_ptr<GpuHost> m_host;
+    std::filesystem::path m_previousDirectory;
+};
+
+TEST_F(LuaCreationHostGpuTest, WorldRenderCreatesTheLitStagesAndLightsTheActiveCanvas) {
+    if (IsSkipped()) {
+        return;
+    }
+    using namespace IRComponents;
+    const IRMath::ivec2 size(16, 8);
+    const IREntity::EntityId canvas = IREntity::createEntity(C_TriangleCanvasTextures{size});
+    const IREntity::EntityId other = IREntity::createEntity(C_TriangleCanvasTextures{size});
+    IRRender::setHeadlessActiveCanvasEntity(canvas);
+    ASSERT_FALSE(IREntity::getComponentOptional<C_CanvasAOTexture>(canvas).has_value());
+
+    sol::protected_function_result result = m_host->lua_.lua().safe_script(
+        R"lua(
+            local S = IRSystem.SystemName
+            local ids = IRPipeline.worldRender()
+            local expected = {
+                S.BUILD_LIGHT_OCCLUSION_GRID, S.VOXEL_TO_TRIXEL_STAGE_1, S.COMPUTE_VOXEL_AO,
+                S.BAKE_SUN_SHADOW_MAP, S.COMPUTE_SUN_SHADOW, S.COMPUTE_LIGHT_VOLUME,
+                S.LIGHTING_TO_TRIXEL,
+            }
+            assert(#ids == #expected, "created " .. #ids .. " stages")
+            for i, name in ipairs(expected) do
+                assert(ids[i] == IRSystem.findSystem(name), "stage " .. i .. " is out of order")
+            end
+        )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto ao = IREntity::getComponentOptional<C_CanvasAOTexture>(canvas);
+    const auto sunShadow = IREntity::getComponentOptional<C_CanvasSunShadow>(canvas);
+    ASSERT_TRUE(ao.has_value());
+    ASSERT_TRUE(sunShadow.has_value());
+    EXPECT_EQ(ao.value()->getTexture()->getSize(), IRMath::uvec2(size));
+    EXPECT_EQ(sunShadow.value()->getTexture()->getSize(), IRMath::uvec2(size));
+    EXPECT_TRUE(IREntity::getComponentOptional<C_CanvasLightVolume>(canvas).has_value());
+    EXPECT_TRUE(IREntity::getComponentOptional<C_TrixelCanvasRenderBehavior>(canvas).has_value());
+
+    EXPECT_FALSE(IREntity::getComponentOptional<C_CanvasAOTexture>(other).has_value());
 }
 
 // ---- IRCapture.setShots ----------------------------------------------------

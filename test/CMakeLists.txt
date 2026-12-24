@@ -493,6 +493,15 @@ target_compile_definitions(IrredenEngineTest PRIVATE
 )
 add_dependencies(IrredenEngineTest ir_lua_codegen)
 
+# LuaCreationHostGpuTest creates the engine's lit stages, which load
+# `shaders/...` relative to the working directory, so it runs from the hosted
+# fixture's staged layout.
+add_subdirectory(script/lua_creation_host_fixture)
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_HOST_FIXTURE_DIR="$<TARGET_FILE_DIR:IRLuaCreationHostFixture>"
+)
+add_dependencies(IrredenEngineTest IRLuaCreationHostFixtureAssets)
+
 # Build lua_system_codegen_fixtures.hpp from the sibling .lua fixture.
 # The codegen tool processes IRSystem.registerSystem({...}) calls, slices
 # the tick function source, parses the DSL subset, and emits typed C++
