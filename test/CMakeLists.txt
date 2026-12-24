@@ -393,6 +393,7 @@ add_executable(IrredenEngineTest
   world/chunk_membership_migration_test.cpp
   world/chunk_persistence_test.cpp
   world/hand_off_test.cpp
+  world/live_resize_frame_hook_test.cpp
   world/tool_spawn_test.cpp
   world/field_chunk_persistence_test.cpp
   world/fog_explored_decay_test.cpp

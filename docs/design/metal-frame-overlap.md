@@ -13,6 +13,22 @@ Before any subsequent commit, the device waits for that submitted buffer.
 The admission bound is one executing submission, independent of drawables.
 `finish()` joins it, commits the current recording buffer, and waits for both.
 
+The runtime retains its recording command buffer independently of the
+autorelease pool that created it. Replacing that buffer retains the new one
+before releasing the old one, and shutdown releases the final recording
+buffer. This matters during native macOS resize tracking: AppKit can drain an
+autorelease pool between frames drawn from inside `glfwPollEvents`.
+
+Live-resize frames enter through `prepareCpuFrame` just like ordinary loop
+frames, so time blocked in the native event poll is outside their CPU sample.
+For only that frame, the Metal layer enables `presentsWithTransaction`; after
+the command buffer is committed and scheduled, the drawable is presented in
+the active Core Animation resize transaction. Ordinary frames continue to
+encode `presentDrawable` on the command buffer. The world clears the mode
+after every nested present and restarts frame preparation once event polling
+returns. A drag deliberately does not call `resumeAfterSuspend`: RENDER keeps
+moving during the drag, while the existing update-lag clamp bounds catch-up.
+
 Completion polling, serial advancement, GPU frame timing and
 `FrameCompletionQueue::finished` run on the main thread. Completion callbacks
 were ruled out: they would require a synchronized handoff to the main thread,

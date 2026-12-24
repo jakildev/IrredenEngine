@@ -254,6 +254,10 @@ MTL::ComputePipelineState *metalSparsePatchPipeline(std::size_t elementBytes) {
 
 void shutdownMetalRuntime() {
     endMetalRenderPass();
+    if (g_runtime().commandBuffer_ != nullptr) {
+        g_runtime().commandBuffer_->release();
+        g_runtime().commandBuffer_ = nullptr;
+    }
     if (g_runtime().commandQueue_ != nullptr) {
         g_runtime().commandQueue_->release();
         g_runtime().commandQueue_ = nullptr;
@@ -441,8 +445,14 @@ bool consumeMetalRenderPipelineFailureForTesting() {
 }
 
 void setMetalCommandBuffer(MTL::CommandBuffer *commandBuffer) {
+    if (commandBuffer != nullptr) {
+        commandBuffer->retain();
+    }
     if (commandBuffer != g_runtime().commandBuffer_) {
         endMetalRenderPass();
+    }
+    if (g_runtime().commandBuffer_ != nullptr) {
+        g_runtime().commandBuffer_->release();
     }
     g_runtime().commandBuffer_ = commandBuffer;
 }
