@@ -96,7 +96,7 @@ def unread():
 
 
 def decide(labels, rollup=None, head=H1, base="master", mergeable="MERGEABLE", comments=unread,
-           events=unread, inherited=False, readings=None, never_started=False):
+           events=unread, inherited=False, readings=None, never_started=False, gates=None):
     """`decide` for a head the scout's cache and the live read agree on. Under
     `inherited`, Engine Tests and Fleet Tests have a master-CI alert, and unless
     `readings` says otherwise run 701 fails only a suite master fails too."""
@@ -111,7 +111,9 @@ def decide(labels, rollup=None, head=H1, base="master", mergeable="MERGEABLE", c
         record, live,
         events if callable(events) else lambda: events,
         comments if callable(comments) else lambda: comments,
-        lambda own: ("route", "", [[name, url] for name, _workflow, _at, url in own]),
+        gates or (lambda own: ("route", "", [
+            [name, url] for name, _workflow, _at, url in own
+        ])),
         set(ALERTS) if inherited else set(), BY_NAME, ALERTS if inherited else {})
     return op, why, evidence
 
@@ -310,6 +312,40 @@ class SuiteComparison(unittest.TestCase):
                             readings={"701": None}, never_started=True)
         self.assertEqual(op, "remove")
         self.assertIn("never started", why)
+
+
+class IncidentReplays(unittest.TestCase):
+    def test_0728_prior_route_with_no_base_reading_writes_nothing(self):
+        op, _, _ = decide(
+            [subject.APPROVED], readings={"701": None}, events=SENT_BACK,
+            comments=[ledger_entry(FLEET_AUTHORS["the owner"])],
+        )
+        self.assertIsNone(op)
+
+    def test_0657_first_red_head_with_no_base_reading_writes_nothing(self):
+        op, _, _ = decide(
+            [subject.APPROVED], readings={"701": None}, events=SENT_BACK, comments=[]
+        )
+        self.assertIsNone(op)
+
+    def test_1053_inherited_base_reading_does_not_depend_on_open_children(self):
+        marker = subject.inherited_marker({
+            "head": H1,
+            "inherited": [["linux-build", "engine-tests.yml", 900, T_FAIL, "701"]],
+            "suites": {"701": {"shared": ["test_a.sh@1"], "head_only": []}},
+        })
+        comments = [{"body": marker, **FLEET_AUTHORS["the owner"]}]
+        for child_count in (0, 7):
+            open_prs = [{"number": number} for number in range(child_count)]
+
+            def gates(_own):
+                raise AssertionError(f"graded own with {len(open_prs)} children")
+
+            with self.subTest(child_count=child_count):
+                op, _, _ = decide(
+                    [subject.APPROVED], inherited=True, comments=comments, gates=gates
+                )
+                self.assertIsNone(op)
 
 
 PATH = ".github/workflows/engine-tests.yml"
