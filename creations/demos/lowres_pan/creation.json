@@ -12,7 +12,7 @@
     {
       "name": "IRLowresPan",
       "display": "Low-resolution pan",
-      "description": "Shows camera panning in the low-resolution render configuration.",
+      "description": "Verifies camera panning remains aligned in the low-resolution render configuration; the render-verify harness checks captured frames.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

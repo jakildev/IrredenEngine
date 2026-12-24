@@ -48,7 +48,7 @@
     {
       "name": "IRZYawCoverage",
       "display": "Z yaw coverage",
-      "description": "Covers Z-yaw rotation behavior with the compact coverage scene.",
+      "description": "Verifies compact Z-yaw rotation coverage across the render path; the render-verify harness checks the captured orientation result.",
       "presets": [
         {
           "name": "Interactive",
@@ -61,7 +61,9 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     }
-  ]
+  ],
+  "tier": "showcase"
 }

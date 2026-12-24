@@ -12,7 +12,7 @@
     {
       "name": "IRAnalyticOracle",
       "display": "Analytic oracle",
-      "description": "Renders the analytic shadow oracle scene and structural metric probe.",
+      "description": "Verifies the analytic shadow oracle and its structural metrics; the light-verify harness compares the expected lighting result.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

@@ -12,7 +12,7 @@
     {
       "name": "IRPersistRoundtrip",
       "display": "Persistence round trip",
-      "description": "Verifies persisted scene state through a save and reload cycle.",
+      "description": "Verifies saved scene state survives a write and reload cycle without changing values; the fleet-run harness checks the round trip.",
       "package": true,
       "presets": [
         {
@@ -28,5 +28,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }
