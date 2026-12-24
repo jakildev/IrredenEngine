@@ -1068,7 +1068,7 @@ class DecisionRoundHealth(Env):
             _, report = self.run_report_at("2026-09-09T15:30:00Z")
         self.assertFalse(any(row.startswith("decision rounds:") for row in report["warnings"]))
         (self.root / "state" / "host-profile").write_text("satellite\n")
-        _, satellite = self.run_report_at("2026-09-09T12:00:00Z")
+        _, satellite = self.run_report_at("2026-09-09T12:01:00Z")
         self.assertFalse(any(row.startswith("decision rounds:") for row in satellite["warnings"]))
         self.assertIn("not running on satellite profile", fleet_health.render_text(satellite))
 
@@ -1079,13 +1079,13 @@ class DecisionRoundHealth(Env):
         self.assertFalse(any(row.startswith("decision rounds:") for row in recent["warnings"]))
         (self.root / "state" / "decision-round.json").write_text(
             json.dumps({"opened_at": "2026-09-09T10:30:00Z"}))
-        _, round_since = self.run_report_at("2026-09-09T12:00:00Z")
+        _, round_since = self.run_report_at("2026-09-09T12:01:00Z")
         self.assertNotIn(
             "decision rounds: threshold has been met for more than two intervals without a round",
             round_since["warnings"],
         )
         (self.root / "fleet-up.conf").write_text('FLEET_RUNTIMES="claude"\n')
-        _, disabled = self.run_report_at("2026-09-09T12:00:00Z")
+        _, disabled = self.run_report_at("2026-09-09T12:01:00Z")
         self.assertFalse(any(row.startswith("decision rounds:") for row in disabled["warnings"]))
         self.assertIn("(disabled)", fleet_health.render_text(disabled))
 
@@ -1133,6 +1133,15 @@ class DecisionRoundHealth(Env):
                       threshold_since="2026-09-09T08:00:00Z")
         _, report = self.run_report_at("2026-09-09T12:01:00Z")
         self.assertIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
+
+    def test_failed_read_without_threshold_does_not_warn(self):
+        self.enable()
+        self.snapshot("2026-09-09T12:00:00Z", verdict="error")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertNotIn(
             "decision rounds: threshold has been met for more than two intervals without a round",
             report["warnings"],
         )

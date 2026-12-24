@@ -1026,13 +1026,14 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
                     now, quiet_hours):
                 threshold_since = parse_ts(str(check.get("threshold_met_since") or ""))
                 last_round = parse_ts(str(decision_rounds["last_round"] or ""))
-                warning_since = max(
-                    value for value in (threshold_since, last_round,
-                                        _last_quiet_end(now, quiet_hours))
-                    if value is not None)
-                if (now - warning_since).total_seconds() > 2 * interval:
-                    w.append("decision rounds: threshold has been met for more than two intervals "
-                             "without a round")
+                if threshold_since is not None:
+                    warning_since = max(
+                        value for value in (threshold_since, last_round,
+                                            _last_quiet_end(now, quiet_hours))
+                        if value is not None)
+                    if (now - warning_since).total_seconds() > 2 * interval:
+                        w.append("decision rounds: threshold has been met for more than two "
+                                 "intervals without a round")
     return w
 
 
