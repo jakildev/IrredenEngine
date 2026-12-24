@@ -683,6 +683,75 @@ def collect_render_watch(state_dir, conf):
             "newest": newest, "status": status}
 
 
+def collect_decision_rounds(state_dir, conf, now):
+    """Read the local decision-round state without running its GitHub check."""
+    enabled = conf.get("FLEET_DECISION_ROUNDS") == "1"
+    try:
+        profile = (Path(state_dir) / "host-profile").read_text(encoding="utf-8").strip()
+    except OSError:
+        profile = ""
+    check_path = Path(state_dir) / "decision-round-check.json"
+    try:
+        check = json.loads(check_path.read_text(encoding="utf-8"))
+        if not isinstance(check, dict):
+            raise ValueError
+        check_unreadable = False
+    except FileNotFoundError:
+        check = None
+        check_unreadable = False
+    except (OSError, ValueError):
+        check = None
+        check_unreadable = True
+    try:
+        round_state = json.loads((Path(state_dir) / "decision-round.json").read_text(
+            encoding="utf-8"))
+        if not isinstance(round_state, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        round_state = {}
+    thresholds = (check or {}).get("thresholds") or {}
+    interval = thresholds.get("round_interval_seconds", 3 * 60 * 60)
+    try:
+        interval = int(interval)
+    except (TypeError, ValueError):
+        interval = 3 * 60 * 60
+    if interval <= 0:
+        interval = 3 * 60 * 60
+    oldest = parse_ts(str((check or {}).get("oldest") or ""))
+    return {
+        "enabled": enabled,
+        "profile": profile or "absent",
+        "active": enabled and profile == "full",
+        "check": check,
+        "check_unreadable": check_unreadable,
+        "last_round": round_state.get("opened_at"),
+        "interval_s": interval,
+        "count": (check or {}).get("count", 0),
+        "largest_gate": (check or {}).get("largest_gate", 0),
+        "oldest_age_s": max(0, int((now - oldest).total_seconds())) if oldest else None,
+    }
+
+
+def _quiet_hours(quiet_hours):
+    try:
+        start, end = (int(value) for value in quiet_hours)
+    except (TypeError, ValueError):
+        start, end = 22, 8
+    if not 0 <= start < 24 or not 0 <= end < 24:
+        start, end = 22, 8
+    return start, end
+
+
+def _in_quiet_hours(now, quiet_hours):
+    start, end = _quiet_hours(quiet_hours)
+    return now.hour >= start or now.hour < end
+
+
+def _last_quiet_end(now, quiet_hours):
+    _start, end = _quiet_hours(quiet_hours)
+    return now.replace(hour=end, minute=0, second=0, microsecond=0)
+
+
 def collect_alerts(alerts_dir):
     now = now_utc()
     out = []
@@ -801,7 +870,8 @@ NO_OP_RATIO = 0.5
 
 
 def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktrees,
-                    automerge=None, render_watch=None, perf_capture=None):
+                    automerge=None, render_watch=None, perf_capture=None,
+                    decision_rounds=None, now=None, dispatcher_started=None):
     w = []
     if automerge:
         if automerge["rollbacks"]:
@@ -894,6 +964,35 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
                 w.append(f"render watch overdue: newest {newest['commit'][:9]} is "
                          f"{fmt_age(newest['age_s'])} old "
                          f"(interval {render_watch['interval_s']}s)")
+    if decision_rounds and decision_rounds["active"]:
+        check = decision_rounds["check"]
+        interval = decision_rounds["interval_s"]
+        now = now or now_utc()
+        if decision_rounds["check_unreadable"]:
+            w.append("decision rounds: last check snapshot is unreadable")
+        elif check is None:
+            if dispatcher_started and (now - dispatcher_started).total_seconds() > 2 * interval:
+                w.append("decision rounds: no check has run for more than two intervals")
+        else:
+            checked_at = parse_ts(str(check.get("checked_at") or ""))
+            if checked_at is None:
+                w.append("decision rounds: last check snapshot has no readable check time")
+            elif (now - checked_at).total_seconds() > 2 * interval:
+                age = fmt_age(int((now - checked_at).total_seconds()))
+                w.append(f"decision rounds: last check ran {age} "
+                         "ago (more than two intervals)")
+            if check.get("verdict") == "open" and not _in_quiet_hours(
+                    now, (check.get("thresholds") or {}).get("quiet_hours_local", [22, 8])):
+                threshold_since = parse_ts(str(check.get("threshold_met_since") or ""))
+                last_round = parse_ts(str(decision_rounds["last_round"] or ""))
+                warning_since = max(
+                    value for value in (threshold_since, last_round,
+                                        _last_quiet_end(now, (check.get("thresholds") or {}).get(
+                                            "quiet_hours_local", [22, 8])))
+                    if value is not None)
+                if (now - warning_since).total_seconds() > 2 * interval:
+                    w.append("decision rounds: threshold has been met for more than two intervals "
+                             "without a round")
     return w
 
 
@@ -989,6 +1088,24 @@ def render_text(report):
     for m in a["merged_prs"]:
         where = "" if m["repo"] == "engine" else f" in {m['repo']}"
         o.append(f"    merged PR #{m['pr']} ({m['class']}){where} at {m['ts']}")
+    decision_rounds = report["decision_rounds"]
+    o.append("")
+    o.append("## Owner decision rounds")
+    if not decision_rounds["enabled"]:
+        o.append("  (disabled)")
+    elif decision_rounds["profile"] != "full":
+        o.append(f"  (not running on {decision_rounds['profile']} profile)")
+    elif decision_rounds["check_unreadable"]:
+        o.append("  last check: unreadable")
+    elif decision_rounds["check"] is None:
+        o.append("  last check: no check has run yet")
+    else:
+        check = decision_rounds["check"]
+        oldest = fmt_age(decision_rounds["oldest_age_s"])
+        o.append(f"  waiting={decision_rounds['count']} oldest={oldest} "
+                 f"largest-gate={decision_rounds['largest_gate']} "
+                 f"last-round={decision_rounds['last_round'] or '-'} "
+                 f"last-check={check.get('checked_at') or '-'}")
     u = report["runtimes"]
     o.append("")
     o.append("## Runtimes")
@@ -1155,6 +1272,8 @@ def build_report(args):
     worktrees["leaks"] = [row for row in worktrees["leaks"]
                           if Path(row["path"]).resolve() != watch_worktree]
     render_watch = collect_render_watch(state_dir, conf)
+    report_now = now_utc()
+    decision_rounds = collect_decision_rounds(state_dir, conf, report_now)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
         "daemons": daemons,
@@ -1175,6 +1294,7 @@ def build_report(args):
         "alerts": alerts,
         "worktree_leaks": worktrees,
         "render_watch": render_watch,
+        "decision_rounds": decision_rounds,
         "github": collect_github(state_dir / "gh-accounting", since, now_utc()),
         "public_text_terms": {
             "path": str(terms_path),
@@ -1182,8 +1302,9 @@ def build_report(args):
         },
         "perf_capture": perf_capture,
     }
-    report["warnings"] = derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts,
-                                     worktrees, automerge, render_watch, perf_capture)
+    report["warnings"] = derive_warnings(
+        roles, triggers, rebase, runtimes, daemons, alerts, worktrees, automerge,
+        render_watch, perf_capture, decision_rounds, report_now, since)
     return report
 
 

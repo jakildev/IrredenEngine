@@ -992,6 +992,92 @@ class RenderWatchHealth(Env):
                               report["warnings"])
 
 
+class DecisionRoundHealth(Env):
+
+    def enable(self):
+        (self.root / "fleet-up.conf").write_text(
+            'FLEET_RUNTIMES="claude"\nFLEET_DECISION_ROUNDS=1\n')
+        (self.root / "state" / "host-profile").write_text("full\n")
+
+    def snapshot(self, checked_at, verdict="open", threshold_since=None):
+        value = {
+            "checked_at": checked_at,
+            "verdict": verdict,
+            "count": 4,
+            "oldest": "2026-09-09T00:00:00Z",
+            "largest_gate": 5,
+            "thresholds": {"round_interval_seconds": 3600, "quiet_hours_local": [22, 8]},
+        }
+        if threshold_since is not None:
+            value["threshold_met_since"] = threshold_since
+        (self.root / "state" / "decision-round-check.json").write_text(json.dumps(value))
+
+    def test_report_names_snapshot_metrics_and_last_round(self):
+        self.enable()
+        self.snapshot("2026-09-09T10:00:00Z", threshold_since="2026-09-09T10:00:00Z")
+        (self.root / "state" / "decision-round.json").write_text(
+            json.dumps({"opened_at": "2026-09-09T09:00:00Z"}))
+        _, report = self.run_report_at("2026-09-09T11:00:00Z")
+        decision = report["decision_rounds"]
+        self.assertEqual(decision["count"], 4)
+        self.assertEqual(decision["oldest_age_s"], 39600)
+        self.assertEqual(decision["last_round"], "2026-09-09T09:00:00Z")
+        text = fleet_health.render_text(report)
+        self.assertIn("waiting=4 oldest=11h largest-gate=5", text)
+
+    def test_due_and_stopped_checks_warn_after_two_intervals(self):
+        self.enable()
+        self.snapshot("2026-09-09T09:00:00Z", threshold_since="2026-09-09T09:00:00Z")
+        _, report = self.run_report_at("2026-09-09T11:01:00Z")
+        self.assertIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
+        self.assertIn("decision rounds: last check ran 2h ago (more than two intervals)",
+                      report["warnings"])
+
+    def test_quiet_hours_and_disabled_or_satellite_states_do_not_warn(self):
+        self.enable()
+        self.snapshot("2026-09-08T21:50:00Z", threshold_since="2026-09-08T21:50:00Z")
+        _, report = self.run_report_at("2026-09-09T08:30:00Z")
+        self.assertNotIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
+        (self.root / "state" / "host-profile").write_text("satellite\n")
+        _, satellite = self.run_report_at("2026-09-09T12:00:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in satellite["warnings"]))
+        self.assertIn("not running on satellite profile", fleet_health.render_text(satellite))
+
+    def test_recent_check_round_since_and_disabled_do_not_warn(self):
+        self.enable()
+        self.snapshot("2026-09-09T09:00:00Z", threshold_since="2026-09-09T09:00:00Z")
+        _, recent = self.run_report_at("2026-09-09T10:59:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in recent["warnings"]))
+        (self.root / "state" / "decision-round.json").write_text(
+            json.dumps({"opened_at": "2026-09-09T10:30:00Z"}))
+        _, round_since = self.run_report_at("2026-09-09T12:00:00Z")
+        self.assertNotIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            round_since["warnings"],
+        )
+        (self.root / "fleet-up.conf").write_text('FLEET_RUNTIMES="claude"\n')
+        _, disabled = self.run_report_at("2026-09-09T12:00:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in disabled["warnings"]))
+        self.assertIn("(disabled)", fleet_health.render_text(disabled))
+
+    def test_missing_or_damaged_snapshot_is_safe(self):
+        self.enable()
+        _, missing = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn(
+            "decision rounds: no check has run for more than two intervals", missing["warnings"]
+        )
+        (self.root / "state" / "decision-round-check.json").write_text("{")
+        _, damaged = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn("decision rounds: last check snapshot is unreadable", damaged["warnings"])
+        self.assertIn("last check: unreadable", fleet_health.render_text(damaged))
+
+
 class WorktreeLeaks(Env):
     """A worktree outside the pool layout is a named warning; a clean sweep clears it."""
 
