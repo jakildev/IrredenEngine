@@ -275,7 +275,7 @@ inline void addStaticResponseSolid(
     }
 }
 
-/// The first-sight filing of `entity` by the last build, or null.
+/// The first-sight filing of `entity` in this UPDATE, or null.
 inline const Spatial::ColliderRecord *
 firstSightOf(const IRComponents::C_ColliderIndex &index, IREntity::EntityId entity) {
     const auto found = std::lower_bound(
@@ -1007,7 +1007,9 @@ inline BuildCounts build() {
     counts.built_ = true;
     index.removals_.clear();
     index.adopted_.clear();
-    index.firstSight_.clear();
+    if (!rebuild) {
+        index.firstSight_.clear();
+    }
     counts.rows_ += detail::evict(index);
     counts.rows_ += detail::adopt(index);
     std::sort(

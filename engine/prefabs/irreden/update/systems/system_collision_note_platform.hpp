@@ -1114,7 +1114,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             rows_ += settleListener(waiting.listener_) ? 1u : 0u;
             return true;
         });
-        for (const IRPrefab::Spatial::ColliderRecord &filed : index_->adopted_) {
+        for (const IRPrefab::Spatial::ColliderRecord &filed : index_->firstSight_) {
             if ((filed.flags_ & kListener) == 0u) {
                 continue;
             }

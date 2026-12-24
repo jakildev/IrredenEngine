@@ -117,7 +117,7 @@ struct C_ColliderIndex {
     bool rebuildStaticResponseSolids_ = false;
     IREntity::PreDestroyHookId destroyHook_ = IREntity::kInvalidPreDestroyHookId;
     IREntity::TrackedChangeHookId trackedChangeHook_ = IREntity::kInvalidTrackedChangeHookId;
-    // The statics the last build filed for the first time, sorted by id. Their
+    // The statics this UPDATE filed for the first time, sorted by id. Their
     // memberships attach at the next structural flush, so until then this is
     // the destroy hook's only record of the boxes they were filed under.
     std::vector<IRPrefab::Spatial::ColliderRecord> firstSight_;
