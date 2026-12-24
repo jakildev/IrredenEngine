@@ -91,7 +91,8 @@
 #      FLEET_REVIEW_ACTORS login counts; without it, a trusted account's.
 #   6  REPLAY GUARD: --replay found no fleet review on the current head, its
 #      body names no unambiguous verdict, or the head moved. With --submit:
-#      the head moved — review the new one
+#      the head moved and any edge it had applied is off again — review the
+#      new head
 #   7  another pending review stands on the PR, or a label-only call followed
 #      this dispatch's own transaction — no writes performed
 #

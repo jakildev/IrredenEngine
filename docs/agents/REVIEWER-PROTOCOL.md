@@ -121,10 +121,10 @@ It takes the claim (a no-op while you hold it), writes the review as a pending
 draft, applies the edge, proves it from the label events, and only then
 submits. The edge must be the one the body names. Exit 1: run it again, it
 resumes. Exit 4 (claim refused), 6 (the head moved) or 7 (another unpublished
-review stands): nothing was published; release and exit. When exit 7 names a
-review of an older head, `fleet-claim decline` with its message as the reason
-instead: only a person can clear that one. The label-only form
-below (`fleet-review-verdict <edge> <N> --agent …`) is for smoke verdicts.
+review stands): nothing was published, and on 6 the edge is off again; release
+and exit. When exit 7 names a review of an older head, `fleet-claim decline`
+with its message as the reason instead: only a person can clear that one. The
+label-only form below (`fleet-review-verdict <edge> <N> --agent …`) is for smoke verdicts.
 
 On a lane account's PR in an enabled auto-merge class ([`FLEET.md`](FLEET.md)
 § Who merges; under `all` that is every path, the fleet's own tooling and

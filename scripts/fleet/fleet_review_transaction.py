@@ -22,6 +22,14 @@ and the labels are its result:
 Events are compared by identity and position, never by time or by the label
 set alone: a newer decision that restores the same labels still diverges.
 
+Every read of the labels or events also reads the head. A head that moves
+before publication ends the submission: its own edge comes back off (`retract`)
+and the draft is withdrawn, so no verdict stands on a commit nobody reviewed.
+auto-rereview cannot do this. It acts only on an approval already in place at
+the push, and a push can land between the last head read and the edge. A pane
+that dies inside that window leaves its edge standing: the draft is stale, so
+no replay adopts it, and fleet-automerge refuses the head for want of a review.
+
 Recovery writes no label. It submits a proved journal, and deletes one whose
 edge is unproved or has been followed by another verdict event. A submitted
 journaled review is final; nothing replays it.
@@ -39,7 +47,8 @@ CLI:
 
 Exit: 0 done; 1 a GitHub call failed or its effect could not be confirmed (run
 the same command again, it resumes); 2 bad input; 3 (recover) no journal to
-recover; 6 the head moved; 7 another pending review stands on the PR.
+recover; 6 the head moved, and `submit` left no edge of its own; 7 another
+pending review stands on the PR.
 """
 import argparse
 import json
@@ -190,6 +199,13 @@ class PullRequest:
             "api", f"repos/{self.repo}/pulls/{self.number}/reviews?per_page=100",
             "--paginate"], replay.load_review_pages)
 
+    def edit_labels(self, add, remove):
+        args = ["pr", "edit", str(self.number), "--repo", self.repo]
+        for flag, names in (("--add-label", add), ("--remove-label", remove)):
+            for name in sorted(names):
+                args += [flag, name]
+        return self._gh(args)
+
     def _write(self, method, path, payload=None):
         args = ["api", "-X", method, f"repos/{self.repo}/pulls/{self.number}/reviews{path}"]
         if payload is not None:
@@ -230,12 +246,21 @@ def _is_journal(review, journal):
     return review is not None and replay.parse_journal(review.get("body")) == journal
 
 
+def labels_on(pull, journal):
+    """The live labels, or Stop(6) when the head is not the journal's."""
+    head, labels = pull.head_and_labels()
+    if head != journal["head"]:
+        raise Stop(HEAD_MOVED, f"the head of #{pull.number} moved from {journal['head']} to "
+                               f"{head}; the review of the old head was not published")
+    return labels
+
+
 def settle(pull, journal, done):
     """(state, suffix ids), re-reading until `done(state)` or the reads run out."""
     for attempt in range(SETTLE_READS):
         if attempt:
             pull.sleep(2)
-        _head, labels = pull.head_and_labels()
+        labels = labels_on(pull, journal)
         state, ids = classify(journal, pull.events(), labels)
         if state == DIVERGED or done(state):
             break
@@ -253,7 +278,53 @@ def cancel(pull, review_id, journal, why):
         if _find(pull.reviews(), review_id) is not None:
             raise Stop(FAILED, f"could not withdraw pending review {review_id} on "
                                f"#{pull.number}: {proc.stderr.strip()}")
-    say(f"withdrew the unpublished review on #{pull.number}: {why}. No label was changed.")
+    say(f"withdrew the unpublished review on #{pull.number}: {why}.")
+
+
+def own_edge_labels(journal, events, labels):
+    """(off, back, settled): the labels to remove and to restore so nothing of
+    the journal's edge is left. A label another actor has touched since the
+    cursor is theirs, and beside one nothing is restored. `settled` is False
+    while a label shows a change the event list does not carry yet."""
+    add, remove = edge_labels(journal["edge"])
+    before, live = frozenset(journal["labels"]), frozenset(labels)
+    added, removed = add - before, remove & before
+    rows = label_events(events, tracked_labels(journal["edge"]))
+    suffix = None if rows is None else suffix_after(rows, journal["cursor"])
+    if suffix is None:
+        # Nothing says whose the label is. Losing another actor's costs one
+        # more review; keeping this one leaves an unreviewed commit approved.
+        return added & live, frozenset(), True
+    made = {}
+    for _id, event, label in suffix:
+        made.setdefault(label, []).append(event)
+    ours = {**{label: ["labeled", "unlabeled"] for label in added},
+            **{label: ["unlabeled", "labeled"] for label in removed}}
+    foreign = any(seen != ours.get(label, [])[:len(seen)] for label, seen in made.items())
+    off = {label for label in added & live if made.get(label) == ["labeled"]}
+    back = {label for label in removed - live if made.get(label) == ["unlabeled"]}
+    unread = ((added & live) | (removed - live)) - set(made)
+    return off, set() if foreign else back, not unread
+
+
+def retract(pull, review_id, journal):
+    """Take this submission's edge off a PR whose head has moved, then
+    withdraw its draft. The draft is deleted last: while it stands, the same
+    command finds it and finishes the retraction. One read never settles it,
+    because the first can still be behind the edge."""
+    for attempt in range(SETTLE_READS):
+        if attempt:
+            pull.sleep(2)
+        _head, labels = pull.head_and_labels()
+        off, back, settled = own_edge_labels(journal, pull.events(), labels)
+        if off or back:
+            pull.edit_labels(back, off)
+        elif settled and attempt:
+            break
+    else:
+        raise Stop(FAILED, f"could not take {journal['edge']} back off #{pull.number}, whose "
+                           "head moved; run the same command again")
+    cancel(pull, review_id, journal, f"the head moved and {journal['edge']} no longer stands")
 
 
 def advance(pull, review_id, journal, ids, text):
@@ -269,10 +340,6 @@ def advance(pull, review_id, journal, ids, text):
 def publish(pull, review_id, journal, text):
     """Submit an edge-proven journal, or withdraw it when a verdict event has
     landed since the proof. Writes no label."""
-    head, _labels = pull.head_and_labels()
-    if head != journal["head"]:
-        raise Stop(HEAD_MOVED, f"the head of #{pull.number} moved from {journal['head']} to "
-                               f"{head}; the review of the old head stays unpublished")
     state, _ids = settle(pull, journal, lambda s: s == PROVEN)
     if state != PROVEN:
         cancel(pull, review_id, journal, "a newer verdict event stands")
@@ -300,7 +367,7 @@ def check_body(text, edge, dispatch, agent):
 
 
 def _apply_edge(pull, args, journal):
-    _head, labels = pull.head_and_labels()
+    labels = labels_on(pull, journal)
     claim = f"fleet:reviewing-{args.host}-{args.agent}"
     if claim not in labels:
         raise Stop(FAILED, f"'{claim}' is no longer on #{pull.number}; the edge was not applied")
@@ -311,6 +378,35 @@ def _apply_edge(pull, args, journal):
     sys.stderr.write(proc.stdout + proc.stderr)
 
 
+def own_draft(reviews, login, args):
+    """(review id, journal) of the one draft this dispatch and agent left."""
+    standing = own_pending(reviews, login)
+    journal = replay.parse_journal(standing[0].get("body")) if len(standing) == 1 else None
+    if journal and (journal["dispatch"], journal["agent"]) == (args.dispatch, args.agent):
+        return standing[0]["id"], journal
+    return None, None
+
+
+def land(pull, args, review_id, journal, text):
+    """Apply, prove and publish a journaled review on its own head."""
+    if journal["phase"] == replay.PHASE_PREPARED:
+        labels = labels_on(pull, journal)
+        state, ids = classify(journal, pull.events(), labels)
+        if state in (PRISTINE, PARTIAL):
+            _apply_edge(pull, args, journal)
+            state, ids = settle(pull, journal, lambda s: s == PROVEN)
+        elif state == UNSETTLED:
+            state, ids = settle(pull, journal, lambda s: s == PROVEN)
+        if state == DIVERGED:
+            cancel(pull, review_id, journal, "another verdict event landed beside this one")
+            return
+        if state != PROVEN:
+            raise Stop(FAILED, f"{args.edge} is {state} on #{args.pr}; the review stays "
+                               "unpublished")
+        journal = advance(pull, review_id, journal, ids, text)
+    publish(pull, review_id, journal, text)
+
+
 def submit(args, sleep=time.sleep):
     with open(args.body_file, encoding="utf-8") as handle:
         text = handle.read().replace("\r\n", "\n").strip()
@@ -318,10 +414,17 @@ def submit(args, sleep=time.sleep):
     pull = PullRequest(args.repo, args.pr, sleep)
     login = pull.login()
     head, labels = pull.head_and_labels()
+    reviews = pull.reviews()
+    draft_id, draft = own_draft(reviews, login, args)
+    if draft and draft["head"] != head and not args.dry_run:
+        # This dispatch's own submission, stopped between the move and the end
+        # of its retraction.
+        retract(pull, draft_id, draft)
+        head, labels = pull.head_and_labels()
+        reviews = pull.reviews()
     if head != args.head:
         raise Stop(HEAD_MOVED, f"#{args.pr} is at {head}, not the reviewed {args.head}; "
                                "review the new head")
-    reviews = pull.reviews()
     journal = review_id = None
     for review in reviews:
         found = replay.parse_journal(review.get("body"))
@@ -380,24 +483,13 @@ def submit(args, sleep=time.sleep):
                                f"{proc.stderr.strip()}")
         review_id = created[0]["id"]
 
-    if journal["phase"] == replay.PHASE_PREPARED:
-        head, labels = pull.head_and_labels()
-        if head != journal["head"]:
-            raise Stop(HEAD_MOVED, f"the head of #{args.pr} moved to {head} before the edge")
-        state, ids = classify(journal, pull.events(), labels)
-        if state in (PRISTINE, PARTIAL):
-            _apply_edge(pull, args, journal)
-            state, ids = settle(pull, journal, lambda s: s == PROVEN)
-        elif state == UNSETTLED:
-            state, ids = settle(pull, journal, lambda s: s == PROVEN)
-        if state == DIVERGED:
-            cancel(pull, review_id, journal, "another verdict event landed beside this one")
-            return OK
-        if state != PROVEN:
-            raise Stop(FAILED, f"{args.edge} is {state} on #{args.pr}; the review stays "
-                               "unpublished")
-        journal = advance(pull, review_id, journal, ids, text)
-    publish(pull, review_id, journal, text)
+    try:
+        land(pull, args, review_id, journal, text)
+    except Stop as stop:
+        if stop.code == HEAD_MOVED:
+            _id, standing_journal = own_draft(pull.reviews(), login, args)
+            retract(pull, review_id, standing_journal or journal)
+        raise
     return OK
 
 

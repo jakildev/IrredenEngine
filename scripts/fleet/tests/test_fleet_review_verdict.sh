@@ -819,6 +819,16 @@ for lost in '[{"match":"POST reviews","mode":"lost"}]' '[{"match":"PUT reviews",
     assert_eq "$(tx_run "${SUBMIT[@]}")" "0" "T29 lost answer $lost: exits 0"
     assert_eq "$(tx_get "$STATES, $EDGES")" "(['COMMENTED'], 1)" "T29 lost answer: one review, one edge"
 done
+tx_stage fleet:changes-made
+sed 's/needs-fix/approve/' "$BODIES/tx" >"$BODIES/tx-approve"
+# The first label edit is the claim's, the second the edge.
+tx_fault '[{"match":"EDIT labels","mode":"ok"},
+           {"match":"EDIT labels","mode":"ok","then":[["head","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]}]'
+assert_eq "$(tx_run --submit verdict-approve 7 --head "$OID" --body-file "$BODIES/tx-approve")" "6" "T29 head moves under an approval: exits 6"
+assert_eq "$(tx_get '"fleet:approved" in [e["label"]["name"] for e in s["events"]]')" "True" "T29 moved head: the edge had landed"
+assert_eq "$(tx_get 'sorted(s["labels"])')" "['fleet:changes-made', 'fleet:reviewing-mac-worker-2']" "T29 moved head: the approval is off and the trigger is back"
+assert_eq "$(tx_get "$STATES")" "[]" "T29 moved head: no review, no draft"
+assert_eq "$(marker)" "none" "T29 moved head: no marker"
 
 tx_interrupt() {  # tx_interrupt — stop a submit at its publishing call
     tx_stage; tx_fault '[{"match":"POST reviews","mode":"ok"},{"match":"POST reviews","mode":"fail"}]'

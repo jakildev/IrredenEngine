@@ -33,6 +33,9 @@ EDGE = "verdict-needs-fix"
 TEXT = ("## Review\n\n**Verdict:** needs-fix\n\nBroken.\n\n"
         "<!-- fleet-review dispatch=d1 agent=pool-1 -->\nReviewed by Claude")
 
+APPROVE_TEXT = TEXT.replace("needs-fix", "approve")
+BEFORE = ["fleet:changes-made", "fleet:needs-opus-recheck"]
+
 
 class Died(BaseException):
     """The pane's process ending at this point."""
@@ -41,8 +44,8 @@ class Died(BaseException):
 class TransactionCase(unittest.TestCase):
     def setUp(self):
         self.state = fake.new_state(
-            head=HEAD, labels=["fleet:changes-made", "fleet:needs-opus-recheck", CLAIM])
-        for name in ("fleet:changes-made", "fleet:needs-opus-recheck"):
+            head=HEAD, labels=[*BEFORE, CLAIM])
+        for name in BEFORE:
             self.state["events"].append({"id": len(self.state["events"]) + 1, "event": "labeled",
                                          "label": {"name": name}})
         self.transitions = []
@@ -118,6 +121,12 @@ class TransactionCase(unittest.TestCase):
         self.assertEqual(sorted(self.edge_events()),
                          [("labeled", "fleet:needs-fix"), ("unlabeled", "fleet:changes-made"),
                           ("unlabeled", "fleet:needs-opus-recheck")])
+
+    def assertRetracted(self):
+        """The new head carries neither the review nor any trace of its edge."""
+        self.assertEqual(self.state["head"], NEXT_HEAD)
+        self.assertEqual(self.state["reviews"], [])
+        self.assertEqual(sorted(self.state["labels"]), sorted([*BEFORE, CLAIM]))
 
     def interrupt(self, point):
         """Run submit until `point` and end the process there."""
@@ -205,7 +214,7 @@ class Submit(TransactionCase):
         self.state["faults"] = [{"match": "PUT reviews", "mode": "ok",
                                  "then": [["head", NEXT_HEAD]]}]
         self.assertEqual(self.submit(), 6)
-        self.assertEqual(self.published(), [])
+        self.assertRetracted()
 
     def test_dry_run_writes_nothing(self):
         self.assertEqual(self.submit(dry_run=True), 0)
@@ -218,6 +227,102 @@ class Submit(TransactionCase):
             self.body.write_text(text, encoding="utf-8")
             self.assertEqual(self.submit(), 2)
         self.assertEqual(self.state["log"], [])
+
+
+class HeadMovesUnderAnApproval(TransactionCase):
+    def setUp(self):
+        super().setUp()
+        self.body.write_text(APPROVE_TEXT, encoding="utf-8")
+
+    def approve(self, **over):
+        return self.submit(edge="verdict-approve", **over)
+
+    def move(self):
+        self.state["head"] = NEXT_HEAD
+
+    def test_before_the_edge_none_is_applied(self):
+        # The push lands between the last two head reads before the transition.
+        self.state["faults"] = [{"match": "GET pull", "mode": "ok"},
+                                {"match": "GET pull", "mode": "ok",
+                                 "then": [["head", NEXT_HEAD]]}]
+        self.assertEqual(self.approve(), 6)
+        self.assertEqual(self.transitions, [])
+        self.assertRetracted()
+
+    def test_while_the_edge_lands_it_is_taken_back(self):
+        self.beside = self.move
+        self.assertEqual(self.approve(), 6)
+        self.assertEqual(self.transitions, ["verdict-approve"])
+        self.assertRetracted()
+
+    def test_after_the_proof_the_edge_is_taken_back(self):
+        self.state["faults"] = [{"match": "PUT reviews", "mode": "ok",
+                                 "then": [["head", NEXT_HEAD]]}]
+        self.assertEqual(self.approve(), 6)
+        self.assertRetracted()
+
+    def test_a_rereview_beside_the_move_keeps_its_own_labels(self):
+        def rereview():
+            self.move()
+            fake.set_label(self.state, "fleet:approved", False)
+            fake.set_label(self.state, "human:re-review")
+        self.beside = rereview
+        self.assertEqual(self.approve(), 6)
+        self.assertEqual(sorted(self.state["labels"]), [CLAIM, "human:re-review"])
+        self.assertEqual(self.state["reviews"], [])
+
+    def test_another_verdict_beside_the_move_stands_without_the_approval(self):
+        def needs_fix():
+            self.move()
+            fake.set_label(self.state, "fleet:needs-fix")
+        self.beside = needs_fix
+        self.assertEqual(self.approve(), 6)
+        self.assertEqual(sorted(self.state["labels"]), ["fleet:needs-fix", CLAIM])
+
+    def test_a_read_still_behind_the_edge_does_not_end_the_retraction(self):
+        self.beside = self.move
+        real = tx.retract
+
+        def lagging(stale, read):
+            answers = [stale]
+            return lambda: answers.pop() if answers else read()
+
+        def retract(pull, *rest):
+            pull.events = lagging(self.state["events"][:2], pull.events)
+            pull.head_and_labels = lagging((NEXT_HEAD, [*BEFORE, CLAIM]), pull.head_and_labels)
+            return real(pull, *rest)
+
+        with mock.patch.object(tx, "retract", retract):
+            self.assertEqual(self.approve(), 6)
+        self.assertRetracted()
+
+    def test_a_failed_retraction_keeps_the_draft_and_the_same_command_finishes_it(self):
+        self.beside = self.move
+        self.state["faults"] = [{"match": "EDIT labels", "mode": "fail"}] * tx.SETTLE_READS
+        self.assertEqual(self.approve(), 1)
+        self.assertEqual(len(self.pending()), 1)
+        self.assertEqual(self.approve(dry_run=True), 6)
+        self.assertEqual(len(self.pending()), 1)
+        self.assertEqual(self.approve(), 6)
+        self.assertRetracted()
+
+    def test_a_review_of_the_new_head_finishes_a_failed_retraction_first(self):
+        self.beside = self.move
+        self.state["faults"] = [{"match": "EDIT labels", "mode": "fail"}] * tx.SETTLE_READS
+        self.assertEqual(self.approve(), 1)
+        self.beside = lambda: None
+        self.assertEqual(self.approve(head=NEXT_HEAD), 0)
+        journal = replay.parse_journal(self.published()[0]["body"])
+        self.assertEqual((journal["head"], journal["labels"]), (NEXT_HEAD, BEFORE))
+        self.assertEqual(sorted(self.state["labels"]), ["fleet:approved", CLAIM])
+
+    def test_an_edge_whose_events_no_longer_line_up_still_loses_its_approval(self):
+        def lose_the_cursor():
+            self.move()
+            del self.state["events"][0]
+        self.beside = lose_the_cursor
+        self.assertEqual(self.approve(), 6)
+        self.assertNotIn("fleet:approved", self.state["labels"])
 
 
 class StandingPendingReviews(TransactionCase):
@@ -354,6 +459,13 @@ class Recover(TransactionCase):
         self.state["faults"] = [{"match": "GET events", "mode": "fail"}]
         self.recover_writes_no_label(expect=1)
         self.assertEqual(len(self.pending()), 1)
+
+    def test_a_head_that_moves_under_the_replay_publishes_nothing(self):
+        self.interrupt(lambda point, _a: point == "after-edge")
+        self.state["faults"] = [{"match": "GET events", "mode": "ok",
+                                 "then": [["head", NEXT_HEAD]]}]
+        self.recover_writes_no_label(expect=6)
+        self.assertEqual((len(self.pending()), self.published()), (1, []))
 
     def test_a_failed_withdrawal_is_reported(self):
         self.interrupt(writes("POST"))
