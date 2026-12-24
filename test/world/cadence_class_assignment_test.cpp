@@ -159,6 +159,20 @@ TEST(CadenceClassAssignmentTest, CrossingABorderSwapsTheTagWhenBothClassesAreDue
     EXPECT_EQ(tagOf(staying), kHalf);
 }
 
+TEST(CadenceClassAssignmentTest, ARowLeavingAChunkThatChangesClassInTheSameUpdateIsRetagged) {
+    World world;
+    world.setTable();
+    const EntityId crossing = makeMember(kQuarterChunk);
+    world.tick(4);
+    ASSERT_EQ(tagOf(crossing), kQuarter);
+
+    IREntity::getComponent<C_WorldTransform>(crossing).translation_ =
+        IRWorld::Chunk::chunkCenterWorld(kPlainChunk);
+    IRPrefab::CadenceClass::setChunkClass(kQuarterChunk, 0);
+    world.tick(4);
+    EXPECT_EQ(tagOf(crossing), CadenceClassId{0});
+}
+
 TEST(CadenceClassAssignmentTest, AnEntityThatCrossesBackBeforeTheChangeKeepsItsTag) {
     World world;
     world.setTable();
