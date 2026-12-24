@@ -13,7 +13,6 @@
 #include <limits>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -253,7 +252,7 @@ class ColliderGrid {
             result.staticTail_ += partition.staticTail_.capacity();
             result.moverPending_ += partition.moverPending_.capacity();
             result.moverEntries_ += partition.moverEntries_.capacity();
-            result.staticRemovals_ += partition.removing_.bucket_count();
+            result.staticRemovals_ += partition.removing_.capacity();
         }
         return result;
     }
@@ -279,6 +278,79 @@ class ColliderGrid {
         std::int64_t cellKey_;
     };
 
+    class PendingRemovals {
+      public:
+        bool empty() const {
+            return size_ == 0;
+        }
+
+        void insert(IREntity::EntityId id) {
+            if (slots_.empty() || (size_ + 1u) * 2u > slots_.size()) {
+                rehash(slots_.empty() ? 8u : slots_.size() * 2u);
+            }
+            insertIntoSlots(id);
+        }
+
+        bool contains(IREntity::EntityId id) const {
+            if (slots_.empty()) {
+                return false;
+            }
+            std::size_t slot = hash(id) & (slots_.size() - 1u);
+            while (slots_[slot] != IREntity::kNullEntity) {
+                if (slots_[slot] == id) {
+                    return true;
+                }
+                slot = (slot + 1u) & (slots_.size() - 1u);
+            }
+            return false;
+        }
+
+        void clear() {
+            std::fill(slots_.begin(), slots_.end(), IREntity::kNullEntity);
+            size_ = 0;
+        }
+
+        std::size_t capacity() const {
+            return slots_.capacity();
+        }
+
+      private:
+        std::vector<IREntity::EntityId> slots_;
+        std::size_t size_ = 0;
+
+        static std::size_t hash(IREntity::EntityId id) {
+            id ^= id >> 30u;
+            id *= 0xbf58476d1ce4e5b9u;
+            id ^= id >> 27u;
+            id *= 0x94d049bb133111ebu;
+            id ^= id >> 31u;
+            return static_cast<std::size_t>(id);
+        }
+
+        void insertIntoSlots(IREntity::EntityId id) {
+            std::size_t slot = hash(id) & (slots_.size() - 1u);
+            while (slots_[slot] != IREntity::kNullEntity) {
+                if (slots_[slot] == id) {
+                    return;
+                }
+                slot = (slot + 1u) & (slots_.size() - 1u);
+            }
+            slots_[slot] = id;
+            ++size_;
+        }
+
+        void rehash(std::size_t size) {
+            std::vector<IREntity::EntityId> previous = std::move(slots_);
+            slots_.assign(size, IREntity::kNullEntity);
+            size_ = 0;
+            for (const IREntity::EntityId id : previous) {
+                if (id != IREntity::kNullEntity) {
+                    insertIntoSlots(id);
+                }
+            }
+        }
+    };
+
     // Sorted statics are bare records ordered by slot: slot s holds
     // staticRecords_[staticOffsets_[s] .. staticOffsets_[s + 1]). A static is
     // filed with no displacement, so its record's box is its filed box and
@@ -290,7 +362,7 @@ class ColliderGrid {
         std::vector<Entry> staticTail_;
         std::vector<Entry> moverPending_;
         std::vector<Entry> moverEntries_;
-        std::unordered_set<IREntity::EntityId> removing_;
+        PendingRemovals removing_;
         std::uint32_t moverFlagsAny_ = 0u;
         std::uint32_t moverFlagsAll_ = 0u;
         std::uint8_t staticLevels_ = 0u;

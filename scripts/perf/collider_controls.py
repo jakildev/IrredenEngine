@@ -326,7 +326,8 @@ def run_maintenance(
                 "fleet-run",
                 *(["--release"] if release else ["--build-dir", str(build_dir)]),
                 TARGET,
-                "--collider-maintenance-probe",
+                "--scale-mode",
+                "maintenance",
                 "--worker-threads",
                 workers,
             ]

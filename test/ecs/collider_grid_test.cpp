@@ -240,9 +240,11 @@ TEST(ColliderGridTest, SingletonRemovalBurstIsInvisibleBeforeOneBuildAndReusesCa
     }
     grid.build();
     const ColliderGridCapacity warmCapacity = grid.capacity();
+    const IRTest::AllocationCounter allocations;
     removeOneAtATime();
     grid.build();
     EXPECT_EQ(grid.capacity(), warmCapacity);
+    EXPECT_EQ(allocations.allocations(), 0u);
 }
 
 TEST(ColliderGridTest, StraddlingBoxAndMoverSweepAreFoundOnce) {

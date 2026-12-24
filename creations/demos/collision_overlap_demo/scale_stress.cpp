@@ -41,6 +41,7 @@ constexpr const char *kPackedResponseName = "response-packed";
 constexpr const char *kSleepResponseName = "response-sleep";
 // The mode whose colliders are all bodies that respond to each other.
 constexpr const char *kBodyResponseName = "response-bodies";
+constexpr const char *kMaintenanceName = "maintenance";
 
 struct NamedMode {
     const char *name_;
@@ -59,6 +60,7 @@ constexpr NamedMode kModes[] = {
     {"events-movers-cadence4", Mode::EVENTS_MOVERS, SlowChunks::ALL},
     {"response-cadence4", Mode::RESPONSE, SlowChunks::ALL},
     {"events-movers-chunk-change", Mode::EVENTS_MOVERS, SlowChunks::FIRST_LATER},
+    {kMaintenanceName, Mode::EVENTS_ALL},
 };
 
 Scene g_scene{};
@@ -300,7 +302,6 @@ void onUpdateEnd() {
 void registerArgs() {
     IRArgs::Parser &args = IREngine::args();
     args.flag("--scale-stress", "Run the collider scaling scene (scale_stress.lua)");
-    args.flag("--collider-maintenance-probe", "Measure collider teardown and response scratch");
     args.integer("--scale-colliders", "Scaling scene: unit colliders on the lattice", 1000);
     args.integer("--scale-movers", "Scaling scene: how many of them move", 100);
     args.flag("--scale-static", "Scaling scene: declare the non-movers C_Static");
@@ -316,14 +317,14 @@ void registerArgs() {
         "floor and leave the awake tier) | response-bodies (every collider is a body that "
         "responds to the others) | <mode>-cadence4 (every chunk in a class that runs "
         "every fourth update) | events-movers-chunk-change (the first chunk joins that class "
-        "after update 50)",
+        "after update 50) | maintenance (measure collider teardown and response scratch)",
         modeNames,
         kModes[0].name_
     );
 }
 
 bool maintenanceRequested() {
-    return IREngine::args().getFlag("--collider-maintenance-probe");
+    return IREngine::args().getEnum("--scale-mode") == kMaintenanceName;
 }
 
 void runMaintenanceProbe() {
