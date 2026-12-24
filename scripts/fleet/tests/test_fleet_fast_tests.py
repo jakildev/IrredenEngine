@@ -115,7 +115,7 @@ class FastTestsGate(unittest.TestCase):
         self.assertEqual(
             result.stdout, "fleet_fast_tests: no CI-covered changes; fast tier not run\n",
         )
-        self.assertFalse((self.root / "scripts/fleet/tests/runner-rc").exists())
+        self.assertFalse((self.root / "runner-rc").exists())
 
     def test_filter_is_read_live_from_the_workflow(self):
         workflow = self.root / ".github/workflows/fleet-tests.yml"

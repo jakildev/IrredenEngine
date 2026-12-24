@@ -277,7 +277,7 @@ def filter_entry_matches(entry, path):
     outside that grammar matches conservatively so a new workflow syntax
     cannot make the local pre-push gate silently narrower than CI.
     """
-    if any(token in entry for token in ("[", "]", "{", "}", "!")):
+    if any(token in entry for token in ("[", "]", "{", "}", "!", "(", ")", "|")):
         return True
 
     pattern = []

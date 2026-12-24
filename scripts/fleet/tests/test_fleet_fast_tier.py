@@ -9,6 +9,17 @@ from pathlib import Path
 
 _TESTS_DIR = Path(__file__).resolve().parent
 _RUNNER = _TESTS_DIR / "run_all.sh"
+_MANIFEST = _TESTS_DIR / "tier_fast.txt"
+_REQUIRED_RATCHETS = {
+    "test_fleet_test_subjects.py",
+    "test_validation_index.py",
+    "test_hermetic_gh_stub_adoption.py",
+    "test_fleet_checks_red.py",
+    "test_workflow_paths_sync.sh",
+    "test_fleet_tests_workflow_paths.sh",
+    "test_workflow_concurrency.py",
+    "test_lint_tick_singletons.py",
+}
 
 
 class FastTier(unittest.TestCase):
@@ -54,6 +65,24 @@ class FastTier(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "test_alpha.sh")
 
+    def test_tracked_manifest_lists_the_required_ratchets(self):
+        manifest_names = [
+            line.strip()
+            for line in _MANIFEST.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertTrue(_REQUIRED_RATCHETS.issubset(manifest_names))
+
+        result = subprocess.run(
+            [shutil.which("bash") or "bash", str(_RUNNER), "--tier", "fast", "--list"],
+            cwd=_TESTS_DIR,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), manifest_names)
+
     def test_bad_manifests_fail_before_a_suite_runs(self):
         marker = self.root / "ran"
         self.write("test_alpha.sh", f"touch {marker}\n")
@@ -80,7 +109,7 @@ class FastTier(unittest.TestCase):
     def test_fast_defaults_and_explicit_timeout(self):
         self.write("test_alpha.sh", "exit 0\n")
         self.manifest(["test_alpha.sh"])
-        result = self.run_runner("--tier", "fast")
+        result = self.run_runner("--tier", "fast", env={"FLEET_TEST_HOST": "linux"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("per-suite timeout 30s (fast tier default)", result.stdout)
         self.assertIn("PASS  test_alpha.sh (wall ", result.stdout)
