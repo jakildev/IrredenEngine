@@ -71,6 +71,7 @@ TARGET_BOTH=false
 TARGET_EXPLICIT=false
 LABEL=""
 FRAMES=300
+EVAL_GRID_64_FRAMES=""
 GRID_SIZE=""
 TIMEOUT=90
 MATRIX="default"
@@ -93,6 +94,7 @@ while [[ $# -gt 0 ]]; do
             shift 2 ;;
         --label) LABEL="$2"; shift 2 ;;
         --frames) FRAMES="$2"; shift 2 ;;
+        --eval-grid-64-frames) EVAL_GRID_64_FRAMES="$2"; shift 2 ;;
         --grid-size) GRID_SIZE="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --full) MATRIX="full"; MATRIX_EXPLICIT=true; shift ;;
@@ -126,6 +128,15 @@ fi
 if $EVAL_COMPARISON && { $TARGET_EXPLICIT || $MATRIX_EXPLICIT || $THREADING_BASELINE || [[ -n "$PRESETS_DIR" ]] || [[ -n "$GRID_SIZE" ]] || [[ ${#EXTRA_DEMO_ARGS[@]} -gt 0 ]]; }; then
     echo "perf_grid_matrix.sh: --eval-comparison cannot be combined with other cell-selection options" >&2
     exit 2
+fi
+
+if [[ -n "$EVAL_GRID_64_FRAMES" ]] && ! $EVAL_COMPARISON; then
+    echo "perf_grid_matrix.sh: --eval-grid-64-frames requires --eval-comparison" >&2
+    exit 2
+fi
+
+if $EVAL_COMPARISON && [[ -z "$EVAL_GRID_64_FRAMES" ]]; then
+    EVAL_GRID_64_FRAMES="$FRAMES"
 fi
 
 if $TARGET_BOTH; then
@@ -197,7 +208,7 @@ OUT_DIR="$ENGINE_ROOT/save_files/perf/$RUN_NAME"
 mkdir -p "$OUT_DIR"
 
 if $EVAL_COMPARISON; then
-    echo "perf_grid_matrix: target=$TARGET_LABEL cells=$CELL_COUNT frames=$FRAMES out=$OUT_DIR"
+    echo "perf_grid_matrix: target=$TARGET_LABEL cells=$CELL_COUNT frames=$FRAMES/$EVAL_GRID_64_FRAMES out=$OUT_DIR"
 elif $THREADING_BASELINE; then
     echo "perf_grid_matrix: target=$TARGET_LABEL threading-baseline cells=$CELL_COUNT frames=$FRAMES hw=$HW_N out=$OUT_DIR"
 elif [[ -n "$PRESETS_DIR" ]]; then
@@ -235,7 +246,11 @@ FAILED_CELLS=0
     echo "{"
     echo "  \"target\": \"$TARGET_LABEL\","
     echo "  \"matrix\": \"$_MATRIX_KEY\","
-    echo "  \"frames\": $FRAMES,"
+    if $EVAL_COMPARISON; then
+        echo "  \"frames\": {\"grid_16\": $FRAMES, \"grid_64\": $EVAL_GRID_64_FRAMES},"
+    else
+        echo "  \"frames\": $FRAMES,"
+    fi
     echo "  \"demo_args\": $DEMO_ARGS_JSON,"
     echo "  \"git_sha\": \"$SHA\","
     echo "  \"git_dirty\": $([[ -n "$DIRTY" ]] && echo true || echo false),"
@@ -344,15 +359,15 @@ if $EVAL_COMPARISON; then
         INDEX=$((INDEX + 1))
         CELL_ID="target=${RUN_TARGET},zoom=1,sub_mode=full,sub_base=1,grid=16"
         run_cell "$RUN_TARGET" "$CELL_ID" \
-            '"zoom": 1, "sub_mode": "full", "sub_base": 1, "grid": 16' \
+            '"zoom": 1, "sub_mode": "full", "sub_base": 1, "grid": 16, "frames": '"$FRAMES" \
             --auto-profile "$FRAMES" --zoom 1 --subdivision-mode full \
             --base-subdivisions 1 --grid-size 16
     done
     INDEX=$((INDEX + 1))
     CELL_ID="target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1"
     run_cell IRLuaPerfGridEval "$CELL_ID" \
-        '"zoom": 1, "sub_mode": "full", "sub_base": 1, "grid": 64' \
-        --auto-profile "$FRAMES" --zoom 1 --subdivision-mode full \
+        '"zoom": 1, "sub_mode": "full", "sub_base": 1, "grid": 64, "frames": '"$EVAL_GRID_64_FRAMES" \
+        --auto-profile "$EVAL_GRID_64_FRAMES" --zoom 1 --subdivision-mode full \
         --base-subdivisions 1 --grid-size 64
 elif $THREADING_BASELINE; then
     for RUN_TARGET in "${TARGETS[@]}"; do

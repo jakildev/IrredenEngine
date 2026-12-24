@@ -114,6 +114,8 @@ jobs:
 
       - name: Build C++, CODEGEN and EVAL perf grids + ir_ref_bench
         run: python3 scripts/perf/ci_gate.py build
+        env:
+          DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
 
       - name: Install fleet-run CI stub + ir-perf-grid on PATH
         # perf_grid_matrix.sh requires fleet-run on PATH; provide a thin wrapper

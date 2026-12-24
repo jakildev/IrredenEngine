@@ -31,7 +31,8 @@ MATRIX_COMMAND = [
     "--target", "both",
 ]
 EVAL_MATRIX_COMMAND = [
-    "ir-perf-grid", "--eval-comparison", "--frames", "14", "--timeout", "300",
+    "ir-perf-grid", "--eval-comparison", "--frames", "60",
+    "--eval-grid-64-frames", "14", "--timeout", "300",
 ]
 
 
@@ -68,6 +69,10 @@ def merge_eval_run(root: Path, label: str) -> Path:
             if source.exists():
                 shutil.copy2(source, primary / source.name)
     primary_manifest["cells"].extend(added)
+    primary_manifest["frames"] = {
+        "primary": primary_manifest["frames"],
+        "supplemental": supplemental_manifest["frames"],
+    }
     primary_manifest["finished_at"] = supplemental_manifest["finished_at"]
     primary_manifest["supplemental_matrix"] = "eval_comparison"
     (primary / "manifest.json").write_text(

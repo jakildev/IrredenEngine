@@ -33,7 +33,8 @@ STUB
 chmod +x "$LAB/bin/fleet-run"
 export PATH="$LAB/bin:$PATH"
 
-(cd "$ROOT" && "$MATRIX" --eval-comparison --frames 7 --timeout 11 \
+(cd "$ROOT" && "$MATRIX" --eval-comparison --frames 7 \
+  --eval-grid-64-frames 3 --timeout 11 \
   --label eval-control) > "$LAB/matrix.out"
 
 RUN="$ROOT/save_files/perf/$SHA-eval-control"
@@ -49,7 +50,10 @@ assert [cell["target"] for cell in manifest["cells"]] == [
     "IRPerfGrid", "IRLuaPerfGrid", "IRLuaPerfGridEval", "IRLuaPerfGridEval"
 ]
 assert [cell["grid"] for cell in manifest["cells"]] == [16, 16, 16, 64]
-assert all("--auto-profile 7" in call for call in calls)
+assert manifest["frames"] == {"grid_16": 7, "grid_64": 3}
+assert [cell["frames"] for cell in manifest["cells"]] == [7, 7, 7, 3]
+assert all("--auto-profile 7" in call for call in calls[:3])
+assert "--auto-profile 3" in calls[-1]
 assert all(call.startswith("--timeout 11 ") for call in calls)
 assert calls[-1].endswith("--grid-size 64")
 PY
