@@ -5,8 +5,8 @@
 #include <irreden/ir_video.hpp>
 
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
@@ -956,11 +956,17 @@ void initSystems(int warmupFrames) {
         )
     );
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {FontMaker::createInputSystem(g_app),
-         IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>()}
+    const IRSystem::SystemId inputSystem = FontMaker::createInputSystem(g_app);
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.omit_ = {
+             IRSystem::LOD_UPDATE,
+             IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+             IRSystem::REBUILD_GRID_VOXELS,
+             IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+         }}
     );
+    updatePipeline.push_front(inputSystem);
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = {
         IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
@@ -977,13 +983,8 @@ void initSystems(int warmupFrames) {
         FontMaker::createRenderSystem(g_app)
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::System<IRSystem::PERF_HUD>::create(),
-            IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::System<IRSystem::PERF_HUD>::create());
+    renderPipeline.push_back(IRSystem::System<IRSystem::HELP_OVERLAY>::create());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})

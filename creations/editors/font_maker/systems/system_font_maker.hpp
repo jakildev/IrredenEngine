@@ -929,46 +929,37 @@ inline void handlePointer(App &app) {
 }
 
 inline IRSystem::SystemId createInputSystem(App &app) {
-    return IRSystem::createSystem<IRComponents::C_GuiElement>(
-        "FontMakerInput",
-        [](const IRComponents::C_GuiElement &) {},
-        [&app]() {
-            pollWidgets(app);
-            handlePointer(app);
-            refreshLabels(app);
-        }
-    );
+    return IRSystem::createFrameSystem("FontMakerInput", [&app]() {
+        pollWidgets(app);
+        handlePointer(app);
+        refreshLabels(app);
+    });
 }
 
 inline IRSystem::SystemId createRenderSystem(App &app) {
-    return IRSystem::createSystem<IRComponents::C_GuiElement>(
-        "FontMakerRender",
-        [](const IRComponents::C_GuiElement &) {},
-        nullptr,
-        [&app]() {
-            IRComponents::C_TriangleCanvasTextures &canvas = guiCanvas();
-            app.layout_ = computeLayout(app.editor_, canvas.size_);
-            rasterTable(app);
-            rasterGrid(app);
-            const std::string &text = IRPrefab::Widget::textInputValue(app.widgets_.sampleText_);
-            rasterSample(app, text);
-            for (const LatticeImage *image :
-                 {&app.frame_.table_, &app.frame_.grid_, &app.frame_.sample_}) {
-                IRRender::blitRect(
-                    canvas,
-                    image->origin_,
-                    image->size_,
-                    image->colors_.data(),
-                    image->size_.x,
-                    IRRender::kWidgetBorderDistance,
-                    app.scratch_
-                );
-            }
-            if (app.editor_.strikeActive()) {
-                queueStrikeSample(app, text);
-            }
+    return IRSystem::createFrameSystem("FontMakerRender", nullptr, [&app]() {
+        IRComponents::C_TriangleCanvasTextures &canvas = guiCanvas();
+        app.layout_ = computeLayout(app.editor_, canvas.size_);
+        rasterTable(app);
+        rasterGrid(app);
+        const std::string &text = IRPrefab::Widget::textInputValue(app.widgets_.sampleText_);
+        rasterSample(app, text);
+        for (const LatticeImage *image :
+             {&app.frame_.table_, &app.frame_.grid_, &app.frame_.sample_}) {
+            IRRender::blitRect(
+                canvas,
+                image->origin_,
+                image->size_,
+                image->colors_.data(),
+                image->size_.x,
+                IRRender::kWidgetBorderDistance,
+                app.scratch_
+            );
         }
-    );
+        if (app.editor_.strikeActive()) {
+            queueStrikeSample(app, text);
+        }
+    });
 }
 
 inline void createWidgets(App &app) {

@@ -6,7 +6,7 @@
 
 #include <irreden/input/commands/command_close_window.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/render/systems/system_framebuffer_to_screen.hpp>
+#include <irreden/render/pipeline_suite_present.hpp>
 
 namespace {
 
@@ -42,9 +42,9 @@ int main(int argc, char **argv) {
     autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     seedMainFramebuffer();
 
-    std::list<IRSystem::SystemId> renderPipeline = {
-        IRSystem::createSystem<IRSystem::FRAMEBUFFER_TO_SCREEN>(),
-    };
+    std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Pipeline::present(
+        {.omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER, IRSystem::GUI_CANVAS_TO_SCREEN}}
+    );
 
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, autoWarmupFrames, kShots);
 
