@@ -102,6 +102,28 @@ TEST_F(LuaSystemCoexistenceTest, BothModesRegisterAndTickInOnePipeline) {
         << "Both systems should have ticked the same archetype column";
 }
 
+TEST_F(LuaSystemCoexistenceTest, CodegenRegistrationReturnsIdForLuaPipeline) {
+    using IRComponents::C_CoexistPos;
+    const auto entity = IREntity::createEntity(C_CoexistPos(0.0f));
+
+    const auto ids = IRScript::CodegenRegistry::registerCodegenSystems();
+    m_lua.scriptFile(fixturePath().c_str());
+
+    const sol::object luaIdObject = m_lua.lua()["CoexistCodegenSysId"];
+    ASSERT_TRUE(luaIdObject.is<lua_Integer>());
+    const auto luaId = static_cast<IRSystem::SystemId>(luaIdObject.as<lua_Integer>());
+    EXPECT_EQ(luaId, ids.CoexistAddOneCodegen);
+
+    sol::protected_function_result pipelineResult = m_lua.lua().safe_script(
+        "IRSystem.registerPipeline(IRTime.UPDATE, { CoexistCodegenSysId })",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(pipelineResult.valid()) << sol::error{pipelineResult}.what();
+
+    m_system_manager.executePipeline(IRTime::Events::UPDATE);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CoexistPos>(entity).x_, 1.0f);
+}
+
 TEST_F(LuaSystemCoexistenceTest, EvalSystemBodyIsHotReloadable) {
     using IRComponents::C_CoexistPos;
     const auto entity = IREntity::createEntity(C_CoexistPos(0.0f));
