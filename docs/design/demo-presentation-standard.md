@@ -106,10 +106,14 @@ with the manifest.*
 backtick is a built-in alias for it. The panel's layout is fixed: About
 (title and paragraph), Commands (generated from the command registry), Mouse
 (generated from the camera drag table and scroll zoom), Code (R9). The panel
-starts closed. A creation never draws its own key legend. The panel and the
-strip are never visible in a scripted run (`--auto-screenshot`,
-`--auto-record`, `--auto-profile`, GUI tests). *Check: lint for suite
-adoption and for a non-default help key; GUI probe.*
+starts closed. A creation never draws its own key legend. In a scripted run
+(`--auto-screenshot`, `--auto-record`, `--auto-profile`) both the panel and
+the strip start hidden and stay hidden, unless a GUI-test session asks for
+them: a scripted F1 or backtick opens the panel as a viewer's would, and a
+presentation-suite call turns the strip on. The run flag cannot make that
+distinction, because a GUI test is itself an `--auto-screenshot` run.
+*Check: lint for suite adoption and for a non-default help key; the R10
+probe asserts that both are hidden before it asks for either.*
 
 **R4. Every control is listed.** A key the creation reacts to is a named
 command with a description, so the panel lists it. No user-facing polled
@@ -122,7 +126,7 @@ polled keys per creation, shrink-only.*
 what it does. Every kind of scene object the description mentions is
 pickable and names itself. The sentence appears in the help strip, one line
 at the bottom left. With nothing hovered the strip shows the title and the
-help key. *Check: a GUI probe hovers one widget or entity and reads the
+help key. *Check: the R10 probe hovers one widget or entity and reads the
 strip.*
 
 **R6. Tunables live in the settings menu.** A value the viewer is meant to
@@ -154,10 +158,11 @@ each path against tracked files.*
 
 **R10. Evidence.** The target has a render-verify shot named `default_view`,
 or a structural assertion where the scene is not deterministic under the
-fixed capture step. It also has a GUI-verify probe of the help surface: F1
-opens the panel, the About text matches the manifest, every registered
-command has a row, and the strip changes on hover. *Check: lint for the shot
-and the probe; the harnesses run them.*
+fixed capture step. It also has a GUI-verify probe of the help surface: the
+panel and the strip start hidden (R3), F1 opens the panel, the About text
+matches the manifest, every registered command has a row, and, once the
+probe has turned the strip on, its text changes on hover. *Check: lint for
+the shot and the probe; the harnesses run them.*
 
 **R11. An example is playable.** The mechanic responds to the viewer's input
 on a plain launch, and the first `source` entry is the file a game author
@@ -177,7 +182,7 @@ extends; new headers sit beside them.
 | Manifest keys | Additive `tier` and `source` on `creation.json` version 1 (unknown keys are already ignored) | `engine/asset/include/irreden/asset/creation_manifest.hpp`, `engine/catalog/`, `scripts/lint_creation_manifests.py` |
 | Identity | `irreden_bundle_assets` stages `creation.json` beside the executable; a reader picks the target row by executable name; a window-title setter | `cmake/ir_functions.cmake`, `engine/window/src/ir_glfw_window.cpp` |
 | Help panel sections | About and Code blocks, and a Mouse section generated from the drag-binding table | `help_overlay.hpp`, `help_overlay_layout.hpp`, `camera_gesture.hpp` |
-| Presentation suite | One stage table composed like the present suite: help panel, perf HUD, help strip, optional settings menu, with one command-registration call and one "is this an interactive run" predicate | `pipeline_suite_registry.hpp` |
+| Presentation suite | One stage table composed like the present suite: help panel, perf HUD, help strip, optional settings menu, with one command-registration call and one "is this an interactive run" predicate, which decides whether the strip draws; one call lets a GUI-test session turn the strip on | `pipeline_suite_registry.hpp` |
 | Hover help | A component carrying one sentence, on a widget or a pickable entity; a prefab namespace to set it and to set the idle text; one frame system that reads the GUI hover state first, then the hovered entity, and draws the strip; Lua `IRGui.setHelp(id, text)`; a widget bound to an action takes the action's description | `engine/system/include/irreden/system/ir_system_types.hpp`, `engine/script/include/irreden/script/lua_widget_bindings.hpp` |
 | Setting descriptions | An additive description on each settings row, published as that row's hover help | `engine/prefabs/irreden/common/settings_registry.hpp`, `IRSettings` |
 
