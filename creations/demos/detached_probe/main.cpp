@@ -749,6 +749,7 @@ void runProbeAsserts(int shotIndex) {
     if (!g_probeAssert) {
         return;
     }
+    IRRender::device()->finish();
     const IRVideo::AutoScreenshotShot &shot = kShots[shotIndex];
 
     // 1) Reference orientation from the GRID totem on the main canvas.
