@@ -270,6 +270,38 @@ def filter_paths(text, name="covered"):
     return entries
 
 
+def filter_entry_matches(entry, path):
+    """Whether a dorny/paths-filter entry matches one repo-relative path.
+
+    The checked-in filter currently uses literals, ``*``, and ``**``. A form
+    outside that grammar matches conservatively so a new workflow syntax
+    cannot make the local pre-push gate silently narrower than CI.
+    """
+    if any(token in entry for token in ("[", "]", "{", "}", "!")):
+        return True
+
+    pattern = []
+    index = 0
+    while index < len(entry):
+        char = entry[index]
+        if char == "*":
+            if index + 1 < len(entry) and entry[index + 1] == "*":
+                index += 2
+                if index < len(entry) and entry[index] == "/":
+                    pattern.append("(?:.*/)?")
+                    index += 1
+                else:
+                    pattern.append(".*")
+                continue
+            pattern.append("[^/]*")
+        elif char == "?":
+            pattern.append("[^/]")
+        else:
+            pattern.append(re.escape(char))
+        index += 1
+    return re.fullmatch("".join(pattern), path) is not None
+
+
 def fleet_test_paths(text):
     """The fleet-tests coverage list, preferring its runtime filter."""
     covered = filter_paths(text)
