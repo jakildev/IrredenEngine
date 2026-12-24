@@ -782,8 +782,14 @@ attempt_orphaned_base() {
         return $?
     fi
 
-    local NET_CHILD_BOUNDARY="" NET_CHILD_FILES=""
-    if ! derive_net_child_patch "$wt" "$parent_head_sha" "$head_sha"; then
+    local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
+    derive_net_child_patch "$wt" "$parent_head_sha" "$head_sha" || derive_rc=$?
+    if (( derive_rc == 2 )); then
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+            "Orphaned from merged PR #${parent_number}, but every child commit is already present in the rewritten parent. Nothing remains to replay or push; close or re-scope the PR."
+        return $?
+    fi
+    if (( derive_rc != 0 )); then
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe child boundary. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
         return $?
@@ -1130,8 +1136,13 @@ attempt_pr() {
     if [[ "$target" == "master" ]]; then
         pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
     else
-        local NET_CHILD_BOUNDARY="" NET_CHILD_FILES=""
-        if ! derive_net_child_patch "$wt" "origin/$target" "$head_sha"; then
+        local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
+        derive_net_child_patch "$wt" "origin/$target" "$head_sha" || derive_rc=$?
+        if (( derive_rc == 2 )); then
+            log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
+            return 2
+        fi
+        if (( derive_rc != 0 )); then
             log "$repo_key#$pr: cannot establish a patch-equivalent parent prefix; leaving for LLM"
             return 1
         fi
@@ -1150,12 +1161,8 @@ attempt_pr() {
     # A PR whose every commit edited only retired paths rebases to nothing.
     # Force-pushing an empty branch would hollow out the PR under the human;
     # it is theirs to close, and no LLM rebase could do better.
-    if git -C "$wt" merge-base --is-ancestor HEAD "origin/$target" 2>/dev/null; then
-        if [[ -n "$dropped" ]]; then
-            log "$repo_key#$pr: every commit touched only retired paths; nothing left to push — close or re-scope the PR"
-        else
-            log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
-        fi
+    if [[ -n "$dropped" ]] && git -C "$wt" merge-base --is-ancestor HEAD "origin/$target" 2>/dev/null; then
+        log "$repo_key#$pr: every commit touched only retired paths; nothing left to push — close or re-scope the PR"
         return 2
     fi
 

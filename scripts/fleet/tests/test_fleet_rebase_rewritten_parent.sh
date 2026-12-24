@@ -52,6 +52,9 @@ make_child() {
 make_child child-clean
 git -C "$AUTH" push -q origin child-clean
 
+git -C "$AUTH" branch child-empty "$OLD_PARENT"
+git -C "$AUTH" push -q origin child-empty
+
 make_child child-net
 printf 'transient\n' > "$AUTH/transient.txt"
 git -C "$AUTH" add transient.txt
@@ -71,6 +74,19 @@ git -C "$AUTH" checkout -q master
 printf 'master-side\n' > "$AUTH/drift.txt"
 git -C "$AUTH" add drift.txt
 git -C "$AUTH" commit -q -m master-advance
+
+git -C "$AUTH" checkout -q -b master-applied
+printf 'already applied\n' > "$AUTH/already-applied.txt"
+git -C "$AUTH" add already-applied.txt
+git -C "$AUTH" commit -q -m already-applied
+APPLIED_COMMIT=$(git -C "$AUTH" rev-parse HEAD)
+git -C "$AUTH" push -q origin master-applied
+
+git -C "$AUTH" checkout -q master
+printf 'master spacer\n' > "$AUTH/master-spacer.txt"
+git -C "$AUTH" add master-spacer.txt
+git -C "$AUTH" commit -q -m master-spacer
+git -C "$AUTH" cherry-pick "$APPLIED_COMMIT" >/dev/null
 git -C "$AUTH" push -q origin master
 
 git -C "$AUTH" checkout -q -B parent master
@@ -99,8 +115,9 @@ chmod +x "$TMPROOT/bin/gh"
 export PATH="$TMPROOT/bin:$PATH"
 
 slice_for() {
-    printf '{"prs":[{"repo":"engine","number":%s,"headRefName":"%s","baseRefName":"parent","mergeable":"MERGEABLE","labels":["fleet:approved"]}]}\n' \
-        "$1" "$2" > "$FLEET_STATE_DIR/projections/merger.json"
+    local number="$1" head="$2" base="${3:-parent}" mergeable="${4:-MERGEABLE}"
+    printf '{"prs":[{"repo":"engine","number":%s,"headRefName":"%s","baseRefName":"%s","mergeable":"%s","labels":["fleet:approved"]}]}\n' \
+        "$number" "$head" "$base" "$mergeable" > "$FLEET_STATE_DIR/projections/merger.json"
     rm -f "$FLEET_STATE_DIR/triggers/merger"
     : > "$GH_STUB_LOG"
 }
@@ -130,5 +147,24 @@ assert_contains "$T3" "changed-file set drifted across rebase" "genuine drift is
 assert_eq "$(remote_sha child-drift)" "$before" "drifting child is not pushed"
 assert_eq "$(cat "$FLEET_STATE_DIR/triggers/merger")" "merge:engine:703" \
     "drifting child is handed to the merger lane"
+
+echo "T4: an empty stacked child follows the human path"
+slice_for 704 child-empty
+T4=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T4" "every child commit is already present; nothing left to push" \
+    "empty child gets the accurate close-or-rescope reason"
+if [[ -e "$FLEET_STATE_DIR/triggers/merger" ]]; then
+    bad "empty child emits no merge target"
+else
+    ok "empty child emits no merge target"
+fi
+
+echo "T5: a master-target PR already applied upstream keeps the LLM path"
+slice_for 705 master-applied master CONFLICTING
+T5=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T5" "changed-file set drifted across rebase" \
+    "master-target behavior remains unchanged"
+assert_eq "$(cat "$FLEET_STATE_DIR/triggers/merger")" "merge:engine:705" \
+    "master-target empty replay is handed to the merger lane"
 
 summarize

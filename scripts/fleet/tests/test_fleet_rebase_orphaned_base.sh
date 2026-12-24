@@ -77,6 +77,9 @@ make_child child-retarget-landed clean
 make_child child-push-fail clean
 make_child child-drift drift
 
+git -C "$AUTH" branch child-empty parent
+git -C "$AUTH" push -q origin child-empty
+
 # Forks below the parent, so the only boundary it shares with it is on master.
 git -C "$AUTH" checkout -q -b child-noboundary master
 printf 'noboundary\n' > "$AUTH/child-noboundary.txt"
@@ -92,6 +95,11 @@ git -C "$AUTH" add parent.txt conflict.txt
 git -C "$AUTH" commit -q -m parent-rewritten
 PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
 git -C "$AUTH" push -q --force origin parent
+git -C "$AUTH" checkout -q -B child-direct parent
+printf 'child-direct\n' > "$AUTH/child-direct.txt"
+git -C "$AUTH" add child-direct.txt
+git -C "$AUTH" commit -q -m child-direct
+git -C "$AUTH" push -q --force origin child-direct
 for branch in child-open child-stack child-both; do
     git -C "$AUTH" checkout -q -B "$branch" parent
     printf '%s\n' "$branch" > "$AUTH/$branch.txt"
@@ -364,5 +372,23 @@ assert_eq "$(cat "$PR_BASE_DIR/child-push-fail")" master \
     "push refusal leaves the PR targeting master"
 assert_contains "$(cat "$COMMENT_LOG")" "targets master" \
     "push-refusal comment names the mixed base/head state"
+
+echo "T15: a child on the recorded parent head repairs normally"
+export MODE=orphan
+slice_for 115 child-direct
+T15=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T15" "repaired orphaned base" "direct-parent child repaired"
+assert_eq "$(git -C "$AUTH" diff --name-only origin/master "$(remote_sha child-direct)")" \
+    "child-direct.txt" "direct-parent repair preserves only the child patch"
+
+echo "T16: an empty rewritten-parent child parks without a replay recipe"
+slice_for 116 child-empty
+T16=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T16" "parked for human repair" "empty orphan parked"
+assert_contains "$(cat "$COMMENT_LOG")" "every child commit is already present" \
+    "empty orphan gets the accurate reason"
+assert_absent "$(cat "$COMMENT_LOG")" "git rebase --onto" \
+    "empty orphan does not prescribe an empty replay"
+assert_eq "$(cat "$EVENT_LOG")" $'label\ncomment' "empty orphan does not push"
 
 summarize
