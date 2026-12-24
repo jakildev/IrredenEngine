@@ -139,6 +139,12 @@ printf 'FLEET_FEEDBACK_REVIEW=1\n' > "$FLEET_CONF"
 assert_eq "$(roles_field)" "merger sonnet-reviewer opus-reviewer worker smoke-worker feedback-review" \
     "FLEET_FEEDBACK_REVIEW appends its role in canonical order"
 
+echo "T1e: FLEET_CATCHUP_ON_BOOT appends the hard-capped batch lane"
+printf 'FLEET_CATCHUP_ON_BOOT=1\n' > "$FLEET_CONF"
+assert_eq "$(roles_field)" "merger sonnet-reviewer opus-reviewer worker smoke-worker platform-catchup" \
+    "the boot knob serves platform-catchup on a full-profile host"
+assert_contains "$(config_line)" "platform-catchup=1" "the config line reports its cap"
+
 echo "T2: FLEET_DISPATCH_ROLES is the exact served set, in canonical order"
 printf 'FLEET_DISPATCH_ROLES="worker, smoke-worker"\n' > "$FLEET_CONF"
 assert_eq "$(roles_field)" "worker smoke-worker" "comma/space list, canonical order, no opt-in flag needed"
@@ -178,6 +184,21 @@ else
 fi
 assert_contains "$out" "smoke-worker: no smoke work pending for this host" \
     "positive control: a served role is still ticked"
+
+echo "T3b: platform-catchup launches once at opus/high and consumes its trigger"
+rm -f "$FLEET_STATE_DIR/dispatch/"*
+printf 'FLEET_DISPATCH_ROLES="platform-catchup"\n' > "$FLEET_CONF"
+: > "$FLEET_STATE_DIR/triggers/platform-catchup"
+out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
+assert_contains "$out" "dispatching platform-catchup -> %1 [class=opus effort=high]" \
+    "catch-up dispatch uses the opus class and high effort"
+if [[ ! -f "$FLEET_STATE_DIR/triggers/platform-catchup" ]]; then
+    ok "catch-up trigger consumed after one dispatch"
+else
+    bad "catch-up trigger consumed after one dispatch"
+fi
+out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
+assert_absent "$out" "dispatching platform-catchup" "a second tick launches no duplicate"
 
 # ======================================================================
 echo "T4: FLEET_WORKER_HOST_PINNED_ONLY narrows the worker election to this host's pins"
@@ -282,7 +303,16 @@ assert_contains "$(up_dispatcher_config)" "roles=merger sonnet-reviewer opus-rev
 echo "T5d: --satellite outranks both the conf and the caller's own knobs"
 out=$(run_fleet_up FLEET_DISPATCH_ROLES="merger" --satellite)
 assert_contains "$out" "host profile: satellite" "the flag names the profile on the boot line"
-assert_contains "$out" "dispatch roles: smoke-worker worker;" "the satellite served set"
+assert_contains "$out" "dispatch roles: smoke-worker worker platform-catchup;" "the satellite served set"
 assert_contains "$out" "worker host-pinned-only: 1" "the satellite pinned-only mode"
+
+echo "T5e: explicit zero wins over --satellite from both environment and conf"
+out=$(run_fleet_up FLEET_CATCHUP_ON_BOOT=0 --satellite)
+assert_contains "$out" "dispatch roles: smoke-worker worker;" "environment zero omits catch-up"
+assert_contains "$out" "catchup-on-boot: 0" "environment zero is reported"
+printf 'FLEET_CATCHUP_ON_BOOT=0\n' > "$FLEET_CONF"
+out=$(run_fleet_up --satellite)
+assert_contains "$out" "dispatch roles: smoke-worker worker;" "conf zero omits catch-up"
+assert_contains "$out" "catchup-on-boot: 0" "conf zero is reported"
 
 summarize "fleet-dispatcher host-profile knobs (FLEET_DISPATCH_ROLES / FLEET_WORKER_HOST_PINNED_ONLY)"
