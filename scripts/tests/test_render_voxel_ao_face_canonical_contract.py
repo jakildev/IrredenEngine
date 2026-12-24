@@ -10,6 +10,7 @@ GRID_SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_build_light_o
 PIPELINE = ROOT / "engine/prefabs/irreden/render/pipeline_suite_registry.hpp"
 GENERATED_METAL = ROOT / "engine/render/src/shaders/generated_metal.json"
 SHAPE_DEBUG = ROOT / "creations/demos/shape_debug/main.cpp"
+VALIDATION_RENDER = ROOT / "docs/agents/VALIDATION-RENDER.md"
 
 
 def assert_shader_contract(source):
@@ -23,8 +24,11 @@ def assert_shader_contract(source):
         raise AssertionError("face-canonical cardinal AO is not provenance-gated")
     if "cardinalVoxelSurfaceCenter(" not in source:
         raise AssertionError("cardinal AO must recover the exact receiver surface")
-    if "roundHalfUp(candidateOrigin)" not in source:
-        raise AssertionError("contact candidates are not keyed by canonical world origin")
+    owner_cell = "candidateOrigin - float(candidateFaceId & 1) *"
+    if source.count(owner_cell) != 2:
+        raise AssertionError("contact candidate faces are not converted to owning voxel cells")
+    if source.count("roundHalfUp(ownerCell)") != 2:
+        raise AssertionError("grid coverage and occupancy reads must use the owning voxel cell")
     if source.count("crossAxisContactOcclusion(pos3D, faceId,") != 4:
         raise AssertionError("face-canonical AO must retain exactly four tangent candidates")
     if "if (cardinalWorldVoxel)" not in source:
@@ -55,7 +59,10 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
     def test_glsl_and_metal_share_face_canonical_contract(self):
         source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
         assert_shader_contract(source)
-        mutant = source.replace("roundHalfUp(candidateOrigin)", "roundHalfUp(pos3D)", 1)
+        mutant = source.replace(
+            "candidateOrigin - float(candidateFaceId & 1)",
+            "candidateOrigin - float(receiverFaceId & 1)",
+        )
         with self.assertRaises(AssertionError):
             assert_shader_contract(mutant)
         self.assertIn('"name": "c_compute_voxel_ao"', GENERATED_METAL.read_text())
@@ -91,8 +98,20 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
         source = SHAPE_DEBUG.read_text()
         self.assertIn("Color{80, 120, 220, 255}", source)
         self.assertIn('"aoContactDetached"', source)
+        self.assertIn("detached.visible_ = false", source)
+        self.assertIn("position.x < 0.0f && position.y < 0.0f", source)
+        self.assertIn("position.x > 0.0f && position.y > 0.0f", source)
         for shot in ("ao_contact_yaw90", "ao_contact_yaw180", "ao_contact_yaw270"):
             self.assertIn(shot, source)
+
+        validation = VALIDATION_RENDER.read_text()
+        self.assertIn("| yaw | 0 | 15 | 30 | 45 | 60 | 75 | 90 | 180 | 270 |", validation)
+        self.assertIn(
+            "| minimum red occluded pixels | 3500 | 3500 | 3000 | 2200 | "
+            "2300 | 1700 | 1600 | 3000 | 1600 |",
+            validation,
+        )
+        self.assertIn("--dominant b --max-occluded-frac 0", validation)
 
 
 if __name__ == "__main__":

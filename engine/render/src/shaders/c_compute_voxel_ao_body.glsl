@@ -143,9 +143,12 @@ int loadPerAxisDistance(int axis, ivec2 pixel) {
 bool contactGridCoversFace(vec3 receiverOrigin, int receiverFaceId, ivec3 t1, ivec3 t2) {
     const ivec3 tangents[4] = ivec3[4](t1, -t1, t2, -t2);
     for (int i = 0; i < 4; ++i) {
-        const vec3 candidate =
+        const int candidateFaceId = perAxisContactFaceId(tangents[i]);
+        const vec3 candidateOrigin =
             perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangents[i]);
-        if (!voxelOcclusionCellCovered(roundHalfUp(candidate))) return false;
+        const vec3 ownerCell = candidateOrigin - float(candidateFaceId & 1) *
+            faceOutOfPlaneUnitAxis(candidateFaceId >> 1);
+        if (!voxelOcclusionCellCovered(roundHalfUp(ownerCell))) return false;
     }
     return true;
 }
@@ -158,7 +161,9 @@ float crossAxisContactOcclusion(
     const int candidateFaceId = perAxisContactFaceId(tangent);
     const vec3 candidateOrigin =
         perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
-    if (!voxelOcclusionGetBit(roundHalfUp(candidateOrigin))) return 0.0;
+    const vec3 ownerCell = candidateOrigin - float(candidateFaceId & 1) *
+        faceOutOfPlaneUnitAxis(candidateFaceId >> 1);
+    if (!voxelOcclusionGetBit(roundHalfUp(ownerCell))) return 0.0;
 
     const vec3 separation = perAxisFaceCenter(candidateOrigin, candidateFaceId) -
                             perAxisFaceCenter(receiverOrigin, receiverFaceId);

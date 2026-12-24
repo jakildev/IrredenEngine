@@ -2546,7 +2546,9 @@ void initEntities() {
             C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
         );
         IREntity::getComponent<C_VoxelSetNew>(corner).carve([](vec3 position) {
-            return position.x < 0.0f && position.y < 0.0f && position.z < 1.0f;
+            const bool sameSignQuadrant = (position.x < 0.0f && position.y < 0.0f) ||
+                                          (position.x > 0.0f && position.y > 0.0f);
+            return sameSignQuadrant && position.z < 1.0f;
         });
         IREntity::createEntity(
             C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
@@ -2554,6 +2556,7 @@ void initEntities() {
         );
         C_EntityCanvas detached =
             IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
+        detached.visible_ = false;
         IREntity::createEntity(
             C_LocalTransform{vec3(0.0f)},
             C_VoxelSetNew{ivec3(4), Color{80, 200, 120, 255}, true, detached.canvasEntity_}
