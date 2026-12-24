@@ -225,8 +225,8 @@ CPU mirror:
   helper (`sun_shadow_constants.hpp`, called from
   `system_bake_sun_shadow_map.hpp::beginTick`).
 
-This extends the shared-distance-basis rule (#1923's `pos3DtoDistance`
-de-inline) to the sun axis: same dot-product basis everywhere, only the
+This extends the shared-distance-basis rule (one `pos3DtoDistance` for every
+iso depth sum) to the sun axis: same dot-product basis everywhere, only the
 projection axis parameterizes. The depth pack/unpack pair
 (`packSunDepth`/`unpackSunDepth`) is co-located in the same include — before
 #2083 the pack lived in the bake and the unpack in the sample include,
@@ -261,7 +261,7 @@ The contract that replaces it:
   sized so an accepted receiver's caster (same sun ray; UV offset only by
   the `kNormalBiasVoxels` shift + half-cell rounding) is always in-map.
 
-### Known residual: subdivided-mode unit mixing (deferred, #1923 territory)
+### Known residual: subdivided-mode unit mixing (deferred)
 
 At `SubdivisionMode` ≠ NONE with `sub > 1`, the CPU corner sweep feeds
 sub-scaled canvas iso coordinates and the world-unit ±256 depth caps into
@@ -270,6 +270,5 @@ sub-scaled canvas iso coordinates and the world-unit ±256 depth caps into
 `isoDepth` (`rawDepth`) is sub-scaled while `cascadeSplitDepth` derives from
 world units. Both mismatches are latent at the common
 `SubdivisionMode::NONE` path (scale 1 ⇒ units agree exactly). Reconciling
-them belongs with the CPU↔GPU iso-math consolidation (#1923, human-owned) —
-not silently patched here, because the corner sweep's unit model touches the
-same helpers #1923 is rewriting.
+them changes the corner sweep's unit model, so it is a change of its own with
+its own shadow evidence at `sub > 1`.

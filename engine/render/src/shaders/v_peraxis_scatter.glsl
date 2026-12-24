@@ -279,7 +279,7 @@ void main() {
     vOwnerPixel = overflowMode != 0 ? ivec2(-1) : ij;
     // Cell-anchor sum — keeps the depth-color binning consistent with the
     // authored-lattice depth the composite key carries.
-    vIsoDepth = origin.x + origin.y + origin.z - 1.5;
+    vIsoDepth = pos3DtoDistance(origin) - 1.5;
     vDepthColorMode = depthColorMode;
     vDepthColorExtent = depthColorExtent;
     if (scatterDebugMode == kOverlayPerAxisId) {
