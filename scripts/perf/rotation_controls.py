@@ -58,7 +58,7 @@ def parity_areas(selected: dict[str, list[str]]) -> dict[str, float]:
 
 
 def summarize_parity(output: Path, projected_areas: dict[str, float]) -> None:
-    """Append area-aware 45-degree frame-time ratios to the matrix summary."""
+    """Append area-aware 45-degree frame-time and GPU ratios to the matrix summary."""
     lines = [
         "", "## Projected-area parity", "",
         "| Wave | Arm | Projected area | Frame mean ms | Raw 45°/0° | "
@@ -97,8 +97,14 @@ def summarize_parity(output: Path, projected_areas: dict[str, float]) -> None:
         drawable_wait_means = {
             arm: optional_metric_mean(
                 arm_reports,
-                lambda report: getattr(report.input_latency.metrics.get("presented_drawable_wait"),
-                                       "mean", None),
+                lambda report: (
+                    None if report.input_latency is None
+                    else getattr(
+                        report.input_latency.metrics.get("presented_drawable_wait"),
+                        "mean",
+                        None,
+                    )
+                ),
             )
             for arm, arm_reports in reports.items()
         }

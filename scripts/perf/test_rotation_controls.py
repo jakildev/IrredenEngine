@@ -182,7 +182,7 @@ class ParityControlsTest(unittest.TestCase):
                 rotation_controls.parse_report = lambda path, name: SimpleNamespace(
                     frame=SimpleNamespace(avg=8.3 if "cardinal" in name else 8.8),
                     gpu_frame=SimpleNamespace(metrics=[]),
-                    input_latency=SimpleNamespace(metrics={}),
+                    input_latency=None,
                 )
                 summarize_parity(output, areas)
             finally:
