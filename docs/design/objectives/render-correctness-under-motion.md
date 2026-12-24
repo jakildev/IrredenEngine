@@ -46,8 +46,9 @@ update, so each measured figure below is its last recorded value.
   `ee85797c0`; `jitter-validation-harness.md` § Baseline). The SDF path reads
   box 0.69, sphere 0.42, cylinder 0.31, cone 0.11, torus 0.23 and wedge 3.73
   PASS, ellipsoid 7.90 and curved_panel 14.25 FAIL (gate 4.0). #1920 and #1973
-  are closed not-planned, so the curved-SDF depth-band family has no owner.
-  Row 1 stays open.
+  are closed not-planned. On 2026-12-24 the owner kept the row as written and
+  reopened the curved-shape work as #6515, which starts by re-measuring both
+  rows. Row 1 stays open.
 - Jitter, row 2: the voxel rows are part of the standing gate since PR #4862
   (#4821). Three `RENDER=voxel` runs of all eight shapes read a spread of 0
   (tightest: sphere 3.78, headroom 0.22), and under `RENDER=both` or
@@ -94,3 +95,4 @@ update, so each measured figure below is its last recorded value.
 | 2026-12-19 | #4961 | epic closed, 18 children: lighting stable under camera yaw (one sun-shadow receiver model, stable cascade lattice, deterministic sun-record admission) |
 | 2026-12-23 | #4865 / PR #6250 | rotation picking read on OpenGL (Windows, master `453f86d1a`): rotation GUI 8/8, sweep 360/360, cube 288/288, tie pass identical over three runs. Row 4 verifies; #4865 stays open for the editor's `part_gizmo_reach` session (#6249) |
 | 2026-12-23 | sweep | re-checked against master `f980aa72e` from the tree and merged records, no harness run; rows 2 and 4 ticked; row 1 unchanged (SDF 6/8, the curved-SDF family unowned); row 3 has no baseline and no issue |
+| 2026-12-24 | owner decision; #6515 | row 1 stays as written (all eight SDF shapes); the curved-SDF jitter work for ellipsoid and curved_panel is reopened as #6515 |

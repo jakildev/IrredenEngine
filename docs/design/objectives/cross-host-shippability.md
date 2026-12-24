@@ -11,9 +11,10 @@ on a machine with none of the dev toolchain installed.
 - [x] The macOS bundle walks transitive dependencies: the package helper
   resolves the complete non-system Mach-O closure, rewrites every bundled
   load edge, and validates the result from an extracted archive.
-- [ ] A per-host package smoke exists: build + clean-box-run of a
+- [x] A per-host package smoke exists: build + clean-box-run of a
   packaged reference demo (`IRShapeDebug` is the wired
-  `irreden_package_target` reference) on each of the three hosts.
+  `irreden_package_target` reference) on each of the three hosts; on Linux
+  the `linux-package.yml` container run counts.
 - [x] The `BUILD.md` "maturing the Linux build is first-class ongoing
   work / expect Linux-only breaks" caveat is retired — Linux build
   breakage is no longer an expected class.
@@ -26,8 +27,8 @@ beyond the existing ad-hoc re-sign; WSL MIDI forwarding (MIDI demos run
 from the Windows-native clone by design).
 
 ## Current state
-Checked against master `f980aa72e` on 2026-12-23. Rows 1 and 3 verify; rows 2
-and 4 are open.
+Checked against master `f980aa72e` on 2026-12-23; row 2 updated on 2026-12-24.
+Rows 1 to 3 verify; row 4 is open.
 
 Three debug presets with release twins (`CMakePresets.json`), bootstrap
 scripts for Linux and macOS (`scripts/bootstrap_linux.sh`,
@@ -54,9 +55,10 @@ Homebrew-denial `sandbox-exec` profile with `DYLD_*` unset; an archive missing
 missing `avcodec-62.dll` exits 127). On Linux, `linux-package.yml` builds
 `IRShapeDebugPackage` on every PR that touches the packaging files, audits the
 archive, checks that the audit names a deleted `libavcodec`, and runs the
-package in an Ubuntu 24.04 container without FFmpeg (PR #6157). The native
-fleet-host run of `package-smoke.py` with its loader-failure control (#4775)
-is open, so row 2 stays open.
+package in an Ubuntu 24.04 container without FFmpeg (PR #6157). On 2026-12-24
+the owner accepted that container run as the Linux arm, so row 2 is met. The
+native fleet-host run of `package-smoke.py` with its loader-failure control
+(#4775) is still open; it adds coverage and no longer gates the row.
 
 Row 3: the Linux "expect breakage" caveat is gone (PR #3260); `BUILD.md` says
 a Linux-only break is fixed in a dedicated PR. `engine-tests.yml` builds the
@@ -86,3 +88,4 @@ Row 4: smoke labels are a post-merge ledger since #4160 (the OpenGL tier mints
 | 2026-12-19 | #6136 | Linux package bundles the exe's ELF closure (FFmpeg + codecs) with `$ORIGIN` runpaths, license notices and the license texts they name. `linux-package.yml` audits the archive and runs `IRShapeDebug` CLEAN in an Ubuntu 24.04 container without FFmpeg. The per-host smoke row stays open for the fleet-host run and its loader-failure control (#4775). |
 | 2026-12-20 | #6158 / PR #6183 | `BUILD.md` records that packaged archives stay internal until the owner chooses a release route for the bundled GPL and LGPL libraries |
 | 2026-12-23 | sweep | re-verified against master `f980aa72e`; backlog depth measured: windows 36 → 56 merged PRs (oldest 2026-09-21), macos 12 → 0, the retired linux label still on 54; row 2 stays open for the native Linux run (#4775); no row ticks |
+| 2026-12-24 | owner decision | row 2 reworded so the hosted `linux-package.yml` container run counts as the Linux arm, and ticked; macOS and Windows arms were already measured (#4765, #4774); #4775 stays open and no longer gates the row |
