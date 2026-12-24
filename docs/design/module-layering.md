@@ -1,7 +1,8 @@
 # Module layering: a layer order the include graph can be held to
 
-**Status:** design. The repository owner decided its questions on 2026-12-09
-([§ Decisions taken](#decisions-taken)). Nothing here is implemented.
+**Status:** implemented by #5698. The repository owner decided its questions
+on 2026-12-09 ([§ Decisions taken](#decisions-taken)); the counts and paths
+below are the decision record measured on that date.
 
 The engine's instructions name a low end and a high end for its modules
 (`engine/CLAUDE.md:16-19`) and describe the prefabs as headers "compiled when
