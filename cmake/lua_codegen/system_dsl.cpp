@@ -58,11 +58,41 @@ const std::vector<Intrinsic> kIntrinsicRegistry = {
     // --- IRRender.* engine-state reads ------------------------------
     //
     // Value-returning reads of an engine singleton, usable inside an
-    // expression. This is how a CODEGEN system reads a singleton: the DSL
-    // cannot name a C++-bound component, and declaring one as a column would
-    // iterate a one-row archetype to fetch one value.
+    // expression. This is how a CODEGEN system reads a singleton: singleton
+    // state is not a whitelisted component column, and declaring one as a
+    // column would iterate a one-row archetype to fetch one value.
     {"IRRender", "getActiveLodTier", "IRRender::getActiveLodTier", 0, false,
      "irreden/render/lod_utils.hpp", true},
+};
+
+const std::vector<ComponentSchema> kEngineComponentRegistry = {
+    {
+        "C_LocalTransform",
+        "",
+        {{"translation", FieldType::VEC3, "translation_", true}},
+        "IRComponents::C_LocalTransform",
+        "irreden/entity/components/component_local_transform.hpp",
+        true,
+        true,
+    },
+    {
+        "C_WorldTransform",
+        "",
+        {{"translation", FieldType::VEC3, "translation_", false}},
+        "IRComponents::C_WorldTransform",
+        "irreden/entity/components/component_world_transform.hpp",
+        true,
+        false,
+    },
+    {
+        "C_Velocity3D",
+        "",
+        {{"velocity", FieldType::VEC3, "velocity_", true}},
+        "IRComponents::C_Velocity3D",
+        "irreden/update/components/component_velocity_3d.hpp",
+        true,
+        true,
+    },
 };
 
 [[noreturn]] void fail(const std::string &file, int line, const std::string &msg) {
@@ -1180,6 +1210,7 @@ struct Emitter {
     const std::string &file_;
     const std::vector<ComponentSchema> &registry_;
     std::unordered_map<std::string, Symbol> symbols_;
+    std::unordered_set<std::string> readOnlyComponents_;
 
     // LOCAL_DECL Stmt addresses whose `arch.C:at(i)` binding is safe to
     // emit as a `const auto&` alias of the row instead of a by-value copy.
@@ -1200,8 +1231,12 @@ struct Emitter {
     // Merged into outRequiredIncludes by emitSystem.
     std::set<std::string> requiredIncludes_;
 
-    Emitter(const std::string &file, const std::vector<ComponentSchema> &registry)
-        : file_(file), registry_(registry) {}
+    Emitter(
+        const std::string &file,
+        const std::vector<ComponentSchema> &registry,
+        const std::vector<std::string> &reads
+    )
+        : file_(file), registry_(registry), readOnlyComponents_(reads.begin(), reads.end()) {}
 
     void writeIndent() { for (int i = 0; i < indent_; ++i) out_ << "    "; }
 
@@ -1252,6 +1287,10 @@ struct Emitter {
     const ComponentField *findField(const ComponentSchema &c, const std::string &fieldName) const {
         for (const auto &f : c.fields_) if (f.name_ == fieldName) return &f;
         return nullptr;
+    }
+
+    static std::string cppMember(const ComponentField &field) {
+        return field.cppMember_.empty() ? field.name_ + "_" : field.cppMember_;
     }
 
     // Emit an expression. Returns its inferred type for caller chaining.
@@ -1437,7 +1476,7 @@ struct Emitter {
                     fail(file_, e.line_,
                          "component `" + schema->name_ + "` has no field `" + e.field_ + "`");
                 }
-                out_ << recvName << "." << e.field_ << "_";
+                out_ << recvName << "." << cppMember(*field);
                 return fieldTypeToExprType(field->type_);
             }
             case ExprKind::INTRINSIC_CALL: {
@@ -1463,8 +1502,13 @@ struct Emitter {
                 if (!schema) {
                     fail(file_, e.line_,
                          "component `" + e.componentName_ +
-                             "` is not declared via `IRComponent.register(...)` "
-                             "(CODEGEN system bodies only support Lua-defined components)");
+                             "` is not declared via `IRComponent.register(...)` or the "
+                             "CODEGEN engine-component whitelist");
+                }
+                if (schema->engineBound_) {
+                    fail(file_, e.line_,
+                         "component `" + e.componentName_ +
+                             "` exposes only `:getField`/`:setField` in CODEGEN bodies");
                 }
                 if (!loopVarName_.empty()) {
                     if (!isLoopVarRef(*e.args_[0])) {
@@ -1501,12 +1545,12 @@ struct Emitter {
                                  ":getField(...)` index must be the canonical loop variable `" +
                                  loopVarName_ + "`");
                     }
-                    out_ << "_ir_row_" << e.componentName_ << "." << e.fieldNameLiteral_ << "_";
+                    out_ << "_ir_row_" << e.componentName_ << "." << cppMember(*field);
                     return fieldTypeToExprType(field->type_);
                 }
                 out_ << "_ir_col_" << e.componentName_ << "[";
                 emitExpr(*e.args_[0]);
-                out_ << "]." << e.fieldNameLiteral_ << "_";
+                out_ << "]." << cppMember(*field);
                 return fieldTypeToExprType(field->type_);
             }
             case ExprKind::COMPONENT_NEW: {
@@ -1539,6 +1583,11 @@ struct Emitter {
                          "component `" + e.componentName_ +
                              "` is not declared via `IRComponent.register(...)` "
                              "(CODEGEN constructors require codegen'd component types)");
+                }
+                if (schema->engineBound_) {
+                    fail(file_, e.line_,
+                         "component `" + e.componentName_ +
+                             "` cannot be constructed in CODEGEN bodies");
                 }
                 if (e.args_.size() != schema->fields_.size()) {
                     fail(file_, e.line_,
@@ -1665,6 +1714,16 @@ struct Emitter {
                                  "component `" + s.assignTarget_.componentName_ +
                                      "` is not declared via `IRComponent.register(...)`");
                         }
+                        if (schema->engineBound_) {
+                            fail(file_, s.line_,
+                                 "component `" + s.assignTarget_.componentName_ +
+                                     "` exposes only `:getField`/`:setField` in CODEGEN bodies");
+                        }
+                        if (readOnlyComponents_.count(s.assignTarget_.componentName_) != 0) {
+                            fail(file_, s.line_,
+                                 "component `" + s.assignTarget_.componentName_ +
+                                     "` is declared under `reads` and cannot be written");
+                        }
                         if (!loopVarName_.empty()) {
                             if (!isLoopVarRef(*s.assignTarget_.indexExpr_)) {
                                 fail(file_, s.line_,
@@ -1697,6 +1756,16 @@ struct Emitter {
                                  "component `" + schema->name_ + "` has no field `" +
                                      s.assignTarget_.fieldNameLiteral_ + "`");
                         }
+                        if (!field->writable_) {
+                            fail(file_, s.line_,
+                                 "field `" + schema->name_ + "." + field->name_ +
+                                     "` is read-only in CODEGEN bodies");
+                        }
+                        if (readOnlyComponents_.count(s.assignTarget_.componentName_) != 0) {
+                            fail(file_, s.line_,
+                                 "component `" + s.assignTarget_.componentName_ +
+                                     "` is declared under `reads` and cannot be written");
+                        }
                         if (!loopVarName_.empty()) {
                             if (!isLoopVarRef(*s.assignTarget_.indexExpr_)) {
                                 fail(file_, s.line_,
@@ -1705,7 +1774,7 @@ struct Emitter {
                                          "variable `" + loopVarName_ + "`");
                             }
                             out_ << "_ir_row_" << s.assignTarget_.componentName_ << "."
-                                 << s.assignTarget_.fieldNameLiteral_ << "_ = static_cast<"
+                                 << cppMember(*field) << " = static_cast<"
                                  << cppTypeForFieldType(field->type_) << ">(";
                             emitExpr(*s.assignRhs_);
                             out_ << ");\n";
@@ -1713,7 +1782,7 @@ struct Emitter {
                         }
                         out_ << "_ir_col_" << s.assignTarget_.componentName_ << "[";
                         emitExpr(*s.assignTarget_.indexExpr_);
-                        out_ << "]." << s.assignTarget_.fieldNameLiteral_ << "_ = static_cast<"
+                        out_ << "]." << cppMember(*field) << " = static_cast<"
                              << cppTypeForFieldType(field->type_) << ">(";
                         emitExpr(*s.assignRhs_);
                         out_ << ");\n";
@@ -1844,6 +1913,10 @@ const char *cppTypeForFieldType(FieldType t) {
 
 const std::vector<Intrinsic> &intrinsicRegistry() { return kIntrinsicRegistry; }
 
+const std::vector<ComponentSchema> &engineComponentRegistry() {
+    return kEngineComponentRegistry;
+}
+
 const Intrinsic *findIntrinsic(const std::string &ns, const std::string &name) {
     for (const auto &i : kIntrinsicRegistry) {
         if (ns == i.luaNamespace_ && name == i.luaName_) return &i;
@@ -1907,30 +1980,46 @@ void emitSystem(
     const std::vector<ComponentSchema> &componentRegistry,
     std::set<std::string> &outRequiredIncludes
 ) {
+    const auto findComponent = [&componentRegistry](const std::string &name) {
+        return std::find_if(
+            componentRegistry.begin(),
+            componentRegistry.end(),
+            [&name](const ComponentSchema &component) { return component.name_ == name; }
+        );
+    };
+
     // Validate components.
     for (const auto &compName : record.components_) {
-        bool found = false;
-        for (const auto &c : componentRegistry) {
-            if (c.name_ == compName) { found = true; break; }
-        }
-        if (!found) {
+        const auto component = findComponent(compName);
+        if (component == componentRegistry.end()) {
             ParseError err;
             err.message_ = "system `" + record.name_ +
                           "` references component `" + compName +
-                          "` which is not declared via `IRComponent.register(...)` "
-                          "(CODEGEN systems only support Lua-defined components in v1; "
-                          "use `mode = \"eval\"` for systems that touch C++-bound types)";
+                          "` which is not declared via `IRComponent.register(...)` or the "
+                          "CODEGEN engine-component whitelist (use `mode = \"eval\"` for "
+                          "other C++-bound types)";
             err.file_ = record.sourceFile_;
             err.line_ = record.linedefined_;
             throw err;
         }
+        const bool declaredReadOnly = std::find(
+            record.reads_.begin(), record.reads_.end(), compName
+        ) != record.reads_.end();
+        if (component->engineBound_ && !component->writable_ && !declaredReadOnly) {
+            ParseError err;
+            err.message_ = "engine component `" + compName +
+                           "` is read-only and must be listed under `reads`";
+            err.file_ = record.sourceFile_;
+            err.line_ = record.linedefined_;
+            throw err;
+        }
+        if (!component->requiredInclude_.empty()) {
+            outRequiredIncludes.insert(component->requiredInclude_);
+        }
     }
     for (const auto &excludeName : record.excludes_) {
-        bool found = false;
-        for (const auto &c : componentRegistry) {
-            if (c.name_ == excludeName) { found = true; break; }
-        }
-        if (!found) {
+        const auto component = findComponent(excludeName);
+        if (component == componentRegistry.end()) {
             ParseError err;
             err.message_ = "system `" + record.name_ +
                           "` excludes component `" + excludeName +
@@ -1938,6 +2027,9 @@ void emitSystem(
             err.file_ = record.sourceFile_;
             err.line_ = record.linedefined_;
             throw err;
+        }
+        if (!component->requiredInclude_.empty()) {
+            outRequiredIncludes.insert(component->requiredInclude_);
         }
     }
 
@@ -1963,7 +2055,7 @@ void emitSystem(
         throw err;
     }
 
-    Emitter emitter(record.sourceFile_, componentRegistry);
+    Emitter emitter(record.sourceFile_, componentRegistry, record.reads_);
 
     std::ostringstream sig;
     sig << "inline IRSystem::SystemId createSystem_" << record.name_ << "() {\n";
@@ -1971,10 +2063,16 @@ void emitSystem(
         return std::find(record.reads_.begin(), record.reads_.end(), component) !=
                record.reads_.end();
     };
+    const auto cppType = [&findComponent, &componentRegistry](const std::string &name) {
+        const auto component = findComponent(name);
+        return component->cppType_.empty()
+            ? "IRComponents::C_" + name
+            : component->cppType_;
+    };
     sig << "    return IRSystem::createSystem<\n";
     for (size_t i = 0; i < record.components_.size(); ++i) {
         sig << "        " << (readOnly(record.components_[i]) ? "const " : "")
-            << "IRComponents::C_" << record.components_[i];
+            << cppType(record.components_[i]);
         const bool moreComponents = (i + 1 < record.components_.size());
         const bool hasExcludes = !record.excludes_.empty();
         if (moreComponents || hasExcludes) sig << ",";
@@ -1983,7 +2081,7 @@ void emitSystem(
     if (!record.excludes_.empty()) {
         sig << "        IRSystem::Exclude<\n";
         for (size_t i = 0; i < record.excludes_.size(); ++i) {
-            sig << "            IRComponents::C_" << record.excludes_[i];
+            sig << "            " << cppType(record.excludes_[i]);
             if (i + 1 < record.excludes_.size()) sig << ",";
             sig << "\n";
         }
@@ -1994,8 +2092,8 @@ void emitSystem(
     sig << "        [](";
     for (size_t i = 0; i < record.components_.size(); ++i) {
         if (i) sig << ",\n           ";
-        sig << (readOnly(record.components_[i]) ? "const " : "") << "IRComponents::C_"
-            << record.components_[i] << "& _ir_row_" << record.components_[i];
+        sig << (readOnly(record.components_[i]) ? "const " : "")
+            << cppType(record.components_[i]) << "& _ir_row_" << record.components_[i];
     }
     sig << ") {\n";
     out += sig.str();

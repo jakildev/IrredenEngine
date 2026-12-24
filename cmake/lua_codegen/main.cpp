@@ -19,8 +19,9 @@
 // Field types supported in CODEGEN mode: int32, float, bool, string, vec3,
 // ivec3, vec4. Tables and functions in component schemas are an explicit codegen-time
 // error pointing at file/line/field — those fields belong in EVAL mode.
-// CODEGEN system bodies must use only Lua-defined components (declared via
-// `IRComponent.register`); systems that touch C++-bound types stay in EVAL.
+// CODEGEN system bodies may use Lua-defined components plus the reviewed
+// engine-component registry in system_dsl.cpp. Other C++-bound types stay in
+// EVAL.
 
 #define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
@@ -435,6 +436,15 @@ Field convertParsedField(
 void registerComponentCb(
     sol::this_state ts, Capture &cap, const std::string &name, const sol::table &schema
 ) {
+    for (const auto &engineComponent : IRLuaCodegen::engineComponentRegistry()) {
+        if (engineComponent.name_ == name) {
+            schemaError(
+                ts,
+                "lua_codegen: component '" + name +
+                    "' is an engine component exposed by the CODEGEN whitelist"
+            );
+        }
+    }
     for (const auto &existing : cap.components_) {
         if (existing.name_ == name) {
             schemaError(
@@ -573,17 +583,19 @@ void registerSystemCb(
 // the component registration sort.
 std::vector<IRLuaCodegen::ComponentSchema> toComponentSchemas(const std::vector<Component> &comps) {
     std::vector<IRLuaCodegen::ComponentSchema> out;
-    out.reserve(comps.size());
+    const auto &engineComponents = IRLuaCodegen::engineComponentRegistry();
+    out.reserve(comps.size() + engineComponents.size());
     for (const auto &c : comps) {
         IRLuaCodegen::ComponentSchema s;
         s.name_ = c.name_;
         s.sourceFile_ = c.sourceFile_;
         s.fields_.reserve(c.fields_.size());
         for (const auto &f : c.fields_) {
-            s.fields_.push_back({f.name_, f.type_});
+            s.fields_.push_back({f.name_, f.type_, "", true});
         }
         out.push_back(std::move(s));
     }
+    out.insert(out.end(), engineComponents.begin(), engineComponents.end());
     return out;
 }
 
@@ -1095,6 +1107,28 @@ int main(int argc, char **argv) {
             return handle;
         }
     );
+    for (const auto &component : IRLuaCodegen::engineComponentRegistry()) {
+        sol::table handle = lua.create_table();
+        handle["typeName"] = component.name_;
+        handle["componentId"] = 0;
+        handle["fields"] = lua.create_table();
+        irComponent[component.name_] = std::move(handle);
+    }
+    sol::table irComponentMetatable = lua.create_table();
+    irComponentMetatable.set_function(
+        "__index",
+        [](sol::this_state ts, const sol::table &, const std::string &name) -> sol::object {
+            if (!name.starts_with("C_")) return sol::make_object(ts, sol::nil);
+
+            sol::state_view state(ts);
+            sol::table handle = state.create_table();
+            handle["typeName"] = name;
+            handle["componentId"] = 0;
+            handle["fields"] = state.create_table();
+            return sol::make_object(state, std::move(handle));
+        }
+    );
+    irComponent[sol::metatable_key] = std::move(irComponentMetatable);
 
     // IREnum.register shim — shared detail::registerLuaEnum guarantees identical ordinals at build
     // time and runtime.

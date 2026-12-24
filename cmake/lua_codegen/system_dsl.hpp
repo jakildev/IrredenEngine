@@ -9,9 +9,9 @@
 //
 // The DSL subset is intentionally narrow: canonical
 // `for i = 0, arch.length - 1 do` loop, statically bounded nested loops with
-// `break`, column ops on Lua-defined components, math + comparisons +
-// branches, locals, and a whitelisted intrinsic registry. Anything else is a
-// build-time error pointing at file/line/feature.
+// `break`, column ops on Lua-defined or whitelisted engine components, math +
+// comparisons + branches, locals, and a whitelisted intrinsic registry.
+// Anything else is a build-time error pointing at file/line/feature.
 
 #pragma once
 
@@ -34,16 +34,27 @@ enum class FieldType { INT32, FLOAT, BOOL, STRING, VEC3, IVEC3, VEC4 };
 struct ComponentField {
     std::string name_;
     FieldType type_;
+    std::string cppMember_;                   // empty -> Lua field name + "_"
+    bool writable_ = true;
 };
 
 struct ComponentSchema {
     std::string name_;                        // Lua name, e.g. "Hp"
     std::string sourceFile_;
     std::vector<ComponentField> fields_;      // alphabetically sorted
+    std::string cppType_;                     // empty -> IRComponents::C_<name>
+    std::string requiredInclude_;
+    bool engineBound_ = false;
+    bool writable_ = true;
 };
 
 // C++ spelling of a field type in generated headers, e.g. "IRMath::vec3".
 const char *cppTypeForFieldType(FieldType t);
+
+// Engine component rows explicitly admitted to CODEGEN systems. The tool
+// stub, validator, field lowering, and generated includes all consume this
+// registry so a row cannot be exposed without its access contract.
+const std::vector<ComponentSchema> &engineComponentRegistry();
 
 // ---- Tokens -----------------------------------------------------------------
 

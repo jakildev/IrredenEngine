@@ -90,14 +90,12 @@ at `IREnum.DeviceType`. Invalid/duplicate input raises; a typo reads `nil`
 A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All else is a file:line build error:
 
 - One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
-- `:at`/`:setAt`/`:getField`/`:setField` (literal names) on Lua-defined
-  components of the same run; `C.new(...)`; arithmetic except `^`;
-  comparisons; `and`/`or`/`not`; `if`; single-target `local`.
-- `kIntrinsicRegistry` (`cmake/lua_codegen/system_dsl.cpp`) intrinsics:
-  value-returning (`math.*`, `IRRender.getActiveLodTier`) in expressions;
-  `isStatement_` setters (`IRRender.setSunIntensity`) as statements.
-- No C++-bound component types, upvalues, metatables, dynamic dispatch,
-  `require`, varargs, `nil`, `..`/`string.format`; use `mode = "eval"`.
+- Lua-defined rows, named by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
+  `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, and single-target `local`.
+- `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
+- C++-bound access requires a `kEngineComponentRegistry` row and allows only
+  `:getField`/`:setField`; read-only rows belong under `reads`. Upvalues,
+  metatables, dynamic dispatch, `require`, varargs, `nil`, and string operations require EVAL.
 
 ### Per-system mode override + CODEGEN/EVAL coexistence
 

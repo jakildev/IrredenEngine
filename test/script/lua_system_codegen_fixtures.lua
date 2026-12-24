@@ -317,6 +317,69 @@ IRSystem.registerSystem({
     end,
 })
 
+IRSystem.registerSystem({
+    name = 'CodegenEngineTransformStep',
+    components = { IRComponent.C_LocalTransform, 'CodegenSysPos' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local translation = arch.C_LocalTransform:getField(i, 'translation')
+            local mover = arch.CodegenSysPos:at(i)
+            arch.C_LocalTransform:setField(i, 'translation',
+                vec3.new(translation.x + mover.x, translation.y, translation.z))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineWorldRead',
+    components = { 'CodegenSysPos' },
+    reads = { IRComponent.C_WorldTransform },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local world = arch.C_WorldTransform:getField(i, 'translation')
+            arch.CodegenSysPos:setField(i, 'y', world.z)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineVelocityStep',
+    components = { IRComponent.C_Velocity3D },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local velocity = arch.C_Velocity3D:getField(i, 'velocity')
+            arch.C_Velocity3D:setField(i, 'velocity',
+                vec3.new(velocity.x + 1.0, velocity.y + 2.0, velocity.z + 3.0))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineVelocityExcluded',
+    components = { 'CodegenSysPos' },
+    excludes = { IRComponent.C_Velocity3D },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local position = arch.CodegenSysPos:at(i)
+            arch.CodegenSysPos:setField(i, 'x', position.x + 1.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenEngineParallelTransformStep',
+    components = { IRComponent.C_LocalTransform, 'CodegenSysPos' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local translation = arch.C_LocalTransform:getField(i, 'translation')
+            local mover = arch.CodegenSysPos:at(i)
+            arch.C_LocalTransform:setField(i, 'translation',
+                vec3.new(translation.x, translation.y + mover.y, translation.z))
+        end
+    end,
+})
+
 -- An empty write set is valid: reads may supply the entire matched archetype.
 IRSystem.registerSystem({
     name = 'CodegenReadsOnly',
