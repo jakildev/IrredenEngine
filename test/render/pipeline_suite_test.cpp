@@ -15,8 +15,8 @@
 namespace {
 
 using IRPrefab::Pipeline::kPresent;
-using IRPrefab::Pipeline::kUnlitWorld;
 using IRPrefab::Pipeline::kPresentation;
+using IRPrefab::Pipeline::kUnlitWorld;
 using IRPrefab::Pipeline::kVoxelUpdate;
 using IRPrefab::Pipeline::kWorldRender;
 using IRPrefab::Pipeline::resolve;
