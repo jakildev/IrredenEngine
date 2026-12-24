@@ -114,11 +114,21 @@ TEST_F(TextScale, ScaleFollowsTheDisplayUnlessTheSettingPinsIt) {
 
 TEST_F(TextScale, SettingsRowReadsAndPinsTheTextScale) {
     IRPrefab::Text::registerTextScaleSetting();
+    IRPrefab::Text::registerTextScaleSetting();
     const auto &settings = IRPrefab::Settings::registry().settings_;
     const auto row = std::find_if(settings.begin(), settings.end(), [](const auto &entry) {
         return entry.name_ == IRPrefab::Text::kTextScaleSettingName;
     });
     ASSERT_NE(row, settings.end());
+    EXPECT_EQ(
+        std::count_if(
+            settings.begin(),
+            settings.end(),
+            [](const auto &entry) { return entry.name_ == IRPrefab::Text::kTextScaleSettingName; }
+        ),
+        1
+    );
+    EXPECT_EQ(row->description_, "Size of interface text. Auto follows the display.");
     EXPECT_EQ(row->get_(), 0.0f);
     row->set_(3.0f);
     EXPECT_EQ(IRPrefab::Text::textScaleSetting(), 3);

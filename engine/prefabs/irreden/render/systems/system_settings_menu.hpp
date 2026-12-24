@@ -14,6 +14,7 @@
 #include <irreden/render/settings_menu_state.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/settings_menu_layout.hpp>
+#include <irreden/render/hover_help_state.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/widget_draw.hpp>
 #include <irreden/render/widget_theme.hpp>
@@ -207,6 +208,7 @@ template <> struct System<SETTINGS_MENU> {
         }
 
         quitButton_ = IRPrefab::Widget::makeButton(layout.quit_.pos_, layout.quit_.size_, "QUIT");
+        IRPrefab::HoverHelp::set(quitButton_, "Close this window.");
 
         if (params_.pauseSimWhileOpen_) {
             savedTimeScale_ = IRSim::timeScale();
@@ -254,6 +256,12 @@ template <> struct System<SETTINGS_MENU> {
                 row.lastValue_
             );
             break;
+        }
+        if (!setting.description_.empty()) {
+            if (row.label_ != IREntity::kNullEntity) {
+                IRPrefab::HoverHelp::set(row.label_, setting.description_);
+            }
+            IRPrefab::HoverHelp::set(row.control_, setting.description_);
         }
         return row;
     }

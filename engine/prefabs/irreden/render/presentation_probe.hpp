@@ -224,6 +224,27 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                     SettingsMenu::quitButton() != IREntity::kNullEntity,
                     "quit=" + std::to_string(SettingsMenu::quitButton())
                 );
+                IRInput::injectMouseMove(SettingsMenu::rowWidgetScreenPx(0));
+            }
+            return;
+        }
+        if (step == 10) {
+            if (state->settingsExpected_) {
+                const auto &settings = Settings::registry().settings_;
+                bool allRowsDescribed = !settings.empty();
+                for (const IRComponents::SettingEntry &setting : settings) {
+                    allRowsDescribed = allRowsDescribed && !setting.description_.empty();
+                }
+                report(
+                    "settings.every_row_described",
+                    allRowsDescribed,
+                    "rows=" + std::to_string(settings.size())
+                );
+                report(
+                    "settings.row_help_in_strip",
+                    !settings.empty() && HoverHelp::currentText() == settings.front().description_,
+                    std::string{HoverHelp::currentText()}
+                );
             }
             IRWindow::closeWindow();
         }
