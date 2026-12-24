@@ -133,10 +133,7 @@ template <> struct System<ASSIGN_CADENCE_CLASS> {
         }
         for (const auto &crossed :
              getSystemParams<System<PROPAGATE_CHUNK_MEMBERSHIP>>(propagate)->migrations_) {
-            if (IRPrefab::CadenceClass::chunkClass(*table_, crossed.oldKey_) !=
-                IRPrefab::CadenceClass::chunkClass(*table_, crossed.newKey_)) {
-                waiting_.push_back(crossed.entityId_ & IREntity::IR_ENTITY_ID_BITS);
-            }
+            waiting_.push_back(crossed.entityId_ & IREntity::IR_ENTITY_ID_BITS);
         }
     }
 
