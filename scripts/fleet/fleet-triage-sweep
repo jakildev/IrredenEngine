@@ -336,7 +336,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
 flags = " ".join("--add-label %s" % label for label in plan["labels"])
 for field in (flags, json.dumps(plan["labels"]), plan["class"], plan["verdict"]):
     sys.stdout.write(field + "\0")
-' "$plan_f")
+' "$plan_f" | tr -d '\r')
     if [[ $DRY_RUN -eq 1 ]]; then
         echo "  would run: gh issue comment $ISSUE --repo $REPO --body-file $COMMENT_FILE"
         echo "  would run: gh issue edit $ISSUE --repo $REPO $labels"
@@ -345,8 +345,7 @@ for field in (flags, json.dumps(plan["labels"]), plan["class"], plan["verdict"])
     gh issue comment "$ISSUE" --repo "$REPO" --body-file "$COMMENT_FILE" > /dev/null
     # A state label a human or another lane wrote since the first read, or a
     # close, wins: re-read right before the label write, and write nothing
-    # when one landed. The posted comment then holds the issue out of any
-    # later stamp.
+    # when one landed.
     if ! gh issue view "$ISSUE" --repo "$REPO" --json state,labels > "$view_f" 2>/dev/null; then
         echo "fleet-triage-sweep stamp: could not re-read #$ISSUE before the label write; no label written" >&2
         exit 1
@@ -655,7 +654,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
                   entry.get("comment", ""))
         for field in fields:
             sys.stdout.write(str(field) + "\0")
-' "$plan_f")
+' "$plan_f" | tr -d '\r')
 
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "fleet-triage-sweep apply: dry run — $applied issue(s) would be labeled, 0 closed"
