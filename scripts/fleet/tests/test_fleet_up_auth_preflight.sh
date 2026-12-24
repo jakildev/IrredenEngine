@@ -21,7 +21,10 @@ cat > "$CONF" <<'CONF'
 FLEET_FABLE_CANDIDATES_DEFAULT=("opus" "floor")
 CONF
 TMUX_LOG="$TMPROOT/tmux.log"
-export TMUX_LOG
+GIT_LOG="$TMPROOT/git.log"
+export TMUX_LOG GIT_LOG
+export FLEET_STATE_DIR="$TMPROOT/state"
+export FLEET_ALERTS_DIR="$TMPROOT/alerts"
 
 cat > "$BIN/tmux" <<'SH'
 #!/usr/bin/env bash
@@ -48,6 +51,7 @@ SH
 cat > "$BIN/git" <<'SH'
 #!/usr/bin/env bash
 if [[ "$*" == *"worktree add"* ]]; then
+    printf '%s\n' "$*" >> "$GIT_LOG"
     exit 1
 fi
 exec "$REAL_GIT" "$@"
@@ -68,6 +72,7 @@ set -e
 [[ "$rc" -ne 0 ]] && ok "fleet-up exits non-zero" || bad "fleet-up accepted expired credentials"
 assert_contains "$out" "claude auth login" "failure prints the operator remedy"
 assert_absent "$(cat "$TMUX_LOG" 2>/dev/null || true)" "new-session" "no tmux session was created"
+assert_absent "$(cat "$GIT_LOG" 2>/dev/null || true)" "worktree add" "refused boot stops before worktree setup"
 
 echo "T2: an answering probe continues through normal boot admission"
 : > "$TMUX_LOG"
@@ -78,6 +83,7 @@ set -e
 [[ "$rc" -ne 0 ]] && ok "isolated root stops after the preflight" || bad "isolated root unexpectedly completed boot"
 assert_contains "$out" "probing fable[1m] ... ok" "answering stub continues into normal boot setup"
 assert_absent "$out" "claude auth login" "answering stub is not classified as expired authentication"
+assert_contains "$(cat "$GIT_LOG" 2>/dev/null || true)" "worktree add" "answering stub reaches worktree setup"
 
 echo "T3: bare text is not accepted as a print-mode result envelope"
 printf '%s\n' "$AUTH_FAILURE" > "$TMPROOT/bare.txt"

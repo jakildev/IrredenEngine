@@ -44,6 +44,12 @@ cat > "$TMPROOT/bin/gh" <<'SH'
 printf '%s\n' "$*" >> "$GH_LOG"
 if [[ "$*" == "api repos/jakildev/IrredenEngine/issues/6238" ]]; then
     printf '%s\n' '{"labels":[{"name":"fleet:claim-mac-pool-2"}],"updated_at":"2026-12-24T00:00:00Z"}'
+elif [[ "$*" == "api -X GET repos/jakildev/IrredenEngine/issues/6238/comments "* ]]; then
+    printf '[]\n'
+elif [[ "$*" == "api --paginate repos/jakildev/IrredenEngine/issues/6238/timeline?per_page=100" ]]; then
+    printf '[]\n'
+elif [[ "$*" == "pr list --repo jakildev/IrredenEngine "* ]]; then
+    printf '[]\n'
 fi
 exit 0
 SH
@@ -109,6 +115,7 @@ printf '1300\n' > "$FLEET_DISPATCHER_NOW_FILE"
 out=$("$DISPATCHER" --dispatch-role worker 2>&1 || true)
 assert_eq "$(wc -l < "$TMUX_LOG" | tr -d ' ')" "1" "two idle panes launch exactly one canary"
 assert_eq "$(sed -n '1p' "$RETEST")" "pane-1" "canary ownership recorded"
+assert_eq "$("$DISPATCHER" --auth-gate-acquire pane-2 2>/dev/null)" "held" "second pane is held by the single-flight canary"
 
 echo "T3: a canary without the latch clears marker and alert"
 "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
@@ -131,6 +138,7 @@ assert_eq "$("$DISPATCHER" --auth-gate-acquire pane-2 2>/dev/null)" "admitted" "
 "$DISPATCHER" --auth-canary-finish pane-2 yes >/dev/null 2>&1 || true
 
 echo "T3c: a failed batch route releases its acquired canary slot"
+touch "$FLEET_STATE_DIR/triggers/epic-steward"
 TMUX_ROLE=epic-steward FAIL_ROUTE_ROLE=1 FLEET_RUNTIMES=claude,codex \
     "$DISPATCHER" --dispatch-role epic-steward >/dev/null 2>&1 || true
 [[ ! -e "$RETEST" ]] && ok "route failure rolls back the canary slot" || bad "route failure leaked the canary slot"
@@ -168,6 +176,7 @@ done
 assert_absent "$logs" "abandoned" "auth exits never enter abandonment handling"
 [[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/task-engine-6238" ]] \
     && ok "every pre-launch target count was handed back" || bad "target dispatch count survived"
+"$DISPATCHER" --claim-target task:engine:6238 pool-2 opus >/dev/null
 [[ ! -e "$FLEET_STATE_DIR/abandoned/task-engine-6238" ]] \
     && ok "abandon ledger untouched" || bad "abandon ledger written"
 [[ ! -e "$FLEET_STATE_DIR/empty-streak/worker__opus" ]] \
