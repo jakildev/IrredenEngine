@@ -68,3 +68,16 @@ IRComponent.register("CodegenQuaternion", {
     partialDefault = { type = "vec4", default = { z = 0.625 } },
     rotation = { type = "quaternion" },
 })
+
+-- Inline array fields. A scalar on each side of `xs` in the struct (`before`,
+-- `zAfter`) shows an element write that lands outside the array.
+IRComponent.register("CodegenTrail", {
+    before = 5,
+    ids = { type = "int32", count = 3, default = -2 },
+    xs = { type = "float", count = 8, default = 0.5 },
+    zAfter = { type = "float", default = 9 },
+})
+
+IRComponent.register("CodegenOnlyArray", {
+    hist = { type = "float", count = 4 },
+})

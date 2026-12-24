@@ -62,10 +62,10 @@ directory keeps its restored client size and maximized state in
 accepts shutdown. Fixed-resolution games, fullscreen, hidden runs and
 automated captures retain their authored resolution by default.
 
-On Windows, a border drag can render several frames between simulation
-ticks. Keep simulation work in UPDATE. Lay out C++ widgets from the GUI
-canvas during rendering. Use `IRPrefab::Layout::setCanvasRoot(root)` for
-a full-window dockspace, or `setRoot(root, position, size, true)` for an
+On Windows and macOS, a border drag can render several frames between
+simulation ticks. Keep simulation work in UPDATE. Lay out C++ widgets from
+the GUI canvas during rendering. Use `IRPrefab::Layout::setCanvasRoot(root)`
+for a full-window dockspace, or `setRoot(root, position, size, true)` for an
 inset area. In each fixed/fraction pair the flexible pane absorbs the
 remaining space after a drag or a saved layout restore.
 

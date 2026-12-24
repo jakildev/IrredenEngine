@@ -650,11 +650,36 @@ TEST(SaveSerializers, MidiSequenceRoundTrips) {
     EXPECT_EQ(restored.messageSequence_[2].second.data1_, 64);
     EXPECT_DOUBLE_EQ(restored.tickCount_, 512.0);
     EXPECT_EQ(restored.nextMessageIndex_, 2);
-    // The constructor-derived scalars must come back consistent with the
-    // authored tempo rather than being persisted independently.
-    EXPECT_DOUBLE_EQ(restored.lengthMidiTicks_, sequence.lengthMidiTicks_);
     EXPECT_DOUBLE_EQ(restored.calcMidiTicksPerFrameTick(), sequence.calcMidiTicksPerFrameTick());
     expectConsumesAllBytes(sequence);
+}
+
+TEST(SaveSerializers, MidiSequenceVersionOneBytesArePinned) {
+    C_MidiSequence sequence{140.0f, 3, 4, 2, false};
+    sequence.insertNote(0.0, 0.25, 60, 100);
+    sequence.insertNote(1.0, 0.5, 64, 90);
+    sequence.tickCount_ = 512.0;
+    sequence.nextMessageIndex_ = 2;
+
+    // The NOTE_OFF ticks (279, 1999) also pin insertNote's rounding: tempo is
+    // single precision, and a double-precision tempo lands one tick later.
+    const std::vector<std::uint8_t> expected{
+        0x00, 0x00, 0x0C, 0x43,                         // bpm 140.0f
+        0x03, 0x00, 0x00, 0x00,                         // time signature numerator
+        0x04, 0x00, 0x00, 0x00,                         // time signature denominator
+        0x02, 0x00, 0x00, 0x00,                         // measures
+        0x00,                                           // looping
+        0x04,                                           // message count
+        0x00, 0x00, 0x00, 0x00, 0x90, 0x3C, 0x64,       // tick 0, NOTE_ON 60
+        0x17, 0x01, 0x00, 0x00, 0x80, 0x3C, 0x64,       // tick 279, NOTE_OFF 60
+        0xA0, 0x05, 0x00, 0x00, 0x90, 0x40, 0x5A,       // tick 1440, NOTE_ON 64
+        0xCF, 0x07, 0x00, 0x00, 0x80, 0x40, 0x5A,       // tick 1999, NOTE_OFF 64
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x40, // tick cursor 512.0
+        0x02, 0x00, 0x00, 0x00,                         // next message index
+    };
+    EXPECT_EQ(serialize(sequence), expected);
+    EXPECT_EQ(IRWorld::saveVersion<C_MidiSequence>(), 1u);
+    expectReserializesIdentically(sequence);
 }
 
 TEST(SaveSerializers, MidiSequenceRoundTripsEmptySequence) {

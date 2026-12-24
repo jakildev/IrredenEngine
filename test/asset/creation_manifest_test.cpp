@@ -84,6 +84,11 @@ constexpr std::string_view kDesignDocExample = R"({
   "group": "render/shapes",
   "tags": ["reference", "render-verify"],
   "kind": "demo",
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/shape_debug/main.cpp", "note": "Scene entry point"},
+    {"path": "engine/prefabs/irreden/render/pipeline_suite_registry.hpp", "note": "Render stages"}
+  ],
   "thumbnail": "test/references/macos-debug/zoom4_origin.png",
   "docs": ["docs/design/voxel-and-sdf-rendering.md"],
   "targets": [
@@ -111,6 +116,10 @@ TEST(CreationManifestTest, DesignDocExample) {
     EXPECT_EQ(m.group_, "render/shapes");
     EXPECT_EQ(m.tags_, (std::vector<std::string>{"reference", "render-verify"}));
     EXPECT_EQ(m.kind_, CreationKind::DEMO);
+    EXPECT_EQ(m.tier_, CreationTier::SHOWCASE);
+    ASSERT_EQ(m.sources_.size(), 2u);
+    EXPECT_EQ(m.sources_[0].path_, "creations/demos/shape_debug/main.cpp");
+    EXPECT_EQ(m.sources_[0].note_, "Scene entry point");
     EXPECT_EQ(m.thumbnail_, "test/references/macos-debug/zoom4_origin.png");
     EXPECT_EQ(m.docs_, (std::vector<std::string>{"docs/design/voxel-and-sdf-rendering.md"}));
 
@@ -119,6 +128,11 @@ TEST(CreationManifestTest, DesignDocExample) {
     EXPECT_EQ(target.name_, "IRShapeDebug");
     EXPECT_EQ(target.display_, "Shape debug");
     EXPECT_EQ(target.description_, "The reference scene.");
+    EXPECT_EQ(effectiveTier(m, target), CreationTier::SHOWCASE);
+    EXPECT_EQ(&effectiveSources(m, target), &m.sources_);
+    EXPECT_EQ(effectiveDescription(m, target), "The reference scene.");
+    EXPECT_EQ(findTarget(m, "IRShapeDebug"), &target);
+    EXPECT_EQ(findTarget(m, "IRMissing"), nullptr);
 
     ASSERT_EQ(target.presets_.size(), 3u);
     EXPECT_EQ(target.presets_[0].name_, "Interactive");
@@ -140,14 +154,82 @@ TEST(CreationManifestTest, MinimalManifestTakesDefaults) {
     EXPECT_TRUE(m.group_.empty());
     EXPECT_TRUE(m.tags_.empty());
     EXPECT_EQ(m.kind_, CreationKind::DEMO);
+    EXPECT_EQ(m.tier_, CreationTier::UNSPECIFIED);
+    EXPECT_TRUE(m.sources_.empty());
     EXPECT_TRUE(m.thumbnail_.empty());
     EXPECT_TRUE(m.docs_.empty());
     EXPECT_TRUE(m.shared_.empty());
     ASSERT_EQ(m.targets_.size(), 1u);
     EXPECT_EQ(m.targets_[0].display_, "IRTiny");
     EXPECT_TRUE(m.targets_[0].description_.empty());
+    EXPECT_EQ(m.targets_[0].tier_, CreationTier::UNSPECIFIED);
+    EXPECT_TRUE(m.targets_[0].sources_.empty());
     EXPECT_FALSE(m.targets_[0].package_);
     EXPECT_TRUE(m.targets_[0].presets_.empty());
+}
+
+TEST(CreationManifestTest, TierAndSourceTargetOverridesReplaceManifestValues) {
+    const CreationManifest m = parseOk(R"({
+  "version": 1,
+  "name": "Mixed",
+  "description": "Creation description",
+  "tier": "showcase",
+  "source": [{"path": "main.cpp", "note": "Creation entry point"}],
+  "targets": [{
+    "name": "IRMixedFixture",
+    "description": "Fixture description",
+    "tier": "fixture",
+    "source": [{"path": "fixture.cpp", "note": "Fixture entry point"}]
+  }]
+})");
+    ASSERT_EQ(m.targets_.size(), 1u);
+    const CreationTarget &target = m.targets_[0];
+    EXPECT_EQ(effectiveTier(m, target), CreationTier::FIXTURE);
+    ASSERT_EQ(effectiveSources(m, target).size(), 1u);
+    EXPECT_EQ(effectiveSources(m, target)[0].path_, "fixture.cpp");
+    EXPECT_EQ(effectiveDescription(m, target), "Fixture description");
+}
+
+TEST(CreationManifestTest, EveryTierParses) {
+    const std::pair<std::string_view, CreationTier> cases[] = {
+        {"showcase", CreationTier::SHOWCASE},
+        {"example", CreationTier::EXAMPLE},
+        {"fixture", CreationTier::FIXTURE},
+        {"tool", CreationTier::TOOL},
+    };
+    for (const auto &[name, tier] : cases) {
+        const std::string text =
+            R"({"version": 1, "name": "T", "tier": ")" + std::string(name) + R"(", "targets": []})";
+        EXPECT_EQ(parseOk(text).tier_, tier) << name;
+    }
+}
+
+TEST(CreationManifestTest, UnknownTierNamesItsKeyPath) {
+    EXPECT_NE(
+        expectKeyError(R"({"version":1,"name":"T","tier":"gallery","targets":[]})", "tier")
+            .find("unknown tier"),
+        std::string::npos
+    );
+    EXPECT_NE(
+        expectKeyError(
+            R"({"version":1,"name":"T","targets":[{"name":"IRT","tier":"gallery"}]})",
+            "targets[0].tier"
+        )
+            .find("unknown tier"),
+        std::string::npos
+    );
+}
+
+TEST(CreationManifestTest, SourceRequiresOneToThreeCompleteEntries) {
+    expectKeyError(R"({"version":1,"name":"T","source":[],"targets":[]})", "source");
+    expectKeyError(
+        R"({"version":1,"name":"T","source":[{"path":"main.cpp"}],"targets":[]})",
+        "source[0].note"
+    );
+    expectKeyError(
+        R"({"version":1,"name":"T","source":[{"path":"../main.cpp","note":"Entry"}],"targets":[]})",
+        "source[0].path"
+    );
 }
 
 TEST(CreationManifestTest, PackageFlagReachesTheTarget) {

@@ -75,6 +75,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/script/third_party/luajit/resolve_git_ref.cmake'
     'cmake/ir_functions.cmake'
     'cmake/ir_dependency_pins.cmake'
+    'cmake/prefab_header_expectation.sh'
     'engine/audio/CMakeLists.txt'
     'engine/audio/patches/**'
     'engine/tools/bin/ir-perf-grid'
@@ -153,6 +154,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/run_test_source_list_check.cmake'
     'cmake/save_inventory_consumer_allowlist.cmake'
     'creations/CLAUDE.md'
+    'creations/editors/font_maker/README.md'
     'creations/editors/font_maker/creation.json'
     'creations/editors/voxel_editor/main.cpp'
     'docs/design/claude-md-sharing.md'
@@ -194,6 +196,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/perf/ci_gate.py'
     'scripts/perf/collider_controls.py'
     'scripts/perf/cross_axis_contact_ao_timing.py'
+    'scripts/perf/million_controls.py'
     'scripts/perf/perf_grid_matrix.sh'
     'scripts/perf/repeat_profile.py'
     'scripts/perf/sdf_controls.py'
@@ -201,6 +204,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/perf/sun_depth_slab_capture.py'
     'scripts/perf/sun_depth_slab_timing.py'
     'scripts/render-verify.py'
+    'test/catalog/fixtures/root/docs/design/x.md'
 )
 
 # The registry ratchet's population root (lint_python_registry.py's

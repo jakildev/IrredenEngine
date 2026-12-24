@@ -372,9 +372,9 @@ that endpoint can report a different core or GraphQL bucket from enforcement hea
 
 ## Usage-limit handling
 
-On a usage-limit error: print it and exit, and flag it in the iteration
-summary. Sonnet-class iterations never switch to `/model opus` to keep
-working. The wrapper and dispatcher classify the exit as the wall — a
+An expired Claude login is a host fault: targets are handed back without abandon or empty-exit accounting, Claude launches halt, and Codex remains eligible. Run `claude auth login`; after `FLEET_CLAUDE_AUTH_RETRY_SECS` (default 300) one canary runs, all other Claude launches stay held until that session ends, and an unlatch clears the marker and alert. The default `fleet-up` probe refuses to create the session on the same synthetic/error failure.
+
+On a usage-limit error: print it, exit, and flag it in the iteration summary. Sonnet-class iterations never switch to `/model opus`. The wrapper and dispatcher classify the exit as the wall — a
 **provider event, not a target outcome** — and hold Claude dispatch until
 the window resets (gate thresholds and the per-pane cooldown:
 [`FLEET.md § Rate-limit handling`](FLEET.md)):

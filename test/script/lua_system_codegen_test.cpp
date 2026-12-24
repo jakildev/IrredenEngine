@@ -24,13 +24,17 @@
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/common/components/component_world_transform_lua.hpp>
 #include <irreden/job/job_manager.hpp>
+#include <irreden/script/lua_codegen_array.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_velocity_3d_lua.hpp>
+#include <irreden/utility/file_utils.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -567,7 +571,8 @@ TEST_F(LuaSystemCodegenTest, BoundedLoopBodiesMatchUnderEval) {
 void expectRowBodyRejected(const std::string &rowBody, int line, const std::string &message) {
     const IRTest::CodegenRunResult result = IRTest::runCodegenSource(
         "loop_reject",
-        "IRComponent.register('LoopReject', { n = 0, x = { type = 'float', default = 0 } })\n"
+        "IRComponent.register('LoopReject', { n = 0, x = { type = 'float', default = 0 }, "
+        "xs = { type = 'float', count = 8, default = 0 } })\n"
         "IRSystem.registerSystem({\n"
         "    name = 'LoopReject', components = { 'LoopReject' },\n"
         "    tick = function(arch)\n"
@@ -666,18 +671,16 @@ TEST(LuaSystemCodegenLoopError, UnboundedLoopsPointAtTheBoundedFor) {
     expectRowBodyRejected("repeat\nuntil s.n > 3", 7, hint);
 }
 
-void expectEngineComponentRejected(const std::string &source, const std::string &message) {
-    const IRTest::CodegenRunResult result =
-        IRTest::runCodegenSource("engine_component_reject", source);
+void expectSourceRejected(const std::string &source, const std::string &message) {
+    const IRTest::CodegenRunResult result = IRTest::runCodegenSource("source_reject", source);
     EXPECT_NE(result.status_, 0) << result.output_;
-    EXPECT_NE(result.output_.find("engine_component_reject.lua:"), std::string::npos)
-        << result.output_;
+    EXPECT_NE(result.output_.find("source_reject.lua:"), std::string::npos) << result.output_;
     EXPECT_NE(result.output_.find(message), std::string::npos) << result.output_;
     EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
 }
 
 TEST(LuaSystemCodegenEngineComponentError, ReadOnlyComponentMustBeUnderReads) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "IRSystem.registerSystem({ name = 'BadWorldWrite',\n"
         "  components = { IRComponent.C_WorldTransform }, tick = function(arch)\n"
         "    for i = 0, arch.length - 1 do\n"
@@ -689,7 +692,7 @@ TEST(LuaSystemCodegenEngineComponentError, ReadOnlyComponentMustBeUnderReads) {
 }
 
 TEST(LuaSystemCodegenEngineComponentError, ReadOnlyFieldCannotBeWritten) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "IRSystem.registerSystem({ name = 'BadWorldFieldWrite', components = {},\n"
         "  reads = { IRComponent.C_WorldTransform }, tick = function(arch)\n"
         "    for i = 0, arch.length - 1 do\n"
@@ -701,7 +704,7 @@ TEST(LuaSystemCodegenEngineComponentError, ReadOnlyFieldCannotBeWritten) {
 }
 
 TEST(LuaSystemCodegenEngineComponentError, ReadsDeclarationCannotBeWritten) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "IRSystem.registerSystem({ name = 'BadDeclaredReadWrite', components = {},\n"
         "  reads = { IRComponent.C_LocalTransform }, tick = function(arch)\n"
         "    for i = 0, arch.length - 1 do\n"
@@ -713,7 +716,7 @@ TEST(LuaSystemCodegenEngineComponentError, ReadsDeclarationCannotBeWritten) {
 }
 
 TEST(LuaSystemCodegenEngineComponentError, NonWhitelistedComponentIsRejected) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "IRSystem.registerSystem({ name = 'UnknownEngineComponent',\n"
         "  components = { IRComponent.C_VoxelSetNew }, tick = function() end })\n",
         "references component `C_VoxelSetNew`"
@@ -721,7 +724,7 @@ TEST(LuaSystemCodegenEngineComponentError, NonWhitelistedComponentIsRejected) {
 }
 
 TEST(LuaSystemCodegenEngineComponentError, NonWhitelistedExcludeIsRejected) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "local KnownRow = IRComponent.register('KnownRow', { value = 0 })\n"
         "IRSystem.registerSystem({ name = 'UnknownEngineExclude',\n"
         "  components = { KnownRow },\n"
@@ -746,7 +749,7 @@ TEST(LuaSystemCodegenEngineComponentError, WhitelistedNameCannotBeRegistered) {
 }
 
 TEST(LuaSystemCodegenEngineComponentError, UnknownEngineFieldIsRejected) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "IRSystem.registerSystem({ name = 'UnknownEngineField',\n"
         "  components = { IRComponent.C_LocalTransform }, tick = function(arch)\n"
         "    for i = 0, arch.length - 1 do\n"
@@ -758,7 +761,7 @@ TEST(LuaSystemCodegenEngineComponentError, UnknownEngineFieldIsRejected) {
 }
 
 TEST(LuaSystemCodegenEngineComponentError, WholeRowAccessIsRejected) {
-    expectEngineComponentRejected(
+    expectSourceRejected(
         "IRSystem.registerSystem({ name = 'EngineWholeRow',\n"
         "  components = { IRComponent.C_LocalTransform }, tick = function(arch)\n"
         "    for i = 0, arch.length - 1 do\n"
@@ -986,6 +989,265 @@ TEST(LuaSystemCodegenDeferredError, OverridesAreNamedFieldsOfTheComponent) {
     expectRowBodyRejected(call + "{ n = true })", 7, "`LoopReject.n` does not match");
     expectRowBodyRejected(call + "{ x = 'one' })", 7, "`LoopReject.x` does not match");
     expectRowBodyRejected("local t = { n = 1 }", 7, "table constructors `{...}` are not supported");
+}
+
+// ---- Inline array fields -------------------------------------------------
+
+using TrailXs = std::array<float, 8>;
+
+TEST_F(LuaSystemCodegenTest, RingBufferSumsTheLastEightSamples) {
+    using IRComponents::C_CodegenSysTrail;
+    using IRComponents::C_CodegenSysTrailCursor;
+
+    const auto e = IREntity::createEntity(C_CodegenSysTrail{}, C_CodegenSysTrailCursor{});
+    m_system_manager.registerPipeline(
+        IRTime::Events::UPDATE,
+        {IRScript::CodegenRegistry::createSystem_CodegenTrailRecord(),
+         IRScript::CodegenRegistry::createSystem_CodegenTrailSum()}
+    );
+    for (int tick = 0; tick < 11; ++tick) {
+        m_system_manager.executePipeline(IRTime::Events::UPDATE);
+    }
+
+    // Ticks wrote 1..11; the ring keeps 4..11, and tick 9 wrapped to slot 0.
+    const auto &trail = IREntity::getComponent<C_CodegenSysTrail>(e);
+    EXPECT_EQ(trail.xs_, (TrailXs{9.0f, 10.0f, 11.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f}));
+    EXPECT_FLOAT_EQ(trail.total_, 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11);
+    EXPECT_EQ(IREntity::getComponent<C_CodegenSysTrailCursor>(e).head_, 3);
+}
+
+// An alias of the cursor row would index with the moved head (3) instead of 2.
+TEST_F(LuaSystemCodegenTest, ElementIndexReadBeforeAWriteKeepsCopySemantics) {
+    using IRComponents::C_CodegenSysTrail;
+    using IRComponents::C_CodegenSysTrailCursor;
+
+    C_CodegenSysTrail trail;
+    trail.xs_ = {10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f};
+    const auto e = IREntity::createEntity(trail, C_CodegenSysTrailCursor(2, 1.0f));
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenTrailIndexAfterMove()
+    );
+
+    const auto &after = IREntity::getComponent<C_CodegenSysTrail>(e);
+    EXPECT_FLOAT_EQ(after.total_, 12.0f);
+    trail.xs_[2] = -1.0f;
+    EXPECT_EQ(after.xs_, trail.xs_);
+    EXPECT_EQ(IREntity::getComponent<C_CodegenSysTrailCursor>(e).head_, 3);
+}
+
+TEST_F(LuaSystemCodegenTest, ElementValueReadBeforeAWriteKeepsCopySemantics) {
+    using IRComponents::C_CodegenSysTrail;
+    using IRComponents::C_CodegenSysTrailCursor;
+
+    const auto e = IREntity::createEntity(C_CodegenSysTrail{}, C_CodegenSysTrailCursor(0, 42.0f));
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenTrailValueAfterMove()
+    );
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysTrail>(e).xs_[7], 42.0f);
+}
+
+TEST(LuaCodegenArray, ElementIndexCoversExactlyTheArray) {
+    const TrailXs xs{};
+    EXPECT_TRUE(IRScript::isElementIndex(xs, 0));
+    EXPECT_TRUE(IRScript::isElementIndex(xs, 7));
+    EXPECT_FALSE(IRScript::isElementIndex(xs, 8));
+    EXPECT_FALSE(IRScript::isElementIndex(xs, -1));
+}
+
+TEST_F(LuaSystemCodegenTest, DynamicIndexOutsideTheArrayTouchesNothing) {
+    using IRComponents::C_CodegenSysTrail;
+    using IRComponents::C_CodegenSysTrailCursor;
+
+    // A failed assert throws; with asserts compiled out the access is skipped.
+    const auto runGuarded = [this](IRSystem::SystemId system) {
+#ifdef IR_RELEASE
+        m_system_manager.executeSystem(system);
+#else
+        EXPECT_THROW(m_system_manager.executeSystem(system), std::runtime_error);
+#endif
+    };
+    const auto read = IRScript::CodegenRegistry::createSystem_CodegenTrailReadHead();
+    const auto write = IRScript::CodegenRegistry::createSystem_CodegenTrailWriteHead();
+    C_CodegenSysTrail trail;
+    trail.xs_ = {10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f};
+    const auto e = IREntity::createEntity(trail, C_CodegenSysTrailCursor(7, 1.0f));
+
+    m_system_manager.executeSystem(read);
+    m_system_manager.executeSystem(write);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysTrail>(e).total_, 17.0f);
+    trail.xs_[7] = 99.0f;
+
+    for (const std::int32_t head : {8, -1}) {
+        IREntity::getComponent<C_CodegenSysTrailCursor>(e).head_ = head;
+        runGuarded(write);
+        const auto &after = IREntity::getComponent<C_CodegenSysTrail>(e);
+        EXPECT_EQ(after.xs_, trail.xs_) << head;
+        EXPECT_EQ(after.before_, 5) << head;
+        EXPECT_FLOAT_EQ(after.total_, 17.0f) << head;
+        EXPECT_FLOAT_EQ(after.zAfter_, 9.0f) << head;
+        runGuarded(read);
+#ifdef IR_RELEASE
+        EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysTrail>(e).total_, 0.5f) << head;
+        IREntity::getComponent<C_CodegenSysTrail>(e).total_ = 17.0f;
+#endif
+    }
+}
+
+TEST_F(LuaSystemCodegenTest, SetAtResetsArrayFieldsToTheDefault) {
+    using IRComponents::C_CodegenSysTrail;
+
+    C_CodegenSysTrail trail;
+    trail.xs_.fill(3.0f);
+    const auto e = IREntity::createEntity(trail);
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenTrailReplaceRow()
+    );
+
+    const auto &after = IREntity::getComponent<C_CodegenSysTrail>(e);
+    EXPECT_EQ(after.xs_, C_CodegenSysTrail{}.xs_);
+    EXPECT_EQ(after.before_, 6);
+    EXPECT_FLOAT_EQ(after.total_, 1.5f);
+    EXPECT_FLOAT_EQ(after.zAfter_, 2.5f);
+}
+
+// ---- Element accesses the tool proves, guards or rejects ------------------
+
+// The header the tool emits for one system over `ElemRow` with row body `rowBody`.
+std::string emitElementBody(const std::string &rowBody) {
+    const IRTest::CodegenRunResult result = IRTest::runCodegenSource(
+        "elem_accept",
+        "IRComponent.register('ElemRow', { n = 0, xs = { type = 'float', count = 8 } })\n"
+        "IRSystem.registerSystem({ name = 'ElemRow', components = { 'ElemRow' },\n"
+        "    tick = function(arch)\n"
+        "        for i = 0, arch.length - 1 do\n"
+        "            local s = arch.ElemRow:at(i)\n" +
+            rowBody +
+            "\n"
+            "        end\n"
+            "    end })\n"
+    );
+    EXPECT_EQ(result.status_, 0) << rowBody << "\n" << result.output_;
+    return result.status_ == 0 ? IRUtility::readFileAsString(result.outputPath_.string()) : "";
+}
+
+TEST(LuaSystemCodegenElement, ProvenIndexesAreUnguardedAndOthersGuarded) {
+    const std::string read = "arch.ElemRow:setField(i, 'n', arch.ElemRow:getElem(i, 'xs', k))\n";
+    const std::string write = "arch.ElemRow:setElem(i, 'xs', k, 1)\n";
+    const auto guarded = [](const std::string &body) {
+        const std::string header = emitElementBody(body);
+        const bool usesArray = header.find("_ir_row_ElemRow.xs_") != std::string::npos;
+        EXPECT_TRUE(usesArray) << body;
+        return header.find("IRScript::elementOr(") != std::string::npos ||
+               header.find("IRScript::setElement(") != std::string::npos;
+    };
+    for (const std::string &access : {read, write}) {
+        EXPECT_FALSE(guarded("for k = 0, 7 do\n" + access + "end"));
+        EXPECT_FALSE(guarded("for k = 2, 7 do\n" + access + "end"));
+        EXPECT_FALSE(guarded("for k = 0, math.min(s.n, 7) do\n" + access + "end"));
+        EXPECT_TRUE(guarded("for k = 0, math.min(s.n, 8) do\n" + access + "end"));
+        EXPECT_TRUE(guarded("for k = -1, math.min(s.n, 7) do\n" + access + "end"));
+        EXPECT_TRUE(guarded("local k = 3\n" + access));
+        // The inner `local` hides the counter and its bounds.
+        EXPECT_TRUE(
+            guarded("for k = 0, 7 do\nif s.n > 0 then\nlocal k = 9\n" + access + "end\nend")
+        );
+    }
+    EXPECT_FALSE(guarded("arch.ElemRow:setElem(i, 'xs', 7, arch.ElemRow:getElem(i, 'xs', 0))"));
+}
+
+// `s` may alias its row only while no read of it follows a write to the row.
+TEST(LuaSystemCodegenElement, ElementOpsTakePartInTheAliasAnalysis) {
+    const auto copiesRow = [](const std::string &body) {
+        const std::string header = emitElementBody(body);
+        const bool copies = header.find(" auto s = _ir_row_ElemRow;") != std::string::npos;
+        const bool aliases = header.find(" const auto& s = _ir_row_ElemRow;") != std::string::npos;
+        EXPECT_NE(copies, aliases) << header;
+        return copies;
+    };
+    const std::string write = "arch.ElemRow:setField(i, 'n', 0)\n";
+    const std::string elementWrite = "arch.ElemRow:setElem(i, 'xs', 0, 1)\n";
+    const std::string reads[] = {
+        "local v = arch.ElemRow:getElem(i, 'xs', s.n)\n",
+        "arch.ElemRow:setElem(i, 'xs', s.n, 1)\n",
+        "arch.ElemRow:setElem(i, 'xs', 0, s.n)\n",
+    };
+    for (const std::string &read : reads) {
+        EXPECT_FALSE(copiesRow(read)) << read;
+        EXPECT_TRUE(copiesRow(write + read)) << read;
+        EXPECT_TRUE(copiesRow(elementWrite + read)) << read;
+        EXPECT_TRUE(copiesRow("if s.n > 0 then\n" + elementWrite + "end\n" + read)) << read;
+    }
+}
+
+TEST(LuaSystemCodegenElementError, IndexProvenOutsideTheArray) {
+    const std::string outside = " is outside `LoopReject.xs`, whose elements are 0..7";
+    const std::string row = "arch.LoopReject:";
+    expectRowBodyRejected("local v = " + row + "getElem(i, 'xs', 8)", 7, "index 8" + outside);
+    expectRowBodyRejected("local v = " + row + "getElem(i, 'xs', -1)", 7, "index -1" + outside);
+    expectRowBodyRejected(row + "setElem(i, 'xs', 8, 1)", 7, "index 8" + outside);
+    expectRowBodyRejected(
+        "for k = 0, 8 do\nlocal v = " + row + "getElem(i, 'xs', k)\nend",
+        8,
+        "`k` in 0..8" + outside
+    );
+    expectRowBodyRejected(
+        "for k = -1, 7 do\n" + row + "setElem(i, 'xs', k, 1)\nend",
+        8,
+        "`k` in -1..7" + outside
+    );
+}
+
+TEST(LuaSystemCodegenElementError, AccessorMisuse) {
+    const std::string row = "arch.LoopReject:";
+    const std::string notArray = "the field is not an array";
+    expectRowBodyRejected("local v = " + row + "getElem(i, 'x', 0)", 7, notArray);
+    expectRowBodyRejected(row + "setElem(i, 'n', 0, 1)", 7, notArray);
+    expectRowBodyRejected("local v = " + row + "getElem(i, 'ys', 0)", 7, "has no field `ys`");
+    expectRowBodyRejected(
+        "local v = " + row + "getElem(s.n, 'xs', 0)",
+        7,
+        "must be the canonical loop variable `i`"
+    );
+    const std::string notInt = "an element index must be an int32 expression";
+    expectRowBodyRejected("local v = " + row + "getElem(i, 'xs', s.x)", 7, notInt);
+    expectRowBodyRejected(row + "setElem(i, 'xs', 1.0, 1)", 7, notInt);
+    expectRowBodyRejected(row + "setElem(i, 'xs', 0, true)", 7, "must be a number");
+    expectRowBodyRejected(
+        "local v = " + row + "getElem(i, s.n, 0)",
+        7,
+        "getElem requires a string-literal field name"
+    );
+}
+
+TEST(LuaSystemCodegenElementError, WholeArrayUsedAsAScalar) {
+    const std::string message = "field `LoopReject.xs` is an array (count = 8)";
+    expectRowBodyRejected("local v = arch.LoopReject:getField(i, 'xs')", 7, message);
+    expectRowBodyRejected("arch.LoopReject:setField(i, 'xs', 1.0)", 7, message);
+    expectRowBodyRejected("local v = s.xs", 7, message);
+    expectRowBodyRejected(
+        "IREntity.deferredSetComponent(arch.entityAt(i), LoopReject, {\nxs = 1.0 })",
+        8,
+        message
+    );
+    expectRowBodyRejected(
+        "arch.LoopReject:setAt(i, LoopReject.new(1, 2.0, 3.0))",
+        7,
+        "expects 2 argument(s) (array fields take their default), got 3"
+    );
+}
+
+TEST(LuaSystemCodegenElementError, ComponentUnderReadsCannotBeWritten) {
+    expectSourceRejected(
+        "IRComponent.register('ElemRow', { xs = { type = 'float', count = 8 } })\n"
+        "IRSystem.registerSystem({ name = 'ElemRow', components = {}, reads = { 'ElemRow' },\n"
+        "    tick = function(arch)\n"
+        "        for i = 0, arch.length - 1 do\n"
+        "            arch.ElemRow:setElem(i, 'xs', 0, 1)\n"
+        "        end\n"
+        "    end })\n",
+        ".lua:5: component `ElemRow` is declared under `reads` and cannot be written"
+    );
 }
 
 } // namespace

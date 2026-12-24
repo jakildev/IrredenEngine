@@ -12,7 +12,7 @@
     {
       "name": "IRVoxelYaw",
       "display": "Voxel yaw",
-      "description": "Exercises yawed voxel compositing with shadows, ambient occlusion, and lamps.",
+      "description": "Verifies yawed voxel compositing with shadows, ambient occlusion, and lamps; fleet-run captures the rendered scene for inspection.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

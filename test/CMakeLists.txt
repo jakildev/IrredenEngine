@@ -28,6 +28,7 @@ add_executable(IrredenEngineTest
   audio/midi_hand_off_test.cpp
   audio/midi_message_ring_test.cpp
   audio/midi_multiport_test.cpp
+  audio/midi_sequence_out_test.cpp
   audio/music_theory_test.cpp
   catalog/catalog_assets_test.cpp
   catalog/catalog_inventory_test.cpp
@@ -194,7 +195,7 @@ add_executable(IrredenEngineTest
   render/named_resource_probe_test.cpp
   render/help_overlay_layout_test.cpp
   render/rendering_resource_manager_test.cpp
-  render/opengl_shader_include_test.cpp
+  render/shader_include_test.cpp
   render/per_canvas_light_scope_test.cpp
   render/perf_hud_test.cpp
   render/perf_stats_overlay_reset_test.cpp
@@ -393,6 +394,7 @@ add_executable(IrredenEngineTest
   world/chunk_membership_migration_test.cpp
   world/chunk_persistence_test.cpp
   world/hand_off_test.cpp
+  world/live_resize_frame_hook_test.cpp
   world/tool_spawn_test.cpp
   world/field_chunk_persistence_test.cpp
   world/fog_explored_decay_test.cpp

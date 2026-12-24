@@ -58,6 +58,7 @@ on:
       - Shader Parity
       - Whitespace
       - Creation Pipelines
+      - Demo presentation
     types: [completed]
   workflow_dispatch:
     inputs:

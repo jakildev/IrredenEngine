@@ -15,7 +15,7 @@ with the C++ engine consumed as primitives rather than edited.
   navigation/steering demo is authorable in Lua: structured/container
   field types, shared-index capability, control flow for iterative
   kernels, structural change in a tick (`lua-driven-ecs.md` follow-ups).
-- [ ] The binding-automation follow-ups land: the shared
+- [x] The binding-automation follow-ups land: the shared
   `registerStandardBindings()` header (`docs/design/lua-binding-automation.md`
   task 1), and the `IR_BIND_LUA_COMPONENT` macro only if that doc's task-3
   trigger fires (a PR adding three or more trivial `_lua.hpp` files at
@@ -31,30 +31,36 @@ hot-reload (explicitly deferred). Codegen'ing the binding files
 themselves (rejected in `lua-binding-automation.md`).
 
 ## Current state
-The two-path architecture holds: CODEGEN (`cmake/lua_codegen/`) emits typed
-C++ from `.lua` schemas at build time and EVAL (LuaJIT + sol2) keeps
-hot-reload alive via `IRSystem.replaceSystemBody`. The only parity figure
-is still the CODEGEN 64³ wave tick at ~0.46× of the C++ baseline on macOS
-Metal (PR #563; `creations/demos/lua_perf_grid/`); no EVAL-mode or
-Linux-host numbers exist, though the harness does
-(`scripts/perf/lua_cpp_parity.py`, `perf_grid_matrix.sh --target both`), so
-row 1 is open. Of the G1–G4 gaps, G2 shipped as `C_SpatialIndex` and
-`IRSpatial.queryRadius` (PR #1421); G1a shipped vec3/ivec3 packed fields in
+Measured against master `f980aa72e` on 2026-12-23. Row 3 verifies; rows 1, 2
+and 4 are open, and epic #6309 (14 children, #6310–#6323, filed 2026-12-23)
+decomposes all three. The two-path architecture holds: CODEGEN
+(`cmake/lua_codegen/`) emits typed C++ from `.lua` schemas at build time and
+EVAL (LuaJIT + sol2) keeps hot-reload alive via `IRSystem.replaceSystemBody`.
+Row 1: no EVAL-mode figure exists for the 16³ or 64³ grid on any host. CODEGEN
+is measured beside C++ at 64³ by the hosted perf gate on GPU-less Linux
+runners, and on macOS Metal (`docs/perf/lua-perf-grid-config-parity/`, PR
+#5656); #6310 adds the EVAL cells to the hosted gate. Row 2: G2 shipped as
+`C_SpatialIndex` and `IRSpatial.queryRadius` (PR #1421), G1a as vec3/ivec3 in
 both paths (PR #1432) and vec4/quat in EVAL only (PR #2198); G1b inline
-arrays, G3 pathfinding and bounded iteration (CODEGEN still rejects
-`while`/`repeat`/`break`), and G4's deferred component add/remove with
-CODEGEN lowering are unbuilt (only `deferredCreate`, `deferredDestroy`,
-`deferredCall` and `deferredDestroyTree` are bound), and no navigation or
-steering demo exists, so row 2 is open. Binding boilerplate grew: 51
-hand-written `*_lua.hpp` files (2670 lines), and `Color`/`vec3`/`ivec3` are
-hand-registered in five creations; #4764 files the
-`registerStandardBindings` header, and the `IR_BIND_LUA_COMPONENT` macro is
-`lua-binding-automation.md`'s conditional task 3, which that doc rules
-against until a PR adds three or more trivial binding files at once, so row
-3's wording now follows the doc. `lua_perf_grid` is the sole codegen-driven
-creation and has no verify coverage; `lua_pipeline_demo` (render-verify,
-macOS) and `lua_widgets` (25 GUI shots) are EVAL-path with C++ beyond the
-entry point, so row 4 is open.
+arrays, G3 bounded iteration (`cmake/lua_codegen/system_dsl.cpp` rejects
+`while`, `repeat` and `break`) and a navigation primitive, and G4 deferred
+component set and remove (only `deferredCreate`, `deferredDestroy`,
+`deferredCall` and `deferredDestroyTree` are bound) are unbuilt, and no
+steering demo exists; #6312–#6322 cover them.
+
+Row 3: `IRScript::registerStandardBindings`
+(`engine/script/include/irreden/script/lua_bindings_default.hpp`, PR #4772,
+closing #4764) is called by five creations and covered by
+`test/script/lua_standard_bindings_test.cpp`; the task-3 trigger of
+`lua-binding-automation.md` has not fired (no commit since 2026-06-01 adds
+three or more `*_lua.hpp` files), so no `IR_BIND_LUA_COMPONENT` macro exists,
+as the row requires; 46 hand-written binding files hold 2,499 lines (51 and
+2,670 on 2026-10-27). Row 4: every Lua creation carries hand-written C++
+(`lua_pipeline_demo` 108 lines, `lua_perf_grid` 475, `lua_widgets` 1,616);
+`lua_perf_grid` has two `macos-debug` render-verify references (PR #4860),
+`lua_pipeline_demo` one, and `lua_widgets` runs under gui-verify; #6311 adds a
+generic Lua creation host and ports `lua_pipeline_demo` to zero hand-written
+C++.
 
 ## Progress ledger
 | Date | Epic / issue | Delta |
@@ -64,3 +70,6 @@ entry point, so row 4 is open.
 | 2026-07-04 | PR #2198 | G1a: vec4/quat fields, EVAL only |
 | 2026-07-20 | — | objective seeded |
 | 2026-10-27 | sweep; #4764 | re-verified against master `ee85797c0`; binding count 51 files / 2670 lines; #4764 filed for the shared bindings header (row 3); row 3 wording aligned with the design doc's conditional macro |
+| 2026-10-27 | #4764 / PR #4772 | `IRScript::registerStandardBindings`: one header for the shared math, enum and text-align bindings, adopted by five creations, with `test/script/lua_standard_bindings_test.cpp` |
+| 2026-11-04 | #4819 / PR #4860 | `lua_perf_grid` joins render-verify with two `macos-debug` references |
+| 2026-12-23 | sweep; #6309 | re-verified against master `f980aa72e`; row 3 ticked (PR #4772; the macro's trigger has not fired); binding count 46 files / 2,499 lines; epic #6309 filed with 14 children for rows 1, 2 and 4 |

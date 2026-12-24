@@ -29,6 +29,9 @@
 #   - the CLAUDE_CODE_SHELL env key is written, replaced when stale, and absent
 #     when no usable bash is given; worktree_tool_shell offers none on native
 #     Windows or under a bash older than 4
+#   - no baseline allow entry uses the `Tool(*)` spelling, and an `Edit(*)` left
+#     in an existing file is dropped while a user-granted entry beside it
+#     survives
 
 set -euo pipefail
 
@@ -290,6 +293,27 @@ for candidate in "$BASH" /bin/bash; do
     assert_eq "$(tool_shell_under "$candidate" MINGW64_NT-10.0)" "" \
         "$candidate is not offered on native Windows"
 done
+
+echo "T12: Edit is allowed by its bare name and a superseded Edit(*) is dropped"
+F12="$TMPROOT/t12/settings.local.json"; mkdir -p "$TMPROOT/t12"
+regen "$F12"
+assert_eq "$(q "$F12" "[a for a in d['permissions']['allow'] if a.endswith('(*)')]")" "[]" \
+    "a fresh write holds no Tool(*) entry"
+assert_eq "$(q "$F12" "d['permissions']['allow'].count('Edit')")" "1" \
+    "a fresh write allows Edit by its bare name"
+python3 - "$F12" <<'SEED'
+import json, sys
+json.dump({"permissions": {"allow": ["Edit(*)", "Bash(cargo:*)"]}},
+          open(sys.argv[1], "w"))
+SEED
+regen "$F12"
+assert_eq "$(q "$F12" "'Edit(*)' in d['permissions']['allow']")" "False" \
+    "a superseded Edit(*) entry is not carried forward"
+assert_eq "$(q "$F12" "'Bash(cargo:*)' in d['permissions']['allow']")" "True" \
+    "the user-granted entry beside it survives"
+regen "$F12"
+assert_eq "$(q "$F12" "d['permissions']['allow'].count('Edit')")" "1" \
+    "a second regeneration does not duplicate the bare entry"
 
 echo
 echo "passed: $PASS  failed: $FAIL"

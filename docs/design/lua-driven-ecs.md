@@ -738,8 +738,16 @@ Two honest paths cover the real need:
   outside `0..K-1` raises. Whole-field and whole-row access uses a 1-based Lua
   sequence; one shorter than `K` fills the rest with the default, and one that is
   longer, holed or non-numeric leaves the field unchanged. `C.fields.f.count`
-  reports `K`, and an array is not modifier-targetable. The CODEGEN tool rejects
-  an array field until its lowering lands.
+  reports `K`, and an array is not modifier-targetable.
+- **CODEGEN shape.** The struct member is a `std::array<T, K>`. `:getElem` is a
+  scalar expression and `:setElem` a statement; a body that names the array any
+  other way is a build error. An index that is an integer literal, or a nested
+  loop variable with literal bounds, is checked at build time and costs nothing
+  at run time. Any other int32 index is guarded: it asserts, and with asserts
+  compiled out an access outside `0..K-1` is skipped, a read giving the default.
+  `C.new(...)` takes only the scalar fields, so `:setAt` and
+  `IREntity.deferredSetComponent` reset the arrays to their default. Attach from
+  Lua takes the same sequence as EVAL.
 - **Status (#1368): variable-length array fields ruled out, not implemented.**
   #1368's second concrete shape — a per-entity A* waypoint list
   (`std::vector<IRMath::ivec3>`) — is the unbounded ragged case above and stays

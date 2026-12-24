@@ -852,7 +852,9 @@ Coverage (the same one all fleet roles need to run unattended in
 - `python3`, `node`, `npm` for tooling.
 - Read-only / safe shell utilities (`ls`, `cat`, `grep`, `find`,
   `mkdir`, `cp`, `mv`, `chmod`, `mktemp`, `jq`, …).
-- `Edit(*)`, `Write(*)`, `Read(*)` — file operations.
+- `Edit`, `Write`, `Read` — file operations on every path. The bare
+  tool name is deliberate: Claude Code reads `Edit(*)` as "working
+  directories only" and warns about it at startup.
 - `WebFetch(domain:github.com)` and friends — for skill flows that
   pull PR/issue context over HTTPS.
 - `pkill -f fleet-*` — scoped so agents can restart fleet daemons but

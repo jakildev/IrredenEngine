@@ -71,13 +71,23 @@ None. MIDI control is entirely entity-driven.
 - **Ephemeral messages die every frame.** `C_Lifetime{1}` means a MIDI
   message is valid for exactly one UPDATE tick. If a system runs after
   the lifetime-decrement system, it will never see the message.
-- **`C_MidiSequence` ticks are frame-dependent.** The BPM/timing fields
-  are computed from `deltaTime(UPDATE)`, so slow frames slow down
-  sequences. If you need sample-accurate timing, you'll need to rebuild
-  the sequence on a wall-clock basis.
+- **`C_MidiSequence` advances once per fixed UPDATE tick.** Each tick adds
+  `IRAudio::midiTicksPerFixedUpdate(...)`, which divides the live `bpm_` rate
+  by `IRConstants::kFPS`; no measured time enters it, so dropped UPDATE ticks
+  slow the sequence down. Writing `bpm_` (Lua `seq.bpm`) changes the next
+  advance and leaves the ticks of notes already inserted where they are.
+  The loop boundary is live too: it follows `timeSignature_` and
+  `lengthMeasures_`. A looping sequence rewinds one length per tick, so
+  shortening it to below its cursor re-sends due messages until it catches up.
 - **Trigger systems need *both* components.** `CONTACT_MIDI_TRIGGER`
   archetype-matches on `C_ContactEvent + C_MidiNote`. If either is
   missing, nothing fires.
 - **Device creation is manual.** There is no
   "audio-device-manager system" yet — `entity_midi_device.hpp` is the
   only supported path.
+
+## Deprecated
+
+- The global `kTicksPerWholeNote` (`component_midi_sequence.hpp`) aliases
+  `IRAudio::kMidiTicksPerWholeNote` in
+  `engine/audio/include/irreden/audio/music_theory.hpp`; use that name (#5308).

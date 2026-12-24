@@ -37,10 +37,10 @@ and no overlay; full stage timing still includes startup samples.
 
 ## Million-entity control
 
-Run `scripts/perf/million_controls.py --rounds 2 --frames 300 --output <fresh-directory>`.
+Run `scripts/perf/million_controls.py --tree build --rounds 2 --frames 300 --output <fresh-directory>`.
 The existing preset uses 100³ single-voxel entities in a 128³ pool, a frozen
 per-cell wave, zoom 4, full subdivision/base 1 and a pinned origin pivot.
-The six arms cross CPU/GPU-stage profiling on/off with yaw 0°, yaw 45° and
+The six arms measured here cross CPU/GPU-stage profiling on/off with yaw 0°, yaw 45° and
 a 1.2°-per-rendered-frame sweep. Overlay is off. Lighting, AO and sun
 shadows retain the demo defaults. This is a populated world, not a claim
 that one million objects are simultaneously visible.
