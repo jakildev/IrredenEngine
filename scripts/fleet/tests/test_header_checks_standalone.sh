@@ -116,6 +116,9 @@
 #   - a wrapped const container                     → exit 1
 #   - an indented const container local             → exit 0
 #
+#   - the function-static checker run directly      → exit 0, reports its scan
+#     with a supplied quality-file list
+#
 #   - more than 10 `//`-only lines in a .hpp        → exit 1, names the path
 #   - more than 10 `#`-only lines in a CMakeLists   → exit 1, names the path
 #   - exactly 10 comment-only lines                 → exit 0 (threshold)
@@ -424,6 +427,15 @@ run_checker() {
 run_include_checker() {
     local root="$1"
     cmake -DPROJECT_ROOT="$root" -P "$root/cmake/run_include_resolution_check.cmake" 2>&1
+}
+
+run_function_static_checker() {
+    local root="$1"
+    local file_list="$root/function-static-files.cmake"
+    printf 'set(QUALITY_FILES\n    "%s/engine/include/irreden/function_static.hpp"\n)\n' \
+        "$root" > "$file_list"
+    cmake -DPROJECT_ROOT="$root" -DQUALITY_FILE_LIST="$file_list" \
+        -P "$root/cmake/run_header_function_static_check.cmake" 2>&1
 }
 
 make_function_static_fixture() {
@@ -2242,6 +2254,16 @@ const_container_local_rc=$?
 assert_eq "0" "$const_container_local_rc" "indented const std container local stays allowed"
 
 # --- mutable function-local statics are a site-keyed ratchet ----------------
+FUNCTION_STATIC_DIRECT="$TMPROOT/function-static-direct"
+make_function_static_fixture "$FUNCTION_STATIC_DIRECT" \
+    'inline void f() { static const int x = 1; }'
+function_static_direct_out=$(run_function_static_checker "$FUNCTION_STATIC_DIRECT")
+function_static_direct_rc=$?
+assert_eq "0" "$function_static_direct_rc" \
+    "direct function-static checker invocation exits 0"
+assert_contains "$function_static_direct_out" "Header function-static check scanned" \
+    "direct function-static checker reports its scan"
+
 FUNCTION_STATIC_DIRTY="$TMPROOT/function-static-dirty"
 make_function_static_fixture "$FUNCTION_STATIC_DIRTY" \
     'inline int &f() { static int x; return x; }'
