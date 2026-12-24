@@ -76,11 +76,30 @@ struct C_ChangeGravityAfterColliderBuild {
     bool armed_ = false;
 };
 
+struct C_WakeAfterColliderBuild {
+    EntityId sleeper_ = IREntity::kNullEntity;
+    EntityId staticToThaw_ = IREntity::kNullEntity;
+    bool armed_ = false;
+};
+
 struct World {
     explicit World(int farCadence = kFarCadence, int workers = 0)
         : jobs_{workers == 0 ? nullptr : std::make_unique<IRJob::JobManager>(workers)} {
         detection_ = IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>();
         response_ = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
+        const IRSystem::SystemId wake = IRSystem::createSystem<C_WakeAfterColliderBuild>(
+            "WakeAfterColliderBuild",
+            [](C_WakeAfterColliderBuild &trigger) {
+                if (!trigger.armed_) {
+                    return;
+                }
+                if (trigger.staticToThaw_ != IREntity::kNullEntity) {
+                    IREntity::removeComponentDeferred<C_Static>(trigger.staticToThaw_);
+                }
+                IRPrefab::Collision::wake(trigger.sleeper_);
+                trigger.armed_ = false;
+            }
+        );
         const IRSystem::SystemId changeGravity =
             IRSystem::createSystem<C_ChangeGravityAfterColliderBuild>(
                 "ChangeGravityAfterColliderBuild",
@@ -100,6 +119,7 @@ struct World {
              IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
              IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>(),
              IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
+             wake,
              changeGravity,
              detection_,
              response_,
@@ -202,6 +222,28 @@ EntityId makeFloor(vec3 position, bool declareStatic = false) {
         IREntity::setComponent(floor, C_Static{});
     }
     return floor;
+}
+
+EntityId makeStaticFloorWithoutListener(vec3 position) {
+    return IREntity::createEntity(
+        C_LocalTransform{position},
+        C_ColliderIso3DAABB{vec3(6.0f, 6.0f, 0.5f)},
+        C_CollisionLayer{kLayer, kLayer, true},
+        C_Static{}
+    );
+}
+
+EntityId makeSleepingBody(World &world, bool affectedByGravity = false) {
+    const EntityId sleeper = makeBody(vec3(500.0f, 4.0f, 19.0f), 20.0f);
+    if (affectedByGravity) {
+        IREntity::setComponent(sleeper, C_HasGravity{});
+    }
+    makeFloor(vec3(500.0f, 4.0f, 20.0f), true);
+    for (int update = 0; update < 40 && !IRPrefab::Collision::isSleeping(sleeper); ++update) {
+        world.tick();
+    }
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+    return sleeper;
 }
 
 std::optional<ContactRecord> contactOf(const C_ContactBuffer &buffer, EntityId a, EntityId b) {
@@ -823,6 +865,90 @@ TEST_P(CollisionCadenceClassTest, GravityWakeRebuildKeepsDueSlowClassSweepAndFir
     ASSERT_LT(sleeperState.record_, index.movers_.size());
     EXPECT_NE(index.movers_[moverState.record_].displacement_, vec3(0.0f));
     EXPECT_EQ(index.movers_[sleeperState.record_].displacement_, vec3(0.0f));
+}
+
+TEST_P(CollisionCadenceClassTest, WakeRebuildSettlesANewEmptyStaticListener) {
+    World world(kFarCadence, GetParam());
+    const EntityId sleeper = makeSleepingBody(world);
+    const EntityId wake = IREntity::createEntity(C_WakeAfterColliderBuild{sleeper});
+    const EntityId platform = makeFloor(vec3(4.0f, 4.0f, 20.0f), true);
+    IREntity::setComponent(platform, C_ContactEvent{true});
+
+    IREntity::getComponent<C_WakeAfterColliderBuild>(wake).armed_ = true;
+    world.tick();
+    EXPECT_FALSE(eventOf(platform).touching_);
+
+    makeBody(vec3(4.0f, 4.0f, 16.0f), 20.0f);
+    Edges edges;
+    for (int update = 0; update < 120; ++update) {
+        world.tick();
+        edges.count(eventOf(platform));
+    }
+    EXPECT_TRUE(eventOf(platform).touching_);
+    EXPECT_EQ(edges.entered_, 1);
+    EXPECT_EQ(edges.exited_, 0);
+}
+
+TEST_P(CollisionCadenceClassTest, GravityWakeRebuildSettlesANewEmptyStaticListener) {
+    World world(kFarCadence, GetParam());
+    makeSleepingBody(world, true);
+    const EntityId gravityChange = IREntity::createEntity(C_ChangeGravityAfterColliderBuild{false});
+    const EntityId platform = makeFloor(vec3(4.0f, 4.0f, 20.0f), true);
+    IREntity::setComponent(platform, C_ContactEvent{true});
+
+    IREntity::getComponent<C_ChangeGravityAfterColliderBuild>(gravityChange).armed_ = true;
+    world.tick();
+    EXPECT_FALSE(eventOf(platform).touching_);
+}
+
+TEST_P(CollisionCadenceClassTest, WakeRebuildKeepsANewListenerBuiltTouching) {
+    World world(kFarCadence, GetParam());
+    const EntityId sleeper = makeSleepingBody(world);
+    const EntityId wake = IREntity::createEntity(C_WakeAfterColliderBuild{sleeper});
+    const EntityId block = makeUnclassedMover(vec3(4.0f, 4.0f, 17.1f));
+    IREntity::setComponent(block, C_ContactEvent{true});
+    const EntityId platform = makeFloor(vec3(4.0f, 4.0f, 18.0f), true);
+    IREntity::setComponent(platform, C_ContactEvent{true});
+
+    IREntity::getComponent<C_WakeAfterColliderBuild>(wake).armed_ = true;
+    world.tick();
+    EXPECT_TRUE(eventOf(platform).touching_);
+    EXPECT_FALSE(eventOf(platform).entered_);
+    EXPECT_FALSE(eventOf(platform).exited_);
+}
+
+TEST_P(CollisionCadenceClassTest, AStaticThawedBeforeARebuildCanBeDestroyed) {
+    World world(kFarCadence, GetParam());
+    const EntityId sleeper = makeSleepingBody(world);
+    const EntityId floor = makeFloor(vec3(4.0f, 4.0f, 20.0f), true);
+    const EntityId wake = IREntity::createEntity(C_WakeAfterColliderBuild{sleeper, floor});
+
+    IREntity::getComponent<C_WakeAfterColliderBuild>(wake).armed_ = true;
+    world.tick();
+    world.entities_.destroyEntity(floor);
+}
+
+TEST_P(CollisionCadenceClassTest, RefiledStaticListenerSettlesWithoutARebuild) {
+    World world(kFarCadence, GetParam());
+    const EntityId floor = makeStaticFloorWithoutListener(vec3(4.0f, 4.0f, 20.0f));
+    world.tick();
+
+    IREntity::setComponent(floor, C_ContactEvent{true});
+    world.tick();
+    EXPECT_FALSE(eventOf(floor).touching_);
+}
+
+TEST_P(CollisionCadenceClassTest, RefiledStaticListenerSettlesAcrossAWakeRebuild) {
+    World world(kFarCadence, GetParam());
+    const EntityId sleeper = makeSleepingBody(world);
+    const EntityId floor = makeStaticFloorWithoutListener(vec3(4.0f, 4.0f, 20.0f));
+    world.tick();
+    const EntityId wake = IREntity::createEntity(C_WakeAfterColliderBuild{sleeper});
+
+    IREntity::setComponent(floor, C_ContactEvent{true});
+    IREntity::getComponent<C_WakeAfterColliderBuild>(wake).armed_ = true;
+    world.tick();
+    EXPECT_FALSE(eventOf(floor).touching_);
 }
 
 TEST_P(CollisionCadenceClassTest, SlowBodySleepsAfterThirtyOfItsOwnDispatches) {

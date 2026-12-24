@@ -465,6 +465,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 noteContactChange(index, entity);
                 index.adopted_.push_back(current);
                 index.firstSight_.push_back(current);
+                if ((current.flags_ & kListener) != 0u) {
+                    index.filedListeners_.push_back(current.id_);
+                }
                 memberships.push_back(membershipOf(current));
                 if (responseSolid(current.flags_)) {
                     addStaticResponseSolid(index, current);
@@ -484,6 +487,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 }
             }
             index.adopted_.push_back(current);
+            if ((current.flags_ & kListener) != 0u) {
+                index.filedListeners_.push_back(current.id_);
+            }
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
                     entity,
@@ -1008,6 +1014,9 @@ inline BuildCounts build() {
     index.removals_.clear();
     index.adopted_.clear();
     index.firstSight_.clear();
+    if (!rebuild) {
+        index.filedListeners_.clear();
+    }
     counts.rows_ += detail::evict(index);
     counts.rows_ += detail::adopt(index);
     std::sort(

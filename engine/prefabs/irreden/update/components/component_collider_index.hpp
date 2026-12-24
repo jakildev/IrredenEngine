@@ -121,6 +121,9 @@ struct C_ColliderIndex {
     // memberships attach at the next structural flush, so until then this is
     // the destroy hook's only record of the boxes they were filed under.
     std::vector<IRPrefab::Spatial::ColliderRecord> firstSight_;
+    // Static listeners filed during this UPDATE, including re-filings. The
+    // collision pass settles listeners that no row tick writes from these ids.
+    std::vector<IREntity::EntityId> filedListeners_;
 
     // Build scratch, kept for its capacity.
     std::vector<IRPrefab::Spatial::ColliderGridRemoval> removals_;
