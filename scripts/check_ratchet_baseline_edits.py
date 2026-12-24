@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import subprocess
 import sys
@@ -38,6 +39,40 @@ def blob(root: Path, rev: str, path: str) -> str | None:
     return None
 
 
+def registry_paths_at(root: Path, ref: str) -> tuple[set[str], set[str]]:
+    text = blob(root, ref, "scripts/ratchet_registry.py")
+    if text is None:
+        return set(ratchet_registry.registry_paths()), set(ratchet_registry.LEFT_OUT)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as error:
+        raise EditError(f"cannot parse ratchet registry at {ref}: {error}") from error
+    registered: set[str] = set()
+    left_out: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Ratchet"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            registered.add(node.args[0].value)
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "LEFT_OUT" for target in node.targets
+        ):
+            if isinstance(node.value, ast.Dict):
+                left_out.update(
+                    key.value
+                    for key in node.value.keys
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                )
+    if not registered:
+        raise EditError(f"ratchet registry at {ref} contains no Ratchet rows")
+    return registered, left_out
+
+
 @dataclass(frozen=True)
 class Verdict:
     ok: bool
@@ -50,15 +85,12 @@ def grade(
 ) -> Verdict:
     base = git(root, "merge-base", head, base_ref).strip()
     master_base = git(root, "merge-base", head, master_ref).strip()
+    registered, left_out_at_master = registry_paths_at(root, master_ref)
     changed = set(git(root, "diff", "--name-only", base, head).splitlines())
     changed_master = set(git(root, "diff", "--name-only", master_base, head).splitlines())
-    edited = sorted(
-        path
-        for path in ratchet_registry.registry_paths()
-        if path in changed and path in changed_master
-    )
+    edited = sorted(path for path in registered if path in changed and path in changed_master)
     left_out = sorted(
-        path for path in ratchet_registry.LEFT_OUT if path in changed and path in changed_master
+        path for path in left_out_at_master if path in changed and path in changed_master
     )
     if not edited and not left_out:
         return Verdict(True, "no registered ratchet baseline edited")

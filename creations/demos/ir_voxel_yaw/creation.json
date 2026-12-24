@@ -12,7 +12,7 @@
     {
       "name": "IRVoxelYaw",
       "display": "Voxel yaw",
-      "description": "Verifies yawed voxel compositing with shadows, ambient occlusion, and lamps; the render-verify harness checks the rendered result.",
+      "description": "Verifies yawed voxel compositing with shadows, ambient occlusion, and lamps; fleet-run captures the rendered scene for inspection.",
       "presets": [
         {
           "name": "Interactive",

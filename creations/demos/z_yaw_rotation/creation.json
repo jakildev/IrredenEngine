@@ -48,7 +48,7 @@
     {
       "name": "IRZYawCoverage",
       "display": "Z yaw coverage",
-      "description": "Verifies compact Z-yaw rotation coverage across the render path; the render-verify harness checks the captured orientation result.",
+      "description": "Verifies rotated-view storage covers every captured orientation without background gaps; fleet-run supplies frames to the coverage metric.",
       "presets": [
         {
           "name": "Interactive",

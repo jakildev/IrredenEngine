@@ -2,6 +2,7 @@
 """Hermetic controls for lint_demo_presentation.py."""
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -50,13 +51,47 @@ class DemoPresentationLintTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(root), "add", "."], check=True)
         return manifest
 
-    def run_lint(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_lint(
+        self, root: Path, *args: str, tight_base: bool = False, allow_raise: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        environment = os.environ.copy()
+        environment.pop("RATCHET_TIGHT_BASE", None)
+        environment.pop("RATCHET_ALLOW_BASELINE_RAISE", None)
+        if tight_base:
+            environment["RATCHET_TIGHT_BASE"] = "1"
+            environment["RATCHET_ALLOW_BASELINE_RAISE"] = "1" if allow_raise else "0"
         return subprocess.run(
             ["python3", str(SCRIPT), "--root", str(root), *args],
             check=False,
             capture_output=True,
             text=True,
+            env=environment,
         )
+
+    def commit(self, root: Path, message: str) -> str:
+        subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--quiet",
+                "-m",
+                message,
+            ],
+            check=True,
+        )
+        return subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
 
     def initialize_baseline(self, root: Path) -> None:
         result = self.run_lint(root, "--update-baseline")
@@ -126,13 +161,106 @@ class DemoPresentationLintTest(unittest.TestCase):
             listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
             self.assertIn("IRModifierDemo: met", listed.stdout)
 
+    def test_fixture_harness_name_requires_a_word_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            data["tier"] = "fixture"
+            data["description"] = (
+                "Verifies that performance remains stable under a representative workload "
+                "without naming the harness responsible for the check."
+            )
+            manifest.write_text(json.dumps(data, indent=2) + "\n")
+            failed = self.run_lint(root, "--update-baseline")
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("R12", failed.stderr)
+
+    def test_r4_counts_only_unnamed_commands_and_non_mouse_polls(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            source = root / "creations/demos/modifier_demo/main.cpp"
+            source.write_text(
+                "IRCommand::createCommand(KM, PRESSED, key, [] {});\n"
+                'IRCommand::createCommand(KM, PRESSED, key, [] {}, NONE, NONE, "NAME", "DESC");\n'
+                "IRInput::checkKeyMouseButton(key, IRInput::PRESSED);\n"
+                "IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);\n"
+            )
+            self.initialize_baseline(root)
+            listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertIn("R4=2", listed.stdout)
+
+    def test_r9_and_r11_evaluators(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            data["source"] = [{"path": "scripts/helper.py", "note": "Wrong creation directory"}]
+            manifest.write_text(json.dumps(data, indent=2) + "\n")
+            helper = root / "scripts/helper.py"
+            helper.write_text("pass\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            self.initialize_baseline(root)
+            listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertNotIn("R9=", listed.stdout)
+            self.assertIn("R11=1", listed.stdout)
+
+            data["source"] = []
+            manifest.write_text(json.dumps(data, indent=2) + "\n")
+            listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+            self.assertIn("R9=1", listed.stdout)
+            self.assertIn("R11=1", listed.stdout)
+
+    def test_against_splits_inherited_from_introduced_debt(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            self.initialize_baseline(root)
+            baseline = root / "scripts/lint_demo_presentation_baseline.json"
+            data = json.loads(baseline.read_text())
+            data["IRModifierDemo"]["R4"] = 8
+            baseline.write_text(json.dumps(data, indent=2) + "\n")
+            base = self.commit(root, "red base")
+
+            inherited = self.run_lint(root, "--against", base)
+            self.assertEqual(inherited.returncode, 0, inherited.stdout + inherited.stderr)
+            self.assertIn("inherited:", inherited.stdout)
+
+            source = root / "creations/demos/modifier_demo/main.cpp"
+            source.write_text(
+                source.read_text()
+                + "IRInput::checkKeyMouseButton(IRInput::kKeyButtonX, IRInput::PRESSED);\n"
+            )
+            introduced = self.run_lint(root, "--against", base)
+            self.assertEqual(introduced.returncode, 1)
+            self.assertIn("introduced:", introduced.stdout)
+
+    def test_against_rejects_a_raise_only_under_tight_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            self.initialize_baseline(root)
+            base = self.commit(root, "base")
+            baseline = root / "scripts/lint_demo_presentation_baseline.json"
+            data = json.loads(baseline.read_text())
+            data["IRModifierDemo"]["R4"] += 1
+            baseline.write_text(json.dumps(data, indent=2) + "\n")
+
+            ordinary = self.run_lint(root, "--against", base)
+            self.assertEqual(ordinary.returncode, 0, ordinary.stdout + ordinary.stderr)
+            tight = self.run_lint(root, "--against", base, tight_base=True)
+            self.assertEqual(tight.returncode, 1, tight.stdout + tight.stderr)
+            allowed = self.run_lint(root, "--against", base, tight_base=True, allow_raise=True)
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+
     def test_creation_filter_lists_only_its_targets(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.fixture(root)
-            listed = self.run_lint(
-                root, "--list", "--creation", "creations/demos/modifier_demo"
-            )
+            listed = self.run_lint(root, "--list", "--creation", "creations/demos/modifier_demo")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertIn("IRModifierDemo", listed.stdout)
 

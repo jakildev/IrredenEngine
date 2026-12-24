@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,12 +33,10 @@ HARNESS_NAMES = (
     "engine-tests",
     "fleet-run",
 )
+HARNESS_NAME = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in HARNESS_NAMES)})\b")
 SOURCE_SUFFIXES = (".cpp", ".hpp", ".h", ".lua")
-POLLED_KEY = re.compile(
-    r"\bcheckKeyMouseButton\s*\(\s*IRInput::kKeyButton[A-Za-z0-9_]*\s*,"
-    r"\s*IRInput::PRESSED\s*\)"
-)
-UNNAMED_COMMAND = re.compile(r"\bIRCommand::createCommand\s*\(")
+POLLED_KEY = re.compile(r"\b(?:IRInput::)?checkKeyMouseButton\s*\(")
+COMMAND = re.compile(r"\bIRCommand::createCommand\s*\(")
 
 
 class LintError(Exception):
@@ -87,6 +86,23 @@ def current_texts(root: Path) -> dict[str, str]:
     return texts
 
 
+def ref_texts(root: Path, ref: str) -> dict[str, str]:
+    files = ratchet_against.ref_files(root, ref)
+    selected = set(manifest_paths(set(files)))
+    for manifest in selected.copy():
+        prefix = str(Path(manifest).parent) + "/"
+        selected.update(
+            path
+            for path in files
+            if path.startswith(prefix) and path.endswith(SOURCE_SUFFIXES) and "/test/" not in path
+        )
+    blobs = ratchet_against.read_blobs(root, (files[path] for path in selected))
+    texts = {path: ratchet_against.decode(blobs[files[path]]) for path in selected}
+    for path in files:
+        texts.setdefault(path, "")
+    return texts
+
+
 def effective(target: dict, manifest: dict, key: str, default):
     return target[key] if key in target else manifest.get(key, default)
 
@@ -100,8 +116,87 @@ def source_text(manifest_path: str, texts: dict[str, str]) -> str:
     )
 
 
+def mask_comments_and_literals(text: str) -> str:
+    masked = list(text)
+    index = 0
+    while index < len(text):
+        if text.startswith("//", index):
+            end = text.find("\n", index + 2)
+            end = len(text) if end < 0 else end
+        elif text.startswith("/*", index):
+            found = text.find("*/", index + 2)
+            end = len(text) if found < 0 else found + 2
+        elif text.startswith('R"', index):
+            delimiter_end = text.find("(", index + 2)
+            if delimiter_end < 0:
+                end = len(text)
+            else:
+                delimiter = text[index + 2 : delimiter_end]
+                found = text.find(")" + delimiter + '"', delimiter_end + 1)
+                end = len(text) if found < 0 else found + len(delimiter) + 2
+        elif text[index] in ('"', "'"):
+            quote = text[index]
+            end = index + 1
+            while end < len(text):
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                end += 1
+                if text[end - 1] == quote:
+                    break
+        else:
+            index += 1
+            continue
+        for position in range(index, end):
+            if masked[position] != "\n":
+                masked[position] = " "
+        index = end
+    return "".join(masked)
+
+
+def call_arguments(text: str, opening: int) -> list[str] | None:
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = [")"]
+    argument_start = opening + 1
+    arguments: list[str] = []
+    for index in range(opening + 1, len(text)):
+        character = text[index]
+        if character in pairs:
+            stack.append(pairs[character])
+        elif character in pairs.values():
+            if not stack or character != stack[-1]:
+                return None
+            stack.pop()
+            if not stack:
+                final = text[argument_start:index].strip()
+                if final or arguments:
+                    arguments.append(final)
+                return arguments
+        elif character == "," and len(stack) == 1:
+            arguments.append(text[argument_start:index].strip())
+            argument_start = index + 1
+    return None
+
+
 def r4_count(text: str) -> int:
-    return len(UNNAMED_COMMAND.findall(text)) + len(POLLED_KEY.findall(text))
+    masked = mask_comments_and_literals(text)
+    unnamed_commands = 0
+    for match in COMMAND.finditer(masked):
+        arguments = call_arguments(masked, match.end() - 1)
+        if arguments is not None and len(arguments) < 7:
+            unnamed_commands += 1
+    polled_keys = 0
+    for match in POLLED_KEY.finditer(masked):
+        arguments = call_arguments(masked, match.end() - 1)
+        key_expression = arguments[0] if arguments else ""
+        if (
+            arguments is not None
+            and len(arguments) >= 2
+            and "PRESSED" in arguments[1]
+            and ("kKeyButton" in key_expression or re.search(r"(?:^|[.>])key_?$", key_expression))
+        ):
+            polled_keys += 1
+    return unnamed_commands + polled_keys
 
 
 def source_count(sources: object, tracked: set[str]) -> int:
@@ -144,7 +239,7 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 if not (
                     isinstance(description, str)
                     and 80 <= len(description) <= 400
-                    and any(harness in description for harness in HARNESS_NAMES)
+                    and HARNESS_NAME.search(description)
                 ):
                     hard_failures.append(
                         f"{name}: R12 description must be 80-400 characters and name its harness"
@@ -156,9 +251,7 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 if rule in UNEVALUATED:
                     row[rule] = 1
                 elif rule == "R2":
-                    valid_length = (
-                        isinstance(description, str) and 80 <= len(description) <= 400
-                    )
+                    valid_length = isinstance(description, str) and 80 <= len(description) <= 400
                     row[rule] = int(not valid_length)
                 elif rule == "R4":
                     row[rule] = static_r4
@@ -195,9 +288,7 @@ def load_baseline(root: Path) -> tuple[dict[str, dict[str, int]], bool]:
     return parse_baseline(path.read_text()), True
 
 
-def failures(
-    counts: dict[str, dict[str, int]], baseline: dict[str, dict[str, int]]
-) -> list[str]:
+def failures(counts: dict[str, dict[str, int]], baseline: dict[str, dict[str, int]]) -> list[str]:
     result = []
     for target, row in sorted(counts.items()):
         for rule, count in sorted(row.items()):
@@ -228,18 +319,55 @@ def report_against(
     hard: list[str],
     baseline: dict[str, dict[str, int]],
 ) -> int:
+    base_counts, base_hard, _ = scan(ref_texts(root, ref))
     baseline_text = ratchet_against.ref_text(root, ref, f"scripts/{BASELINE_NAME}")
+    base = parse_baseline(baseline_text) if baseline_text is not None else {}
     raised: list[str] = []
     if baseline_text is not None:
-        base = parse_baseline(baseline_text)
         for target, row in sorted(baseline.items()):
             for rule, count in sorted(row.items()):
                 before = base.get(target, {}).get(rule, 0)
                 if count > before:
                     raised.append(f"baseline raises {target}/{rule}: {before} -> {count}")
-    for line in raised:
-        print(line)
-    return 1 if report_flat(counts, hard, baseline) or raised else 0
+    tight = (
+        os.environ.get("RATCHET_TIGHT_BASE") == "1"
+        and os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") != "1"
+    )
+    introduced: list[str] = []
+    inherited: list[str] = []
+    for target, row in sorted(counts.items()):
+        for rule, count in sorted(row.items()):
+            head_budget = baseline.get(target, {}).get(rule, 0)
+            before = None
+            if target in base_counts:
+                before = (
+                    base_counts[target].get(rule, 0),
+                    base.get(target, {}).get(rule, 0),
+                )
+            effective = ratchet_against.effective_budget(head_budget, before)
+            excess = count - effective
+            if excess <= 0:
+                continue
+            prior = max(before[0] - before[1], 0) if before else 0
+            line = f"{target}: {rule}={count}, budget={head_budget}"
+            (introduced if excess > prior else inherited).append(line)
+    base_hard_set = set(base_hard)
+    for line in hard:
+        (inherited if line in base_hard_set else introduced).append(line)
+    if raised:
+        print("baseline raises:")
+        for line in raised:
+            print(line)
+    if introduced or inherited:
+        print("introduced:")
+        for line in introduced:
+            print(line)
+        print("inherited:")
+        for line in inherited:
+            print(line)
+    else:
+        print(f"demo presentation: {len(counts)} target(s) within rule budgets")
+    return 1 if introduced or (tight and raised) else 0
 
 
 def update_baseline(
@@ -255,11 +383,7 @@ def update_baseline(
             for line in raised:
                 print(f"  {line}", file=sys.stderr)
             return 1
-    lowered = {
-        target: row
-        for target, row in sorted(counts.items())
-        if row
-    }
+    lowered = {target: row for target, row in sorted(counts.items()) if row}
     (root / "scripts" / BASELINE_NAME).write_text(json.dumps(lowered, indent=2) + "\n")
     print(f"baseline updated: {len(lowered)} target(s) retain presentation debt")
     return 0

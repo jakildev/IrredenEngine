@@ -56,8 +56,9 @@ class CMakeOwnerRaise(unittest.TestCase):
             calls.append(argv)
             return type("Result", (), {"returncode": 0})()
 
-        with mock.patch.object(cmake_against.subprocess, "run", side_effect=run), mock.patch.dict(
-            os.environ, {"RATCHET_ALLOW_BASELINE_RAISE": "1"}
+        with (
+            mock.patch.object(cmake_against.subprocess, "run", side_effect=run),
+            mock.patch.dict(os.environ, {"RATCHET_ALLOW_BASELINE_RAISE": "1"}),
         ):
             self.assertEqual(cmake_against.main(["--against", "origin/master"]), 0)
         self.assertEqual(len(calls), len(cmake_against.CHECKS))
@@ -74,6 +75,11 @@ class EditFixture(unittest.TestCase):
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "Ratchet Test")
         self.write(self.BASELINE, '{"docs/a.md": 4}\n')
+        self.write(
+            "scripts/ratchet_registry.py",
+            'RATCHETS = (Ratchet("scripts/lint_instruction_size_baseline.json"), '
+            'Ratchet("engine/render/src/shaders/parity_allowlist.json"))\nLEFT_OUT = {}\n',
+        )
         self.write("source.txt", "base\n")
         self.commit("base")
         self.git("tag", "base")
@@ -137,6 +143,22 @@ class EditFixture(unittest.TestCase):
         verdict = self.grade()
         self.assertFalse(verdict.ok)
         self.assertIn("ordinary PR", verdict.reason)
+
+    def test_newly_registered_baseline_is_not_an_edit_to_master_policy(self):
+        new_baseline = "scripts/lint_new_rule_baseline.json"
+        self.write(new_baseline, '{"source.txt": 1}\n')
+        registry = self.root / "scripts/ratchet_registry.py"
+        registry.write_text(
+            registry.read_text().replace(
+                ")\nLEFT_OUT",
+                ', Ratchet("scripts/lint_new_rule_baseline.json"))\nLEFT_OUT',
+            )
+        )
+        self.write("source.txt", "changed\n")
+        self.commit("register new ratchet")
+        verdict = self.grade()
+        self.assertTrue(verdict.ok)
+        self.assertEqual(verdict.reason, "no registered ratchet baseline edited")
 
     def test_head_that_merged_a_tightened_master_is_clean(self):
         self.git("branch", "-M", "master")

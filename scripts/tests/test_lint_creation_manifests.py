@@ -363,13 +363,17 @@ class CreationManifestLintTest(unittest.TestCase):
             manifest = root / "creations/demos/valid/creation.json"
             for fixture in sorted((CORPUS / "invalid").glob("*.json")):
                 with self.subTest(fixture=fixture.name):
-                    manifest.write_text(fixture.read_text())
+                    data = json.loads(fixture.read_text())
+                    data["tier"] = "showcase"
+                    manifest.write_text(json.dumps(data))
                     result = self.run_lint(root)
                     self.assertNotEqual(result.returncode, 0)
                     expected_key = fixture.stem.split("__", maxsplit=1)[0]
                     self.assertIn(expected_key, result.stderr)
 
-            manifest.write_text((CORPUS / "accepted_target_names.json").read_text())
+            data = json.loads((CORPUS / "accepted_target_names.json").read_text())
+            data["tier"] = "showcase"
+            manifest.write_text(json.dumps(data))
             self.assertEqual(self.run_lint(root).returncode, 0)
 
     def test_tracked_paths_use_their_own_bases(self) -> None:
@@ -408,9 +412,7 @@ class CreationManifestLintTest(unittest.TestCase):
             manifest.write_text(json.dumps(data))
             self.assertEqual(self.run_lint(root).returncode, 0)
 
-            data["targets"][0]["source"] = [
-                {"path": TRACKED_DOC, "note": "Target design"}
-            ]
+            data["targets"][0]["source"] = [{"path": TRACKED_DOC, "note": "Target design"}]
             manifest.write_text(json.dumps(data))
             self.assertEqual(self.run_lint(root).returncode, 0)
 

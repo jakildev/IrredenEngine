@@ -12,7 +12,7 @@
     {
       "name": "IRDetachedProbe",
       "display": "Detached probe",
-      "description": "Verifies detached and revoxelized totems retain their grid-relative placement; the render-verify harness checks the reference frame.",
+      "description": "Verifies detached and revoxelized totems retain their orientation and grid-relative placement; fleet-run executes the probe assertions.",
       "presets": [
         {
           "name": "Interactive",

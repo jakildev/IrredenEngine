@@ -12,7 +12,7 @@
     {
       "name": "IRAnalyticOracle",
       "display": "Analytic oracle",
-      "description": "Verifies the analytic shadow oracle and its structural metrics; the light-verify harness compares the expected lighting result.",
+      "description": "Verifies the analytic shadow oracle forms one dominant connected shadow region; render-verify evaluates its structural metrics.",
       "presets": [
         {
           "name": "Interactive",

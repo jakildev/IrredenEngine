@@ -85,7 +85,7 @@
     {
       "name": "IRLightingDebugOverlays",
       "display": "Lighting: debug overlays",
-      "description": "Verifies diagnostic lighting overlays expose the expected intermediate buffers; the light-verify harness checks their images.",
+      "description": "Verifies diagnostic lighting overlays expose the expected intermediate buffers; fleet-run captures each overlay for inspection.",
       "presets": [
         {
           "name": "Interactive",
@@ -158,7 +158,7 @@
     {
       "name": "IRLightingSunShading",
       "display": "Lighting: sun shading",
-      "description": "Verifies sun shading across the voxel and shape reference scene; the light-verify harness checks the controlled result.",
+      "description": "Verifies sun shading across the voxel and shape reference scene; fleet-run captures the controlled result for inspection.",
       "presets": [
         {
           "name": "Interactive",
@@ -195,7 +195,7 @@
     {
       "name": "IRLightingSdfBlocker",
       "display": "Lighting: SDF blocker",
-      "description": "Verifies an SDF blocker contributes the expected sun shadow to the reference scene; the light-verify harness compares the image.",
+      "description": "Verifies an SDF blocker contributes the expected sun shadow to the reference scene; render-verify compares the captured image.",
       "presets": [
         {
           "name": "Interactive",
@@ -250,7 +250,7 @@
     {
       "name": "IRLightingPerCanvasScope",
       "display": "Lighting: per-canvas scope",
-      "description": "Verifies lighting remains independently scoped to each render canvas; the light-verify harness checks both canvas results.",
+      "description": "Verifies lighting remains independently scoped to each render canvas; fleet-run captures both canvas results for inspection.",
       "presets": [
         {
           "name": "Interactive",
