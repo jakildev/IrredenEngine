@@ -1037,9 +1037,10 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
 
     `history_root` holds one directory per capture, `<slug>/<commit>/`, as the
     PR-path reader materializes it. A capture qualifies when it is on the
-    head's slug, ran the head's matrix and frame count, has a `ref_ms` inside
-    the calibration band of the head's, finished before the head started but
-    no more than CLASS_MATCH_MAX_AGE_DAYS before it, and measured every cell.
+    head's slug, ran the head's matrix and primary frame count, has compatible
+    supplemental frame counts when both manifests publish them, has a `ref_ms`
+    inside the calibration band of the head's, finished before the head started
+    but no more than CLASS_MATCH_MAX_AGE_DAYS before it, and measured every cell.
     The most recent qualifier by `finished_at` wins; directory names are commit
     SHAs and carry no order.
     """
@@ -1065,6 +1066,11 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
             capture.rejected = "different host slug"
         elif (manifest.get("matrix"), manifest.get("frames")) != head_params:
             capture.rejected = "different matrix or frame count"
+        elif (manifest.get("supplemental_frames") is not None
+              and head_manifest.get("supplemental_frames") is not None
+              and manifest["supplemental_frames"]
+              != head_manifest["supplemental_frames"]):
+            capture.rejected = "different supplemental frame count"
         elif not in_calibration_band(head_ref_ms, capture.ref_ms):
             capture.rejected = "outside the calibration band"
         elif capture.finished_at is None or oldest is None:
@@ -1579,7 +1585,13 @@ def render_markdown(
         if base_only:
             out.append(f"only in baseline: {', '.join(f'`{c}`' for c in base_only)}")
         if head_only:
-            out.append(f"only in head: {', '.join(f'`{c}`' for c in head_only)}")
+            out.append("only in head:")
+            for cell_id in head_only:
+                frame = head[cell_id].frame
+                out.append(
+                    f"- `{cell_id}` — frame avg {frame.avg:.3f} ms, "
+                    f"p99 {frame.p99:.3f} ms"
+                )
         out.append("")
 
     return "\n".join(out).rstrip() + "\n"

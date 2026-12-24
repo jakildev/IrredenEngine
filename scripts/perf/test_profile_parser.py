@@ -103,6 +103,17 @@ class GpuReportParserTest(unittest.TestCase):
         self.assertIn("incompatible count units", report)
         self.assertNotIn("-200.0pp", report)
 
+    def test_head_only_cells_include_frame_readings(self):
+        added = CellReport("target=IRLuaPerfGridEval,grid=16")
+        added.frame.avg = 12.5
+        added.frame.p99 = 14.75
+        report = render_markdown(
+            Path("before"), Path("after"), {}, {added.cell_id: added},
+            5, 5, False, False
+        )
+        self.assertIn("only in head:", report)
+        self.assertIn("frame avg 12.500 ms, p99 14.750 ms", report)
+
     def test_axis_work_is_separate_from_unique_survivors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profile.txt"

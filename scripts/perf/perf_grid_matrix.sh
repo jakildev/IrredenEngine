@@ -9,6 +9,7 @@
 #   scripts/perf/perf_grid_matrix.sh                     # default 12-cell matrix, IRPerfGrid
 #   scripts/perf/perf_grid_matrix.sh --target IRLuaPerfGrid
 #   scripts/perf/perf_grid_matrix.sh --target both       # IRPerfGrid + IRLuaPerfGrid (parity run)
+#   scripts/perf/perf_grid_matrix.sh --eval-comparison   # grid-16 three-way + grid-64 EVAL
 #   scripts/perf/perf_grid_matrix.sh --label baseline    # output dir suffix
 #   scripts/perf/perf_grid_matrix.sh --frames 600        # frames per cell (default 300)
 #   scripts/perf/perf_grid_matrix.sh --full              # extended matrix (30 cells)
@@ -67,19 +68,24 @@ hw_concurrency() {
 ENGINE_ROOT="$(detect_engine_root)"
 TARGET="IRPerfGrid"
 TARGET_BOTH=false
+TARGET_EXPLICIT=false
 LABEL=""
 FRAMES=300
+EVAL_GRID_64_FRAMES=""
 GRID_SIZE=""
 TIMEOUT=90
 MATRIX="default"
+MATRIX_EXPLICIT=false
 PRESETS_DIR=""
 THREADING_BASELINE=false
+EVAL_COMPARISON=false
 CELL_REF_EXE="${IR_PERF_CELL_REF_EXE:-}"
 EXTRA_DEMO_ARGS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --target)
+            TARGET_EXPLICIT=true
             if [[ "$2" == "both" ]]; then
                 TARGET_BOTH=true
             else
@@ -88,13 +94,15 @@ while [[ $# -gt 0 ]]; do
             shift 2 ;;
         --label) LABEL="$2"; shift 2 ;;
         --frames) FRAMES="$2"; shift 2 ;;
+        --eval-grid-64-frames) EVAL_GRID_64_FRAMES="$2"; shift 2 ;;
         --grid-size) GRID_SIZE="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
-        --full) MATRIX="full"; shift ;;
-        --quick) MATRIX="quick"; shift ;;
-        --default) MATRIX="default"; shift ;;
+        --full) MATRIX="full"; MATRIX_EXPLICIT=true; shift ;;
+        --quick) MATRIX="quick"; MATRIX_EXPLICIT=true; shift ;;
+        --default) MATRIX="default"; MATRIX_EXPLICIT=true; shift ;;
         --presets) PRESETS_DIR="$2"; shift 2 ;;
         --threading-baseline) THREADING_BASELINE=true; shift ;;
+        --eval-comparison) EVAL_COMPARISON=true; shift ;;
         --demo-arg)
             if [[ $# -lt 2 ]]; then
                 echo "perf_grid_matrix.sh: --demo-arg needs a value" >&2
@@ -117,13 +125,29 @@ if [[ ${#EXTRA_DEMO_ARGS[@]} -gt 0 ]] && { $THREADING_BASELINE || [[ -n "$PRESET
     exit 2
 fi
 
+if $EVAL_COMPARISON && { $TARGET_EXPLICIT || $MATRIX_EXPLICIT || $THREADING_BASELINE || [[ -n "$PRESETS_DIR" ]] || [[ -n "$GRID_SIZE" ]] || [[ ${#EXTRA_DEMO_ARGS[@]} -gt 0 ]]; }; then
+    echo "perf_grid_matrix.sh: --eval-comparison cannot be combined with other cell-selection options" >&2
+    exit 2
+fi
+
+if [[ -n "$EVAL_GRID_64_FRAMES" ]] && ! $EVAL_COMPARISON; then
+    echo "perf_grid_matrix.sh: --eval-grid-64-frames requires --eval-comparison" >&2
+    exit 2
+fi
+
+if $EVAL_COMPARISON && [[ -z "$EVAL_GRID_64_FRAMES" ]]; then
+    EVAL_GRID_64_FRAMES="$FRAMES"
+fi
+
 if $TARGET_BOTH; then
     TARGETS=("IRPerfGrid" "IRLuaPerfGrid")
 else
     TARGETS=("$TARGET")
 fi
 
-if $THREADING_BASELINE; then
+if $EVAL_COMPARISON; then
+    CELL_COUNT=4
+elif $THREADING_BASELINE; then
     # 9-cell baseline: 3 grid sizes × 3 worker_thread values.
     # worker_threads reaches the exe as the engine-common --worker-threads, so
     # each cell runs at a genuinely different executor count: 0 = inline-serial
@@ -165,7 +189,11 @@ else
     CELL_COUNT=$(( ${#ZOOMS[@]} * ${#SUB_MODES[@]} * ${#SUB_BASES[@]} * ${#TARGETS[@]} ))
 fi
 
-TARGET_LABEL="$($TARGET_BOTH && echo "both" || echo "$TARGET")"
+if $EVAL_COMPARISON; then
+    TARGET_LABEL="eval-comparison"
+else
+    TARGET_LABEL="$($TARGET_BOTH && echo "both" || echo "$TARGET")"
+fi
 
 SHA="$(git -C "$ENGINE_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 DIRTY=""
@@ -179,7 +207,9 @@ fi
 OUT_DIR="$ENGINE_ROOT/save_files/perf/$RUN_NAME"
 mkdir -p "$OUT_DIR"
 
-if $THREADING_BASELINE; then
+if $EVAL_COMPARISON; then
+    echo "perf_grid_matrix: target=$TARGET_LABEL cells=$CELL_COUNT frames=$FRAMES/$EVAL_GRID_64_FRAMES out=$OUT_DIR"
+elif $THREADING_BASELINE; then
     echo "perf_grid_matrix: target=$TARGET_LABEL threading-baseline cells=$CELL_COUNT frames=$FRAMES hw=$HW_N out=$OUT_DIR"
 elif [[ -n "$PRESETS_DIR" ]]; then
     echo "perf_grid_matrix: target=$TARGET_LABEL presets=$PRESETS_DIR cells=$CELL_COUNT frames=$FRAMES out=$OUT_DIR"
@@ -206,13 +236,21 @@ find_latest_report() {
 MANIFEST="$OUT_DIR/manifest.json"
 DEMO_ARGS_JSON="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
     ${EXTRA_DEMO_ARGS[@]+"${EXTRA_DEMO_ARGS[@]}"} | tr -d '\r')"
-_MATRIX_KEY="$($THREADING_BASELINE && echo "threading_baseline" || echo "$MATRIX")"
+if $EVAL_COMPARISON; then
+    _MATRIX_KEY="eval_comparison"
+else
+    _MATRIX_KEY="$($THREADING_BASELINE && echo "threading_baseline" || echo "$MATRIX")"
+fi
 FAILED_CELLS=0
 {
     echo "{"
     echo "  \"target\": \"$TARGET_LABEL\","
     echo "  \"matrix\": \"$_MATRIX_KEY\","
-    echo "  \"frames\": $FRAMES,"
+    if $EVAL_COMPARISON; then
+        echo "  \"frames\": {\"grid_16\": $FRAMES, \"grid_64\": $EVAL_GRID_64_FRAMES},"
+    else
+        echo "  \"frames\": $FRAMES,"
+    fi
     echo "  \"demo_args\": $DEMO_ARGS_JSON,"
     echo "  \"git_sha\": \"$SHA\","
     echo "  \"git_dirty\": $([[ -n "$DIRTY" ]] && echo true || echo false),"
@@ -316,7 +354,22 @@ EOF
 FIRST=1
 INDEX=0
 
-if $THREADING_BASELINE; then
+if $EVAL_COMPARISON; then
+    for RUN_TARGET in IRPerfGrid IRLuaPerfGrid IRLuaPerfGridEval; do
+        INDEX=$((INDEX + 1))
+        CELL_ID="target=${RUN_TARGET},zoom=1,sub_mode=full,sub_base=1,grid=16"
+        run_cell "$RUN_TARGET" "$CELL_ID" \
+            '"zoom": 1, "sub_mode": "full", "sub_base": 1, "grid": 16, "frames": '"$FRAMES" \
+            --auto-profile "$FRAMES" --zoom 1 --subdivision-mode full \
+            --base-subdivisions 1 --grid-size 16
+    done
+    INDEX=$((INDEX + 1))
+    CELL_ID="target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1"
+    run_cell IRLuaPerfGridEval "$CELL_ID" \
+        '"zoom": 1, "sub_mode": "full", "sub_base": 1, "grid": 64, "frames": '"$EVAL_GRID_64_FRAMES" \
+        --auto-profile "$EVAL_GRID_64_FRAMES" --zoom 1 --subdivision-mode full \
+        --base-subdivisions 1 --grid-size 64
+elif $THREADING_BASELINE; then
     for RUN_TARGET in "${TARGETS[@]}"; do
         for TG_SIZE in "${THREADING_GRID_SIZES[@]}"; do
             for TW in "${THREADING_WORKER_THREADS[@]}"; do
@@ -388,6 +441,8 @@ fi
 echo "perf_grid_matrix: done, output in $OUT_DIR"
 echo "  next: scripts/perf/perf_summary.py $OUT_DIR"
 echo "  diff: scripts/perf/compare_perf_runs.py <baseline> $OUT_DIR"
-if $TARGET_BOTH; then
+if $EVAL_COMPARISON; then
+    echo "  parity: scripts/perf/lua_cpp_parity.py $OUT_DIR --eval IRLuaPerfGridEval"
+elif $TARGET_BOTH; then
     echo "  parity: scripts/perf/lua_cpp_parity.py $OUT_DIR"
 fi
