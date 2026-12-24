@@ -19,6 +19,8 @@ RUNTIMES = ("claude", "codex")
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
 CODEX_MODELS = {"fable": "gpt-6-astra", "opus": "gpt-5.6-sol", "sonnet": "gpt-5.6-terra"}
 BATCH_ROLES = ("epic-steward", "design-answerer", "feedback-review", "platform-catchup")
+CLAUDE_ONLY_BATCH_ROLES = ("platform-catchup",)
+CODEX_BATCH_ROLES = tuple(role for role in BATCH_ROLES if role not in CLAUDE_ONLY_BATCH_ROLES)
 ROLE_CLASSES = {"sonnet-reviewer": "sonnet", "opus-reviewer": "opus", "smoke-worker": "sonnet"}
 # A review's class follows the PR, not the lane. The scout stamps each
 # first-pass candidate with `review_class` from its changed paths (a core-area
@@ -308,6 +310,10 @@ def route_role(role, cls, model, effort, claude_gate, env, codex_gate="open"):
     available = sorted({x.strip() for x in env.get("FLEET_RUNTIMES", "claude").split(",")})
     if not available or any(x not in RUNTIMES for x in available):
         raise ValueError("FLEET_RUNTIMES must contain claude and/or codex")
+    if role in CLAUDE_ONLY_BATCH_ROLES:
+        if "claude" not in available:
+            raise ValueError("required runtime claude unavailable on this host")
+        return resolve_assignment("claude", role, cls, model, effort, env)
     policy = env.get("FLEET_WORKER_RUNTIME", "balanced")
     if policy in RUNTIMES:
         runtime = policy

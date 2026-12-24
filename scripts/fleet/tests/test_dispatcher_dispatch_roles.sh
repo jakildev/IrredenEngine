@@ -49,7 +49,7 @@ export FLEET_DISPATCH_MIN_GAP_SECONDS=0
 export FLEET_MODEL_PROBE=0
 export BOOT_FANOUT_WINDOW_SECONDS=0
 mkdir -p "$FLEET_STATE_DIR/projections" "$FLEET_STATE_DIR/dispatch" \
-         "$FLEET_STATE_DIR/triggers" "$FLEET_RESERVATIONS_DIR"
+         "$FLEET_STATE_DIR/triggers" "$FLEET_STATE_DIR/usage" "$FLEET_RESERVATIONS_DIR"
 # The knobs under test are read from the conf; make sure the pane's own
 # environment cannot pre-empt them.
 unset FLEET_DISPATCH_ROLES FLEET_WORKER_HOST_PINNED_ONLY FLEET_SMOKE_WORKER FLEET_EPIC_STEWARD
@@ -201,14 +201,31 @@ fi
 out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
 assert_absent "$out" "dispatching platform-catchup" "a second tick launches no duplicate"
 
-echo "T3c: platform-catchup routes on a mixed-runtime host"
+echo "T3c: platform-catchup stays on Claude on a mixed-runtime host"
 rm -f "$FLEET_STATE_DIR/dispatch/"*
 printf 'FLEET_DISPATCH_ROLES="platform-catchup"\nFLEET_RUNTIMES="claude,codex"\n' > "$FLEET_CONF"
 : > "$FLEET_STATE_DIR/triggers/platform-catchup"
 out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
 assert_absent "$out" "route-failed" "the target-less role is recognized by mixed-runtime routing"
-assert_contains "$out" "dispatching platform-catchup -> %1 [class=opus effort=high]" \
-    "mixed-runtime routing launches catch-up"
+assert_contains "$out" "dispatching platform-catchup -> %1 [class=opus effort=high] runtime=claude" \
+    "mixed-runtime routing keeps catch-up on Claude"
+
+echo "T3d: a closed Claude gate holds platform-catchup instead of falling over to Codex"
+rm -f "$FLEET_STATE_DIR/dispatch/"*
+: > "$FLEET_STATE_DIR/triggers/platform-catchup"
+now=$(date +%s)
+reset=$(python3 -c "import datetime,time; print(datetime.datetime.fromtimestamp(time.time()+3600,tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+printf '{"rateLimitType":"five_hour","utilization":0.99,"resetsAt":"%s","observed_at":%s}\n' \
+    "$reset" "$now" > "$FLEET_STATE_DIR/usage/five_hour.json"
+out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
+assert_contains "$out" "claude-quota-closed" "the closed Claude gate is reported"
+assert_absent "$out" "dispatching platform-catchup" "catch-up never falls over to Codex"
+if [[ -f "$FLEET_STATE_DIR/triggers/platform-catchup" ]]; then
+    ok "closed Claude gate keeps the catch-up trigger"
+else
+    bad "closed Claude gate keeps the catch-up trigger"
+fi
+rm -f "$FLEET_STATE_DIR/usage/five_hour.json"
 
 # ======================================================================
 echo "T4: FLEET_WORKER_HOST_PINNED_ONLY narrows the worker election to this host's pins"
