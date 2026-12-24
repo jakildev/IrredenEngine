@@ -83,6 +83,26 @@ narrower classes are the ways to keep one for a human click.
    edit lands on a push, and the merge box shows only the later one. A
    cancelled run with nothing green after it still refuses, and so does a
    failure whatever ran after it.
+
+   One pending status is settled instead of refused: `all-checks`, whose
+   writer waits for the same runners as the checks it sums up, so it can stay
+   `pending` long after they finished. When it is the only entry short of
+   green and gates 5 to 9 have passed, the lane computes the verdict itself
+   (`computed_all_checks`), as the last step before the merge. The rule is
+   `fleet_checks_aggregate.verdict`, the one that writes the status, over the
+   head's statuses, check runs and workflow runs read at that moment. The
+   always-run set comes from master's workflow files, read through the API
+   with the commit they belong to, once a run: never from a pull request's
+   tree, never from a local checkout, which may lag. A computed `success`
+   merges, and the log and `--dry-run` say the verdict was computed, from
+   which master commit, and what the stale status said since when. Everything
+   else refuses: a computed `failure` or `pending`, with the module's own
+   description; an API error; a listing still full at its page limit; a
+   missing, truncated or undecodable workflow file; an empty workflow listing
+   or always-run set; a posted status that turned red or vanished; and a head
+   that moved during the reads, which makes no merge call and so counts as no
+   merge refusal. An `all-checks` status in any other state, and every other
+   status, is judged as above.
 5. A current green `baseline-edits` answer whose base, owner label and master
    rule blobs all match.
 6. The path class is enabled (above). A `ratchet` head is also re-read against
@@ -148,6 +168,10 @@ read, approval provenance, a red master) arms nothing further; the scout's
 stalled-projection re-arm (30 minutes by default) retries it. Under a
 narrower class the scout adds no row, because the class is decided on changed
 paths: the lane then runs only on the ticks other merger work arms.
+
+A head whose last check finishes under a stale pending `all-checks` status
+wakes nothing either: the scout's row for it does not change at that moment.
+It merges on the next tick other merger work arms, or on the stalled re-arm.
 
 ## Merge and audit
 

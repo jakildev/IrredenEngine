@@ -4,10 +4,19 @@
 the shapes the executor issues (paged candidate list, PR view, paginated files,
 label events, comments, the red-master tracker list, the expected-head squash
 merge and its asynchronous form for a stack member, label and comment writes,
-the merged-revert search) and exits 2 on anything else. The conf, the
-kill switch, the ledger and the lock all live under a temp HOME.
+the merged-revert search, a head's paged status, check-run and workflow-run
+listings, and the one workflow-files query) and exits 2 on anything else. The
+conf, the kill switch, the ledger and the lock all live under a temp HOME.
+
+`run_tool` spawns the executor and one stub per request; `run_in_process` runs
+the same `main` and the same stub source inside the suite, for the cases that
+grade a decision rather than the program.
 """
 
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import stat
@@ -16,6 +25,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBJECT = ROOT / "fleet-automerge"
@@ -23,8 +33,15 @@ if not SUBJECT.is_file():
     print("SKIP: fleet-automerge subject absent", file=sys.stderr)
     sys.exit(3)
 sys.path.insert(0, str(ROOT))
+import fleet_checks_aggregate as agg  # noqa: E402
+import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
+
+_loader = importlib.machinery.SourceFileLoader("fleet_automerge", str(SUBJECT))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+lane = importlib.util.module_from_spec(_spec)
+_loader.exec_module(lane)
 
 SLUG = "jakildev/IrredenEngine"
 NOW = "2026-10-20T12:00:00Z"
@@ -76,6 +93,57 @@ def opt(argv, name):
     if name in argv:
         return argv[argv.index(name) + 1]
     return None
+
+WORKFLOW_QUERY = """query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { ref(qualifiedName: "refs/heads/master") {
+    target { oid ... on Commit { file(path: ".github/workflows") {
+      object { ... on Tree { entries { name object { ... on Blob { text isTruncated } } } } }
+    } } } } } }"""
+
+def listing(state, argv):
+    """One page of a head's REST listing: the combined status, its check runs,
+    or its workflow runs. A head answers under `rec["head"]` or, once it has
+    moved, `rec["was"]`."""
+    path, _, query = argv[1].partition("?")
+    parts = path.split("/")[3:]
+    params = dict(kv.split("=", 1) for kv in query.split("&"))
+    page, size = int(params.pop("page", 0)), int(params.pop("per_page", 0))
+    if len(argv) != 2 or page < 1 or size != 100: die("unmodeled listing " + " ".join(argv))
+    if parts[:1] == ["commits"] and parts[2:] == ["status"] and not params:
+        sha, key = parts[1], "statuses"
+    elif (parts[:1] == ["commits"] and parts[2:] == ["check-runs"]
+          and params == {"filter": "latest"}):
+        sha, key = parts[1], "check_runs"
+    elif parts == ["actions", "runs"] and set(params) == {"head_sha"}:
+        sha, key = params["head_sha"], "workflow_runs"
+    else:
+        die("unmodeled listing " + argv[1])
+    if state.get("fail_read") == key: die("gh: Bad Gateway (HTTP 502)", 1)
+    rec = next((r for r in state["pulls"].values() if sha in (r["head"], r.get("was"))),
+               None) or die("no head " + sha, 1)
+    rows = rec.get(key)
+    if rows is None: die("no " + key + " fixture for " + sha)
+    print(json.dumps({key: rows[(page - 1) * size:page * size]}))
+    if rec.get("moves_to") and rec.get("moves_after") == key:
+        rec["was"], rec["head"] = rec["head"], rec.pop("moves_to")
+        save(state)
+
+def workflow_files(state, argv):
+    fields = dict(argv[i + 1].split("=", 1) for i in range(2, len(argv), 2) if argv[i] == "-f")
+    if len(fields) != (len(argv) - 2) / 2 or set(fields) != {"query", "owner", "name"} \
+            or fields["query"].split() != WORKFLOW_QUERY.split() \
+            or fields["owner"] + "/" + fields["name"] != state["repo"]:
+        die("unmodeled query " + " ".join(argv))
+    if state.get("fail_read") == "workflow_files": die("gh: Bad Gateway (HTTP 502)", 1)
+    if "graphql_answer" in state:
+        answer = state["graphql_answer"]
+        print(json.dumps(answer))
+        # gh prints a GraphQL error's body and still exits 1.
+        if isinstance(answer, dict) and answer.get("errors"):
+            die("gh: " + answer["errors"][0]["message"], 1)
+        return
+    print(json.dumps({"data": {"repository": {"ref": {"target": {
+        "oid": "5" * 40, "file": {"object": {"entries": state["workflow_files"]}}}}}}}))
 
 def view_obj(rec, number):
     return {"number": number, "title": rec["title"], "body": rec.get("body", ""),
@@ -226,6 +294,10 @@ def main():
             "message": "queued", "uuid": "uuid-" + num, "merge_method": "squash",
             "merge_action": "direct_merge", "expected_head_sha": rec["head"]}}))
         return
+    if argv[:2] == ["api", "graphql"]:
+        workflow_files(state, argv); return
+    if argv[:1] == ["api"] and "per_page=100&page=" in argv[1]:
+        listing(state, argv); return
     if argv[:1] == ["api"]:
         path = argv[1]; jq = opt(argv, "--jq")
         parts = path.split("/")
@@ -304,12 +376,26 @@ def main():
 main()
 '''
 
+GH_STUB_CODE = compile(GH_STUB, "gh-stub", "exec")
+
 NIT_STUB = '''#!/usr/bin/env bash
 printf 'fleet-nit-close-for-pr %s\\n' "$*" >> "$GH_STUB_LOG"
 [[ -f "$NIT_FAIL_FILE" ]] && exit 1
 echo "closed #900 (nit of PR)"
 exit 0
 '''
+
+
+def run_stub(args, **_):
+    """`fleet_github.run`, answered by the stub source in this process."""
+    out, err, rc = io.StringIO(), io.StringIO(), 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+            mock.patch.object(sys, "argv", ["gh", *args]):
+        try:
+            exec(GH_STUB_CODE, {"__name__": "gh_stub"})
+        except SystemExit as exc:
+            rc = exc.code
+    return subprocess.CompletedProcess(args, rc, out.getvalue(), err.getvalue())
 
 
 def eligible_pr(number, head, labels=None, **over):
@@ -386,6 +472,14 @@ class AutomergeCase(unittest.TestCase):
             env.update(env_extra)
         return subprocess.run([sys.executable, str(SUBJECT), *args], capture_output=True,
                               text=True, timeout=120, env=env, check=False)
+
+    def run_in_process(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(fleet_github, "run", run_stub), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = lane.main(list(args))
+        return subprocess.CompletedProcess(args, rc, out.getvalue(), err.getvalue())
 
     def gh_calls(self, prefix):
         return [ln for ln in self.gh_log.read_text(encoding="utf-8").splitlines()
@@ -749,6 +843,279 @@ class Gates(AutomergeCase):
         self.assertEqual(len(self.events("merge-failed")), 1)
         self.assertEqual(self.events("merge"), [])
         self.assertEqual(self.gh_calls("pr edit"), [])
+
+
+PENDING_STATUS = {"__typename": "StatusContext", "context": "all-checks", "state": "PENDING"}
+STALE = {"context": "all-checks", "state": "pending", "updated_at": "2026-10-20T10:15:00Z",
+         "description": "waiting on: fleet-tests, linux-build"}
+BASELINE_ROW = {"context": "baseline-edits", "state": "success", "description": "current"}
+ALWAYS_YML = "name: {}\non:\n  pull_request:\n"
+FILTERED_YML = "name: Filtered\non:\n  pull_request:\n    paths:\n      - 'engine/**'\n"
+
+
+def workflow_file(name, text, truncated=False):
+    return {"name": name, "object": {"text": text, "isTruncated": truncated}}
+
+
+def check_run(id_, name, conclusion="success", status="completed", suite=1):
+    return {"id": id_, "name": name, "status": status, "conclusion": conclusion,
+            "check_suite": {"id": suite}}
+
+
+def workflow_run(id_, stem, conclusion="success", status="completed", suite=1):
+    return {"id": id_, "name": stem.title(), "status": status, "conclusion": conclusion,
+            "check_suite_id": suite, "path": f".github/workflows/{stem}.yml"}
+
+
+class ComputedAllChecks(AutomergeCase):
+    """A pending `all-checks` status is settled by the aggregator's verdict on
+    the head's live checks, and by nothing else."""
+
+    FILES = [workflow_file("all-checks.yml", ALWAYS_YML.format("All Checks")),
+             workflow_file("fixture-lint.yml", ALWAYS_YML.format("Fixture Lint")),
+             workflow_file("fixture-filtered.yml", FILTERED_YML),
+             {"name": "README.md", "object": {"text": None, "isTruncated": False}}]
+    ALWAYS = {".github/workflows/fixture-lint.yml": "Fixture Lint"}
+    CHECKS = [check_run(1, "closes-lint"), check_run(2, "linux-build", suite=2)]
+    RUNS = [workflow_run(10, "fixture-lint"), workflow_run(11, "fixture-filtered", suite=2)]
+    LISTINGS = ("statuses", "check_runs", "workflow_runs", "workflow_files")
+
+    def stale_pr(self, number=10, head=HEAD_A, **over):
+        fields = {"rollup": [dict(PENDING_STATUS)] + GREEN, "statuses": [BASELINE_ROW, STALE],
+                  "check_runs": self.CHECKS, "workflow_runs": self.RUNS, **over}
+        return eligible_pr(number, head, **fields)
+
+    def head(self, files=None, extra=None, **over):
+        self.gh_log.write_text("")
+        self.set_state({"10": self.stale_pr(**over)},
+                       workflow_files=self.FILES if files is None else files, **(extra or {}))
+
+    def reads(self):
+        return [ln for ln in self.gh_calls("api") if "&page=" in ln or "graphql" in ln]
+
+    def refused(self, fragment):
+        """Both modes refuse with `fragment`, and neither writes."""
+        auto = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(auto.returncode, 0, auto.stderr)
+        self.assertIn(fragment, auto.stderr)
+        self.assertIn("merged=0", auto.stderr)
+        self.assert_no_writes()
+        self.assertEqual(self.events(), [])
+        # A head that moved in the first run is read again from its old commit.
+        state = self.state()
+        for rec in state["pulls"].values():
+            if "was" in rec:
+                rec["moves_to"], rec["head"] = rec["head"], rec.pop("was")
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn(fragment, dry.stdout)
+        self.assertIn("0 would merge", dry.stdout)
+
+    def test_a_green_head_under_a_stale_pending_status_merges(self):
+        self.head()
+        result = self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([(e["pr"], e["head"]) for e in self.events("merge")], [(10, HEAD_A)])
+        line = ("PR #10: all-checks verdict computed as success: 2 checks passed (workflows of "
+                "master 555555555; the posted status is pending since 2026-10-20T10:15:00Z: "
+                "waiting on: fleet-tests, linux-build)")
+        self.assertIn(line, result.stderr)
+        self.assertLess(result.stderr.index(line), result.stderr.index("PR #10: merged"))
+
+    def test_the_dry_run_shows_the_computed_verdict(self):
+        self.head()
+        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn("PR #10  auto:rebless", dry.stdout)
+        self.assertIn("checks green, all-checks verdict computed as success: 2 checks passed",
+                      dry.stdout)
+        self.assertIn("pending since 2026-10-20T10:15:00Z: waiting on: fleet-tests", dry.stdout)
+        self.assertIn("1 would merge, 0 writes", dry.stdout)
+        self.assert_no_writes()
+        self.head(check_runs=self.CHECKS + [check_run(3, "perf-gate", "failure")])
+        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn("all-checks verdict computed as failure: failed: perf-gate", dry.stdout)
+        self.assertIn("0 would merge, 0 writes", dry.stdout)
+
+    def test_every_answer_is_the_modules_own(self):
+        cases = {
+            "green": ({}, "success"),
+            "neutral check": ({"check_runs": self.CHECKS + [check_run(3, "x", "neutral")]},
+                              "success"),
+            "failed check": ({"check_runs": self.CHECKS + [check_run(3, "perf-gate", "failure")]},
+                             "failure"),
+            "failed on the second page": (
+                {"check_runs": [check_run(100 + i, f"c{i}") for i in range(100)]
+                 + [check_run(300, "late", "failure")]}, "failure"),
+            "startup failure": ({"workflow_runs": self.RUNS + [
+                workflow_run(12, "broken", "startup_failure", suite=9)]}, "failure"),
+            "no always-run run": ({"workflow_runs": self.RUNS[1:]}, "pending"),
+            "newest run cancelled": ({"check_runs": self.CHECKS + [
+                check_run(3, "closes-lint", "cancelled")]}, "pending"),
+            "run queued without a check": ({"workflow_runs": self.RUNS + [
+                workflow_run(12, "slow", None, "queued", suite=9)]}, "pending"),
+            "check running": ({"check_runs": self.CHECKS + [
+                check_run(3, "perf-gate", None, "in_progress")]}, "pending"),
+            "baseline pending": ({"statuses": [STALE, dict(BASELINE_ROW, state="pending")]},
+                                 "pending"),
+            "baseline absent": ({"statuses": [STALE]}, "pending"),
+        }
+        for name, (over, expected) in cases.items():
+            with self.subTest(case=name):
+                rec = self.stale_pr(**over)
+                state, description = agg.verdict(rec["check_runs"], rec["workflow_runs"],
+                                                 self.ALWAYS, rec["statuses"])
+                self.assertEqual(state, expected)
+                self.head(**over)
+                answer = f"all-checks verdict computed as {state}: {description} ("
+                if state != "success":
+                    self.refused(answer)
+                    continue
+                dry = self.run_in_process("--dry-run", "--repo", SLUG)
+                self.assertIn(answer, dry.stdout)
+                self.assertIn("1 would merge", dry.stdout)
+
+    def test_the_module_is_asked_with_the_heads_inputs(self):
+        self.head()
+        with mock.patch.object(agg, "verdict", return_value=("pending", "sentinel")) as verdict:
+            self.refused("all-checks verdict computed as pending: sentinel")
+        for call in verdict.call_args_list:
+            self.assertEqual(call.args, (self.CHECKS, self.RUNS, self.ALWAYS,
+                                         [BASELINE_ROW, STALE]))
+
+    def test_every_other_entry_is_judged_first_and_costs_no_read(self):
+        """The set-aside covers `all-checks` in state PENDING alone."""
+        def status(context, state):
+            return {"__typename": "StatusContext", "context": context, "state": state}
+
+        for extra, fragment in (
+                ([status("perf-gate", "PENDING")], "status perf-gate is PENDING"),
+                ([status("baseline-edits", "PENDING")], "status baseline-edits is PENDING"),
+                ([status("all-checks", "FAILURE")], "status all-checks is FAILURE"),
+                ([status("all-checks", "ERROR")], "status all-checks is ERROR"),
+                ([status("all-checks", "EXPECTED")], "status all-checks is EXPECTED"),
+                ([dict(GREEN[0], name="all-checks", status="PENDING", conclusion=None)],
+                 "check all-checks is PENDING/?"),
+                ([dict(GREEN[0], conclusion="NEUTRAL")], "linux-build is COMPLETED/NEUTRAL"),
+                ([dict(GREEN[0], status="QUEUED", conclusion=None)], "linux-build is QUEUED/?")):
+            with self.subTest(fragment=fragment):
+                self.head(rollup=[dict(PENDING_STATUS)] + GREEN + extra)
+                self.refused(fragment)
+                self.assertEqual(self.reads(), [])
+
+    def test_a_later_gate_refuses_before_any_read(self):
+        self.head(reviews=[])
+        self.refused("no review on the current head")
+        self.assertEqual(self.reads(), [])
+
+    def test_a_status_that_turned_red_after_the_rollup_refuses(self):
+        self.head(statuses=[BASELINE_ROW, dict(STALE, state="failure")])
+        self.refused("status all-checks is FAILURE")
+        self.head(statuses=[BASELINE_ROW])
+        self.refused("status all-checks is gone from the head")
+
+    def test_an_api_error_on_any_read_refuses(self):
+        for name in self.LISTINGS:
+            with self.subTest(read=name):
+                self.head(extra={"fail_read": name})
+                self.refused("HTTP 502")
+
+    def test_a_listing_full_at_the_page_limit_refuses(self):
+        full = agg.PER_PAGE * agg.MAX_PAGES
+        for over in ({"check_runs": [check_run(i, f"c{i}") for i in range(full)]},
+                     {"workflow_runs": self.RUNS + [workflow_run(100 + i, "fixture-lint")
+                                                    for i in range(full)]}):
+            with self.subTest(listing=list(over)):
+                self.head(**over)
+                self.refused(f"more than {full} items")
+
+    def test_an_unreadable_workflow_file_refuses(self):
+        named = "master's workflow file fixture-bad.yml is unreadable"
+        other = workflow_file("fixture-other.yml", ALWAYS_YML.format("Fixture Lint"))
+        for bad, fragment in (
+                (workflow_file("fixture-bad.yml", None), named),
+                (workflow_file("fixture-bad.yml", FILTERED_YML, truncated=True), named),
+                (workflow_file("fixture-bad.yml", FILTERED_YML, truncated=None), named),
+                ({"name": "fixture-bad.yml", "object": {}}, named),
+                ({"name": "fixture-bad.yml", "object": None}, "not computed: AttributeError"),
+                (workflow_file("fixture-bad.yml", FILTERED_YML + "# \udc80\n"),
+                 "not computed: UnicodeEncodeError"),
+                (workflow_file("fixture-lint.yml", FILTERED_YML),
+                 "not computed: FileExistsError")):
+            with self.subTest(bad=bad):
+                self.head(files=self.FILES + [other, bad])
+                self.refused(fragment)
+
+    def test_a_malformed_graphql_answer_refuses_its_own_head_only(self):
+        """Each answer is an HTTP 200. The next PR needs no workflow file and
+        still merges, so the run was not ended."""
+        def ref(value):
+            return {"data": {"repository": {"ref": value}}}
+
+        error = {"message": "Something went wrong"}
+        for answer, fragment in (
+                ({"errors": [error]}, "gh: Something went wrong"),
+                ({"data": None, "errors": [error]}, "gh: Something went wrong"),
+                ({}, "not computed: KeyError"),
+                ([], "not computed: TypeError"),
+                ({"data": None}, "not computed: TypeError"),
+                ({"data": {"repository": None}}, "not computed: TypeError"),
+                (ref(None), "not computed: TypeError"),
+                (ref({}), "not computed: KeyError"),
+                (ref({"target": {"oid": "5" * 40}}), "not computed: KeyError"),
+                (ref({"target": {"oid": "5" * 40, "file": None}}), "not computed: TypeError")):
+            with self.subTest(answer=answer):
+                self.head(extra={"graphql_answer": answer})
+                self.refused(fragment)
+                self.set_state({"10": self.stale_pr(), "11": eligible_pr(11, HEAD_B)},
+                               graphql_answer=answer)
+                dry = self.run_in_process("--dry-run", "--repo", SLUG)
+                self.assertIn("1 would merge", dry.stdout)
+                auto = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertIn("PR #10: refused: unreadable: ", auto.stderr)
+                self.assertEqual([e["pr"] for e in self.events("merge")], [11])
+                self.ledger.unlink()
+
+    def test_an_empty_workflow_listing_refuses(self):
+        self.head(files=[])
+        self.refused("master's workflow file listing is empty")
+
+    def test_an_empty_always_run_set_refuses(self):
+        self.head(files=[self.FILES[0], self.FILES[2]])
+        self.refused("master's workflow files name no always-run workflow")
+
+    def test_a_head_that_moved_refuses_and_is_never_counted_as_a_refusal(self):
+        for after in ("statuses", "check_runs", "workflow_runs"):
+            with self.subTest(after=after):
+                self.head(moves_to=HEAD_B, moves_after=after)
+                self.refused("head moved from aaaaaaaaa to bbbbbbbbb")
+                self.assertFalse((self.state_dir / "automerge-latch").exists())
+
+    def test_an_always_run_workflow_only_master_has_is_required(self):
+        """The set is master's own, not the checkout's the executor runs from."""
+        self.assertFalse((ROOT.parents[1] / agg.WORKFLOW_DIR / "fixture-new.yml").exists())
+        self.head(files=self.FILES + [workflow_file("fixture-new.yml",
+                                                    ALWAYS_YML.format("Fixture New"))])
+        self.refused("computed as pending: not reported: Fixture New (workflows of master "
+                     "555555555;")
+
+    def test_an_uncomputable_head_does_not_end_the_run(self):
+        """A row the module cannot read refuses its own head only; the workflow
+        files are read once for both."""
+        self.set_state({"10": self.stale_pr(check_runs=[{"id": 1}]),
+                        "11": self.stale_pr(11, HEAD_B)}, workflow_files=self.FILES)
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("PR #10: refused: unreadable: all-checks not computed: KeyError",
+                      result.stderr)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [11])
+        self.assertEqual(len(self.gh_calls("api graphql")), 1)
+
+    def test_a_held_head_stays_quiet(self):
+        self.head(merge_fail="GraphQL: Resource not accessible by integration (mergePullRequest)")
+        self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(len(self.gh_calls("pr merge")), 1)
+        again = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(len(self.gh_calls("pr merge")), 1)
+        self.assertNotIn("PR #10", again.stderr)
 
 
 class AllClass(AutomergeCase):
