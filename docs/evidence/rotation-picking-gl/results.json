@@ -1,0 +1,229 @@
+{
+  "test": {
+    "command": "fleet-run --timeout 3000 IrredenEngineTest",
+    "exit": 0,
+    "verdict_lines": [
+      "[run-verdict] FAIL reason=first reason",
+      "[run-verdict] FAIL reason=unresolved check: world-loaded",
+      "[run-verdict] FAIL reason=scripted failure",
+      "[       OK ] GpuReadbackRing.SameSubmissionSlotsStayPendingUntilItCompletes (0 ms)",
+      "[       OK ] GpuReadbackRing.EachCompletedSlotIsReadOnce (0 ms)",
+      "[       OK ] GpuReadbackRing.PartialCompletionReleasesOnlyFinishedSubmissions (0 ms)",
+      "[       OK ] GpuReadbackRing.GrowsToTheWritesInFlightThenReusesDrainedSlots (0 ms)",
+      "[       OK ] GpuReadbackRing.AtCapacityTheOldestPendingSampleIsDropped (0 ms)",
+      "[       OK ] PresentedPick.NewestCompletedFrameWinsEvenWhenSlotsDrainOutOfFrameOrder (0 ms)",
+      "[       OK ] PresentedPick.PendingSlotIsNotServedAndFullRingDropsItsOldestPendingFrame (0 ms)",
+      "[       OK ] PresentedPick.DestroyedEntityIsFilteredWithoutDiscardingFrameOrCursorState (0 ms)",
+      "[       OK ] PresentedPick.ServedNewestPairsWithItsOwnFrameId (0 ms)",
+      "[       OK ] PresentedPick.ServedPreviousPairsBelowTheNewestCompletedFrame (0 ms)",
+      "[       OK ] PresentedPick.EmptyHistoryPairsZeroWithZero (0 ms)",
+      "[       OK ] PresentedPick.RecordAcceptedAfterResolutionLeavesTheResolvedPairUnchanged (0 ms)",
+      "[       OK ] PresentedPickQuery.TwoConsumersShareOneSubmissionAndReadTheSameRecord (0 ms)",
+      "[       OK ] PresentedPickQuery.CancellationLeavesTheOtherConsumerSubscribed (0 ms)",
+      "[       OK ] PresentedPickQuery.LastCancellationDropsQueuedWorkAndReleasesRetiredWork (0 ms)",
+      "[       OK ] PositionUploadTest.FramebufferEntityIdsAllocateLazilyAndClearIndependently (35 ms)",
+      "[       OK ] PositionUploadTest.OverflowSortHandlesFirstPopulationAndCountTransitions (245 ms)",
+      "[       OK ] OverflowSortBoundTest.UsesAdmittedVoxelSlotsAndClampsToLiveCountAndCapacity (0 ms)",
+      "[==========] 4843 tests from 772 test suites ran. (74535 ms total)",
+      "[  PASSED  ] 4817 tests.",
+      "[  SKIPPED ] 26 tests, listed below:",
+      "ir-run: RESULT=CLEAN exe=IrredenEngineTest exit=0"
+    ]
+  },
+  "rot_gui": {
+    "command": "python3 scripts/gui-verify.py IRShapeDebug --no-build --timeout 600 -- --rotation-pick-test gui",
+    "exit": 0,
+    "verdict_lines": [
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "[gui-verify] 8/8 assertions passed"
+    ]
+  },
+  "sweep": {
+    "command": "fleet-run --timeout 180 IRShapeDebug --rotation-pick-test sweep",
+    "exit": 0,
+    "verdict_lines": [
+      "ROTATION-PICK sweep frames=360 hits=360 misses=0 result=PASS",
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0"
+    ]
+  },
+  "cube": {
+    "command": "fleet-run --timeout 180 IRShapeDebug --rotation-pick-test cube",
+    "exit": 0,
+    "verdict_lines": [
+      "ROTATION-PICK cube frames=288 hits=288 misses=0 result=PASS",
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0"
+    ]
+  },
+  "tie1": {
+    "command": "fleet-run --timeout 180 IRShapeDebug --rotation-pick-test tie",
+    "exit": 0,
+    "verdict_lines": [
+      "ROTATION-PICK tie yaw=20 nearer=2018 farther=1259 background=566",
+      "ROTATION-PICK tie yaw=70 nearer=1908 farther=1288 background=647",
+      "ROTATION-PICK tie yaw=160 nearer=1900 farther=1289 background=654",
+      "ROTATION-PICK tie yaw=250 nearer=1894 farther=1254 background=695",
+      "ROTATION-PICK tie frames=15372 hits=15372 misses=0 result=PASS",
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0"
+    ]
+  },
+  "tie2": {
+    "command": "fleet-run --timeout 180 IRShapeDebug --rotation-pick-test tie",
+    "exit": 0,
+    "verdict_lines": [
+      "ROTATION-PICK tie yaw=20 nearer=2018 farther=1259 background=566",
+      "ROTATION-PICK tie yaw=70 nearer=1908 farther=1288 background=647",
+      "ROTATION-PICK tie yaw=160 nearer=1900 farther=1289 background=654",
+      "ROTATION-PICK tie yaw=250 nearer=1894 farther=1254 background=695",
+      "ROTATION-PICK tie frames=15372 hits=15372 misses=0 result=PASS",
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0"
+    ]
+  },
+  "tie3": {
+    "command": "fleet-run --timeout 180 IRShapeDebug --rotation-pick-test tie",
+    "exit": 0,
+    "verdict_lines": [
+      "ROTATION-PICK tie yaw=20 nearer=2018 farther=1259 background=566",
+      "ROTATION-PICK tie yaw=70 nearer=1908 farther=1288 background=647",
+      "ROTATION-PICK tie yaw=160 nearer=1900 farther=1289 background=654",
+      "ROTATION-PICK tie yaw=250 nearer=1894 farther=1254 background=695",
+      "ROTATION-PICK tie frames=15372 hits=15372 misses=0 result=PASS",
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0"
+    ]
+  },
+  "sd_gui": {
+    "command": "python3 scripts/gui-verify.py IRShapeDebug --no-build --timeout 600 -- --gui-test",
+    "exit": 0,
+    "verdict_lines": [
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "[gui-verify] 73/73 assertions passed"
+    ]
+  },
+  "sd_czoom": {
+    "command": "python3 scripts/gui-verify.py IRShapeDebug --no-build --timeout 600 -- --continuous-zoom-gui-test",
+    "exit": 0,
+    "verdict_lines": [
+      "ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "[gui-verify] 5/5 assertions passed"
+    ]
+  },
+  "cs_hover": {
+    "command": "python3 scripts/gui-verify.py IRCanvasStress --no-build --timeout 600 -- --gui-session hover_canary",
+    "exit": 0,
+    "verdict_lines": [
+      "ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "[gui-verify] 1/1 assertions passed"
+    ]
+  },
+  "ve_default": {
+    "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600",
+    "exit": 0,
+    "verdict_lines": [
+      "ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0",
+      "[gui-verify] 52/52 assertions passed"
+    ]
+  },
+  "ve_gizmo": {
+    "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+    "exit": 1,
+    "verdict_lines": [
+      "GIZMO_PRESS shot=1 requests=1 resolved=1 translated=1 pixel=796,416 handle=580 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=4 requests=2 resolved=2 translated=2 pixel=833,396 handle=583 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=6 requests=2 resolved=2 translated=2 pixel=833,396 handle=583 delta=2.6666665,0,0",
+      "GUI-ASSERT shot=6 label=part_gizmo_reach_drag_z_turned_part kind=PREDICATE target=0 name=turned_copy_moved_by_z_arrow result=FAIL actual=translation=(0.833333,-0.500000,-4.500000)",
+      "GIZMO_PRESS shot=7 requests=3 resolved=3 translated=3 pixel=797,448 handle=600 delta=0,0,2.6666667",
+      "GUI-ASSERT shot=7 label=part_gizmo_reach_hold_z_for_cancel kind=PREDICATE target=0 name=cancel_probe_moved_before_escape result=FAIL actual=translation=(0.833333,-0.500000,-1.833333)",
+      "GUI-ASSERT shot=8 label=part_gizmo_reach_cancel_z_drag kind=PREDICATE target=0 name=escape_restores_transform_press_pose result=FAIL actual=translation=(0.833333,-0.500000,-4.500000)",
+      "GUI-ASSERT shot=9 label=part_gizmo_reach_release_cancelled_z_drag kind=PREDICATE target=0 name=release_does_not_commit_cancelled_drag result=FAIL actual=translation=(0.833333,-0.500000,-4.500000)",
+      "GUI-ASSERT shot=10 label=part_gizmo_reach_undo_z_after_cancel kind=PREDICATE target=0 name=cancel_added_no_transform_history_entry result=FAIL actual=part index out of range",
+      "GUI-ASSERT shot=11 label=part_gizmo_reach_redo_z_after_cancel kind=PREDICATE target=0 name=redo_restores_committed_drag_after_cancel result=FAIL actual=translation=(0.833333,-0.500000,-4.500000)",
+      "ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0",
+      "6      part_gizmo_reach_drag_z_turned_part PREDICATE      turned_copy_moved_by_z_arrow FAIL     translation=(0.833333,-0.500000,-4.500000)",
+      "7      part_gizmo_reach_hold_z_for_cancel PREDICATE      cancel_probe_moved_before_escape FAIL     translation=(0.833333,-0.500000,-1.833333)",
+      "8      part_gizmo_reach_cancel_z_drag PREDICATE      escape_restores_transform_press_pose FAIL     translation=(0.833333,-0.500000,-4.500000)",
+      "9      part_gizmo_reach_release_cancelled_z_drag PREDICATE      release_does_not_commit_cancelled_drag FAIL     translation=(0.833333,-0.500000,-4.500000)",
+      "10     part_gizmo_reach_undo_z_after_cancel PREDICATE      cancel_added_no_transform_history_entry FAIL     part index out of range",
+      "11     part_gizmo_reach_redo_z_after_cancel PREDICATE      redo_restores_committed_drag_after_cancel FAIL     translation=(0.833333,-0.500000,-4.500000)",
+      "[gui-verify] 18/24 assertions passed"
+    ]
+  },
+  "ve_gizmo_r2": {
+    "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+    "exit": 0,
+    "verdict_lines": [
+      "GIZMO_PRESS shot=1 requests=1 resolved=1 translated=1 pixel=796,416 handle=580 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=4 requests=2 resolved=2 translated=2 pixel=833,396 handle=583 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=6 requests=3 resolved=3 translated=3 pixel=797,437 handle=599 delta=0,0,2.6666665",
+      "GIZMO_PRESS shot=7 requests=4 resolved=4 translated=4 pixel=797,448 handle=599 delta=0,0,2.6666667",
+      "ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0",
+      "[gui-verify] 24/24 assertions passed"
+    ]
+  },
+  "ve_gizmo_r3": {
+    "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach",
+    "exit": 0,
+    "verdict_lines": [
+      "GIZMO_PRESS shot=1 requests=1 resolved=1 translated=1 pixel=796,416 handle=580 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=4 requests=2 resolved=2 translated=2 pixel=833,396 handle=583 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=6 requests=3 resolved=3 translated=3 pixel=797,437 handle=599 delta=0,0,2.6666665",
+      "GIZMO_PRESS shot=7 requests=4 resolved=4 translated=4 pixel=797,448 handle=599 delta=0,0,2.6666667",
+      "ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0",
+      "[gui-verify] 24/24 assertions passed"
+    ]
+  },
+  "ve_gizmo_legacy": {
+    "command": "python3 scripts/gui-verify.py IRVoxelEditor --no-build --timeout 600 -- --gui-session part_gizmo_reach --legacy-view",
+    "exit": 0,
+    "verdict_lines": [
+      "GIZMO_PRESS shot=1 requests=1 resolved=1 translated=1 pixel=796,417 handle=583 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=4 requests=2 resolved=2 translated=2 pixel=828,398 handle=583 delta=2.6666665,0,0",
+      "GIZMO_PRESS shot=6 requests=3 resolved=3 translated=3 pixel=797,438 handle=599 delta=0,0,2.6666667",
+      "GIZMO_PRESS shot=7 requests=4 resolved=4 translated=4 pixel=797,449 handle=599 delta=0,0,2.6666667",
+      "ir-run: RESULT=CLEAN exe=IRVoxelEditor exit=0",
+      "[gui-verify] 24/24 assertions passed"
+    ]
+  },
+  "rv_sd": {
+    "command": "python3 scripts/render-verify.py --target IRShapeDebug --no-build --timeout 600",
+    "exit": 1,
+    "verdict_lines": [
+      "(default) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "zoom4_yaw270                             FAIL      99.9245    105    52.37",
+      "(pivot_focus_ctr_z4) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(viewport_portrait) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(viewport_portrait_lod_swap) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(text_sizes) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(text_scale1_legibility) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(native_text) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(native_text_scale2) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(native_text_scale3) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "(glitch_standard_off) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "glitch_standard_off:zoom4_yaw270         FAIL      99.9245    105    52.37",
+      "(glitch_subject_standard_off) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "glitch_subject_standard_off:zoom4_yaw270 FAIL      99.9245    105    52.37",
+      "(post_effects_standard_off) ir-run: RESULT=CLEAN exe=IRShapeDebug exit=0",
+      "post_effects_standard_off:zoom4_yaw270   FAIL      99.9245    105    52.37",
+      "(scene_flag_conflict) ir-run: RESULT=CRASH exe=IRShapeDebug exit=2 signal=none",
+      "[render-verify] 4 of 108 checks FAIL (87 skipped \u2014 references pending)"
+    ]
+  },
+  "rv_cs": {
+    "command": "python3 scripts/render-verify.py --target IRCanvasStress --no-build --timeout 600",
+    "exit": 0,
+    "verdict_lines": [
+      "(default) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(modeswitch) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(detach) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(compare) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(impulse) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(floor_selfshadow) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(shadow_overlay_floor) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(world_placed_cast) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(gridspin_shadow_palette) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(grid_orbit_facing) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(grid_orbit_cardinals) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(grid_capacity_plate_normals) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "(grid_capacity_plate_beauty) ir-run: RESULT=CLEAN exe=IRCanvasStress exit=0",
+      "[render-verify] all 31 checks PASS (28 skipped \u2014 references pending)"
+    ]
+  }
+}
