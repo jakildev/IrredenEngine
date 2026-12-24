@@ -38,6 +38,8 @@ constexpr int kChunkChangeTick = 50;
 // The mode that runs the response scene with its movers packed.
 constexpr const char *kPackedResponseName = "response-packed";
 constexpr const char *kSleepResponseName = "response-sleep";
+// The mode whose colliders are all bodies that respond to each other.
+constexpr const char *kBodyResponseName = "response-bodies";
 
 struct NamedMode {
     const char *name_;
@@ -51,6 +53,7 @@ constexpr NamedMode kModes[] = {
     {"response", Mode::RESPONSE},
     {kPackedResponseName, Mode::RESPONSE},
     {kSleepResponseName, Mode::RESPONSE_SLEEP},
+    {kBodyResponseName, Mode::RESPONSE_BODIES},
     {"events-all-cadence4", Mode::EVENTS_ALL, SlowChunks::ALL},
     {"events-movers-cadence4", Mode::EVENTS_MOVERS, SlowChunks::ALL},
     {"response-cadence4", Mode::RESPONSE, SlowChunks::ALL},
@@ -66,6 +69,8 @@ bool g_sleepBeforeReported = false;
 SlowChunks g_slowChunks = SlowChunks::UNCLASSED;
 Clock::time_point g_assignStart{};
 double g_quietAssignMs = 0.0;
+std::uint64_t g_bodyHits = 0;
+std::uint64_t g_bodyRepairs = 0;
 IRSystem::SystemId g_startSystem = IRSystem::kNullSystemId;
 IRSystem::SystemId g_summarySystem = IRSystem::kNullSystemId;
 IRSystem::SystemId g_assignStartSystem = IRSystem::kNullSystemId;
@@ -98,7 +103,7 @@ Totals g_totals{};
 
 Counters readCounters() {
     using namespace IRSystem;
-    if (g_scene.mode_ == Mode::RESPONSE || g_scene.mode_ == Mode::RESPONSE_SLEEP) {
+    if (responseMode()) {
         const auto *response =
             getSystemParams<System<COLLISION_RESPONSE>>(findSystem(COLLISION_RESPONSE));
         return Counters{"CollisionResponse", response->rows_, response->pairs_};
@@ -106,6 +111,27 @@ Counters readCounters() {
     const auto *events =
         getSystemParams<System<COLLISION_NOTE_PLATFORM>>(findSystem(COLLISION_NOTE_PLATFORM));
     return Counters{"CollisionNotePlatform", events->rows_, events->pairs_};
+}
+
+IRPrefab::Collision::BodyContactCounts bodyContacts() {
+    return IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(
+               IRSystem::findSystem(IRSystem::COLLISION_RESPONSE)
+    )
+        ->bodyContacts();
+}
+
+// The bodies and body pairs the last update tested, then how many impacts and
+// start-overlap placements the scene has had.
+void printBodySummary() {
+    const auto counts = bodyContacts();
+    std::printf(
+        "SCALE_STRESS_BODIES rows=%llu pairs=%llu hits=%llu repairs=%llu\n",
+        static_cast<unsigned long long>(counts.bodies_),
+        static_cast<unsigned long long>(counts.pairs_),
+        static_cast<unsigned long long>(g_bodyHits),
+        static_cast<unsigned long long>(g_bodyRepairs)
+    );
+    std::fflush(stdout);
 }
 
 // Hashes each listener's contact state and each body's resolved translation
@@ -151,6 +177,9 @@ void printSummary(const char *overCap) {
         overCap
     );
     std::fflush(stdout);
+    if (responseMode()) {
+        printBodySummary();
+    }
 }
 
 // The update at which the settling tier first empties: how many builds a
@@ -225,6 +254,11 @@ void onUpdateEnd() {
     }
     ++g_updates;
     addTotals();
+    if (responseMode()) {
+        const auto counts = bodyContacts();
+        g_bodyHits += counts.hits_;
+        g_bodyRepairs += counts.repairs_;
+    }
     if (g_slowChunks == SlowChunks::FIRST_LATER && g_updates == kChunkChangeTick) {
         slowFirstChunk();
     }
@@ -277,7 +311,8 @@ void registerArgs() {
         "Scaling scene: events-all (every collider listens) | events-movers (only movers "
         "listen) | response (movers are bodies, non-movers solids) | response-packed (response "
         "with the movers ten lattice positions apart) | response-sleep (all bodies rest on the "
-        "floor and leave the awake tier) | <mode>-cadence4 (every chunk in a class that runs "
+        "floor and leave the awake tier) | response-bodies (every collider is a body that "
+        "responds to the others) | <mode>-cadence4 (every chunk in a class that runs "
         "every fourth update) | events-movers-chunk-change (the first chunk joins that class "
         "after update 50)",
         modeNames,
@@ -310,7 +345,8 @@ void spawn() {
 }
 
 bool responseMode() {
-    return g_scene.mode_ == Mode::RESPONSE || g_scene.mode_ == Mode::RESPONSE_SLEEP;
+    return g_scene.mode_ == Mode::RESPONSE || g_scene.mode_ == Mode::RESPONSE_SLEEP ||
+           g_scene.mode_ == Mode::RESPONSE_BODIES;
 }
 
 bool sleepMode() {

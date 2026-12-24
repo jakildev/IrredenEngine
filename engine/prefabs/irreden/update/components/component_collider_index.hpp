@@ -52,6 +52,9 @@ struct ColliderClassPartition {
     std::uint64_t previousStamp_ = std::numeric_limits<std::uint64_t>::max();
     std::size_t solidCount_ = 0;
     std::size_t listenerCount_ = 0;
+    std::size_t bodyContactCount_ = 0;
+    // The index's `filingCount_` when `movers_` last changed.
+    std::uint64_t filing_ = 0;
     // Empty above the direct response-solid limit.
     std::vector<IRPrefab::Spatial::ColliderRecord> responseSolids_;
 
@@ -109,6 +112,10 @@ struct C_ColliderIndex {
     // listen, plus every filed awake collider that listens.
     std::size_t staticListenerCount_ = 0;
     std::size_t listenerCount_ = 0;
+    // Bodies this build sampled that respond to other bodies (`kBodyContact`).
+    std::size_t bodyContactCount_ = 0;
+    // Partition filings so far, of every class above 0.
+    std::uint64_t filingCount_ = 0;
     // Monotonic high-water mark used to make broad-phase query padding at
     // least as conservative as the response narrow phase.
     float maxContactMagnitude_ = 0.0f;

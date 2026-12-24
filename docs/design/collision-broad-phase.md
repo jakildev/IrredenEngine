@@ -569,7 +569,8 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 | Inferring that a collider is static by comparing its transform between ticks | A snapshot compare still reads every row, and the engine has a declared signal |
 | Putting mouse hit tests, picking or `IsoSpatialHash` on the index | One query point or one ray is already linear |
 | Fixing the consumers' reads of another entity here. `SPRING_PLATFORM` is a listed deviation (`.claude/rules/cpp-ecs.md:162-166`); `RHYTHMIC_LAUNCH` and `ACTION_ANIMATION` do the same (`update/systems/system_rhythmic_launch.hpp:57-61`, `:120`; `update/systems/system_action_animation.hpp:62`), and `VOXEL_SQUASH_STRETCH` reads its launch partner at `voxel/systems/system_voxel_squash_stretch.hpp:108` | The buffer gives them the other entity's id and layer, not its velocity or timer; that payload is a different change |
-| Renaming `COLLISION_NOTE_PLATFORM` (`docs/design/lua-physics-bindings.md:109-113`), body-against-body response | Independent of scale |
+| Renaming `COLLISION_NOTE_PLATFORM` (`docs/design/lua-physics-bindings.md:109-113`) | Independent of scale |
+| Deciding here how bodies respond to each other | Independent of scale; [`collision-body-response.md`](collision-body-response.md) owns it, and takes its pairs from the same grid structure |
 | Putting non-box shapes in the index | The AABB index remains the broad phase for every collider. Voxel-shaped and round colliders refine a pair after the index returns it; [`collision-shapes.md`](collision-shapes.md) owns that refinement |
 
 ## Risks
