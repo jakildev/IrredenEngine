@@ -39,7 +39,8 @@ missing is adoption, one shared convention, and four small facilities.
 
 ### Adoption is thin and inconsistent
 
-- Six of 33 tracked creations adopt the help overlay, on four different keys:
+- Six of the 33 tracked demos and editors adopt the help overlay, on four
+  different keys:
   F1 (`shape_debug`), G (`random_voxels`), backtick (`default`,
   `modifier_demo`, `font_maker`), and F1 plus backtick (`voxel_editor`).
 - One creation (`shape_debug`) adopts the settings menu.
@@ -74,8 +75,9 @@ target launched with no arguments.
 | `example` | Launched by a person to learn how to build a game mechanic | R1–R10 and R11 |
 | `fixture` | Launched by a harness; a person rarely needs it | R1 and R12 only |
 
-The two editors are tools, not demos. R2–R5 and R8 apply to them; they
-already exceed the rest.
+The two editors and the launcher are tools, not demos, and `tool` is the
+fourth value the key takes. R2–R5 and R8 apply to a tool; the editors already
+exceed the rest.
 
 Proposed assignment, which the manifests child applies and the owner can
 change by editing a manifest:
@@ -85,7 +87,7 @@ change by editing a manifest:
 | `showcase` | `default`, `random_voxels`, `day_cycle`, `gpu_particles`, `stateless_particles`, `skeletal_demo`, `audio_playback`, `sprite_demo`, `ui_widgets`, `ui_dockspace`, `lua_widgets`, `shape_debug`, eleven of the `lighting` targets, two of the `z_yaw_rotation` targets |
 | `example` | `collision_overlap_demo`, `modifier_demo`, `fog_demo` |
 | `fixture` | `analytic_oracle`, `canvas_stress`, `chunk_streaming_smoke`, `detached_probe`, `ir_voxel_yaw`, `lowres_pan`, `lua_perf_grid`, `lua_pipeline_demo`, `metal_clear_test`, `perf_grid`, `persist_roundtrip`, `reposition_stress`, `run_verdict`, `scene_reset`, six of the `lighting` targets, one of the `z_yaw_rotation` targets |
-| tool | `voxel_editor`, `font_maker` |
+| `tool` | `voxel_editor`, `font_maker`, the launcher |
 
 ## Rules
 
@@ -161,8 +163,10 @@ or a structural assertion where the scene is not deterministic under the
 fixed capture step. It also has a GUI-verify probe of the help surface: the
 panel and the strip start hidden (R3), F1 opens the panel, the About text
 matches the manifest, every registered command has a row, and, once the
-probe has turned the strip on, its text changes on hover. *Check: lint for
-the shot and the probe; the harnesses run them.*
+probe has turned the strip on, its text changes on hover. The probe is the
+engine's own, run through one engine argument, so no creation carries a
+probe table. *Check: lint for the shot and the probe; the harnesses run
+them.*
 
 **R11. An example is playable.** The mechanic responds to the viewer's input
 on a plain launch, and the first `source` entry is the file a game author
@@ -231,6 +235,11 @@ Taken by the owner on 2026-12-23:
    showcases into one executable with a scene dropdown (large, and it
    depends on the named-scene question `creation-harness.md` leaves open).
 
+The owner also set the direction for the adoption work in the same session:
+fewer arguments at launch, and a demo a viewer can change while it runs. R6
+and R7 carry it. Where an adoption child can replace a command-line flag with
+a settings row or an in-window control, it does.
+
 Taken by the architect as the design's defaults. They were not put to the
 owner in the interview; merging this document accepts them, and review can
 strike either:
@@ -262,7 +271,8 @@ strike either:
    becomes a hard check, and the scaffold is updated.
 
 `perf_grid` and `lua_perf_grid` are fixtures and are not touched, so the
-perf gate is unaffected. Adoption adds no command-line flags.
+perf gate is unaffected. Adoption adds no command-line flags to any creation,
+and removes the ones a settings row replaces.
 
 ### Defects the survey found
 
