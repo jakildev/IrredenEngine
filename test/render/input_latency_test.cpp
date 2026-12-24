@@ -72,11 +72,13 @@ TEST(InputLatencyAccumulator, PairsTheEndWithItsFrame) {
     latency.recordRender(7, read(clock), IRProfile::FrameStartPacingSample{true, 1.25f, 0.5f});
     FrameCompletion end = completion(7, 1.010, 1.020, 1.0201);
     end.mappingErrorSeconds_ = 0.000002;
+    end.beginSeconds_ = 1.0085;
     latency.addCompletion(end);
 
     ASSERT_EQ(latency.frames().size(), 1u);
     const auto &frame = latency.frames()[0];
     EXPECT_TRUE(frame.ended_);
+    EXPECT_EQ(frame.gpuBeginSeconds_, end.beginSeconds_);
     EXPECT_NEAR(frame.inputToEndMs_, 20.0f, 1e-3f);
     EXPECT_NEAR(frame.cursorToEndMs_, 16.0f, 1e-3f);
     EXPECT_NEAR(frame.submitToEndMs_, 10.0f, 1e-3f);
@@ -281,11 +283,13 @@ TEST(InputLatencyFrameCompletionQueue, SubmissionsFinishInOrderUnderTheirFrameId
     EXPECT_DOUBLE_EQ(out.endSeconds_, 1.5);
     EXPECT_DOUBLE_EQ(out.observedSeconds_, 1.6);
     EXPECT_DOUBLE_EQ(out.mappingErrorSeconds_, 0.001);
+    EXPECT_FALSE(out.beginSeconds_);
     EXPECT_TRUE(out.valid_);
     EXPECT_FALSE(queue.poll(out));
 
-    queue.finished(2.5, 2.5, 0.0, false);
+    queue.finished(2.5, 2.5, 0.0, false, 2.25);
     ASSERT_TRUE(queue.poll(out));
+    EXPECT_EQ(out.beginSeconds_, 2.25);
     EXPECT_EQ(out.frameId_, 11u);
     EXPECT_FALSE(out.valid_);
     EXPECT_EQ(queue.inFlight(), 0u);

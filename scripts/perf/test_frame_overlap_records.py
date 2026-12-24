@@ -14,16 +14,23 @@ HEADER = (
     "lead_ms start_wait_ms start_wait_completed input_wait_ms input_waits start_core "
     "drawable_wait_ms cpu_sample_ms cpu_est_after_ms on_cpu_ms submit_join_ms "
     "serialize_join_ms cpu_bound left_in_flight present_core start_to_submit_ms "
-    "input_to_present_ms\n"
+    "input_to_present_ms submit_to_end_ms submit_after_prior_end_ms "
+    "begin_after_prior_end_ms\n"
 )
 WRITER_ROWS = (
-    "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - 4.0000 10.0000\n"
+    "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - 4.0000 10.0000 2.0000 - -\n"
     "1 16.0000 0 16 0 joined - - - 3.5000 0 0.0000 0 5 0.2500 0.5000 0.5000 0.4000 "
-    "0.0000 10.0000 0 0 6 4.0000 12.0000\n"
+    "0.0000 10.0000 0 0 6 4.0000 12.0000 2.0000 3.0000 2.0000\n"
     "2 16.0000 1 2048 1 short 0.6000 11.0000 0.1140 9.0000 1 0.0200 1 2 - 1.2500 "
-    "0.6650 1.0000 0.1250 0.0000 0 1 3 - -\n"
+    "0.6650 1.0000 0.1250 0.0000 0 1 3 - - - - -\n"
     "3 16.0000 1 4 1 long 2.0000 11.0000 1.1000 4.0000 0 0.0000 0 - - - - - - - - - - "
-    "4.0000 12.0000\n"
+    "4.0000 12.0000 2.0000 - -\n"
+)
+OPENGL_ROWS = (
+    "0 18.0000 - - 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - 2.0000 1.5000 - "
+    "0.2500 0.0000 0 1 - 2.0000 20.0000 17.0000 - -\n"
+    "1 18.0000 - - 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - 2.0000 1.5000 - "
+    "0.2500 0.0000 0 1 - 2.0000 20.0000 17.0000 -0.5000 0.0000\n"
 )
 
 
@@ -31,7 +38,15 @@ def row(frame, start, core, on_cpu, staged, latency):
     return (
         f"{frame} 11.0000 1 {staged} 1 {start} 0.5000 11.0000 0.1000 9.0000 0 0.0000 0 "
         f"{core} 0.0100 {on_cpu:.4f} 0.5000 {on_cpu:.4f} 0.0000 0.0000 0 1 {core} "
-        f"1.0000 {latency:.4f}\n"
+        f"1.0000 {latency:.4f} 10.0000 - -\n"
+    )
+
+
+def gl_row(frame, frame_ms, submit_to_end, gap, begin):
+    return (
+        f"{frame} {frame_ms:.4f} 1 0 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - "
+        f"2.0000 1.5000 - 0.2500 0.0000 0 1 - 2.0000 20.0000 {submit_to_end:.4f} "
+        f"{gap:.4f} {begin:.4f}\n"
     )
 
 
@@ -53,6 +68,19 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(records[3]["start_core"])
         self.assertIsNone(records[3]["cpu_sample_ms"])
         self.assertEqual(records[3]["start_to_submit_ms"], 4.0)
+        self.assertEqual(records[1]["submit_after_prior_end_ms"], 3.0)
+        self.assertEqual(records[1]["begin_after_prior_end_ms"], 2.0)
+        self.assertIsNone(records[2]["submit_to_end_ms"])
+        self.assertIsNone(records[3]["submit_after_prior_end_ms"])
+
+    def test_reads_an_opengl_report_without_cores_or_on_cpu_time(self):
+        records = parse_records(HEADER + OPENGL_ROWS + "\n")
+        self.assertEqual([r["start"] for r in records], ["short", "short"])
+        self.assertIsNone(records[0]["on_cpu_ms"])
+        self.assertIsNone(records[0]["start_core"])
+        self.assertIsNone(records[0]["submit_after_prior_end_ms"])
+        self.assertEqual(records[1]["submit_after_prior_end_ms"], -0.5)
+        self.assertEqual(records[1]["begin_after_prior_end_ms"], 0.0)
 
     def test_a_report_without_the_section_has_no_records(self):
         self.assertEqual(parse_records("=== PROFILE REPORT ===\n=== END REPORT ===\n"), [])
@@ -102,6 +130,22 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(split["performance/low"]["frames"], 3)
         self.assertEqual(split["performance/high"]["frames"], 3)
         self.assertAlmostEqual(split["efficiency/high"]["on_cpu_ms"], 1.5)
+
+    def test_summarizes_opengl_gpu_succession_without_core_classes(self):
+        # Two warm-up frames, then six steady ones. The prediction error pairs
+        # a start's GPU estimate with the preceding frame's submit-to-end.
+        rows = [gl_row(i, 99.0, 17.0, 50.0, 50.0) for i in range(2)]
+        rows += [gl_row(2 + i, 18.0, 18.0, 1.0, 0.5) for i in range(4)]
+        rows += [gl_row(6, 20.0, 16.0, -2.0, 0.0), gl_row(7, 20.0, 18.0, 1.0, 0.5)]
+        summary = summarize(parse_records(HEADER + "".join(rows)), frozenset())
+
+        self.assertIsNone(summary["efficiency_start_share"])
+        self.assertAlmostEqual(summary["frame_ms"], 112.0 / 6)
+        # A queued frame counts as zero idle, not as negative idle.
+        self.assertAlmostEqual(summary["submit_gap_ms"], 5.0 / 6)
+        self.assertAlmostEqual(summary["gpu_idle_ms"], 2.5 / 6)
+        self.assertAlmostEqual(summary["gpu_prediction_error_ms"], (0.0 + 4 * 1.0 - 1.0) / 6)
+        self.assertEqual(summary["start_wait_completed"], 0)
 
 
 if __name__ == "__main__":

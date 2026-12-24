@@ -25,13 +25,16 @@ inline double steadyClockSeconds() {
 /// One submitted frame the device has finished with. Times are steady-clock
 /// seconds. `endSeconds_` comes from the GPU or the presentation layer, never
 /// from the moment the CPU noticed; `observedSeconds_` is that moment.
-/// `valid_` is false when the frame finished without a usable end time.
+/// `beginSeconds_` is when the GPU reached the frame's first command, empty on
+/// a device that does not time it. `valid_` is false when the frame finished
+/// without a usable end time.
 struct FrameCompletion {
     std::uint64_t frameId_ = 0;
     double submitSeconds_ = 0.0;
     double endSeconds_ = 0.0;
     double observedSeconds_ = 0.0;
     double mappingErrorSeconds_ = 0.0;
+    std::optional<double> beginSeconds_;
     bool valid_ = false;
 };
 
@@ -115,8 +118,13 @@ class FrameCompletionQueue {
         ++m_submittedCount;
     }
     /// The oldest in-flight submission finished.
-    void
-    finished(double endSeconds, double observedSeconds, double mappingErrorSeconds, bool valid) {
+    void finished(
+        double endSeconds,
+        double observedSeconds,
+        double mappingErrorSeconds,
+        bool valid,
+        std::optional<double> beginSeconds = std::nullopt
+    ) {
         if (!m_enabled || m_inFlight.empty()) {
             return;
         }
@@ -126,6 +134,7 @@ class FrameCompletionQueue {
         completion.observedSeconds_ = observedSeconds;
         completion.mappingErrorSeconds_ = mappingErrorSeconds;
         completion.valid_ = valid;
+        completion.beginSeconds_ = beginSeconds;
         m_finished.push(completion);
     }
     /// Never blocks: false when no finished frame is waiting to be taken.
@@ -262,6 +271,7 @@ class InputLatencyAccumulator {
         frame.endObservedLagMs_ = toMs(completion.observedSeconds_ - completion.endSeconds_);
         frame.ended_ = true;
         frame.gpuEndSeconds_ = completion.endSeconds_;
+        frame.gpuBeginSeconds_ = completion.beginSeconds_;
         frame.mappingErrorSeconds_ = completion.mappingErrorSeconds_;
         const double mappingErrorMs = completion.mappingErrorSeconds_ * 1000.0;
         if (mappingErrorMs > m_mappingErrorMs) {

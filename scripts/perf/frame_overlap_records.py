@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Summarize the per-frame overlap records of Metal profile reports.
+"""Summarize the per-frame overlap records of profile reports.
 
 Reads the `--- Frame overlap records ---` section that a profile report
 carries when frame timing was on, and prints one row per report: how the
 steady frames started (joined / unpaced / short / long lead), the share whose
 CPU work started on an efficiency core, and the predictor's CPU sample against
 the main thread's on-CPU time, split by the core class each frame started on
-and by the bytes it staged.
+and by the bytes it staged. The last three columns read the GPU side: the time
+from the predecessor's GPU end to this frame's submission (a queued frame counts
+as zero), to its GPU begin, and the predecessor's submit-to-end minus the
+estimate this frame's start read.
 
 The report supplies the validated host-specific efficiency-core set. An
-explicit --efficiency-cores overrides it for older reports. `--json` writes
-the summaries for a record.
+explicit --efficiency-cores overrides it for older reports. A report whose
+records sample no core (OpenGL) needs neither. `--json` writes the summaries
+for a record.
 """
 
 import argparse
@@ -129,6 +133,11 @@ def presented_values(records: list[dict], column: str) -> list[float]:
     return [r[column] for r in records if r[column] is not None]
 
 
+def gpu_values(records: list[dict], column: str) -> list[float]:
+    """presented_values() for a column that older reports do not carry."""
+    return [r[column] for r in records if r.get(column) is not None]
+
+
 def summarize(records: list[dict], efficiency_cores: frozenset[int]) -> dict:
     """Steady-frame summary of one run's records.
 
@@ -165,6 +174,12 @@ def summarize(records: list[dict], efficiency_cores: frozenset[int]) -> dict:
                     "on_cpu_ms": mean(presented_values(group, "on_cpu_ms")),
                     "staged_bytes": mean([r["staged_bytes"] for r in group]),
                 }
+    predicted = [
+        prior["submit_to_end_ms"] - current["gpu_est_ms"]
+        for prior, current in zip(records, records[1:])
+        if current["frame"] >= frames[0]["frame"]
+        and prior.get("submit_to_end_ms") is not None and current["gpu_est_ms"] is not None
+    ]
     efficiency_starts = sum(core_class(r, efficiency_cores) == "efficiency" for r in cored)
     return {
         "steady_frames": len(frames),
@@ -177,6 +192,14 @@ def summarize(records: list[dict], efficiency_cores: frozenset[int]) -> dict:
                 for r in recorded),
             sum(r["present_core"] is not None for r in recorded),
         ),
+        "frame_ms": mean(presented_values(frames, "frame_ms")),
+        "submit_to_end_ms": mean(gpu_values(frames, "submit_to_end_ms")),
+        "submit_gap_ms": mean([max(v, 0.0) for v in
+                               gpu_values(frames, "submit_after_prior_end_ms")]),
+        "gpu_idle_ms": mean([max(v, 0.0) for v in
+                             gpu_values(frames, "begin_after_prior_end_ms")]),
+        "gpu_prediction_error_ms": mean(predicted),
+        "start_wait_completed": sum(r["start_wait_completed"] == 1 for r in recorded),
         "cpu_sample_ms": mean(presented_values(recorded, "cpu_sample_ms")),
         "cpu_estimate_ms": mean(presented_values(recorded, "cpu_est_after_ms")),
         "on_cpu_ms": mean(presented_values(recorded, "on_cpu_ms")),
@@ -214,7 +237,7 @@ def main(argv: list[str]) -> int:
 
     summaries = {}
     print("report steady modes(j/u/s/l) e_start p_cpu_sample p_on_cpu e_on_cpu "
-          "on_cpu staged_kb in_flight latency")
+          "on_cpu staged_kb in_flight latency submit_gap gpu_idle gpu_error")
     for path in args.reports:
         text = path.read_text()
         records = parse_records(text)
@@ -222,6 +245,8 @@ def main(argv: list[str]) -> int:
             print(f"{path}: no frame overlap records", file=sys.stderr)
             return 2
         efficiency_cores = args.efficiency_cores or reported_efficiency_cores(text)
+        if efficiency_cores is None and all(r["start_core"] is None for r in records):
+            efficiency_cores = frozenset()
         if efficiency_cores is None:
             print(f"{path}: no validated efficiency-core ids", file=sys.stderr)
             return 2
@@ -241,6 +266,9 @@ def main(argv: list[str]) -> int:
             fmt(summary["staged_bytes"] / 1024 if summary["staged_bytes"] is not None else None, 1),
             str(summary["in_flight_starts"]),
             fmt(summary["input_to_present_ms"]),
+            fmt(summary["submit_gap_ms"]),
+            fmt(summary["gpu_idle_ms"]),
+            fmt(summary["gpu_prediction_error_ms"]),
         ]))
     if args.json:
         args.json.write_text(json.dumps(summaries, indent=2, sort_keys=True) + "\n")
