@@ -192,6 +192,5 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 
 ## Deprecated
 
-- `detail::resolveShaderIncludes` (`render/opengl/opengl_shader.hpp`): call `detail::ShaderSources::expand` (`render/shader_sources.hpp`). #5439.
 - `ir_render.hpp` re-exporting `shader_names.hpp`, `shapes_2d.hpp`, `shader.hpp`, `vao.hpp`, `image_data.hpp`:
   include `<irreden/render/ir_render_internal.hpp>` (or the specific header) where you use them. Define `IR_RENDER_STRICT_UMBRELLA` to find dependents; every first-party target defines it. #5537.

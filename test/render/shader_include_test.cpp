@@ -3,9 +3,6 @@
 #include "common/scoped_temp_dir.hpp"
 
 #include <irreden/render/shader_sources.hpp>
-#if defined(IR_GRAPHICS_OPENGL)
-#include <irreden/render/opengl/opengl_shader.hpp>
-#endif
 
 #include <filesystem>
 #include <fstream>
@@ -229,15 +226,5 @@ TEST_F(ShaderIncludeResolver, SelfIncludedPrerequisiteIsANoOpWhenWrapperAlreadyI
     EXPECT_EQ(withSelfInclude, withoutSelfInclude);
     EXPECT_EQ(countOccurrences(withSelfInclude, "int prerequisiteSymbol = 1;"), 1);
 }
-
-#if defined(IR_GRAPHICS_OPENGL)
-// The deprecated wrapper is public, so it keeps a caller while it exists.
-TEST_F(ShaderIncludeResolver, DeprecatedGlslWrapperMatchesSharedResolver) {
-    writeShader("once.glsl", "int onceSymbol = 1;\n");
-    const std::string source = "#include \"once.glsl\"\n";
-
-    EXPECT_EQ(IRRender::detail::resolveShaderIncludes(source, m_dir), resolve(source));
-}
-#endif
 
 } // namespace
