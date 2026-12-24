@@ -41,6 +41,9 @@ through `.with_ = {stage<N>()}` and a default one leaves through `.omit_`.
 The lit world is `worldRender({stage<N>(), ...})`: additions only, and it
 attaches the lit-canvas components to the main canvas itself, so an adopter
 drops its hand attach.
+The unlit world is `unlitWorld({.with_ = {stage<N>()}, .omit_ = {...}})`:
+geometry only, with no lighting stages or canvas attachment. A creation uses
+one world suite, never both.
 
 ## Conventions
 

@@ -112,7 +112,8 @@ void appendIfResolved(
         return;
     }
     if constexpr (
-        std::data(Table) == std::data(kWorldRender) || std::data(Table) == std::data(kPresent)
+        std::data(Table) == std::data(kWorldRender) || std::data(Table) == std::data(kUnlitWorld) ||
+        std::data(Table) == std::data(kPresent)
     ) {
         if (auto *startup = IRRender::detail::Startup::active()) {
             startup->pipeline(std::data(Table) == std::data(kPresent), ids.size(), names.size());
