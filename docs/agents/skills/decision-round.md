@@ -11,10 +11,14 @@ job armed by
 
 ## Step 1 — Check
 
-Run `fleet-decisions --round-check`. `skip:` (exit 3) ends the firing without
-notification or state changes outside the check snapshot. `could not read:`
-(exit 2), or any unexpected status, ends it and reports the failure. Continue
-only from `open:` (exit 0).
+If the firing reports that it is the recurring job's last scheduled
+occurrence, re-create the same two-hour job before running any check. Then run
+`fleet-decisions --round-check --json`. A `skip` verdict (exit 3) ends the
+firing without notification or state changes outside the check snapshot. An
+`error` verdict (exit 2), or any unexpected status, ends it and reports the
+failure. Continue only from an `open` verdict (exit 0). Read the candidate
+list from the output's `items` array; the same snapshot is stored at
+`~/.fleet/state/decision-round-check.json`.
 
 ## Step 2 — Clear and re-check
 
@@ -45,9 +49,6 @@ is ready. Ask at most four questions per batch and at most three batches per
 round, following `fleet-unblock.md` Step 4's conversation form. Never select
 an option because the human did not answer.
 
-If this firing is the recurring job's last scheduled occurrence, re-create
-the same two-hour job before finishing.
-
 ## Step 5 — Apply and record
 
 Before every write, re-read the item's labels, state, and newest comments. If
@@ -57,10 +58,13 @@ the next check. Otherwise apply only the selected option through the authority
 table and post the answer as a dated note.
 
 For every asked item, write a JSON record containing `asked_at`, the snapshot
-`item`, `options`, `recommendation`, `outcome`, `answer`,
+`item` copied unchanged from the check's `items` array, `options`,
+`recommendation`, `outcome`, `answer`,
 `seconds_to_answer`, and the `write` performed, then run
 `fleet-decisions --round-record --record-file <path>`. Items not reached in
-the three batches remain carried by the opened round.
+the three batches remain carried by the opened round. Preserve fields such as
+`label_event_at`: the ledger uses them to distinguish an already answered
+item from a later recurrence.
 
 ## Step 6 — Report
 

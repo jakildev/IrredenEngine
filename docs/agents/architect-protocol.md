@@ -91,8 +91,10 @@ action (filing a plan, citing merge state, touching core code).
    `gh pr list --repo <repo-slug> --label "fleet:needs-<this-host>-smoke" --state merged --json number --jq length`
    — at ≥ 5, note it so the human can decide on `/platform-catchup`; never
    auto-invoke it.
-7. **Host profile:** read `~/.fleet/state/host-profile` (absent is not `full`).
-   `satellite` ([`FLEET-CROSS-HOST-SMOKE.md § Satellite host profile`](FLEET-CROSS-HOST-SMOKE.md))
+7. **Host profile:** read `~/.fleet/state/host-profile`. Only literal
+   `satellite` enables the restrictions below; absence keeps ordinary
+   primary-fleet duties but is not `full` for decision-round arming. `satellite`
+   ([`FLEET-CROSS-HOST-SMOKE.md § Satellite host profile`](FLEET-CROSS-HOST-SMOKE.md))
    means this box serves only its own smoke labels, `**Host:**`-pinned
    tasks, and (on a GL host) `fleet:needs-gl-host` work with no finer OS
    pin, and this pane is the human's interactive session here: iterate
@@ -104,11 +106,10 @@ action (filing a plan, citing merge state, touching core code).
    the engine `opus-architect` pane, with the setting `1` and profile `full`,
    list the session's recurring jobs with `CronList`; if the decision check
    is absent, use `CronCreate` to schedule it every two hours at an off-minute.
-   Its prompt runs `fleet-decisions --round-check`, stops unless it prints
-   `open:`, follows [`skills/decision-round.md`](skills/decision-round.md) when
-   open, and re-creates the job on its last firing. Print `decision round
-   check: armed; next <time>`. Otherwise print `decision round check: not
-   armed; <wrong pane, setting off, or profile not full>`.
+   Its prompt re-creates the job first on its last firing, then runs
+   `fleet-decisions --round-check`; it stops unless that prints `open:` and follows
+   [`skills/decision-round.md`](skills/decision-round.md) when open. Print `decision round check: armed; next <time>`. Otherwise print `decision round
+   check: not armed; <wrong pane, setting off, or profile not full>`.
 8. Print `<role-name> standing by` (`… standing by (dry-run)` in dry-run).
 
 ## Loop behavior
