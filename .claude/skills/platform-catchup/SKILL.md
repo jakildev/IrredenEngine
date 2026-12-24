@@ -106,10 +106,10 @@ desktop (no build-only downgrade) and MSYS2 ships `/usr/bin/timeout`.
   gate on the last one, or scan the log.
 - The fleet's own smokes share the gpu lock with the run pass, and a
   reviewer or worker run can hold it for minutes. Take the lock **once** for
-  the whole run phase: steps 6 and 6b run as one child of
-  `IR_QUEUE_TIMEOUT=3600 ir-acquire gpu --`, with `IR_RUN_GL_EXCLUSIVE=0`
-  exported inside it, so the pass queues a single time and no other pane's
-  launch lands between two targets. Every nested `fleet-run` sees the
+  each batch of the run phase: its steps 6 and 6b items run as one child of
+  `IR_QUEUE_TIMEOUT=1800 ir-acquire gpu --`, with `IR_RUN_GL_EXCLUSIVE=0`
+  exported inside it, so a batch queues a single time and no other pane's
+  launch lands between two of its targets. Every nested `fleet-run` sees the
   ancestor's hold (`ir_inherited_lock_covers`) and runs inside it instead of
   queueing on it. Prose claiming a phase-wide lock across separate tool calls
   is not a hold.
@@ -120,9 +120,12 @@ desktop (no build-only downgrade) and MSYS2 ships `/usr/bin/timeout`.
   (`RESULT=ALIVE-TIMEOUT`, child waited for); never advance to the next
   target until the active `fleet-run` has returned. Keep the 30 s budget,
   one 300 s retry for `ALIVE-TIMEOUT`, and the one re-run for `HOST-CLOSED`.
-- Run the phase as one background command and poll it through completion.
-  If a tool wait expires, resume waiting on the same job. Starting a second
-  batch would queue behind the first and repeat completed work.
+- A background command is killed at its `timeout` (7200000 ms at most), and
+  no job is left to wait on. The run phase is therefore a series of bounded
+  batches, each launched with `timeout: 7200000` under its own gpu hold and
+  resumed from a run state pinned to the fetched master commit:
+  [`procedures/run-state.md`](procedures/run-state.md). Never start a batch
+  while one is running.
 - `RESULT=CRASH exe=<name> exit=127 signal=none` is graded as a crash, like
   every other CRASH. A Not Responding window that someone closed while the
   demo was inside a driver compile is reported by `ir-run` as
@@ -180,7 +183,7 @@ sweeps the wrong label or splits the marker.
 
 `gh repo view --json nameWithOwner --jq .nameWithOwner` → cohort from the table above.
 
-### 2. Read marker; short-circuit if up to date
+### 2. Read marker and run state; short-circuit if up to date
 
 Marker: `~/.fleet/platform-catchup/<repo-basename>-<host-tag>.json`, shared by
 every worktree of the repo on the host:
@@ -195,7 +198,11 @@ every worktree of the repo on the host:
 }
 ```
 
-If `last_verified_commit == git rev-parse origin/master` AND
+An unfinished run state is resumed first, whoever wrote it
+([`procedures/run-state.md`](procedures/run-state.md) § Start or resume).
+
+If no run is unfinished, `last_verified_commit == git rev-parse origin/master`
+AND
 `gh pr list --label "fleet:needs-<label-host-tag>-smoke" --state all --json number --jq length --limit 500`
 is `0`, print
 `platform-catchup: marker matches origin/master, no labeled PRs in scope; nothing to do`
@@ -224,10 +231,15 @@ git fetch origin --quiet
 Dirty tree → abort per Preconditions. Fetch failure → print and exit; never
 run against a stale `origin/master`.
 
+The fetched `git rev-parse origin/master` is the commit this run verifies.
+Start or resume its run state, then put the tree at that commit
+(`git checkout --detach <oid>`). Steps 5 to 8 key every path on it.
+
 ### 5. Aggregate build pass
 
-`<log-dir>` = `~/.fleet/platform-catchup/logs/<host-tag>/` (`mkdir -p` first);
-steps 5, 6, and 8d write there.
+`<log-dir>` = `~/.fleet/platform-catchup/logs/<host-tag>/<sha12>/` (`mkdir -p`
+first; `<sha12>` from the run's commit); steps 5, 6, and 8d write there, and
+each result goes into the run state.
 
 ```bash
 fleet-build --target <target-list> -- -k > <log-dir>/build-all.log 2>&1
@@ -255,20 +267,21 @@ with their own invocation in place of this form, here and on `windows-x86_64`. `
 30 s (lighting demos and `IRLuaPerfGrid` legitimately run 13–25 s);
 `<hard-budget>` = `<budget> + 15` = 45 s.
 
-On `windows-x86_64` there is no outer `timeout`, and the whole run phase (this
-step and step 6b) is one background command under a single gpu hold (Native
-Windows delta):
+On `windows-x86_64` there is no outer `timeout`, and the run phase (this step
+and step 6b) is a series of bounded batches, each one background command
+under its own gpu hold
+([`procedures/run-state.md`](procedures/run-state.md) § Bounded batches):
 
 ```bash
-IR_QUEUE_TIMEOUT=3600 ir-acquire gpu -- bash <run-phase.sh> <log-dir>
+IR_QUEUE_TIMEOUT=1800 ir-acquire gpu -- bash <run-phase.sh> <run-state.json>
 ```
 
-`<run-phase.sh>` exports `IR_RUN_GL_EXCLUSIVE=0`, then per target runs
+Per item `<run-phase.sh>` runs
 `fleet-run --timeout <budget> <target> --auto-screenshot 30 > <log-dir>/<target>.log 2>&1`,
-classifies each `ir-run: RESULT=` and applies the retry rules. After all
-eligible targets, run step 6b in the same script. A nested `fleet-run`
-inherits the hold via `ir_inherited_lock_covers`, so the phase log shows
-one `gpu` acquisition and no `LOCK-FAILED`.
+classifies the `ir-run: RESULT=` line, applies the retry rules and writes
+the run state. Step 6b's items follow the smoke targets in the same list. A
+nested `fleet-run` inherits the hold via `ir_inherited_lock_covers`, so a
+batch's log shows one `gpu` acquisition and no `LOCK-FAILED`.
 
 Pass criteria, all required:
 
@@ -317,8 +330,10 @@ label by itself, and never changes the step 7 outcome.
 
 ### 8a. green — full label sweep
 
-For every merged PR in the backlog whose `gh pr diff <N> --name-only` touches
-no step 6b parity-held demo's tree, serially and **in merge order, oldest
+For every merged PR in the backlog that the run's commit **covers** (its
+merge commit is an ancestor: [`procedures/run-state.md`](procedures/run-state.md)
+§ What one run covers) and whose `gh pr diff <N> --name-only` touches no
+step 6b parity-held demo's tree, serially and **in merge order, oldest
 first** (`gh pr list --state merged --label <label> --json number,mergedAt`
 sorted on `mergedAt`), so the ledger is repaid in the order the features
 landed (`docs/agents/FLEET-CROSS-HOST-SMOKE.md` § "Catch-up order"):
@@ -329,13 +344,14 @@ gh pr edit <N> --repo <repo> \
   --add-label "fleet:verified-<label-host-tag>"
 ```
 
-OPEN PRs keep their label. Marker: `last_verified_commit = origin/master HEAD`,
-`last_outcome = "green"`, `held_prs = [<parity-held PRs>]`.
+OPEN PRs and PRs merged after the run's commit keep their label. Marker:
+`last_verified_commit = <the run's commit>`, `last_outcome = "green"`,
+`held_prs = [<parity-held PRs>]`. Run state: `phase = "done"`.
 
 ### 8b. partial-runtime — sweep most, hold the offender's PRs
 
 A runtime hang or per-demo crash implicates only that demo's source paths.
-Sweep every merged PR except those whose `gh pr diff <N> --name-only` touches
+Sweep every covered merged PR except those whose `gh pr diff <N> --name-only` touches
 the offending demo's tree or a step 6b parity-held demo's tree:
 
 | Offending demo | Hold-back path glob |
@@ -431,7 +447,7 @@ platform-catchup: <repo> on <host-tag>
   outcome: <green | partial-runtime | partial-build | red>
   swept:   <N> PRs (fleet:needs-<label-host-tag>-smoke → fleet:verified-<label-host-tag>)
   held:    <N> PRs (touched <held-paths>; will sweep after <PR/issue> resolves)
-  unstarted: <remaining targets and reason if interrupted>
+  batches: <n> run; remaining: <run-state items left, and why>
   filed:   <N> parity-fix issue(s): <#issue-list>
   fix PR:  #<N> (if step 8c opened one)
   marker:  ~/.fleet/platform-catchup/<repo>-<host-tag>.json
@@ -441,16 +457,19 @@ platform-catchup: <repo> on <host-tag>
 
 - Fixes go on a fresh branch off `origin/master`. `git pull --ff-only` only;
   never `--rebase` or `--force`.
-- On `windows-x86_64`, run the selected backlog through verification,
-  any required walk-back and reporting without an overall deadline.
-  `IR_QUEUE_TIMEOUT` bounds lock acquisition only. Keep per-target
-  watchdogs and retries. If interrupted, report unfinished checks and
-  leave their verification pending.
+- On `windows-x86_64` the catch-up has no overall deadline, and no single
+  command outlives the 7200000 ms background limit: the run phase is bounded
+  batches resumed from the run state
+  ([`procedures/run-state.md`](procedures/run-state.md)). Keep per-target
+  watchdogs and retries. A session that stops early reports `remaining`;
+  the next invocation, by any session, continues from it.
 - On other hosts, keep the 60-minute Bash tool timeout and report at
   expiry, even mid walk-back.
 - Walk-back is linear newest-first; move to `git bisect run` only if backlogs
   routinely exceed 30 PRs.
-- GitHub labels are the shared state; there is no cross-host ledger. The
+- GitHub labels are the shared state; there is no cross-host ledger. On one
+  host the marker and the run state are one record for every session, in the
+  fleet or outside it (`procedures/run-state.md` § One record per host). The
   cohort is rebuilt unconditionally (no Lua-only-PR shortcut). Game / editor
   cohorts need their own config row.
 
@@ -468,8 +487,11 @@ platform-catchup: <repo> on <host-tag>
 
 ## Recovery after a mid-flight exit
 
-1. `git status` — on a detached HEAD from walk-back, `git checkout master`.
-2. Read the marker: `last_run_at` is the last write; `held_prs` is what was
+1. Read the run states. One whose `phase` is not `done` is unfinished:
+   re-invoke, and step 4 resumes it at its own commit from `remaining`.
+2. `git status` — a detached HEAD at a run's `master` is that run's
+   checkout; one left by walk-back is restored with `git checkout master`.
+3. Read the marker: `last_run_at` is the last write; `held_prs` is what was
    not swept.
-3. Re-invoke; step 2 short-circuits if HEAD is unchanged and no PRs are in
+4. Re-invoke; step 2 short-circuits if HEAD is unchanged and no PRs are in
    scope.
