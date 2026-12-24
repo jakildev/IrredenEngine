@@ -80,6 +80,7 @@ target_link_libraries(
     IrredenEngineProfile
     IrredenEngineEntity
     IrredenEngineMath
+    IrredenEngineCommon
 )
 target_include_directories(IrredenEngineAudio PRIVATE
     ${rtmidi_SOURCE_DIR}

@@ -20,15 +20,9 @@
 namespace IRWorld {
 
 /// Only the **authored** sequence plus its playback cursor is persisted.
-/// `C_MidiSequence` derives a block of tempo scalars in its constructor
-/// (`m_bps`, `m_ticksPerMeasure`, `m_measuresPerSecond`, `m_ticksPerSecond`,
-/// and the public `lengthMidiTicks_`) purely from `bpm_`, `timeSignature_`
-/// and `lengthMeasures_`. Writing those out would persist the same facts
-/// twice and let a hand-edited file present a tempo whose derived scalars
-/// disagree with it; instead `read` funnels the authored fields back through
-/// the constructor so every derived value is recomputed by the one piece of
-/// code that owns the formula, then restores the two genuine pieces of live
-/// state the constructor zeroes (`tickCount_`, `nextMessageIndex_`).
+/// `read` builds the value through the constructor, which seeds
+/// `lengthMidiTicks_` from the authored fields, then restores the two pieces
+/// of live state the constructor zeroes (`tickCount_`, `nextMessageIndex_`).
 template <> struct SaveSerialize<IRComponents::C_MidiSequence> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_MidiSequence &value) {
         w.writeF32(value.bpm_);
