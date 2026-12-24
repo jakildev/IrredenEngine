@@ -25,14 +25,19 @@ the LOAD_FACTOR_TRUST_NORMALIZED band of the head's:
 
 On a host class in LOAD_GATE_THRESHOLDS, a cell whose `load_ref_ms.before`
 reading marks it as run under load, in either manifest, is reported as
-informational and left out of grading. --strict-load turns any such cell into
-a measurement error instead (the seed self-check uses it).
+informational and left out of grading. On those same classes a regressed cell
+in LOCKSTEP_CELLS is reported the same way when its listed UPDATE systems all
+slowed together, that slowdown accounts for the frame's, and the pull
+request's diff (--attribution-base to HEAD) touches nothing the systems are
+built from; without a readable diff the cell stays graded. --strict-load turns
+any load-flagged cell into a measurement error instead (the seed self-check
+uses it).
 
 --attribution-base and --attribution-trunk (CI passes both on the PR path)
 credit an improvement against a class-matched capture to the PR only when the
 capture history shows no master improvement between the capture's master and
 the merge base; otherwise the improved-cells file is written empty. The host
-note says which (`- attribution:`). Grading and exit codes do not change.
+note says which (`- attribution:`). That decision changes no grade or exit code.
 
 Usage:
     scripts/perf/check_regression.py <baseline_root> <head_dir>
@@ -53,6 +58,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Sequence
 
 _SCRIPTS_PERF = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPTS_PERF))
@@ -61,6 +67,7 @@ from compare_perf_runs import (  # noqa: E402
     LOAD_FACTOR_TRUST_NORMALIZED,
     ClassMatch,
     LoadFlag,
+    LockstepFlag,
     build_host_note,
     calibration_ref_ms,
     changed_workload_cells,
@@ -71,8 +78,10 @@ from compare_perf_runs import (  # noqa: E402
     load_flagged_cells,
     load_manifest,
     load_run,
+    lockstep_flagged_cells,
     normalize_ms,
     pct_delta,
+    pull_request_paths,
     render_markdown,
     resolve_attribution,
     resolve_baseline,
@@ -126,12 +135,11 @@ def _no_class_match_body(slug: str, head_ref_ms: float, match: ClassMatch) -> st
     return "\n".join(lines) + "\n"
 
 
-def _describe_flags(flags: list[LoadFlag]) -> str:
-    return ", ".join(f"{f.cell_id} ({f.side} {f.factor:.3f}× ≥ {f.threshold:.2f}×)"
-                     for f in flags)
+def _describe_flags(flags: Sequence[LoadFlag | LockstepFlag]) -> str:
+    return ", ".join(f.describe() for f in flags)
 
 
-def _refuse_loaded(flags: list[LoadFlag]) -> int:
+def _refuse_loaded(flags: Sequence[LoadFlag | LockstepFlag]) -> int:
     print(f"check_regression: LOAD-FLAGGED — {len(flags)} cell(s) ran under load "
           f"(--strict-load): {_describe_flags(flags)}", file=sys.stderr)
     return 2
@@ -152,11 +160,12 @@ def main() -> int:
     p.add_argument("--improved-cells-out",
                    help="write graded frame-average improvement cell ids")
     p.add_argument("--strict-load", action="store_true",
-                   help="exit 2 when any cell in either run is load-flagged, "
+                   help="exit 2 when any cell is load-flagged, "
                         "instead of reporting it as informational")
     p.add_argument("--attribution-base", metavar="COMMIT",
                    help="the PR merge commit's first parent; empty when HEAD "
-                        "is not a two-parent merge (withholds the improvement)")
+                        "is not a two-parent merge (withholds the improvement "
+                        "and the lockstep load signal)")
     p.add_argument("--attribution-trunk", metavar="REF",
                    help="the default branch ref the merge base must be on")
     p.add_argument("--gpu-only", action="store_true")
@@ -312,6 +321,27 @@ def main() -> int:
         normalize_ms(1.0, head_ref_ms, base_ref_ms) if use_normalized else 1.0
     )
 
+    changed_workloads = changed_workload_cells(base, head)
+    ungraded = {f.cell_id for f in load_flags} | set(changed_workloads)
+    regressed = _regressed_cells(
+        base, head, args.regress_pct,
+        head_scale=head_scale,
+        ungraded=ungraded,
+    )
+    lockstep_matches = lockstep_flagged_cells(
+        head_slug_str, base, head, regressed, args.regress_pct, head_scale,
+        pull_request_paths(args.attribution_base),
+    ) if regressed else []
+    lockstep_flags = [f for f in lockstep_matches if not f.withheld]
+    lockstep_withheld = [f for f in lockstep_matches if f.withheld]
+    if args.strict_load and lockstep_flags:
+        return _refuse_loaded(lockstep_flags)
+    excused = {f.cell_id for f in lockstep_flags}
+    ungraded |= excused
+    regressed = [cell_id for cell_id in regressed if cell_id not in excused]
+    for f in lockstep_withheld:
+        host_note += "\n" + f.withheld_line()
+
     md = render_markdown(
         base_dir, head_dir, base, head,
         args.regress_pct, args.improve_pct,
@@ -319,14 +349,15 @@ def main() -> int:
         host_note=host_note, load_flags=load_flags,
         frame_avg_head_scale=head_scale if capture is not None else 1.0,
         frame_avg_improvement_scale=improvement_scale,
+        lockstep_flags=lockstep_flags,
     )
     print(md, end="")
-    if load_flags:
-        print(f"check_regression: {len(load_flags)} load-flagged cell(s) informational, "
-              f"not graded: {_describe_flags(load_flags)}", file=sys.stderr)
-
-    changed_workloads = changed_workload_cells(base, head)
-    ungraded = {f.cell_id for f in load_flags} | set(changed_workloads)
+    all_flags = [*load_flags, *lockstep_flags]
+    if all_flags:
+        print(f"check_regression: {len(all_flags)} load-flagged cell(s) informational, "
+              f"not graded: {_describe_flags(all_flags)}", file=sys.stderr)
+    for f in lockstep_withheld:
+        print(f"check_regression: {f.withheld_line()[2:]}", file=sys.stderr)
     if changed_workloads:
         print(
             "check_regression: "
@@ -334,11 +365,6 @@ def main() -> int:
             f"{', '.join(changed_workloads)}",
             file=sys.stderr,
         )
-    regressed = _regressed_cells(
-        base, head, args.regress_pct,
-        head_scale=head_scale,
-        ungraded=ungraded,
-    )
     improved = [
         cell_id
         for cell_id in sorted((set(base) & set(head)) - ungraded)

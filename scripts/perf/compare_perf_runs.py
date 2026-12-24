@@ -935,6 +935,10 @@ class LoadFlag:
     factor: float
     threshold: float
 
+    def describe(self) -> str:
+        return (f"{self.cell_id} ({self.side} {self.factor:.3f}× "
+                f"≥ {self.threshold:.2f}×)")
+
 
 def load_gate_threshold(slug: str) -> Optional[float]:
     return _threshold_for_slug(slug, LOAD_GATE_THRESHOLDS)
@@ -1088,6 +1092,154 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
             continue
         return ClassMatch(capture, captures)
     return ClassMatch(None, captures)
+
+
+# --- Lockstep load signal -------------------------------------------------
+
+# A runner that slows a whole multi-threaded process can leave the
+# single-thread `before` bench flat. What does move is every UPDATE system at
+# once, so the smallest head-to-baseline ratio among three of them reads the
+# runner. The threshold is max(1.05, the quiet corpus's p99 rounded up to
+# 0.01); scripts/perf/README.md names the corpus.
+LOCKSTEP_THRESHOLD = 1.05
+
+# What the listed systems and the run itself are built from, as repo-relative
+# paths; a trailing slash covers a directory. A head that changes any of these
+# can slow the systems by itself, so its lockstep reading proves nothing about
+# the runner.
+_LOCKSTEP_SHARED_PATHS: Tuple[str, ...] = (
+    "engine/common/", "engine/entity/", "engine/job/", "engine/math/",
+    "engine/profile/", "engine/system/", "engine/time/", "engine/world/",
+    "engine/prefabs/irreden/common/", "engine/prefabs/irreden/update/",
+    "cmake/", "CMakeLists.txt", "engine/CMakeLists.txt", "CMakePresets.json",
+    ".github/workflows/perf-gate.yml", "scripts/perf/perf_grid_matrix.sh",
+    "scripts/perf/ci_gate.py", "engine/tools/bin/ir-perf-grid",
+)
+
+
+@dataclass(frozen=True)
+class LockstepRule:
+    systems: Tuple[str, ...]
+    paths: Tuple[str, ...]
+
+
+_PERF_GRID_LOCKSTEP = LockstepRule(
+    ("PropagateTransform", "PeriodicIdle", "ModifierDecay"),
+    _LOCKSTEP_SHARED_PATHS + ("creations/demos/perf_grid/",),
+)
+_LUA_PERF_GRID_LOCKSTEP = LockstepRule(
+    ("PropagateTransform", "LuaWaveStateToOffset", "LuaWaveTick"),
+    _LOCKSTEP_SHARED_PATHS + ("engine/script/", "creations/demos/lua_perf_grid/"),
+)
+
+# Keyed by exact cell id: only these cells' rows are in the corpus, so another
+# grid size or target needs its own measurement before it gets an entry.
+LOCKSTEP_CELLS: Dict[str, LockstepRule] = {
+    "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1": _PERF_GRID_LOCKSTEP,
+    "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1": _PERF_GRID_LOCKSTEP,
+    "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1": _LUA_PERF_GRID_LOCKSTEP,
+    "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1": _LUA_PERF_GRID_LOCKSTEP,
+}
+
+
+@dataclass
+class LockstepFlag:
+    cell_id: str
+    # (system, head / baseline Avg(ms)), on the scale the frame was graded on.
+    ratios: List[Tuple[str, float]]
+    factor: float
+    threshold: float
+    # Why a matching cell is graded anyway; empty when it is excused.
+    withheld: str = ""
+
+    def describe(self) -> str:
+        return (f"{self.cell_id} (UPDATE lockstep {self.factor:.3f}× "
+                f"≥ {self.threshold:.2f}×)")
+
+    def ratios_text(self) -> str:
+        return ", ".join(f"`{name}` {ratio:.3f}×" for name, ratio in self.ratios)
+
+    def withheld_line(self) -> str:
+        """Never carries "load-flagged": the cell is graded like any other."""
+        return (f"- lockstep slowdown not excused on `{self.cell_id}`: "
+                f"{self.ratios_text()}, but {self.withheld}. The runner may still "
+                "have been slow; a rerun can tell.")
+
+
+def _update_avg_ms(cell: CellReport, name: str) -> Optional[float]:
+    rows = [s for s in cell.systems if s.pipeline == "UPDATE" and s.name == name]
+    return _positive_ms(rows[0].avg_ms) if len(rows) == 1 else None
+
+
+def lockstep_ratios(base: CellReport, head: CellReport, systems: Sequence[str],
+                    head_scale: float) -> Optional[List[Tuple[str, float]]]:
+    """Every listed system's ratio, or None unless both reports carry each one
+    exactly once under UPDATE with a positive average."""
+    ratios = []
+    for name in systems:
+        base_ms, head_ms = _update_avg_ms(base, name), _update_avg_ms(head, name)
+        if base_ms is None or head_ms is None:
+            return None
+        ratios.append((name, head_ms * head_scale / base_ms))
+    return ratios
+
+
+def pull_request_paths(merge_base: Optional[str]) -> Optional[List[str]]:
+    """Files the pull request changes: `merge_base`, the merge commit's first
+    parent, to HEAD. A rename lists both its sides. None when the diff cannot
+    be read or is empty, neither of which shows what the head changed."""
+    base_sha = _rev_parse(merge_base or "")
+    if base_sha is None:
+        return None
+    r = _git("diff", "--name-only", "--no-renames", "--no-relative", "-z",
+             base_sha, "HEAD", "--")
+    paths = [p for p in r.stdout.split("\0") if p]
+    return paths if r.returncode == 0 and paths else None
+
+
+def _lockstep_withheld(rule: LockstepRule, changed: Optional[Sequence[str]]) -> str:
+    if changed is None:
+        return "the pull request's diff is not available to rule out its own change"
+    hits = [path for path in changed if not path.endswith(".md")
+            and any(path.startswith(p) if p.endswith("/") else path == p
+                    for p in rule.paths)]
+    if not hits:
+        return ""
+    more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
+    return f"the pull request changes `{hits[0]}`{more}, which can slow these systems itself"
+
+
+def lockstep_flagged_cells(
+    slug: str,
+    base: Dict[str, CellReport],
+    head: Dict[str, CellReport],
+    regressed: Iterable[str],
+    regress_pct: float,
+    head_scale: float,
+    changed: Optional[Sequence[str]],
+) -> List[LockstepFlag]:
+    """The `regressed` cells whose listed systems all slowed by at least the
+    threshold, by enough that the frame's remaining slowdown is under
+    `regress_pct`. A flag with `withheld` set is reported but still graded."""
+    if load_gate_threshold(slug) is None:
+        return []
+    flags = []
+    for cell_id in regressed:
+        rule = LOCKSTEP_CELLS.get(cell_id)
+        if rule is None:
+            continue
+        ratios = lockstep_ratios(base[cell_id], head[cell_id], rule.systems, head_scale)
+        if ratios is None:
+            continue
+        factor = min(ratio for _, ratio in ratios)
+        if factor < LOCKSTEP_THRESHOLD:
+            continue
+        head_avg = head[cell_id].frame.avg * head_scale
+        if pct_delta(base[cell_id].frame.avg, head_avg / factor) >= regress_pct:
+            continue
+        flags.append(LockstepFlag(cell_id, ratios, factor, LOCKSTEP_THRESHOLD,
+                                  _lockstep_withheld(rule, changed)))
+    return flags
 
 
 # --- Master-movement attribution -----------------------------------------
@@ -1377,10 +1529,35 @@ def format_feeder_cell(base: CullStats, head: CullStats) -> str:
     return cell
 
 
-def format_load_flags(load_flags: Sequence[LoadFlag]) -> List[str]:
+def format_load_flags(load_flags: Sequence[LoadFlag],
+                      lockstep_flags: Sequence[LockstepFlag] = ()) -> List[str]:
+    out = ["## load-flagged cells (informational, not graded)", ""]
+    if load_flags:
+        out.extend(_format_bracket_flags(load_flags))
+    if lockstep_flags:
+        out.extend(_format_lockstep_flags(lockstep_flags))
+    return out
+
+
+def _format_lockstep_flags(flags: Sequence[LockstepFlag]) -> List[str]:
     out = [
-        "## load-flagged cells (informational, not graded)",
+        "Every listed UPDATE system slowed together by at least the threshold, "
+        "that slowdown accounts for the frame's, and the pull request changes "
+        "nothing those systems are built from, so the timing reflects a slowed "
+        "runner.",
         "",
+        "| cell | systems (head / baseline) | smallest | threshold |",
+        "|------|---------------------------|----------|-----------|",
+    ]
+    for f in flags:
+        out.append(f"| `{f.cell_id}` | {f.ratios_text()} | {f.factor:.3f}× "
+                   f"| {f.threshold:.2f}× |")
+    out.append("")
+    return out
+
+
+def _format_bracket_flags(load_flags: Sequence[LoadFlag]) -> List[str]:
+    out = [
         "A cell's `before` reading sat at or above its host class's threshold "
         "against the run floor, so its timing reflects load on the host, not "
         "the code.",
@@ -1419,10 +1596,12 @@ def render_markdown(
     load_flags: Sequence[LoadFlag] = (),
     frame_avg_head_scale: float = 1.0,
     frame_avg_improvement_scale: float = 1.0,
+    lockstep_flags: Sequence[LockstepFlag] = (),
 ) -> str:
     """An informational cell keeps its rows but carries no grading mark."""
     changed_workloads = changed_workload_cells(base, head)
-    ungraded = {f.cell_id for f in load_flags} | set(changed_workloads)
+    ungraded = ({f.cell_id for f in load_flags} | {f.cell_id for f in lockstep_flags}
+                | set(changed_workloads))
     out: List[str] = []
     out.append(f"# perf comparison: {base_dir.name} → {head_dir.name}")
     out.append("")
@@ -1434,8 +1613,8 @@ def render_markdown(
     out.append("")
     out.append(f"thresholds: regress ≥ {regress_pct:.0f}%, improve ≥ {improve_pct:.0f}%")
     out.append("")
-    if load_flags:
-        out.extend(format_load_flags(load_flags))
+    if load_flags or lockstep_flags:
+        out.extend(format_load_flags(load_flags, lockstep_flags))
     if changed_workloads:
         out.append("## changed-workload cells (informational, not graded)")
         out.append("")
