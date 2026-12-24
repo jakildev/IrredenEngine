@@ -22,6 +22,7 @@
 
 namespace CanvasStress {
 
+// Opt-in groups stay out of the default scene so manifest shots remain byte-identical.
 enum SpawnGroup : std::uint32_t {
     kGroupMainGrid = 1u << 0,
     kGroupGridSpin = 1u << 1,

@@ -13,11 +13,13 @@ namespace CanvasStress {
 
 using namespace IRMath;
 
-namespace {
-
 bool groupRequested(const CanvasStressState &state, std::uint32_t group) {
     return (state.settings_.onlyGroups_ & group) != 0u;
 }
+
+namespace {
+
+constexpr float kSunAmbient = 0.30f;
 
 struct GroupName {
     const char *name_;
@@ -248,7 +250,7 @@ void registerArgs(CanvasStressState &state) {
         0.0f
     );
     args.flag("--probe-sky", "Isolate HDR sky lighting with a white sky and zero sun intensity");
-    args.number("--sun-ambient", "Sun ambient floor, 0..1", 0.30f);
+    args.number("--sun-ambient", "Sun ambient floor, 0..1", kSunAmbient);
     args.numbers(
         "--probe-local-light",
         "Add an orange POINT light (no blue component) at world <x> <y> <z>",

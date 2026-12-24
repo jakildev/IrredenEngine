@@ -250,7 +250,6 @@ inline vec3 compareCellWorld(int index, bool spatialView) {
 // standard demo so the cast shadows read as dark patches, not washed out.
 constexpr vec3 kSunDirection = vec3(-0.42f, -0.60f, -0.55f); // setSunDirection normalizes
 constexpr float kSunIntensity = 1.0f;
-constexpr float kSunAmbient = 0.30f;
 constexpr Color kProbeLocalLightColor{255, 128, 0, 255};
 constexpr uint8_t kProbeLocalLightRadius = 24;
 
@@ -334,7 +333,7 @@ bool groupEnabled(std::uint32_t group) {
 }
 
 bool groupRequested(std::uint32_t group) {
-    return (g_state.settings_.onlyGroups_ & group) != 0u;
+    return CanvasStress::groupRequested(g_state, group);
 }
 
 bool requestModeSwitch(RotationMode mode) {

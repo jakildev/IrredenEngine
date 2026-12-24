@@ -9,6 +9,7 @@
 
 namespace CanvasStress {
 
+bool groupRequested(const CanvasStressState &state, std::uint32_t group);
 std::optional<std::uint32_t> parseSpawnGroups(const std::string &list);
 void registerArgs(CanvasStressState &state);
 void applyArgs(CanvasStressState &state);
