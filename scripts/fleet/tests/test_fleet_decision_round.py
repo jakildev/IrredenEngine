@@ -439,12 +439,19 @@ raise SystemExit(64)
                   "label_event_at": "2026-12-24T18:00:00Z"} for number in (1, 2)]
         rounds.write_atomic(self.home / "state" / "decision-round-check.json",
                             {"verdict": "open", "items": items})
-        args = rounds.parser().parse_args([
-            "--round-open", "--fleet-home", str(self.home), "--now", NOW])
-        self.assertEqual(rounds.open_round(args), 0)
-        status, output = self.invoke()
-        self.assertEqual(status, 3)
-        self.assertIn("next round may open", output)
+        bash = shutil.which("bash") or "bash"
+        opened = subprocess.run([
+            bash, SUBJECT, "--round-open", "--fleet-home", str(self.home), "--now", NOW,
+        ], text=True, capture_output=True, check=False)
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        checked = subprocess.run([
+            bash, SUBJECT, "--round-check", "--fleet-home", str(self.home), "--now", NOW,
+            "--state", str(self.state), "--issues", f"engine={self.issues}",
+            "--prs", f"engine={self.prs}", "--events", f"engine={self.events}",
+            "--survey", str(self.survey),
+        ], text=True, capture_output=True, check=False)
+        self.assertEqual(checked.returncode, 3, checked.stderr)
+        self.assertIn("next round may open", checked.stdout)
         self.assertEqual(len(rounds.read_json(
             self.home / "state" / "decision-round.json", {})["carried_items"]), 2)
         for number, outcome in ((1, "answered"), (2, "skipped")):
