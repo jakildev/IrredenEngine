@@ -12,6 +12,7 @@
 namespace {
 
 using IRPrefab::Pipeline::kPresent;
+using IRPrefab::Pipeline::kUnlitWorld;
 using IRPrefab::Pipeline::kVoxelUpdate;
 using IRPrefab::Pipeline::kWorldRender;
 using IRPrefab::Pipeline::resolve;
@@ -90,6 +91,28 @@ TEST(PipelineSuite, OmitDropsADefaultRow) {
         resolve(kPresent, {.omit_ = {IRSystem::GUI_CANVAS_TO_SCREEN}}),
         (Names{IRSystem::TRIXEL_TO_FRAMEBUFFER, IRSystem::FRAMEBUFFER_TO_SCREEN})
     );
+}
+
+TEST(PipelineSuite, UnlitWorldSelectsGeometryInWorldOrder) {
+    EXPECT_EQ(resolve(kUnlitWorld, {}), (Names{IRSystem::VOXEL_TO_TRIXEL_STAGE_1}));
+    EXPECT_EQ(
+        resolve(kUnlitWorld, {.with_ = {named(IRSystem::SHAPES_TO_TRIXEL)}}),
+        (Names{IRSystem::VOXEL_TO_TRIXEL_STAGE_1, IRSystem::SHAPES_TO_TRIXEL})
+    );
+    EXPECT_EQ(
+        resolve(
+            kUnlitWorld,
+            {
+                .with_ = {named(IRSystem::SHAPES_TO_TRIXEL)},
+                .omit_ = {IRSystem::VOXEL_TO_TRIXEL_STAGE_1},
+            }
+        ),
+        (Names{IRSystem::SHAPES_TO_TRIXEL})
+    );
+}
+
+TEST(PipelineSuite, UnlitWorldRejectsNamesOutsideItsTable) {
+    EXPECT_THROW(resolve(kUnlitWorld, {.omit_ = {IRSystem::COMPUTE_VOXEL_AO}}), std::runtime_error);
 }
 
 TEST(PipelineSuite, OmittedProviderAsserts) {

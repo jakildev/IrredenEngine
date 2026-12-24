@@ -7,8 +7,8 @@ paths:
 # Creation pipelines use the shared composition helpers
 
 Compose a creation's standard stages with `IRPrefab::Pipeline::voxelUpdate()`,
-`worldRender()` and `present()`. Do not hand-list a stage that belongs to one
-of the `StageRow` tables in
+one of `worldRender()` or `unlitWorld()`, and `present()`. Do not hand-list a
+stage that belongs to one of the `StageRow` tables in
 `engine/prefabs/irreden/render/pipeline_suite_registry.hpp`; use a suite's
 `StageOptions` when the creation needs a non-default member or omission.
 
