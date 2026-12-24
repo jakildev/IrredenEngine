@@ -155,6 +155,27 @@ TEST_P(CollisionPlaygroundTest, ARestedBodyIsLaunchedInTheSameUpdate) {
     EXPECT_LT(IREntity::getComponent<C_LocalTransform>(body).translation_.z, -1.0f);
 }
 
+TEST_P(CollisionPlaygroundTest, ABodyRestingOnAnotherBodyIsLaunchedAgain) {
+    World world{GetParam(), 2};
+    const IREntity::EntityId support =
+        spawnBody({.position_ = vec3(0.0f, 0.0f, -1.0f), .hasFloor_ = true, .bodyContact_ = true});
+    IREntity::removeComponent<C_PlaygroundBody>(support);
+    const IREntity::EntityId upper = spawnBody(
+        {.position_ = vec3(0.0f, 0.0f, -3.01f),
+         .velocity_ = vec3(0.0f, 0.0f, 1.0f),
+         .bodyContact_ = true}
+    );
+
+    world.update();
+
+    EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(upper).relaunches_, 1);
+    EXPECT_EQ(
+        IREntity::getComponent<C_Velocity3D>(upper).velocity_,
+        Playground::launchVelocity(0, 1)
+    );
+    EXPECT_LT(IREntity::getComponent<C_LocalTransform>(upper).translation_.z, -2.9f);
+}
+
 TEST_P(CollisionPlaygroundTest, OptedInBodiesHitFlashAndFinishApart) {
     World world{GetParam(), 2};
     const IREntity::EntityId left = spawnBody(
