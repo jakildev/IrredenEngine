@@ -885,7 +885,8 @@ Launcher settings live in the launcher's own run dir through `IRSave`
 (`save_files/launcher.irkv`): editor command, favourites, root-qualified
 collapsed groups, last preset per creation target (`<creation.dir>|<target>`),
 panel layout (the dockspace serializer), and the configured `roots` and
-`active_root` (D7-v2, revalidated against discovery on every load). The `editor`
+`active_root` (D7-v2, revalidated against discovery on every load). Closing the
+window stores the panel layout alone; the other panel edits wait for Save. The `editor`
 tool (D4) runs one entry of a fixed C++ list (`cursor`, `code`) resolved on
 `PATH`. The settings panel stores the entry's name, and a stored value
 outside the list falls back to the first entry found. A stored string is
