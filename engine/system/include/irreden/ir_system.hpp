@@ -531,6 +531,10 @@ inline SystemId findSystem(SystemName name) {
     return g_systemManager == nullptr ? kNullSystemId : g_systemManager->findEngineSystem(name);
 }
 
+inline SystemId findSystemByName(std::string_view name) {
+    return g_systemManager == nullptr ? kNullSystemId : g_systemManager->findSystemByName(name);
+}
+
 // Free-function wrapper around `SystemManager::createSystemDynamic`. Used by
 // the Lua-driven path where component types are known only at runtime; the
 // caller passes resolved archetype sets (lists of `ComponentId`) and a body

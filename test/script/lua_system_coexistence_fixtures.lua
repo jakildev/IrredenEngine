@@ -21,7 +21,7 @@ IRComponent.register('CoexistPos', {
 -- CODEGEN system (mode absent → uses creation default CODEGEN).
 -- Adds 1 to pos.x per tick. The codegen tool emits this as a typed
 -- `IRSystem::createSystem<C_CoexistPos>` specialisation.
-IRSystem.registerSystem({
+CoexistCodegenSysId = IRSystem.registerSystem({
     name = 'CoexistAddOneCodegen',
     components = { 'CoexistPos' },
     tick = function(arch)

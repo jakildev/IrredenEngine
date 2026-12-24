@@ -1105,7 +1105,12 @@ void LuaScript::bindLuaDrivenSystems() {
             resolvedMode = EcsMode::EVAL;
         }
         if (resolvedMode == EcsMode::CODEGEN) {
-            return sol::make_object(m_lua, static_cast<lua_Integer>(0));
+            const IRSystem::SystemId id = IRSystem::findSystemByName(systemName);
+            const bool isEvalSystem = m_luaSystemTicks.contains(id);
+            return sol::make_object(
+                m_lua,
+                static_cast<lua_Integer>(id == IRSystem::kNullSystemId || isEvalSystem ? 0 : id)
+            );
         }
 
         auto tickRef = std::make_shared<sol::protected_function>(spec.tick_);
