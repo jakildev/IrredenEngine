@@ -32,6 +32,7 @@ source "$(dirname "$0")/lib_hermetic.sh"
 hermetic_poison_gh_env "$TMPROOT"
 
 source "$(dirname "$0")/lib_checks_red.sh"
+source "$(dirname "$0")/lib_pending_review.sh"
 
 echo "=== 1a. the label stays while a routed head is red ==="
 arm "fleet:needs-fix,fleet:checks-red" red "$H1"
@@ -278,5 +279,18 @@ assert_eq "$(grep -c '^pr view 5101' "$CALLS" || true)" 0 "and it costs no live 
 ARM_REPO_KEY=game arm "fleet:approved,fleet:checks-red" green "$H1"
 live "fleet:approved,fleet:checks-red" "$H1" "$GREEN_SET"
 RECONCILE_SLUG="$GAME_SLUG" assert_quiet "a labeled game PR"
+
+echo "=== 9. an unpublished review the snapshot predates ==="
+pending_review() { pending_review_json "$1" > "$STUB_DATA/reviews.json"; }
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+pending_review "$H1"
+reconcile --apply >/dev/null
+assert_eq "$(edits)" "0" "the verdict is not moved"
+break_gh reviews-fail; reconcile --apply >/dev/null
+assert_eq "$(edits)" "0" "nor when the reviews cannot be read"
+mend_gh reviews-fail
+pending_review "$H2"; reconcile --apply >/dev/null
+assert_eq "$(edits)" "1" "control: an older head's journal does not hold it"
 
 summarize "reconcile R12 holds"

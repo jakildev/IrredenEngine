@@ -103,16 +103,28 @@ cached candidate first; go live only on a miss.
 ## Verdict label-swap commands
 
 The verdict label is what the human's merge queue reads; a review without
-one is invisible. After every `gh pr review --comment …`, the very next
-Bash call is the edge:
+one is invisible. A dispatched reviewer publishes both with one command, in
+place of `gh pr review`:
 
 ```
-fleet-review-verdict verdict-approve <N> --agent <your-worktree-name>          # clean approve; also clears has-nits on a re-review
-fleet-review-verdict verdict-approve-nits <N> --agent <your-worktree-name>     # approve with a non-empty ### Nits section
-fleet-review-verdict verdict-needs-fix <N> --agent <your-worktree-name>
+fleet-review-verdict --submit <edge> <N> --head <headRefOid you reviewed> --body-file .review-body.md --agent <your-worktree-name>
 ```
+
+| `<edge>` | when |
+|---|---|
+| `verdict-approve` | clean approve; also clears has-nits on a re-review |
+| `verdict-approve-nits` | approve with a non-empty `### Nits` section |
+| `verdict-needs-fix` | every send-back |
 
 For a non-default repository, append `--repo engine|game|<owner/name>`.
+It takes the claim (a no-op while you hold it), writes the review as a pending
+draft, applies the edge, proves it from the label events, and only then
+submits. The edge must be the one the body names. Exit 1: run it again, it
+resumes. Exit 4 (claim refused), 6 (the head moved) or 7 (another unpublished
+review stands): nothing was published; release and exit. When exit 7 names a
+review of an older head, `fleet-claim decline` with its message as the reason
+instead: only a person can clear that one. The label-only form
+below (`fleet-review-verdict <edge> <N> --agent …`) is for smoke verdicts.
 
 On a lane account's PR in an enabled auto-merge class ([`FLEET.md`](FLEET.md)
 § Who merges; under `all` that is every path, the fleet's own tooling and
@@ -127,10 +139,10 @@ When the approach itself is wrong, add `fleet:fable` so the fix dispatches
 at fable class; when the call is architectural, escalate with
 `design-block` instead.
 
-`--agent` is the basename you gave `review-claim`: the wrapper refuses
+`--agent` is the basename you gave `review-claim`. The label-only form refuses
 unless you hold `fleet:reviewing-<host>-<agent>` on that PR, refuses with
 exit 5 unless the fleet's own submitted review pins the PR's current
-`headRefOid` (post the body first), then delegates to `fleet-transition`, which computes the
+`headRefOid`, then delegates to `fleet-transition`, which computes the
 delta against the live label set, writes it in one `gh pr edit`, verifies,
 and retries once. Every edge also removes `fleet:awaiting-upstream-review`
 and `fleet:needs-opus-recheck` and consumes the re-review triggers
@@ -138,30 +150,21 @@ and `fleet:needs-opus-recheck` and consumes the re-review triggers
 `fleet-state-machine.json`. `--repo <game-repo>` for game PRs.
 
 **Sonnet-reviewer at sonnet class, approve + "Opus recheck required"** →
-no verdict label (`fleet:approved` is the opus-reviewer's); stamp the
-escalation the opus projection wakes on (`fleet:has-nits` is still set if
-there are nits). At opus or fable class there is no escalation: the pass
-is final and stamps its own verdict.
+no verdict label (`fleet:approved` is the opus-reviewer's); the edge is
+`verdict-needs-opus-recheck`, which the opus projection wakes on
+(`fleet:has-nits` is still set if there are nits). At opus or fable class
+there is no escalation: the pass is final and stamps its own verdict.
 
-```
-fleet-review-verdict verdict-needs-opus-recheck <N> --agent <your-worktree-name>
-```
-
-`review-pr` runs this wrapper at its step 5b; if a PR you reviewed has no
-label after the skill returns, run the edge yourself.
-
-**Provenance and a swept claim.** A dispatched review body carries
+**Provenance.** A dispatched review body carries
 `<!-- fleet-review dispatch=<FLEET_DISPATCH_ID> agent=<your-worktree-name> -->`
 on its own line above the `Reviewed by` footer (so the final `Opus recheck`
-line stays last). If your claim was swept while you wrote the review, the
-wrapper re-takes it once — only when no other reviewing claim stands and the
-current-head review is your login's own with this dispatch's marker — and
-applies the edge; anything else is still exit 4.
+line stays last); `--submit` refuses a body without its own dispatch's marker.
 
-**Verdict replay.** A review whose edge never landed stays visible: the scout
-offers it to the sonnet lane as `verdict-replay:<repo>:<N>`, which runs
-`fleet-review-verdict --replay <N> --agent <your-worktree-name>` and posts
-nothing ([`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) § "The dispatch target").
+**Verdict replay.** A review interrupted before it was published, or posted
+without its edge, is the sonnet lane's `verdict-replay:<repo>:<N>`, which runs
+`fleet-review-verdict --replay <N> --agent <your-worktree-name>`. An
+unpublished review is submitted when its edge is proved and no later verdict
+event stands, and withdrawn otherwise; neither writes a label ([`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) § "The dispatch target").
 
 ---
 
@@ -251,16 +254,12 @@ Write the body with the **Write** tool to the worktree-local, gitignored
 worktree). A dispatched iteration starts without one — `fleet-dispatch-wrap`
 removes stale scratch bodies before a fresh launch. If one exists (an
 interactive session, or a resume mid-draft), read it first so Write may
-overwrite it; do not `rm -f` it. Then:
-
-```
-gh pr review <N> --comment --body-file .review-body.md
-```
-
-(`--repo <game-repo>` for game PRs.) Never `--approve` /
-`--request-changes`: all fleet agents share one GitHub account and GitHub
-rejects formal reviews on your own PRs. Always `--comment` with a clear
-verdict line.
+overwrite it; do not `rm -f` it. Then publish it with `--submit` (§ "Verdict
+label-swap commands"), which posts a plain comment review. An interactive
+human runs `gh pr review <N> --comment --body-file .review-body.md`
+(`--repo <game-repo>` for game PRs). Never `--approve` / `--request-changes`:
+all fleet agents share one GitHub account and GitHub rejects formal reviews on
+your own PRs. Always a clear verdict line.
 
 **Review class.** A first pass runs at the class the dispatcher assigned,
 visible to the session as `FLEET_ROLE_MODEL` (`sonnet`, `opus`, `fable`).
@@ -300,9 +299,9 @@ On top of
 - Never `cd` into or run mutating git in a shared main clone (§ Scratch
   reset & main-clone cwd discipline).
 - Never `gh pr review --approve` / `--request-changes`.
-- Never post a review without the verdict label: the edge is the very
-  next Bash call and the following `review-release` passes
-  `--require-verdict`; describing the label in the body does not set it.
+- Never post a review without the verdict label: `--submit` publishes both
+  and the following `review-release` passes `--require-verdict`; describing
+  the label in the body does not set it.
 - Never re-apply a verdict label without a new review in the same
   iteration, except as a `verdict-replay` dispatch (§ "Verdict label-swap
   commands"), whose predicate already excludes a cleared verdict. A prior verdict with no current label may have been cleared
