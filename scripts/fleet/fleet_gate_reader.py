@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import fnmatch
 import json
 import os
 import re
@@ -182,6 +183,56 @@ def pr_gate(text):
     )
 
 
+def _event_path_filter(text, event):
+    """The event's (`paths` or `paths-ignore`, patterns), or None."""
+    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
+    at = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"""^["']?on["']?\s*:""", line)
+        ),
+        None,
+    )
+    if at is None or lines[at].split(":", 1)[1].strip():
+        return None
+    events = _mapping(_block(lines, at)[0]) or {}
+    if event not in events:
+        return None
+    value, children = events[event]
+    if value and value not in ("~", "null"):
+        return None
+    filters = _mapping(children) or {}
+    for key in ("paths", "paths-ignore"):
+        if key not in filters:
+            continue
+        inline, nested = filters[key]
+        if inline.startswith("["):
+            patterns = [
+                item.strip().strip("'\"")
+                for item in inline.strip("[]").split(",")
+                if item.strip().strip("'\"")
+            ]
+        else:
+            patterns = [
+                line.strip()[2:].strip().strip("'\"")
+                for line in nested
+                if line.strip().startswith("- ")
+            ]
+        return (key, patterns) if patterns else None
+    return None
+
+
+def _selected_by_paths(path, patterns):
+    selected = False
+    for pattern in patterns:
+        negative = pattern.startswith("!")
+        candidate = pattern[1:] if negative else pattern
+        if fnmatch.fnmatchcase(path, candidate):
+            selected = not negative
+    return selected
+
+
 class GateReader:
     """One repository's workflow and master-run readings."""
 
@@ -195,6 +246,8 @@ class GateReader:
         self.master_by_sha = {}
         self.run_bases = {}
         self.parents = {}
+        self.commits = {}
+        self.push_filters = {}
         self.suites = {}
         self.malformed_suites = set()
         self.started = {}
@@ -312,6 +365,8 @@ class GateReader:
             return None
         conclusion = run.get("conclusion")
         if conclusion in FAILED:
+            if self.never_started(run):
+                return None
             return "red"
         if conclusion != "success":
             return None
@@ -322,12 +377,53 @@ class GateReader:
             return "skipped"
         return "green"
 
+    def commit(self, sha):
+        if sha not in self.commits:
+            body = gh_api(
+                f"repos/{self.slug}/commits/{sha}?per_page=100&page=1"
+            ) or {}
+            files = list(body.get("files") or [])
+            page = 2
+            while len(files) == 100 * (page - 1) and page <= 30:
+                tail = gh_api(
+                    f"repos/{self.slug}/commits/{sha}?per_page=100&page={page}"
+                ) or {}
+                batch = tail.get("files") or []
+                files.extend(batch)
+                if len(batch) < 100:
+                    break
+                page += 1
+            if page > 30 and len(files) == 3000:
+                raise Unreadable(f"commit {sha} changes more than 3000 files")
+            self.commits[sha] = {**body, "files": files}
+        return self.commits[sha]
+
     def first_parent(self, sha):
         if sha not in self.parents:
-            body = gh_api(f"repos/{self.slug}/commits/{sha}")
-            parents = (body or {}).get("parents") or []
+            parents = self.commit(sha).get("parents") or []
             self.parents[sha] = parents[0].get("sha") if parents else None
         return self.parents[sha]
+
+    def push_filter(self, path):
+        if path not in self.push_filters:
+            self.load_branch()
+            blob = gh_api(f"repos/{self.slug}/contents/{path}?ref={self.branch}")
+            if not blob or not blob.get("content"):
+                self.push_filters[path] = None
+            else:
+                text = base64.b64decode(blob["content"]).decode("utf-8", "replace")
+                self.push_filters[path] = _event_path_filter(text, "push")
+        return self.push_filters[path]
+
+    def commit_skips_workflow(self, path, sha):
+        filtering = self.push_filter(path)
+        files = self.commit(sha).get("files") or []
+        names = [row.get("filename") for row in files if row.get("filename")]
+        if (not filtering or not names or filtering[0] != "paths"
+                or any(pattern.startswith("!") for pattern in filtering[1])
+                or any(row.get("status") == "renamed" for row in files)):
+            return False
+        return not any(_selected_by_paths(name, filtering[1]) for name in names)
 
     def base_reading(self, path, base):
         """Return (`read`, run), (`none`, None), or (`unread`, None) for `base`."""
@@ -338,28 +434,27 @@ class GateReader:
             grade = self.run_grade(run)
             if grade in {"green", "red"}:
                 return "read", run
-            if grade != "skipped":
+            if grade != "skipped" and not (
+                run is None and self.commit_skips_workflow(path, sha)
+            ):
                 break
             sha = self.first_parent(sha)
             if not sha:
                 break
 
-        listing = self.completed_master_runs(path)
-        if not listing:
+        if not self.completed_master_runs(path):
             return "none", None
-        candidates = []
-        for run in listing:
-            candidate = run.get("head_sha")
-            if not candidate or candidate == base:
-                continue
-            comparison = gh_api(f"repos/{self.slug}/compare/{base}...{candidate}")
-            if not comparison or comparison.get("status") != "ahead":
-                continue
-            candidates.append((comparison.get("ahead_by", 1 << 30), run))
-        for _distance, run in sorted(
-            candidates,
-            key=lambda row: (row[0], row[1].get("created_at") or "", row[1].get("id") or 0),
-        ):
+        comparison = gh_api(f"repos/{self.slug}/compare/{base}...{self.branch}")
+        if not comparison or comparison.get("status") not in {"ahead", "identical"}:
+            return "unread", None
+        commits = comparison.get("commits") or []
+        if comparison.get("total_commits", len(commits)) != len(commits):
+            return "unread", None
+        for commit in commits:
+            candidate = commit.get("sha")
+            if not candidate:
+                return "unread", None
+            run = self.master_run_at(path, candidate)
             grade = self.run_grade(run)
             if grade in {None, "skipped"}:
                 continue

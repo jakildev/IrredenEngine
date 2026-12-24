@@ -1,5 +1,6 @@
 """Tests for the shared stale-check classifier."""
 
+import base64
 import sys
 import unittest
 from pathlib import Path
@@ -199,6 +200,112 @@ class BaseReading(unittest.TestCase):
                                       "base": "parent", "parent": "graded"}[sha]):
             self.assertEqual(reader.base_reading("workflow.yml", "base"),
                              ("read", runs["graded"]))
+
+    def test_a_path_filtered_commit_with_no_run_carries_its_parent_reading(self):
+        reader = subject.GateReader("owner/repo")
+        reader.branch = "master"
+        green = {"id": 1, "status": "completed", "conclusion": "success"}
+        with mock.patch.object(reader, "master_run_at",
+                               side_effect=lambda _path, sha: None if sha == "base" else green), \
+                mock.patch.object(reader, "run_grade",
+                                  side_effect=lambda run: None if run is None else "green"), \
+                mock.patch.object(reader, "commit_skips_workflow", return_value=True), \
+                mock.patch.object(reader, "first_parent", return_value="parent"):
+            self.assertEqual(reader.base_reading("workflow.yml", "base"),
+                             ("read", green))
+
+    def test_the_first_graded_run_after_the_base_decides_the_fallback(self):
+        base = {"id": 1, "status": "completed", "conclusion": "cancelled"}
+        green = {"id": 2, "status": "completed", "conclusion": "success"}
+        red = {"id": 3, "status": "completed", "conclusion": "failure"}
+        comparison = {
+            "status": "ahead", "total_commits": 2,
+            "commits": [{"sha": "first"}, {"sha": "second"}],
+        }
+        for name, first, second, expected in (
+            ("green then red", green, red, ("unread", None)),
+            ("red then green", red, green, ("read", red)),
+        ):
+            reader = subject.GateReader("owner/repo")
+            reader.branch = "master"
+            runs = {"base": base, "first": first, "second": second}
+            with self.subTest(name), \
+                    mock.patch.object(reader, "master_run_at",
+                                      side_effect=lambda _path, sha: runs[sha]), \
+                    mock.patch.object(reader, "run_grade",
+                                      side_effect=lambda run: {
+                                          "cancelled": None,
+                                          "success": "green",
+                                          "failure": "red",
+                                      }[run["conclusion"]]), \
+                    mock.patch.object(reader, "completed_master_runs", return_value=[red]), \
+                    mock.patch.object(subject, "gh_api", return_value=comparison):
+                self.assertEqual(reader.base_reading("workflow.yml", "base"), expected)
+
+    def test_a_failed_run_github_never_started_has_no_grade(self):
+        reader = subject.GateReader("owner/repo")
+        failed = {"id": 1, "status": "completed", "conclusion": "failure"}
+        with mock.patch.object(reader, "never_started", return_value=True):
+            self.assertIsNone(reader.run_grade(failed))
+
+    def test_never_started_failures_at_the_base_and_after_it_are_skipped(self):
+        reader = subject.GateReader("owner/repo")
+        reader.branch = "master"
+        runs = {
+            "base": {"id": 1, "status": "completed", "conclusion": "failure"},
+            "first": {"id": 2, "status": "completed", "conclusion": "failure"},
+            "second": {"id": 3, "status": "completed", "conclusion": "failure"},
+        }
+        comparison = {
+            "status": "ahead", "total_commits": 2,
+            "commits": [{"sha": "first"}, {"sha": "second"}],
+        }
+        with mock.patch.object(reader, "master_run_at",
+                               side_effect=lambda _path, sha: runs[sha]), \
+                mock.patch.object(reader, "never_started",
+                                  side_effect=lambda run: run["id"] in {1, 2}), \
+                mock.patch.object(reader, "completed_master_runs", return_value=[runs["second"]]), \
+                mock.patch.object(subject, "gh_api", return_value=comparison):
+            self.assertEqual(reader.base_reading("workflow.yml", "base"),
+                             ("read", runs["second"]))
+
+
+class PushPathFilter(unittest.TestCase):
+    def test_paths_select_and_exclude_in_declared_order(self):
+        text = """on:
+  push:
+    paths:
+      - 'scripts/**'
+      - '!scripts/generated/**'
+"""
+        self.assertEqual(
+            subject._event_path_filter(text, "push"),
+            ("paths", ["scripts/**", "!scripts/generated/**"]),
+        )
+        self.assertTrue(subject._selected_by_paths("scripts/tool.py", ["scripts/**"]))
+        self.assertFalse(subject._selected_by_paths(
+            "scripts/generated/tool.py", ["scripts/**", "!scripts/generated/**"]
+        ))
+
+    def test_only_a_commit_outside_push_paths_skips_the_workflow(self):
+        workflow = "on:\n  push:\n    paths: ['scripts/**']\n"
+        for filename, expected in (("docs/readme.md", True), ("scripts/tool.py", False)):
+            reader = subject.GateReader("owner/repo")
+            reader.branch = "master"
+
+            def api(path):
+                if "/contents/" in path:
+                    return {"content": base64.b64encode(workflow.encode()).decode()}
+                if "/commits/base?" in path:
+                    return {"files": [{"filename": filename}], "parents": []}
+                raise AssertionError(f"unmodelled read: {path}")
+
+            with self.subTest(filename), mock.patch.object(
+                subject, "gh_api", side_effect=api
+            ):
+                self.assertEqual(
+                    reader.commit_skips_workflow("workflow.yml", "base"), expected
+                )
 
 
 class Eligibility(unittest.TestCase):

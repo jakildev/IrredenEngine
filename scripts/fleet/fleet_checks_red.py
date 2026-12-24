@@ -24,14 +24,14 @@ workflow replaced, the `all-checks` commit status, which fails whenever any
 other check does, and an inherited failure. Required and non-required checks
 count alike.
 
-A failure is inherited when master's newest completed run of its workflow,
-cancelled runs aside, is red and fails every suite the head's run fails, by suite name. One suite
+A failure is inherited when the graded run for the master base the head tested
+is red and fails every suite the head's run fails, by suite name. One suite
 master does not fail makes it the PR's own. Suite names come from the runs'
-failed-suite annotations (`GateReader.suite_split`). When both runs are red
-and either has no readable list, the failure is unread: it neither routes the
-PR, nor settles it, nor reports it as inherited. Any open PR whose failures
-are all inherited from tracked workflows gets one comment per head, tracker
-set and suite split instead.
+failed-suite annotations (`GateReader.suite_split`). When both runs are red and
+either has no readable list, the failure is unread: it neither routes the PR,
+nor settles it, nor reports it as inherited. Any open PR whose failures are all
+inherited from tracked workflows gets one comment per head, tracker set and
+suite split instead.
 
 A stack child is never routed. Its red can come from its parent's branch,
 which can lack a fix master already has, and tier-0 replays a child whose
@@ -573,7 +573,7 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
     if routed and not approval_listed(events):
         return None, f"the event that added {APPROVED} is not listed yet", None
     sent_back = [entry for entry in routed
-                 if entry.get("comparisons") and was_sent_back(entry, events)]
+                 if "comparisons" in entry and was_sent_back(entry, events)]
     if any(entry["head"] == sig["head"] for entry in sent_back):
         return None, already, None
     if sig["head"] != (record.get("headRefOid") or ""):

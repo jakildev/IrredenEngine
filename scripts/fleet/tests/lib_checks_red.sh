@@ -126,6 +126,10 @@ def api(path):
     match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
                      r"&head_sha=(\w+)&per_page=100$", path)
     if match:
+        history = load("master-history.json", {}).get(match.group(1))
+        if history is not None:
+            return {"workflow_runs": [run for run in history
+                                      if run.get("head_sha") == match.group(2)]}
         run = {"id": 9001, "head_sha": BASE, "status": "completed",
                "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
         run.update(load("master.json", {}).get(match.group(1), {}))
@@ -133,6 +137,10 @@ def api(path):
     match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
                      r"&status=completed&per_page=20$", path)
     if match:
+        history = load("master-history.json", {}).get(match.group(1))
+        if history is not None:
+            return {"workflow_runs": [run for run in history
+                                      if run.get("status") == "completed"]}
         run = {"id": 9001, "head_sha": BASE, "status": "completed",
                "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
         run.update(load("master.json", {}).get(match.group(1), {}))
@@ -159,7 +167,12 @@ def api(path):
         return {"object": {"sha": "9" * 40}}
     match = re.match(SLUG + r"/actions/runs/(\d+)/jobs\?per_page=100$", path)
     if match:
-        conclusion = "success" if match.group(1) == "9001" else "failure"
+        run_id = int(match.group(1))
+        history_runs = [run for runs in load("master-history.json", {}).values()
+                        for run in runs]
+        history = next((run for run in history_runs if run.get("id") == run_id), None)
+        conclusion = ((history or {}).get("conclusion") or
+                      ("success" if match.group(1) == "9001" else "failure"))
         job = {"id": int(match.group(1)) * 10, "conclusion": conclusion, "steps": [{"number": 1}]}
         if match.group(1) in load("never-started.json", []):
             job["steps"] = []
@@ -171,6 +184,14 @@ def api(path):
             return [{"annotation_level": "failure", "message": "spending limit"}]
         suites = load("suites.json", {}).get(run)
         return [{"title": "fleet-tests failed suites", "message": suites}] if suites else []
+    match = re.match(SLUG + r"/compare/(\w+)\.\.\.master$", path)
+    if match:
+        history_runs = [run for runs in load("master-history.json", {}).values()
+                        for run in runs]
+        base_index = next((i for i, run in enumerate(history_runs)
+                           if run.get("head_sha") == match.group(1)), -1)
+        commits = [{"sha": run["head_sha"]} for run in history_runs[base_index + 1:]]
+        return {"status": "ahead", "total_commits": len(commits), "commits": commits}
     if path.startswith(SLUG + "/compare/master..."):
         return {"status": "ahead", "total_commits": 1, "commits": [{"parents": [{}]}]}
     return None

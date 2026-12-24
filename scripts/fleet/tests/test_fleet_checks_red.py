@@ -6,6 +6,7 @@ whole reconcile pass. These call `decide` and `post_evidence` with in-memory
 readers, so a full combination table costs no subprocess.
 """
 
+import base64
 import json
 import sys
 import unittest
@@ -81,6 +82,22 @@ def ledger_entry(author, head=H1, route="author", compared=True):
     evidence = {"route": route, "head": head, "prior": None, "runs": [BUILD_RUN],
                 "comparisons": ({"701": {"base": BASE, "master_run": 9001}}
                                 if compared else {})}
+    body = subject.evidence_body(evidence)
+    if not compared:
+        marker = json.loads(subject._ROUTE_RE.match(body).group(1))
+        marker.pop("comparisons", None)
+        body = subject._ROUTE_RE.sub(
+            "<!-- fleet-checks-red %s -->" % json.dumps(marker, sort_keys=True), body
+        )
+    return {"created_at": T_ENTRY, "body": body, **author}
+
+
+def empty_comparison_entry(author, head=H1):
+    evidence = {
+        "route": "author", "head": head, "prior": None,
+        "runs": [["baseline-edits", "https://x.invalid/baseline"]],
+        "comparisons": {},
+    }
     return {"created_at": T_ENTRY, "body": subject.evidence_body(evidence), **author}
 
 
@@ -145,6 +162,13 @@ class Provenance(unittest.TestCase):
             comments=[ledger_entry(FLEET_AUTHORS["the owner"], compared=False)],
         )
         self.assertEqual((op, evidence["route"]), ("route", "author"))
+
+    def test_a_new_entry_without_suite_comparisons_still_counts(self):
+        entry = empty_comparison_entry(FLEET_AUTHORS["the owner"])
+        op, _, evidence = decide(
+            [subject.APPROVED], head=H2, events=SENT_BACK, comments=[entry]
+        )
+        self.assertEqual((op, evidence["route"]), ("route", "human"))
 
     def test_a_copied_evidence_comment_does_not_replace_the_fleets(self):
         evidence = {"route": "author", "head": H1, "prior": None, "runs": [BUILD_RUN],
@@ -316,34 +340,60 @@ class SuiteComparison(unittest.TestCase):
 
 class IncidentReplays(unittest.TestCase):
     def test_0728_prior_route_with_no_base_reading_writes_nothing(self):
+        actual = read(FakeGitHub(
+            "test_a.sh@1 test_b.sh@1", "test_a.sh@1 test_b.sh@1",
+            base_conclusion="cancelled", after=[("in_progress", None)],
+            parent_conclusion="success",
+        ))
+        self.assertIsNone(actual)
         op, _, _ = decide(
-            [subject.APPROVED], readings={"701": None}, events=SENT_BACK,
+            [subject.APPROVED], readings={"701": actual}, events=SENT_BACK,
             comments=[ledger_entry(FLEET_AUTHORS["the owner"])],
         )
         self.assertIsNone(op)
 
     def test_0657_first_red_head_with_no_base_reading_writes_nothing(self):
+        actual = read(FakeGitHub(
+            "test_a.sh@1 test_b.sh@1", "test_a.sh@1 test_b.sh@1",
+            base_conclusion="cancelled", after=[("in_progress", None)],
+            parent_conclusion="success",
+        ))
+        self.assertIsNone(actual)
         op, _, _ = decide(
-            [subject.APPROVED], readings={"701": None}, events=SENT_BACK, comments=[]
+            [subject.APPROVED], readings={"701": actual}, events=SENT_BACK, comments=[]
         )
         self.assertIsNone(op)
 
     def test_1053_inherited_base_reading_does_not_depend_on_open_children(self):
+        actual = read(FakeGitHub(
+            "test_a.sh@head test_b.sh@head",
+            "test_a.sh@master test_b.sh@master",
+            after=["success"],
+        ))
+        self.assertEqual(actual["master_red"], True)
+        self.assertEqual(actual["head_only"], [])
         marker = subject.inherited_marker({
             "head": H1,
             "inherited": [["linux-build", "engine-tests.yml", 900, T_FAIL, "701"]],
-            "suites": {"701": {"shared": ["test_a.sh@1"], "head_only": []}},
+            "suites": {"701": {"shared": actual["shared"], "head_only": []}},
         })
         comments = [{"body": marker, **FLEET_AUTHORS["the owner"]}]
         for child_count in (0, 7):
-            open_prs = [{"number": number} for number in range(child_count)]
+            open_prs = [
+                {"number": number + 2, "headRefName": f"child-{number}",
+                 "baseRefName": "feature"}
+                for number in range(child_count)
+            ]
 
             def gates(_own):
-                raise AssertionError(f"graded own with {len(open_prs)} children")
+                return subject.gate_reading(
+                    GateReader(subject.ENGINE_SLUG), live_pr(), open_prs, _own
+                )
 
             with self.subTest(child_count=child_count):
                 op, _, _ = decide(
-                    [subject.APPROVED], inherited=True, comments=comments, gates=gates
+                    [subject.APPROVED], inherited=True, readings={"701": actual},
+                    comments=comments, gates=gates
                 )
                 self.assertIsNone(op)
 
@@ -355,13 +405,23 @@ class FakeGitHub:
     """REST fixture for a failed head run and the master base it tested."""
 
     def __init__(self, head, master, base_conclusion="failure", after=(),
-                 newer_head_run=False, checkout=True):
+                 newer_head_run=False, checkout=True, parent_conclusion=None):
         self.suites = {701: head, 9001: master, 9002: master}
         self.suites.update({9002 + index: master for index, _ in enumerate(after)})
         self.base_conclusion = base_conclusion
         self.after = after
         self.newer_head_run = newer_head_run
         self.checkout = checkout
+        self.parent_conclusion = parent_conclusion
+
+    def after_run(self, index):
+        item = self.after[index]
+        status, conclusion = item if isinstance(item, tuple) else ("completed", item)
+        return {
+            "id": 9002 + index, "head_sha": str(index + 1) * 40,
+            "status": status, "conclusion": conclusion,
+            "created_at": f"2026-11-10T10:0{index + 1}:00Z",
+        }
 
     def text(self, path):
         if path.endswith("/actions/jobs/701/logs"):
@@ -376,6 +436,16 @@ class FakeGitHub:
                          "created_at": "2026-11-10T11:45:00Z"})
         if "head_sha=" in path:
             if "branch=master" in path:
+                sha = path.split("head_sha=")[1].split("&", 1)[0]
+                for run in [self.after_run(index) for index in range(len(self.after))]:
+                    if run["head_sha"] == sha:
+                        return {"workflow_runs": [run]}
+                if sha == "p" * 40 and self.parent_conclusion is not None:
+                    return {"workflow_runs": [{
+                        "id": 8999, "head_sha": sha, "status": "completed",
+                        "conclusion": self.parent_conclusion,
+                        "created_at": "2026-11-10T08:00:00Z",
+                    }]}
                 if self.base_conclusion is None:
                     return {"workflow_runs": []}
                 return {"workflow_runs": [{
@@ -385,13 +455,10 @@ class FakeGitHub:
                 }]}
             return {"workflow_runs": runs}
         if "/actions/workflows/engine-tests.yml/runs" in path:
-            listing = []
-            for index, conclusion in enumerate(self.after, 1):
-                listing.append({
-                    "id": 9001 + index, "head_sha": str(index) * 40,
-                    "status": "completed", "conclusion": conclusion,
-                    "created_at": f"2026-11-10T10:0{index}:00Z",
-                })
+            listing = [
+                self.after_run(index) for index in range(len(self.after))
+                if self.after_run(index)["status"] == "completed"
+            ]
             if self.base_conclusion is not None:
                 listing.append({
                     "id": 9001, "head_sha": BASE, "status": "completed",
@@ -402,7 +469,9 @@ class FakeGitHub:
         if "/jobs" in path:
             run_id = int(path.split("/runs/")[1].split("/")[0])
             conclusion = "failure" if run_id == 701 else (
-                self.base_conclusion if run_id == 9001 else self.after[run_id - 9002]
+                self.base_conclusion
+                if run_id == 9001
+                else self.after_run(run_id - 9002)["conclusion"]
             )
             return {"jobs": [{"id": run_id, "conclusion": conclusion,
                               "steps": [{"number": 1}]}]}
@@ -414,9 +483,15 @@ class FakeGitHub:
                                                 "message": message}]
         if path == "repos/" + subject.ENGINE_SLUG:
             return {"default_branch": "master"}
+        if "/contents/" + PATH in path:
+            workflow = "on:\n  push:\n  pull_request:\n"
+            return {"content": base64.b64encode(workflow.encode()).decode()}
+        if path.startswith(f"repos/{subject.ENGINE_SLUG}/commits/{BASE}?"):
+            return {"parents": [{"sha": "p" * 40}], "files": [{"filename": "scripts/x.py"}]}
         if "/compare/" in path:
-            candidate = path.rsplit("...", 1)[-1]
-            return {"status": "ahead", "ahead_by": int(candidate[0])}
+            commits = [{"sha": self.after_run(index)["head_sha"]}
+                       for index in range(len(self.after))]
+            return {"status": "ahead", "total_commits": len(commits), "commits": commits}
         raise AssertionError(f"unmodelled read: {path}")
 
 
