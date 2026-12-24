@@ -361,6 +361,7 @@ add_executable(IrredenEngineTest
   utility/file_utils_test.cpp
   utility/ir_utility_test.cpp
   update/collider_index_test.cpp
+  update/collision_cadence_class_test.cpp
   update/collision_contact_trace_test.cpp
   update/collision_playground_test.cpp
   update/collision_scale_scene_test.cpp
@@ -381,6 +382,7 @@ add_executable(IrredenEngineTest
   window/window_mode_test.cpp
   window/close_guard_test.cpp
   window/file_dialog_test.cpp
+  world/cadence_class_assignment_test.cpp
   world/chunk_coord_test.cpp
   world/auto_profile_window_test.cpp
   world/chunk_membership_migration_test.cpp

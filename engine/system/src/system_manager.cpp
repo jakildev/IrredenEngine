@@ -1,4 +1,5 @@
 #include <irreden/ir_system.hpp>
+#include <irreden/system/cadence_class_tags.hpp>
 #include <irreden/system/system_manager.hpp>
 
 #include <irreden/ir_job.hpp>
@@ -962,13 +963,7 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
     // Order the matched nodes by class, probing each node once per tag. A tag
     // no entity ever carried is unregistered, and no node can hold it.
     const std::vector<ArchetypeNode *> nodes = queryMatchedNodes(executed);
-    std::array<ComponentId, kCadenceClassCount> tagIds{};
-    EntityManager &entities = IREntity::getEntityManager();
-    tagIds[0] = entities.findComponentType<C_CadenceClass<0>>();
-    tagIds[1] = entities.findComponentType<C_CadenceClass<1>>();
-    tagIds[2] = entities.findComponentType<C_CadenceClass<2>>();
-    tagIds[3] = entities.findComponentType<C_CadenceClass<3>>();
-    static_assert(kCadenceClassCount == 4, "probe one tag per class");
+    const CadenceClassTags tags = CadenceClassTags::find();
     ScratchLease<CadenceClassId> nodeClassLease{m_nodeClassScratch};
     ScratchLease<ArchetypeNode *> classNodeLease{m_classNodeScratch};
     std::vector<CadenceClassId> &nodeClasses = nodeClassLease.buffer_;
@@ -981,7 +976,7 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
         CadenceClassId nodeClass = kDefaultCadenceClass;
         bool tagged = false;
         for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
-            if (tagIds[cls] == kNullComponent || !nodes[i]->type_.contains(tagIds[cls])) {
+            if (!tags.carries(nodes[i]->type_, cls)) {
                 continue;
             }
             IR_ASSERT(

@@ -874,6 +874,20 @@ inline void setSystemCadenceClassed(SystemId system, bool classed) {
 inline CadenceClassId dispatchClass(SystemId system) {
     return getSystemManager().dispatchClass(system);
 }
+// The same for the engine system registered as `name`, which is how a
+// `System<N>` hook asks about its own dispatch; 0 when it is not registered.
+inline CadenceClassId dispatchClass(SystemName name) {
+    const SystemId system = findSystem(name);
+    return system == kNullSystemId ? kDefaultCadenceClass : dispatchClass(system);
+}
+// The fixed-step time the running dispatch of the engine system `name` covers:
+// `accumulatedDeltaTime`, and one step for a dispatch no pipeline pass has
+// clocked.
+inline double classDeltaTime(SystemName name) {
+    const SystemId system = findSystem(name);
+    const bool clocked = system != kNullSystemId && getAccumulatedTicks(system) > 0;
+    return clocked ? accumulatedDeltaTime(system) : IRTime::deltaTime(IRTime::UPDATE);
+}
 inline void setSystemClassEnabled(SystemId system, CadenceClassId cls, bool enabled) {
     getSystemManager().setSystemClassEnabled(system, cls, enabled);
 }

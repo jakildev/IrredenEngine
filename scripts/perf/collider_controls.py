@@ -24,7 +24,12 @@ The `BuildColliderIndex` row is the index build's. Its keep rules compare the
 which carry no build counters, and record the update at which the burst of
 colliders declared static at the scene's start finished settling.
 
-The design is docs/design/collision-broad-phase.md, "The measurement slice".
+A system split into cadence classes reports class 0 under its own name and class
+c as `Name[c]`. Its cost is the sum of those rows over the run's updates, which is
+what a `-cadence4` cell compares with its cadence-1 twin.
+
+The designs are docs/design/collision-broad-phase.md, "The measurement slice", and
+docs/design/cadence-classes.md, "Slice 10b".
 """
 
 import argparse
@@ -35,7 +40,7 @@ import statistics
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from compare_perf_runs import parse_report
@@ -52,7 +57,14 @@ SYSTEMS = (
     "Velocity3D", "PropagateTransform", BUILD_SYSTEM, DETECTION_SYSTEM,
     DISPATCH_SYSTEM, RESPONSE_SYSTEM,
 )
-MODES = ("events-all", "events-movers", "response", "response-sleep")
+# The scene's slow class runs every fourth update; a cell in a mode with this
+# suffix has every mover in it.
+CADENCE_SUFFIX = "-cadence4"
+CADENCE = 4
+CHUNK_CHANGE_MODE = "events-movers-chunk-change"
+GRID_MODES = ("events-all", "events-movers", "response")
+MODES = (*GRID_MODES, "response-sleep",
+         *(mode + CADENCE_SUFFIX for mode in GRID_MODES), CHUNK_CHANGE_MODE)
 COLLIDERS = (1_000, 10_000, 100_000, 300_000)
 # Moving share in percent; 300,000 colliders also take 10,000 movers (3.3%).
 SHARES = (0, 1, 10, 100)
@@ -81,6 +93,10 @@ SETTLED_RE = re.compile(r"SCALE_STRESS_SETTLED updates=(\d+)")
 SLEEP_BEFORE_RE = re.compile(
     r"SCALE_STRESS_SLEEP_BEFORE CollisionResponse.rows=(\d+) BuildColliderIndex.rows=(\d+)"
 )
+TOTALS_RE = re.compile(r"SCALE_STRESS_TOTALS updates=(\d+)((?: \w+\.(?:rows|pairs)=\d+)+)")
+CHUNK_CHANGE_RE = re.compile(
+    r"SCALE_STRESS_CHUNK_CHANGE update=(\d+) rows=(\d+) ms=([0-9.]+) quiet_ms=([0-9.]+)")
+CLASS_ROW_RE = re.compile(r"(?P<name>.+)\[(?P<class>[1-3])\]")
 BASELINE_RE = re.compile(r"^\| (?P<cell>[a-z0-9-]+) \| `(?P<line>SCALE_STRESS [^`]+)` \|$")
 
 
@@ -107,10 +123,20 @@ class Cell:
         return self.name.rsplit("-", 1)[0]
 
     @property
+    def scene(self) -> str:
+        """The mode without its cadence class."""
+        return self.mode.removesuffix(CADENCE_SUFFIX)
+
+    @property
+    def twin(self) -> "Cell | None":
+        """The cell a cadence-4 cell is read beside: the same movers, unclassed."""
+        return None if self.scene == self.mode else replace(self, mode=self.scene)
+
+    @property
     def counted_system(self) -> str:
         return (
             RESPONSE_SYSTEM
-            if self.mode in ("response", "response-sleep")
+            if self.scene in ("response", "response-sleep")
             else DETECTION_SYSTEM
         )
 
@@ -126,7 +152,7 @@ class Cell:
 
 def parse_cell(name: str) -> Cell:
     match = re.fullmatch(
-        r"(?P<mode>[a-z-]+)-n(?P<n>\d+)-m(?P<m>\d+)-(?P<static>static|dynamic)"
+        r"(?P<mode>[a-z0-9-]+)-n(?P<n>\d+)-m(?P<m>\d+)-(?P<static>static|dynamic)"
         r"(?:-s(?P<s>[1-9]\d*))?-(?P<w>w0|wauto)",
         name,
     )
@@ -143,6 +169,16 @@ def parse_cell(name: str) -> Cell:
     return cell
 
 
+# The cadence-4 cells, each the twin of a cell a keep rule reads, and the cell
+# whose first chunk changes class.
+CADENCE_CELLS = (
+    "events-all-cadence4-n1000-m1000-dynamic",
+    "events-movers-cadence4-n100000-m10000-static",
+    "response-cadence4-n100000-m10000-static",
+)
+CHUNK_CHANGE_CELL = f"{CHUNK_CHANGE_MODE}-n100000-m10000-static"
+
+
 def grid() -> list[Cell]:
     """Every cell of the design's grid."""
     cells = []
@@ -151,13 +187,14 @@ def grid() -> list[Cell]:
         movers += list(EXTRA_MOVERS.get(colliders, ()))
         for count in movers:
             for declared in (False, True):
-                for mode in MODES[:3]:
+                for mode in GRID_MODES:
                     for workers in WORKERS:
                         cells.append(Cell(mode, colliders, count, declared, workers))
     for colliders, movers in PACKED:
         for workers in WORKERS:
             cells.append(Cell("response", colliders, movers, True, workers, PACKED_STRIDE))
-    cells.extend(both_workers("response-sleep-n10000-m10000-dynamic"))
+    cells.extend(both_workers("response-sleep-n10000-m10000-dynamic", *CADENCE_CELLS,
+                              CHUNK_CHANGE_CELL))
     return cells
 
 
@@ -221,6 +258,11 @@ SUBSETS = {
         "events-movers-n10000-m100-static",
     ),
     "sleep": both_workers("response-sleep-n10000-m10000-dynamic"),
+    # Each cadence-4 cell beside its twin, and the chunk that changes class.
+    "cadence": both_workers(
+        *(name for cell in CADENCE_CELLS for name in (cell.replace(CADENCE_SUFFIX, ""), cell)),
+        CHUNK_CHANGE_CELL,
+    ),
 }
 
 
@@ -240,7 +282,35 @@ def scale_line(log_text: str) -> dict | None:
     line["text"] = match[0]
     settled = SETTLED_RE.findall(log_text)
     line["settled_updates"] = int(settled[-1]) if settled else None
+    totals = TOTALS_RE.findall(log_text)
+    line["totals"] = None if not totals else {
+        "updates": int(totals[-1][0]),
+        **{f"{system}.{kind}": int(value)
+           for system, kind, value in COUNTER_RE.findall(totals[-1][1])}}
+    change = CHUNK_CHANGE_RE.findall(log_text)
+    line["chunk_change"] = None if not change else {
+        "update": int(change[-1][0]), "rows": int(change[-1][1]),
+        "ms": float(change[-1][2]), "quiet_ms": float(change[-1][3])}
     return line
+
+
+def system_reading(report, name: str) -> dict | None:
+    """One system's cost over a run: its own row and its `Name[c]` class rows
+    summed, per dispatch of its own row, which runs every update. `worst` is the
+    largest single dispatch. `class_calls` holds each class row's calls."""
+    base = report.system_by_name(name)
+    if base is None:
+        return None
+    classes = [(int(match["class"]), row) for row in report.systems
+               if (match := CLASS_ROW_RE.fullmatch(row.name)) and match["name"] == name]
+    if not classes or not base.calls:
+        return {"avg_ms": base.avg_ms, "max_ms": base.max_ms, "calls": base.calls,
+                "entities": base.entities, "class_calls": {}}
+    rows = [base, *(row for _, row in classes)]
+    return {"avg_ms": sum(row.total_ms for row in rows) / base.calls,
+            "max_ms": max(row.max_ms for row in rows), "calls": base.calls,
+            "entities": sum(row.entities for row in rows),
+            "class_calls": {str(cls): row.calls for cls, row in classes}}
 
 
 def without_system(text: str, system: str) -> str:
@@ -294,10 +364,13 @@ def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
             )
     systems = {}
     for name in SYSTEMS:
-        system = report.system_by_name(name)
-        if system is not None:
-            systems[name] = {"avg_ms": system.avg_ms, "max_ms": system.max_ms,
-                             "calls": system.calls, "entities": system.entities}
+        reading = system_reading(report, name)
+        if reading is not None:
+            systems[name] = reading
+    if cell.twin is not None and not systems[cell.counted_system]["class_calls"]:
+        raise ValueError(f"{cell.name}: no class ran: {cell.counted_system} has no class row")
+    if cell.mode == CHUNK_CHANGE_MODE and line["chunk_change"] is None:
+        raise ValueError(f"{cell.name}: the log has no SCALE_STRESS_CHUNK_CHANGE line")
     return {"kind": "measured", "line": line, "systems": systems}
 
 
@@ -505,12 +578,16 @@ def summarize_cell(cell: Cell, runs: list[dict]) -> dict:
             "calls": statistics.mean(row["calls"] for row in rows),
             "entities_per_call": statistics.mean(
                 row["entities"] / row["calls"] for row in rows),
+            "class_calls": rows[0].get("class_calls", {}),
         }
     settled = [run["line"]["settled_updates"] for run in runs
                if run["line"]["settled_updates"] is not None]
     return {"cell": cell.name, "kind": "measured", "runs": len(runs), "lines": lines,
             "counters": runs[0]["line"]["counters"], "touching": runs[0]["line"]["touching"],
-            "settled_updates": max(settled) if settled else None, "systems": systems}
+            "settled_updates": max(settled) if settled else None, "systems": systems,
+            "totals": runs[0]["line"].get("totals"),
+            "chunk_changes": [run["line"]["chunk_change"] for run in runs
+                              if run["line"].get("chunk_change")]}
 
 
 def rule1_verdict(cell: Cell, summary: dict) -> str:
@@ -521,7 +598,7 @@ def rule1_verdict(cell: Cell, summary: dict) -> str:
     pairs = counters.get(f"{cell.counted_system}.pairs")
     if rows is None or pairs is None:
         return "no counters"
-    touched = summary.get("touching", 0) if cell.mode != "response" else 0
+    touched = summary.get("touching", 0) if cell.scene != "response" else 0
     row_bound = cell.movers + touched
     pair_bound = 64 * cell.movers
     fails = []
@@ -665,6 +742,44 @@ def baseline_verdicts(cells: list[Cell], summaries: dict[str, dict],
     return lines
 
 
+def cadence_verdicts(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
+    """A cadence-4 cell beside its twin: the calls of each class row and the
+    summed counters, which are exact, and each system's mean cost an update.
+    About a quarter is the target for the calls and the mover visits. The times
+    are recorded with no pass mark; their noise is the table's run min-max."""
+    lines = []
+    for cell in cells:
+        summary = summaries.get(cell.name)
+        if summary is None or summary["kind"] != "measured":
+            continue
+        for change in summary.get("chunk_changes", ()):
+            lines.append(f"| One chunk's class change, ASSIGN_CADENCE_CLASS and its flush "
+                         f"| {cell.name} | {change['rows']} rows in update {change['update']}: "
+                         f"{change['ms']:.4f} ms, {change['quiet_ms']:.4f} ms with no change |")
+        if cell.twin is None:
+            continue
+        for name, row in summary["systems"].items():
+            for cls, calls in sorted(row["class_calls"].items()):
+                lines.append(f"| {name}[{cls}] calls against {CADENCE} updates a call "
+                             f"| {cell.name} | {calls} of {row['calls']:.0f} |")
+        twin = summaries.get(cell.twin.name)
+        if twin is None or twin["kind"] != "measured":
+            continue
+        if summary["totals"] and twin["totals"]:
+            for counter, value in summary["totals"].items():
+                if counter != "updates":
+                    lines.append(f"| {counter} over {summary['totals']['updates']} updates "
+                                 f"against {cell.twin.name} | {cell.name} "
+                                 f"| {value} / {twin['totals'][counter]} |")
+        for name in (DETECTION_SYSTEM, RESPONSE_SYSTEM, BUILD_SYSTEM):
+            slow, fast = summary["systems"].get(name), twin["systems"].get(name)
+            if slow and fast and fast["mean_ms"]:
+                lines.append(f"| {name} an update against {cell.twin.name} | {cell.name} "
+                             f"| {slow['mean_ms']:.4f} / {fast['mean_ms']:.4f} ms = "
+                             f"{slow['mean_ms'] / fast['mean_ms']:.3f} |")
+    return lines
+
+
 SOFT_TARGET_MS = 1.0
 
 
@@ -748,6 +863,7 @@ def derived_readings(cells: list[Cell], summaries: dict[str, dict],
     lines += build_rule3_verdicts(cells, summaries)
     lines += response_rule3_verdicts(cells, summaries)
     lines += detection_rule3_verdicts(cells, summaries)
+    lines += cadence_verdicts(cells, summaries)
     if baseline:
         lines += baseline_verdicts(cells, summaries, baseline)
     return lines

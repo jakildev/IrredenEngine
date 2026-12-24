@@ -1,13 +1,12 @@
 # Collision sleep: frozen motion, explicit wake edges
 
-**Status:** proposed for the owner's merge. On master, the owner's merge
-of this note is the decision on who may wake a sleeper and whether sleep
-is saved. Implementation belongs to #5692; this page implements nothing.
+**Status:** decided and in the tree (#5692). The owner's merge of this note
+is the decision on who may wake a sleeper and whether sleep is saved.
 
 A mover's query that moves into a sleeping box, the departure or invalidation
 of a supporting entry, and a C++ or Lua wake call may wake it. Quiet face
 contact does not. Sleep is **not saved**: loaded bodies start awake. These are
-the proposed answers to the remaining sleep questions in #5676.
+the answers to the remaining sleep questions in #5676.
 
 The owner's fixed decision is a separate engine-owned tag with the static
 tag's matching policy. `C_Static` remains an owner declaration; the engine
@@ -88,7 +87,8 @@ would retain the row cost sleep is meant to remove.
 The threshold is **30 consecutive qualifying UPDATE response ticks**,
 `kCollisionSleepRestTicks = 30`. Count completed response dispatches, never
 render frames, elapsed seconds, repeated calls in the same update, or an
-off tick. Cadence classes remain outside this slice.
+off tick. A body in a [cadence class](cadence-classes.md) counts the
+dispatches of its own class.
 
 The response keeps a transient candidate record for each awake body it
 already visits. The record contains the last response update, consecutive

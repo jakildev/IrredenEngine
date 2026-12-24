@@ -7,6 +7,7 @@
 #include <irreden/script/lua_script.hpp>
 
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
@@ -254,6 +255,47 @@ TEST_F(LuaCollisionBindingsTest, EnterFiresOnceExitFiresWhenOverlapEnds) {
     tick();
     EXPECT_EQ(m_lua.lua()["enters"].get<int>(), 1);
     EXPECT_EQ(m_lua.lua()["exits"].get<int>(), 1);
+}
+
+// A pair evaluated every fourth update stands in between, so each callback
+// still fires once: in the update that evaluates the pair, on either clock.
+TEST_F(LuaCollisionBindingsTest, CallbacksFireOncePerContactAtCadenceFour) {
+    m_lua.lua().script(R"lua(
+        enters = 0
+        exits = 0
+        IRCollision.onOverlapEnter(PROJECTILE, ENEMY, function(a, b) enters = enters + 1 end)
+        IRCollision.onOverlapExit(PROJECTILE, ENEMY, function(a, b) exits = exits + 1 end)
+    )lua");
+    IRSystem::setCadenceClass(1, 4);
+    const EntityId projectile = makeCollider(vec3(0.0f), kProjectile, kEnemy);
+    const EntityId enemy = makeCollider(vec3(0.5f, 0.0f, 0.0f), kEnemy, kProjectile);
+    IREntity::setComponent(projectile, IRComponents::C_CadenceClass<1>{});
+    IREntity::setComponent(enemy, IRComponents::C_CadenceClass<1>{});
+    buildPipeline();
+
+    const auto expectCalls = [&](int update, int enters, int exits) {
+        EXPECT_EQ(m_lua.lua()["enters"].get<int>(), enters) << "update " << update;
+        EXPECT_EQ(m_lua.lua()["exits"].get<int>(), exits) << "update " << update;
+    };
+    for (int update = 1; update <= 13; ++update) {
+        tick();
+        expectCalls(update, update >= 4 ? 1 : 0, 0);
+    }
+    IREntity::getComponent<C_WorldTransform>(enemy).translation_ = vec3(20.0f, 0.0f, 0.0f);
+    for (int update = 14; update <= 21; ++update) {
+        tick();
+        expectCalls(update, 1, update >= 16 ? 1 : 0);
+    }
+
+    const EntityId fast = makeCollider(vec3(20.0f, 0.0f, 0.0f), kProjectile, kEnemy);
+    tick();
+    expectCalls(22, 2, 1);
+    tick();
+    tick();
+    expectCalls(24, 2, 1);
+    IREntity::getComponent<C_WorldTransform>(fast).translation_ = vec3(40.0f, 0.0f, 0.0f);
+    tick();
+    expectCalls(25, 2, 2);
 }
 
 // A handler keyed by a layer pair that never overlaps must not fire.
