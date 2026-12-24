@@ -16,6 +16,7 @@
 #include <irreden/ir_window.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/render/camera.hpp>
@@ -42,10 +43,6 @@
 #include <irreden/render/components/component_light_blocker.hpp>
 
 // SYSTEMS
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/render/systems/system_lod_update.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
@@ -89,38 +86,23 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    std::list<IRSystem::SystemId> updatePipeline = {
-        IRSystem::createSystem<IRSystem::LOD_UPDATE>(),
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-    };
-    updatePipeline.splice(updatePipeline.end(), IRPrefab::Fog::revealSystems());
-    updatePipeline.insert(
-        updatePipeline.end(),
-        {IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS>(),
-         IRSystem::createSystem<IRSystem::REBUILD_GRID_VOXELS_IMPLICIT>()}
-    );
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate();
+    for (IRSystem::SystemId system : IRPrefab::Fog::revealSystems()) {
+        IRSystem::insertBefore(updatePipeline, IRSystem::UPDATE_VOXEL_SET_CHILDREN, system);
+    }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    const IRSystem::SystemId updateVoxelPositionsId =
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>();
-    const IRSystem::SystemId updateJointMatricesId =
-        IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::worldRender({
+            IRPrefab::Pipeline::stage<IRSystem::UPDATE_JOINT_MATRICES>(),
+            IRPrefab::Pipeline::stage<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>(),
             IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
             IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
             IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>(),
         })
     );
-    IRSystem::insertAfter(
-        renderPipeline,
-        IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
-        updateJointMatricesId
-    );
-    IRSystem::insertAfter(renderPipeline, IRSystem::UPDATE_JOINT_MATRICES, updateVoxelPositionsId);
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
