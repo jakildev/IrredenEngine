@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -155,6 +156,20 @@ template <typename Elem> bool isNumberSequence(const sol::object &value, int cou
         lastIndex = IRMath::max(lastIndex, *index);
     }
     return entries == lastIndex;
+}
+
+// Writes a sequence of up to `dest.size()` numbers; the elements past its end
+// take `fallback`. Any other value leaves `dest` unchanged.
+template <typename Elem>
+void writeNumberSequence(const sol::object &value, std::span<Elem> dest, Elem fallback) {
+    if (!isNumberSequence<Elem>(value, static_cast<int>(dest.size()))) {
+        return;
+    }
+    const sol::table sequence = value.as<sol::table>();
+    for (std::size_t element = 0; element < dest.size(); ++element) {
+        const sol::object entry = sequence[element + 1];
+        dest[element] = numberFromLua<Elem>(entry).value_or(fallback);
+    }
 }
 
 inline int columnSize(const LuaFieldColumn &c, int count) {
@@ -537,16 +552,11 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
             [&](auto &v) {
                 using Elem = typename std::decay_t<decltype(v)>::value_type;
                 if constexpr (detail::kIsNumericElement<Elem>) {
-                    if (!detail::isNumberSequence<Elem>(value, field.count_)) {
-                        return;
-                    }
-                    const sol::table sequence = value.as<sol::table>();
-                    const Elem fallback =
-                        detail::numberFromLua<Elem>(field.default_).value_or(Elem{});
-                    for (int element = 0; element < field.count_; ++element) {
-                        const sol::object entry = sequence[element + 1];
-                        v[first + element] = detail::numberFromLua<Elem>(entry).value_or(fallback);
-                    }
+                    detail::writeNumberSequence<Elem>(
+                        value,
+                        std::span{v}.subspan(first, field.count_),
+                        detail::numberFromLua<Elem>(field.default_).value_or(Elem{})
+                    );
                 }
             },
             m_columns[fieldIdx]
