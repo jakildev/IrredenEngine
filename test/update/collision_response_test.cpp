@@ -2300,6 +2300,8 @@ TEST_P(CollisionSleepTest, LateTypedAndDynamicExclusionsKeepSleepingRowsExcluded
     BodySpec awakeSpec;
     awakeSpec.position_ = vec3(100.0f, 0.0f, 0.0f);
     awakeSpec.responds_ = false;
+    makeBody(awakeSpec);
+    awakeSpec.position_ = vec3(200.0f, 0.0f, 0.0f);
     const EntityId excludedAwake = makeBody(awakeSpec);
     IREntity::setComponent(excludedAwake, C_LateSleepExclude{});
     IRSystem::addSystemExcludeTag<C_LateSleepExclude>(typed);
@@ -2307,8 +2309,8 @@ TEST_P(CollisionSleepTest, LateTypedAndDynamicExclusionsKeepSleepingRowsExcluded
 
     m_system_manager.executeSystem(typed);
     m_system_manager.executeSystem(dynamic);
-    EXPECT_EQ(typedVisits, 0);
-    EXPECT_EQ(dynamicVisits, 0);
+    EXPECT_EQ(typedVisits, 1);
+    EXPECT_EQ(dynamicVisits, 1);
     EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeping));
 }
 
