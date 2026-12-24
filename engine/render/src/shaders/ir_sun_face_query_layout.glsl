@@ -83,13 +83,14 @@ const uint kSourceFaceBufferWords = kSourceFaceHierarchyOrderEntriesOffset + kSo
 // Sticky tile-count bit: a failed record reservation left overlapping geometry outside the pool.
 const uint kSourceFaceTileRecordLost = 0x80000000u;
 
-// Every header access passes `uint(sunDepthBuf.length())`: NVIDIA's cold link
-// time grows with a compile-time-constant SSBO index, and this one costs minutes
-// per program, while a runtime-derived index links in well under a second.
-// The bound length also carries the allocated record capacity, which the
-// Metal twin reads from the header word instead. Addresses the header only
-// while binding 28 holds the whole SunShadowDepthMap; a bindRange, a size not
-// produced by the layout, or another buffer aliased onto slot 28 misaddresses it.
+// Every header access passes FrameDataSun's `sunRecordBufferWords`: NVIDIA's
+// cold link time grows with a compile-time-constant SSBO index, and this one
+// costs minutes per program, while a runtime-derived index links in well under
+// a second. The word count also carries the allocated record capacity, which
+// the Metal twin reads from the header word instead. Addresses the header only
+// while binding 28 holds the SunShadowDepthMap allocation the count describes;
+// a count not produced by the layout, or another buffer aliased onto slot 28,
+// misaddresses it.
 uint sourceFaceCapacity(uint boundWords) {
     return (boundWords - kSourceFaceRecordOffset - kSourceFaceTailFixedWords) / kSourceFaceWordsPerRecord;
 }

@@ -16,27 +16,7 @@ layout(std140, binding = 23) uniform ShapeProjectionFrame { ShapeProjectionData 
 layout(std430, binding = 28) restrict buffer SunShadowDepthMap { uint sunDepthBuf[]; };
 #include "ir_sun_depth_slab_write.glsl"
 layout(std140, binding = 16) uniform ShapeSunFrame { ivec4 dispatch; };
-layout(std140, binding = 29) uniform FrameDataSun {
-    uniform vec4 sunDirection;
-    uniform float sunIntensity;
-    uniform float sunAmbient;
-    uniform int shadowsEnabled;
-    uniform int aoEnabled;
-    uniform vec4 sunBasisU;
-    uniform vec4 sunBasisV;
-    uniform vec2 sunBufferOriginUV;
-    uniform vec2 sunBufferTexelSize;
-    uniform vec2 cascadeOriginUV_0;
-    uniform vec2 cascadeTexelSize_0;
-    uniform vec2 cascadeOriginUV_1;
-    uniform vec2 cascadeTexelSize_1;
-    uniform float cascadeSplitDepth;
-    uniform int cascadeCount;
-    uniform float sunSplatMaxTexels;
-    uniform float sunMaxShadowThrow;  // Unused here (receiver-only)
-    uniform vec4 sunCasterViewToWorld;  // Unused here; places fogCeilingEnabled at 144
-    uniform ivec4 fogCeilingEnabled;
-};
+#include "ir_sun_frame_data.glsl"
 
 #define IR_SUN_FACE_INDEX_COOPERATIVE
 shared uint sharedFaceIndex;

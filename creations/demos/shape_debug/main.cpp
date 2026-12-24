@@ -5646,9 +5646,22 @@ void appendAutoScreenshotSystem(std::list<IRSystem::SystemId> &renderPipeline) {
 
 namespace {
 
-IRSystem::SystemId createResolveAfterDistanceHiZ() {
-    IRSystem::createSystem<IRSystem::COMPUTE_DISTANCE_HIZ>();
-    return IRSystem::createSystem<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>();
+std::vector<IRPrefab::Pipeline::Stage> presentStages() {
+    using IRPrefab::Pipeline::stage;
+    std::vector<IRPrefab::Pipeline::Stage> stages{
+        stage<IRSystem::DEBUG_OVERLAY>(),
+        stage<IRSystem::SPRITE_TO_SCREEN>(),
+    };
+    if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE ||
+        g_state.scene_ == Scene::NATIVE_TEXT_FALLBACK || g_state.scene_ == Scene::GUI_TEST) {
+        // The framebuffer pass draws the text while the GUI is pixelated.
+        stages.push_back(stage<IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER>());
+        stages.push_back(stage<IRSystem::SCREEN_TEXT>());
+    }
+    if (g_state.gatherFilterFixture_ || g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
+        stages.push_back(stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>());
+    }
+    return stages;
 }
 
 bool activeCanvasUsesLighting() {
@@ -5754,46 +5767,21 @@ void initSystems() {
             IRConstants::kFPS
         );
     }
-    // GPU voxel-position prepass — writes binding 5 for
-    // GPU-transform-indirected voxel sets before STAGE_1 reads it. A no-op (no
-    // dispatch) unless a voxel set opts in via gpuTransformSlot_, so the default
-    // scene stays byte-identical. Created up-front so its SystemId can order the
-    // render pipeline below (before STAGE_1).
-    const IRSystem::SystemId updateVoxelPositionsId =
-        IRSystem::createSystem<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>();
-    // Joint skin-matrix upload + per-voxel bone→slot seeding.
-    // Before UPDATE_VOXEL_POSITIONS_GPU so binding 18 holds the skin matrices
-    // when the prepass dispatches; a no-op (zero skeletons) unless --skin-smoke
-    // rigs a set, so the default scene stays byte-identical.
-    const IRSystem::SystemId updateJointMatricesId =
-        IRSystem::createSystem<IRSystem::UPDATE_JOINT_MATRICES>();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::worldRender(
             {
+                // The joint upload and the voxel-position prepass dispatch
+                // nothing until a voxel set opts in (--skin-smoke).
+                IRPrefab::Pipeline::stage<IRSystem::UPDATE_JOINT_MATRICES>(),
+                IRPrefab::Pipeline::stage<IRSystem::UPDATE_VOXEL_POSITIONS_GPU>(),
                 IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>(),
-                {
-                    IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
-                    &createResolveAfterDistanceHiZ,
-                },
+                IRPrefab::Pipeline::stage<IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH>(),
+                IRPrefab::Pipeline::stage<IRSystem::COMPUTE_DISTANCE_HIZ>(),
             },
             {.attachLighting_ = activeCanvasUsesLighting()}
         )
-    );
-    IRSystem::insertAfter(
-        renderPipeline,
-        IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
-        updateJointMatricesId
-    );
-    IRSystem::insertAfter(renderPipeline, IRSystem::UPDATE_JOINT_MATRICES, updateVoxelPositionsId);
-    // Hi-Z remains a shape_debug-only stage rather than optional suite
-    // membership. Its RESOLVE factory creates it at the original rank, while
-    // this anchor preserves the original pipeline order.
-    IRSystem::insertBefore(
-        renderPipeline,
-        IRSystem::RESOLVE_PER_AXIS_SCREEN_DEPTH,
-        IRSystem::findSystem(IRSystem::COMPUTE_DISTANCE_HIZ)
     );
 
     // Captured for the culling minimap's light + caster domains. The suite
@@ -5836,40 +5824,17 @@ void initSystems() {
     renderPipeline.splice(renderPipeline.end(), menuRenderSystems);
     renderPipeline.splice(
         renderPipeline.end(),
-        IRPrefab::Pipeline::present({
-            .with_ = {
-                IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
-                IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>(),
-            },
-        })
+        IRPrefab::Pipeline::present({.with_ = presentStages()})
     );
     // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
-    IRSystem::insertAfter(
+    IRSystem::insertBefore(
         renderPipeline,
-        IRSystem::TRIXEL_TO_FRAMEBUFFER,
+        IRSystem::DEBUG_OVERLAY,
         IRSystem::System<IRSystem::DEBUG_CULLING_MINIMAP>::create({
             .lightVolumeSystemId_ = computeLightVolumeId,
             .bakeSunShadowSystemId_ = bakeSunShadowMapId,
         })
     );
-    if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE ||
-        g_state.scene_ == Scene::NATIVE_TEXT_FALLBACK || g_state.scene_ == Scene::GUI_TEST) {
-        // The framebuffer pass draws the text while the GUI is pixelated; the
-        // later framebuffer producers insert between it and the composite.
-        IRSystem::insertAfter(
-            renderPipeline,
-            IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createSystem<IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER>()
-        );
-        renderPipeline.push_back(IRSystem::createSystem<IRSystem::SCREEN_TEXT>());
-    }
-    if (g_state.gatherFilterFixture_ || g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
-        IRSystem::insertAfter(
-            renderPipeline,
-            IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createSystem<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>()
-        );
-    }
     if (g_state.scene_ == Scene::CANVAS_IMAGE_SAMPLE) {
         // The draws are queued, then flushed, immediately before the composite.
         IRSystem::insertBefore(

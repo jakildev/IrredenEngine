@@ -11,8 +11,8 @@
 // DATA-ONLY: this header names `SystemName` values but never a
 // `System<N>::create()` body, so enumerating a suite does not pull the system
 // headers into scope. The creating headers (`pipeline_suite_present.hpp`,
-// `pipeline_suite_voxel_update.hpp`, `pipeline_suite_world_render.hpp`) include
-// only their own default-on stages.
+// `pipeline_suite_unlit_world.hpp`, `pipeline_suite_voxel_update.hpp`,
+// `pipeline_suite_world_render.hpp`) include only their own default-on stages.
 
 #include <irreden/system/ir_system_types.hpp>
 
@@ -53,6 +53,12 @@ inline constexpr StageRow kWorldRender[] = {
     {IRSystem::COMPUTE_LIGHT_VOLUME, true},
     {IRSystem::LIGHTING_TO_TRIXEL, true},
     {IRSystem::FOG_TO_TRIXEL, false},
+};
+
+/// RENDER: world geometry without lighting.
+inline constexpr StageRow kUnlitWorld[] = {
+    {IRSystem::VOXEL_TO_TRIXEL_STAGE_1, true},
+    {IRSystem::SHAPES_TO_TRIXEL, false},
 };
 
 /// RENDER: the present tail, from the trixel composite to the screen.
@@ -118,9 +124,33 @@ createEdgesRunForward(std::span<const StageRow> table, std::span<const CreateEdg
     return true;
 }
 
+namespace detail {
+
+/// True when every row in @p subset appears in @p reference in the same order.
+constexpr bool
+rowsRunInReferenceOrder(std::span<const StageRow> subset, std::span<const StageRow> reference) {
+    std::size_t referenceRow = 0;
+    for (const StageRow &row : subset) {
+        while (referenceRow < reference.size() && reference[referenceRow].name_ != row.name_) {
+            ++referenceRow;
+        }
+        if (referenceRow == reference.size()) {
+            return false;
+        }
+        ++referenceRow;
+    }
+    return true;
+}
+
+} // namespace detail
+
 static_assert(
     createEdgesRunForward(kWorldRender, kCreateEdges),
     "kWorldRender must create every kCreateEdges provider ahead of its consumer"
+);
+static_assert(
+    detail::rowsRunInReferenceOrder(kUnlitWorld, kWorldRender),
+    "kUnlitWorld rows must appear in kWorldRender in the same order"
 );
 
 } // namespace IRPrefab::Pipeline

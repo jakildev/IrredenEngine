@@ -15,6 +15,7 @@ Usage:
         [--gap-pct N]   # overhead threshold for flagging (default 20)
         [--cpp  NAME]   # C++ target name (default IRPerfGrid)
         [--lua  NAME]   # Lua target name (default IRLuaPerfGrid)
+        [--eval NAME]   # optional EVAL target for a three-way table
 
 Stdlib only — must run on any Python 3.9+ without extra deps.
 """
@@ -50,6 +51,16 @@ def _group_by_target(
         elif f"target={lua_name}" in segments:
             lua[_dim_key(cell_id)] = report
     return cpp, lua
+
+
+def _cells_for_target(
+    cells: Dict[str, CellReport], target: str
+) -> Dict[str, CellReport]:
+    return {
+        _dim_key(cell_id): report
+        for cell_id, report in cells.items()
+        if f"target={target}" in cell_id.split(",")
+    }
 
 
 def _workload_settings(workload: Optional[str]) -> Optional[Dict[str, str]]:
@@ -191,6 +202,65 @@ def render_markdown(
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_three_way_markdown(
+    run_dir: Path,
+    cpp: Dict[str, CellReport],
+    lua: Dict[str, CellReport],
+    eval_cells: Dict[str, CellReport],
+    cpp_name: str,
+    lua_name: str,
+    eval_name: str,
+) -> str:
+    matched = sorted(set(cpp) & set(lua) & set(eval_cells))
+    not_compared = {}
+    for key in matched:
+        mismatches = _shared_workload_mismatches(
+            cpp[key].workload, lua[key].workload
+        )
+        mismatches.update({
+            f"eval {name}": values
+            for name, values in _shared_workload_mismatches(
+                cpp[key].workload, eval_cells[key].workload
+            ).items()
+        })
+        if mismatches:
+            not_compared[key] = mismatches
+    compared = [key for key in matched if key not in not_compared]
+    lines = [
+        f"# Lua C++/CODEGEN/EVAL parity: {run_dir.name}",
+        "",
+        f"location: `{run_dir}`",
+        (f"cpp target: `{cpp_name}`   codegen target: `{lua_name}`   "
+         f"eval target: `{eval_name}`"),
+        (f"matched cells: {len(matched)}   compared: {len(compared)}   "
+         f"not compared: {len(not_compared)}"),
+        "",
+        "| dims | cpp avg (ms) | codegen avg (ms) | eval avg (ms) | codegen/cpp | eval/cpp |",
+        "|------|-------------:|-----------------:|--------------:|------------:|---------:|",
+    ]
+    for key in compared:
+        cpp_avg = cpp[key].frame.avg
+        lua_avg = lua[key].frame.avg
+        eval_avg = eval_cells[key].frame.avg
+        codegen_ratio = lua_avg / cpp_avg if cpp_avg > 0 else float("nan")
+        eval_ratio = eval_avg / cpp_avg if cpp_avg > 0 else float("nan")
+        lines.append(
+            f"| `{key}` | {cpp_avg:.3f} | {lua_avg:.3f} | {eval_avg:.3f} "
+            f"| {codegen_ratio:.3f}x | {eval_ratio:.3f}x |"
+        )
+    if not matched:
+        lines.extend(["", "No three-way cells matched."])
+    if not_compared:
+        lines.extend(["", "## not compared", ""])
+        for key, mismatches in not_compared.items():
+            settings = ", ".join(
+                f"{name}: cpp={values[0]}, peer={values[1]}"
+                for name, values in mismatches.items()
+            )
+            lines.append(f"- `{key}` — conflicting shared settings: {settings}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run_dir", help="perf_grid_matrix output directory (--target both run)")
@@ -212,6 +282,11 @@ def main() -> int:
         default="IRLuaPerfGrid",
         metavar="NAME",
         help="Lua target name (default IRLuaPerfGrid)",
+    )
+    p.add_argument(
+        "--eval",
+        metavar="NAME",
+        help="EVAL target name; emits a C++/CODEGEN/EVAL table",
     )
     args = p.parse_args()
 
@@ -241,10 +316,22 @@ def main() -> int:
         )
         return 1
 
-    print(
-        render_markdown(run_dir, cpp, lua, args.cpp, args.lua, args.gap_pct),
-        end="",
-    )
+    if args.eval:
+        eval_cells = _cells_for_target(cells, args.eval)
+        if not eval_cells:
+            print(
+                f"lua_cpp_parity: no cells with target={args.eval} found",
+                file=sys.stderr,
+            )
+            return 1
+        print(render_three_way_markdown(
+            run_dir, cpp, lua, eval_cells, args.cpp, args.lua, args.eval
+        ), end="")
+    else:
+        print(
+            render_markdown(run_dir, cpp, lua, args.cpp, args.lua, args.gap_pct),
+            end="",
+        )
     return 0
 
 

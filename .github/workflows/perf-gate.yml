@@ -19,6 +19,7 @@ on:
       - 'engine/render/**'
       - 'engine/prefabs/irreden/render/**'
       - 'engine/system/**'
+      - 'engine/script/**'
       - 'engine/math/**'
       - 'cmake/lua_codegen/**'
       - 'creations/demos/lua_perf_grid/**'
@@ -31,6 +32,7 @@ on:
       - 'engine/render/**'
       - 'engine/prefabs/irreden/render/**'
       - 'engine/system/**'
+      - 'engine/script/**'
       - 'engine/math/**'
       - 'cmake/lua_codegen/**'
       - 'creations/demos/lua_perf_grid/**'
@@ -92,6 +94,7 @@ jobs:
           python3 scripts/perf/tests/test_ci_pair.py
           scripts/perf/tests/test_baseline_writer.sh
           scripts/perf/tests/test_both_target_no_report.sh
+          scripts/perf/tests/test_eval_comparison.sh
           scripts/perf/tests/test_load_bracket_capture.sh
           bash test/tools/normalization_test.sh
 
@@ -109,8 +112,10 @@ jobs:
       - name: Configure
         run: cmake --preset linux-debug
 
-      - name: Build both perf grids + ir_ref_bench
+      - name: Build C++, CODEGEN and EVAL perf grids + ir_ref_bench
         run: python3 scripts/perf/ci_gate.py build
+        env:
+          DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
 
       - name: Install fleet-run CI stub + ir-perf-grid on PATH
         # perf_grid_matrix.sh requires fleet-run on PATH; provide a thin wrapper
@@ -130,6 +135,7 @@ jobs:
           case "$TARGET" in
             IRPerfGrid) BINARY="${ENGINE_ROOT}/build/creations/demos/perf_grid/IRPerfGrid" ;;
             IRLuaPerfGrid) BINARY="${ENGINE_ROOT}/build/creations/demos/lua_perf_grid/IRLuaPerfGrid" ;;
+            IRLuaPerfGridEval) BINARY="${ENGINE_ROOT}/build/creations/demos/lua_perf_grid/IRLuaPerfGridEval" ;;
             *) echo "fleet-run: unsupported perf target $TARGET" >&2; exit 1 ;;
           esac
           if [[ ! -x "$BINARY" ]]; then echo "fleet-run: $BINARY is not executable" >&2; exit 1; fi
@@ -143,13 +149,16 @@ jobs:
           echo "$GITHUB_WORKSPACE/engine/tools/bin" >> "$GITHUB_PATH"
 
       - name: Run quick perf matrix (head)
-        # The four-cell matrix keeps IRPerfGrid first so every capture pays the
+        # The original four-cell matrix keeps IRPerfGrid first so every capture pays the
         # cold Mesa shader-cache cost in the same target. Sixty frames leaves
         # 45 post-warmup samples. On linux-x86_64-epyc-9v45-96-unknown the C++
         # cells took 21-61 s and the Lua cells 20-46 s; slower hosted classes
         # remain well inside the 300-second per-cell watchdog. A killed cell
-        # writes no report and gates nothing.
+        # writes no report and gates nothing. The supplemental comparison adds
+        # C++/CODEGEN/EVAL at grid 16 and EVAL at grid 64 with its probed frame count.
         run: python3 scripts/perf/ci_gate.py matrix --label ci
+        env:
+          DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
 
       - name: Locate head run directory
         id: head

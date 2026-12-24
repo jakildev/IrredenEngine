@@ -202,18 +202,6 @@ inline GLbitfield toGLBarrierType(BarrierType barrierType) {
     return GL_ALL_BARRIER_BITS;
 }
 
-inline GLenum toGLPolygonMode(PolygonMode polygonMode) {
-    switch (polygonMode) {
-    case PolygonMode::FILL:
-        return GL_FILL;
-    case PolygonMode::LINE:
-        return GL_LINE;
-    case PolygonMode::POINT:
-        return GL_POINT;
-    }
-    return GL_FILL;
-}
-
 inline GLenum toGLDrawMode(DrawMode drawMode) {
     switch (drawMode) {
     case DrawMode::TRIANGLES:

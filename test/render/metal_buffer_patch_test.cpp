@@ -12,11 +12,14 @@
 #include <irreden/render/ir_render_enums.hpp>
 #include <irreden/render/metal/metal_runtime.hpp>
 #include <irreden/render/render_device.hpp>
+#include <irreden/render/rendering_rm.hpp>
+#include <irreden/render/components/component_gpu_particle_pool.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -187,6 +190,115 @@ TEST_F(MetalBufferPatchTest, APatchLargerThanAStagingChunkAllocatesOnlyOnItsFirs
         EXPECT_EQ(result[kPatchWords + 1], 0x11111111u);
         EXPECT_EQ(result.back(), 0x11111111u);
     }
+}
+
+TEST_F(MetalBufferPatchTest, SparseScatterPreservesGapsAndAnEarlierSnapshot) {
+    using namespace IRRender;
+    constexpr std::size_t kRangeCount = 10000;
+    constexpr std::size_t kWordCount = kRangeCount * 2 + 1;
+    constexpr std::size_t kBytes = kWordCount * sizeof(std::uint32_t);
+    const std::vector<std::uint32_t> seed(kWordCount, 0u);
+    Buffer buffer(seed.data(), kBytes, BUFFER_STORAGE_DYNAMIC);
+    Buffer snapshot(seed.data(), kBytes, BUFFER_STORAGE_DYNAMIC);
+    device_->fillBuffer(&buffer, kBytes, 0x11);
+    copyBufferOnGpu(buffer, snapshot, kBytes);
+
+    std::vector<std::uint32_t> values(kRangeCount);
+    std::vector<BufferUploadRange> ranges;
+    ranges.reserve(kRangeCount);
+    for (std::size_t i = 0; i < kRangeCount; ++i) {
+        values[i] = static_cast<std::uint32_t>(i + 1);
+        ranges.push_back({
+            static_cast<std::ptrdiff_t>((i * 2 + 1) * sizeof(std::uint32_t)),
+            sizeof(std::uint32_t),
+            &values[i],
+        });
+    }
+
+    const BufferWriteStats before = metalBufferWriteStats();
+    buffer.subDataRanges(ranges);
+    const BufferWriteStats after = metalBufferWriteStats();
+    EXPECT_EQ(after.stagedPatches_ - before.stagedPatches_, 1u);
+    EXPECT_EQ(after.stagedGpuCopies_ - before.stagedGpuCopies_, 1u);
+    EXPECT_EQ(
+        after.stagedIndexBytes_ - before.stagedIndexBytes_,
+        kRangeCount * sizeof(std::uint32_t)
+    );
+    device_->finish();
+
+    const std::vector<std::uint32_t> result = readWords(buffer, kWordCount);
+    for (std::size_t i = 0; i < kWordCount; ++i) {
+        const std::uint32_t expected = i % 2 == 1 ? values[i / 2] : 0x11111111u;
+        ASSERT_EQ(result[i], expected) << "word " << i;
+    }
+    EXPECT_EQ(readWords(snapshot, kWordCount), std::vector<std::uint32_t>(kWordCount, 0x11111111u));
+}
+
+TEST_F(MetalBufferPatchTest, MixedRangeSizesUseFourByteScatterElements) {
+    using namespace IRRender;
+    constexpr std::size_t kRangeCount = 17;
+    constexpr std::size_t kWordCount = kRangeCount * 4;
+    const std::vector<std::uint32_t> seed(kWordCount, 0u);
+    Buffer buffer(seed.data(), seed.size() * sizeof(std::uint32_t), BUFFER_STORAGE_DYNAMIC);
+    device_->fillBuffer(&buffer, seed.size() * sizeof(std::uint32_t), 0x11);
+
+    std::vector<std::array<std::uint32_t, 2>> values(kRangeCount);
+    std::vector<BufferUploadRange> ranges;
+    ranges.reserve(kRangeCount);
+    std::vector<std::uint32_t> expected(kWordCount, 0x11111111u);
+    for (std::size_t i = 0; i < kRangeCount; ++i) {
+        values[i] = {static_cast<std::uint32_t>(i + 1), static_cast<std::uint32_t>(100 + i)};
+        const std::size_t count = i % 2 == 0 ? 1 : 2;
+        const std::size_t first = i * 4 + 1;
+        ranges.push_back({
+            static_cast<std::ptrdiff_t>(first * sizeof(std::uint32_t)),
+            count * sizeof(std::uint32_t),
+            values[i].data(),
+        });
+        std::copy_n(values[i].begin(), count, expected.begin() + first);
+    }
+
+    const BufferWriteStats before = metalBufferWriteStats();
+    buffer.subDataRanges(ranges);
+    EXPECT_EQ(metalBufferWriteStats().stagedGpuCopies_ - before.stagedGpuCopies_, 1u);
+    device_->finish();
+    EXPECT_EQ(readWords(buffer, kWordCount), expected);
+}
+
+TEST_F(MetalBufferPatchTest, ParticleSpawnFlushSubmitsOneSparsePatch) {
+    using namespace IRRender;
+    RenderingResourceManager resources{4};
+    IRComponents::C_GPUParticlePool pool{128};
+    const std::size_t bytes = pool.capacity_ * sizeof(GpuParticle);
+    device_->fillBuffer(pool.buffer_.second, bytes, 0x11);
+    for (std::uint32_t i = 0; i < 64; ++i) {
+        GpuParticle particle;
+        particle.position_ = IRMath::vec3(static_cast<float>(i));
+        particle.lifetime_ = static_cast<float>(i + 1);
+        particle.color_ = i + 10;
+        pool.writeSlot(i * 2, particle);
+    }
+
+    const BufferWriteStats before = metalBufferWriteStats();
+    pool.flushPendingSpawns();
+    const BufferWriteStats after = metalBufferWriteStats();
+    EXPECT_EQ(after.stagedPatches_ - before.stagedPatches_, 1u);
+    EXPECT_EQ(after.stagedGpuCopies_ - before.stagedGpuCopies_, 1u);
+    device_->finish();
+
+    std::vector<GpuParticle> result(pool.capacity_);
+    pool.buffer_.second->getSubData(0, bytes, result.data());
+    GpuParticle gpuFilled;
+    std::memset(&gpuFilled, 0x11, sizeof(gpuFilled));
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        if (i % 2 == 0) {
+            EXPECT_EQ(result[i].lifetime_, pool.particles_[i].lifetime_) << "slot " << i;
+            EXPECT_EQ(result[i].color_, pool.particles_[i].color_) << "slot " << i;
+        } else {
+            EXPECT_EQ(std::memcmp(&result[i], &gpuFilled, sizeof(gpuFilled)), 0) << "slot " << i;
+        }
+    }
+    pool.onDestroy();
 }
 
 } // namespace

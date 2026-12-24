@@ -106,6 +106,17 @@ class GpuReportParserTest(unittest.TestCase):
         self.assertIn("incompatible count units", report)
         self.assertNotIn("-200.0pp", report)
 
+    def test_head_only_cells_include_frame_readings(self):
+        added = CellReport("target=IRLuaPerfGridEval,grid=16")
+        added.frame.avg = 12.5
+        added.frame.p99 = 14.75
+        report = render_markdown(
+            Path("before"), Path("after"), {}, {added.cell_id: added},
+            5, 5, False, False
+        )
+        self.assertIn("only in head:", report)
+        self.assertIn("frame avg 12.500 ms, p99 14.750 ms", report)
+
     def test_axis_work_is_separate_from_unique_survivors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profile.txt"
@@ -191,6 +202,7 @@ WITNESSED_REPORT = (
     "refused=6\n"
     "Transition cost: promotion_ms_max=2.250 drain_ms_max=3.500\n"
     "Position upload: bytes=1280000 max_frame_bytes=160000 frames=8 of 8\n"
+    "Position copies: total=80 max_frame=10\n"
     "Cull bounds: slots_rebuilt=4096 max_frame_slots=512 frames=7 of 8\n"
     "Cull bounds camera/full rebuild: slots=3072 frames=2 of 8\n"
     "Cull writes: notifications=12 frames=6 of 8\n"
@@ -303,6 +315,7 @@ class RunWitnessParserTest(unittest.TestCase):
              residents.position_upload_frames),
             (1280000, 160000, 8),
         )
+        self.assertEqual((residents.position_copies, residents.position_max_frame_copies), (80, 10))
         self.assertEqual(
             (residents.cull_slots, residents.cull_max_frame_slots,
              residents.cull_rebuild_frames, residents.pool_frames),
@@ -322,8 +335,15 @@ class RunWitnessParserTest(unittest.TestCase):
         residents = self.parse(text).static_residents
         self.assertIsNone(residents.settling)
         self.assertIsNone(residents.position_bytes)
+        self.assertIsNone(residents.position_copies)
         self.assertIsNone(residents.cull_max_frame_slots)
         self.assertIsNone(residents.cull_write_notifications)
+
+    def test_a_report_without_position_copies_reads_absent_never_zero(self):
+        text = WITNESSED_REPORT.replace("Position copies: total=80 max_frame=10\n", "")
+        residents = self.parse(text).static_residents
+        self.assertIsNone(residents.position_copies)
+        self.assertIsNone(residents.position_max_frame_copies)
 
     def test_the_walked_column_is_read_and_optional(self):
         rows = (
@@ -411,6 +431,7 @@ class RunWitnessParserTest(unittest.TestCase):
             '"held_by_global=%llu refused=%llu\\n"',
             '"Transition cost: promotion_ms_max=%.3f drain_ms_max=%.3f\\n"',
             '"Position upload: bytes=%llu max_frame_bytes=%llu frames=%u of %u\\n"',
+            '"Position copies: total=%llu max_frame=%llu\\n"',
             '"Cull bounds: slots_rebuilt=%llu max_frame_slots=%llu frames=%u of %u\\n"',
             '"Cull bounds camera/full rebuild: slots=%llu frames=%u of %u\\n"',
             '"Cull writes: notifications=%llu frames=%u of %u\\n"',

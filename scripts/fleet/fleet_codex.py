@@ -14,14 +14,15 @@ from pathlib import Path
 
 from fleet_codex_doctor import probe, probe_display
 from fleet_codex_policy import check, prepare
-from fleet_runtime import BATCH_ROLES, CODEX_MODELS, atomic_json
+from fleet_runtime import CODEX_BATCH_ROLES as BATCH_ROLES
+from fleet_runtime import CODEX_MODELS, atomic_json
 from fleet_task_class import merged_refs_brief_from
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ("worker", "sonnet-reviewer", "opus-reviewer", "smoke-worker", "merger",
          *BATCH_ROLES, "opus-architect")
-# Roles that launch demos. Reviewers read diffs and batch roles take no
-# target, so a missing display must not cool Codex down for them.
+# Roles that launch demos. Reviewers and batch roles do not need a display, so
+# a missing display must not cool Codex down for them.
 DISPLAY_ROLES = ("worker", "smoke-worker", "opus-architect")
 
 

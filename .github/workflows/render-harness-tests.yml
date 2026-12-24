@@ -41,6 +41,8 @@ on:
     branches: [master]
     paths:
       - 'scripts/*.py'
+      - 'creations/editors/voxel_editor/sessions.hpp'
+      - 'creations/editors/voxel_editor/test/session_matrix.json'
       - 'scripts/perf/compare_perf_runs.py'
       - 'scripts/perf/sun_query_probe.py'
       - 'scripts/perf/sun_depth_slab_capture.py'
@@ -92,6 +94,8 @@ on:
   pull_request:
     paths:
       - 'scripts/*.py'
+      - 'creations/editors/voxel_editor/sessions.hpp'
+      - 'creations/editors/voxel_editor/test/session_matrix.json'
       - 'scripts/perf/compare_perf_runs.py'
       - 'scripts/perf/sun_query_probe.py'
       - 'scripts/perf/sun_depth_slab_capture.py'

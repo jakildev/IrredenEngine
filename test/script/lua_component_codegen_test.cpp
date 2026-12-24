@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include "common/lua_codegen_run.hpp"
 #include "common/scoped_temp_dir.hpp"
 
 #include <irreden/ir_entity.hpp>
@@ -28,24 +29,15 @@
 // this one. Declares only plain types, so it does not re-share the include.
 #include "lua_component_codegen_second_tu.hpp"
 
+#include <array>
 #include <cstdint>
-#include <memory>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <typeinfo>
-
-// MSVC names the POSIX pipe-spawn helpers with a leading underscore.
-#ifdef _WIN32
-#define ir_popen _popen
-#define ir_pclose _pclose
-#else
-#define ir_popen popen
-#define ir_pclose pclose
-#endif
 
 namespace {
 
@@ -64,35 +56,8 @@ class LuaComponentCodegenTest : public testing::Test {
     IREntity::EntityManager m_entity_manager;
 };
 
-struct CodegenRunResult {
-    int status_;
-    std::string output_;
-    std::filesystem::path outputPath_;
-    std::unique_ptr<IRTest::ScopedTempDir> dir_;
-};
-
-CodegenRunResult runCodegenSource(const std::string &stem, const std::string &source) {
-    auto dir = std::make_unique<IRTest::ScopedTempDir>("lua-codegen");
-    const std::filesystem::path sourcePath = *dir / (stem + ".lua");
-    const std::filesystem::path outputPath = *dir / (stem + ".hpp");
-    {
-        std::ofstream sourceFile{sourcePath};
-        sourceFile << source;
-    }
-    const std::string command = std::string{IR_LUA_CODEGEN_BINARY} + " --out " +
-                                outputPath.string() + " " + sourcePath.string() + " 2>&1";
-    FILE *pipe = ir_popen(command.c_str(), "r");
-    if (pipe == nullptr) {
-        return {-1, "failed to spawn ir_lua_codegen", outputPath, std::move(dir)};
-    }
-    std::string output;
-    char buffer[256];
-    while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
-        output += buffer;
-    }
-    const int status = ir_pclose(pipe);
-    return {status, output, outputPath, std::move(dir)};
-}
+using IRTest::CodegenRunResult;
+using IRTest::runCodegenSource;
 
 // ---- Type inference (compile-time + default value checks) ------------------
 
@@ -155,6 +120,21 @@ TEST_F(LuaComponentCodegenTest, Vec3AndIvec3FieldsEmitPackedMembers) {
     EXPECT_EQ(t.cell_.x, 4);
     EXPECT_EQ(t.cell_.y, 5);
     EXPECT_EQ(t.cell_.z, 6);
+}
+
+TEST_F(LuaComponentCodegenTest, QuaternionFieldsEmitIdentityVec4Members) {
+    static_assert(
+        std::is_same_v<decltype(IRComponents::C_CodegenQuaternion::rotation_), IRMath::vec4>
+    );
+    const IRComponents::C_CodegenQuaternion quaternion;
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.z, 0.625f);
+    EXPECT_FLOAT_EQ(quaternion.partialDefault_.w, 1.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 1.0f);
 }
 
 TEST_F(LuaComponentCodegenTest, Vec3FieldRoundTripsThroughEcsColumn) {
@@ -291,6 +271,120 @@ TEST_F(LuaComponentCodegenTest, AddLuaComponentHonorsVec3Override) {
     EXPECT_EQ(t.cell_.z, 6);
 }
 
+TEST_F(LuaComponentCodegenTest, AddLuaComponentHonorsVec4Override) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity();
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(R"lua(
+        IREntity.addLuaComponent(testEntity, IRComponent.CodegenQuaternion, {
+            rotation = { x = 0.25, y = 0.5, z = 0.75, w = 0.125 },
+        })
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &quaternion = IREntity::getComponent<IRComponents::C_CodegenQuaternion>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.25f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.5f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.75f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 0.125f);
+}
+
+// ---- Inline array fields ---------------------------------------------------
+
+using TrailXs = std::array<float, 8>;
+using TrailIds = std::array<std::int32_t, 3>;
+
+TEST_F(LuaComponentCodegenTest, ArrayFieldsAreInlineStdArraysFilledWithTheDefault) {
+    static_assert(std::is_same_v<decltype(IRComponents::C_CodegenTrail::xs_), TrailXs>);
+    static_assert(std::is_same_v<decltype(IRComponents::C_CodegenTrail::ids_), TrailIds>);
+    static_assert(std::is_trivially_copyable_v<IRComponents::C_CodegenTrail>);
+    const IRComponents::C_CodegenTrail trail;
+    EXPECT_EQ(trail.xs_, (TrailXs{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}));
+    EXPECT_EQ(trail.ids_, (TrailIds{-2, -2, -2}));
+    EXPECT_EQ(IRComponents::C_CodegenOnlyArray{}.hist_, (std::array<float, 4>{}));
+}
+
+TEST_F(LuaComponentCodegenTest, NewTakesOnlyTheScalarFields) {
+    static_assert(std::is_constructible_v<IRComponents::C_CodegenTrail, std::int32_t, float>);
+    static_assert(
+        !std::
+            is_constructible_v<IRComponents::C_CodegenTrail, std::int32_t, TrailIds, TrailXs, float>
+    );
+    auto &lua = m_lua.lua();
+    auto result = lua.safe_script(R"lua(
+        local trail = CodegenTrail.new(1, 2.5)
+        return trail.before, trail.zAfter, CodegenOnlyArray.new() ~= nil
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    const auto [before, zAfter, onlyArray] = result.get<std::tuple<int, float, bool>>();
+    EXPECT_EQ(before, 1);
+    EXPECT_FLOAT_EQ(zAfter, 2.5f);
+    EXPECT_TRUE(onlyArray);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentFillsAnArrayFromASequence) {
+    // Attaches with `overrides`, a Lua table constructor, and returns the row.
+    const auto attach = [this](const std::string &overrides) {
+        auto &lua = m_lua.lua();
+        const IREntity::EntityId e = IREntity::createEntity();
+        lua["testEntity"] = IRScript::LuaEntity{e};
+        const auto result = lua.safe_script(
+            "IREntity.addLuaComponent(testEntity, IRComponent.CodegenTrail, " + overrides + ")"
+        );
+        EXPECT_TRUE(result.valid()) << overrides;
+        return IREntity::getComponent<IRComponents::C_CodegenTrail>(e);
+    };
+    const TrailXs defaults = IRComponents::C_CodegenTrail{}.xs_;
+
+    const auto partial = attach("{ xs = { 1, 2, 3 }, ids = { 4, 5, 6 }, before = 7 }");
+    EXPECT_EQ(partial.xs_, (TrailXs{1.0f, 2.0f, 3.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}));
+    EXPECT_EQ(partial.ids_, (TrailIds{4, 5, 6}));
+    EXPECT_EQ(partial.before_, 7);
+    EXPECT_FLOAT_EQ(partial.zAfter_, 9.0f);
+
+    EXPECT_EQ(attach("{ before = 7 }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = 3 }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = { 1, 'two' } }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = { [1] = 1, [3] = 3 } }").xs_, defaults);
+    EXPECT_EQ(attach("{ xs = { 1, 2, 3, 4, 5, 6, 7, 8, 9 } }").xs_, defaults);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentVec4PartialOverridePreservesIdentityW) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity();
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(R"lua(
+        IREntity.addLuaComponent(testEntity, IRComponent.CodegenQuaternion, {
+            rotation = { z = 0.7 },
+        })
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &quaternion = IREntity::getComponent<IRComponents::C_CodegenQuaternion>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.7f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 1.0f);
+}
+
+TEST_F(LuaComponentCodegenTest, AddLuaComponentVec4WrongTypePreservesSchemaDefault) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity();
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(R"lua(
+        IREntity.addLuaComponent(testEntity, IRComponent.CodegenQuaternion, {
+            rotation = 1,
+        })
+    )lua");
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    const auto &quaternion = IREntity::getComponent<IRComponents::C_CodegenQuaternion>(e);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.x, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.y, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.z, 0.0f);
+    EXPECT_FLOAT_EQ(quaternion.rotation_.w, 1.0f);
+}
+
 TEST_F(LuaComponentCodegenTest, AddLuaComponentWithNoOverridesUsesSchemaDefaults) {
     auto &lua = m_lua.lua();
     const IREntity::EntityId e = IREntity::createEntity();
@@ -377,6 +471,65 @@ TEST_F(LuaComponentCodegenTest, DeferredCreateRejectsIneligibleEntryAtCallSite) 
 
     // The rejection happened before any structural change was staged.
     m_entity_manager.flushStructuralChanges();
+}
+
+TEST_F(LuaComponentCodegenTest, DeferredSetResetsUnnamedFieldsOfAPresentComponent) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e =
+        IREntity::createEntity(IRComponents::C_CodegenHp{/*current=*/5, /*max=*/6});
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(
+        "IREntity.deferredSetComponent(testEntity, IRComponent.CodegenHp, { current = 30 })",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_EQ(IREntity::getComponent<IRComponents::C_CodegenHp>(e).current_, 5);
+
+    m_entity_manager.flushStructuralChanges();
+    const auto &hp = IREntity::getComponent<IRComponents::C_CodegenHp>(e);
+    EXPECT_EQ(hp.current_, 30);
+    EXPECT_EQ(hp.max_, 100);
+}
+
+TEST_F(LuaComponentCodegenTest, DeferredRemoveDetachesCodegenComponentAtTheFlush) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity(IRComponents::C_CodegenHp{});
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    auto result = lua.safe_script(
+        "IREntity.deferredRemoveComponent(testEntity, IRComponent.CodegenHp)",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_TRUE(IREntity::getComponentOptional<IRComponents::C_CodegenHp>(e).has_value());
+
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_CodegenHp>(e).has_value());
+}
+
+// The entity really carries the component, so a removal staged despite the
+// raise would drop it at the flush.
+TEST_F(LuaComponentCodegenTest, DeferredSetAndRemoveRejectIneligibleComponentAtCallSite) {
+    auto &lua = m_lua.lua();
+    const IREntity::EntityId e = IREntity::createEntity(ArchetypeMoveCodegenMarker{});
+    lua["testEntity"] = IRScript::LuaEntity{e};
+    lua["unattachable"] = lua.create_table_with(
+        "typeName",
+        "NotAttachable",
+        "componentId",
+        static_cast<lua_Integer>(m_entity_manager.getComponentType<ArchetypeMoveCodegenMarker>())
+    );
+    for (const std::string verb : {"deferredSetComponent", "deferredRemoveComponent"}) {
+        auto result = lua.safe_script(
+            "IREntity." + verb + "(testEntity, unattachable)",
+            sol::script_pass_on_error
+        );
+        ASSERT_FALSE(result.valid()) << verb;
+        const std::string message = sol::error{result}.what();
+        EXPECT_NE(message.find("IREntity." + verb), std::string::npos) << message;
+    }
+
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_TRUE(IREntity::getComponentOptional<ArchetypeMoveCodegenMarker>(e).has_value());
 }
 
 // The `IREntity.*Lua*` field accessors `static_cast` to IComponentDataLuaTyped;
@@ -541,7 +694,7 @@ TEST(LuaComponentCodegenSchemaError, ShortFormInt32OverflowRaisesError) {
 }
 
 TEST(LuaComponentCodegenSchemaError, RecognizedRuntimeOnlyTagsReportEvalOnly) {
-    for (const std::string &tag : {"vec4", "quat", "table", "function"}) {
+    for (const std::string &tag : {"table", "function"}) {
         const CodegenRunResult result = runCodegenSource(
             "ir_lua_codegen_eval_only_" + tag,
             "IRComponent.register('EvalOnly', { payload = { type = '" + tag + "' } })\n"
@@ -555,6 +708,19 @@ TEST(LuaComponentCodegenSchemaError, RecognizedRuntimeOnlyTagsReportEvalOnly) {
             << tag << ": " << result.output_;
         EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
     }
+}
+
+TEST(LuaComponentCodegenSchemaError, ArrayOfANonNumericTypeIsRejectedAtItsSourceLine) {
+    const std::string stem = "ir_lua_codegen_array_field";
+    const CodegenRunResult result = runCodegenSource(
+        stem,
+        "local count = 8\n"
+        "IRComponent.register('Trail', { hist = { type = 'bool', count = count } })\n"
+    );
+    EXPECT_NE(result.status_, 0) << result.output_;
+    EXPECT_NE(result.output_.find(stem + ".lua:2: "), std::string::npos) << result.output_;
+    EXPECT_NE(result.output_.find("hist"), std::string::npos) << result.output_;
+    EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
 }
 
 TEST(LuaComponentCodegenSchemaError, UnknownTagStillReportsUnknown) {

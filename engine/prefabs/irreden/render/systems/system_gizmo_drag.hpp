@@ -18,8 +18,8 @@
 
 namespace IRSystem {
 
-// Editor gizmo drag — drives the interaction state machine from
-// current hover or an event-pixel query when the presented pick is stale. One drag is active at a
+// Editor gizmo drag — drives the interaction state machine from the pick read
+// at the press, or an event-pixel query when that pick is stale. One drag is active at a
 // time; the dragged handle's anchor entity (typically the gizmo group)
 // gets its C_LocalTransform / accumulated rotation / accumulated scale
 // updated until the mouse button releases.
@@ -147,6 +147,9 @@ template <> struct System<GIZMO_DRAG> {
         IRMath::vec2 window_{};
         IRMath::vec2 screen_{};
         IRMath::vec2 canvasIso_{};
+        // Entity named by a current press-time pick. A stale pick leaves it
+        // null and the event-pixel query names the entity.
+        IREntity::EntityId entity_ = IREntity::kNullEntity;
     };
     struct PressStats {
         std::uint64_t requests_ = 0;
@@ -159,6 +162,8 @@ template <> struct System<GIZMO_DRAG> {
     PressStats pressStats_;
     Press press_;
     IREntity::EntityId resolvedHandle_ = IREntity::kNullEntity;
+    // The press-time pick was current, so the drag starts at the live cursor
+    // instead of a retained press_. resolvedHandle_ selects the handle.
     bool useHover_ = false;
 
     // A result belongs to one button-down interval. Only expose it to this
@@ -177,6 +182,9 @@ template <> struct System<GIZMO_DRAG> {
             return;
         if (mouseLeftPressedThisFrame_) {
             if (!stale) {
+                // C_GizmoHandle::hover_ comes from an earlier pick call, which
+                // can have served an older frame than this one.
+                resolvedHandle_ = event.entity_;
                 useHover_ = true;
                 return;
             }
@@ -219,9 +227,11 @@ template <> struct System<GIZMO_DRAG> {
             blocked = blocked ||
                       IRInput::checkKeyMouseButton(IRInput::kKeyButtonEscape, IRInput::PRESSED);
         }
+        IRRender::MouseTrixelPick pick;
+        if (starting && !blocked)
+            pick = IRRender::getMouseTrixelPick();
         Press event;
-        const bool stale = starting && !blocked && IRRender::getMouseTrixelPick().stale_;
-        if (stale) {
+        if (pick.stale_) {
             event = {
                 IRRender::device()->presentingFrameId(),
                 IRRender::mouseMainFramebufferPixel(),
@@ -229,8 +239,10 @@ template <> struct System<GIZMO_DRAG> {
                 mouseScreen_,
                 mouseCanvasIso_
             };
+        } else {
+            event.entity_ = pick.entity_;
         }
-        updatePress(IRRender::getRenderManager(), blocked, stale, event);
+        updatePress(IRRender::getRenderManager(), blocked, pick.stale_, event);
     }
 
     void beginTick() {
@@ -273,17 +285,13 @@ template <> struct System<GIZMO_DRAG> {
     void tick(IREntity::EntityId id, IRComponents::C_GizmoHandle &handle) {
         if (!enabled_ || cameraGestureOwned_)
             return;
-        const bool selected = useHover_ ? handle.hover_ : id == resolvedHandle_;
-        if (dragHandle_ == IREntity::kNullEntity && selected &&
-            handle.anchorEntity_ != IREntity::kNullEntity &&
-            IREntity::entityExists(handle.anchorEntity_)) {
+        if (startsDrag(id, handle))
             beginDrag(id, handle);
-        }
 
         // 2) Drag-update: this handle is the active one, mouse still down.
         if (dragHandle_ == id && mouseLeftDown_) {
             applyDrag();
-            if (id == resolvedHandle_) {
+            if (id == resolvedHandle_ && !useHover_) {
                 ++pressStats_.resolvedHandles_;
                 pressStats_.pixel_ = press_.pixel_;
                 pressStats_.handle_ = id;
@@ -329,6 +337,14 @@ template <> struct System<GIZMO_DRAG> {
             }
         }
         prevDragHandle_ = dragHandle_;
+    }
+
+    // True when this tick's press resolved to @p handle, its anchor is live and
+    // no other drag is active.
+    bool startsDrag(IREntity::EntityId id, const IRComponents::C_GizmoHandle &handle) const {
+        return dragHandle_ == IREntity::kNullEntity && id == resolvedHandle_ &&
+               handle.anchorEntity_ != IREntity::kNullEntity &&
+               IREntity::entityExists(handle.anchorEntity_);
     }
 
     void beginDrag(IREntity::EntityId id, const IRComponents::C_GizmoHandle &handle) {

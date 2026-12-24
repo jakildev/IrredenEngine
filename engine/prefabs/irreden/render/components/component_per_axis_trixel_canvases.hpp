@@ -426,7 +426,8 @@ struct PerAxisCanvasStore {
         // A scene without a resolve pass must observe no caster, not uninitialized depth.
         static constexpr std::int32_t kDistanceClear =
             static_cast<std::int32_t>(IRConstants::kTrixelDistanceMaxDistance);
-        IRRender::device()->clearTexImage(resolveDepth_.second, 0, &kDistanceClear);
+        resolveDepth_.second
+            ->clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &kDistanceClear);
     }
 
     // VoxelPoolConfig::kMaxEdge is sized off this bound: the largest pool's

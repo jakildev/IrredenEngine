@@ -1,8 +1,9 @@
 // Repeatedly inlining the analytic intersections into every sun query makes
 // NVIDIA spend tens of seconds linking each receiver variant on a cold cache.
 #ifdef GL_NV_gpu_shader5
-#if defined(IR_SKIP_CARDINAL_SURFACE) && !IR_SKIP_CARDINAL_SURFACE && IR_SHAPE_RECEIVER
-// The sampled shape pass needs more inlining to preserve shading at box edges.
+#if defined(IR_SKIP_CARDINAL_SURFACE) && IR_SHAPE_RECEIVER
+// Both shape sun-shadow passes pick a box face where two planes tie at an edge.
+// Rounding decides the tie, and this driver rounds differently at a lower limit.
 #pragma optionNV(inline 128)
 #else
 #pragma optionNV(inline 64)
@@ -35,31 +36,7 @@ const float kShadowBiasSlopeMin = 0.05;
 const float kShadowBiasQuantNoise = 4.0 / kSunDepthScale;
 const float kCascadeBlendRange = 8.0;
 
-layout(std140, binding = 29) uniform FrameDataSun {
-    uniform vec4 sunDirection;
-    uniform float sunIntensity;
-    uniform float sunAmbient;
-    uniform int shadowsEnabled;
-    uniform int aoEnabled;
-    uniform vec4 sunBasisU; // xyz: sun basis; w: finite caster coverage
-    uniform vec4 sunBasisV; // xyz: sun basis; w: second raster depth retained
-    uniform vec2 sunBufferOriginUV;
-    uniform vec2 sunBufferTexelSize;
-    uniform vec2 cascadeOriginUV_0;
-    uniform vec2 cascadeTexelSize_0;
-    uniform vec2 cascadeOriginUV_1;
-    uniform vec2 cascadeTexelSize_1;
-    uniform float cascadeSplitDepth;
-    uniform int cascadeCount;
-    uniform float sunSplatMaxTexels;  // unused here (sun-map bake only)
-    // Maximum shadow-throw window (sun-Z voxels). BAKE_SUN_SHADOW_MAP sets it
-    // from kSunShadowMaxDistance — the SAME distance the feeder / bake AABB
-    // sweep uses — so a baked caster is receivable at its full throw and the
-    // two cannot drift.
-    uniform float sunMaxShadowThrow;
-    uniform vec4 sunCasterViewToWorld;
-    uniform ivec4 fogCeilingEnabled;
-};
+#include "ir_sun_frame_data.glsl"
 
 layout(std430, binding = 28) readonly buffer SunShadowDepthMap {
     uint sunDepthBuf[];
@@ -216,7 +193,7 @@ float sampleCascadeShadow(
 #if IR_SUN_QUERY_STATS
     sunQueryStats.counts[kSunQueryCascades] += 1u;
 #endif
-    const uint boundWords = uint(sunDepthBuf.length());
+    const uint boundWords = sunRecordBufferWords;
     const uint capacity = sourceFaceCapacity(boundWords);
     const uint sourceFaceCount = sunDepthBuf[sourceFaceHeaderIndex(boundWords)];
     const bool hasSourceFaces = sourceFaceCount != 0u;

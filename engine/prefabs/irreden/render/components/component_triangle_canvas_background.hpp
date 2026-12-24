@@ -79,9 +79,12 @@ struct C_TriangleCanvasBackground {
         }
     }
 
-    void clearCanvasWithBackground(const C_TriangleCanvasTextures &textures) {
+    void clearCanvasWithBackground(
+        const C_TriangleCanvasTextures &textures,
+        CanvasDistanceReset distances = CanvasDistanceReset::INCLUDE
+    ) {
         if (m_type == BackgroundTypes::kSingleColor) {
-            textures.clearWithColor(m_colors[0]);
+            textures.clearWithColor(m_colors[0], distances);
             return;
         }
 
@@ -97,18 +100,18 @@ struct C_TriangleCanvasBackground {
             for (int y = 0; y < randomizeAmount; y++) {
                 m_randomColorData[randomInt(0, size1D - 1)] = randomColor(m_colors);
             }
-            textures.clearWithColorData(m_size, m_randomColorData);
+            textures.clearWithColorData(m_size, m_randomColorData, distances);
             return;
         }
 
         if (m_type == BackgroundTypes::kPulsePattern) {
             if (m_colors.empty()) {
-                textures.clearWithColor(IRColors::kBlack);
+                textures.clearWithColor(IRColors::kBlack, distances);
                 return;
             }
 
             if (m_colors.size() == 1) {
-                textures.clearWithColor(m_colors[0]);
+                textures.clearWithColor(m_colors[0], distances);
                 return;
             }
 
@@ -202,7 +205,7 @@ struct C_TriangleCanvasBackground {
                     m_randomColorData[index] = (mask == 0) ? colorPulseA : colorPulseB;
                 }
             }
-            textures.clearWithColorData(m_size, m_randomColorData);
+            textures.clearWithColorData(m_size, m_randomColorData, distances);
         }
     }
 

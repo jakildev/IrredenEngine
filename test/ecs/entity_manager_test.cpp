@@ -96,6 +96,45 @@ TEST_F(IREntityTest, RemoveComponentDeferredWaitsForFlush) {
     EXPECT_TRUE(IREntity::getComponentOptional<TestMarker>(entity).has_value());
 }
 
+TEST_F(IREntityTest, RemoveComponentDeferredByIdWaitsForFlush) {
+    IREntity::EntityId entity = IREntity::createEntity(TestMarker{}, TestRemovable{});
+
+    IREntity::removeComponentDeferred(entity, IREntity::getComponentType<TestRemovable>());
+
+    EXPECT_TRUE(IREntity::getComponentOptional<TestRemovable>(entity).has_value());
+
+    IREntity::flushStructuralChanges();
+
+    EXPECT_FALSE(IREntity::getComponentOptional<TestRemovable>(entity).has_value());
+    EXPECT_TRUE(IREntity::getComponentOptional<TestMarker>(entity).has_value());
+}
+
+TEST_F(IREntityTest, RemoveComponentDeferredByIdDrainsBeforeAnEarlierStagedSet) {
+    IREntity::EntityId entity = IREntity::createEntity(TestPayload{1});
+
+    IREntity::setComponentDeferred(entity, TestPayload{42});
+    IREntity::removeComponentDeferred(entity, IREntity::getComponentType<TestPayload>());
+    IREntity::flushStructuralChanges();
+
+    auto payload = IREntity::getComponentOptional<TestPayload>(entity);
+    ASSERT_TRUE(payload.has_value());
+    EXPECT_EQ((*payload)->value_, 42);
+}
+
+TEST_F(IREntityTest, RemoveComponentDeferredByIdSkipsDeadAndUnmatchedEntities) {
+    const IREntity::ComponentId removable = IREntity::getComponentType<TestRemovable>();
+    auto dead = IREntity::createEntity(TestRemovable{});
+    auto without = IREntity::createEntity(TestMarker{});
+
+    IREntity::removeComponentDeferred(dead, removable);
+    IREntity::removeComponentDeferred(without, removable);
+    m_entity_manager.destroyEntity(dead);
+    IREntity::flushStructuralChanges();
+
+    EXPECT_EQ(m_entity_manager.findRecord(dead), nullptr);
+    EXPECT_TRUE(IREntity::getComponentOptional<TestMarker>(without).has_value());
+}
+
 TEST_F(IREntityTest, RemoveComponentsDeferredRemovesAllMatchingEntitiesAfterFlush) {
     auto entityA = IREntity::createEntity(TestMarker{}, TestRemovable{});
     auto entityB = IREntity::createEntity(TestMarker{}, TestRemovable{});

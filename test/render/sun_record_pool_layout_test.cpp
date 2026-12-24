@@ -45,7 +45,7 @@ TEST(SunRecordPoolLayoutTest, TailFollowsRecordPoolContiguously) {
             layout.hierarchyOrderOffset() + kSourceFaceHierarchyOrderBuckets
         );
         EXPECT_EQ(layout.bufferWords(), layout.hierarchyOrderEntriesOffset() + capacity);
-        // The GLSL twin recovers the capacity from the bound length alone.
+        // The GLSL twin recovers the capacity from the published word count alone.
         EXPECT_EQ(SourceFaceLayout::capacityForBufferWords(layout.bufferWords()), capacity);
     }
 }

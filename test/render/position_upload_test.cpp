@@ -922,19 +922,35 @@ TEST_F(PositionUploadTest, TenThousandDisjointRangesSubmitOnlyTheirSlots) {
 
     const std::vector<VoxelGpuPosition> seeded(slotCount, {vec3(-99.0f), 0.0f});
     Buffer positions(seeded.data(), bytes, BUFFER_STORAGE_DYNAMIC);
+#if defined(IR_GRAPHICS_METAL)
+    device_->fillBuffer(&positions, bytes, 0x11);
+    const BufferWriteStats writesBefore = metalBufferWriteStats();
+#endif
     std::vector<BufferUploadRange> scratch;
     RenderRunWitness &witness = renderRunWitness();
     const std::uint64_t bytesBefore = witness.framePositionBytes_;
     IRSystem::flushPendingPositionRanges(pool, &positions, scratch);
     EXPECT_EQ(witness.framePositionBytes_ - bytesBefore, kMoving * sizeof(VoxelGpuPosition));
+#if defined(IR_GRAPHICS_METAL)
+    EXPECT_EQ(metalBufferWriteStats().stagedGpuCopies_ - writesBefore.stagedGpuCopies_, 1u);
+#endif
     witness.framePositionBytes_ = bytesBefore;
 #if defined(IR_GRAPHICS_METAL)
     device_->finish();
 #endif
     std::vector<VoxelGpuPosition> result(slotCount);
     positions.getSubData(0, bytes, result.data());
+#if defined(IR_GRAPHICS_METAL)
+    VoxelGpuPosition gpuFilled;
+    std::memset(&gpuFilled, 0x11, sizeof(gpuFilled));
+#endif
     for (std::size_t i = 0; i < slotCount; ++i) {
-        const vec3 expected = i % kStride == 0 ? pool.getPositionGlobals()[i].pos_ : vec3(-99.0f);
+        const vec3 expected = i % kStride == 0 ? pool.getPositionGlobals()[i].pos_
+#if defined(IR_GRAPHICS_METAL)
+                                               : gpuFilled.pos_;
+#else
+                                               : vec3(-99.0f);
+#endif
         ASSERT_EQ(result[i].pos_, expected) << "slot " << i;
     }
     EXPECT_TRUE(pool.getPendingPositionRanges().empty());
@@ -975,6 +991,17 @@ TEST_F(PositionUploadTest, SparseRangesUpdateSpansAndKeepGaps) {
     std::vector<std::uint32_t> readback(seed.size());
     buffer.getSubData(0, readback.size() * sizeof(std::uint32_t), readback.data());
     EXPECT_EQ(readback, expected);
+}
+
+TEST_F(PositionUploadTest, SparseRangesRequireSortedDisjointOffsetsOnEveryBackend) {
+    using namespace IRRender;
+    const std::array<std::uint32_t, 4> seed{};
+    Buffer buffer(seed.data(), sizeof(seed), BUFFER_STORAGE_DYNAMIC);
+    const std::array<BufferUploadRange, 2> ranges{
+        BufferUploadRange{2 * sizeof(std::uint32_t), sizeof(std::uint32_t), &seed[2]},
+        BufferUploadRange{sizeof(std::uint32_t), sizeof(std::uint32_t), &seed[1]},
+    };
+    EXPECT_THROW(buffer.subDataRanges(ranges), std::runtime_error);
 }
 
 #if defined(IR_GRAPHICS_METAL)

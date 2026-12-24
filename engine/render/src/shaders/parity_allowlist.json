@@ -43,6 +43,12 @@
       "reason": "The shared Metal struct FrameDataVoxelToTrixel lives in metal/ir_iso_common.metal."
     },
     {
+      "stem": "ir_sun_frame_data",
+      "side": "glsl",
+      "kind": "by-design",
+      "reason": "GLSL declares the FrameDataSun uniform block in its own include; the Metal structs in metal/ir_sun_shadow_sample.metal, metal/c_bake_sun_shadow_map_body.metal and metal/c_compute_voxel_ao_body.metal mirror its leading members."
+    },
+    {
       "stem": "ir_source_face_scatter_vertex",
       "side": "glsl",
       "kind": "by-design",

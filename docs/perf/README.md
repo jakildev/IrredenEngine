@@ -15,7 +15,7 @@ profiler, no per-cell stopwatch.
 | Script                                | What it does                                                                       |
 |---------------------------------------|------------------------------------------------------------------------------------|
 | `engine/tools/bin/ir-perf-grid`       | Canonical perf-matrix runner — wraps `perf_grid_matrix.sh` in `ir-acquire benchmark` and splices `ref_ms` + host fingerprint into `manifest.json`. Calibrates on demand via `ir_ref_bench`. |
-| `scripts/perf/perf_grid_matrix.sh`    | The matrix loop — `IRPerfGrid` (or `IRLuaPerfGrid`, or both) across a zoom × subdivision matrix. Called via `ir-perf-grid` for CI/perf gating; raw call is fine for ad-hoc local diffs. |
+| `scripts/perf/perf_grid_matrix.sh`    | The matrix loop — `IRPerfGrid`, `IRLuaPerfGrid`, or the hosted C++/CODEGEN/EVAL comparison across grid and zoom cells. Called via `ir-perf-grid` for CI/perf gating; raw call is fine for ad-hoc local diffs. |
 | `scripts/perf/perf_summary.py`        | One-screen markdown summary of a single run                                        |
 | `scripts/perf/compare_perf_runs.py`   | Diff two runs as a markdown table for the PR body. Fingerprint-aware: `resolve_baseline` picks `<baseline-root>/<slug>/` for the head's SKU, falling back to a legacy flat root; `resolve_class_matched_baseline` picks the head's calibration class out of a per-capture history root. The root is an argument — in CI it comes from the `perf-baseline` branch, locally it is any directory you pass. |
 | `scripts/perf/ci_compare_step.sh`      | The perf gate's PR-path step, extracted from the workflow so it is testable outside Actions. |
@@ -24,7 +24,7 @@ profiler, no per-cell stopwatch.
 | `scripts/perf/tests/test_baseline_writer.sh` | Executed control for the `perf-baseline` branch writer and the PR-path reader, driving the shipped workflow step bodies against a local bare origin. Same CI step. |
 | `scripts/perf/check_regression.py`    | CI gate — fingerprint-aware regression check. Same fingerprint → gates; different fingerprint or no baseline → informational. `--baseline-history` gates against the class-matched capture instead of the tip. |
 | `scripts/perf/lua_cpp_parity.py`      | Lua-vs-C++ overhead table from a `--target both` run                               |
-| `scripts/perf/million_controls.py`    | The million control as one interleaved matrix: build tree × stage profiling × pose, through `repeat_profile.py` |
+| `scripts/perf/million_controls.py`    | The million control as one interleaved matrix: build tree × stage profiling and present mode × pose, through `repeat_profile.py` |
 
 All Python scripts are stdlib-only and run from anywhere in the repo. The
 matrix script writes `save_files/perf/<git-sha>[-<label>]/` so multiple
@@ -224,12 +224,13 @@ free feature.
 `scripts/perf/million_controls.py` is the objective's headline fixture as one
 command: 100³ single-voxel entities in a 128³ pool, zoom 4, FULL subdivision,
 frozen wave, at yaw 0°, 45° and a full-turn sweep, with stage profiling on and
-off, in every tree
-named with `--tree`. Cases run interleaved (forward on odd rounds, reverse on
-even) because grouped arms on one host drift by more than the differences
-they test; the summary prints per-round means so the drift stays visible, and
-the run stops if a binary, the shaders, the runtime scripts or the power source
-change under it.
+off, in every tree named with `--tree` (at least one is required). On macOS a
+third arm, `million-profiling-off-blocking.lua`, repeats the profiling-off cases
+under Metal's blocking present. Cases run interleaved (forward on odd rounds,
+reverse on even) because grouped arms on one host drift by more than the
+differences they test; the summary prints per-round means so the drift stays
+visible, and the run stops if a binary, the shaders, the runtime scripts or the
+power source change under it.
 
 ```bash
 cmake --preset macos-release      # once; or linux-release / windows-release
@@ -290,6 +291,7 @@ Relative paths for `--presets` are resolved from the engine root.
 | `zoom16_full_base1.lua` | Extreme zoom / cull-audit at zoom=16 |
 | `million.lua` | The million control: 100³ single-voxel entities, `config.voxel_pool_edge = 128`, zoom=4, full subdivision, base=1, stage profiling on |
 | `million-profiling-off.lua` | The same scene with `profiling_enabled` and `gpu_stage_timing` off — the arm the 60 fps criterion is read from |
+| `million-profiling-off-blocking.lua` | The profiling-off scene with `config.metal_frame_overlap = false`, Metal's blocking present |
 
 A preset may carry a `config` table. `World` overlays its keys on
 `config.lua`'s, and the engine's pre-init pass reads it too, so
@@ -297,11 +299,11 @@ A preset may carry a `config` table. `World` overlays its keys on
 
 ## CLI flags the scripts depend on
 
-`IRPerfGrid` and `IRLuaPerfGrid` accept these flags (used by the matrix
-script). All of these can also be set inside a preset file (except
-`--auto-profile`, `--yaw` and `--config-preset` itself) — the demo-owned ones
-under the preset's `perf_grid` table and engine-common overrides under its
-`config` table:
+`IRPerfGrid`, `IRLuaPerfGrid`, and `IRLuaPerfGridEval` accept these flags
+(used by the matrix script). All of these can also be set inside a preset
+file (except `--auto-profile`, `--yaw` and `--config-preset` itself) — the
+demo-owned ones under the preset's `perf_grid` table and engine-common
+overrides under its `config` table:
 
 - `--auto-profile <N>` — collect N frames of timing then exit; writes
   `save_files/profile_report.txt`.
@@ -372,8 +374,9 @@ a frame-time improvement.
 ## Lua-vs-C++ parity
 
 `IRLuaPerfGrid` mirrors `IRPerfGrid` but drives the scene through the
-codegen/EVAL path instead of hand-written C++ systems. Comparing the two
-answers: *is the Lua hot path drifting from the C++ baseline?*
+CODEGEN path instead of hand-written C++ systems. `IRLuaPerfGridEval` uses
+the same sources with runtime EVAL dispatch. Comparing them answers: *is the
+Lua hot path drifting from the C++ baseline, and what does EVAL cost?*
 
 Run both targets in one pass, then generate the parity table:
 
@@ -382,20 +385,31 @@ scripts/perf/perf_grid_matrix.sh --target both --label parity
 scripts/perf/lua_cpp_parity.py save_files/perf/<sha>-parity
 ```
 
+The hosted gate also runs `--eval-comparison`, which captures all three
+targets at grid 16 plus EVAL at grid 64. After those cells are merged into
+the main run, the comparison's `only in head` list includes each new cell's
+frame average and p99. Emit its three-way table with:
+
+```bash
+scripts/perf/lua_cpp_parity.py save_files/perf/<sha>-ci --eval IRLuaPerfGridEval
+```
+
 `lua_cpp_parity.py` prints a markdown table with `ratio = lua_avg /
 cpp_avg` and `delta = lua_avg - cpp_avg` per `(zoom, sub_mode,
 sub_base)` cell. Cells where the Lua overhead exceeds the threshold
 (default 20%) are flagged with ⚠. Paste the output into the PR body
-whenever a change touches codegen or the EVAL path.
+whenever a change touches codegen or the EVAL path. With `--eval`, it prints
+the C++, CODEGEN and EVAL averages and both Lua-to-C++ ratios.
 
 Options:
 
 ```
-lua_cpp_parity.py <run_dir> [--gap-pct N] [--cpp NAME] [--lua NAME]
+lua_cpp_parity.py <run_dir> [--gap-pct N] [--cpp NAME] [--lua NAME] [--eval NAME]
 ```
 
 - `--gap-pct N` — change the flagging threshold (default 20)
 - `--cpp / --lua` — override target names if non-default builds were used
+- `--eval` — add the named EVAL target and print a three-way timing table
 
 The matrix script stores each cell under
 `target=IRPerfGrid,zoom=…` / `target=IRLuaPerfGrid,zoom=…`, so both
@@ -416,15 +430,15 @@ recent baseline. The older free-form file
 
 | Trigger | What it does |
 |---------|--------------|
-| Push to `master` (perf paths) | Runs the four-cell `--quick --target both` matrix, appends the result to `docs/perf/baseline_latest/<slug>/` on the `perf-baseline` branch |
+| Push to `master` (perf paths) | Runs the four existing `--quick --target both` cells plus the four-cell EVAL comparison, then appends the result to `docs/perf/baseline_latest/<slug>/` on the `perf-baseline` branch |
 | Manual `workflow_dispatch` | Same, on demand — how a missing host SKU gets seeded |
-| PR touching perf paths | Runs the same four-cell matrix, fetches the baseline from `perf-baseline`, compares, posts a markdown table as a PR comment |
+| PR touching perf paths | Runs the same eight cells, fetches the baseline from `perf-baseline`, compares, posts a markdown table as a PR comment |
 
 The perf paths include the gate's own sources
 (`.github/workflows/perf-gate.yml`, `scripts/perf/**`), Lua code generation
-(`cmake/lua_codegen/**`), and the Lua perf-grid target
-(`creations/demos/lua_perf_grid/**`), so changes to either measured surface
-exercise the gate.
+(`cmake/lua_codegen/**`), runtime Lua dispatch (`engine/script/**`), and the
+Lua perf-grid target (`creations/demos/lua_perf_grid/**`), so changes to any
+measured surface exercise the gate.
 
 **Pass/fail rules:**
 
@@ -497,14 +511,19 @@ exercise the gate.
 all of the above (layout resolution across empty / per-slug / legacy-flat
 roots, the exit mapping, and class-matched selection on the #3899 readings), and
 `scripts/perf/tests/test_baseline_writer.sh` drives the branch writer and
-the PR-path reader against a local bare origin. `test/tools/normalization_test.sh`
-covers the calibration helpers and the gate's decision tree. All three run as
+the PR-path reader against a local bare origin. `test_eval_comparison.sh`
+checks the supplemental cell identities, targets, grids, frame count, and
+watchdog arguments. `test/tools/normalization_test.sh` covers the calibration
+helpers and the gate's decision tree. These run as
 the perf-gate job's first step after checkout, before the build.
 
-CI uses 60 frames per quick-matrix cell (45 post-warmup samples) with a
-300-second watchdog. The matrix measures `IRPerfGrid` first, then
-`IRLuaPerfGrid`, at zoom 1 and 4; `scripts/perf/ci_gate.py` is the shared
-build and matrix definition used by the workflow and the diagnostic pair.
+CI uses 60 frames per original quick-matrix cell (45 post-warmup samples)
+with a 300-second watchdog. The matrix measures `IRPerfGrid` first, then
+`IRLuaPerfGrid`, at zoom 1 and 4. A supplemental invocation adds the grid-16
+C++/CODEGEN/EVAL cells and grid-64 EVAL cell with the bounded frame count in
+`scripts/perf/ci_gate.py`. A diagnostic-base dispatch keeps the original four
+cells so `ci_pair.py` can build and invoke historical refs that predate the
+EVAL target; normal push and PR gates use all eight cells.
 On hosted runner `linux-x86_64-epyc-9v45-96-unknown`, two consecutive probe
 runs measured the following frame averages (steady averages in parentheses)
 and cell wall times:
@@ -536,8 +555,8 @@ markdown table, but also exits non-zero on regression.
 
 **Host stability note:** GitHub Actions `ubuntu-latest` runners are
 shared and can have run-to-run timing jitter of 5–15%. The gate uses
-`--quick --target both` (4 cells) to reduce wall time and variance while
-covering both system-definition paths. If the gate
+the original `--quick --target both` cells plus the EVAL comparison to cover
+all three system-definition paths. If the gate
 produces false positives, lower `--regress-pct` conservatively or
 migrate to a dedicated self-hosted Linux runner for stability.
 

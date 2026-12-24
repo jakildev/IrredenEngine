@@ -97,12 +97,4 @@ constexpr IRMath::ivec3 unpack(ChunkKey key) {
 
 } // namespace IRWorld::Chunk
 
-namespace IRPrefab {
-
-// DEPRECATED — use IRWorld::Chunk instead. This compatibility alias is
-// removed only by a deliberate API-removal change after the transition release.
-namespace Chunk = IRWorld::Chunk;
-
-} // namespace IRPrefab
-
 #endif /* IRREDEN_WORLD_CHUNK_COORD_H */

@@ -14,7 +14,8 @@ No opt-outs.
 ## Reference demos
 
 Canonical starting points: `shape_debug` (C++-only reference and visual-regression
-smoke target), `default` (minimal Lua-driven), `lua_perf_grid` (codegen toolchain
+smoke target), `default` (minimal Lua-driven), `lua_pipeline_demo` (Lua only,
+no C++, on the generic host), `lua_perf_grid` (codegen toolchain
 reference, T-106..T-108 pattern). Use `Glob creations/demos/*/` to see the full list.
 
 ## Adding a new demo
@@ -41,6 +42,9 @@ through `.with_ = {stage<N>()}` and a default one leaves through `.omit_`.
 The lit world is `worldRender({stage<N>(), ...})`: additions only, and it
 attaches the lit-canvas components to the main canvas itself, so an adopter
 drops its hand attach.
+The unlit world is `unlitWorld({.with_ = {stage<N>()}, .omit_ = {...}})`:
+geometry only, with no lighting stages or canvas attachment. A creation uses
+one world suite, never both.
 
 ## Conventions
 
@@ -59,6 +63,14 @@ drops its hand attach.
 - **No runtime arguments.** Configuration lives in the creation's
   own config or a top-level `main.lua`. Command-line flags are fine
   for debug toggles but should never be required.
+
+## Presentation
+
+What a demo shows in its own window (title, description, help panel, hover
+help, tiers) is set by
+[`docs/design/demo-presentation-standard.md`](../../docs/design/demo-presentation-standard.md).
+Its facilities are still landing; the lint it names is the check once they
+have.
 
 ## Gotchas
 

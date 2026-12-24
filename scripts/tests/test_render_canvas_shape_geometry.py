@@ -255,10 +255,10 @@ class CanvasShapeGeometryTest(unittest.TestCase):
     def test_geometry_writers_invalidate_and_shading_preserves(self):
         render = ROOT / "engine/prefabs/irreden/render"
         textures = HEADER.with_name("component_triangle_canvas_textures.hpp").read_text()
-        for name in ("clear()", "clearWithColor(", "clearWithColorData(", "setTrixel(",
+        for name in ("void clear(", "clearWithColor(", "clearWithColorData(", "setTrixel(",
                      "clearDistances()", "clearDistanceTexture()", "clearDistancesToEmpty()",
                      "writeDistances(", "getTextureColorsForGeometryWrite()"):
-            match = re.search(r"\n    [^\n;{}]*" + re.escape(name) + r"[^\n;{}]*\{",
+            match = re.search(r"\n    [^\n;{}]*" + re.escape(name) + r"[^;{}]*\{",
                               textures)
             self.assertIsNotNone(match, name)
             start = match.start()
@@ -267,13 +267,15 @@ class CanvasShapeGeometryTest(unittest.TestCase):
         empty_start = textures.index("void clearDistancesToEmpty()")
         empty = textures[empty_start:textures.index("\n    }", empty_start)]
         self.assertLess(empty.index("shapeGeometry_.invalidateSamples()"),
-                        empty.index("clearTexImage"))
+                        empty.index("m_textureTriangleDistances.second->clear("))
         clear = (render / "canvas_clear.hpp").read_text()
         reset = clear[clear.index("inline void clearCanvasAndDistances"):]
         self.assertIn("canvas.clearDistancesToEmpty()", reset)
         self.assertLess(reset.index("shapeGeometry_.invalidateSamples()"),
                         reset.index("canvas.clearDistancesToEmpty()"))
-        self.assertNotIn("clearTexImage", reset)
+        self.assertEqual(reset.count("canvas.clearDistancesToEmpty()"), 1)
+        for direct in ("clearDistances()", "getTextureDistances()", "RED_INTEGER"):
+            self.assertNotIn(direct, reset)
         writers = [
             "systems/system_voxel_to_trixel.hpp", "systems/system_text_to_trixel.hpp",
             "systems/system_render_gpu_particles_to_trixel.hpp",

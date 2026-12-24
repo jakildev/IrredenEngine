@@ -1,7 +1,7 @@
 """Conditional GitHub REST polling with per-endpoint ETag caching.
 
-The fleet's steady-state quota drain is the scout's per-tick list fetches
-(#1394). Each `gh pr/issue list` is an unconditional GraphQL query, so an
+The fleet's steady-state quota drain is the scout's per-tick list fetches.
+Each `gh pr/issue list` is an unconditional GraphQL query, so an
 idle 30 s tick that changes nothing still spends ~8 GraphQL points per repo.
 This module is the fix: `conditional_get` sends `If-None-Match` with a cached
 ETag, and GitHub answers a `304 Not Modified` — which costs **zero** rate-limit
@@ -10,7 +10,7 @@ quota — whenever the endpoint hasn't changed. A quiescent tick converges to al
 
 It is a general, single-host-agnostic helper on purpose: `conditional_get`
 takes an injectable `cache_dir` and no hardcoded `~/.fleet`, so the Q2
-centralized-poller (#1394 phase 2) reuses it verbatim. The `fleet-gh-poll` CLI
+centralized-poller reuses it verbatim. The `fleet-gh-poll` CLI
 wrapper is the subprocess seam for callers that aren't already Python.
 
 stdlib-only (`urllib.request`) — no `curl`/`requests` dependency, so it runs
@@ -308,7 +308,7 @@ def conditional_get_url(url, *, etag=None, timeout=DEFAULT_TIMEOUT_SECONDS,
                         headers=None):
     """Plain If-None-Match GET against an arbitrary URL (no GitHub auth).
 
-    The Q2 centralized poller (#1394 phase 2) uses this for the intra-fleet LAN
+    The Q2 centralized poller uses this for the intra-fleet LAN
     hop: a follower conditional-GETs the leader's served state bundle, passing
     the last-seen `generated_at` as the ETag. It reuses conditional_get's
     machinery — If-None-Match, "an error is never 304" — but drops the two

@@ -19,7 +19,8 @@ std::vector<uint> storage(kSourceFaceBufferWords,0xccccccccu);
 uint accepted=0,rejected=0,outside=0,incomplete=0,failures=0,fixtures=0;
 uint nearDegenerateAccepted=0,negativeAccepted=0,zeroAccepted=0;
 void reset(bool exhausted){
-    sunDepthBuf={storage.data(),kSourceFaceBufferWords};
+    sunDepthBuf={storage.data()};
+    sunRecordBufferWords=kSourceFaceBufferWords;
     sunDepthBuf[kSourceFaceHeaderOffset]=exhausted?kSourceFaceCapacity:0;
     sunDepthBuf[kSourceFaceCapacityOffset]=kSourceFaceCapacity;
     sunDepthBuf[kSourceFaceSpillCounterOffset]=0;
@@ -333,7 +334,7 @@ def host_source(backend, raw_bounds=False, cases=CASES, assigned=False):
         call = (
             "if(sourceSunFaceNeedsRecord(corner,u,v)){"
             "const uint faceIndex=atomicAdd(sunDepthBuf[sourceFaceHeaderIndex("
-            "uint(sunDepthBuf.length()))],1u);"
+            "sunRecordBufferWords)],1u);"
             "indexSourceSunFaceAssigned(corner,u,v,faceIndex);}" if backend == "glsl" else
             "if(sourceSunFaceNeedsRecord(corner,u,v,sunFrame)){"
             "const uint faceIndex=atomic_fetch_add_explicit(&sunDepthBuf["

@@ -285,6 +285,16 @@ TEST_F(RegisterSystemTest, FindSystemReportsANameThatWasNeverCreated) {
     EXPECT_EQ(IRSystem::findSystem(IRSystem::TEST_REGISTER_SYSTEM_B), IRSystem::kNullSystemId);
 }
 
+TEST_F(RegisterSystemTest, FindSystemByNameRequiresExactlyOneMatch) {
+    const auto unique = m_system_manager.createFrameSystem("Unique", []() {}, {});
+    m_system_manager.createFrameSystem("Duplicate", []() {}, {});
+    m_system_manager.createFrameSystem("Duplicate", []() {}, {});
+
+    EXPECT_EQ(IRSystem::findSystemByName("Unique"), unique);
+    EXPECT_EQ(IRSystem::findSystemByName("Missing"), IRSystem::kNullSystemId);
+    EXPECT_EQ(IRSystem::findSystemByName("Duplicate"), IRSystem::kNullSystemId);
+}
+
 // The miss sentinel has to be unreachable as a real id, and id 0 — handed to
 // whichever system registers first — is the one value a `kNullEntity`-based
 // sentinel could not express.
@@ -314,6 +324,7 @@ TEST(FindSystemNoManagerTest, ReportsNullWhenNoSystemManagerExists) {
         << "precondition: no SystemManager is alive between fixtures";
 
     EXPECT_EQ(IRSystem::findSystem(IRSystem::TEST_REGISTER_SYSTEM_A), IRSystem::kNullSystemId);
+    EXPECT_EQ(IRSystem::findSystemByName("TestRegisterSystemA"), IRSystem::kNullSystemId);
 }
 
 } // namespace

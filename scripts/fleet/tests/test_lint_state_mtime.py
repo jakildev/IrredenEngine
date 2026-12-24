@@ -1,4 +1,4 @@
-"""Unit + integration tests for lint_state_mtime.py (#2267).
+"""Unit + integration tests for lint_state_mtime.py.
 
 The lint is a best-effort co-occurrence ratchet: it flags a file that both reads
 `.st_mtime` AND references the scout cache (`state.json` / `STATE_JSON` /

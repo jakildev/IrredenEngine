@@ -1,4 +1,4 @@
-"""Pins cull-verify's cross-run contract: relative-only, no committed set (#2955).
+"""Pins cull-verify's cross-run contract: relative-only, no committed set.
 
 ``scripts/cull-verify.py`` asserts one thing — at every pose, ``cv_live_i``
 matches ``cv_frozen_i`` *from the same run*. It has no bless flag and no

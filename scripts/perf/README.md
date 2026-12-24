@@ -34,9 +34,11 @@ it holds `ir-acquire benchmark` around the whole matrix, captures an
 matrix-mode cell's demo arguments and records them in the manifest as
 `demo_args`; `--presets` and `--threading-baseline` reject it. The default scene
 never rotates the camera, so a per-axis kernel is idle in it: a reading for one
-needs `--demo-arg --yaw --demo-arg 0.35` on both runs. The comparison tools
-match two runs on `(matrix, frames)` and do not read `demo_args`, so compare
-only runs whose manifests carry the same list.
+needs `--demo-arg --yaw --demo-arg 0.35` on both runs. Runs whose manifests
+carry different `demo_args` lists (order included; a manifest without the key
+ran none) are never graded against each other: `compare_perf_runs.py` and
+`check_regression.py` print both lists and grade no cell, and
+`--baseline-history` rejects such a capture as `different demo arguments`.
 
 ## Surface-lighting scene controls
 
@@ -243,9 +245,11 @@ Baselines live on the `perf-baseline` branch under
 sources:
 
 - **Hosted Linux runners** (`linux-x86_64-*`): `perf-gate.yml` writes these on
-  every master push that touches the gated paths, using the 4-cell
+  every master push that touches the gated paths. It preserves the 4-cell
   `--quick --target both` matrix at 60 frames (`IRPerfGrid` first, then
-  `IRLuaPerfGrid`, each at zoom 1 and 4).
+  `IRLuaPerfGrid`, each at zoom 1 and 4), then merges a supplemental capture:
+  C++/CODEGEN/EVAL at grid 16 and EVAL at grid 64. The EVAL executable is
+  `IRLuaPerfGridEval`; its bounded frame count lives in `ci_gate.py`.
 - **The Windows ship host** (`windows-x86_64-ryzen-9-5950x-rtx-3060-ti`: Ryzen
   9 5950X, RTX 3060 Ti, MSYS2 mingw64, `windows-debug`): seeded by hand with
   the procedure below, using the default 12-cell matrix at 300 frames. No CI
@@ -598,11 +602,14 @@ samples just ahead of the cell's run (the samples, in order, are
 - `after` is not a load reading. It is sampled the moment the run returns,
   when the cell's own process can still be tearing down, so a high value
   there says nothing about the host. No consumer may grade on it.
-- `before` is the load gate's only input.
+- `before` is the only bracket reading the load gate uses. Its second signal
+  reads the cell reports, not the brackets.
 
-**Load gate.** `check_regression.py` classifies every cell of both the head
-and the baseline manifest from its `before` reading, on measured host
-classes only:
+**Load gate.** `check_regression.py` has two signals that a cell ran on a
+loaded or slowed host, both on measured host classes only. The bracket signal
+classifies every cell of both the head and the baseline manifest from its
+`before` reading. The lockstep signal, below, reads only a cell that would
+otherwise grade as regressed. The bracket signal's classes:
 
 | Host class | Slug glob(s) in `LOAD_GATE_THRESHOLDS` | Threshold `T` | Quiet corpus |
 |---|---|---|---|
@@ -637,12 +644,61 @@ it a corpus.
   and load constant across the whole run, which raises the floor with every
   reading and is the run-level load factor's case. The hosted entry rests on
   a quiet corpus alone: nothing has measured `before` rising under a
-  noisy-neighbour load on a hosted runner, so the gate claims no detection
+  noisy-neighbour load on a hosted runner, so the bracket claims no detection
   there. It is safe because a gate that does not fire grades exactly as
   without it, and the quiet corpus bounds false flags.
-- `--strict-load` makes any load-flagged cell in either manifest a
+- `--strict-load` makes any load-flagged cell, by either signal, a
   measurement error: exit 2, the flagged cells on stderr, no table and no
   verdict.
+
+**Lockstep signal.** A hosted runner can slow the whole multi-threaded process
+while the single-thread `before` bench stays flat. Every UPDATE system then
+slows together, so the gate reads three of them. `L` is the smallest of their
+three head-to-baseline ratios of `Avg(ms)`, on the scale the frame is graded
+on. A regressed cell is load-flagged when all of these hold:
+
+- Its slug matches `LOAD_GATE_THRESHOLDS` and its exact id is in
+  `LOCKSTEP_CELLS`:
+
+  | Cells | Systems read |
+  |---|---|
+  | `target=IRPerfGrid,zoom={1,4},sub_mode=full,sub_base=1` | `PropagateTransform`, `PeriodicIdle`, `ModifierDecay` |
+  | `target=IRLuaPerfGrid,zoom={1,4},sub_mode=full,sub_base=1` | `PropagateTransform`, `LuaWaveStateToOffset`, `LuaWaveTick` |
+
+- Both reports carry each system exactly once under UPDATE with a positive
+  average. Renaming one, or moving it to another pipeline, turns the signal
+  off for that cell, and the cell grades as if the signal did not exist.
+- `L` is at least `LOCKSTEP_THRESHOLD`, 1.05.
+- The frame ratio divided by `L` is under the regression threshold, so the
+  signal never excuses more slowdown than the systems show.
+- The pull request's own diff (`--attribution-base`, the merge commit's first
+  parent, to HEAD) holds no non-markdown file the systems or the run are built
+  from: the rule's `paths` in `LOCKSTEP_CELLS`. A change to those can slow the
+  systems by itself, and the gate cannot tell that from a slow runner, so the
+  cell stays red and the comment names the path. A diff that is absent, empty
+  or unreadable withholds the same way, so a local run without
+  `--attribution-base` never uses the signal.
+
+The threshold is `max(1.05, quiet p99 rounded up to 0.01)`. Its corpus is
+`perf-baseline` at `a81f6fdfa`: each hosted capture as a head against the
+capture `resolve_class_matched_baseline` picks for it, changed-workload cells
+dropped, which gives 320 paired captures and 894 cells. Quiet means a frame
+average within 3% of the baseline's.
+
+| Set | Cells | `L` p95 | `L` p99 | `L` max | `L` ≥ 1.05 |
+|---|---:|---:|---:|---:|---:|
+| Quiet | 576 | 1.014 | 1.044 | 1.086 | 3 |
+| All | 894 | 1.048 | 1.102 | 1.170 | 40 |
+| Frame average +10% or more | 35 | 1.145 | 1.170 | 1.170 | 18 |
+
+The bracket's `Q_max` rule would give 1.18 here, above the slowdown the signal
+exists to catch.
+
+Remaining risk: a real regression outside the rule's paths, measured on a
+slowed runner, is excused when it fits under the frame check above. `L`
+reached 1.05 in 40 of 894 cells (4.5%). Not detected: a slowed baseline, which
+reads as an improvement, and noise in render stages while the UPDATE systems
+stay flat.
 
 **Wall time** on the ship host: about 220 s per matrix run (12 cells at
 ~18 s each, plus the calibration probe). A seed plus its self-check is

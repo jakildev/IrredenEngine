@@ -23,6 +23,7 @@
 #include <irreden/render/fog_reveal_systems.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
@@ -31,10 +32,8 @@
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -537,11 +536,16 @@ inline void logDomainState(int shotIndex) {
 }
 
 inline void initSystems(const DemoConfig &config) {
-    std::list<IRSystem::SystemId> updatePipeline = {
-        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-    };
-    updatePipeline.splice(updatePipeline.end(), IRPrefab::Fog::revealSystems());
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>());
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.omit_ = {
+             IRSystem::LOD_UPDATE,
+             IRSystem::REBUILD_GRID_VOXELS,
+             IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+         }}
+    );
+    for (IRSystem::SystemId system : IRPrefab::Fog::revealSystems()) {
+        IRSystem::insertBefore(updatePipeline, IRSystem::UPDATE_VOXEL_SET_CHILDREN, system);
+    }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();

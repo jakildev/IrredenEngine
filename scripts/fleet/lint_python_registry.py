@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ratchet: ruff.toml's `extend-include` registry must match its population (#2859).
+"""Ratchet: ruff.toml's `extend-include` registry must match its population.
 
 `extend-include` hand-lists the extension-less Python executables under
 `scripts/fleet/` so ruff's directory scan (which only matches `*.py`/`*.pyi`)

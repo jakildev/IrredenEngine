@@ -2,8 +2,9 @@
 // drives the real render API on a headless context, reads the result back to
 // the CPU and asserts on it directly — no full-frame screenshot, no pixel diff.
 //
-// `GpuComputeDispatchTest` (OpenGL): the sun-shadow clear kernel's lit-sentinel
-// fill, buffer-to-buffer copies and indexed storage unbinding.
+// `GpuComputeDispatchTest` (OpenGL): the sun-shadow clear kernel over the
+// published record-pool layout, buffer-to-buffer copies and indexed storage
+// unbinding.
 //
 // `MetalGpuComputeDispatchTest` (Metal): indexed buffer unbinding, the bounded
 // light volume, threadgroup limits, R32I atomic scratch resolve, voxel winner
@@ -23,14 +24,18 @@
 #include <GLFW/glfw3.h>
 
 #include "common/headless_gpu.hpp"
+#include "common/sun_pool_clear.hpp"
 
 #include <irreden/ir_math.hpp>
 #include <irreden/render/buffer.hpp>
 #include <irreden/render/framebuffer.hpp>
+#include <irreden/render/gpu_binding_slots.hpp>
+#include <irreden/render/gpu_frame_data.hpp>
 #include <irreden/render/ir_gl_api.hpp>
 #include <irreden/render/render_device.hpp>
 #include <irreden/render/ir_render_enums.hpp>
 #include <irreden/render/shader.hpp>
+#include <irreden/render/sun_face_query_layout.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -39,67 +44,120 @@
 
 namespace {
 
-// Mirror the compile-time constants baked into c_clear_sun_shadow_map.glsl. A
-// divergence here would surface as uncleared tail texels in the assertion.
-constexpr int kSunShadowMapDim = 1024;
-constexpr int kSunShadowCascadeCount = 2;
-constexpr int kTotalTexels = kSunShadowMapDim * kSunShadowMapDim * kSunShadowCascadeCount;
-constexpr std::uint32_t kBindingSunShadowDepthMap = 28; // std430 binding in the shader
-constexpr std::uint32_t kLitSentinel = 0xFFFFFFFFu;
-constexpr int kLocalSize = 16; // local_size_x / local_size_y in the shader
+namespace Shadow = IRPrefab::SunShadow;
+
+constexpr int kClearLocalSize = 16; // local_size_x / local_size_y in the shader
+// Words allocated past the layout. A whole number of records' worth, so a
+// capacity taken from the bound length instead of the published word count
+// would resolve to a different, valid-looking layout.
+constexpr std::uint32_t kPoolGuardWords = 4096u * Shadow::kSourceFaceWordsPerRecord;
 
 using GpuComputeDispatchTest = IRTest::HeadlessGlTest;
 
-// The lit-sentinel is the documented precondition for the BAKE pass: a stale
-// texel reads back as a false shadow. Seeding the buffer with zeros first means
-// a dispatch that never runs fails the assertion.
-TEST_F(GpuComputeDispatchTest, ClearSunShadowKernelFillsBufferWithLitSentinel) {
+std::size_t guardedPoolBytes(const Shadow::SourceFaceLayout &layout) {
+    return (std::size_t(layout.bufferWords()) + kPoolGuardWords) * sizeof(std::uint32_t);
+}
+
+// Every word stale except the allocator's capacity word, so a clear that
+// never runs, or that addresses another layout, fails the readback.
+std::vector<std::uint32_t> staleSunPool(const Shadow::SourceFaceLayout &layout) {
+    std::vector<std::uint32_t> words(
+        guardedPoolBytes(layout) / sizeof(std::uint32_t),
+        IRTest::kSunPoolStaleWord
+    );
+    words[Shadow::kSourceFaceCapacityOffset] = layout.capacity_;
+    return words;
+}
+
+// Publishes @p layout's word count through @p frameData and dispatches the
+// clear over @p pool with the production group counts, then blocks until the
+// writes are readable.
+void publishAndClearSunPool(
+    IRRender::ShaderProgram &clearProgram,
+    IRRender::Buffer &pool,
+    IRRender::Buffer &frameData,
+    const Shadow::SourceFaceLayout &layout
+) {
     using namespace IRRender;
-
-    const std::string shaderPath =
-        std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_clear_sun_shadow_map.glsl";
-    ShaderProgram clearProgram{std::vector{ShaderStage{shaderPath.c_str(), ShaderType::COMPUTE}}};
-
-    // Seed with the non-sentinel value so the assertion can only pass if the
-    // GPU wrote every texel — a silently-skipped dispatch leaves zeros behind.
-    const std::vector<std::uint32_t> seed(kTotalTexels, 0u);
-    Buffer depthMap{
-        seed.data(),
-        seed.size() * sizeof(std::uint32_t),
-        BUFFER_STORAGE_NONE,
-        BufferTarget::SHADER_STORAGE,
-        kBindingSunShadowDepthMap
-    };
+    FrameDataSun frame{};
+    frame.sunRecordBufferWords_ = layout.bufferWords();
+    frameData.subData(0, sizeof(frame), &frame);
 
     clearProgram.use();
-    depthMap.bindBase(BufferTarget::SHADER_STORAGE, kBindingSunShadowDepthMap);
-
-    // The shader linear-indexes as gid.y * kSunShadowMapDim + gid.x, so cover
-    // gid.x in [0, dim) and gid.y in [0, dim * cascades). divCeil mirrors the
-    // production clear dispatch in system_bake_sun_shadow_map.hpp.
-    const int groupsX = IRMath::divCeil(kSunShadowMapDim, kLocalSize);
-    const int groupsY = IRMath::divCeil(kSunShadowMapDim * kSunShadowCascadeCount, kLocalSize);
+    pool.bindBase(BufferTarget::SHADER_STORAGE, kBufferIndex_SunShadowDepthMap);
+    frameData.bindBase(BufferTarget::UNIFORM, kBufferIndex_FrameDataSun);
+    // The shader linear-indexes as gid.y * kSunShadowMapDim + gid.x.
+    const int groupsX = IRMath::divCeil(Shadow::kSunShadowMapDim, kClearLocalSize);
+    const int groupsY =
+        IRMath::divCeil(Shadow::kSunShadowMapDim * Shadow::kSunShadowCascadeCount, kClearLocalSize);
     ENG_API->glDispatchCompute(groupsX, groupsY, 1);
-
-    // Make the shader's SSBO writes visible to the client-side readback, then
-    // block until the dispatch has completed (this is a test, not a hot path).
     ENG_API->glMemoryBarrier(GL_ALL_BARRIER_BITS);
     ENG_API->glFinish();
+}
 
-    std::vector<std::uint32_t> readback(kTotalTexels, 0u);
-    depthMap.getSubData(0, readback.size() * sizeof(std::uint32_t), readback.data());
+void expectSunPoolClearedAt(const IRRender::Buffer &pool, const Shadow::SourceFaceLayout &layout) {
+    const std::vector<std::uint32_t> words =
+        IRTest::readWords(pool, guardedPoolBytes(layout) / sizeof(std::uint32_t));
+    IRTest::expectSunPoolCleared(words, layout);
+    IRTest::expectSunPoolRetainedOutsideTheClear(words, layout);
+}
 
-    std::size_t mismatches = 0;
-    for (std::uint32_t texel : readback) {
-        if (texel != kLitSentinel) {
-            ++mismatches;
-        }
+IRRender::ShaderProgram makeClearSunShadowProgram() {
+    const std::string shaderPath =
+        std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_clear_sun_shadow_map.glsl";
+    return IRRender::ShaderProgram{
+        std::vector{IRRender::ShaderStage{shaderPath.c_str(), IRRender::ShaderType::COMPUTE}}
+    };
+}
+
+// The lit sentinel is the bake's precondition, and every tail word the clear
+// authors sits at an offset the record capacity moves. The clear recovers that
+// capacity from the published word count alone.
+TEST_F(GpuComputeDispatchTest, ClearSunShadowKernelClearsThePublishedLayout) {
+    using namespace IRRender;
+    ShaderProgram clearProgram = makeClearSunShadowProgram();
+    const FrameDataSun unpublished{};
+    Buffer frameData{&unpublished, sizeof(unpublished), BUFFER_STORAGE_DYNAMIC};
+
+    for (const std::uint32_t capacity :
+         {1024u, Shadow::kSourceFaceCapacity, Shadow::kSourceFaceCapacityCeiling}) {
+        SCOPED_TRACE(capacity);
+        const Shadow::SourceFaceLayout layout{capacity};
+        const std::vector<std::uint32_t> seed = staleSunPool(layout);
+        Buffer pool{seed.data(), seed.size() * sizeof(std::uint32_t), BUFFER_STORAGE_DYNAMIC};
+
+        publishAndClearSunPool(clearProgram, pool, frameData, layout);
+
+        expectSunPoolClearedAt(pool, layout);
     }
-    EXPECT_EQ(mismatches, 0u) << mismatches << " / " << kTotalTexels
-                              << " texels were not cleared to the lit-sentinel 0xFFFFFFFF.";
-    // Explicit boundary checks: first and last texel of the covered range.
-    EXPECT_EQ(readback.front(), kLitSentinel);
-    EXPECT_EQ(readback.back(), kLitSentinel);
+}
+
+// Growth replaces the storage behind the same Buffer. The clear that follows
+// the republished word count addresses the grown layout through a fresh bind.
+TEST_F(GpuComputeDispatchTest, ClearSunShadowKernelFollowsASameObjectResize) {
+    using namespace IRRender;
+    ShaderProgram clearProgram = makeClearSunShadowProgram();
+    const FrameDataSun unpublished{};
+    Buffer frameData{&unpublished, sizeof(unpublished), BUFFER_STORAGE_DYNAMIC};
+
+    const Shadow::SourceFaceLayout initial{Shadow::kSourceFaceCapacity};
+    const std::vector<std::uint32_t> initialSeed = staleSunPool(initial);
+    Buffer pool{
+        initialSeed.data(),
+        initialSeed.size() * sizeof(std::uint32_t),
+        BUFFER_STORAGE_DYNAMIC
+    };
+    publishAndClearSunPool(clearProgram, pool, frameData, initial);
+    expectSunPoolClearedAt(pool, initial);
+
+    const Shadow::SourceFaceLayout grown{Shadow::kSourceFaceCapacityCeiling};
+    const std::vector<std::uint32_t> grownSeed = staleSunPool(grown);
+    pool.resize(grownSeed.size() * sizeof(std::uint32_t));
+    pool.subData(0, grownSeed.size() * sizeof(std::uint32_t), grownSeed.data());
+
+    publishAndClearSunPool(clearProgram, pool, frameData, grown);
+
+    expectSunPoolClearedAt(pool, grown);
 }
 
 // glCopyNamedBufferSubData's size is GLsizeiptr, and on Win64 it is the
@@ -788,13 +846,13 @@ TEST_F(MetalGpuComputeDispatchTest, VoxelStagesFitCompiledThreadgroupLimits) {
 // cleared texture must report exactly the clear sentinel. This proves the
 // harness can distinguish a missed write from a correct one: a real
 // second-dispatch read gap would fail the expectation, while
-// that clearTexImage lands on the command buffer before the read encoder.
+// that Texture2D::clear lands on the command buffer before the read encoder.
 TEST_F(MetalGpuComputeDispatchTest, ClearedTextureReadsBackAsClearSentinel) {
     using namespace IRRender;
 
     Texture2D distances{TextureKind::TEXTURE_2D, kTexDim, kTexDim, TextureFormat::R32I};
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
 
     const std::vector<std::int32_t> outSeed(kTexelCount, -1);
     Buffer output{
@@ -825,8 +883,8 @@ TEST_F(MetalGpuComputeDispatchTest, ClearedTextureReadsBackAsClearSentinel) {
     }
     EXPECT_EQ(nonSentinel, 0u)
         << nonSentinel << " / " << kTexelCount
-        << " texels did not read back the clear sentinel — clearTexImage or the "
-           "access::read path is not behaving as the oracle assumes.";
+        << " texels did not read back the clear sentinel — Texture2D::clear or "
+           "the access::read path is not behaving as the oracle assumes.";
 }
 
 TEST_F(MetalGpuComputeDispatchTest, SecondDispatchSeesFirstDispatchDistanceWrites) {
@@ -837,7 +895,7 @@ TEST_F(MetalGpuComputeDispatchTest, SecondDispatchSeesFirstDispatchDistanceWrite
     // Clear to the empty sentinel first, so a read that misses the write reports
     // exactly 65535 (the documented symptom) rather than undefined memory.
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
 
     // Seed with -1 (never a valid texel value) so a read dispatch that fails to
     // run at all is distinguishable from one that reads the clear sentinel.
@@ -959,7 +1017,7 @@ TEST_F(MetalGpuComputeDispatchTest, PerAxisCellClearResetsListedCellsAndTheirScr
     // below is not overwritten by the queued clear mirror.
     distances.bindAsImage(1, TextureAccess::WRITE_ONLY, TextureFormat::R32I);
     const std::int32_t seededDistance = 1234;
-    device_->clearTexImage(&distances, 0, &seededDistance);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &seededDistance);
     const std::uint8_t seededColor[4] = {10, 20, 30, 40};
     colors.clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, seededColor);
     const std::uint32_t seededId[2] = {7u, 9u};
@@ -1055,7 +1113,7 @@ TEST_F(MetalGpuComputeDispatchTest, PerAxisCellClearResetsListedCellsAndTheirScr
 // on Metal; here it is exercised directly against the scratch.
 //
 // An R32I texture pairs its scratch at whichever comes first, bindAsImage
-// (MetalTexture2DImpl::bindImage) or clearTexImage — both route through
+// (MetalTexture2DImpl::bindImage) or Texture2D::clear — both route through
 // ensureImageAtomicScratchBuffer. Binding FIRST is a precondition of this test,
 // not incidental setup: it fixes the order so the clear's mirror seeds the
 // sentinel baseline the CPU seed below then overwrites. The seed pattern is
@@ -1068,7 +1126,7 @@ TEST_F(MetalGpuComputeDispatchTest, ResolveImageAtomicScratchLandsScratchInTextu
 
     // Pair the scratch, then clear the TEXTURE to the empty sentinel.
     //
-    // The finish() is load-bearing, not tidiness. clearTexImage ENQUEUES two
+    // The finish() is load-bearing, not tidiness. The clear ENQUEUES two
     // blits — one into the texture, one mirroring the clear into the scratch —
     // and the CPU seed below writes shared-storage memory immediately. Without a
     // sync the GPU runs the mirror after the seed and overwrites the pattern
@@ -1079,7 +1137,7 @@ TEST_F(MetalGpuComputeDispatchTest, ResolveImageAtomicScratchLandsScratchInTextu
     // in encoder order.)
     distances.bindAsImage(0, TextureAccess::READ_WRITE, TextureFormat::R32I);
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
     device_->finish();
 
     auto *scratch =
@@ -1150,7 +1208,7 @@ TEST_F(MetalGpuComputeDispatchTest, SeededScratchAloneDoesNotReachTheTexture) {
 
     distances.bindAsImage(0, TextureAccess::READ_WRITE, TextureFormat::R32I);
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
     device_->finish();
 
     auto *scratch =
@@ -1198,10 +1256,10 @@ TEST_F(MetalGpuComputeDispatchTest, SeededScratchAloneDoesNotReachTheTexture) {
 
 // First-tick arm: replays the PRODUCTION order (clear -> bind -> resolve),
 // which is the reverse of the two tests above. They bind first, which pairs the
-// scratch before clearTexImage runs, so the clear's mirror establishes the
+// scratch before the clear runs, so the clear's mirror establishes the
 // sentinel baseline they then assume — structurally unable to observe a canvas's
 // very first tick. The tick orders it the other way round: the per-frame clear
-// (clearCanvasAndDistances -> clearTexImage, system_voxel_to_trixel.hpp) runs
+// (clearCanvasAndDistances -> Texture2D::clear, canvas_clear.hpp) runs
 // well before stage 1's first bindAsImage on the distance texture.
 //
 // This differs from ClearedTextureReadsBackAsClearSentinel by exactly one line —
@@ -1209,7 +1267,7 @@ TEST_F(MetalGpuComputeDispatchTest, SeededScratchAloneDoesNotReachTheTexture) {
 // scratch the clear never seeded, and nothing else. A freshly created scratch is
 // zero-filled (metal_runtime.cpp), and 0 encodes the NEAREST depth rather than
 // "empty", so an unseeded resolve would stamp a solid surface across the whole
-// canvas for that tick. What keeps it seeded is clearTexImage ensuring (not
+// canvas for that tick. What keeps it seeded is the clear ensuring (not
 // merely looking up) the scratch, which is what makes the "mirrors the clear
 // unconditionally" claim at sun_shadow_constants.hpp hold on the first tick.
 TEST_F(MetalGpuComputeDispatchTest, ResolveOnFirstTickLeavesTheClearSentinel) {
@@ -1219,7 +1277,7 @@ TEST_F(MetalGpuComputeDispatchTest, ResolveOnFirstTickLeavesTheClearSentinel) {
 
     // Production order: clear BEFORE any bindAsImage pairs a scratch.
     const std::int32_t clearValue = kEmptyDistanceEncoded;
-    device_->clearTexImage(&distances, 0, &clearValue);
+    distances.clear(PixelDataFormat::RED_INTEGER, PixelDataType::INT32, &clearValue);
 
     // Stage 1's first image bind on this texture. No dispatch follows it here —
     // an atomic-min pass would only lower texels further, so the empty-canvas
@@ -1327,7 +1385,8 @@ TEST_F(MetalGpuComputeDispatchTest, DrawBlendingFollowsDeviceToggle) {
     device_->setDepthWrite(false);
 
     const auto drawOverDestination = [&]() {
-        device_->clearTexImage(&target.getTextureColor(), 0, kDestination);
+        target.getTextureColorForWrite()
+            .clear(PixelDataFormat::RGBA, PixelDataType::UNSIGNED_BYTE, kDestination);
         device_->drawArrays(DrawMode::TRIANGLES, 0, 6);
         device_->finish();
         std::vector<std::uint8_t> pixels(kTargetDim * kTargetDim * 4);

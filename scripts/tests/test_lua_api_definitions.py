@@ -82,20 +82,13 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         self.assertNotIn("playSound", rendered["IRAudio.lua"])
 
     def test_function_docs_precede_their_function(self):
-        rendered = self.generator.render_definitions(
-            dump(
-                {
-                    "IRText": node(
-                        "table",
-                        members={
-                            "loadFont": node("function"),
-                            "measure": node("function"),
-                            "measureCaption": node("function"),
-                        },
-                    )
-                }
+        tables: dict = {"IRText": node("table", members={"loadFont": node("function")})}
+        for name in self.generator.FUNCTION_DOCS:
+            table, function = name.split(".")
+            tables.setdefault(table, node("table", members={}))["members"][function] = node(
+                "function"
             )
-        )
+        rendered = self.generator.render_definitions(dump(tables))
         lines = rendered["IRText.lua"].splitlines()
         for name in ("IRText.measure", "IRText.measureCaption"):
             function = lines.index(f"function {name}(...) end")

@@ -121,6 +121,10 @@ class Texture2D {
         PixelDataType type,
         void *data
     ) const;
+    // Fills level 0 with the one pixel at @p data, or with zero when it is null.
+    // @p format and @p type describe that pixel and must match the texture's own
+    // storage. Clearing an R32I texture on Metal also resets its image-atomic
+    // scratch, so a following atomic pass starts from the cleared value.
     void clear(PixelDataFormat format, PixelDataType type, const void *data);
     void saveAsPNG(const char *file) const;
 

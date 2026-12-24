@@ -58,7 +58,12 @@ Minimum for a C++-only creation:
 - `CMakeLists.txt`
 - `main.cpp`
 
-Minimum for a Lua-driven creation:
+Minimum for a Lua-only creation, which carries no C++: `CMakeLists.txt` calling
+`irreden_lua_creation(<target> SCRIPTS ...)`, `config.lua` and `main.lua`. The
+script surface is documented in `lua_creation_host.hpp` (`engine/script`);
+`creations/demos/lua_pipeline_demo/` is the reference.
+
+Minimum for a Lua-driven creation with its own C++ bindings:
 
 - `CMakeLists.txt`
 - `main_lua.cpp`

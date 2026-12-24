@@ -8,6 +8,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 #include "ir_sun_projection.glsl"
 #include "ir_sun_face_query_layout.glsl"
+#include "ir_sun_frame_data.glsl"
 const int kTotalTexels = int(kSourceFaceFallbackOffset);
 
 layout(std430, binding = 28) restrict writeonly buffer SunShadowDepthMap {
@@ -20,7 +21,7 @@ void main() {
     if (linearIdx >= kTotalTexels) {
         return;
     }
-    const uint boundWords = uint(sunDepthBuf.length());
+    const uint boundWords = sunRecordBufferWords;
     const uint capacity = sourceFaceCapacity(boundWords);
     // The capacity word beside the header belongs to the allocator and survives the clear.
     if (linearIdx == 0) sunDepthBuf[sourceFaceHeaderIndex(boundWords)] = 0u;

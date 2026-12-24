@@ -128,6 +128,7 @@
 #include <irreden/render/components/component_zoom_level.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/script/component_scene_apply_never.hpp>
+#include <irreden/spatial/components/component_nav_fields.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/system/components/component_static.hpp>
@@ -137,6 +138,7 @@
 #include <irreden/update/components/component_anim_clip_color_track.hpp>
 #include <irreden/update/components/component_anim_color_state.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_indexed.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
@@ -205,6 +207,8 @@ IR_SAVE_OPT_OUT(IRComponents::C_VoxelPool)
 IR_SAVE_OPT_OUT(IRComponents::C_VoxelPoolTeardownHook)
 // C_EntityCanvasTeardownHook stores a process-local EntityManager hook id.
 IR_SAVE_OPT_OUT(IRComponents::C_EntityCanvasTeardownHook)
+// Cost, goal and integration fields are reconstructed by creation setup.
+IR_SAVE_OPT_OUT(IRComponents::C_NavFields)
 IR_SAVE_OPT_OUT(IRComponents::C_SpatialIndex)
 IR_SAVE_OPT_OUT(IRComponents::C_ActiveLodLevel)
 // A tier pin is the output of a creation's LOD policy, which re-applies it
@@ -350,6 +354,7 @@ IR_SAVE_OPT_IN(IRComponents::C_SpringPlatform, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ColliderIso3DAABB, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionLayer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionResponse, 1)
+IR_SAVE_OPT_IN(IRComponents::C_BodyContactResponse, 1)
 // Version 1 was the raw {halfExtent_, hovered_} image. Version 2 writes only
 // authored configuration; save_serializers_input.hpp owns the direct migration.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2D, 2)
@@ -545,6 +550,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_VoxelPool,
     IRComponents::C_VoxelPoolTeardownHook,
     IRComponents::C_EntityCanvasTeardownHook,
+    IRComponents::C_NavFields,
     IRComponents::C_SpatialIndex,
     IRComponents::C_ActiveLodLevel,
     IRComponents::C_LodTierOverride,
@@ -612,6 +618,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ColliderIso3DAABB,
     IRComponents::C_CollisionLayer,
     IRComponents::C_CollisionResponse,
+    IRComponents::C_BodyContactResponse,
     IRComponents::C_HitBox2D,
     IRComponents::C_HitBox2DGui,
     IRComponents::C_HitboxCircle,

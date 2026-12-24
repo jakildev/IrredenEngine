@@ -26,6 +26,16 @@ and only to the issues the instruction covers. It leaves a dated comment on
 each issue, or on the umbrella for an epic's children, saying the label was
 applied at the owner's instruction. A dispatched role never applies it.
 
+**Standing approval.** On 2026-12-24 the owner made that instruction
+standing for architect sessions. An architect session files its work
+approved: a single issue takes `fleet:task` and `human:approved` at filing,
+an epic files under `stamp`, and the dated comment names the standing
+instruction. Nothing is filed to wait for a stamp. Work that turns on a
+product call only the owner can make is asked in the session, not filed
+unapproved. The standing approval never covers an issue an outside account
+wrote or an amendment to an objective (a pull request the owner merges),
+and gated self-config is applied in the session, not filed.
+
 The body carries these standalone lines (the scout's ingest and
 `fleet-claim`'s blocker gate parse them):
 

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/lua_test_support.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
@@ -13,9 +15,9 @@
 #include <vector>
 
 // EVAL-mode coverage for IREntity.deferredCreate / deferredDestroy /
-// deferredCall — the Lua bindings for structural entity changes queued from
-// inside a system tick. The create's archetype insert and a deferredCall
-// callback drain at flushStructuralChanges (a group boundary, exercised here
+// deferredCall / deferredSetComponent / deferredRemoveComponent — the Lua
+// bindings for structural entity changes queued from inside a system tick. All
+// but the destroy drain at flushStructuralChanges (a group boundary, exercised here
 // via executePipeline); the destroy drains at destroyMarkedEntities (pipeline
 // end, called manually since these tests do not spin a full World). See
 // docs/design/lua-driven-ecs.md §G4.
@@ -299,6 +301,178 @@ TEST_F(LuaDeferredCallTest, NestedCallbackDrainsInTheSameFlush) {
 
     m_entity_manager.flushStructuralChanges();
     EXPECT_EQ(countWith(m_spawnedId), 1);
+}
+
+// Set / remove fixture: `subject` carries Host, the component each ticked
+// system iterates; Badge is the Lua-typed component set on and removed from it.
+class LuaDeferredComponentTest : public LuaDeferredEntityTest {
+  protected:
+    void SetUp() override {
+        auto &lua = m_lua.lua();
+        ASSERT_TRUE(lua.safe_script(R"(
+            Host = IRComponent.register('Host', { n = 0 })
+            Badge = IRComponent.register('Badge', { rank = 1, label = 'none' })
+        )")
+                        .valid());
+        m_badgeId = m_entity_manager.getComponentTypeByName("Badge");
+        ASSERT_GT(m_badgeId, 0u);
+
+        m_subject = IREntity::createEntity();
+        lua["subject"] = IRScript::LuaEntity{m_subject};
+        ASSERT_TRUE(lua.safe_script("IREntity.addLuaComponent(subject, Host)").valid());
+    }
+
+    void run(const std::string &script) {
+        auto result = m_lua.lua().safe_script(script, sol::script_pass_on_error);
+        ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    }
+
+    // Runs `body` as the tick body of a system over Host, with `e` bound to
+    // each row's id. `sawBadge` records whether the subject carried Badge
+    // after `body` ran, still inside the tick.
+    void runTick(const std::string &body) {
+        auto reg = m_lua.lua().safe_script(
+            "sawBadge = nil\n"
+            "return IRSystem.registerSystem({ name = 'DeferredComponentTick',\n"
+            "    components = { 'Host' },\n"
+            "    tick = function(arch)\n"
+            "        for i = 0, arch.length - 1 do\n"
+            "            local e = arch.entityAt(i)\n" +
+                body +
+                "\n            sawBadge = IREntity.hasLuaComponent(subject, Badge)\n"
+                "        end\n"
+                "    end })",
+            sol::script_pass_on_error
+        );
+        ASSERT_TRUE(reg.valid()) << sol::error{reg}.what();
+        const IRSystem::SystemId sysId = reg.get<lua_Integer>();
+        m_system_manager.registerPipeline(IRTime::Events::UPDATE, {sysId});
+        m_system_manager.executePipeline(IRTime::Events::UPDATE);
+        ASSERT_TRUE(m_lua.lua()["sawBadge"].get<sol::optional<bool>>().has_value())
+            << "the tick did not run to completion";
+    }
+
+    bool sawBadgeInTick() {
+        return m_lua.lua()["sawBadge"].get<bool>();
+    }
+
+    bool hasBadge() {
+        return m_entity_manager.hasComponent(m_subject, m_badgeId);
+    }
+
+    int badgeRank() {
+        return m_lua.lua()
+            .safe_script("return IREntity.getLuaComponent(subject, Badge).rank")
+            .get<int>();
+    }
+
+    std::string badgeLabel() {
+        return m_lua.lua()
+            .safe_script("return IREntity.getLuaComponent(subject, Badge).label")
+            .get<std::string>();
+    }
+
+    IREntity::EntityId m_subject = IREntity::kNullEntity;
+    IREntity::ComponentId m_badgeId = 0;
+};
+
+TEST_F(LuaDeferredComponentTest, SetInTickAttachesAtTheFlushWithOverrides) {
+    runTick("IREntity.deferredSetComponent(e, Badge, { rank = 7 })");
+
+    EXPECT_FALSE(sawBadgeInTick());
+    ASSERT_TRUE(hasBadge());
+    EXPECT_EQ(badgeRank(), 7);
+    EXPECT_EQ(badgeLabel(), "none");
+}
+
+TEST_F(LuaDeferredComponentTest, SetWithoutOverridesAttachesSchemaDefaults) {
+    run("IREntity.deferredSetComponent(subject, Badge)");
+    EXPECT_FALSE(hasBadge());
+
+    m_entity_manager.flushStructuralChanges();
+    ASSERT_TRUE(hasBadge());
+    EXPECT_EQ(badgeRank(), 1);
+}
+
+// The neighbour shares the archetype node, so a reset that touched any row but
+// the subject's would show up in its values.
+TEST_F(LuaDeferredComponentTest, SetOnAPresentComponentResetsUnnamedFields) {
+    m_lua.lua()["neighbour"] = IRScript::LuaEntity{IREntity::createEntity()};
+    run(R"(
+        IREntity.addLuaComponent(neighbour, Host)
+        IREntity.addLuaComponent(subject, Badge, { rank = 7, label = 'old' })
+        IREntity.addLuaComponent(neighbour, Badge, { rank = 8, label = 'kept' })
+        IREntity.deferredSetComponent(subject, Badge, { rank = 9 })
+    )");
+    EXPECT_EQ(badgeRank(), 7);
+
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_EQ(badgeRank(), 9);
+    EXPECT_EQ(badgeLabel(), "none");
+    run(R"(
+        local badge = IREntity.getLuaComponent(neighbour, Badge)
+        assert(badge.rank == 8 and badge.label == 'kept')
+    )");
+}
+
+TEST_F(LuaDeferredComponentTest, RemoveInTickDetachesAtTheFlush) {
+    run("IREntity.addLuaComponent(subject, Badge)");
+    runTick("IREntity.deferredRemoveComponent(e, Badge)");
+
+    EXPECT_TRUE(sawBadgeInTick());
+    EXPECT_FALSE(hasBadge());
+    EXPECT_TRUE(m_entity_manager.entityExists(m_subject));
+}
+
+TEST_F(LuaDeferredComponentTest, RemoveAndSetInOneTickEndPresentInEitherOrder) {
+    run("IREntity.addLuaComponent(subject, Badge, { rank = 7, label = 'old' })");
+    runTick(R"(
+        IREntity.deferredRemoveComponent(e, Badge)
+        IREntity.deferredSetComponent(e, Badge, { rank = 9 })
+    )");
+    ASSERT_TRUE(hasBadge());
+    EXPECT_EQ(badgeRank(), 9);
+    EXPECT_EQ(badgeLabel(), "none");
+
+    run(R"(
+        IREntity.deferredSetComponent(subject, Badge, { rank = 11 })
+        IREntity.deferredRemoveComponent(subject, Badge)
+    )");
+    m_entity_manager.flushStructuralChanges();
+    ASSERT_TRUE(hasBadge());
+    EXPECT_EQ(badgeRank(), 11);
+}
+
+TEST_F(LuaDeferredComponentTest, OpsOnAnEntityDestroyedBeforeTheFlushDoNothing) {
+    run("IREntity.addLuaComponent(subject, Badge)");
+    run(R"(
+        IREntity.deferredRemoveComponent(subject, Badge)
+        IREntity.deferredSetComponent(subject, Badge, { rank = 7 })
+    )");
+    m_entity_manager.destroyEntity(m_subject);
+
+    EXPECT_NO_THROW(m_entity_manager.flushStructuralChanges());
+    EXPECT_EQ(m_entity_manager.findRecord(m_subject), nullptr);
+    EXPECT_EQ(countWith(m_badgeId), 0);
+}
+
+TEST_F(LuaDeferredComponentTest, SetReachesAnEntityCreatedInTheSameTick) {
+    run("IREntity.deferredSetComponent(IREntity.deferredCreate(), Badge, { rank = 7 })");
+    EXPECT_EQ(countWith(m_badgeId), 0);
+
+    m_entity_manager.flushStructuralChanges();
+    EXPECT_EQ(readInt32Column(m_badgeId, "rank"), std::vector<std::int32_t>{7});
+}
+
+TEST_F(LuaDeferredComponentTest, NonEntityArgumentRaisesAtTheCall) {
+    for (const char *call :
+         {"IREntity.deferredSetComponent('subject', Badge)",
+          "IREntity.deferredRemoveComponent('subject', Badge)"}) {
+        EXPECT_NE(
+            IRTest::scriptError(m_lua.lua(), call).find("entity must be an entity id"),
+            std::string::npos
+        ) << call;
+    }
 }
 
 } // namespace

@@ -1162,6 +1162,14 @@ void writeProfileReport(const ProfileReport &report, const char *outputPath) {
         residents.positionUploadFrames_,
         residents.poolFrames_
     );
+    if (residents.positionCopiesSupported_) {
+        std::fprintf(
+            f,
+            "Position copies: total=%llu max_frame=%llu\n",
+            static_cast<unsigned long long>(residents.positionCopies_),
+            static_cast<unsigned long long>(residents.maxFramePositionCopies_)
+        );
+    }
     std::fprintf(
         f,
         "Cull bounds: slots_rebuilt=%llu max_frame_slots=%llu frames=%u of %u\n",

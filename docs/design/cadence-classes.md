@@ -147,6 +147,7 @@ type.
 | `IRSystem::cadenceClassTicks(event, cls)` | `ir_system.hpp` | The event ticks the class's current or most recent dispatch covers: its cadence in steady state |
 | `static constexpr bool kCadenceClassed = true` on `System<N>`, or `IRSystem::setSystemCadenceClassed(system, bool)` | `ir_system.hpp` | Opts a system into one dispatch per class. Off by default |
 | `IRSystem::dispatchClass(system)` | `ir_system.hpp` | The class whose dispatch is running; 0 for an unclassed system and outside a dispatch |
+| `IRSystem::lastDispatchClass(system)` | `ir_system.hpp` | The class of the last dispatch `system` gets in the pass that is running, the same in each of them; 0 for an unclassed system and outside a dispatch. A system that settles its classes together does it in that dispatch's `endTick` |
 | `IRSystem::setSystemClassEnabled(system, cls, bool)` | `ir_system.hpp` | Turns one class's dispatch of one system off: no hooks and no rows. On by default |
 
 Every class's cadence is 1 until a creation sets it, so a tag changes nothing
@@ -336,6 +337,7 @@ Two consequences of the longer step, both inside one class:
 | Point | What the tree does |
 |---|---|
 | Who runs the detection | `COLLISION_NOTE_PLATFORM` tests every due class's pairs, merges the buffer and writes the by-id events in its class 0 dispatch. A class above 0 with no listener row has no dispatch, and its movers still need their pairs tested. Its `CollisionNotePlatform[c]` rows time the writes to that class's own listeners, so a class's cost is the sum over the system's rows |
+| Who ends the response's update | `COLLISION_RESPONSE` resolves each class's rows in that class's dispatch. The update's last dispatch (`lastDispatchClass`) settles wakes, sleep and contacts for all of them, and resolves the `C_BodyContactResponse` bodies of every due class against each other ([`collision-body-response.md`](collision-body-response.md#bodies-of-several-cadence-classes)) |
 | A contact no test covered this update | Stands. A contact records which class's test keeps it, for the detection and for the response apart, and leaves the buffer when that class tests the pair and does not find it, or when a collider leaves the index. `C_ContactBuffer::heldPairs_` carries it to the Lua dispatch, as it carries a sleeper's |
 | Two classes due at the same cadence | Share a clock: both motions are swept and the lower id tests the pair, as inside one class |
 | A row that changed class | The build finds it itself, by comparing the class in the row's record with its tag, so `ASSIGN_CADENCE_CLASS` notifies nobody. The change wakes a sleeper |

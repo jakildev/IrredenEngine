@@ -267,8 +267,12 @@ inline ComponentRecord makeComponentRecord(const IRScript::LuaScript &script, st
     ComponentRecord record;
     if (const auto *info = detail::findModuleComponent(script, name)) {
         record.source_ = ComponentSource::MODULE;
-        for (const IRScript::LuaTypedComponentField &field : info->fields_)
-            record.fields_.push_back(ComponentField{field.name_, field.type_, {}});
+        for (const IRScript::LuaTypedComponentField &field : info->fields_) {
+            // An array has no text form here, so it lists as an opaque field.
+            const IRScript::LuaFieldType type =
+                field.count_ > 1 ? IRScript::LuaFieldType::TABLE : field.type_;
+            record.fields_.push_back(ComponentField{field.name_, type, {}});
+        }
         std::sort(
             record.fields_.begin(),
             record.fields_.end(),
