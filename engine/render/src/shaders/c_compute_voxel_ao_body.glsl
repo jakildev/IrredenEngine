@@ -32,29 +32,8 @@ const float kAOStaircaseStepHeight = 0.5;
 
 #include "ir_frame_data_voxel_to_trixel.glsl"
 
-// Sun lighting state. Only `aoEnabled` is read by this shader; the block
-// is kept in lockstep with `FrameDataSun` in ir_render_types.hpp so the
-// shared UBO at binding 29 matches std140 layout for every consumer
-// (BAKE_SUN_SHADOW_MAP owns the upload each frame).
-layout(std140, binding = 29) uniform FrameDataSun {
-    uniform vec4 sunDirection;
-    uniform float sunIntensity;
-    uniform float sunAmbient;
-    uniform int shadowsEnabled;
-    uniform int aoEnabled;
-    uniform vec4 sunBasisU;
-    uniform vec4 sunBasisV;
-    uniform vec2 sunBufferOriginUV;
-    uniform vec2 sunBufferTexelSize;
-    uniform vec2 cascadeOriginUV_0;
-    uniform vec2 cascadeTexelSize_0;
-    uniform vec2 cascadeOriginUV_1;
-    uniform vec2 cascadeTexelSize_1;
-    uniform float cascadeSplitDepth;
-    uniform int cascadeCount;
-    uniform float sunSplatMaxTexels;  // unused here (sun-map bake only)
-    uniform float sunMaxShadowThrow;  // unused here (receiver-only)
-};
+// Only `aoEnabled` is read by this shader.
+#include "ir_sun_frame_data.glsl"
 
 layout(r32i, binding = 0) readonly uniform iimage2D trixelDistances;
 layout(rgba8, binding = 1) writeonly uniform image2D canvasAO;

@@ -114,6 +114,8 @@ TEST_F(SunProbeGpuTest, SourceFaceProbeReadsPendingGpuClearAndTileBoundaries) {
     frame.cascadeTexelSize_0_ = IRMath::vec2(0.25f, 0.5f);
     frame.cascadeOriginUV_1_ = IRMath::vec2(11, -7);
     frame.cascadeTexelSize_1_ = IRMath::vec2(1, 2);
+    // The published word count addresses every tail offset on OpenGL.
+    frame.sunRecordBufferWords_ = Shadow::kSourceFaceBufferWords;
     Buffer uniform(&frame, sizeof(frame), BUFFER_STORAGE_DYNAMIC);
     bake.sunShadowDepthMap_ = &depth;
     bake.sunShadowFrameDataBuf_ = &uniform;
@@ -125,6 +127,7 @@ TEST_F(SunProbeGpuTest, SourceFaceProbeReadsPendingGpuClearAndTileBoundaries) {
         std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_clear_sun_shadow_map.glsl";
     ShaderProgram clear{std::vector{ShaderStage{shaderPath.c_str(), ShaderType::COMPUTE}}};
     depth.bindBase(BufferTarget::SHADER_STORAGE, kBufferIndex_SunShadowDepthMap);
+    uniform.bindBase(BufferTarget::UNIFORM, kBufferIndex_FrameDataSun);
     clear.use();
     device()->dispatchCompute(64, 128, 1);
     // The capture helper owns the synchronization of this pending GPU write.

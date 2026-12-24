@@ -78,14 +78,15 @@ struct FrameDataSun {
 FrameDataSun sunFrame;
 const vec2 cascadeOriginUV_0{0,0},cascadeOriginUV_1{-8,-8};
 const vec2 cascadeTexelSize_0{1,1},cascadeTexelSize_1{2,3};
-// GLSL indexes the bound SSBO and reads its length(); Metal takes the raw pointer.
+// GLSL indexes the bound SSBO; Metal takes the raw pointer.
 struct BoundBuffer {
     uint* data;
-    uint words;
     uint& operator[](uint i) const {return data[i];}
-    int length() const {return int(words);}
 };
 BoundBuffer sunDepthBuf;
+// FrameDataSun's record-pool word count, the GLSL twin's only source for the
+// capacity. A fixture publishes the count of the layout it allocates.
+uint sunRecordBufferWords=0;
 """
 
 CASES = r"""
@@ -95,7 +96,8 @@ uint* oracle;
 void reset() {
     atomicAdds=atomicMaxes=atomicExchanges=atomicOrs=0;
     std::fill(actual.begin(),actual.end(),canary);
-    sunDepthBuf={actual.data()+guardWords,kSourceFaceBufferWords};
+    sunDepthBuf={actual.data()+guardWords};
+    sunRecordBufferWords=kSourceFaceBufferWords;
     std::fill(sunDepthBuf.data,sunDepthBuf.data+kSourceFaceBufferWords,unwritten);
     sunDepthBuf[kSourceFaceHeaderOffset]=0;
     sunDepthBuf[kSourceFaceCapacityOffset]=kSourceFaceCapacity;

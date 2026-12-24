@@ -754,14 +754,26 @@ struct FrameDataSun {
     // shaders use it as the byte-identity fast path; .y is the scoped legacy
     // pre-cut lane and the remaining lanes preserve std140 alignment.
     IRMath::ivec4 fogCeilingEnabled_{0};
+    // Words allocated to the sun record pool bound at slot 28. The GLSL
+    // consumers derive the record capacity and every header address from it,
+    // so it must describe the buffer bound for the dispatch that reads it.
+    // The pool's allocator (BAKE_SUN_SHADOW_MAP) authors it; zero until then.
+    std::uint32_t sunRecordBufferWords_ = 0;
+    std::uint32_t sunRecordBufferWordsPad_[3] = {0, 0, 0};
 };
-static_assert(sizeof(FrameDataSun) == 160, "FrameDataSun must match std140 layout");
+static_assert(sizeof(FrameDataSun) == 176, "FrameDataSun must match std140 layout");
+static_assert(
+    offsetof(FrameDataSun, sunRecordBufferWords_) == 160,
+    "sunRecordBufferWords_ must follow fogCeilingEnabled_; the Metal mirrors read the 160-byte "
+    "prefix before it"
+);
 static_assert(
     offsetof(FrameDataSun, sunCasterViewToWorld_) == 128,
     "sunCasterViewToWorld_ must align after sunMaxShadowThrow_"
 );
 static_assert(
-    offsetof(FrameDataSun, fogCeilingEnabled_) == 144, "fogCeilingEnabled_ must be the std140 tail"
+    offsetof(FrameDataSun, fogCeilingEnabled_) == 144,
+    "fogCeilingEnabled_ must align after sunCasterViewToWorld_"
 );
 static_assert(offsetof(FrameDataSun, sunBasisU_) == 32, "sunBasisU_ must align after aoEnabled_");
 static_assert(

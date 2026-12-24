@@ -211,6 +211,7 @@ add_executable(IrredenEngineTest
   render/sun_shadow_feeder_ring_test.cpp
   render/sun_shadow_probe_test.cpp
   render/sun_record_pool_layout_test.cpp
+  render/sun_record_pool_publication_test.cpp
   render/viewport_test.cpp
   render/lod_zoom_profile_test.cpp
   render/canvas_draw_image_test.cpp

@@ -1,6 +1,7 @@
 #version 450 core
 layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 #include "ir_sun_face_query_layout.glsl"
+#include "ir_sun_frame_data.glsl"
 layout(std430, binding = 28) buffer SunShadowDepthMap { uint sunDepthBuf[]; };
 // x: build pass; y: leaves read records through the leaf order; z: a leaf-order
 // pass (kSourceFaceHierarchyOrder*) instead of a build pass.
@@ -123,7 +124,7 @@ void reduceSourceSunHierarchy(uint capacity, uint lane, uint level, uint rootNod
 void main() {
     const uint lane = gl_LocalInvocationID.x;
     const uint group = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
-    const uint boundWords = uint(sunDepthBuf.length());
+    const uint boundWords = sunRecordBufferWords;
     const uint capacity = sourceFaceCapacity(boundWords);
     const uint records = sourceFaceRetainedRecords(sunDepthBuf[sourceFaceHeaderIndex(boundWords)], capacity);
     if (records == 0u ||

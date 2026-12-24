@@ -517,7 +517,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
             return;
         }
 
-        sunShadowFrameDataBuf_->subData(0, sizeof(FrameDataSun), &frameData_);
+        uploadSunFrameData();
         if (frameData_.shadowsEnabled_ == 0) {
             return;
         }
@@ -893,6 +893,28 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         }
     }
 
+    // The whole-frame upload is the one publisher of the record pool's word
+    // count, taken from the live layout, so no upload can carry the bound of a
+    // pool that has since been resized. subData can orphan the Metal buffer;
+    // every dispatch that reads the frame binds it afterwards.
+    void uploadSunFrameData() {
+        frameData_.sunRecordBufferWords_ = recordLayout_.bufferWords();
+        sunShadowFrameDataBuf_->subData(0, sizeof(frameData_), &frameData_);
+    }
+
+    // Opens the finite-coverage frame's pool. Growth precedes the upload: the
+    // clear and every producer after it address the pool through the word
+    // count that upload publishes.
+    void openRecordPoolFrame() {
+        if (frameData_.shadowsEnabled_ != 0) {
+            applyRecordDemand();
+        }
+        uploadSunFrameData();
+        if (frameData_.shadowsEnabled_ != 0) {
+            clearDepthMap();
+        }
+    }
+
     // Leaves group records by Morton cell of their bounds centres. The unordered
     // build supplies the root extent the cells divide, a counting sort orders
     // record IDs by cell, and the queryable build reads records through that
@@ -901,6 +923,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         using namespace IRPrefab::SunShadow;
         hierarchyProgram_->use();
         sunShadowDepthMap_->bindBase(BufferTarget::SHADER_STORAGE, kBufferIndex_SunShadowDepthMap);
+        sunShadowFrameDataBuf_->bindBase(BufferTarget::UNIFORM, kBufferIndex_FrameDataSun);
         buildHierarchyLevels(false);
         const std::uint32_t recordGroups =
             IRMath::divCeil(recordLayout_.capacity_, kSourceFaceHierarchyWorkgroupSize);
@@ -1110,6 +1133,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         // Clear the full depth map (both cascades) to 0xFFFFFFFF.
         clearProgram_->use();
         sunShadowDepthMap_->bindBase(BufferTarget::SHADER_STORAGE, kBufferIndex_SunShadowDepthMap);
+        sunShadowFrameDataBuf_->bindBase(BufferTarget::UNIFORM, kBufferIndex_FrameDataSun);
         const int totalClearDim = kSunShadowMapDim;
         const int clearGroupsX = IRMath::divCeil(totalClearDim, kBakeSunShadowGroupSize);
         // Y covers kSunShadowMapDim * kSunShadowCascadeCount rows — cascades
@@ -1150,11 +1174,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
             );
         }
         updateSunFrameData();
-        sunShadowFrameDataBuf_->subData(0, sizeof(frameData_), &frameData_);
-        if (frameData_.shadowsEnabled_ != 0) {
-            applyRecordDemand();
-            clearDepthMap();
-        }
+        openRecordPoolFrame();
         return true;
     }
 
