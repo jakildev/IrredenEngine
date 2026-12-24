@@ -2545,7 +2545,8 @@ void initEntities() {
             C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
             C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
         );
-        auto detached = IRPrefab::EntityCanvas::createWithVoxelPool("ao", ivec2(48), ivec3(8));
+        auto detached =
+            IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
         detached.visible_ = false;
         IREntity::createEntity(
             C_LocalTransform{vec3(0.0f)},
