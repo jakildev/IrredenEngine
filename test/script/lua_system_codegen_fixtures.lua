@@ -235,6 +235,28 @@ IRComponent.register('CodegenSysScan', {
     trips = 0,
 })
 
+IRComponent.register('CodegenSysNavMover', {
+    count = 0,
+    x = { type = 'float', default = 0 },
+    y = { type = 'float', default = 0 },
+    z = { type = 'float', default = 0 },
+})
+
+CodegenNavGatherEvalId = IRSystem.registerSystem({
+    name = 'CodegenNavGather',
+    components = { 'CodegenSysNavMover' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local mover = arch.CodegenSysNavMover:at(i)
+            local dx = IRNav.flowX(0, mover.x, mover.y)
+            local dy = IRNav.flowY(0, mover.x, mover.y)
+            local count = IRSpatial.gather(mover.x, mover.y, mover.z, 4.0, 64)
+            arch.CodegenSysNavMover:setAt(i,
+                CodegenSysNavMover.new(count, mover.x + dx, mover.y + dy, mover.z))
+        end
+    end,
+})
+
 -- Accumulates until the running total reaches `limit` or the row's own count,
 -- capped at 16, runs out. The global holds the SystemId when the runtime loads
 -- this file under EVAL.

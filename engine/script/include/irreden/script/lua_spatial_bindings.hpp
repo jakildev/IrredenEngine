@@ -2,8 +2,11 @@
 #define LUA_SPATIAL_BINDINGS_H
 
 #include <irreden/ir_math.hpp>
+#include <irreden/script/lua_hierarchy_bindings.hpp>
+#include <irreden/script/lua_nav_bindings.hpp>
 #include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/spatial/components/component_spatial_index.hpp>
 #include <irreden/spatial/spatial_query.hpp>
 
 #include <sol/sol.hpp>
@@ -12,6 +15,11 @@
 #include <vector>
 
 namespace IRScript::detail {
+
+std::int32_t spatialGather(float x, float y, float z, float radius, std::int32_t maxHits);
+float spatialHitX(std::int32_t index);
+float spatialHitY(std::int32_t index);
+float spatialHitZ(std::int32_t index);
 
 // Exposes IRSpatial.queryRadius(center, radius) -> array of {id, x, y, z}
 // records over the C_SpatialIndex singleton, mirroring the IR<Module> Lua
@@ -53,6 +61,25 @@ inline void bindSpatialApi(LuaScript &script) {
             return result;
         }
     );
+
+    lua["IRSpatial"]["gather"] = &spatialGather;
+    lua["IRSpatial"]["hitX"] = &spatialHitX;
+    lua["IRSpatial"]["hitY"] = &spatialHitY;
+    lua["IRSpatial"]["hitZ"] = &spatialHitZ;
+    lua["IRSpatial"]["setQueryable"] = [](sol::object entityObj, sol::optional<bool> on) {
+        const IREntity::EntityId entity = requireEntityId(entityObj, "setQueryable", "entity");
+        const auto *record = IREntity::getEntityManager().findRecord(entity);
+        if (record == nullptr || record->archetypeNode == nullptr) {
+            throw sol::error{"IRSpatial.setQueryable: entity is not live"};
+        }
+        if (on.value_or(true)) {
+            IREntity::setComponent(entity, IRComponents::C_SpatialQueryable{});
+        } else if (IREntity::getComponentOptional<IRComponents::C_SpatialQueryable>(entity)) {
+            IREntity::removeComponent<IRComponents::C_SpatialQueryable>(entity);
+        }
+    };
+
+    installNavApi(script);
 }
 
 } // namespace IRScript::detail

@@ -1330,7 +1330,8 @@ void LuaScript::bindLuaDrivenSystems() {
             std::move(excludeArchetype),
             std::move(body),
             concurrency,
-            std::move(readOnlyArchetype)
+            std::move(readOnlyArchetype),
+            &detail::refreshSpatialQueryCaches
         );
         m_luaSystemTicks.emplace(systemId, tickRef);
         return sol::make_object(m_lua, static_cast<lua_Integer>(systemId));

@@ -388,6 +388,10 @@ struct Intrinsic {
     // set; an integer engine read (`IRRender.getActiveLodTier()`) sets it so
     // the result compares and stores as int32 without a float round-trip.
     bool returnsInt32_ = false;
+
+    // Optional once-per-dispatch setup emitted as the system's beginTick.
+    // Intrinsics sharing the same setup expression are deduplicated.
+    const char *beginTickExpression_ = nullptr;
 };
 
 const std::vector<Intrinsic> &intrinsicRegistry();

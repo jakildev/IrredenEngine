@@ -49,6 +49,19 @@ TEST(SpatialGridTest, QueryRadiusReturnsOnlyInRange) {
     EXPECT_FALSE(containsId(hits, 3));
 }
 
+TEST(SpatialGridTest, QueryRadiusStopsAtCallerLimit) {
+    SpatialGrid grid{10.0f};
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        grid.insert(i, IRMath::vec3(static_cast<float>(i), 0.0f, 0.0f));
+    }
+
+    std::vector<SpatialHit> hits;
+    hits.reserve(2);
+    grid.queryRadius(IRMath::vec3(0.0f), 20.0f, hits, 2);
+
+    EXPECT_EQ(hits.size(), 2u);
+}
+
 TEST(SpatialGridTest, QueryRadiusBoundaryIsInclusive) {
     SpatialGrid grid{64.0f};
     grid.insert(1, IRMath::vec3(5.0f, 0.0f, 0.0f));   // exactly at radius
