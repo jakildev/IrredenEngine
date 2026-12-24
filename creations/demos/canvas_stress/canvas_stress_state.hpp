@@ -318,6 +318,11 @@ inline bool groupRequested(const CanvasStressState &state, std::uint32_t group) 
     return (state.settings_.onlyGroups_ & group) != 0u;
 }
 
+// Whether `group` spawns: an unfiltered run enables every group.
+inline bool groupEnabled(const CanvasStressState &state, std::uint32_t group) {
+    return state.settings_.onlyGroups_ == 0u || groupRequested(state, group);
+}
+
 } // namespace CanvasStress
 
 #endif /* CANVAS_STRESS_STATE_H */
