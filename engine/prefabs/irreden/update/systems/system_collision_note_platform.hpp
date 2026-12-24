@@ -25,6 +25,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <vector>
@@ -309,6 +310,8 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     std::uint8_t m_standingDetection_ = 0;
     std::uint8_t m_standingResponse_ = 0;
     std::vector<detail::HeldListener> m_heldListeners_;
+    std::vector<detail::HeldListener> m_otherHeldListeners_;
+    std::vector<std::int8_t> m_nodeWrites_;
 
   public:
     std::vector<IREntity::EntityId> contactChanges_;
@@ -383,9 +386,9 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         }
         m_unsettled_.insert(m_unsettled_.end(), m_edges_.begin(), m_edges_.end());
         m_edges_.clear();
+        m_nodeWrites_.assign(index_->moverNodes_.size(), -1);
         for (const detail::ContactGroup &group : groups_) {
-            if (group.written_ || (group.moverRecord_ != detail::kNoMoverRecord &&
-                                   writtenByRow(colliderState(group.listener_)))) {
+            if (group.written_ || writtenByMoverRow(group)) {
                 continue;
             }
             const auto event = IREntity::getComponentOptional<C_ContactEvent>(group.listener_);
@@ -600,11 +603,18 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         }
         const std::size_t detected = contacts_.size();
         const bool pending = appendPendingContacts();
+        if (!pending) {
+            std::sort(contacts_.begin(), contacts_.end(), detail::contactTimeLess);
+        }
         if (!pending && standingUntouched()) {
             buffer_->heldPairsChanged_ = !m_previousContacts_.empty();
             queueReleasedByIdListeners();
         } else {
-            collectFoundPairs(detected);
+            if (pending) {
+                collectFoundPairs(detected);
+            } else {
+                deriveFoundPairs();
+            }
             updateStandingContacts();
         }
         // The detection files a pair once, so only a pending record can repeat one.
@@ -622,7 +632,9 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
                 contacts_.end()
             );
         }
-        std::sort(contacts_.begin(), contacts_.end(), detail::contactTimeLess);
+        if (pending) {
+            std::sort(contacts_.begin(), contacts_.end(), detail::contactTimeLess);
+        }
         buffer_->records_.clear();
         buffer_->records_.reserve(contacts_.size());
         for (const detail::ListenerContact &contact : contacts_) {
@@ -679,6 +691,47 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         mergePairs(m_found_);
     }
 
+    // Derives pair order from contacts already grouped by listener. A lower-id
+    // listener's run only needs ordering by its counterpart; higher-id
+    // listeners form the other sorted half.
+    void deriveFoundPairs() {
+        m_found_.clear();
+        m_found_.reserve(contacts_.size());
+        m_previousFound_.clear();
+        for (std::size_t first = 0; first < contacts_.size();) {
+            const IREntity::EntityId listener = contacts_[first].record_.self_;
+            const std::size_t lowerBegin = m_found_.size();
+            std::size_t end = first;
+            while (end < contacts_.size() && contacts_[end].record_.self_ == listener) {
+                const detail::StandingContact pair = foundPair(contacts_[end].record_, false);
+                (listener == pair.pair_.a_ ? m_found_ : m_previousFound_).push_back(pair);
+                ++end;
+            }
+            std::sort(
+                m_found_.begin() + static_cast<std::ptrdiff_t>(lowerBegin),
+                m_found_.end(),
+                detail::standingContactLess
+            );
+            first = end;
+        }
+        std::sort(m_previousFound_.begin(), m_previousFound_.end(), detail::standingContactLess);
+        const auto middle = static_cast<std::ptrdiff_t>(m_found_.size());
+        m_found_.insert(m_found_.end(), m_previousFound_.begin(), m_previousFound_.end());
+        std::inplace_merge(
+            m_found_.begin(),
+            m_found_.begin() + middle,
+            m_found_.end(),
+            detail::standingContactLess
+        );
+        joinPairs(m_found_);
+        if constexpr (kCheckListenerRows) {
+            IR_ASSERT(
+                std::is_sorted(m_found_.begin(), m_found_.end(), detail::standingContactLess),
+                "Derived collision pairs are not in canonical pair order"
+            );
+        }
+    }
+
     // The last update's contacts on class 0's detection alone. A pair that is
     // also in `m_standing_` is dropped for its entry there.
     void collectPreviousPairs() {
@@ -702,6 +755,10 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     // Sorts by pair and joins the entries of one pair.
     static void mergePairs(std::vector<detail::StandingContact> &pairs) {
         std::sort(pairs.begin(), pairs.end(), detail::standingContactLess);
+        joinPairs(pairs);
+    }
+
+    static void joinPairs(std::vector<detail::StandingContact> &pairs) {
         std::size_t out = 0;
         for (const detail::StandingContact &contact : pairs) {
             if (out == 0 || !detail::sameContact(pairs[out - 1], contact)) {
@@ -752,13 +809,17 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     }
 
     detail::ColliderState colliderState(IREntity::EntityId entity) const {
-        detail::ColliderState state;
         IREntity::EntityManager &entities = IREntity::getEntityManager();
         const IREntity::EntityRecord *record = entities.findRecord(entity);
         if (record == nullptr || record->archetypeNode == nullptr) {
-            return state;
+            return {};
         }
-        const IREntity::ArchetypeNode *node = record->archetypeNode;
+        return colliderState(record->archetypeNode);
+    }
+
+    detail::ColliderState colliderState(const IREntity::ArchetypeNode *node) const {
+        detail::ColliderState state;
+        IREntity::EntityManager &entities = IREntity::getEntityManager();
         using IRPrefab::ColliderIndex::detail::nodeHas;
         state.sleeping_ = nodeHas(node, entities.findComponentType<C_Sleeping>());
         state.awake_ = !state.sleeping_ && !nodeHas(node, entities.findComponentType<C_Static>());
@@ -772,6 +833,47 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             state.body_ && nodeHas(node, entities.findComponentType<C_BodyContactResponse>());
         state.sampled_ = nodeHas(node, entities.findComponentType<C_ColliderMover>());
         return state;
+    }
+
+    bool writtenByMoverRow(const detail::ContactGroup &group) {
+        if (group.moverRecord_ == detail::kNoMoverRecord) {
+            return false;
+        }
+        const auto &nodes = index_->moverNodes_;
+        auto after = std::upper_bound(
+            nodes.begin(),
+            nodes.end(),
+            group.moverRecord_,
+            [](std::uint32_t record, const ColliderIndexMoverNode &node) {
+                return record < node.firstRecord_;
+            }
+        );
+        if (after == nodes.begin()) {
+            return writtenByRow(colliderState(group.listener_));
+        }
+        --after;
+        const std::size_t nodeIndex = static_cast<std::size_t>(std::distance(nodes.begin(), after));
+        const std::uint32_t row = group.moverRecord_ - after->firstRecord_;
+        const bool rowStillMatches =
+            row < static_cast<std::uint32_t>(index_->moverNodeLengths_[nodeIndex]) &&
+            row < static_cast<std::uint32_t>(after->node_->length_) &&
+            IRPrefab::ColliderIndex::detail::rowEntity(after->node_, static_cast<int>(row)) ==
+                group.listener_;
+        if (!rowStillMatches) {
+            return writtenByRow(colliderState(group.listener_));
+        }
+        std::int8_t &cached = m_nodeWrites_[nodeIndex];
+        if (cached < 0) {
+            cached = writtenByRow(colliderState(after->node_)) ? 1 : 0;
+        }
+        const bool written = cached != 0;
+        if constexpr (kCheckListenerRows) {
+            IR_ASSERT(
+                written == writtenByRow(colliderState(group.listener_)),
+                "Collision listener mover row disagrees with its current entity state"
+            );
+        }
+        return written;
     }
 
     // Puts an untested contact on the clocks its colliders are on now. Returns
@@ -838,7 +940,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             m_heldListeners_.push_back({contact.pair_.a_, contact.pair_.b_, contact.dormant_});
         }
         if (contact.listensB_) {
-            m_heldListeners_.push_back({contact.pair_.b_, contact.pair_.a_, contact.dormant_});
+            m_otherHeldListeners_.push_back({contact.pair_.b_, contact.pair_.a_, contact.dormant_});
         }
     }
 
@@ -900,6 +1002,7 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
         m_nextStanding_.clear();
         m_nextStanding_.reserve(m_standing_.size() + m_found_.size());
         m_heldListeners_.clear();
+        m_otherHeldListeners_.clear();
         buffer_->heldPairs_.clear();
         auto found = m_found_.begin();
         for (const detail::StandingContact &previous : m_standing_) {
@@ -918,7 +1021,33 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
             keepFoundContact(*found, nullptr);
         }
         m_standing_.swap(m_nextStanding_);
-        std::sort(m_heldListeners_.begin(), m_heldListeners_.end(), detail::heldListenerLess);
+        std::sort(
+            m_otherHeldListeners_.begin(),
+            m_otherHeldListeners_.end(),
+            detail::heldListenerLess
+        );
+        const auto heldMiddle = static_cast<std::ptrdiff_t>(m_heldListeners_.size());
+        m_heldListeners_.insert(
+            m_heldListeners_.end(),
+            m_otherHeldListeners_.begin(),
+            m_otherHeldListeners_.end()
+        );
+        std::inplace_merge(
+            m_heldListeners_.begin(),
+            m_heldListeners_.begin() + heldMiddle,
+            m_heldListeners_.end(),
+            detail::heldListenerLess
+        );
+        if constexpr (kCheckListenerRows) {
+            IR_ASSERT(
+                std::is_sorted(
+                    m_heldListeners_.begin(),
+                    m_heldListeners_.end(),
+                    detail::heldListenerLess
+                ),
+                "Derived held listeners are not in listener order"
+            );
+        }
         m_standingDetection_ = 0u;
         m_standingResponse_ = 0u;
         for (const detail::StandingContact &contact : m_standing_) {

@@ -77,6 +77,22 @@ struct C_ChangeGravityAfterColliderBuild {
     bool armed_ = false;
 };
 
+enum class ListenerChange : std::uint8_t {
+    NONE,
+    TO_CLASS_ZERO,
+    TO_CLASS_ONE,
+    TO_CLASS_TWO,
+    STATIC,
+    DISABLE_CLASS,
+    DESTROY
+};
+
+struct C_ChangeListenerAfterColliderBuild {
+    IREntity::EntityId listener_ = IREntity::kNullEntity;
+    ListenerChange change_ = ListenerChange::NONE;
+    bool armed_ = false;
+};
+
 struct World {
     explicit World(int farCadence = kFarCadence, int workers = 0)
         : jobs_{workers == 0 ? nullptr : std::make_unique<IRJob::JobManager>(workers)} {
@@ -94,6 +110,39 @@ struct World {
                     trigger.armed_ = false;
                 }
             );
+        const IRSystem::SystemId changeListener =
+            IRSystem::createSystem<C_ChangeListenerAfterColliderBuild>(
+                "ChangeListenerAfterColliderBuild",
+                [](C_ChangeListenerAfterColliderBuild &trigger) {
+                    if (!trigger.armed_) {
+                        return;
+                    }
+                    trigger.armed_ = false;
+                    switch (trigger.change_) {
+                    case ListenerChange::NONE:
+                        return;
+                    case ListenerChange::TO_CLASS_ZERO:
+                        IREntity::removeComponent<C_CadenceClass<1>>(trigger.listener_);
+                        return;
+                    case ListenerChange::TO_CLASS_ONE:
+                        IREntity::setComponent(trigger.listener_, C_CadenceClass<1>{});
+                        return;
+                    case ListenerChange::TO_CLASS_TWO:
+                        IREntity::removeComponent<C_CadenceClass<1>>(trigger.listener_);
+                        IREntity::setComponent(trigger.listener_, C_CadenceClass<2>{});
+                        return;
+                    case ListenerChange::STATIC:
+                        IREntity::setComponent(trigger.listener_, C_Static{});
+                        return;
+                    case ListenerChange::DISABLE_CLASS:
+                        IRPrefab::Collision::setClassCollides(kFarClass, false);
+                        return;
+                    case ListenerChange::DESTROY:
+                        IREntity::destroyEntity(trigger.listener_);
+                        return;
+                    }
+                }
+            );
         systems_.registerPipeline(
             IRTime::Events::UPDATE,
             {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
@@ -102,6 +151,7 @@ struct World {
              IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>(),
              IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
              changeGravity,
+             changeListener,
              detection_,
              response_,
              IRSystem::createSystem<IRSystem::ASSIGN_CADENCE_CLASS>()}
@@ -111,6 +161,7 @@ struct World {
             {IRSystem::createFrameSystem("CadenceTestRender", []() {})}
         );
         IRSystem::setCadenceClass(kFarClass, static_cast<std::uint32_t>(farCadence));
+        IRSystem::setCadenceClass(2, 8u);
         IRPrefab::CadenceClass::setChunkClass(kFarChunk, kFarClass);
     }
 
@@ -1254,6 +1305,85 @@ TEST(CollisionCadenceClassCrowdTest, BodiesOfBothClassesEndClearInAnyOrder) {
     EXPECT_EQ(rainOfBothClasses(0, true), expected);
     EXPECT_EQ(rainOfBothClasses(4, false), expected);
     EXPECT_EQ(rainOfBothClasses(4, true), expected);
+}
+
+TEST_P(CollisionCadenceClassTest, ListenerChangesAfterTheIndexBuildKeepOneEventWrite) {
+    for (const ListenerChange change :
+         {ListenerChange::TO_CLASS_ZERO,
+          ListenerChange::TO_CLASS_ONE,
+          ListenerChange::TO_CLASS_TWO,
+          ListenerChange::STATIC,
+          ListenerChange::DISABLE_CLASS,
+          ListenerChange::DESTROY}) {
+        SCOPED_TRACE(static_cast<int>(change));
+        World world(kFarCadence, GetParam());
+        const bool startsInClassZero = change == ListenerChange::TO_CLASS_ONE;
+        const EntityId listener = startsInClassZero ? makeUnclassedMover(vec3(32.5f, 16.0f, 16.0f))
+                                                    : makeMover(vec3(32.5f, 16.0f, 16.0f));
+        const EntityId other = makeUnclassedMover(vec3(30.0f, 16.0f, 16.0f));
+        const EntityId trigger =
+            IREntity::createEntity(C_ChangeListenerAfterColliderBuild{listener, change, false});
+        world.tickToFarDue();
+        ASSERT_EQ(isFar(listener), !startsInClassZero);
+        const float dt = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
+        setVelocity(other, vec3(0.4f / dt, 0.0f, 0.0f));
+        world.tick(3);
+        ASSERT_FALSE(eventOf(other).touching_);
+        IREntity::getComponent<C_ChangeListenerAfterColliderBuild>(trigger).armed_ = true;
+        world.tick();
+
+        EXPECT_TRUE(eventOf(other).entered_);
+        EXPECT_TRUE(eventOf(other).touching_);
+        if (change != ListenerChange::DESTROY) {
+            EXPECT_TRUE(eventOf(listener).entered_);
+            EXPECT_TRUE(eventOf(listener).touching_);
+            world.tick();
+            EXPECT_FALSE(eventOf(listener).entered_);
+            EXPECT_TRUE(eventOf(listener).touching_);
+        }
+        if (change == ListenerChange::DISABLE_CLASS) {
+            IRPrefab::Collision::setClassCollides(kFarClass, true);
+        }
+    }
+}
+
+TEST_P(CollisionCadenceClassTest, HeldPairsStayInPairOrderWhenContactTimeOpposesIt) {
+    for (const bool wallsListen : {false, true}) {
+        SCOPED_TRACE(wallsListen);
+        World world(kFarCadence, GetParam());
+        const EntityId listener = makeMover(vec3(48.0f, 16.0f, 16.0f));
+        const auto makeWall = [wallsListen](float x) {
+            const EntityId wall = IREntity::createEntity(
+                C_LocalTransform{vec3(x, 16.0f, 16.0f)},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kLayer, kLayer, true},
+                C_Static{}
+            );
+            if (wallsListen) {
+                IREntity::setComponent(wall, C_ContactEvent{});
+            }
+            return wall;
+        };
+        const EntityId farWall = makeWall(52.0f);
+        const EntityId nearWall = makeWall(50.0f);
+        ASSERT_LT(listener, farWall);
+        ASSERT_LT(farWall, nearWall);
+        world.tickToFarDue();
+        const float dt = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
+        setVelocity(listener, vec3(1.0f / dt, 0.0f, 0.0f));
+        world.tick(4);
+
+        const C_ContactEvent &event = eventOf(listener);
+        ASSERT_EQ(event.count_, 2u);
+        EXPECT_EQ(world.buffer().records_[event.first_].other_, nearWall);
+        EXPECT_EQ(world.buffer().records_[event.first_ + 1].other_, farWall);
+        world.tick();
+        ASSERT_EQ(world.buffer().heldPairs_.size(), 2u);
+        EXPECT_EQ(world.buffer().heldPairs_[0].a_, listener);
+        EXPECT_EQ(world.buffer().heldPairs_[0].b_, farWall);
+        EXPECT_EQ(world.buffer().heldPairs_[1].a_, listener);
+        EXPECT_EQ(world.buffer().heldPairs_[1].b_, nearWall);
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(InlineAndTwoWorkers, CollisionCadenceClassTest, testing::Values(0, 2));
