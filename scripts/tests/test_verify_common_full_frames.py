@@ -1,4 +1,4 @@
-"""Tests for the shared full-frame / ROI-crop glob guard (#2819).
+"""Tests for the shared full-frame / ROI-crop glob guard.
 
 ``VideoManager::writePendingRoiCrops`` writes ROI crops as
 ``screenshot_<n>_<shotLabel>__crop_<cropLabel>.png`` into the *same* directory
@@ -10,8 +10,7 @@ shifts.
 These tests pin the guard at its shared home (``collect_full_frames``) and at
 every consumer, so a harness cannot silently regain an unfiltered glob — a
 consumer is only ever *accidentally* safe when its demo happens to attach no
-crops, which is a property of the demo's shot table, not of the harness
-(see #2819).
+crops, which is a property of the demo's shot table, not of the harness.
 
 Filenames only — no PNG contents, no engine, no GL/Metal build. Import the
 dashed-name scripts via importlib, matching test_render_verify.py.
@@ -111,7 +110,7 @@ class TestCollectFullFrames(unittest.TestCase):
 class TestCullVerifyCollectShots(unittest.TestCase):
     """Positive control: this is the site that does the first-N slice.
 
-    Against the pre-#2819 body (``sorted(shots_dir.glob("screenshot_*.png"))``)
+    Against a bare ``sorted(shots_dir.glob("screenshot_*.png"))``
     the crop case returns a crop at index 1 and the live/frozen pairing shifts.
     """
 

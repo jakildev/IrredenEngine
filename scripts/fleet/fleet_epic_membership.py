@@ -24,8 +24,8 @@ colon-less line-leading ``**Part of epic #N**`` is accepted too.
 Only the value's leading ref list counts: ``#N`` items joined by ``,`` ``/``
 ``&`` or ``and``, each optionally followed by one parenthetical. The list ends
 at the first other token (``·``, ``—``, ``;``, prose), and a ref inside a
-parenthetical is never a member — ``#604 · Umbrella: #213`` names only #604,
-``#1881 (via sub-epic #1884)`` only #1881.
+parenthetical is never a member — ``#604 · Umbrella: #213`` names only the first ref, and so
+does ``#1881 (via sub-epic #1884)``.
 """
 import re
 

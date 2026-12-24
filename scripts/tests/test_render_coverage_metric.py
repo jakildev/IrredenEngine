@@ -1,7 +1,7 @@
 """Tests for render-coverage-metric.py — the voxel-face coverage metric.
 
 Proves the metric is deterministic and that it discriminates a clean solid
-(~0 interior holes) from the missing-face / re-voxelize hole defect (#1619):
+(~0 interior holes) from the missing-face / re-voxelize hole defect:
 a punched-out interior hole reads hole_px > 0 / one hole component, while a
 notch open to the exterior is NOT counted (it is the field, not a hole), and a
 cross-hatch shatter reads many hole components. Synthetic PNGs only — no

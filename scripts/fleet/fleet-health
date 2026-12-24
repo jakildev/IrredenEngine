@@ -118,7 +118,7 @@ def now_utc():
 
     Every window the report derives from "now" is otherwise a function of the
     date it runs, which the suite's fixed-timestamp fixtures cannot survive
-    (see #3132). Production never sets the variable.
+    Production never sets the variable.
     """
     override = (os.environ.get("FLEET_HEALTH_NOW") or "").strip()
     if not override:

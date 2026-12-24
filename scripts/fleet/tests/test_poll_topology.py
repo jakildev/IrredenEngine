@@ -1,4 +1,4 @@
-"""Tests for the #1394 Q2 centralized-polling topology.
+"""Tests for the Q2 centralized-polling topology.
 
 Two layers:
   * fleet_poll_topology unit tests — config parse, generated_at staleness,

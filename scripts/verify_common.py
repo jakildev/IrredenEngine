@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared helpers for the cull/render/gui/light verify-harness family (#2358).
+"""Shared helpers for the cull/render/gui/light verify-harness family.
 
 ``cull-verify.py``, ``render-verify.py``, ``gui-verify.py``,
 ``light-verify.py``, and ``author-entity.py`` all import from this module for
@@ -164,8 +164,7 @@ def collect_full_frames(shots_dir: Path) -> list[Path]:
     The single crop-exclusion point for the verify-harness family — see
     ``FULL_FRAME_RE`` for why a bare glob is wrong. Harnesses that need a count
     expectation layer it on top of this list rather than re-deriving the
-    filter; a second private copy is how the guard goes missing from a sibling
-    (see #2819).
+    filter; a second private copy is how the guard goes missing from a sibling.
     """
     return sorted(p for p in shots_dir.glob("screenshot_*.png")
                   if FULL_FRAME_RE.fullmatch(p.name))
@@ -177,7 +176,7 @@ def resolve_bash() -> str:
     Bare ``"bash"`` resolves fine via PATH on Linux/macOS. On Windows,
     ``CreateProcess``'s own PATH search can land on the WSL launcher stub in
     System32 instead of Git/MSYS bash — its filesystem namespace can't open
-    a native Windows path (#3052). ``shutil.which`` walks the same PATH
+    a native Windows path. ``shutil.which`` walks the same PATH
     order Python trusts and lands on the right one.
     """
     if platform.system() != "Windows":
@@ -191,9 +190,9 @@ def platform_launch_argv(cmd: list[str]) -> list[str]:
     ``fleet-run`` / ``fleet-build`` are extensionless bash scripts on PATH;
     native-Windows Python resolves an argv[0] with no extension only via an
     implicit ``.exe`` append, so a bare ``subprocess.Popen(["fleet-run", ...])``
-    dies ``FileNotFoundError: [WinError 2]`` before the demo even starts
-    (#3007). Routing the same command line through bash sidesteps that —
-    verified as a throwaway workaround on PR #2758. A no-op everywhere else.
+    dies ``FileNotFoundError: [WinError 2]`` before the demo even starts.
+    Routing the same command line through bash sidesteps that. A no-op
+    everywhere else.
     """
     if platform.system() != "Windows":
         return cmd
@@ -517,8 +516,7 @@ def run_pass(cmd: list[str], cwd: Path, shots_dir: Path,
     route any per-pass diff output to a directory that is a *sibling* of
     ``shots_dir``, not nested under it — this function ``rmtree``s
     ``shots_dir`` on every call, which would silently wipe a previous pass's
-    diff images if they lived underneath it (the bug #2356 fixed in
-    light-verify.py).
+    diff images if they lived underneath it.
     """
     if shots_dir.exists():
         shutil.rmtree(shots_dir)

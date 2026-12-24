@@ -4,7 +4,7 @@
 Loads the head run, resolves the matching fingerprinted baseline under the
 provided baseline-root, prints the full compare_perf_runs markdown table
 (with host-calibration block), then exits according to the gate decision
-tree from #1074:
+tree:
 
     Same fingerprint, lock uncontested → check raw deltas, fail on regression.
     Same fingerprint, lock contended   → check normalized deltas instead, the

@@ -1,7 +1,7 @@
-"""Centralized cross-device polling topology (#1394 Q2) — leader / follower.
+"""Centralized cross-device polling topology — leader / follower.
 
 The fleet's steady-state GitHub quota drain is the scout's per-tick list
-fetches, multiplied by N hosts (#1394). Q1 (`fleet_gh_poll`) made each host's
+fetches, multiplied by N hosts. Q1 (`fleet_gh_poll`) made each host's
 own polling conditional; Q2 collapses the N hosts into **one authoritative
 poller** (the *leader*) plus N-1 *followers* that consume the leader's
 already-fetched `~/.fleet/state/` over the LAN instead of calling `gh`
@@ -223,7 +223,7 @@ def state_age_seconds(generated_at, mtime, now=None):
     """Seconds since a state.json snapshot was produced.
 
     Prefer the in-file `generated_at` (the true snapshot time) over file
-    mtime. Under #1394 Q2 centralized polling a follower rewrites state.json
+    mtime. Under Q2 centralized polling a follower rewrites state.json
     every tick while preserving the LEADER's `generated_at`, so a dead leader
     keeps a follower's mtime fresh while `generated_at` freezes — judging by
     mtime alone would report a healthy-but-lying scout. Fall back to `mtime`
