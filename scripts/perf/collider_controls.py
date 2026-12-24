@@ -744,8 +744,9 @@ def baseline_verdicts(cells: list[Cell], summaries: dict[str, dict],
 
 def cadence_verdicts(cells: list[Cell], summaries: dict[str, dict]) -> list[str]:
     """A cadence-4 cell beside its twin: the calls of each class row and the
-    summed counters, which are exact, and each system's mean cost an update. A
-    quarter is the target; the noise is the table's run min-max."""
+    summed counters, which are exact, and each system's mean cost an update.
+    About a quarter is the target for the calls and the mover visits. The times
+    are recorded with no pass mark; their noise is the table's run min-max."""
     lines = []
     for cell in cells:
         summary = summaries.get(cell.name)

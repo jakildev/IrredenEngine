@@ -380,15 +380,37 @@ meets the cadence-4 row's.
 
 - **A cadence-4 row costs 0.28 to 0.66 of its twin, median 0.34, not a
   quarter.** The ranges overlap in 4 of the 12 rows, and in all 12 even the
-  lowest cadence-4 run is above a quarter of the twin's mean.
+  lowest cadence-4 run is above a quarter of the twin's mean. The owner
+  [accepted these readings](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-8013631238)
+  on 2026-12-23: the quarter applies to the calls and the mover visits, and no
+  ratio of times is a pass mark.
 - **The index build at 100,000 colliders** does 0.32 of the twin's counted row
   work over 600 updates: 154 samples of 10,000 movers against 600, and the same
   539,440 rows of static colliders settling in both cells.
 - **The detection and the response** visit the movers in 153 of 600 updates
-  (0.255), so the counts do not explain the detection's 0.33 to 0.66 or the
-  response's 0.28 to 0.34. For the detection the code suggests the held
-  contacts: the update after a sampled one carries every standing contact over,
-  and the twin has no such update. That share was not measured.
+  (0.255): the four before a row takes its tag, and the 149 class calls.
+- **The response's other cost** is in those same updates. The four before the
+  tag, whose first is the most expensive of the run, cost 0.054 of the twin's
+  total at w0 and 0.020 at wauto. Each class call then costs 16% (w0) or 5%
+  (wauto) more than the twin's mean call.
+- **The detection's other cost** is mostly in the update that tests the slow
+  class: its contact merge, and one entity lookup per touched listener in
+  `endTick`. The update after it, which carries the standing contacts over,
+  costs 0.02 to 0.08 of the twin averaged over the interval. #6229 carries the
+  reduction.
+
+The detection's split is from a
+[separate probe](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-7882369705)
+of this slice, not from the capture: the demo's scene without rendering or Lua,
+Release, six rounds a cell, on a host in use. At 100,000 colliders and wauto,
+in ms an update:
+
+| Step | Twin, every update | Cadence 4, the update that tests | Cadence 4, the update after |
+|---|---:|---:|---:|
+| Find contacts | 0.30 | 0.36 | 0.00 |
+| Merge contacts | 0.34 | 0.73 | 0.24 |
+| Group contacts and finish events | 0.06 | 0.45 | 0.00 |
+| Total | 0.70 | 1.54 | 0.24 |
 
 | Keep rule | Detection | Response |
 |---|---|---|

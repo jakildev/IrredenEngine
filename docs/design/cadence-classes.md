@@ -9,7 +9,9 @@ classes on 2026-12-20, in
 the tree; [§ As built](#as-built-slice-10b) states what slice 10b settled that
 the rules below leave open.
 
-A region that ticks every kth update costs 1/k of the awake cost on average.
+A region that ticks every kth update does 1/k of the awake work on average;
+[`collider-scaling.md`](../perf/collider-scaling.md#the-timed-readings) has the
+measured times.
 The collision design names two ways to give one system a dispatch per cadence
 class and does not choose, and it leaves open how a creation sets a chunk's
 class. This page picks the scheduler shape, fixes the public names, fixes how
@@ -411,7 +413,7 @@ recommendation.
 | Unit tests, assignment | Adopt, cross, chunk change and static each tag the rows the table of [§ How an entity takes its class](#how-an-entity-takes-its-class) names and no others. A chunk change moves no static row. An entity without `C_ChunkMembership` is never tagged |
 | Unit tests, the change rule | A body at a constant velocity whose chunk changes class mid-interval, in each direction, has travelled exactly 16 steps of that velocity after 16 updates: none integrated twice, none skipped. A row that changed class is a candidate of another mover's query on the next update |
 | Unit tests, save | A saved and loaded world has the tags its table gives it after one update, and the save inventory lists the tags and the table as not saved |
-| Collider scaling | A cadence-4 cell beside its cadence-1 twin: the detection, response and build rows each read a quarter of the twin's `Total(ms)` over the run's UPDATE count, within the noise the table states, and `Calls` of each `Name[c]` row is a quarter of an unclassed UPDATE row's. A cell that changes one chunk's class records the flush it pays for. Every existing cell's `SCALE_STRESS` line is unchanged, under keep rule 5 |
+| Collider scaling | A cadence-4 cell beside its cadence-1 twin: `Calls` of each `Name[c]` row is about a quarter of an unclassed UPDATE row's, and the movers are visited about a quarter as often as in the twin. [`collider-scaling.md`](../perf/collider-scaling.md#the-timed-readings) records the time of the detection, response and build rows beside the twin's; no ratio of times is a pass mark (the owner, 2026-12-23). A cell that changes one chunk's class records the flush it pays for. Every existing cell's `SCALE_STRESS` line is unchanged, under keep rule 5 |
 | Rules sweep | `fleet-rules-sweep --pattern 'C_CadenceClass<' --glob '*.{hpp,cpp}' creations` exits 1 with non-zero coverage: no creation attaches a tag |
 | Header conventions, Format, Comment refs, Whitespace, Tick singletons | clean, with the save inventory population check finding the new components |
 | Instruction size, Instruction refs | pass, with `engine/prefabs/irreden/update/CLAUDE.md` no longer than before |
