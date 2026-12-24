@@ -20,9 +20,9 @@
 
 // Systems
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
@@ -349,76 +349,78 @@ void initSystems() {
 
     // UPDATE pipeline — per-frame creation logic that polls widget
     // state and pushes status text into the status label.
-    auto pollId = IRSystem::createSystem<IRComponents::C_GuiElement>(
-        "WidgetsDemo_Poll",
-        [](const IRComponents::C_GuiElement &) {},
-        []() {
-            if (IRPrefab::Widget::wasClicked(IRWidgetsDemo::g_buttonReset)) {
-                ++IRWidgetsDemo::g_resetCount;
-                IRPrefab::Widget::setSliderValue(IRWidgetsDemo::g_sliderVolume, 12.0f);
-                IRPrefab::Widget::setSliderValue(IRWidgetsDemo::g_sliderBrightness, 0.75f);
-                IRPrefab::Widget::setCheckboxState(IRWidgetsDemo::g_checkboxMusic, true);
-                IRPrefab::Widget::setCheckboxState(IRWidgetsDemo::g_checkboxWireframe, false);
-                IRPrefab::Widget::setListSelectedIndex(IRWidgetsDemo::g_list, 0);
-                IRPrefab::Widget::setDropdownSelectedIndex(IRWidgetsDemo::g_dropdown, 0);
-                IRPrefab::Widget::setTextInputValue(IRWidgetsDemo::g_textInput, "HELLO");
-                IRPrefab::Widget::setScrollPosition(IRWidgetsDemo::g_scroll, 0);
-            }
-            if (IRPrefab::Widget::wasClicked(IRWidgetsDemo::g_buttonEnable)) {
-                IRWidgetsDemo::g_panelEnabled = !IRWidgetsDemo::g_panelEnabled;
-                IRPrefab::Widget::setDisabled(
-                    IRWidgetsDemo::g_buttonReset,
-                    !IRWidgetsDemo::g_panelEnabled
-                );
-                IRPrefab::Widget::setDisabled(
-                    IRWidgetsDemo::g_sliderVolume,
-                    !IRWidgetsDemo::g_panelEnabled
-                );
-                IRPrefab::Widget::setDisabled(
-                    IRWidgetsDemo::g_checkboxMusic,
-                    !IRWidgetsDemo::g_panelEnabled
-                );
-                IRPrefab::Widget::setButtonLabel(
-                    IRWidgetsDemo::g_buttonEnable,
-                    IRWidgetsDemo::g_panelEnabled ? "DISABLE" : "ENABLE"
-                );
-            }
-            if (IRPrefab::Widget::wasClicked(IRWidgetsDemo::g_buttonDisabled)) {
-                ++IRWidgetsDemo::g_clickCount; // never fires; button stays disabled
-            }
-            if (IRPrefab::Widget::isPressed(IRWidgetsDemo::g_sliderVolume)) {
-                IRPrefab::Widget::setNumberFieldValue(
-                    IRWidgetsDemo::g_numberFieldVolume,
-                    IRPrefab::Widget::sliderValue(IRWidgetsDemo::g_sliderVolume)
-                );
-            } else {
-                IRPrefab::Widget::setSliderValue(
-                    IRWidgetsDemo::g_sliderVolume,
-                    IRPrefab::Widget::numberFieldValue(IRWidgetsDemo::g_numberFieldVolume)
-                );
-            }
-
-            char buf[160];
-            const int quality = IRPrefab::Widget::radioSelected(IRWidgetsDemo::g_radioHigh)  ? 2
-                                : IRPrefab::Widget::radioSelected(IRWidgetsDemo::g_radioMed) ? 1
-                                                                                             : 0;
-            std::snprintf(
-                buf,
-                sizeof(buf),
-                "RESETS %d  LIST %d  DD %d  Q %d  TXT %s",
-                IRWidgetsDemo::g_resetCount,
-                IRPrefab::Widget::listSelectedIndex(IRWidgetsDemo::g_list),
-                IRPrefab::Widget::dropdownSelectedIndex(IRWidgetsDemo::g_dropdown),
-                quality,
-                IRPrefab::Widget::textInputValue(IRWidgetsDemo::g_textInput).c_str()
-            );
-            IRPrefab::Widget::setLabelText(IRWidgetsDemo::g_statusLabel, buf);
+    auto pollId = IRSystem::createFrameSystem("WidgetsDemo_Poll", []() {
+        if (IRPrefab::Widget::wasClicked(IRWidgetsDemo::g_buttonReset)) {
+            ++IRWidgetsDemo::g_resetCount;
+            IRPrefab::Widget::setSliderValue(IRWidgetsDemo::g_sliderVolume, 12.0f);
+            IRPrefab::Widget::setSliderValue(IRWidgetsDemo::g_sliderBrightness, 0.75f);
+            IRPrefab::Widget::setCheckboxState(IRWidgetsDemo::g_checkboxMusic, true);
+            IRPrefab::Widget::setCheckboxState(IRWidgetsDemo::g_checkboxWireframe, false);
+            IRPrefab::Widget::setListSelectedIndex(IRWidgetsDemo::g_list, 0);
+            IRPrefab::Widget::setDropdownSelectedIndex(IRWidgetsDemo::g_dropdown, 0);
+            IRPrefab::Widget::setTextInputValue(IRWidgetsDemo::g_textInput, "HELLO");
+            IRPrefab::Widget::setScrollPosition(IRWidgetsDemo::g_scroll, 0);
         }
+        if (IRPrefab::Widget::wasClicked(IRWidgetsDemo::g_buttonEnable)) {
+            IRWidgetsDemo::g_panelEnabled = !IRWidgetsDemo::g_panelEnabled;
+            IRPrefab::Widget::setDisabled(
+                IRWidgetsDemo::g_buttonReset,
+                !IRWidgetsDemo::g_panelEnabled
+            );
+            IRPrefab::Widget::setDisabled(
+                IRWidgetsDemo::g_sliderVolume,
+                !IRWidgetsDemo::g_panelEnabled
+            );
+            IRPrefab::Widget::setDisabled(
+                IRWidgetsDemo::g_checkboxMusic,
+                !IRWidgetsDemo::g_panelEnabled
+            );
+            IRPrefab::Widget::setButtonLabel(
+                IRWidgetsDemo::g_buttonEnable,
+                IRWidgetsDemo::g_panelEnabled ? "DISABLE" : "ENABLE"
+            );
+        }
+        if (IRPrefab::Widget::wasClicked(IRWidgetsDemo::g_buttonDisabled)) {
+            ++IRWidgetsDemo::g_clickCount; // never fires; button stays disabled
+        }
+        if (IRPrefab::Widget::isPressed(IRWidgetsDemo::g_sliderVolume)) {
+            IRPrefab::Widget::setNumberFieldValue(
+                IRWidgetsDemo::g_numberFieldVolume,
+                IRPrefab::Widget::sliderValue(IRWidgetsDemo::g_sliderVolume)
+            );
+        } else {
+            IRPrefab::Widget::setSliderValue(
+                IRWidgetsDemo::g_sliderVolume,
+                IRPrefab::Widget::numberFieldValue(IRWidgetsDemo::g_numberFieldVolume)
+            );
+        }
+
+        char buf[160];
+        const int quality = IRPrefab::Widget::radioSelected(IRWidgetsDemo::g_radioHigh)  ? 2
+                            : IRPrefab::Widget::radioSelected(IRWidgetsDemo::g_radioMed) ? 1
+                                                                                         : 0;
+        std::snprintf(
+            buf,
+            sizeof(buf),
+            "RESETS %d  LIST %d  DD %d  Q %d  TXT %s",
+            IRWidgetsDemo::g_resetCount,
+            IRPrefab::Widget::listSelectedIndex(IRWidgetsDemo::g_list),
+            IRPrefab::Widget::dropdownSelectedIndex(IRWidgetsDemo::g_dropdown),
+            quality,
+            IRPrefab::Widget::textInputValue(IRWidgetsDemo::g_textInput).c_str()
+        );
+        IRPrefab::Widget::setLabelText(IRWidgetsDemo::g_statusLabel, buf);
+    });
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.omit_ = {
+             IRSystem::LOD_UPDATE,
+             IRSystem::UPDATE_VOXEL_SET_CHILDREN,
+             IRSystem::REBUILD_GRID_VOXELS,
+             IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+         }}
     );
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {pollId, IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>()}
-    );
+    updatePipeline.push_front(pollId);
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(
