@@ -7,6 +7,7 @@ namespace IRRender {
 
 namespace detail {
 
+// DEPRECATED — use detail::ShaderSources::expand instead.
 // Expands `#include "file.glsl"` directives in a GLSL source string against
 // `baseDir`, recursively, at most once per canonical path. This is the GLSL
 // counterpart of the Metal include policy in shader_sources.cpp. A
