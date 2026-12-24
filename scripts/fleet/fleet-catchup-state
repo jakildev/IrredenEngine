@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""fleet-catchup-state — the one reader and writer of platform-catchup run records.
+
+A run verifies one master commit, and its record outlives the session that
+started it. This command selects the run, holds its owner's lease, checks the
+whole record, and replaces it atomically.
+
+Usage:
+  fleet-catchup-state start --repo NAME --host-tag TAG --master OID --owner NAME
+                            [--item ITEM]...
+  fleet-catchup-state record --state PATH --owner NAME <target> <leg> <result>
+  fleet-catchup-state batch-end --state PATH --owner NAME
+  fleet-catchup-state done --state PATH --owner NAME
+  fleet-catchup-state show (--state PATH | --repo NAME --host-tag TAG)
+  fleet-catchup-state covered --state PATH [--repo-dir DIR] <merge-commit>
+
+  start      select this repo and host's run and take its lease. Prints
+             result= (created, resumed, took-over or done), master= and
+             state=. An unfinished run at another commit wins over --master.
+             --item gives the ordered work list and is read only when a run
+             is created. The owner repeats start to renew the lease.
+  record     store one result (build: ok, failed; run: pass, crash, hang,
+             no-shots, no-verdict; parity: green, red, no-verdict, skipped)
+             and take the finished item off the work list
+  batch-end  count one batch; prints remaining=, batches= and phase=
+  done       finish a run whose work list is empty
+  show       print one validated record as JSON, or one line for each
+             unfinished run of a repo and host
+  covered    exit 0 when the run's commit contains <merge-commit>, 1 when it
+             does not
+
+The four writers accept --now ISO8601 in place of the wall clock.
+
+Exit status: 0 success; 1 refused (another owner holds the run, the work list
+is not empty, the run is finished) or not covered; 2 usage, an unreadable or
+invalid record, or a git error.
+
+Records: ~/.fleet/platform-catchup/runs/<repo>-<host-tag>-<sha12>.json.
+Contract: .claude/skills/platform-catchup/procedures/run-state.md.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+LEASE = timedelta(minutes=15)
+ABANDON_AFTER = timedelta(hours=72)
+FINISHED = ("done", "abandoned")
+PHASES = ("build", "run", "sweep", *FINISHED)
+RESULTS = {
+    "build": ("ok", "failed"),
+    "run": ("pass", "crash", "hang", "no-shots", "no-verdict"),
+    "parity": ("green", "red", "no-verdict", "skipped"),
+}
+KEYS = ("master", "phase", "owner", "updated_at", "batches", "results", "remaining")
+OID_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+HOST_TAG_RE = re.compile(r"(linux|macos|windows)-(x86_64|arm64)")
+TARGET_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+OWNER_RE = re.compile(r"\S(?:[^\x00-\x1f\x7f]*\S)?")
+PARITY = "parity:"
+IS_WINDOWS = os.name == "nt"
+
+
+class Refused(Exception):
+    """A rule of the run forbids the request; the record is sound."""
+
+
+class BadState(Exception):
+    """Bad input, or a record that cannot be trusted."""
+
+
+def runs_dir():
+    home = os.environ.get("HOME") or Path.home()
+    return (Path(home) / ".fleet" / "platform-catchup" / "runs").resolve()
+
+
+def retry_sharing(operation):
+    # Native Windows refuses to replace a file a reader holds, and to open one
+    # that is being replaced; both clear within milliseconds.
+    for attempt in range(50):
+        try:
+            return operation()
+        except PermissionError:
+            if not IS_WINDOWS or attempt == 49:
+                raise
+            time.sleep(0.05)
+    raise AssertionError("unreachable")
+
+
+@contextlib.contextmanager
+def run_lock():
+    """Serialize every read-check-write; the OS drops the lock if the holder dies."""
+    root = runs_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".lock", "a+b") as handle:
+        handle.seek(0)
+        if IS_WINDOWS:
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:  # LK_LOCK gives up after ten one-second retries
+                    pass
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
+
+# --- clock ------------------------------------------------------------------
+
+
+def parse_time(text):
+    # fromisoformat reads the Z suffix only from Python 3.11 on.
+    stamp = datetime.fromisoformat(re.sub(r"[Zz]$", "+00:00", text))
+    if stamp.tzinfo is None:
+        raise ValueError("no UTC offset")
+    return stamp.astimezone(timezone.utc)
+
+
+def now_from(args):
+    """The writer's clock. Read it under run_lock: a reading taken before the
+    wait can predate the record another writer stored meanwhile."""
+    if args.now is None:
+        return datetime.now(timezone.utc).replace(microsecond=0)
+    try:
+        return parse_time(args.now)
+    except ValueError as exc:
+        raise BadState(f"--now {args.now!r} is not an aware ISO 8601 time: {exc}") from exc
+
+
+def age_of(path, state, now):
+    age = now - parse_time(state["updated_at"])
+    if age < timedelta(0):
+        raise BadState(f"{path}: updated_at {state['updated_at']} is in the future")
+    return age
+
+
+# --- records ----------------------------------------------------------------
+
+
+def is_item(value):
+    return isinstance(value, str) and bool(TARGET_RE.fullmatch(value.removeprefix(PARITY)))
+
+
+def problem_with(state, sha12):
+    """The first reason the record breaks the schema, or None."""
+    if not isinstance(state, dict):
+        return "not a JSON object"
+    if set(state) != set(KEYS):
+        return (f"keys missing {sorted(set(KEYS) - set(state))}, "
+                f"unknown {sorted(set(state) - set(KEYS))}")
+    if not isinstance(state["master"], str) or not OID_RE.fullmatch(state["master"]):
+        return "master is not a full commit id"
+    if state["master"][:12] != sha12:
+        return f"master {state['master']} does not match the file name"
+    if state["phase"] not in PHASES:
+        return f"phase {state['phase']!r} is not one of {', '.join(PHASES)}"
+    if not isinstance(state["owner"], str) or not OWNER_RE.fullmatch(state["owner"]):
+        return "owner is not a one-line name"
+    try:
+        parse_time(state["updated_at"])
+    except (TypeError, ValueError, OverflowError) as exc:
+        return f"updated_at is not an aware ISO 8601 time: {exc}"
+    if type(state["batches"]) is not int or state["batches"] < 0:
+        return "batches is not a count"
+    if not isinstance(state["results"], dict):
+        return "results is not an object"
+    for target, legs in state["results"].items():
+        if not TARGET_RE.fullmatch(target) or not isinstance(legs, dict):
+            return f"results entry {target!r} is malformed"
+        for leg, value in legs.items():
+            if leg not in RESULTS or value not in RESULTS[leg]:
+                return f"results.{target}.{leg} has the unknown value {value!r}"
+    remaining = state["remaining"]
+    if not isinstance(remaining, list) or not all(map(is_item, remaining)):
+        return "remaining is not a list of work items"
+    if len(set(remaining)) != len(remaining):
+        return "remaining repeats an item"
+    if state["phase"] == "done" and remaining:
+        return "phase is done with work remaining"
+    return None
+
+
+def read_state(path):
+    try:
+        state = json.loads(retry_sharing(lambda: path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        raise BadState(f"{path}: unreadable: {exc}") from exc
+    if problem := problem_with(state, path.stem[-12:]):
+        raise BadState(f"{path}: {problem}")
+    return state
+
+
+def write_state(path, state):
+    if problem := problem_with(state, path.stem[-12:]):
+        raise BadState(f"refusing to write {path}: {problem}")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    try:
+        # Closed before the replace: native Windows cannot rename an open file.
+        with open(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({key: state[key] for key in KEYS}, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        retry_sharing(lambda: os.replace(tmp, path))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def state_path(text):
+    """The record a --state argument names; never a file outside the run directory."""
+    path = Path(text).resolve()
+    if path.parent != runs_dir() or not re.fullmatch(
+            rf"{REPO_RE.pattern}-{HOST_TAG_RE.pattern}-[0-9a-f]{{12}}\.json", path.name):
+        raise BadState(f"{text} is not a run record under {runs_dir()}")
+    return path
+
+
+def run_records(repo, host_tag):
+    """Every record of one repo and host, as [(path, state)]. One bad file
+    fails the whole read: it may be the unfinished run."""
+    records, problems = [], []
+    prefix = f"{repo}-{host_tag}-"
+    for path in sorted(runs_dir().glob(f"{prefix}*.json")):
+        if not re.fullmatch(r"[0-9a-f]{12}", path.stem[len(prefix):]):
+            problems.append(f"{path}: the name does not end in a 12-character commit id")
+            continue
+        try:
+            records.append((path, read_state(path)))
+        except BadState as exc:
+            problems.append(str(exc))
+    if problems:
+        fail_closed(problems)
+    return records
+
+
+def fail_closed(problems):
+    raise BadState("\n  ".join([
+        "cannot select a run; inspect each file below, then move it out of runs/:", *problems]))
+
+
+def require(regex, value, what):
+    if not regex.fullmatch(value):
+        raise BadState(f"{what} {value!r} is malformed")
+
+
+# --- commands ---------------------------------------------------------------
+
+
+def report_start(result, path, state):
+    print(f"result={result}")
+    print(f"master={state['master']}")
+    print(f"state={path.as_posix()}")
+    return 0
+
+
+def select_run(args, now):
+    """(expired, live) for start: the unfinished runs at another commit that
+    went 72 hours without an update, and the one unfinished run, or None."""
+    expired, live, future = [], [], []
+    for path, state in run_records(args.repo, args.host_tag):
+        if state["phase"] in FINISHED:
+            continue
+        try:
+            age = age_of(path, state, now)
+        except BadState as exc:
+            future.append(str(exc))
+            continue
+        stale = state["master"] != args.master and age > ABANDON_AFTER
+        (expired if stale else live).append((path, state))
+    if future:
+        fail_closed(future)
+    if len(live) > 1:
+        fail_closed([f"{path}: unfinished, owner {state['owner']}" for path, state in live])
+    return expired, live[0] if live else None
+
+
+def abandon(expired, now):
+    for path, state in expired:
+        write_state(path, {**state, "phase": "abandoned", "updated_at": now.isoformat()})
+        print(f"fleet-catchup-state: abandoned {path}, last updated {state['updated_at']}",
+              file=sys.stderr)
+
+
+def cmd_start(args):
+    require(REPO_RE, args.repo, "--repo")
+    require(HOST_TAG_RE, args.host_tag, "--host-tag")
+    require(OID_RE, args.master, "--master")
+    require(OWNER_RE, args.owner, "--owner")
+    if not all(map(is_item, args.item)) or len(set(args.item)) != len(args.item):
+        raise BadState("--item takes distinct <target> or parity:<target> names")
+    with run_lock():
+        now = now_from(args)
+        expired, live = select_run(args, now)
+        if live:
+            path, state = live
+            mine = state["owner"] == args.owner
+            if not mine and age_of(path, state, now) < LEASE:
+                raise Refused(f"{state['owner']} is running {path}, "
+                              f"last updated {state['updated_at']}")
+            abandon(expired, now)
+            state.update(owner=args.owner, updated_at=now.isoformat())
+            write_state(path, state)
+            return report_start("resumed" if mine else "took-over", path, state)
+
+        path = runs_dir() / f"{args.repo}-{args.host_tag}-{args.master[:12]}.json"
+        if path.is_file():
+            state = read_state(path)
+            if state["master"] != args.master:
+                raise BadState(f"{path} belongs to {state['master']}")
+            if state["phase"] == "done":
+                abandon(expired, now)
+                return report_start("done", path, state)
+        if not args.item:
+            raise BadState("no run to resume; a new run needs its work list (--item)")
+        abandon(expired, now)
+        state = {"master": args.master, "phase": "build", "owner": args.owner,
+                 "updated_at": now.isoformat(), "batches": 0, "results": {},
+                 "remaining": args.item}
+        write_state(path, state)
+        return report_start("created", path, state)
+
+
+@contextlib.contextmanager
+def owned_run(args):
+    """Yield the caller's unfinished run to change; store it when the block succeeds."""
+    path = state_path(args.state)
+    with run_lock():
+        state = read_state(path)
+        if state["owner"] != args.owner:
+            raise Refused(f"{path} is owned by {state['owner']}, not {args.owner}")
+        if state["phase"] in FINISHED:
+            raise Refused(f"{path} is already {state['phase']}")
+        now = now_from(args)
+        age_of(path, state, now)
+        yield state
+        state["updated_at"] = now.isoformat()
+        write_state(path, state)
+
+
+def cmd_record(args):
+    require(TARGET_RE, args.target, "target")
+    if args.result not in RESULTS[args.leg]:
+        raise BadState(f"{args.leg} takes {', '.join(RESULTS[args.leg])}, not {args.result!r}")
+    run_item, parity_item = args.target, PARITY + args.target
+    with owned_run(args) as state:
+        legs = state["results"].setdefault(args.target, {})
+        if args.leg == "build":
+            # The failure already took the target's work off the list, so a
+            # later ok would leave it unrun in a run that reads as complete.
+            if legs.get("build") == "failed" and args.result == "ok":
+                raise Refused(f"{args.target} already failed to build in this run")
+            finished = (run_item, parity_item) if args.result == "failed" else ()
+        else:
+            item = run_item if args.leg == "run" else parity_item
+            if item not in state["remaining"]:
+                raise Refused(f"{item} is not in the run's remaining work")
+            finished = (item,)
+        legs[args.leg] = args.result
+        state["remaining"] = [item for item in state["remaining"] if item not in finished]
+    print(f"remaining={len(state['remaining'])}")
+    return 0
+
+
+def cmd_batch_end(args):
+    with owned_run(args) as state:
+        state["batches"] += 1
+        state["phase"] = "run" if state["remaining"] else "sweep"
+    print(f"remaining={len(state['remaining'])}")
+    print(f"batches={state['batches']}")
+    print(f"phase={state['phase']}")
+    return 0
+
+
+def cmd_done(args):
+    with owned_run(args) as state:
+        if state["remaining"]:
+            raise Refused(f"{len(state['remaining'])} item(s) remain: "
+                          f"{' '.join(state['remaining'])}")
+        state["phase"] = "done"
+    print("phase=done")
+    return 0
+
+
+def cmd_show(args):
+    listing = args.repo is not None or args.host_tag is not None
+    if listing == (args.state is not None) or (args.repo is None) != (args.host_tag is None):
+        raise BadState("show takes --state, or --repo with --host-tag")
+    if args.state is not None:
+        print(json.dumps(read_state(state_path(args.state)), indent=2))
+        return 0
+    require(REPO_RE, args.repo, "--repo")
+    require(HOST_TAG_RE, args.host_tag, "--host-tag")
+    for path, state in run_records(args.repo, args.host_tag):
+        if state["phase"] not in FINISHED:
+            print(f"phase={state['phase']} remaining={len(state['remaining'])} "
+                  f"updated_at={state['updated_at']} master={state['master']} "
+                  f"owner={state['owner']} state={path.as_posix()}")
+    return 0
+
+
+def cmd_covered(args):
+    require(OID_RE, args.merge_commit, "merge commit")
+    master = read_state(state_path(args.state))["master"]
+    try:
+        git = subprocess.run(["git", "-C", args.repo_dir, "merge-base", "--is-ancestor",
+                              args.merge_commit, master], capture_output=True, text=True)
+    except OSError as exc:
+        raise BadState(f"cannot run git: {exc}") from exc
+    if git.returncode not in (0, 1):
+        raise BadState(f"git merge-base failed: {git.stderr.strip()}")
+    return git.returncode
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="fleet-catchup-state", allow_abbrev=False)
+    verbs = parser.add_subparsers(dest="verb", required=True)
+
+    def verb(name, handler, *, writes=False):
+        sub = verbs.add_parser(name, allow_abbrev=False)
+        sub.set_defaults(handler=handler)
+        if writes:
+            sub.add_argument("--owner", required=True)
+            sub.add_argument("--now")
+        return sub
+
+    start = verb("start", cmd_start, writes=True)
+    for option in ("--repo", "--host-tag", "--master"):
+        start.add_argument(option, required=True)
+    start.add_argument("--item", action="append", default=[])
+    record = verb("record", cmd_record, writes=True)
+    record.add_argument("target")
+    record.add_argument("leg", choices=RESULTS)
+    record.add_argument("result")
+    batch_end = verb("batch-end", cmd_batch_end, writes=True)
+    done = verb("done", cmd_done, writes=True)
+    show = verb("show", cmd_show)
+    show.add_argument("--state")
+    show.add_argument("--repo")
+    show.add_argument("--host-tag")
+    covered = verb("covered", cmd_covered)
+    covered.add_argument("--repo-dir", default=".")
+    covered.add_argument("merge_commit")
+    for sub in (record, batch_end, done, covered):
+        sub.add_argument("--state", required=True)
+    return parser
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    # Bash callers read these lines; native Windows would end them in CRLF.
+    sys.stdout.reconfigure(newline="\n")
+    args = build_parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except Refused as exc:
+        print(f"fleet-catchup-state: refused: {exc}", file=sys.stderr)
+        return 1
+    except (BadState, OSError) as exc:
+        print(f"fleet-catchup-state: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
