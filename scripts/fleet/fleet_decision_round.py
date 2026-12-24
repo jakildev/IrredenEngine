@@ -138,7 +138,7 @@ def read_conf(conf_path):
         return {}
 
 
-def _survey(listings, state_path, survey_path=None):
+def _survey(listings, state_path, now, survey_path=None):
     if survey_path:
         report = read_json(survey_path, {})
         if not report:
@@ -146,7 +146,7 @@ def _survey(listings, state_path, survey_path=None):
         return report
     with tempfile.TemporaryDirectory(prefix="fleet-decision-round-") as tmp:
         args = [str(Path(__file__).with_name("fleet-survey")), "--state", str(state_path),
-                "--json", "--require-fresh"]
+                "--json", "--require-fresh", "--now", iso_time(now)]
         for key, rows in listings.items():
             for noun in ("issues", "prs"):
                 path = Path(tmp) / f"{key}-{noun}.json"
@@ -432,7 +432,7 @@ def check(args):
             if not repos:
                 raise ReadFailure("scout cache names no fleet repository")
             listings = fetch_listings(repos)
-        survey = _survey(listings, state_path, args.survey)
+        survey = _survey(listings, state_path, now, args.survey)
         event_fixtures = {}
         for pair in args.events or []:
             key, sep, path = pair.partition("=")

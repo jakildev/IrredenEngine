@@ -572,6 +572,7 @@ def main(argv=None):
     parser.add_argument("--allow-stale", action="store_true",
                         help="survey a scout cache older than the staleness bound anyway")
     parser.add_argument("--require-fresh", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--now", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     fleet_home = Path(os.environ.get("FLEET_HOME", Path.home() / ".fleet"))
@@ -580,9 +581,11 @@ def main(argv=None):
         print("fleet-survey: scout cache missing — run fleet-up", file=sys.stderr)
         return 2
     state = json.loads(state_path.read_text(encoding="utf-8"))
+    now = (datetime.fromisoformat(args.now.replace("Z", "+00:00"))
+           if args.now else datetime.now(timezone.utc))
     hermetic = bool(args.issues)
     if (not hermetic or args.require_fresh) and not args.allow_stale and (
-            cache_age_seconds(state, datetime.now(timezone.utc)) > STALE_CACHE_S):
+            cache_age_seconds(state, now) > STALE_CACHE_S):
         print("fleet-survey: scout cache stale or missing — run fleet-up", file=sys.stderr)
         return 2
     issues = load_pairs(args.issues)
@@ -610,7 +613,7 @@ def main(argv=None):
     report = survey(state, issues, prs, args.host or fleet_task_class._current_host(),
                     args.usage_dir or fleet_home / "state" / "usage", log_path,
                     args.alerts_dir or os.environ.get("FLEET_ALERTS_DIR") or fleet_home / "alerts",
-                    runtime_env=runtime_env)
+                    now=now, runtime_env=runtime_env)
     print(json.dumps(report, indent=2) if args.json else render(report))
     return 0
 
