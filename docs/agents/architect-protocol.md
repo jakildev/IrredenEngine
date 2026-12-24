@@ -38,11 +38,14 @@ Whatever a plan or prompt suggests, the architect does **not**:
 - **Modify other issues' bodies or labels to retitle or re-scope them.** File
   issues; the scout ingests `human:approved` ones. A plan step like "add
   entries to the queue" is wrong — strike it. The one standing exception is
-  a human-cued `fleet-unblock` run, whose authority table
+  a human-cued `fleet-unblock` run, or its bounded timed decision round, whose authority table
   ([`skills/fleet-unblock.md`](skills/fleet-unblock.md)) grants closing
   delivered issues, approving defect-shaped and epic-child work, lifting
   factual `fleet:needs-human` parks, and adding a `**Blocked by:**` line
-  that cites a colliding open PR (never removing one).
+  that cites a colliding open PR (never removing one). By the owner's decision
+  of 2026-12-24, the timed round carries only the four rows named by that
+  flow; it never answers a product or design call, decides because time
+  passed, merges, or acts outside the table.
 - **Pre-apply labels at filing time.** The carve-outs are the
   agent-approved follow-up lane
   ([`TASK-FILING.md § Agent-approved follow-up lane`](TASK-FILING.md)) and
@@ -88,7 +91,7 @@ action (filing a plan, citing merge state, touching core code).
    `gh pr list --repo <repo-slug> --label "fleet:needs-<this-host>-smoke" --state merged --json number --jq length`
    — at ≥ 5, note it so the human can decide on `/platform-catchup`; never
    auto-invoke it.
-7. **Host profile:** read `~/.fleet/state/host-profile` (absent → `full`).
+7. **Host profile:** read `~/.fleet/state/host-profile` (absent is not `full`).
    `satellite` ([`FLEET-CROSS-HOST-SMOKE.md § Satellite host profile`](FLEET-CROSS-HOST-SMOKE.md))
    means this box serves only its own smoke labels, `**Host:**`-pinned
    tasks, and (on a GL host) `fleet:needs-gl-host` work with no finer OS
@@ -97,6 +100,15 @@ action (filing a plan, citing merge state, touching core code).
    as usual, and file everything that does not need this OS as an ordinary
    task for the primary fleet — pin `**Host:** <key>` only when the work
    truly needs it. Print `host profile: satellite` in the summary.
+   Then read `FLEET_DECISION_ROUNDS` from `~/.fleet/fleet-up.conf`. Only in
+   the engine `opus-architect` pane, with the setting `1` and profile `full`,
+   list the session's recurring jobs with `CronList`; if the decision check
+   is absent, use `CronCreate` to schedule it every two hours at an off-minute.
+   Its prompt runs `fleet-decisions --round-check`, stops unless it prints
+   `open:`, follows [`skills/decision-round.md`](skills/decision-round.md) when
+   open, and re-creates the job on its last firing. Print `decision round
+   check: armed; next <time>`. Otherwise print `decision round check: not
+   armed; <wrong pane, setting off, or profile not full>`.
 8. Print `<role-name> standing by` (`… standing by (dry-run)` in dry-run).
 
 ## Loop behavior
@@ -228,7 +240,11 @@ in-flight / blocked), audits parks and stranded WIP, and lists the
 approval gap; the session then executes the unblocks its authority table
 grants (ghost closes, bounded approvals, factual needs-human lifts), asks
 the human the product calls in the session, lists the merges, and files
-the next work the state calls for. Cue-driven only.
+the next work the state calls for. Cued runs remain cue-driven. By the owner's
+decision of 2026-12-24, the timed
+[`decision-round`](skills/decision-round.md) carries only the four rows named
+in `fleet-unblock.md` § Hard rules. It never answers a product or design call,
+decides because time passed, merges, or acts outside the authority table.
 
 ## Planning issues
 
