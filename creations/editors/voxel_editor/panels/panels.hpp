@@ -3,13 +3,74 @@
 
 #include "../editor_operations.hpp"
 #include "../editor_state.hpp"
+#include "../primitive_shapes.hpp"
+
+#include <irreden/ir_platform.hpp>
+#include <irreden/ir_engine.hpp>
+#include <irreden/render/text_metrics.hpp>
+#include <irreden/render/widget_text_layout.hpp>
 
 #include <cstddef>
+#include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace IRVoxelEditor {
+
+inline constexpr IRMath::ivec2 kHelpPanelPos{484, 112};
+inline constexpr int kHelpPanelWidth = 506;
+inline constexpr int kHelpTextInsetX = 8;
+inline constexpr int kHelpTextSizePx = 16;
+inline constexpr std::array kWorkspaceGuides{
+    IRPlatform::kIsMacOS ? "Swipe: orbit / pinch: zoom. Option+drag: pivot; +Shift: roll. "
+                           "Space+drag: pan. Cmd+0: reset. Backtick: keys."
+                         : "Right drag to orbit. Scroll to zoom. Space + drag to pan.\n"
+                           "Home resets the view. Hold Alt for shortcuts. F1 opens help.",
+    "Select a part to set its parent or LOD range.\nPreview array copies before applying them.",
+    "Choose a shape or recipe and adjust its settings.\nApply it to the selected part.",
+    "Scrub frames or pose joints.\nUse Preview to play motion without editing.",
+    "All tools are visible.\nChoose a workspace above to focus on one task."
+};
+inline constexpr const char *kShortcutBadgeHelp =
+    IRPlatform::kIsMacOS ? "Release Option to use a key. Unlabeled controls have no shortcut yet."
+                         : "Release Alt, then press the key shown above a control.";
+inline constexpr std::array kWorkspaceLabels{
+    "Sculpt", "Assemble", "Generate", "Animate", "All tools"
+};
+inline constexpr std::string_view kSelectedWorkspaceMark = ">";
+inline constexpr IRMath::ivec2 kWorkspaceTabsPos{4, 31};
+inline constexpr IRMath::ivec2 kResetViewButtonPos{964, 58};
+inline constexpr int kToolbarGap = 4;
+inline constexpr const char *kResetViewLabel = "Reset view";
+inline constexpr const char *kResetLayoutLabel = "Reset layout";
+
+IRPrefab::Text::TextSpec helpTextSpec();
+int helpTextLines(const IRPrefab::Text::TextSpec &text);
+IRMath::ivec2 helpPanelSize(int titleBar, int lines, const IRPrefab::Text::TextSpec &text);
+void fitToolbar(const IRPrefab::WidgetText::ThemeText &themeText);
+
+IRPrefab::Prefab::PrefabShapeDescription selectedShapeDescription();
+bool spawnEditorShape(
+    PrimitiveShape shape, IRMath::ivec3 size, std::optional<IRMath::vec3> placement = std::nullopt
+);
+void recomputeJointBindPose();
+bool isRigJoint(IREntity::EntityId entity);
+bool hasRigForCompositeConversion();
+void disableJointAuthoringForLocalEdit();
+void seedDemoSkeleton();
+
+IRSystem::SystemId createScrubberSystem(EditorState &editor);
+IRSystem::SystemId createAnimationPlaybackSystem(EditorState &editor);
+IRSystem::SystemId createLodPanelSyncSystem(EditorState &editor);
+IRSystem::SystemId createPartSizePanelSyncSystem(EditorState &editor);
+IRSystem::SystemId createLayerSyncSystem(EditorState &editor);
+IRSystem::SystemId createBakeSystem(EditorState &editor);
+IRSystem::SystemId createArraySystem(EditorState &editor);
+IRSystem::SystemId createPartTransformHistorySystem(EditorState &editor);
+IRSystem::SystemId createJointBindSyncSystem(EditorState &editor, IRSystem::SystemId gizmoDragId);
+IRSystem::SystemId createJointTreeSyncSystem(EditorState &editor);
 
 // Destroys the live widgets of a prev/next pager and nulls their ids.
 void destroyWidgetPager(

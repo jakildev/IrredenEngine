@@ -50,6 +50,16 @@ void applyEditRaw(
     std::uint8_t boneId,
     bool paintOnly = false
 );
+void applyEdit(
+    IREntity::EntityId voxelSetEntity,
+    IRComponents::C_VoxelSetNew &set,
+    IRMath::ivec3 localIdx,
+    std::size_t flat,
+    bool place,
+    IRMath::Color placeColor,
+    std::uint8_t boneId = 0,
+    bool paintOnly = false
+);
 
 // How a binding change reaches the RECIPES sliders. IF_SHOWN writes them only
 // while they already describe the bound recipe; REPOINT first points the list
@@ -105,6 +115,7 @@ void toggleLocalPartEdit();
 void closeLocalPartEdit();
 void finishPartEdits();
 bool cancelPartEdits();
+void updatePartTransformHistory();
 void addEditorVoxelPart();
 void addEditorShapePart();
 void removeSelectedPart();
