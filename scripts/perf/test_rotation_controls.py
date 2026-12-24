@@ -3,11 +3,13 @@
 import math
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from repeat_profile import frame_yaw
-from rotation_controls import cases
+from rotation_controls import cases, parity_areas, projected_lattice_area, summarize_parity
 
 
 class ZoomControlsTest(unittest.TestCase):
@@ -60,6 +62,92 @@ class MotionControlsTest(unittest.TestCase):
                         self.assertEqual(value("--base-subdivisions"), str(base))
                         self.assertIn("--pivot-origin", args)
                         self.assertNotIn("--capture-frame", args)
+
+
+class ParityControlsTest(unittest.TestCase):
+    def test_parity_matrix_matches_projected_extent(self):
+        selected = cases("parity")
+        expected = {}
+        for wave in (0, 5):
+            for pose, edge, yaw in (
+                ("cardinal", 64, "0"),
+                ("diagonal", 64, "0.785398163"),
+                ("diagonal", 71, "0.785398163"),
+            ):
+                expected[f"parity-wave{wave}-{pose}-grid{edge}"] = [
+                    "--config-preset", "configs/perf/million.lua",
+                    "--grid-size", str(edge), "--zoom", "1",
+                    "--subdivision-mode", "full", "--base-subdivisions", "4",
+                    "--wave-amplitude", str(wave), "--pivot-origin", "--no-overlay",
+                    "--yaw", yaw,
+                ]
+        self.assertEqual(selected, expected)
+        areas = parity_areas(selected)
+        self.assertAlmostEqual(projected_lattice_area(64, 0), 6 * 64 ** 2)
+        self.assertAlmostEqual(
+            projected_lattice_area(64, math.pi / 4), (2 + 2 * math.sqrt(2)) * 64 ** 2
+        )
+        mismatches = {
+            edge: abs(projected_lattice_area(edge, math.pi / 4) / projected_lattice_area(64, 0) - 1)
+            for edge in range(64, 81)
+        }
+        self.assertEqual(min(mismatches, key=mismatches.get), 71)
+        for wave in (0, 5):
+            for pose in ("cardinal-grid64", "diagonal-grid64", "diagonal-grid71"):
+                name = f"parity-wave{wave}-{pose}"
+                arguments = selected[name]
+                self.assertIn("--pivot-origin", arguments)
+                self.assertIn("--no-overlay", arguments)
+                self.assertGreater(areas[name], 0)
+                edge = int(arguments[arguments.index("--grid-size") + 1])
+                zoom = float(arguments[arguments.index("--zoom") + 1])
+                yaw = float(arguments[arguments.index("--yaw") + 1])
+                cosine, sine = math.cos(yaw), math.sin(yaw)
+                projected = []
+                for x in (0, edge):
+                    for y in (0, edge):
+                        for z in (0, edge):
+                            view_x = cosine * x + sine * y
+                            view_y = -sine * x + cosine * y
+                            projected.append((-view_x + view_y, -view_x - view_y + 2 * z))
+                width = max(point[0] for point in projected) - min(point[0] for point in projected)
+                height = max(point[1] for point in projected) - min(point[1] for point in projected)
+                self.assertLess(width, 1280 / (2 * zoom))
+                self.assertLess(height, 720 / zoom)
+            self.assertLess(
+                abs(areas[f"parity-wave{wave}-diagonal-grid71"]
+                    / areas[f"parity-wave{wave}-cardinal-grid64"] - 1),
+                0.02,
+            )
+
+    def test_parity_summary_reports_raw_and_area_normalised_ratios(self):
+        selected = cases("parity")
+        areas = parity_areas(selected)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            (output / "summary.md").write_text("base summary\n")
+            for name in selected:
+                path = output / name / "round-1"
+                path.mkdir(parents=True)
+                (path / "run-1.txt").write_text(name)
+            import rotation_controls
+            original = rotation_controls.parse_report
+            try:
+                rotation_controls.parse_report = lambda path, name: SimpleNamespace(
+                    frame=SimpleNamespace(avg=10 if "cardinal" in name else 12)
+                )
+                summarize_parity(output, areas)
+            finally:
+                rotation_controls.parse_report = original
+            summary = (output / "summary.md").read_text()
+        self.assertIn("Projected area", summary)
+        self.assertIn("Raw 45°/0°", summary)
+        self.assertIn("Area-normalised 45°/0°", summary)
+        self.assertIn("1.200x", summary)
+        self.assertIn("1.491x", summary)
+        self.assertIn("1.212x", summary)
+        self.assertIn("19777.238", summary)
+        self.assertIn("24340.101", summary)
 
 
 if __name__ == "__main__":
