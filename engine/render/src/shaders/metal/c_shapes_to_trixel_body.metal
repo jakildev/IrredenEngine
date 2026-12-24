@@ -221,7 +221,7 @@ inline int boxDepthIntersectYaw(
 inline int sphereDepthIntersect(int2 isoRel, float radius, bool hollow) {
     const float R = radius + 0.5;
     const float3 p0 = isoToLocal3D(isoRel, 0.0);
-    const float tClosest = -(p0.x + p0.y + p0.z);
+    const float tClosest = -pos3DtoDistance(p0);
     const float3 pClosest = isoToLocal3D(isoRel, tClosest);
     const float perpDistSq = dot(pClosest, pClosest);
 
@@ -709,7 +709,7 @@ inline int snapLatticeWalk(
         // yaws, so the rotated point is still a lattice voxel.
         const int3 voxelLocal = rotateCardinalZInvI(voxelPos, cardinalIndex);
         if (evaluateSDF(float3(voxelLocal), shapeType, paramsScaled) <= 0.5) {
-            return voxelPos.x + voxelPos.y + voxelPos.z;
+            return pos3DtoDistance(voxelPos);
         }
     }
     return kInvalidDepth;
@@ -748,7 +748,7 @@ inline int snapLatticeWalkYawed(
         const float3 voxelLocal = float3(yawC * v.x - yawS * v.y, yawS * v.x + yawC * v.y, v.z);
         const float sdf = evaluateSDF(voxelLocal, shapeType, paramsScaled);
         if (sdf <= 0.5 && (!hollow || sdf >= -0.5 - kSdfBiasEpsilon)) {
-            return voxelPos.x + voxelPos.y + voxelPos.z;
+            return pos3DtoDistance(voxelPos);
         }
     }
     return kInvalidDepth;
@@ -953,7 +953,7 @@ kernel void IR_SHAPE_KERNEL_NAME(
         extentScaled.x + extentScaled.y + 2 * extentScaled.z
     );
 
-    const float dExtent = float(extentScaled.x + extentScaled.y + extentScaled.z);
+    const float dExtent = float(pos3DtoDistance(extentScaled));
 
     const int2 pixelCoord = isoOrigin + int2(localId.xy);
 
@@ -1045,7 +1045,7 @@ kernel void IR_SHAPE_KERNEL_NAME(
         baseDepth = roundHalfUp(spatialViewEnabled(frameData.cameraViewRotation) ? spatialViewDepth(worldSurface, frameData.cameraViewRotation)
             : yawedIsoDistance(worldSurface, frameData.visualYaw));
     } else {
-        const int originDistance = originScaled.x + originScaled.y + originScaled.z;
+        const int originDistance = pos3DtoDistance(originScaled);
         baseDepth = cardinalShapeStoredDepth(
             surfaceD + originDistance,
             smoothMode && !smoothYaw,
@@ -1066,7 +1066,7 @@ kernel void IR_SHAPE_KERNEL_NAME(
         // (boundingHalfView) so the hue range matches the rotated
         // shape's actual iso-depth extent at any yaw.  Identical to
         // the unrotated boundingHalf sum at yaw=0.
-        const float dColor = boundingHalfView.x + boundingHalfView.y + boundingHalfView.z;
+        const float dColor = pos3DtoDistance(boundingHalfView);
         const float denomC = max((4.0 / 3.0) * dColor, 1.0);
         const float t = clamp((float(surfaceD) + dColor) / denomC, 0.0, 1.0);
         baseColor.rgb = hsvToRgb(float3(0.66 * t, 1.0, 1.0));

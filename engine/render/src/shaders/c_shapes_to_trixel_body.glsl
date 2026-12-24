@@ -262,7 +262,7 @@ int sphereDepthIntersect(ivec2 isoRel, float radius, bool hollow) {
     vec3 p0 = isoToLocal3D(isoRel, 0.0);
     // dp/dd = (1/3, 1/3, 1/3), |dp/dd|^2 = 1/3.
     // Closest approach: t0 = -dot(p0, dp/dd) / |dp/dd|^2 = -(p0.x+p0.y+p0.z).
-    float tClosest = -(p0.x + p0.y + p0.z);
+    float tClosest = -pos3DtoDistance(p0);
     vec3 pClosest = isoToLocal3D(isoRel, tClosest);
     float perpDistSq = dot(pClosest, pClosest);
 
@@ -661,7 +661,7 @@ int snapLatticeWalk(ivec2 isoPixelRel, uint shapeType, vec4 paramsScaled,
         // yaws, so the rotated point is still a lattice voxel.
         ivec3 voxelLocal = rotateCardinalZInvI(voxelPos, cardinalIndex);
         if (evaluateSDF(vec3(voxelLocal), shapeType, paramsScaled) <= 0.5) {
-            return voxelPos.x + voxelPos.y + voxelPos.z;
+            return pos3DtoDistance(voxelPos);
         }
     }
     return kInvalidDepth;
@@ -688,7 +688,7 @@ int snapLatticeWalkYawed(ivec2 isoPixelRel, uint shapeType, vec4 paramsScaled,
         vec3 voxelLocal = vec3(yawC * v.x - yawS * v.y, yawS * v.x + yawC * v.y, v.z);
         float sdf = evaluateSDF(voxelLocal, shapeType, paramsScaled);
         if (sdf <= 0.5 && (!hollow || sdf >= -0.5 - kSdfBiasEpsilon)) {
-            return voxelPos.x + voxelPos.y + voxelPos.z;
+            return pos3DtoDistance(voxelPos);
         }
     }
     return kInvalidDepth;
@@ -873,7 +873,7 @@ void main() {
         extentScaled.x + extentScaled.y,
         extentScaled.x + extentScaled.y + 2 * extentScaled.z);
 
-    float dExtent = float(extentScaled.x + extentScaled.y + extentScaled.z);
+    float dExtent = float(pos3DtoDistance(extentScaled));
 
     ivec2 pixelCoord = isoOrigin + ivec2(gl_LocalInvocationID.xy);
 
@@ -967,7 +967,7 @@ void main() {
         baseDepth = roundHalfUp(spatialViewEnabled(cameraViewRotation) ? spatialViewDepth(worldSurface, cameraViewRotation)
             : yawedIsoDistance(worldSurface, visualYaw));
     } else {
-        int originDistance = originScaled.x + originScaled.y + originScaled.z;
+        int originDistance = pos3DtoDistance(originScaled);
         baseDepth = cardinalShapeStoredDepth(
             surfaceD + originDistance,
             smoothMode && !smoothYaw,
@@ -996,8 +996,7 @@ void main() {
         // (boundingHalfView) so the hue range matches the rotated
         // shape's actual iso-depth extent at any yaw.  Identical to
         // the unrotated boundingHalf sum at yaw=0.
-        float dColor = boundingHalfView.x + boundingHalfView.y +
-                       boundingHalfView.z;
+        float dColor = pos3DtoDistance(boundingHalfView);
         float denomC = max((4.0 / 3.0) * dColor, 1.0);
         float t = clamp(
             (float(surfaceD) + dColor) / denomC, 0.0, 1.0);
