@@ -55,7 +55,8 @@ Face boxFace(Basis frame,float edge,int axis,vec3 center){
 }
 std::vector<uint> storage(kSourceFaceBufferWords,0xccccccccu);
 void reset(){
-    sunDepthBuf={storage.data(),kSourceFaceBufferWords};
+    sunDepthBuf={storage.data()};
+    sunRecordBufferWords=kSourceFaceBufferWords;
     sunDepthBuf[kSourceFaceHeaderOffset]=sunDepthBuf[kSourceFaceSpillCounterOffset]=0;
     atomicAdds=atomicMaxes=atomicExchanges=0;
     for(uint tile=0;tile<kSourceFaceTileCount;++tile){

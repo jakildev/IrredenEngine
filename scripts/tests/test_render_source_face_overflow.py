@@ -114,9 +114,11 @@ struct BoundBuffer {
         if(i==spillCounterOffset)++spillCounterReads;
         return words[i];
     }
-    int length() const{return int(words.size());}
 };
 BoundBuffer sunDepthBuf;
+// FrameDataSun's record-pool word count, the GLSL twin's only source for the
+// capacity. A fixture publishes the count of the layout it allocates.
+uint sunRecordBufferWords=0;
 // This fixture contains finite faces only; analytic shapes have separate ray controls.
 float sourceShapeRaySeparation(vec2,float,uint,vec3,vec3,vec3){std::abort();}
 
@@ -129,6 +131,7 @@ bool secondDepthLayer=false;
 uint tileBase(uint cascade){return kSourceFaceTileOffset+cascade*128*128*65;}
 void reset(uint count,uint tileCount,uint cascade=0) {
     sunDepthBuf.words.assign(kSourceFaceBufferWords,0xffffffffu);
+    sunRecordBufferWords=kSourceFaceBufferWords;
     sunDepthBuf.recordOffset=kSourceFaceRecordOffset;
     sunDepthBuf.recordEnd=kSourceFaceSpillCounterOffset;
     sunDepthBuf.readCount=0;

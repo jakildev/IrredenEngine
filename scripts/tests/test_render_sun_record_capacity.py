@@ -2,13 +2,19 @@
 record capacities through the serial CPU adapters.
 
 The record pool is sized by a capacity the allocator writes beside the header
-(Metal) or that the bound length implies (GLSL). These controls allocate the
-emulated buffer at a small pool, at one grown step above the default and at a
-pool whose hierarchy needs three cooperative passes, then exhaust each by one
-record and check the retained prefix, the lost-record bit, the hierarchy over
-the retained records and the receiver's answers. They prove the shader
-arithmetic for the layout; GPU resize lifetime and readback completion are
-native controls (`MetalGpuComputeDispatchTest.SunRecordDemand*`).
+(Metal) or that the word count published in FrameDataSun implies (GLSL). These
+controls allocate the emulated buffer at a small pool, at one grown step above
+the default and at a pool whose hierarchy needs three cooperative passes, then
+exhaust each by one record and check the retained prefix, the lost-record bit,
+the hierarchy over the retained records and the receiver's answers. They prove
+the shader arithmetic for the layout; GPU resize lifetime and readback
+completion are native controls (`MetalGpuComputeDispatchTest.SunRecordDemand*`,
+`SunRecordPoolPublicationTest.*`).
+
+The pool grows, the word count is published and the clear runs through the
+bake system's own frame opening, compiled from its source: an opening that
+publishes before it grows, or publishes a count the pool does not have, fails
+the same controls.
 
 A second program executes the pigeonhole witness against deterministic
 retention priorities: more sole blockers than records, every one checked
@@ -16,13 +22,17 @@ against the ray oracle, and a set of retention orders that must each leave a
 blocked receiver lit while a sufficient pool shadows them all.
 """
 
+import re
 import unittest
 
 import test_render_source_face_overflow as receiver
 import test_render_sun_hierarchy as hierarchy
+from shader_contract_helpers import extract_function
 
 CAPACITIES = (1024, 131072, 262144)
 PRIORITY_RECORDS = 1024
+BAKE_SYSTEM = (receiver.SHADERS.parents[3]
+               / "engine/prefabs/irreden/render/systems/system_bake_sun_shadow_map.hpp")
 
 PRODUCER_STUBS = r"""
 vec2 clamp(vec2 a,vec2 lo,vec2 hi){
@@ -50,18 +60,56 @@ uint liveCapacity(){return READ_CAPACITY;}
 uint bufferWordsFor(uint capacity){
     return kSourceFaceRecordOffset+kSourceFaceTailFixedWords+kSourceFaceWordsPerRecord*capacity;
 }
-// Undefined storage after a resize: every word the shaders read must come from the clear.
-void allocate(uint capacity){
-    sunDepthBuf.words.assign(bufferWordsFor(capacity),0xdeadbeefu);
-    sunDepthBuf.words[kSourceFaceCapacityOffset]=capacity;
+struct RecordLayout {
+    uint capacity_=kSourceFaceCapacity;
+    uint bufferWords()const{return bufferWordsFor(capacity_);}
+};
+struct SunFrameBlock {int shadowsEnabled_=1;uint sunRecordBufferWords_=0;};
+// Binding 29: the block the GLSL twin reads its word count from.
+struct SunFrameBuffer {
+    void subData(std::size_t offset,std::size_t size,const void* data){
+        SunFrameBlock block;
+        require(offset==0 && size==sizeof(block),"the frame uploads whole");
+        std::memcpy(&block,data,size);
+        sunRecordBufferWords=block.sunRecordBufferWords_;
+    }
+};
+// The bake system's frame opening over the emulated pool. Its growth replaces
+// the storage and its clear runs the clear kernel; the opening itself is the
+// production source.
+struct BakeFrame {
+    RecordLayout recordLayout_;
+    SunFrameBlock frameData_;
+    SunFrameBuffer frameBuffer;
+    SunFrameBuffer* sunShadowFrameDataBuf_=&frameBuffer;
+    uint demandedCapacity=0;
+    // Undefined storage after a resize: every word the shaders read must come from the clear.
+    void applyRecordDemand(){
+        if(demandedCapacity==0)return;
+        recordLayout_.capacity_=demandedCapacity;
+        demandedCapacity=0;
+        sunDepthBuf.words.assign(recordLayout_.bufferWords(),0xdeadbeefu);
+        sunDepthBuf.words[kSourceFaceCapacityOffset]=recordLayout_.capacity_;
+    }
+    void clearDepthMap(){
+        for(uint id=0;id<kSourceFaceFallbackOffset;++id)clearInvocation(id);
+    }
+FRAME_OPENING
+};
+BakeFrame bakeFrame;
+// The next frame opening replaces the pool at @p capacity, as a completed
+// demand sample does.
+void demandPool(uint capacity){
+    bakeFrame.demandedCapacity=capacity;
     sunDepthBuf.recordOffset=kSourceFaceRecordOffset;
     sunDepthBuf.recordEnd=sourceFaceSpillCounterIndex(capacity);
     sunDepthBuf.spillCounterOffset=sourceFaceSpillCounterIndex(capacity);
-    sunDepthBuf.readCount=0;
     faces.clear();
 }
-void clearAll(uint capacity){
-    for(uint id=0;id<kSourceFaceFallbackOffset;++id)clearInvocation(id);
+void openFrame(uint capacity){
+    bakeFrame.openRecordPoolFrame();
+    require(sunDepthBuf.words.size()==bufferWordsFor(capacity),
+            "the frame opens on the demanded pool");
     require(sunDepthBuf.words[kSourceFaceCapacityOffset]==capacity,
             "clear preserves the capacity word");
     require(liveCapacity()==capacity,"shaders read the allocated capacity");
@@ -145,8 +193,8 @@ int main(){
     // Interior of cascade-0 tile 516 and cascade-1 tile 16514, clear of tile edges.
     const Face lostFace{{35.5f,35.5f,2},{1,0,0},{0,1,0}};
     uint checks=0;
-    allocate(1024u);
-    clearAll(1024u);
+    demandPool(1024u);
+    openFrame(1024u);
     const Face assignedFirst=spread(0u),assignedSecond=spread(1u);
     indexFaceAssigned(assignedSecond,1u);
     indexFaceAssigned(assignedFirst,0u);
@@ -156,8 +204,8 @@ int main(){
             "assigned record IDs ignore invocation order");
     for(uint capacity:{CAPACITY_LIST}){
         for(uint receiverCase=0;receiverCase<2;++receiverCase){
-            allocate(capacity);
-            clearAll(capacity);
+            demandPool(capacity);
+            openFrame(capacity);
             // 257 coincident faces make tile 0 incomplete without losing records.
             for(uint i=0;i<257;++i)indexFace(receiverCase==0?hit:miss);
             require(!sourceFaceQueryComplete(sunDepthBuf.words[sourceFaceTileBase(0)]),
@@ -207,7 +255,7 @@ int main(){
             require(sample({2.9f,3.5f},10,0,true,{0,0,1},64)==(receiverCase==1?1.0f:0.0f),
                     "a tile that lost records answers from the sampled layers");
             // Clear and reuse at the same capacity: stale records are unreachable.
-            clearAll(capacity);
+            openFrame(capacity);
             faces.clear();
             require(sample({2.9f,3.5f},10,0,true,{0,0,1},64)==0,"cleared pool casts nothing");
             ++checks;
@@ -265,8 +313,8 @@ int main(){
     };
     // Returns the receivers that read lit; every one of them is blocked.
     auto litReceivers=[&](uint pool,const std::vector<uint>& order){
-        allocate(pool);
-        clearAll(pool);
+        demandPool(pool);
+        openFrame(pool);
         for(uint id:order)indexFace(producers[id]);
         seedSampledLayers();
         if(sunDepthBuf.words[sourceFaceHierarchyNeededIndex(pool)]!=0)buildAll(pool);
@@ -333,14 +381,18 @@ def source(suffix, directory, mutation=None, pass_delta=0, main=GROWN_MAIN):
     for literal in ("0.0", "-1.0", "-3.4028234663852886e38", "3.4028234663852886e38"):
         producer = producer.replace(f"vec2({literal})", f"vec2({literal}f)")
         producer = producer.replace(f"float2({literal})", f"float2({literal}f)")
-    read_capacity = ("sourceFaceCapacity(uint(sunDepthBuf.length()))" if suffix == "glsl"
+    read_capacity = ("sourceFaceCapacity(sunRecordBufferWords)" if suffix == "glsl"
                      else "sunDepthBuf.words[kSourceFaceCapacityOffset]")
     index_call = ("indexSourceSunFace(f.corner,f.u,f.v);" if suffix == "glsl"
                   else "indexSourceSunFace(sunDepthBuf,f.corner,f.u,f.v,sunFrame);")
     assigned_call = ("indexSourceSunFaceAssigned(f.corner,f.u,f.v,id);" if suffix == "glsl"
                      else "indexSourceSunFaceAssigned(sunDepthBuf,f.corner,f.u,f.v,sunFrame,id);")
     prefix = receiver.CASES[:receiver.CASES.index("int main(){")]
+    bake_system = re.sub(r"/\*.*?\*/|//[^\n]*", "", BAKE_SYSTEM.read_text(), flags=re.S)
+    frame_opening = "\n".join(extract_function(bake_system, name) for name in (
+        "uploadSunFrameData", "openRecordPoolFrame"))
     cases = (prefix + PRODUCER_STUBS + producer + (HELPERS + main)
+             .replace("FRAME_OPENING", frame_opening)
              .replace("READ_CAPACITY", read_capacity)
              .replace("RECORDS", f"{PRIORITY_RECORDS}u")
              .replace("INDEX_CALL", index_call)
@@ -414,6 +466,20 @@ class SunRecordCapacityTest(unittest.TestCase):
                 "count_unpublished_records": ("return requested < capacity ? requested : capacity;",
                                               "return requested;"),
             }
+            if suffix == "glsl":
+                publish = "frameData_.sunRecordBufferWords_ = recordLayout_.bufferWords();"
+                mutations.update({
+                    "unpublished_word_count": (publish, ""),
+                    "default_word_count": (
+                        publish, "frameData_.sunRecordBufferWords_ = kSourceFaceBufferWords;"),
+                    "publication_before_growth": (
+                        "            applyRecordDemand();\n"
+                        "        }\n"
+                        "        uploadSunFrameData();\n",
+                        "            uploadSunFrameData();\n"
+                        "            applyRecordDemand();\n"
+                        "        }\n"),
+                })
             for name, mutation in mutations.items():
                 with self.subTest(backend=suffix, mutation=name):
                     run = harness.compile_and_run(source(suffix, directory, mutation))

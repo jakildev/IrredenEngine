@@ -14,7 +14,7 @@
 
 // Runtime tripwire mirroring the compile-time static_asserts in ir_render_types.hpp (std140 leading edge).
 TEST(FrameDataSunLayout, MatchesStd140Packing) {
-    EXPECT_EQ(sizeof(IRRender::FrameDataSun), 160u);
+    EXPECT_EQ(sizeof(IRRender::FrameDataSun), 176u);
     EXPECT_EQ(offsetof(IRRender::FrameDataSun, sunDirection_), 0u);
     EXPECT_EQ(offsetof(IRRender::FrameDataSun, sunIntensity_), 16u);
     EXPECT_EQ(offsetof(IRRender::FrameDataSun, sunAmbient_), 20u);
@@ -34,6 +34,13 @@ TEST(FrameDataSunLayout, MatchesStd140Packing) {
     EXPECT_EQ(offsetof(IRRender::FrameDataSun, sunMaxShadowThrow_), 124u);
     EXPECT_EQ(offsetof(IRRender::FrameDataSun, sunCasterViewToWorld_), 128u);
     EXPECT_EQ(offsetof(IRRender::FrameDataSun, fogCeilingEnabled_), 144u);
+    EXPECT_EQ(offsetof(IRRender::FrameDataSun, sunRecordBufferWords_), 160u);
+}
+
+// The pool's allocator authors the word count; a default frame claims no pool.
+TEST(FrameDataSunLayout, DefaultRecordBufferWordCountIsUnpublished) {
+    const IRRender::FrameDataSun frame;
+    EXPECT_EQ(frame.sunRecordBufferWords_, 0u);
 }
 
 TEST(FrameDataSunLayout, DefaultCasterBasisIsIdentity) {
@@ -45,15 +52,20 @@ TEST(FrameDataSunLayout, DefaultCasterBasisIsIdentity) {
 namespace {
 
 // CPU member order of FrameDataSun, trailing underscore dropped.
-constexpr std::array<const char *, 19> kFrameDataSunMembers = {
-    "sunDirection",       "sunIntensity",       "sunAmbient",
-    "shadowsEnabled",     "aoEnabled",          "sunBasisU",
-    "sunBasisV",          "sunBufferOriginUV",  "sunBufferTexelSize",
-    "cascadeOriginUV_0",  "cascadeTexelSize_0", "cascadeOriginUV_1",
-    "cascadeTexelSize_1", "cascadeSplitDepth",  "cascadeCount",
-    "sunSplatMaxTexels",  "sunMaxShadowThrow",  "sunCasterViewToWorld",
-    "fogCeilingEnabled",
+constexpr std::array<const char *, 20> kFrameDataSunMembers = {
+    "sunDirection",       "sunIntensity",
+    "sunAmbient",         "shadowsEnabled",
+    "aoEnabled",          "sunBasisU",
+    "sunBasisV",          "sunBufferOriginUV",
+    "sunBufferTexelSize", "cascadeOriginUV_0",
+    "cascadeTexelSize_0", "cascadeOriginUV_1",
+    "cascadeTexelSize_1", "cascadeSplitDepth",
+    "cascadeCount",       "sunSplatMaxTexels",
+    "sunMaxShadowThrow",  "sunCasterViewToWorld",
+    "fogCeilingEnabled",  "sunRecordBufferWords",
 };
+// Members inside the 160-byte prefix the hand-written Metal mirrors read.
+constexpr std::size_t kFrameDataSunPrefixMembers = 19;
 
 std::vector<std::string> frameDataSunMirrorMembers(const std::string &source, std::size_t open) {
     const std::size_t close = source.find('}', open);
@@ -81,6 +93,7 @@ TEST(FrameDataSunLayout, EveryShaderMirrorIsAPrefixOfTheCpuMemberOrder) {
     const std::filesystem::path shaderDir{IR_TEST_RENDER_SHADER_DIR};
     int mirrors = 0;
     int fogCeilingMirrors = 0;
+    int glslMirrors = 0;
     for (const auto &entry : std::filesystem::recursive_directory_iterator(shaderDir)) {
         const std::string extension = entry.path().extension().string();
         if (extension != ".glsl" && extension != ".metal") {
@@ -97,13 +110,20 @@ TEST(FrameDataSunLayout, EveryShaderMirrorIsAPrefixOfTheCpuMemberOrder) {
                 EXPECT_EQ(members[i], kFrameDataSunMembers[i]) << "member " << i;
             }
             ++mirrors;
-            if (!members.empty() && members.back() == "fogCeilingEnabled") {
+            if (members.size() >= kFrameDataSunPrefixMembers) {
                 ++fogCeilingMirrors;
+            }
+            if (extension == ".glsl") {
+                ++glslMirrors;
+                EXPECT_EQ(members.size(), kFrameDataSunMembers.size())
+                    << "the GLSL declaration carries the whole block";
             }
         }
     }
-    // ir_sun_shadow_sample (both dialects), three GLSL bake kernels and the
-    // Metal main-canvas bake carry the full block.
-    EXPECT_GE(fogCeilingMirrors, 6);
+    // GLSL declares the block once, in ir_sun_frame_data. That declaration,
+    // Metal's ir_sun_shadow_sample and the Metal main-canvas bake reach
+    // fogCeilingEnabled; the Metal AO mirror stops earlier.
+    EXPECT_EQ(glslMirrors, 1);
+    EXPECT_GE(fogCeilingMirrors, 3);
     EXPECT_GT(mirrors, fogCeilingMirrors);
 }
