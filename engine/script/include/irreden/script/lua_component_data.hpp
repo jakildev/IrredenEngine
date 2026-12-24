@@ -290,6 +290,12 @@ class IComponentDataLuaTyped : public IREntity::IComponentData {
         return true;
     }
 
+    // Restore every field of an existing row to its schema default.
+    void resetRow(int row) {
+        appendDefaultRow();
+        removeDataAndPack(row);
+    }
+
     const std::vector<LuaFieldSchema> &schema() const {
         return m_schema;
     }

@@ -278,6 +278,11 @@ template <typename Component> void removeComponentDeferred(EntityId entity) {
     getEntityManager().removeComponentDeferred<Component>(entity);
 }
 
+/// `removeComponentDeferred<Component>` for a component known only by id.
+inline void removeComponentDeferred(EntityId entity, ComponentId component) {
+    getEntityManager().removeComponentDeferred(entity, component);
+}
+
 template <typename Component>
     requires GenericAttachable<Component>
 void setComponentDeferred(EntityId entity, const Component &component) {

@@ -541,14 +541,28 @@ class LuaScript {
         const sol::optional<sol::table> &overrides
     );
 
+    // Attach-or-replace: `entity`'s row ends as the schema defaults overlaid
+    // with `overrides`, whether or not it already had the component, where
+    // `attachComponentFromLua` keeps an existing Lua-typed row's unnamed
+    // fields. No-op when `entity` is dead or unplaced.
+    void replaceComponentFromLua(
+        IREntity::EntityId entity,
+        IREntity::ComponentId componentId,
+        const sol::optional<sol::table> &overrides
+    );
+
     // True when `componentId` can be attached from Lua by id — i.e.
-    // `attachComponentFromLua` will not raise. `deferredCreate` checks this
-    // at marshal time so an ineligible entry raises at the Lua call site
-    // rather than inside the flush drain, where there is no Lua context.
+    // `attachComponentFromLua` will not raise.
     bool isLuaAttachable(IREntity::ComponentId componentId) const {
         return m_componentAttachFactories.find(componentId) != m_componentAttachFactories.end() ||
                m_luaTypedComponentIds.find(componentId) != m_luaTypedComponentIds.end();
     }
+
+    // The error to throw, prefixed with `context`, when `componentId` is not
+    // `isLuaAttachable`. The deferred verbs check when called: a raise inside
+    // the flush drain would have no Lua frame to land in.
+    sol::error
+    notLuaAttachableError(IREntity::ComponentId componentId, const std::string &context) const;
 
     // Raises unless `componentId` is Lua-typed. The `IREntity.*Lua*`
     // read/write accessors cast to `IComponentDataLuaTyped`; a C++-typed
