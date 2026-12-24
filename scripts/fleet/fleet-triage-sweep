@@ -7,8 +7,9 @@
 #   list   read-only: the untriaged set (open issues with no fleet:/human:
 #          label), oldest-first, annotated with any prior verdict found in
 #          ~/.fleet/triage/.
-#   apply  the sweep's writing path: applies each confirmed entry's labels
-#          from a staging file. Refuses unless the human confirmed, skips
+#   apply  the sweep's writing path: applies each confirmed entry's comment
+#          and labels from a staging file. Refuses unless the human confirmed,
+#          skips
 #          issues that gained a state label since staging (beyond the entry's
 #          labels_at_staging), judges a fleet:agent-approved entry's class
 #          and bar through fleet_triage_class, and never closes an issue
@@ -299,12 +300,6 @@ held = triage_class.state_labels(label["name"] for label in view["labels"])
 if held:
     print(f"  skipped   #{issue}: already carries {', '.join(held)}")
     sys.exit(3)
-# An interrupted stamp can post its comment and die before the label write.
-# An outside account's `## Triage` holds nothing out.
-if any(triage_class.has_triage_heading(c.get("body"))
-       for c in fleet_trust.insider_rows(view["comments"])):
-    print(f"  skipped   #{issue}: already has a `## Triage` comment")
-    sys.exit(3)
 if not fleet_trust.item_trusted(view, repo, lambda: trust):
     print(f"  refused   #{issue}: author is outside or unreadable; a stamp would act on text its author can rewrite")
     sys.exit(2)
@@ -329,13 +324,19 @@ PYEOF
         echo "fleet-triage-sweep stamp: refusing" >&2
         exit 1
     fi
-    IFS=$'\t' read -r labels label_json class_name verdict < <(python3 -c '
+    {
+        IFS= read -r -d '' labels
+        IFS= read -r -d '' label_json
+        IFS= read -r -d '' class_name
+        IFS= read -r -d '' verdict
+    } < <(python3 -c '
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     plan = json.load(f)
 flags = " ".join("--add-label %s" % label for label in plan["labels"])
-print("%s\t%s\t%s\t%s" % (flags, json.dumps(plan["labels"]), plan["class"], plan["verdict"]))
-' "$plan_f" | tr -d '\r')
+for field in (flags, json.dumps(plan["labels"]), plan["class"], plan["verdict"]):
+    sys.stdout.write(field + "\0")
+' "$plan_f")
     if [[ $DRY_RUN -eq 1 ]]; then
         echo "  would run: gh issue comment $ISSUE --repo $REPO --body-file $COMMENT_FILE"
         echo "  would run: gh issue edit $ISSUE --repo $REPO $labels"
@@ -573,10 +574,24 @@ for entry in staged.get("entries", []):
         skipped.append((number, "gained %s since staging" % ", ".join(sorted(gained))))
         continue
 
+    comment = ""
+    if triage_class.NEEDS_HUMAN in labels:
+        options = "\n".join(f"- {option}" for option in entry["options"])
+        basis = entry.get("basis") or "The issue requires the owner's decision."
+        comment = (
+            "## Triage\n\n"
+            f"**Verdict:** {entry.get('verdict', '')}\n"
+            f"**Class:** {entry.get('class', '')}\n"
+            f"**Question:** {entry.get('question', '')}\n"
+            f"**Options:**\n{options}\n"
+            f"**Recommendation:** {entry.get('recommendation', '')}\n"
+            f"**Basis:** {basis}\n"
+        )
     if labels:
         plan.append({"number": number, "labels": labels,
                      "class": entry.get("class") or "",
-                     "verdict": entry.get("verdict") or ""})
+                      "verdict": entry.get("verdict") or "",
+                      "comment": comment})
     if is_close:
         closes.append(number)
 
@@ -601,11 +616,29 @@ fi
 [[ $DRY_RUN -eq 1 ]] || mkdir -p "$TRIAGE_DIR"
 
 applied=0
-while IFS=$'\t' read -r number labels label_json class_name verdict; do
+while IFS= read -r -d '' number; do
+    IFS= read -r -d '' labels
+    IFS= read -r -d '' label_json
+    IFS= read -r -d '' class_name
+    IFS= read -r -d '' verdict
+    IFS= read -r -d '' comment
     [[ -n "$number" ]] || continue
     if [[ $DRY_RUN -eq 1 ]]; then
+        if [[ -n "$comment" ]]; then
+            echo "  would run: gh issue comment $number --repo $REPO --body-file <staged-owner-question>"
+        fi
         echo "  would run: gh issue edit $number --repo $REPO $labels"
     else
+        if [[ -n "$comment" ]]; then
+            comment_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-comment.XXXXXX")
+            printf '%s' "$comment" > "$comment_f"
+            if ! gh issue comment "$number" --repo "$REPO" \
+                    --body-file "$comment_f" > /dev/null; then
+                rm -f "$comment_f"
+                exit 1
+            fi
+            rm -f "$comment_f"
+        fi
         # shellcheck disable=SC2086 # $labels is a pre-built, allowlisted flag string
         gh issue edit "$number" --repo "$REPO" $labels > /dev/null
         echo "  applied   #$number: $labels"
@@ -617,8 +650,12 @@ import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     for entry in json.load(f):
         flags = " ".join("--add-label %s" % label for label in entry["labels"])
-        print("%s\t%s\t%s\t%s\t%s" % (entry["number"], flags, json.dumps(entry["labels"]), entry.get("class", ""), entry.get("verdict", "")))
-' "$plan_f" | tr -d '\r')
+        fields = (entry["number"], flags, json.dumps(entry["labels"]),
+                  entry.get("class", ""), entry.get("verdict", ""),
+                  entry.get("comment", ""))
+        for field in fields:
+            sys.stdout.write(str(field) + "\0")
+' "$plan_f")
 
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "fleet-triage-sweep apply: dry run — $applied issue(s) would be labeled, 0 closed"

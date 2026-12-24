@@ -726,4 +726,12 @@ rm -f "$FLEET_STATE_DIR/triggers/merger" "$FLEET_STATE_DIR/runtime-cooldown/code
   && ok "clean Codex merger exit does not re-arm" \
   || bad "clean Codex merger exit wrote a trigger"
 
+rm -f "$FLEET_STATE_DIR/triggers/triage"
+( cd "$BATCH_WT" && STUB_CODEX_RC=2 \
+    "$BATCH_RUNTIME/fleet-dispatch-wrap" pane-8 gpt-6.3-astra high triage "" live \
+    "" codex opus >/dev/null 2>>"$TMPROOT/stderr.log" ) || true
+[[ -f "$FLEET_STATE_DIR/triggers/triage" ]] \
+  && ok "failed Codex triage launch re-arms the targetless lane" \
+  || bad "failed Codex triage launch lost its edge"
+
 summarize "fleet-dispatch-wrap session tests"

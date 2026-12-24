@@ -83,9 +83,10 @@ duplicate. Then exactly one verdict:
   Done-means row) or is defect-shaped with verifiable forensics, scoped to a
   plannable surface. Include a suggested `**Model:**` and, if the body lacks
   it, the `**Objective:** <slug>` line to add.
-- **park (needs-human)** — direction-shaped (new capability, public API,
-  design choice), crosses a Non-goal, targets gated self-config, or has a
-  premise you could not verify either way.
+- **recommend-approve + owner-only class** — an objective amendment, Non-goal
+  crossing, engine API removal, gated self-config edit, or product call. Add
+  the complete owner question described in § Graduation.
+- **park (needs-human)** — the premise could not be verified either way.
 - **recommend-close** — duplicate (cite the open issue) or already shipped
   (cite the merged PR or the master evidence).
 - **insufficient-info** — name exactly what is missing (repro command,
@@ -108,10 +109,11 @@ question, and `fleet:triage-recommend` for every other verdict. Never
 
 - **Singleton by designation:** runs only on the host carrying the
   **singleton-env** flag (the `FLEET_EPIC_STEWARD` pattern).
-- **Idempotent by guard:** skip any issue that already carries a `fleet:`
-  or `human:` label, or has a `## Triage` comment from the repository's own
-  people; `stamp` refuses those and closed issues too, and re-reads state and labels before its label
-  write so a close or state label that lands mid-stamp still wins.
+- **Idempotent by state:** skip any issue that already carries a `fleet:` or
+  `human:` label; `stamp` refuses those and closed issues too, and re-reads
+  state and labels before its label write. Removing a triage state label
+  explicitly re-arms judgment, so an earlier repository `## Triage` comment
+  is history rather than a permanent block.
 
 ```markdown
 ## Triage
@@ -121,7 +123,7 @@ question, and `fleet:triage-recommend` for every other verdict. Never
 **Objective:** <slug + Done-means row, or "(none — defect-shaped)" or "(none — see verdict)">
 **Suggested model:** opus | sonnet | (n/a)
 **Bar:**
-- <key>: <citation>    (one line per key the class requires; omit the block for direction)
+- <key>: <citation>    (one line per key the approval class requires)
 **Question:** <one sentence ending in ?>
 **Options:**
 - <option 1>
@@ -236,9 +238,11 @@ fleet-triage-sweep apply --repo <repo-slug> ~/.fleet/triage/<file>.json [--dry-r
 Refuses unless both markers are set. Before each write it re-fetches labels
 and skips any issue that gained a `fleet:` / `human:` label since staging
 (beyond the entry's `labels_at_staging`); a `fleet:agent-approved` entry
-whose class or bar fails the judge refuses the whole apply. Applied issues
-append to `~/.fleet/triage/log.jsonl` with their exact verdict, class and a timestamp;
-`fleet-decisions` reads the approval stamps from it. **Closes stay the
+whose class or bar fails the judge refuses the whole apply. An owner-only
+entry posts its staged `## Triage` question before applying
+`fleet:needs-human`, so the label points to something the owner can answer.
+Applied issues append to `~/.fleet/triage/log.jsonl` with their exact verdict,
+class and a timestamp; `fleet-decisions` reads the approval stamps from it. **Closes stay the
 human's decision**: a confirmed recommend-close entry (no labels needed)
 is reported with a ready-to-run `gh issue close` line, which the human or
 the session the human answered in runs; it passes the same race guard, so a
