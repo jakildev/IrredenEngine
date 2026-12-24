@@ -16,12 +16,10 @@
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
 #include <irreden/math/sdf.hpp>
-
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/voxel/dense_bridge.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/script/prefab_api.hpp>
-
 #include "glitch_fixture.hpp"
 #include "glitch_subject_fixture.hpp"
 #include "post_effects_fixture.hpp"
@@ -50,7 +48,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-// COMPONENTS
 #include <irreden/common/components/component_auto_spin_lua.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
@@ -70,7 +67,6 @@
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
-// SYSTEMS
 #include <irreden/update/systems/system_auto_spin_local_transform.hpp>
 #include <irreden/update/systems/system_prefab_lod_parts.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -81,9 +77,6 @@
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
-#include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
-#include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
-#include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
@@ -131,7 +124,6 @@
 #include <irreden/render/systems/system_viewport_to_framebuffer.hpp>
 #include <irreden/render/viewport.hpp>
 
-// COMMAND SUITES
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/commands/command_toggle_culling_freeze.hpp>
 #include <irreden/render/commands/command_toggle_culling_minimap.hpp>
@@ -2546,26 +2538,21 @@ void initEntities() {
             C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
         );
         IREntity::getComponent<C_VoxelSetNew>(corner).carve([](vec3 position) {
-            const bool sameSignQuadrant = (position.x < 0.0f && position.y < 0.0f) ||
-                                          (position.x > 0.0f && position.y > 0.0f);
-            return sameSignQuadrant && position.z < 1.0f;
+            return position.z < 1.0f && ((position.x < 0.0f && position.y < 0.0f) ||
+                                         (position.x > 0.0f && position.y > 0.0f));
         });
         IREntity::createEntity(
             C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
             C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
         );
-        C_EntityCanvas detached =
-            IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
+        auto detached = IRPrefab::EntityCanvas::createWithVoxelPool("ao", ivec2(48), ivec3(8));
         detached.visible_ = false;
         IREntity::createEntity(
             C_LocalTransform{vec3(0.0f)},
             C_VoxelSetNew{ivec3(4), Color{80, 200, 120, 255}, true, detached.canvasEntity_}
         );
-        IREntity::createEntity(
-            C_LocalTransform{vec3(-12.0f, 0.0f, 0.0f)},
-            C_RotationMode{RotationMode::DETACHED},
-            detached
-        );
+        const C_LocalTransform detachedTransform{vec3(-12.0f, 0.0f, 0.0f)};
+        IREntity::createEntity(detachedTransform, C_RotationMode{RotationMode::DETACHED}, detached);
         setupCanvasLighting();
         return;
     }
