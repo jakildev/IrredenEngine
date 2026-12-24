@@ -6,7 +6,9 @@ name: Perf Gate
 # Only fires when the changed paths include engine/render, engine/system,
 # engine/math, Lua codegen/the Lua perf target, the C++ perf target, or the
 # gate's own sources —
-# asset-only PRs skip this entirely.
+# asset-only PRs skip this entirely, and so does a change of markdown alone:
+# `!**/*.md` follows the positive entries, and the markdown a step reads is
+# listed after it. Order decides, so a new directory glob goes above that line.
 #
 # Baselines live on the unprotected `perf-baseline` branch. `master` is
 # protected — "changes must be made through a pull request" — so nothing this
@@ -27,6 +29,8 @@ on:
       - '.github/workflows/perf-gate.yml'
       - 'scripts/perf/**'
       - 'scripts/tests/run_all.sh'
+      - '!**/*.md'
+      - 'scripts/perf/README.md'
   pull_request:
     paths:
       - 'engine/render/**'
@@ -40,6 +44,8 @@ on:
       - '.github/workflows/perf-gate.yml'
       - 'scripts/perf/**'
       - 'scripts/tests/run_all.sh'
+      - '!**/*.md'
+      - 'scripts/perf/README.md'
   workflow_dispatch:
     inputs:
       diagnostic_base:

@@ -1,5 +1,9 @@
 name: Engine Tests
 
+# A change of markdown alone does not start this workflow: `!**/*.md` follows
+# the directory globs, and the markdown a step reads is listed after it. Order
+# decides, so a new directory glob goes above the negated line.
+
 on:
   push:
     branches: [master]
@@ -18,6 +22,9 @@ on:
       - 'scripts/tests/test_lint_creation_manifests.py'
       - '.luarc.json'
       - '.github/workflows/engine-tests.yml'
+      - '!**/*.md'
+      - 'creations/editors/font_maker/README.md'
+      - 'test/catalog/fixtures/root/docs/design/x.md'
   pull_request:
     paths:
       - 'engine/**'
@@ -34,6 +41,9 @@ on:
       - 'scripts/tests/test_lint_creation_manifests.py'
       - '.luarc.json'
       - '.github/workflows/engine-tests.yml'
+      - '!**/*.md'
+      - 'creations/editors/font_maker/README.md'
+      - 'test/catalog/fixtures/root/docs/design/x.md'
   workflow_dispatch:
 
 concurrency:

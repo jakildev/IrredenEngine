@@ -438,7 +438,8 @@ The perf paths include the gate's own sources
 (`.github/workflows/perf-gate.yml`, `scripts/perf/**`), Lua code generation
 (`cmake/lua_codegen/**`), runtime Lua dispatch (`engine/script/**`), and the
 Lua perf-grid target (`creations/demos/lua_perf_grid/**`), so changes to any
-measured surface exercise the gate.
+measured surface exercise the gate. A change of markdown alone does not,
+except `scripts/perf/README.md`, whose example command a control parses.
 
 **Pass/fail rules:**
 
