@@ -794,7 +794,9 @@ attempt_orphaned_base() {
             "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe child boundary. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
         return $?
     fi
-    if git -C "$wt" merge-base --is-ancestor \
+    if ! git -C "$wt" merge-base --is-ancestor \
+            "$parent_head_sha" "$head_sha" 2>/dev/null \
+            && git -C "$wt" merge-base --is-ancestor \
             "$NET_CHILD_BOUNDARY" origin/master 2>/dev/null; then
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
