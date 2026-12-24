@@ -85,6 +85,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
+import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_task_class  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
@@ -140,11 +141,7 @@ def now_utc():
 def parse_since(text, log_lines):
     """`boot` (default), `<N>[mhd]`, or an ISO-8601 timestamp -> aware datetime."""
     if text in (None, "", "boot"):
-        started = None
-        for ts, source, msg in log_lines:
-            if source == "dispatcher" and RE_STARTED.match(msg):
-                started = ts
-        return started or (now_utc() - dt.timedelta(hours=24))
+        return dispatcher_boot(log_lines) or (now_utc() - dt.timedelta(hours=24))
     m = re.fullmatch(r"(\d+)([mhd])", text)
     if m:
         return now_utc() - dt.timedelta(
@@ -155,6 +152,14 @@ def parse_since(text, log_lines):
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=dt.timezone.utc)
     return ts
+
+
+def dispatcher_boot(log_lines):
+    started = None
+    for ts, source, msg in log_lines:
+        if source == "dispatcher" and RE_STARTED.match(msg):
+            started = ts
+    return started
 
 
 def read_log(path):
@@ -695,6 +700,33 @@ def collect_decision_rounds(state_dir, conf, now):
         check = json.loads(check_path.read_text(encoding="utf-8"))
         if not isinstance(check, dict):
             raise ValueError
+        thresholds = check.get("thresholds")
+        if not isinstance(thresholds, dict):
+            raise ValueError
+        checked_at = parse_ts(str(check.get("checked_at") or ""))
+        if checked_at is None or checked_at.tzinfo is None:
+            raise ValueError
+        if not isinstance(check.get("verdict"), str):
+            raise ValueError
+        for field in ("count", "largest_gate"):
+            if field in check and (not isinstance(check[field], int)
+                                   or isinstance(check[field], bool)):
+                raise ValueError
+        for field in ("oldest", "threshold_met_since"):
+            value = check.get(field)
+            parsed = parse_ts(str(value or ""))
+            if value is not None and (parsed is None or parsed.tzinfo is None):
+                raise ValueError
+        quiet_hours = thresholds.get("quiet_hours_local")
+        if not isinstance(quiet_hours, list) or len(quiet_hours) != 2:
+            raise ValueError
+        if any(not isinstance(value, int) or isinstance(value, bool)
+               or not 0 <= value < 24 for value in quiet_hours):
+            raise ValueError
+        interval = thresholds.get(
+            "check_interval_seconds", int(fleet_decision_round.CHECK_INTERVAL.total_seconds()))
+        if not isinstance(interval, int) or isinstance(interval, bool) or interval <= 0:
+            raise ValueError
         check_unreadable = False
     except FileNotFoundError:
         check = None
@@ -709,22 +741,21 @@ def collect_decision_rounds(state_dir, conf, now):
             raise ValueError
     except (OSError, ValueError):
         round_state = {}
-    thresholds = (check or {}).get("thresholds") or {}
-    interval = thresholds.get("round_interval_seconds", 3 * 60 * 60)
-    try:
-        interval = int(interval)
-    except (TypeError, ValueError):
-        interval = 3 * 60 * 60
-    if interval <= 0:
-        interval = 3 * 60 * 60
+    interval = int(fleet_decision_round.CHECK_INTERVAL.total_seconds())
+    if check is not None:
+        interval = check["thresholds"].get("check_interval_seconds", interval)
     oldest = parse_ts(str((check or {}).get("oldest") or ""))
+    opened_at = round_state.get("opened_at")
+    parsed_opened_at = parse_ts(str(opened_at or ""))
+    if parsed_opened_at is None or parsed_opened_at.tzinfo is None:
+        opened_at = None
     return {
         "enabled": enabled,
         "profile": profile or "absent",
         "active": enabled and profile == "full",
         "check": check,
         "check_unreadable": check_unreadable,
-        "last_round": round_state.get("opened_at"),
+        "last_round": opened_at,
         "interval_s": interval,
         "count": (check or {}).get("count", 0),
         "largest_gate": (check or {}).get("largest_gate", 0),
@@ -736,20 +767,30 @@ def _quiet_hours(quiet_hours):
     try:
         start, end = (int(value) for value in quiet_hours)
     except (TypeError, ValueError):
-        start, end = 22, 8
+        start, end = fleet_decision_round.QUIET_START, fleet_decision_round.QUIET_END
     if not 0 <= start < 24 or not 0 <= end < 24:
-        start, end = 22, 8
+        start, end = fleet_decision_round.QUIET_START, fleet_decision_round.QUIET_END
     return start, end
 
 
 def _in_quiet_hours(now, quiet_hours):
     start, end = _quiet_hours(quiet_hours)
-    return now.hour >= start or now.hour < end
+    local_now = now.astimezone()
+    if start < end:
+        return start <= local_now.hour < end
+    return local_now.hour >= start or local_now.hour < end
 
 
 def _last_quiet_end(now, quiet_hours):
-    _start, end = _quiet_hours(quiet_hours)
-    return now.replace(hour=end, minute=0, second=0, microsecond=0)
+    start, end = _quiet_hours(quiet_hours)
+    local_now = now.astimezone()
+    quiet_end = local_now.replace(hour=end, minute=0, second=0, microsecond=0)
+    if start < end:
+        if local_now.hour < start:
+            quiet_end -= dt.timedelta(days=1)
+    elif local_now.hour >= start:
+        quiet_end += dt.timedelta(days=1)
+    return quiet_end
 
 
 def collect_alerts(alerts_dir):
@@ -975,20 +1016,19 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
                 w.append("decision rounds: no check has run for more than two intervals")
         else:
             checked_at = parse_ts(str(check.get("checked_at") or ""))
-            if checked_at is None:
-                w.append("decision rounds: last check snapshot has no readable check time")
-            elif (now - checked_at).total_seconds() > 2 * interval:
+            quiet_hours = check["thresholds"]["quiet_hours_local"]
+            check_warning_since = max(checked_at, _last_quiet_end(now, quiet_hours))
+            if (now - check_warning_since).total_seconds() > 2 * interval:
                 age = fmt_age(int((now - checked_at).total_seconds()))
                 w.append(f"decision rounds: last check ran {age} "
                          "ago (more than two intervals)")
-            if check.get("verdict") == "open" and not _in_quiet_hours(
-                    now, (check.get("thresholds") or {}).get("quiet_hours_local", [22, 8])):
+            if check.get("verdict") in ("open", "error") and not _in_quiet_hours(
+                    now, quiet_hours):
                 threshold_since = parse_ts(str(check.get("threshold_met_since") or ""))
                 last_round = parse_ts(str(decision_rounds["last_round"] or ""))
                 warning_since = max(
                     value for value in (threshold_since, last_round,
-                                        _last_quiet_end(now, (check.get("thresholds") or {}).get(
-                                            "quiet_hours_local", [22, 8])))
+                                        _last_quiet_end(now, quiet_hours))
                     if value is not None)
                 if (now - warning_since).total_seconds() > 2 * interval:
                     w.append("decision rounds: threshold has been met for more than two intervals "
@@ -1214,6 +1254,7 @@ def build_report(args):
         log_lines.extend(read_log(logs_dir / name))
     log_lines.sort(key=lambda x: x[0])
 
+    dispatcher_started = dispatcher_boot(log_lines)
     since = parse_since(args.since, log_lines)
     rows = collect_dispatches(log_lines, since, sessions_dir, dispatch_dir)
     roles = summarize_roles(rows)
@@ -1304,7 +1345,7 @@ def build_report(args):
     }
     report["warnings"] = derive_warnings(
         roles, triggers, rebase, runtimes, daemons, alerts, worktrees, automerge,
-        render_watch, perf_capture, decision_rounds, report_now, since)
+        render_watch, perf_capture, decision_rounds, report_now, dispatcher_started)
     return report
 
 

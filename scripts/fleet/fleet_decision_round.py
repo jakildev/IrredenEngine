@@ -24,6 +24,7 @@ OPEN_COUNT = 4
 OLD_AGE = timedelta(hours=6)
 LARGE_GATE = 5
 ROUND_INTERVAL = timedelta(hours=3)
+CHECK_INTERVAL = timedelta(hours=2)
 QUIET_START = 22
 QUIET_END = 8
 STALE_CACHE_SECONDS = 300
@@ -375,6 +376,7 @@ def _write_check_snapshot(path, now, verdict, reason, items=None, excluded=None,
             "oldest_seconds": int(OLD_AGE.total_seconds()),
             "largest_gate": LARGE_GATE,
             "round_interval_seconds": int(ROUND_INTERVAL.total_seconds()),
+            "check_interval_seconds": int(CHECK_INTERVAL.total_seconds()),
             "quiet_hours_local": [QUIET_START, QUIET_END],
         },
     })

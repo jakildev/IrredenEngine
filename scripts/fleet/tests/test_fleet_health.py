@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
@@ -62,6 +63,21 @@ def pinned_clock(instant):
         yield
     finally:
         os.environ.pop("FLEET_HEALTH_NOW", None)
+
+
+@contextmanager
+def pinned_timezone(name):
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
 
 
 DISPATCHER_LOG = "\n".join([
@@ -192,7 +208,10 @@ class Env(unittest.TestCase):
         self._saved = {k: os.environ.pop(k, None) for k in
                        ("FLEET_STATE_DIR", "FLEET_SESSIONS_DIR", "FLEET_ALERTS_DIR",
                         "FLEET_CONF", "FLEET_DIR", "FLEET_HEALTH_NOW",
-                        "FLEET_PUBLIC_TEXT_TERM_FILE", "HOME")}
+                        "FLEET_PUBLIC_TEXT_TERM_FILE", "HOME", "TZ")}
+        os.environ["TZ"] = "UTC"
+        if hasattr(time, "tzset"):
+            time.tzset()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = build_fleet_dir(Path(self.tmp.name) / "fleet")
         self.home = Path(self.tmp.name) / "home"
@@ -216,6 +235,8 @@ class Env(unittest.TestCase):
             os.environ.pop(k, None)
             if v is not None:
                 os.environ[k] = v
+        if hasattr(time, "tzset"):
+            time.tzset()
 
     def run_report(self, *args):
         out = io.StringIO()
@@ -1006,7 +1027,10 @@ class DecisionRoundHealth(Env):
             "count": 4,
             "oldest": "2026-09-09T00:00:00Z",
             "largest_gate": 5,
-            "thresholds": {"round_interval_seconds": 3600, "quiet_hours_local": [22, 8]},
+            "thresholds": {"round_interval_seconds": 10800,
+                           "check_interval_seconds": int(
+                               fleet_health.fleet_decision_round.CHECK_INTERVAL.total_seconds()),
+                           "quiet_hours_local": [22, 8]},
         }
         if threshold_since is not None:
             value["threshold_met_since"] = threshold_since
@@ -1027,23 +1051,23 @@ class DecisionRoundHealth(Env):
 
     def test_due_and_stopped_checks_warn_after_two_intervals(self):
         self.enable()
-        self.snapshot("2026-09-09T09:00:00Z", threshold_since="2026-09-09T09:00:00Z")
-        _, report = self.run_report_at("2026-09-09T11:01:00Z")
+        self.snapshot("2026-09-09T08:00:00Z", threshold_since="2026-09-09T08:00:00Z")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
         self.assertIn(
             "decision rounds: threshold has been met for more than two intervals without a round",
             report["warnings"],
         )
-        self.assertIn("decision rounds: last check ran 2h ago (more than two intervals)",
+        self.assertIn("decision rounds: last check ran 4h ago (more than two intervals)",
                       report["warnings"])
 
     def test_quiet_hours_and_disabled_or_satellite_states_do_not_warn(self):
+        if not hasattr(time, "tzset"):
+            self.skipTest("process-local timezone selection is unavailable")
         self.enable()
-        self.snapshot("2026-09-08T21:50:00Z", threshold_since="2026-09-08T21:50:00Z")
-        _, report = self.run_report_at("2026-09-09T08:30:00Z")
-        self.assertNotIn(
-            "decision rounds: threshold has been met for more than two intervals without a round",
-            report["warnings"],
-        )
+        self.snapshot("2026-09-09T04:50:00Z", threshold_since="2026-09-09T04:50:00Z")
+        with pinned_timezone("America/Los_Angeles"):
+            _, report = self.run_report_at("2026-09-09T15:30:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in report["warnings"]))
         (self.root / "state" / "host-profile").write_text("satellite\n")
         _, satellite = self.run_report_at("2026-09-09T12:00:00Z")
         self.assertFalse(any(row.startswith("decision rounds:") for row in satellite["warnings"]))
@@ -1051,8 +1075,8 @@ class DecisionRoundHealth(Env):
 
     def test_recent_check_round_since_and_disabled_do_not_warn(self):
         self.enable()
-        self.snapshot("2026-09-09T09:00:00Z", threshold_since="2026-09-09T09:00:00Z")
-        _, recent = self.run_report_at("2026-09-09T10:59:00Z")
+        self.snapshot("2026-09-09T08:00:00Z", threshold_since="2026-09-09T08:00:00Z")
+        _, recent = self.run_report_at("2026-09-09T11:59:00Z")
         self.assertFalse(any(row.startswith("decision rounds:") for row in recent["warnings"]))
         (self.root / "state" / "decision-round.json").write_text(
             json.dumps({"opened_at": "2026-09-09T10:30:00Z"}))
@@ -1076,6 +1100,43 @@ class DecisionRoundHealth(Env):
         _, damaged = self.run_report_at("2026-09-09T11:00:00Z")
         self.assertIn("decision rounds: last check snapshot is unreadable", damaged["warnings"])
         self.assertIn("last check: unreadable", fleet_health.render_text(damaged))
+
+        self.snapshot("2026-09-09T10:00:00Z")
+        value = json.loads((self.root / "state" / "decision-round-check.json").read_text())
+        value["thresholds"] = "damaged"
+        (self.root / "state" / "decision-round-check.json").write_text(json.dumps(value))
+        _, damaged_fields = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn("decision rounds: last check snapshot is unreadable",
+                      damaged_fields["warnings"])
+
+        self.snapshot("2026-09-09T10:00:00")
+        _, naive_time = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn("decision rounds: last check snapshot is unreadable",
+                      naive_time["warnings"])
+
+    def test_missing_snapshot_uses_dispatcher_boot_not_report_window(self):
+        self.enable()
+        log = self.root / "logs" / "dispatcher.log"
+        log.write_text(DISPATCHER_LOG + _line(
+            "2026-09-09T10:30:00Z", "dispatcher", "started (pid=70000, interval=10s)") + "\n")
+        _, young_boot = self.run_report_at("2026-09-09T11:00:00Z", "--since", "7d")
+        self.assertFalse(any(row.startswith("decision rounds:")
+                             for row in young_boot["warnings"]))
+
+        log.write_text(DISPATCHER_LOG)
+        _, narrow_window = self.run_report_at("2026-09-09T11:00:00Z", "--since", "1h")
+        self.assertIn("decision rounds: no check has run for more than two intervals",
+                      narrow_window["warnings"])
+
+    def test_failed_read_keeps_threshold_warning(self):
+        self.enable()
+        self.snapshot("2026-09-09T12:00:00Z", verdict="error",
+                      threshold_since="2026-09-09T08:00:00Z")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
 
 
 class WorktreeLeaks(Env):
