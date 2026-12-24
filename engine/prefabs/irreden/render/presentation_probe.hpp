@@ -9,10 +9,12 @@
 #include <irreden/ir_window.hpp>
 
 #include <irreden/common/identity.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/help_overlay.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
 
@@ -25,6 +27,7 @@ struct ProbeState {
     int frame_ = 0;
     int warmupFrames_ = 0;
     bool settingsExpected_ = true;
+    std::string expectedHoverText_;
 };
 
 struct ProbeAssertionContext {
@@ -54,6 +57,40 @@ inline void pressAndRelease(IRInput::KeyMouseButtons button) {
     IRInput::injectButton(button, IRInput::RELEASED);
 }
 
+inline bool aimHoverProbe(ProbeState &state) {
+    IREntity::EntityId target = HoverHelp::probeTarget();
+    if (target == IREntity::kNullEntity) {
+        IREntity::forEachComponent<IRComponents::C_HoverHelp>(
+            [&target](IREntity::EntityId &entity, IRComponents::C_HoverHelp &) {
+                if (target == IREntity::kNullEntity) {
+                    target = entity;
+                }
+            }
+        );
+    }
+    if (target != IREntity::kNullEntity) {
+        const auto help = IREntity::getComponentOptional<IRComponents::C_HoverHelp>(target);
+        const auto transform =
+            IREntity::getComponentOptional<IRComponents::C_WorldTransform>(target);
+        if (help && transform) {
+            state.expectedHoverText_ = HoverHelp::text((*help)->textId_);
+            IRInput::injectMouseMove(
+                IRRender::worldPos3DToMouseScreenPx((*transform)->translation_)
+            );
+            return true;
+        }
+    }
+    if (!HoverHelp::state().sceneDefault_.empty()) {
+        int width = 0;
+        int height = 0;
+        IRWindow::getWindow().getWindowSize(width, height);
+        state.expectedHoverText_ = HoverHelp::state().sceneDefault_;
+        IRInput::injectMouseMove(IRMath::ivec2(width / 2, height / 2));
+        return true;
+    }
+    return false;
+}
+
 inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpected) {
     IRInput::beginSyntheticInput();
     auto state = std::make_shared<ProbeState>();
@@ -66,11 +103,24 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
         const int step = state->frame_ - state->warmupFrames_ - 1;
         if (step == 0) {
             report(
+                "strip.starts_hidden",
+                HoverHelp::stripRect() == IRMath::ivec4(0),
+                std::string{HoverHelp::currentText()}
+            );
+            HoverHelp::showStrip(true);
+            report(
                 "help.starts_hidden",
                 !HelpOverlay::isVisible(),
                 "visible=" + std::to_string(HelpOverlay::isVisible())
             );
             pressAndRelease(IRInput::kKeyButtonF1);
+            return;
+        }
+        if (step == 1) {
+            const std::string idle{HoverHelp::currentText()};
+            const std::string title{Identity::title()};
+            report("strip.idle_is_title", idle.rfind(title, 0) == 0, idle);
+            aimHoverProbe(*state);
             return;
         }
         if (step == 2) {
@@ -124,6 +174,12 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 "help.backtick_closes_panel",
                 !HelpOverlay::isVisible(),
                 "visible=" + std::to_string(HelpOverlay::isVisible())
+            );
+            report(
+                "strip.hover_shows_help",
+                !state->expectedHoverText_.empty() &&
+                    HoverHelp::currentText() == state->expectedHoverText_,
+                std::string{HoverHelp::currentText()}
             );
             pressAndRelease(IRInput::kKeyButtonF3);
             return;

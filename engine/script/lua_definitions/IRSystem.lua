@@ -203,6 +203,9 @@ IRSystem.SystemName.HITBOX_MOUSE_TEST = nil
 IRSystem.SystemName.HITBOX_MOUSE_TEST_GUI = nil
 
 ---@type integer
+IRSystem.SystemName.HOVER_HELP = nil
+
+---@type integer
 IRSystem.SystemName.IMAGE_TO_FRAMEBUFFER = nil
 
 ---@type integer

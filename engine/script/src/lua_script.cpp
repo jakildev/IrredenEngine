@@ -18,6 +18,7 @@
 #include <irreden/script/lua_layout_bindings.hpp>
 #include <irreden/script/lua_fog_bindings.hpp>
 #include <irreden/script/lua_hierarchy_bindings.hpp>
+#include <irreden/script/lua_hover_help_bindings.hpp>
 #include <irreden/script/lua_ecs_schema.hpp>
 #include <irreden/script/lua_enum_def.hpp>
 #include <irreden/script/lua_file_bindings.hpp>
@@ -1047,6 +1048,10 @@ void LuaScript::bindLuaScene() {
 
 void LuaScript::bindLuaSettings() {
     detail::bindSettings(*this);
+}
+
+void LuaScript::bindLuaHoverHelp() {
+    detail::bindHoverHelp(*this);
 }
 
 void LuaScript::bindLuaViewport() {

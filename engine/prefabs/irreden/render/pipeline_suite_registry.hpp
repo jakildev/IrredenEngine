@@ -77,6 +77,7 @@ inline constexpr StageRow kPresent[] = {
 inline constexpr StageRow kPresentation[] = {
     {IRSystem::PERF_HUD, true},
     {IRSystem::HELP_OVERLAY, true},
+    {IRSystem::HOVER_HELP, true},
 };
 
 /// A consumer whose `create()` looks up a named resource its provider's
