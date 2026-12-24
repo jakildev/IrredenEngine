@@ -104,7 +104,6 @@ struct ScreenTextPass {
         renderDevice->setDepthTest(false);
         renderDevice->setDepthWrite(false);
         renderDevice->enableBlending();
-        renderDevice->setPolygonMode(PolygonMode::FILL);
 
         // Page changes split contiguous runs only; sorting by page would change painter order.
         for (std::size_t first = 0; first < queue.instances_.size();) {

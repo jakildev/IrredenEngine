@@ -1318,7 +1318,6 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         mainFramebuffer_->clear();
         quadVao_->bind();
         scatterProgram_->use();
-        IRRender::device()->setPolygonMode(PolygonMode::FILL);
         IRPrefab::PerAxisCanvas::drawPerAxisCells(axes, [&axes](int axis) {
             const C_PerAxisTrixelCanvases::AxisTextures &tex = axes.axes_[axis];
             tex.colors_.second->bind(0);

@@ -296,7 +296,6 @@ class PostEffectsGpuEncoder final : public PostEffectsEncoder {
         m_quadVao.bind();
         first.bind(0);
         second.bind(1);
-        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->drawArrays(IRRender::DrawMode::TRIANGLES, 0, 6);
     }
 

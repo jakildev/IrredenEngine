@@ -997,14 +997,6 @@ class MetalRenderDevice final : public RenderDevice {
         );
     }
 
-    void copyImageSubData(
-        std::uint32_t, int, int, int, int,
-        std::uint32_t, int, int, int, int,
-        int, int, int
-    ) override {
-        // Metal texture copy - stub.
-    }
-
     void copyTexture2D(const Texture2D &source, Texture2D &destination) override {
         IR_ASSERT(
             source.getSize() == destination.getSize() &&
@@ -1074,8 +1066,6 @@ class MetalRenderDevice final : public RenderDevice {
             static_cast<NS::UInteger>(instanceCount)
         );
     }
-
-    void setPolygonMode(PolygonMode) override {}
 
     void enableBlending() override {
         m_blendingEnabled = true;
