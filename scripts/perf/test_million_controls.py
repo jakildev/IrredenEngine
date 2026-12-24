@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from million_controls import PRESETS, cases, summarize, verify_artifacts
+from million_controls import PRESETS, cases, common_for, summarize, verify_artifacts
 
 REPORT = (
     "Frame time:   avg={avg:.2f}ms   p50=1.00ms   p95=2.00ms   p99={p99:.2f}ms   "
@@ -134,6 +134,46 @@ def write_round(
 
 
 class CasesTest(unittest.TestCase):
+    def test_default_cases_keep_the_exact_frozen_names_and_arguments(self):
+        selected = cases(["debug"])
+        composed = {
+            name: common_for(name, 300) + arguments
+            for name, arguments in selected.items()
+        }
+        common = ["--wave-freeze", "--no-overlay", "--pivot-origin", "--auto-profile", "300"]
+        self.assertEqual(
+            composed,
+            {
+                "debug-profiling-on-yaw0": [
+                    *common,
+                    "--config-preset", "configs/perf/million.lua", "--yaw", "0",
+                ],
+                "debug-profiling-on-yaw45": [
+                    *common,
+                    "--config-preset", "configs/perf/million.lua", "--yaw", "0.785398163",
+                ],
+                "debug-profiling-on-yawsweep": [
+                    *common,
+                    "--config-preset", "configs/perf/million.lua",
+                    "--yaw", "0", "--yaw-step", "0.020943951",
+                ],
+                "debug-profiling-off-yaw0": [
+                    *common,
+                    "--config-preset", "configs/perf/million-profiling-off.lua", "--yaw", "0",
+                ],
+                "debug-profiling-off-yaw45": [
+                    *common,
+                    "--config-preset", "configs/perf/million-profiling-off.lua",
+                    "--yaw", "0.785398163",
+                ],
+                "debug-profiling-off-yawsweep": [
+                    *common,
+                    "--config-preset", "configs/perf/million-profiling-off.lua",
+                    "--yaw", "0", "--yaw-step", "0.020943951",
+                ],
+            },
+        )
+
     def test_every_build_gets_both_presets_at_every_pose_in_radians(self):
         selected = cases(["debug", "release"])
         self.assertEqual(len(selected), 12)
@@ -149,10 +189,24 @@ class CasesTest(unittest.TestCase):
 
     def test_all_motion_adds_six_live_cases_per_build_without_wave_freeze(self):
         selected = cases(["debug"], "all")
-        moving = {name: args for name, args in selected.items() if name.endswith("-moving")}
-        self.assertEqual(len(moving), 6)
-        self.assertIn("debug-profiling-on-yaw45-moving", moving)
-        self.assertNotIn("--wave-freeze", moving["debug-profiling-on-yaw45-moving"])
+        moving = {
+            name: common_for(name, 300) + arguments
+            for name, arguments in selected.items()
+            if name.endswith("-moving")
+        }
+        self.assertEqual(
+            set(moving),
+            {
+                "debug-profiling-on-yaw0-moving",
+                "debug-profiling-on-yaw45-moving",
+                "debug-profiling-on-yawsweep-moving",
+                "debug-profiling-off-yaw0-moving",
+                "debug-profiling-off-yaw45-moving",
+                "debug-profiling-off-yawsweep-moving",
+            },
+        )
+        for arguments in moving.values():
+            self.assertNotIn("--wave-freeze", arguments)
 
 
 class SummaryTest(unittest.TestCase):
