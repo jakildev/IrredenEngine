@@ -7,9 +7,9 @@ description: >-
   `--auto-screenshot`, and on green batch-swaps `fleet:needs-<host>-smoke` →
   `fleet:verified-<host>` on every eligible merged PR; on a build break or a
   per-demo crash it fix-forwards the offender and holds the labels on PRs that
-  touch the implicated paths. Cue-only, never auto-run — use when the human
-  says "platform-catchup", "catch up smoke tests", or "catch up Windows
-  builds".
+  touch the implicated paths. Use when the human says "platform-catchup",
+  "catch up smoke tests", or "catch up Windows builds", or as the dispatched
+  `platform-catchup` role's one run per boot; nothing else starts it.
 ---
 
 # platform-catchup
@@ -26,6 +26,8 @@ smoke worker is online for the host.
   smoke backlog", or "verify <host> builds the recent PRs".
 - A role banner counted ≥ 5 `fleet:needs-<host>-smoke` PRs and the human
   chooses to spend the wall-time.
+- The dispatched `platform-catchup` role runs it once per boot
+  ([`role-platform-catchup.md`](../../commands/role-platform-catchup.md)).
 
 Skip when the working tree is dirty, or the marker (step 2) matches
 `origin/master` and zero PRs are in scope.
