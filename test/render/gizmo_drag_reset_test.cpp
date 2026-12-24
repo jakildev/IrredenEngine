@@ -182,8 +182,6 @@ TEST(GizmoDragTransformTest, ZeroScaleDoesNotProduceAnInvalidTranslation) {
 
 using GizmoDrag = IRSystem::System<IRSystem::GIZMO_DRAG>;
 
-constexpr IRRender::MouseTrixelPick kStalePick{.stale_ = true};
-
 struct PressQueries {
     int requests_ = 0;
     int cancellations_ = 0;
@@ -220,18 +218,18 @@ TEST_F(GizmoDragResetTest, DelayedPickRetainsPressWhileCursorMovesAndExpiresAfte
     PressQueries queries;
     queries.target_ = IREntity::createEntity();
     const GizmoDrag::Press press{33, {796, 416}, {794, 485}, {794, 485}, {1, 2}};
-    drag.updatePress(queries, false, kStalePick, press);
+    drag.updatePress(queries, false, true, press);
     EXPECT_EQ(queries.requests_, 0);
     EXPECT_EQ(drag.pressStats_.requests_, 0u);
     drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
-    drag.updatePress(queries, false, kStalePick, press);
-    EXPECT_FALSE(drag.pressIsCurrent_);
+    drag.updatePress(queries, false, true, press);
+    EXPECT_FALSE(drag.useHover_);
     drag.mouseLeftPressedThisFrame_ = false;
     drag.mouseScreen_ = IRMath::vec2(762, 501);
-    drag.updatePress(queries, false, kStalePick, {});
+    drag.updatePress(queries, false, true, {});
     EXPECT_EQ(drag.resolvedHandle_, IREntity::kNullEntity);
     queries.ready_ = true;
-    drag.updatePress(queries, false, {}, {});
+    drag.updatePress(queries, false, false, {});
     EXPECT_EQ(queries.requests_, 1);
     EXPECT_EQ(drag.pressStats_.requests_, 1u);
     EXPECT_EQ(drag.resolvedHandle_, queries.target_);
@@ -249,7 +247,7 @@ TEST_F(GizmoDragResetTest, DelayedPickRetainsPressWhileCursorMovesAndExpiresAfte
     m_entity_manager.destroyEntity(other.anchorEntity_);
     drag.tick(queries.target_, other);
     EXPECT_EQ(drag.dragHandle_, IREntity::kNullEntity);
-    drag.updatePress(queries, false, {}, {});
+    drag.updatePress(queries, false, false, {});
     EXPECT_EQ(drag.resolvedHandle_, IREntity::kNullEntity);
 }
 
@@ -259,24 +257,24 @@ TEST(GizmoDragGestureTest, PendingPressCannotSurviveReleaseDisableCameraOrGui) {
         GizmoDrag drag;
         PressQueries queries;
         drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
-        drag.updatePress(queries, false, kStalePick, {33, {796, 416}});
+        drag.updatePress(queries, false, true, {33, {796, 416}});
         drag.mouseLeftPressedThisFrame_ = false;
         drag.mouseLeftDown_ = reason != 0;
         drag.enabled_ = reason != 1;
         drag.claimCameraGesture(reason == 2);
         queries.ready_ = true;
-        drag.updatePress(queries, reason == 3, {}, {});
+        drag.updatePress(queries, reason == 3, false, {});
         EXPECT_EQ(queries.cancellations_, 1);
         EXPECT_EQ(drag.press_.frameId_, 0u);
         EXPECT_EQ(drag.resolvedHandle_, IREntity::kNullEntity);
-        EXPECT_FALSE(drag.pressIsCurrent_);
+        EXPECT_FALSE(drag.useHover_);
     }
 }
 
 // Two live handles and a left press. A current pick must decide the drag by
 // itself: GIZMO_HOVER stamps hover_ from an earlier pick call, which can have
-// served an older frame. The cases stop at claimDrag because capturing the
-// drag start needs a live RenderManager.
+// served an older frame. The cases stop at startsDrag because beginDrag needs
+// a live RenderManager.
 class GizmoCurrentPressTest : public GizmoDragResetTest {
   protected:
     GizmoCurrentPressTest() {
@@ -286,7 +284,7 @@ class GizmoCurrentPressTest : public GizmoDragResetTest {
     }
 
     void press(IREntity::EntityId entity) {
-        m_drag.updatePress(m_queries, false, {.entity_ = entity}, {});
+        m_drag.updatePress(m_queries, false, false, {.entity_ = entity});
     }
 
     IREntity::EntityId m_pickedId = IREntity::createEntity();
@@ -299,11 +297,9 @@ class GizmoCurrentPressTest : public GizmoDragResetTest {
 
 TEST_F(GizmoCurrentPressTest, StartsOnThePickedHandleWhenNoHandleIsHovered) {
     press(m_pickedId);
-    EXPECT_FALSE(m_drag.claimDrag(m_otherId, m_other));
-    EXPECT_TRUE(m_drag.claimDrag(m_pickedId, m_picked));
-    EXPECT_EQ(m_drag.dragHandle_, m_pickedId);
-    EXPECT_EQ(m_drag.dragAnchor_, m_picked.anchorEntity_);
-    EXPECT_TRUE(m_drag.pressIsCurrent_);
+    EXPECT_FALSE(m_drag.startsDrag(m_otherId, m_other));
+    EXPECT_TRUE(m_drag.startsDrag(m_pickedId, m_picked));
+    EXPECT_TRUE(m_drag.useHover_);
     EXPECT_EQ(m_queries.requests_, 0);
     EXPECT_EQ(m_drag.pressStats_.requests_, 0u);
 }
@@ -311,21 +307,19 @@ TEST_F(GizmoCurrentPressTest, StartsOnThePickedHandleWhenNoHandleIsHovered) {
 TEST_F(GizmoCurrentPressTest, IgnoresAStaleHoverOnAnotherHandle) {
     m_other.hover_ = true;
     press(m_pickedId);
-    EXPECT_FALSE(m_drag.claimDrag(m_otherId, m_other));
-    EXPECT_EQ(m_drag.dragHandle_, IREntity::kNullEntity);
-    EXPECT_TRUE(m_drag.claimDrag(m_pickedId, m_picked));
-    EXPECT_EQ(m_drag.dragHandle_, m_pickedId);
+    EXPECT_FALSE(m_drag.startsDrag(m_otherId, m_other));
+    EXPECT_TRUE(m_drag.startsDrag(m_pickedId, m_picked));
 }
 
 TEST_F(GizmoCurrentPressTest, EmptyPickStartsNothingAndTheResultLastsOneTick) {
     m_picked.hover_ = true;
     press(IREntity::kNullEntity);
-    EXPECT_FALSE(m_drag.claimDrag(m_pickedId, m_picked));
+    EXPECT_FALSE(m_drag.startsDrag(m_pickedId, m_picked));
 
     press(m_pickedId);
     m_drag.mouseLeftPressedThisFrame_ = false;
-    m_drag.updatePress(m_queries, false, {}, {});
-    EXPECT_FALSE(m_drag.claimDrag(m_pickedId, m_picked));
+    m_drag.updatePress(m_queries, false, false, {});
+    EXPECT_FALSE(m_drag.startsDrag(m_pickedId, m_picked));
 }
 
 } // namespace
