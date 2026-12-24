@@ -242,26 +242,30 @@ def run_id_of(url):
 
 
 def suite_reading(reader, head, run_id):
-    """How one failed run on `head` relates to master's newest completed run of
-    its workflow, cancelled runs aside: `{master_red, shared, head_only}`, or
-    None when both are red and their suites cannot be compared. `master_red` is
-    None when master has no such run. A run that is not the newest of its
-    workflow reads as not red on master, and `gate_reading` drops it."""
+    """How one failed run on `head` relates to the master base it tested."""
     reader.load_branch()
     for path, run in reader.latest_runs(head).items():
         if run["id"] == run_id:
             break
     else:
         return {"master_red": False, "shared": [], "head_only": []}
-    master = reader.master_run(path, skip_cancelled=True)
-    if master is None:
-        return {"master_red": None, "shared": [], "head_only": []}
+    base = reader.run_base(run)
+    if not base:
+        return None
+    state, master = reader.base_reading(path, base)
+    if state == "unread":
+        return None
+    if state == "none":
+        return {"master_red": None, "shared": [], "head_only": [],
+                "base": base, "master_run": None}
     if master.get("conclusion") not in FAILED or reader.never_started(master):
-        return {"master_red": False, "shared": [], "head_only": []}
+        return {"master_red": False, "shared": [], "head_only": [],
+                "base": base, "master_run": master["id"]}
     split = reader.suite_split(run, master)
     if split is None:
         return None
-    return {"master_red": True, "shared": split[0], "head_only": split[1]}
+    return {"master_red": True, "shared": split[0], "head_only": split[1],
+            "base": base, "master_run": master["id"]}
 
 
 def attach_suite_readings(reader, live):
@@ -357,6 +361,10 @@ def signature(live, master_red, by_name, issue_by_file=None):
             "suites": {run_id: {"shared": reading["shared"], "head_only": reading["head_only"]}
                        for run_id, reading in readings.items()
                        if reading and reading["master_red"]},
+            "comparisons": {run_id: {"base": reading["base"],
+                                      "master_run": reading["master_run"]}
+                            for run_id, reading in readings.items()
+                            if reading and reading.get("base")},
             "inherited": tracked if failures and len(tracked) == len(failures) else []}
 
 
@@ -377,9 +385,10 @@ def cached_candidate(record, live_labels=None, master_red=frozenset()):
 
 def ledger_key(entry):
     """The part of a route's evidence its ledger entry records and a retry is
-    matched by. An entry without `suites` compared none."""
+    matched by. An entry without `comparisons` has no trusted base reading."""
     return {"head": entry.get("head"), "route": entry.get("route"),
-            "runs": entry.get("runs"), "suites": entry.get("suites") or {}}
+            "runs": entry.get("runs"), "suites": entry.get("suites") or {},
+            "comparisons": entry.get("comparisons") or {}}
 
 
 def route_marker(evidence):
@@ -563,7 +572,8 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
         return None, "its timeline could not be read", None
     if routed and not approval_listed(events):
         return None, f"the event that added {APPROVED} is not listed yet", None
-    sent_back = [entry for entry in routed if was_sent_back(entry, events)]
+    sent_back = [entry for entry in routed
+                 if entry.get("comparisons") and was_sent_back(entry, events)]
     if any(entry["head"] == sig["head"] for entry in sent_back):
         return None, already, None
     if sig["head"] != (record.get("headRefOid") or ""):
@@ -580,8 +590,11 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
         return None, "its failed checks ran on the base it was retargeted from", None
     run_ids = {run_id_of(url) for _name, url in runs}
     suites = {run_id: split for run_id, split in sig["suites"].items() if run_id in run_ids}
+    comparisons = {run_id: comparison for run_id, comparison in sig["comparisons"].items()
+                   if run_id in run_ids}
     evidence = {"route": "human" if sent_back else "author", "head": sig["head"],
-                "runs": runs, "suites": suites, "prior": sent_back[-1] if sent_back else None}
+                "runs": runs, "suites": suites, "comparisons": comparisons,
+                "prior": sent_back[-1] if sent_back else None}
     why = "head %s failed %s" % (sig["head"][:9], ", ".join(name for name, _url in runs))
     head_only = sorted({token.partition("@")[0]
                         for split in suites.values() for token in split["head_only"]})

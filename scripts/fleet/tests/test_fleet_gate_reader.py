@@ -39,7 +39,7 @@ class FakeReader(subject.GateReader):
     def load_branch(self):
         self.branch = "master"
 
-    def master_run(self, path):
+    def master_run(self, path, skip_cancelled=False):
         return self.masters_fixture.get(path)
 
     def failed_suites(self, run_id):
@@ -50,6 +50,27 @@ class FakeReader(subject.GateReader):
 
 
 class StaleFailures(unittest.TestCase):
+    def test_cancelled_newest_master_run_is_skipped(self):
+        path = ".github/workflows/engine-tests.yml"
+        reader = subject.GateReader("owner/repo")
+        reader.branch = "master"
+        reader.all_runs = lambda _sha: [run(1, path, "failure", "2026-01-01")]
+        reader.never_started = lambda _run: False
+
+        def api(request):
+            if "/actions/workflows/engine-tests.yml/runs" in request:
+                return {"workflow_runs": [
+                    run(3, path, "cancelled", "2026-01-03"),
+                    run(2, path, "success", "2026-01-02"),
+                ]}
+            if "/actions/runs/2/jobs" in request:
+                return {"jobs": [{"id": 20, "conclusion": "success"}]}
+            raise AssertionError(f"unmodelled read: {request}")
+
+        with mock.patch.object(subject, "gh_api", side_effect=api):
+            stale, reason = reader.stale_failures("head")
+        self.assertEqual((stale, reason), ([{"path": path, "suites": []}], ""))
+
     def test_master_green_newer_is_stale(self):
         reader = FakeReader(
             [run(1, ".github/workflows/engine-tests.yml", "failure", "2026-01-01")],
@@ -158,6 +179,26 @@ class PrGate(unittest.TestCase):
         ):
             text = (workflows / name).read_text(encoding="utf-8")
             self.assertEqual(subject.pr_gate(text), expected, name)
+
+
+class BaseReading(unittest.TestCase):
+    def test_successful_skipped_runs_carry_the_nearest_first_parent_reading(self):
+        reader = subject.GateReader("owner/repo")
+        reader.branch = "master"
+        runs = {
+            "base": {"id": 3},
+            "parent": {"id": 2},
+            "graded": {"id": 1, "conclusion": "failure"},
+        }
+        with mock.patch.object(reader, "master_run_at",
+                               side_effect=lambda _path, sha: runs[sha]), \
+                mock.patch.object(reader, "run_grade",
+                                  side_effect=["skipped", "skipped", "red"]), \
+                mock.patch.object(reader, "first_parent",
+                                  side_effect=lambda sha: {
+                                      "base": "parent", "parent": "graded"}[sha]):
+            self.assertEqual(reader.base_reading("workflow.yml", "base"),
+                             ("read", runs["graded"]))
 
 
 class Eligibility(unittest.TestCase):

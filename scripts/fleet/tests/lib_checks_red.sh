@@ -41,6 +41,7 @@ APPROVED = "fleet:approved"
 EVENTS_JQ = ('.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
              'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED))
 SLUG = "repos/jakildev/IrredenEngine"
+BASE = "b" * 40
 
 def load(name, default):
     try:
@@ -123,9 +124,17 @@ def api(path):
     if match:
         return {"workflow_runs": head_runs(match.group(1))}
     match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
+                     r"&head_sha=(\w+)&per_page=100$", path)
+    if match:
+        run = {"id": 9001, "head_sha": BASE, "status": "completed",
+               "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
+        run.update(load("master.json", {}).get(match.group(1), {}))
+        return {"workflow_runs": [run] if match.group(2) == BASE else []}
+    match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
                      r"&status=completed&per_page=20$", path)
     if match:
-        run = {"id": 9001, "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
+        run = {"id": 9001, "head_sha": BASE, "status": "completed",
+               "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
         run.update(load("master.json", {}).get(match.group(1), {}))
         return {"workflow_runs": [run]}
     if path == SLUG + "/contents/scripts/ratchet_registry.py?ref=master":
@@ -219,6 +228,9 @@ elif argv[:1] == ["repo"]:
     sys.exit(1)
 elif argv[:1] == ["api"] and len(argv) == 2 and api(argv[1]) is not None:
     print(json.dumps(api(argv[1])))
+elif argv[:1] == ["api"] and len(argv) == 2 and re.match(
+        SLUG + r"/actions/jobs/\d+/logs$", argv[1]):
+    print("Merge %s into %s" % ("a" * 40, BASE))
 else:
     print("gh stub: unmodelled call: %s" % " ".join(argv), file=sys.stderr)
     with open(os.path.join(data, "unmodelled.log"), "a") as fh:
@@ -369,6 +381,7 @@ data.setdefault("5101", []).append({
     "performed_via_github_app": {"owner": {"login": app_owner}} if app_owner else None,
     "body": subject.evidence_body({
     "route": route, "head": head, "prior": None,
+    "comparisons": {"701": {"base": "b" * 40, "master_run": 9001}},
     "runs": [["linux-build", "https://x.invalid/actions/runs/701/job/1"]]})})
 json.dump(data, open(path, "w"))
 PY
