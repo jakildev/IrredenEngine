@@ -33,9 +33,6 @@ struct C_MidiSequence {
     std::vector<std::pair<int, C_MidiMessage>> messageSequence_;
     int nextMessageIndex_;
     int lengthMeasures_;
-    /// Loop boundary, seeded from the time signature and measure count at
-    /// construction; writing those fields afterwards does not move it.
-    double lengthMidiTicks_;
     bool looping_;
 
     C_MidiSequence(
@@ -51,10 +48,7 @@ struct C_MidiSequence {
         , messageSequence_{messageSequence}
         , nextMessageIndex_{0}
         , tickCount_{0}
-        , looping_{looping}
-        , lengthMidiTicks_{IRAudio::midiSequenceLengthTicks(
-              timeSignature_.first, timeSignature_.second, lengthMeasures_
-          )} {}
+        , looping_{looping} {}
 
     C_MidiSequence(float bpm, int tsNum, int tsDen, int lengthMeasures, bool looping = true)
         : C_MidiSequence{bpm, std::pair<int, int>{tsNum, tsDen}, lengthMeasures, looping} {}
@@ -72,7 +66,7 @@ struct C_MidiSequence {
     void tick() {}
 
     bool isFinished() const {
-        return tickCount_ >= lengthMidiTicks_;
+        return tickCount_ >= lengthTicks();
     }
 
     std::optional<C_MidiMessage> getNextMessage() {
@@ -89,7 +83,7 @@ struct C_MidiSequence {
 
     void reset() {
         nextMessageIndex_ = 0;
-        tickCount_ -= lengthMidiTicks_;
+        tickCount_ -= lengthTicks();
     }
 
     // 0.0 is at start of first measure, 0.5 is middle, 1.0 is start
@@ -103,7 +97,7 @@ struct C_MidiSequence {
             holdDurationSeconds *
             IRAudio::midiTicksPerSecond(bpm_, timeSignature_.first, timeSignature_.second);
         IR_ASSERT(
-            startTick >= 0.0 && startTick + holdDurationTicks <= lengthMidiTicks_,
+            startTick >= 0.0 && startTick + holdDurationTicks <= lengthTicks(),
             "Attempted to insert note on outside of sequence"
         );
 
@@ -126,6 +120,14 @@ struct C_MidiSequence {
     }
 
   private:
+    double lengthTicks() const {
+        return IRAudio::midiSequenceLengthTicks(
+            timeSignature_.first,
+            timeSignature_.second,
+            lengthMeasures_
+        );
+    }
+
     double measuresPerSecond() const {
         return IRAudio::midiMeasuresPerSecond(bpm_, timeSignature_.first, timeSignature_.second);
     }

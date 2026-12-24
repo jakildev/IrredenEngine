@@ -81,6 +81,29 @@ TEST_F(MidiSequenceOutTest, LoopingSequenceRewindsByOneLengthAndReplays) {
     EXPECT_EQ(IRTest::midiOutputCount(), 3);
 }
 
+TEST_F(MidiSequenceOutTest, LengthWrittenAfterConstructionMovesTheLoopBoundary) {
+    const IREntity::EntityId entity = IREntity::createEntity(C_MidiSequence{120.0f, 4, 4, 2, true});
+
+    tick(60);
+    EXPECT_DOUBLE_EQ(sequenceOf(entity).tickCount_, 960.0);
+
+    sequenceOf(entity).lengthMeasures_ = 1;
+    tick(59);
+    EXPECT_DOUBLE_EQ(sequenceOf(entity).tickCount_, 1904.0);
+
+    tick();
+    EXPECT_DOUBLE_EQ(sequenceOf(entity).tickCount_, 0.0);
+}
+
+TEST_F(MidiSequenceOutTest, TimeSignatureWrittenAfterConstructionMovesTheLoopBoundary) {
+    const IREntity::EntityId entity = IREntity::createEntity(C_MidiSequence{120.0f, 4, 4, 1, true});
+
+    tick(60);
+    sequenceOf(entity).timeSignature_ = {2, 4};
+    tick();
+    EXPECT_DOUBLE_EQ(sequenceOf(entity).tickCount_, 16.0);
+}
+
 TEST_F(MidiSequenceOutTest, NonLoopingSequenceStopsAtItsBoundary) {
     const IREntity::EntityId entity =
         IREntity::createEntity(C_MidiSequence{120.0f, 4, 4, 1, false});

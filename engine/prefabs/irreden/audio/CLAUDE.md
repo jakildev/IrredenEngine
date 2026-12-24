@@ -76,6 +76,9 @@ None. MIDI control is entirely entity-driven.
   by `IRConstants::kFPS`; no measured time enters it, so dropped UPDATE ticks
   slow the sequence down. Writing `bpm_` (Lua `seq.bpm`) changes the next
   advance and leaves the ticks of notes already inserted where they are.
+  The loop boundary is live too: it follows `timeSignature_` and
+  `lengthMeasures_`. A looping sequence rewinds one length per tick, so
+  shortening it to below its cursor re-sends due messages until it catches up.
 - **Trigger systems need *both* components.** `CONTACT_MIDI_TRIGGER`
   archetype-matches on `C_ContactEvent + C_MidiNote`. If either is
   missing, nothing fires.

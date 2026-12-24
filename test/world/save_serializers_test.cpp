@@ -650,9 +650,6 @@ TEST(SaveSerializers, MidiSequenceRoundTrips) {
     EXPECT_EQ(restored.messageSequence_[2].second.data1_, 64);
     EXPECT_DOUBLE_EQ(restored.tickCount_, 512.0);
     EXPECT_EQ(restored.nextMessageIndex_, 2);
-    // The constructor-derived scalars must come back consistent with the
-    // authored tempo rather than being persisted independently.
-    EXPECT_DOUBLE_EQ(restored.lengthMidiTicks_, sequence.lengthMidiTicks_);
     EXPECT_DOUBLE_EQ(restored.calcMidiTicksPerFrameTick(), sequence.calcMidiTicksPerFrameTick());
     expectConsumesAllBytes(sequence);
 }

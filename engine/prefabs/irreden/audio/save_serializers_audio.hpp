@@ -20,9 +20,9 @@
 namespace IRWorld {
 
 /// Only the **authored** sequence plus its playback cursor is persisted.
-/// `read` builds the value through the constructor, which seeds
-/// `lengthMidiTicks_` from the authored fields, then restores the two pieces
-/// of live state the constructor zeroes (`tickCount_`, `nextMessageIndex_`).
+/// `read` builds the value through the constructor, then restores the two
+/// pieces of live state the constructor zeroes (`tickCount_`,
+/// `nextMessageIndex_`).
 template <> struct SaveSerialize<IRComponents::C_MidiSequence> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_MidiSequence &value) {
         w.writeF32(value.bpm_);
