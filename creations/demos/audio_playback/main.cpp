@@ -14,8 +14,8 @@
 
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 
 namespace {
 
@@ -36,7 +36,7 @@ void initSystems() {
     );
 
     auto renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }

@@ -22,9 +22,9 @@
 #include <irreden/audio/systems/system_audio_midi_message_out.hpp>
 
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
@@ -90,12 +90,16 @@ void initSystems() {
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     auto renderPipeline = IRPrefab::Camera::standardControlSystems();
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::unlitWorld(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()}}
+        )
+    );
     renderPipeline.insert(
         renderPipeline.end(),
-        {IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-         IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-         IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
-         IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>(),
+        {IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>(),
          IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
          IRSystem::System<IRSystem::PERF_HUD>::create(),
          IRSystem::System<IRSystem::HELP_OVERLAY>::create()}

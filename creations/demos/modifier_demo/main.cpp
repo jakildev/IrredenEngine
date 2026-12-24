@@ -20,11 +20,11 @@
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/canvas_clear.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 
 // Commands
 #include <irreden/common/command_suite_capture.hpp>
@@ -496,7 +496,18 @@ void initSystems() {
         {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
             clearMainCanvasId,
-            IRSystem::createSystem<IRSystem::SHAPES_TO_TRIXEL>(),
+        }
+    );
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::unlitWorld(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()},
+             .omit_ = {IRSystem::VOXEL_TO_TRIXEL_STAGE_1}}
+        )
+    );
+    renderPipeline.insert(
+        renderPipeline.end(),
+        {
             IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
             IRSystem::System<IRSystem::PERF_HUD>::create(),
             IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
