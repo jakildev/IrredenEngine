@@ -170,6 +170,58 @@ template <> struct System<SETTINGS_MENU> {
         return systemId;
     }
 
+    static Row buildRow(
+        const IRComponents::SettingEntry &setting,
+        int settingIndex,
+        const IRPrefab::SettingsMenu::RowLayout &layout
+    ) {
+        Row row;
+        row.settingIndex_ = settingIndex;
+        row.kind_ = setting.kind_;
+        row.lastValue_ = IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex));
+
+        switch (setting.kind_) {
+        case IRComponents::SettingEntry::Kind::BOOL:
+            row.control_ = IRPrefab::Widget::makeCheckbox(
+                layout.control_.pos_,
+                layout.control_.size_,
+                setting.name_,
+                row.lastValue_ != 0.0f
+            );
+            break;
+        case IRComponents::SettingEntry::Kind::ENUM: {
+            const auto label = IRPrefab::SettingsMenu::detail::makeRowLabel(
+                layout,
+                setting.name_,
+                setting.description_
+            );
+            row.label_ = label.label_;
+            row.labelHelpRegion_ = label.helpRegion_;
+            row.control_ = IRPrefab::Widget::makeDropdown(
+                layout.control_.pos_,
+                layout.control_.size_,
+                setting.enumLabels_,
+                static_cast<int>(row.lastValue_)
+            );
+            break;
+        }
+        case IRComponents::SettingEntry::Kind::FLOAT:
+            row.control_ = IRPrefab::Widget::makeSlider(
+                layout.control_.pos_,
+                layout.control_.size_,
+                setting.name_,
+                setting.min_,
+                setting.max_,
+                row.lastValue_
+            );
+            break;
+        }
+        if (!setting.description_.empty()) {
+            IRPrefab::HoverHelp::set(row.control_, setting.description_);
+        }
+        return row;
+    }
+
   private:
     void buildMenu() {
         const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
@@ -238,58 +290,6 @@ template <> struct System<SETTINGS_MENU> {
             IRSim::pause();
         }
         built_ = true;
-    }
-
-    Row buildRow(
-        const IRComponents::SettingEntry &setting,
-        int settingIndex,
-        const IRPrefab::SettingsMenu::RowLayout &layout
-    ) {
-        Row row;
-        row.settingIndex_ = settingIndex;
-        row.kind_ = setting.kind_;
-        row.lastValue_ = IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex));
-
-        switch (setting.kind_) {
-        case IRComponents::SettingEntry::Kind::BOOL:
-            row.control_ = IRPrefab::Widget::makeCheckbox(
-                layout.control_.pos_,
-                layout.control_.size_,
-                setting.name_,
-                row.lastValue_ != 0.0f
-            );
-            break;
-        case IRComponents::SettingEntry::Kind::ENUM: {
-            const auto label = IRPrefab::SettingsMenu::detail::makeRowLabel(
-                layout,
-                setting.name_,
-                setting.description_
-            );
-            row.label_ = label.label_;
-            row.labelHelpRegion_ = label.helpRegion_;
-            row.control_ = IRPrefab::Widget::makeDropdown(
-                layout.control_.pos_,
-                layout.control_.size_,
-                setting.enumLabels_,
-                static_cast<int>(row.lastValue_)
-            );
-            break;
-        }
-        case IRComponents::SettingEntry::Kind::FLOAT:
-            row.control_ = IRPrefab::Widget::makeSlider(
-                layout.control_.pos_,
-                layout.control_.size_,
-                setting.name_,
-                setting.min_,
-                setting.max_,
-                row.lastValue_
-            );
-            break;
-        }
-        if (!setting.description_.empty()) {
-            IRPrefab::HoverHelp::set(row.control_, setting.description_);
-        }
-        return row;
     }
 
     void destroyMenu() {

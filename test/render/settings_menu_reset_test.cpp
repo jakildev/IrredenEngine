@@ -155,35 +155,49 @@ TEST_F(SettingsMenuResetTest, UnrelatedEntityDestructionLeavesPanelIntact) {
     EXPECT_TRUE(params->built_);
 }
 
-TEST_F(SettingsMenuResetTest, EnumLabelPublishesHelpThroughItsMeasuredHitRegion) {
-    const IRPrefab::SettingsMenu::RowLayout describedLayout{
-        {IRMath::ivec2(10, 20), IRMath::ivec2(80, 12)},
-        IRMath::ivec2(10, 20),
-        {}
-    };
-    const auto described = IRPrefab::SettingsMenu::detail::makeRowLabel(
-        describedLayout,
+TEST_F(SettingsMenuResetTest, RowBuilderPublishesHelpOnlyForTheDescribedRow) {
+    IRPrefab::Settings::registerEnum(
         "DESCRIBED",
+        {"ONE", "TWO"},
+        [] { return 0; },
+        [](int) {},
         "A described setting."
     );
-    const auto undescribed =
-        IRPrefab::SettingsMenu::detail::makeRowLabel(describedLayout, "UNDESCRIBED", {});
+    IRPrefab::Settings::registerBool("UNDESCRIBED", [] { return false; }, [](bool) {});
 
-    ASSERT_NE(described.helpRegion_, IREntity::kNullEntity);
-    EXPECT_EQ(undescribed.helpRegion_, IREntity::kNullEntity);
-    auto &hitbox = IREntity::getComponent<IRComponents::C_HitBox2DGui>(described.helpRegion_);
-    EXPECT_EQ(hitbox.size_, describedLayout.label_.size_);
-    hitbox.hovered_ = true;
+    const IRPrefab::SettingsMenu::RowLayout layout{
+        {IRMath::ivec2(10, 20), IRMath::ivec2(80, 12)},
+        IRMath::ivec2(10, 20),
+        {IRMath::ivec2(100, 20), IRMath::ivec2(90, 12)}
+    };
+    const auto &settings = IRPrefab::Settings::registry().settings_;
+    const auto described =
+        IRSystem::System<IRSystem::SETTINGS_MENU>::buildRow(settings[0], 0, layout);
+    const auto undescribed =
+        IRSystem::System<IRSystem::SETTINGS_MENU>::buildRow(settings[1], 1, layout);
+
+    ASSERT_NE(described.labelHelpRegion_, IREntity::kNullEntity);
+    EXPECT_EQ(undescribed.labelHelpRegion_, IREntity::kNullEntity);
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_HitBox2DGui>(described.labelHelpRegion_).size_,
+        layout.label_.size_
+    );
+    EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_HoverHelp>(undescribed.control_));
 
     IRSystem::System<IRSystem::HOVER_HELP> hoverHelp;
     hoverHelp.help_ = &IRPrefab::HoverHelp::state();
-    hoverHelp.tick(
-        described.helpRegion_,
-        IREntity::getComponent<IRComponents::C_HoverHelp>(described.helpRegion_),
-        hitbox,
-        IREntity::getComponent<IRComponents::C_Widget>(described.helpRegion_)
-    );
-    EXPECT_EQ(hoverHelp.resolveText(), "A described setting.");
+    for (const auto entity : {described.labelHelpRegion_, described.control_}) {
+        auto &hitbox = IREntity::getComponent<IRComponents::C_HitBox2DGui>(entity);
+        hitbox.hovered_ = true;
+        hoverHelp.tick(
+            entity,
+            IREntity::getComponent<IRComponents::C_HoverHelp>(entity),
+            hitbox,
+            IREntity::getComponent<IRComponents::C_Widget>(entity)
+        );
+        EXPECT_EQ(hoverHelp.resolveText(), "A described setting.");
+        hitbox.hovered_ = false;
+    }
 }
 
 TEST(SettingsMenuProbeTest, EveryRowDescribedFailsWhenOneDescriptionIsEmpty) {
