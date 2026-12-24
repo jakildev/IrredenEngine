@@ -20,9 +20,9 @@ from fleet_task_class import merged_refs_brief_from
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ("worker", "sonnet-reviewer", "opus-reviewer", "smoke-worker", "merger",
          *BATCH_ROLES, "opus-architect")
-# Roles that launch demos. Reviewers read diffs and batch roles take no
-# target, so a missing display must not cool Codex down for them.
-DISPLAY_ROLES = ("worker", "smoke-worker", "opus-architect")
+# Roles that launch demos. Reviewers and non-render batch roles do not need a
+# display, so a missing display must not cool Codex down for them.
+DISPLAY_ROLES = ("worker", "smoke-worker", "platform-catchup", "opus-architect")
 
 
 def quiet_hook_command():

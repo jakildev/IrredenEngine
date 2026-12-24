@@ -2014,7 +2014,8 @@ fi
 # hermetic boot-predicate suite guards this inline copy and its marker shape.
 if [[ "$MODE" == "live" && "$FLEET_CATCHUP_ON_BOOT" == "1" ]]; then
     _catchup_role="$ENGINE/.claude/commands/role-platform-catchup.md"
-    _catchup_served=" ${FLEET_DISPATCH_ROLES//,/ } "
+    _catchup_served="${FLEET_DISPATCH_ROLES:-}"
+    _catchup_served=" ${_catchup_served//,/ } "
     if [[ ! -f "$_catchup_role" ]]; then
         echo "fleet-up: platform-catchup boot run not armed — missing $_catchup_role"
     elif [[ -n "${FLEET_DISPATCH_ROLES:-}" && "$_catchup_served" != *" platform-catchup "* ]]; then
@@ -2052,6 +2053,16 @@ def origin_master(repo):
     return run.stdout.strip() if run.returncode == 0 else ""
 
 
+def marker_name(repo):
+    run = subprocess.run(
+        ["git", "-C", str(repo), "remote", "get-url", "origin"],
+        capture_output=True, text=True, timeout=15)
+    if run.returncode != 0:
+        return repo.name
+    name = run.stdout.strip().rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    return name.removesuffix(".git") or repo.name
+
+
 tag = host_tag()
 repos = [pathlib.Path(os.environ["ENGINE"])]
 game = pathlib.Path(os.environ["GAME"])
@@ -2062,10 +2073,10 @@ behind = not tag
 marker_dir = pathlib.Path("~/.fleet/platform-catchup").expanduser()
 for repo in repos:
     head = origin_master(repo)
-    marker = marker_dir / f"{repo.name}-{tag}.json"
+    marker = marker_dir / f"{marker_name(repo)}-{tag}.json"
     try:
         verified = json.loads(marker.read_text()).get("last_verified_commit", "")
-    except (OSError, json.JSONDecodeError, AttributeError):
+    except (OSError, ValueError, AttributeError):
         verified = ""
     if not head or verified != head:
         behind = True
@@ -2103,7 +2114,7 @@ seed_sidecar_resume_triggers() {
         [[ -f "$sc" ]] || continue
         sc_role=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("role",""))' "$sc" 2>/dev/null | tr -d '\r' || true)
         case "$sc_role" in
-            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review)
+            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review|platform-catchup)
                 mkdir -p "$trig_dir"
                 touch "$trig_dir/$sc_role"
                 echo "fleet-up: bootstrap-triggered $sc_role (session sidecar $(basename "$sc") pending resume)"

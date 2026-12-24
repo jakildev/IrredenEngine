@@ -91,7 +91,8 @@ printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_BIN/pgrep"
 # Any claim or gh call from this suite is a test defect: fail closed.
 printf '#!/usr/bin/env bash\necho "unexpected test claim: $*" >&2; exit 99\n' > "$STUB_BIN/fleet-claim"
 printf '#!/usr/bin/env bash\nexit 99\n' > "$STUB_BIN/gh"
-chmod +x "$STUB_BIN/tmux" "$STUB_BIN/pgrep" "$STUB_BIN/fleet-claim" "$STUB_BIN/gh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_BIN/codex"
+chmod +x "$STUB_BIN/tmux" "$STUB_BIN/pgrep" "$STUB_BIN/fleet-claim" "$STUB_BIN/gh" "$STUB_BIN/codex"
 export PATH="$STUB_BIN:$PATH"
 export FLEET_CLAIMS_DIR="$TMPROOT/claims"
 export FLEET_SESSIONS_DIR="$TMPROOT/sessions"
@@ -199,6 +200,15 @@ else
 fi
 out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
 assert_absent "$out" "dispatching platform-catchup" "a second tick launches no duplicate"
+
+echo "T3c: platform-catchup routes on a mixed-runtime host"
+rm -f "$FLEET_STATE_DIR/dispatch/"*
+printf 'FLEET_DISPATCH_ROLES="platform-catchup"\nFLEET_RUNTIMES="claude,codex"\n' > "$FLEET_CONF"
+: > "$FLEET_STATE_DIR/triggers/platform-catchup"
+out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
+assert_absent "$out" "route-failed" "the target-less role is recognized by mixed-runtime routing"
+assert_contains "$out" "dispatching platform-catchup -> %1 [class=opus effort=high]" \
+    "mixed-runtime routing launches catch-up"
 
 # ======================================================================
 echo "T4: FLEET_WORKER_HOST_PINNED_ONLY narrows the worker election to this host's pins"
