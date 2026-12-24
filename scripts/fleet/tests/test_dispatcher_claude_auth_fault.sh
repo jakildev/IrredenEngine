@@ -6,11 +6,13 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
 source "$SCRIPT_DIR/tests/lib_assert.sh"
+source "$SCRIPT_DIR/tests/lib_hermetic.sh"
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 [[ -x "$DISPATCHER" ]] || { echo "SKIP: missing $DISPATCHER" >&2; exit 3; }
 
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
+hermetic_poison_gh_env "$TMPROOT"
 export HOME="$TMPROOT/home"
 export FLEET_STATE_DIR="$TMPROOT/state"
 export FLEET_ALERTS_DIR="$TMPROOT/alerts"
