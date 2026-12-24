@@ -12,7 +12,10 @@ fi
 
 source_tu=""
 for arg in "$@"; do
-    if [[ "$arg" == */prefab-header-compile/*.cpp && "$arg" != "$dummy_tu" ]]; then
+    # Windows makefiles spell the source path with backslashes; CMake passes
+    # $dummy_tu with forward slashes.
+    slashed_arg=${arg//\\//}
+    if [[ "$slashed_arg" == */prefab-header-compile/*.cpp && "$slashed_arg" != "${dummy_tu//\\//}" ]]; then
         source_tu="$arg"
         break
     fi
