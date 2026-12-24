@@ -63,3 +63,7 @@ IRComponent.register("CodegenTransform", {
     position = { type = "vec3", default = { 1.5, 2.5, 3.5 } },
     cell = { type = "ivec3", default = { x = 4, y = 5, z = 6 } },
 })
+
+IRComponent.register("CodegenQuaternion", {
+    rotation = { type = "quaternion" },
+})

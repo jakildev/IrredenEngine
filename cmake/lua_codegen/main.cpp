@@ -17,7 +17,7 @@
 // Usage: ir_lua_codegen --out <output.hpp> <input1.lua> [input2.lua ...]
 //
 // Field types supported in CODEGEN mode: int32, float, bool, string, vec3,
-// ivec3. Tables and functions in component schemas are an explicit codegen-time
+// ivec3, vec4. Tables and functions in component schemas are an explicit codegen-time
 // error pointing at file/line/field — those fields belong in EVAL mode.
 // CODEGEN system bodies must use only Lua-defined components (declared via
 // `IRComponent.register`); systems that touch C++-bound types stay in EVAL.
@@ -55,17 +55,18 @@ using IRLuaCodegen::FieldType;
 struct Field {
     std::string name_;
     FieldType type_;
-    // vec3 / ivec3 defaults are held as a 3-element POD here because the
+    // Packed-vector defaults are held as POD arrays here because the
     // codegen tool links only sol2 + Lua (no engine math); the generated
     // header — which DOES include <irreden/ir_math.hpp> — spells the value as
-    // an `IRMath::vec3{...}` / `IRMath::ivec3{...}` literal (renderDefaultLiteral).
+    // corresponding IRMath literal (renderDefaultLiteral).
     std::variant<
         std::int32_t,
         float,
         bool,
         std::string,
         std::array<float, 3>,
-        std::array<std::int32_t, 3>>
+        std::array<std::int32_t, 3>,
+        std::array<float, 4>>
         default_;
 };
 
@@ -272,13 +273,15 @@ bool isReservedKeyword(std::string_view s) {
 // read through `sol::optional<T>` so a missing key or a type-mismatched value
 // leaves the schema default in place — the same silently-ignore contract
 // `IComponentDataLuaTyped::writeRowFromTable` documents for the EVAL path.
-// Packed vec3 / ivec3 have no single `sol::optional` spelling (they accept an
-// { x, y, z } table or an IRMath userdata), so they test for a non-nil value
+// Packed vector fields have no single `sol::optional` spelling (they accept an
+// `{ x, y, z[, w] }` table or an IRMath userdata), so they test for a non-nil value
 // and hand it to the shared IRScript converter.
 void emitAttachFieldRead(std::ostream &os, const Field &f, const char *indent) {
     const std::string key = escapeStringLiteral(f.name_);
-    if (f.type_ == FieldType::VEC3 || f.type_ == FieldType::IVEC3) {
-        const char *converter = f.type_ == FieldType::VEC3 ? "vec3FromLua" : "ivec3FromLua";
+    if (f.type_ == FieldType::VEC3 || f.type_ == FieldType::IVEC3 || f.type_ == FieldType::VEC4) {
+        const char *converter = f.type_ == FieldType::VEC3   ? "vec3FromLua"
+                                : f.type_ == FieldType::IVEC3 ? "ivec3FromLua"
+                                                              : "vec4FromLua";
         os << indent << "{\n";
         os << indent << "    sol::object raw = fields->get<sol::object>(" << key << ");\n";
         os << indent << "    if (raw.valid() && raw.get_type() != sol::type::lua_nil) {\n";
@@ -329,6 +332,11 @@ std::string renderDefaultLiteral(const Field &f) {
         return "IRMath::ivec3{" + std::to_string(v[0]) + ", " + std::to_string(v[1]) + ", " +
                std::to_string(v[2]) + "}";
     }
+    case FieldType::VEC4: {
+        const auto &v = std::get<std::array<float, 4>>(f.default_);
+        return "IRMath::vec4{" + renderFloatLiteral(v[0]) + ", " + renderFloatLiteral(v[1]) + ", " +
+               renderFloatLiteral(v[2]) + ", " + renderFloatLiteral(v[3]) + "}";
+    }
     }
     return "/*unknown*/";
 }
@@ -354,6 +362,21 @@ template <typename T> std::array<T, 3> readVec3Default(const sol::object &def) {
         return T{};
     };
     return {pick("x", 1), pick("y", 2), pick("z", 3)};
+}
+
+std::array<float, 4> readVec4Default(const sol::object &def) {
+    if (def.get_type() != sol::type::table) {
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    }
+    sol::table t = def.as<sol::table>();
+    auto pick = [&](const char *key, int idx, float fallback) {
+        sol::object o = t[key];
+        if (!o.valid() || o.get_type() == sol::type::lua_nil) {
+            o = t[idx];
+        }
+        return o.valid() && o.get_type() == sol::type::number ? static_cast<float>(o.as<double>()) : fallback;
+    };
+    return {pick("x", 1, 0.0f), pick("y", 2, 0.0f), pick("z", 3, 0.0f), pick("w", 4, 1.0f)};
 }
 
 Field convertParsedField(
@@ -387,6 +410,9 @@ Field convertParsedField(
     } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::IVEC3) {
         f.type_ = FieldType::IVEC3;
         f.default_ = readVec3Default<std::int32_t>(defaultVal);
+    } else if (parsed.kind_ == IRScript::LuaEcsSchema::FieldKind::VEC4) {
+        f.type_ = FieldType::VEC4;
+        f.default_ = readVec4Default(defaultVal);
     } else {
         schemaError(
             ts,

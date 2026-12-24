@@ -887,6 +887,7 @@ enum class ExprType {
     COMPONENT,        // a Lua-defined codegen'd component value (typed by name)
     VEC3,             // IRMath::vec3 — from a vec3 field or `vec3.new(x,y,z)`
     IVEC3,            // IRMath::ivec3 — from an ivec3 field or `ivec3.new(x,y,z)`
+    VEC4,             // IRMath::vec4 — from a vec4 field or `vec4.new(x,y,z,w)`
 };
 
 struct Symbol {
@@ -902,6 +903,7 @@ ExprType fieldTypeToExprType(FieldType t) {
         case FieldType::STRING: return ExprType::STRING;
         case FieldType::VEC3:   return ExprType::VEC3;
         case FieldType::IVEC3:  return ExprType::IVEC3;
+        case FieldType::VEC4:   return ExprType::VEC4;
     }
     return ExprType::UNKNOWN;
 }
@@ -914,6 +916,7 @@ const char *cppTypeForExprType(ExprType t) {
         case ExprType::STRING:   return "std::string";
         case ExprType::VEC3:     return "IRMath::vec3";
         case ExprType::IVEC3:    return "IRMath::ivec3";
+        case ExprType::VEC4:     return "IRMath::vec4";
         default:                 return "auto";
     }
 }
@@ -1252,7 +1255,7 @@ struct Emitter {
                 }
                 out_ << "(";
                 ExprType lt = emitExpr(*e.lhs_);
-                if (lt == ExprType::VEC3 || lt == ExprType::IVEC3) {
+                if (lt == ExprType::VEC3 || lt == ExprType::IVEC3 || lt == ExprType::VEC4) {
                     fail(file_, e.line_,
                          "vector values have no whole-vector operators in CODEGEN; operate on "
                          "components via `.x` / `.y` / `.z`");
@@ -1260,7 +1263,7 @@ struct Emitter {
                 out_ << " " << op << " ";
                 ExprType rt = emitExpr(*e.rhs_);
                 out_ << ")";
-                if (rt == ExprType::VEC3 || rt == ExprType::IVEC3) {
+                if (rt == ExprType::VEC3 || rt == ExprType::IVEC3 || rt == ExprType::VEC4) {
                     fail(file_, e.line_,
                          "vector values have no whole-vector operators in CODEGEN; operate on "
                          "components via `.x` / `.y` / `.z`");
@@ -1315,16 +1318,19 @@ struct Emitter {
                          "field access on `" + recvName + "` requires it to be a `local` "
                          "declared in this body");
                 }
-                // vec3 / ivec3 value: only `.x` / `.y` / `.z` component reads.
-                // IRMath::vec3 members are bare `.x/.y/.z` (no trailing `_`).
-                if (it->second.type_ == ExprType::VEC3 || it->second.type_ == ExprType::IVEC3) {
-                    if (e.field_ != "x" && e.field_ != "y" && e.field_ != "z") {
+                // Packed-vector members are bare `.x/.y/.z[/.w]` (no trailing `_`).
+                if (it->second.type_ == ExprType::VEC3 || it->second.type_ == ExprType::IVEC3 ||
+                    it->second.type_ == ExprType::VEC4) {
+                    const bool isVec4 = it->second.type_ == ExprType::VEC4;
+                    if (e.field_ != "x" && e.field_ != "y" && e.field_ != "z" &&
+                        (!isVec4 || e.field_ != "w")) {
                         fail(file_, e.line_,
-                             "vector value `" + recvName + "` supports only `.x`, `.y`, `.z` "
+                             "vector value `" + recvName + "` supports only `.x`, `.y`, `.z`" +
+                                 (isVec4 ? ", `.w` " : " ") +
                              "(got `." + e.field_ + "`)");
                     }
                     out_ << recvName << "." << e.field_;
-                    return it->second.type_ == ExprType::VEC3 ? ExprType::FLOAT : ExprType::INT32;
+                    return it->second.type_ == ExprType::IVEC3 ? ExprType::INT32 : ExprType::FLOAT;
                 }
                 if (it->second.type_ != ExprType::COMPONENT) {
                     fail(file_, e.line_,
@@ -1415,26 +1421,28 @@ struct Emitter {
                 return fieldTypeToExprType(field->type_);
             }
             case ExprKind::COMPONENT_NEW: {
-                // Built-in vector constructors: `vec3.new(x, y, z)` /
-                // `ivec3.new(x, y, z)`. These are not registered components —
+                // Built-in vector constructors: `vec3.new(x, y, z)`,
+                // `ivec3.new(x, y, z)`, and `vec4.new(x, y, z, w)`. These are not registered components —
                 // they lower directly to IRMath aggregate literals so a tick
                 // can write a packed field: `arch.C:setField(i, "pos", vec3.new(...))`.
-                if (e.componentName_ == "vec3" || e.componentName_ == "ivec3") {
+                if (e.componentName_ == "vec3" || e.componentName_ == "ivec3" || e.componentName_ == "vec4") {
                     const bool isInt = e.componentName_ == "ivec3";
-                    if (e.args_.size() != 3) {
+                    const size_t arity = e.componentName_ == "vec4" ? 4 : 3;
+                    if (e.args_.size() != arity) {
                         fail(file_, e.line_,
-                             "`" + e.componentName_ + ".new(...)` expects 3 arguments (x, y, z), got " +
+                             "`" + e.componentName_ + ".new(...)` expects " + std::to_string(arity) +
+                                 " arguments (x, y, z" + (arity == 4 ? ", w" : "") + "), got " +
                                  std::to_string(e.args_.size()));
                     }
-                    out_ << (isInt ? "IRMath::ivec3{" : "IRMath::vec3{");
-                    for (size_t i = 0; i < 3; ++i) {
+                    out_ << (isInt ? "IRMath::ivec3{" : e.componentName_ == "vec4" ? "IRMath::vec4{" : "IRMath::vec3{");
+                    for (size_t i = 0; i < arity; ++i) {
                         if (i) out_ << ", ";
                         out_ << "static_cast<" << (isInt ? "std::int32_t" : "float") << ">(";
                         emitExpr(*e.args_[i]);
                         out_ << ")";
                     }
                     out_ << "}";
-                    return isInt ? ExprType::IVEC3 : ExprType::VEC3;
+                    return isInt ? ExprType::IVEC3 : e.componentName_ == "vec4" ? ExprType::VEC4 : ExprType::VEC3;
                 }
                 const auto *schema = findComponent(e.componentName_);
                 if (!schema) {
@@ -1480,6 +1488,8 @@ struct Emitter {
                         t = ExprType::VEC3;
                     } else if (s.localInit_->componentName_ == "ivec3") {
                         t = ExprType::IVEC3;
+                    } else if (s.localInit_->componentName_ == "vec4") {
+                        t = ExprType::VEC4;
                     } else {
                         t = ExprType::COMPONENT;
                         componentName = s.localInit_->componentName_;
@@ -1699,6 +1709,7 @@ const char *cppTypeForFieldType(FieldType t) {
         case FieldType::STRING: return "std::string";
         case FieldType::VEC3:   return "IRMath::vec3";
         case FieldType::IVEC3:  return "IRMath::ivec3";
+        case FieldType::VEC4:   return "IRMath::vec4";
     }
     return "/*unknown*/";
 }
