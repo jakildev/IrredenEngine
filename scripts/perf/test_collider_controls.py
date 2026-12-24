@@ -172,14 +172,15 @@ class GridTest(unittest.TestCase):
     def test_grid_covers_every_axis_of_the_design(self):
         cells = grid()
         # 4 collider counts x 4 shares, plus 10,000 movers at 300,000; x static
-        # x mode x workers; plus the packed, the sleeping, the chunk-change and the
-        # three cadence-4 cells, each at both worker settings.
-        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 2 * 6)
+        # x mode x workers; plus the packed, the sleeping, the bodies, the
+        # chunk-change and the three cadence-4 cells, each at both worker settings.
+        self.assertEqual(len(cells), (4 * 4 + 1) * 2 * 3 * 2 + 2 * 7)
         self.assertIn("response-n300000-m10000-static-s10-wauto", {cell.name for cell in cells})
         self.assertEqual(len({cell.name for cell in cells}), len(cells))
         self.assertIn("response-n300000-m10000-static-wauto", {cell.name for cell in cells})
         self.assertIn("events-movers-n1000-m0-dynamic-w0", {cell.name for cell in cells})
         self.assertIn("response-sleep-n10000-m10000-dynamic-w0", {cell.name for cell in cells})
+        self.assertIn("response-bodies-n10000-m1000-dynamic-w0", {cell.name for cell in cells})
 
     def test_cell_names_round_trip_to_demo_arguments(self):
         cell = parse_cell("response-n100000-m10000-static-w0")
@@ -223,7 +224,8 @@ class GridTest(unittest.TestCase):
         self.assertIsNone(parse_cell("events-movers-chunk-change-n1000-m100-static-w0").twin)
 
     def test_malformed_cells_are_rejected(self):
-        for name in ("response-n10-m20-static-w0", "orbit-n10-m1-static-w0",
+        for name in ("response-bodies-n10-m1-static-w0",
+                     "response-n10-m20-static-w0", "orbit-n10-m1-static-w0",
                      "response-n10-m1-static-w2", "response-n100-m20-static-s10-w0",
                      "response-n100-m2-static-s0-w0", "response-n100-m2-static-s5-w0",
                      "events-all-n100-m2-static-s10-w0"):
@@ -485,6 +487,28 @@ class VerdictTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "no nonzero before"):
             classify_run(cell, SLEEP_LINE + CLEAN, self.report)
+
+    def test_bodies_cell_requires_bodies_that_met(self):
+        self.write_report(600)
+        cell = parse_cell("response-bodies-n10000-m1000-dynamic-w0")
+        self.assertEqual(cell.counted_system, "CollisionResponse")
+        met = "\nSCALE_STRESS_BODIES rows=10000 pairs=1100 hits=1000 repairs=0\n"
+        run = classify_run(cell, CONTROL_LINE + met + CLEAN, self.report)
+        self.assertEqual(run["line"]["bodies"],
+                         {"rows": 10000, "pairs": 1100, "hits": 1000, "repairs": 0})
+        for log in (CONTROL_LOG, CONTROL_LINE + met.replace("hits=1000", "hits=0") + CLEAN,
+                    CONTROL_LINE + met.replace("rows=10000", "rows=9999") + CLEAN):
+            with self.assertRaisesRegex(ValueError, "did not meet"):
+                classify_run(cell, log, self.report)
+
+    def test_a_cell_without_opted_in_bodies_must_do_no_body_work(self):
+        self.write_report(600)
+        none = "\nSCALE_STRESS_BODIES rows=0 pairs=0 hits=0 repairs=0\n"
+        self.assertEqual(
+            classify_run(self.cell, CONTROL_LINE + none + CLEAN, self.report)["kind"], "measured")
+        with self.assertRaisesRegex(ValueError, "no body opted in"):
+            classify_run(self.cell, CONTROL_LINE + none.replace("rows=0", "rows=1") + CLEAN,
+                         self.report)
 
     def test_summary_bounds_the_mean_of_the_runs(self):
         runs = []

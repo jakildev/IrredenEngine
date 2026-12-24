@@ -137,6 +137,7 @@
 #include <irreden/update/components/component_anim_clip_color_track.hpp>
 #include <irreden/update/components/component_anim_color_state.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_indexed.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
@@ -350,6 +351,7 @@ IR_SAVE_OPT_IN(IRComponents::C_SpringPlatform, 1)
 IR_SAVE_OPT_IN(IRComponents::C_ColliderIso3DAABB, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionLayer, 1)
 IR_SAVE_OPT_IN(IRComponents::C_CollisionResponse, 1)
+IR_SAVE_OPT_IN(IRComponents::C_BodyContactResponse, 1)
 // Version 1 was the raw {halfExtent_, hovered_} image. Version 2 writes only
 // authored configuration; save_serializers_input.hpp owns the direct migration.
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_HitBox2D, 2)
@@ -612,6 +614,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_ColliderIso3DAABB,
     IRComponents::C_CollisionLayer,
     IRComponents::C_CollisionResponse,
+    IRComponents::C_BodyContactResponse,
     IRComponents::C_HitBox2D,
     IRComponents::C_HitBox2DGui,
     IRComponents::C_HitboxCircle,

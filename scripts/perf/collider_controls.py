@@ -63,8 +63,9 @@ CADENCE_SUFFIX = "-cadence4"
 CADENCE = 4
 CHUNK_CHANGE_MODE = "events-movers-chunk-change"
 GRID_MODES = ("events-all", "events-movers", "response")
-MODES = (*GRID_MODES, "response-sleep",
+MODES = (*GRID_MODES, "response-sleep", "response-bodies",
          *(mode + CADENCE_SUFFIX for mode in GRID_MODES), CHUNK_CHANGE_MODE)
+RESPONSE_MODES = ("response", "response-sleep", "response-bodies")
 COLLIDERS = (1_000, 10_000, 100_000, 300_000)
 # Moving share in percent; 300,000 colliders also take 10,000 movers (3.3%).
 SHARES = (0, 1, 10, 100)
@@ -97,6 +98,9 @@ TOTALS_RE = re.compile(r"SCALE_STRESS_TOTALS updates=(\d+)((?: \w+\.(?:rows|pair
 CHUNK_CHANGE_RE = re.compile(
     r"SCALE_STRESS_CHUNK_CHANGE update=(\d+) rows=(\d+) ms=([0-9.]+) quiet_ms=([0-9.]+)")
 CLASS_ROW_RE = re.compile(r"(?P<name>.+)\[(?P<class>[1-3])\]")
+BODIES_RE = re.compile(
+    r"SCALE_STRESS_BODIES rows=(\d+) pairs=(\d+) hits=(\d+) repairs=(\d+)"
+)
 BASELINE_RE = re.compile(r"^\| (?P<cell>[a-z0-9-]+) \| `(?P<line>SCALE_STRESS [^`]+)` \|$")
 
 
@@ -136,7 +140,7 @@ class Cell:
     def counted_system(self) -> str:
         return (
             RESPONSE_SYSTEM
-            if self.scene in ("response", "response-sleep")
+            if self.scene in RESPONSE_MODES
             else DETECTION_SYSTEM
         )
 
@@ -160,6 +164,8 @@ def parse_cell(name: str) -> Cell:
         raise ValueError(f"not a cell name: {name}")
     cell = Cell(match["mode"], int(match["n"]), int(match["m"]), match["static"] == "static",
                 match["w"], int(match["s"] or 0))
+    if cell.mode == "response-bodies" and cell.declared:
+        raise ValueError(f"{name}: every collider of a bodies cell is a body, none is static")
     if cell.movers > cell.colliders:
         raise ValueError(f"{name}: more movers than colliders")
     if cell.stride and (cell.mode != "response" or cell.stride != PACKED_STRIDE):
@@ -193,7 +199,8 @@ def grid() -> list[Cell]:
     for colliders, movers in PACKED:
         for workers in WORKERS:
             cells.append(Cell("response", colliders, movers, True, workers, PACKED_STRIDE))
-    cells.extend(both_workers("response-sleep-n10000-m10000-dynamic", *CADENCE_CELLS,
+    cells.extend(both_workers("response-sleep-n10000-m10000-dynamic",
+                              "response-bodies-n10000-m1000-dynamic", *CADENCE_CELLS,
                               CHUNK_CHANGE_CELL))
     return cells
 
@@ -263,6 +270,11 @@ SUBSETS = {
         *(name for cell in CADENCE_CELLS for name in (cell.replace(CADENCE_SUFFIX, ""), cell)),
         CHUNK_CHANGE_CELL,
     ),
+    # Every collider an opted-in body, beside the same count with no opt-in.
+    "bodies": both_workers(
+        "response-bodies-n10000-m1000-dynamic",
+        "response-n10000-m1000-dynamic",
+    ),
 }
 
 
@@ -291,6 +303,10 @@ def scale_line(log_text: str) -> dict | None:
     line["chunk_change"] = None if not change else {
         "update": int(change[-1][0]), "rows": int(change[-1][1]),
         "ms": float(change[-1][2]), "quiet_ms": float(change[-1][3])}
+    bodies = BODIES_RE.findall(log_text)
+    line["bodies"] = (
+        dict(zip(("rows", "pairs", "hits", "repairs"), map(int, bodies[-1]))) if bodies else None
+    )
     return line
 
 
@@ -362,6 +378,15 @@ def classify_run(cell: Cell, log_text: str, report_path: Path | None) -> dict:
                 f"{cell.name}: sleepers stayed in the awake tier "
                 f"(response={response_rows}, build={build_rows}, resting={line['resting']})"
             )
+    if cell.mode == "response-bodies":
+        bodies = line["bodies"]
+        if bodies is None or bodies["rows"] != cell.colliders or not (
+            bodies["pairs"] and bodies["hits"]
+        ):
+            raise ValueError(f"{cell.name}: the bodies did not meet each other ({bodies})")
+    elif line["bodies"] is not None and any(line["bodies"].values()):
+        raise ValueError(
+            f"{cell.name}: body contact work with no body opted in ({line['bodies']})")
     systems = {}
     for name in SYSTEMS:
         reading = system_reading(report, name)

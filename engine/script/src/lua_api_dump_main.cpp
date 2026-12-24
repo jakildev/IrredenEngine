@@ -45,6 +45,7 @@
 #include <irreden/update/components/component_anim_color_state_lua.hpp>
 #include <irreden/update/components/component_animation_clip_lua.hpp>
 #include <irreden/update/components/component_angular_velocity_lua.hpp>
+#include <irreden/update/components/component_body_contact_response_lua.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb_lua.hpp>
 #include <irreden/update/components/component_collision_layer_lua.hpp>
 #include <irreden/update/components/component_collision_response_lua.hpp>
@@ -109,6 +110,7 @@ void registerPrefabBindings(IRScript::LuaScript &script) {
         C_AnimColorState,
         C_AnimationClip,
         C_AngularVelocity,
+        C_BodyContactResponse,
         C_ColliderIso3DAABB,
         C_CollisionLayer,
         C_CollisionResponse,

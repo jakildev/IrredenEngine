@@ -17,6 +17,7 @@
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/collider_index.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -875,6 +876,384 @@ TEST_P(CollisionCadenceClassTest, PlatformBuiltTouchingWaitsForTheSlowBlockOnIt)
     EXPECT_TRUE(eventOf(platform).touching_);
     EXPECT_EQ(edges.entered_, 0);
     EXPECT_EQ(edges.exited_, 0);
+}
+
+// ---- Bodies that respond to each other across classes -------------------
+
+struct ContactBodySpec {
+    vec3 position_;
+    float gravity_ = 0.0f;
+    // Takes the class of its chunk; otherwise it stays in class 0.
+    bool classed_ = false;
+    bool listens_ = false;
+    C_CollisionResponse response_{1.0f, 0.0f, true};
+    vec3 halfExtents_ = vec3(0.5f);
+};
+
+EntityId spawnContactBody(const ContactBodySpec &spec) {
+    const EntityId body = IREntity::createEntity(
+        C_LocalTransform{spec.position_},
+        C_Velocity3D{vec3(0.0f)},
+        C_Acceleration3D{0.0f, 0.0f, spec.gravity_},
+        C_ColliderIso3DAABB{spec.halfExtents_},
+        C_CollisionLayer{kLayer, kLayer, true},
+        spec.response_,
+        IRComponents::C_BodyContactResponse{}
+    );
+    if (spec.classed_) {
+        IREntity::setComponent(body, chunkAt(spec.position_));
+    }
+    if (spec.listens_) {
+        IREntity::setComponent(body, C_ContactEvent{});
+    }
+    return body;
+}
+
+vec3 velocityOf(EntityId entity) {
+    return IREntity::getComponent<C_Velocity3D>(entity).velocity_;
+}
+
+float gapBetween(EntityId a, EntityId b) {
+    const vec3 reach = IREntity::getComponent<C_ColliderIso3DAABB>(a).halfExtents_ +
+                       IREntity::getComponent<C_ColliderIso3DAABB>(b).halfExtents_;
+    const vec3 apart = IRMath::abs(positionOf(a) - positionOf(b)) - reach;
+    return IRMath::max(apart.x, IRMath::max(apart.y, apart.z));
+}
+
+constexpr float kFaceTolerance = 1.0e-4f;
+
+IRPrefab::Collision::BodyContactCounts bodyCounts(const World &world) {
+    return IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(
+               world.response_
+    )
+        ->bodyContacts();
+}
+
+// The hit lands in an update the slow body is not due in. It takes the
+// velocity at once and moves when it is due, over its whole interval.
+TEST_P(CollisionCadenceClassTest, FastBodyHandsItsVelocityToASlowOneBetweenItsSamples) {
+    World world(kFarCadence, GetParam());
+    const EntityId slow = spawnContactBody({.position_ = vec3(48, 16, 16), .classed_ = true});
+    const EntityId fast = spawnContactBody({.position_ = vec3(46.85f, 16, 16)});
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(slow));
+    setVelocity(fast, vec3(6, 0, 0));
+    world.tick(2);
+    ASSERT_FALSE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+    EXPECT_NEAR(positionOf(fast).x, 47.0f, kFaceTolerance);
+    EXPECT_EQ(positionOf(slow), vec3(48, 16, 16));
+    EXPECT_EQ(velocityOf(fast), vec3(0.0f));
+    EXPECT_EQ(velocityOf(slow), vec3(6, 0, 0));
+    world.tick();
+    EXPECT_EQ(positionOf(slow), vec3(48, 16, 16));
+    world.tick();
+    EXPECT_NEAR(positionOf(slow).x, 48.0f + 6.0f * 4.0f / 60.0f, kFaceTolerance);
+    EXPECT_NEAR(positionOf(fast).x, 47.0f, kFaceTolerance);
+}
+
+TEST_P(CollisionCadenceClassTest, SlowBodyHandsItsVelocityToAFastOne) {
+    World world(kFarCadence, GetParam());
+    const EntityId slow = spawnContactBody({.position_ = vec3(44, 16, 16), .classed_ = true});
+    const EntityId fast = spawnContactBody({.position_ = vec3(45.5f, 16, 16)});
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(slow));
+    setVelocity(slow, vec3(6, 0, 0));
+    for (int update = 0; update < 12; ++update) {
+        world.tick();
+        ASSERT_GE(gapBetween(slow, fast), -kFaceTolerance) << update;
+    }
+    EXPECT_NEAR(positionOf(slow).x, 44.5f, kFaceTolerance);
+    EXPECT_EQ(velocityOf(slow), vec3(0.0f));
+    EXPECT_EQ(velocityOf(fast), vec3(6, 0, 0));
+}
+
+TEST_P(CollisionCadenceClassTest, SlowBodiesMeetOnlyInTheirOwnUpdates) {
+    World world(kFarCadence, GetParam());
+    const EntityId left = spawnContactBody({.position_ = vec3(44, 16, 16), .classed_ = true});
+    const EntityId right = spawnContactBody({.position_ = vec3(48, 16, 16), .classed_ = true});
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(left) && isFar(right));
+    setVelocity(left, vec3(6, 0, 0));
+    setVelocity(right, vec3(-6, 0, 0));
+    std::uint64_t hits = 0;
+    for (int update = 0; update < 40; ++update) {
+        world.tick();
+        const bool due = IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass);
+        ASSERT_EQ(bodyCounts(world).bodies_, due ? 2u : 0u) << update;
+        ASSERT_GE(gapBetween(left, right), -kFaceTolerance) << update;
+        hits += bodyCounts(world).hits_;
+    }
+    EXPECT_EQ(hits, 1u);
+    EXPECT_EQ(velocityOf(left), vec3(-6, 0, 0));
+    EXPECT_EQ(velocityOf(right), vec3(6, 0, 0));
+}
+
+// The index files a slow body where it was integrated to. The response then
+// stopped it on a wall two blocks short of that.
+TEST_P(CollisionCadenceClassTest, FastBodyMeetsASlowOneWhereTheResponseLeftIt) {
+    World world(kFarCadence, GetParam());
+    IREntity::createEntity(
+        C_LocalTransform{vec3(51, 16, 16)},
+        C_ColliderIso3DAABB{vec3(0.5f, 2.0f, 2.0f)},
+        C_CollisionLayer{kLayer, kLayer, true}
+    );
+    const EntityId slow = spawnContactBody(
+        {.position_ = vec3(49.5f, 16, 16),
+         .classed_ = true,
+         .response_ = C_CollisionResponse{0.0f, 0.0f, true}}
+    );
+    const EntityId fast = spawnContactBody(
+        {.position_ = vec3(48.4f, 16, 16), .response_ = C_CollisionResponse{0.0f, 0.0f, true}}
+    );
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(slow));
+    setVelocity(slow, vec3(60, 0, 0));
+    world.tickToFarDue();
+    ASSERT_EQ(positionOf(slow).x, 50.0f);
+    setVelocity(fast, vec3(45, 0, 0));
+    for (int update = 0; update < 3; ++update) {
+        world.tick();
+        ASSERT_GE(gapBetween(slow, fast), -kFaceTolerance) << update;
+    }
+    EXPECT_NEAR(positionOf(fast).x, 49.0f, kFaceTolerance);
+}
+
+// A pile whose levels alternate between the classes rests, bit for bit, on
+// both sides of the slow class's updates, and then sleeps.
+TEST_P(CollisionCadenceClassTest, PileOfBothClassesRestsStillAndSleeps) {
+    for (const bool slowIsLowest : {true, false}) {
+        World world(kFarCadence, GetParam());
+        std::vector<EntityId> pile;
+        for (int level = 0; level < 3; ++level) {
+            C_CollisionResponse response{0.0f, 0.5f, true, 17.0f};
+            response.hasFloor_ = level == 0;
+            pile.push_back(spawnContactBody(
+                {.position_ = vec3(48, 16, 16.5f - static_cast<float>(level)),
+                 .classed_ = (level % 2 == 0) == slowIsLowest,
+                 .response_ = response}
+            ));
+        }
+        world.tickToFarDue();
+        for (const EntityId body : pile) {
+            IREntity::getComponent<C_Acceleration3D>(body) = C_Acceleration3D{0.0f, 0.0f, 20.0f};
+        }
+        world.tickToFarDue();
+        for (int update = 0; update < 60; ++update) {
+            world.tick();
+            for (std::size_t level = 0; level < pile.size(); ++level) {
+                ASSERT_EQ(positionOf(pile[level]), vec3(48, 16, 16.5f - static_cast<float>(level)))
+                    << update << " level " << level << " slow lowest " << slowIsLowest;
+                ASSERT_TRUE(IREntity::getComponent<C_CollisionResponse>(pile[level]).resting_)
+                    << update << " level " << level << " slow lowest " << slowIsLowest;
+            }
+        }
+        world.tick(400);
+        for (const EntityId body : pile) {
+            EXPECT_TRUE(IRPrefab::Collision::isSleeping(body));
+        }
+    }
+}
+
+TEST_P(CollisionCadenceClassTest, BodiesOfTwoClassesEnterAndExitOnce) {
+    for (const bool slowListens : {true, false}) {
+        World world(kFarCadence, GetParam());
+        const EntityId slow = spawnContactBody(
+            {.position_ = vec3(48, 16, 16.5f),
+             .classed_ = true,
+             .listens_ = slowListens,
+             .response_ = C_CollisionResponse{0.0f, 0.0f, true, 17.0f}}
+        );
+        const EntityId fast = spawnContactBody(
+            {.position_ = vec3(48, 16, 14.0f),
+             .gravity_ = 20.0f,
+             .listens_ = !slowListens,
+             .response_ = C_CollisionResponse{0.0f, 0.0f, true}}
+        );
+        const EntityId listener = slowListens ? slow : fast;
+        Edges edges;
+        for (int update = 0; update < 90; ++update) {
+            world.tick();
+            edges.count(eventOf(listener));
+        }
+        EXPECT_EQ(edges.entered_, 1) << slowListens;
+        EXPECT_EQ(edges.exited_, 0) << slowListens;
+        EXPECT_TRUE(eventOf(listener).touching_);
+        EXPECT_EQ(positionOf(fast).z, 15.5f);
+        IRPrefab::Collision::wake(fast);
+        IREntity::getComponent<C_Acceleration3D>(fast) = C_Acceleration3D{0.0f, 0.0f, 0.0f};
+        world.tick();
+        setVelocity(fast, vec3(0, 0, -20));
+        for (int update = 0; update < 12; ++update) {
+            world.tick();
+            edges.count(eventOf(listener));
+        }
+        EXPECT_EQ(edges.entered_, 1) << slowListens;
+        EXPECT_EQ(edges.exited_, 1) << slowListens;
+    }
+}
+
+// The faster of the two classes ends the contact, whatever part of the slower
+// one's interval the bodies part in.
+TEST_P(CollisionCadenceClassTest, FastBodyLeavingASlowOneExitsWithoutWaitingForIt) {
+    for (int phase = 0; phase < kFarCadence; ++phase) {
+        World world(kFarCadence, GetParam());
+        const EntityId slow = spawnContactBody(
+            {.position_ = vec3(48, 16, 16.5f),
+             .classed_ = true,
+             .listens_ = true,
+             .response_ = C_CollisionResponse{0.0f, 0.0f, true, 17.0f}}
+        );
+        const EntityId fast = spawnContactBody(
+            {.position_ = vec3(48, 16, 15.4f),
+             .gravity_ = 20.0f,
+             .listens_ = true,
+             .response_ = C_CollisionResponse{0.0f, 0.0f, true}}
+        );
+        world.tickToFarDue();
+        ASSERT_TRUE(isFar(slow));
+        world.tick(4 * kFarCadence + phase);
+        ASSERT_TRUE(eventOf(slow).touching_ && eventOf(fast).touching_) << phase;
+        setVelocity(fast, vec3(0, 0, -20));
+        world.tick(2);
+        EXPECT_FALSE(eventOf(slow).touching_) << phase;
+        EXPECT_FALSE(eventOf(fast).touching_) << phase;
+    }
+}
+
+// Gravity is added to a slow body in every update, and only its own dispatch
+// stops it on its floor. What lands on it in between bounces off a body at
+// rest, and the slow body keeps what gravity added.
+TEST_P(CollisionCadenceClassTest, FallOfASupportedSlowBodyReachesNothingOnIt) {
+    constexpr float kGravity = 20.0f;
+    for (int phase = 0; phase < kFarCadence; ++phase) {
+        World world(kFarCadence, GetParam());
+        const EntityId slow = spawnContactBody(
+            {.position_ = vec3(48, 16, 16.5f),
+             .gravity_ = kGravity,
+             .classed_ = true,
+             .response_ = C_CollisionResponse{0.0f, 0.0f, true, 17.0f}}
+        );
+        world.tickToFarDue();
+        world.tickToFarDue();
+        world.tick(phase);
+        const EntityId fast = spawnContactBody({.position_ = vec3(48, 16, 15.45f)});
+        setVelocity(fast, vec3(0, 0, 6));
+        for (int update = 1; update <= 2; ++update) {
+            world.tick();
+            const int sinceDue = (phase + update) % kFarCadence;
+            EXPECT_NEAR(
+                velocityOf(slow).z,
+                static_cast<float>(sinceDue) * kGravity / 60.0f,
+                1.0e-5f
+            ) << phase
+              << " update " << update;
+        }
+        EXPECT_EQ(velocityOf(fast), vec3(0, 0, -6)) << phase;
+        EXPECT_EQ(positionOf(slow), vec3(48, 16, 16.5f)) << phase;
+    }
+}
+
+TEST_P(CollisionCadenceClassTest, FastBodyWakesASlowSleeper) {
+    World world(kFarCadence, GetParam());
+    const EntityId slow = spawnContactBody(
+        {.position_ = vec3(48, 16, 16.5f),
+         .gravity_ = 10.0f,
+         .classed_ = true,
+         .response_ = C_CollisionResponse{1.0f, 0.0f, true, 17.0f}}
+    );
+    world.tick(300);
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(slow));
+    const EntityId fast = spawnContactBody({.position_ = vec3(46.5f, 16, 16.5f)});
+    world.tick();
+    setVelocity(fast, vec3(12, 0, 0));
+    world.tick(4);
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(slow));
+    EXPECT_EQ(velocityOf(fast).x, 0.0f);
+    EXPECT_EQ(velocityOf(slow).x, 12.0f);
+    world.tick(8);
+    EXPECT_GT(positionOf(slow).x, 48.5f);
+    EXPECT_GE(gapBetween(slow, fast), -kFaceTolerance);
+}
+
+TEST_P(CollisionCadenceClassTest, BodyOfAClassOutOfCollisionIsPassedThrough) {
+    World world(kFarCadence, GetParam());
+    const EntityId slow = spawnContactBody({.position_ = vec3(48, 16, 16), .classed_ = true});
+    const EntityId fast = spawnContactBody({.position_ = vec3(46.5f, 16, 16)});
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(slow));
+    IRPrefab::Collision::setClassCollides(kFarClass, false);
+    setVelocity(fast, vec3(12, 0, 0));
+    world.tick(20);
+    EXPECT_EQ(velocityOf(fast), vec3(12, 0, 0));
+    EXPECT_EQ(velocityOf(slow), vec3(0.0f));
+    EXPECT_NEAR(positionOf(fast).x, 50.5f, kFaceTolerance);
+    EXPECT_EQ(bodyCounts(world).hits_, 0u);
+}
+
+// Bodies of both classes raining into one box: no update ends with two of them
+// overlapping, and neither the creation order nor the workers change a bit.
+std::vector<vec3> rainOfBothClasses(int workers, bool reversed) {
+    constexpr int kBodies = 40;
+    World world(kFarCadence, workers);
+    for (const float side : {-1.0f, 1.0f}) {
+        for (const bool alongX : {true, false}) {
+            IREntity::createEntity(
+                C_LocalTransform{
+                    vec3(48, 16, 0) + (alongX ? vec3(side * 4, 0, 0) : vec3(0, side * 4, 0))
+                },
+                C_ColliderIso3DAABB{alongX ? vec3(1, 5, 60) : vec3(5, 1, 60)},
+                C_CollisionLayer{kLayer, kLayer, true}
+            );
+        }
+    }
+    std::vector<EntityId> bodies(kBodies);
+    for (int n = 0; n < kBodies; ++n) {
+        const int i = reversed ? kBodies - 1 - n : n;
+        const float f = static_cast<float>(i);
+        bodies[static_cast<std::size_t>(i)] = spawnContactBody(
+            {.position_ = vec3(
+                 46.0f + 1.3f * static_cast<float>(i % 4) + 0.01f * f,
+                 14.0f + 1.3f * static_cast<float>((i / 4) % 4) - 0.01f * f,
+                 30.0f - 0.45f * f
+             ),
+             .gravity_ = 20.0f,
+             .classed_ = i % 3 != 0,
+             .response_ = C_CollisionResponse{0.1f * static_cast<float>(i % 6), 0.2f, true, 31.0f},
+             .halfExtents_ = vec3(0.3f + 0.05f * static_cast<float>(i % 5))}
+        );
+    }
+    std::vector<vec3> states;
+    for (int update = 0; update < 600; ++update) {
+        world.tick();
+        for (int a = 0; a < kBodies; ++a) {
+            for (int b = a + 1; b < kBodies; ++b) {
+                const float gap = gapBetween(
+                    bodies[static_cast<std::size_t>(a)],
+                    bodies[static_cast<std::size_t>(b)]
+                );
+                if (gap < -kFaceTolerance) {
+                    ADD_FAILURE() << "update " << update << ": " << a << " and " << b
+                                  << " overlap by " << -gap;
+                    return states;
+                }
+            }
+        }
+        if (update % 50 == 49) {
+            for (const EntityId body : bodies) {
+                states.push_back(positionOf(body));
+                states.push_back(velocityOf(body));
+            }
+        }
+    }
+    return states;
+}
+
+TEST(CollisionCadenceClassCrowdTest, BodiesOfBothClassesEndClearInAnyOrder) {
+    const std::vector<vec3> expected = rainOfBothClasses(0, false);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(rainOfBothClasses(0, true), expected);
+    EXPECT_EQ(rainOfBothClasses(4, false), expected);
+    EXPECT_EQ(rainOfBothClasses(4, true), expected);
 }
 
 INSTANTIATE_TEST_SUITE_P(InlineAndTwoWorkers, CollisionCadenceClassTest, testing::Values(0, 2));
