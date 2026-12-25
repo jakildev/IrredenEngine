@@ -19,6 +19,9 @@ profiler, no per-cell stopwatch.
 | `scripts/perf/perf_summary.py`        | One-screen markdown summary of a single run                                        |
 | `scripts/perf/compare_perf_runs.py`   | Diff two runs as a markdown table for the PR body. Fingerprint-aware: `resolve_baseline` picks `<baseline-root>/<slug>/` for the head's SKU, falling back to a legacy flat root; `resolve_class_matched_baseline` picks the head's calibration class out of a per-capture history root. The root is an argument — in CI it comes from the `perf-baseline` branch, locally it is any directory you pass. |
 | `scripts/perf/ci_compare_step.sh`      | The perf gate's PR-path step, extracted from the workflow so it is testable outside Actions. |
+| `scripts/perf/ci_scope.py`            | Decides whether a pull request is graded at all, from its changed files. |
+| `scripts/perf/build_input_census.py`  | Lists the repository files the gate's build read and fails when `ci_scope.py` does not count one as a build input. |
+| `scripts/perf/ci_pair.py`             | Measures base and head again on the same runner: `--confirm` for a red pull request, no argument for the manual diagnostic. |
 | `scripts/perf/ci_label_step.sh`        | Keeps `perf:improved` synchronized with the current PR head's verdict. |
 | `scripts/perf/tests/test_baseline_layouts.py` | Executed control for baseline resolution + the gate's exit mapping. Runs as the perf-gate job's first step after checkout. |
 | `scripts/perf/tests/test_baseline_writer.sh` | Executed control for the `perf-baseline` branch writer and the PR-path reader, driving the shipped workflow step bodies against a local bare origin. Same CI step. |
@@ -434,7 +437,7 @@ recent baseline. The older free-form file
 |---------|--------------|
 | Push to `master` (perf paths) | Runs the four existing `--quick --target both` cells plus the four-cell EVAL comparison, then appends the result to `docs/perf/baseline_latest/<slug>/` on the `perf-baseline` branch |
 | Manual `workflow_dispatch` | Same, on demand — how a missing host SKU gets seeded |
-| PR touching perf paths | Runs the same eight cells, fetches the baseline from `perf-baseline`, compares, posts a markdown table as a PR comment |
+| PR touching perf paths | When the diff holds measured code: runs the same eight cells, fetches the baseline from `perf-baseline`, compares, confirms a red on the same runner, posts a markdown table as a PR comment. Otherwise runs the gate's controls only |
 
 The perf paths include the gate's own sources
 (`.github/workflows/perf-gate.yml`, `scripts/perf/**`), Lua code generation
@@ -445,8 +448,12 @@ except `scripts/perf/README.md`, whose example command a control parses.
 
 **Pass/fail rules:**
 
-- Any cell where `mean frame avg` regresses by **>10%** fails the check.
-  The author must justify or fix before merging.
+- Any cell where `mean frame avg` regresses by **>10%** against the stored
+  capture, and again when base and head are measured back to back on the same
+  runner, fails the check. The author must justify or fix before merging. Both
+  rules, and which pull requests are graded, are in
+  [`scripts/perf/README.md`](../../scripts/perf/README.md) "What a red Perf Gate
+  means".
 - A graded frame `avg` cell earns `perf:improved` only when it improves by
   **>5%** both raw and after applying the head-to-baseline calibration ratio.
   `p99`, GPU-stage, and CPU-system improvements remain informational. Every
@@ -526,7 +533,8 @@ with a 300-second watchdog. The matrix measures `IRPerfGrid` first, then
 C++/CODEGEN/EVAL cells and grid-64 EVAL cell with the bounded frame count in
 `scripts/perf/ci_gate.py`. A diagnostic-base dispatch keeps the original four
 cells so `ci_pair.py` can build and invoke historical refs that predate the
-EVAL target; normal push and PR gates use all eight cells.
+EVAL target; push and PR gates, and a PR's same-runner confirmation, use all
+eight cells.
 On hosted runner `linux-x86_64-epyc-9v45-96-unknown`, two consecutive probe
 runs measured the following frame averages (steady averages in parentheses)
 and cell wall times:
@@ -559,8 +567,8 @@ markdown table, but also exits non-zero on regression.
 **Host stability note:** GitHub Actions `ubuntu-latest` runners are
 shared and can have run-to-run timing jitter of 5–15%. The gate uses
 the original `--quick --target both` cells plus the EVAL comparison to cover
-all three system-definition paths. If the gate
-produces false positives, lower `--regress-pct` conservatively or
+all three system-definition paths, and a red is confirmed on the runner that
+read it. If the gate still produces false positives, lower `--regress-pct` conservatively or
 migrate to a dedicated self-hosted Linux runner for stability.
 
 **No baseline yet?** The gate posts a "no baseline" comment and exits
