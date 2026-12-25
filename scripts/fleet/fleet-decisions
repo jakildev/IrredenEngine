@@ -22,6 +22,9 @@
 # merges on its old checks. Nothing fleet-side can block a merge, so the hold
 # line is the reading the human merges against. An unreadable coverage answer
 # prints its own hold; it is never a clean one.
+# A gate whose run on the head is queued or running reads as waiting, with
+# nothing to trigger; the Update-branch remedy is for a gate with no unfinished
+# run there.
 # When an approved, mergeable head was pushed before its latest base change and
 # a gate has no run of any status, the remedy is close and reopen, not Update
 # branch: the base edit did not emit a pull_request event for the final head.
