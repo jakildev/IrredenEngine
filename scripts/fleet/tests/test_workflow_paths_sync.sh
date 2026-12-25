@@ -204,7 +204,7 @@ SUBJECTS_CHECK="$REPO_ROOT/scripts/fleet/fleet_test_subjects.py"
 if [[ ! -f "$SUBJECTS_CHECK" ]]; then
     bad "subject discovery checker not found at $SUBJECTS_CHECK (retire T6 with it)"
 else
-    checker_set=$(python3 "$SUBJECTS_CHECK" "$REPO_ROOT" --print-covered-workflows 2>&1)
+    checker_set=$(python3 "$SUBJECTS_CHECK" "$REPO_ROOT" --print-covered-workflows 2>&1 | tr -d '\r')
     checker_rc=$?
     suite_set=""
     # set -u-safe expansion: bash 3.2 (stock macOS) aborts on "${arr[@]}" when

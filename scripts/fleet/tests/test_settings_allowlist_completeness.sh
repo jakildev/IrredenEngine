@@ -76,7 +76,7 @@ registered_wrappers() {
 # entry under permissions.allow, one per line. JSON is parsed, not grepped,
 # so a reformatted file reads the same.
 allowed_prefixes() {
-    python3 - "$1" <<'PY'
+    python3 - "$1" <<'PY' | tr -d '\r'
 import json, re, sys
 allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
 for entry in allow:
