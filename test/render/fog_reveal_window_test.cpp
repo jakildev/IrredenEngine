@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_job.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/job/job_manager.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/active_canvas.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
@@ -146,6 +148,132 @@ TEST(FogRevealWindowTest, GateDisagreementIsRepairedWithinTheWindow) {
 
     EXPECT_FALSE(fixture.sets_[0].visible_);
 }
+
+// One population and its pool, driven either row by row or as one archetype
+// node through the gate's chunked walk.
+struct RangeLane {
+    static constexpr int kGrain = IRSystem::System<IRSystem::FOG_REVEAL_EVAL>::kGrainSize;
+    static constexpr std::size_t kRows = static_cast<std::size_t>(kGrain) * 3u + 37u;
+    static constexpr IREntity::EntityId kForeignCanvas = 999;
+
+    RangeLane()
+        : entities_(kRows)
+        , revealed_(kRows)
+        , transforms_(kRows)
+        , sets_(kRows) {
+        system_.activePool_ = &pool_;
+        system_.fogAttached_ = true;
+        system_.observers_.visionCircles_[0] = IRMath::vec4(0.0f, 0.0f, 10.0f, 6.0f);
+        system_.observers_.visionCircleCount_ = 1;
+        system_.losRoutes_.begin(system_.observers_, system_.los_);
+        for (std::size_t i = 0; i < kRows; ++i) {
+            entities_[i] =
+                (static_cast<IREntity::EntityId>(i % 8u) << IRSystem::kFogRevealWindowEntityShift) +
+                i;
+            revealed_[i] = C_FogRevealed{1.0f, i % 3u != 0u};
+            if (i % 11u == 5u) {
+                revealed_[i].override_ = FogOverride::FORCE_HIDDEN;
+            } else if (i % 13u == 6u) {
+                revealed_[i].override_ = FogOverride::FORCE_REVEALED;
+            }
+            sets_[i].numVoxels_ = 1;
+            sets_[i].allocatedVoxels_ = 1;
+            sets_[i].voxelStartIdx_ = i;
+            if (i % 7u == 3u) {
+                sets_[i].canvasEntity_ = kForeignCanvas;
+            } else {
+                sets_[i].visible_ = i % 17u != 4u;
+            }
+        }
+    }
+
+    void begin(std::uint64_t counter) {
+        const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
+        system_.frameCounter_ = counter;
+        system_.pending_.reset(kRows);
+        system_.stamped_.reset(kRows);
+        system_.evaluatedByWorker_.assign(slots, 0u);
+        system_.restampedByWorker_.assign(slots, 0u);
+        for (std::size_t i = 0; i < kRows; ++i) {
+            transforms_[i].translation_ =
+                IRMath::vec3(static_cast<float>((i + counter * 5u) % 24u), 0.0f, 0.0f);
+        }
+    }
+
+    void runRows(std::uint64_t counter) {
+        begin(counter);
+        for (std::size_t i = 0; i < kRows; ++i) {
+            system_.tick(entities_[i], revealed_[i], transforms_[i], sets_[i]);
+        }
+        system_.endTick();
+    }
+
+    void runNode(std::uint64_t counter) {
+        begin(counter);
+        system_.tick(IREntity::Archetype{}, entities_, revealed_, transforms_, sets_);
+        system_.endTick();
+    }
+
+    IRSystem::System<IRSystem::FOG_REVEAL_EVAL> system_;
+    C_VoxelPool pool_{IRMath::ivec3(16, 16, 8)};
+    std::vector<IREntity::EntityId> entities_;
+    std::vector<C_FogRevealed> revealed_;
+    std::vector<C_WorldTransform> transforms_;
+    std::vector<C_VoxelSetNew> sets_;
+};
+
+struct RangeCadence {
+    std::uint32_t stagger_;
+    std::uint32_t window_;
+};
+
+class FogRevealRangeTest : public testing::TestWithParam<RangeCadence> {
+  protected:
+    IRJob::JobManager m_jobs{2};
+};
+
+// After each of several updates the chunked walk leaves every subject, set,
+// carrier and counter as the row tick does.
+TEST_P(FogRevealRangeTest, ChunkedWalkMatchesTheRowTickAfterEveryUpdate) {
+    RangeLane rows;
+    RangeLane node;
+    for (RangeLane *lane : {&rows, &node}) {
+        lane->system_.settings_.staggerPeriod_ = GetParam().stagger_;
+        lane->system_.settings_.windowPeriod_ = GetParam().window_;
+    }
+    const bool everyRow = GetParam().stagger_ == 1u && GetParam().window_ == 1u;
+
+    for (std::uint64_t update = 1; update <= 6; ++update) {
+        SCOPED_TRACE(update);
+        rows.runRows(update);
+        node.runNode(update);
+
+        const std::uint32_t evaluated = node.system_.evaluatedSubjectsLastUpdate_;
+        EXPECT_EQ(evaluated, rows.system_.evaluatedSubjectsLastUpdate_);
+        if (everyRow) {
+            EXPECT_EQ(evaluated, RangeLane::kRows);
+        } else {
+            EXPECT_GT(evaluated, 0u);
+            EXPECT_LT(evaluated, RangeLane::kRows);
+        }
+        EXPECT_GT(node.system_.restampedVoxelsLastFrame_, 0u);
+        EXPECT_EQ(node.system_.restampedVoxelsLastFrame_, rows.system_.restampedVoxelsLastFrame_);
+        for (std::size_t i = 0; i < RangeLane::kRows; ++i) {
+            ASSERT_EQ(node.revealed_[i].revealFactor_, rows.revealed_[i].revealFactor_) << i;
+            ASSERT_EQ(node.revealed_[i].shown_, rows.revealed_[i].shown_) << i;
+            ASSERT_EQ(node.sets_[i].visible_, rows.sets_[i].visible_) << i;
+            ASSERT_EQ(node.sets_[i].ghostHeld_, rows.sets_[i].ghostHeld_) << i;
+            ASSERT_EQ(node.pool_.getColors()[i].reserved_, rows.pool_.getColors()[i].reserved_)
+                << i;
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Cadences,
+    FogRevealRangeTest,
+    testing::Values(RangeCadence{1u, 1u}, RangeCadence{3u, 1u}, RangeCadence{1u, 4u})
+);
 
 class FogRevealSettledWindowTest : public testing::Test {
   protected:

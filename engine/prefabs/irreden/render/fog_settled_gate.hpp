@@ -119,8 +119,9 @@ struct SettledGate {
 
     /// Runs the system's row tick, `self.tick(entity, component...)` or
     /// `self.tick(component...)`, over one archetype node, in chunks of `grainSize` across the
-    /// worker pool when `grainSize > 0`, serially otherwise. A settled node is skipped unless the
-    /// gate is armed. Reports the rows walked.
+    /// worker pool when `grainSize > 0`, serially otherwise. A system that declares
+    /// `tickRows(rowBegin, rowEnd, entities, columns...)` gets each chunk whole instead. A settled
+    /// node is skipped unless the gate is armed. Reports the rows walked.
     template <typename Self, typename... Components>
     void walkNode(
         Self &self,
@@ -139,13 +140,17 @@ struct SettledGate {
         nodeSettling_ = isStatic && !settled;
         const int rowCount = static_cast<int>(entities.size());
         const auto rows = [&](int rowBegin, int rowEnd) {
-            for (int i = rowBegin; i < rowEnd; ++i) {
-                if constexpr (requires(Self &s, IREntity::EntityId &id, Components &...row) {
-                                  s.tick(id, row...);
-                              }) {
-                    self.tick(entities[i], columns[i]...);
-                } else {
-                    self.tick(columns[i]...);
+            if constexpr (requires { self.tickRows(rowBegin, rowEnd, entities, columns...); }) {
+                self.tickRows(rowBegin, rowEnd, entities, columns...);
+            } else {
+                for (int i = rowBegin; i < rowEnd; ++i) {
+                    if constexpr (requires(Self &s, IREntity::EntityId &id, Components &...row) {
+                                      s.tick(id, row...);
+                                  }) {
+                        self.tick(entities[i], columns[i]...);
+                    } else {
+                        self.tick(columns[i]...);
+                    }
                 }
             }
         };
