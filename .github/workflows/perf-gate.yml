@@ -1,4 +1,6 @@
-name: Perf Gate
+name: Settled matrix proof
+
+# Proof only, never merged.
 
 # Runs on push to master (updates the committed baseline), on PRs (compares
 # PR head against the last committed baseline and fails on >10% regression),
@@ -15,53 +17,16 @@ name: Perf Gate
 # workflow runs can commit a baseline there (#2817).
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'engine/render/**'
-      - 'engine/prefabs/irreden/render/**'
-      - 'engine/system/**'
-      - 'engine/script/**'
-      - 'engine/math/**'
-      - 'cmake/lua_codegen/**'
-      - 'creations/demos/lua_perf_grid/**'
-      - 'creations/demos/perf_grid/**'
-      - '.github/workflows/perf-gate.yml'
-      - 'scripts/perf/**'
-      - 'scripts/tests/run_all.sh'
-      - '!**/*.md'
-      - 'scripts/perf/README.md'
   pull_request:
     paths:
-      - 'engine/render/**'
-      - 'engine/prefabs/irreden/render/**'
-      - 'engine/system/**'
-      - 'engine/script/**'
-      - 'engine/math/**'
-      - 'cmake/lua_codegen/**'
-      - 'creations/demos/lua_perf_grid/**'
-      - 'creations/demos/perf_grid/**'
       - '.github/workflows/perf-gate.yml'
-      - 'scripts/perf/**'
-      - 'scripts/tests/run_all.sh'
-      - '!**/*.md'
-      - 'scripts/perf/README.md'
-  workflow_dispatch:
-    inputs:
-      diagnostic_base:
-        description: Base commit/ref for a same-runner comparison (empty publishes a baseline)
-        required: false
-        default: ''
-        type: string
 
 concurrency:
   group: perf-gate-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions:
-  contents: write       # baseline commit on the perf-baseline branch
-  pull-requests: write  # PR comment
-  issues: write         # perf:improved label
+  contents: read
 
 env:
   ENGINE_ROOT: ${{ github.workspace }}
@@ -71,38 +36,22 @@ jobs:
   perf-gate:
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {reading: 1, pair_base: ''}
+          - {reading: 2, pair_base: ''}
+          - {reading: 3, pair_base: ''}
+          - {reading: 4, pair_base: 'HEAD^1'}
+          - {reading: 5, pair_base: 'HEAD^1'}
+          - {reading: 6, pair_base: 'HEAD^1'}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Clear an inherited perf:improved label (PR)
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        run: scripts/perf/ci_label_step.sh
-        env:
-          LABEL_PHASE: reset
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Cheap and first: an unexecuted spec drifts (#2727), and these are the
-      # only signals that discriminate "the gate compared" from "the gate
-      # silently skipped" without a full build. The writer control drives this
-      # file's own baseline-update step against a local bare repo.
-      - name: Gate controls (baseline layout, exit mapping, writer, normalization)
-        run: |
-          bash scripts/tests/run_all.sh scripts/perf
-          python3 scripts/perf/tests/test_baseline_layouts.py
-          python3 scripts/perf/tests/test_ci_pair.py
-          scripts/perf/tests/test_baseline_writer.sh
-          scripts/perf/tests/test_both_target_no_report.sh
-          scripts/perf/tests/test_eval_comparison.sh
-          scripts/perf/tests/test_load_bracket_capture.sh
-          bash test/tools/normalization_test.sh
 
       - name: Install system dependencies
         run: |
@@ -121,7 +70,7 @@ jobs:
       - name: Build C++, CODEGEN and EVAL perf grids + ir_ref_bench
         run: python3 scripts/perf/ci_gate.py build
         env:
-          DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
+          DIAGNOSTIC_BASE: ${{ matrix.pair_base }}
 
       - name: Install fleet-run CI stub + ir-perf-grid on PATH
         # perf_grid_matrix.sh requires fleet-run on PATH; provide a thin wrapper
@@ -164,7 +113,7 @@ jobs:
         # C++/CODEGEN/EVAL at grid 16 and EVAL at grid 64 with its probed frame count.
         run: python3 scripts/perf/ci_gate.py matrix --label ci
         env:
-          DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
+          DIAGNOSTIC_BASE: ${{ matrix.pair_base }}
 
       - name: Locate head run directory
         id: head
@@ -183,9 +132,9 @@ jobs:
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
       - name: Compare a reference on this runner without publishing a baseline
-        if: github.event_name == 'workflow_dispatch' && inputs.diagnostic_base != ''
+        if: matrix.pair_base != ''
         env:
-          PAIR_BASE_REF: ${{ inputs.diagnostic_base }}
+          PAIR_BASE_REF: ${{ matrix.pair_base }}
           PAIR_HEAD_DIR: ${{ steps.head.outputs.dir }}
         run: python3 scripts/perf/ci_pair.py
 
@@ -193,214 +142,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: perf-run-${{ github.run_id }}
+          name: perf-run-${{ github.run_id }}-${{ matrix.reading }}
           path: save_files/perf/
           if-no-files-found: warn
           retention-days: 7
-
-      # ── Pull-request path ────────────────────────────────────────────────
-
-      - name: Materialize baseline from the perf-baseline branch (PR)
-        if: github.event_name == 'pull_request'
-        id: baseline
-        run: |
-          # The default shell runs without pipefail, so a failing `git archive`
-          # piped into tar would otherwise pass unnoticed.
-          set -o pipefail
-          ROOT="$RUNNER_TEMP/perf-baseline/docs/perf/baseline_latest"
-          HISTORY="$RUNNER_TEMP/perf-baseline/history"
-          mkdir -p "$ROOT" "$HISTORY"
-          # Only a CONFIRMED absent ref may take the seed-new path. `ls-remote
-          # --exit-code` exits 2 for "no such ref" and something else for an
-          # unreachable or misbehaving remote; folding the latter into
-          # seed-new would turn a fetch outage into a green comparison.
-          LS_RC=0
-          git ls-remote --exit-code --heads origin "$BASELINE_BRANCH" >/dev/null || LS_RC=$?
-          if [[ "$LS_RC" -eq 0 ]]; then
-            # The ref is known to exist, so a failure here is red (-e).
-            git fetch --no-tags origin "$BASELINE_BRANCH"
-            if git cat-file -e "FETCH_HEAD:docs/perf/baseline_latest" 2>/dev/null; then
-              # archive, not `checkout --`: no index mutation in the PR checkout.
-              git archive FETCH_HEAD docs/perf/baseline_latest \
-                | tar -x -C "$RUNNER_TEMP/perf-baseline"
-              echo "perf-gate: baseline materialized from $BASELINE_BRANCH."
-              ls -1 "$ROOT"
-              # Every capture in the branch history, as <slug>/<commit>/, so
-              # compare_perf_runs.py can pick the one in the head's runner
-              # class. Which capture qualifies is its call alone; this
-              # only skips commits that deleted a slug (the writer's purge of
-              # report-less siblings), which have nothing to archive.
-              TIP=$(git rev-parse FETCH_HEAD)
-              git log --format=%H "$TIP" -- docs/perf/baseline_latest \
-                | while read -r COMMIT; do
-                    git diff-tree --root --no-commit-id --name-only -r "$COMMIT" \
-                        -- docs/perf/baseline_latest \
-                      | awk -F/ 'NF >= 5 { print $4 }' | sort -u \
-                      | while read -r SLUG; do
-                          SRC="docs/perf/baseline_latest/$SLUG"
-                          git cat-file -e "$COMMIT:$SRC/manifest.json" 2>/dev/null || continue
-                          mkdir -p "$HISTORY/$SLUG/$COMMIT"
-                          git archive "$COMMIT" "$SRC" \
-                            | tar -x --strip-components=4 -C "$HISTORY/$SLUG/$COMMIT"
-                        done
-                  done
-              echo "perf-gate: $(find "$HISTORY" -mindepth 2 -maxdepth 2 -type d | wc -l) baseline capture(s) in the history."
-            else
-              echo "perf-gate: $BASELINE_BRANCH carries no baseline yet — seed-new path."
-            fi
-          elif [[ "$LS_RC" -eq 2 ]]; then
-            echo "perf-gate: $BASELINE_BRANCH does not exist yet — seed-new path."
-          else
-            echo "perf-gate: could not query origin for $BASELINE_BRANCH (git ls-remote exit $LS_RC); refusing to treat an unreachable baseline as seed-new." >&2
-            exit 1
-          fi
-          echo "root=$ROOT" >> "$GITHUB_OUTPUT"
-          echo "history=$HISTORY" >> "$GITHUB_OUTPUT"
-
-      - name: Compare head against baseline (PR)
-        if: github.event_name == 'pull_request'
-        id: gate
-        run: scripts/perf/ci_compare_step.sh
-        env:
-          BASELINE_ROOT: ${{ steps.baseline.outputs.root }}
-          BASELINE_HISTORY: ${{ steps.baseline.outputs.history }}
-          HEAD_DIR: ${{ steps.head.outputs.dir }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          REGRESS_PCT: '10'
-          IMPROVE_PCT: '5'
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Sync perf:improved to this head's verdict (PR)
-        if: always() && github.event_name == 'pull_request'
-        run: scripts/perf/ci_label_step.sh
-        env:
-          LABEL_PHASE: sync
-          GATE_STATUS: ${{ steps.gate.outputs.status }}
-          GATE_IMPROVED: ${{ steps.gate.outputs.improved }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Fail check on regression (PR)
-        if: github.event_name == 'pull_request' && steps.gate.outputs.status == '1'
-        run: |
-          cat /tmp/perf_gate_stderr.txt >&2
-          exit 1
-
-      # ── Baseline update — master push, or non-diagnostic manual dispatch ──
-
-      - name: Update baseline on the perf-baseline branch
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.diagnostic_base == '')
-        run: |
-          # Per-host-fingerprinted baseline layout — pulls the slug from the
-          # head manifest's calibration block written by ir-perf-grid.
-          HEAD_DIR="${{ steps.head.outputs.dir }}"
-          SLUG=$(python3 -c "
-          import json, sys
-          m = json.load(open(sys.argv[1]))
-          print((m.get('calibration') or {}).get('host_slug', ''))
-          " "$HEAD_DIR/manifest.json")
-
-          if [[ -z "$SLUG" ]]; then
-            echo "perf-gate: head manifest has no calibration.host_slug — the run cannot be filed as a baseline." >&2
-            exit 1
-          fi
-
-          # Stage the baseline outside any checkout so the worktree below can
-          # be replayed onto a new tip without re-running the matrix.
-          STAGING="$RUNNER_TEMP/baseline-staging/$SLUG"
-          rm -rf "$STAGING"; mkdir -p "$STAGING"
-          # Copy manifest + cell txt files; skip temp files (.cell_marker, *.log)
-          find "$HEAD_DIR" -maxdepth 1 \
-            -not -type d \
-            -not -name '.cell_marker' \
-            -not -name '*.log' \
-            -exec cp {} "$STAGING/" \;
-
-          # host.json sidecar — the ir-host-probe output that produced the slug.
-          python3 -c "
-          import json, sys
-          m = json.load(open(sys.argv[1]))
-          host = (m.get('calibration') or {}).get('host_fingerprint', {})
-          json.dump(host, open(sys.argv[2], 'w'), indent=2, sort_keys=True)
-          " "$HEAD_DIR/manifest.json" "$STAGING/host.json"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          SHA=$(git rev-parse --short HEAD)
-          DATE=$(date -u +%Y-%m-%d)
-          WORKTREE="$RUNNER_TEMP/perf-baseline-wt"
-          PUSHED=""
-
-          for attempt in 1 2; do
-            git worktree remove --force "$WORKTREE" 2>/dev/null || true
-            rm -rf "$WORKTREE"
-
-            if git fetch --no-tags origin "$BASELINE_BRANCH"; then
-              BASE_COMMIT=$(git rev-parse FETCH_HEAD)
-            else
-              echo "perf-gate: $BASELINE_BRANCH does not exist yet — creating its root commit."
-              BASE_COMMIT=$(git commit-tree "$(git hash-object -t tree /dev/null)" \
-                -m "perf: baseline branch root")
-            fi
-
-            git worktree add --detach "$WORKTREE" "$BASE_COMMIT"
-            mkdir -p "$WORKTREE/docs/perf/baseline_latest/$SLUG"
-            cp -R "$STAGING/." "$WORKTREE/docs/perf/baseline_latest/$SLUG/"
-
-            # A slug dir whose cells are all report-less is an infrastructure
-            # artifact, not a baseline: the PR path exits 2 against it, so
-            # every PR landing on that SKU goes red with no remedy its author
-            # can apply. The matrix refuses to produce one now, so the only
-            # source is history — the first measured run for any SKU sweeps
-            # the dead ones out. Append-only branch: this is a commit, never
-            # a rewrite.
-            python3 -c '
-          import json, shutil, sys
-          from pathlib import Path
-          root, keep = Path(sys.argv[1]), sys.argv[2]
-          for d in sorted(p for p in root.iterdir() if p.is_dir()):
-              if d.name == keep:
-                  continue
-              manifest = d / "manifest.json"
-              if not manifest.exists():
-                  continue
-              try:
-                  cells = json.loads(manifest.read_text()).get("cells") or []
-              except json.JSONDecodeError:
-                  continue
-              if cells and all(c.get("status") == "no_report" for c in cells):
-                  print("perf-gate: purging report-less baseline " + d.name)
-                  shutil.rmtree(d)
-          ' "$WORKTREE/docs/perf/baseline_latest" "$SLUG"
-
-            # -A so the purge's deletions are staged alongside the new files.
-            git -C "$WORKTREE" add -A docs/perf/baseline_latest
-
-            if git -C "$WORKTREE" diff --cached --quiet; then
-              echo "perf-gate: baseline unchanged for $SLUG, nothing to commit."
-              PUSHED="unchanged"
-              break
-            fi
-
-            git -C "$WORKTREE" commit -q \
-              -m "perf: update CI baseline ($SLUG) ${DATE}@${SHA} [skip ci]"
-
-            # Never --force: this branch is the audit trail. A non-fast-forward
-            # means a concurrent run landed first, so refetch and replay the
-            # staged files onto the new tip rather than overwriting it.
-            if git -C "$WORKTREE" push origin "HEAD:refs/heads/${BASELINE_BRANCH}"; then
-              PUSHED="yes"
-              echo "perf-gate: baseline for $SLUG pushed to $BASELINE_BRANCH."
-              break
-            fi
-            echo "perf-gate: push refused on attempt ${attempt} (concurrent baseline update?); refetching." >&2
-          done
-
-          if [[ -z "$PUSHED" ]]; then
-            echo "perf-gate: baseline push failed after 2 attempts." >&2
-            exit 1
-          fi
