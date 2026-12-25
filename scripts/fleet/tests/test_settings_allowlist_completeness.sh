@@ -35,6 +35,7 @@ done
 EXEMPT=(
     "fleet-automerge"                    # dispatcher-only tier-0 merge lane; every role is DENIED it
     "fleet-ratchet-tighten"               # dispatcher-only tier-0 branch writer
+    "fleet-master-red"                    # dispatcher-only tier-0 incident commenter
     "fleet-common.sh"                    # sourced library
     "fleet-clone-freshness.sh"           # sourced library
     "fleet-net.sh"                       # sourced library

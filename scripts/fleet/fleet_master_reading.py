@@ -468,6 +468,22 @@ def take_reading(
         )
 
 
+def unread_streak(
+    state_dir: Path, repository: str, commit: str, channel: str = "master-reading"
+) -> tuple[int, float]:
+    """How many times in a row `commit` came back unread, and when last (epoch
+    seconds); `(0, 0.0)` with no streak on it."""
+    counter = Path(state_dir) / f"{channel}-unread" / f"{_repo_key(repository)}.json"
+    try:
+        saved = json.loads(counter.read_text(encoding="utf-8"))
+        if saved["commit"] != commit:
+            return 0, 0.0
+        last = dt.datetime.fromisoformat(saved["updated_at"].replace("Z", "+00:00"))
+        return int(saved["count"]), last.timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0, 0.0
+
+
 def update_unread_streak(
     state_dir: Path,
     alerts_dir: Path,

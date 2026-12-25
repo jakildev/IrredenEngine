@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Name the merge that broke master on each open fleet:master-red incident.
+
+    fleet-master-red --auto [--repo engine|game|owner/name]
+
+Tier-0: no LLM, idempotent. The dispatcher runs it after fleet-automerge in
+the merger tick's background chain. For each open incident it reads master's
+first-parent merges between the last green and the first red reading, isolates
+the culprit where two readings allow it, and keeps one comment up to date.
+Contract: docs/design/master-red-recovery.md.
+
+Source of truth: scripts/fleet/fleet-master-red in the engine repo.
+Installed to ~/bin/fleet-master-red by scripts/fleet/install.sh.
+"""
+
+import argparse
+import datetime as dt
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import fleet_gate_reader  # noqa: E402
+import fleet_lane_lock  # noqa: E402
+import fleet_master_ci as master_ci  # noqa: E402
+import fleet_master_reading as master_reading  # noqa: E402
+import fleet_trial_merge  # noqa: E402
+from fleet_runtime import REPO_SLUGS  # noqa: E402
+
+PROG = "fleet-master-red"
+GIT_TIMEOUT = 60
+# How far behind the first red the last green is looked for.
+WALK_LIMIT = 40
+SEARCH_SECONDS = 300
+# After this many searches in a row with no usable reading, one per hour.
+SEARCH_ATTEMPTS = 3
+SEARCH_RETRY_SECONDS = 3600
+SUBJECT_PR_RE = re.compile(r"\s*\(#(\d+)\)$")
+
+
+class Paths:
+    def __init__(self):
+        self.fleet = Path(os.environ.get("HOME") or Path.home()) / ".fleet"
+        self.engine_root = Path(
+            os.environ.get("FLEET_ENGINE_ROOT") or self.fleet.parent / "src" / "IrredenEngine"
+        )
+        self.state = Path(os.environ.get("FLEET_STATE_DIR") or self.fleet / "state")
+        self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
+        # The suite search runs in the merge lane's reading clone.
+        self.lock = self.state / "automerge.lock.d"
+
+
+class Unread(RuntimeError):
+    """A git or suite reading that could not be taken."""
+
+
+def log(message):
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"[{stamp} {PROG}] {message}", file=sys.stderr, flush=True)
+
+
+def _git(root, *args):
+    try:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+                              text=True, errors="replace", timeout=GIT_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unread(f"git {args[0]}: {type(exc).__name__}: {exc}") from exc
+    if done.returncode:
+        raise Unread(f"git {args[0]}: exit {done.returncode}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def first_parent_merges(root, commit):
+    """Up to WALK_LIMIT merges ending at `commit`, newest first."""
+    _git(root, "fetch", "--quiet", "origin", "master")
+    out = _git(root, "rev-list", "--first-parent", f"--max-count={WALK_LIMIT}",
+               "--no-commit-header", "--format=%H%x09%s", commit)
+    merges = []
+    for line in out.splitlines():
+        sha, _, subject = line.partition("\t")
+        number = SUBJECT_PR_RE.search(subject)
+        merges.append({
+            "sha": sha,
+            "pr": int(number.group(1)) if number else None,
+            "title": SUBJECT_PR_RE.sub("", subject),
+        })
+    return merges
+
+
+def _red(failed, suites, source):
+    """A red reading, or None when it does not show this incident's failure."""
+    failed = master_ci.suite_names(failed)
+    if suites and not failed & suites:
+        return None
+    named = ", ".join(f"`{name}`" for name in sorted(failed & suites))
+    return {"verdict": "red", "source": f"{source}{': ' if named else ''}{named}"}
+
+
+def recorded_reading(sha, workflow, suites, evidence, gate, fleet_root):
+    """The green or red reading already taken of one merge, or None."""
+    for row in evidence:
+        if sha.startswith(row["commit"]):
+            source = f"hosted run {row['id']}" if row["source"] == "run" else "fleet-host reading"
+            found = _red(row["failed_suites"], suites, source)
+            if found:
+                return found
+    if workflow == master_ci.SUITE_WORKFLOW:
+        record = master_reading.read_commit_record(fleet_root, master_ci.ENGINE_REPO, sha) or {}
+        if record.get("verdict") == "red":
+            found = _red(record.get("failed_suites"), suites, "fleet-host reading")
+            if found:
+                return found
+        elif (record.get("verdict") == "green" and suites
+              and suites <= master_ci.suite_names(record.get("suites"))):
+            return {"verdict": "green", "source": "fleet-host reading"}
+    run = gate.master_run_at(workflow, sha)
+    grade = gate.run_grade(run)
+    if grade == "green":
+        return {"verdict": "green", "source": f"hosted run {run['id']}"}
+    if grade == "red":
+        failed = {name for name, _identity in gate.failed_suites(run["id"]) or ()} if suites else ()
+        return _red(failed, suites, f"hosted run {run['id']}")
+    return None
+
+
+def candidate_range(history, read):
+    """`(base, candidates oldest first, readings by sha)`: the merges after the
+    newest green reading, up to the first red one. `history` is newest first
+    and starts at a merge known red. No green in it leaves `base` None."""
+    candidates, readings = [], {}
+    for merge in history:
+        reading = read(merge["sha"])
+        if reading:
+            readings[merge["sha"]] = reading
+            if reading["verdict"] == "green":
+                return merge, candidates, readings
+            candidates = []
+        candidates.insert(0, merge)
+    return None, candidates, readings
+
+
+def name_culprit(base, candidates, readings):
+    """The first merge that reads red and whose first parent reads green. A red
+    reading alone names a red merge, not the one that made master red."""
+    parent = base
+    for merge in candidates:
+        red = readings.get(merge["sha"])
+        green = readings.get(parent["sha"]) if parent else None
+        if red and green and (red["verdict"], green["verdict"]) == ("red", "green"):
+            return merge, (red["source"], green["source"])
+        parent = merge
+    return None, None
+
+
+def search_suites(base, candidates, read):
+    """Bisect for the first candidate `read` finds red, then read its first
+    parent, so both readings of the pair come from this host."""
+    chain = [base, *candidates]
+    low, high = 1, len(chain) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if read(chain[middle]["sha"])["verdict"] == "red":
+            high = middle
+        else:
+            low = middle + 1
+    read(chain[low]["sha"])
+    read(chain[low - 1]["sha"])
+
+
+def read_suites_on_host(paths, commit, suites, seconds):
+    try:
+        return fleet_trial_merge.read_suites(
+            master_ci.ENGINE_REPO, commit, suites,
+            master_reading.origin_url(paths.engine_root), paths.fleet,
+            deadline_seconds=seconds,
+            reference_repo=master_reading.reference_repository(paths.engine_root),
+        )
+    except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
+            OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise Unread(str(exc)) from exc
+
+
+def search_due(paths, commit, now):
+    """False while a search of this range that keeps coming back unread waits
+    for its next hourly try."""
+    count, last = master_reading.unread_streak(
+        paths.state, master_ci.ENGINE_REPO, commit, channel=PROG)
+    return count < SEARCH_ATTEMPTS or now - last >= SEARCH_RETRY_SECONDS
+
+
+def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock):
+    """`(culprit, evidence, reason)` from the failed suites on candidate trees."""
+    last = candidates[-1]["sha"]
+    unread = "the failed suites have no usable reading on the candidates."
+    if not search_due(paths, last, now):
+        return None, None, unread
+    readings = {}
+    deadline = clock() + SEARCH_SECONDS
+
+    def read(sha):
+        if sha not in readings:
+            left = deadline - clock()
+            if left <= 0:
+                raise Unread("the search deadline expired")
+            found = read_suites(sha, suites, left)
+            failed = [name for name in suites if found[name] == fleet_trial_merge.FAIL]
+            named = ": " + ", ".join(f"`{name}`" for name in failed) if failed else ""
+            readings[sha] = {"verdict": "red" if failed else "green",
+                             "source": f"fleet-host suite run{named}"}
+        return readings[sha]
+
+    try:
+        search_suites(base, candidates, read)
+        missed = False
+    except Unread as exc:
+        missed = True
+        log(f"suite search unread: {exc}")
+    master_reading.update_unread_streak(
+        paths.state, paths.alerts, master_ci.ENGINE_REPO, last, missed,
+        logger=log, channel=PROG)
+    if missed:
+        return None, None, unread
+    culprit, evidence = name_culprit(base, candidates, readings)
+    return culprit, evidence, "the failed suites do not go from green to red between two " \
+                              "candidates on this host."
+
+
+def update_incident(paths, row, gate, read_suites, now, clock):
+    """Bring one incident's section up to date. Returns True on a write."""
+    number, workflow = int(row["issue"]["number"]), row["workflow"]
+    comments, events = master_ci.read_incident(row["issue"])
+    evidence = [event for event in events if event["conclusion"] == "red" and event["commit"]]
+    if not evidence:
+        raise Unread("the incident names no red commit")
+    first = evidence[0]
+    suites = sorted(master_ci.suite_names(first["failed_suites"]))
+    base, candidates, readings = candidate_range(
+        first_parent_merges(paths.engine_root, first["commit"]),
+        lambda sha: recorded_reading(sha, workflow, set(suites), evidence, gate, paths.fleet),
+    )
+    existing = master_ci.culprit_comment(comments)
+    culprit, named_by = name_culprit(base, candidates, readings)
+    if culprit is None:
+        if base is None:
+            reason = f"none of the last {WALK_LIMIT} merges before the red has a green reading."
+        elif workflow != master_ci.SUITE_WORKFLOW:
+            reason = f"`{workflow}` has no suites to read on the candidates."
+        elif not suites:
+            reason = "the red reading names no failed suite."
+        else:
+            culprit, named_by, reason = isolate_by_suites(
+                paths, base, candidates, suites, read_suites, now, clock)
+        # Another host, or this one before it lost its state, may have named it.
+        if culprit is None and existing:
+            named = master_ci.CULPRIT_MARKER_RE.search(existing["body"]).group(1)
+            if named in {merge["sha"] for merge in candidates}:
+                return False
+    else:
+        reason = None
+    body = master_ci.culprit_section({
+        "base": base, "candidates": candidates, "culprit": culprit,
+        "evidence": named_by, "reason": reason,
+    })
+    if not master_ci.put_culprit_section(number, existing, body, paths.engine_root):
+        return False
+    log(f"#{number}: " + (f"culprit {culprit['sha'][:9]}" if culprit
+                          else f"{len(candidates)} candidate(s), not isolated"))
+    return True
+
+
+def run_auto(paths, read_suites=None, now=None, clock=time.monotonic):
+    now = time.time() if now is None else now
+    if read_suites is None:
+        def read_suites(commit, suites, seconds):
+            return read_suites_on_host(paths, commit, suites, seconds)
+    with fleet_lane_lock.LaneLock(paths.lock) as lock:
+        if not lock.held:
+            log("the merge lane holds the reading clone; standing down")
+            return 0
+        try:
+            incidents = master_ci.open_incidents()
+        except master_ci.MasterCiError as exc:
+            log(f"incident list unreadable: {exc}")
+            return 1
+        if not any(row["workflow"] == master_ci.SUITE_WORKFLOW for row in incidents):
+            master_reading.update_unread_streak(
+                paths.state, paths.alerts, master_ci.ENGINE_REPO, "", False, channel=PROG)
+        gate = fleet_gate_reader.GateReader(master_ci.ENGINE_REPO)
+        failed = 0
+        for row in incidents:
+            try:
+                gate.load_branch()
+                update_incident(paths, row, gate, read_suites, now, clock)
+            except (Unread, OSError, master_ci.MasterCiError,
+                    fleet_gate_reader.Unreadable) as exc:
+                failed = 1
+                log(f"#{row['issue'].get('number')}: not updated: {exc}")
+        return failed
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog=PROG, description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--auto", action="store_true", required=True,
+                        help="update every open incident's section")
+    parser.add_argument("--repo", default="engine", help="engine | game | owner/name")
+    args = parser.parse_args(argv)
+    slug = args.repo if "/" in args.repo else REPO_SLUGS.get(args.repo)
+    if not slug:
+        parser.error(f"--repo must be engine, game or owner/name (got {args.repo!r})")
+    if slug != master_ci.ENGINE_REPO:
+        log(f"{slug} has no master-CI incidents; nothing to do")
+        return 0
+    return run_auto(Paths())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -17,8 +17,10 @@ else:
     import fcntl
 
 import fleet_github
+import fleet_master_reading
 import fleet_public_text
 import fleet_trust
+from fleet_merge_class import SUITE_WORKFLOW
 
 ENGINE_REPO = "jakildev/IrredenEngine"
 TRACKER_LABEL = "fleet:master-red"
@@ -32,6 +34,7 @@ HOST_MARKER_RE = re.compile(
 WORKFLOW_MARKER_RE = re.compile(r"<!-- fleet-master-ci workflow=([^ ]+) -->")
 COMMIT_RE = re.compile(r"commit `([0-9a-fA-F]{7,64})`")
 FAILED_SUITES_RE = re.compile(r"^Failed suites: (.+)$", re.MULTILINE)
+CULPRIT_MARKER_RE = re.compile(r"<!-- fleet-master-red culprit=([0-9a-f]{7,64}|none) -->")
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 GH_TIMEOUT = 30
 LOCK_WAIT_SECONDS = 10
@@ -50,9 +53,12 @@ class TrackerUpdate:
         self.stale = stale
 
 
+def _fleet_root() -> Path:
+    return Path(os.environ.get("HOME") or Path.home()) / ".fleet"
+
+
 def _state_dir() -> Path:
-    home = Path(os.environ.get("HOME") or Path.home())
-    return Path(os.environ.get("FLEET_STATE_DIR") or home / ".fleet" / "state")
+    return Path(os.environ.get("FLEET_STATE_DIR") or _fleet_root() / "state")
 
 
 def _try_advisory_lock(handle) -> bool:
@@ -364,6 +370,44 @@ def _host_tracker_body(workflow: str, reading: dict) -> str:
     ])
 
 
+def _merge_label(merge: dict) -> str:
+    """One merge as text. The title is a code span: a title can hold a mention."""
+    title = str(merge.get("title") or "").replace("`", "'")
+    number = f"#{merge['pr']} " if merge.get("pr") else ""
+    return f"{number}`{title}` ({merge['sha']})"
+
+
+def culprit_section(result: dict) -> str:
+    """The comment fleet-master-red owns on an incident.
+
+    `result` holds `base` (the last green merge, or None), `candidates` (oldest
+    first), `culprit` (one of them, or None), `evidence` (the red and the green
+    reading that name it, as text) and `reason` (why none is named).
+    """
+    culprit = result["culprit"]
+    lines = [
+        f"<!-- fleet-master-red culprit={culprit['sha'] if culprit else 'none'} -->",
+        "## The merge that broke master",
+        "",
+    ]
+    if culprit:
+        red, green = result["evidence"]
+        lines += [
+            f"**Culprit:** {_merge_label(culprit)}",
+            "",
+            f"- Red on that merge: {red}",
+            f"- Green on its first parent: {green}",
+        ]
+    else:
+        lines.append(f"The culprit is not isolated yet: {result['reason']}")
+    base = result["base"]
+    after = (f"after the last green reading, {_merge_label(base)}" if base
+             else "with no green reading found before them")
+    lines += ["", f"Candidates, {after}:", ""]
+    lines += [f"- {_merge_label(merge)}" for merge in result["candidates"]]
+    return "\n".join(lines) + "\n"
+
+
 def _public_text(body: str, git_root: Path) -> None:
     findings = fleet_public_text.find_public_text(
         body, "engine", git_root=git_root
@@ -402,6 +446,20 @@ def _trackers(workflow: str) -> list[dict]:
         if "pull_request" not in issue and fleet_trust.opened_by_fleet(issue)
         and marker in str(issue.get("body") or "")
     ]
+
+
+def open_incidents() -> list[dict]:
+    """Every open incident the fleet opened: `issue` (its REST row) and `workflow`."""
+    rows = _rest_list(
+        f"repos/{ENGINE_REPO}/issues?state=open&labels={TRACKER_LABEL}"
+        "&per_page=100&sort=created&direction=asc"
+    )
+    found = []
+    for issue in rows:
+        workflow = incident_workflow(issue)
+        if workflow and "pull_request" not in issue and fleet_trust.opened_by_fleet(issue):
+            found.append({"issue": issue, "workflow": workflow})
+    return found
 
 
 def _comments(number: int) -> list[dict]:
@@ -445,6 +503,12 @@ def _event_rows(issue: dict, comments: list[dict]) -> list[dict]:
             for host, conclusion in HOST_MARKER_RE.findall(text)
         )
     return rows
+
+
+def read_incident(issue: dict) -> tuple[list[dict], list[dict]]:
+    """An incident's comments, and the evidence events recorded on it in order."""
+    comments = _comments(int(issue["number"]))
+    return comments, _event_rows(issue, comments)
 
 
 def describe_latest_event(issue: dict, comments: list[dict]) -> str:
@@ -496,6 +560,38 @@ def post_public_comment(number: int, body: str, git_root: Path) -> None:
     _comment(number, body, git_root)
 
 
+def _plain(text) -> str:
+    return str(text or "").replace("\r", "").strip()
+
+
+def culprit_comment(comments: list[dict]) -> dict | None:
+    """The comment that carries the culprit section, or None."""
+    return next(
+        (row for row in comments if fleet_trust.from_fleet(row)
+         and CULPRIT_MARKER_RE.search(str(row.get("body") or ""))),
+        None,
+    )
+
+
+def put_culprit_section(number: int, existing: dict | None, body: str, git_root: Path) -> bool:
+    """Post the section, or edit it in place. False when it already reads so."""
+    if existing is None:
+        _comment(number, body, git_root)
+        return True
+    if _plain(existing.get("body")) == _plain(body):
+        return False
+    _public_text(body, git_root)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "body.md"
+        path.write_text(body, encoding="utf-8")
+        _run([
+            "api", "--method", "PATCH",
+            f"repos/{ENGINE_REPO}/issues/comments/{int(existing['id'])}",
+            "-F", f"body=@{path}",
+        ])
+    return True
+
+
 def _compare_status(base: str, head: str) -> str:
     payload = _json(["api", f"repos/{ENGINE_REPO}/compare/{base}...{head}"])
     status = payload.get("status") if isinstance(payload, dict) else None
@@ -504,8 +600,26 @@ def _compare_status(base: str, head: str) -> str:
     return status
 
 
-def _suite_name(value: str) -> str:
-    return value.rsplit("@", 1)[0]
+def suite_names(values) -> set[str]:
+    """Suite names alone: hosted evidence adds a failure identity, a host reading none."""
+    return {str(value).rsplit("@", 1)[0] for value in values or []}
+
+
+def _repeats_red_evidence(open_rows: list[dict], failed_suites) -> bool:
+    """Whether the incident's newest evidence is already red on these suites.
+    A red after a recorded green is news, whatever it fails."""
+    return bool(open_rows) and open_rows[-1]["conclusion"] == "red" and (
+        suite_names(open_rows[-1]["failed_suites"]) == suite_names(failed_suites)
+    )
+
+
+def _host_read_red(workflow: str, commit: str) -> bool:
+    """Whether this host read the commit red. A red that repeats the incident's
+    evidence is not commented there, so the incident alone cannot answer."""
+    if workflow != SUITE_WORKFLOW:
+        return False
+    record = fleet_master_reading.read_commit_record(_fleet_root(), ENGINE_REPO, commit)
+    return bool(record) and record.get("verdict") == "red"
 
 
 def _upsert_tracker_unlocked(
@@ -557,11 +671,16 @@ def _upsert_tracker_unlocked(
                 False,
                 stale=True,
             )
+    if conclusion == "green" and _host_read_red(workflow, str(run.get("headSha") or "")):
+        return TrackerUpdate(
+            int(open_tracker["number"]) if open_tracker else None, False, stale=True
+        )
     if conclusion == "red":
         if open_tracker is None:
             return TrackerUpdate(_create_tracker(workflow, run, details, git_root), True)
         number = int(open_tracker["number"])
-        if run_id not in {event[0] for event in open_events}:
+        if (run_id not in {event[0] for event in open_events}
+                and not _repeats_red_evidence(open_rows, details.get("failed_suites"))):
             _comment(number, _evidence(workflow, run, details, "red"), git_root)
             return TrackerUpdate(number, True)
         return TrackerUpdate(number, False)
@@ -652,6 +771,8 @@ def _upsert_host_unlocked(
         if open_tracker is None:
             return TrackerUpdate(_create_host_tracker(workflow, reading, git_root), True)
         number = int(open_tracker["number"])
+        if _repeats_red_evidence(open_rows, reading.get("failed_suites")):
+            return TrackerUpdate(number, False)
         _comment(number, _host_evidence(workflow, reading, "red"), git_root)
         return TrackerUpdate(number, True)
     if verdict != "green" or open_tracker is None:
@@ -664,10 +785,8 @@ def _upsert_host_unlocked(
         status = _compare_status(str(latest_red["commit"]), commit)
         if status not in {"ahead", "identical"}:
             return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
-    required = {
-        _suite_name(str(name)) for name in latest_red.get("failed_suites") or []
-    }
-    covered = {_suite_name(str(name)) for name in reading.get("suites") or []}
+    required = suite_names(latest_red.get("failed_suites"))
+    covered = suite_names(reading.get("suites"))
     if not required or not required.issubset(covered):
         return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
     if open_rows and open_rows[-1]["conclusion"] == "green":

@@ -21,7 +21,8 @@
 #   T7: the per-target dispatch cap parks a target that keeps being launched
 #   T7b: the next tick after the park does not re-launch it
 #   T8: the tier-0 chain tightens ratchets, then runs fleet-automerge once per
-#       repo key before fleet-rebase, passing no class or environment override
+#       repo key, then fleet-master-red, before fleet-rebase, passing no class
+#       or environment override
 #   T9: a failing or absent fleet-automerge still hands the tick to
 #       fleet-rebase (the chain is `;`, never `&&`)
 #
@@ -109,6 +110,11 @@ cat > "$STUB_BIN/fleet-rebase" <<'REBASEEOF'
 printf 'fleet-rebase %s\n' "$*" >> "$STUB_LOG"
 exit 0
 REBASEEOF
+cat > "$STUB_BIN/fleet-master-red" <<'REDEOF'
+#!/usr/bin/env bash
+printf 'fleet-master-red %s\n' "$*" >> "$STUB_LOG"
+exit 1
+REDEOF
 chmod +x "$STUB_BIN"/*
 export PATH="$STUB_BIN:$PATH"
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
@@ -239,6 +245,7 @@ assert_eq "$(grep -c '^fleet-automerge' "$STUB_LOG")" "2" "exactly one auto-merg
 assert_eq "$(head -1 "$STUB_LOG")" "fleet-ratchet-tighten" "ratchet tightening runs first"
 auto_rows=$(sed -n '2,3p' "$STUB_LOG" | cut -d' ' -f1 | sort -u)
 [[ "$auto_rows" == fleet-automerge ]] && ok "both fleet-automerge passes ran before fleet-rebase" || bad "order wrong: $(cat "$STUB_LOG")"
+assert_eq "$(sed -n 4p "$STUB_LOG")" "fleet-master-red --auto --repo engine" "fleet-master-red runs after both auto-merge passes, and its failure still hands over to fleet-rebase"
 [[ -e "$TRIGGER" ]] && bad "trigger consumed with the chain" || ok "trigger consumed with the chain"
 
 echo "T9: a failing fleet-automerge still hands the tick to fleet-rebase"

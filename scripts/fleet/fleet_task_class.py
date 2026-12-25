@@ -571,10 +571,12 @@ def _plan_class(issue, fable_blocked):
 def _candidates(slice_data, lane_default, host, fable_blocked=False, declined_only=False):
     """Yield (class, effort, kind) per actionable item, dispatch-priority order.
 
-    Semantic-conflict PRs come first (a conflicted PR holds up every merge
-    queued behind it), then feedback PRs (review feedback before new work),
-    then unblocked open tasks, then stackable `blocked` tasks (a fallback
-    tier, claimable only as a stack on the blocker's PR), then needs_plan.
+    An open `fleet:master-red` incident comes first (it holds back other
+    merges until it closes), then semantic-conflict PRs (a conflicted PR holds up
+    every merge queued behind it), then feedback PRs (review feedback before
+    new work), then unblocked open tasks, then stackable `blocked` tasks (a
+    fallback tier, claimable only as a stack on the blocker's PR), then
+    needs_plan.
     This is the *dispatch* priority, not the worker role doc's step numbering
     — a worker launched with `FLEET_DISPATCH_TARGET` works that one target and
     skips every scan, so step 1c following step 1 in role-worker.md orders
@@ -610,6 +612,22 @@ def _candidates(slice_data, lane_default, host, fable_blocked=False, declined_on
             cls = lane_default
         return cls, task.get("effort") or CLASS_DEFAULT_EFFORT[cls]
 
+    pinned_only = _host_pinned_only()
+    tasks = slice_data.get("tasks_open", []) or []
+    if pinned_only:
+        tasks = [task for task in tasks if _pinned_to_host(task, host)]
+
+    def _unblocked(rows):
+        # A work item this host declined at its current updatedAt is not
+        # claimable here: it neither counts toward the election nor reaches the
+        # dispatcher's claim walk. (A numberless record still counts — the
+        # dispatcher simply has nothing to claim for it, target None.)
+        for task in rows:
+            if (_task_claimable(task, host) and not _task_blocked(task)
+                    and _declined("task", task, "worker") == declined_only):
+                yield (*_class_effort(task), "work", _target("task", task))
+
+    yield from _unblocked(task for task in tasks if task.get("master_red"))
     # A conflicted PR blocks the merge flow for everything queued behind it,
     # so conflicts dispatch ahead of feedback and tasks. Resolving one is
     # opus+-only work, so each conflict is one opus claimable item. The scout
@@ -623,7 +641,6 @@ def _candidates(slice_data, lane_default, host, fable_blocked=False, declined_on
     # Satellite host (HOST_PINNED_ONLY_ENV): only items pinned to THIS host
     # are candidates. Conflicts and plans carry no pin, so the mode yields
     # none of either; the primary fleet serves them.
-    pinned_only = _host_pinned_only()
     if not pinned_only:
         for pr in slice_data.get("semantic_conflict_prs", []) or []:
             if _sweep_cooldown_age(pr) is not None:
@@ -651,21 +668,8 @@ def _candidates(slice_data, lane_default, host, fable_blocked=False, declined_on
         if cls == "fable" and fable_blocked == FABLE_WALLED:
             cls = "opus"
         yield cls, CLASS_DEFAULT_EFFORT[cls], "work", _target("feedback", pr)
-    # A work item this host declined at its current updatedAt is not
-    # claimable here: it neither counts toward the election nor reaches the
-    # dispatcher's claim walk. (A numberless record still counts — the
-    # dispatcher simply has nothing to claim for it, target None.)
-    tasks = sorted(
-        slice_data.get("tasks_open", []) or [],
-        key=lambda task: not bool(task.get("master_red")),
-    )
-    if pinned_only:
-        tasks = [task for task in tasks if _pinned_to_host(task, host)]
-    for task in tasks:
-        if (_task_claimable(task, host) and not _task_blocked(task)
-                and _declined("task", task, "worker") == declined_only):
-            yield (*_class_effort(task), "work", _target("task", task))
-    for task in tasks:
+    yield from _unblocked(task for task in tasks if not task.get("master_red"))
+    for task in sorted(tasks, key=lambda task: not task.get("master_red")):
         if not (_task_claimable(task, host) and _task_blocked(task)):
             continue
         base = (task.get("stackable_blocker_pr") or {}).get("number")
