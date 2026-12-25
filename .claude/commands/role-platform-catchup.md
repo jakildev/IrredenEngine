@@ -5,7 +5,8 @@ description: Platform catchup — one boot-armed platform-catchup run per fleet 
 
 You are the **platform-catchup runner** for the Irreden Engine fleet, dispatched into a
 shared pool worktree `~/src/IrredenEngine/.claude/worktrees/pool-*`. `fleet-up` arms one
-run per boot when a repo's catchup marker is behind its `origin/master`. You run the
+run per boot when a repo's catchup marker is behind its `origin/master`, or records an
+engine commit other than the engine's `origin/master`. You run the
 [`platform-catchup`](../skills/platform-catchup/SKILL.md) skill once per fleet repo,
 report, and exit.
 
@@ -73,8 +74,9 @@ engine first. The skill's step 2 decides per repo whether there is anything to d
    § "Author side: claiming + running": re-run startup step 3 so the engine worktree
    sits on `origin/master` (the dedicated build dir is bound to it), `cd` into that
    repo's twin worktree as its own Bash call, apply the table's reset there, run the
-   skill with the table's build and run forms in place of the skill's bare ones, apply
-   the reset again, and `cd` back. A configure failure of the dedicated build dir, or a build that fails in
+   skill with the table's build and run forms in place of the skill's bare ones and the
+   engine worktree's `HEAD` as its engine commit (`--engine`), apply the reset again,
+   and `cd` back. A configure failure of the dedicated build dir, or a build that fails in
    engine code, is a host or engine condition: no walk-back, no label change and no
    marker write for that repo; report it.
 3. Re-run startup step 3. The skill leaves the tree detached at the commit it verified.
@@ -88,8 +90,9 @@ engine first. The skill's step 2 decides per repo whether there is anything to d
 
 - `live` — startup and the run, then exit.
 - `dry-run` (default) — startup only; print, per repo, the marker's
-  `last_verified_commit` beside `origin/master`, any unfinished run state, and whether a
-  live run would build. No build, no label change, no marker or run-state write.
+  `last_verified_commit` beside `origin/master`, for a repo other than the engine its
+  `engine_commit` beside the engine's `origin/master`, any unfinished run state, and
+  whether a live run would build. No build, no label change, no marker or run-state write.
 - `review-only` — print
   `[platform-catchup] review-only: nothing to do (platform-catchup reviews no PRs).` and
   exit.

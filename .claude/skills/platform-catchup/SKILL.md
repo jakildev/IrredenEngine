@@ -30,7 +30,7 @@ smoke worker is online for the host.
   ([`role-platform-catchup.md`](../../commands/role-platform-catchup.md)).
 
 Skip when the working tree is dirty, or the marker (step 2) matches
-`origin/master` and zero PRs are in scope.
+`origin/master`, the engine's too where step 2 asks, and zero PRs are in scope.
 
 ## Preconditions
 
@@ -193,6 +193,7 @@ every worktree of the repo on the host:
 ```json
 {
   "last_verified_commit": "<oid>",
+  "engine_commit": "<oid>",
   "last_run_at": "<ISO8601>",
   "last_outcome": "green" | "red" | "partial",
   "held_prs": [<numbers>],
@@ -208,7 +209,10 @@ AND
 `gh pr list --label "fleet:needs-<label-host-tag>-smoke" --state all --json number --jq length --limit 500`
 is `0`, print
 `platform-catchup: marker matches origin/master, no labeled PRs in scope; nothing to do`
-and exit.
+and exit. A repo that builds on the engine (every repo in the table but the
+engine) exits here only when `engine_commit` equals the engine's
+`origin/master`; an absent one does not. Every marker write for such a repo
+sets it to the `engine=` that step 4's `start` prints.
 
 ### 3. Read backlog
 
@@ -237,11 +241,14 @@ Call `fleet-catchup-state start` with the fetched `git rev-parse origin/master`
 and the step 6 and 6b work list ([`procedures/run-state.md`](procedures/run-state.md)
 § Start or resume), then `git checkout --detach` the `master=` it prints. Steps
 5 to 9 key every path on that commit. `result=done` goes straight to step 7.
+For a repo that builds on the engine, also pass `--engine`: the `HEAD` of the
+engine tree the build uses.
 
 ### 5. Aggregate build pass
 
 `<log-dir>` = `~/.fleet/platform-catchup/logs/<host-tag>/<sha12>/` (`mkdir -p`
-first; `<sha12>` from the run's commit); steps 5, 6, and 8d write there.
+first; `<sha12>` from the run's commit, `<sha12>-<engine12>` for a run with an
+engine commit); steps 5, 6, and 8d write there.
 `fleet-catchup-state record` stores each result of steps 5, 6 and 6b.
 
 ```bash
