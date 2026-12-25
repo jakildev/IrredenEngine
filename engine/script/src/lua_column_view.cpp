@@ -1,6 +1,7 @@
 #include <irreden/script/lua_archetype_view.hpp>
 
 #include <irreden/ir_math.hpp>
+#include <irreden/script/ir_script_utils.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +33,7 @@ local liveRowCount = ffi.typeof('const int32_t *')
 
 -- view -> state while its tick runs
 local states = {}
--- component id -> { stride, fields = { name -> { scalar, offset } }, methods }
+-- component id -> { stride, fields = { name -> { scalar, offset } }, shapes }
 local layouts = {}
 -- A userdata read through a property can point into the row it came from.
 local rowOfValue = setmetatable({}, { __mode = 'k' })
@@ -58,15 +59,46 @@ local function member(row, name)
     return row[name]
 end
 
--- sol2 ignores an assignment to a name bound as a method.
-local function isMethod(state, row, name)
-    local known = state.methods[name]
-    if known == nil then
+-- What a name without a scalar cell reads as: 'function', 'table', another Lua
+-- type, or for a table of x, y[, z[, w]] numbers how many there are.
+local function shapeOf(state, row, name)
+    local shape = state.shapes[name]
+    if shape == nil then
         local ok, value = pcall(member, columnAt(state.column, row), name)
-        known = ok and type(value) == 'function'
-        state.methods[name] = known
+        shape = ok and type(value) or 'nil'
+        if shape == 'table' and type(value.x) == 'number' and type(value.y) == 'number' then
+            shape = type(value.z) ~= 'number' and 2 or type(value.w) ~= 'number' and 3 or 4
+        end
+        -- An optional property can read as something else later.
+        if shape ~= 'nil' then
+            state.shapes[name] = shape
+        end
     end
-    return known
+    return shape
+end
+
+-- sol2 ignores an assignment to a name bound as a method, and a property's
+-- setter may turn a value of the wrong type into a default, so both are refused
+-- before the write. A property that reads as a number, string or boolean can be
+-- optional, so its setter decides about nil.
+local function requireAssignable(state, row, name, value)
+    local shape = shapeOf(state, row, name)
+    if shape == 'function' then
+        error("setField: '" .. name .. "' is a method, not a field", 3)
+    elseif type(shape) == 'number' then
+        column.requireVector(value, name, shape)
+        return
+    end
+    local given = type(value)
+    local fits
+    if shape == 'table' or shape == 'userdata' then
+        fits = given == 'table' or given == 'userdata'
+    else
+        fits = given == shape or shape == 'nil' or given == 'nil'
+    end
+    if not fits then
+        error("setField: field '" .. name .. "' takes a " .. shape .. ", got a " .. given, 3)
+    end
 end
 
 local function readOtherField(state, row, name)
@@ -74,7 +106,7 @@ local function readOtherField(state, row, name)
     if done then
         return value
     end
-    if isMethod(state, row, name) then
+    if shapeOf(state, row, name) == 'function' then
         error("getField: '" .. name .. "' is a method, not a field", 2)
     end
     value = columnAt(state.column, row)[name]
@@ -125,9 +157,7 @@ function view:setField(row, name, value)
         end
     end
     if not column.writeField(state.column, row, name, value) then
-        if isMethod(state, row, name) then
-            error("setField: '" .. name .. "' is a method, not a field", 2)
-        end
+        requireAssignable(state, row, name, value)
         columnAt(state.column, row)[name] = value
     end
 end
@@ -156,7 +186,7 @@ local function open(columnView, componentId, rows, liveRows, writable)
     local layout = layouts[componentId]
     if not layout then
         layout = column.layout(columnView)
-        layout.methods = {}
+        layout.shapes = {}
         -- An empty column has no row to measure the offsets on.
         if rows > 0 then
             layouts[componentId] = layout
@@ -166,7 +196,7 @@ local function open(columnView, componentId, rows, liveRows, writable)
     states[self] = {
         column = columnView,
         fields = layout.fields,
-        methods = layout.methods,
+        shapes = layout.shapes,
         stride = layout.stride,
         firstRow = cast(firstRowSlot, column.firstRowSlot(columnView)),
         rows = rows,
@@ -206,6 +236,21 @@ std::string describeValue(const sol::object &value) {
         return "the number " + std::to_string(value.as<double>());
     }
     return "a " + sol::type_name(value.lua_state(), value.get_type());
+}
+
+void requireVector(const sol::object &value, const std::string &name, int width) {
+    const std::string context = "setField: field '" + name + "'";
+    switch (width) {
+    case 2:
+        requireVecShape<IRMath::vec2>(value, context.c_str(), "vec2");
+        break;
+    case 3:
+        requireVecShape<IRMath::vec3>(value, context.c_str(), "vec3");
+        break;
+    default:
+        requireVecShape<IRMath::vec4>(value, context.c_str(), "vec4");
+        break;
+    }
 }
 
 } // namespace
@@ -260,7 +305,16 @@ bool LuaCppColumnView::writeField(
     }
     const int rowIndex = requireRow("setField", row);
     const LuaColumnField *field = requireField("setField", name, ts);
-    if (field == nullptr || field->scalar_ == LuaColumnScalar::NONE) {
+    if (field == nullptr) {
+        return false;
+    }
+    if (field->scalar_ == LuaColumnScalar::NONE) {
+        if (!field->holds_(value)) {
+            throw sol::error{
+                "setField: field '" + name.as<std::string>() + "' cannot hold " +
+                describeValue(value)
+            };
+        }
         return false;
     }
 
@@ -341,6 +395,7 @@ LuaCppColumnViews::LuaCppColumnViews(sol::state_view lua) {
     column.set_function("readField", &LuaCppColumnView::readField);
     column.set_function("writeField", &LuaCppColumnView::writeField);
     column.set_function("copyRow", &LuaCppColumnView::copyRow);
+    column.set_function("requireVector", &requireVector);
     column.set_function("layout", &LuaCppColumnView::layout);
     column.set_function("firstRowSlot", [](const LuaCppColumnView &view) {
         return sol::lightuserdata_value{view.firstRowSlot()};

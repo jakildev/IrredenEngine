@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
@@ -23,6 +24,7 @@ struct ColumnProbe {
     float speed_ = 0.0f;
     IRMath::vec3 pos_{0.0f};
     std::string label_ = "start";
+    std::uint8_t small_ = 0;
     std::vector<int> trail_;
 
     bool operator==(const ColumnProbe &) const = default;
@@ -48,12 +50,31 @@ template <> inline void bindLuaType<ColumnProbe>(LuaScript &script) {
         &ColumnProbe::pos_,
         "label",
         &ColumnProbe::label_,
+        "small",
+        &ColumnProbe::small_,
         "doubled",
         [](const ColumnProbe &probe) { return probe.speed_ * 2.0f; }
     );
     // Hands Lua a reference into the row, as a container property does.
     type["trail"] =
         sol::property([](ColumnProbe &probe) -> std::vector<int> & { return probe.trail_; });
+    type["tint"] = sol::property(
+        [](const ColumnProbe &probe) { return probe.pos_; },
+        [](ColumnProbe &probe, IRMath::vec3 value) { probe.pos_ = value; }
+    );
+    type["half"] = sol::property(
+        [](const ColumnProbe &probe) { return probe.speed_ * 0.5f; },
+        [](ColumnProbe &probe, float value) { probe.speed_ = value * 2.0f; }
+    );
+    type["span"] = sol::property(
+        [](ColumnProbe &probe, sol::this_state ts) {
+            return sol::state_view{ts}.create_table_with("low", probe.speed_, "high", probe.wide_);
+        },
+        [](ColumnProbe &probe, sol::object value) {
+            const bool isTable = value.get_type() == sol::type::table;
+            probe.speed_ = isTable ? value.as<sol::table>().get<float>("low") : 0.0f;
+        }
+    );
 }
 } // namespace IRScript
 
@@ -66,6 +87,7 @@ class LuaColumnFieldTest : public testing::Test {
         IRScript::registerStandardBindings(m_lua);
         m_lua.registerTypeFromTraits<ColumnProbe>();
         m_lua.registerTypeFromTraits<IRComponents::C_Velocity3D>();
+        m_lua.registerTypeFromTraits<IRComponents::C_LocalTransform>();
         m_lua.lua()["spawnProbes"] = [](int count) {
             for (int i = 0; i < count; ++i) {
                 IREntity::createEntity(ColumnProbe{});
@@ -73,16 +95,22 @@ class LuaColumnFieldTest : public testing::Test {
         };
     }
 
-    // Runs @p body once as a tick over `ColumnProbe`, listed under @p list,
+    // Runs @p body once as a tick over @p component, listed under @p list,
     // and returns the message it raised, empty when it raised nothing.
-    std::string tickError(const std::string &body, const std::string &list = "components") {
+    std::string tickError(
+        const std::string &body,
+        const std::string &list = "components",
+        const std::string &component = "ColumnProbe"
+    ) {
         const std::string other = list == "reads" ? "components = {}, " : "";
         const auto result = m_lua.lua().safe_script(
             "caught = 'no tick ran'\n"
             "return IRSystem.registerSystem({ name = 'Probe" +
-                std::to_string(m_ticks++) + "', " + other + list +
-                " = { IRComponent.ColumnProbe }, tick = function(arch)\n"
-                "    local C = arch.ColumnProbe\n"
+                std::to_string(m_ticks++) + "', " + other + list + " = { IRComponent." + component +
+                " }, tick = function(arch)\n"
+                "    local C = arch." +
+                component +
+                "\n"
                 "    local ok, message = pcall(function() " +
                 body +
                 " end)\n"
@@ -120,6 +148,7 @@ TEST_F(LuaColumnFieldTest, EveryFieldTypeRoundTripsAndLeavesItsNeighboursAlone) 
             C:setField(1, 'on', true)
             C:setField(1, 'wide', 1e300)
             C:setField(1, 'label', 'moved')
+            C:setField(1, 'small', 255)
             C:setField(1, 'pos', vec3.new(1, 2, 3))
         )"),
         ""
@@ -141,6 +170,7 @@ TEST_F(LuaColumnFieldTest, EveryFieldTypeRoundTripsAndLeavesItsNeighboursAlone) 
             .speed_ = -2.25f,
             .pos_ = IRMath::vec3(1.0f, 2.0f, 3.0f),
             .label_ = "moved",
+            .small_ = 255,
         })
     );
 }
@@ -187,8 +217,23 @@ TEST_F(LuaColumnFieldTest, BadAccessRaisesAndLeavesTheRowUnchanged) {
         {"C:setField(0, 'hits', '1')", "'hits' takes a whole number"},
         {"C:setField(0, 'on', 0)", "'on' takes a boolean"},
         {"C:setField(0, 'on', nil)", "'on' takes a boolean"},
-        {"C:setField(0, 'pos', 3)", ""},
-        {"C:setField(0, 'label', {})", ""},
+        {"C:setField(0, 'pos', 3)", "'pos' cannot hold the number 3"},
+        {"C:setField(0, 'pos', nil)", "'pos' cannot hold a nil"},
+        {"C:setField(0, 'pos', vec2.new(1, 1))", "'pos' cannot hold a userdata"},
+        {"C:setField(0, 'label', {})", "'label' cannot hold a table"},
+        {"C:setField(0, 'label', nil)", "'label' cannot hold a nil"},
+        {"C:setField(0, 'label', 5)", "'label' cannot hold the number 5"},
+        {"C:setField(0, 'wide', nil)", "'wide' cannot hold a nil"},
+        {"C:setField(0, 'wide', '5')", "'wide' cannot hold a string"},
+        {"C:setField(0, 'wide', true)", "'wide' cannot hold a boolean"},
+        {"C:setField(0, 'small', 1.5)", "'small' cannot hold the number 1.5"},
+        {"C:setField(0, 'small', 256)", "'small' cannot hold the number 256"},
+        {"C:setField(0, 'small', nil)", "'small' cannot hold a nil"},
+        {"C:setField(0, 'tint', nil)", "'tint' takes a userdata, got a nil"},
+        {"C:setField(0, 'tint', 3)", "'tint' takes a userdata, got a number"},
+        {"C:setField(0, 'half', 'x')", "'half' takes a number, got a string"},
+        {"C:setField(0, 'span', nil)", "'span' takes a table, got a nil"},
+        {"C:setField(0, 'span', 3)", "'span' takes a table, got a number"},
         {"C:setField(0, 'doubled', 3)", "is a method, not a field"},
     };
     for (const auto &[body, expected] : cases) {
@@ -391,6 +436,76 @@ TEST_F(LuaColumnFieldTest, VelocityReadsAndWritesAsATable) {
         IREntity::getComponent<IRComponents::C_Velocity3D>(entity).velocity_,
         IRMath::vec3(2.0f, 2.0f, 6.0f)
     );
+}
+
+TEST_F(LuaColumnFieldTest, AVectorPropertyRefusesAValueThatIsNotAVector) {
+    using IRComponents::C_LocalTransform;
+    using IRComponents::C_Velocity3D;
+    const C_LocalTransform before{
+        IRMath::vec3(1.0f, 2.0f, 3.0f),
+        IRMath::vec4(1.0f, 0.0f, 0.0f, 0.0f),
+        IRMath::vec3(2.0f)
+    };
+    const IRMath::vec3 velocity{4.0f, 5.0f, 6.0f};
+    const auto entity = IREntity::createEntity(before, C_Velocity3D(velocity));
+
+    const std::vector<std::pair<std::string, std::string>> fields{
+        {"C_LocalTransform", "translation"},
+        {"C_LocalTransform", "scale"},
+        {"C_LocalTransform", "rotation"},
+        {"C_Velocity3D", "velocity"},
+    };
+    for (const auto &[component, field] : fields) {
+        for (const std::string value :
+             {"nil", "7", "'up'", "true", "vec2.new(1, 1)", "ivec3.new(1, 1, 1)"}) {
+            const std::string body = "C:setField(0, '" + field + "', " + value + ")";
+            SCOPED_TRACE(component + " " + body);
+            const std::string error = tickError(body, "components", component);
+            EXPECT_NE(error.find("'" + field + "' must be an IRMath vec"), std::string::npos)
+                << error;
+            const auto &transform = IREntity::getComponent<C_LocalTransform>(entity);
+            EXPECT_EQ(transform.translation_, before.translation_);
+            EXPECT_EQ(transform.scale_, before.scale_);
+            EXPECT_EQ(transform.rotation_, before.rotation_);
+            EXPECT_EQ(IREntity::getComponent<C_Velocity3D>(entity).velocity_, velocity);
+        }
+    }
+
+    EXPECT_EQ(
+        tickError(
+            R"(
+            C:setField(0, 'translation', { x = 7, y = 8, z = 9 })
+            C:setField(0, 'scale', vec3.new(3, 4, 5))
+            C:setField(0, 'rotation', { 0, 1, 0, 0 })
+        )",
+            "components",
+            "C_LocalTransform"
+        ),
+        ""
+    );
+    const auto &after = IREntity::getComponent<C_LocalTransform>(entity);
+    EXPECT_EQ(after.translation_, IRMath::vec3(7.0f, 8.0f, 9.0f));
+    EXPECT_EQ(after.scale_, IRMath::vec3(3.0f, 4.0f, 5.0f));
+    EXPECT_EQ(after.rotation_, IRMath::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+}
+
+TEST_F(LuaColumnFieldTest, APropertyWriteThroughARowKeepsItsDefault) {
+    using IRComponents::C_LocalTransform;
+    const auto entity = IREntity::createEntity(C_LocalTransform(IRMath::vec3(1.0f, 2.0f, 3.0f)));
+    EXPECT_EQ(tickError("C:at(0).translation = nil", "components", "C_LocalTransform"), "");
+    EXPECT_EQ(IREntity::getComponent<C_LocalTransform>(entity).translation_, IRMath::vec3(0.0f));
+}
+
+TEST_F(LuaColumnFieldTest, VelocityRefusesABadValueThroughARowToo) {
+    using IRComponents::C_Velocity3D;
+    const IRMath::vec3 velocity{4.0f, 5.0f, 6.0f};
+    const auto entity = IREntity::createEntity(C_Velocity3D(velocity));
+    for (const std::string value : {"nil", "7"}) {
+        const std::string error =
+            tickError("C:at(0).velocity = " + value, "components", "C_Velocity3D");
+        EXPECT_NE(error.find("C_Velocity3D.velocity must be"), std::string::npos) << error;
+        EXPECT_EQ(IREntity::getComponent<C_Velocity3D>(entity).velocity_, velocity);
+    }
 }
 
 TEST_F(LuaColumnFieldTest, ScriptsCannotReachTheFfiOrAViewsState) {
