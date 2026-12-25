@@ -265,16 +265,21 @@ template <> struct System<PROPAGATE_TRANSFORM> {
                 modScale = (*resolvedCol)[i].getVec3(scaleField, IRMath::vec3(1.0f));
             } else if (modifiersCol != nullptr) {
                 const auto &modsVec3 = (*modifiersCol)[i].modifiersVec3_;
-                modTranslation = IRPrefab::Modifier::detail::composeForFieldVec3(
-                    IRMath::vec3(0.0f),
-                    translationField,
-                    modsVec3
-                );
-                modScale = IRPrefab::Modifier::detail::composeForFieldVec3(
-                    IRMath::vec3(1.0f),
-                    scaleField,
-                    modsVec3
-                );
+                if (modsVec3.size() == 1 && modsVec3.front().field_ == translationField &&
+                    modsVec3.front().kind_ == IRComponents::TransformKind::ADD) {
+                    modTranslation = modsVec3.front().param_;
+                } else {
+                    modTranslation = IRPrefab::Modifier::detail::composeForFieldVec3(
+                        IRMath::vec3(0.0f),
+                        translationField,
+                        modsVec3
+                    );
+                    modScale = IRPrefab::Modifier::detail::composeForFieldVec3(
+                        IRMath::vec3(1.0f),
+                        scaleField,
+                        modsVec3
+                    );
+                }
             }
 
             if (isRootArchetype) {

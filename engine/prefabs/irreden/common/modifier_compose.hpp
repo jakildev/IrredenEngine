@@ -58,6 +58,46 @@ inline V composeFor(
     const std::vector<ModifierRecord<V>> &modsB
 ) {
     using IRComponents::TransformKind;
+
+    // The steady idle-bob path carries exactly one vec3 ADD record. Keep
+    // that common case out of the generic override/algebra/clamp scans; the
+    // same branch also makes every empty or singleton modifier field cheap.
+    const std::size_t totalMods = modsA.size() + modsB.size();
+    if (totalMods == 0) {
+        return base;
+    }
+    if (totalMods == 1) {
+        const ModifierRecord<V> &mod = modsA.empty() ? modsB.front() : modsA.front();
+        if (mod.field_ != field) {
+            return base;
+        }
+        if constexpr (std::is_same_v<V, IRMath::vec4>) {
+            switch (mod.kind_) {
+            case TransformKind::MULTIPLY:
+                return IRMath::normalize(IRMath::quatMul(mod.param_, base));
+            case TransformKind::SET:
+            case TransformKind::OVERRIDE:
+                return IRMath::normalize(mod.param_);
+            default:
+                return base;
+            }
+        } else {
+            switch (mod.kind_) {
+            case TransformKind::ADD:
+                return base + mod.param_;
+            case TransformKind::MULTIPLY:
+                return base * mod.param_;
+            case TransformKind::SET:
+            case TransformKind::OVERRIDE:
+                return mod.param_;
+            case TransformKind::CLAMP_MIN:
+                return IRMath::max(base, mod.param_);
+            case TransformKind::CLAMP_MAX:
+                return IRMath::min(base, mod.param_);
+            }
+        }
+    }
+
     const std::vector<ModifierRecord<V>> *const seqs[2] = {&modsA, &modsB};
 
     int latestOverride[2] = {-1, -1};

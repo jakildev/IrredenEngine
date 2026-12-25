@@ -238,7 +238,6 @@ struct C_PeriodicIdle {
   private:
     float m_angleIncrementPerTick;
     vec3 m_currentValue = vec3{0.0f, 0.0f, 0.0f};
-    vec3 m_previousValue = vec3{0.0f, 0.0f, 0.0f};
 
     void sortSequence() {
         std::sort(stages_.begin(), stages_.end(), [](const auto &a, const auto &b) {
