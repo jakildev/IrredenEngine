@@ -53,9 +53,10 @@ that lives only on the command line gates nothing under ``--all``. CLI
 key runs the demo bare, exactly as before. The per-pass ``demo_args`` inside
 ``extra_runs`` does not inherit it: a pass that wants the fixture restates it.
 
-The optional ``extra_runs`` manifest block declares additional capture passes
-of the same target, each with its own demo args and its own gated reference
-subset. This gates shots the default scene *suppresses* — e.g. canvas_stress's
+The optional ``extra_runs`` manifest block declares additional capture passes,
+each with its own demo args, optional target override, and gated reference
+subset. An explicit empty argument list requests a plain launch. This gates
+shots the default scene *suppresses* — e.g. canvas_stress's
 ``compare_yaw0`` / ``compare_yaw_q``, which only spawn under ``--only compare``
 (a flag that hides the default groups, so the two can't share one capture).
 Each extra pass re-runs the demo, slices its gated shots out of the capture by

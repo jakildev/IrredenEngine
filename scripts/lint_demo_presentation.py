@@ -108,10 +108,10 @@ def effective(target: dict, manifest: dict, key: str, default):
     return target[key] if key in target else manifest.get(key, default)
 
 
-def source_text(manifest_path: str, texts: dict[str, str]) -> str:
+def source_entries(manifest_path: str, texts: dict[str, str]) -> list[tuple[str, str]]:
     prefix = str(Path(manifest_path).parent) + "/"
-    return "\n".join(
-        text
+    return sorted(
+        (path, text)
         for path, text in texts.items()
         if path.startswith(prefix) and path.endswith(SOURCE_SUFFIXES)
     )
@@ -155,13 +155,82 @@ def mask_comments_and_literals(text: str) -> str:
     return "".join(masked)
 
 
-def call_arguments(text: str, opening: int) -> list[str] | None:
+def mask_lua_comments_and_literals(text: str) -> str:
+    masked = list(text)
+    index = 0
+    while index < len(text):
+        end = index
+        if text.startswith("--", index):
+            long_open = re.match(r"\[(=*)\[", text[index + 2 :])
+            if long_open:
+                closing = "]" + long_open.group(1) + "]"
+                found = text.find(closing, index + 2 + long_open.end())
+                end = len(text) if found < 0 else found + len(closing)
+            else:
+                found = text.find("\n", index + 2)
+                end = len(text) if found < 0 else found
+        else:
+            long_open = re.match(r"\[(=*)\[", text[index:])
+            if long_open:
+                closing = "]" + long_open.group(1) + "]"
+                found = text.find(closing, index + long_open.end())
+                end = len(text) if found < 0 else found + len(closing)
+            elif text[index] in ('"', "'"):
+                quote = text[index]
+                end = index + 1
+                while end < len(text) and text[end] != "\n":
+                    if text[end] == "\\":
+                        end += 2
+                        continue
+                    end += 1
+                    if text[end - 1] == quote:
+                        break
+        if end == index:
+            index += 1
+            continue
+        for position in range(index, min(end, len(text))):
+            if masked[position] != "\n":
+                masked[position] = " "
+        index = end
+    return "".join(masked)
+
+
+def mask_source(path: str, text: str) -> str:
+    if path.endswith(".lua"):
+        return mask_lua_comments_and_literals(text)
+    return mask_comments_and_literals(text)
+
+
+def call_arguments(text: str, opening: int, *, lua: bool = False) -> list[str] | None:
     pairs = {"(": ")", "[": "]", "{": "}"}
     stack = [")"]
+    lua_blocks: list[str] = []
     argument_start = opening + 1
     arguments: list[str] = []
-    for index in range(opening + 1, len(text)):
+    index = opening + 1
+    while index < len(text):
         character = text[index]
+        if lua and (character.isalpha() or character == "_"):
+            match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[index:])
+            if match is None:
+                index += 1
+                continue
+            token = match.group(0)
+            if token in {"function", "if"}:
+                lua_blocks.append("end")
+            elif token in {"for", "while"}:
+                lua_blocks.append("await-do")
+            elif token == "do":
+                if lua_blocks and lua_blocks[-1] == "await-do":
+                    lua_blocks[-1] = "end"
+                else:
+                    lua_blocks.append("end")
+            elif token == "repeat":
+                lua_blocks.append("until")
+            elif token in {"end", "until"} and lua_blocks and lua_blocks[-1] == token:
+                lua_blocks.pop()
+            index += len(token)
+            continue
         if character in pairs:
             stack.append(pairs[character])
         elif character in pairs.values():
@@ -173,30 +242,34 @@ def call_arguments(text: str, opening: int) -> list[str] | None:
                 if final or arguments:
                     arguments.append(final)
                 return arguments
-        elif character == "," and len(stack) == 1:
+        elif character == "," and len(stack) == 1 and not lua_blocks:
             arguments.append(text[argument_start:index].strip())
             argument_start = index + 1
+        index += 1
     return None
 
 
-def r4_count(text: str) -> int:
-    masked = mask_comments_and_literals(text)
+def r4_count(sources: list[tuple[str, str]]) -> int:
     unnamed_commands = 0
-    for match in COMMAND.finditer(masked):
-        arguments = call_arguments(masked, match.end() - 1)
-        if arguments is not None and len(arguments) < 7:
-            unnamed_commands += 1
     polled_keys = 0
-    for match in POLLED_KEY.finditer(masked):
-        arguments = call_arguments(masked, match.end() - 1)
-        key_expression = arguments[0] if arguments else ""
-        if (
-            arguments is not None
-            and len(arguments) >= 2
-            and "PRESSED" in arguments[1]
-            and ("kKeyButton" in key_expression or re.search(r"(?:^|[.>])key_?$", key_expression))
-        ):
-            polled_keys += 1
+    for path, text in sources:
+        masked = mask_source(path, text)
+        lua = path.endswith(".lua")
+        for match in COMMAND.finditer(masked):
+            arguments = call_arguments(masked, match.end() - 1, lua=lua)
+            if arguments is not None and len(arguments) < 7:
+                unnamed_commands += 1
+        for match in POLLED_KEY.finditer(masked):
+            arguments = call_arguments(masked, match.end() - 1, lua=lua)
+            key_expression = arguments[0] if arguments else ""
+            if (
+                arguments is not None
+                and len(arguments) >= 2
+                and "PRESSED" in arguments[1]
+                and ("kKeyButton" in key_expression
+                     or re.search(r"(?:^|[.>])key_?$", key_expression))
+            ):
+                polled_keys += 1
     return unnamed_commands + polled_keys
 
 
@@ -223,14 +296,17 @@ def _has_presentation_suite(text: str) -> bool:
     return cpp_suite or (lua_suite and "Presentation::renderSystems(" in text)
 
 
-def _call_count(text: str, pattern: re.Pattern[str], minimum_args: int) -> int:
+def _call_count(
+    sources: list[tuple[str, str]], pattern: re.Pattern[str], minimum_args: int
+) -> int:
     """Count calls selected by ``pattern`` that lack the requested arguments."""
-    masked = mask_comments_and_literals(text)
     missing = 0
-    for match in pattern.finditer(masked):
-        arguments = call_arguments(masked, match.end() - 1)
-        if arguments is None or len(arguments) < minimum_args:
-            missing += 1
+    for path, text in sources:
+        masked = mask_source(path, text)
+        for match in pattern.finditer(masked):
+            arguments = call_arguments(masked, match.end() - 1, lua=path.endswith(".lua"))
+            if arguments is None or len(arguments) < minimum_args:
+                missing += 1
     return missing
 
 
@@ -285,8 +361,10 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
         except json.JSONDecodeError as error:
             raise LintError(f"{manifest_path}: {error}") from error
         creation = str(Path(manifest_path).parent)
-        sources_text = source_text(manifest_path, texts)
-        static_r4 = r4_count(sources_text)
+        source_files = source_entries(manifest_path, texts)
+        sources_text = "\n".join(text for _, text in source_files)
+        masked_sources = "\n".join(mask_source(path, text) for path, text in source_files)
+        static_r4 = r4_count(source_files)
         for target in manifest.get("targets", []):
             name = target.get("name", "<unnamed>")
             tier = effective(target, manifest, "tier", None)
@@ -295,7 +373,7 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 hard_failures.append(f"{name}: R1 tier is not declared")
                 continue
             description = effective(target, manifest, "description", "")
-            sources = effective(target, manifest, "source", [])
+            declared_sources = effective(target, manifest, "source", [])
             if tier == "fixture":
                 if not (
                     isinstance(description, str)
@@ -315,13 +393,12 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 elif rule == "R4":
                     row[rule] = static_r4
                 elif rule == "R9":
-                    row[rule] = source_count(sources, tracked)
+                    row[rule] = source_count(declared_sources, tracked)
                 elif rule == "R11":
-                    missing = source_count(sources, tracked)
-                    first = sources[0]["path"] if not missing else ""
+                    missing = source_count(declared_sources, tracked)
+                    first = declared_sources[0]["path"] if not missing else ""
                     row[rule] = int(missing or not first.startswith(creation + "/"))
                 elif rule == "R3":
-                    masked_sources = mask_comments_and_literals(sources_text)
                     banned = ("HelpOverlay::systems(", "PerfHud::systems(",
                               "System<HELP_OVERLAY>::create(",
                               "System<PERF_HUD>::create(",
@@ -330,7 +407,6 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                     row[rule] = int(not _has_presentation_suite(masked_sources)
                                     or any(token in masked_sources for token in banned))
                 elif rule == "R5":
-                    masked_sources = mask_comments_and_literals(sources_text)
                     row[rule] = int(not any(token in masked_sources for token in (
                         "HoverHelp::set(", "HoverHelp::setSceneDefault(",
                         "IRGui.setHelp(", "IRGui.setSceneHelp(")))
@@ -340,10 +416,10 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                         (re.compile(r"\b(?:Settings::|IRSettings\.)registerEnum\s*\("), 5),
                         (re.compile(r"\b(?:Settings::|IRSettings\.)registerFloat\s*\("), 6),
                     )
-                    row[rule] = int(not _has_presentation_suite(sources_text)
-                                    or "EscapeKey::CLOSE" in sources_text
-                                    or "EscapeKey::UNBOUND" in sources_text
-                                    or any(_call_count(sources_text, pattern, minimum) > 0
+                    row[rule] = int(not _has_presentation_suite(masked_sources)
+                                    or "EscapeKey::CLOSE" in masked_sources
+                                    or "EscapeKey::UNBOUND" in masked_sources
+                                    or any(_call_count(source_files, pattern, minimum) > 0
                                            for pattern, minimum in setting_calls))
                 elif rule == "R7":
                     config = _config_text(creation, texts)
@@ -355,7 +431,7 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                     has_font = bool(re.search(r'\bgui_font\s*=\s*["\']builtin["\']', config))
                     has_size = bool(re.search(r"\bgui_font_size\s*=\s*12\b", config))
                     shorthand = re.compile(r"(?:T-\d+|PHASE\s+\d+|\bP\d+\b)")
-                    row[rule] = int(not (has_font and has_size and "SCREEN_TEXT" in sources_text)
+                    row[rule] = int(not (has_font and has_size and "SCREEN_TEXT" in masked_sources)
                                     or any(shorthand.search(value)
                                            for value in _raw_string_literals(sources_text)))
                 elif rule == "R10":
