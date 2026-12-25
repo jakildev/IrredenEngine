@@ -529,9 +529,9 @@ class AutomergeCase(unittest.TestCase):
         return subprocess.run([sys.executable, str(SUBJECT), *args], capture_output=True,
                               text=True, timeout=120, env=env, check=False)
 
-    def run_in_process(self, *args):
+    def run_in_process(self, *args, env_extra=None):
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.dict(os.environ, self.env, clear=True), \
+        with mock.patch.dict(os.environ, {**self.env, **(env_extra or {})}, clear=True), \
                 mock.patch.object(fleet_github, "run", run_stub), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = lane.main(list(args))
@@ -554,12 +554,12 @@ class AutomergeCase(unittest.TestCase):
             self.assertEqual(self.gh_calls(prefix), [], f"unexpected write: {prefix}")
 
     def assert_refused(self, reason_fragment):
-        result = self.run_tool("--auto", "--repo", SLUG)
+        result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(reason_fragment, result.stderr)
         self.assert_no_writes()
         self.assertEqual(self.events("merge"), [])
-        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertIn("human", dry.stdout)
         self.assertIn(reason_fragment, dry.stdout)
         return result
@@ -1385,14 +1385,14 @@ class StackMember(AutomergeCase):
 
     def test_a_refused_request_is_a_merge_failure(self):
         self.stack(**{"async": "refuse"})
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("merge refused by GitHub", result.stderr)
         self.assertIn("HTTP 400", self.events("merge-failed")[0]["error"])
         self.assertEqual(self.events("merge"), [])
 
     def test_a_failed_request_is_a_merge_failure(self):
         self.stack(**{"async": "failed"})
-        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertEqual(self.events("merge-failed")[0]["error"], "merge conflict")
 
@@ -1400,7 +1400,7 @@ class StackMember(AutomergeCase):
         self.stack(async_fail=ASYNC_PUT_TIMEOUT)
         attempts = 0
         for _ in range(4):
-            result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+            result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
             self.assertEqual(result.returncode, 0, result.stderr)
             attempts += len(self.gh_calls(ASYNC_PUT))
             self.gh_log.write_text("")
@@ -1416,7 +1416,7 @@ class StackMember(AutomergeCase):
             with self.subTest(completes=completes):
                 self.ledger.unlink(missing_ok=True)
                 self.stack(inflight={"head": HEAD_B, "completes": completes})
-                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                 self.assertIn("merged=0", result.stderr)
                 self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
                 failed = self.events("merge-failed")[0]
@@ -1426,13 +1426,13 @@ class StackMember(AutomergeCase):
 
     def test_an_in_flight_request_naming_no_head_is_not_this_merge(self):
         self.stack(inflight={"completes": False})
-        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertIn("(unnamed) is already in flight", self.events("merge-failed")[0]["error"])
 
     def test_an_in_flight_request_for_the_classified_head_is_waited_on(self):
         self.stack(inflight={"head": HEAD_A, "completes": True})
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("merged=1", result.stderr)
         self.assertEqual([e["event"] for e in self.events()], ["merge", "audit-complete"])
         self.assertEqual(self.events("merge")[0]["head"], HEAD_A)
@@ -1447,7 +1447,7 @@ class StackMember(AutomergeCase):
                     (self.state_dir / "automerge-latch" /
                      "jakildev_IrredenEngine.10.json").unlink(missing_ok=True)
                     self.stack(inflight={"head": HEAD_A, "completes": completes, option: value})
-                    result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                    result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                     self.assertIn("merged=0", result.stderr)
                     self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
                     self.assertIn(f"with {option} {value!r} is already in flight",
@@ -1456,7 +1456,7 @@ class StackMember(AutomergeCase):
 
     def test_an_already_enqueued_pr_is_not_this_merge(self):
         self.stack(**{"async": "already_enqueued"})
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("merged=0", result.stderr)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertIn("added to a merge queue", self.events("merge-failed")[0]["error"])
@@ -1466,7 +1466,7 @@ class StackMember(AutomergeCase):
             with self.subTest(queue_merges=queue_merges):
                 self.ledger.unlink(missing_ok=True)
                 self.stack(**{"async": "enqueued", "queue_merges": queue_merges})
-                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                 self.assertIn("merged=0", result.stderr)
                 self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
                 self.assertIn("added to a merge queue", self.events("merge-failed")[0]["error"])
@@ -1474,14 +1474,14 @@ class StackMember(AutomergeCase):
 
     def test_a_merge_at_another_head_while_polling_is_not_this_merge(self):
         self.stack(**{"async": "merged_elsewhere"})
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("merged=0", result.stderr)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertIn("MERGED at another head", self.events("merge-failed")[0]["error"])
 
     def test_a_pr_already_merged_at_the_request_is_not_this_merge(self):
         self.stack(**{"async": "already_merged"})
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("merged=0", result.stderr)
         self.assertEqual([e["event"] for e in self.events()], ["merge-failed"])
         self.assertIn("already merged when it was requested",
@@ -1494,7 +1494,7 @@ class StackMember(AutomergeCase):
             with self.subTest(mode=mode):
                 self.ledger.unlink(missing_ok=True)
                 self.stack(**{"async": mode, "merged_by_other": True})
-                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                 self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED")
                 self.assertIn("merged=0", result.stderr)
                 self.assertEqual([e["event"] for e in self.events()], [event])
@@ -1505,12 +1505,12 @@ class StackMember(AutomergeCase):
         since merged at the requested head and whose result reads `mode`."""
         self.ledger.unlink(missing_ok=True)
         self.stack(**{"async": "pending"})
-        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         state = self.state()
         state["pulls"]["10"].update(state="MERGED", merge_sha="e" * 40, **{"async": mode})
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
-        return self.run_tool("--auto", "--repo", SLUG,
-                             env_extra={**self.WAIT_NONE, "FLEET_AUTOMERGE_NOW": now})
+        return self.run_in_process("--auto", "--repo", SLUG,
+                                   env_extra={**self.WAIT_NONE, "FLEET_AUTOMERGE_NOW": now})
 
     def test_a_failed_request_whose_pr_somebody_else_merged_is_a_merge_failure(self):
         self.settle_merged("failed", "2026-10-20T12:01:00Z")
@@ -1537,7 +1537,7 @@ class StackMember(AutomergeCase):
     def test_a_request_in_flight_is_settled_by_a_later_run(self):
         self.set_state({"10": eligible_pr(10, HEAD_A, stack=True, **{"async": "pending"}),
                         "11": eligible_pr(11, HEAD_B)})
-        first = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        first = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("asynchronous merge still in flight", first.stderr)
         self.assertIn("merged=0", first.stderr)
         pending = self.events("merge-pending")
@@ -1545,12 +1545,12 @@ class StackMember(AutomergeCase):
                          [(10, HEAD_A, "uuid-10", "rebless")])
         self.assertEqual(self.state()["pulls"]["11"]["state"], "OPEN")
 
-        dry = self.run_tool("--dry-run", "--repo", SLUG, env_extra=self.later(60))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG, env_extra=self.later(60))
         self.assertIn("asynchronous merge in flight since 2026-10-20T12:00:00Z", dry.stdout)
 
         self.gh_log.write_text("")
-        second = self.run_tool("--auto", "--repo", SLUG, env_extra={**self.WAIT_NONE,
-                                                                      **self.later(60)})
+        second = self.run_in_process("--auto", "--repo", SLUG,
+                                     env_extra={**self.WAIT_NONE, **self.later(60)})
         self.assertIn("PR #10: refused: asynchronous merge in flight", second.stderr)
         self.assertEqual(self.gh_calls(ASYNC_PUT), [])
         self.assertEqual(self.gh_calls("pr merge"), [])
@@ -1559,8 +1559,8 @@ class StackMember(AutomergeCase):
         state["pulls"]["10"].update(state="MERGED", merge_sha="f" * 40, **{"async": "merged"})
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
         self.gh_log.write_text("")
-        third = self.run_tool("--auto", "--repo", SLUG, env_extra={**self.WAIT_NONE,
-                                                                     **self.later(120)})
+        third = self.run_in_process("--auto", "--repo", SLUG,
+                                    env_extra={**self.WAIT_NONE, **self.later(120)})
         self.assertIn("PR #10: merged (auto:rebless)", third.stderr)
         self.assertEqual(self.gh_calls(ASYNC_PUT), [])
         self.assertEqual([m.split()[2] for m in self.gh_calls("pr merge")], ["11"])
@@ -1570,21 +1570,21 @@ class StackMember(AutomergeCase):
         self.assertIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
 
         self.gh_log.write_text("")
-        fourth = self.run_tool("--auto", "--repo", SLUG, env_extra={**self.WAIT_NONE,
-                                                                      **self.later(180)})
+        fourth = self.run_in_process("--auto", "--repo", SLUG,
+                                     env_extra={**self.WAIT_NONE, **self.later(180)})
         self.assertNotIn("PR #10", fourth.stderr)
         self.assertEqual(len(self.events("merge")), 2)
 
     def test_a_request_github_dropped_is_retried_after_the_bound(self):
         self.stack(**{"async": "pending"})
-        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.gh_log.write_text("")
-        early = self.run_tool("--auto", "--repo", SLUG, env_extra={**self.WAIT_NONE,
-                                                                     **self.later(1799)})
+        early = self.run_in_process("--auto", "--repo", SLUG,
+                                    env_extra={**self.WAIT_NONE, **self.later(1799)})
         self.assertEqual(self.gh_calls(ASYNC_PUT), [])
         self.assertEqual(self.events("merge-failed"), [])
         self.assertIn("asynchronous merge in flight", early.stderr)
-        late = self.run_tool("--auto", "--repo", SLUG, env_extra={
+        late = self.run_in_process("--auto", "--repo", SLUG, env_extra={
             **self.WAIT_NONE, "FLEET_AUTOMERGE_NOW": "2026-10-20T12:30:00Z"})
         self.assertIn("asynchronous merge unsettled after 1800s", late.stderr)
         self.assertEqual(len(self.gh_calls(ASYNC_PUT)), 1)
@@ -1593,11 +1593,11 @@ class StackMember(AutomergeCase):
 
     def test_a_pr_merged_at_another_head_is_not_the_lanes_merge(self):
         self.stack(**{"async": "pending"})
-        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         state = self.state()
         state["pulls"]["10"].update(state="MERGED", head=HEAD_B, merge_sha="f" * 40)
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("the PR is MERGED at another head", result.stderr)
         self.assertEqual(self.events("merge"), [])
         self.assertEqual(self.gh_calls("pr edit"), [])
@@ -1607,13 +1607,13 @@ class StackMember(AutomergeCase):
             with self.subTest(queue_merged=queue_merged):
                 self.ledger.unlink(missing_ok=True)
                 self.stack(**{"async": "pending"})
-                self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                 state = self.state()
                 state["pulls"]["10"]["async"] = "enqueued"
                 if queue_merged:
                     state["pulls"]["10"].update(state="MERGED", merge_sha="q" * 40)
                 self.state_file.write_text(json.dumps(state), encoding="utf-8")
-                result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+                result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
                 self.assertIn("added to a merge queue", result.stderr)
                 # A PR still open is assessed afresh, and that run's request
                 # reads enqueued too; a merged one is no longer a candidate.
@@ -1627,11 +1627,11 @@ class StackMember(AutomergeCase):
 
     def test_a_pr_closed_while_in_flight_is_a_merge_failure(self):
         self.stack(**{"async": "pending"})
-        self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         state = self.state()
         state["pulls"]["10"].update(state="CLOSED")
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
-        result = self.run_tool("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
+        result = self.run_in_process("--auto", "--repo", SLUG, env_extra=self.WAIT_NONE)
         self.assertIn("asynchronous merge: the PR is CLOSED", result.stderr)
         self.assertNotIn("another head", result.stderr)
         self.assertEqual([e["event"] for e in self.events()], ["merge-pending", "merge-failed"])
@@ -1654,11 +1654,11 @@ class RefusalRecord(AutomergeCase):
 
     def refuse(self, head=HEAD_A, error=PERMISSION, **extra):
         self.set_state({"10": eligible_pr(10, head, merge_fail=error)}, **extra)
-        return self.run_tool("--auto", "--repo", SLUG)
+        return self.run_in_process("--auto", "--repo", SLUG)
 
     def rerun(self):
         self.gh_log.write_text("")
-        return self.run_tool("--auto", "--repo", SLUG)
+        return self.run_in_process("--auto", "--repo", SLUG)
 
     def test_permission_refusal_latches_and_the_next_run_makes_no_merge_call(self):
         first = self.refuse()
@@ -1684,7 +1684,7 @@ class RefusalRecord(AutomergeCase):
     def test_other_eligible_prs_are_still_attempted_in_the_run_that_latches(self):
         self.set_state({"10": eligible_pr(10, HEAD_A, merge_fail=PERMISSION),
                         "11": eligible_pr(11, HEAD_B)})
-        result = self.run_tool("--auto", "--repo", SLUG)
+        result = self.run_in_process("--auto", "--repo", SLUG)
         merges = self.gh_calls("pr merge")
         self.assertEqual([m.split()[2] for m in merges], ["10", "11"], result.stderr)
         self.assertEqual(self.state()["pulls"]["11"]["state"], "MERGED")
@@ -1705,7 +1705,7 @@ class RefusalRecord(AutomergeCase):
 
         self.gh_log.write_text("")
         self.set_state({"10": eligible_pr(10, HEAD_A)})
-        merged = self.run_tool("--auto", "--repo", SLUG)
+        merged = self.run_in_process("--auto", "--repo", SLUG)
         self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED", merged.stderr)
         self.assertFalse(self.latch.exists())
         self.assertFalse(self.alert.exists())
@@ -1753,7 +1753,7 @@ class RefusalRecord(AutomergeCase):
             self.refuse(error=NOT_MERGEABLE)
         before = (self.latch.read_text(), self.alert.read_text(), self.ledger.read_text())
         self.gh_log.write_text("")
-        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertIn("PR #10  human", dry.stdout)
         self.assertIn("merge refusal held after 3 attempt(s) since 2026-10-20T12:00:00Z",
                       dry.stdout)
@@ -1780,7 +1780,7 @@ class RefusalRecord(AutomergeCase):
 
     def test_counting_record_is_still_mergeable_in_dry_run(self):
         self.refuse(error=NOT_MERGEABLE)
-        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertIn("PR #10  auto:rebless", dry.stdout)
         self.assertIn("1 would merge", dry.stdout)
 
@@ -1790,7 +1790,7 @@ class RefusalRecord(AutomergeCase):
         for number in range(11, 16):
             pulls[str(number)] = eligible_pr(number, HEAD_B[:-2] + f"{number:02d}")
             self.set_state(pulls)
-            result = self.run_tool("--auto", "--repo", SLUG)
+            result = self.run_in_process("--auto", "--repo", SLUG)
             attempts += len([call for call in self.gh_calls("pr merge")
                              if call.split()[2] == "10"])
             pulls = self.state()["pulls"]
@@ -2397,14 +2397,14 @@ class QueueCompleteness(AutomergeCase):
 
     def test_every_candidate_is_partitioned_and_the_oldest_merges(self):
         self.set_full_queue()
-        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertEqual(dry.returncode, 0, dry.stderr)
         self.assertIn(f"{self.COUNT} candidate(s), 1 would merge, 0 writes", dry.stdout)
         for n in range(1, self.COUNT + 1):
             self.assertIn(f"PR #{n}  ", dry.stdout)
         self.assert_no_writes()
 
-        result = self.run_tool("--auto", "--repo", SLUG)
+        result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"candidates={self.COUNT} merged=1", result.stderr)
         self.assertEqual([e["pr"] for e in self.events("merge")], [1])
