@@ -787,6 +787,8 @@ class ManifestEnvironmentTest(unittest.TestCase):
                 environment.update({name: value for name, value in expected.items()
                                     if value is not None})
                 inherited = []
+                portable_source = (Path("/") / "Users" / "sampleuser" / "src"
+                                   / "IrredenEngine" / ".claude" / "worktrees" / "fixture")
 
                 def launch(command, **kwargs):
                     child_env = kwargs.get("env")
@@ -811,6 +813,7 @@ class ManifestEnvironmentTest(unittest.TestCase):
                                        "--output", str(output), "--repeats", "1", "--",
                                        "--auto-profile"]),
                     patch("repeat_profile.subprocess.check_output", return_value="fixture"),
+                    patch("repeat_profile.cmake_source_dir", return_value=portable_source),
                     patch("repeat_profile.platform.platform", return_value="fixture host"),
                     patch("repeat_profile.host_power_source", return_value=None),
                     patch("repeat_profile.host_battery_percent", return_value=None),
@@ -820,8 +823,11 @@ class ManifestEnvironmentTest(unittest.TestCase):
                 ):
                     self.assertEqual(main(), 0, stdout.getvalue())
                 manifest_text = (output / "manifest.json").read_text()
-                recorded = json.loads(manifest_text)["render_environment"]
+                manifest = json.loads(manifest_text)
+                recorded = manifest["render_environment"]
                 self.assertEqual(recorded, expected)
+                self.assertEqual(manifest["source_dir"], "<worktree>")
+                self.assertNotIn(str(portable_source), manifest_text)
                 self.assertEqual(inherited, [recorded])
                 self.assertNotIn("private-value-not-for-manifest", manifest_text)
                 self.assertNotIn("UNRELATED_SECRET", manifest_text)

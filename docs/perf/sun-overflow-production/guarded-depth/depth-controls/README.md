@@ -48,7 +48,7 @@ a native rebuild.
 
 The [archived driver](shadow-depth-rounding-controls.py) is the exact final-run
 driver, SHA-256
-`7255f762655a7b0e9fbf3e2468202176cb1f3a129d52075cdace50745d687467`.
+`4decf5fcb47b12393002bd20cca49c9e7d8c08c121b82dff8ec61f1670494f48`.
 Its default invocation prints a plan; `--run` launches through `fleet-run` with
 `IRREDEN_BUILD_DIR`. Reuse requires reconstructing its recorded artifact paths
 and selecting an available output directory. [archive-files.json](archive-files.json)
