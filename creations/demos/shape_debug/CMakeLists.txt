@@ -4,8 +4,15 @@ add_executable(IRShapeDebug
     main.cpp
     shape_debug_args.cpp
     shape_debug_verification.cpp
+    gui_test/continuous_zoom_gui_test.cpp
+    gui_test/cull_evict_gui_test.cpp
     gui_test/hover_pick_fixtures.cpp
+    gui_test/lod_prefab_scenes.cpp
+    gui_test/native_widget_assertions.cpp
+    gui_test/overlay_gui_test.cpp
     gui_test/rotation_pick_fixtures.cpp
+    gui_test/screen_probe.cpp
+    gui_test/settings_menu_assertions.cpp
 )
 target_link_libraries(IRShapeDebug PUBLIC IrredenEngine)
 
