@@ -6,6 +6,7 @@
 # inspect, including the path-filtered workflows discovered by
 # test_workflow_paths_sync.sh. T1-T4 exercise the registered list and scan-root
 # width; T5 derives the subject population independently and reports omissions.
+# T0 pins the workflow's single job and runs its own scripts for every event.
 
 set -uo pipefail
 
@@ -235,97 +236,122 @@ missing_scan_root() {
     printf '%s' "$entries" | grep -qF -- "'${root}/**'" || echo "covered"
 }
 
-detector_setup_errors() {
-    local file="$1" changes_block checkout_line filter_line
-    changes_block=$(awk '
-        /^  changes:$/ { in_job=1 }
-        in_job && /^  [A-Za-z0-9_-]+:$/ && $0 != "  changes:" { exit }
-        in_job { print }
-    ' "$file")
-    printf '%s\n' "$changes_block" | grep -q '^    permissions:$' \
-        || echo "permissions"
-    printf '%s\n' "$changes_block" | grep -q '^      contents: read$' \
-        || echo "contents"
-    printf '%s\n' "$changes_block" | grep -q '^      pull-requests: read$' \
-        || echo "pull-requests"
-    checkout_line=$(printf '%s\n' "$changes_block" | grep -n 'uses: actions/checkout@' | cut -d: -f1)
-    filter_line=$(printf '%s\n' "$changes_block" | grep -n 'uses: dorny/paths-filter@' | cut -d: -f1)
-    if [[ -z "$checkout_line" || -z "$filter_line" || "$checkout_line" -ge "$filter_line" ]]; then
-        echo "checkout-before-filter"
-    fi
-}
-
-replacement_setup_errors() {
-    local file="$1" trigger_block suite_block needs_line if_line concurrency_line
-    trigger_block=$(awk '
-        /^on:$/ { in_triggers=1 }
-        /^concurrency:$/ { exit }
-        in_triggers { print }
-    ' "$file")
-    if printf '%s\n' "$trigger_block" | awk '
+# suite_job_errors <file> — how the workflow departs from one job that checks
+# out both parents of a merge commit, filters only pull requests, and runs the
+# suites whatever the event unless the choice was `none`.
+suite_job_errors() {
+    local file="$1" jobs steps
+    jobs=$(awk '/^jobs:$/ { in_jobs=1; next } in_jobs && /^  [A-Za-z0-9_-]+:$/ { print $1 }' "$file")
+    [[ "$jobs" == "fleet-tests:" ]] || echo "jobs: $(tr '\n' ' ' <<<"$jobs")"
+    if awk '
         /^  push:$/ { in_push=1; next }
         in_push && /^  [A-Za-z0-9_-]+:/ { exit }
         in_push && /^    paths:$/ { found=1 }
         END { exit !found }
-    '; then
+    ' "$file"; then
         echo "push-paths"
     fi
+    grep -q '^    if: ' "$file" && echo "job-condition"
+    grep -q '^      contents: read$' "$file" || echo "contents"
+    grep -q '^      pull-requests: read$' "$file" || echo "pull-requests"
+    steps=$(grep -E '^          fetch-depth: |^      - uses: dorny/|^        if: |^      - name: ' "$file")
+    [[ "$steps" == "$EXPECTED_STEPS" ]] || diff <(printf '%s\n' "$EXPECTED_STEPS") <(printf '%s\n' "$steps")
+}
+EXPECTED_STEPS="      - name: Checkout
+          fetch-depth: 2
+      - uses: dorny/paths-filter@v4
+        if: github.event_name == 'pull_request'
+      - name: Choose the suites
+      - name: Install pinned clang-format
+        if: steps.suites.outputs.mode != 'none'
+      - name: Run fleet tool tests
+        if: steps.suites.outputs.mode != 'none'"
 
-    suite_block=$(awk '
-        /^  fleet-tests:$/ { in_job=1 }
-        in_job && /^  [A-Za-z0-9_-]+:$/ && $0 != "  fleet-tests:" { exit }
-        in_job { print }
-    ' "$file")
-    needs_line=$(printf '%s\n' "$suite_block" | grep -n '^    needs: changes$' | cut -d: -f1)
-    if_line=$(printf '%s\n' "$suite_block" | grep -n "^    if: needs.changes.outputs.covered == 'true'$" | cut -d: -f1)
-    concurrency_line=$(printf '%s\n' "$suite_block" | grep -n '^    concurrency:$' | cut -d: -f1)
-    if [[ -z "$needs_line" || -z "$if_line" || -z "$concurrency_line" \
-          || "$needs_line" -ge "$if_line" || "$if_line" -ge "$concurrency_line" ]]; then
-        echo "detector-admission"
-    fi
-    printf '%s\n' "$suite_block" | grep -q '^      group: fleet-tests-suite-' \
-        || echo "suite-group"
-    printf '%s\n' "$suite_block" | grep -qF "      cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
-        || echo "suite-cancellation"
+# step_script <file> <step name> — that step's `run: |` text.
+step_script() {
+    awk -v name="      - name: $2" '
+        $0 == name { in_step=1; next }
+        in_step && /^      - / { exit }
+        in_step && /^        run: \|$/ { in_run=1; next }
+        in_run && NF && !/^          / { exit }
+        in_run { sub(/^          /, ""); print }
+    ' "$1"
 }
 
-echo "T0: the detector can inspect both pull requests and checked-out push refs"
-setup_errors=$(detector_setup_errors "$WORKFLOW")
-assert_eq "$setup_errors" "" "changes job grants read permissions and checks out before filtering"
-SETUP_MUTATED=$(mktemp -t fleet-tests-detector-setup.XXXXXX.yml)
-grep -vE 'actions/checkout@|pull-requests: read' "$WORKFLOW" > "$SETUP_MUTATED"
-mutated_setup_errors=$(detector_setup_errors "$SETUP_MUTATED")
-assert_contains "$mutated_setup_errors" "pull-requests" \
-    "control fires: missing pull-request permission is reported"
-assert_contains "$mutated_setup_errors" "checkout-before-filter" \
-    "control fires: missing checkout before the filter is reported"
-rm -f "$SETUP_MUTATED"
+STEP_TMP=$(mktemp -d)
+trap 'rm -rf "$STEP_TMP"' EXIT
+mkdir "$STEP_TMP/bin"
+# Stands in for the selection tool (python3) and the runner (bash): prints the
+# answer under test, or records the runner's arguments.
+printf '#!/bin/sh\nprintf "%%b" "$SELECTION"\nexit "$SELECTION_RC"\n' > "$STEP_TMP/bin/python3"
+printf '#!/bin/sh\necho "$@"\n' > "$STEP_TMP/bin/bash"
+printf '#!/bin/sh\necho 4\n' > "$STEP_TMP/bin/nproc"
+chmod +x "$STEP_TMP/bin/"*
 
-echo "T0b: suite replacement happens only after the unfiltered detector admits it"
-replacement_errors=$(replacement_setup_errors "$WORKFLOW")
-assert_eq "$replacement_errors" "" \
-    "unfiltered triggers feed detector-qualified Fleet Tests suite replacement"
-TRIGGER_MUTATED=$(mktemp -t fleet-tests-trigger-filtered.XXXXXX.yml)
-awk '
-    { print }
-    /^  push:$/ { print "    paths:"; print "      - scripts/**" }
-' "$WORKFLOW" > "$TRIGGER_MUTATED"
-assert_contains "$(replacement_setup_errors "$TRIGGER_MUTATED")" "push-paths" \
-    "control fires: an event-level push path filter is rejected"
-rm -f "$TRIGGER_MUTATED"
-ADMISSION_MUTATED=$(mktemp -t fleet-tests-admission-bypassed.XXXXXX.yml)
-grep -v "^    if: needs.changes.outputs.covered == 'true'$" "$WORKFLOW" > "$ADMISSION_MUTATED"
-assert_contains "$(replacement_setup_errors "$ADMISSION_MUTATED")" "detector-admission" \
-    "control fires: suite replacement cannot bypass detector admission"
-rm -f "$ADMISSION_MUTATED"
+# chosen_mode <file> <event> <covered> <selection answer> [selection status]
+# prints the mode the workflow's own script writes, or `failed`.
+chosen_mode() {
+    : > "$STEP_TMP/output"
+    step_script "$1" "Choose the suites" > "$STEP_TMP/choose.sh"
+    if ! EVENT="$2" COVERED="$3" SELECTION="$4" SELECTION_RC="${5:-0}" CHOSEN="$STEP_TMP/suites.txt" \
+         GITHUB_OUTPUT="$STEP_TMP/output" PATH="$STEP_TMP/bin:$PATH" \
+         "$BASH" -e "$STEP_TMP/choose.sh" >/dev/null 2>&1; then
+        echo "failed"
+        return
+    fi
+    sed -n 's/^mode=//p' "$STEP_TMP/output"
+}
+
+# runner_arguments <file> <mode> — how the workflow calls the runner.
+runner_arguments() {
+    step_script "$1" "Run fleet tool tests" > "$STEP_TMP/run.sh"
+    MODE="$2" CHOSEN=/chosen PATH="$STEP_TMP/bin:$PATH" "$BASH" -e "$STEP_TMP/run.sh"
+}
+
+echo "T0: one job checks out, filters pull requests, chooses, and runs"
+assert_eq "$(suite_job_errors "$WORKFLOW")" "" "fleet-tests.yml is one unconditional job with the expected steps"
+MUTATED_SHAPE="$STEP_TMP/shape.yml"
+sed "s/^    runs-on: ubuntu-latest$/    if: github.event_name == 'push'\n&/" "$WORKFLOW" > "$MUTATED_SHAPE"
+assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "job-condition" "control fires: a job that can be skipped is reported"
+sed 's/^  fleet-tests:$/  changes:\n    runs-on: ubuntu-latest\n&/' "$WORKFLOW" > "$MUTATED_SHAPE"
+assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "jobs: changes: fleet-tests:" "control fires: a second job is reported"
+sed 's/^  fleet-tests:$/  suites:/' "$WORKFLOW" > "$MUTATED_SHAPE"
+assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "jobs: suites:" "control fires: a renamed job is reported"
+grep -v 'pull-requests: read' "$WORKFLOW" > "$MUTATED_SHAPE"
+assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "pull-requests" "control fires: a missing read permission is reported"
+grep -v 'fetch-depth: 2' "$WORKFLOW" > "$MUTATED_SHAPE"
+assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "fetch-depth: 2" "control fires: a checkout without the merge commit's parents is reported"
+awk '{ print } /^  push:$/ { print "    paths:"; print "      - scripts/**" }' "$WORKFLOW" > "$MUTATED_SHAPE"
+assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "push-paths" "control fires: an event-level push path filter is reported"
+
+echo "T0b: a push and a manual run execute every suite whatever the filter says"
+for event in push workflow_dispatch; do
+    for covered in true false ""; do
+        assert_eq "$(chosen_mode "$WORKFLOW" "$event" "$covered" 'test_a.sh\n')" "all" \
+            "$event with covered='$covered' runs every suite"
+    done
+done
+CONDITIONAL_PUSH="$STEP_TMP/conditional-push.yml"
+sed 's/if \[\[ "\$EVENT" == pull_request \]\]; then/if true; then/' "$WORKFLOW" > "$CONDITIONAL_PUSH"
+assert_eq "$(chosen_mode "$CONDITIONAL_PUSH" push false 'test_a.sh\n')" "none" \
+    "control: with a conditional push arm the same reading is 'none'"
+assert_eq "$(runner_arguments "$WORKFLOW" all)" \
+    "scripts/fleet/tests/run_all.sh --jobs 4 --check-reads" "every suite, one worker per hardware thread"
+
+echo "T0c: a pull request runs none, the named suites, or all"
+assert_eq "$(chosen_mode "$WORKFLOW" pull_request false 'test_a.sh\n')" "none" "no covered file runs no suite"
+assert_eq "$(chosen_mode "$WORKFLOW" pull_request true 'test_a.sh\ntest_b.sh\n')" "named" "a narrowed diff runs the named suites"
+assert_eq "$(chosen_mode "$WORKFLOW" pull_request true 'ALL: a reason\n')" "all" "an ALL answer runs every suite"
+assert_eq "$(chosen_mode "$WORKFLOW" pull_request true '' 2)" "failed" "a selection error fails the step"
+assert_eq "$(runner_arguments "$WORKFLOW" named)" \
+    "scripts/fleet/tests/run_all.sh --jobs 4 --check-reads --suites /chosen" "the named suites are passed by file"
 
 echo "T1: the real workflow lists every out-of-tree subject in the detector"
 real_missing=$(missing_subjects "$WORKFLOW")
 assert_eq "$real_missing" "" "fleet-tests.yml: detector covers every out-of-tree subject"
 
 echo "T2: positive control — deleting a subject from the workflow makes the check fail"
-MUTATED=$(mktemp -t fleet-tests-workflow-mutated.XXXXXX.yml)
-trap 'rm -f "$MUTATED"' EXIT
+MUTATED="$STEP_TMP/mutated.yml"
 # Drop every line naming the first subject from both blocks, in a fresh
 # temp copy — the real file under test is never touched.
 grep -vF "${OUT_OF_TREE_SUBJECTS[0]}" "$WORKFLOW" > "$MUTATED"

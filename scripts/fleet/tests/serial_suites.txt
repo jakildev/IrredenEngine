@@ -1,0 +1,7 @@
+# Suites that run alone, after the parallel phase of `run_all.sh --jobs <count>`.
+# One per line: the suite, then why it cannot run beside others. Add a suite
+# only for a failure observed while others were running.
+test_fleet_quiet_wait.sh          allows a wait 100 ms of wall clock; took 134 ms beside other suites
+test_ir_run_result_reporting.sh   times short child processes; failed once on a loaded runner and passed on a re-run
+test_quiet_session_park.sh        samples real CPU use; read a parked session as busy beside other suites
+test_quiet_window.sh              asserts wall-clock windows; failed once on a loaded runner and passed on a re-run

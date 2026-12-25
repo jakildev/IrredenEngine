@@ -592,7 +592,7 @@ class WorkflowShape(unittest.TestCase):
             jobs = text.split("\njobs:\n", 1)[-1]
             taken.update(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", jobs))
             taken.update(m.strip("'\"") for m in re.findall(r"(?m)^    name:\s*(.+)$", jobs))
-        self.assertIn("gate", taken)
+        self.assertIn("fleet-tests", taken)
         self.assertIn("closes-lint", taken)
         self.assertNotIn(agg.CONTEXT, taken)
 
