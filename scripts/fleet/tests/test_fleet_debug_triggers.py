@@ -112,8 +112,9 @@ class FleetDebugTriggers(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         # Still one line per canonical role even with an empty state tree.
         roles = [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip()]
-        self.assertEqual(len(roles), 11)
+        self.assertEqual(len(roles), 12)
         self.assertIn("platform-catchup", roles)
+        self.assertIn("triage", roles)
 
     def test_discovers_unlisted_role(self):
         # A future role's files should surface rather than hide.

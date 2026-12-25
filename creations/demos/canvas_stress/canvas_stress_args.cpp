@@ -13,10 +13,6 @@ namespace CanvasStress {
 
 using namespace IRMath;
 
-bool groupRequested(const CanvasStressState &state, std::uint32_t group) {
-    return (state.settings_.onlyGroups_ & group) != 0u;
-}
-
 namespace {
 
 constexpr float kSunAmbient = 0.30f;

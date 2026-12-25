@@ -20,6 +20,12 @@ The `JobManager` class itself lives at
 `engine/job/include/irreden/job/job_manager.hpp` — engine-internal
 shape. Creations only need the umbrella header.
 
+`job/dispatch_order.hpp` (`IRJob::detail`) is also engine-internal: only
+`engine/entity/` reads it, to drain staged changes in serial order. Every
+dispatch entry point, serial fallbacks included, gives its body a position (a
+dispatch counter, then the chunk's start) and marks the thread as inside a
+dispatch. A new entry point must do the same through the scopes in `ir_job.cpp`.
+
 `IRJob::WorkerBlockQueue<T>` (`job/worker_block_queue.hpp`) is the
 staging queue for a `PARALLEL_FOR` tick that defers work to `endTick`:
 `reset(populationBound)` in `beginTick`, `push` from the tick, `forEach`

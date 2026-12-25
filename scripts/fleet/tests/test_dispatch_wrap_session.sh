@@ -324,6 +324,37 @@ STUB_CLAUDE_RC=2 run_wrap sonnet high worker
 [[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "legacy rc=2 re-arms too" || bad "rc=2 wrote no trigger"
 rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
 
+echo "T5f: one session parker row while the runtime runs, none after the wrapper"
+QUIET_BIN="$TMPROOT/quiet-bin"; mkdir -p "$QUIET_BIN" "$TMPROOT/quiet-locks"
+ln -s "$SCRIPT_DIR/../../engine/tools/bin/ir-acquire" "$QUIET_BIN/ir-acquire"
+ln -s "$SCRIPT_DIR/fleet-quiet-wait" "$QUIET_BIN/fleet-quiet-wait"
+cat > "$QUIET_BIN/claude" <<'EOF'
+#!/usr/bin/env bash
+session_rows() { cat "$IR_LOCK_ROOT"/quiet/leases/*/parkers/*/*.json 2>/dev/null | grep -c '"session": true'; }
+for _attempt in $(seq 1 200); do
+    (( $(session_rows) > 0 )) && break
+    sleep 0.05
+done
+session_rows > "$IR_LOCK_ROOT/rows-while-running"
+python3 -c 'import glob, json, sys
+print(json.load(open(glob.glob(sys.argv[1])[0]))["pid"])' \
+    "$IR_LOCK_ROOT/quiet/leases/*/parkers/*/*.json" | tr -d '\r' > "$IR_LOCK_ROOT/session.pid"
+EOF
+chmod +x "$QUIET_BIN/claude"
+( export IR_LOCK_ROOT="$TMPROOT/quiet-locks" PATH="$QUIET_BIN:$PATH"
+  export IR_HOST_TOML="$TMPROOT/no-host.toml"
+  run_wrap sonnet high worker )
+assert_eq "$(tr -d ' \r' < "$TMPROOT/quiet-locks/rows-while-running")" "1" \
+  "one session row while the runtime runs"
+assert_eq "$(find "$TMPROOT/quiet-locks/quiet/leases" -name '*.json' | wc -l | tr -d ' ')" "0" \
+  "no lease and no row after the wrapper exits"
+_session_pid=$(cat "$TMPROOT/quiet-locks/session.pid" 2>/dev/null)
+if [[ -n "$_session_pid" ]] && ! kill -0 "$_session_pid" 2>/dev/null; then
+  ok "the session parker ended with the wrapper"
+else
+  bad "the session parker outlived the wrapper (pid '$_session_pid')"
+fi
+
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
 rm -f "$SIDECAR"
 STUB_BRANCH="claude/123-foo" STUB_DIRTY=1 STUB_CLAUDE_RC=0 run_wrap "claude-opus-4-8[1m]" xhigh worker
@@ -725,5 +756,13 @@ rm -f "$FLEET_STATE_DIR/triggers/merger" "$FLEET_STATE_DIR/runtime-cooldown/code
 [[ ! -f "$FLEET_STATE_DIR/triggers/merger" ]] \
   && ok "clean Codex merger exit does not re-arm" \
   || bad "clean Codex merger exit wrote a trigger"
+
+rm -f "$FLEET_STATE_DIR/triggers/triage"
+( cd "$BATCH_WT" && STUB_CODEX_RC=2 \
+    "$BATCH_RUNTIME/fleet-dispatch-wrap" pane-8 gpt-6.3-astra high triage "" live \
+    "" codex opus >/dev/null 2>>"$TMPROOT/stderr.log" ) || true
+[[ -f "$FLEET_STATE_DIR/triggers/triage" ]] \
+  && ok "failed Codex triage launch re-arms the targetless lane" \
+  || bad "failed Codex triage launch lost its edge"
 
 summarize "fleet-dispatch-wrap session tests"

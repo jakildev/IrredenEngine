@@ -60,6 +60,8 @@ class Routing(unittest.TestCase):
              ("claude", "fable", "fable", "xhigh")),
             ({"FLEET_WORKER_RUNTIME": "codex"}, "design-answerer", "fable", "fable",
              "xhigh", "open", ("codex", "fable", "gpt-6-astra", "xhigh")),
+            ({"FLEET_WORKER_RUNTIME": "codex"}, "triage", "opus", "opus",
+             "high", "open", ("codex", "opus", "gpt-5.6-sol", "medium")),
             ({}, "platform-catchup", "opus", "opus", "high", "open",
              ("claude", "opus", "opus", "high")),
             ({}, "platform-catchup", "opus", "opus", "high", "closed",

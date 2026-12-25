@@ -111,10 +111,17 @@ one dispatch lane. It prints JSON with the targets the dispatcher can claim
 and the targets withheld only by host-local decline memory or sweep cooldown,
 including each hold's reason and expiry.
 
+``--overdue-plans <worker-slice.json> <fable-blocked 0|1|walled>`` prints one
+``<target> <class> <effort> <wait-secs>`` line per planning target that has
+been plannable longer than the bound, longest wait first (`overdue_plans`).
+It changes neither the election nor ``--pick``: the dispatcher decides when
+one of these goes ahead of the order above.
+
 Environment: ``FLEET_WORKER_HOST_PINNED_ONLY=1`` (exported by fleet-dispatcher
 from ``~/.fleet/fleet-up.conf``) narrows the worker lane to items pinned to
 this host — see `HOST_PINNED_ONLY_ENV` — for a satellite host that covers
-only the work no other host can do.
+only the work no other host can do. ``FLEET_PLAN_WAIT_BOUND_SECONDS`` (same
+source) is the bound ``--overdue-plans`` applies.
 """
 
 import calendar
@@ -988,6 +995,50 @@ def plan_pick(slice_data, cls, fable_blocked):
     return [p for p in picks if p is not None]
 
 
+# How long an issue may stay plannable before its plan goes ahead of claimable
+# work, in seconds; 0 turns the promotion off. fleet-dispatcher holds the same
+# default for its own fallback, and fleet-up.conf.sample documents it.
+PLAN_WAIT_BOUND_ENV = "FLEET_PLAN_WAIT_BOUND_SECONDS"
+DEFAULT_PLAN_WAIT_BOUND_SECS = 7200
+
+
+def plan_wait_bound(raw):
+    """The bound a configured value means; anything but a non-negative
+    integer reads as the default."""
+    raw = raw or ""
+    return int(raw) if raw.isascii() and raw.isdigit() else DEFAULT_PLAN_WAIT_BOUND_SECS
+
+
+def _planning_claimed(issue):
+    return any(str(label).startswith("fleet:planning-") for label in issue.get("labels") or [])
+
+
+def _master_red_claimable(slice_data):
+    red = [task for task in slice_data.get("tasks_open") or [] if task.get("master_red")]
+    return any(_candidates({"tasks_open": red}, "opus", _current_host()))
+
+
+def overdue_plans(slice_data, fable_blocked):
+    """``(target, class, effort, wait_secs)`` for every planning target this
+    host could claim that has been plannable longer than the bound, longest
+    wait first. Empty while a master-red task is claimable: a red master
+    outranks a late plan."""
+    bound = plan_wait_bound(os.environ.get(PLAN_WAIT_BOUND_ENV))
+    if not bound or _host_pinned_only() or _master_red_claimable(slice_data):
+        return []
+    now = _now()
+    rows = []
+    for issue in slice_data.get("needs_plan") or []:
+        since = _iso_epoch(issue.get("plannable_since"))
+        target = _target("plan", issue)
+        if (not since or now - since <= bound or target is None
+                or _planning_claimed(issue) or _declined("plan", issue, "worker")):
+            continue
+        cls = _plan_class(issue, fable_blocked)
+        rows.append((target, cls, PLAN_EFFORT[cls], now - since))
+    return sorted(rows, key=lambda row: -row[3])
+
+
 def resolve(slice_data, lane_default, fable_blocked, exclude=()):
     """Return 'cls effort more count plan', 'defer', or '' per the protocol.
 
@@ -1213,6 +1264,17 @@ def main(argv):
         cooldown = _sweep_cooldown_secs()
         for target, age, updated in sweep_cooldown_deferrals(slice_data):
             print(f"{target} {age} {cooldown} {updated}")
+        return 0
+    if argv[1:2] == ["--overdue-plans"]:
+        if len(argv) != 4:
+            print("usage: fleet_task_class.py --overdue-plans <slice.json> "
+                  "<fable-blocked 0|1|walled>", file=sys.stderr)
+            return 2
+        slice_data = _load_slice(argv[2])
+        if slice_data is None:
+            return 0
+        for row in overdue_plans(slice_data, parse_fable_blocked(argv[3])):
+            print(*row)
         return 0
     if argv[1:2] == ["--declined"]:
         if len(argv) != 3:

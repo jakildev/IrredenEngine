@@ -1,0 +1,210 @@
+{
+  "rounds": 2,
+  "case_common": {
+    "release-profiling-on-yaw0": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-on-yaw0-moving": [
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-on-yaw45": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-on-yaw45-moving": [
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-on-yawsweep": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-on-yawsweep-moving": [
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-yaw0": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-yaw0-moving": [
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-yaw45": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-yaw45-moving": [
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-yawsweep": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-yawsweep-moving": [
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-blocking-yaw0": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-blocking-yaw45": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ],
+    "release-profiling-off-blocking-yawsweep": [
+      "--wave-freeze",
+      "--no-overlay",
+      "--pivot-origin",
+      "--auto-profile",
+      "300"
+    ]
+  },
+  "cases": {
+    "release-profiling-on-yaw0": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--yaw",
+      "0"
+    ],
+    "release-profiling-on-yaw0-moving": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--yaw",
+      "0"
+    ],
+    "release-profiling-on-yaw45": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--yaw",
+      "0.785398163"
+    ],
+    "release-profiling-on-yaw45-moving": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--yaw",
+      "0.785398163"
+    ],
+    "release-profiling-on-yawsweep": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--yaw",
+      "0",
+      "--yaw-step",
+      "0.020943951"
+    ],
+    "release-profiling-on-yawsweep-moving": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--yaw",
+      "0",
+      "--yaw-step",
+      "0.020943951"
+    ],
+    "release-profiling-off-yaw0": [
+      "--config-preset",
+      "configs/perf/million-profiling-off.lua",
+      "--yaw",
+      "0"
+    ],
+    "release-profiling-off-yaw0-moving": [
+      "--config-preset",
+      "configs/perf/million-profiling-off.lua",
+      "--yaw",
+      "0"
+    ],
+    "release-profiling-off-yaw45": [
+      "--config-preset",
+      "configs/perf/million-profiling-off.lua",
+      "--yaw",
+      "0.785398163"
+    ],
+    "release-profiling-off-yaw45-moving": [
+      "--config-preset",
+      "configs/perf/million-profiling-off.lua",
+      "--yaw",
+      "0.785398163"
+    ],
+    "release-profiling-off-yawsweep": [
+      "--config-preset",
+      "configs/perf/million-profiling-off.lua",
+      "--yaw",
+      "0",
+      "--yaw-step",
+      "0.020943951"
+    ],
+    "release-profiling-off-yawsweep-moving": [
+      "--config-preset",
+      "configs/perf/million-profiling-off.lua",
+      "--yaw",
+      "0",
+      "--yaw-step",
+      "0.020943951"
+    ],
+    "release-profiling-off-blocking-yaw0": [
+      "--config-preset",
+      "configs/perf/million-profiling-off-blocking.lua",
+      "--yaw",
+      "0"
+    ],
+    "release-profiling-off-blocking-yaw45": [
+      "--config-preset",
+      "configs/perf/million-profiling-off-blocking.lua",
+      "--yaw",
+      "0.785398163"
+    ],
+    "release-profiling-off-blocking-yawsweep": [
+      "--config-preset",
+      "configs/perf/million-profiling-off-blocking.lua",
+      "--yaw",
+      "0",
+      "--yaw-step",
+      "0.020943951"
+    ]
+  },
+  "trees": {
+    "release": "build-release"
+  },
+  "order": "forward on odd rounds; reverse on even rounds"
+}

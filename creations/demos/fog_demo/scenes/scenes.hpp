@@ -30,6 +30,9 @@ constexpr float kEdgeZCostCeilingPaintYaw = 0.35f;
 // noise there.
 constexpr float kBodyProbeMinLuminance = 8.0f;
 constexpr float kFogRimFadeCells = 8.0f;
+// The observer height and penalty-free band of the --edge-zcost family.
+constexpr float kEdgeZCostObserverZ = 4.5f; // ~floor level (iso +Z is downward)
+constexpr float kEdgeZCostCeilingFreeBand = 8.0f;
 constexpr float kOcclusionRadius = 12.0f;
 constexpr float kOcclusionGroundZ = 4.5f;
 constexpr float kOcclusionEyeHeight = 1.5f;
@@ -114,6 +117,36 @@ IREntity::EntityId createEdgeGroundSlab(IRMath::ivec2 footprint = {60, 60});
 void probeCeilingPillarPaint(State &demo);
 // Runs at the render front; logs FOG-PERAXIS-PROBE once at the paint yaw.
 void probePerAxisPaint(State &demo);
+
+// --explored-decay, --ghost-policy and --entity-reveal: scenes and probes.
+struct C_GhostPolicyMover {};
+struct C_GhostPolicyElbow {};
+constexpr float kGhostPolicyHiddenObserverX = -80.0f;
+constexpr float kEntityRevealRadius = 20.0f;
+constexpr float kEntityRevealSoftEdge = 4.0f;
+constexpr float kEntityRevealSpacing = 5.0f;
+constexpr int kEntityRevealBodyHeight = 16;
+constexpr int kEntityRevealDropColumnHeight = 6;
+
+extern const IRVideo::AutoScreenshotShot kExploredDecayShots[5];
+extern const IRVideo::AutoScreenshotShot kGhostPolicyShots[3];
+extern const IRVideo::AutoScreenshotShot kEntityRevealShots[1];
+extern const IRVideo::AutoScreenshotShot kEntityRevealSoftShots[1];
+
+// Runs at the render front; sets the fog's simulation clock for the frame.
+void driveExploredDecayClock(State &demo);
+void initExploredDecayScene(State &demo);
+// Logs FOG-EXPLORED-DECAY for the captured shot and advances the clock.
+void probeExploredDecay(State &demo, int shotIndex);
+// Logs FOG-GHOST-PROBE; the second shot re-reveals the remembered spot.
+void probeGhostPolicy(State &demo, int shotIndex);
+
+// Runs just ahead of FOG_TO_TRIXEL; the next frame's body probe reads it.
+void snapshotBodyProbeBeforeFog(State &demo);
+// Runs at the render front; logs FOG-BODY-PROBE once after warmup.
+void probeEntityRevealBodies(State &demo);
+// Runs at the render front; logs FOG-ID-PROBE once after warmup.
+void probeEntityRevealIds(State &demo);
 
 } // namespace FogDemo
 

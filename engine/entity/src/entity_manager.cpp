@@ -12,6 +12,56 @@
 
 namespace IREntity {
 
+namespace {
+
+// Moves one lane of every slot onto the end of `out` in dispatch order and
+// empties the lanes. Returns whether anything was staged. Runs with equal
+// positions keep slot order.
+template <typename T>
+bool drainInDispatchOrder(
+    std::vector<WorkerStaging> &slots,
+    WorkerStaging::Lane<T> WorkerStaging::*lane,
+    std::vector<T> &out
+) {
+    struct Span {
+        IRJob::detail::DispatchOrder order_;
+        std::vector<T> *items_;
+        std::size_t begin_;
+        std::size_t end_;
+    };
+    std::vector<Span> spans;
+    std::size_t total = 0;
+    for (WorkerStaging &slot : slots) {
+        WorkerStaging::Lane<T> &staged = slot.*lane;
+        total += staged.items_.size();
+        for (std::size_t run = 0; run < staged.runs_.size(); ++run) {
+            const bool last = run + 1 == staged.runs_.size();
+            const std::size_t end = last ? staged.items_.size() : staged.runs_[run + 1].begin_;
+            spans.push_back(
+                {staged.runs_[run].order_, &staged.items_, staged.runs_[run].begin_, end}
+            );
+        }
+    }
+    if (total == 0) {
+        return false;
+    }
+    std::stable_sort(spans.begin(), spans.end(), [](const Span &a, const Span &b) {
+        return a.order_ < b.order_;
+    });
+    out.reserve(out.size() + total);
+    for (const Span &span : spans) {
+        for (std::size_t i = span.begin_; i < span.end_; ++i) {
+            out.push_back(std::move((*span.items_)[i]));
+        }
+    }
+    for (WorkerStaging &slot : slots) {
+        (slot.*lane).clear();
+    }
+    return true;
+}
+
+} // namespace
+
 EntityManager::EntityManager()
     : m_entityIndex{}
     , m_archetypeGraph{}
@@ -230,10 +280,7 @@ void EntityManager::takeEntityNotes(std::vector<EntityId> &out) {
         isMainThreadForDeferred(),
         "EntityManager::takeEntityNotes must run on the main thread"
     );
-    for (WorkerStaging &staging : m_workerStaging) {
-        out.insert(out.end(), staging.entityNotes_.begin(), staging.entityNotes_.end());
-        staging.entityNotes_.clear();
-    }
+    drainInDispatchOrder(m_workerStaging, &WorkerStaging::entityNotes_, out);
 }
 
 void EntityManager::resizeWorkerStaging(std::size_t workerSlots) {
@@ -356,7 +403,7 @@ void EntityManager::markEntityForDeletion(EntityId &entity) {
     // the caller's memory, not ours. `destroyMarkedEntities`
     // drains every slot serially on the main thread.
     int slot = workerSlotForCurrentThread();
-    m_workerStaging[slot].markedForDeletion_.push_back(entity);
+    m_workerStaging[slot].markedForDeletion_.push(entity);
     entity |= IR_ENTITY_FLAG_MARKED_FOR_DELETION;
 }
 
@@ -491,21 +538,23 @@ void EntityManager::destroyMarkedEntities() {
     // named destroyEntity assert stays reserved for direct caller bugs.
     // A pre-destroy hook may tree-mark a peer that a later plain mark also
     // names, so the tree queues drain again after every plain destroy.
-    // Per-worker buffers drain in workerId order. Deterministic order is
-    // required so `--auto-screenshot` reproducibility holds across
-    // sessions: the same set of spawn/destroy operations issued from the
-    // same workers must produce the same archetype-node row order.
-    for (auto &staging : m_workerStaging) {
-        for (std::size_t i = 0; i < staging.markedForDeletion_.size(); ++i) {
-            const EntityId entity = staging.markedForDeletion_[i];
+    // Each pass takes the marks out of the staging lanes, so marks a hook
+    // adds go to the next pass of this loop. The order must repeat across
+    // runs: it decides the archetype-node row order, and with it whether two
+    // `--auto-screenshot` runs match.
+    do {
+        for (; m_nextDrainingMark < m_drainingMarks.size(); ++m_nextDrainingMark) {
+            const EntityId entity = m_drainingMarks[m_nextDrainingMark];
             if (findRecord(entity) == nullptr) {
                 continue;
             }
             this->destroyEntity(entity);
             destroyMarkedTrees();
         }
-        staging.markedForDeletion_.clear();
-    }
+        m_drainingMarks.clear();
+        m_nextDrainingMark = 0;
+    } while (
+        drainInDispatchOrder(m_workerStaging, &WorkerStaging::markedForDeletion_, m_drainingMarks));
 }
 
 void EntityManager::removeComponentById(EntityId entity, ComponentId componentType) {
@@ -532,7 +581,8 @@ void EntityManager::flushStructuralChanges() {
     // lambda may queue further changes for the next iteration.
     auto haveWork = [this]() {
         for (const auto &staging : m_workerStaging) {
-            if (!staging.componentRemovals_.empty() || !staging.structuralChanges_.empty()) {
+            if (!staging.componentRemovals_.items_.empty() ||
+                !staging.structuralChanges_.items_.empty()) {
                 return true;
             }
         }
@@ -540,18 +590,26 @@ void EntityManager::flushStructuralChanges() {
     };
 
     while (haveWork()) {
-        // Coalesce all component removals into one batch so the existing
-        // `removalsByComponentAndNode` grouping still amortises the archetype walk.
+        // Coalesce all component removals into one batch, so that
+        // grouping by component and node amortises the archetype walk.
         std::vector<PendingComponentRemoval> pendingComponentRemovals;
-        for (auto &staging : m_workerStaging) {
-            for (auto &removal : staging.componentRemovals_) {
-                pendingComponentRemovals.push_back(removal);
-            }
-            staging.componentRemovals_.clear();
-        }
+        drainInDispatchOrder(
+            m_workerStaging,
+            &WorkerStaging::componentRemovals_,
+            pendingComponentRemovals
+        );
 
-        using RemovalGroupsByNode = std::unordered_map<ArchetypeNode *, std::vector<EntityId>>;
-        std::unordered_map<ComponentId, RemovalGroupsByNode> removalsByComponentAndNode;
+        // Groups apply in the order they were first staged: each may create
+        // its destination node, so walking them by node address would make
+        // the node order differ between processes.
+        struct RemovalGroup {
+            ComponentId componentType_;
+            ArchetypeNode *fromNode_;
+            std::vector<EntityId> entities_;
+        };
+        std::vector<RemovalGroup> removalGroups;
+        std::unordered_map<ComponentId, std::unordered_map<ArchetypeNode *, std::size_t>>
+            groupIndex;
 
         for (const auto &pendingRemoval : pendingComponentRemovals) {
             // A removal can outlive its entity (destroyed between queue and
@@ -573,56 +631,58 @@ void EntityManager::flushStructuralChanges() {
                 continue;
             }
 
-            removalsByComponentAndNode[pendingRemoval.componentType_][fromNode].push_back(
-                pendingRemoval.entity_
+            const auto [group, isNew] = groupIndex[pendingRemoval.componentType_].try_emplace(
+                fromNode,
+                removalGroups.size()
             );
+            if (isNew) {
+                removalGroups.push_back({pendingRemoval.componentType_, fromNode, {}});
+            }
+            removalGroups[group->second].entities_.push_back(pendingRemoval.entity_);
         }
 
-        for (auto &[componentType, removalsByNode] : removalsByComponentAndNode) {
-            for (auto &[fromNode, entities] : removalsByNode) {
-                Archetype type = fromNode->type_;
-                if (std::find(type.begin(), type.end(), componentType) == type.end()) {
+        for (RemovalGroup &group : removalGroups) {
+            const ComponentId componentType = group.componentType_;
+            ArchetypeNode *const fromNode = group.fromNode_;
+            std::vector<EntityId> &entities = group.entities_;
+            Archetype type = fromNode->type_;
+            if (std::find(type.begin(), type.end(), componentType) == type.end()) {
+                continue;
+            }
+
+            type.erase(componentType);
+            eraseForeignCleared(fromNode, componentType, type);
+            ArchetypeNode *toNode = m_archetypeGraph.findCreateArchetypeNode(type);
+
+            std::sort(entities.begin(), entities.end(), [this](EntityId a, EntityId b) {
+                return getRecord(a).row > getRecord(b).row;
+            });
+
+            for (EntityId entity : entities) {
+                // Re-resolve per entity: an earlier removal in this group
+                // may have moved or destroyed this one.
+                EntityRecord *recordPtr = findRecord(entity);
+                if (recordPtr == nullptr || recordPtr->archetypeNode == nullptr) {
                     continue;
                 }
 
-                type.erase(componentType);
-                eraseForeignCleared(fromNode, componentType, type);
-                ArchetypeNode *toNode = m_archetypeGraph.findCreateArchetypeNode(type);
-
-                std::sort(entities.begin(), entities.end(), [this](EntityId a, EntityId b) {
-                    return getRecord(a).row > getRecord(b).row;
-                });
-
-                for (EntityId entity : entities) {
-                    // Re-resolve per entity: an earlier removal in this group
-                    // may have moved or destroyed this one.
-                    EntityRecord *recordPtr = findRecord(entity);
-                    if (recordPtr == nullptr || recordPtr->archetypeNode == nullptr) {
-                        continue;
-                    }
-
-                    if (recordPtr->archetypeNode == fromNode) {
-                        removeComponentById(*recordPtr, entity, componentType, fromNode, toNode);
-                        continue;
-                    }
-
-                    removeComponentById(entity, componentType);
+                if (recordPtr->archetypeNode == fromNode) {
+                    removeComponentById(*recordPtr, entity, componentType, fromNode, toNode);
+                    continue;
                 }
+
+                removeComponentById(entity, componentType);
             }
         }
 
-        // Drain structural-change lambdas in deterministic worker-id order.
-        // The archetype-graph mutations that result MUST be deterministic
-        // across runs so `--auto-screenshot` reproducibility holds —
-        // running per-worker slots in `workerId` order is the only
-        // ordering that satisfies this.
+        // The archetype-graph mutations of these lambdas MUST repeat across
+        // runs so `--auto-screenshot` reproducibility holds.
         std::vector<std::function<void()>> pendingStructuralChanges;
-        for (auto &staging : m_workerStaging) {
-            for (auto &op : staging.structuralChanges_) {
-                pendingStructuralChanges.push_back(std::move(op));
-            }
-            staging.structuralChanges_.clear();
-        }
+        drainInDispatchOrder(
+            m_workerStaging,
+            &WorkerStaging::structuralChanges_,
+            pendingStructuralChanges
+        );
 
         for (auto &operation : pendingStructuralChanges) {
             operation();
@@ -1060,10 +1120,8 @@ void EntityManager::destroyTree(EntityId root) {
 }
 
 void EntityManager::markTreeForDeletion(EntityId root) {
-    appendTreePostOrder(
-        root,
-        m_workerStaging[workerSlotForCurrentThread()].markedTreesForDeletion_
-    );
+    auto &lane = m_workerStaging[workerSlotForCurrentThread()].markedTreesForDeletion_;
+    appendTreePostOrder(root, lane.openRun());
 }
 
 bool EntityManager::isMarkedForDeletion(EntityId entity) const {
@@ -1071,11 +1129,16 @@ bool EntityManager::isMarkedForDeletion(EntityId entity) const {
         return std::find(marks.begin(), marks.end(), entity) != marks.end();
     };
     for (const WorkerStaging &staging : m_workerStaging) {
-        if (names(staging.markedForDeletion_) || names(staging.markedTreesForDeletion_)) {
+        if (names(staging.markedForDeletion_.items_) ||
+            names(staging.markedTreesForDeletion_.items_)) {
             return true;
         }
     }
-    return false;
+    return std::find(
+               m_drainingMarks.begin() + static_cast<std::ptrdiff_t>(m_nextDrainingMark),
+               m_drainingMarks.end(),
+               entity
+           ) != m_drainingMarks.end();
 }
 
 int EntityManager::hierarchyDepth(EntityId entity) {
@@ -1116,16 +1179,12 @@ void EntityManager::destroyTreeMembers(
     // so after every destroy the queues are re-read and, when either happened,
     // the remainder is re-ranked against the hierarchy as it then stands.
     while (true) {
-        bool absorbed = false;
-        for (auto &staging : m_workerStaging) {
-            if (!absorbMarkedTrees || staging.markedTreesForDeletion_.empty()) {
-                continue;
-            }
-            for (EntityId entity : staging.markedTreesForDeletion_) {
-                doomed.push_back({entity, 0});
-            }
-            staging.markedTreesForDeletion_.clear();
-            absorbed = true;
+        std::vector<EntityId> marked;
+        const bool absorbed =
+            absorbMarkedTrees &&
+            drainInDispatchOrder(m_workerStaging, &WorkerStaging::markedTreesForDeletion_, marked);
+        for (EntityId entity : marked) {
+            doomed.push_back({entity, 0});
         }
         if (absorbed || rankedRevision != m_hierarchyRevision) {
             rankedRevision = m_hierarchyRevision;
@@ -1133,8 +1192,7 @@ void EntityManager::destroyTreeMembers(
             for (auto it = pending; it != doomed.end(); ++it) {
                 it->depth_ = hierarchyDepth(it->entity_);
             }
-            // Stable, so equal depths keep worker-id then mark order and the
-            // drain stays deterministic.
+            // Stable, so equal depths keep the order they were marked in.
             std::stable_sort(pending, doomed.end(), [](const Doomed &a, const Doomed &b) {
                 return a.depth_ > b.depth_;
             });

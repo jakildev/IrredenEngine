@@ -128,9 +128,8 @@ SteeringHistorySysId = IRSystem.registerSystem({
     end,
 })
 
--- Arrival and rest stay SERIAL: parallel workers stage deferred changes in an
--- order that varies between runs, which reorders the rows `gather` returns and
--- makes every later path differ.
+-- Arrival and rest are SERIAL by choice, not for a repeatable run: deferred
+-- changes apply in the same order under PARALLEL_FOR.
 SteeringArrivalSysId = IRSystem.registerSystem({
     name = "SteeringArrival",
     mode = "codegen",

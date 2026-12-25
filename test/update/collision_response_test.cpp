@@ -611,6 +611,30 @@ TEST_F(CollisionResponseScratchTest, EveryWorkerSlotIsReservedForEverySolid) {
     expectEverySlotHoldsEverySolid();
 }
 
+TEST_F(CollisionResponseScratchTest, UntouchedSlotsStayBoundedAndOneSlotRetainsDemand) {
+    auto *system =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
+    system->solidCount_ = 100000;
+    system->clearScratch();
+
+    const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
+    ASSERT_EQ(system->candidatesByWorker_.size(), slots);
+    std::size_t aggregateBytes = 0;
+    for (const auto &slot : system->candidatesByWorker_) {
+        EXPECT_LE(slot.capacity(), 64u);
+        aggregateBytes += slot.capacity() * sizeof(IRSystem::detail::CollisionCandidate);
+    }
+    EXPECT_LE(aggregateBytes, 64u * sizeof(IRSystem::detail::CollisionCandidate) * slots);
+
+    system->candidatesByWorker_.front().resize(65u);
+    const std::size_t grownCapacity = system->candidatesByWorker_.front().capacity();
+    system->clearScratch();
+    EXPECT_GE(system->candidatesByWorker_.front().capacity(), grownCapacity);
+    for (std::size_t slot = 1; slot < slots; ++slot) {
+        EXPECT_LE(system->candidatesByWorker_[slot].capacity(), 64u);
+    }
+}
+
 // ---- Swept -------------------------------------------------------------------
 
 class CollisionResponseSweptTest : public CollisionResponseTest {

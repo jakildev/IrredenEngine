@@ -109,6 +109,7 @@ CANONICAL = [
     "design-answerer",
     "feedback-review",
     "platform-catchup",
+    "triage",
     "queue-manager",
     "queue-manager-ingest",
 ]

@@ -1,4 +1,5 @@
 #include "session_checks.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
 
@@ -35,7 +36,7 @@ void prepareScreenAlignment(EditorState &editor, int shotIndex) {
         editor.sculpt_.tool_ = SculptTool::BRUSH;
         editor.activeSwatchIdx_ = 4;
         editor.sculpt_.showGrid_ = phase == ScreenAlignmentPhase::GRID_ON;
-        hideSculptGhost();
+        hideSculptGhost(editor);
         IRRender::setDebugOverlay(
             phase == ScreenAlignmentPhase::NORMALS ? IRRender::DebugOverlayMode::NORMALS
                                                    : IRRender::DebugOverlayMode::UNLIT
@@ -192,7 +193,7 @@ void prepareShadowRotation(EditorState &editor, int shotIndex) {
         IRRender::setAOEnabled(false);
     }
     editor.sculpt_.showGrid_ = false;
-    hideSculptGhost();
+    hideSculptGhost(editor);
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::NONE);
     IRRender::setSunShadowsEnabled(shadowRotationShadowsEnabled(shotIndex));
     IREntity::forEachComponent<C_Widget>([](IREntity::EntityId id, C_Widget &) {
