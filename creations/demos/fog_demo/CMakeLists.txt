@@ -9,6 +9,7 @@ add_executable(IRFogDemo
     scenes/occlusion.cpp
     scenes/occlusion_scene.cpp
     scenes/probes.cpp
+    scenes/scene_setup.cpp
     scenes/scene_support.cpp
 )
 target_link_libraries(IRFogDemo PUBLIC IrredenEngine)
