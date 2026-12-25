@@ -1,8 +1,6 @@
 """Tests for the shared stale-check classifier."""
 
 import base64
-import contextlib
-import io
 import sys
 import unittest
 from pathlib import Path
@@ -50,6 +48,41 @@ class FakeReader(subject.GateReader):
 
     def never_started(self, _run):
         return False
+
+
+class RunStateCommand(unittest.TestCase):
+    def read(self, **listing):
+        argv = ["fleet_gate_reader.py", "run-state",
+                "--repo", "owner/repo", "--sha", "abc"]
+        with mock.patch.object(subject, "gh_api_list", **listing), \
+                mock.patch.object(sys, "argv", argv), \
+                mock.patch("builtins.print") as printed:
+            subject.main()
+        printed.assert_called_once()
+        return printed.call_args.args[0]
+
+    def test_head_with_an_unfinished_run(self):
+        path = ".github/workflows/engine-tests.yml"
+        for status in ("queued", "in_progress", "pending"):
+            with self.subTest(status=status):
+                self.assertEqual(self.read(return_value=[
+                    run(1, path, "success", "2026-01-01"),
+                    run(2, path, None, "2026-01-02", status),
+                ]), "unfinished")
+
+    def test_head_whose_runs_are_all_finished(self):
+        path = ".github/workflows/engine-tests.yml"
+        self.assertEqual(self.read(return_value=[
+            run(1, path, "failure", "2026-01-01"),
+        ]), "finished")
+
+    def test_head_with_no_run(self):
+        self.assertEqual(self.read(return_value=[]), "none")
+
+    def test_unreadable_run_list_exits_nonzero(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.read(side_effect=subject.Unreadable("gh api runs: HTTP 502"))
+        self.assertEqual(raised.exception.code, "gh api runs: HTTP 502")
 
 
 class StaleFailures(unittest.TestCase):
@@ -549,41 +582,6 @@ class StrandedHead(unittest.TestCase):
                  "baseRefName": "feature"}
         self.assertEqual(subject.stranded_eligible_shape(self.pr, [self.pr, child]),
                          "open child")
-
-
-class RunStateCommand(unittest.TestCase):
-    def read(self, **listing):
-        argv = ["fleet_gate_reader.py", "run-state",
-                "--repo", "owner/repo", "--sha", "abc"]
-        out = io.StringIO()
-        with mock.patch.object(subject, "gh_api_list", **listing), \
-                mock.patch.object(sys, "argv", argv), \
-                contextlib.redirect_stdout(out):
-            subject.main()
-        return out.getvalue()
-
-    def test_head_with_an_unfinished_run(self):
-        path = ".github/workflows/engine-tests.yml"
-        for status in ("queued", "in_progress", "pending"):
-            with self.subTest(status=status):
-                self.assertEqual(self.read(return_value=[
-                    run(1, path, "success", "2026-01-01"),
-                    run(2, path, None, "2026-01-02", status),
-                ]), "unfinished\n")
-
-    def test_head_whose_runs_are_all_finished(self):
-        path = ".github/workflows/engine-tests.yml"
-        self.assertEqual(self.read(return_value=[
-            run(1, path, "failure", "2026-01-01"),
-        ]), "finished\n")
-
-    def test_head_with_no_run(self):
-        self.assertEqual(self.read(return_value=[]), "none\n")
-
-    def test_unreadable_run_list_exits_nonzero(self):
-        with self.assertRaises(SystemExit) as raised:
-            self.read(side_effect=subject.Unreadable("gh api runs: HTTP 502"))
-        self.assertEqual(raised.exception.code, "gh api runs: HTTP 502")
 
 
 if __name__ == "__main__":

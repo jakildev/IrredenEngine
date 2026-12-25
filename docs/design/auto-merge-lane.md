@@ -289,7 +289,7 @@ the request `fleet-rebase` answers on the same merger tick:
   since the merge base and tier-0 may rebase the head (`eligible_shape`), it
   rebases and pushes over SSH. The head now holds the merge result, the auto
   re-review keeps the approval, and the lane merges the new head. At most one
-  update a repository a pass, with no wait for an empty Actions queue.
+  update a repository a pass, outside the stale-refresh bound.
 - **Owner.** An open child, a merge commit in the range, workflow files
   `master` did not change, or three failed updates: no update cures it. The
   answer goes to `$FLEET_STATE_DIR/workflow-update/<owner_repo>.<pr>.json`,
