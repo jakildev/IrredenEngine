@@ -1400,11 +1400,22 @@ struct Emitter {
     // punctuation. Shared by both intrinsic-call positions. Returns the type
     // of the call's value, which only the expression position uses.
     ExprType emitIntrinsicCall(const Expr &e, const Intrinsic &intr) {
-        bool argsAreInt32 = true;
+        std::vector<Operand> args;
+        for (const ExprPtr &arg : e.args_) args.push_back(emitOperand(*arg));
+        const bool argsAreInt32 = std::all_of(args.begin(), args.end(), [](const Operand &arg) {
+            return arg.type_ == ExprType::INT32;
+        });
+        // Such an intrinsic is a template over one type, so mixed arguments
+        // meet as floats.
+        const bool promotesInt32 = intr.result_ == IntrinsicResult::ARGUMENTS && !argsAreInt32;
         out_ << intr.cppExpression_ << "(";
-        for (size_t i = 0; i < e.args_.size(); ++i) {
+        for (size_t i = 0; i < args.size(); ++i) {
             if (i) out_ << ", ";
-            argsAreInt32 = (emitExpr(*e.args_[i]) == ExprType::INT32) && argsAreInt32;
+            if (promotesInt32 && args[i].type_ == ExprType::INT32) {
+                out_ << "static_cast<float>(" << args[i].text_ << ")";
+            } else {
+                out_ << args[i].text_;
+            }
         }
         out_ << ")";
         const bool isInt32 = intr.result_ == IntrinsicResult::INT32 ||
@@ -1718,6 +1729,41 @@ struct Emitter {
         return ExprType::INT32;
     }
 
+    // An int32 sum wraps, which C++ signed addition leaves undefined.
+    ExprType emitAddition(const Expr &e) {
+        const Operand lhs = emitOperand(*e.lhs_);
+        requireNotVector(lhs.type_, e.line_);
+        const Operand rhs = emitOperand(*e.rhs_);
+        requireNotVector(rhs.type_, e.line_);
+        if (lhs.type_ == ExprType::INT32 && rhs.type_ == ExprType::INT32) {
+            requiredIncludes_.insert("irreden/script/lua_codegen_math.hpp");
+            out_ << "IRScript::detail::wrappingAdd(" << lhs.text_ << ", " << rhs.text_ << ")";
+            return ExprType::INT32;
+        }
+        out_ << "(" << lhs.text_ << " + " << rhs.text_ << ")";
+        return ExprType::FLOAT;
+    }
+
+    // `value` is the literal with its sign applied, because only the negated
+    // form of the int32 minimum is in range.
+    void requireInt32Literal(std::int64_t value, int line) const {
+        using Limits = std::numeric_limits<std::int32_t>;
+        if (value >= Limits::min() && value <= Limits::max()) return;
+        fail(file_, line,
+             "integer literal " + std::to_string(value) +
+                 " is outside the int32 range of CODEGEN numbers (write it with a decimal point "
+                 "to make it a float)");
+    }
+
+    // Lua's `and` / `or` return an operand and its conditions take every number
+    // as true. C++ does neither, and the two agree only on booleans.
+    void requireBool(ExprType type, const std::string &what, int line) const {
+        if (type == ExprType::BOOL) return;
+        fail(file_, line,
+             what + " must be a boolean in CODEGEN bodies (in Lua every number is true, "
+                    "including 0; write a comparison such as `x ~= 0`)");
+    }
+
     void requireNotVector(ExprType type, int line) const {
         if (type == ExprType::VEC3 || type == ExprType::IVEC3 || type == ExprType::VEC4) {
             fail(file_, line,
@@ -1737,6 +1783,7 @@ struct Emitter {
         switch (e.kind_) {
             case ExprKind::NUMBER_LITERAL:
                 if (e.isInt_) {
+                    requireInt32Literal(e.intValue_, e.line_);
                     out_ << "static_cast<std::int32_t>(" << e.intValue_ << ")";
                     return ExprType::INT32;
                 }
@@ -1793,24 +1840,33 @@ struct Emitter {
             }
             case ExprKind::UNARY_OP: {
                 if (e.unOp_ == UnOp::NEG) {
+                    if (const auto literal = integerLiteralValue(e)) {
+                        requireInt32Literal(*literal, e.line_);
+                        // The magnitude of the minimum is not an int32 to negate.
+                        if (*literal == std::numeric_limits<std::int32_t>::min()) {
+                            out_ << "static_cast<std::int32_t>(" << *literal << ")";
+                            return ExprType::INT32;
+                        }
+                    }
                     out_ << "(-(";
                     auto t = emitExpr(*e.lhs_);
                     out_ << "))";
                     return t;
                 }
                 out_ << "(!(";
-                emitExpr(*e.lhs_);
+                requireBool(emitExpr(*e.lhs_), "the operand of `not`", e.line_);
                 out_ << "))";
                 return ExprType::BOOL;
             }
             case ExprKind::BINARY_OP: {
+                if (e.binOp_ == BinOp::ADD) return emitAddition(e);
                 if (e.binOp_ == BinOp::DIV) return emitDivision(e);
                 if (e.binOp_ == BinOp::MOD) return emitRemainder(e);
                 const char *op = nullptr;
                 switch (e.binOp_) {
-                    case BinOp::ADD: op = "+"; break;
                     case BinOp::SUB: op = "-"; break;
                     case BinOp::MUL: op = "*"; break;
+                    case BinOp::ADD:
                     case BinOp::DIV:
                     case BinOp::MOD: break;
                     case BinOp::LT:  op = "<"; break;
@@ -1829,6 +1885,12 @@ struct Emitter {
                 ExprType rt = emitExpr(*e.rhs_);
                 out_ << ")";
                 requireNotVector(rt, e.line_);
+                if (e.binOp_ == BinOp::AND || e.binOp_ == BinOp::OR) {
+                    const std::string what =
+                        std::string{"each operand of `"} + (e.binOp_ == BinOp::AND ? "and" : "or") + "`";
+                    requireBool(lt, what, e.line_);
+                    requireBool(rt, what, e.line_);
+                }
                 // Result-type inference (kept simple for v1):
                 switch (e.binOp_) {
                     case BinOp::LT: case BinOp::GT: case BinOp::LE: case BinOp::GE:
@@ -2266,7 +2328,11 @@ struct Emitter {
                     const bool selfParen = cond.kind_ == ExprKind::BINARY_OP ||
                                            cond.kind_ == ExprKind::UNARY_OP;
                     if (!selfParen) out_ << "(";
-                    emitExpr(cond);
+                    requireBool(
+                        emitExpr(cond),
+                        i == 0 ? "an `if` condition" : "an `elseif` condition",
+                        cond.line_
+                    );
                     if (!selfParen) out_ << ")";
                     out_ << " {\n";
                     ++indent_;

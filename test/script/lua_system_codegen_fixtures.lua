@@ -457,6 +457,52 @@ CodegenRemainderMinusOneEvalId = IRSystem.registerSystem({
     end,
 })
 
+IRComponent.register('CodegenSysMixed', {
+    clamped = { type = 'float', default = 0 },
+    f = { type = 'float', default = 0 },
+    halfLow = { type = 'float', default = 0 },
+    high = { type = 'float', default = 0 },
+    low = { type = 'float', default = 0 },
+    n = 0,
+})
+
+CodegenMixedIntrinsicsEvalId = IRSystem.registerSystem({
+    name = 'CodegenMixedIntrinsics',
+    components = { 'CodegenSysMixed' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysMixed:at(i)
+            arch.CodegenSysMixed:setAt(i, CodegenSysMixed.new(
+                IRMath.clamp(r.n, 0, r.f), r.f, math.min(r.n / 2, 3),
+                math.max(r.f, r.n), math.min(r.n, r.f), r.n))
+        end
+    end,
+})
+
+IRComponent.register('CodegenSysInt32', { a = 0, b = 0, sum = 0 })
+
+IRSystem.registerSystem({
+    name = 'CodegenWrappingSum',
+    components = { 'CodegenSysInt32' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysInt32:at(i)
+            arch.CodegenSysInt32:setField(i, 'sum', r.a + r.b)
+        end
+    end,
+})
+
+CodegenInt32LiteralsEvalId = IRSystem.registerSystem({
+    name = 'CodegenInt32Literals',
+    components = { 'CodegenSysInt32' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            arch.CodegenSysInt32:setAt(i,
+                CodegenSysInt32.new(-2147483648, 2147483647, 0))
+        end
+    end,
+})
+
 -- ---- Row entity + deferred component statements ---------------------------
 
 local CodegenSysStamp = IRComponent.register('CodegenSysStamp', {

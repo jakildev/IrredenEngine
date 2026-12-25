@@ -93,14 +93,14 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 
 - One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
 - Lua-defined rows, by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
-  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic (no `^`; int32 `%` literal), comparisons, boolean ops, `if`, single-target `local`.
+  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic (no `^`; int32 `%` literal), comparisons, `if`, single-target `local`.
+- Numbers are int32 or float: an integer literal must fit int32, int32 `+` wraps, mixed
+  `min`/`max`/`clamp` arguments become float. `and`/`or`/`not` operands and conditions must be bool.
 - `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
 - `arch.entityAt(i)` only feeds `IREntity.deferredSetComponent(e, C, { f = expr }?)` and
   `deferredRemoveComponent(e, C)`; this run declares `C`.
-- C++-bound access needs a `kEngineComponentRegistry` row and allows only
-  `:getField`/`:setField` on `C_LocalTransform.translation`, read-only
-  `C_WorldTransform.translation`, or `C_Velocity3D.velocity`; read-only rows
-  go under `reads`. Upvalues,
+- C++-bound access needs a `kEngineComponentRegistry` row: `:getField`/`:setField`
+  on the whitelist above; read-only rows go under `reads`. Upvalues,
   metatables, `require`, varargs, `nil`, and string operations need EVAL.
 
 ### Per-system mode override + CODEGEN/EVAL coexistence
@@ -114,7 +114,7 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 [`lua_creation_host.hpp`](include/irreden/script/lua_creation_host.hpp). Setup may
 use `IRNav` and `IRSpatial.setQueryable`; a CODEGEN body may call
 `IRNav.flowX`/`flowY`/`distance`, `IRSpatial.gather`, and `hitX`/`hitY`/`hitZ`.
-The full contracts are [`lua_nav_bindings.hpp`](include/irreden/script/lua_nav_bindings.hpp)
+Contracts: [`lua_nav_bindings.hpp`](include/irreden/script/lua_nav_bindings.hpp)
 and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp).
 
 ## Lua-defined systems (`IRSystem.registerSystem`)
@@ -135,7 +135,7 @@ and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp
 
 ## Pipeline composition (`IRSystem.registerPipeline`, `IRSystem.SystemName`)
 
-`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the `SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
+`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the `SystemManager` registry, so either finds any `createSystem<X>` stage.
 `systemId` raises on a miss; `findSystem` returns nil on a miss and raises on a typo.
 
 - `registerPipeline` / `registerPipelineGroups` **replace** the event's list; extend one with
@@ -178,7 +178,7 @@ and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp
 
 ## Commands and input (`IRCommand.*`, `IRInput.*`)
 
-`LuaScript::bindLuaCommands()`; design in [`docs/design/lua-input-commands.md`](../../docs/design/lua-input-commands.md). It binds the action surface too: `IRCommand.registerAction{id, keys, run, ...}`, `invokeAction`, `*ActionKey(s)` mutators returning `ok, IRCommand.BindStatus, conflicts`, `searchActions`; `IRGui.bindAction` badges a control.
+`LuaScript::bindLuaCommands()`; [design](../../docs/design/lua-input-commands.md). It binds the action surface too: `IRCommand.registerAction{id, keys, run, ...}`, `invokeAction`, `*ActionKey(s)` mutators returning `ok, IRCommand.BindStatus, conflicts`, `searchActions`; `IRGui.bindAction` badges a control.
 It also binds the `IRInput.onEntity*` hover/click handlers ([input prefabs](../prefabs/irreden/input/CLAUDE.md)).
 Compose modifiers with `bit.bor`. A `createCommand` body appears in the F1 overlay only with `name`/`description`; `isButtonBound` is modifier-blind. Prefab command Lua keys come from
 `IRCommand::kCommandInfo`; runtime binding and firing come from `IRCommand::PrefabCommands`.
@@ -205,6 +205,6 @@ tab-joined verbatim, ordered with engine/client logs, and flushed (load-bearing 
 - `IRScript::*FromLua` (`ir_script_utils.hpp`) default instead of raising, so
   check the type first; `sol::object::is<sol::table>()` is true for userdata.
 - Batch-create factories must match C++ arity ([`cpp-ecs-smells.md`](../../.claude/rules/cpp-ecs-smells.md)).
-- `LuaScript` lifetime is absolute: its destruction invalidates every Lua handle.
+- Destroying `LuaScript` invalidates every Lua handle.
 - Bind a lambda whose captures need destruction through `detail::statefulLuaFunction`
   (`ir_script_utils.hpp`): sol2 keys `__gc` by type name, and GCC lambda names collide.
