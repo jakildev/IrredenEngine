@@ -94,6 +94,21 @@ def _run_identity(run: dict, index: int) -> tuple[object, ...]:
     return ("data", json.dumps(without_paths(run), sort_keys=True))
 
 
+def _matrix_identity(document: dict) -> tuple[object, ...]:
+    fields = [document.get(key) for key in ("started_at", "finished_at", "git_sha")]
+    return ("matrix", json.dumps(fields))
+
+
+def _report_identity(document: dict) -> tuple[object, ...]:
+    runs = document.get("runs")
+    times = [
+        [run.get("started"), run.get("ended")]
+        for run in (runs if isinstance(runs, list) else [])
+        if isinstance(run, dict)
+    ]
+    return ("report", json.dumps([document.get("wall_seconds"), times]))
+
+
 def _evaluate(path: PurePosixPath, root: PurePosixPath, read: Reader) -> Record | None:
     data = read(path)
     if data is None:
@@ -130,15 +145,19 @@ def _evaluate(path: PurePosixPath, root: PurePosixPath, read: Reader) -> Record 
             return Record(path, tuple(findings))
         if isinstance(document.get("cells"), list):
             verdict = hold or "missing"
-            return Record(path, (Finding("matrix", verdict.lower(), hold == "GUARDED"),))
+            identity = _matrix_identity(document)
+            finding = Finding("matrix", verdict.lower(), hold == "GUARDED", identity)
+            return Record(path, (finding,))
         return Record(path, (), "not a capture manifest")
 
     if path.name == "report.json" and isinstance(document, dict):
+        identity = _report_identity(document)
         guard = document.get("guard")
         if isinstance(guard, dict) and "outcome" in guard:
             verdict = str(guard["outcome"])
-            return Record(path, (Finding("guard", verdict.lower(), verdict == "GUARDED"),))
-        return Record(path, (Finding("guard", "missing", False),))
+            finding = Finding("guard", verdict.lower(), verdict == "GUARDED", identity)
+            return Record(path, (finding,))
+        return Record(path, (Finding("guard", "missing", False, identity),))
     return None
 
 

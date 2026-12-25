@@ -14,9 +14,9 @@ name: Ratchet Tree
 # ratchet, so the incident names each red one.
 #
 # scripts/fleet/tests/test_ratchet_tree_workflow.py fails when a ratchet a pull
-# request runs with `--against` has no row here. shader-parity.yml and
-# capture-evidence.yml are exceptions: the first is comparison-only, and the
-# second deliberately leaves records already on master ungraded.
+# request runs with `--against` has no row here. Two are exempt.
+# shader-parity.yml: its tree rules fail every run with or without `--against`.
+# capture-evidence.yml: records already on master are never graded.
 
 on:
   push:

@@ -31,10 +31,11 @@ from test_scout_degraded_fetch import _mod, _ScoutTickHarness
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 TREE = "ratchet-tree.yml"
-# Its pairing, twin and stale-entry rules fail every run with or without
-# `--against`; the comparison only adds a rule about new twins.
 EXEMPTIONS = {
+    # Records already on master are never graded.
     "capture-evidence.yml": "scripts/perf/capture_evidence.py",
+    # Its pairing, twin and stale-entry rules fail every run with or without
+    # `--against`; the comparison only adds a rule about new twins.
     "shader-parity.yml": "scripts/shader_parity_audit.py",
 }
 LAYERING = "scripts/lint_include_layering.py"

@@ -192,6 +192,45 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("REFUSED", result.stdout)
 
+    def test_a_new_matrix_or_report_with_the_same_refusal_is_new(self):
+        matrix = {
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:01:00Z",
+            "git_sha": "aaaaaaaaa",
+            "cells": [],
+        }
+        report = {
+            "guard": {"outcome": "BREACH"},
+            "wall_seconds": 60.5,
+            "runs": [{"started": 1.0, "ended": 2.0}],
+        }
+        cases = [
+            ("manifest.json", matrix, "started_at", "2099-01-01T00:00:00Z"),
+            ("manifest.json", matrix, "finished_at", "2099-01-01T00:01:00Z"),
+            ("manifest.json", matrix, "git_sha", "bbbbbbbbb"),
+            ("report.json", report, "wall_seconds", 61.5),
+            ("report.json", report, "runs", [{"started": 3.0, "ended": 4.0}]),
+        ]
+        for name, document, key, value in cases:
+            with self.subTest(name=name, key=key):
+                record = self.records / "capture" / name
+                record.parent.mkdir(exist_ok=True)
+                record.write_text(json.dumps(document))
+                self.commit("old capture")
+                self.base = self.git("rev-parse", "HEAD")
+
+                record.write_text(json.dumps({**document, "note": "text only"}))
+                self.commit("text edit")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("INHERITED", result.stdout)
+
+                record.write_text(json.dumps({**document, key: value}))
+                self.commit("new capture")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("REFUSED", result.stdout)
+
     def test_an_identical_move_is_inherited_but_a_copy_is_new(self):
         moved = self.records / "moved"
         (self.records / "unknown").rename(moved)
