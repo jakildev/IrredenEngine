@@ -27,6 +27,8 @@ HEADER = "header-checks.yml"
 PERF = "perf-gate.yml"
 EVENTS = ("push", "pull_request")
 NEGATED = "!**/*.md"
+# Joined so that fleet_test_subjects.py does not register the lint: the test
+# reads its name but does not execute it.
 CREATION_MANIFEST_LINT_COMMAND = "python3 " + "/".join(("scripts", "lint_creation_manifests.py"))
 CREATION_MANIFEST_LINT_STEP = (
     "      - name: Creation manifest lint\n"
@@ -218,7 +220,7 @@ class Mutations(unittest.TestCase):
 
     def test_header_manifest_doc_admission_removed_fails(self):
         admitted_by = {
-            path: "docs/**" if path.startswith("docs/") else "creations/**"
+            path: path.split("/", 1)[0] + "/**"
             for path in manifest_docs()
         }
         for path, pattern in admitted_by.items():
@@ -228,7 +230,9 @@ class Mutations(unittest.TestCase):
                     self.assertFalse(starts(patterns, [path]))
 
     def test_header_lint_step_removed_is_detected(self):
-        text = workflow_text(HEADER).replace(CREATION_MANIFEST_LINT_STEP, "")
+        text = workflow_text(HEADER)
+        self.assertIn(CREATION_MANIFEST_LINT_STEP, text)
+        text = text.replace(CREATION_MANIFEST_LINT_STEP, "")
         self.assertNotIn(CREATION_MANIFEST_LINT_STEP, text)
 
 
