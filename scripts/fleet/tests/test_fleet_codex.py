@@ -27,9 +27,21 @@ import fleet_codex_policy as policy
 
 class Transport(unittest.TestCase):
     def test_worker_prompt_uses_pr_stamp_gate(self):
-        text = codex.prompt("worker", "live", "task:engine:123")
+        text = codex.prompt("worker", "live", "task:engine:123", "gpt-6.3-astra", "medium")
         self.assertIn("fleet-pr-stamp", text)
         self.assertNotIn("fleet-runtime stamp", text)
+
+    def test_prompt_requires_and_names_launch_model_and_effort(self):
+        for role, target in (("worker", "task:engine:123"),
+                             ("sonnet-reviewer", "review:engine:123"),
+                             ("epic-steward", ""),
+                             ("opus-architect", "")):
+            with self.subTest(role=role):
+                text = codex.prompt(role, "live", target, "gpt-6.3-astra", "medium")
+                self.assertIn("model gpt-6.3-astra at medium effort", text)
+                self.assertIn(f"— {role} (Codex, gpt-6.3-astra, medium)", text)
+        with self.assertRaises(TypeError):
+            codex.prompt("worker", "live", "task:engine:123")
 
     def test_merged_refs_brief_precedes_the_work_instructions(self):
         rows = [{"issue": 123, "pr": 30, "mergedAt": "2026-12-03T10:00:00Z"}]
@@ -56,7 +68,8 @@ class Transport(unittest.TestCase):
                     self.assertEqual(
                         codex.main(["--role", "worker", "--print-launch", *extra]), 0)
                 return (json.loads(out.getvalue())[-1],
-                        codex.prompt("worker", "live", target, worktree))
+                        codex.prompt("worker", "live", target, "gpt-6-astra", "xhigh",
+                                     worktree))
 
         text = json.dumps({"repos": {"engine": {"merged_refs": rows}}})
         for target in ("task:engine:123", "plan:engine:123", "stack:engine:123:9"):
@@ -74,6 +87,10 @@ class Transport(unittest.TestCase):
                 launch, plain = launched(state_text, target, *extra)
                 self.assertEqual(launch, plain)
 
+        resumed, _ = launched(text, "task:engine:123", "--resume", "sid",
+                              "--model", "gpt-5.6-terra", "--effort", "high")
+        self.assertIn("model gpt-5.6-terra at high effort", resumed)
+
     def test_batch_role_prompts_and_target_guards(self):
         for role in codex.BATCH_ROLES:
             with self.subTest(role=role):
@@ -81,15 +98,15 @@ class Transport(unittest.TestCase):
                 if not role_path.is_file():
                     self.assertIn(role, ("feedback-review", "platform-catchup"))
                     with self.assertRaisesRegex(ValueError, "missing role instructions"):
-                        codex.prompt(role, "live", "")
+                        codex.prompt(role, "live", "", "gpt-6.3-astra", "medium")
                     continue
-                text = codex.prompt(role, "live", "")
+                text = codex.prompt(role, "live", "", "gpt-6.3-astra", "medium")
                 self.assertIn(f"role-{role}.md", text)
                 self.assertIn("has no dispatch target", text)
                 self.assertNotIn("fleet-runtime stamp", text)
                 self.assertNotIn("fleet-pr-stamp", text)
                 self.assertNotIn("Do not discover", text)
-        merger = codex.prompt("merger", "live", "merge:engine:1")
+        merger = codex.prompt("merger", "live", "merge:engine:1", "gpt-6.3-astra", "medium")
         self.assertIn("assigned target is merge:engine:1", merger)
         self.assertNotIn("fleet-runtime stamp", merger)
         self.assertNotIn("fleet-pr-stamp", merger)
@@ -652,7 +669,8 @@ class Transport(unittest.TestCase):
             self.assertNotIn("fleet-retired-tool", path.read_text())
 
     def test_architect_waits_for_human(self):
-        self.assertIn("Wait for the human", codex.prompt("opus-architect", "live", ""))
+        self.assertIn("Wait for the human",
+                      codex.prompt("opus-architect", "live", "", "gpt-6.3-astra", "medium"))
 
     def test_launch_and_resume_flags(self):
         env = {"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": "/locks with spaces"}
@@ -777,7 +795,7 @@ class Transport(unittest.TestCase):
         with self.assertRaises(ValueError):
             codex.command("gpt-6-astra", "ultra", "/work", [], "task")
         with self.assertRaises(ValueError):
-            codex.prompt("../../bad", "live", "task:engine:1")
+            codex.prompt("../../bad", "live", "task:engine:1", "gpt-6.3-astra", "medium")
 
 
 if __name__ == "__main__":
