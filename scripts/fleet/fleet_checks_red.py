@@ -27,11 +27,20 @@ count alike.
 A failure is inherited when the graded run for the master base the head tested
 is red and fails every suite the head's run fails, by suite name. One suite
 master does not fail makes it the PR's own. Suite names come from the runs'
-failed-suite annotations (`GateReader.suite_split`). When both runs are red and
-either has no readable list, the failure is unread: it neither routes the PR,
-nor settles it, nor reports it as inherited. Any open PR whose failures are all
+failed-suite annotations (`GateReader.suite_split`). A base with no graded run
+is judged from the graded runs on both sides of it (`neighbour_reading`). When
+either way gives no answer the failure is unread: it neither routes the PR, nor
+settles it, nor reports it as inherited. Any open PR whose failures are all
 inherited from tracked workflows gets one comment per head, tracker set and
 suite split instead.
+
+An unread failure is not left without an owner. UNREAD_BOUND_SECONDS after the
+newest of a head's unread checks completed, they take the path of its own ones,
+with a comment that says why they could not be compared. The bound counts only
+for a comparison that finished without an answer. While a request for one fails,
+the head waits at any age, because GitHub may still say it is inherited. The
+ledger entry says `unread`: such a round sends a later unread head to a human,
+and does not count when a later head has a failure of its own.
 
 A stack child is never routed. Its red can come from its parent's branch,
 which can lack a fix master already has, and tier-0 replays a child whose
@@ -53,6 +62,7 @@ another repo an inherited master red would read as the PR's own.
 
 Source of truth: scripts/fleet/fleet_checks_red.py in the engine repo.
 """
+import calendar
 import hashlib
 import json
 import os
@@ -88,6 +98,9 @@ HUMAN_LABEL = "fleet:needs-human"
 # Labels beyond tier-0's skip set that already give an approved PR an owner.
 OWNED_LABELS = frozenset({"fleet:gated", "fleet:design-proposed", "fleet:awaiting-infra"})
 
+# How long a head's failures may stay unread before they are handed on.
+UNREAD_BOUND_SECONDS = 4 * 3600
+
 # Mirrors of fleet-state-scout's rollup sets.
 MASTER_CI_ALERT_PREFIX = fleet_master_ci.ALERT_PREFIX
 MASTER_CI_MARKER = "master-ci.last-run"
@@ -105,6 +118,21 @@ GH_TIMEOUT = 60
 _RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 _ROUTE_RE = re.compile(r"<!-- fleet-checks-red (\{.*\}) -->")
 _NAME_RE = re.compile(r"""^name:\s*(['"]?)(.+?)\1\s*(?:#.*)?$""")
+
+
+class Unplaced(Exception):
+    """A comparison GitHub answered in full that still does not say whose a
+    failure is. `others` names the pull requests that failed it too."""
+
+    def __init__(self, why, base="", others=()):
+        super().__init__(why)
+        self.base = base
+        self.others = list(others)
+
+
+def clock():
+    """Now, in epoch seconds; FLEET_CHECKS_RED_NOW pins it."""
+    return float(os.environ.get("FLEET_CHECKS_RED_NOW") or time.time())
 
 
 def default_workflows_dir():
@@ -241,8 +269,106 @@ def run_id_of(url):
     return match.group(1) if match else ""
 
 
+def fails_suite(reader, neighbour, suite):
+    """Whether one graded master run, `(run, grade)`, fails `suite`; None when
+    it is red and does not say."""
+    run, grade = neighbour
+    if grade == "green":
+        return False
+    listed = reader.listed_suites(run["id"])
+    if listed is None or suite is None:
+        return None
+    return suite in {name for name, _identity in listed}
+
+
+def doubts_between(reader, path, run, base, tokens, before, after):
+    """`({token: why}, [pull request])` for the suites both graded neighbours of
+    `base` pass and a run in between makes doubtful. `before` and `after` end at
+    those neighbours."""
+    between = {base, *(row["sha"] for row in before[:-1] + after[:-1])}
+    failed, unfinished = reader.other_runs(path, run, before[-1]["at"], after[-1]["at"])
+    doubts, others = {}, set()
+    for other in failed:
+        listed = reader.listed_suites(other["id"])
+        names = None if listed is None else {name for name, _identity in listed}
+        hit = [token for token, name in tokens.items()
+               if names is None or name is None or name in names]
+        # A run whose log no longer names its base may have tested one in between.
+        if hit and (reader.run_base(other) or base) in between:
+            others.add(reader.pull_name(other))
+            doubts.update(dict.fromkeys(
+                hit, "both graded master runs around that base pass, but other pull requests "
+                     "tested between them failed it"))
+    if unfinished or any(row["run"] and row["run"].get("status") != "completed"
+                         for row in before[:-1] + after[:-1]):
+        for token in tokens:
+            doubts.setdefault(token, "a run of it between the two graded master runs around "
+                                     "that base is unfinished")
+    return doubts, sorted(others)
+
+
+def neighbour_reading(reader, path, run, base):
+    """`suite_reading` for a base master has no graded run for.
+
+    Each failed suite is placed by itself, from the nearest graded master run on
+    each side of the base. It is inherited when the later run fails it. It is the
+    head's own when both runs pass it and nothing between them casts doubt: a
+    break that landed and was fixed there leaves both green, and shows only in
+    another pull request's run on a base in between, or in a run still
+    unfinished. Everything else is unplaced. A head run without a suite list is
+    one unnamed suite, which any failed run of the workflow may share."""
+    around = reader.master_around(path, base)
+    if around is None:
+        raise Unplaced("that base is not on master", base)
+    before, after = around
+    nearest = reader.nearest_graded(after)
+    if nearest is None:
+        raise Unplaced("master has no graded run of it after that base", base)
+    last, grade = nearest
+    later = (after[last]["run"], grade)
+    tokens = {f"{name}@{identity}": name
+              for name, identity in reader.listed_suites(run["id"]) or ()} or {None: None}
+    fails = {token: fails_suite(reader, later, name) for token, name in tokens.items()}
+    shared = sorted(token for token, failed in fails.items() if failed)
+    doubts, others, first = {}, [], None
+    for token, failed in fails.items():
+        if failed is None:
+            doubts[token] = "master's graded run after that base is red and cannot be compared"
+    passed = [token for token, failed in fails.items() if failed is False]
+    if passed:
+        first = reader.nearest_graded(before)
+    if passed and first is None:
+        doubts.update(dict.fromkeys(passed, "master has no graded run of it before that base"))
+    elif passed:
+        earlier = (before[first[0]]["run"], first[1])
+        for token in passed:
+            failed = fails_suite(reader, earlier, tokens[token])
+            if failed:
+                doubts[token] = "master failed it before that base and passed it after"
+            elif failed is None:
+                doubts[token] = ("master's graded run before that base is red and cannot be "
+                                 "compared")
+    own = [token for token in passed if token not in doubts]
+    if own:
+        found, others = doubts_between(reader, path, run, base, {t: tokens[t] for t in own},
+                                       before[:first[0] + 1], after[:last + 1])
+        doubts.update(found)
+        own = [token for token in own if token not in found]
+    if doubts and not own:
+        raise Unplaced("; ".join(sorted(set(doubts.values()))), base, others)
+    reading = {"master_red": grade == "red", "shared": shared,
+               "head_only": sorted(token for token in own if token),
+               "base": base, "master_run": later[0]["id"]}
+    if own:
+        reading["neighbours"] = [before[first[0]]["run"]["id"], later[0]["id"]]
+    if doubts:
+        reading["unplaced"] = sorted(doubts)
+    return reading
+
+
 def suite_reading(reader, head, run_id):
-    """How one failed run on `head` relates to the master base it tested."""
+    """How one failed run on `head` relates to the master base it tested.
+    Unplaced when GitHub answered and that does not say."""
     reader.load_branch()
     for path, run in reader.latest_runs(head).items():
         if run["id"] == run_id:
@@ -251,36 +377,41 @@ def suite_reading(reader, head, run_id):
         return {"master_red": False, "shared": [], "head_only": []}
     base = reader.run_base(run)
     if not base:
-        return None
-    state, master = reader.base_reading(path, base)
-    if state == "unread":
-        return None
-    if state == "none":
+        raise Unplaced("its log does not name the master commit it tested")
+    master = reader.reading_at(path, base)
+    if master is None:
+        if reader.completed_master_runs(path):
+            return neighbour_reading(reader, path, run, base)
         return {"master_red": None, "shared": [], "head_only": [],
                 "base": base, "master_run": None}
-    if master.get("conclusion") not in FAILED or reader.never_started(master):
+    if master.get("conclusion") not in FAILED:
         return {"master_red": False, "shared": [], "head_only": [],
                 "base": base, "master_run": master["id"]}
     split = reader.suite_split(run, master)
     if split is None:
-        return None
+        raise Unplaced("master is red at that base too, and one of the two runs does not "
+                       "list its failed suites", base)
     return {"master_red": True, "shared": split[0], "head_only": split[1],
             "base": base, "master_run": master["id"]}
 
 
 def attach_suite_readings(reader, live):
     """Store a `suite_reading` for each failed run of a live read under
-    `suiteReadings`, keyed by run id. A failed read is None."""
-    readings = {}
+    `suiteReadings`, keyed by run id. An unread one is None; `suiteGaps` says
+    why for each that GitHub answered, so one it lacks is a failed request."""
+    readings, gaps = {}, {}
     for _name, workflow, _completed_at, url in failed_checks(live.get("statusCheckRollup")):
         run_id = run_id_of(url)
         if not workflow or not run_id or run_id in readings:
             continue
         try:
             readings[run_id] = suite_reading(reader, live["headRefOid"], int(run_id))
+        except Unplaced as gap:
+            readings[run_id] = None
+            gaps[run_id] = {"base": gap.base, "why": str(gap), "others": gap.others}
         except (Unreadable, KeyError, TypeError, ValueError):
             readings[run_id] = None
-    live["suiteReadings"] = readings
+    live["suiteReadings"], live["suiteGaps"] = readings, gaps
     return live
 
 
@@ -298,6 +429,35 @@ def relation(failure, readings, master_red, by_name):
     return "inherited" if reading["master_red"] and not reading["head_only"] else "own"
 
 
+def unread_gap(live, failure):
+    """Why an unread failure has no answer, as `{"base", "why", "others"}`, or
+    None when a request for it failed."""
+    run_id = run_id_of(failure[3])
+    readings = live.get("suiteReadings") or {}
+    if run_id in readings and readings[run_id] is None:
+        return (live.get("suiteGaps") or {}).get(run_id)
+    base = (readings.get(run_id) or {}).get("base") or ""
+    why = "master has no completed run of it" if base else "its workflow run is not known"
+    return {"base": base, "why": why, "others": []}
+
+
+def epoch(stamp):
+    """A GitHub timestamp in epoch seconds, or None."""
+    try:
+        return calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return None
+
+
+def past_bound(live, unread):
+    """Whether a head's unread failures have waited long enough to be handed
+    on: every comparison finished, and the newest check is old enough."""
+    ends = [epoch(failure[2]) for failure in unread]
+    return (bool(unread) and None not in ends
+            and all(unread_gap(live, failure) for failure in unread)
+            and clock() - max(ends) >= UNREAD_BOUND_SECONDS)
+
+
 def label_names(obj):
     out = set()
     for label in obj.get("labels") or ():
@@ -307,7 +467,8 @@ def label_names(obj):
 
 def signature(live, master_red, by_name, issue_by_file=None):
     """What a write depends on; the apply arm writes only while it holds.
-    `live` carries its suite readings (`attach_suite_readings`)."""
+    `live` carries its suite readings (`attach_suite_readings`). `overdue` is
+    the unread failures once they are handed on (`past_bound`)."""
     labels = label_names(live)
     issue_by_file = issue_by_file or {}
     rollup = live.get("statusCheckRollup")
@@ -358,11 +519,15 @@ def signature(live, master_red, by_name, issue_by_file=None):
                               if baseline_reading and baseline_reading.state == "held" else ""),
             "own": [list(f) for f in related["own"]],
             "unread": [f[0] for f in related["unread"]],
-            "suites": {run_id: {"shared": reading["shared"], "head_only": reading["head_only"]}
+            "overdue": ([list(f) for f in related["unread"]]
+                        if past_bound(live, related["unread"]) else []),
+            "suites": {run_id: {key: reading[key]
+                                for key in ("shared", "head_only", "unplaced") if key in reading}
                        for run_id, reading in readings.items()
-                       if reading and reading["master_red"]},
-            "comparisons": {run_id: {"base": reading["base"],
-                                      "master_run": reading["master_run"]}
+                       if reading and (reading["master_red"] or reading["head_only"])},
+            "comparisons": {run_id: {key: reading[key]
+                                     for key in ("base", "master_run", "neighbours")
+                                     if key in reading}
                             for run_id, reading in readings.items()
                             if reading and reading.get("base")},
             "inherited": tracked if failures and len(tracked) == len(failures) else []}
@@ -385,10 +550,13 @@ def cached_candidate(record, live_labels=None, master_red=frozenset()):
 
 def ledger_key(entry):
     """The part of a route's evidence its ledger entry records and a retry is
-    matched by. An entry without `comparisons` has no trusted base reading."""
-    return {"head": entry.get("head"), "route": entry.get("route"),
-            "runs": entry.get("runs"), "suites": entry.get("suites") or {},
-            "comparisons": entry.get("comparisons") or {}}
+    matched by. An entry without `comparisons` has no trusted base reading. Why
+    an unread failure could not be compared is left out: the answer is reworded
+    as master moves, and that is no new evidence."""
+    key = {"head": entry.get("head"), "route": entry.get("route"),
+           "runs": entry.get("runs"), "suites": entry.get("suites") or {},
+           "comparisons": entry.get("comparisons") or {}}
+    return {**key, "unread": True} if entry.get("unread") else key
 
 
 def route_marker(evidence):
@@ -509,9 +677,10 @@ def decide(
     sig = signature(live, master_red, by_name, issue_by_file)
     cached_head = record.get("headRefOid") or ""
     never_started = bool(record.get("not_started")) and sig["head"] == cached_head
-    if sig["open"] and sig["own"] and not never_started and (sig["approved"] or sig["labeled"]):
+    if (sig["open"] and (sig["own"] or sig["overdue"]) and not never_started
+            and (sig["approved"] or sig["labeled"])):
         op, why, evidence = _decide_failed_head(
-            sig, record, events_reader, comments_reader, gates_reader
+            sig, live, record, events_reader, comments_reader, gates_reader
         )
         return op, why, sig, evidence
     if sig["labeled"] and sig.get("baseline_held") and not sig["own"]:
@@ -522,7 +691,7 @@ def decide(
         elif never_started:
             why = "its failures are jobs GitHub never started"
         elif sig["unread"]:
-            return None, unread_reason(sig), sig, None
+            return None, unread_reason(sig, live), sig, None
         else:
             why = "head %s has no failed check of its own" % sig["head"][:9]
         return "remove", why, sig, None
@@ -538,21 +707,30 @@ def decide(
         ), sig, None
     if sig["open"] and not sig["own"] and not never_started:
         if sig["unread"]:
-            return None, unread_reason(sig), sig, None
+            return None, unread_reason(sig, live), sig, None
         if sig["suites"]:
             return None, ("every failed suite is red on master too, and a failed "
                           "workflow has no tracker yet"), sig, None
     return None, "", sig, None
 
 
-def unread_reason(sig):
+def unread_reason(sig, live):
+    gaps = [unread_gap(live, failure)
+            for failure in failed_checks(live.get("statusCheckRollup"))
+            if failure[0] in sig["unread"]]
+    whys = sorted({gap["why"] for gap in gaps if gap})
+    if None in gaps:
+        whys.append("a request to GitHub failed")
     return ("the suites behind %s could not be read on both the head and master, so "
-            "whether the failure is inherited is unknown" % ", ".join(sig["unread"]))
+            "whether the failure is inherited is unknown (%s)"
+            % (", ".join(sig["unread"]), "; ".join(whys)))
 
 
-def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reader):
-    """(op, reason, evidence) for an open head with a failed check of its own
-    on a PR that is approved or labeled."""
+def _decide_failed_head(sig, live, record, events_reader, comments_reader, gates_reader):
+    """(op, reason, evidence) for an open head with a failed check of its own,
+    or with unread ones past their bound, on a PR that is approved or labeled."""
+    unread = not sig["own"]
+    failures = sig["overdue"] if unread else sig["own"]
     if sig["stacked_on"]:
         return None, sig["wait"], None
     comments = comments_reader()
@@ -581,21 +759,29 @@ def _decide_failed_head(sig, record, events_reader, comments_reader, gates_reade
     if sig["stacked_on"] != stack_base(record):
         return None, "the live base differs from the cached read", None
     try:
-        state, why, runs = gates_reader(sig["own"])
+        state, why, runs = gates_reader(failures)
     except (Unreadable, KeyError, TypeError, ValueError) as exc:
         return None, f"its workflow runs could not be read ({exc})", None
     if state != "route":
         return None, why, None
-    if rebased_at(events) >= max(failure[2] for failure in sig["own"]):
+    if rebased_at(events) >= max(failure[2] for failure in failures):
         return None, "its failed checks ran on the base it was retargeted from", None
     run_ids = {run_id_of(url) for _name, url in runs}
     suites = {run_id: split for run_id, split in sig["suites"].items() if run_id in run_ids}
     comparisons = {run_id: comparison for run_id, comparison in sig["comparisons"].items()
                    if run_id in run_ids}
-    evidence = {"route": "human" if sent_back else "author", "head": sig["head"],
+    rounds = [entry for entry in sent_back if unread or not entry.get("unread")]
+    evidence = {"route": "human" if rounds else "author", "head": sig["head"],
                 "runs": runs, "suites": suites, "comparisons": comparisons,
-                "prior": sent_back[-1] if sent_back else None}
+                "prior": rounds[-1] if rounds else None}
     why = "head %s failed %s" % (sig["head"][:9], ", ".join(name for name, _url in runs))
+    if unread:
+        evidence["unread"] = True
+        evidence["gaps"] = {run_id_of(failure[3]): unread_gap(live, failure)
+                            for failure in failures if run_id_of(failure[3]) in run_ids}
+        why += "; not compared with master after %d h: %s" % (
+            UNREAD_BOUND_SECONDS // 3600,
+            "; ".join(sorted({gap["why"] for gap in evidence["gaps"].values()})))
     head_only = sorted({token.partition("@")[0]
                         for split in suites.values() for token in split["head_only"]})
     if head_only:
@@ -725,32 +911,70 @@ def confirm(repo, number, sig_json):
     return 0 if signature(live, *context) == expected else 1
 
 
+def _run_link(run_id):
+    return f"[{run_id}](https://github.com/{ENGINE_SLUG}/actions/runs/{run_id})"
+
+
+def _comparison_lines(run_id, entry):
+    """What one failed run was compared with, as nested list items."""
+    lines = []
+    comparison = (entry.get("comparisons") or {}).get(run_id) or {}
+    if comparison.get("neighbours"):
+        before, after = map(_run_link, comparison["neighbours"])
+        lines.append(f"  - Master has no graded run at the base `{comparison['base'][:9]}`. The "
+                     f"nearest ones, {before} before it and {after} after it, do not fail "
+                     "what is red only on this head")
+    split = (entry.get("suites") or {}).get(run_id)
+    if split:
+        lines += fleet_master_ci.suite_split_lines(split["shared"], split["head_only"])
+        if split.get("unplaced"):
+            lines.append("  - Could not be compared: %s" % ", ".join(
+                f"`{suite}`" for suite in split["unplaced"]))
+    gap = (entry.get("gaps") or {}).get(run_id)
+    if gap:
+        base = f"Tested on the base `{gap['base'][:9]}`. " if gap["base"] else ""
+        lines.append(f"  - {base}Not compared: {gap['why']}")
+        if gap["others"]:
+            lines.append("  - Other pull requests that failed it: %s" % ", ".join(gap["others"]))
+    return lines
+
+
 def _run_lines(entry):
-    """One item per failed check, a compared run's suite split under the first
+    """One item per failed check, what a run was compared with under the first
     check of that run."""
     lines = []
-    suites = dict(entry.get("suites") or {})
+    seen = set()
     for name, url in entry.get("runs") or []:
         lines.append("- `%s`: %s" % (name.replace("`", "'"), url or "(no run link)"))
-        split = suites.pop(run_id_of(url), None)
-        if split:
-            lines += fleet_master_ci.suite_split_lines(split["shared"], split["head_only"])
+        run_id = run_id_of(url)
+        if run_id not in seen:
+            seen.add(run_id)
+            lines += _comparison_lines(run_id, entry)
     return lines
 
 
 def evidence_body(evidence):
     """The comment one route leaves on the PR, opening with its ledger entry."""
     head = evidence["head"][:9]
+    unread = evidence.get("unread")
+    failed = (f"The approved head `{head}` has failed checks that could not be compared with "
+              f"master within {UNREAD_BOUND_SECONDS // 3600} hours"
+              if unread else f"The approved head `{head}` has failed checks of its own")
     lines = [route_marker(evidence), ""]
     if evidence["route"] == "author":
-        lines += [f"The approved head `{head}` has failed checks of its own, so this pull "
-                  f"request goes back to its author (`{AUTHOR_LABEL}`):", "",
-                  *_run_lines(evidence), "",
-                  "Fix them on this pull request. If a failure is expected, say why in a "
-                  "comment before handing it back. A later head that fails goes to a human."]
+        lines += [f"{failed}, so this pull request goes back to its author "
+                  f"(`{AUTHOR_LABEL}`):", "", *_run_lines(evidence), ""]
+        if unread:
+            lines += ["Run each failed suite on that base first. If it fails there too, the "
+                      "failure is not this pull request's: say so in a comment and hand it "
+                      "back. Otherwise fix it here. A later head that cannot be compared "
+                      "either goes to a human."]
+        else:
+            lines += ["Fix them on this pull request. If a failure is expected, say why in a "
+                      "comment before handing it back. A later head that fails goes to a human."]
     else:
-        lines += [f"The approved head `{head}` has failed checks of its own after an "
-                  "earlier head was already sent back for the same reason, so a human "
+        after = "" if unread else " for the same reason"
+        lines += [f"{failed} after an earlier head was already sent back{after}, so a human "
                   f"decides (`{HUMAN_LABEL}`):", "", *_run_lines(evidence)]
         prior = evidence.get("prior")
         if prior:

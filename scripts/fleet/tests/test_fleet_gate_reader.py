@@ -198,8 +198,7 @@ class BaseReading(unittest.TestCase):
                 mock.patch.object(reader, "first_parent",
                                   side_effect=lambda sha: {
                                       "base": "parent", "parent": "graded"}[sha]):
-            self.assertEqual(reader.base_reading("workflow.yml", "base"),
-                             ("read", runs["graded"]))
+            self.assertEqual(reader.reading_at("workflow.yml", "base"), runs["graded"])
 
     def test_a_path_filtered_commit_with_no_run_carries_its_parent_reading(self):
         reader = subject.GateReader("owner/repo")
@@ -211,36 +210,45 @@ class BaseReading(unittest.TestCase):
                                   side_effect=lambda run: None if run is None else "green"), \
                 mock.patch.object(reader, "commit_skips_workflow", return_value=True), \
                 mock.patch.object(reader, "first_parent", return_value="parent"):
-            self.assertEqual(reader.base_reading("workflow.yml", "base"),
-                             ("read", green))
+            self.assertEqual(reader.reading_at("workflow.yml", "base"), green)
 
-    def test_the_first_graded_run_after_the_base_decides_the_fallback(self):
-        base = {"id": 1, "status": "completed", "conclusion": "cancelled"}
-        green = {"id": 2, "status": "completed", "conclusion": "success"}
-        red = {"id": 3, "status": "completed", "conclusion": "failure"}
-        comparison = {
-            "status": "ahead", "total_commits": 2,
-            "commits": [{"sha": "first"}, {"sha": "second"}],
-        }
-        for name, first, second, expected in (
-            ("green then red", green, red, ("unread", None)),
-            ("red then green", red, green, ("read", red)),
-        ):
+    def test_a_run_on_a_later_commit_is_not_the_bases_reading(self):
+        reader = subject.GateReader("owner/repo")
+        reader.branch = "master"
+        cancelled = {"id": 1, "status": "completed", "conclusion": "cancelled"}
+        with mock.patch.object(reader, "master_run_at", return_value=cancelled) as read:
+            self.assertIsNone(reader.reading_at("workflow.yml", "base"))
+        read.assert_called_once_with("workflow.yml", "base")
+
+    def test_the_nearest_graded_run_passes_over_what_has_no_grade(self):
+        reader = subject.GateReader("owner/repo")
+        grades = {1: None, 2: "skipped", 3: "red", 4: "green"}
+        rows = [{"run": None}, *({"run": {"id": run_id}} for run_id in grades)]
+        with mock.patch.object(reader, "run_grade", side_effect=lambda run: grades[run["id"]]):
+            self.assertEqual(reader.nearest_graded(rows), (3, "red"))
+            self.assertIsNone(reader.nearest_graded(rows[:3]))
+
+    def test_a_listing_is_dated_by_the_commits_it_covers(self):
+        def commit(sha, day):
+            return {"sha": sha, "commit": {"committer": {"date": f"2026-01-{day:02}T00:00:00Z"}}}
+
+        for total, until in ((1, "*"), (300, "2026-01-05T01:00:00Z")):
             reader = subject.GateReader("owner/repo")
             reader.branch = "master"
-            runs = {"base": base, "first": first, "second": second}
-            with self.subTest(name), \
-                    mock.patch.object(reader, "master_run_at",
-                                      side_effect=lambda _path, sha: runs[sha]), \
-                    mock.patch.object(reader, "run_grade",
-                                      side_effect=lambda run: {
-                                          "cancelled": None,
-                                          "success": "green",
-                                          "failure": "red",
-                                      }[run["conclusion"]]), \
-                    mock.patch.object(reader, "completed_master_runs", return_value=[red]), \
-                    mock.patch.object(subject, "gh_api", return_value=comparison):
-                self.assertEqual(reader.base_reading("workflow.yml", "base"), expected)
+            answers = {
+                "repos/owner/repo/compare/base...master?per_page=100": {
+                    "status": "ahead", "total_commits": total, "commits": [commit("after", 5)]},
+                "repos/owner/repo/commits?sha=base&per_page=100": [
+                    commit("base", 4), commit("before", 3)],
+                "repos/owner/repo/actions/workflows/w.yml/runs?branch=master"
+                f"&created=2026-01-03T00:00:00Z..{until}&per_page=100": {"workflow_runs": [
+                    {"id": 1, "head_sha": "before", "created_at": "2026-01-03T00:00:01Z"},
+                    {"id": 2, "head_sha": "before", "created_at": "2026-01-03T09:00:00Z"}]},
+            }
+            with self.subTest(total=total), mock.patch.object(subject, "gh_api", answers.get):
+                before, after = reader.master_around("w.yml", "base")
+                self.assertEqual([row["run"] and row["run"]["id"] for row in before], [2])
+                self.assertEqual([(row["sha"], row["run"]) for row in after], [("after", None)])
 
     def test_a_failed_run_github_never_started_has_no_grade(self):
         reader = subject.GateReader("owner/repo")
@@ -248,26 +256,41 @@ class BaseReading(unittest.TestCase):
         with mock.patch.object(reader, "never_started", return_value=True):
             self.assertIsNone(reader.run_grade(failed))
 
-    def test_never_started_failures_at_the_base_and_after_it_are_skipped(self):
+    def test_a_start_that_could_not_be_read_has_no_answer(self):
         reader = subject.GateReader("owner/repo")
-        reader.branch = "master"
-        runs = {
-            "base": {"id": 1, "status": "completed", "conclusion": "failure"},
-            "first": {"id": 2, "status": "completed", "conclusion": "failure"},
-            "second": {"id": 3, "status": "completed", "conclusion": "failure"},
-        }
-        comparison = {
-            "status": "ahead", "total_commits": 2,
-            "commits": [{"sha": "first"}, {"sha": "second"}],
-        }
-        with mock.patch.object(reader, "master_run_at",
-                               side_effect=lambda _path, sha: runs[sha]), \
-                mock.patch.object(reader, "never_started",
-                                  side_effect=lambda run: run["id"] in {1, 2}), \
-                mock.patch.object(reader, "completed_master_runs", return_value=[runs["second"]]), \
-                mock.patch.object(subject, "gh_api", return_value=comparison):
-            self.assertEqual(reader.base_reading("workflow.yml", "base"),
-                             ("read", runs["second"]))
+        failed = {"id": 1, "status": "completed", "conclusion": "failure"}
+        with mock.patch.object(subject, "gh_api", side_effect=subject.Unreadable("HTTP 502")):
+            self.assertFalse(reader.never_started(failed))
+            with self.assertRaises(subject.Unreadable):
+                reader.run_grade(failed)
+
+
+class TestedBase(unittest.TestCase):
+    def read(self, *logs):
+        reader = subject.GateReader("owner/repo")
+        jobs = {"jobs": [{"id": index} for index in range(len(logs))]}
+        with mock.patch.object(subject, "gh_api", return_value=jobs), \
+                mock.patch.object(subject, "gh_api_text", side_effect=logs):
+            return reader.run_base({"id": 7})
+
+    def test_a_log_not_served_is_unreadable_only_when_no_other_names_the_base(self):
+        named = f"Merge {'a' * 40} into {'b' * 40}\n"
+        self.assertEqual(self.read(subject.Unreadable("HTTP 502"), named), "b" * 40)
+        self.assertIsNone(self.read(subject.Gone("HTTP 410"), "no checkout\n"))
+        with self.assertRaises(subject.Unreadable):
+            self.read(subject.Unreadable("HTTP 502"), "no checkout\n")
+
+    def test_only_a_missing_or_expired_log_is_gone(self):
+        for error, kind in (("gh: Not Found (HTTP 404)", subject.Gone),
+                            ("gh: Gone (HTTP 410)", subject.Gone),
+                            ("gh: Bad Gateway (HTTP 502)", subject.Unreadable),
+                            ("gh: rate limited (HTTP 403)", subject.Unreadable)):
+            answer = mock.Mock(returncode=1, stderr=error, stdout="")
+            with self.subTest(error), \
+                    mock.patch.object(subject.fleet_github, "run", return_value=answer), \
+                    self.assertRaises(subject.Unreadable) as raised:
+                subject.gh_api_text("repos/owner/repo/actions/jobs/1/logs")
+            self.assertIs(type(raised.exception), kind)
 
 
 class PushPathFilter(unittest.TestCase):
