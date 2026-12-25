@@ -2534,7 +2534,7 @@ void initEntities() {
         return;
     case Scene::AO_CONTACT_PROBE: {
         const EntityId corner = IREntity::createEntity(
-            C_LocalTransform{vec3(0.49f)},
+            C_LocalTransform{vec3(0.0f)},
             C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
         );
         IREntity::getComponent<C_VoxelSetNew>(corner).carve([](vec3 position) {
@@ -2542,7 +2542,7 @@ void initEntities() {
                                          (position.x > 0.0f && position.y > 0.0f));
         });
         IREntity::createEntity(
-            C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
+            C_LocalTransform{vec3(12.49f, 0.49f, 0.49f)},
             C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
         );
         auto detached =

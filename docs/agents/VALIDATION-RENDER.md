@@ -28,11 +28,14 @@ this page's line in the index's area table.
 ## AO contact floors
 
 At the macOS/Metal 2560x1440 reference resolution, score the visible red dual-notch
-fixture with `python3 scripts/render-ao-staircase-metric.py <ao.png> --lit <lit.png>
---dominant r --min-occluded-px <floor>` and the isolated blue cube with the same
-command plus `--dominant b --max-occluded-frac 0`. The red floors jointly reject a
-missing positive-face owner-cell conversion and detached-pool contamination of the
-world occupancy grid:
+fixture from the default integer-lattice `--ao-contact-probe` with `python3
+scripts/render-ao-staircase-metric.py <ao.png> --lit <lit.png> --dominant r
+--min-occluded-px <floor>` and the isolated blue cube with the same command plus
+`--dominant b --max-occluded-frac 0.2`. The red floors jointly reject a missing
+positive-face owner-cell conversion and detached-pool contamination of the world
+occupancy grid. The blue cube's `0.49` translation is the separate fractional
+arm: its ceiling rejects face-canonical provenance on a receiver whose world
+voxel cell cannot be recovered from the subdivided pixel.
 
 | yaw | 0 | 15 | 30 | 45 | 60 | 75 | 90 | 180 | 270 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|

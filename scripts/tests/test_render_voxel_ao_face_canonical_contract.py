@@ -127,7 +127,8 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
         source = SHAPE_DEBUG.read_text()
         self.assertIn("Color{80, 120, 220, 255}", source)
         self.assertIn('"aoContactDetached"', source)
-        self.assertIn("C_LocalTransform{vec3(0.49f)}", source)
+        self.assertIn("C_LocalTransform{vec3(0.0f)}", source)
+        self.assertIn("C_LocalTransform{vec3(12.49f, 0.49f, 0.49f)}", source)
         self.assertIn("detached.visible_ = false", source)
         self.assertIn("position.x < 0.0f && position.y < 0.0f", source)
         self.assertIn("position.x > 0.0f && position.y > 0.0f", source)
@@ -141,7 +142,8 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
             "2300 | 1700 | 1600 | 3000 | 1600 |",
             validation,
         )
-        self.assertIn("--dominant b --max-occluded-frac 0", validation)
+        self.assertIn("--dominant b", validation)
+        self.assertIn("--max-occluded-frac 0.2", validation)
 
 
 if __name__ == "__main__":

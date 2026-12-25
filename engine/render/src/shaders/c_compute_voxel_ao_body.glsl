@@ -1,7 +1,8 @@
 // Four face-tangent depth samples approximate local ambient visibility.
 // Contributions require mutually facing surfaces and decay with separation.
 // Unmarked single-canvas receivers use the tilt-aware resample to suppress
-// staircase AO. Marked cardinal voxel receivers use exact world occupancy.
+// staircase AO. Integer-lattice marked cardinal voxel receivers use exact
+// world occupancy.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -402,8 +403,8 @@ void main() {
         // that does not. Single-canvas path only — a per-axis canvas holds a
         // single face, so its stair-step neighbours already fail the
         // different-face test. This remains for unmarked single-canvas
-        // producers; marked attached-world GRID faces take the canonical
-        // occupancy path above.
+        // producers; integer-lattice marked attached-world GRID faces take
+        // the canonical occupancy path above.
         if (!perAxis) {
             ivec2 beyondPixel = pixel + 2 * delta;
             if (beyondPixel.x >= 0 && beyondPixel.x < size.x &&
