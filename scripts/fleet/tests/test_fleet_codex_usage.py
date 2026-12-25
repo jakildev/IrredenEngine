@@ -9,6 +9,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex_usage as usage
 
+# Covers the stub interpreter's start on a loaded host as well as the reply.
+REQUEST_TIMEOUT_SECONDS = 3
+# Well under the stubs' 30 s sleep, so an unbounded wait fails the check.
+REQUEST_RETURN_LIMIT_SECONDS = 10
+
 
 class CodexUsageTest(unittest.TestCase):
     def response(self, used=6, ordinary=True, reached=None):
@@ -74,6 +79,7 @@ class CodexUsageTest(unittest.TestCase):
                     cooldown.write_text('{"until":' + str(until) + "}")
                 self.assertEqual(usage.closed(state, now=100), expected)
 
+    @unittest.skipIf(os.name == "nt", "Windows cannot start the extensionless codex stub")
     def test_request_reads_batched_replies_from_path_stub(self):
         with tempfile.TemporaryDirectory() as temp:
             stub = Path(temp) / "codex"
@@ -97,9 +103,10 @@ time.sleep(30)
             stub.chmod(0o755)
             with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"]},
                             clear=False):
-                result = usage._request(1)
+                result = usage._request(REQUEST_TIMEOUT_SECONDS)
             self.assertEqual(result["rateLimits"]["primary"]["usedPercent"], 1)
 
+    @unittest.skipIf(os.name == "nt", "Windows cannot start the extensionless codex stub")
     def test_request_timeout_reaps_path_stub(self):
         with tempfile.TemporaryDirectory() as temp:
             pid_file = Path(temp) / "pid"
@@ -118,8 +125,11 @@ time.sleep(30)
             stub.chmod(0o755)
             with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"],
                                          "CODEX_USAGE_PID_FILE": str(pid_file)}, clear=False):
+                started = time.monotonic()
                 with self.assertRaises(TimeoutError):
-                    usage._request(1)
+                    usage._request(REQUEST_TIMEOUT_SECONDS)
+                elapsed = time.monotonic() - started
+            self.assertLess(elapsed, REQUEST_RETURN_LIMIT_SECONDS)
             deadline = time.monotonic() + 1
             while not pid_file.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
