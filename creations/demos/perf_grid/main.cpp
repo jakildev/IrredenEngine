@@ -27,7 +27,6 @@
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
-
 // Systems
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
@@ -50,15 +49,13 @@
 #include <irreden/common/systems/system_modifier_decay.hpp>
 #include <irreden/update/systems/system_periodic_idle.hpp>
 #include <irreden/update/systems/system_periodic_idle_position_offset.hpp>
-
 // Command suites
 #include <irreden/common/command_suite_capture.hpp>
-
 #include "perf_grid_state.hpp"
-
 #include <fmt/format.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <numeric>
 #include <string>
@@ -1038,8 +1035,7 @@ void createGridEntities() {
     const int expectedEntities = n * n * n;
     const std::string workload = fmt::format(
         "perf_grid mode={} grid_size={} entity_count={} spacing={} spawn_order={} wave_mode={} "
-        "wave_amplitude={} "
-        "wave_period={}",
+        "wave_amplitude={} wave_period={}",
         modeName(g_state.settings_.mode_),
         n,
         expectedEntities,
@@ -1094,12 +1090,12 @@ void createGridEntities() {
 
     const int cellCount = n * n * n;
     int scatterStride = cellCount * 618 / 1000;
-    while (std::gcd(cellCount, scatterStride) != 1) {
+    while (std::gcd(cellCount, scatterStride) != 1)
         --scatterStride;
-    }
     for (int visit = 0; visit < cellCount; ++visit) {
-        const int cellIndex =
-            g_state.settings_.scatteredSpawnOrder_ ? (visit * scatterStride) % cellCount : visit;
+        const int cellIndex = g_state.settings_.scatteredSpawnOrder_
+                                  ? (static_cast<std::int64_t>(visit) * scatterStride) % cellCount
+                                  : visit;
         const int z = cellIndex / (n * n);
         const int y = cellIndex / n % n;
         const int x = cellIndex % n;
@@ -1177,9 +1173,8 @@ void createGridEntities() {
                     cellSet.value()->markPoolRecordsChanged(0, 1);
                 }
             }
-            if (g_state.staticFixture_.staticCycle_ && cellIndex % kStaticCycleStride == 0) {
+            if (g_state.staticFixture_.staticCycle_ && cellIndex % kStaticCycleStride == 0)
                 g_state.staticFixture_.staticCycleCells_.push_back(cellEntity);
-            }
             if (g_state.fog_.fogReveal_) {
                 IRPrefab::Fog::setEntityRevealGoverned(cellEntity);
             }
