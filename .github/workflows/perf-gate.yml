@@ -75,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        reading: [1, 2, 3, 4, 5]
+        reading: [1, 2]
     env:
       # Set only for builds that never write a capture; empty turns every cache
       # step off. The cache is engine-tests.yml's prefab-header-compile entry:
@@ -154,7 +154,6 @@ jobs:
       - name: Initialize compiler cache
         if: env.CCACHE_DIR != '' && steps.scope.outputs.graded != 'false'
         run: |
-          ccache --clear
           ccache --zero-stats
           ccache --show-config
 

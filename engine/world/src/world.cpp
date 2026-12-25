@@ -870,6 +870,7 @@ void World::render() {
     m_timeManager.beginEvent<IRTime::RENDER>();
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
     IR_PROFILE_SCOPE("render");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
 
     m_inputManager.advanceInputState(IRTime::Events::RENDER);
     const uint64_t frameId = ++m_renderFrameId;
