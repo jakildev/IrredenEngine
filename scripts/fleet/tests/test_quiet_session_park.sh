@@ -22,6 +22,7 @@ cleanup() {
 trap cleanup EXIT
 
 unset IR_QUIET_OWNER IR_QUIET_REPORT_FILE IR_QUIET_NOW IR_QUIET_MEASURE_ROOT
+unset IR_QUIET_SETTLE_QUIET
 export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
 export IR_QUIET_LINGER=0 IR_QUIET_MAX=120 IR_QUIET_DRAIN=45
 # A burst of work must read busy on a loaded host, and a hook start must not.
@@ -169,6 +170,8 @@ request_hold() {
     wait_until 30 record_open
 }
 
+hold_settled() { [[ -f "$CASE/held" ]] || ! kill -0 "$BENCH_PID" 2>/dev/null; }
+
 close_case() {
     touch "$CASE/release"
     wait "$BENCH_PID"
@@ -247,12 +250,70 @@ case_work_beside_end() {
     close_case
 }
 
-case_session_row_only() {
-    export IR_QUIET_DRAIN=5
-    open_case session-row-only
+# For a case that holds no call while its work is measured: no hook start has to
+# read quiet there, and work spread thin by a loaded host must still read busy.
+low_threshold() { export IR_QUIET_SETTLE_CPU=.1; }
+
+session_reads_parked() { rows_say "[row['state'] for row in rows] == ['parked']"; }
+
+case_waiting() {
+    export IR_QUIET_SETTLE_QUIET=4
+    open_case waiting
     request_hold
-    wait_until 5 rows_say "[row['state'] for row in rows] == ['parked']" \
-        && echo yes > "$CASE/session-parked"
+    wait_until 60 hold_settled
+    sleep 1.5
+    close_case
+}
+
+case_waiting_then_work() {
+    export IR_QUIET_SETTLE_QUIET=4
+    low_threshold
+    open_case waiting-then-work
+    request_hold
+    wait_until 60 hold_settled
+    tell "burn 1.5"
+    sleep 1.5
+    close_case
+}
+
+case_waiting_then_call() {
+    export IR_QUIET_SETTLE_QUIET=4
+    open_case waiting-then-call
+    request_hold
+    wait_until 60 hold_settled
+    tell "call late 100"
+    sleep 3
+    [[ -f "$CASE/late.done" ]] || echo yes > "$CASE/late.held"
+    close_case
+}
+
+case_between_calls() {
+    export IR_QUIET_SETTLE_QUIET=10 IR_QUIET_DRAIN=15
+    low_threshold
+    open_case between-calls
+    request_hold
+    until hold_settled; do
+        tell "burn 1"
+        sleep 2.5
+        session_reads_parked && echo yes > "$CASE/session-parked"
+    done
+    close_case
+}
+
+case_short_quiet() {
+    export IR_QUIET_DRAIN=5
+    open_case short-quiet
+    request_hold
+    python3 - "$IR_LOCK_ROOT/quiet/records" > "$CASE/quiet-time" <<'PY'
+import json
+import pathlib
+import sys
+
+for path in pathlib.Path(sys.argv[1]).glob("*/record.json"):
+    print("%g" % json.loads(path.read_text()).get("settle_quiet_seconds", -1))
+PY
+    wait_until 5 session_reads_parked && echo yes > "$CASE/session-parked"
+    wait_until 30 hold_settled
     close_case
 }
 
@@ -282,7 +343,8 @@ PY
 
 CASE_PIDS=()
 for spec in reentered heavy_bound killed_then_work "work_beside_end bound" \
-        "work_beside_end kill" session_row_only recycled_row; do
+        "work_beside_end kill" waiting waiting_then_work waiting_then_call \
+        between_calls short_quiet recycled_row; do
     # shellcheck disable=SC2086
     case_$spec &
     CASE_PIDS+=("$!")
@@ -335,15 +397,43 @@ for end in bound kill; do
     assert_contains "$(read_case "work-beside-$end/report")" "pane busy" "the work is named"
 done
 
-echo "A session row with no held call"
-assert_eq "$(read_case session-row-only/session-parked)" "yes" "the session row alone reads parked"
-assert_eq "$(read_case session-row-only/rc)" "75" "the barrier refuses"
-assert_contains "$(read_case session-row-only/bench.out)" "QUIET-REFUSED pane" "the refusal names the lease"
-if [[ -f "$TMP_ROOT/session-row-only/held" ]]; then
-    bad "the command never runs"
+echo "A session that waits with no held call for the quiet time"
+assert_eq "$(read_case waiting/rc)" "0" "the hold exits 0"
+assert_eq "$(read_case waiting/report)" "GUARDED" "the hold reads GUARDED with no cause line"
+if [[ -f "$TMP_ROOT/waiting/held" ]]; then
+    ok "the command runs"
 else
-    ok "the command never runs"
+    bad "the command runs"
 fi
+
+echo "Work inside the hold in a session that passed on its quiet time"
+assert_eq "$(read_case waiting-then-work/rc)" "76" "the hold exits 76"
+assert_contains "$(read_case waiting-then-work/report)" "BREACH" "the hold reads BREACH"
+assert_contains "$(read_case waiting-then-work/report)" "pane busy" "the work is named"
+
+echo "A call inside the hold in a session that passed on its quiet time"
+assert_eq "$(read_case waiting-then-call/late.held)" "yes" "the call waits in the hook"
+assert_eq "$(read_case waiting-then-call/rc)" "0" "the hold exits 0"
+assert_eq "$(read_case waiting-then-call/report)" "GUARDED" "the hold reads GUARDED"
+
+# assert_refused <case> — the session row read parked, and the barrier refused the lease.
+assert_refused() {
+    assert_eq "$(read_case "$1/session-parked")" "yes" "the session row alone reads parked"
+    assert_eq "$(read_case "$1/rc")" "75" "the barrier refuses"
+    assert_contains "$(read_case "$1/bench.out")" "QUIET-REFUSED pane" "the refusal names the lease"
+    if [[ -f "$TMP_ROOT/$1/held" ]]; then
+        bad "the command never runs"
+    else
+        ok "the command never runs"
+    fi
+}
+
+echo "A session that works at intervals shorter than the quiet time"
+assert_refused between-calls
+
+echo "A session whose quiet run is shorter than the default quiet time"
+assert_eq "$(read_case short-quiet/quiet-time)" "120" "the record carries the default quiet time"
+assert_refused short-quiet
 
 echo "A leftover row whose pid names another live process"
 assert_eq "$(read_case recycled-row/rc)" "76" "the hold exits 76"

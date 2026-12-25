@@ -609,17 +609,41 @@ def live_parkers(path: Path, meta: dict) -> list[dict]:
     return rows
 
 
-def lease_state(parkers: list[dict]) -> str:
-    """`parked` when a park holds one of the lease's calls and every live row reads parked.
+def settle_quiet(record: dict) -> float:
+    """The quiet time `record` asks of a lease with no held call.
 
-    A session row alone is no acknowledgement: a call in flight that is idle for
-    one sample would pass the barrier and do its work inside the hold.
+    A record without one never lets such a lease pass. The field is not in
+    REQUIRED_RECORD_FIELDS: a requester on another checkout may not write it,
+    and its live window must not be deleted for that.
     """
-    held = any(not row.get("session") for row in parkers)
-    return "parked" if held and all(row.get("state") == "parked" for row in parkers) else "busy"
+    return float(record.get("settle_quiet_seconds", math.inf))
 
 
-def lease_rows() -> list[dict]:
+def measured_quiet(row: dict) -> float:
+    """Seconds of the row's current quiet run that its parker sampled.
+
+    The run ends at the last sample and not now: a parker that stopped sampling
+    gains no quiet time.
+    """
+    return float(row.get("covered_through", 0)) - float(row.get("quiet_since", math.inf))
+
+
+def lease_state(parkers: list[dict], quiet_seconds: float = math.inf) -> str:
+    """`parked` when every live row reads parked and the lease has shown that it waits.
+
+    It shows that with a park that holds one of its calls, or with a session row
+    whose quiet run is at least `quiet_seconds`. A shorter run is no proof: a call
+    in flight that is idle for one sample would pass the barrier and do its work
+    inside the hold.
+    """
+    waits = any(
+        not row.get("session") or measured_quiet(row) >= quiet_seconds for row in parkers
+    )
+    return "parked" if waits and all(row.get("state") == "parked" for row in parkers) else "busy"
+
+
+def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
+    """Every live lease with its rows and its state under `quiet_seconds`."""
     rows = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
         meta = read_json(path / "lease.json")
@@ -631,7 +655,7 @@ def lease_rows() -> list[dict]:
             discard_lease(path)
             continue
         parkers = live_parkers(path, meta)
-        meta["state"] = lease_state(parkers)
+        meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
     return rows
@@ -852,13 +876,13 @@ BUDGET_CAUSE = "- budget"
 
 def status_payload(owner: str | None) -> dict:
     disabled = disabled_row()
-    leases = lease_rows()
     if disabled:
-        return {"state": "disabled", "switch": disabled, "leases": leases, "guard": "off"}
+        return {"state": "disabled", "switch": disabled, "leases": lease_rows(), "guard": "off"}
     records = record_rows(owner)
     in_force = [row for row in records if row["state"] not in {"expired"}]
     selected = min(in_force or records, key=lambda row: row["requested_at"], default=None)
     state = selected["state"] if selected else "off"
+    leases = lease_rows() if state in CLOSED_STATES else lease_rows(settle_quiet(selected))
     return {
         "state": state,
         "record": selected,
@@ -1238,6 +1262,7 @@ def cmd_record_create(args: argparse.Namespace) -> int:
         print("disabled")
         return 0
     limits = {}
+    settle = {} if args.settle_quiet is None else {"settle_quiet_seconds": args.settle_quiet}
     if args.budget is not None:
         budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
         if budget is None or period is None:
@@ -1277,6 +1302,7 @@ def cmd_record_create(args: argparse.Namespace) -> int:
         "drain_seconds": args.drain,
         "settle_cpu": args.settle_cpu,
         "settle_sample_seconds": args.settle_sample,
+        **settle,
         **limits,
     }
     atomic_json(path / "record.json", record)
@@ -1321,7 +1347,7 @@ def cmd_barrier(args: argparse.Namespace) -> int:
     while now() < deadline:
         if disabled_row():
             return 77
-        leases = lease_rows()
+        leases = lease_rows(settle_quiet(record))
         if all(row["state"] == "parked" for row in leases):
             barrier_at = time.time()
             update_record(
@@ -1333,7 +1359,7 @@ def cmd_barrier(args: argparse.Namespace) -> int:
             )
             return 0
         time.sleep(0.1)
-    for row in lease_rows():
+    for row in lease_rows(settle_quiet(record)):
         if row["state"] != "parked":
             age = int(now() - float(row["created_at"]))
             detail = f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s"
@@ -1473,6 +1499,8 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--drain", type=float, required=True)
     create.add_argument("--settle-cpu", type=float, required=True)
     create.add_argument("--settle-sample", type=float, required=True)
+    create.add_argument("--settle-quiet", type=float,
+                        help="seconds of quiet that pass a lease with no held call")
     create.add_argument("--budget", help="seconds of closed dispatch per --budget-period")
     create.add_argument("--budget-period", default="")
     create.add_argument("--report", help="where a budget refusal is written")

@@ -253,6 +253,7 @@ case "$verb" in
                 --linger "$(ir_quiet_linger)" --maximum "$(ir_quiet_max)" \
                 --drain "$(ir_quiet_drain)" --settle-cpu "$(ir_quiet_settle_cpu)" \
                 --settle-sample "$(ir_quiet_settle_sample)" \
+                --settle-quiet "$(ir_quiet_settle_quiet)" \
                 --budget "$(ir_quiet_budget)" --budget-period "$(ir_quiet_budget_period)" \
                 ${quiet_report:+--report "$quiet_report"})"
             if [[ "$quiet_record" == "disabled" ]]; then
