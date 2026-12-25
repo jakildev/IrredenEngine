@@ -117,6 +117,10 @@ been plannable longer than the bound, longest wait first (`overdue_plans`).
 It changes neither the election nor ``--pick``: the dispatcher decides when
 one of these goes ahead of the order above.
 
+``--plan-effort <class>`` prints the `PLAN_EFFORT` of that class. An election
+carries its first candidate's effort only, so the dispatcher reads a planning
+target's own effort here when a pane takes one.
+
 Environment: ``FLEET_WORKER_HOST_PINNED_ONLY=1`` (exported by fleet-dispatcher
 from ``~/.fleet/fleet-up.conf``) narrows the worker lane to items pinned to
 this host — see `HOST_PINNED_ONLY_ENV` — for a satellite host that covers
@@ -1275,6 +1279,13 @@ def main(argv):
             return 0
         for row in overdue_plans(slice_data, parse_fable_blocked(argv[3])):
             print(*row)
+        return 0
+    if argv[1:2] == ["--plan-effort"]:
+        if len(argv) != 3 or argv[2] not in PLAN_EFFORT:
+            print("usage: fleet_task_class.py --plan-effort <fable|opus|sonnet>",
+                  file=sys.stderr)
+            return 2
+        print(PLAN_EFFORT[argv[2]])
         return 0
     if argv[1:2] == ["--declined"]:
         if len(argv) != 3:
