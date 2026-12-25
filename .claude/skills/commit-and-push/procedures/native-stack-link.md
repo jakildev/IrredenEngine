@@ -27,7 +27,7 @@ if [[ -n "$parent_pr" ]]; then
     if [[ -n "$stack" && "$stack" != "null" ]]; then
         gh stack link "$stack" "$child_pr"      # append to the parent's existing stack
     else
-        parent_chain=("$parent_pr")
+        link_chain=("$parent_pr")
         ancestor_base=$(jq -r ".[] | select(.number == ${parent_pr}) | .baseRefName" \
             <<< "$parent_rows")
         while [[ "$ancestor_base" != "master" ]]; do
@@ -38,12 +38,8 @@ if [[ -n "$parent_pr" ]]; then
                 echo "native-stack-link: no open ancestor for base $ancestor_base" >&2
                 exit 1
             fi
-            parent_chain+=("$ancestor_pr")
+            link_chain=("$ancestor_pr" "${link_chain[@]}")
             ancestor_base=$(jq -r ".[0].baseRefName" <<< "$ancestor_rows")
-        done
-        link_chain=()
-        for ((index = ${#parent_chain[@]} - 1; index >= 0; --index)); do
-            link_chain+=("${parent_chain[index]}")
         done
         gh stack link "${link_chain[@]}" "$child_pr"
     fi
@@ -72,7 +68,8 @@ fi
 - A merged parent is not a skipped link: replay only the child's commits,
   retarget to `master`, then push. The push starts `pull_request` workflows
   against the final base. A genuinely missing parent remains an ordinary
-  branch-based PR and must be surfaced in the report.
+  branch-based PR and must be surfaced in the report. A missing ancestor
+  leaves the child unlinked and must also be surfaced in the report.
 - Never write `Stacked on:` / `Full chain:` body lines and never add a
   stack label — membership is the server object (`baseRefName !=
   "master"` + the PR header's stack badge).

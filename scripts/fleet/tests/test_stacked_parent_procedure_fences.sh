@@ -89,15 +89,16 @@ if args[:2] == ["pr", "list"]:
         merged = {"number": 90, "state": "MERGED", "headRefOid": "abc123",
                   "baseRefName": "master"}
         opened = {"number": 91, "state": "OPEN", "headRefOid": "def456",
-                  "baseRefName": "middle" if mode == "chain" else "master"}
+                  "baseRefName": "middle" if mode in {"chain", "no-ancestor"} else "master"}
         rows = []
         if mode in {"merged", "both", "rebase-fail"}:
             rows.append(merged)
-        if mode in {"open", "both", "page2", "chain"}:
+        if mode in {"open", "both", "page2", "chain", "no-ancestor"}:
             rows.append(opened)
         print(json.dumps(rows))
     elif "--head" in args and args[args.index("--head") + 1] == "middle":
-        print(json.dumps([{"number": 80, "baseRefName": "bottom"}]))
+        rows = [] if mode == "no-ancestor" else [{"number": 80, "baseRefName": "bottom"}]
+        print(json.dumps(rows))
     elif "--head" in args and args[args.index("--head") + 1] == "bottom":
         print(json.dumps([{"number": 70, "baseRefName": "master"}]))
     elif "--head" in args and args[args.index("--head") + 1] == "child":
@@ -169,16 +170,36 @@ assert_eq "$(cat "$EVENT_LOG")" "rebase" "failed stackable replay neither pushes
 
 run_native() {
     export MODE="$1"
+    local shell_name="${2:-bash}"
     : > "$EVENT_LOG"
-    bash "$TMPROOT/native.sh" >"$TMPROOT/native.out" 2>"$TMPROOT/native.err"
+    if [[ "$shell_name" == "zsh" ]]; then
+        zsh -f "$TMPROOT/native.sh" >"$TMPROOT/native.out" 2>"$TMPROOT/native.err"
+    else
+        bash "$TMPROOT/native.sh" >"$TMPROOT/native.out" 2>"$TMPROOT/native.err"
+    fi
 }
 
 echo "T3: native link state table"
-run_native open
-assert_eq "$(cat "$EVENT_LOG")" "link:91:200" "open parent creates a stack"
-run_native chain
-assert_eq "$(cat "$EVENT_LOG")" "link:70:80:91:200" \
-    "unstacked ancestors are linked bottom-first without retargeting"
+for native_shell in bash zsh; do
+    if [[ "$native_shell" == "zsh" ]] && ! command -v zsh >/dev/null; then
+        echo "SKIP: zsh is unavailable; native-link zsh cases not run"
+        continue
+    fi
+    run_native open "$native_shell"
+    assert_eq "$(cat "$EVENT_LOG")" "link:91:200" \
+        "$native_shell: open parent creates a stack"
+    run_native chain "$native_shell"
+    assert_eq "$(cat "$EVENT_LOG")" "link:70:80:91:200" \
+        "$native_shell: unstacked ancestors are linked bottom-first without retargeting"
+    set +e
+    run_native no-ancestor "$native_shell"
+    NO_ANCESTOR_RC=$?
+    set -e
+    assert_eq "$NO_ANCESTOR_RC" 1 \
+        "$native_shell: a missing open ancestor exits non-zero"
+    assert_eq "$(cat "$EVENT_LOG")" "" \
+        "$native_shell: a missing open ancestor does not link a partial chain"
+done
 run_native merged
 assert_eq "$(cat "$EVENT_LOG")" $'rebase\nretarget:master\npush' \
     "merged parent retargets before push"
