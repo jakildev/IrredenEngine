@@ -826,19 +826,18 @@ class UnreadBound(unittest.TestCase):
 class Confirmation(unittest.TestCase):
     """The apply arm's re-read includes the suite split that authorized it."""
 
-    def apply(self, verb, labels, read_for_sig, read_at_write, now=BOUND - 1, later=None):
+    def apply(self, verb, labels, read_for_sig, read_at_write):
         context = (set(ALERTS), BY_NAME, ALERTS)
         with mock.patch.object(subject, "master_context", return_value=context), \
                 mock.patch.object(subject, "read_comments", return_value=[]), \
                 mock.patch.object(subject, "live_read",
                                   side_effect=lambda *_: live_pr(labels)), \
                 mock.patch.object(subject.fleet_master_ci, "post_public_comment") as post:
-            with clock_at(now), mock.patch("fleet_gate_reader.gh_api", read_for_sig), \
+            with mock.patch("fleet_gate_reader.gh_api", read_for_sig), \
                     mock.patch("fleet_gate_reader.gh_api_text", read_for_sig.text, create=True):
                 sig = subject.signature(subject.attach_suite_readings(
                     GateReader(subject.ENGINE_SLUG), live_pr(labels)), *context)
-            with clock_at(later or now), \
-                    mock.patch("fleet_gate_reader.gh_api", read_at_write), \
+            with mock.patch("fleet_gate_reader.gh_api", read_at_write), \
                     mock.patch("fleet_gate_reader.gh_api_text", read_at_write.text, create=True):
                 code = verb(subject.ENGINE_SLUG, 5101, json.dumps(sig))
         return code, [call.args[1] for call in post.call_args_list]
@@ -852,17 +851,6 @@ class Confirmation(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.apply(subject.confirm, [subject.APPROVED], own, later)[0],
                                  code)
-
-    def test_an_unread_route_is_confirmed_only_past_its_bound(self):
-        github = ungraded(others=[other_run()])
-        for name, then, later, code in (
-                ("same", BOUND, github, 0),
-                ("bound not passed at the write", BOUND - 1, github, 1),
-                ("a request fails", BOUND, ungraded(broken=["/compare/"]), 1),
-                ("own by now", BOUND, ungraded(), 1)):
-            with self.subTest(name):
-                self.assertEqual(self.apply(subject.confirm, [subject.APPROVED], github, later,
-                                            BOUND, then)[0], code)
 
     def test_the_inherited_report_lists_the_suites(self):
         inherited = FakeGitHub("A@1", "A@2 C@1")
@@ -895,6 +883,18 @@ class Confirmation(unittest.TestCase):
                 self.assertEqual(subject.post_evidence(
                     subject.ENGINE_SLUG, 5101, json.dumps(evidence)), 0)
                 self.assertEqual(post.call_count, posts)
+
+    def test_an_unread_route_is_confirmed_only_past_its_bound(self):
+        github = ungraded(others=[other_run()])
+        for name, then, later, code in (
+                ("same", BOUND, github, 0),
+                ("bound not passed at the write", BOUND - 1, github, 1),
+                ("a request fails", BOUND, ungraded(broken=["/compare/"]), 1),
+                ("own by now", BOUND, ungraded(), 1)):
+            with self.subTest(name), \
+                    mock.patch.object(subject, "clock", side_effect=[BOUND, then]):
+                self.assertEqual(self.apply(subject.confirm, [subject.APPROVED], github, later)[0],
+                                 code)
 
 
 if __name__ == "__main__":

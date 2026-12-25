@@ -280,8 +280,8 @@ class GateReader:
         self.suites = {}
         self.malformed_suites = set()
         self.started = {}
-        self.not_started = {}
         self.unread_starts = set()
+        self.not_started = {}
 
     def load(self):
         if self.gates is not None:
@@ -477,6 +477,36 @@ class GateReader:
             if not sha:
                 return None
         return None
+
+    def base_reading(self, path, base):
+        """Return (`read`, run), (`none`, None), or (`unread`, None) for `base`.
+
+        The run may be the first graded one on a later commit, and then it is
+        red. `reading_at` answers for `base` alone."""
+        run = self.reading_at(path, base)
+        if run is not None:
+            return "read", run
+
+        if not self.completed_master_runs(path):
+            return "none", None
+        comparison = gh_api(f"repos/{self.slug}/compare/{base}...{self.branch}")
+        if not comparison or comparison.get("status") not in {"ahead", "identical"}:
+            return "unread", None
+        commits = comparison.get("commits") or []
+        if comparison.get("total_commits", len(commits)) != len(commits):
+            return "unread", None
+        for commit in commits:
+            candidate = commit.get("sha")
+            if not candidate:
+                return "unread", None
+            run = self.master_run_at(path, candidate)
+            grade = self.run_grade(run)
+            if grade in {None, "skipped"}:
+                continue
+            if grade == "red":
+                return "read", run
+            return "unread", None
+        return "unread", None
 
     def runs_created(self, path, query, start, end):
         """The runs of `path` matching `query` created from `start` to `end`."""
