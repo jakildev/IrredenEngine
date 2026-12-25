@@ -32,7 +32,6 @@
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/update/components/component_angular_velocity.hpp>
 #include <irreden/update/systems/system_angular_velocity_damped.hpp>
 #include <irreden/update/systems/system_auto_spin_local_transform.hpp>
@@ -45,6 +44,7 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/depth_probe.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/text_metrics.hpp>
@@ -375,8 +375,7 @@ void initSystems() {
     // Pan in the same view the geometry passes will draw.
     renderPipeline.splice(renderPipeline.end(), cameraControls);
     if (g_state.settings_.noLighting_) {
-        const IRSystem::SystemId voxelStage =
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>();
+        std::list<IRSystem::SystemId> unlitWorld = IRPrefab::Pipeline::unlitWorld();
         if (IREngine::args().getFlag("--probe-no-voxel-pass")) {
             renderPipeline.push_back(
                 IRSystem::createSystem<C_TriangleCanvasTextures>(
@@ -388,7 +387,7 @@ void initSystems() {
                 )
             );
         } else {
-            renderPipeline.push_back(voxelStage);
+            renderPipeline.splice(renderPipeline.end(), unlitWorld);
         }
     } else {
         std::vector<IRPrefab::Pipeline::Stage> worldStages = {
