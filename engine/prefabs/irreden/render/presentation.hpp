@@ -13,6 +13,7 @@
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/settings_menu.hpp>
+#include <irreden/render/text_scale_setting.hpp>
 
 #include <list>
 
@@ -103,6 +104,9 @@ inline std::list<IRSystem::SystemId> renderSystems(const Options &options = {}) 
 }
 
 inline void registerCommands(const Options &options = {}) {
+    if (options.escape_ == EscapeKey::SETTINGS) {
+        Text::registerTextScaleSetting();
+    }
     if (options.escape_ != EscapeKey::UNBOUND) {
         IR_ASSERT(
             !IRCommand::isButtonBound(

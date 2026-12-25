@@ -49,6 +49,7 @@ struct SettingEntry {
     // Rendered as the row's label by the uppercase-only trixel font. Keep it
     // short (~20 chars) so the control still fits beside it.
     std::string name_;
+    std::string description_;
     Kind kind_ = Kind::BOOL;
 
     // Read on every menu frame so a value changed elsewhere (a hotkey, a
@@ -179,10 +180,15 @@ inline void ensureRegistrySingleton() {
 }
 
 /// Registers a checkbox-backed on/off setting.
-inline void
-registerBool(std::string name, std::function<bool()> get, std::function<void(bool)> set) {
+inline void registerBool(
+    std::string name,
+    std::function<bool()> get,
+    std::function<void(bool)> set,
+    std::string description = {}
+) {
     IRComponents::SettingEntry entry;
     entry.name_ = std::move(name);
+    entry.description_ = std::move(description);
     entry.kind_ = IRComponents::SettingEntry::Kind::BOOL;
     entry.get_ = [get = std::move(get)] { return get() ? 1.0f : 0.0f; };
     entry.set_ = [set = std::move(set)](float value) { set(value != 0.0f); };
@@ -197,10 +203,12 @@ inline void registerEnum(
     std::string name,
     std::vector<std::string> labels,
     std::function<int()> get,
-    std::function<void(int)> set
+    std::function<void(int)> set,
+    std::string description = {}
 ) {
     IRComponents::SettingEntry entry;
     entry.name_ = std::move(name);
+    entry.description_ = std::move(description);
     entry.kind_ = IRComponents::SettingEntry::Kind::ENUM;
     entry.enumLabels_ = std::move(labels);
     entry.get_ = [get = std::move(get)] { return static_cast<float>(get()); };
@@ -214,10 +222,12 @@ inline void registerFloat(
     float min,
     float max,
     std::function<float()> get,
-    std::function<void(float)> set
+    std::function<void(float)> set,
+    std::string description = {}
 ) {
     IRComponents::SettingEntry entry;
     entry.name_ = std::move(name);
+    entry.description_ = std::move(description);
     entry.kind_ = IRComponents::SettingEntry::Kind::FLOAT;
     entry.min_ = min;
     entry.max_ = max;
