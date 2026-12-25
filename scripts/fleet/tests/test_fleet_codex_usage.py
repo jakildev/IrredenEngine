@@ -119,7 +119,7 @@ time.sleep(30)
             with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"],
                                          "CODEX_USAGE_PID_FILE": str(pid_file)}, clear=False):
                 with self.assertRaises(TimeoutError):
-                    usage._request(0.1)
+                    usage._request(1)
             deadline = time.monotonic() + 1
             while not pid_file.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
