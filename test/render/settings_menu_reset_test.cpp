@@ -187,6 +187,7 @@ TEST_F(SettingsMenuResetTest, RowBuilderPublishesHelpOnlyForTheDescribedRow) {
     IRSystem::System<IRSystem::HOVER_HELP> hoverHelp;
     hoverHelp.help_ = &IRPrefab::HoverHelp::state();
     for (const auto entity : {described.labelHelpRegion_, described.control_}) {
+        hoverHelp.smallestWidget_ = IREntity::kNullEntity;
         auto &hitbox = IREntity::getComponent<IRComponents::C_HitBox2DGui>(entity);
         hitbox.hovered_ = true;
         hoverHelp.tick(
