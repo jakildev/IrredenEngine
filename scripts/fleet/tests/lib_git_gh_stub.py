@@ -205,6 +205,8 @@ def get(state, route, query):
     parts = route.split("/")
     if route == "":
         return {"default_branch": "master"}
+    if route == "commits/master":
+        return {"sha": object_id("refs/heads/master")}
     if route.startswith("git/ref/heads/"):
         sha = object_id(f"refs/heads/{route[len('git/ref/heads/'):]}")
         return {"object": {"sha": sha}} if sha else not_found()

@@ -1,13 +1,13 @@
 // Four face-tangent depth samples approximate local ambient visibility.
 // Contributions require mutually facing surfaces and decay with separation.
-// A rotated GRID / REBUILD_GRID solid is real voxels, so its tilted-flat
-// surface is a true staircase whose tread and riser meet in a concave
-// corner that is locally indistinguishable from a genuine crease; the
-// tilt-aware resample on the single-canvas path suppresses it.
+// Unmarked single-canvas receivers use the tilt-aware resample to suppress
+// staircase AO. Integer-lattice marked cardinal voxel receivers use exact
+// world occupancy.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 #include "ir_iso_common.glsl"
+#include "ir_cardinal_voxel_receiver.glsl"
 #include "ir_per_axis_lighting.glsl"
 #include "ir_per_axis_cell_dispatch.glsl"
 #if IR_AO_SHAPE_RECEIVER
@@ -40,6 +40,14 @@ layout(rgba8, binding = 1) writeonly uniform image2D canvasAO;
 layout(r32i, binding = 2) readonly uniform iimage2D perAxisDistancesX;
 layout(r32i, binding = 3) readonly uniform iimage2D perAxisDistancesY;
 layout(r32i, binding = 4) readonly uniform iimage2D perAxisDistancesZ;
+layout(rg32ui, binding = 5) readonly uniform uimage2D trixelEntityIds;
+
+const int kLightOcclusionGridSize = 256;
+const int kLightOcclusionGridHalfExtent = 128;
+layout(std430, binding = 28) readonly buffer LightOcclusionGrid {
+    ivec4 occlusionWorldOrigin;
+    uint occlusionBits[];
+};
 
 // Per-axis compacted occupied-cell list + per-axis indirect-args region.
 // On the per-axis path the dispatch runs over the compacted cells and each
@@ -109,13 +117,73 @@ vec3 singleCanvasPixelToWorld3D(ivec2 pixel, int rawDepth, int cardinalIndex) {
 #endif
 }
 
+bool voxelOcclusionCellCovered(ivec3 worldCell) {
+    const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
+    const int halfExtent = kLightOcclusionGridHalfExtent;
+    return !any(lessThan(local, ivec3(-halfExtent))) &&
+           !any(greaterThanEqual(local, ivec3(halfExtent)));
+}
+
+bool voxelOcclusionGetBit(ivec3 worldCell) {
+    if (!voxelOcclusionCellCovered(worldCell)) return false;
+    const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
+    const uvec3 cell = uvec3(local + ivec3(kLightOcclusionGridHalfExtent));
+    const uint flatIndex =
+        (cell.z * uint(kLightOcclusionGridSize) + cell.y) *
+        uint(kLightOcclusionGridSize) + cell.x;
+    const uint bits = occlusionBits[flatIndex >> 5u];
+    return ((bits >> (flatIndex & 31u)) & 1u) != 0u;
+}
+
 int loadPerAxisDistance(int axis, ivec2 pixel) {
     if (axis == 0) return imageLoad(perAxisDistancesX, pixel).x;
     if (axis == 1) return imageLoad(perAxisDistancesY, pixel).x;
     return imageLoad(perAxisDistancesZ, pixel).x;
 }
 
+bool contactGridCoversFace(vec3 receiverOrigin, int receiverFaceId, ivec3 t1, ivec3 t2) {
+    const ivec3 tangents[4] = ivec3[4](t1, -t1, t2, -t2);
+    for (int i = 0; i < 4; ++i) {
+        const int candidateFaceId = perAxisContactFaceId(tangents[i]);
+        const vec3 candidateOrigin =
+            perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangents[i]);
+        const vec3 ownerCell = candidateOrigin - float(candidateFaceId & 1) *
+            faceOutOfPlaneUnitAxis(candidateFaceId >> 1);
+        if (!voxelOcclusionCellCovered(roundHalfUp(ownerCell))) return false;
+    }
+    return true;
+}
+
 float crossAxisContactOcclusion(
+    vec3 receiverOrigin,
+    int receiverFaceId,
+    ivec3 tangent
+) {
+    const int candidateFaceId = perAxisContactFaceId(tangent);
+    const vec3 candidateOrigin =
+        perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
+    const vec3 ownerCell = candidateOrigin - float(candidateFaceId & 1) *
+        faceOutOfPlaneUnitAxis(candidateFaceId >> 1);
+    if (!voxelOcclusionGetBit(roundHalfUp(ownerCell))) return 0.0;
+
+    const vec3 separation = perAxisFaceCenter(candidateOrigin, candidateFaceId) -
+                            perAxisFaceCenter(receiverOrigin, receiverFaceId);
+    const float distanceSquared = dot(separation, separation);
+    if (distanceSquared <= kAOMinDistanceSquared || distanceSquared >= kAORadiusSquared)
+        return 0.0;
+    const float receiverFacing = max(
+        dot(separation, vec3(faceOutwardNormal6I(receiverFaceId))), 0.0
+    );
+    const float occluderFacing = max(
+        dot(-separation, vec3(faceOutwardNormal6I(candidateFaceId))), 0.0
+    );
+    const float facing = receiverFacing * occluderFacing;
+    if (facing <= 0.0) return 0.0;
+    const float rangeWeight = 1.0 - distanceSquared / kAORadiusSquared;
+    return facing / distanceSquared * rangeWeight * rangeWeight;
+}
+
+float crossAxisContactOcclusionFromStore(
     vec3 receiverOrigin,
     int receiverFaceId,
     ivec3 tangent,
@@ -214,6 +282,21 @@ void main() {
     vec3 pos3D = perAxis
         ? perAxisCellToWorld3DSubCell(pixel, encoded, faceId, perAxisStoreFrame)
         : singleCanvasPixelToWorld3D(pixel, rawDepth, cardinalIndex);
+    const bool cardinalFaceCanonicalVoxel = !perAxis && !spatialSingle &&
+        isCardinalVoxelFaceCanonicalSurface(imageLoad(trixelEntityIds, pixel).xy);
+    vec3 contactPos3D = pos3D;
+    if (cardinalFaceCanonicalVoxel) {
+        contactPos3D = vec3(roundHalfUp(
+            cardinalVoxelSurfaceCenter(
+                pixel,
+                encoded,
+                trixelCanvasOffsetZ1,
+                frameCanvasOffset,
+                voxelRenderOptions,
+                cardinalIndex
+            ) + 0.5 * faceOutOfPlaneUnitAxis(faceId >> 1)
+        ));
+    }
 
     // World-frame outward normal + in-plane tangents for the camera-visible
     // face this pixel rendered. The tangent step is rotated through
@@ -252,12 +335,24 @@ void main() {
         deltaT2 = pos3DtoPos2DIso(t2View) * scale;
     }
 
+    const bool gridCoversContact = (perAxis || cardinalFaceCanonicalVoxel) &&
+        contactGridCoversFace(contactPos3D, faceId, t1, t2);
     float occlusion = 0.0;
-    if (perAxis) {
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, t1, size);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t1, size);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, t2, size);
-        occlusion += crossAxisContactOcclusion(pos3D, faceId, -t2, size);
+    if (gridCoversContact) {
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, t1);
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, -t1);
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, t2);
+        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, -t2);
+    } else if (perAxis) {
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t1, size);
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t1, size);
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t2, size);
+        occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t2, size);
+    }
+    if (cardinalFaceCanonicalVoxel && gridCoversContact) {
+        const float ao = 1.0 - occlusion * 0.25;
+        imageStore(canvasAO, pixel, vec4(ao, 0.0, 0.0, 0.0));
+        return;
     }
     for (int dir = 0; dir < 4; ++dir) {
         ivec2 delta;
@@ -307,8 +402,9 @@ void main() {
         // front), whereas a real crease meets a multi-cell perpendicular wall
         // that does not. Single-canvas path only — a per-axis canvas holds a
         // single face, so its stair-step neighbours already fail the
-        // different-face test, and the GRID solids this targets raster
-        // cardinal (perAxisRoute == 0).
+        // different-face test. This remains for unmarked single-canvas
+        // producers; integer-lattice marked attached-world GRID faces take
+        // the canonical occupancy path above.
         if (!perAxis) {
             ivec2 beyondPixel = pixel + 2 * delta;
             if (beyondPixel.x >= 0 && beyondPixel.x < size.x &&

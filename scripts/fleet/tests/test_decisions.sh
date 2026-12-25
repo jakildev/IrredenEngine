@@ -104,6 +104,10 @@ source "$(dirname "$0")/lib_hermetic.sh"
 hermetic_poison_gh_env "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# The digest reads these from the environment before fleet-up.conf, so a
+# caller's exports would choose the runtimes and models the fixtures choose.
+unset FLEET_RUNTIMES FLEET_DISPATCH_ID "${!FLEET_CODEX_MODEL_@}"
+
 # --- fixtures ---------------------------------------------------------------
 
 cat > "$TMP/engine-prs.json" << 'EOF'
@@ -390,6 +394,15 @@ touch -t 202401010000 "$TMP/fleet-home/feedback/role-worker.md"
 touch -t 202401020000 "$TMP/fleet-home/feedback/.last-reviewed"
 touch -t 202401030000 "$TMP/fleet-home/feedback/merger.md"
 
+# `codex` fails closed: only the model-decision block swaps in a working stub,
+# and the last case asserts that no other digest started a CLI.
+write_closed_codex() {
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s/codex-calls"\nexit 99\n' "$TMP" \
+        > "$TMP/bin/codex"
+    chmod +x "$TMP/bin/codex"
+}
+write_closed_codex
+
 run_decisions() {
     PATH="$TMP/bin:$PATH" FLEET_HOME="$TMP/fleet-home" \
         "$FLEET_DECISIONS" "$@" > "$TMP/out.txt" 2> "$TMP/err.txt"
@@ -454,6 +467,56 @@ assert_absent  "$out" "has no completed run" "every gate ran on every approved h
 assert_absent  "$out" "failed on head" \
     "a failed run superseded by a later success on the same head is no hold"
 assert_absent  "$out" "gate coverage unreadable" "a readable coverage answer prints no unreadable hold"
+
+# One outdated Codex class is one counted host decision. The same state is
+# excluded from a game-only digest, and a matching ledger answer hides it.
+cat > "$TMP/bin/codex" << 'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    "debug models")
+        printf '%s\n' '{"models":[{"slug":"gpt-6.3-astra","visibility":"list","priority":1},{"slug":"gpt-6.2-sol","visibility":"list","priority":1},{"slug":"gpt-5.6-sol","visibility":"hide","priority":9},{"slug":"gpt-6.1-terra","visibility":"list","priority":1}]}'
+        ;;
+    "debug models --bundled")
+        printf '%s\n' '{"models":[{"slug":"gpt-6-astra","visibility":"list","priority":1}]}'
+        ;;
+    "--version") printf '%s\n' 'codex-cli 9.9.9' ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$TMP/bin/codex"
+cat > "$TMP/fleet-home/fleet-up.conf" << 'EOF'
+FLEET_RUNTIMES=claude,codex
+FLEET_CODEX_MODEL_FABLE=gpt-6.3-astra
+FLEET_CODEX_MODEL_OPUS=gpt-5.6-sol
+FLEET_CODEX_MODEL_SONNET=gpt-6.1-terra
+EOF
+rm -f "$TMP/fleet-home/state/codex-models.json"
+status=$(run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "digest with a model finding exits 0"
+assert_contains "$out" "11 decision(s) waiting" "model finding increments the headline"
+assert_contains "$out" "## Decisions (6)" "model finding increments the Decisions heading"
+assert_contains "$out" "host codex-model opus:gpt-6.2-sol" "model finding has a stable identity"
+assert_contains "$out" "opus uses gpt-5.6-sol (visibility is hide); best listed model is gpt-6.2-sol" \
+    "model finding names the class, current model, reason and replacement"
+assert_contains "$out" "source FLEET_CODEX_MODEL_OPUS" "model finding names its override source"
+
+printf '[]\n' > "$TMP/empty-game-prs.json"
+printf '[]\n' > "$TMP/empty-game-issues.json"
+status=$(GH_STUB_GAME_PRS="$TMP/empty-game-prs.json" \
+    GH_STUB_GAME_ISSUES="$TMP/empty-game-issues.json" run_decisions --repo=game)
+assert_eq "$status" "0" "game-only digest with model state exits 0"
+assert_absent "$(cat "$TMP/out.txt")" "codex-model" "game-only digest does not repeat host model decisions"
+
+mkdir -p "$TMP/fleet-home/decisions"
+printf '%s\n' '{"outcome":"answered","model":"gpt-6.2-sol","item":{"repo":"host","kind":"codex-model","identity":"opus:gpt-6.2-sol"}}' \
+    > "$TMP/fleet-home/decisions/ledger.jsonl"
+status=$(run_decisions --repo=engine)
+assert_eq "$status" "0" "answered model digest exits 0"
+assert_absent "$(cat "$TMP/out.txt")" "host codex-model" "matching model answer hides the digest row"
+rm -f "$TMP/fleet-home/decisions/ledger.jsonl" "$TMP/fleet-home/state/codex-models.json"
+rm -f "$TMP/fleet-home/fleet-up.conf"
+write_closed_codex
 
 # --- baseline-edits ready-list holds ---------------------------------------
 
@@ -2589,5 +2652,7 @@ filed_count=$(grep -c 'https://example.test/issues/903' "$TMP/out.txt")
 assert_eq "$filed_count" "1" "a filed issue is shown once"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
+
+assert_eq "$(cat "$TMP/codex-calls" 2>/dev/null)" "" "no digest outside the model-decision block started codex"
 
 summarize "fleet-decisions tests"

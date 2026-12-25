@@ -1,6 +1,20 @@
 set(IR_SHAPE_DEBUG_RUNTIME_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_SHAPE_DEBUG_RUNTIME_DIR})
-add_executable(IRShapeDebug main.cpp shape_debug_args.cpp shape_debug_verification.cpp)
+add_executable(IRShapeDebug
+    main.cpp
+    shape_debug_args.cpp
+    shape_debug_capture.cpp
+    shape_debug_verification.cpp
+    gui_test/continuous_zoom_gui_test.cpp
+    gui_test/cull_evict_gui_test.cpp
+    gui_test/hover_pick_fixtures.cpp
+    gui_test/lod_prefab_scenes.cpp
+    gui_test/native_widget_assertions.cpp
+    gui_test/overlay_gui_test.cpp
+    gui_test/rotation_pick_fixtures.cpp
+    gui_test/screen_probe.cpp
+    gui_test/settings_menu_assertions.cpp
+)
 target_link_libraries(IRShapeDebug PUBLIC IrredenEngine)
 
 # Exe-relative runtime layout (data/ shaders/ scripts/ + Windows DLLs) and the

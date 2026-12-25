@@ -22,10 +22,7 @@ void setTransformMode(bool on);
 void selectEditorPart(int index, bool createGizmos = true);
 IRMath::ivec3 nextPartSize();
 void resetEditorView();
-void hideSculptGhost();
 bool cursorOverEditorUi();
-IRMath::vec3 editorPlaneCenter();
-std::vector<IRMath::vec3> editorFocusPoints();
 IRMath::ivec3 voxelSetCellOrigin(
     const IRComponents::C_VoxelSetNew &set, const IRComponents::C_WorldTransform &worldTransform
 );
@@ -39,16 +36,12 @@ std::optional<IRMath::vec3> voxelSetWorldToLocal(
     const IRComponents::C_WorldTransform &worldTransform,
     IRMath::vec3 world
 );
-
-void applyEditRaw(
-    IREntity::EntityId voxelSetEntity,
-    IRComponents::C_VoxelSetNew &set,
-    IRMath::ivec3 localIdx,
-    std::size_t flat,
-    bool place,
-    IRMath::Color placeColor,
-    std::uint8_t boneId,
-    bool paintOnly = false
+bool worldVoxelToLocal(
+    const IRComponents::C_VoxelSetNew &set,
+    const IRComponents::C_WorldTransform &worldTransform,
+    IRMath::ivec3 worldVoxel,
+    IRMath::ivec3 &outLocal,
+    std::size_t &outFlat
 );
 
 // How a binding change reaches the RECIPES sliders. IF_SHOWN writes them only
@@ -56,34 +49,14 @@ void applyEditRaw(
 // and the sliders at it.
 enum class RecipeSliderSync { NONE, IF_SHOWN, REPOINT };
 
-struct RecipeBindingChange {
-    std::string partId_;
-    std::optional<PartRecipeBinding> before_;
-    std::optional<PartRecipeBinding> after_;
-    RecipeSliderSync sliderSync_ = RecipeSliderSync::NONE;
-};
-
-void commitStroke(
-    bool derivedStateAlreadySynced = false,
-    std::optional<RecipeBindingChange> bindingChange = std::nullopt
-);
-
 // The fill-mode status label's current text, "" until the label is built.
 std::string fillModeLabelText();
 
 void markDocumentEdited();
-void requestDocumentAction(DocumentAction action, DocumentLocation target = {});
-void beginDocumentSave(bool saveAs);
 void clearUndoHistory();
 void replayDocumentUndo(bool redo);
 
-void selectWorkspace(std::size_t i);
-void activateSculptButton(std::size_t i);
-void focusEditorWorkarea();
-void finishSculptStroke();
-void cancelSculptStroke();
 bool localToolUnsupported(const char *tool);
-bool applyLoft(IRMath::Color color);
 void seatEditorMirrorAxis(int axis);
 
 bool canEditAnimationFrames();
@@ -105,6 +78,7 @@ void toggleLocalPartEdit();
 void closeLocalPartEdit();
 void finishPartEdits();
 bool cancelPartEdits();
+void updatePartTransformHistory();
 void addEditorVoxelPart();
 void addEditorShapePart();
 void removeSelectedPart();

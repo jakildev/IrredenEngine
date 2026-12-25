@@ -79,6 +79,39 @@ TEST(ModifierComposeQuat, NoModifiersReturnsBase) {
     EXPECT_FLOAT_EQ(result.w, base.w);
 }
 
+TEST(ModifierComposeQuat, SingletonKindsMatchExpectedAndGenericPaths) {
+    struct Case {
+        TransformKind kind;
+        IRMath::vec4 param;
+        IRMath::vec4 expected;
+    };
+    const IRMath::vec4 base = rotZ(0.2f);
+    const std::vector<Case> cases{
+        {TransformKind::ADD, rotZ(0.3f), base},
+        {TransformKind::MULTIPLY, rotZ(0.3f), rotZ(0.5f)},
+        {TransformKind::SET, rotZ(0.4f), rotZ(0.4f)},
+        {TransformKind::OVERRIDE, rotZ(0.6f), rotZ(0.6f)},
+        {TransformKind::CLAMP_MIN, rotZ(0.7f), base},
+        {TransformKind::CLAMP_MAX, rotZ(0.8f), base},
+    };
+
+    for (const auto &testCase : cases) {
+        SCOPED_TRACE(static_cast<int>(testCase.kind));
+        const ModifierQuat target = mkQ(kFieldA, testCase.kind, testCase.param);
+        const ModifierQuat unrelated = mkQ(kFieldB, TransformKind::MULTIPLY, rotZ(1.0f));
+        const IRMath::vec4 singleton = composeForFieldQuat(base, kFieldA, {target});
+        const IRMath::vec4 generic = composeForFieldQuat(base, kFieldA, {target, unrelated});
+        EXPECT_NEAR(singleton.x, testCase.expected.x, kEpsilon);
+        EXPECT_NEAR(singleton.y, testCase.expected.y, kEpsilon);
+        EXPECT_NEAR(singleton.z, testCase.expected.z, kEpsilon);
+        EXPECT_NEAR(singleton.w, testCase.expected.w, kEpsilon);
+        EXPECT_NEAR(generic.x, testCase.expected.x, kEpsilon);
+        EXPECT_NEAR(generic.y, testCase.expected.y, kEpsilon);
+        EXPECT_NEAR(generic.z, testCase.expected.z, kEpsilon);
+        EXPECT_NEAR(generic.w, testCase.expected.w, kEpsilon);
+    }
+}
+
 TEST(ModifierComposeQuat, MultiplyComposesPostRotate) {
     // Base = rotZ(theta_base); mod = rotZ(theta_mod).
     // mod * base should yield rotZ(theta_mod + theta_base).

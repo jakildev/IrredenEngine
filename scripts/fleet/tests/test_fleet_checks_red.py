@@ -291,6 +291,25 @@ class SuiteComparison(unittest.TestCase):
         self.assertEqual(subject.routed_heads([{**FLEET_AUTHORS["the owner"], "body": body}]),
                          [{**subject.ledger_key(evidence), "at": ""}])
 
+    def test_failed_trial_merge_status_is_the_prs_own(self):
+        live = {
+            "headRefOid": H1,
+            "state": "OPEN",
+            "mergeable": "MERGEABLE",
+            "baseRefName": "master",
+            "labels": [{"name": subject.APPROVED}],
+            "statusCheckRollup": [{
+                "__typename": "StatusContext",
+                "context": "trial-merge",
+                "state": "FAILURE",
+                "createdAt": T_FAIL,
+                "targetUrl": "",
+            }],
+        }
+        sig = subject.signature(live, frozenset(), BY_NAME)
+        self.assertEqual(sig["own"][0][0], "trial-merge")
+        self.assertEqual(sig["inherited"], [])
+
     def test_equal_sets_stay_inherited(self):
         self.assertEqual(decide([], inherited=True, comments=[])[0], "comment")
         op, why, _ = decide([subject.AUTHOR_LABEL, subject.LABEL], inherited=True)

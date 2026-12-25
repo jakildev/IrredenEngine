@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
 
@@ -114,7 +115,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonV,
         [&editor]() {
-            finishSculptStroke();
+            finishSculptStroke(editor);
             editor.shapePlacement_.cancel();
             editor.eraseMode_ = !editor.eraseMode_;
             editor.shapesPanel_.setEraseMode(editor.eraseMode_);
@@ -131,7 +132,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonU,
         [&editor]() {
-            finishSculptStroke();
+            finishSculptStroke(editor);
             if (localToolUnsupported("Class painting"))
                 return;
             editor.classPaintMode_ = !editor.classPaintMode_;
@@ -315,12 +316,12 @@ void registerModeCommands(EditorState &editor) {
             if (cancelPartEdits())
                 return;
             if (editor.sculpt_.dragging_) {
-                cancelSculptStroke();
+                cancelSculptStroke(editor);
                 return;
             }
             if (editor.fillTool_.dragging_) {
                 editor.fillTool_.dragging_ = false;
-                hideSculptGhost();
+                hideSculptGhost(editor);
                 IR_LOG_INFO("Fill drag cancelled (Escape).");
                 return;
             }
@@ -343,13 +344,13 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonF,
         [&editor]() {
-            finishSculptStroke();
+            finishSculptStroke(editor);
             if (localToolUnsupported("Loft"))
                 return;
             auto &loft = editor.loftTool_;
             loft.active_ = !loft.active_;
             editor.fillTool_.dragging_ = false;
-            hideSculptGhost();
+            hideSculptGhost(editor);
             IR_LOG_INFO("Loft mode: {}", loft.active_ ? "ON" : "OFF");
         },
         IRInput::kModifierNone,
@@ -368,7 +369,7 @@ void registerModeCommands(EditorState &editor) {
             if (!editor.loftTool_.active_)
                 return;
             const IRMath::Color placeColor = editor.palette_.color(editor.activeSwatchIdx_);
-            if (applyLoft(placeColor))
+            if (applyLoft(editor, placeColor))
                 IR_LOG_INFO("Loft stamped.");
         },
         IRInput::kModifierNone,
@@ -518,7 +519,7 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonN,
         [&editor]() {
-            finishSculptStroke();
+            finishSculptStroke(editor);
             editor.bonePaint_.active_ = !editor.bonePaint_.active_;
             IR_LOG_INFO(
                 "Bone paint mode: {}  (active bone: {})",

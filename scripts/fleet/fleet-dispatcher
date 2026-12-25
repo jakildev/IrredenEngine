@@ -5501,6 +5501,10 @@ main() {
         # dispatch pass below in dry-run.
         DISPATCH_MODE="$(read_dispatch_mode)"
 
+        # Must precede the dispatch pass: a window this reading closes stops
+        # this tick's Codex launches.
+        codex_usage_probe
+
         # Fleet-wide usage gate. Closed → skip the dispatch_role pass
         # entirely; triggers stay in place for next tick. The
         # rearm_periodic_meta_triggers above still runs so the trigger
