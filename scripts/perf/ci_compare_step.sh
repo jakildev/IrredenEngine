@@ -179,9 +179,14 @@ print(head["directory"])
 }
 
 CONFIRMED=0
-if [[ $STATUS -eq 1 ]]; then
+FORCED_LINE=""
+if [[ $STATUS -eq 1 || "${FORCE_CONFIRMATION:-}" == "1" ]]; then
+  STORED_STATUS=$STATUS
   confirm_on_this_runner
   CONFIRMED=1
+  FORCED_LINE="PROOF HEAD, forced confirmation: stored status ${STORED_STATUS}, same-runner status ${STATUS}."
+  echo "perf-gate: ${FORCED_LINE}"
+  if [[ $STORED_STATUS -eq 0 ]]; then STATUS=0; fi
 fi
 
 # Prepend a header so the comment is self-describing
@@ -193,6 +198,8 @@ fi
   echo ""
   cat "$BODY"
   if [[ $CONFIRMED -eq 1 ]]; then
+    echo ""
+    echo "$FORCED_LINE"
     echo ""
     cat "$PAIR_SECTION"
     echo ""
