@@ -21,6 +21,8 @@ struct WorldConfigOverrides {
     std::optional<IRRender::SubdivisionMode> subdivisionMode_;
     std::optional<int> baseSubdivisions_;
     bool suppressLoadingScreen_ = false;
+    /// The run ends itself after a set number of render frames.
+    bool exitAfterFrames_ = false;
 };
 
 // FUTURE: drop the runtime ILuaValue interface and make WorldConfig
