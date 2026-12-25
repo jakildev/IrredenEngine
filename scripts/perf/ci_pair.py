@@ -13,9 +13,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ci_gate import BUILD_COMMAND, MATRIX_COMMAND, TARGET_BINARIES
+from ci_gate import BUILD_COMMAND, MATRIX_COMMAND, TARGET_BINARIES, settle_binaries
 from compare_perf_runs import load_run, pct_delta, render_markdown, unmeasured_cell_ids
 from repeat_profile import directory_digest
+from slow_block_census import frame_series, lower_quartile
+
+SETTLE_CELL = "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1"
 
 
 def checked(command, root, *, capture=False):
@@ -77,6 +80,11 @@ def clear_binaries_and_assets(root):
                 shutil.rmtree(directory)
 
 
+def settle_frame_ms(run_dir):
+    """IRPerfGrid's frame time in the settle scene, as `run_dir` measured it."""
+    return lower_quartile(frame_series((run_dir / f"{SETTLE_CELL}.txt").read_text()))
+
+
 def run_pair(root, base_ref, first_head_dir):
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get(
         "RUNNER_ENVIRONMENT"
@@ -90,6 +98,7 @@ def run_pair(root, base_ref, first_head_dir):
     output = root / "save_files/perf/paired"
     output.mkdir(parents=True, exist_ok=False)
     records = [record_run(root, first_head_dir, head_sha)]
+    frame_ms = settle_frame_ms(first_head_dir)
     run_dirs = []
     try:
         for sha, label in ((base_sha, "pair-base"), (head_sha, "pair-head-return")):
@@ -99,6 +108,7 @@ def run_pair(root, base_ref, first_head_dir):
             # relink. copy_directory retains files deleted by the measured ref.
             clear_binaries_and_assets(root)
             checked(BUILD_COMMAND, root)
+            settle_binaries(root, TARGET_BINARIES, frame_ms)
             checked([*MATRIX_COMMAND, "--label", label], root)
             matches = list((root / "save_files/perf").glob(f"*-{label}"))
             if len(matches) != 1:
