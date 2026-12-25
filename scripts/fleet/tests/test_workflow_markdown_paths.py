@@ -6,9 +6,10 @@ committed lists the way GitHub documents them: patterns are read in order, the
 last one to match a file decides it, and one admitted file starts the workflow.
 https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet
 
-stdlib-only; reads the two workflow files and nothing else.
+stdlib-only; reads the workflow files and committed creation manifests.
 """
 
+import json
 import re
 import sys
 import unittest
@@ -16,13 +17,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "fleet"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 from fleet_test_subjects import paths_list  # noqa: E402
+from lint_creation_manifests import creation_dirs  # noqa: E402
 
 ENGINE = "engine-tests.yml"
+HEADER = "header-checks.yml"
 PERF = "perf-gate.yml"
 EVENTS = ("push", "pull_request")
 NEGATED = "!**/*.md"
+CREATION_MANIFEST_LINT_COMMAND = "python3 " + "/".join(("scripts", "lint_creation_manifests.py"))
+CREATION_MANIFEST_LINT_STEP = (
+    "      - name: Creation manifest lint\n"
+    f"        run: {CREATION_MANIFEST_LINT_COMMAND}\n"
+)
 
 # The tracked markdown a step of each workflow reads, and what reads it.
 READ_MARKDOWN = {
@@ -37,6 +46,17 @@ READ_MARKDOWN = {
         "scripts/perf/README.md",
     },
 }
+
+
+def manifest_docs():
+    """The documentation pages the creation manifest lint validates."""
+    return {
+        path
+        for directory in creation_dirs(ROOT)
+        for path in json.loads((directory / "creation.json").read_text(encoding="utf-8")).get(
+            "docs", []
+        )
+    }
 
 
 def claude_md(directory):
@@ -152,6 +172,20 @@ class CommittedFilters(unittest.TestCase):
             self.assertEqual(lists["push"], lists["pull_request"], name)
 
 
+class HeaderCheckManifestDocs(unittest.TestCase):
+    def test_manifest_docs_start_header_checks_under_both_events(self):
+        docs = manifest_docs()
+        self.assertTrue(docs)
+        lists = event_lists(workflow_text(HEADER))
+        for event, patterns in lists.items():
+            for path in docs:
+                with self.subTest(event=event, path=path):
+                    self.assertTrue(starts(patterns, [path]))
+
+    def test_header_checks_runs_the_creation_manifest_lint(self):
+        self.assertIn(CREATION_MANIFEST_LINT_STEP, workflow_text(HEADER))
+
+
 class Mutations(unittest.TestCase):
     """Each entry the rows depend on, removed or moved in the file's own text."""
 
@@ -181,6 +215,21 @@ class Mutations(unittest.TestCase):
         for name in READ_MARKDOWN:
             lists = event_lists(workflow_text(name).replace(self.entry(NEGATED), "", 1))
             self.assertNotEqual(lists["push"], lists["pull_request"], name)
+
+    def test_header_manifest_doc_admission_removed_fails(self):
+        admitted_by = {
+            path: "docs/**" if path.startswith("docs/") else "creations/**"
+            for path in manifest_docs()
+        }
+        for path, pattern in admitted_by.items():
+            text = workflow_text(HEADER).replace(self.entry(pattern), "")
+            for event, patterns in event_lists(text).items():
+                with self.subTest(event=event, path=path, pattern=pattern):
+                    self.assertFalse(starts(patterns, [path]))
+
+    def test_header_lint_step_removed_is_detected(self):
+        text = workflow_text(HEADER).replace(CREATION_MANIFEST_LINT_STEP, "")
+        self.assertNotIn(CREATION_MANIFEST_LINT_STEP, text)
 
 
 if __name__ == "__main__":
