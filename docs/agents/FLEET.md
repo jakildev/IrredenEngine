@@ -474,7 +474,7 @@ merger`; `--headlines`; `--clear` archives to
 
 `fleet-decisions [--repo engine|game]` read-only reports the merge queue
 (`fleet:approved`, CI holds, smoke-debt notes), human-only label decisions,
-shadowed queued close-outs and their survey-owned blocker/park/epic impacts,
+shadowed queued close-outs and their survey-owned blocker/park/epic impacts (timed asking: [`skills/decision-round.md`](skills/decision-round.md)),
 backlog and unread-feedback cues, and per-repo counts. `fleet-queue-list` keeps
 those close-outs outside Available; `fleet-survey` owns their compound
 merged-delivery-plus-current-decline predicate and reverse impacts. Reports

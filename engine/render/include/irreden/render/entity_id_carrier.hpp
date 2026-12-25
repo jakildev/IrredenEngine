@@ -51,12 +51,15 @@ constexpr std::uint32_t kEntityIdFogBodyFactorMaskInHighWord =
 constexpr std::uint32_t kEntityIdAnalyticSurfaceMaskInHighWord = 1u << 19;
 // Positive provenance of a settled non-detached voxel raster sample.
 constexpr std::uint32_t kEntityIdCardinalVoxelMaskInHighWord = 1u << 18;
+// Cardinal voxel samples whose source cell lies on the integer world lattice.
+constexpr std::uint32_t kEntityIdCardinalVoxelLatticeMaskInHighWord = 1u << 17;
 constexpr std::uint32_t kEntityIdHighWordMask =
     ~(kEntityIdPriorityMaskInHighWord | kEntityIdCutFaceMaskInHighWord |
       kEntityIdFogBodyMaskInHighWord | kEntityIdFogBodyFactorMaskInHighWord |
-      kEntityIdAnalyticSurfaceMaskInHighWord | kEntityIdCardinalVoxelMaskInHighWord);
+      kEntityIdAnalyticSurfaceMaskInHighWord | kEntityIdCardinalVoxelMaskInHighWord |
+      kEntityIdCardinalVoxelLatticeMaskInHighWord);
 static_assert(
-    (kEntityIdCardinalVoxelMaskInHighWord &
+    ((kEntityIdCardinalVoxelMaskInHighWord | kEntityIdCardinalVoxelLatticeMaskInHighWord) &
      (kEntityIdPriorityMaskInHighWord | kEntityIdCutFaceMaskInHighWord |
       kEntityIdFogBodyMaskInHighWord | kEntityIdFogBodyFactorMaskInHighWord |
       kEntityIdAnalyticSurfaceMaskInHighWord)) == 0u,
@@ -86,6 +89,9 @@ inline std::uint32_t decodeCarrierPriority(IRMath::uvec2 packed) {
 }
 inline bool decodeCarrierCardinalVoxel(IRMath::uvec2 packed) {
     return (packed.y & kEntityIdCardinalVoxelMaskInHighWord) != 0u;
+}
+inline bool decodeCarrierCardinalVoxelLattice(IRMath::uvec2 packed) {
+    return (packed.y & kEntityIdCardinalVoxelLatticeMaskInHighWord) != 0u;
 }
 inline bool decodeCarrierFogBody(IRMath::uvec2 packed) {
     return (packed.y & kEntityIdFogBodyMaskInHighWord) != 0u;

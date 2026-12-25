@@ -933,6 +933,7 @@ class DriverGuardTest(unittest.TestCase):
         "box_shadow_controls": [()],
         "capacity_envelope": [("--platform", "p", "--backend", "b", "--hardware", "h",
                                "--power-thermal-state", "s")],
+        "chunk_gate_controls": [("--tree", "TREE")],
         "collider_controls": [
             ("--release",),
             ("--build-dir", "slice", "--rule4-master-build-dir", "master"),

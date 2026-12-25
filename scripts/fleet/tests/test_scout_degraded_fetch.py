@@ -61,6 +61,9 @@ class TestScoutDegradedFetch(unittest.TestCase):
                                return_value=[_SAMPLE_BACKREF])
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch.object(_mod, "fetch_untriaged", return_value=[])
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _write_prev_state(self, tmp_dir, prs=None, tasks=None):
         """Write a minimal previous state.json for fallback tests."""
@@ -78,6 +81,7 @@ class TestScoutDegradedFetch(unittest.TestCase):
                     "tasks": tasks if tasks is not None else _SAMPLE_TASK_QUEUE,
                     "epics": [],
                     "epic_backrefs": [_SAMPLE_BACKREF],
+                    "untriaged": [],
                 }
             },
         }
@@ -235,6 +239,7 @@ _CLEAN_FETCHERS = {
     "fetch_task_queue": _SAMPLE_TASK_QUEUE,
     "fetch_epics": [],
     "fetch_epic_backrefs": [],
+    "fetch_untriaged": [],
 }
 
 
@@ -257,6 +262,7 @@ class _CollectHarness(unittest.TestCase):
             "tasks": _SAMPLE_TASK_QUEUE,
             "epics": [],
             "epic_backrefs": [],
+            "untriaged": [],
         }
         repo.update(fields)
         state = {"generated_at": "2026-09-16T14:00:00Z", "repos": {"engine": repo},
@@ -280,6 +286,29 @@ class _CollectHarness(unittest.TestCase):
                 es.enter_context(patch.object(
                     _mod, "log", lambda msg, *a, **kw: logs.append(str(msg))))
             return collect_state()
+
+
+class TestPlannableSinceCarry(_CollectHarness):
+    """A fresh needs_plan fetch takes each issue's wait stamp from the last
+    snapshot; a failed one keeps the snapshot's records, stamps included."""
+
+    STAMP = "2026-09-16T09:00:00Z"
+
+    def _rows(self, fetched):
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = self._prev_state(tmp, needs_plan=[
+                dict(_SAMPLE_ISSUE, blocked=False, plannable_since=self.STAMP)])
+            state = self._collect(prev, logs=[], fetch_needs_plan=fetched)
+        return {row["number"]: row.get("plannable_since")
+                for row in state["repos"]["engine"]["needs_plan"]}
+
+    def test_fresh_fetch_carries_the_stamp_by_issue_number(self):
+        self.assertEqual(self._rows([dict(_SAMPLE_ISSUE, body=""),
+                                     dict(_SAMPLE_ISSUE, number=9, body="")]),
+                         {8: self.STAMP, 9: None})
+
+    def test_failed_fetch_keeps_the_stamp(self):
+        self.assertEqual(self._rows(None), {8: self.STAMP})
 
 
 class TestTransientEmptyHold(_CollectHarness):
@@ -355,7 +384,8 @@ class TestTransientEmptyHold(_CollectHarness):
         for fetcher, field in (("fetch_needs_plan", "needs_plan"),
                                ("fetch_human_approved", "human_approved"),
                                ("fetch_epics", "epics"),
-                               ("fetch_epic_backrefs", "epic_backrefs")):
+                               ("fetch_epic_backrefs", "epic_backrefs"),
+                               ("fetch_untriaged", "untriaged")):
             with self.subTest(field=field), \
                  tempfile.TemporaryDirectory() as tmp:
                 prev = self._prev_state(tmp, **{field: [_SAMPLE_ISSUE]})
@@ -438,7 +468,8 @@ class TestSnapshotFromBeforeTheScreen(_CollectHarness):
                 "human_approved": "fetch_human_approved",
                 "closed_fleet_queued": "fetch_closed_fleet_queued",
                 "recent_merged_prs": "fetch_recent_merged_prs",
-                "epics": "fetch_epics", "epic_backrefs": "fetch_epic_backrefs"}
+                "epics": "fetch_epics", "epic_backrefs": "fetch_epic_backrefs",
+                "untriaged": "fetch_untriaged"}
 
     def _populated(self, field):
         if field == "tasks":

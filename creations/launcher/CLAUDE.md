@@ -27,7 +27,9 @@ Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
 `settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`, and
 `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
 `--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
-on PATH first, or an `ir-run` that knows `--result-file`.
+on PATH first, or an `ir-run` that knows `--result-file`. `layout_close` then
+`layout_reopen` prove the panel sizes survive a close: run them back to back,
+since every other scripted run clears the store they share.
 
 `--config-preset test/presets/text_scale_1.lua` (or `_2`) pins the text scale,
 which otherwise follows the display; a layout change passes every session at both.
@@ -69,7 +71,10 @@ which otherwise follows the display; a layout change passes every session at bot
 - **Scripted runs reset the settings store.** Any `--auto-screenshot` run
   starts from an empty `save_files/launcher_scripted.irkv`. Interactive settings stay in
   `save_files/launcher.irkv`, so saved favourites never move the rows a session clicks
-  or the captured reference.
+  or the captured reference. `layout_reopen` alone keeps the store it finds.
+- **A close stores the panel layout and nothing else** (`IRLauncher.onClose`).
+  Saving on each drag would turn Revert into a no-op; calling `settings.save`
+  at close would commit edits the Settings panel has not saved.
 - **The update exit code is 86** in both `main_lua.cpp` and `ir-launcher`.
 - **Every creation action re-selects its root first** (`app.confirmRoot`):
   process work follows the active root, while every catalog path stays

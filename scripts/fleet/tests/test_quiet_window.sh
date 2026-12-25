@@ -139,7 +139,8 @@ touch "$HOG_MARKER"
 wait_for_file "$HOG_START"
 REPORT="$TMP_ROOT/guarded.report"
 IR_QUIET_DRAIN=3 IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- \
-    python3 -c "import pathlib,time; pathlib.Path('$TMP_ROOT/guarded.start').write_text(str(time.time())); time.sleep(.2)" \
+    python3 -c "import pathlib,time; pathlib.Path('$TMP_ROOT/guarded.start').write_text(str(time.time()))
+while not pathlib.Path('$TMP_ROOT/guarded.release').exists(): time.sleep(.05)" \
     >"$TMP_ROOT/guarded.out" 2>&1 &
 BENCH_PID=$!
 for _attempt in $(seq 1 40); do
@@ -160,12 +161,14 @@ for _attempt in $(seq 1 40); do
     sleep 0.05
 done
 assert_contains "$OUT" '"parked": 1' "a quiet leased session acknowledges parking"
+wait_for_file "$TMP_ROOT/guarded.start"
 GATE_JSON=$(fleet-gate-status --json)
 case "$GATE_JSON" in
     *'"state": "draining"'*|*'"state": "held"'*) GATE_LIVE=true ;;
     *) GATE_LIVE=false ;;
 esac
 assert_eq "$GATE_LIVE" "true" "fleet-gate-status JSON follows the live evaluator"
+touch "$TMP_ROOT/guarded.release"
 
 wait "$BENCH_PID"
 RC=$?
@@ -399,14 +402,16 @@ HOLDER_PID=""
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease delayed-drain create "$HOLDER_PID"
-RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$$" --owner delayed --linger 0 --maximum .1 --drain .1 \
+# The request is stamped a minute in the past, so its queue time exceeds both
+# bounds while the bounds stay far above the process starts of a loaded host.
+RECORD=$(IR_QUIET_NOW=$(( $(date +%s) - 60 )) \
+    python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
+    --pid "$$" --owner delayed --linger 0 --maximum 30 --drain 30 \
     --settle-cpu .25 --settle-sample .05)
 PARKERS=$(parker_dir delayed-drain)
 mkdir -p "$PARKERS"
 printf '{"pid":%s,"state":"parked","quiet_since":0,"covered_through":9999999999}\n' \
     "$HOLDER_PID" > "$PARKERS/$HOLDER_PID.json"
-sleep .2
 OUT=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD" 2>&1)
 RC=$?
 assert_eq "$RC" "0" "lock-queue time does not consume the drain deadline"

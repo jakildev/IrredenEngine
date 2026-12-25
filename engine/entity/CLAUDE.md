@@ -30,19 +30,19 @@ statement. An unqualified manager member call is eager.
 
 ### Worker staging
 
-Deferred operations append to the caller's per-worker slot. Entity creation
-allocates an id immediately, but a worker-created entity is not placed in an
-archetype until the next flush; do not read or mutate its components before
-then. Worker count is fixed after `World` constructs the entity manager.
-Flushes drain staging slots in deterministic worker-id order.
+Deferred operations append to the caller's per-worker slot, and worker count is
+fixed after `World` constructs the manager. Inside an `IRJob` dispatch, on any
+thread and with no pool too, `createEntity` returns an id at once but places the
+entity at the next flush; do not read or mutate its components before then.
+Every lane drains in the order a serial run would have staged it, so row order
+repeats at any worker count. Ids handed out inside a dispatch do not: never
+order by them. `destroyMarkedEntities()` also drains marks its hooks add.
 
-Worker-callable structural changes must route through staging: worker-side
-`createEntity`, deferred component mutation, and deferred destruction do so.
-Eager graph mutation, batch creation, direct manager destruction,
-`flushStructuralChanges()`, and `destroyMarkedEntities()` are main-thread-only.
-The debug assertions are not release-build synchronization.
-The general system-side rule lives in
-[the ECS rules](../../.claude/rules/cpp-ecs.md#deferred-entity-operations-during-tick).
+Worker-callable structural changes must route through staging: `createEntity`,
+deferred component mutation and deferred destruction do. Eager graph mutation,
+batch creation, direct manager destruction, `flushStructuralChanges()`, and
+`destroyMarkedEntities()` are main-thread-only; the debug assertions are not
+release-build synchronization. The system-side rule is in [the ECS rules](../../.claude/rules/cpp-ecs.md#deferred-entity-operations-during-tick).
 
 ## Parent/child hierarchy
 
@@ -54,7 +54,7 @@ parent: `setParent` replaces it in one archetype move and asserts on a cycle;
 `destroyEntity` never cascades: a destroyed parent's children survive and
 still name it. `destroyTree` destroys the descendants children-first, then the
 root (`IREntity::destroyTree` marks; the manager method is eager). The drain
-destroys tree marks before plain marks, deepest first across every worker.
+destroys tree marks before plain marks, deepest first, ties in mark order.
 `detachChildren` frees the direct children instead. Every distinct parent owns
 archetype nodes for its children, so many small composites fragment the graph.
 

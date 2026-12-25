@@ -23,6 +23,7 @@ from collider_controls import (
     grid,
     kept_run,
     parse_cell,
+    parse_maintenance,
     read_baseline,
     record_build,
     response_rule3_verdicts,
@@ -241,6 +242,7 @@ class GridTest(unittest.TestCase):
                 self.assertIn(f"{cell.base}-w0", {other.name for other in cells})
                 self.assertIn(f"{cell.base}-wauto", {other.name for other in cells})
         self.assertIn("response-n10000-m1000-dynamic-w0", {c.name for c in SUBSETS["table"]})
+        self.assertIn("maintenance", SUBSETS)
 
     def test_the_target_row_finds_the_demo_build(self):
         self.assertEqual(TARGETS["IRCollisionOverlapDemo"], "collision_overlap_demo")
@@ -272,6 +274,27 @@ class LineTest(unittest.TestCase):
 
     def test_a_log_without_the_line_reads_none(self):
         self.assertIsNone(scale_line("ir-run: RESULT=CLEAN exe=IRCollisionOverlapDemo\n"))
+
+    def test_maintenance_lines_require_all_sizes_and_match_slot_capacities(self):
+        log = "\n".join(
+            [
+                "COLLIDER_MAINTENANCE_DESTROY count=400 ms=0.0100 "
+                "compactions=1 records=400 remaining=0",
+                "COLLIDER_MAINTENANCE_DESTROY count=4000 ms=0.1000 "
+                "compactions=1 records=4000 remaining=0",
+                "COLLIDER_MAINTENANCE_DESTROY count=32000 ms=0.7000 "
+                "compactions=1 records=32000 remaining=0",
+                "COLLIDER_MAINTENANCE_CANDIDATES solids=100000 workers=2 slots=3 "
+                "candidate_size=40 aggregate_bytes=7680 capacities=64,64,64",
+            ]
+        )
+        reading = parse_maintenance(log)
+        self.assertEqual(reading["destroy"][32000]["records"], 32000)
+        self.assertEqual(reading["candidates"]["capacities"], [64, 64, 64])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            parse_maintenance(log.replace("count=4000", "count=400"))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            parse_maintenance(log.replace("capacities=64,64,64", "capacities=64,64"))
 
 
 class BuildLineTest(unittest.TestCase):

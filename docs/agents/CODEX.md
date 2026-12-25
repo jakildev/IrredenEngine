@@ -68,6 +68,21 @@ form an independent assessment, then reconcile earlier findings. Evidence
 and tests settle disagreements; model agreement is not an acceptance
 check.
 
+## Model catalog decisions
+
+`fleet-decisions` compares each Codex queue class's resolved model with the
+host CLI catalog at most once a day. A hidden, absent, or outranked model is
+one owner decision in the digest and decision round; a failed catalog read is
+only a cue. The check reads `FLEET_CODEX_MODEL_<CLASS>` overrides and never
+changes an assignment.
+
+The decision-round record answers a `codex-model` item with exactly one of
+`model` (the selected ID) or `keep_until` (an ISO date after today, UTC). The
+session recording a model answer applies it by changing `CODEX_MODELS` and its
+sample configuration and documentation, or by changing the owner's override
+when the finding names that source. A keep answer suppresses the same proposal until
+its date; a different best catalog model creates a new decision.
+
 ## Permissions
 
 Sandbox boundaries and command approvals are separate; a trusted
@@ -111,9 +126,14 @@ every hook visible to the session, so the launcher first inspects the working
 root's `.codex/` directory. Only the generated `rules/fleet.rules` is accepted;
 any other entry disables the hook and bypass and is named on stderr. The fleet
 test suite also refuses tracked `.codex/` configuration. The command hook waits
-synchronously for shell and in-process edit tools. Codex CLI 0.156.1 accepted
-`timeoutSec=1500` but did not enforce either `timeoutSec` or `timeout_sec` in
-host probes; the quiet-window record's own maximum ends the park.
+synchronously for shell and in-process edit tools. The limit is the handler key
+`timeout`, in seconds, default 600; Codex CLI 0.166.0 ignores `timeoutSec`. A
+hook that reaches it is killed and **its call runs**, so the registration states
+`timeout=600` and the hook command passes `--park-seconds 540`. A window still
+open at that bound refuses the call with the `PreToolUse` deny document: the
+model reads that the call was not run, and the same call issued again waits
+again. A held call the model cancels never runs. What a window certifies:
+[`engine/tools/README.md`](../../engine/tools/README.md).
 
 ## Command guards
 

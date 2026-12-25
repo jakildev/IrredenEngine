@@ -8,6 +8,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import cmake_build_type
 
 PRESETS = {
@@ -176,6 +177,7 @@ def configured_trees(paths: list[Path]) -> dict[str, Path]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument(
         "--tree", action="append", type=Path, required=True,
         help="configured build tree, repeatable; named by its CMAKE_BUILD_TYPE",
@@ -221,7 +223,8 @@ def main() -> int:
         verify_reports(reports)
         summarize(output, reports)
 
-    run_rounds(output, selected, common, args.rounds, after_round, environments)
+    run_rounds(output, selected, common, args.rounds, after_round, environments,
+               quiet_guard_options(args.quiet_guard))
     print(output / "summary.md")
     return 0
 

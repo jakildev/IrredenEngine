@@ -97,9 +97,14 @@ TEST(EntityIdCarrier, CardinalVoxelProvenancePreservesEveryOtherCarrier) {
                     (priority << IRRender::kEntityIdPriorityShiftInHighWord);
                 const auto plain = carrierWords(id, flags);
                 EXPECT_FALSE(IRRender::decodeCarrierCardinalVoxel(plain));
-                const auto marked =
-                    carrierWords(id, flags | IRRender::kEntityIdCardinalVoxelMaskInHighWord);
+                EXPECT_FALSE(IRRender::decodeCarrierCardinalVoxelLattice(plain));
+                const auto marked = carrierWords(
+                    id,
+                    flags | IRRender::kEntityIdCardinalVoxelMaskInHighWord |
+                        IRRender::kEntityIdCardinalVoxelLatticeMaskInHighWord
+                );
                 ASSERT_TRUE(IRRender::decodeCarrierCardinalVoxel(marked));
+                ASSERT_TRUE(IRRender::decodeCarrierCardinalVoxelLattice(marked));
                 ASSERT_EQ(IRRender::decodeCarrierEntityId(marked), id);
                 ASSERT_EQ(IRRender::decodeCarrierPriority(marked), priority);
                 ASSERT_TRUE(IRRender::decodeCarrierFogBody(marked));
@@ -108,5 +113,10 @@ TEST(EntityIdCarrier, CardinalVoxelProvenancePreservesEveryOtherCarrier) {
         }
     }
     EXPECT_EQ(IRRender::kEntityIdCardinalVoxelMaskInHighWord, 1u << 18);
+    EXPECT_EQ(IRRender::kEntityIdCardinalVoxelLatticeMaskInHighWord, 1u << 17);
     EXPECT_EQ(IRRender::kEntityIdHighWordMask & IRRender::kEntityIdCardinalVoxelMaskInHighWord, 0u);
+    EXPECT_EQ(
+        IRRender::kEntityIdHighWordMask & IRRender::kEntityIdCardinalVoxelLatticeMaskInHighWord,
+        0u
+    );
 }

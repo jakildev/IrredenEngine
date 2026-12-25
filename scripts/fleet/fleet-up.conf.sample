@@ -359,6 +359,17 @@
 # panes in one tick on a fast link. Default 8.
 # FLEET_DISPATCHER_CLAIM_ATTEMPTS_PER_TICK=8
 #
+# FLEET_PLAN_WAIT_BOUND_SECONDS is how long an approved issue may wait for its
+# plan before planning it goes ahead of claimable work. The worker lane takes
+# work first, so on a busy queue a plannable issue can wait for hours. Past the
+# bound, the longest-waiting one takes the lane's next free pane, whatever its
+# class, one at a time and only while no other planning dispatch runs on this
+# host; a red-master incident still goes first. It is the age at which an issue
+# starts to outrank work, not a deadline. Lower it to plan sooner; the work
+# displaced waits for the following pane. fleet-health warns once the longest
+# wait passes it. 0 turns off both the promotion and the warning. Default 7200.
+# FLEET_PLAN_WAIT_BOUND_SECONDS=7200
+#
 # FLEET_DISPATCHER_RATE429_DELAY is the per-pane cooldown applied after a
 # short-window 429 *failure* (claude exhausted its internal retries). It is
 # deliberately much shorter than FLEET_DISPATCHER_LIMIT_DELAY (the usage /
@@ -441,7 +452,7 @@
 # FLEET_DISPATCH_ROLES — the EXACT set of roles this host's dispatcher
 # serves (space- or comma-separated; known names: merger sonnet-reviewer
 # opus-reviewer worker smoke-worker epic-steward design-answerer
-# feedback-review platform-catchup). It
+# feedback-review triage platform-catchup). It
 # replaces the default list AND the FLEET_SMOKE_WORKER / FLEET_EPIC_STEWARD /
 # FLEET_DESIGN_ANSWERER knobs: naming smoke-worker enables it, omitting
 # merger disables it. This is the only way to switch a lane off — a
@@ -509,6 +520,16 @@
 # FLEET_EPIC_STEWARD=0
 # FLEET_CONCURRENCY_EPIC_STEWARD=1
 # FLEET_EFFORT_EPIC_STEWARD=xhigh   # umbrella triage needs heavier reasoning
+
+# --- Autonomous issue triage -----------------------------------------------
+#
+# Exactly one host sets FLEET_TRIAGE=1. Its scout projects trusted-author
+# engine issues with no fleet:/human: state label, and its dispatcher runs one
+# opus/high triage pass at a time. Other hosts neither serve nor bootstrap the
+# lane, even if their FLEET_DISPATCH_ROLES list names triage.
+
+# FLEET_TRIAGE=0
+# FLEET_CONCURRENCY_TRIAGE=1
 
 # --- Design-answerer (dispatched architect for parked design questions) ----
 #
@@ -586,8 +607,9 @@
 # Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
 # enablement, and grant the fleet's GitHub App "Contents: read & write"
-# first: the lane merges as the App, and a read-only App turns every attempt
-# into a merge-failed event.
+# and "Commit statuses: read & write" first: the lane merges as the App and
+# publishes the trial result; a read-only App turns every attempt into a
+# refusal or merge-failed event.
 # FLEET_AUTOMERGE_CLASSES="rebless ratchet"
 # Repo keys the lane may merge in (engine, game); unset or empty = engine
 # only. The class list above applies to every repo named here, so leave out
@@ -607,6 +629,9 @@
 # veto window; 0 = merge on the first tick). `human:hold` on a PR and
 # ~/.fleet/automerge.off on a host stop the lane regardless.
 # FLEET_AUTOMERGE_HOLD_SECS=0
+# `on` (default) runs the fast fleet tier on the exact head-on-master trial
+# tree before merging. `off` is the owner's fail-open switch for this gate.
+# FLEET_AUTOMERGE_TRIAL="on"
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------
 # These settings are read/exported by fleet-dispatcher. Restart the dispatcher

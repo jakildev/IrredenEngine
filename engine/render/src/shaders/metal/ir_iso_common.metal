@@ -233,10 +233,13 @@ constant uint kEntityIdFogBodyFactorMaskInHighWord = 0xFFu << kEntityIdFogBodyFa
 constant uint kEntityIdAnalyticSurfaceMaskInHighWord = 0x1u << 19u;
 // Positive provenance of a settled non-detached voxel raster sample.
 constant uint kEntityIdCardinalVoxelMaskInHighWord = 0x1u << 18u;
+// Cardinal voxel samples whose source cell lies on the integer world lattice.
+constant uint kEntityIdCardinalVoxelLatticeMaskInHighWord = 0x1u << 17u;
 constant uint kEntityIdHighWordMask =
     ~(kEntityIdPriorityMaskInHighWord | kEntityIdCutFaceMaskInHighWord |
       kEntityIdFogBodyMaskInHighWord | kEntityIdFogBodyFactorMaskInHighWord |
-      kEntityIdAnalyticSurfaceMaskInHighWord | kEntityIdCardinalVoxelMaskInHighWord);
+      kEntityIdAnalyticSurfaceMaskInHighWord | kEntityIdCardinalVoxelMaskInHighWord |
+      kEntityIdCardinalVoxelLatticeMaskInHighWord);
 inline uint decodePriority(uint2 rawId) {
     return (rawId.y >> kEntityIdPriorityShiftInHighWord) & 0x3u;
 }
@@ -259,8 +262,14 @@ inline bool decodeAnalyticSurface(uint2 rawId) {
 inline bool decodeEntityIdCardinalVoxel(uint2 rawId) {
     return (rawId.y & kEntityIdCardinalVoxelMaskInHighWord) != 0u;
 }
+inline bool decodeEntityIdCardinalVoxelLattice(uint2 rawId) {
+    return (rawId.y & kEntityIdCardinalVoxelLatticeMaskInHighWord) != 0u;
+}
 inline bool isCardinalVoxelSurface(uint2 rawId) {
     return decodeEntityIdCardinalVoxel(rawId) && !decodeCutFace(rawId);
+}
+inline bool isCardinalVoxelFaceCanonicalSurface(uint2 rawId) {
+    return isCardinalVoxelSurface(rawId) && decodeEntityIdCardinalVoxelLattice(rawId);
 }
 inline uint2 decodeEntityId(uint2 rawId) {
     return uint2(rawId.x, rawId.y & kEntityIdHighWordMask);
@@ -286,6 +295,9 @@ inline uint2 encodeEntityIdFogBody(uint2 packedId, bool isFogBody, uint factor) 
 }
 inline uint2 encodeEntityIdCardinalVoxel(uint2 packedId) {
     return uint2(packedId.x, packedId.y | kEntityIdCardinalVoxelMaskInHighWord);
+}
+inline uint2 encodeEntityIdCardinalVoxelLattice(uint2 packedId) {
+    return uint2(packedId.x, packedId.y | kEntityIdCardinalVoxelLatticeMaskInHighWord);
 }
 
 // Set the analytic-surface flag on an ALREADY priority-encoded id — GLSL twin.
@@ -557,6 +569,9 @@ inline float3 snapNearIntegerVoxelPosition(float3 voxelPosition) {
     float3 voxelRounded = round(voxelPosition);
     bool3 nearGrid = abs(voxelPosition - voxelRounded) <= float3(0.0001);
     return select(voxelPosition, voxelRounded, nearGrid);
+}
+inline bool isIntegerLatticeVoxelPosition(float3 voxelPosition) {
+    return all(abs(voxelPosition - round(voxelPosition)) <= float3(0.0001));
 }
 
 // Round-half-up: rounds to the nearest integer, ties go UP. Mirrors
