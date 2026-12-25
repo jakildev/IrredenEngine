@@ -1,8 +1,10 @@
 #ifndef IRREDEN_VOXEL_SET_CULL_GATE_H
 #define IRREDEN_VOXEL_SET_CULL_GATE_H
 
-// The visibility predicate the per-set pose writers (UPDATE_VOXEL_SET_CHILDREN
-// and both REBUILD_GRID_VOXELS arms) cull with. It is the only honest skip for
+// The visibility rule the per-set pose writers cull with. REBUILD_GRID_VOXELS
+// calls `isVoxelSetCullVisible`; UPDATE_VOXEL_SET_CHILDREN reuses one stored
+// verdict per pool chunk across a row range and calls
+// `isVoxelSetDestinationVisible` on a rejected set. It is the only honest skip for
 // that work (`cpp-ecs.md`): a set is written when its pool chunks' stored
 // bounds overlap the viewport, so a set leaving the viewport is written out of
 // it, or when its current transform places it inside, so a set whose stored
@@ -60,6 +62,22 @@ inline IRComponents::ChunkWorldBounds destinationBounds(
     return {worldTransform.translation_ - radius, worldTransform.translation_ + radius};
 }
 
+// True when @p worldTransform places @p voxelSet inside the cull @p viewport.
+// The stored bounds of a set last written off-view cannot show its return, so
+// a writer asks this for every set the stored test rejects.
+inline bool isVoxelSetDestinationVisible(
+    const IRComponents::C_VoxelSetNew &voxelSet,
+    const IRComponents::C_VoxelPool &pool,
+    const IRComponents::C_WorldTransform &worldTransform,
+    const IRMath::IsoBounds2D &viewport
+) {
+    if (voxelSet.voxelStartIdx_ >= pool.getPositions().size()) {
+        return true;
+    }
+    const IRComponents::ChunkWorldBounds bounds = destinationBounds(voxelSet, pool, worldTransform);
+    return pool.isWorldBoundsVisible(bounds.worldMin_, bounds.worldMax_, viewport);
+}
+
 // True when the pose writers must write @p voxelSet this tick against the
 // cull @p viewport. The destination test runs only when the stored test
 // rejects, so a visible set pays nothing extra.
@@ -69,18 +87,12 @@ inline bool isVoxelSetCullVisible(
     const IRComponents::C_WorldTransform &worldTransform,
     const IRMath::IsoBounds2D &viewport
 ) {
-    if (pool.isRangeVisible(
-            voxelSet.voxelStartIdx_,
-            static_cast<std::size_t>(voxelSet.allocatedVoxels_),
-            viewport
-        )) {
-        return true;
-    }
-    if (voxelSet.voxelStartIdx_ >= pool.getPositions().size()) {
-        return true;
-    }
-    const IRComponents::ChunkWorldBounds bounds = destinationBounds(voxelSet, pool, worldTransform);
-    return pool.isWorldBoundsVisible(bounds.worldMin_, bounds.worldMax_, viewport);
+    return pool.isRangeVisible(
+               voxelSet.voxelStartIdx_,
+               static_cast<std::size_t>(voxelSet.allocatedVoxels_),
+               viewport
+           ) ||
+           isVoxelSetDestinationVisible(voxelSet, pool, worldTransform, viewport);
 }
 
 } // namespace IRPrefab::Voxel

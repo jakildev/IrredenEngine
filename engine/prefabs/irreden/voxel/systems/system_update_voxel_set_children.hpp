@@ -308,12 +308,12 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
                 hasCachedCullChunk = false;
             }
         }
-        if (storedVisible || voxelSet.voxelStartIdx_ >= arrays.positionCount_) {
-            return true;
-        }
-        const IRComponents::ChunkWorldBounds bounds =
-            IRPrefab::Voxel::destinationBounds(voxelSet, *arrays.pool_, worldTransform);
-        return arrays.pool_->isWorldBoundsVisible(bounds.worldMin_, bounds.worldMax_, viewport_);
+        return storedVisible || IRPrefab::Voxel::isVoxelSetDestinationVisible(
+                                    voxelSet,
+                                    *arrays.pool_,
+                                    worldTransform,
+                                    viewport_
+                                );
     }
 
     void writeRow(

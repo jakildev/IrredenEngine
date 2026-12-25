@@ -1,4 +1,4 @@
-// The pose writers' cull gate (`IRPrefab::Voxel::isVoxelSetCullVisible`),
+// The pose writers' cull gate (`irreden/voxel/set_cull_gate.hpp`),
 // driven frame by frame: one UPDATE_VOXEL_SET_CHILDREN tick (and, for GRID
 // sets, one REBUILD_GRID_VOXELS tick) against a fixed gate viewport, then the
 // render-side `rebuildChunkBounds` at a cardinal pose or under continuous yaw.
@@ -340,6 +340,45 @@ TEST_F(VoxelUpdateCullGateTest, YawUpdateWritesOnlyTheSetsInsideTheViewport) {
     EXPECT_TRUE(isAt(2, m_translations[2]));
     EXPECT_FALSE(isAt(1, m_translations[1]));
     EXPECT_FALSE(isAt(3, m_translations[3]));
+}
+
+// Both sets share one pool chunk, so the range tick reuses the first set's
+// rejected chunk verdict for the second, which only its transform can admit.
+TEST_F(VoxelUpdateCullGateTest, RangeReadmitsAReturningSetInARejectedChunk) {
+    std::vector<IREntity::EntityId> entities{900001, 900002};
+    std::vector<C_VoxelSetNew> sets;
+    std::vector<C_WorldTransform> transforms;
+    for (std::size_t i = 0; i < entities.size(); ++i) {
+        sets.emplace_back(
+            ivec3(1),
+            IRMath::Color{200, 120, 60, 255},
+            EntityAnchor::CORNER,
+            m_canvas
+        );
+        transforms.emplace_back(kOutside, IRMath::vec4(0, 0, 0, 1), vec3(1));
+    }
+    ASSERT_EQ(sets[0].voxelStartIdx_ / kChunk, sets[1].voxelStartIdx_ / kChunk);
+
+    const auto rangeTick = [&] {
+        configureUpdate(true, gateViewport(kCardinal));
+        m_update.tick(IREntity::Archetype{}, entities, sets, transforms);
+        m_update.endTick();
+    };
+    const auto isWrittenAt = [&](std::size_t index, vec3 translation) {
+        const std::size_t slot = sets[index].voxelStartIdx_;
+        return pool().getPositionGlobals()[slot].pos_ ==
+               pool().getPositions()[slot].pos_ + pool().getPositionOffsets()[slot] + translation;
+    };
+    rangeTick();
+    render(kCardinal);
+    ASSERT_TRUE(isWrittenAt(1, kOutside));
+
+    transforms[0].translation_ = kOutsideFar;
+    transforms[1].translation_ = kInside;
+    rangeTick();
+
+    EXPECT_TRUE(isWrittenAt(0, kOutside)) << "the shared chunk's stored verdict must be a reject";
+    EXPECT_TRUE(isWrittenAt(1, kInside));
 }
 
 class VoxelUpdateRangeTest : public ::testing::Test {
