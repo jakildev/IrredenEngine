@@ -1,7 +1,7 @@
 {
   "head": "5d93af97cd1aa625995883d8fe641f8330f2e711",
   "changes": "?? .review-scratch/\n?? docs/perf/sun-overflowed-tile-query/\n",
-  "source_dir": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1",
+  "source_dir": "<worktree>",
   "host": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "host_power": "AC Power",
   "host_cpus": 14,
@@ -50,7 +50,7 @@
     "0",
     "-60",
     "--config-preset",
-    "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/docs/perf/sun-overflowed-tile-query/macos-metal/release/synchronized.lua"
+    "<worktree>/docs/perf/sun-overflowed-tile-query/macos-metal/release/synchronized.lua"
   ],
   "render_environment": {
     "IR_PERAXIS_SURFACE_LIGHTING": null,
