@@ -1,7 +1,7 @@
 # FLEET-RUNTIME.md — per-iteration runtime ceremonies
 
 What every transient fleet role (worker, merger, both reviewers,
-smoke-worker, epic-steward, design-answerer) does at startup and exit; role files point
+smoke-worker, epic-steward, design-answerer, triage) does at startup and exit; role files point
 here. The architect (`role-opus-architect.md`) is interactive and skips
 the loop ceremonies (heartbeat, reservation check, per-iteration
 shutdown) but shares the cache read and the feedback file.
@@ -89,7 +89,7 @@ for the claimless kind too — the comment is the whole record.
 
 **Target unset** — a manual `/role-<role>`, a `dry-run` / `review-only`
 boot, a reserved worktree resuming its own task, or a target-less batch role
-(`epic-steward`, `design-answerer`) on the provider the dispatcher elected — run the
+(`epic-steward`, `design-answerer`, `triage`) on the provider the dispatcher elected — run the
 role's discovery flow, starting with the cache read. The merger is
 target-bound; each launch carries one `merge:<repo>:<N>` item.
 
@@ -309,7 +309,7 @@ nothing.
 | Role | File |
 |---|---|
 | worker | `<your-worktree-basename>.md` (per pane, e.g. `pool-1.md`) |
-| opus-reviewer, sonnet-reviewer, merger, smoke-worker | the role name (e.g. `opus-reviewer.md`) |
+| opus-reviewer, sonnet-reviewer, merger, smoke-worker, triage | the role name (e.g. `opus-reviewer.md`) |
 | opus-architect | `opus-architect.md` |
 
 ---
@@ -327,7 +327,7 @@ any one missing means unconfigured. One table carries the whole contract:
 | Item | What |
 |---|---|
 | Setup 1 — create | a GitHub App (Settings → Developer settings → GitHub Apps), no webhook |
-| Setup 2 — permissions | Metadata read, Contents read & write (the tier-0 auto-merge lane's squash merge and branch delete run as the App; read suffices while `FLEET_AUTOMERGE_CLASSES` is unset), Issues read & write, Pull requests read & write, Actions read, Checks read, Commit statuses read — no LLM role merges, and git pushes stay on SSH |
+| Setup 2 — permissions | Metadata read, Contents read & write (the tier-0 auto-merge lane's squash merge and branch delete run as the App; read suffices while `FLEET_AUTOMERGE_CLASSES` is unset), Issues read & write, Pull requests read & write, Actions read, Checks read, Commit statuses read & write (the lane publishes `trial-merge`) — no LLM role merges, and git pushes stay on SSH |
 | Setup 3 — install | on **both** `jakildev/IrredenEngine` and `jakildev/irreden` (an installation token only sees the repos it is installed on) |
 | Setup 4 — key | generate a private key; store it `chmod 600` outside the repo |
 | Knob `FLEET_GH_APP_ID` | the App's numeric ID, in `~/.fleet/fleet-up.conf` (sample: `scripts/fleet/fleet-up.conf.sample`) |

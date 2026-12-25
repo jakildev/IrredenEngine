@@ -168,6 +168,58 @@ def _failures(result: subprocess.CompletedProcess) -> list[tuple[str, str]]:
     return [(match.group("name"), match.group("kind")) for match in FAIL_RE.finditer(text)]
 
 
+def run_suites(clone, suites, deadline, env, runner, clock) -> tuple[str, list[str], str]:
+    """Run and confirm a full tier or one named suite in a prepared checkout."""
+    if not suites:
+        return "not-applicable", [], ""
+    command = [shutil.which("bash") or "bash", str(RUNNER)]
+    if suites == _manifest_suites(clone / FAST_MANIFEST):
+        command.extend(["--tier", "fast"])
+    elif len(suites) == 1:
+        command.extend(["--only", suites[0]])
+    else:
+        raise MasterReadingError("partial reads run exactly one suite at a time")
+    full = runner(command, clone, deadline, env, clock)
+    failures = _failures(full)
+    if full.returncode == 0:
+        return "green", [], ""
+    failed = sorted({name for name, _kind in failures})
+    if not (
+        full.returncode == 1
+        and failures
+        and all(kind.startswith("exit ") for _name, kind in failures)
+    ):
+        return "unread", failed, "runner did not produce a usable reading"
+    confirmed = []
+    for name in failed:
+        timeout = max(1, min(30, math.ceil(_remaining(deadline, clock))))
+        result = runner(
+            [
+                shutil.which("bash") or "bash",
+                str(RUNNER),
+                "--only",
+                name,
+                "--timeout",
+                str(timeout),
+            ],
+            clone,
+            deadline,
+            env,
+            clock,
+        )
+        rerun = _failures(result)
+        if (
+            result.returncode == 1
+            and len(rerun) == 1
+            and rerun[0][0] == name
+            and rerun[0][1].startswith("exit ")
+        ):
+            confirmed.append(name)
+    if confirmed == failed:
+        return "red", failed, ""
+    return "unread", failed, "runner did not produce a usable reading"
+
+
 def reading_paths(fleet_root: Path, repository: str) -> tuple[Path, Path, Path]:
     root = Path(fleet_root) / "master-reading" / _repo_key(repository)
     return root / "clone", root / "records", root / "commits"
@@ -181,6 +233,35 @@ def read_commit_record(fleet_root: Path, repository: str, commit: str) -> dict |
     except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def read_tree_record(fleet_root: Path, repository: str, tree: str) -> dict | None:
+    _clone, records, _commits = reading_paths(fleet_root, repository)
+    try:
+        payload = json.loads((records / f"{tree}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def record_covers(record: dict | None, suites: list[str]) -> bool:
+    """Whether a usable tree record answers every requested suite."""
+    if not isinstance(record, dict) or record.get("verdict") not in {
+        "green",
+        "red",
+        "not-applicable",
+    }:
+        return False
+    if record.get("verdict") == "not-applicable":
+        return not suites
+    recorded = record.get("suites")
+    return isinstance(recorded, list) and set(suites).issubset(recorded)
+
+
+def write_tree_record(fleet_root: Path, repository: str, record: dict) -> None:
+    """Publish one coverage-aware reading for a tree without a commit alias."""
+    _clone, records, _commits = reading_paths(fleet_root, repository)
+    _write_atomic(records / f"{record['tree']}.json", record)
 
 
 def mark_delivered(fleet_root: Path, repository: str, commit: str, issue: int) -> dict:
@@ -218,8 +299,8 @@ def _publish_record(
     }
     if error:
         record["error"] = error[:500]
-    _clone, records, commits = reading_paths(fleet_root, repository)
-    _write_atomic(records / f"{tree}.json", record)
+    _clone, _records, commits = reading_paths(fleet_root, repository)
+    write_tree_record(fleet_root, repository, record)
     _write_atomic(commits / f"{commit}.json", record)
     return record
 
@@ -338,23 +419,16 @@ def take_reading(
             clock,
             reference_repo,
         )
-        prior_path = records / f"{tree}.json"
-        try:
-            prior = json.loads(prior_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            prior = None
-        if isinstance(prior, dict) and prior.get("verdict") in {
-            "green",
-            "red",
-            "not-applicable",
-        }:
+        manifest = clone / FAST_MANIFEST
+        suites = _manifest_suites(manifest) if manifest.is_file() else []
+        prior = read_tree_record(fleet_root, repository, tree)
+        if record_covers(prior, suites):
             reused = dict(prior, commit=commit)
             if prior.get("commit") != commit:
                 reused["delivered_issue"] = None
             _clone, _records, commits = reading_paths(fleet_root, repository)
             _write_atomic(commits / f"{commit}.json", reused)
             return reused
-        manifest = clone / FAST_MANIFEST
         if not manifest.is_file():
             return _publish_record(
                 fleet_root,
@@ -366,52 +440,9 @@ def take_reading(
                 [],
                 clock() - started,
             )
-        suites = _manifest_suites(manifest)
-        full = runner(
-            [shutil.which("bash") or "bash", str(RUNNER), "--tier", "fast"],
-            clone,
-            deadline,
-            child_env,
-            clock,
+        verdict, failed, error = run_suites(
+            clone, suites, deadline, child_env, runner, clock
         )
-        failures = _failures(full)
-        if full.returncode == 0:
-            verdict, failed = "green", []
-        elif (
-            full.returncode == 1
-            and failures
-            and all(kind.startswith("exit ") for _name, kind in failures)
-        ):
-            failed = sorted({name for name, _kind in failures})
-            confirmed = []
-            for name in failed:
-                timeout = max(1, min(30, math.ceil(_remaining(deadline, clock))))
-                result = runner(
-                    [
-                        shutil.which("bash") or "bash",
-                        str(RUNNER),
-                        "--only",
-                        name,
-                        "--timeout",
-                        str(timeout),
-                    ],
-                    clone,
-                    deadline,
-                    child_env,
-                    clock,
-                )
-                rerun = _failures(result)
-                if (
-                    result.returncode == 1
-                    and len(rerun) == 1
-                    and rerun[0][0] == name
-                    and rerun[0][1].startswith("exit ")
-                ):
-                    confirmed.append(name)
-            verdict = "red" if confirmed == failed else "unread"
-        else:
-            verdict = "unread"
-            failed = sorted({name for name, _kind in failures})
         return _publish_record(
             fleet_root,
             repository,
@@ -421,7 +452,7 @@ def take_reading(
             suites,
             failed,
             clock() - started,
-            "runner did not produce a usable reading" if verdict == "unread" else "",
+            error,
         )
     except (MasterReadingError, OSError, TimeoutError, subprocess.SubprocessError) as exc:
         return _publish_record(
@@ -446,10 +477,12 @@ def update_unread_streak(
     *,
     logger=print,
     threshold: int = UNREAD_THRESHOLD,
+    channel: str = "master-reading",
 ) -> int:
     key = _repo_key(repository)
-    counter = Path(state_dir) / "master-reading-unread" / f"{key}.json"
-    alert = Path(alerts_dir) / f"fleet-automerge-unread-{key}"
+    counter = Path(state_dir) / f"{channel}-unread" / f"{key}.json"
+    alert_tag = "fleet-automerge" if channel == "master-reading" else channel
+    alert = Path(alerts_dir) / f"{alert_tag}-unread-{key}"
     if not unread:
         for path in (counter, alert):
             try:
@@ -468,7 +501,7 @@ def update_unread_streak(
         pass
     if count >= threshold:
         payload = (
-            f"auto-merge master reading unread: {repository}@{commit}\n"
+            f"{channel} unread: {repository}@{commit}\n"
             f"repository={repository}\ncommit={commit}\ncount={count}\n"
             f"updated_at={_utc_now()}\n"
         )
@@ -478,7 +511,7 @@ def update_unread_streak(
             pass
         if count == threshold:
             logger(
-                f"master reading for {repository}@{commit[:9]} is still unread after "
+                f"{channel} for {repository}@{commit[:9]} is still unread after "
                 f"{count} attempts; wrote {alert}"
             )
     return count

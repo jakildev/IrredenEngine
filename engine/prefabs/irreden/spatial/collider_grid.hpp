@@ -13,6 +13,7 @@
 #include <limits>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace IRPrefab::Spatial {
@@ -59,12 +60,17 @@ struct ColliderGridCapacity {
     bool operator==(const ColliderGridCapacity &) const = default;
 };
 
+namespace detail {
+struct ColliderGridMaintenanceProbe;
+}
+
 class ColliderGrid {
   public:
     static constexpr int kFineCellEdge = 4;
     static constexpr int kCoarseCellEdge = 16;
 
     void insertStatic(const ColliderRecord &record) {
+        flushStaticRemovals();
         insert(ColliderHit{record}, false);
     }
 
@@ -84,9 +90,9 @@ class ColliderGrid {
         }
     }
 
-    // Removes every static entry of each listed collider, in one pass over
-    // each partition the removals touch. An entry is reached only through the
-    // box its collider was filed with. Sorted partitions stay sorted.
+    // Logically removes every static entry of each listed collider. Queries
+    // skip pending removals immediately; build compacts each touched partition
+    // once before it is used without the pending-removal lookup.
     void removeStatics(std::span<const ColliderGridRemoval> removals) {
         for (const ColliderGridRemoval &removal : removals) {
             forEachChunk(removal.box_, [&](IRMath::ivec3, IRWorld::Chunk::ChunkKey key) {
@@ -98,26 +104,9 @@ class ColliderGrid {
                 if (partition.removing_.empty()) {
                     m_removingPartitions.push_back(found->second);
                 }
-                partition.removing_.push_back(removal.id_);
+                partition.removing_.insert(removal.id_);
             });
         }
-        for (const std::size_t index : m_removingPartitions) {
-            Partition &partition = m_partitions[index];
-            std::sort(partition.removing_.begin(), partition.removing_.end());
-            const auto removed = [&](IREntity::EntityId id) {
-                return std::binary_search(
-                    partition.removing_.begin(),
-                    partition.removing_.end(),
-                    id
-                );
-            };
-            removeSortedStatics(partition, removed);
-            std::erase_if(partition.staticTail_, [&](const Entry &entry) {
-                return removed(entry.hit_.record_.id_);
-            });
-            partition.removing_.clear();
-        }
-        m_removingPartitions.clear();
     }
 
     // Static entries, sorted and in tails, across every live partition. A
@@ -126,8 +115,25 @@ class ColliderGrid {
         std::size_t count = 0;
         for (const auto &[key, index] : m_chunks) {
             (void)key;
-            count +=
-                m_partitions[index].staticRecords_.size() + m_partitions[index].staticTail_.size();
+            const Partition &partition = m_partitions[index];
+            if (partition.removing_.empty()) {
+                count += partition.staticRecords_.size() + partition.staticTail_.size();
+                continue;
+            }
+            count += static_cast<std::size_t>(std::count_if(
+                partition.staticRecords_.begin(),
+                partition.staticRecords_.end(),
+                [&](const ColliderRecord &record) {
+                    return !partition.removing_.contains(record.id_);
+                }
+            ));
+            count += static_cast<std::size_t>(std::count_if(
+                partition.staticTail_.begin(),
+                partition.staticTail_.end(),
+                [&](const Entry &entry) {
+                    return !partition.removing_.contains(entry.hit_.record_.id_);
+                }
+            ));
         }
         return count;
     }
@@ -145,6 +151,7 @@ class ColliderGrid {
     // Re-sorts at most maxStaticPartitions changed static partitions and
     // counting-sorts every mover partition.
     std::size_t build(std::size_t maxStaticPartitions = std::numeric_limits<std::size_t>::max()) {
+        flushStaticRemovals();
         std::size_t staticBuilt = 0;
         for (const auto &[key, index] : m_chunks) {
             (void)key;
@@ -202,8 +209,16 @@ class ColliderGrid {
                     out
                 );
             }
-            for (const Entry &entry : partition.staticTail_) {
-                appendIfCanonical(entry, queryHit, queryBox, chunkCoord, out);
+            if (partition.removing_.empty()) {
+                for (const Entry &entry : partition.staticTail_) {
+                    appendIfCanonical(entry, queryHit, queryBox, chunkCoord, out);
+                }
+            } else {
+                for (const Entry &entry : partition.staticTail_) {
+                    if (!partition.removing_.contains(entry.hit_.record_.id_)) {
+                        appendIfCanonical(entry, queryHit, queryBox, chunkCoord, out);
+                    }
+                }
             }
         });
     }
@@ -220,6 +235,7 @@ class ColliderGrid {
         }
         const std::size_t index = it->second;
         m_chunks.erase(it);
+        std::erase(m_removingPartitions, index);
         clearPartition(m_partitions[index]);
         m_freePartitions.push_back(index);
     }
@@ -242,6 +258,8 @@ class ColliderGrid {
     }
 
   private:
+    friend struct detail::ColliderGridMaintenanceProbe;
+
     static constexpr std::uint16_t kFineSlotCount = 512;
     static constexpr std::uint16_t kCoarseSlotOffset = kFineSlotCount;
     static constexpr std::uint16_t kChunkSlot = kCoarseSlotOffset + 8;
@@ -260,6 +278,79 @@ class ColliderGrid {
         std::int64_t cellKey_;
     };
 
+    class PendingRemovals {
+      public:
+        bool empty() const {
+            return size_ == 0;
+        }
+
+        void insert(IREntity::EntityId id) {
+            if (slots_.empty() || (size_ + 1u) * 2u > slots_.size()) {
+                rehash(slots_.empty() ? 8u : slots_.size() * 2u);
+            }
+            insertIntoSlots(id);
+        }
+
+        bool contains(IREntity::EntityId id) const {
+            if (slots_.empty()) {
+                return false;
+            }
+            std::size_t slot = hash(id) & (slots_.size() - 1u);
+            while (slots_[slot] != IREntity::kNullEntity) {
+                if (slots_[slot] == id) {
+                    return true;
+                }
+                slot = (slot + 1u) & (slots_.size() - 1u);
+            }
+            return false;
+        }
+
+        void clear() {
+            std::fill(slots_.begin(), slots_.end(), IREntity::kNullEntity);
+            size_ = 0;
+        }
+
+        std::size_t capacity() const {
+            return slots_.capacity();
+        }
+
+      private:
+        std::vector<IREntity::EntityId> slots_;
+        std::size_t size_ = 0;
+
+        static std::size_t hash(IREntity::EntityId id) {
+            id ^= id >> 30u;
+            id *= 0xbf58476d1ce4e5b9u;
+            id ^= id >> 27u;
+            id *= 0x94d049bb133111ebu;
+            id ^= id >> 31u;
+            return static_cast<std::size_t>(id);
+        }
+
+        void insertIntoSlots(IREntity::EntityId id) {
+            std::size_t slot = hash(id) & (slots_.size() - 1u);
+            while (slots_[slot] != IREntity::kNullEntity) {
+                if (slots_[slot] == id) {
+                    return;
+                }
+                slot = (slot + 1u) & (slots_.size() - 1u);
+            }
+            slots_[slot] = id;
+            ++size_;
+        }
+
+        void rehash(std::size_t size) {
+            std::vector<IREntity::EntityId> previous = std::move(slots_);
+            slots_.assign(size, IREntity::kNullEntity);
+            size_ = 0;
+            for (const IREntity::EntityId id : previous) {
+                if (id != IREntity::kNullEntity) {
+                    insertIntoSlots(id);
+                }
+            }
+        }
+    };
+
     // Sorted statics are bare records ordered by slot: slot s holds
     // staticRecords_[staticOffsets_[s] .. staticOffsets_[s + 1]). A static is
     // filed with no displacement, so its record's box is its filed box and
@@ -271,7 +362,7 @@ class ColliderGrid {
         std::vector<Entry> staticTail_;
         std::vector<Entry> moverPending_;
         std::vector<Entry> moverEntries_;
-        std::vector<IREntity::EntityId> removing_;
+        PendingRemovals removing_;
         std::uint32_t moverFlagsAny_ = 0u;
         std::uint32_t moverFlagsAll_ = 0u;
         std::uint8_t staticLevels_ = 0u;
@@ -282,6 +373,29 @@ class ColliderGrid {
     std::vector<Partition> m_partitions;
     std::vector<std::size_t> m_freePartitions;
     std::vector<std::size_t> m_removingPartitions;
+    std::uint64_t m_staticCompactions = 0;
+    std::uint64_t m_staticRecordsExamined = 0;
+
+    void flushStaticRemovals() {
+        for (const std::size_t index : m_removingPartitions) {
+            Partition &partition = m_partitions[index];
+            if (partition.removing_.empty()) {
+                continue;
+            }
+            const auto removed = [&partition](IREntity::EntityId id) {
+                return partition.removing_.contains(id);
+            };
+            ++m_staticCompactions;
+            m_staticRecordsExamined +=
+                partition.staticRecords_.size() + partition.staticTail_.size();
+            removeSortedStatics(partition, removed);
+            std::erase_if(partition.staticTail_, [&](const Entry &entry) {
+                return removed(entry.hit_.record_.id_);
+            });
+            partition.removing_.clear();
+        }
+        m_removingPartitions.clear();
+    }
 
     static ColliderBox filedBox(const ColliderBox &box, IRMath::vec3 displacement) {
         return ColliderBox{
@@ -670,15 +784,30 @@ class ColliderGrid {
         std::vector<ColliderHit> &out
     ) {
         const std::uint32_t end = partition.staticOffsets_[slot + 1u];
-        for (std::uint32_t i = partition.staticOffsets_[slot]; i < end; ++i) {
-            appendStaticIfCanonical(
-                partition.staticRecords_[i],
-                slot,
-                queryHit,
-                queryBox,
-                chunkCoord,
-                out
-            );
+        if (partition.removing_.empty()) {
+            for (std::uint32_t i = partition.staticOffsets_[slot]; i < end; ++i) {
+                appendStaticIfCanonical(
+                    partition.staticRecords_[i],
+                    slot,
+                    queryHit,
+                    queryBox,
+                    chunkCoord,
+                    out
+                );
+            }
+        } else {
+            for (std::uint32_t i = partition.staticOffsets_[slot]; i < end; ++i) {
+                if (!partition.removing_.contains(partition.staticRecords_[i].id_)) {
+                    appendStaticIfCanonical(
+                        partition.staticRecords_[i],
+                        slot,
+                        queryHit,
+                        queryBox,
+                        chunkCoord,
+                        out
+                    );
+                }
+            }
         }
     }
 
@@ -716,6 +845,14 @@ class ColliderGrid {
         partition.moverLevels_ = 0u;
     }
 };
+
+namespace detail {
+struct ColliderGridMaintenanceProbe {
+    static std::pair<std::uint64_t, std::uint64_t> work(const ColliderGrid &grid) {
+        return {grid.m_staticCompactions, grid.m_staticRecordsExamined};
+    }
+};
+} // namespace detail
 
 } // namespace IRPrefab::Spatial
 

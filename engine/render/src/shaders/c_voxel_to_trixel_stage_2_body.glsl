@@ -396,6 +396,9 @@ void main() {
 
     if (isDetachedCanvas <= 0.5 && residualYaw == 0.0) {
         packedEntityId = encodeEntityIdCardinalVoxel(packedEntityId);
+        if (isIntegerLatticeVoxelPosition(voxelPosition.xyz)) {
+            packedEntityId = encodeEntityIdCardinalVoxelLattice(packedEntityId);
+        }
     }
 
     // Depth-only shadow-feeder path. On the cardinal single-canvas world route

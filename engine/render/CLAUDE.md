@@ -158,8 +158,9 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 
 ### Lighting culling invariants
 
-- Light-occlusion-grid construction visits pool chunks intersecting the local-light
-  read domain and never applies `visibleIsoViewport`; this is not a viewport cull.
+- Light-occlusion-grid construction visits pool chunks intersecting the union of the
+  local-light read domain and the camera-anchored AO window; it never applies
+  `visibleIsoViewport`, so this is not a viewport cull.
 - Light seeds include off-screen sources whose radius reaches the visible or
   camera-anchored domain. `light-verify` validates boundary clamping and fade.
 - Local-light dispatch follows the [reachable-seed domain proof](../../docs/design/light-volume-propagation-domain.md), including both ping-pong exteriors.

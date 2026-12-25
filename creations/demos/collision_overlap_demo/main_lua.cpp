@@ -354,6 +354,12 @@ int main(int argc, char **argv) {
     registerLuaBindings();
     IREngine::init(argc, argv, "config.lua");
     const IRArgs::Parser &args = IREngine::args();
+    if (ScaleStress::maintenanceRequested()) {
+        ScaleStress::runMaintenanceProbe();
+        IRWindow::closeWindow();
+        IREngine::gameLoop();
+        return 0;
+    }
     autoWarmupFrames = args.autoScreenshotWarmupFrames();
     g_responseStress = args.getFlag("--response-stress");
     const bool scaleStress = ScaleStress::requested();

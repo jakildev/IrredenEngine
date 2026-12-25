@@ -1,5 +1,6 @@
 #include "session_checks.hpp"
 
+#include "../document/document.hpp"
 #include "../editor_operations.hpp"
 
 #include <irreden/voxel/components/component_joint_name.hpp>
@@ -598,7 +599,7 @@ bool evaluateRegionToolCheck(const void *context, std::string &actual) {
 bool evaluateWorkareaFocusCheck(const void *context, std::string &actual) {
     const auto [editor, check] = boundCheck<WorkareaFocusCheck>(context);
     const auto area = visibleEditorWorkarea();
-    const auto points = editorFocusPoints();
+    const auto points = editorFocusPoints(editor);
     if (!area || points.empty()) {
         actual = "no clear workarea or selected bounds";
         return false;
