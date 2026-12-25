@@ -31,7 +31,10 @@ Stage named(SystemName name) {
 }
 
 TEST(PipelineSuite, DefaultsAreTheSharedStages) {
-    EXPECT_EQ(resolve(kPresentation, {}), (Names{IRSystem::PERF_HUD, IRSystem::HELP_OVERLAY}));
+    EXPECT_EQ(
+        resolve(kPresentation, {}),
+        (Names{IRSystem::PERF_HUD, IRSystem::HELP_OVERLAY, IRSystem::HOVER_HELP})
+    );
     EXPECT_EQ(
         resolve(kPresent, {}),
         (Names{

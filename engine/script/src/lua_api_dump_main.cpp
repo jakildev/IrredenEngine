@@ -131,6 +131,7 @@ void registerEngineBindings(IRScript::LuaScript &script, IRScript::LuaCaptureSho
     script.bindLuaFog();
     script.bindLuaScene();
     script.bindLuaSettings();
+    script.bindLuaHoverHelp();
     script.bindLuaUndo();
     script.bindLuaViewport();
     script.bindLuaCanvasDraw();

@@ -180,6 +180,7 @@ add_executable(IrredenEngineTest
   render/input_latency_test.cpp
   render/offscreen_frame_pacer_test.cpp
   render/gpu_encoder_intervals_test.cpp
+  render/hover_help_test.cpp
   render/gpu_timestamp_poll_test.cpp
   render/gpu_stage_registry_test.cpp
   render/glyph_atlas_test.cpp
@@ -293,6 +294,7 @@ add_executable(IrredenEngineTest
   script/lua_entity_anchor_test.cpp
   script/lua_entity_events_test.cpp
   script/lua_widget_hit_region_test.cpp
+  script/lua_hover_help_test.cpp
   script/lua_widget_values_test.cpp
   script/lua_layout_bindings_test.cpp
   script/lua_widget_image_test.cpp
