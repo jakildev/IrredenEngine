@@ -39,7 +39,14 @@ apart — smooth motion drives `d1` just as hard — which is why the metric key
 curvature. It is measured over the **interior** only (a pixel foreground in
 *every* frame of the sweep), so the moving silhouette boundary and the
 background don't contaminate the signal. Luminance curvature is the same
-property on Metal and OpenGL, so a single gate is a shared cross-backend oracle.
+property on Metal and OpenGL, so one gate per render path is a shared
+cross-backend oracle.
+
+One kind of steady motion does score. When a hard-edged face with its own
+brightness moves across a pixel, that pixel steps once, and a step has curvature
+even though the face never changes. A smooth SDF surface has no such edges; a
+curved voxel shape is made of them, so the two paths have separate
+[gates](#gate).
 
 `scripts/render-jitter-metric.py` implements the metric (pure stdlib, streaming
 3-frame window); its header documents every reported field. The headline number
@@ -54,7 +61,8 @@ bash scripts/dev/shape-rotate-jitter-sweep [build_dir] [shapes] [zoom] [steps]
 #   shapes     space-separated subset     (default: all 8)
 #   zoom       sweep zoom                 (default: 8)
 #   steps      shots over one 360° turn   (default: 360 → 1°/step)
-# Env: SPIN_RATE (deg/s, 30) · MAX_JITTER (gate, 4.0) · RENDER (sdf|voxel|both, sdf)
+# Env: SPIN_RATE (deg/s, 30) · MAX_JITTER (gate for both paths; unset: sdf 4.0, voxel 5.0) · RENDER (sdf|voxel|both, sdf)
+#      LOG_DIR (existing folder for the per-run logs, /tmp)
 ```
 
 It drives `IRShapeDebug --spin-shape <name> --pivot-origin`, which spawns a
@@ -144,8 +152,7 @@ table is still a follow-up), and a renderer change will move the scores.
 
 ### Open work from this table
 
-No tolerance changes (`MAX_JITTER` stays 4.0). The shapes that fail the gate are
-the open work of the objective's jitter row:
+The shapes that fail the SDF gate are the open work of the objective's jitter row:
 
 - **curved_panel, SDF path** — 14.25, 90% of the interior flickering. The
   concentric depth-band crawl (#1920).
@@ -160,19 +167,32 @@ The curved-SDF crawl shows on only two of the SDF shapes (sphere, cylinder, cone
 and torus are at 0.11–0.42 on the same path), so the gate flags the crawl and not
 a shape class.
 
-That the metric isolates crawl from *motion* — the issue's stated crux — is
-proven separately and airtight by the unittest: a synthetic gradient sliding
-1px/frame has a large first difference yet a near-zero second difference, so it
-scores ≈0 jitter.
+That the metric isolates crawl from *smooth* motion — the issue's stated crux — is
+proven separately by the unittest: a synthetic gradient sliding 1px/frame has a
+large first difference yet a near-zero second difference, so it scores ≈0 jitter.
+It does not isolate crawl from hard edges in motion; the voxel [gate](#gate)
+allows for those.
 
 ### Gate
 
-`MAX_JITTER = 4.0` sits between the clean cluster (SDF path 0.11–0.69, voxel path
-0.64–3.79) and the failing SDF scores (7.90, 14.25). It is a starting threshold
-for the fix children, not a final regression bar — once #1920 (depth-band) lands,
-re-run this harness and tighten the gate to whatever headroom the fixed renderer
-leaves. The voxel path's clean scores reach 3.79, so tightening below that needs
-the voxel path to move first.
+Each path has its own default gate on `jitter_score`: **4.0 for SDF rows, 5.0 for
+voxel rows**. Setting `MAX_JITTER` replaces both.
+
+- **SDF, 4.0.** It sits between the clean SDF shapes and the two that crawl
+  (ellipsoid and curved_panel). It is a starting threshold for the fix children:
+  once the depth-band crawl is fixed, re-run this harness and tighten the gate to
+  whatever headroom the fixed renderer leaves.
+- **Voxel, 5.0.** The sphere scores 4.70 without flickering. A ball given one
+  fixed colour per surface point for the whole turn scores 4.78, and halving the
+  yaw step halves the sphere's score to 2.43, which motion does and per-frame
+  flicker does not. The score is the ball's hard-edged faces crossing each pixel,
+  and contact shading raises it by adding contrast between those faces (3.90 with
+  `--no-ao`). A 4.0 gate would fail correct shading; 5.0 still sits well below the
+  crawling SDF ellipsoid (7.88).
+
+The voxel gate has a cost: a new voxel flicker that adds less than about 0.30 to
+the sphere row passes. The measurements behind it are on #6587 (macOS / Metal,
+`2113ac5d8`).
 
 ### Render-path coverage and deferred baselines
 
@@ -181,7 +201,7 @@ artifacts live: the **SDF analytical solver** (default) and the **voxel-pool**
 raster (`--spin-shape-voxel` / `RENDER=voxel|both`), which under camera yaw is the
 per-axis trixel-scatter path (#1883). Both are on the main canvas. The table above
 covers both paths on Metal from the one `RENDER=both` command; the voxel rows are
-gated (the three-run spread above is 0, so the table is stable).
+gated at 5.0 (the three-run spread above is 0, so the table is stable).
 
 The **detached / world-placed entity-canvas** path (SO(3) re-voxelize) is *not*
 covered here: it carries its own round-to-cell sub-cell non-determinism (a few-
@@ -192,7 +212,7 @@ the deterministic single-shape main-canvas paths so the gate stays a hard oracle
 
 ### OpenGL / Linux
 
-The metric is backend-agnostic (luminance curvature), so the same gate applies
+The metric is backend-agnostic (luminance curvature), so the same two gates apply
 to OpenGL. This table is the **Metal** baseline (the authoring host); the
 OpenGL/Linux baseline is captured by running the identical command on a Linux
 host (cross-host smoke or a Linux worker) and is a follow-up — the renderer
@@ -206,8 +226,10 @@ behaviour, not the harness, is what differs between backends.
    - voxel-pool twin: `RENDER=both bash scripts/dev/shape-rotate-jitter-sweep`
 3. Per-frame crops land in
    `build/creations/demos/shape_debug/save_files/screenshots/`; per-shape run
-   logs in `/tmp/jitter-sweep-<shape>-<path>.log`. The script exits non-zero if
-   any shape exceeds the gate.
+   logs in `$LOG_DIR/jitter-sweep-<shape>-<path>.log` (`/tmp` by default). Two
+   sweeps of one shape and path at once need their own `LOG_DIR` and their own
+   copy of the demo folder. The script exits non-zero if any row exceeds its
+   path's gate.
 4. To see *where* a shape crawls, score its crops directly with a heatmap:
    ```bash
    python3 scripts/render-jitter-metric.py <crops...> --roi X,Y,W,H --diff-out heat.png
@@ -216,7 +238,9 @@ behaviour, not the harness, is what differs between backends.
 The metric has a stdlib unittest (`scripts/tests/test_render_jitter_metric.py`)
 that proves the discrimination on synthetic frames — smooth motion scores
 near-zero, a crawling pattern scores an order of magnitude higher — so the
-metric's core claim is guarded without a GL/Metal context.
+metric's core claim is guarded without a GL/Metal context. The sweep's gates have
+their own (`scripts/tests/test_shape_rotate_jitter_sweep.py`), which drives the
+real script on synthetic crops.
 
 ## canvas_stress (mixed DETACHED + GRID): `scripts/dev/canvas-stress-rotate-jitter-sweep`
 
@@ -266,17 +290,17 @@ Camera-yaw sweep 0→0.2618 rad (15°) across 36 shots (~0.42°/step), entities 
 |-------------------------------|--------------|-------------|--------------|-------------|---------|
 | canvas_stress (DETACHED+GRID) | 1.19         | 7.29        | 0.134        | 227 864     | PASS    |
 
-The clean floor (1.19) lands **inside the sibling's passing band** (0.11–3.79 across
-both render paths) — the mixed scene's camera-yaw crawl on master is clean. The capture is **byte-identical run-to-run** (fixed camera poses + frozen
+The clean floor (1.19) lands **inside the sibling's passing band** on both render paths
+([Baseline](#baseline-macos--metal-25601440-originmaster-renderer)) — the mixed scene's camera-yaw crawl on master is clean. The capture is **byte-identical run-to-run** (fixed camera poses + frozen
 entities + the deterministic re-voxelize bake), so 1.19 is a hard number, not a noisy
 mean: the inherent round-to-cell scatter speckle is sub-cell and per-pose deterministic
 here, so it does not lift the gate.
 
 ### Choosing the gate
 
-`MAX_JITTER = 4.0` mirrors the sibling's gate — same metric — and gives a >3× margin above the
-measured 1.19 while staying below where a real crawl regression lands (the sibling's
-failing shapes hit 7.90–14.25 on the identical metric). With
+`MAX_JITTER = 4.0` is this scene's own gate, and the sibling's per-path gates do not
+change it. It gives a >3× margin above the measured 1.19 while staying below where a real
+crawl regression lands (the sibling's crawling SDF shapes hit 7.9 and 14.2 on the identical metric). With
 no live FAIL sample in the mixed scene (the #1942 spatial drift is a different artifact
 class, gated elsewhere), the gate's teeth are demonstrated by tightening it below the
 floor — `MAX_JITTER=1.0 bash scripts/dev/canvas-stress-rotate-jitter-sweep` exits

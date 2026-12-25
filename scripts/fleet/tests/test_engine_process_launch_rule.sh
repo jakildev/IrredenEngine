@@ -257,7 +257,7 @@ run_dev() {  # run_dev <VAR=val>... <script> <args...>; the script's own output 
     tr -d '\r' < "$RUN_LOG"
 }
 
-shape_log="$(run_dev RENDER=both SPIN_RATE=30 shape-rotate-jitter-sweep "$BUILD" box 8 3)"
+shape_log="$(run_dev RENDER=both SPIN_RATE=30 LOG_DIR="$TMPROOT" shape-rotate-jitter-sweep "$BUILD" box 8 3)"
 assert_eq "$shape_log" \
 "--build-dir|$BUILD|IRShapeDebug|--spin-shape|box|--pivot-origin|--spin-yaw|30|--auto-screenshot|3|--zoom|8|
 --build-dir|$BUILD|IRShapeDebug|--spin-shape|box|--spin-shape-voxel|--pivot-origin|--spin-yaw|30|--auto-screenshot|3|--zoom|8|" \
