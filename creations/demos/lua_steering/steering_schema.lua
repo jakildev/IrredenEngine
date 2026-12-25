@@ -2,8 +2,8 @@
 -- into C++ at build time; main.lua runs it again to read the system ids. Tick
 -- bodies cannot read file-scope numbers, so each names its own constants.
 --
--- Start a float sum at 0.0: a local declared as 0 is an int32 and truncates
--- every value added to it.
+-- Start a float sum at 0.0: a local declared as 0 is an int32, and assigning a
+-- float to it stops the build.
 
 IRComponent.register("Agent", {
     goal = 0, -- id of the flow field being followed; the two fields are 0 and 1

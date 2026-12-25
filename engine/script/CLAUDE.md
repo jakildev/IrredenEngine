@@ -93,7 +93,7 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 
 - One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
 - Lua-defined rows, by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
-  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, single-target `local`.
+  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic (no `^`; int32 `%` literal), comparisons, boolean ops, `if`, single-target `local`.
 - `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
 - `arch.entityAt(i)` only feeds `IREntity.deferredSetComponent(e, C, { f = expr }?)` and
   `deferredRemoveComponent(e, C)`; this run declares `C`.
