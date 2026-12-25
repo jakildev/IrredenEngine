@@ -404,7 +404,8 @@ Parallel-agent fleet (tmux + Claude)
                                  salvage/<path-slug>, and keeps a leak that
                                  contains a kept one; exit 0 clean / 1 leaks
                                  / 3 a clone's worktrees unlistable
-  fleet-clean [--days N] [--apply] [--wipe-builds] [--root <clone>]
+  fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
+              [--root <clone>]
                                  report (dry run) or reclaim regenerable disk:
                                  build / build-* / cmake-build-* dirs untouched
                                  N days (default 14) in pools, at the engine
@@ -414,8 +415,19 @@ Parallel-agent fleet (tmux + Claude)
                                  temp-dir worktrees, old *.prof / save_files
                                  output, tmp_pack_* git garbage; never a busy,
                                  dirty or locked worktree or a tracked file.
-                                 --wipe-builds clears every idle pool's and
-                                 leak's builds. Works on a full disk
+                                 Under ~/.fleet: stale build dirs of throwaway
+                                 clones (git-ignored) and retired-worktree
+                                 husks (CMakeCache.txt), old platform-catchup
+                                 run logs. --wipe-builds clears every idle
+                                 pool's and leak's builds. --temp-scratch <dir>
+                                 also reclaims that temp dir's top-level
+                                 entries untouched N days, keeping any that
+                                 holds a worktree, unpushed or dirty git work,
+                                 a socket or a locks/ dir; the dir is never
+                                 guessed (name the fleet shell's /tmp). Scratch
+                                 age counts change time, so a tree copied in
+                                 with old timestamps is new. Works on a full
+                                 disk
   fleet-catchup-state start|record|batch-end|done|show|covered …
                                  the platform-catchup run record: selects or
                                  resumes this host's run, holds its owner's

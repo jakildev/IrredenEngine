@@ -8,9 +8,18 @@
 # under .claude/worktrees/ (clean, holding unsaved work, just created), temp
 # worktrees outside the clone (clean, dirty, HEAD on no ref), worktrees outside
 # the pool layout and outside a temp dir (clean, dirty), root-level build dirs
-# for game worktrees, and git garbage. Ages are set from one clock that
-# FLEET_CLEAN_NOW pins for the subject. The whole fixture sits in a temp dir, so
-# FLEET_CLEAN_TEMP_ROOT narrows "temp" to the bisect dir; T6 unsets it.
+# for game worktrees, and git garbage. Under ~/.fleet sit a throwaway clone, a
+# retired-worktree husk, a bare repository, an unreadable checkout and
+# platform-catchup run logs; T7-T9 add an agents' temp dir for --temp-scratch.
+# Ages are set from one clock that FLEET_CLEAN_NOW pins for the subject. The
+# whole fixture sits in a temp dir, so FLEET_CLEAN_TEMP_ROOT narrows "temp" to
+# the bisect dir; T6 unsets it.
+#
+# The scratch classes read change time beside modification time, and no
+# fixture can set change time back. T7-T9 therefore make their stale entries
+# first and pin the subject's clock 14 days past that moment: what existed
+# then is stale, what is written after is fresh. A fixture that must stay
+# fresh under that clock too carries a modification time 39 days ahead.
 
 set -euo pipefail
 
@@ -43,13 +52,18 @@ NOW=$(date +%s)
 export FLEET_CLEAN_NOW="$NOW"
 export FLEET_CLEAN_TEMP_ROOT="$TMPROOT/bisect"
 
+# age_stamp <days> — the `touch -t` stamp of <days> ago; negative is ahead.
+age_stamp() {
+    local epoch=$((NOW - $1 * 86400))
+    date -u -d "@$epoch" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$epoch" +%Y%m%d%H%M.%S
+}
+
 # set_age <days> <path>... — every file and dir under each path last modified
 # <days> ago.
 set_age() {
-    local days="$1" epoch stamp
+    local stamp
+    stamp=$(age_stamp "$1")
     shift
-    epoch=$((NOW - days * 86400))
-    stamp=$(date -u -d "@$epoch" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$epoch" +%Y%m%d%H%M.%S)
     find "$@" -exec env TZ=UTC touch -t "$stamp" {} +
 }
 
@@ -58,6 +72,13 @@ make_build() {
     mkdir -p "$1/bin"
     printf 'artifact %s\n' "$1" > "$1/bin/app.exe"
     set_age "$2" "$1"
+}
+
+# make_cmake_build <dir> <days> — a build dir a CMake cache marks as one.
+make_cmake_build() {
+    mkdir -p "$1"
+    echo cache > "$1/CMakeCache.txt"
+    make_build "$1" "$2"
 }
 
 ENGINE="$FLEET_ENGINE_ROOT"
@@ -180,6 +201,66 @@ echo junk > "$ENGINE/.git/objects/pack/tmp_pack_old"
 echo junk > "$ENGINE/.git/objects/pack/tmp_pack_live"
 set_age 30 "$ENGINE/.git/objects/pack/tmp_pack_old"
 
+# scratch_clone <dir> — a clone of the engine origin outside the fleet clones.
+scratch_clone() {
+    git clone -q "$TMPROOT/engine-origin.git" "$1" 2>/dev/null
+    git -C "$1" config commit.gpgsign false
+}
+
+# local_commit <repo> — a commit only <repo> holds.
+local_commit() {
+    echo local > "$1/local.txt"
+    git -C "$1" add local.txt
+    git -C "$1" commit -q -m "a commit no other repository holds"
+}
+
+# Scratch under ~/.fleet. A throwaway clone, dirty and one commit ahead, with a
+# build dir in every state; a dir that is named like a build and is a checkout;
+# a worktree of the engine clone in fleet-rebase's scratch.
+FLEET="$HOME/.fleet"
+SCRATCH="$FLEET/irreden-77.AbCdEfGh"
+CONTROL="$SCRATCH/control"
+mkdir -p "$SCRATCH"
+scratch_clone "$CONTROL"
+local_commit "$CONTROL"
+echo wip > "$CONTROL/wip.txt"
+printf '!build-keep/\n' >> "$CONTROL/.gitignore"
+make_build "$CONTROL/build-asan" 30
+make_build "$CONTROL/build" -39
+make_build "$CONTROL/tools/deep/cmake-build-x" 30
+make_build "$CONTROL/build-keep" 30
+set_age 30 "$CONTROL/build-release"
+git init -q "$SCRATCH/build-tools"
+set_age 30 "$SCRATCH/build-tools"
+mkdir -p "$FLEET/rebase-scratch"
+git -C "$ENGINE" worktree add -q --detach "$FLEET/rebase-scratch/rb-1"
+make_build "$FLEET/rebase-scratch/rb-1/build" 30
+
+# The husk a retired worktree leaves: no checkout, ignored leftovers only.
+HUSK="$FLEET/platform-catchup/cleanup/retired-20260101"
+make_cmake_build "$HUSK/win15/build" 30
+make_build "$HUSK/win15/build-notes" 30
+make_cmake_build "$HUSK/win16/build" -39
+echo draft > "$HUSK/win15/.pr-body.md"
+echo heads > "$HUSK/retired.txt"
+
+# Build-named dirs git cannot vouch for: one inside a bare repository, one
+# under a .git link that names no repository.
+git init -q --bare "$FLEET/mirror.git"
+make_cmake_build "$FLEET/mirror.git/refs/heads/build" 30
+mkdir -p "$FLEET/lost"
+echo "gitdir: $TMPROOT/nowhere" > "$FLEET/lost/.git"
+make_cmake_build "$FLEET/lost/build" 30
+
+# Platform-catchup run logs: run dirs and loose files, old and new.
+LOGS="$FLEET/platform-catchup/logs/test-host"
+mkdir -p "$LOGS/run-old" "$LOGS/run-new"
+echo log > "$LOGS/run-old/build.log"
+echo log > "$LOGS/run-new/build.log"
+echo log > "$LOGS/old.log"
+echo log > "$LOGS/new.log"
+set_age 30 "$LOGS/run-old" "$LOGS/old.log"
+
 run_clean() {
     set +e
     out=$(bash "$CLEAN" "$@" 2>&1 | tr -d '\r')
@@ -241,15 +322,22 @@ assert_contains "$out" "lk-dirty  (1 dirty file(s))" "T1 a dirty leak's builds a
 assert_eq "$(printf '%s\n' "$out" | grep -E '^  temp-worktree ' | grep -c 'leaks/' || true)" "0" \
     "T1 a leak outside the temp dir is not a temp worktree"
 assert_line git-garbage ".git/objects" "T1 old git garbage is reclaimable"
+assert_absent "$out" "scratch-build" \
+    "T1 a scratch build whose files say 30 days but which arrived minutes ago is not stale"
+assert_line old-log "test-host/run-old" "T1 an old platform-catchup run dir is reclaimable"
+assert_absent "$out" "run-new" "T1 a new run dir is not listed"
+assert_contains "$out" "test-host  (1 file(s) older than 14d)" "T1 only the old loose log is counted"
 assert_contains "$out" "rerun with --apply" "T1 the dry run says how to apply"
 assert_exists "$POOL/pool-1/build-game" "T1 the dry run deletes nothing (build)"
 assert_exists "$POOL/worker-1" "T1 the dry run deletes nothing (orphan)"
 assert_exists "$TMPROOT/bisect/bwt" "T1 the dry run deletes nothing (temp worktree)"
 assert_exists "$ENGINE/.git/objects/pack/tmp_pack_old" "T1 the dry run deletes nothing (garbage)"
+assert_exists "$LOGS/run-old" "T1 the dry run deletes nothing (run log)"
 
 run_clean --days=60
 assert_absent "$out" "pool-1/build-game" "T1 --days=60 keeps a 30-day-old build"
 assert_line stale-build "build-game-gone" "T1 a gone worktree's build goes at any age"
+assert_absent "$out" "old-log" "T1 --days=60 keeps a 30-day-old run log"
 
 # --- T2: apply -----------------------------------------------------------------
 echo "T2: apply"
@@ -302,6 +390,19 @@ assert_eq "$(printf '%s\n' "$registered" | grep -c '/bisect/bwt$' || true)" "0" 
 assert_contains "$registered" "pool-1" "T2 pool registrations survive"
 assert_gone "$ENGINE/.git/objects/pack/tmp_pack_old" "T2 old git garbage removed"
 assert_exists "$ENGINE/.git/objects/pack/tmp_pack_live" "T2 live git garbage kept"
+assert_exists "$CONTROL/build-asan/bin/app.exe" "T2 a scratch build that arrived minutes ago is untouched"
+assert_exists "$HUSK/win15/build/CMakeCache.txt" "T2 a husk build that arrived minutes ago is untouched"
+assert_gone "$LOGS/run-old" "T2 the old run dir removed"
+assert_exists "$LOGS/run-new/build.log" "T2 the new run dir kept"
+assert_gone "$LOGS/old.log" "T2 the old loose log removed"
+assert_exists "$LOGS/new.log" "T2 the new loose log kept"
+run_line=$(printf '%s\n' "$out" | grep -n -F "removed: $LOGS/run-old" | cut -d: -f1 | head -n 1 || true)
+loose_line=$(printf '%s\n' "$out" | grep -n -F "removed: $LOGS (1 file(s))" | cut -d: -f1 | head -n 1 || true)
+if [[ -n "$run_line" && -n "$loose_line" ]] && (( run_line < loose_line )); then
+    ok "T2 a run dir is deleted before the loose log list"
+else
+    bad "T2 a run dir is deleted before the loose log list"
+fi
 
 run_clean
 assert_absent "$out" "stale-build" "T2 a second dry run finds no stale builds"
@@ -420,18 +521,259 @@ assert_line temp-worktree "leaks/lk-idle" "T6 a clean worktree under a default t
 assert_eq "$(printf '%s\n' "$out" | grep -cE '^  leak ' || true)" "0" \
     "T6 nothing under a default temp dir is reported as a leak"
 
+# --- T7: scratch-build and --temp-scratch, dry run -----------------------------
+# An agents' temp dir whose top-level entries cover every verdict.
+echo "T7: scratch dry run"
+TS="$TMPROOT/agents/tmp"
+mkdir -p "$TS/p100/sub" "$TS/.hidden-old" "$TS/fleet-pool-1" "$TS/fleet-pool-2" \
+    "$TS/irreden-test/locks" "$TS/pipes" "$TS/wt-holder" "$TS/lost-wt" "$TS/p200/work" \
+    "$TS/fresh" "$TS/mixed/deep"
+echo x > "$TS/p100/sub/f"
+echo x > "$TS/tmp.aaaaaa"
+echo x > "$TS/.hidden-old/f"
+echo x > "$TS/irreden-test/locks/gpu"
+echo old > "$TS/mixed/old"
+mkfifo "$TS/pipes/fifo"
+make_cmake_build "$TS/fresh/build" 30
+scratch_clone "$TS/clone-clean"
+make_build "$TS/clone-clean/build" 30
+git init -q "$TS/clone-clean/build/_deps/dep-src"
+echo patched > "$TS/clone-clean/build/_deps/dep-src/patched.c"
+scratch_clone "$TS/clone-dirty"
+echo wip > "$TS/clone-dirty/wip.txt"
+make_build "$TS/clone-dirty/build" 30
+scratch_clone "$TS/p200/work/clone-ahead"
+local_commit "$TS/p200/work/clone-ahead"
+git init -q "$TS/p300/build/repo"
+git -C "$TS/p300/build/repo" config commit.gpgsign false
+local_commit "$TS/p300/build/repo"
+git init -q --bare "$TS/bare-holder/origin.git"
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-holder/wt-reg"
+git -C "$ENGINE" worktree add -q --detach "$TS/lost-wt/wt-lost"
+rm -rf "$ENGINE/.git/worktrees/wt-lost"
+set_age 30 "$TS/p100"
+# A symlink entry, where the host makes real ones (MSYS copies the target).
+mkdir -p "$TMPROOT/link-target"
+echo keep > "$TMPROOT/link-target/f"
+have_link=0
+if ln -s "$TMPROOT/link-target" "$TS/link" 2>/dev/null && [[ -L "$TS/link" ]]; then
+    have_link=1
+else
+    rm -rf "$TS/link"
+fi
+
+# Under the wall clock every entry arrived minutes ago, the ones whose files
+# say 30 days included.
+run_clean --temp-scratch "$TS"
+assert_eq "$rc" "0" "T7 dry run exits 0"
+assert_contains "$out" "temp scratch in $TS" "T7 the header names the temp dir"
+assert_absent "$out" "temp-scratch" "T7 an entry whose files say 30 days but which arrived minutes ago is not stale"
+assert_absent "$out" "scratch-build" "T7 nor is a build dir inside one"
+
+sleep 2
+EDGE=$(( $(date +%s) + 14 * 86400 ))
+run_edge() { FLEET_CLEAN_NOW="$EDGE" run_clean "$@"; }
+echo new > "$TS/fresh/f"
+echo new > "$TS/mixed/deep/new"
+
+run_edge
+assert_absent "$out" "temp-scratch" "T7 without --temp-scratch no temp dir entry is reclaimable"
+assert_absent "$out" "tmp/p100" "T7 without --temp-scratch no temp dir entry is listed"
+assert_line scratch-build "control/build-asan" "T7 a throwaway clone's stale ignored build is reclaimable"
+assert_line scratch-build "tools/deep/cmake-build-x" "T7 a stale ignored build deep in a throwaway clone is reclaimable"
+assert_absent "$out" "control/build  (" "T7 a throwaway clone's fresh build is not listed"
+assert_contains "$out" "control/build-keep  (not git-ignored)" "T7 a scratch build git does not ignore is kept"
+assert_contains "$out" "control/build-release  (git tracks files in it)" "T7 a scratch build holding a tracked file is kept"
+assert_contains "$out" "build-tools  (a checkout of its own)" "T7 a build-named dir that is a checkout is kept"
+assert_absent "$out" "rb-1" "T7 a fleet clone's worktree under ~/.fleet is left to the worktree rules"
+assert_line scratch-build "win15/build" "T7 a husk's stale CMake build is reclaimable"
+assert_contains "$out" "win15/build-notes  (in no checkout and holds no CMakeCache.txt)" \
+    "T7 a build-named husk dir with no CMake cache is kept"
+assert_absent "$out" "win16" "T7 a husk's fresh build is not listed"
+assert_contains "$out" "refs/heads/build  (inside the bare repository" "T7 a build-named dir inside a bare repository is kept"
+assert_contains "$out" "lost/build  (git cannot read its checkout" "T7 a build under an unreadable checkout is kept"
+
+run_edge --temp-scratch "$TS"
+assert_eq "$rc" "0" "T7 dry run with a temp dir exits 0"
+assert_line temp-scratch "tmp/p100" "T7 a stale plain dir is reclaimable"
+assert_line temp-scratch "tmp/tmp.aaaaaa" "T7 a stale file is reclaimable"
+assert_line temp-scratch "tmp/.hidden-old" "T7 a stale dot-entry is reclaimable"
+assert_line temp-scratch "tmp/clone-clean" \
+    "T7 a clean clone with every commit on a remote is reclaimable, a dirty checkout in its build aside"
+assert_line temp-scratch "tmp/fleet-pool-1" "T7 an idle pane's stale scratch dir is reclaimable"
+assert_absent "$out" "tmp/fresh  (" "T7 an entry written after the others is not listed"
+assert_absent "$out" "tmp/mixed" "T7 an entry with one new file deep inside is not listed"
+assert_contains "$out" "tmp/clone-dirty  (checkout $TS/clone-dirty: 1 dirty file(s))" "T7 a dirty clone is kept"
+assert_contains "$out" "tmp/p200  (checkout $TS/p200/work/clone-ahead: 1 commit(s) on no remote-tracking ref)" \
+    "T7 an entry holding a clone with an unpushed commit is kept"
+assert_contains "$out" "tmp/p300  (checkout $TS/p300/build/repo: 1 commit(s) on no remote-tracking ref)" \
+    "T7 a checkout in a build-named dir that is not build output still counts"
+assert_contains "$out" "wt-reg lives in it)" "T7 an entry a registered worktree lives in is kept"
+assert_contains "$out" "wt-lost is a linked checkout)" "T7 an entry holding an unregistered linked checkout is kept"
+assert_contains "$out" "origin.git is a bare repository)" "T7 an entry holding a bare repository is kept"
+assert_contains "$out" "tmp/pipes  (holds a socket, pipe or device" "T7 an entry holding a pipe is kept"
+assert_contains "$out" "tmp/irreden-test  (holds a lock root (locks/))" "T7 an entry holding a locks dir is kept"
+assert_contains "$out" "tmp/fleet-pool-2  (busy: reserved)" "T7 a busy pane's scratch dir is kept"
+assert_line scratch-build "clone-dirty/build" "T7 a kept entry gives up its stale ignored build"
+assert_line scratch-build "fresh/build" "T7 a fresh entry gives up its stale CMake build"
+assert_contains "$out" "p300/build  (in no checkout and holds no CMakeCache.txt)" \
+    "T7 a kept entry's build-named dir with no CMake cache is kept"
+assert_eq "$(printf '%s\n' "$out" | grep -c 'clone-clean/build' || true)" "0" \
+    "T7 a build inside an entry that goes whole is not listed twice"
+if (( have_link )); then
+    assert_line temp-scratch "tmp/link" "T7 a stale symlink entry is reclaimable"
+fi
+assert_exists "$TS/p100/sub/f" "T7 the dry run deletes nothing (temp entry)"
+assert_exists "$CONTROL/build-asan" "T7 the dry run deletes nothing (scratch build)"
+
+run_edge --days=60 --temp-scratch="$TS"
+assert_absent "$out" "temp-scratch" "T7 --days=60 keeps every entry (and --temp-scratch= is accepted)"
+assert_absent "$out" "scratch-build" "T7 --days=60 keeps every scratch build"
+
+mkdir -p "$TMPROOT/second/Temp/p500"
+set_age 30 "$TMPROOT/second/Temp/p500"
+run_edge --temp-scratch="$TS" --temp-scratch "$TMPROOT/second/Temp"
+assert_absent "$out" "Temp/p500" "T7 an entry made after the pinned moment is fresh, whatever its files say"
+FLEET_CLEAN_NOW=$((EDGE + 86400)) run_clean --temp-scratch="$TS" --temp-scratch "$TMPROOT/second/Temp"
+assert_line temp-scratch "tmp/p100" "T7 the first of two temp dirs is swept"
+assert_line temp-scratch "Temp/p500" "T7 the second of two temp dirs is swept"
+
+mkdir -p "$TMPROOT/broken/.git"
+FLEET_GAME_ROOT="$TMPROOT/broken" run_edge --temp-scratch "$TS"
+assert_eq "$rc" "1" "T7 an unlistable clone fails the run"
+assert_contains "$out" "tmp  (a clone's worktrees could not be listed" \
+    "T7 no temp entry is judged while a clone's worktrees are unknown"
+assert_absent "$out" "temp-scratch" "T7 nothing in the temp dir is reclaimable then"
+
+# --- T8: scratch-build and --temp-scratch, apply -------------------------------
+echo "T8: scratch apply"
+run_edge --apply --temp-scratch "$TS"
+assert_eq "$rc" "0" "T8 apply exits 0"
+assert_gone "$CONTROL/build-asan" "T8 the throwaway clone's stale build removed"
+assert_gone "$CONTROL/tools/deep/cmake-build-x" "T8 the deep stale build removed"
+assert_exists "$CONTROL/build/bin/app.exe" "T8 the throwaway clone's fresh build kept"
+assert_exists "$CONTROL/build-keep/bin/app.exe" "T8 the un-ignored scratch build kept"
+assert_exists "$CONTROL/build-release/keep.txt" "T8 the scratch clone's tracked file kept"
+assert_exists "$CONTROL/wip.txt" "T8 the throwaway clone's dirty file kept"
+assert_eq "$(git -C "$CONTROL" log -1 --format=%s)" "a commit no other repository holds" \
+    "T8 the throwaway clone's own commit kept"
+assert_exists "$SCRATCH/build-tools/.git" "T8 the build-named checkout kept"
+assert_exists "$FLEET/rebase-scratch/rb-1/build/bin/app.exe" "T8 the rebase-scratch worktree's build untouched"
+assert_gone "$HUSK/win15/build" "T8 the husk's stale CMake build removed"
+assert_exists "$HUSK/win15/build-notes/bin/app.exe" "T8 the husk dir with no CMake cache kept"
+assert_exists "$HUSK/win15/.pr-body.md" "T8 the husk's draft kept"
+assert_exists "$HUSK/retired.txt" "T8 the husk manifest kept"
+assert_exists "$HUSK/win16/build/CMakeCache.txt" "T8 the husk's fresh build kept"
+assert_exists "$FLEET/mirror.git/refs/heads/build/CMakeCache.txt" "T8 the bare repository untouched"
+assert_exists "$FLEET/lost/build/CMakeCache.txt" "T8 the unreadable checkout's build untouched"
+assert_gone "$TS/p100" "T8 the stale plain dir removed"
+assert_gone "$TS/tmp.aaaaaa" "T8 the stale file removed"
+assert_gone "$TS/.hidden-old" "T8 the stale dot-entry removed"
+assert_gone "$TS/clone-clean" "T8 the clean pushed clone removed"
+assert_gone "$TS/fleet-pool-1" "T8 the idle pane's scratch dir removed"
+assert_gone "$TS/clone-dirty/build" "T8 the kept clone's stale build removed"
+assert_gone "$TS/fresh/build" "T8 the fresh entry's stale build removed"
+assert_exists "$TS/fresh/f" "T8 the fresh entry kept"
+assert_exists "$TS/mixed/old" "T8 the entry with one new file kept whole"
+assert_exists "$TS/clone-dirty/wip.txt" "T8 the dirty clone kept"
+assert_exists "$TS/p200/work/clone-ahead/local.txt" "T8 the clone with an unpushed commit kept"
+assert_exists "$TS/p300/build/repo/local.txt" "T8 the checkout in an unproven build dir kept"
+assert_exists "$TS/wt-holder/wt-reg/readme.txt" "T8 the registered worktree kept"
+assert_exists "$TS/lost-wt/wt-lost/readme.txt" "T8 the unregistered linked checkout kept"
+assert_exists "$TS/bare-holder/origin.git/HEAD" "T8 the bare repository kept"
+assert_exists "$TS/pipes/fifo" "T8 the pipe kept"
+assert_exists "$TS/irreden-test/locks/gpu" "T8 the lock root kept"
+assert_exists "$TS/fleet-pool-2" "T8 the busy pane's scratch dir kept"
+assert_contains "$(git -C "$ENGINE" worktree list --porcelain | tr -d '\r')" "wt-reg" \
+    "T8 the worktree in the temp dir is still registered"
+if (( have_link )); then
+    assert_gone "$TS/link" "T8 the stale symlink removed"
+    assert_exists "$TMPROOT/link-target/f" "T8 the symlink's target untouched"
+fi
+
+# --- T9: scratch state that changes between discovery and deletion -------------
+# As T5: every target is reclaimable at discovery, and the hook changes each
+# one before the first re-check. Two of the changes leave modification times
+# alone and move only change time. The *-ok entries are the untouched controls.
+echo "T9: apply-time re-check of scratch"
+make_build "$CONTROL/build-race-ign" 30
+make_cmake_build "$HUSK/race-cache/build" 30
+make_cmake_build "$HUSK/race-retime/build" 30
+make_cmake_build "$HUSK/race-ok/build" 30
+mkdir -p "$LOGS/run-race" "$LOGS/run-race-ok"
+echo log > "$LOGS/run-race/build.log"
+echo log > "$LOGS/run-race-ok/build.log"
+echo log > "$LOGS/race-a.log"
+echo log > "$LOGS/race-b.log"
+scratch_clone "$TS/race-clone"
+mkdir -p "$TS/race-retime" "$TS/race-wt" "$TS/race-ok" "$TS/fleet-race-pane"
+echo x > "$TS/race-retime/f"
+sleep 2
+EDGE=$(( $(date +%s) + 14 * 86400 ))
+
+HOOK9="$TMPROOT/apply-hook-9.sh"
+cat > "$HOOK9" <<EOF
+[[ -e "$TMPROOT/hook9-fired" ]] && exit 0
+touch "$TMPROOT/hook9-fired"
+printf '!build-race-ign/\n' >> "$CONTROL/.gitignore"
+rm -f "$HUSK/race-cache/build/CMakeCache.txt"
+TZ=UTC touch -t "$(age_stamp 30)" "$HUSK/race-retime/build/bin/app.exe"
+echo fresh > "$LOGS/run-race/late.log"
+touch "$LOGS/race-a.log"
+echo wip > "$TS/race-clone/wip.txt"
+TZ=UTC touch -t "$(age_stamp 30)" "$TS/race-retime/f"
+git -C "$ENGINE" worktree add -q --detach "$TS/race-wt/wt-late"
+echo '{"task_id": "99"}' > "$HOME/.fleet/reservations/race-pane.json"
+EOF
+FLEET_CLEAN_APPLY_HOOK="$HOOK9" run_edge --apply --temp-scratch "$TS"
+assert_exists "$TMPROOT/hook9-fired" "T9 the apply hook ran"
+assert_skipped "control/build-race-ign" "not git-ignored" "T9 a scratch build git stopped ignoring is skipped"
+assert_skipped "race-cache/build" "in no checkout and holds no CMakeCache.txt" \
+    "T9 a husk build that lost its CMake cache is skipped"
+assert_skipped "race-retime/build" "written since discovery" \
+    "T9 a husk build whose change time alone moved is skipped"
+assert_skipped "test-host/run-race" "written since discovery" "T9 a run dir written after discovery is skipped"
+assert_skipped "tmp/race-clone" "1 dirty file(s)" "T9 a temp clone that went dirty is skipped"
+assert_skipped "tmp/race-retime" "written since discovery" "T9 a temp entry whose change time alone moved is skipped"
+assert_skipped "tmp/race-wt" "wt-late is a linked checkout" "T9 a temp entry that gained a worktree is skipped"
+assert_skipped "tmp/fleet-race-pane" "busy: reserved" "T9 a pane's scratch dir is skipped once the pane is busy"
+assert_exists "$CONTROL/build-race-ign/bin/app.exe" "T9 the un-ignored scratch build untouched"
+assert_exists "$HUSK/race-cache/build/bin/app.exe" "T9 the husk build with no cache untouched"
+assert_exists "$HUSK/race-retime/build/bin/app.exe" "T9 the retimed husk build untouched"
+assert_exists "$LOGS/run-race/late.log" "T9 the rewritten run dir untouched"
+assert_exists "$LOGS/race-a.log" "T9 a loose log rewritten after discovery is kept"
+assert_gone "$LOGS/race-b.log" "T9 the untouched loose log beside it is removed"
+assert_exists "$TS/race-clone/wip.txt" "T9 the dirty temp clone untouched"
+assert_exists "$TS/race-retime/f" "T9 the retimed temp entry untouched"
+assert_exists "$TS/race-wt/wt-late/readme.txt" "T9 the late worktree untouched"
+assert_exists "$TS/fleet-race-pane" "T9 the busy pane's scratch dir untouched"
+assert_gone "$HUSK/race-ok/build" "T9 the untouched husk build is removed"
+assert_gone "$LOGS/run-race-ok" "T9 the untouched run dir is removed"
+assert_gone "$TS/race-ok" "T9 the untouched temp entry is removed"
+assert_eq "$rc" "0" "T9 skips are not failures"
+
 # --- T4: arguments -------------------------------------------------------------
 echo "T4: arguments"
-for args in "--days" "--days=" "--days abc" "--root" "--root=" "--bogus" "--root $TMPROOT/nowhere"; do
+mkdir -p "$ENGINE/tmp"
+for args in "--days" "--days=" "--days abc" "--root" "--root=" "--bogus" "--root $TMPROOT/nowhere" \
+    "--temp-scratch" "--temp-scratch=" "--temp-scratch $TMPROOT/nowhere" "--temp-scratch $HOME" \
+    "--temp-scratch $ENGINE/tmp"; do
     # shellcheck disable=SC2086
     run_clean $args
     assert_eq "$rc" "2" "T4 '$args' is a usage error"
 done
 FLEET_CLEAN_NOW=soon run_clean
 assert_eq "$rc" "2" "T4 a non-numeric FLEET_CLEAN_NOW is a usage error"
+run_clean --temp-scratch "$HOME"
+assert_contains "$out" "is not a temp dir" "T4 a dir not named tmp or temp is refused as a temp dir"
+run_clean --temp-scratch "$ENGINE/tmp"
+assert_contains "$out" "is inside the git checkout" "T4 a temp dir inside a checkout is refused"
 run_clean --help
 assert_eq "$rc" "0" "T4 --help exits 0"
 assert_contains "$out" "fleet-clean [--days N]" "T4 --help prints the usage block"
+for class in scratch-build old-log temp-scratch; do
+    assert_contains "$out" "  $class " "T4 --help lists the $class class"
+done
 assert_absent "$out" "set -euo pipefail" "T4 --help stops at the header"
 
 summarize "fleet-clean tests"
