@@ -149,9 +149,10 @@ rotation, screenshot/recording and other scene overrides. Automatic profiling
 disables ShapeDebug's culling minimap. Capture beauty images in separate runs.
 
 Pair `sdf-on.lua` with `sdf-off.lua` to measure instrumentation overhead. Off
-disables easy_profiler and GPU stage timestamps; frame/system wall timers,
-full-frame GPU timestamps and the Debug CPU histogram remain active. Release
-compiles the CPU scope macros out in both arms. The runner fingerprints the
+disables easy_profiler and GPU stage timestamps; frame/system wall timers and
+full-frame GPU timestamps remain active. The `IR_PROFILE_SCOPE` CPU histogram
+records under `--auto-profile` in both arms and in every build type. Release
+compiles the easy_profiler macros out in both arms. The runner fingerprints the
 staged base config and selected preset, requires unchanged configuration,
 `QUIET=guarded`, a fresh clean report, complete finite frame samples, a steady
 window, the requested pose/count/zoom, zero overflow drops and sampled rotated
