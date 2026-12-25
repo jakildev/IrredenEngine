@@ -54,6 +54,7 @@ class TrialMergeCase(unittest.TestCase):
         (tests / "run_all.sh").write_text(RUNNER, encoding="utf-8")
         (tests / "run_all.sh").chmod(0o755)
         (tests / "tier_fast.txt").write_text("test_probe.sh\n", encoding="utf-8")
+        (tests / "test_probe.sh").write_text("", encoding="utf-8")
         (self.repo / "registry").write_text("", encoding="utf-8")
         self.commit("base")
         self.base = self.rev("HEAD")
@@ -229,6 +230,32 @@ class TrialMergeCase(unittest.TestCase):
         )
 
         self.assertIsNone(found)
+
+    def test_master_side_suite_addition_is_attributed_to_its_commit(self):
+        suite = self.repo / "scripts" / "fleet" / "tests" / "test_probe.sh"
+        suite.unlink()
+        base = self.commit("base without probe suite")
+        self.checkout("master-side", base)
+        suite.write_text("", encoding="utf-8")
+        (self.repo / "subject").write_text("present\n", encoding="utf-8")
+        tip = self.commit("add probe suite and subject")
+        self.checkout("head-side", base)
+        (self.repo / "checker").write_text("enabled\n", encoding="utf-8")
+        head = self.commit("add checker")
+        result = self.take(head, tip)
+        self.assertEqual(result["verdict"], "red")
+
+        found = trial.find_collision(
+            "example/repo",
+            head,
+            tip,
+            result["failed_suites"],
+            str(self.repo),
+            self.fleet,
+            env=self.env,
+        )
+
+        self.assertEqual(found, tip)
 
     def test_unread_bisection_step_stops_the_collision_search(self):
         self.checkout("master-side", self.base)

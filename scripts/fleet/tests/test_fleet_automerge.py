@@ -2085,6 +2085,7 @@ class TrialMergeGate(AutomergeCase):
         (tests / "run_all.sh").write_text(REAL_TRIAL_RUNNER, encoding="utf-8")
         (tests / "run_all.sh").chmod(0o755)
         (tests / "tier_fast.txt").write_text("test_probe.sh\n", encoding="utf-8")
+        (tests / "test_probe.sh").write_text("", encoding="utf-8")
         (repo / "registry").write_text("", encoding="utf-8")
         base = commit("base")
 

@@ -287,6 +287,8 @@ def find_collision(
         tree = _tree_for(clone, head, candidate, deadline, child_env, runner, clock)
         _checkout_tree(clone, tree, [candidate, head], deadline, child_env, runner, clock)
         for suite in failed_suites:
+            if not (clone / reading.RUNNER.parent / suite).is_file():
+                continue
             result = _read_suites(clone, [suite], deadline, child_env, runner, clock)
             if result["verdict"] == "unread":
                 raise TrialMergeError(
