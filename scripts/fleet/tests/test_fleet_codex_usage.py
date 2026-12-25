@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -72,6 +73,59 @@ class CodexUsageTest(unittest.TestCase):
                     cooldown.parent.mkdir()
                     cooldown.write_text('{"until":' + str(until) + "}")
                 self.assertEqual(usage.closed(state, now=100), expected)
+
+    def test_request_reads_batched_replies_from_path_stub(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stub = Path(temp) / "codex"
+            stub.write_text("""#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+
+for _ in range(3):
+    sys.stdin.readline()
+responses = [
+    {"id": 1, "result": {"serverInfo": {}}},
+    {"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 1,
+        "windowDurationMins": 60, "resetsAt": 2}}}},
+]
+os.write(sys.stdout.fileno(), ("\\n".join(json.dumps(response) for response in responses)
+    + "\\n").encode())
+time.sleep(30)
+""")
+            stub.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"]},
+                            clear=False):
+                result = usage._request(1)
+            self.assertEqual(result["rateLimits"]["primary"]["usedPercent"], 1)
+
+    def test_request_timeout_reaps_path_stub(self):
+        with tempfile.TemporaryDirectory() as temp:
+            pid_file = Path(temp) / "pid"
+            stub = Path(temp) / "codex"
+            stub.write_text("""#!/usr/bin/env python3
+import os
+import sys
+import time
+
+for _ in range(3):
+    sys.stdin.readline()
+with open(os.environ["CODEX_USAGE_PID_FILE"], "w") as handle:
+    handle.write(str(os.getpid()))
+time.sleep(30)
+""")
+            stub.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"],
+                                         "CODEX_USAGE_PID_FILE": str(pid_file)}, clear=False):
+                with self.assertRaises(TimeoutError):
+                    usage._request(0.1)
+            deadline = time.monotonic() + 1
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(pid_file.exists())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), 0)
 
 
 if __name__ == "__main__":
