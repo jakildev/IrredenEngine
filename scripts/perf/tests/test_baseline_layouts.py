@@ -10,8 +10,9 @@ a gate that silently passes produce the same check mark — so they get arms:
     B  per-slug baseline (writer's layout) -> resolves to <root>/<slug>/
     C  legacy flat baseline        -> resolves to <root>   (positive control)
     D  checker exits 2             -> ci_compare_step.sh propagates 2, no comment
-    E  checker exits 1             -> ci_compare_step.sh exits 0, comment posted
-                                      (control that D's "no comment" can fail)
+    E  checker exits 1 on both comparisons -> ci_compare_step.sh exits 0,
+                                      comment posted (control that D's "no
+                                      comment" can fail)
     F  head dir missing            -> exit 2, no comment
     G  the retired skip comment is absent from the shipped gate
     H  head cell has no report     -> exit 2, no comment
@@ -54,6 +55,12 @@ a gate that silently passes produce the same check mark — so they get arms:
        workflow hands it the default branch
     AI changed workloads are listed and excluded from regression and
        improvement grading; equal and one-sided workload lines grade normally
+    AJ a stored red is graded again on the pair measured on this runner: that
+       pair decides status, the comment carries both tables and names it, and
+       a stored comparison that is not red measures nothing more
+    AK a confirmation that cannot be made (no first parent, a failed or
+       incomplete measurement, a pair the checker cannot compare) and a
+       comment over GitHub's limit exit 2 with no comment
 
 Stdlib only, no network, no build. Wired into the perf-gate job so it
 executes rather than drifting.
@@ -411,6 +418,35 @@ def arm_c_legacy_flat(tmp: Path) -> None:
 
 # --- Arms D/E/F: ci_compare_step.sh exit mapping --------------------------
 
+def merge_repo(path: Path, *, merge: bool = True) -> Path:
+    """A checkout whose HEAD is a two-parent merge, as a pull-request run's is."""
+    path.mkdir(parents=True)
+    git(path, "init", "-q")
+    base = commit(path, "base")
+    tip = commit(path, "merge", base, commit(path, "topic", base)) if merge else base
+    git(path, "update-ref", "--no-deref", "HEAD", tip)
+    return path
+
+
+def pair_env(work: Path, *, base_ms: float, return_ms: float, slug: str = HEAD_SLUG) -> dict:
+    """The environment of a compare step whose confirming measurement is a stub:
+    it logs what it was handed and leaves two real run directories."""
+    pair = work / "pair"
+    runs = {name: write_run(work / f"pair-{name}", slug=slug, avg_ms=avg_ms)
+            for name, avg_ms in (("base", base_ms), ("return", return_ms))}
+    stub = work / "confirm_pair.sh"
+    stub.write_text(
+        "#!/usr/bin/env bash\n"
+        f"printf '%s\\n' \"$PAIR_BASE_REF $PAIR_HEAD_DIR\" >> {work / 'pair_calls.txt'}\n"
+        f"mkdir -p {pair}\n"
+        f"echo '| spread table |' > {pair}/head-repeat-spread.md\n"
+        f"cat > {pair}/provenance.json <<'JSON'\n"
+        + json.dumps([{}, {"directory": str(runs["base"])}, {"directory": str(runs["return"])}])
+        + "\nJSON\n")
+    stub.chmod(0o755)
+    return {"CONFIRM_PAIR": str(stub), "PAIR_DIR": str(pair)}
+
+
 def _stub_env(tmp: Path, name: str, checker_exit: int) -> tuple[dict, Path, Path]:
     """A fake checker with a chosen exit code and a gh stub that records calls."""
     work = tmp / name
@@ -461,8 +497,9 @@ def arm_e_exit1_comments(tmp: Path) -> None:
     """Control for D: the gh stub is reachable, so D's silence is a result."""
     env, work, gh_log = _stub_env(tmp, "e", checker_exit=1)
     env["HEAD_DIR"] = str(write_run(work / "head", slug=HEAD_SLUG, avg_ms=10.0))
+    env.update(pair_env(work, base_ms=10.0, return_ms=10.0))
 
-    r = subprocess.run(["bash", str(COMPARE_STEP)], env=env,
+    r = subprocess.run(["bash", str(COMPARE_STEP)], env=env, cwd=merge_repo(work / "repo"),
                        capture_output=True, text=True)
     check("E", r.returncode == 0,
           f"regression verdict leaves the step green for the fail-step to read "
@@ -1494,6 +1531,96 @@ def arm_ah_step_wiring(tmp: Path) -> None:
           "the workflow's compare step passes the default branch")
 
 
+# --- Arms AJ/AK: the same-runner confirmation ----------------------------
+
+def run_confirm_case(work: Path, *, stored_ms: float, head_ms: float, base_ms: float,
+                     return_ms: float, merge: bool = True, pair_script: str | None = None,
+                     **env_overrides: str) -> tuple[subprocess.CompletedProcess, dict[str, str],
+                                                    str | None, list[str], Path]:
+    """The shipped checker on a stored baseline and a stubbed pair. Returns the
+    process, the step outputs, the posted comment, the pair calls and the repo."""
+    env, work_dir, _ = _stub_env(work.parent, work.name, checker_exit=0)
+    del env["CHECK_REGRESSION"]
+    env["GH_BIN"] = str(_flaky_gh(work_dir, fail_first=0)[0])
+    write_run(work_dir / "baseline" / HEAD_SLUG, slug=HEAD_SLUG, avg_ms=stored_ms)
+    env["HEAD_DIR"] = str(write_run(work_dir / "head", slug=HEAD_SLUG, avg_ms=head_ms))
+    env["DEFAULT_BRANCH"] = "master"
+    env.update(pair_env(work_dir, base_ms=base_ms, return_ms=return_ms))
+    if pair_script is not None:
+        with open(env["CONFIRM_PAIR"], "a", encoding="utf-8") as stream:
+            stream.write(pair_script + "\n")
+    env.update(env_overrides)
+    repo = merge_repo(work_dir / "repo", merge=merge)
+    r = subprocess.run(["bash", str(COMPARE_STEP)], env=env, cwd=repo,
+                       capture_output=True, text=True)
+    posted, calls = work_dir / "posted_body.md", work_dir / "pair_calls.txt"
+    return (r, output_values(Path(env["GITHUB_OUTPUT"])),
+            posted.read_text() if posted.exists() else None,
+            calls.read_text().splitlines() if calls.exists() else [], repo)
+
+
+def arm_aj_same_runner_decides(tmp: Path) -> None:
+    r, out, comment, calls, repo = run_confirm_case(
+        tmp / "aj-green", stored_ms=10.0, head_ms=12.0, base_ms=11.9, return_ms=12.1)
+    check("AJ", r.returncode == 0 and out.get("status") == "0"
+          and out.get("improved") == "false",
+          f"stored red, same-runner green is status 0 (rc {r.returncode}, {out}; {r.stderr})")
+    comment = comment or ""
+    check("AJ", "10.00 → 12.00" in comment and "11.90 → 12.10" in comment,
+          "the comment carries both frame tables")
+    check("AJ", "**Not confirmed**" in comment and "Regression detected" not in comment
+          and "same-runner comparison decided" in comment and "| spread table |" in comment,
+          "the comment says the red was not confirmed and which comparison decided")
+    parent = git(repo, "rev-parse", "HEAD^1")
+    check("AJ", calls == [f"{parent} {tmp / 'aj-green' / 'head'}"],
+          f"the pair is measured once, against the merge's first parent ({calls})")
+
+    r, out, comment, calls, _ = run_confirm_case(
+        tmp / "aj-red", stored_ms=10.0, head_ms=12.0, base_ms=10.0, return_ms=12.0)
+    check("AJ", r.returncode == 0 and out.get("status") == "1"
+          and out.get("improved") == "false" and len(calls) == 1,
+          f"stored red, same-runner red is status 1 (rc {r.returncode}, {out})")
+    check("AJ", "Regression detected" in (comment or "")
+          and "same-runner comparison decided" in (comment or ""),
+          "the comment reports a confirmed regression")
+    check("AJ", (tmp / "aj-red" / "perf_gate_stderr.txt").read_text().count("FAIL") == 2,
+          "the fail step's text holds both readings")
+
+    r, out, comment, calls, _ = run_confirm_case(
+        tmp / "aj-faster", stored_ms=10.0, head_ms=12.0, base_ms=14.0, return_ms=12.0)
+    check("AJ", out.get("status") == "0" and out.get("improved") == "false",
+          f"an unconfirmed red never reads as an improvement ({out})")
+
+    r, out, comment, calls, _ = run_confirm_case(
+        tmp / "aj-stored-green", stored_ms=10.0, head_ms=10.2, base_ms=10.0, return_ms=20.0)
+    check("AJ", r.returncode == 0 and out.get("status") == "0" and calls == []
+          and "Same-runner" not in (comment or "Same-runner"),
+          f"a stored green measures nothing more (calls {calls}, {out})")
+
+
+def arm_ak_confirmation_errors(tmp: Path) -> None:
+    red = {"stored_ms": 10.0, "head_ms": 12.0, "base_ms": 10.0, "return_ms": 10.0}
+    pair = "$PAIR_DIR"
+    cases = (
+        ("no-parent", {"merge": False}, "not a two-parent merge"),
+        ("failed", {"pair_script": "exit 1"}, "the paired measurement failed"),
+        ("no-provenance", {"pair_script": f"rm {pair}/provenance.json"}, "no provenance"),
+        ("no-spread", {"pair_script": f"rm {pair}/head-repeat-spread.md"}, "no repeat spread"),
+        ("no-report", {"pair_script": f"rm {tmp}/ak-no-report/pair-return/*.txt"},
+         "could not compare the pair (exit 2)"),
+        ("too-long", {"pair_script":
+                      f"head -c 70000 /dev/zero | tr '\\0' x >> {pair}/head-repeat-spread.md"},
+         "over GitHub's 65536"),
+    )
+    for name, kwargs, message in cases:
+        r, out, comment, _, _ = run_confirm_case(tmp / f"ak-{name}", **red, **kwargs)
+        check("AK", r.returncode == 2 and out == {} and comment is None and message in r.stderr,
+              f"{name}: exit 2, no verdict, no comment (rc {r.returncode}, {out}; {r.stderr})")
+    r, out, comment, _, _ = run_confirm_case(tmp / "ak-control", **red)
+    check("AK", r.returncode == 0 and comment is not None,
+          "control: the same fixture without a fault posts a verdict")
+
+
 def main() -> int:
     print("perf-gate baseline layout + exit-mapping control")
     with tempfile.TemporaryDirectory(prefix="perfgate.") as td:
@@ -1531,6 +1658,8 @@ def main() -> int:
         arm_ai_workload_identity(tmp)
         arm_ag_attribution(tmp)
         arm_ah_step_wiring(tmp)
+        arm_aj_same_runner_decides(tmp)
+        arm_ak_confirmation_errors(tmp)
     arm_g_retired_literal()
     if _failures:
         print(f"\n{len(_failures)} assertion(s) failed:")
