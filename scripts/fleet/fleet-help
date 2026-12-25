@@ -411,6 +411,12 @@ Parallel-agent fleet (tmux + Claude)
                                  output, tmp_pack_* git garbage; never a busy,
                                  dirty or locked worktree or a tracked file.
                                  --wipe-builds clears every idle pool's builds
+  fleet-catchup-state start|record|batch-end|done|show|covered …
+                                 the platform-catchup run record: selects or
+                                 resumes this host's run, holds its owner's
+                                 lease, stores each result, and answers whether
+                                 a merge commit is covered; exits 0 / 1 refused
+                                 or not covered / 2 bad input, record or git
   fleet-claude-stream            format claude stream-json for tmux
   fleet-heartbeat <agent>        bump heartbeat mtime
   fleet-iteration-summary <agent> "<text>"
