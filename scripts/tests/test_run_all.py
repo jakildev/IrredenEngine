@@ -27,6 +27,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS))
@@ -191,6 +192,25 @@ class RunAllRunnerTest(unittest.TestCase):
                 marker.unlink()
             r = _run_runner(d, "--jobs=1")
             self.assertIn("FAIL  test_a.py (exit 1)", r.stdout)
+
+    def test_each_suite_runs_once_with_a_mkdir_that_is_not_exclusive(self):
+        """Some hosts' `mkdir` succeeds for every caller in a race."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d, shims = Path(tmp) / "suites", Path(tmp) / "bin"
+            d.mkdir()
+            shims.mkdir()
+            _write(shims, "mkdir",
+                   '#!/bin/sh\n[ -d "$1" ] && exit 1\nsleep 0.05\n'
+                   'exec /bin/mkdir -p "$1"\n')
+            (shims / "mkdir").chmod(0o755)
+            names = [f"test_{c}.py" for c in "abcdefghijkl"]
+            for name in names:
+                _write(d, name, _TRIVIAL_CASE)
+            path = os.pathsep.join((str(shims), os.environ["PATH"]))
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                r = _run_runner(d, "--jobs", "6")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(sorted(re.findall(r"^PASS  (\S+)", r.stdout, re.M)), names)
 
     def test_bad_options_are_usage_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

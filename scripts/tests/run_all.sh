@@ -153,14 +153,20 @@ report_suite() {
     : > "$WORK/$1.passed"
 }
 
-# Take the next unclaimed suite until none is left. `mkdir` is the atomic step,
-# both for claiming a suite and for holding stdout while a block prints.
+# Create file $1; exactly one caller succeeds. The shell's own exclusive create,
+# because not every host's `mkdir` fails for the callers that lose a race.
+take() {
+    (set -o noclobber; : > "$1") 2>/dev/null
+}
+
+# Take the next unclaimed suite until none is left, and hold the `printing`
+# file while a block goes to stdout.
 run_worker() {
     local i rc
     # bash 5.3 rounds a time just under a second to `0.:00` with a shorter form.
     local TIMEFORMAT=%6R
     for ((i = 0; i < ${#suites[@]}; i++)); do
-        mkdir "$WORK/$i.claim" 2>/dev/null || continue
+        take "$WORK/$i.claim" || continue
         # Each suite in its own interpreter — see the header. cwd is
         # deliberately left alone: the suites resolve their subjects from
         # __file__, so a run that depends on cwd is itself a defect.
@@ -170,9 +176,9 @@ run_worker() {
             report_suite "$i" "$rc"
             printf 'TIME  %s %ss\n' "$(basename "${suites[$i]}")" "$(tail -n 1 "$WORK/$i.time")"
         } > "$WORK/$i.block"
-        until mkdir "$WORK/printing" 2>/dev/null; do sleep 0.02; done
+        until take "$WORK/printing"; do sleep 0.02; done
         cat "$WORK/$i.block"
-        rmdir "$WORK/printing"
+        rm -f "$WORK/printing"
     done
 }
 

@@ -194,6 +194,10 @@ jobs:
       - name: Prove Pillow imports
         run: python3 -c "import PIL; print(PIL.__version__)"
 
+      # Hosted runners differ in CPU, and the suite times below follow it.
+      - name: Report the host CPU
+        run: lscpu
+
       # No separate "prove the gate still fires" step: run_all.sh's own
       # negative controls ship as test_run_all.py and run as one of the
       # suites below. It asserts the runner reports a failing suite, exits
