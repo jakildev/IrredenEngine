@@ -659,6 +659,11 @@ void LuaScript::bindLuaDrivenEcs() {
             fieldsTable[schema[i].name_] = fieldEntry;
         }
         handle["fields"] = fieldsTable;
+        // A component name never replaces `register`, `list` or an enum table.
+        sol::table irComponent = m_lua["IRComponent"];
+        if (!irComponent[componentName].valid()) {
+            irComponent[componentName] = handle;
+        }
         return sol::make_object(m_lua, handle);
     };
 

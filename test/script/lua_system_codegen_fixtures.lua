@@ -112,6 +112,19 @@ IRSystem.registerSystem({
     end,
 })
 
+-- The exclude named as `IRComponent.<name>` for a component this run declares.
+IRSystem.registerSystem({
+    name = 'CodegenAddOneExcludeByKey',
+    components = { 'CodegenSysPos' },
+    excludes = { IRComponent.CodegenSysSkip },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            arch.CodegenSysPos:setAt(i, CodegenSysPos.new(pos.x + 1.0, pos.y))
+        end
+    end,
+})
+
 -- getField / setField column ops on a Lua-defined component. Field name
 -- must be a string literal — `setField(i, fieldName, ...)` with a variable
 -- name would be a codegen-time error.

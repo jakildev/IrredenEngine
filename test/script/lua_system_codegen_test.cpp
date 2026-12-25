@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -165,6 +166,21 @@ TEST_F(LuaSystemCodegenTest, ExcludesFilterDropsTaggedArchetype) {
     const IRSystem::SystemId sys = IRScript::CodegenRegistry::createSystem_CodegenAddOne();
     m_system_manager.registerPipeline(IRTime::Events::UPDATE, {sys});
     m_system_manager.executePipeline(IRTime::Events::UPDATE);
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eKeep).x_, 1.0f);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eSkip).x_, 0.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, ExcludeNamedByComponentKeyDropsTaggedArchetype) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_CodegenSysSkip;
+
+    const auto eKeep = IREntity::createEntity(C_CodegenSysPos(0.0f, 0.0f));
+    const auto eSkip = IREntity::createEntity(C_CodegenSysPos(0.0f, 0.0f), C_CodegenSysSkip{});
+
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenAddOneExcludeByKey()
+    );
 
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eKeep).x_, 1.0f);
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eSkip).x_, 0.0f);
@@ -724,9 +740,27 @@ TEST(LuaSystemCodegenLoopError, UnboundedLoopsPointAtTheBoundedFor) {
 void expectSourceRejected(const std::string &source, const std::string &message) {
     const IRTest::CodegenRunResult result = IRTest::runCodegenSource("source_reject", source);
     EXPECT_NE(result.status_, 0) << result.output_;
-    EXPECT_NE(result.output_.find("source_reject.lua:"), std::string::npos) << result.output_;
+    EXPECT_TRUE(std::regex_search(result.output_, std::regex{"source_reject\\.lua:[0-9]+:"}))
+        << result.output_;
     EXPECT_NE(result.output_.find(message), std::string::npos) << result.output_;
     EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
+}
+
+TEST(LuaSystemCodegenComponentKeyError, UndeclaredExcludeIsRejected) {
+    expectSourceRejected(
+        "local Agent = IRComponent.register('KeyAgent', { goal = 0 })\n"
+        "IRSystem.registerSystem({ name = 'Steer',\n"
+        "  components = { Agent }, excludes = { IRComponent.Arived }, tick = function() end })\n",
+        "system `Steer` excludes component `Arived` which is not declared"
+    );
+}
+
+TEST(LuaSystemCodegenComponentKeyError, UndeclaredComponentIsRejected) {
+    expectSourceRejected(
+        "IRSystem.registerSystem({ name = 'Steer',\n"
+        "  components = { IRComponent.Agnet }, tick = function() end })\n",
+        "system `Steer` references component `Agnet` which is not declared"
+    );
 }
 
 TEST(LuaSystemCodegenEngineComponentError, ReadOnlyComponentMustBeUnderReads) {
