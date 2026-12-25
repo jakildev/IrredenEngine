@@ -55,6 +55,7 @@ inline void bindCommandNameEnum(LuaScript &script) {
 #define IR_BIND_SUITE(name) suite[#name] = static_cast<lua_Integer>(IRCommand::Suite::name)
     IR_BIND_SUITE(CAMERA);
     IR_BIND_SUITE(CAPTURE);
+    IR_BIND_SUITE(PRESENTATION);
 #undef IR_BIND_SUITE
     lua["IRCommand"]["Suite"] = suite;
 }
@@ -66,6 +67,7 @@ inline bool toSuite(lua_Integer value, IRCommand::Suite &out) {
     switch (static_cast<IRCommand::Suite>(value)) {
     case IRCommand::Suite::CAMERA:
     case IRCommand::Suite::CAPTURE:
+    case IRCommand::Suite::PRESENTATION:
         out = static_cast<IRCommand::Suite>(value);
         return true;
     }

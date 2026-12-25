@@ -161,6 +161,11 @@ bool isAutoCaptureFixedStep() {
     return detail::usesFixedStep(currentAutoCapturePacing());
 }
 
+void armDeterministicAutoCapture() {
+    g_autoCaptureActive = true;
+    g_deterministicCaptureActive = true;
+}
+
 void requestAutoRecordRealTime() {
     g_autoRecordRealTimeRequested = true;
 }
@@ -182,8 +187,7 @@ AutoCaptureVerbs declaredAutoCaptureHandlers() {
 
 IRSystem::SystemId createAutoScreenshotSystem(const AutoScreenshotConfig &config) {
     declareAutoCaptureHandler(AutoCaptureVerb::SCREENSHOT);
-    g_autoCaptureActive = true;
-    g_deterministicCaptureActive = true;
+    armDeterministicAutoCapture();
     // The shot table's FREEZE / UNFREEZE writes the cull singleton from the
     // system's endTick; create it here, on the main thread.
     IRRender::ensureCullViewportSingleton();
@@ -352,8 +356,7 @@ IRSystem::SystemId createAutoRecordSystem(const AutoRecordConfig &config) {
 
 IRSystem::SystemId createGuiTestSystem(const GuiTestConfig &config) {
     declareAutoCaptureHandler(AutoCaptureVerb::SCREENSHOT);
-    g_autoCaptureActive = true;
-    g_deterministicCaptureActive = true;
+    armDeterministicAutoCapture();
     IRInput::beginSyntheticInput();
 
     struct GuiTestState {

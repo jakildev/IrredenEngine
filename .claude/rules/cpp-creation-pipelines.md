@@ -12,6 +12,11 @@ stage that belongs to one of the `StageRow` tables in
 `engine/prefabs/irreden/render/pipeline_suite_registry.hpp`; use a suite's
 `StageOptions` when the creation needs a non-default member or omission.
 
+Use `IRPrefab::Presentation` for the standard help, performance, and settings
+chrome. Choose its `Options` explicitly when Escape does not open settings or
+when the creation already owns the shared widget systems; keep
+`TEXT_TO_TRIXEL` ahead of its render systems and the present suite after them.
+
 A system whose per-entity tick does no work is a frame hook, not a
 pseudo-system. Create it with `IRSystem::createFrameSystem` so the code states
 that it runs once per frame without pretending to consume a component.

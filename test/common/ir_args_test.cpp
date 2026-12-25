@@ -384,6 +384,21 @@ TEST(IRArgsOptionalIntTest, AbsentTokenLeavesWarmupFramesZero) {
     EXPECT_EQ(p.autoScreenshotWarmupFrames(), 0);
 }
 
+TEST(IRArgsOptionalIntTest, HelpProbeOwnsScreenshotWarmupWhenBothFlagsArePresent) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog", "--auto-screenshot", "17", "--help-probe"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_EQ(p.autoScreenshotWarmupFrames(), 0);
+    EXPECT_EQ(p.helpProbeWarmupFrames(), 17);
+}
+
+TEST(IRArgsOptionalIntTest, HelpProbeWithoutScreenshotHasNoWarmup) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog", "--help-probe"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_EQ(p.helpProbeWarmupFrames(), 0);
+}
+
 // --auto-record is the recording twin of --auto-screenshot on the same
 // engine-common parser: bare resolves to kDefaultAutoRecordFrames, a
 // trailing positive int is the capture window, absent reads back as 0.

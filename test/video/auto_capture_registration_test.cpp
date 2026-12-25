@@ -18,11 +18,13 @@
 
 namespace {
 
+using IRVideo::armDeterministicAutoCapture;
 using IRVideo::autoCaptureFlagList;
 using IRVideo::AutoCaptureVerb;
 using IRVideo::AutoCaptureVerbs;
 using IRVideo::declareAutoCaptureHandler;
 using IRVideo::declaredAutoCaptureHandlers;
+using IRVideo::isAutoCaptureActive;
 using IRVideo::unhandledAutoCaptureVerbs;
 
 constexpr AutoCaptureVerbs kNone{};
@@ -141,6 +143,19 @@ void declareRecordOnly() {
     std::_Exit(0);
 }
 
+void armDeterministicCapture() {
+    if (isAutoCaptureActive()) {
+        std::fprintf(stderr, "fresh process: auto capture already active\n");
+        std::_Exit(1);
+    }
+    armDeterministicAutoCapture();
+    if (!isAutoCaptureActive()) {
+        std::fprintf(stderr, "deterministic capture did not arm auto capture\n");
+        std::_Exit(1);
+    }
+    std::_Exit(0);
+}
+
 // "threadsafe" re-executes the binary for the child, so the child starts from
 // a fresh declared set even if an earlier test in this process latched one; a
 // forked "fast" child would inherit it. GoogleTest restores the flag after the
@@ -153,6 +168,11 @@ TEST(AutoCaptureHandlerDeathTest, ScreenshotDeclarationLatchesOnlyScreenshot) {
 TEST(AutoCaptureHandlerDeathTest, RecordDeclarationLatchesOnlyRecord) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(declareRecordOnly(), ::testing::ExitedWithCode(0), "");
+}
+
+TEST(AutoCaptureHandlerDeathTest, DeterministicCaptureArmsAutoCapture) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(armDeterministicCapture(), ::testing::ExitedWithCode(0), "");
 }
 
 } // namespace
