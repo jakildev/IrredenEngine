@@ -8,7 +8,6 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECT = ROOT / "fleet" / "fleet_master_reading.py"
@@ -203,19 +202,12 @@ class MasterReadingCase(unittest.TestCase):
             "time.sleep(60)"
         )
         started = time.monotonic()
-        def descendants(_pid):
-            deadline = time.monotonic() + 1
-            while not pid_file.is_file() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            return [int(pid_file.read_text())]
-
-        with mock.patch.object(reading, "_descendant_pids", descendants):
-            result = reading._run_process(
-                [sys.executable, "-c", script],
-                self.root,
-                time.monotonic() + 0.5,
-                dict(os.environ),
-            )
+        result = reading._run_process(
+            [sys.executable, "-c", script],
+            self.root,
+            time.monotonic() + 0.5,
+            dict(os.environ),
+        )
         self.assertEqual(result.returncode, 124)
         self.assertLess(time.monotonic() - started, 6)
         self.assertTrue(pid_file.is_file())
@@ -313,6 +305,9 @@ class MasterReadingCase(unittest.TestCase):
                 commit = self.commit(name, name=f"test_{name}.py")
 
                 def runner(args, cwd, deadline, env, clock):
+                    if "--only" in args:
+                        confirmation = "FAIL  test_probe.py (exit 1)\n"
+                        return subprocess.CompletedProcess(args, 1, confirmation, "")
                     if "--tier" in args:
                         return subprocess.CompletedProcess(args, returncode, output, "")
                     return reading._run_process(args, cwd, deadline, env, clock)

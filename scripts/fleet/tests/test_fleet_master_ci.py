@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +58,7 @@ class FakeGitHub:
         self.sent = []
         self.fail_lookup = False
         self.compare_status = None
+        self.list_barrier = None
 
     def __call__(self, args, **_kwargs):
         self.calls.append(list(args))
@@ -65,7 +67,13 @@ class FakeGitHub:
             if "issues?state=all" in endpoint:
                 if self.fail_lookup:
                     return _done(returncode=1, stderr="lookup failed")
-                return _done(json.dumps([self.issues]))
+                issues = list(self.issues)
+                if self.list_barrier is not None:
+                    try:
+                        self.list_barrier.wait(timeout=0.2)
+                    except threading.BrokenBarrierError:
+                        pass
+                return _done(json.dumps([issues]))
             if "/comments?" in endpoint:
                 number = int(endpoint.split("/issues/")[1].split("/")[0])
                 return _done(json.dumps([self.comments.get(number, [])]))
@@ -315,8 +323,15 @@ class TrackerCase(unittest.TestCase):
 
     def test_two_empty_read_contenders_create_exactly_one_incident(self):
         fake = FakeGitHub()
+        fake.list_barrier = threading.Barrier(2)
+        reading = {
+            "commit": RUN["headSha"],
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+        }
 
-        def contend():
+        def hosted_contender():
             return tracker.upsert_tracker(
                 "fleet-tests.yml",
                 RUN,
@@ -326,10 +341,23 @@ class TrackerCase(unittest.TestCase):
                 state_dir=self.root,
             )
 
+        def host_contender():
+            return tracker.apply_host_reading(
+                "fleet-tests.yml",
+                reading,
+                ROOT.parent,
+                self.root / "alerts",
+                state_dir=self.root,
+            ).issue
+
         with patch.object(tracker.fleet_github, "run", fake), ThreadPoolExecutor(
             max_workers=2
         ) as executor:
-            results = list(executor.map(lambda _index: contend(), range(2)))
+            futures = [
+                executor.submit(hosted_contender),
+                executor.submit(host_contender),
+            ]
+            results = [future.result() for future in futures]
         self.assertEqual(results, [900, 900])
         self.assertEqual(
             [kind for kind, _body, _args in fake.sent].count("create"), 1
