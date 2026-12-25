@@ -600,6 +600,20 @@ do not establish performance on hardware OpenGL or Metal.
 the original head on failure. It is not a local-worktree profiling command.
 An empty diagnostic input retains the existing baseline-publishing behavior.
 
+## The slow block in a hosted first launch
+
+On a hosted runner the first launch of a freshly linked executable carries 6 to
+13 s of frames about 1.3 times slower than the rest, from a runner process that
+takes one hardware thread. `slow_block_census.py` counts such launches:
+
+```bash
+python3 scripts/perf/slow_block_census.py save_files/perf/<run>
+python3 scripts/perf/slow_block_census.py --history origin/perf-baseline
+```
+
+Read a hosted per-cell delta near the threshold beside this count. Cause and
+control: [`docs/perf/hosted-launch-block.md`](../../docs/perf/hosted-launch-block.md).
+
 ## Windows ship-host baseline
 
 A human or the architect runs this on the ship host when cued. A fleet worker
