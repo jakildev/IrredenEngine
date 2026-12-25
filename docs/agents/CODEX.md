@@ -68,6 +68,21 @@ form an independent assessment, then reconcile earlier findings. Evidence
 and tests settle disagreements; model agreement is not an acceptance
 check.
 
+## Model catalog decisions
+
+`fleet-decisions` compares each Codex queue class's resolved model with the
+host CLI catalog at most once a day. A hidden, absent, or outranked model is
+one owner decision in the digest and decision round; a failed catalog read is
+only a cue. The check reads `FLEET_CODEX_MODEL_<CLASS>` overrides and never
+changes an assignment.
+
+The decision-round record answers a `codex-model` item with exactly one of
+`model` (the selected ID) or `keep_until` (an ISO date after today, UTC). The
+session recording a model answer applies it by changing `CODEX_MODELS` and its
+sample configuration and documentation, or by changing the owner's override
+when the finding names that source. A keep answer suppresses the same proposal until
+its date; a different best catalog model creates a new decision.
+
 ## Permissions
 
 Sandbox boundaries and command approvals are separate; a trusted

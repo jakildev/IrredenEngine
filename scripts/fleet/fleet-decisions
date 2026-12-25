@@ -97,8 +97,10 @@
 # A PR opened by any other account, or from a fork, is listed apart whatever
 # its labels: no fleet lane merges it.
 #
-# Read-only on GitHub: changes no labels. The only state it writes is its own
-# seen markers, so each line of a host-local log renders in exactly one digest:
+# Read-only on GitHub: changes no labels. It writes two kinds of host-local
+# state. ~/.fleet/state/codex-models.json is the Codex catalog reading, taken at
+# most once a day by a run outside a dispatch (fleet_codex_models.py). Its own
+# seen markers make each line of a host-local log render in exactly one digest:
 # ~/.fleet/triage/.decisions-seen for the fleet:agent-approved stamps in
 # ~/.fleet/triage/log.jsonl, and ~/.fleet/reconcile/.decisions-seen for the
 # issues reconcile closed as delivered
@@ -254,6 +256,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_checks_red  # noqa: E402
 import fleet_baseline_status  # noqa: E402
+import fleet_codex_models  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_merge_class  # noqa: E402
@@ -589,6 +592,11 @@ with open(sys.argv[1], encoding="utf-8") as manifest_file:
                 json.load(f), slug, fleet_github.rest_reader(slug))
         repos.append((SHORT.get(slug, slug), prs, issues, GateReader(slug)))
 
+in_scope = {repo for repo, _, _, _ in repos}
+model_check = (fleet_codex_models.check(os.environ["FLEET_HOME"])
+               if "engine" in in_scope else {"findings": [], "cue": None})
+codex_model_findings = model_check["findings"]
+
 with open(sys.argv[3], encoding="utf-8") as f:
     unread_roles = [line.strip() for line in f if line.strip()]
 
@@ -862,7 +870,6 @@ for repo, report in (survey_report.get("repos") or {}).items():
 # being appended has no newline yet and waits for the next digest. An offset
 # past the end of the file, or off a line boundary, means the log was replaced:
 # that repo reads it from the start.
-in_scope = {repo for repo, _, _, _ in repos}
 
 
 def read_unseen(log_path, marker_path):
@@ -984,7 +991,8 @@ for raw in am_bytes[am_start:am_end].split(b"\n"):
     if repo in in_scope and entry.get("event") in ("merge", "rollback", "merge-failed"):
         automerges.append((repo, entry))
 
-total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red) + len(perf_captures)
+total = (len(merge_queue) + len(decisions) + len(codex_model_findings)
+         + len(closeouts) + len(master_red) + len(perf_captures))
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
@@ -1039,10 +1047,17 @@ if outside_prs:
         print(f"  {repo} PR #{pr['number']}  {pr['title']}  [opened by {login}, {origin}]")
         print("      no fleet lane merges it: review and merge it yourself, or close it")
 
-if decisions:
-    print(f"\n## Decisions ({len(decisions)})")
+if decisions or codex_model_findings:
+    print(f"\n## Decisions ({len(decisions) + len(codex_model_findings)})")
     for repo, kind, item, tags in decisions:
         print(f"  {repo} {kind} #{item['number']}  {item['title']}  [{'; '.join(tags)}]")
+    for finding in codex_model_findings:
+        replacement = finding["best_model"] or "no listed replacement"
+        print(f"  host codex-model {finding['identity']}  {finding['class']} uses "
+              f"{finding['model']} ({finding['reason']}); best listed model is "
+              f"{replacement}  [source {finding['source']}; {finding['host']} "
+              f"{finding['version']}; first seen {finding['first_seen'][:10]}; "
+              f"age {finding['age_days']}d]")
 
 if perf_captures:
     print(f"\n## Owed performance captures ({len(perf_captures)})")
@@ -1129,6 +1144,8 @@ if automerges:
                   f"[{entry.get('ts') or '?'}] {error}")
 
 cues = []
+if model_check.get("cue"):
+    cues.append(model_check["cue"])
 if coding_improvements >= CI_DRAIN_THRESHOLD:
     cues.append(
         f"fleet:coding-improvement: {coding_improvements} open — OVERDUE "
