@@ -171,8 +171,11 @@ jobs:
           total_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
           min_available_kb=$total_kb
           set +e
+          set -m
           /usr/bin/time -v cmake --build --preset linux-tests --parallel 2 &
           build_pid=$!
+          set +m
+          trap 'kill -TERM -- "-$build_pid" 2>/dev/null; exit 130' INT TERM
           while kill -0 "$build_pid" 2>/dev/null; do
             available_kb=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
             if (( available_kb < min_available_kb )); then
@@ -182,6 +185,7 @@ jobs:
           done
           wait "$build_pid"
           build_status=$?
+          trap - INT TERM
           set -e
           echo "Lowest available memory: $((min_available_kb / 1024)) MiB of $((total_kb / 1024)) MiB"
           free -m
