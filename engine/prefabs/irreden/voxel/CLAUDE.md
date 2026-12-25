@@ -102,6 +102,9 @@ Call it after any in-place alpha or position rewrite of an owned span.
 Invalidation is per voxel chunk; overlapping ranges coalesce and a zero count
 is a no-op. The world cache also feeds light-occlusion chunk admission; independent
 pending bits let either cache consumer run without consuming the other's work.
+A large batch rebuilds on the job workers and joins before the cache is read; a small
+one, or one reached off the main thread or inside a dispatch body, runs in place. The
+per-chunk reducers stay free of shared writes; the caller owns bits, queues and counters.
 
 Allocation, deallocation, queued-position uploads, active-mask mutations, and
 the voxel-set mutators already invalidate. A set-level alpha mutator must

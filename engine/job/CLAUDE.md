@@ -20,8 +20,9 @@ The `JobManager` class itself lives at
 `engine/job/include/irreden/job/job_manager.hpp` — engine-internal
 shape. Creations only need the umbrella header.
 
-`job/dispatch_order.hpp` (`IRJob::detail`) is also engine-internal: only
-`engine/entity/` reads it, to drain staged changes in serial order. Every
+`job/dispatch_order.hpp` (`IRJob::detail`) is also engine-internal, with two
+readers: `engine/entity/` drains staged changes in serial order, and
+`C_VoxelPool` rebuilds chunk bounds in place inside a dispatch body. Every
 dispatch entry point, serial fallbacks included, gives its body a position (a
 dispatch counter, then the chunk's start) and marks the thread as inside a
 dispatch. A new entry point must do the same through the scopes in `ir_job.cpp`.
