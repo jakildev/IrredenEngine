@@ -14,13 +14,13 @@ difference is CPU time. The GPU does the same work in both arms.
 | UPDATE systems, at 1.60 and 1.34 updates per frame | +8.83 | +7.59 | #6532 |
 | Rebuilding the bounds of every voxel chunk | +2.61 | +2.37 | #6533 |
 | `UpdateVoxelSetChildren` | +1.42 | +1.44 | #6534 |
-| First frame of the window | +1.02 | +1.01 | none: scene start-up, not motion |
+| `update` outside its systems | +0.86 | +0.87 | none: scene start-up, not motion |
 | All other render systems | +1.13 | +0.46 | none: no single one reaches 1 ms |
 | GPU | +0.14 | −0.26 | none: under 1 ms |
-| Unexplained remainder | +0.50 | +0.84 | none: under 1 ms |
+| Unexplained remainder | +0.65 | +0.98 | none: under 1 ms |
 | **Frame** | **+15.64** | **+13.45** | |
 
-The remainder is 3% of the difference at yaw 0 and 6% on the sweep, so no
+The remainder is 4% of the difference at yaw 0 and 7% on the sweep, so no
 further instrument is needed. The bounds row is `vs1_chunk_gate` plus
 `BuildLightOcclusionGrid::Refresh`.
 
@@ -77,6 +77,7 @@ Reports: `raw/release-profiling-off-yaw0/` and
 | &nbsp;&nbsp;PeriodicIdlePositionOffset | 0.00 | 1.56 | +1.56 |
 | &nbsp;&nbsp;FogSubjectAdopt | 0.00 | 0.03 | +0.03 |
 | &nbsp;&nbsp;other update systems | 0.01 | 0.03 | +0.02 |
+| `update` outside its systems (start-up) | 0.00 | 0.87 | +0.86 |
 | RENDER systems | 0.51 | 5.67 | +5.16 |
 | &nbsp;&nbsp;`vs1_chunk_gate` | 0.01 | 2.57 | +2.57 |
 | &nbsp;&nbsp;`vs1_pos` | 0.00 | 0.24 | +0.24 |
@@ -88,8 +89,7 @@ Reports: `raw/release-profiling-off-yaw0/` and
 | INPUT systems | 0.00 | 0.00 | +0.00 |
 | GPU (`commandBufferSpans`) | 11.05 | 11.19 | +0.14 |
 | Pacing | 0.00 | 0.00 | +0.00 |
-| First frame of the window | 0.00 | 1.02 | +1.02 |
-| Remainder, first frame taken out | 0.02 | 0.52 | +0.50 |
+| Remainder | 0.02 | 0.67 | +0.65 |
 | Frame | 11.60 | 27.24 | +15.64 |
 
 | Counter | Frozen | Moving | Difference |
@@ -103,6 +103,8 @@ Reports: `raw/release-profiling-off-yaw0/` and
 | Cull write notifications per frame | 0.00 | 6,851.64 | +6,851.64 |
 | Most frames in flight at a frame's start | 1.00 | 0.00 | -1.00 |
 | Steady frame mean, ms | 11.65 | 25.92 | +14.27 |
+| First frame, all of it, ms per frame | 0.00 | 1.02 | +1.02 |
+| Longest `update` call less every system's longest call, ms per frame | 0.00 | 0.84 | +0.84 |
 | Warm-up after the first frame, above the steady mean, ms per frame | -0.01 | 0.39 | +0.40 |
 
 ### Yaw sweep
@@ -120,6 +122,7 @@ Reports: `raw/release-profiling-off-yawsweep/` and
 | &nbsp;&nbsp;PeriodicIdlePositionOffset | 0.00 | 1.31 | +1.31 |
 | &nbsp;&nbsp;FogSubjectAdopt | 0.00 | 0.03 | +0.03 |
 | &nbsp;&nbsp;other update systems | 0.01 | 0.03 | +0.02 |
+| `update` outside its systems (start-up) | 0.00 | 0.87 | +0.87 |
 | RENDER systems | 0.90 | 5.17 | +4.27 |
 | &nbsp;&nbsp;`vs1_chunk_gate` | 0.09 | 0.10 | +0.01 |
 | &nbsp;&nbsp;`vs1_pos` | 0.00 | 0.25 | +0.25 |
@@ -131,8 +134,7 @@ Reports: `raw/release-profiling-off-yawsweep/` and
 | INPUT systems | 0.00 | 0.00 | +0.00 |
 | GPU (`commandBufferSpans`) | 8.98 | 8.71 | -0.26 |
 | Pacing | 0.00 | 0.00 | +0.00 |
-| First frame of the window | 0.01 | 1.02 | +1.01 |
-| Remainder, first frame taken out | -0.31 | 0.53 | +0.84 |
+| Remainder | -0.30 | 0.68 | +0.98 |
 | Frame | 9.59 | 23.04 | +13.45 |
 
 | Counter | Frozen | Moving | Difference |
@@ -146,6 +148,8 @@ Reports: `raw/release-profiling-off-yawsweep/` and
 | Cull write notifications per frame | 0.00 | 6,858.61 | +6,858.61 |
 | Most frames in flight at a frame's start | 1.00 | 0.00 | -1.00 |
 | Steady frame mean, ms | 9.76 | 22.04 | +12.28 |
+| First frame, all of it, ms per frame | 0.01 | 1.02 | +1.01 |
+| Longest `update` call less every system's longest call, ms per frame | 0.00 | 0.84 | +0.84 |
 | Warm-up after the first frame, above the steady mean, ms per frame | -0.15 | 0.05 | +0.20 |
 
 ### Where each row is read
@@ -155,8 +159,10 @@ Reports: `raw/release-profiling-off-yawsweep/` and
 | UPDATE, RENDER, INPUT, GPU, Pacing, Frame | `--- Frame decomposition ---` |
 | Named systems | `--- Per-system timing ---`, `Total(ms)` ÷ 300 |
 | `vs1_chunk_gate`, `vs1_pos`, `BuildLightOcclusionGrid::Refresh` | `--- CPU phase timing ---`, average × samples ÷ 300 |
-| First frame of the window | first value of `--- Frame times ---` ÷ 300 |
-| Remainder, first frame taken out | `Remainder` minus the row above |
+| `update` outside its systems | `update` in `--- CPU phase timing ---`, average × samples ÷ 300, minus the `UPDATE` row |
+| Remainder | `Remainder` in `--- Frame decomposition ---`, minus the row above |
+| First frame, all of it | first value of `--- Frame times ---` ÷ 300 |
+| Longest `update` call less every system's longest call | `Max(ms)` of `update`, minus the `Max(ms)` of each UPDATE system, ÷ 300 |
 | Fixed updates per frame | `--- Update ticks (per frame, in order) ---` |
 | Upload, copies, bound slots, write notifications | `--- Static residents ---` |
 | Frames in flight | `--- Input latency ---` |
@@ -190,12 +196,24 @@ with it and 16.63 ms without. It is not a term in these tables and has no new
 follow-up.
 
 **Start-up.** A moving run opens its window at once, so the window includes the
-scene's first frame, about 305 ms. The update loop then catches up for a few
-frames at up to 8 updates each, which adds 0.39 ms a frame at yaw 0 and 0.05 ms
-on the sweep, already counted in the UPDATE and RENDER rows. Neither is a cost
-of motion. The first-frame row also holds that frame's own update, render and
-GPU time, which the other rows count too. That overlap is about 0.1 ms, so the
-true remainder is that much larger.
+scene's first frame, 295 to 316 ms long. Most of that frame is one `update` call
+of 263 to 284 ms. No other frame reaches 112 ms, so the call can only be
+in the first one. The update systems account for little of it, which leaves the
+row `update` outside its systems. The `update` scope encloses those systems, so
+the row shares no time with any other CPU row. At least 95% of it is that one call, in
+every moving run: that is what is left after taking away each system's longest
+call.
+
+The whole first frame is 1.02 ms on the 300-frame mean. It is a counter and not a
+term, because its system and GPU time is already in the rows above. The update
+loop then catches up for a few frames at up to 8 updates each, which adds 0.39 ms
+a frame at yaw 0 and 0.05 ms on the sweep, also already counted. None of this is a
+cost of motion.
+
+**The remainder on the sweep.** The frozen arm's remainder is negative (−0.30 ms)
+because its CPU and GPU work overlap, so its rows add up to more than the frame.
+The moving arm has no overlap and reads +0.68 ms. The difference of 0.98 ms holds
+both.
 
 **Two differences, on purpose.** The tables use all 300 frames, because the
 report's sections do. The tool's summary leaves out the first 75 frames and

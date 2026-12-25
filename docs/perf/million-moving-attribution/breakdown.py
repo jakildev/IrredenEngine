@@ -27,20 +27,33 @@ VOXEL_SYSTEM = "SingleVoxelToCanvasFirst"
 OCCLUSION_SYSTEM = "BuildLightOcclusionGrid"
 REFRESH_SCOPE = f"{OCCLUSION_SYSTEM}::Refresh"
 SETS_SYSTEM = "UpdateVoxelSetChildren"
+OUTSIDE_SYSTEMS = "`update` outside its systems (start-up)"
 SCOPE_RE = re.compile(r"^(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)$", re.MULTILINE)
+
+
+def scope_rows(report):
+    """CPU scope name -> (average ms per call, longest call in ms, calls)."""
+    section = report.raw.split("--- CPU phase timing ---")[1].split("\n---")[0]
+    return {
+        name: (float(avg), float(longest), int(samples))
+        for name, avg, longest, samples in SCOPE_RE.findall(section)
+    }
 
 
 def scopes_ms_per_frame(report):
     """CPU scope name -> ms per recorded frame (the report prints ms per call)."""
-    section = report.raw.split("--- CPU phase timing ---")[1].split("\n---")[0]
     return {
-        name: float(avg) * int(samples) / report.recorded_frames
-        for name, avg, _, samples in SCOPE_RE.findall(section)
+        name: avg * samples / report.recorded_frames
+        for name, (avg, _, samples) in scope_rows(report).items()
     }
 
 
 def terms(report):
-    """Ordered term -> ms per frame. The unindented rows add up to `Frame`."""
+    """Ordered term -> ms per frame. The unindented rows add up to `Frame`.
+
+    The `update` scope encloses the update systems, so the scope less those
+    systems shares no time with another CPU row.
+    """
     frames = report.recorded_frames
     split = report.frame_split.ms
     scopes = scopes_ms_per_frame(report)
@@ -48,11 +61,12 @@ def terms(report):
     voxel = systems["RENDER", VOXEL_SYSTEM]
     occlusion = systems["RENDER", OCCLUSION_SYSTEM]
     sets = systems["RENDER", SETS_SYSTEM]
-    first = report.frame_times_ms[0] / frames
+    outside_systems = scopes["update"] - split["UPDATE"]
     row = {"UPDATE systems": split["UPDATE"]}
     for (pipeline, name), ms in systems.items():
         if pipeline == "UPDATE":
             row[f"- {name}"] = ms
+    row[OUTSIDE_SYSTEMS] = outside_systems
     row["RENDER systems"] = split["RENDER"]
     row["- `vs1_chunk_gate`"] = scopes["vs1_chunk_gate"]
     row["- `vs1_pos`"] = scopes["vs1_pos"]
@@ -64,8 +78,7 @@ def terms(report):
     row["INPUT systems"] = split["INPUT"]
     row["GPU (`commandBufferSpans`)"] = split["GPU"]
     row["Pacing"] = split["Pacing"]
-    row["First frame of the window"] = first
-    row["Remainder, first frame taken out"] = split["Remainder"] - first
+    row["Remainder"] = split["Remainder"] - outside_systems
     row["Frame"] = split["Frame"]
     return row
 
@@ -79,6 +92,8 @@ def counters(report):
     steady_mean = statistics.mean(steady)
     ticks = report.frame_update_ticks
     copies = residents.position_copies
+    longest_update = scope_rows(report)["update"][1]
+    longest_systems = sum(s.max_ms for s in report.systems if s.pipeline == "UPDATE")
     return {
         "Fixed updates per frame, all frames": sum(ticks) / frames,
         "Fixed updates per frame, steady frames": statistics.mean(ticks[-len(steady) :]),
@@ -89,6 +104,11 @@ def counters(report):
         "Cull write notifications per frame": residents.cull_write_notifications / frames,
         "Most frames in flight at a frame's start": report.input_latency.max_frames_in_flight,
         "Steady frame mean, ms": steady_mean,
+        "First frame, all of it, ms per frame": report.frame_times_ms[0] / frames,
+        "Longest `update` call less every system's longest call, ms per frame": max(
+            0.0, longest_update - longest_systems
+        )
+        / frames,
         "Warm-up after the first frame, above the steady mean, ms per frame": sum(
             ms - steady_mean for ms in report.frame_times_ms[1 : report.warmup_frames]
         )
