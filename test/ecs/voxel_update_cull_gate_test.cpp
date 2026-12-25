@@ -443,6 +443,19 @@ class VoxelUpdateRangeTest : public ::testing::Test {
         voxelSets.reserve(static_cast<std::size_t>(rowCount));
         transforms.reserve(static_cast<std::size_t>(rowCount));
 
+        // A rejected neighbour in the spanning set's first chunk fills the
+        // range tick's chunk verdict cache before the spanning set is tested.
+        voxelSets.emplace_back(
+            ivec3(1),
+            IRMath::Color{180, 100, 40, 255},
+            EntityAnchor::CORNER,
+            spanningCanvas
+        );
+        spanningPool.getPositionGlobals()[voxelSets.back().voxelStartIdx_].pos_ = kOutside;
+        const std::size_t neighbourChunk = voxelSets.back().voxelStartIdx_ / kChunk;
+        entities.push_back(900000);
+        transforms.emplace_back(kOutsideFar, IRMath::vec4(0, 0, 0, 1), vec3(1));
+
         voxelSets.emplace_back(
             ivec3(1),
             IRMath::Color{180, 100, 40, 255},
@@ -454,6 +467,7 @@ class VoxelUpdateRangeTest : public ::testing::Test {
             return {};
         }
         const std::size_t spanningStart = voxelSets.back().voxelStartIdx_;
+        EXPECT_EQ(spanningStart / kChunk, neighbourChunk);
         for (int i = 0; i < voxelSets.back().allocatedVoxels_; ++i) {
             spanningPool.getPositionGlobals()[spanningStart + static_cast<std::size_t>(i)].pos_ =
                 kOutside;
@@ -464,7 +478,7 @@ class VoxelUpdateRangeTest : public ::testing::Test {
         entities.push_back(900001);
         transforms.emplace_back(kOutsideFar, IRMath::vec4(0, 0, 0, 1), vec3(1));
 
-        for (int i = 1; i < rowCount; ++i) {
+        for (int i = 2; i < rowCount; ++i) {
             const bool empty = i % 31 == 0;
             const bool first = i == rowCount - 1 || (i / 3) % 2 == 0;
             const IREntity::EntityId canvas = first ? firstCanvas : secondCanvas;
