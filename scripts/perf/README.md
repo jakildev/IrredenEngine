@@ -578,6 +578,49 @@ RSS and GPU observations. Metal reports the process's current driver allocation;
 OpenGL reports device-wide capacity and availability only when
 `GL_NVX_gpu_memory_info` is present, not process-owned residency.
 
+## What a red Perf Gate means
+
+**Which pull requests are graded.** `ci_scope.py` reads the diff from the merge
+commit's first parent and grades the head when it changes either set below.
+Markdown never counts, and a diff that cannot be read, a push and a dispatch are
+always graded. Every other head runs "Gate controls", prints the rule that
+applied and ends green with no build, matrix, comment or label change.
+
+| Set | Holds |
+|---|---|
+| Build inputs | `engine/`, `creations/`, `cmake/`, the root `CMakeLists.txt` and `CMakePresets.json`, and any `CMakeLists.txt` or `*.cmake` elsewhere, since the configure step reads the whole tree's |
+| `CAPTURE_INPUTS` | the workflow, the scripts it runs outside "Gate controls", and what those import or source |
+
+A capture tool that only the controls import, such as `collider_controls.py`, is
+in neither. After each graded pull-request build, `build_input_census.py` lists
+every repository file the configure step, the compiler and the staging recipes
+read, and fails the job when one is not a build input. `test_ci_scope.py`
+derives the Python import closure and fails when a member is not listed; a
+helper that a shell script starts to use is added to `SHELL_INPUTS` by hand.
+
+**What turns the check red.** A comparison with the stored capture is a reading
+against another machine, so one over the threshold is measured again. On the
+same runner, `ci_pair.py --confirm` builds and measures the merge's first
+parent, then the head a second time, on all eight cells.
+`check_regression.py` grades that base against that second head, with the same
+thresholds and load rules, and its verdict decides. The first head matrix is not
+the one compared, because it alone pays the cold shader cache; an unrecorded
+launch of each target precedes both deciding matrices.
+
+- Confirmed: the check is red. The comment carries both tables.
+- Not confirmed: the check is green, the comment carries both tables and says
+  so, and the head earns no `perf:improved`.
+- Not measurable (no first parent, a failed base build, a missing cell, two head
+  builds that differ): the step fails as an infrastructure error and posts no
+  comment.
+
+The comment's repeat spread shows how far the two head measurements sit apart.
+The full reports are in the run's `perf-run-<run-id>` artifact under `paired/`.
+
+**Compiler cache.** Pull-request and diagnostic builds restore the
+`ccache-prefab-header-compile` entry `engine-tests.yml` saves on `master`, and
+save nothing. A `master` push and a seeding dispatch build without it.
+
 ## Same-runner Linux diagnostic
 
 When a historical CI comparison cannot isolate a change, dispatch `Perf Gate`
@@ -588,7 +631,7 @@ gh workflow run perf-gate.yml --ref <candidate-branch> -f diagnostic_base=<base-
 ```
 
 A nonempty `diagnostic_base` disables the baseline writer. The job captures
-head/base/head quick matrices on one hosted runner, rebuilding each ref and
+the four-cell head/base/head quick matrices on one hosted runner, rebuilding each ref and
 refreshing runtime assets before measurement. `perf-run-<run-id>` retains all
 raw reports plus `paired/` comparisons and full commit, binary and shader
 fingerprints. Both total and steady frame means are reported; comparisons are
