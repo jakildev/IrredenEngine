@@ -409,7 +409,8 @@ class Posting(MainCase):
 
 DEFERRED_TRIGGER = ("name: Long Build\non:\n  pull_request:\n    branches: [master]\n"
                     "    paths:\n      - 'engine/**'\n")
-DEFERRED_JOBS = f"jobs:\n  build:\n    if: {agg.owed_workflows.JOB_CONDITION}\n"
+DEFERRED_JOBS = ("jobs:\n  build:\n    if: github.event_name != 'pull_request' || "
+                 "github.event.pull_request.base.ref == 'master'\n")
 DEFERRED_YML = DEFERRED_TRIGGER + DEFERRED_JOBS
 PULLS_PATH = f"repos/{REPO}/commits/{SHA}/pulls"
 

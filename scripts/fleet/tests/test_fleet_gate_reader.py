@@ -10,7 +10,6 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 import fleet_gate_reader as subject  # noqa: E402
-import fleet_owed_workflows as owed_workflows  # noqa: E402
 
 
 def run(run_id, path, conclusion, created, status="completed"):
@@ -594,7 +593,8 @@ class UnbuiltHead(unittest.TestCase):
     LONG = ".github/workflows/long.yml"
     LONG_TRIGGER = ("name: Long\non:\n  pull_request:\n    branches: [master]\n"
                     "    paths:\n      - 'engine/**'\n")
-    LONG_JOBS = f"jobs:\n  build:\n    if: {owed_workflows.JOB_CONDITION}\n"
+    LONG_JOBS = ("jobs:\n  build:\n    if: github.event_name != 'pull_request' || "
+                 "github.event.pull_request.base.ref == 'master'\n")
     TEXTS = {
         LINT: "on:\n  pull_request:\n",
         CLOSES: "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n",

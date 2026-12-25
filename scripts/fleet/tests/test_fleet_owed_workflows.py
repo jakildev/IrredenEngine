@@ -33,7 +33,9 @@ PERF = ".github/workflows/perf-gate.yml"
 RENDER = ".github/workflows/render-harness-tests.yml"
 LONG = {ENGINE: "Engine Tests", PERF: "Perf Gate", RENDER: "Render Harness Tests"}
 FILTER = "  pull_request:\n    branches: [master]\n"
-CONDITION = f"    if: {subject.JOB_CONDITION}\n"
+BASE_CONDITION = ("github.event_name != 'pull_request' || "
+                  "github.event.pull_request.base.ref == 'master'")
+CONDITION = f"    if: {BASE_CONDITION}\n"
 JOBS = f"jobs:\n  build:\n{CONDITION}    runs-on: ubuntu-latest\n"
 FOURTH = ("name: Fourth\non:\n  push:\n    branches: [master]\n  pull_request:\n"
           "    branches: [master]\n    paths:\n      - 'fixture/**'\n      - '!**/*.md'\n" + JOBS)
@@ -62,7 +64,7 @@ def stray_conditions(texts):
     reader would know one as deferred, so its skipped run would read as a pass."""
     deferred = subject.deferred_workflows(texts)
     return sorted(path for path, text in texts.items()
-                  if path not in deferred and subject.JOB_CONDITION in text)
+                  if path not in deferred and BASE_CONDITION in text)
 
 
 def deferred_with(filters, jobs=JOBS):
@@ -87,14 +89,13 @@ class CommittedTriggers(unittest.TestCase):
             self.assertEqual(wrong_triggers({**texts, path: mutated}), [path])
 
     def test_every_job_of_each_carries_the_base_condition(self):
-        self.assertEqual(subject.JOB_CONDITION, "github.event_name != 'pull_request' || "
-                         "github.event.pull_request.base.ref == 'master'")
+        self.assertEqual(subject.JOB_CONDITION, BASE_CONDITION)
         jobs = {path: subject.job_conditions(committed()[path]) for path in LONG}
         self.assertEqual({path: sorted(found) for path, found in jobs.items()},
                          {ENGINE: ["linux-build", "prefab-header-compile"],
                           PERF: ["perf-gate"], RENDER: ["render-harness-tests"]})
         for path, found in jobs.items():
-            self.assertEqual(set(found.values()), {subject.JOB_CONDITION}, path)
+            self.assertEqual(set(found.values()), {BASE_CONDITION}, path)
 
     def test_a_deleted_condition_names_its_file_and_job(self):
         for path in LONG:
@@ -200,7 +201,7 @@ class Errors(unittest.TestCase):
     def test_a_job_without_the_base_condition(self):
         master = "    branches: [master]\n"
         second = "  lint:\n    runs-on: ubuntu-latest\n"
-        spelled = subject.JOB_CONDITION
+        spelled = BASE_CONDITION
         for jobs, named in (
                 ("", "no job"),
                 ("jobs:\n", "no job"),
