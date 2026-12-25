@@ -27,7 +27,9 @@
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 
+#include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/rotation_mode.hpp>
+#include <irreden/render/entity_canvas.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/widgets.hpp>
 

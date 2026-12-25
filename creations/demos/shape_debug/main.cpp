@@ -40,7 +40,6 @@
 #include <vector>
 #include <irreden/common/components/component_auto_spin_lua.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
-#include <irreden/render/entity_canvas.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 
