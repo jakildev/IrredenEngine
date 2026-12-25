@@ -74,8 +74,7 @@ void hideSculptGhost(EditorState &editor);
 void cancelSculptStroke(EditorState &editor);
 void finishSculptStroke(EditorState &editor);
 int verticalVoxelDragDelta(IRMath::vec3 worldStart, IRMath::vec2 pointerDelta);
-IRMath::ivec3
-editTargetCell(const IRPrefab::Picking::RayHit &hit, bool erase, bool invert);
+IRMath::ivec3 editTargetCell(const IRPrefab::Picking::RayHit &hit, bool erase, bool invert);
 std::optional<SculptTarget>
 sculptTarget(EditorState &editor, bool erase, bool paint, bool inverted);
 void applyFillAABB(
