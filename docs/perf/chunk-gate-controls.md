@@ -22,3 +22,13 @@ Omit `--profiling` to run both profiling states. `--dry-run` prints the cases wi
 | scattered | 16 | moving | Dispersed position-upload control |
 
 Each arm is repeated for the selected profiling state. The verifier proves that every report names the expected zoom, yaw, and spawn order; contains at least one million entities and a chunk-gate witness; and reports zero overflow drops. At both profiling states, scattered frozen arms must admit at least 95% of their chunks, the zoom-16 grid arm must admit fewer chunks than both its total and the scattered arm, and the moving scattered arm must upload more position bytes per frame than the moving grid arm. Only profiling-on frozen pairs are checked for identical `Visible + Feeder` counts because profiling-off reports omit cull statistics. The configured tree's build type names each case, but the verifier does not independently authenticate that name. The summary records entities, survivors, admitted chunks, slots per survivor, and position bytes per frame.
+
+## Findings
+
+[chunk-gate-controls/README.md](chunk-gate-controls/README.md) records what these arms and the million control read on 2026-12-25, and the three rulings made from them:
+
+- **The bound hierarchy over pool chunks is not built.** The CPU chunk gate (`vs1_chunk_gate`) costs 0.060 to 0.096 ms a frame on the frozen rotated arms, against a floor of 0.3 ms.
+- **Scattered order costs a moving million about 0.7 ms more a frame** in `BuildLightOcclusionGrid::Refresh` at zoom 16, because every chunk bound is rebuilt (1,000,000 slots against 726,618). The follow-up is #6663.
+- **The compact stage is not worth a narrower dispatch.** `voxelCompact` reads 0.105 to 0.151 ms on the frozen zoom-16 grid arm, against a floor of 0.3 ms.
+
+The runs were on a shared host without the quiet guard. They rank these costs and are not reference milliseconds.
