@@ -1,4 +1,5 @@
 #include "panels/panel_dependencies.hpp"
+#include "document/document.hpp"
 #include "tools/tools.hpp"
 
 namespace IRVoxelEditor {
@@ -31,8 +32,6 @@ bool canStartEditorCameraGesture() {
            !g_editor.docks_.contains(IRPrefab::Layout::mousePositionInGuiTrixels()) &&
            IRPrefab::Widget::hoveredWidget() == IREntity::kNullEntity;
 }
-
-void stopMotionPreview();
 
 bool pushDocumentUndo(IRPrefab::Undo::Record record) {
     const bool pushed = IRPrefab::Undo::push(std::move(record));

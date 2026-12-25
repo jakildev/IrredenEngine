@@ -44,7 +44,6 @@ void syncAnimationControls();
 void refreshLocalPartEdit();
 void enterEntitySceneMode();
 void commitPartCreation(std::vector<IREntity::EntityId> created);
-void stopMotionPreview();
 
 } // namespace IRVoxelEditor
 

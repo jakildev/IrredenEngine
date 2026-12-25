@@ -1,5 +1,6 @@
 #include "tools.hpp"
 
+#include "../document/document.hpp"
 #include "../panels/panel_dependencies.hpp"
 
 namespace IRVoxelEditor {
@@ -199,7 +200,7 @@ IRSystem::SystemId createPlaceEraseSystem(EditorState &editor) {
         "EditorPlaceErase",
         []() {},
         [&editor]() {
-            IRVoxelEditor::updateWorkspaces();
+            IRVoxelEditor::updateWorkspaces(editor);
             const bool cameraOwnsGesture = IRVoxelEditor::updateCameraGestureOwnership(editor);
             if (cameraOwnsGesture || IRVoxelEditor::authoringInteractionBlocked()) {
                 editor.shapePlacement_.cancel();

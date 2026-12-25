@@ -127,8 +127,8 @@ void updateSculptToolbar(EditorState &editor);
 void updateHierarchyPanel(EditorState &editor);
 bool applyLoft(EditorState &editor, IRMath::Color color);
 void drawAuthoringPrimitives(EditorState &editor);
-ConstructionPlane editorStampPlane(EditorState &editor);
-std::optional<ConstructionPlane> editorConstructionPlane(EditorState &editor);
+ConstructionPlane editorStampPlane(const EditorState &editor);
+std::optional<ConstructionPlane> editorConstructionPlane(const EditorState &editor);
 
 IRSystem::SystemId createLoftRenderSystem(EditorState &editor);
 IRSystem::SystemId createLoftInputSystem(EditorState &editor);

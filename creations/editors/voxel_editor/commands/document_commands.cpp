@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "../document/document.hpp"
 #include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
@@ -120,7 +121,7 @@ void registerDocumentCommands(EditorState &editor) {
         IRInput::KeyMouseButtons::kKeyButtonBackspace,
         [&editor]() {
             if (editor.documentsEnabled_) {
-                requestDocumentAction(DocumentAction::NEW_DOCUMENT);
+                requestDocumentAction(editor, DocumentAction::NEW_DOCUMENT);
                 return;
             }
             if (editor.entitySceneMode_) {
@@ -141,7 +142,7 @@ void registerDocumentCommands(EditorState &editor) {
         IRInput::KeyMouseButtons::kKeyButtonS,
         [&editor]() {
             if (editor.documentsEnabled_) {
-                beginDocumentSave(false);
+                beginDocumentSave(editor, false);
                 return;
             }
             finishSculptStroke(editor);
@@ -200,7 +201,7 @@ void registerDocumentCommands(EditorState &editor) {
         IRInput::KeyMouseButtons::kKeyButtonS,
         [&editor]() {
             if (editor.documentsEnabled_) {
-                beginDocumentSave(true);
+                beginDocumentSave(editor, true);
                 return;
             }
             if (editor.jointTool_.rigRoot_ == IREntity::kNullEntity) {
@@ -231,7 +232,7 @@ void registerDocumentCommands(EditorState &editor) {
         IRInput::KeyMouseButtons::kKeyButtonO,
         [&editor]() {
             if (editor.documentsEnabled_) {
-                requestDocumentAction(DocumentAction::OPEN, editor.documentPanel_.target());
+                requestDocumentAction(editor, DocumentAction::OPEN, editor.documentPanel_.target());
                 return;
             }
             if (editor.entitySceneMode_) {
