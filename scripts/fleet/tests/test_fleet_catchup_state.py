@@ -242,6 +242,7 @@ class EnginePair(Case):
         again = self.start(engine=ENGINE_OLD, now=at(minutes=2), items=())
         self.assertEqual(again, {"result": "done", "master": OLD, "engine": ENGINE_OLD,
                                  "state": self.path(OLD, ENGINE_OLD).as_posix()})
+        self.assertEqual(self.state(OLD, ENGINE_NEW)["phase"], "abandoned")
 
     def test_a_run_with_no_engine_commit_and_one_with_it_do_not_answer_for_each_other(self):
         self.plant(engine=ENGINE_OLD, phase="done", remaining=[])

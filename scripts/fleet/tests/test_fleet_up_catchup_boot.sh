@@ -33,10 +33,13 @@ mkdir -p "$ENGINE/.claude/commands" "$TMPROOT/home/.fleet/platform-catchup" "$DE
 # Real repositories, not a PATH stub: a native-Windows Python launches git.exe
 # through CreateProcess and never sees an extensionless stub. Each remote name
 # differs from its directory name, so a marker named from the directory fails.
+# Each commit message differs too: two parentless empty commits made in the same
+# second would share an id, and no case could tell the engine's head from the
+# other repository's.
 make_repo() {  # make_repo <dir> <origin-url>; prints the origin/master oid
     git init -q "$1"
     git -C "$1" -c user.name=suite -c user.email=suite@invalid.invalid \
-        -c commit.gpgsign=false commit -q --allow-empty -m base
+        -c commit.gpgsign=false commit -q --allow-empty -m "base $2"
     git -C "$1" update-ref refs/remotes/origin/master HEAD
     git -C "$1" remote add origin "$2"
     git -C "$1" rev-parse HEAD | tr -d '\r'
@@ -45,6 +48,8 @@ ENGINE_HEAD=$(make_repo "$ENGINE" git@github.com:example/engine-repo.git)
 GAME_HEAD=$(make_repo "$GAME" git@github.com:example/second-repo.git)
 [[ -n "$ENGINE_HEAD" && -n "$GAME_HEAD" ]] && ok "T0: fixture repositories have an origin/master" \
     || bad "T0: fixture repositories have an origin/master"
+[[ "$ENGINE_HEAD" != "$GAME_HEAD" ]] && ok "T0: fixture repositories are on different commits" \
+    || bad "T0: fixture repositories are on different commits"
 
 marker() {  # marker <repo-name> <verified-commit> [<engine-commit>]
     local engine=""
