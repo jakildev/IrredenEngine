@@ -37,8 +37,7 @@ double renderFps() {
 }
 
 double renderFrameTimeMs() {
-    TimeManager &timeManager = getTimeManager();
-    return timeManager.frameTimeMs<RENDER>();
+    return getTimeManager().frameTimeMs<RENDER>();
 }
 
 double updateFps() {
