@@ -26,6 +26,9 @@ a stretch of autonomous running:
   * Is the scheduled render watch healthy? The newest control record warns
     while red or older than three enabled intervals; a failed run warns until
     a later status replaces it.
+  * Why is an owed performance capture waiting? The lane's durable status
+    names the owed count, oldest wait, hold reason, last idle time, and whether
+    a request has waited through a complete capture window.
   * Standing alerts, empty-exit streaks / stand-down backoffs, and the
     iterations running right now. A red master workflow (the scout's
     `scout-master-ci-*` alerts) renders with its sha, run age and URL and
@@ -48,7 +51,7 @@ Sources (all read-only; nothing here mutates fleet state):
   ~/.fleet/logs/dispatcher.log, fleet-rebase.log, state-scout.log
   ~/.fleet/state/{dispatcher.pid,scout.pid,dispatch-mode,host-profile,dispatch/,
                   empty-streak/,runtime-cooldown/,runtime-problems/,state.json,
-                  gh-accounting/}
+                  gh-accounting/,perf-capture-status.json}
   ~/.fleet/sessions/*.session.json, ~/.fleet/alerts/, ~/.fleet/fleet-up.conf
   the host's process table (how many fleet-state-scout daemons are alive)
 
@@ -1080,13 +1083,20 @@ def build_report(args):
     if capture_status:
         try:
             written = dt.datetime.fromisoformat(capture_status["written_at"].replace("Z", "+00:00"))
-            oldest = dt.datetime.fromisoformat(
-                capture_status["oldest_label_at"].replace("Z", "+00:00")
+            oldest_value = capture_status.get("oldest_label_at")
+            oldest = (
+                dt.datetime.fromisoformat(oldest_value.replace("Z", "+00:00"))
+                if oldest_value
+                else None
             )
             perf_capture = {
                 **capture_status,
                 "age": fmt_age(max(0, int((now - written).total_seconds()))),
-                "oldest_wait": fmt_age(max(0, int((now - oldest).total_seconds()))),
+                "oldest_wait": (
+                    fmt_age(max(0, int((now - oldest).total_seconds())))
+                    if oldest
+                    else "none"
+                ),
                 "last_idle": capture_status.get("last_idle_at") or "none",
             }
         except (KeyError, TypeError, ValueError):

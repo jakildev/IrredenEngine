@@ -245,6 +245,43 @@ class Env(unittest.TestCase):
         self.assertTrue(report["public_text_terms"]["configured"])
         self.assertEqual(report["public_text_terms"]["path"], str(override))
 
+    def test_performance_capture_status_renders_and_warns_for_a_whole_window(self):
+        status_path = self.root / "state" / "perf-capture-status.json"
+        status_path.write_text(json.dumps({
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 2,
+            "oldest_label_at": "2026-09-09T03:00:00Z",
+            "reason": "live-dispatches",
+            "reason_value": "3",
+            "last_idle_at": None,
+            "whole_window_count": 1,
+        }))
+        _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        capture = report["perf_capture"]
+        self.assertEqual(capture["waiting_count"], 2)
+        self.assertEqual(capture["oldest_wait"], "3h")
+        self.assertEqual(capture["age"], "60m")
+        self.assertEqual(capture["last_idle"], "none")
+        self.assertIn("capture     owed=2 oldest=3h", fleet_health.render_text(report))
+        self.assertTrue(any("waited through a whole window" in item
+                            for item in report["warnings"]))
+
+    def test_performance_capture_zero_status_clears_warning(self):
+        status_path = self.root / "state" / "perf-capture-status.json"
+        status_path.write_text(json.dumps({
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 0,
+            "oldest_label_at": None,
+            "reason": None,
+            "reason_value": None,
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 0,
+        }))
+        _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        self.assertEqual(report["perf_capture"]["oldest_wait"], "none")
+        self.assertFalse(any("performance capture lane" in item
+                             for item in report["warnings"]))
+
 
 class Dispatches(Env):
     def test_window_defaults_to_the_dispatcher_boot(self):

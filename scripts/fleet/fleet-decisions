@@ -687,6 +687,21 @@ perf_captures = []  # (repo, kind, item, age_seconds, runner_state)
 
 
 def capture_state(kind, number):
+    root = os.path.join(os.environ["FLEET_HOME"], "captures", "owed", f"{kind}-{number}")
+    states = []
+    try:
+        paths = [os.path.join(root, child, "state.json") for child in os.listdir(root)]
+    except OSError:
+        paths = []
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as state_file:
+                state = json.load(state_file)
+            states.append((os.path.getmtime(path), state.get("status") or "waiting-idle"))
+        except (OSError, ValueError):
+            continue
+    if states:
+        return max(states)[1]
     status_path = os.path.join(os.environ["FLEET_HOME"], "state", "perf-capture-status.json")
     try:
         with open(status_path, encoding="utf-8") as status_file:
@@ -697,20 +712,7 @@ def capture_state(kind, number):
             return str(capture_status.get("reason") or "waiting-hours")
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    root = os.path.join(os.environ["FLEET_HOME"], "captures", "owed", f"{kind}-{number}")
-    states = []
-    try:
-        paths = [os.path.join(root, child, "state.json") for child in os.listdir(root)]
-    except OSError:
-        return "waiting-hours"
-    for path in paths:
-        try:
-            with open(path, encoding="utf-8") as state_file:
-                state = json.load(state_file)
-            states.append((os.path.getmtime(path), state.get("status") or "waiting-idle"))
-        except (OSError, ValueError):
-            continue
-    return max(states, default=(0, "waiting-idle"))[1]
+    return "waiting-hours"
 
 
 def capture_age(reader, kind, item):

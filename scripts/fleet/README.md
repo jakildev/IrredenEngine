@@ -106,7 +106,8 @@ fleet workflow.
   (scout, tier-0 `fleet-rebase`, periodic worker re-arm), the merger
   ladder's tier-0 → LLM hand-offs, provider readiness plus the open PRs
   still missing a `fleet:author-*` stamp, standing alerts, and the
-  iterations in flight, and any worktree outside the pool layout. Window defaults to the current dispatcher boot
+  performance-capture lane's durable wait status, iterations in flight, and
+  any worktree outside the pool layout. Window defaults to the current dispatcher boot
   (`--since 24h`, `7d`, or an ISO timestamp to widen); `--json` for
   scripting; exit 1 when it has a WARN line.
 - **`fleet-worktree-sweep`** — lists every worktree of the engine and nested
