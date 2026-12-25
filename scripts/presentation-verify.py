@@ -21,6 +21,8 @@ def manifests(root: Path) -> list[tuple[Path, dict]]:
         if not directory.exists():
             continue
         for path in directory.rglob("creation.json"):
+            if "test" in path.relative_to(root).parts:
+                continue
             try:
                 document = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as error:

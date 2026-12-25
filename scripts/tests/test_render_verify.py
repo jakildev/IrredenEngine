@@ -768,6 +768,11 @@ class CommittedManifestsResolve(unittest.TestCase):
                 self.assertEqual(
                     _resolve_demo_dir(REPO_ROOT, target, None),
                     REPO_ROOT / "creations" / creation)
+        for path in self._manifests():
+            with self.subTest(manifest=str(path.relative_to(REPO_ROOT))):
+                manifest = json.loads(path.read_text())
+                _rv._parse_demo_args(manifest)
+                _parse_extra_runs(manifest)
 
     def test_the_tree_still_contains_a_demo_inference_gets_wrong(self):
         # If this ever fails because every demo dir matches its target, the
@@ -1164,8 +1169,9 @@ class ExpectedExitPass(unittest.TestCase):
         return rows[0]
 
     def test_parse_normalizes_an_expected_exit_entry(self):
-        (run,) = _parse_extra_runs({"extra_runs": [self.ENTRY]})
+        (run,) = _parse_extra_runs({"extra_runs": [{**self.ENTRY, "target": "IRSecond"}]})
         self.assertEqual(run, {"name": "conflict", "demo_args": ["--a", "--b"],
+                               "target": "IRSecond",
                                "expected_exit": 2, "expect_output": self.DIAGNOSTIC,
                                "warmup": None})
 

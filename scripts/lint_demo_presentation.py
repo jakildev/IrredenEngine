@@ -225,9 +225,10 @@ def _has_presentation_suite(text: str) -> bool:
 
 def _call_count(text: str, pattern: re.Pattern[str], minimum_args: int) -> int:
     """Count calls selected by ``pattern`` that lack the requested arguments."""
+    masked = mask_comments_and_literals(text)
     missing = 0
-    for match in pattern.finditer(mask_comments_and_literals(text)):
-        arguments = call_arguments(text, match.end() - 1)
+    for match in pattern.finditer(masked):
+        arguments = call_arguments(masked, match.end() - 1)
         if arguments is None or len(arguments) < minimum_args:
             missing += 1
     return missing
@@ -320,24 +321,30 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                     first = sources[0]["path"] if not missing else ""
                     row[rule] = int(missing or not first.startswith(creation + "/"))
                 elif rule == "R3":
+                    masked_sources = mask_comments_and_literals(sources_text)
                     banned = ("HelpOverlay::systems(", "PerfHud::systems(",
                               "System<HELP_OVERLAY>::create(",
                               "System<PERF_HUD>::create(",
                               "HelpOverlay::registerToggleCommand(",
                               "PerfHud::registerToggleCommand(")
-                    row[rule] = int(not _has_presentation_suite(sources_text)
-                                    or any(token in sources_text for token in banned))
+                    row[rule] = int(not _has_presentation_suite(masked_sources)
+                                    or any(token in masked_sources for token in banned))
                 elif rule == "R5":
-                    row[rule] = int(not any(token in sources_text for token in (
+                    masked_sources = mask_comments_and_literals(sources_text)
+                    row[rule] = int(not any(token in masked_sources for token in (
                         "HoverHelp::set(", "HoverHelp::setSceneDefault(",
                         "IRGui.setHelp(", "IRGui.setSceneHelp(")))
                 elif rule == "R6":
-                    setting_calls = re.compile(
-                        r"\b(?:Settings::register(?:Bool|Enum|Float)|IRSettings\.register\w+)\s*\(")
+                    setting_calls = (
+                        (re.compile(r"\b(?:Settings::|IRSettings\.)registerBool\s*\("), 4),
+                        (re.compile(r"\b(?:Settings::|IRSettings\.)registerEnum\s*\("), 5),
+                        (re.compile(r"\b(?:Settings::|IRSettings\.)registerFloat\s*\("), 6),
+                    )
                     row[rule] = int(not _has_presentation_suite(sources_text)
                                     or "EscapeKey::CLOSE" in sources_text
                                     or "EscapeKey::UNBOUND" in sources_text
-                                    or _call_count(sources_text, setting_calls, 3) > 0)
+                                    or any(_call_count(sources_text, pattern, minimum) > 0
+                                           for pattern, minimum in setting_calls))
                 elif rule == "R7":
                     config = _config_text(creation, texts)
                     row[rule] = int(bool(re.search(

@@ -869,14 +869,16 @@ def _sweep_excludes(manifest: dict[str, Any], backend: str) -> bool:
 def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate + normalize the optional ``extra_runs`` manifest block.
 
-    Each entry declares a *second capture pass* of the same target with its
-    own demo args and its own gated reference subset, so a manifest can gate
+    Each entry declares a *second capture pass* with its own demo args and
+    gated reference subset, so a manifest can gate
     shots that the default scene suppresses (e.g. canvas_stress
     ``compare_yaw0`` / ``compare_yaw_q``, which only spawn under
     ``--only compare`` — a flag that hides the default groups). Fields:
 
       * ``name`` (required)      — pass label for logs / diff filenames.
       * ``demo_args`` (required) — args appended after ``--auto-screenshot N``.
+                                   An empty list requests a plain launch.
+      * ``target``                — optional executable override for this pass.
       * ``shots`` (required)     — gated labels, positional into this pass's
                                    captures starting at ``capture_offset``.
       * ``capture_offset``       — index of the first gated shot in the pass's
@@ -998,6 +1000,7 @@ def _parse_expected_exit_run(name: str, demo_args: list[str],
     return {
         "name": name,
         "demo_args": demo_args,
+        **({"target": entry["target"]} if "target" in entry else {}),
         "expected_exit": expected,
         "expect_output": expect_output,
         "warmup": entry.get("warmup"),
@@ -1604,7 +1607,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             captured=captured,
             shot_labels=shot_labels,
             ref_dir=ref_dir,
-            diff_dir=diff_dir,
+            diff_dir=diff_dir / "default" if extra_runs else diff_dir,
             thresholds=thresholds,
             crops=crops_block,
             structural=structural_block,
@@ -1623,7 +1626,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # structural entry always runs: those gates are reference-free, and a
     # per-shot missing pixel reference becomes a non-fatal `skip` row rather
     # than failing the run.
-    for extra in extra_runs:
+    for extra_index, extra in enumerate(extra_runs):
         pass_target, pass_shots, pass_refs = extra_paths(extra)
         if "expected_exit" in extra:
             print(f"[render-verify] extra run '{extra['name']}' (expects exit "
@@ -1675,7 +1678,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             captured=sliced,
             shot_labels=gated,
             ref_dir=pass_refs,
-            diff_dir=diff_dir,
+            diff_dir=diff_dir / f"extra_{extra_index}",
             thresholds=extra["thresholds"] or thresholds,
             crops=extra["crops"],
             structural=extra["structural"],

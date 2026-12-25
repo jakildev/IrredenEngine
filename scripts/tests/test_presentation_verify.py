@@ -51,6 +51,19 @@ class PresentationVerifyTest(unittest.TestCase):
             with patch.object(subject.subprocess, "run", return_value=result()):
                 self.assertEqual(subject.main(["--root", str(root), "--target", "IROne"]), 1)
 
+    def test_manifests_under_a_test_directory_are_not_swept(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, target in (("creations/launcher", "IRLauncher"),
+                                 ("creations/launcher/test/root/alpha", "IRStub")):
+                path = root / name
+                path.mkdir(parents=True)
+                (path / "creation.json").write_text(
+                    json.dumps({"tier": "tool", "targets": [{"name": target}]})
+                )
+            rows = subject.selected(root, target=None, creation=None, all_targets=True)
+            self.assertEqual([name for name, _ in rows], ["IRLauncher"])
+
 
 if __name__ == "__main__":
     unittest.main()

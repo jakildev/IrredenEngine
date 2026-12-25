@@ -47,7 +47,14 @@ class DemoPresentationLintTest(unittest.TestCase):
         )
         (creation / "main.cpp").write_text(
             calls + "\nPresentation::renderSystems();\nPresentation::registerCommands();\n"
-            "HoverHelp::set();\nSettings::registerBool(a, b, \"described\");\nSCREEN_TEXT;\n"
+            "HoverHelp::set();\n"
+            'Settings::registerBool(a, b, c, "described, clearly");\n'
+            'Settings::registerEnum(a, b, c, d, "described, clearly");\n'
+            'Settings::registerFloat(a, b, c, d, e, "described, clearly");\n'
+            'IRSettings.registerBool(a, b, c, "described, clearly");\n'
+            'IRSettings.registerEnum(a, b, c, d, "described, clearly");\n'
+            'IRSettings.registerFloat(a, b, c, d, e, "described, clearly");\n'
+            "SCREEN_TEXT;\n"
         )
         (creation / "config.lua").write_text('gui_font = "builtin"\ngui_font_size = 12\n')
         references = creation / "test/references"
@@ -127,11 +134,15 @@ class DemoPresentationLintTest(unittest.TestCase):
             main = creation / "main.cpp"
             config = creation / "config.lua"
             references = creation / "test/references/manifest.json"
+            met = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+            self.assertEqual(met.returncode, 0, met.stderr)
+            for rule in ("R3", "R5", "R6", "R7", "R8", "R10"):
+                self.assertNotIn(f"{rule}=", met.stdout)
             cases = {
                 "R3": (main, "Presentation::registerCommands();", ""),
                 "R5": (main, "HoverHelp::set();", ""),
-                "R6": (main, 'Settings::registerBool(a, b, "described");',
-                       "Settings::registerBool(a, b);"),
+                "R6": (main, 'Settings::registerBool(a, b, c, "described, clearly");',
+                       "Settings::registerBool(a, b, c);"),
                 "R7": (config, 'gui_font_size = 12',
                        'gui_font_size = 12\nstart_updates_on_first_key_press = true'),
                 "R8": (main, "SCREEN_TEXT;", ""),
@@ -144,6 +155,46 @@ class DemoPresentationLintTest(unittest.TestCase):
                     listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
                     self.assertIn(rule, listed.stdout)
                     path.write_text(original)
+
+    def test_r3_and_r5_ignore_commented_calls(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            main = manifest.parent / "main.cpp"
+            source = main.read_text()
+            source = source.replace("Presentation::registerCommands();",
+                                    "// Presentation::registerCommands();")
+            source = source.replace("HoverHelp::set();", "// HoverHelp::set();")
+            main.write_text(source)
+            self.initialize_baseline(root)
+            listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+            self.assertIn("R3=", listed.stdout)
+            self.assertIn("R5=", listed.stdout)
+
+    def test_r6_requires_descriptions_for_every_settings_signature(self) -> None:
+        replacements = (
+            ('Settings::registerBool(a, b, c, "described, clearly");',
+             "Settings::registerBool(a, b, c);"),
+            ('Settings::registerEnum(a, b, c, d, "described, clearly");',
+             "Settings::registerEnum(a, b, c, d);"),
+            ('Settings::registerFloat(a, b, c, d, e, "described, clearly");',
+             "Settings::registerFloat(a, b, c, d, e);"),
+            ('IRSettings.registerBool(a, b, c, "described, clearly");',
+             "IRSettings.registerBool(a, b, c);"),
+            ('IRSettings.registerEnum(a, b, c, d, "described, clearly");',
+             "IRSettings.registerEnum(a, b, c, d);"),
+            ('IRSettings.registerFloat(a, b, c, d, e, "described, clearly");',
+             "IRSettings.registerFloat(a, b, c, d, e);"),
+        )
+        for described, undescribed in replacements:
+            with self.subTest(call=undescribed), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest = self.fixture(root)
+                self.initialize_baseline(root)
+                main = manifest.parent / "main.cpp"
+                main.write_text(main.read_text().replace(described, undescribed, 1))
+                listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+                self.assertIn("R6=", listed.stdout)
 
     def test_new_showcase_target_must_not_add_a_baseline_row(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
