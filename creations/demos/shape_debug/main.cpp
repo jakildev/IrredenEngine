@@ -113,6 +113,7 @@
 #include <irreden/render/cursor_pivot.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/help_overlay.hpp>
+#include <irreden/render/overlay_gui_test_predicates.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
 #include <irreden/render/text_scale_setting.hpp>
@@ -3187,24 +3188,7 @@ vec2 guiTrixelToScreenTargetPx(vec2 guiTrixel, IRMath::ivec2 screenTargetSize) {
     return (vec2(screenTargetSize) - quadSize) * 0.5f + guiTrixel / guiSize * quadSize;
 }
 
-// The panel the surface painted lies wholly on the GUI canvas — the layout
-// half of "nothing is cut off".
-struct PanelProbe {
-    IRPrefab::GuiRect (*rect)();
-};
-
-bool panelInsideCanvasPredicate(const void *context, std::string &actual) {
-    const IRPrefab::GuiRect panel = static_cast<const PanelProbe *>(context)->rect();
-    const IRMath::ivec2 canvas =
-        IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")).size_;
-    actual = "panel=" + std::to_string(panel.pos_.x) + "," + std::to_string(panel.pos_.y) + "+" +
-             std::to_string(panel.size_.x) + "x" + std::to_string(panel.size_.y) +
-             " canvas=" + std::to_string(canvas.x) + "x" + std::to_string(canvas.y);
-    return panel.size_.x > 0 && panel.size_.y > 0 && panel.pos_.x >= 0 && panel.pos_.y >= 0 &&
-           panel.pos_.x + panel.size_.x <= canvas.x && panel.pos_.y + panel.size_.y <= canvas.y;
-}
-
-constexpr PanelProbe kHelpPanelProbe{&IRPrefab::HelpOverlay::panelRect};
+constexpr IRPrefab::GuiTest::PanelProbe kHelpPanelProbe{&IRPrefab::HelpOverlay::panelRect};
 
 // The screen half: the first command row's glyph box maps inside the screen
 // target, and text-colored pixels are actually there. An overlay composited at
@@ -3212,7 +3196,7 @@ constexpr PanelProbe kHelpPanelProbe{&IRPrefab::HelpOverlay::panelRect};
 // its glyphs are still batched and its panel still fits the canvas.
 bool helpOverlayFirstRowOnFramePredicate(const void *, std::string &actual) {
     const IRPrefab::HelpOverlay::GuiRect row =
-        IRPrefab::HelpOverlay::textLineRect(IRPrefab::HelpOverlay::kFirstCommandLine);
+        IRPrefab::HelpOverlay::textLineRect(IRPrefab::HelpOverlay::firstCommandLine());
     if (!g_state.screenProbe_.valid_ || row.size_.x <= 0) {
         actual = g_state.screenProbe_.valid_ ? "no-command-row" : "no-readback";
         return false;
@@ -3306,7 +3290,14 @@ const IRPrefab::GuiTest::Assertion kHelpOpenAssertions[] = {
         &helpOverlayCameraEntryPredicate, kCameraSuiteEntry, "camera_entry_described"
     ),
     IRPrefab::GuiTest::predicate(
-        &panelInsideCanvasPredicate, &kHelpPanelProbe, "overlay_bounds_inside_canvas"
+        &IRPrefab::GuiTest::panelInsideCanvasPredicate,
+        &kHelpPanelProbe,
+        "overlay_bounds_inside_canvas"
+    ),
+    IRPrefab::GuiTest::predicate(
+        &IRPrefab::GuiTest::helpOverlayTitleRowSpacingPredicate,
+        nullptr,
+        "title_uses_body_row_spacing"
     ),
     IRPrefab::GuiTest::predicate(
         &helpOverlayFirstRowOnFramePredicate, nullptr, "first_command_row_on_frame"
@@ -3326,7 +3317,7 @@ constexpr VisibleProbe kPerfHudVisibleProbe{&IRPrefab::PerfHud::isVisible, true}
 constexpr VisibleProbe kPerfHudHiddenProbe{&IRPrefab::PerfHud::isVisible, false};
 constexpr GlyphCountProbe kPerfHudGlyphsProbe{&IRPrefab::PerfHud::lastGlyphCommandCount, true};
 constexpr GlyphCountProbe kPerfHudNoGlyphsProbe{&IRPrefab::PerfHud::lastGlyphCommandCount, false};
-constexpr PanelProbe kPerfHudPanelProbe{&IRPrefab::PerfHud::panelRect};
+constexpr IRPrefab::GuiTest::PanelProbe kPerfHudPanelProbe{&IRPrefab::PerfHud::panelRect};
 
 // Both lines were formatted: FPS leads the first, MS and DROP sit on the
 // second. The numbers themselves depend on the host, so only the labels are
@@ -3345,7 +3336,9 @@ const IRPrefab::GuiTest::Assertion kPerfHudOpenAssertions[] = {
     ),
     IRPrefab::GuiTest::predicate(&perfHudLinesPredicate, nullptr, "perf_hud_lines_formatted"),
     IRPrefab::GuiTest::predicate(
-        &panelInsideCanvasPredicate, &kPerfHudPanelProbe, "perf_hud_bounds_inside_canvas"
+        &IRPrefab::GuiTest::panelInsideCanvasPredicate,
+        &kPerfHudPanelProbe,
+        "perf_hud_bounds_inside_canvas"
     ),
 };
 
