@@ -251,6 +251,19 @@ class MergeDiff(Fixture):
         status, out, _ = self.run_tool("--merge", "HEAD")
         self.assertEqual((status, out.split()), (0, picked("test_named.sh")))
 
+    def test_a_rename_in_a_merge_is_a_delete_and_an_add(self):
+        git(self.root, "checkout", "-q", "-b", "topic")
+        (self.root / "elsewhere").mkdir()
+        git(self.root, "mv", "conf/named.txt", "elsewhere/named.txt")
+        commit(self.root)
+        git(self.root, "checkout", "-q", "master")
+        git(self.root, "merge", "-q", "--no-ff", "-m", "merge", "topic")
+        self.assertEqual(fts.merge_changes(self.root, "HEAD"),
+                         [("D", "conf/named.txt"), ("A", "elsewhere/named.txt")])
+        status, out, _ = self.run_tool("--merge", "HEAD")
+        self.assertEqual(status, 0)
+        self.assertIn("conf/named.txt is not a plain modification", out)
+
     def test_a_commit_that_is_no_merge_is_an_error(self):
         status, out, err = self.run_tool("--merge", "HEAD")
         self.assertEqual((status, out), (2, ""))
