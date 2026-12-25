@@ -904,10 +904,17 @@ assert_eq "$status" "0" "failed-repair digest exits 0"
 assert_contains "$(retarget_block 6101)" "close and reopen the PR to trigger it" \
     "a failed tier-0 repair becomes an owner action"
 rm -f "$TMP/fleet-home/state/stranded-pr-repair/engine-6101.json"
-for number in 6102 6103 6104 6105; do
+for number in 6102 6104 6105; do
     assert_contains "$(retarget_block "$number")" "Update branch to trigger it" \
         "control PR $number keeps the ordinary missing-run remedy"
 done
+assert_contains "$(retarget_block 6103)" \
+    "hold: .github/workflows/instruction-size.yml is queued on head 610361036 (run created 2026-12-18T01:02:00Z) — nothing to trigger" \
+    "a queued gate reads as waiting"
+assert_absent "$(retarget_block 6103)" "Update branch" \
+    "a queued gate does not advise Update branch"
+assert_contains "$out" "9 decision(s) waiting (0 ready to merge, 5 held)" \
+    "a waiting gate is still held, not ready"
 
 # --- merge queue split: ready apart from held --------------------------------
 #
@@ -1281,8 +1288,15 @@ assert_eq "$status" "0" "spellings run exits 0"
 derived=$(sed -n 's|.*hold: \.github/workflows/\([^ ]*\) has no completed run.*|\1|p' "$TMP/out.txt" \
     | sort | tr '\n' ' ')
 assert_eq "$derived" \
-    "block-list.yml flow-list.yml map-bare.yml scalar.yml types-block.yml types-superset.yml " \
-    "only pull_request triggers that fire on every head push are gates; a queued or cancelled run is no reading"
+    "block-list.yml flow-list.yml map-bare.yml types-block.yml types-superset.yml " \
+    "only pull_request triggers that fire on every head push are gates; a cancelled run is no reading"
+assert_contains "$out" \
+    "hold: .github/workflows/scalar.yml is running on head bbbbbbbbb (run created 2026-01-01T00:00:00Z) — nothing to trigger" \
+    "a running gate reads as waiting"
+assert_absent "$out" "scalar.yml has no completed run" \
+    "a running gate has no Update-branch line"
+assert_contains "$out" "5 decision(s) waiting (0 ready to merge, 1 held)" \
+    "a waiting gate leaves the derivation headline unchanged"
 assert_contains "$out" \
     "hold: .github/workflows/map-filtered.yml failed on head bbbbbbbbb (master: none)" \
     "a failed filtered workflow is held; no master run reads as none"
