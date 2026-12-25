@@ -272,15 +272,16 @@ second assessment of the same head and tip reuses the tree reading, and a
 later merge commit with that tree reuses it as the post-merge reading.
 
 A green trial posts the `trial-merge` success status and admits the merge. A
-red trial posts failure, refuses the candidate, then bisects master's
-first-parent commits from the head's merge base to the current tip, running
-only the failed suites to name the first colliding pull request. One comment
-per head and tip records the failed suites and collision. An unread trial also
-posts failure and refuses; its consecutive-attempt counter and
+red trial posts failure, refuses the candidate, then checks the head on its
+merge base before bisecting master's first-parent commits to the current tip.
+It runs only the failed suites and names the first colliding pull request when
+one can be attributed. One comment per head and tip records the failed suites
+and either the collision or why it could not be named. An unread trial refuses
+without posting a status; its channel-wide consecutive-attempt counter and
 `trial-merge-unread-<repository>` alert are separate from the post-merge
-reading's counter and alert. The ordinary check-rollup gate ignores this
-context because this last gate owns it; the failed status still routes to the
-head's author through R12.
+reading's counter and alert. A usable reading clears them. The ordinary
+check-rollup gate ignores the status context because this last gate owns it;
+only a red trial's failed status routes the head to its author through R12.
 
 `--dry-run` runs no suite and writes nothing. It reports a cached trial for the
 exact head and tip when one exists, otherwise `trial: not taken`.

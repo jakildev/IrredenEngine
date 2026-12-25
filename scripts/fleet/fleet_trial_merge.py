@@ -63,7 +63,6 @@ def _tree_for(clone, head, tip, deadline, env, runner, clock):
         clone,
         deadline,
         env,
-        runner,
         clock,
     )
     return _checked(result, "merge tree").splitlines()[0].strip()
@@ -184,6 +183,8 @@ def take_trial(
             "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
         }
     )
+    child_env.pop("GH_TOKEN", None)
+    child_env.pop("GITHUB_TOKEN", None)
     tree = ""
     suites = []
     try:
@@ -244,8 +245,8 @@ def find_collision(
     clock=time.monotonic,
     env: dict | None = None,
     reference_repo: Path | None = None,
-) -> str:
-    """Return the first first-parent tip commit that makes the failed suites red."""
+) -> str | None:
+    """Return the first master commit that makes the failed suites red, if any."""
     if not failed_suites:
         raise TrialMergeError("red trial named no failed suites")
     started = clock()
@@ -259,6 +260,8 @@ def find_collision(
             "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
         }
     )
+    child_env.pop("GH_TOKEN", None)
+    child_env.pop("GITHUB_TOKEN", None)
     clone = _prepare(
         repository, head, tip, origin_url, fleet_root, deadline, child_env, runner, clock,
         reference_repo,
@@ -273,7 +276,6 @@ def find_collision(
             clone,
             deadline,
             child_env,
-            runner,
             clock,
         ),
         "first-parent history",
@@ -284,10 +286,19 @@ def find_collision(
     def fails(candidate):
         tree = _tree_for(clone, head, candidate, deadline, child_env, runner, clock)
         _checkout_tree(clone, tree, [candidate, head], deadline, child_env, runner, clock)
-        return any(
-            _read_suites(clone, [suite], deadline, child_env, runner, clock)["verdict"] == "red"
-            for suite in failed_suites
-        )
+        for suite in failed_suites:
+            result = _read_suites(clone, [suite], deadline, child_env, runner, clock)
+            if result["verdict"] == "unread":
+                raise TrialMergeError(
+                    f"collision search could not read {suite}: "
+                    f"{result.get('error') or 'no usable reading'}"
+                )
+            if result["verdict"] == "red":
+                return True
+        return False
+
+    if fails(base):
+        return None
 
     low, high = 0, len(commits) - 1
     while low < high:

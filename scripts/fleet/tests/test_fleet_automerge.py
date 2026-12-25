@@ -68,6 +68,21 @@ TRACKER_READ = f"api repos/{SLUG}/issues?state=open&labels=fleet:master-red"
 ASYNC_PUT = "api -X PUT"
 STACK_REFUSAL = ("GraphQL: This pull request is part of a stack and must be merged using the "
                  "asynchronous merge REST API. (mergePullRequest)")
+REAL_TRIAL_RUNNER = """#!/usr/bin/env bash
+set -u
+failed=0
+if [[ -f checker && -f subject ]] && ! grep -qx subject registry; then
+  failed=1
+fi
+if [[ -f mode-cap ]] && (( $(wc -c < cap.txt) > 12000 )); then
+  failed=1
+fi
+if (( failed )); then
+  printf 'FAIL  test_probe.sh (exit 1)\\n'
+  exit 1
+fi
+printf 'run_all.sh: 1 suite(s) — 1 passed, 0 failed, 0 skipped\\n'
+"""
 ASYNC_PUT_TIMEOUT = ('Put "https://api.github.com/repos/jakildev/IrredenEngine/'
                      'pulls/10/merge-async": context deadline exceeded')
 
@@ -323,7 +338,10 @@ def main():
             print(json.dumps({"sha": tip})); return
         if (len(parts) == 6 and parts[:3] == ["repos", "jakildev", "IrredenEngine"]
                 and parts[3] == "commits" and parts[5] == "pulls"):
-            collision = state.get("collision_pr", 77)
+            collision_map = state.get("collision_prs")
+            if collision_map is not None and parts[4] not in collision_map:
+                die("unmodeled collision commit " + parts[4])
+            collision = (collision_map or {}).get(parts[4], state.get("collision_pr", 77))
             print(json.dumps([{"number": collision, "merged_at": "2026-10-19T00:00:00Z"}]))
             return
         if len(parts) == 6 and parts[3] == "commits" and parts[5] == "status":
@@ -2045,6 +2063,65 @@ class TrialMergeGate(AutomergeCase):
             encoding="utf-8",
         )
 
+    def real_trial_pair(self, kind):
+        repo = self.dir / f"trial-{kind}"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.run(
+                ["git", *args], cwd=repo, text=True, capture_output=True, check=True
+            ).stdout.strip()
+
+        def commit(message):
+            git("add", "-A")
+            git("commit", "-m", message)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-b", "master")
+        git("config", "user.name", "fleet test")
+        git("config", "user.email", "fleet-test@invalid")
+        tests = repo / "scripts" / "fleet" / "tests"
+        tests.mkdir(parents=True)
+        (tests / "run_all.sh").write_text(REAL_TRIAL_RUNNER, encoding="utf-8")
+        (tests / "run_all.sh").chmod(0o755)
+        (tests / "tier_fast.txt").write_text("test_probe.sh\n", encoding="utf-8")
+        (repo / "registry").write_text("", encoding="utf-8")
+        base = commit("base")
+
+        if kind == "pair-one":
+            git("checkout", "-B", "master-side", base)
+            (repo / "subject").write_text("present\n", encoding="utf-8")
+            collision = commit("add subject")
+            tip = collision
+            git("checkout", "-B", "head-side", base)
+            (repo / "checker").write_text("enabled\n", encoding="utf-8")
+            head = commit("add checker")
+        else:
+            git("checkout", "-B", "cap-base", base)
+            (repo / (".git" + "attributes")).write_text(
+                "cap.txt merge=union\n", encoding="utf-8"
+            )
+            (repo / "mode-cap").write_text("enabled\n", encoding="utf-8")
+            (repo / "cap.txt").write_text("x" * 11966 + "\n", encoding="utf-8")
+            cap_base = commit("cap base")
+            git("checkout", "-B", "master-side", cap_base)
+            collision = None
+            for index in range(12):
+                (repo / f"step-{index}").write_text(f"{index}\n", encoding="utf-8")
+                if index == 6:
+                    with (repo / "cap.txt").open("a", encoding="utf-8") as handle:
+                        handle.write("m" * 14 + "\n")
+                current = commit(f"master step {index}")
+                if index == 6:
+                    collision = current
+            tip = git("rev-parse", "HEAD")
+            git("checkout", "-B", "head-side", cap_base)
+            with (repo / "cap.txt").open("a", encoding="utf-8") as handle:
+                handle.write("h" * 23 + "\n")
+            head = commit("head adds 24 bytes")
+        git("remote", "add", "origin", str(repo))
+        return repo, head, tip, collision
+
     def test_green_trial_merges_and_records_tree_and_duration(self):
         self.trial("green", suites=["test_probe.py"], elapsed_seconds=2.5)
         result = self.run_in_process("--auto", "--repo", SLUG)
@@ -2083,6 +2160,28 @@ class TrialMergeGate(AutomergeCase):
             self.home / ".fleet" / "alerts" / "fleet-automerge-unread-jakildev_IrredenEngine"
         )
         self.assertFalse(master_alert.exists())
+        self.assertNotIn("statuses", self.state())
+        self.trial("green", suites=["test_probe.py"])
+        recovered = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("merged=1", recovered.stderr)
+        self.assertFalse(alert.exists())
+
+    def test_unread_streak_accumulates_across_candidates(self):
+        self.trial("unread", error="deadline")
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(fleet_github, "run", run_stub), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            paths = lane.Paths()
+            for index in range(3):
+                head = ("a" if index % 2 == 0 else "b") * 40
+                result, _, passed = lane.trial_gate(
+                    paths, SLUG, 10, head, MASTER_TIP, take=True
+                )
+                self.assertFalse(passed)
+                self.assertEqual(result["unread_count"], index + 1)
+        alert = self.home / ".fleet" / "alerts" / "trial-merge-unread-jakildev_IrredenEngine"
+        self.assertIn("count=3", alert.read_text(encoding="utf-8"))
 
     def test_dry_run_takes_no_trial_and_reports_not_taken(self):
         self.trial("red", failed_suites=["test_probe.py"], collision_commit="6" * 40)
@@ -2115,6 +2214,105 @@ class TrialMergeGate(AutomergeCase):
         self.assertIn("trial stale: master moved", result.stderr)
         self.assertEqual(self.state().get("merges", 0), 0)
         self.assertNotIn("statuses", self.state())
+
+    def test_collision_search_failure_still_posts_red_refusal(self):
+        self.trial("red", suites=["test_probe.py"], failed_suites=["test_probe.py"])
+        with mock.patch.object(
+            lane.fleet_master_reading, "origin_url", return_value="fixture-origin"
+        ), mock.patch.object(
+            lane.fleet_master_reading, "reference_repository", return_value=None
+        ), mock.patch.object(
+            lane.fleet_trial_merge,
+            "find_collision",
+            side_effect=lane.fleet_trial_merge.TrialMergeError("flaky suite"),
+        ):
+            result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("collision unavailable: TrialMergeError: flaky suite", result.stderr)
+        state = self.state()
+        self.assertEqual(state["statuses"][-1]["state"], "failure")
+        self.assertIn(
+            "No colliding pull request was identified",
+            state["pulls"]["10"]["comments"][0],
+        )
+
+    def test_collision_pr_lookup_failure_still_posts_red_refusal(self):
+        self.trial(
+            "red",
+            suites=["test_probe.py"],
+            failed_suites=["test_probe.py"],
+            collision_commit="6" * 40,
+        )
+        state = self.state()
+        state["collision_pr"] = None
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("collision unavailable", result.stderr)
+        state = self.state()
+        self.assertEqual(state["statuses"][-1]["state"], "failure")
+        self.assertIn(
+            "No colliding pull request was identified",
+            state["pulls"]["10"]["comments"][0],
+        )
+
+    def test_each_candidate_reads_the_current_master_tip(self):
+        first_tip = "e" * 40
+        second_tip = "f" * 40
+        self.trial_fixture.write_text(
+            json.dumps(
+                {
+                    f"{HEAD_A}:{first_tip}": {
+                        "verdict": "red",
+                        "tree": "6" * 40,
+                        "failed_suites": ["test_probe.py"],
+                        "collision_commit": "5" * 40,
+                    },
+                    f"{HEAD_B}:{second_tip}": {
+                        "verdict": "green",
+                        "tree": "7" * 40,
+                        "suites": ["test_probe.py"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.set_state(
+            {"10": eligible_pr(10, HEAD_A), "11": eligible_pr(11, HEAD_B)},
+            master_tips=[first_tip, first_tip, second_tip, second_tip],
+        )
+
+        result = self.run_in_process("--auto", "--repo", SLUG)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PR #10: refused: trial red", result.stderr)
+        self.assertIn("merged=1", result.stderr)
+        self.assertEqual(self.events("merge")[0]["pr"], 11)
+
+    def test_real_collision_search_names_each_master_side_pull_request(self):
+        for index, kind in enumerate(("pair-one", "pair-two"), start=77):
+            with self.subTest(kind=kind):
+                repo, head, tip, collision = self.real_trial_pair(kind)
+                self.set_state(
+                    {"10": eligible_pr(10, head)},
+                    master_tip=tip,
+                    collision_prs={collision: index},
+                )
+                env = dict(self.env, FLEET_ENGINE_ROOT=str(repo))
+                env.pop("FLEET_TRIAL_MERGE_FIXTURE")
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(fleet_github, "run", run_stub), \
+                        contextlib.redirect_stdout(out), \
+                        contextlib.redirect_stderr(err):
+                    rc = lane.main(["--auto", "--repo", SLUG])
+                self.assertEqual(rc, 0, err.getvalue())
+                self.assertIn(f"collision PR #{index}", err.getvalue())
+                state = self.state()
+                self.assertIn(
+                    f"First colliding pull request: #{index}",
+                    state["pulls"]["10"]["comments"][0],
+                )
 
 
 class QueueCompleteness(AutomergeCase):

@@ -98,9 +98,21 @@ class TrialMergeCase(unittest.TestCase):
         (self.repo / "checker").write_text("enabled\n", encoding="utf-8")
         head = self.commit("add checker")
 
+        self.assertEqual(self.take(self.base, tip)["verdict"], "green")
+        self.assertEqual(self.take(head, self.base)["verdict"], "green")
         result = self.take(head, tip)
         self.assertEqual(result["verdict"], "red")
         self.assertEqual(result["failed_suites"], ["test_probe.sh"])
+        found = trial.find_collision(
+            "example/repo",
+            head,
+            tip,
+            result["failed_suites"],
+            str(self.repo),
+            self.fleet,
+            env=self.env,
+        )
+        self.assertEqual(found, tip)
         first_runs = self.count.read_text(encoding="utf-8").count("run\n")
         reused = self.take(head, tip)
         self.assertTrue(reused["reused"])
@@ -134,8 +146,14 @@ class TrialMergeCase(unittest.TestCase):
         head = self.commit("head adds 24 bytes")
         self.assertEqual((self.repo / "cap.txt").stat().st_size, 11991)
 
+        self.assertEqual(self.take(cap_base, tip)["verdict"], "green")
+        self.assertEqual(self.take(head, cap_base)["verdict"], "green")
         result = self.take(head, tip)
         self.assertEqual(result["verdict"], "red")
+        clone, _records, _commits = master_reading.reading_paths(
+            self.fleet, "example/repo"
+        )
+        self.assertEqual((clone / "cap.txt").stat().st_size, 12006)
         found = trial.find_collision(
             "example/repo",
             head,
@@ -165,6 +183,114 @@ class TrialMergeCase(unittest.TestCase):
         self.assertGreater(after, before)
         self.assertIn("test_probe.sh", result["suites"])
         self.assertEqual(result["tree"], tree)
+
+    def test_merge_commit_reuses_the_tried_tree_without_running_a_suite(self):
+        self.checkout("master-side", self.base)
+        (self.repo / "tip-file").write_text("tip\n", encoding="utf-8")
+        tip = self.commit("tip")
+        self.checkout("head-side", self.base)
+        (self.repo / "head-file").write_text("head\n", encoding="utf-8")
+        head = self.commit("head")
+        result = self.take(head, tip)
+        self.assertEqual(result["verdict"], "green")
+        self.git("checkout", "master-side")
+        self.git("merge", "--no-ff", "head-side", "-m", "merge")
+        merge = self.rev("HEAD")
+        self.assertEqual(self.rev("HEAD^{tree}"), result["tree"])
+        before = self.count.read_text(encoding="utf-8").count("run\n")
+
+        reused = master_reading.take_reading(
+            "example/repo", merge, str(self.repo), self.fleet, env=self.env
+        )
+
+        self.assertEqual(reused["verdict"], "green")
+        self.assertEqual(reused["tree"], result["tree"])
+        self.assertEqual(self.count.read_text(encoding="utf-8").count("run\n"), before)
+
+    def test_head_failure_is_not_attributed_to_an_unrelated_master_commit(self):
+        self.checkout("master-side", self.base)
+        (self.repo / "unrelated").write_text("master\n", encoding="utf-8")
+        tip = self.commit("unrelated master change")
+        self.checkout("head-side", self.base)
+        (self.repo / "checker").write_text("enabled\n", encoding="utf-8")
+        (self.repo / "subject").write_text("present\n", encoding="utf-8")
+        head = self.commit("head fails alone")
+        result = self.take(head, tip)
+        self.assertEqual(result["verdict"], "red")
+
+        found = trial.find_collision(
+            "example/repo",
+            head,
+            tip,
+            result["failed_suites"],
+            str(self.repo),
+            self.fleet,
+            env=self.env,
+        )
+
+        self.assertIsNone(found)
+
+    def test_unread_bisection_step_stops_the_collision_search(self):
+        self.checkout("master-side", self.base)
+        (self.repo / "unread-marker").write_text("unread\n", encoding="utf-8")
+        self.commit("unreadable step")
+        (self.repo / "subject").write_text("present\n", encoding="utf-8")
+        tip = self.commit("failing step")
+        self.checkout("head-side", self.base)
+        (self.repo / "checker").write_text("enabled\n", encoding="utf-8")
+        head = self.commit("checker")
+        result = self.take(head, tip)
+        self.assertEqual(result["verdict"], "red")
+
+        def runner(args, cwd, deadline, env, clock):
+            runs_suite = any(str(arg).endswith("run_all.sh") for arg in args)
+            if runs_suite and (cwd / "unread-marker").exists():
+                return subprocess.CompletedProcess(args, 124, "", "deadline")
+            return master_reading._run_process(args, cwd, deadline, env, clock)
+
+        with self.assertRaisesRegex(trial.TrialMergeError, "could not read"):
+            trial.find_collision(
+                "example/repo",
+                head,
+                tip,
+                result["failed_suites"],
+                str(self.repo),
+                self.fleet,
+                env=self.env,
+                runner=runner,
+            )
+
+    def test_trial_suite_does_not_inherit_github_tokens(self):
+        self.checkout("master-side", self.base)
+        (self.repo / "tip-file").write_text("tip\n", encoding="utf-8")
+        tip = self.commit("tip")
+        self.checkout("head-side", self.base)
+        (self.repo / "head-file").write_text("head\n", encoding="utf-8")
+        head = self.commit("head")
+        suite_environments = []
+
+        def runner(args, cwd, deadline, env, clock):
+            if any(str(arg).endswith("run_all.sh") for arg in args):
+                suite_environments.append(dict(env))
+            return master_reading._run_process(args, cwd, deadline, env, clock)
+
+        env = dict(self.env, GH_TOKEN="secret", GITHUB_TOKEN="also-secret")
+        result = trial.take_trial(
+            "example/repo",
+            head,
+            tip,
+            str(self.repo),
+            self.fleet,
+            env=env,
+            runner=runner,
+        )
+
+        self.assertEqual(result["verdict"], "green")
+        self.assertTrue(suite_environments)
+        self.assertTrue(
+            all("GH_TOKEN" not in row and "GITHUB_TOKEN" not in row
+                for row in suite_environments)
+        )
 
 
 if __name__ == "__main__":

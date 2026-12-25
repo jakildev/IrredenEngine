@@ -476,14 +476,21 @@ def _trial_comment_marker(paths, slug, head, tip):
     return paths.state / "trial-merge-comments" / repo_key(slug) / f"{head}.{tip}"
 
 
-def _post_trial_comment(paths, slug, number, head, tip, failed, collision):
+def _post_trial_comment(paths, slug, number, head, tip, failed, collision,
+                        collision_error=None):
     marker = _trial_comment_marker(paths, slug, head, tip)
     if marker.exists():
         return
     suites = ", ".join(f"`{name}`" for name in failed)
+    collision_text = (
+        f"First colliding pull request: #{collision}."
+        if collision else
+        "No colliding pull request was identified"
+        + (f": {collision_error}." if collision_error else ".")
+    )
     text = (
         f"Trial merge of `{head[:9]}` onto master `{tip[:9]}` is red. "
-        f"Failed suite(s): {suites}. First colliding pull request: #{collision}. "
+        f"Failed suite(s): {suites}. {collision_text} "
         "The lane refused this head. — fleet automerge\n"
     )
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
@@ -509,24 +516,38 @@ def trial_gate(paths, slug, number, head, tip, *, take):
         if result is None:
             return None, "trial: not taken", True
     else:
-        fixture = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
-        source = "" if fixture else fleet_master_reading.origin_url(paths.engine_root)
-        reference = None if fixture else fleet_master_reading.reference_repository(
-            paths.engine_root
-        )
-        result = fleet_trial_merge.take_trial(
-            slug, head, tip, source, paths.fleet, reference_repo=reference
-        )
+        try:
+            fixture = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
+            source = "" if fixture else fleet_master_reading.origin_url(paths.engine_root)
+            reference = None if fixture else fleet_master_reading.reference_repository(
+                paths.engine_root
+            )
+            result = fleet_trial_merge.take_trial(
+                slug, head, tip, source, paths.fleet, reference_repo=reference
+            )
+        except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
+                fleet_trial_merge.TrialMergeError) as exc:
+            result = {
+                "repository": slug,
+                "commit": head,
+                "tree": "",
+                "head": head,
+                "tip": tip,
+                "verdict": "unread",
+                "suites": [],
+                "failed_suites": [],
+                "elapsed_seconds": 0.0,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
         live_tip = master_tip(slug)
         if live_tip != tip:
             return result, (
                 f"trial stale: master moved from {tip[:9]} to {live_tip[:9]}"
             ), False
     verdict = result.get("verdict")
-    subject = f"{head}.{tip}"
     unread = verdict not in {"green", "red", "not-applicable"}
     count = fleet_master_reading.update_unread_streak(
-        paths.state, paths.alerts, slug, subject, unread, logger=log,
+        paths.state, paths.alerts, slug, "trial-merge", unread, logger=log,
         channel="trial-merge",
     ) if take else 0
     result["unread_count"] = count
@@ -543,31 +564,51 @@ def trial_gate(paths, slug, number, head, tip, *, take):
     if verdict == "red":
         failed = [str(name) for name in result.get("failed_suites") or []]
         collision_commit = result.get("collision_commit")
+        collision_error = None
         if take and not collision_commit:
             elapsed = float(result.get("elapsed_seconds") or 0)
-            source = fleet_master_reading.origin_url(paths.engine_root)
-            reference = fleet_master_reading.reference_repository(paths.engine_root)
-            collision_commit = fleet_trial_merge.find_collision(
-                slug, head, tip, failed, source, paths.fleet,
-                deadline_seconds=max(1, fleet_trial_merge.DEFAULT_DEADLINE_SECONDS - elapsed),
-                reference_repo=reference,
-            )
+            try:
+                source = fleet_master_reading.origin_url(paths.engine_root)
+                reference = fleet_master_reading.reference_repository(paths.engine_root)
+                collision_commit = fleet_trial_merge.find_collision(
+                    slug, head, tip, failed, source, paths.fleet,
+                    deadline_seconds=max(
+                        1, fleet_trial_merge.DEFAULT_DEADLINE_SECONDS - elapsed
+                    ),
+                    reference_repo=reference,
+                )
+                if collision_commit is None:
+                    collision_error = "the head fails on its merge base"
+            except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
+                    fleet_trial_merge.TrialMergeError) as exc:
+                collision_error = f"{type(exc).__name__}: {exc}"
         collision = result.get("collision_pr")
-        if take and not collision:
-            collision = collision_pull_request(slug, str(collision_commit))
-            result["collision_commit"] = collision_commit
-            result["collision_pr"] = collision
+        if take and not collision and collision_commit:
+            try:
+                collision = collision_pull_request(slug, str(collision_commit))
+            except GhError as exc:
+                collision_error = str(exc)
+        if take:
+            if collision_commit:
+                result["collision_commit"] = collision_commit
+            if collision:
+                result["collision_pr"] = collision
+            if collision_error:
+                result["collision_error"] = collision_error
             fleet_master_reading.write_tree_record(paths.fleet, slug, result)
         if take:
             _post_trial_status(
                 slug, head, "failure",
-                f"trial merge failed: {', '.join(failed)}; collision PR #{collision}",
+                f"trial merge failed: {', '.join(failed)}"
+                + (f"; collision PR #{collision}" if collision else "; collision unknown"),
             )
-            _post_trial_comment(paths, slug, number, head, tip, failed, collision)
+            _post_trial_comment(
+                paths, slug, number, head, tip, failed, collision, collision_error
+            )
         collision_text = f"; collision PR #{collision}" if collision else ""
+        if collision_error and not collision:
+            collision_text = f"; collision unavailable: {collision_error}"
         return result, f"trial red: {', '.join(failed)}{collision_text}", False
-    if take:
-        _post_trial_status(slug, head, "failure", "trial merge could not be read")
     return result, f"trial unread: {result.get('error') or 'no usable reading'}", False
 
 
@@ -1542,14 +1583,13 @@ def mode_auto(paths, slug):
         merged = 0
         master_red = once(lambda: open_master_red(slug))
         always_run = once(lambda: master_always_run(slug))
-        tip_reader = once(lambda: master_tip(slug))
         for number in numbers:
             if number in in_flight:
                 log(f"PR #{number}: refused: asynchronous merge in flight")
                 continue
             try:
                 a = assess(slug, number, en, now, master_red, always_run,
-                           paths=paths, take_trial=True, tip_reader=tip_reader)
+                           paths=paths, take_trial=True)
             except GhError as exc:
                 log(f"PR #{number}: refused: unreadable: {exc}")
                 continue
