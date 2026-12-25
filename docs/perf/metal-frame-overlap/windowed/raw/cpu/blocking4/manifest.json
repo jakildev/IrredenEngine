@@ -1,7 +1,7 @@
 {
   "head": "447311c61b976a9cab6deb65e245bb3a97d438e2",
   "changes": "?? .issue-5462.json\n?? .issue-5500.json\n?? .issue-5505.json\n?? .issue-5608.json\n?? .pr-comment.md\n?? docs/perf/metal-frame-overlap/windowed/\n",
-  "source_dir": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-3",
+  "source_dir": "<worktree>",
   "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
   "host_power": "AC Power",
   "host_cpus": 14,

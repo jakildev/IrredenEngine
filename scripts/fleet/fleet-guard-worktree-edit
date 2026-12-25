@@ -92,9 +92,10 @@ normalize_path() {
 # for the per-branch rationale).
 canonicalize_path_spelling() {
     local p=$1
-    p=${p//\\//} # backslashes -> forward slashes (C:\Users\x -> C:/Users/x)
+    # Backslashes -> forward slashes.
+    p=${p//\\//}
     if [[ $p =~ ^([A-Za-z]):(/.*)?$ ]]; then
-        # drive-letter form (C:/Users/x, c:) -> /c/Users/x, /c
+        # drive-letter form (C:/Users/<account>, c:) -> /c/Users/<account>, /c
         local drive rest
         drive=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')
         rest=${BASH_REMATCH[2]}
@@ -102,7 +103,7 @@ canonicalize_path_spelling() {
         return 0
     fi
     if [[ $p =~ ^/([A-Z])(/.*)?$ ]]; then
-        # uppercase POSIX drive form (/C/Users/x) -> /c/Users/x
+        # uppercase POSIX drive form (/C/Users/<account>) -> /c/Users/<account>
         local drive2 rest2
         drive2=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')
         rest2=${BASH_REMATCH[2]}

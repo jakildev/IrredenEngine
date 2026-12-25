@@ -6072,22 +6072,26 @@ def run_master_ci_lane() -> None:
             run, details = graded
             if run["conclusion"] == "failure":
                 try:
-                    issue = fleet_master_ci.upsert_tracker(
-                        workflow, run, details, "red", ENGINE, logger=log
+                    result = fleet_master_ci.upsert_tracker(
+                        workflow, run, details, "red", ENGINE, logger=log,
+                        return_update=True
                     )
                 except fleet_master_ci.MasterCiError as exc:
                     raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
-                if issue is None:
+                issue = result.issue if hasattr(result, "issue") else result
+                if issue is None or getattr(result, "stale", False):
                     continue
                 _master_ci_mark_red(workflow, run, issue)
             else:
                 try:
-                    fleet_master_ci.upsert_tracker(
-                        workflow, run, details, "green", ENGINE, logger=log
+                    result = fleet_master_ci.upsert_tracker(
+                        workflow, run, details, "green", ENGINE, logger=log,
+                        return_update=True
                     )
                 except fleet_master_ci.MasterCiError as exc:
                     raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
-                _master_ci_mark_green(workflow)
+                if not getattr(result, "stale", False):
+                    _master_ci_mark_green(workflow)
     except _MasterCiMiss as miss:
         _spawn_failed("master-ci", miss.kind,
                       f"master-ci: could not read master workflow runs ({miss}) — "

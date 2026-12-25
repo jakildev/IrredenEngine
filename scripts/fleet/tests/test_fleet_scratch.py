@@ -592,9 +592,11 @@ class Helpers(unittest.TestCase):
         self.assertFalse(fs.is_within("/a", "/a/b"))
 
     def test_native_spelling(self):
-        self.assertEqual(fs.native_spelling("/c/Users/x", nt=True), "c:/Users/x")
+        self.assertEqual(fs.native_spelling("/c/Users/<account>", nt=True),
+                         "c:/Users/<account>")
         self.assertEqual(fs.native_spelling("/c", nt=True), "c:/")
-        self.assertEqual(fs.native_spelling("/c/Users/x", nt=False), "/c/Users/x")
+        self.assertEqual(fs.native_spelling("/c/Users/<account>", nt=False),
+                         "/c/Users/<account>")
         self.assertEqual(fs.native_spelling("/tmp/x", nt=True), "/tmp/x")
 
     def test_tmp_root_on_native_windows_asks_cygpath(self):

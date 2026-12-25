@@ -135,9 +135,9 @@ overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right)
   [Pivot contract](../../../../docs/design/prefab-render-surface.md#cursor-latched-rotation-pivot)
 ## Help overlay and settings menu
 
-- Adopt: splice the systems where the ordering table says, then `registerToggleCommand()` (F1 / Escape);
-  nothing auto-prepends or probes for its dependency. Content is `CommandManager`'s registry; the overlay
-  names no key. Never default-visible in a reference-gated creation.
+- Adopt: splice the systems where the ordering table says, then `registerToggleCommand()` (F1 / Escape).
+  Nothing probes its dependency. Commands use the registry, About/Code use the staged manifest, and Mouse
+  uses registered camera systems. Never default-visible in a reference-gated creation.
 - The perf HUD (`IRPrefab::PerfHud::`, F3) adopts the same way: an FPS / frame-time / dropped-frame
   readout coloured against `kFrameTimeBudgetMs`, bottom-right by default (`setCorner`). Registering it enables no
   timing collection, unlike `PERF_STATS_OVERLAY` ([design](../../../../docs/design/prefab-render-surface.md#perf-hud)).

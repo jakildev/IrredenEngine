@@ -44,6 +44,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from compare_perf_runs import parse_report
+from quiet_guard import BUDGET_MARK, add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import upper_bound_95
 
 TARGET = "IRCollisionOverlapDemo"
@@ -404,6 +405,13 @@ def run_result(log_text: str) -> str | None:
     return match[-1] if match else None
 
 
+def refuse_spent_budget(name: str, log_text: str) -> None:
+    """A spent dispatch budget frees over a budget period, which no retry waits out."""
+    for line in log_text.splitlines():
+        if BUDGET_MARK in line:
+            raise ValueError(f"{name}: not retried, the host's quiet budget is spent: {line}")
+
+
 def set_aside(directory: Path) -> None:
     """Keep a round that did not count beside the rounds that did, as `.rejected-<n>`."""
     index = 1
@@ -425,6 +433,7 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
         log_path = directory / "run-1.log"
         log_text = log_path.read_text() if log_path.exists() else ""
         report_path = directory / "run-1.txt"
+        refuse_spent_budget(cell.name, log_text)
         retry = run_result(log_text) in RETRY_RESULTS
         if not retry:
             if completed.returncode == 0:
@@ -483,19 +492,21 @@ def rule4_verdict(master_values: list[float], slice_values: list[float]) -> dict
 
 
 def run_rule4_arm(cell: Rule4Cell, name: str, build_dir: Path, directory: Path,
-                  timeout: int) -> dict:
+                  timeout: int, quiet_guard: bool = False) -> dict:
     """One run of a keep rule 4 cell from one arm's Release tree."""
     runner = Path(__file__).with_name("repeat_profile.py")
     for attempt in range(RETRIES + 1):
         command = [
             sys.executable, str(runner), "--target", TARGET, "--repeats", "1",
             "--output", str(directory), "--timeout", str(timeout),
-            "--build-dir", str(build_dir), "--allow-unsupported-gpu-frame", "--",
+            "--build-dir", str(build_dir), "--allow-unsupported-gpu-frame",
+            *quiet_guard_options(quiet_guard), "--",
             *cell.demo_args,
         ]
         completed = subprocess.run(command)
         log_path = directory / "run-1.log"
         log_text = log_path.read_text() if log_path.exists() else ""
+        refuse_spent_budget(f"rule4-{name}", log_text)
         result = run_result(log_text)
         if completed.returncode == 0 and result == "CLEAN":
             report = parse_report(directory / "run-1.txt", f"rule4-{name}")
@@ -564,7 +575,7 @@ def write_rule4_summary(output: Path, host: str, cell: Rule4Cell, runs: list[dic
 
 
 def run_rule4(cell: Rule4Cell, output: Path, master_build: Path, slice_build: Path,
-              timeout: int) -> int:
+              timeout: int, quiet_guard: bool = False) -> int:
     output.mkdir(parents=True, exist_ok=False)
     host = host_slug()
     runs = []
@@ -575,7 +586,8 @@ def run_rule4(cell: Rule4Cell, output: Path, master_build: Path, slice_build: Pa
         for arm in order:
             build_dir = slice_build if arm == "slice" else master_build
             directory = output / f"round-{round_index}" / arm
-            result[arm] = run_rule4_arm(cell, arm, build_dir, directory, timeout)
+            result[arm] = run_rule4_arm(cell, arm, build_dir, directory, timeout,
+                                        quiet_guard)
         runs.append(result)
         verdict = write_rule4_summary(output, host, cell, runs)
     print(output / "rule4.md")
@@ -985,6 +997,7 @@ def selected_cells(subset: str, names: list[str]) -> list[Cell]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     build = parser.add_mutually_exclusive_group()
     build.add_argument("--release", action="store_true", help="the worktree's build-release")
     build.add_argument("--build-dir", type=Path, help="an explicit release tree")
@@ -1030,6 +1043,7 @@ def main() -> int:
             args.rule4_master_build_dir.resolve(),
             args.build_dir.resolve(),
             args.timeout,
+            args.quiet_guard,
         )
     baseline = read_baseline(args.baseline) if args.baseline else None
     if args.list:
@@ -1048,7 +1062,8 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=args.resume)
     runner_options = ["--timeout", str(args.timeout),
                       *(["--release"] if args.release else []),
-                      *(["--build-dir", str(args.build_dir.resolve())] if args.build_dir else [])]
+                      *(["--build-dir", str(args.build_dir.resolve())] if args.build_dir else []),
+                      *quiet_guard_options(args.quiet_guard)]
     header = {"host": host_slug(), "build_type": None, "commit": None, "binary_sha256": None}
     (output / "cells.json").write_text(json.dumps(
         {"cells": [cell.name for cell in cells], "repeats": args.repeats,

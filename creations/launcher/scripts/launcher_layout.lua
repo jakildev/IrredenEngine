@@ -144,7 +144,9 @@ end
 
 -- @p banner is the update row to show, `{ full, short, ready, log }`, or nil.
 -- @p pull offers a source pull in place of the update, and leaves the hint out.
-function L.updateHeader(width, banner, pull)
+-- @p fixtures is the fixtures button's captions, longest first, or nil for no
+-- button. With it the picker gives up width so the hint keeps its place.
+function L.updateHeader(width, banner, pull, fixtures)
     local b = L.bodyH
     local header = rect(0, 0, width, L.titleH + 22)
     local function middle(height)
@@ -165,8 +167,16 @@ function L.updateHeader(width, banner, pull)
     header.updateText = pull and "Pull updates" or ready and "Restart" or "Update"
     header.update = button(header.updateText, pull and 46 or ready and 34 or 38)
     header.openLog = banner and banner.log and button("UPDATE LOG", 34) or nil
-    local controls = (header.openLog or header.update).x
     local left = header.product.x + L.width("Launcher", L.heading)
+    if fixtures then
+        -- The banner or the picker keeps room for a few characters.
+        local reserve = banner and L.width(banner.short) + 40 or
+            DROPDOWN_INSET + L.width("......") + 40
+        local caption = L.pick(fixtures, right - left - reserve - 24)
+        header.fixtures = button(caption, 24)
+        header.fixtures.text = caption
+    end
+    local controls = (header.fixtures or header.openLog or header.update).x
     if left > controls - 4 then
         left, header.product = header.product.x - 8, nil
     end
@@ -184,8 +194,13 @@ function L.updateHeader(width, banner, pull)
         header.banner = { x = x, y = middle(b), text = text }
         header.picker = picker(x + L.width(text) + (wide and 20 or 34), 140, controls)
     else
-        header.picker = picker(left + 36, 160 + L.width("M") * 10, controls)
-        local hintX = header.update.x - 22 - L.width(HINT)
+        local x, full = left + 36, 160 + L.width("M") * 10
+        local hintX = (header.fixtures or header.update).x - 22 - L.width(HINT)
+        local beside = hintX - 14 - x
+        if fixtures and not pull and beside >= DROPDOWN_INSET + L.width("M") * 10 then
+            full = math.min(full, beside)
+        end
+        header.picker = picker(x, full, controls)
         local taken = header.picker and header.picker.x + header.picker.w or left
         if not pull and hintX >= taken + 14 then
             header.hint = { x = hintX, y = middle(b), text = HINT }
@@ -293,6 +308,21 @@ local function updateDetails(details)
         details.targetTop + details.targets * details.targetStep + 9,
         math.floor(w / 2), details.controlH)
     updateSettings(details)
+end
+
+-- The pane with @p count source rows between the tool row and the targets: how
+-- many fit (at most three) while one target, the preset and the option tabs
+-- still do, their pitch, and where the target list goes below them.
+function L.sourceRows(count)
+    local d = L.details
+    local step = L.bodyH + 10
+    local room = d.statusY - d.targetTop - d.targetStep - d.optionsDy - 4
+    local rows = math.max(0, math.min(count, 3, math.floor(room / step)))
+    local shift = rows * step
+    return { rows = rows, top = d.targetsY, step = step, h = L.bodyH + 8,
+        targetsY = d.targetsY + shift, targetTop = d.targetTop + shift,
+        targets = math.max(1, math.floor((d.optionsEnd - d.targetTop - shift - d.optionsDy) /
+            (d.targetStep + d.optionStep - 1))) }
 end
 
 -- The option controls right of a target's preset, offsets from the pane's left

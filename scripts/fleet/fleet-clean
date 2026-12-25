@@ -1,46 +1,96 @@
 #!/usr/bin/env bash
-# fleet-clean — report, and with --apply reclaim, regenerable disk in a fleet clone.
+# fleet-clean — report, and with --apply reclaim, regenerable disk in a fleet
+# clone and in the agents' scratch outside it.
 #
-#   fleet-clean [--days N] [--apply] [--wipe-builds] [--root <engine-clone>]
+#   fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
+#               [--root <engine-clone>]
 #
 # Dry run by default: one line per reclaimable item with its size, then a total.
 # The clone is --root (default FLEET_ENGINE_ROOT, else ~/src/IrredenEngine) plus
 # its nested game clone (FLEET_GAME_ROOT, default <root>/creations/game) when
-# present.
+# present. Agent scratch outside both is covered too: ~/.fleet always, a temp
+# dir only when --temp-scratch names it.
 #
 # What it reclaims (N = --days, default 14):
-#   stale-build    build-game*/ and build-release/ in a pool worktree, the
+#   stale-build    a build dir (build/, build-*/, cmake-build-*/: the names
+#                  .gitignore reserves) when nothing in it changed for N days,
+#                  in a pool worktree, in a worktree outside the pool layout,
+#                  and at the engine root: the main clone's own, and the
 #                  <root>/build-game-<worktree>/ dirs ir_default_build_dir puts
-#                  at the engine root for game worktrees, and the main clone's
-#                  build/ and build-release/, when nothing in them changed for N
-#                  days. A build-game-<worktree>/ whose worktree is gone goes at
-#                  any age.
+#                  there for game worktrees. A build-game-<worktree>/ whose
+#                  worktree is gone goes at any age.
 #   wipe-build     --wipe-builds only: every build dir of an idle pool worktree
-#                  at any age, build/ included. For when the disk is critical.
+#                  or of a worktree outside the pool layout, at any age. For
+#                  when the disk is critical.
 #   orphan         a dir under .claude/worktrees/ that `git worktree list` does
 #                  not know and whose .git link names no admin dir. Kept when any
 #                  non-ignored file holds content the clone has no object for.
-#   temp-worktree  a registered worktree outside the clone under a temp dir (a
-#                  bisect worktree in /tmp): `git worktree remove` when clean and
-#                  its HEAD is on a ref. `git worktree prune` runs after.
+#   temp-worktree  a registered worktree outside the pool layout under a temp
+#                  dir (a bisect worktree in /tmp): `git worktree remove` when
+#                  clean and its HEAD is on a ref. `git worktree prune` runs
+#                  after.
 #   old-capture    *.prof and save_files/ files older than N days inside the
 #                  build dirs that stay (and a pool's ignored save_files/).
 #   git-garbage    tmp_pack_* / tmp_obj_* / tmp_idx_* under .git/objects older
 #                  than N days, never under one day (a live fetch writes them).
+#   scratch-build  a build dir (the same names, at any depth) under ~/.fleet
+#                  and outside the fleet clones' worktrees, when nothing in it
+#                  changed for N days*. Inside a checkout (a throwaway clone)
+#                  git must ignore it and track nothing in it. Outside any
+#                  checkout (the husk a retired worktree leaves under
+#                  platform-catchup/cleanup/) it must hold a CMakeCache.txt.
+#                  Only the build dir goes: the clone or husk around it stays.
+#   old-log        a run dir, or the loose files, directly under
+#                  ~/.fleet/platform-catchup/logs/<host>/ when nothing in it
+#                  changed for N days.
+#   temp-scratch   --temp-scratch <dir> only: a top-level entry of <dir> when
+#                  nothing in it changed for N days*. Kept when it holds a
+#                  registered worktree, the home dir or ~/.fleet; a checkout
+#                  that is dirty or has a commit on no remote-tracking ref, a
+#                  linked checkout or a bare repository (checkouts inside its
+#                  build dirs do not count); a socket, pipe or device; a
+#                  locks/ dir; when it is the scratch dir fleet-<pane> of a
+#                  busy pane; or when another user owns it. An entry that
+#                  stays gives up its build dirs under the scratch-build rule.
+#
+#   * For these two, age is the later of modification and change time. A
+#     tree unpacked or copied with its timestamps kept (tar, cp -a, a test
+#     fixture) is as old as its arrival, not as old as its files say.
+#
+# What it only reports:
+#   leak           a registered worktree outside the pool layout and outside a
+#                  temp dir, with its size. Its build dirs are reclaimed as
+#                  above; the tree itself is fleet-worktree-sweep --prune's.
+#
+# --temp-scratch <dir> (repeatable) names the dir the agents' shell calls /tmp.
+# It is never guessed: the same host has more than one (under MSYS2 /tmp is
+# <msys root>/tmp, under Git Bash it is the user's AppData temp dir), and the
+# calling shell's need not be the agents'. <dir>'s last component must be tmp
+# or temp, and it must not sit inside a git checkout.
 #
 # Never touched: a worktree that is busy (a reservation, a claim it owns, an
-# in-flight dispatch record naming it, a heartbeat within the hour, or a
-# checked-out branch other than its idle *-scratch one, which is the branch
-# fleet-worktree-busy-branches reports), dirty, or locked; and nothing git
-# tracks. Each kept worktree prints with its reason. Immediately before every
+# in-flight dispatch record naming it, a heartbeat within the hour, or, in the
+# pool, a checked-out branch other than its idle *-scratch one, which is the
+# branch fleet-worktree-busy-branches reports), dirty, or locked; a build dir
+# git does not ignore; and nothing git tracks. Each kept worktree, scratch
+# build dir and temp entry prints with its reason. Immediately before every
 # --apply deletion the item's checks re-run against freshly read busy state,
 # the live worktree registry, and its files' ages; an item whose verdict
-# changed since discovery is skipped with the reason.
+# changed since discovery is skipped with the reason. A temp entry is re-read
+# from disk in place of the registry: a worktree that came to live in it is a
+# write under it and a .git link inside it.
+#
+# Runs on a full disk: nothing is written while items are found, and --apply
+# deletes whole directories before file lists.
 #
 # Exit status: 0 success, 1 a deletion failed or a clone's worktrees could not
 # be listed, 2 usage error.
 #
 # FLEET_CLEAN_NOW (epoch seconds) pins the clock for tests.
+# FLEET_CLEAN_TEMP_ROOT names the one dir that counts as a temp dir for the
+# temp-worktree rule, in place of /tmp, /var/tmp, TMPDIR, TEMP and TMP, so a
+# test rooted in a temp dir can hold a worktree that is not a temp one. It has
+# no bearing on --temp-scratch.
 # FLEET_CLEAN_APPLY_HOOK names a bash script run with the item path before each
 # --apply re-check, so a test can change state between discovery and deletion.
 #
@@ -54,7 +104,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fleet-common.sh"
 
 usage_error() {
     echo "fleet-clean: $1" >&2
-    echo "usage: fleet-clean [--days N] [--apply] [--wipe-builds] [--root <engine-clone>]" >&2
+    echo "usage: fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]... [--root <engine-clone>]" >&2
     exit 2
 }
 
@@ -62,6 +112,7 @@ days=14
 apply=0
 wipe=0
 root="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
+temp_scratch=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --apply) apply=1; shift ;;
@@ -74,6 +125,10 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || usage_error "--root needs a value"
             root="$2"; shift 2 ;;
         --root=*) root="${1#--root=}"; shift ;;
+        --temp-scratch)
+            [[ $# -ge 2 ]] || usage_error "--temp-scratch needs a directory"
+            temp_scratch+=("$2"); shift 2 ;;
+        --temp-scratch=*) temp_scratch+=("${1#--temp-scratch=}"); shift ;;
         -h|--help)
             awk 'NR==1 {next} /^#/ {print; next} {exit}' "$0" | sed 's/^# \{0,1\}//'
             exit 0 ;;
@@ -85,6 +140,36 @@ done
 root="${root%/}"
 [[ -d "$root/.git" ]] || usage_error "$root is not a main clone (no .git directory)"
 
+# enclosing_repo <dir> — the nearest of <dir> and its ancestors that is a git
+# checkout (holds .git) or has a bare repository's layout. Prints nothing and
+# fails when there is none.
+enclosing_repo() {
+    local d="${1%/}"
+    while [[ -n "$d" ]]; do
+        if [[ -e "$d/.git" || ( -f "$d/HEAD" && -d "$d/objects" && -d "$d/refs" ) ]]; then
+            printf '%s' "$d"
+            return 0
+        fi
+        [[ "$d" == */* ]] || break
+        d="${d%/*}"
+    done
+    return 1
+}
+
+for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
+    [[ -n "$t" ]] || usage_error "--temp-scratch needs a directory"
+    [[ -d "$t" ]] || usage_error "--temp-scratch: $t is not a directory"
+    phys=$(cd "$t" && pwd -P) || usage_error "--temp-scratch: cannot enter $t"
+    base="${phys##*/}"
+    case "${base,,}" in
+        tmp|temp) ;;
+        *) usage_error "--temp-scratch: $t is not a temp dir (its last component is '$base', not tmp or temp)" ;;
+    esac
+    if repo=$(enclosing_repo "$phys"); then
+        usage_error "--temp-scratch: $t is inside the git checkout $repo"
+    fi
+done
+
 now="${FLEET_CLEAN_NOW:-$(date +%s)}"
 [[ "$now" =~ ^[0-9]+$ ]] || usage_error "FLEET_CLEAN_NOW must be epoch seconds, got '$now'"
 
@@ -93,6 +178,8 @@ CLAIMS_DIR="${FLEET_CLAIMS_DIR:-$HOME/.fleet/claims}"
 RESERVATIONS_DIR="${FLEET_RESERVATIONS_DIR:-$HOME/.fleet/reservations}"
 HEARTBEATS_DIR="${FLEET_HEARTBEATS_DIR:-$HOME/.fleet/heartbeats}"
 REBASE_SCRATCH="${FLEET_REBASE_SCRATCH:-$HOME/.fleet/rebase-scratch}"
+FLEET_DIR="$HOME/.fleet"
+CATCHUP_LOGS="$FLEET_DIR/platform-catchup/logs"
 
 game="${FLEET_GAME_ROOT:-$root/creations/game}"
 game="${game%/}"
@@ -139,11 +226,33 @@ is_under() {
     [[ "$p" == "$d"/* ]]
 }
 
+# scratch_canon <path> — canon, for a path that may sit under an MSYS mount
+# point. There /tmp is its own physical path while git reports a checkout in
+# it by drive path, and canon alone leaves the two apart; cygpath names the
+# drive path for both.
+scratch_canon() {
+    if command -v cygpath >/dev/null 2>&1; then
+        canon "$(cygpath -am "$1")"
+    else
+        canon "$1"
+    fi
+}
+
 # newer_than <path> <ref> — something under <path> changed after <ref>. A walk
 # that fails answers yes, so an unreadable tree never reads as stale.
 newer_than() {
     local out
     out=$(find "$1" -newer "$2" -print -quit 2>/dev/null) || return 0
+    [[ -n "$out" ]]
+}
+
+# changed_since <path> <ref> — something under <path> was written, or had its
+# inode changed (created, renamed, retimed), after <ref>. Modification time
+# alone can be set by whoever put the tree there; change time cannot. A walk
+# that fails answers yes.
+changed_since() {
+    local out
+    out=$(find "$1" \( -newer "$2" -o -cnewer "$2" \) -print -quit 2>/dev/null) || return 0
     [[ -n "$out" ]]
 }
 
@@ -159,8 +268,29 @@ size_kb() {
     du -sk "$1" 2>/dev/null | awk '{k = $1} END {print k + 0}'
 }
 
+# File lists are newline-separated strings held in memory, never files: the
+# volume holding the temp dir is the one that is full.
+
+# list_kb <files> — total size of a file list.
 list_kb() {
-    tr '\n' '\0' < "$1" | xargs -0 du -k 2>/dev/null | awk '{s += $1} END {print s + 0}'
+    printf '%s\n' "$1" | tr '\n' '\0' | xargs -0 du -k 2>/dev/null | awk '{s += $1} END {print s + 0}'
+}
+
+# list_count <files> — how many files a non-empty list names.
+list_count() {
+    printf '%s\n' "$1" | awk 'END {print NR}'
+}
+
+# find_builds <worktree> — BUILDS = its build output dirs, under the names
+# .gitignore reserves for them.
+BUILDS=()
+find_builds() {
+    local d
+    BUILDS=()
+    for d in "$1"/build "$1"/build-* "$1"/cmake-build-*; do
+        [[ -d "$d" ]] && BUILDS+=("$d")
+    done
+    return 0
 }
 
 human_kb() {
@@ -207,7 +337,8 @@ load_busy() {
 }
 
 # kept_reason <path> <branch> <locked> — why a registered worktree must not be
-# touched. Prints nothing and fails when it is idle.
+# touched. Prints nothing and fails when it is idle. An empty <branch> skips the
+# branch check: a worktree outside the pool has no scratch branch to be idle on.
 kept_reason() {
     local path="$1" branch="$2" locked="$3" b n
     b=$(basename "$path")
@@ -302,6 +433,145 @@ orphan_kept_reason() {
     fi
 }
 
+# fleet_clone_owns <dir> — <dir> sits in a checkout of a fleet clone: the main
+# one or any of its worktrees, registered or not. The rules for those cover
+# it, so the scratch rules leave it alone.
+fleet_clone_owns() {
+    local common g
+    common=$(cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null | tr -d '\r')" 2>/dev/null \
+        && pwd -P) || return 1
+    common=$(scratch_canon "$common")
+    for g in "${CLONE_GIT_DIRS[@]}"; do
+        [[ "$common" == "$g" ]] && return 0
+    done
+    return 1
+}
+
+# scratch_build_kept_reason <dir> — why a build-named dir outside the fleet
+# clones is not known to be build output. Git vouches for one inside a
+# checkout; outside any checkout only a CMake cache does. Prints nothing and
+# fails when it is build output.
+scratch_build_kept_reason() {
+    local d="$1" p="${1%/*}" n="${1##*/}" repo
+    if [[ -e "$d/.git" ]]; then
+        printf 'a checkout of its own'
+    elif ! repo=$(enclosing_repo "$p"); then
+        [[ -f "$d/CMakeCache.txt" ]] && return 1
+        printf 'in no checkout and holds no CMakeCache.txt'
+    elif [[ ! -e "$repo/.git" ]]; then
+        printf 'inside the bare repository %s' "$repo"
+    elif [[ "$(git -C "$p" rev-parse --is-inside-work-tree 2>/dev/null | tr -d '\r')" != true ]]; then
+        printf 'git cannot read its checkout %s' "$repo"
+    elif has_tracked "$p" "$n"; then
+        printf 'git tracks files in it'
+    elif ! git -C "$p" check-ignore -q "$n" 2>/dev/null; then
+        printf 'not git-ignored'
+    else
+        return 1
+    fi
+}
+
+# checkout_local_reason <repo> — why the checkout at <repo> holds work that
+# exists nowhere else. Prints nothing and fails when it is clean and every
+# commit its refs and HEAD reach is on a remote-tracking ref. The status takes
+# no optional lock: a refreshed index is a write, and the entry around the
+# checkout would read as touched.
+checkout_local_reason() {
+    local repo="$1" n
+    if ! n=$(git --no-optional-locks -C "$repo" status --porcelain --untracked-files=normal 2>/dev/null \
+        | wc -l); then
+        printf 'status unreadable'
+    elif (( n > 0 )); then
+        printf '%d dirty file(s)' "$n"
+    elif ! n=$(git -C "$repo" rev-list --count HEAD --all --not --remotes 2>/dev/null | tr -d '\r'); then
+        printf 'commits unreadable'
+    elif (( n > 0 )); then
+        printf '%d commit(s) on no remote-tracking ref' "$n"
+    else
+        return 1
+    fi
+}
+
+# local_work_in <dir> [<trust-builds>] — why <dir> holds git work that exists
+# nowhere else: a checkout with local work, a linked checkout, or a bare
+# repository. With <trust-builds> (default 1) a build-named dir that is build
+# output is not searched: the checkouts in it are dependency fetches. Prints
+# nothing and fails when there is none. A walk that fails answers yes.
+local_work_in() {
+    local dir="$1" trust="${2:-1}" hits g r reason
+    if (( trust )); then
+        hits=$(find "$dir" -name .git -prune -print \
+            -o -type d \( -name build -o -name 'build-*' -o -name 'cmake-build-*' \) -prune -print \
+            -o -type f -name HEAD -print 2>/dev/null) || { printf 'could not be walked'; return 0; }
+    else
+        hits=$(find "$dir" -name .git -prune -print -o -type f -name HEAD -print 2>/dev/null) \
+            || { printf 'could not be walked'; return 0; }
+    fi
+    while IFS= read -r g; do
+        [[ -n "$g" ]] || continue
+        r="${g%/*}"
+        case "${g##*/}" in
+            .git)
+                if [[ -f "$g" ]]; then
+                    printf '%s is a linked checkout' "$r"
+                    return 0
+                elif reason=$(checkout_local_reason "$r"); then
+                    printf 'checkout %s: %s' "$r" "$reason"
+                    return 0
+                fi ;;
+            HEAD)
+                if [[ -d "$r/objects" && -d "$r/refs" ]]; then
+                    printf '%s is a bare repository' "$r"
+                    return 0
+                fi ;;
+            *)
+                if scratch_build_kept_reason "$g" >/dev/null && reason=$(local_work_in "$g" 0); then
+                    printf '%s' "$reason"
+                    return 0
+                fi ;;
+        esac
+    done <<< "$hits"
+    return 1
+}
+
+# temp_scratch_kept_reason <entry> — why a top-level entry of a temp dir must
+# not be deleted. Prints nothing and fails when it is reclaimable. PROTECTED
+# is read as discovery left it: a worktree added under the entry later is a
+# change its age check sees, and a .git link local_work_in finds.
+temp_scratch_kept_reason() {
+    local e="$1" name="${1##*/}" ce p out
+    [[ -L "$e" ]] && return 1   # rm unlinks a link, never follows it
+    if [[ ! -O "$e" ]]; then
+        printf 'owned by another user'
+        return 0
+    fi
+    if [[ "$name" == fleet-* && -n "${BUSY[${name#fleet-}]+x}" ]]; then
+        printf 'busy: %s' "${BUSY[${name#fleet-}]}"
+        return 0
+    fi
+    ce=$(scratch_canon "$e")
+    for p in ${PROTECTED[@]+"${PROTECTED[@]}"}; do
+        if [[ "$p" == "$ce" || "$p" == "$ce"/* ]]; then
+            printf '%s lives in it' "$p"
+            return 0
+        fi
+    done
+    if [[ -d "$e/locks" ]]; then
+        printf 'holds a lock root (locks/)'
+        return 0
+    fi
+    if ! out=$(find "$e" ! -type f ! -type d ! -type l -print -quit 2>/dev/null); then
+        printf 'could not be walked'
+        return 0
+    fi
+    if [[ -n "$out" ]]; then
+        printf 'holds a socket, pipe or device (%s)' "$out"
+        return 0
+    fi
+    [[ -d "$e" ]] || return 1
+    local_work_in "$e"
+}
+
 # --- items -------------------------------------------------------------------
 
 ITEM_KIND=()
@@ -311,13 +581,19 @@ ITEM_GUARD=()
 ITEM_FRESH=()
 total_kb=0
 
+# report_line <kind> <size> <path> <note> — one row of the report.
+report_line() {
+    printf '  %-13s %8s  %s  (%s)\n' "$1" "$2" "$3" "$4"
+}
+
 # add_item <kind> <kb> <path> <note> [<arg>] [<guard>] [<fresh>] — record and
-# print one reclaimable item. <arg> is the file list (old-capture, git-garbage)
-# or the clone (temp-worktree). <guard> and <fresh> are what recheck re-runs
-# before an --apply deletion. <guard> names the verdict the item depends on as
-# $SEP-joined fields: pool|temp <clone> <worktree>, orphan <clone> <dir>, or
-# gone <game worktree name>. <fresh> is the age reference nothing in <path>
-# (for a file list, no listed file) may be newer than.
+# print one reclaimable item. <arg> is the file list (old-capture, git-garbage,
+# an old-log of loose files) or the clone (temp-worktree). <guard> and <fresh>
+# are what recheck re-runs before an --apply deletion. <guard> names the
+# verdict the item depends on as $SEP-joined fields: pool|leak|temp <clone>
+# <worktree>, orphan <clone> <dir>, gone <game worktree name>, scratch <build
+# dir>, or tscratch <temp entry>. <fresh> is the age reference nothing in
+# <path> (for a file list, no listed file) may be newer than.
 add_item() {
     ITEM_KIND+=("$1")
     ITEM_PATH+=("$3")
@@ -325,28 +601,32 @@ add_item() {
     ITEM_GUARD+=("${6:-}")
     ITEM_FRESH+=("${7:-}")
     total_kb=$((total_kb + $2))
-    printf '  %-13s %8s  %s  (%s)\n' "$1" "$(human_kb "$2")" "$3" "$4"
+    report_line "$1" "$(human_kb "$2")" "$3" "$4"
 }
 
 keep() {
-    printf '  %-13s %8s  %s  (%s)\n' kept - "$1" "$2"
+    report_line kept - "$1" "$2"
 }
 
-capture_seq=0
+# is_list <i> — item <i> is a file list, not a whole directory or entry.
+is_list() {
+    case "${ITEM_KIND[$1]}" in
+        old-capture|git-garbage) return 0 ;;
+        old-log) [[ -n "${ITEM_ARG[$1]}" ]] ;;
+        *) return 1 ;;
+    esac
+}
 
 # captures <dir> [<guard>] — profiler captures and run output under <dir> older
 # than N days.
 captures() {
-    local dir="$1" guard="${2:-}" list n
-    capture_seq=$((capture_seq + 1))
-    list="$WORK/files-$capture_seq"
+    local dir="$1" guard="${2:-}" files
     # A partial walk only lists fewer files, never a newer one.
-    find "$dir" -type f \( -name '*.prof' -o -path '*/save_files/*' \) \
-        ! -newer "$REF_STALE" -print 2>/dev/null > "$list" || true
-    n=$(wc -l < "$list")
-    (( n > 0 )) || return 0
-    add_item old-capture "$(list_kb "$list")" "$dir" \
-        "$((n)) file(s) older than ${days}d" "$list" "$guard" "$REF_STALE"
+    files=$(find "$dir" -type f \( -name '*.prof' -o -path '*/save_files/*' \) \
+        ! -newer "$REF_STALE" -print 2>/dev/null) || true
+    [[ -n "$files" ]] || return 0
+    add_item old-capture "$(list_kb "$files")" "$dir" \
+        "$(list_count "$files") file(s) older than ${days}d" "$files" "$guard" "$REF_STALE"
 }
 
 # build_dir <dir> <repo> <guard> <wipeable> — classify one build dir of an idle
@@ -355,6 +635,8 @@ build_dir() {
     local dir="$1" repo="$2" guard="$3" wipeable="$4"
     if has_tracked "$repo" "${dir##*/}"; then
         keep "$dir" "git tracks files in it"
+    elif ! git -C "$repo" check-ignore -q "${dir##*/}" 2>/dev/null; then
+        keep "$dir" "not git-ignored"
     elif ! newer_than "$dir" "$REF_STALE"; then
         add_item stale-build "$(size_kb "$dir")" "$dir" "untouched ${days}d+" "" "$guard" "$REF_STALE"
     elif (( wipe && wipeable )); then
@@ -362,6 +644,24 @@ build_dir() {
     else
         captures "$dir" "$guard"
     fi
+}
+
+# scratch_builds <dir> — the build-named dirs under <dir>, nearest the top
+# first and never one inside another: stale build output is reclaimable, a
+# stale one that is not known to be build output prints as kept.
+scratch_builds() {
+    local d reason
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        changed_since "$d" "$REF_STALE" && continue
+        fleet_clone_owns "${d%/*}" && continue
+        if reason=$(scratch_build_kept_reason "$d"); then
+            keep "$d" "$reason"
+        else
+            add_item scratch-build "$(size_kb "$d")" "$d" "untouched ${days}d+" "" "scratch$SEP$d" "$REF_STALE"
+        fi
+    done < <(find "$1" -name .git -prune \
+        -o -type d \( -name build -o -name 'build-*' -o -name 'cmake-build-*' \) -prune -print 2>/dev/null)
 }
 
 # --- worktree registry -------------------------------------------------------
@@ -393,12 +693,16 @@ failures=0
 load_busy
 
 temp_roots=()
-for t in /tmp /var/tmp "${TMPDIR:-}" "${TEMP:-}" "${TMP:-}"; do
-    [[ -n "$t" && -d "$t" ]] || continue
-    temp_roots+=("$t")
-done
+if [[ -n "${FLEET_CLEAN_TEMP_ROOT:-}" ]]; then
+    temp_roots+=("$FLEET_CLEAN_TEMP_ROOT")
+else
+    for t in /tmp /var/tmp "${TMPDIR:-}" "${TEMP:-}" "${TMP:-}"; do
+        [[ -n "$t" && -d "$t" ]] || continue
+        temp_roots+=("$t")
+    done
+fi
 
-echo "fleet-clean: $root ($( ((apply)) && echo apply || echo 'dry run'); builds stale after ${days}d$( ((wipe)) && echo '; --wipe-builds'))"
+echo "fleet-clean: $root ($( ((apply)) && echo apply || echo 'dry run'); builds stale after ${days}d$( ((wipe)) && echo '; --wipe-builds')$( ((${#temp_scratch[@]})) && echo "; temp scratch in ${temp_scratch[*]}"))"
 
 for clone in "${clones[@]}"; do
     if ! rows=$(worktree_rows "$clone"); then
@@ -423,31 +727,15 @@ for clone in ${listed[@]+"${listed[@]}"}; do
         [[ "$clone" == "$game" ]] && GAME_POOL["$(basename "$path")"]="$path"
         reason=$(kept_reason "$path" "$branch" "$locked") || reason=""
         VERDICT["$(canon "$path")"]="$reason"
-        builds=()
-        for d in "$path"/build-game* "$path"/build-release "$path"/build; do
-            [[ -d "$d" ]] && builds+=("$d")
-        done
+        find_builds "$path"
         if [[ -n "$reason" ]]; then
-            (( ${#builds[@]} > 0 )) && keep "$path" "$reason"
+            (( ${#BUILDS[@]} > 0 )) && keep "$path" "$reason"
             continue
         fi
         guard="pool$SEP$clone$SEP$path"
-        if (( ${#builds[@]} > 0 )); then
-            for d in "${builds[@]}"; do
-                if [[ "${d##*/}" == build ]]; then
-                    # A pool's build/ is its incremental cache: only --wipe-builds takes it.
-                    if has_tracked "$path" build; then
-                        keep "$d" "git tracks files in it"
-                    elif (( wipe )); then
-                        add_item wipe-build "$(size_kb "$d")" "$d" "--wipe-builds" "" "$guard"
-                    else
-                        captures "$d" "$guard"
-                    fi
-                else
-                    build_dir "$d" "$path" "$guard" 1
-                fi
-            done
-        fi
+        for d in ${BUILDS[@]+"${BUILDS[@]}"}; do
+            build_dir "$d" "$path" "$guard" 1
+        done
         if [[ -d "$path/save_files" ]] && ! has_tracked "$path" save_files \
             && git -C "$path" check-ignore -q save_files 2>/dev/null; then
             captures "$path/save_files" "$guard"
@@ -456,11 +744,12 @@ for clone in ${listed[@]+"${listed[@]}"}; do
 done
 
 # Engine-root build dirs: the main clone's own, and the game worktrees' builds.
-for d in "$root/build" "$root/build-release"; do
-    [[ -d "$d" ]] && build_dir "$d" "$root" "" 0
-done
-for d in "$root"/build-game-*; do
-    [[ -d "$d" ]] || continue
+find_builds "$root"
+for d in ${BUILDS[@]+"${BUILDS[@]}"}; do
+    if [[ "${d##*/}" != build-game-* ]]; then
+        build_dir "$d" "$root" "" 0
+        continue
+    fi
     name="${d##*/build-game-}"
     if [[ ! -d "$game/.git" ]]; then
         build_dir "$d" "$root" "" 0
@@ -515,39 +804,108 @@ for clone in ${listed[@]+"${listed[@]}"}; do
     done
 done
 
-# Registered worktrees outside the clone under a temp dir.
+# Registered worktrees outside the pool layout. One under a temp dir goes whole
+# when that is safe; any other keeps its tree and gives up its build dirs like
+# an idle pool's.
 for clone in ${listed[@]+"${listed[@]}"}; do
     first=1
     while IFS="$SEP" read -r path head _branch locked prunable; do
         if (( first )); then first=0; continue; fi
         [[ -n "$path" && "$prunable" == 0 && -d "$path" ]] || continue
-        is_under "$path" "$clone" && continue
+        is_under "$path" "$clone/.claude/worktrees" && continue
         is_under "$path" "$REBASE_SCRATCH" && continue
         in_temp=0
         for t in ${temp_roots[@]+"${temp_roots[@]}"}; do
             is_under "$path" "$t" && { in_temp=1; break; }
         done
-        (( in_temp )) || continue
-        if reason=$(temp_kept_reason "$path" "$head" "$locked" "$clone"); then
-            keep "$path" "$reason"
-        else
-            add_item temp-worktree "$(size_kb "$path")" "$path" "registered in $clone" "$clone" \
-                "temp$SEP$clone$SEP$path"
+        if (( in_temp )); then
+            if reason=$(temp_kept_reason "$path" "$head" "$locked" "$clone"); then
+                keep "$path" "$reason"
+            else
+                add_item temp-worktree "$(size_kb "$path")" "$path" "registered in $clone" "$clone" \
+                    "temp$SEP$clone$SEP$path"
+            fi
+            continue
         fi
+        report_line leak "$(human_kb "$(size_kb "$path")")" "$path" \
+            "outside the pool layout; fleet-worktree-sweep --prune removes it"
+        find_builds "$path"
+        (( ${#BUILDS[@]} > 0 )) || continue
+        if reason=$(kept_reason "$path" "" "$locked"); then
+            keep "$path" "$reason"
+            continue
+        fi
+        for d in ${BUILDS[@]+"${BUILDS[@]}"}; do
+            build_dir "$d" "$path" "leak$SEP$clone$SEP$path" 1
+        done
     done <<< "${ROWS[$clone]}"
 done
 
 # Git's own leftovers from interrupted fetches and repacks.
 for clone in "${clones[@]}"; do
     [[ -d "$clone/.git/objects" ]] || continue
-    capture_seq=$((capture_seq + 1))
-    list="$WORK/files-$capture_seq"
-    find "$clone/.git/objects" -maxdepth 2 -type f \
+    files=$(find "$clone/.git/objects" -maxdepth 2 -type f \
         \( -name 'tmp_pack_*' -o -name 'tmp_obj_*' -o -name 'tmp_idx_*' \) \
-        ! -newer "$REF_GARBAGE" -print 2>/dev/null > "$list" || true
-    n=$(wc -l < "$list")
-    (( n > 0 )) && add_item git-garbage "$(list_kb "$list")" "$clone/.git/objects" "$((n)) file(s)" "$list" \
-        "" "$REF_GARBAGE"
+        ! -newer "$REF_GARBAGE" -print 2>/dev/null) || true
+    [[ -n "$files" ]] || continue
+    add_item git-garbage "$(list_kb "$files")" "$clone/.git/objects" "$(list_count "$files") file(s)" \
+        "$files" "" "$REF_GARBAGE"
+done
+
+CLONE_GIT_DIRS=()
+for clone in "${clones[@]}"; do
+    CLONE_GIT_DIRS+=("$(scratch_canon "$clone/.git")")
+done
+
+# Scratch under ~/.fleet: build dirs of throwaway clones and of the husks
+# retired worktrees leave, and platform-catchup's run logs, which nothing
+# reads back and nothing else ages out.
+if [[ -d "$FLEET_DIR" ]]; then
+    scratch_builds "$FLEET_DIR"
+fi
+for host_dir in "$CATCHUP_LOGS"/*/; do
+    host_dir="${host_dir%/}"
+    [[ -d "$host_dir" && ! -L "$host_dir" ]] || continue
+    for d in "$host_dir"/*/; do
+        d="${d%/}"
+        [[ -d "$d" && ! -L "$d" ]] || continue
+        newer_than "$d" "$REF_STALE" && continue
+        add_item old-log "$(size_kb "$d")" "$d" "untouched ${days}d+" "" "" "$REF_STALE"
+    done
+    files=$(find "$host_dir" -maxdepth 1 -type f ! -newer "$REF_STALE" -print 2>/dev/null) || true
+    [[ -n "$files" ]] || continue
+    add_item old-log "$(list_kb "$files")" "$host_dir" \
+        "$(list_count "$files") file(s) older than ${days}d" "$files" "" "$REF_STALE"
+done
+
+# Top-level entries of the temp dirs --temp-scratch names. One that stays, or
+# is too fresh to go, still gives up its stale build dirs.
+PROTECTED=()
+if (( ${#temp_scratch[@]} > 0 )); then
+    for p in "$HOME" "$FLEET_DIR" ${REGISTERED[@]+"${!REGISTERED[@]}"}; do
+        PROTECTED+=("$(scratch_canon "$p")")
+    done
+fi
+for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
+    t="${t%/}"
+    if (( ${#listed[@]} < ${#clones[@]} )); then
+        keep "$t" "a clone's worktrees could not be listed, so none can be ruled out of it"
+        continue
+    fi
+    for e in "$t"/* "$t"/.[!.]* "$t"/..?*; do
+        [[ -e "$e" || -L "$e" ]] || continue
+        if ! changed_since "$e" "$REF_STALE"; then
+            if reason=$(temp_scratch_kept_reason "$e"); then
+                keep "$e" "$reason"
+            else
+                add_item temp-scratch "$(size_kb "$e")" "$e" "untouched ${days}d+" "" "tscratch$SEP$e" "$REF_STALE"
+                continue
+            fi
+        fi
+        if [[ -d "$e" && ! -L "$e" ]]; then
+            scratch_builds "$e"
+        fi
+    done
 done
 
 if (( ! apply )); then
@@ -609,7 +967,7 @@ recheck() {
     load_busy
     IFS="$SEP" read -r kind a b <<< "${ITEM_GUARD[$1]}"
     case "$kind" in
-        pool|temp)
+        pool|leak|temp)
             if ! row=$(live_row "$a" "$b"); then
                 printf 'worktree list failed in %s' "$a"
                 return 0
@@ -623,11 +981,11 @@ recheck() {
                 printf 'worktree %s is prunable' "$b"
                 return 0
             fi
-            if [[ "$kind" == pool ]]; then
-                kept_reason "$b" "$branch" "$locked" && return 0
-            else
-                temp_kept_reason "$b" "$head" "$locked" "$a" && return 0
-            fi ;;
+            case "$kind" in
+                pool) kept_reason "$b" "$branch" "$locked" && return 0 ;;
+                leak) kept_reason "$b" "" "$locked" && return 0 ;;
+                temp) temp_kept_reason "$b" "$head" "$locked" "$a" && return 0 ;;
+            esac ;;
         orphan)
             if registered_now "$b"; then
                 printf 'git owns it now'
@@ -639,30 +997,43 @@ recheck() {
                 printf "game worktree '%s' exists now" "$a"
                 return 0
             fi ;;
+        scratch)
+            scratch_build_kept_reason "$a" && return 0 ;;
+        tscratch)
+            temp_scratch_kept_reason "$a" && return 0 ;;
     esac
-    case "${ITEM_KIND[$1]}" in
-        old-capture|git-garbage) ;;   # still_old filters the list per file
-        *)
-            if [[ -n "$fresh" ]] && newer_than "$path" "$fresh"; then
-                printf 'written since discovery'
-                return 0
-            fi ;;
+    # still_old filters a file list per file.
+    if is_list "$1" || [[ -z "$fresh" ]]; then
+        return 1
+    fi
+    case "$kind" in
+        scratch|tscratch) changed_since "$path" "$fresh" || return 1 ;;
+        *) newer_than "$path" "$fresh" || return 1 ;;
     esac
-    return 1
+    printf 'written since discovery'
 }
 
-# still_old <list> <ref> — drop from <list> every file modified after <ref>.
+# still_old <files> <ref> — the files of a list not modified after <ref>.
 still_old() {
     local f
-    : > "$1.now"
-    while IFS= read -r f; do
-        [[ -n "$f" && ! "$f" -nt "$2" ]] && printf '%s\n' "$f" >> "$1.now"
-    done < "$1"
-    mv "$1.now" "$1"
+    printf '%s\n' "$1" | while IFS= read -r f; do
+        if [[ -n "$f" && ! "$f" -nt "$2" ]]; then
+            printf '%s\n' "$f"
+        fi
+    done
 }
 
-reclaimed=0
+# Whole directories before file lists: they are what frees a full disk.
+order=()
 for i in "${!ITEM_KIND[@]}"; do
+    is_list "$i" || order+=("$i")
+done
+for i in "${!ITEM_KIND[@]}"; do
+    if is_list "$i"; then order+=("$i"); fi
+done
+
+reclaimed=0
+for i in ${order[@]+"${order[@]}"}; do
     kind="${ITEM_KIND[$i]}" path="${ITEM_PATH[$i]}" arg="${ITEM_ARG[$i]}"
     if [[ -n "${FLEET_CLEAN_APPLY_HOOK:-}" ]]; then
         bash "$FLEET_CLEAN_APPLY_HOOK" "$path"
@@ -672,15 +1043,18 @@ for i in "${!ITEM_KIND[@]}"; do
         continue
     fi
     kb=0
+    what="$path"
+    if is_list "$i"; then kind=list; fi
     case "$kind" in
-        old-capture|git-garbage)
-            still_old "$arg" "${ITEM_FRESH[$i]}"
-            if [[ ! -s "$arg" ]]; then
+        list)
+            arg=$(still_old "$arg" "${ITEM_FRESH[$i]}")
+            if [[ -z "$arg" ]]; then
                 echo "skipped: $path (changed since discovery: every listed file was written)"
                 continue
             fi
             kb=$(list_kb "$arg")
-            tr '\n' '\0' < "$arg" | xargs -0 rm -f -- && ok=1 || ok=0 ;;
+            what="$path ($(list_count "$arg") file(s))"
+            printf '%s\n' "$arg" | tr '\n' '\0' | xargs -0 rm -f -- && ok=1 || ok=0 ;;
         temp-worktree)
             # No --force: git itself refuses a worktree that went dirty or
             # locked after the re-check.
@@ -691,10 +1065,10 @@ for i in "${!ITEM_KIND[@]}"; do
             rm -rf -- "$path" && ok=1 || ok=0 ;;
     esac
     if (( ok )); then
-        echo "removed: $path"
+        echo "removed: $what"
         reclaimed=$((reclaimed + kb))
     else
-        echo "FAILED: $path ($kind)" >&2
+        echo "FAILED: $path (${ITEM_KIND[$i]})" >&2
         failures=$((failures + 1))
     fi
 done

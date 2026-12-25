@@ -22,8 +22,10 @@
 //
 // Sessions (python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>
 // --catalog-root creations/launcher/test/fixture_root):
-//   * catalog_tree — the fixture groups, a fold, a filter that narrows the
-//     tree to one creation, and `/` focusing the filter with no click.
+//   * catalog_tree — the fixture groups without the fixture-tier creation, a
+//     fold, a filter that narrows the tree to one creation, `/` focusing the
+//     filter with no click, the fixtures button, and a source row opening in
+//     the stub editor.
 //   * details_build — Build on the fixture's stub target streams the stub
 //     tool's three lines into the log and reports exit 0; the project
 //     browser previews the one file that creation owns.
@@ -141,37 +143,10 @@ int g_updateStatusShot = 0;
 std::unordered_map<std::string, std::string> g_reports;
 
 Session parseSession(const std::string &name) {
-    if (name == "catalog_tree") {
-        return Session::CATALOG_TREE;
-    }
-    if (name == "details_build") {
-        return Session::DETAILS_BUILD;
-    }
-    if (name == "details_package") {
-        return Session::DETAILS_PACKAGE;
-    }
-    if (name == "run_hand_off") {
-        return Session::RUN_HAND_OFF;
-    }
-    if (name == "settings_roundtrip") {
-        return Session::SETTINGS_ROUNDTRIP;
-    }
-    if (name == "asset_preview") {
-        return Session::ASSET_PREVIEW;
-    }
-    if (name == "thumbnail_chain") {
-        return Session::THUMBNAIL_CHAIN;
-    }
-    if (name == "dockspace_roundtrip") {
-        return Session::DOCKSPACE_ROUNDTRIP;
-    }
-    if (name == "update_status") {
-        return Session::UPDATE_STATUS;
-    }
-    if (name == "multi_root") {
-        return Session::MULTI_ROOT;
-    }
-    return Session::NONE;
+    const auto *found = std::find(std::begin(kSessionNames), std::end(kSessionNames), name);
+    return found == std::end(kSessionNames)
+               ? Session::NONE
+               : static_cast<Session>(found - std::begin(kSessionNames));
 }
 
 void setEnvVar(const char *name, const char *value) {
@@ -277,10 +252,10 @@ void useStubRunTools() {
     setEnvVar("IR_RUN_WRAPPER", stubDir("stub_bin").append("ir-run").string().c_str());
 }
 
-// The settings_roundtrip session's seam: PATH becomes a fixed directory under
-// the tool root holding only a `code` stub, so `cursor` is missing and `code`
-// is found on every host. The session spawns no tool, so nothing else needs
-// PATH; the dynamic loaders do not search it.
+// The settings_roundtrip and catalog_tree sessions' seam: PATH becomes a fixed
+// directory under the tool root holding only a `code` stub, so `cursor` is
+// missing and `code` is found on every host. Neither session runs another tool,
+// so nothing else needs PATH; the dynamic loaders do not search it.
 void useStubEditors() {
     setEnvVar("PATH", stubDir("stub_editors").string().c_str());
 }
@@ -463,6 +438,9 @@ const ReportCheck kTreeFolded{
 };
 const ReportCheck kTreeFiltered{"tree", "G:fixture|G:two|C:Beta"};
 const ReportCheck kOneCreation{"treeCreations", "1"};
+const ReportCheck kFixturesHidden{"hiddenFixtures", "1"};
+const ReportCheck kFixturesShown{"hiddenFixtures", "0"};
+const ReportCheck kSourceOpened{"log", "OPEN creations/launcher/main.lua started", true};
 const ReportCheck kTreeSlashFiltered{"tree", "G:fixture|G:one|C:Alpha"};
 const ReportCheck kSlashNotTyped{"filter", "alp"};
 const ReportCheck kStubLines[] = {
@@ -590,13 +568,16 @@ using IRPrefab::GuiTest::predicate;
 using ShotAssertions = std::vector<Assertion>;
 
 const ShotAssertions kCatalogTreeAssertions[] = {
-    {predicate(&reportMatches, &kTreeAll, "tree_groups")},
+    {predicate(&reportMatches, &kTreeAll, "tree_groups"),
+     predicate(&reportMatches, &kFixturesHidden, "fixtures_hidden_by_default")},
     {predicate(&reportMatches, &kTreeFolded, "tree_fold")},
     {predicate(&reportMatches, &kTreeFiltered, "tree_filter"),
      predicate(&reportMatches, &kOneCreation, "filter_narrows_to_one")},
     {predicate(&reportMatches, &kSlashNotTyped, "slash_focuses_filter"),
      predicate(&reportMatches, &kTreeSlashFiltered, "slash_filter_narrows"),
      predicate(&reportMatches, &kOneCreation, "slash_filter_narrows_to_one")},
+    {predicate(&reportMatches, &kFixturesShown, "fixtures_button_shows_them")},
+    {predicate(&reportMatches, &kSourceOpened, "source_row_opens_editor")},
 };
 const ShotAssertions kDetailsBuildAssertions[] = {
     {predicate(&reportMatches, &kStubLines[0], "stub_line_1"),
@@ -839,17 +820,7 @@ int main(int argc, char **argv) {
     IREngine::args().enumValue(
         "--gui-session",
         "Scripted GUI session for gui-verify",
-        {"none",
-         "catalog_tree",
-         "details_build",
-         "details_package",
-         "run_hand_off",
-         "settings_roundtrip",
-         "asset_preview",
-         "thumbnail_chain",
-         "dockspace_roundtrip",
-         "update_status",
-         "multi_root"},
+        IRLauncher::kSessionNames,
         "none"
     );
     IREngine::args().flag(
@@ -884,7 +855,10 @@ int main(int argc, char **argv) {
     } else if (IRLauncher::g_session == IRLauncher::Session::DETAILS_PACKAGE) {
         IRLauncher::useStubBuildTool();
         IRLauncher::removeStubArchives();
-    } else if (IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP) {
+    } else if (
+        IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP ||
+        IRLauncher::g_session == IRLauncher::Session::CATALOG_TREE
+    ) {
         IRLauncher::useStubEditors();
     } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
         IRLauncher::useStubRunTools();

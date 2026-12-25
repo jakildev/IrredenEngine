@@ -2,7 +2,7 @@ Excerpt: header, main-thread root and collapsed leaf sample counts. Full trace r
 
 Analysis of sampling IRPerfGrid (pid 65978) every 1 millisecond
 Process:         IRPerfGrid [65978]
-Path:            /Users/USER/*/IRPerfGrid
+Path:            <home>/*/IRPerfGrid
 Load Address:    0x100584000
 Identifier:      IRPerfGrid
 Version:         0
