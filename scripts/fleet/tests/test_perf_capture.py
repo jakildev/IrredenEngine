@@ -142,6 +142,14 @@ class RequestParserTests(unittest.TestCase):
         with self.assertRaises(RequestError):
             parse_request(body(request_data(args=["../../private-input"])))
 
+    def test_the_guard_flag_is_refused_in_every_form_a_parser_accepts(self):
+        for argument in ("--quiet-guard", "--quiet-guard=1", "--quiet-g", "--q"):
+            with self.subTest(argument=argument), \
+                    self.assertRaisesRegex(RequestError, "never raises the quiet guard"):
+                parse_request(body(request_data(args=[argument])))
+        self.assertEqual(parse_request(body(request_data(args=["--", "--quick"]))).args,
+                         ("--", "--quick"))
+
     def test_body_edit_requires_label_reapplication(self):
         common = dict(
             created_at="2026-12-19T01:00:00Z",

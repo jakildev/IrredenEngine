@@ -23,6 +23,7 @@ NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 TARGET_RE = re.compile(r"IR[A-Za-z0-9]+")
 PLACEHOLDER_RE = re.compile(r"\{([a-z][a-z0-9_-]*)\.(checkout|build)\}")
 SHELL_RE = re.compile(r"[;&|`$<>\r\n]|\\[rn0]|[\x00-\x1f\x7f]")
+QUIET_GUARD_FLAG = "--quiet-guard"
 MAX_TIMEOUT_SECONDS = 24 * 60 * 60
 REPORT_PART_BYTES = 55_000
 
@@ -105,6 +106,10 @@ def _validate_arg(text: Any, request: CaptureRequest | None = None) -> str:
         raise RequestError("parent-directory traversal is not allowed")
     if text.split("=", 1)[0] in {"--out", "--output"}:
         raise RequestError("the capture runner owns the output argument")
+    # The tools' parsers accept an unambiguous prefix of an option as the option.
+    flag = text.split("=", 1)[0]
+    if flag.startswith("--q") and QUIET_GUARD_FLAG.startswith(flag):
+        raise RequestError("the capture lane never raises the quiet guard")
     placeholders = PLACEHOLDER_RE.findall(text)
     if "{" in text or "}" in text:
         if not placeholders or PLACEHOLDER_RE.fullmatch(text) is None:
