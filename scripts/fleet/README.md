@@ -114,16 +114,24 @@ fleet workflow.
   not `fleet-rebase`'s scratch: path, HEAD, dirty-file count, whether HEAD is on
   an `origin/` ref, size. `--prune` removes the clean on-origin ones and
   salvages any other HEAD to `salvage/<path-slug>` first; `--dirty-too` extends
-  it to dirty ones. A clone whose worktrees cannot be listed exits 3, never
-  clean. `fleet-health` runs the listing and warns on a non-empty or failed one.
+  it to dirty ones. Leaks are pruned deepest first and a leak that contains a
+  kept one is kept, so a game worktree nested in an engine leak is never
+  deleted through its parent. A clone whose worktrees cannot be listed exits 3,
+  never clean. `fleet-health` runs the listing and warns on a non-empty or
+  failed one.
 - **`fleet-clean`** — reports regenerable disk in a fleet clone, and with
-  `--apply` deletes it: build dirs untouched for `--days` (default 14), dirs
-  under `.claude/worktrees/` that `git worktree list` does not know, registered
-  worktrees under a temp dir, old `*.prof` / `save_files/` output, and
-  `tmp_pack_*` git garbage. `--wipe-builds` also clears every idle pool's
-  builds. Never touches a busy, dirty or locked worktree or a tracked file,
-  and re-runs those checks immediately before each `--apply` deletion;
-  `fleet-clean --help` lists every rule.
+  `--apply` deletes it: build dirs (`build/`, `build-*/`, `cmake-build-*/`)
+  untouched for `--days` (default 14) in pool worktrees, at the engine root,
+  and in worktrees outside the pool layout; dirs under `.claude/worktrees/`
+  that `git worktree list` does not know; registered worktrees under a temp
+  dir; old `*.prof` / `save_files/` output; and `tmp_pack_*` git garbage. A
+  worktree outside the pool layout is listed as a `leak` with its size, and
+  its tree is left to `fleet-worktree-sweep --prune`. `--wipe-builds` also
+  clears every idle pool's and leak's builds. Never touches a busy, dirty or
+  locked worktree, a build dir git does not ignore, or a tracked file, and
+  re-runs those checks immediately before each `--apply` deletion. It writes
+  nothing while finding items and deletes whole directories first, so it runs
+  on a full disk; `fleet-clean --help` lists every rule.
 - **`fleet-edit`** — exact string replacement CLI (Python3). Takes a
   target file, an old-text file, and a new-text file; replaces exactly
   one occurrence (or all with `--replace-all`). Use for tasks that need
