@@ -13,8 +13,9 @@
 // in place, so the scatter composites LIT slivers while rotating. The surface
 // route uses perAxisStoreFrame.w bit 0 to request AO-carrier-only output.
 //
-// Overflow faces own no canvas cell, so contact AO is recovered directly from
-// the three per-axis distance stores. The world sample path mirrors
+// Contact AO counts occupied neighbours in the world-occupancy grid, as the
+// store lane does (c_compute_voxel_ao_body.glsl); a face outside the grid window
+// falls back to the three per-axis distance stores. The world sample path mirrors
 // c_lighting_to_trixel.glsl's per-axis + world-receive
 // branches (same sun/volume/Lambert/HDR math + shared helpers), so a revealed
 // sliver shades consistently with the adjacent lit cells.
@@ -32,6 +33,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #include "ir_world_lighting.glsl"    // GPULightSource list (slot 4), spotConeFactor, ACESFilm
 #include "ir_surface_light_volume.glsl"
 #include "ir_surface_material.glsl"
+#include "ir_voxel_contact_ao.glsl"
 
 #include "ir_lighting_frame_data.glsl"
 #include "ir_frame_data_voxel_to_trixel.glsl"
@@ -59,10 +61,17 @@ layout(r32i, binding = 6) readonly uniform iimage2D perAxisDistancesZ;
 // LIGHTING_TO_TRIXEL). Whole-buffer bind; region offsets come from
 // overflowScratchLayout (all in uints). Entry i starts at
 // overflowScratchLayout.z + i*kFaceSortRecordWords and contains
-// {packedCardCell, colorPacked, encodedDist, packed voxel index and AO};
+// {packedCardCell, colorPacked, encodedDist, packed voxel index and contacts};
 // live entry count = scratch[overflowScratchLayout.y + 1] (ctrl instanceCount).
 layout(std430, binding = 8) buffer OverflowLightingScratch {
     uint overflowScratch[];
+};
+
+// Slot 28 holds the sun-depth map here, so the grid takes slot 21
+// (kBufferIndex_OverflowOcclusionGrid) for this dispatch.
+layout(std430, binding = 21) readonly buffer LightOcclusionGrid {
+    ivec4 occlusionWorldOrigin;
+    uint occlusionBits[];
 };
 
 int loadPerAxisDistance(int axis, ivec2 pixel) {
@@ -71,32 +80,49 @@ int loadPerAxisDistance(int axis, ivec2 pixel) {
     return imageLoad(perAxisDistancesZ, pixel).x;
 }
 
-float overflowContactOcclusion(vec3 receiverOrigin, int receiverFaceId, ivec3 tangent) {
+// True when the per-axis stores hold the perpendicular face at this edge.
+bool storeHoldsContact(vec3 receiverOrigin, int receiverFaceId, ivec3 tangent) {
     const int candidateFaceId = perAxisContactFaceId(tangent);
     const vec3 candidateOrigin =
         perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
     const ivec2 candidateCell =
         perAxisFaceOriginToStoreCell(candidateOrigin, perAxisStoreFrame);
-    if (!isInsideCanvas(candidateCell, imageSize(perAxisDistancesX))) return 0.0;
+    if (!isInsideCanvas(candidateCell, imageSize(perAxisDistancesX))) return false;
     const int encoded = loadPerAxisDistance(candidateFaceId >> 1, candidateCell);
-    if (encoded == 0x7FFFFFFF) return 0.0;
-    const int recoveredFaceId = visibleFaceIds[decodeSlot(encoded)] ^ decodeFlipPerAxis(encoded);
-    if (recoveredFaceId != candidateFaceId) return 0.0;
-    const vec3 recoveredOrigin = perAxisCellToWorld3DSubCell(
-        candidateCell, encoded, recoveredFaceId, perAxisStoreFrame
+    if (encoded == 0x7FFFFFFF) return false;
+    if ((visibleFaceIds[decodeSlot(encoded)] ^ decodeFlipPerAxis(encoded)) != candidateFaceId) {
+        return false;
+    }
+    const vec3 originError = perAxisCellToWorld3DSubCell(
+        candidateCell, encoded, candidateFaceId, perAxisStoreFrame
+    ) - candidateOrigin;
+    return dot(originError, originError) <= 0.004;
+}
+
+uint overflowContactCount(vec3 receiverOrigin, int receiverFaceId) {
+    vec3 tangentU, tangentV;
+    faceInPlaneUnitAxes(receiverFaceId >> 1, tangentU, tangentV);
+    const ivec3 tangents[4] = ivec3[4](
+        ivec3(tangentU), -ivec3(tangentU), ivec3(tangentV), -ivec3(tangentV)
     );
-    const vec3 originError = recoveredOrigin - candidateOrigin;
-    if (dot(originError, originError) > 0.004) return 0.0;
-    const vec3 separation = perAxisFaceCenter(recoveredOrigin, recoveredFaceId) -
-                            perAxisFaceCenter(receiverOrigin, receiverFaceId);
-    const float distanceSquared = dot(separation, separation);
-    if (distanceSquared <= 1.0e-6 || distanceSquared >= 4.0) return 0.0;
-    const float facing = max(
-        dot(separation, vec3(faceOutwardNormal6I(receiverFaceId))), 0.0
-    ) * max(dot(-separation, vec3(faceOutwardNormal6I(recoveredFaceId))), 0.0);
-    if (facing <= 0.0) return 0.0;
-    const float rangeWeight = 1.0 - distanceSquared / 4.0;
-    return facing / distanceSquared * rangeWeight * rangeWeight;
+    uint gridContacts = 0u;
+    bool gridCovers = true;
+    for (int i = 0; i < 4 && gridCovers; ++i) {
+        const ivec3 ownerCell = roundHalfUp(voxelContactOwnerCell(
+            receiverOrigin, faceOutwardNormal6I(receiverFaceId), tangents[i]
+        ));
+        gridCovers = voxelContactGridCovers(ownerCell, occlusionWorldOrigin.xyz);
+        if (gridCovers) {
+            const uint bit = voxelContactGridBit(ownerCell, occlusionWorldOrigin.xyz);
+            gridContacts += (occlusionBits[bit >> 5u] >> (bit & 31u)) & 1u;
+        }
+    }
+    if (gridCovers) return gridContacts;
+    uint storeContacts = 0u;
+    for (int i = 0; i < 4; ++i) {
+        storeContacts += storeHoldsContact(receiverOrigin, receiverFaceId, tangents[i]) ? 1u : 0u;
+    }
+    return storeContacts;
 }
 
 void main() {
@@ -119,7 +145,7 @@ void main() {
     const uint packedCell = overflowEntryCell(overflowScratch[entryBase + 0u]);
     const uint colorPacked = overflowScratch[entryBase + 1u];
     const int  rawDist = int(overflowScratch[entryBase + 2u]);
-    const uint voxelAO = overflowScratch[entryBase + 3u];
+    const uint voxelContacts = overflowScratch[entryBase + 3u];
 
     const vec4 albedo = unpackColor(colorPacked);
 
@@ -145,15 +171,10 @@ void main() {
     // face's own world pos + normal (an overflow face owns no precomputed
     // canvasSunShadow texel), Lambert on the world normal. The sun-shadow darkens
     // only the directional term so a self-shadowed sliver keeps its ambient floor.
-    vec3 tangentU, tangentV;
-    faceInPlaneUnitAxes(faceId >> 1, tangentU, tangentV);
-    float occlusion = 0.0;
-    occlusion += overflowContactOcclusion(pos3D, faceId, ivec3(tangentU));
-    occlusion += overflowContactOcclusion(pos3D, faceId, -ivec3(tangentU));
-    occlusion += overflowContactOcclusion(pos3D, faceId, ivec3(tangentV));
-    occlusion += overflowContactOcclusion(pos3D, faceId, -ivec3(tangentV));
-    const float ao = 1.0 - occlusion * 0.25;
-    overflowScratch[entryBase + 3u] = packOverflowVoxelAO(overflowVoxelIndex(voxelAO), ao);
+    const uint contacts = aoEnabled != 0 ? overflowContactCount(pos3D, faceId) : 0u;
+    const float ao = voxelContactAO(contacts);
+    overflowScratch[entryBase + 3u] =
+        packOverflowVoxelContacts(overflowVoxelIndex(voxelContacts), contacts);
     if (debugOverlayMode == 1) {
         overflowScratch[entryBase + 1u] = packColor(vec4(vec3(ao), albedo.a));
         return;

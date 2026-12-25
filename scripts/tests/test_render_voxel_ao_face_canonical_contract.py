@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "engine/render/src/shaders"
 SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_compute_voxel_ao.hpp"
 GRID_SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_build_light_occlusion_grid.hpp"
+LIGHTING_SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_lighting_to_trixel.hpp"
 PIPELINE = ROOT / "engine/prefabs/irreden/render/pipeline_suite_registry.hpp"
 GENERATED_METAL = ROOT / "engine/render/src/shaders/generated_metal.json"
 SHAPE_DEBUG = ROOT / "creations/demos/shape_debug/main.cpp"
@@ -26,12 +27,12 @@ def assert_shader_contract(source):
         raise AssertionError("face-canonical cardinal AO is not provenance-gated")
     if "cardinalVoxelSurfaceCenter(" not in source:
         raise AssertionError("cardinal AO must recover the exact receiver surface")
-    owner_cell = "candidateOrigin - float(candidateFaceId & 1) *"
-    if source.count(owner_cell) != 2:
+    if source.count("roundHalfUp(voxelContactOwnerCell(") != 1:
         raise AssertionError("contact candidate faces are not converted to owning voxel cells")
-    if source.count("roundHalfUp(ownerCell)") != 2:
+    if source.count("= contactOwnerCell(") != 1 or source.count(
+            "voxelContactGridBit(\n        contactOwnerCell(") != 1:
         raise AssertionError("grid coverage and occupancy reads must use the owning voxel cell")
-    if source.count("crossAxisContactOcclusion(contactPos3D, faceId,") != 4:
+    if source.count("crossAxisContact(contactPos3D, faceId,") != 4:
         raise AssertionError("face-canonical AO must retain exactly four tangent candidates")
     if "if (cardinalFaceCanonicalVoxel)" not in source:
         raise AssertionError("marked cardinal pixels do not broadcast the face result")
@@ -39,6 +40,20 @@ def assert_shader_contract(source):
         raise AssertionError("unmarked pixels must not query world-grid coverage")
     if "contactGridCoversFace" not in source or "crossAxisContactOcclusionFromStore" not in source:
         raise AssertionError("out-of-window receivers must preserve the prior AO lookup")
+
+
+def assert_overflow_contract(source):
+    for token in (
+        "roundHalfUp(voxelContactOwnerCell(",
+        "voxelContactGridCovers(ownerCell,",
+        "voxelContactGridBit(ownerCell,",
+        "if (gridCovers) return gridContacts;",
+        "aoEnabled != 0",
+        "voxelContactAO(contacts)",
+        "packOverflowVoxelContacts(",
+    ):
+        if token not in source:
+            raise AssertionError(f"overflow relight lost the store lane's contact rule: {token}")
 
 
 def assert_system_contract(source):
@@ -78,12 +93,25 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
         source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
         assert_shader_contract(source)
         mutant = source.replace(
-            "candidateOrigin - float(candidateFaceId & 1)",
-            "candidateOrigin - float(receiverFaceId & 1)",
+            "roundHalfUp(voxelContactOwnerCell(",
+            "roundHalfUp(perAxisContactCandidateOrigin(",
         )
+        self.assertNotEqual(source, mutant)
         with self.assertRaises(AssertionError):
             assert_shader_contract(mutant)
         self.assertIn('"name": "c_compute_voxel_ao"', GENERATED_METAL.read_text())
+
+    def test_overflow_relight_counts_the_same_grid_contacts(self):
+        for name in ("c_light_overflow_faces.glsl", "metal/c_light_overflow_faces.metal"):
+            source = (SHADERS / name).read_text()
+            with self.subTest(shader=name):
+                assert_overflow_contract(source)
+                for token in ("if (gridCovers) return gridContacts;", "aoEnabled != 0"):
+                    with self.assertRaises(AssertionError):
+                        assert_overflow_contract(source.replace(token, ""))
+        lighting = LIGHTING_SYSTEM.read_text()
+        self.assertIn("occlusionGridBuf_->bindBase(", lighting)
+        self.assertIn("kBufferIndex_OverflowOcclusionGrid", lighting)
 
     def test_entity_id_image_is_bound_and_restored(self):
         source = SYSTEM.read_text()
