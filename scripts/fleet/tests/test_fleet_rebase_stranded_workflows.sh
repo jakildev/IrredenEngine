@@ -47,7 +47,7 @@ def workflow(path_name):
                 "    paths:\n      - 'engine/**'\njobs:\n  build:\n"
                 "    if: github.event_name != 'pull_request' || "
                 "github.event.pull_request.base.ref == 'master'\n")
-    return {"content": base64.b64encode(text.encode()).decode(), "path": path_name}
+    return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode(), "path": path_name}
 
 
 def pr_row():
@@ -129,6 +129,8 @@ if args[:1] == ["api"]:
             body = {"total_count": len(runs), "workflow_runs": runs}
     elif bare.endswith("/issues/44/events"):
         body = state["events"]
+    elif endpoint.endswith("/commits?sha=master&until=2026-01-01T00%3A00%3A00Z&per_page=1"):
+        body = [{"sha": "e" * 40}]
     elif bare.endswith("/commits/master"):
         if "--jq" in args:
             print("f" * 40)

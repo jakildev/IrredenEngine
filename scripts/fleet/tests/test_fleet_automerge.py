@@ -214,6 +214,35 @@ def workflow_files(state, argv):
     print(json.dumps({"data": {"repository": {"ref": {"target": {
         "oid": "5" * 40, "file": {"object": {"entries": state["workflow_files"]}}}}}}}))
 
+def historical_workflows(state, argv):
+    path, _, query = argv[1].partition("?")
+    params = dict(kv.split("=", 1) for kv in query.split("&")) if query else {}
+    commit = state.get("history_commit", "4" * 40)
+    if path == f"repos/{state['repo']}/commits":
+        if params.get("sha") != "master" or params.get("per_page") != "1":
+            die("unmodeled historical commit " + argv[1])
+        expected = state.get("history_time")
+        if expected is not None and params.get("until") != expected:
+            die("wrong historical time " + str(params.get("until")))
+        print(json.dumps([{"sha": commit}])); return True
+    prefix = f"repos/{state['repo']}/contents/"
+    if not path.startswith(prefix) or params != {"ref": commit}:
+        return False
+    rel = path[len(prefix):]
+    files = state.get("history_workflow_files", [])
+    if rel == ".github/workflows":
+        print(json.dumps([
+            {"type": "file", "name": row["name"],
+             "path": ".github/workflows/" + row["name"]}
+            for row in files
+        ])); return True
+    row = next((item for item in files if ".github/workflows/" + item["name"] == rel), None)
+    if row is None: die("no historical workflow " + rel, 1)
+    text = (row.get("object") or {}).get("text")
+    if not isinstance(text, str): die("unreadable historical workflow " + rel, 1)
+    print(json.dumps({"encoding": "base64",
+                      "content": base64.b64encode(text.encode()).decode()})); return True
+
 def view_obj(rec, number):
     return {"number": number, "title": rec["title"], "body": rec.get("body", ""),
             "state": rec["state"], "isDraft": rec.get("draft", False),
@@ -413,6 +442,8 @@ def main():
             die("unmodeled status fields " + str(fields))
         state.setdefault("statuses", []).append({"head": parts[4], **fields})
         save(state); print(json.dumps({"state": fields["state"]})); return
+    if argv[:1] == ["api"] and ("/commits?sha=" in argv[1] or "/contents/" in argv[1]):
+        if historical_workflows(state, argv): return
     if argv[:1] == ["api"] and "per_page=100&page=" in argv[1]:
         listing(state, argv); return
     if argv[:1] == ["api"] and len(argv) == 2 and (
@@ -1090,9 +1121,14 @@ def check_run(id_, name, conclusion="success", status="completed", suite=1):
 
 
 def workflow_run(id_, stem, conclusion="success", status="completed", suite=1,
-                 event="pull_request"):
-    return {"id": id_, "name": stem.title(), "status": status, "conclusion": conclusion,
-            "check_suite_id": suite, "path": f".github/workflows/{stem}.yml", "event": event}
+                 event="pull_request", created_at=None):
+    row = {"id": id_, "name": stem.title(), "status": status, "conclusion": conclusion,
+           "check_suite_id": suite, "path": f".github/workflows/{stem}.yml"}
+    if event is not None:
+        row["event"] = event
+    if created_at is not None:
+        row["created_at"] = created_at
+    return row
 
 
 class ComputedAllChecks(AutomergeCase):
@@ -1326,6 +1362,52 @@ class ComputedAllChecks(AutomergeCase):
                                                     ALWAYS_YML.format("Fixture New"))])
         self.refused("computed as pending: not reported: Fixture New (workflows of master "
                      "555555555;")
+
+    def test_workflow_added_after_the_first_run_does_not_hold_the_head(self):
+        first = "2026-10-19T11%3A00%3A00Z"
+        runs = [
+            workflow_run(10, "fixture-lint", event="pull_request",
+                         created_at="2026-10-19T11:00:00Z"),
+            workflow_run(11, "fixture-filtered", suite=2, event="pull_request",
+                         created_at="2026-10-20T11:00:00Z"),
+        ]
+        files = self.FILES + [workflow_file("fixture-new.yml",
+                                            ALWAYS_YML.format("Fixture New"))]
+        history = [workflow_file("fixture-lint.yml", ALWAYS_YML.format("Fixture Lint"))]
+        extra = {"history_time": first, "history_workflow_files": history}
+        self.head(files=files, extra=extra, workflow_runs=runs)
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("1 would merge", dry.stdout)
+        self.assertNotIn("not reported: Fixture New", dry.stdout)
+        self.head(files=files, extra=extra, workflow_runs=runs)
+        auto = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("PR #10: merged", auto.stderr)
+        for command in ("pr update-branch", "pr close", "pr reopen"):
+            self.assertEqual(self.gh_calls(command), [])
+
+    def test_workflow_present_at_the_first_run_still_holds_the_head(self):
+        created = "2026-10-20T11:00:00Z"
+        runs = [workflow_run(10, "fixture-lint", event="pull_request",
+                             created_at=created)]
+        new = workflow_file("fixture-new.yml", ALWAYS_YML.format("Fixture New"))
+        self.head(
+            files=self.FILES + [new],
+            extra={
+                "history_time": "2026-10-20T11%3A00%3A00Z",
+                "history_workflow_files": [self.FILES[1], new],
+            },
+            workflow_runs=runs,
+        )
+        self.refused("computed as pending: not reported: Fixture New")
+
+    def test_unreadable_push_history_refuses(self):
+        new = workflow_file("fixture-new.yml", ALWAYS_YML.format("Fixture New"))
+        runs = [workflow_run(10, "fixture-lint", created_at="2026-10-20T11:00:00Z")]
+        for extra in ({"history_commit": None},
+                      {"history_workflow_files": [workflow_file("fixture-new.yml", None)]}):
+            with self.subTest(extra=extra):
+                self.head(files=self.FILES + [new], extra=extra, workflow_runs=runs)
+                self.refused("all-checks not computed: ApiError")
 
     def test_an_uncomputable_head_does_not_end_the_run(self):
         """A row the module cannot read refuses its own head only; the workflow
