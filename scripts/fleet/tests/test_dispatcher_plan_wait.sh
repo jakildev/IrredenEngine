@@ -2,7 +2,10 @@
 # Tests for the worker lane's bound on how long a plannable issue waits: past
 # FLEET_PLAN_WAIT_BOUND_SECONDS the longest-waiting plan takes the next free
 # pane ahead of claimable work of any class, one planning dispatch at a time
-# (promote_overdue_plan, fed by fleet_task_class.py --overdue-plans).
+# (promote_overdue_plan, fed by fleet_task_class.py --overdue-plans). Also for
+# the effort of each worker launch: a plan runs at its own class's plan effort
+# whichever item elected the class, and the launch line prints the effort the
+# pane runs at.
 #
 # Whole --dispatch-role ticks against a stubbed tmux and a stubbed fleet-claim
 # that grants every claim STUB_REFUSE does not name. The resolver's clock is
@@ -10,7 +13,9 @@
 
 set -euo pipefail
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME \
-    FLEET_PLAN_WAIT_BOUND_SECONDS FLEET_WORKER_HOST_PINNED_ONLY
+    FLEET_PLAN_WAIT_BOUND_SECONDS FLEET_WORKER_HOST_PINNED_ONLY \
+    FLEET_DISPATCH_TARGET FLEET_PLAN_ISSUE \
+    FLEET_CODEX_EFFORT_OPUS FLEET_CODEX_EFFORT_SONNET FLEET_CODEX_EFFORT_FABLE
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
@@ -35,6 +40,7 @@ export FLEET_SESSIONS_DIR="$TMPROOT/sessions"
 export FLEET_RESERVATIONS_DIR="$TMPROOT/reservations"
 export FLEET_CONF="$TMPROOT/fleet-up.conf"
 export CLAIM_LOG="$TMPROOT/fleet-claim.log"
+export SEND_LOG="$TMPROOT/send-keys.log"
 mkdir -p "$HOME" "$FLEET_ENGINE_ROOT" "$FLEET_ALERTS_DIR" "$FLEET_SESSIONS_DIR" \
     "$FLEET_RESERVATIONS_DIR" "$FLEET_STATE_DIR"/{projections,dispatch,triggers}
 : > "$FLEET_CONF"
@@ -83,6 +89,10 @@ case "$sub" in
             *pane_current_path*) echo "/fake/worktrees/pool-${pane#%}" ;;
             *pane_pid*) echo 1 ;;
         esac ;;
+    send-keys)
+        for arg in "$@"; do
+            [[ "$arg" != *fleet-dispatch-wrap* ]] || printf '%s\n' "$arg" >> "$SEND_LOG"
+        done ;;
 esac
 exit 0
 STUB
@@ -92,11 +102,13 @@ export PATH="$STUB_BIN:$PATH"
 
 # --- Fixture ----------------------------------------------------------------
 
-tasks() { # $1 = model, rest = issue numbers -> tasks_open rows
-    local model="$1" n sep=""; shift
+tasks() { # $1 = model[:effort], rest = issue numbers -> tasks_open rows
+    local model="${1%%:*}" effort=null n sep=""
+    [[ "$1" != *:* ]] || effort="\"${1#*:}\""
+    shift
     for n in "$@"; do
-        printf '%s{"issue":"#%s","model":"%s","effort":null,"owner":"free","blocked":false,"repo":"engine"}' \
-            "$sep" "$n" "$model"
+        printf '%s{"issue":"#%s","model":"%s","effort":%s,"owner":"free","blocked":false,"repo":"engine"}' \
+            "$sep" "$n" "$model" "$effort"
         sep=,
     done
 }
@@ -116,6 +128,7 @@ run_ticks() { # $1 = tick count, rest = env assignments; keeps dispatch records
     local n="$1"; shift
     rm -rf "$FLEET_STATE_DIR/target-dispatch-counts"
     : > "$CLAIM_LOG"
+    : > "$SEND_LOG"
     : > "$FLEET_STATE_DIR/triggers/worker"
     env "$@" "$DISPATCHER" --dispatch-role worker "$n" 2>&1 >/dev/null
 }
@@ -123,6 +136,24 @@ tick() { rm -f "$FLEET_STATE_DIR/dispatch"/*.json; run_ticks 1 "$@"; }
 launches() { sed -n 's/.*dispatching worker -> %[0-9]* \[\(.*\)\] runtime.*/\1/p' <<< "$1"; }
 first_launch() { launches "$1" | head -n 1; }
 plan_launches() { launches "$1" | grep -c 'target=plan:' || true; }
+
+sent_efforts() { awk '{ print $4 }' "$SEND_LOG" | paste -sd' ' -; }
+line_efforts() { launches "$1" | sed 's/.* effort=\([a-z]*\).*/\1/' | paste -sd' ' -; }
+# The effort the first pane's session gets: the command sent to it, through
+# fleet-dispatch-wrap's own launch decision in a worktree of the pane's name.
+wrapped_effort() {
+    git init -q "$TMPROOT/worktrees/pool-1"
+    (
+        cd "$TMPROOT/worktrees/pool-1"
+        fleet-dispatch-wrap() { "$SCRIPT_DIR/fleet-dispatch-wrap" "$@"; }
+        export FLEET_DISPATCH_PRINT_LAUNCH=1
+        eval "$(head -n 1 "$SEND_LOG")"
+    ) | sed -n 's/.* --effort \([a-z]*\) .*/\1/p'
+}
+session_sidecar() { # $1 = effort  $2 = target; a worker session left on pool-1
+    printf '{"session_id":"S1","role":"worker","model":"opus","effort":"%s","runtime":"claude","target":"%s","class":"opus"}\n' \
+        "$1" "$2" > "$FLEET_SESSIONS_DIR/pool-1.session.json"
+}
 
 SIX_OPUS=$(tasks opus 10 11 12 13 14 15)
 OPUS_10="class=opus effort=high target=task:engine:10"
@@ -245,5 +276,59 @@ assert_eq "$(first_launch "$(tick)")" "$PLAN_90" "and promotes a 7201 s one"
 : > "$FLEET_CONF"
 assert_contains "$(cat "$SCRIPT_DIR/fleet-up.conf.sample")" "# FLEET_PLAN_WAIT_BOUND_SECONDS=7200" \
     "fleet-up.conf.sample names the setting with that default"
+
+echo "T11: a plan reached through the pick list runs at its own class's plan effort"
+slice "$(tasks opus 10 11)" "$(plan 90 opus "$UNDER_BOUND")"
+out=$(tick)
+assert_eq "$(launches "$out")" "$OPUS_10
+class=opus effort=high target=task:engine:11
+class=opus effort=xhigh target=plan:engine:90" "opus tasks at high, then the opus plan at xhigh"
+assert_eq "$(sent_efforts)" "high high xhigh" "and each pane's command carries the same effort"
+slice "$(tasks sonnet:xhigh 10 11)" "$(plan 90 sonnet "$UNDER_BOUND")"
+out=$(tick)
+assert_eq "$(launches "$out" | tail -n 1)/$(line_efforts "$out")" "$PLAN_90/xhigh xhigh high" \
+    "a sonnet plan does not take the xhigh of the sonnet task that elected the class"
+slice "" "$(plan 90 opus "$UNDER_BOUND")"
+out=$(tick STUB_PANES=1)
+slice "$(tasks opus 10)" ""
+out+=$'\n'$(tick STUB_PANES=1)
+assert_eq "$(line_efforts "$out")" "xhigh high" "a task launched the tick after a plan is at high"
+slice "$(tasks opus 10 11)" "$(plan 90 opus "$PAST_BOUND")"
+out=$(tick STUB_PANES=2 STUB_REFUSE=90)
+assert_eq "$(line_efforts "$out")/$(sent_efforts)" "high high/high high" \
+    "a refused plan leaves its effort on no other pane"
+slice "$(tasks opus 10)" "$(plan 90 opus "$UNDER_BOUND")"
+out=$(tick FLEET_RUNTIMES=claude)
+assert_eq "$(line_efforts "$out")/$(sent_efforts)" "high xhigh/high xhigh" \
+    "the routed launch path settles the same efforts"
+
+echo "T12: a Codex launch line prints the effort Codex runs at"
+CODEX_BIN="$TMPROOT/codex-bin"
+mkdir -p "$CODEX_BIN"
+printf '#!/usr/bin/env bash\nexit 99\n' > "$CODEX_BIN/codex"
+chmod +x "$CODEX_BIN/codex"
+slice "$(tasks opus 10)" "$(plan 90 opus "$UNDER_BOUND")"
+out=$(tick PATH="$CODEX_BIN:$PATH" FLEET_RUNTIMES=claude,codex FLEET_WORKER_RUNTIME=codex)
+assert_eq "$(launches "$out")" "class=opus effort=medium target=task:engine:10
+class=opus effort=medium target=plan:engine:90" "an opus task and an opus plan both read medium"
+assert_eq "$(sent_efforts)" "medium medium" "as their commands do"
+
+echo "T13: a resumed Claude session's launch line prints the session's own effort"
+slice "$SIX_OPUS" ""
+session_sidecar xhigh task:engine:77
+echo '{}' > "$FLEET_RESERVATIONS_DIR/pool-1.json"
+out=$(tick STUB_PANES=1)
+assert_eq "$(launches "$out")/$(wrapped_effort)" "class=opus effort=xhigh/xhigh" "a reserved pane"
+assert_contains "$(cat "$FLEET_STATE_DIR/dispatch/pane-1.json")" '"class":"opus"' \
+    "its record keeps the elected class"
+rm -f "$FLEET_RESERVATIONS_DIR/pool-1.json"
+for runtimes in "" claude; do
+    out=$(tick STUB_PANES=1 FLEET_RUNTIMES="$runtimes")
+    assert_eq "$(launches "$out")/$(wrapped_effort)" "class=opus effort=xhigh target=task:engine:10/xhigh" \
+        "an unreserved pane with a leftover session, FLEET_RUNTIMES='$runtimes'"
+done
+sed -i.bak 's/"role":"worker"/"role":"merger"/' "$FLEET_SESSIONS_DIR/pool-1.session.json"
+out=$(tick STUB_PANES=1)
+assert_eq "$(launches "$out")/$(wrapped_effort)" "$OPUS_10/high" "another role's session is not resumed"
 
 summarize "dispatcher plan-wait tests"

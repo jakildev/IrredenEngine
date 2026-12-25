@@ -2865,23 +2865,31 @@ fable_model_walled() {
     ! usage_gate_route_open "$status"
 }
 
-# The model a reserved Claude pane resumes on, or empty when it launches
-# fresh. $1 = session sidecar, $2 = role. fleet-dispatch-wrap resumes a
-# sidecar of the same runtime and role that carries a session id, on the
-# sidecar's own model — not the one the dispatcher resolves for the launch —
-# so the pre-launch gate reads it here. Keep the conditions in sync with the
-# wrapper's resume branch.
-reserved_claude_model() {
-    python3 - "$1" "$2" <<'PY' 2>/dev/null | tr -d '\r' || true
+# One field of the session fleet-dispatch-wrap will resume for a launch, or
+# empty when it launches fresh. $1 = session sidecar, $2 = role, $3 = field,
+# $4 = runtime, $5 = target. The wrapper resumes a sidecar of the same runtime
+# and role that carries a session id, a Codex one only on the same target, at
+# the sidecar's own model and effort — not the ones the dispatcher resolves for
+# the launch. Keep the conditions in sync with the wrapper's resume branch.
+resumed_session_field() {
+    python3 - "$@" <<'PY' 2>/dev/null | tr -d '\r' || true
 import json, sys
+sidecar, role, field, runtime, target = sys.argv[1:6]
 try:
-    data = json.load(open(sys.argv[1]))
+    data = json.load(open(sidecar))
 except (OSError, ValueError):
     sys.exit(0)
-if (isinstance(data, dict) and (data.get("runtime") or "claude") == "claude"
-        and data.get("role", "") in ("", sys.argv[2]) and data.get("session_id")):
-    print(data.get("model", ""))
+if (isinstance(data, dict) and (data.get("runtime") or "claude") == runtime
+        and (runtime != "codex" or data.get("target", "") == target)
+        and data.get("role", "") in ("", role) and data.get("session_id")):
+    print(data.get(field, ""))
 PY
+}
+
+# The model a reserved Claude pane resumes on, or empty when it launches
+# fresh; the pre-launch gate reads it. $1 = session sidecar, $2 = role.
+reserved_claude_model() {
+    resumed_session_field "$1" "$2" model claude ""
 }
 
 # Returns 0 (true) when the gate is open and dispatching may proceed.
@@ -3700,6 +3708,10 @@ promote_overdue_plan() {
     return 1
 }
 
+# The effort of the target just claimed, when its kind fixes one (a plan);
+# empty = the elected DISPATCH_EFFORT. Per pane, never per tick.
+ASSIGN_TARGET_EFFORT=""
+
 # Bind the pane about to be dispatched to one target: walk the lane's
 # ordered candidates and take the first claim that is granted. $1 = role,
 # $2 = the pane's worktree basename (the claim agent name — see
@@ -3719,7 +3731,7 @@ assign_for_pane() {
     reset_claim_walk_refusals
     ASSIGNMENT=""
     ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
-    ASSIGN_REVIEW_STAMP=""
+    ASSIGN_REVIEW_STAMP="" ASSIGN_TARGET_EFFORT=""
     ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
     [[ "$DISPATCH_MODE" == "live" ]] || return 1
     [[ -n "${ROLE_TARGET_BOUND[$role]+x}" ]] || return 1
@@ -3781,6 +3793,7 @@ walk_claim_candidates() {
     local refusal_key claim_rc
     local claude_only_gate="" claude_only_scope="scoped"
     local route_class="$DISPATCH_CLASS" route_claude_gate="open"
+    local target_effort plan_effort=""
     (( auth_route_open )) || route_claude_gate="closed"
     # Every role routes against the gate that binds its launch model (account
     # windows plus that model's family windows): a closed reading moves each
@@ -3803,6 +3816,13 @@ walk_claim_candidates() {
             note_claim_walk_refusal "${CLAIM_REFUSED_REASON[$refusal_key]:-no reason given}"
             continue
         fi
+        target_effort=""
+        if [[ "$line" == plan:* ]]; then
+            [[ -n "$plan_effort" ]] || plan_effort=$(python3 \
+                "$FLEET_LIB_DIR/fleet_task_class.py" --plan-effort "$DISPATCH_CLASS" \
+                2>/dev/null | tr -d '\r') || plan_effort=""
+            target_effort="$plan_effort"
+        fi
         # FLEET_RUNTIMES is the sole gate for whether routing runs at all.
         # FLEET_CROSS_PROVIDER_REVIEW's default lives in exactly one place —
         # fleet_runtime.choose_runtime's kind=="review" check (enforced ON,
@@ -3816,7 +3836,7 @@ walk_claim_candidates() {
             route=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
                 python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
-                "${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}" "$route_claude_gate" \
+                "${target_effort:-${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}}" "$route_claude_gate" \
                 "$route_codex_gate" --explain) || route_rc=$?
             if (( route_rc != 0 )); then
                     (( route_rc == 3 )) && continue
@@ -3870,7 +3890,7 @@ walk_claim_candidates() {
         fi
         CLAIM_ATTEMPTS_LEFT=$(( CLAIM_ATTEMPTS_LEFT - 1 ))
         if claim_target "$line" "$agent"; then
-            ASSIGNMENT="$line"
+            ASSIGNMENT="$line" ASSIGN_TARGET_EFFORT="$target_effort"
             unset "CLAIM_REFUSED_AT[$refusal_key]" "CLAIM_REFUSED_REASON[$refusal_key]"
             [[ "${ASSIGN_RUNTIME:-claude}" == claude ]] || claude_auth_canary_rollback "$pane_key"
             return 0
@@ -4648,7 +4668,7 @@ dispatch_role() {
         local target_arg="" pane_basename="" resume_model="" claude_resume=""
         ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
         ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
-        ASSIGN_AUTH_PRECHECKED=""
+        ASSIGN_AUTH_PRECHECKED="" ASSIGN_TARGET_EFFORT=""
         if [[ -n "${ROLE_TARGET_BOUND[$role]+x}" && "$DISPATCH_MODE" == "live" ]]; then
             if ! pane_basename=$(pane_worktree_basename "$pane_id"); then
                 continue
@@ -4787,15 +4807,19 @@ dispatch_role() {
                 ASSIGN_BLOCK_REASON="claude-quota-closed"; assign_budget_hit=1; break
             fi
         fi
-        local cmd
-        cmd=$(build_dispatch_command "$role" "$pane_key" "$DISPATCH_MODEL" "$DISPATCH_EFFORT" "$target_arg")
+        local cmd pane_effort="${ASSIGN_TARGET_EFFORT:-$DISPATCH_EFFORT}"
+        cmd=$(build_dispatch_command "$role" "$pane_key" "$DISPATCH_MODEL" "$pane_effort" "$target_arg")
         # One bracket with `runtime=` trailing it: the bracketed form is what
         # the log consumers (fleet-health) match on, so every annotation goes
         # inside it, space-separated, target= before over-cap=.
         local launch_runtime="${ASSIGN_RUNTIME:-claude}"
         local launch_note=""
         if [[ -n "$DISPATCH_CLASS" ]]; then
-            launch_note="class=$DISPATCH_CLASS effort=$DISPATCH_EFFORT"
+            local resumed_effort
+            resumed_effort=$(resumed_session_field \
+                "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$pane_basename.session.json" \
+                "$role" effort "$launch_runtime" "$target_arg")
+            launch_note="class=$DISPATCH_CLASS effort=${resumed_effort:-${ASSIGN_EFFORT:-$pane_effort}}"
         elif [[ "$role" == "platform-catchup" || "$role" == "triage" ]]; then
             launch_note="class=$(dispatch_class_key "$role") effort=${ROLE_EFFORT[$role]}"
         fi

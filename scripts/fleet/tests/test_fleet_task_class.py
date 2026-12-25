@@ -2073,6 +2073,27 @@ class OverduePlans(HostSeamCase):
         self.assertEqual(run.stdout, b"plan:engine:70 opus xhigh 7201\n")
 
 
+class PlanEffortCli(unittest.TestCase):
+    """`--plan-effort`: the dispatcher's read of `PLAN_EFFORT`."""
+
+    def _run(self, *args):
+        return subprocess.run(
+            [sys.executable, fleet_task_class.__file__, "--plan-effort", *args],
+            capture_output=True)
+
+    def test_prints_the_effort_of_each_class(self):
+        for cls, effort in fleet_task_class.PLAN_EFFORT.items():
+            with self.subTest(cls=cls):
+                run = self._run(cls)
+                self.assertEqual((run.returncode, run.stdout), (0, f"{effort}\n".encode()))
+
+    def test_refuses_a_missing_or_unknown_class(self):
+        for args in ((), ("",), ("haiku",)):
+            with self.subTest(args=args):
+                run = self._run(*args)
+                self.assertEqual((run.returncode, run.stdout), (2, b""))
+
+
 class FableWalledFeedback(unittest.TestCase):
     """While Fable's usage window is walled (`FABLE_WALLED`), a fleet:fable
     feedback fix routes to opus instead of waiting out the reset; a saturated
