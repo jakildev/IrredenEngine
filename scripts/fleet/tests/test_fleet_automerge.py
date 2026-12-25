@@ -1941,6 +1941,32 @@ class MasterReadingHold(AutomergeCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("merged=1", result.stderr)
 
+    def test_undelivered_red_creates_incident_and_gate_eight_refuses(self):
+        self.prior_merge()
+        self.fixture("red", failed_suites=["test_probe.py"], suites=["test_probe.py"])
+        created = []
+
+        def trackers(_workflow):
+            return []
+
+        def create(_workflow, _reading, _git_root):
+            created.append(900)
+            state = self.state()
+            state["master_red"] = [900]
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+            return 900
+
+        with mock.patch.object(lane.fleet_master_ci, "_trackers", trackers), \
+                mock.patch.object(lane.fleet_master_ci, "_create_host_tracker", create):
+            result = self.run_in_process("--auto", "--repo", SLUG)
+        record = lane.fleet_master_reading.read_commit_record(
+            self.home / ".fleet", SLUG, self.COMMIT
+        )
+        self.assertEqual(created, [900])
+        self.assertEqual(record["delivered_issue"], 900)
+        self.assertIn("master is red (#900)", result.stderr)
+        self.assertEqual(self.state().get("merges", 0), 0)
+
     def test_open_incident_lets_its_fix_merge_even_when_the_reading_is_unread(self):
         self.prior_merge()
         self.fixture("unread", error="runner unavailable")

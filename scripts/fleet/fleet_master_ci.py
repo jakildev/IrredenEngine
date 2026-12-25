@@ -536,9 +536,15 @@ def _upsert_tracker_unlocked(
         return TrackerUpdate(int(open_tracker["number"]) if open_tracker else None, False)
     host_rows = [row for row in [*closed_rows, *open_rows] if row["source"] == "host"]
     if host_rows:
-        host_commit = str(host_rows[-1]["commit"])
+        newest_host = host_rows[-1]
+        host_commit = str(newest_host["commit"])
         run_commit = str(run.get("headSha") or "")
-        if run_commit and _compare_status(host_commit, run_commit) == "behind":
+        status = _compare_status(host_commit, run_commit) if run_commit else None
+        if status == "behind" or (
+            status == "identical"
+            and conclusion == "green"
+            and newest_host["conclusion"] == "red"
+        ):
             return TrackerUpdate(
                 int(open_tracker["number"]) if open_tracker else None,
                 False,

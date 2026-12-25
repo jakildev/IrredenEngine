@@ -269,6 +269,28 @@ class TrackerCase(unittest.TestCase):
         self.assertFalse(update.stale)
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
 
+    def test_hosted_green_at_same_commit_cannot_clear_host_red(self):
+        fake = FakeGitHub()
+        reading = {
+            "commit": RUN["headSha"],
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+        }
+        self.call_host(fake, reading)
+        with patch.object(tracker.fleet_github, "run", fake):
+            update = tracker.upsert_tracker_result(
+                "fleet-tests.yml",
+                RUN,
+                DETAILS,
+                "green",
+                ROOT.parent,
+                state_dir=self.root,
+            )
+        self.assertTrue(update.stale)
+        self.assertFalse(update.applied)
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
+
     def test_newer_hosted_green_advances_a_host_red_incident(self):
         fake = FakeGitHub()
         red = {

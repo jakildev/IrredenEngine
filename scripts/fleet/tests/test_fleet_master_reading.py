@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECT = ROOT / "fleet" / "fleet_master_reading.py"
@@ -189,30 +190,54 @@ class MasterReadingCase(unittest.TestCase):
         if os.name == "nt":
             self.skipTest("POSIX process-group regression")
         pid_file = self.root / "child.pid"
+        survived = self.root / "child-survived"
+        child_script = (
+            "import pathlib, time; time.sleep(1.5); "
+            f"pathlib.Path({str(survived)!r}).touch()"
+        )
         script = (
             "import pathlib, subprocess, sys, time; "
-            "child=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
+            f"child=subprocess.Popen([sys.executable, '-c', {child_script!r}], "
             "start_new_session=True); "
             f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid)); "
             "time.sleep(60)"
         )
         started = time.monotonic()
+        def descendants(_pid):
+            deadline = time.monotonic() + 1
+            while not pid_file.is_file() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return [int(pid_file.read_text())]
+
+        with mock.patch.object(reading, "_descendant_pids", descendants):
+            result = reading._run_process(
+                [sys.executable, "-c", script],
+                self.root,
+                time.monotonic() + 0.5,
+                dict(os.environ),
+            )
+        self.assertEqual(result.returncode, 124)
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertTrue(pid_file.is_file())
+        time.sleep(2)
+        self.assertFalse(survived.exists())
+
+    def test_timeout_kills_orphaned_process_group_members(self):
+        if os.name == "nt":
+            self.skipTest("POSIX process-group regression")
+        pid_file = self.root / "orphan.pid"
+        survived = self.root / "orphan-survived"
+        command = f"(sleep 1.5; touch {survived}) & echo $! > {pid_file}"
         result = reading._run_process(
-            [sys.executable, "-c", script],
+            ["bash", "-c", command],
             self.root,
             time.monotonic() + 0.5,
             dict(os.environ),
         )
         self.assertEqual(result.returncode, 124)
-        self.assertLess(time.monotonic() - started, 6)
-        child_pid = int(pid_file.read_text())
-        status = subprocess.run(
-            ["ps", "-p", str(child_pid), "-o", "stat="],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        self.assertTrue(not status or status.startswith("Z"), status)
+        self.assertTrue(pid_file.is_file())
+        time.sleep(2)
+        self.assertFalse(survived.exists())
 
     def test_non_utf8_process_output_is_replaced(self):
         result = reading._run_process(
@@ -263,6 +288,50 @@ class MasterReadingCase(unittest.TestCase):
         self.assertEqual(self.take(second)["verdict"], "green")
         self.assertFalse((clone / ".git" / "index.lock").exists())
 
+    def test_fetch_and_reset_failures_are_unread(self):
+        for phase in ("fetch", "reset"):
+            with self.subTest(phase=phase):
+                commit = self.commit(f"{phase} failure", name=f"test_{phase}.py")
+
+                def runner(args, cwd, deadline, env, clock):
+                    if args[:2] == ["git", phase]:
+                        return subprocess.CompletedProcess(args, 1, "", f"{phase} failed")
+                    return reading._run_process(args, cwd, deadline, env, clock)
+
+                result = self.take(commit, runner=runner)
+                self.assertEqual(result["verdict"], "unread")
+                self.assertIn(phase, result["error"])
+
+    def test_unusable_runner_results_are_unread(self):
+        cases = {
+            "exit-two": (2, "runner error\n"),
+            "timed-out": (1, "FAIL  test_probe.py (timed out after 30s)\n"),
+            "mutated": (1, "FAIL  test_probe.py (mutated host worktree)\n"),
+        }
+        for name, (returncode, output) in cases.items():
+            with self.subTest(name=name):
+                commit = self.commit(name, name=f"test_{name}.py")
+
+                def runner(args, cwd, deadline, env, clock):
+                    if "--tier" in args:
+                        return subprocess.CompletedProcess(args, returncode, output, "")
+                    return reading._run_process(args, cwd, deadline, env, clock)
+
+                self.assertEqual(self.take(commit, runner=runner)["verdict"], "unread")
+
+    def test_failure_that_passes_confirmation_is_unread(self):
+        commit = self.commit("transient failure")
+
+        def runner(args, cwd, deadline, env, clock):
+            if "--tier" in args:
+                output = "FAIL  test_probe.py (exit 1)\n"
+                return subprocess.CompletedProcess(args, 1, output, "")
+            if "--only" in args:
+                return subprocess.CompletedProcess(args, 0, "PASS  test_probe.py\n", "")
+            return reading._run_process(args, cwd, deadline, env, clock)
+
+        self.assertEqual(self.take(commit, runner=runner)["verdict"], "unread")
+
     def test_unread_escalates_on_three_and_a_reading_clears_state(self):
         state = self.root / "state"
         alerts = self.root / "alerts"
@@ -289,6 +358,23 @@ class MasterReadingCase(unittest.TestCase):
             0,
         )
         self.assertFalse(alert.exists())
+
+    def test_new_commit_restarts_unread_count(self):
+        state = self.root / "state"
+        alerts = self.root / "alerts"
+        for expected in (1, 2):
+            self.assertEqual(
+                reading.update_unread_streak(
+                    state, alerts, reading.ENGINE_REPO, "a" * 40, True
+                ),
+                expected,
+            )
+        self.assertEqual(
+            reading.update_unread_streak(
+                state, alerts, reading.ENGINE_REPO, "b" * 40, True
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":

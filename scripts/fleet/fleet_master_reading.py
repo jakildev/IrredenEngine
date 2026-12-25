@@ -109,6 +109,10 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def _run_process(args: list[str], cwd: Path, deadline: float, env: dict, clock=time.monotonic):
