@@ -42,10 +42,10 @@ def row(frame, start, core, on_cpu, staged, latency):
     )
 
 
-def gl_row(frame, frame_ms, submit_to_end, gap, begin):
+def gl_row(frame, frame_ms, submit_to_end, gap, begin, updates=1, latency=20.0):
     return (
-        f"{frame} {frame_ms:.4f} 1 0 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - "
-        f"2.0000 1.5000 - 0.2500 0.0000 0 1 - 2.0000 20.0000 {submit_to_end:.4f} "
+        f"{frame} {frame_ms:.4f} {updates} 0 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - "
+        f"2.0000 1.5000 - 0.2500 0.0000 0 1 - 2.0000 {latency:.4f} {submit_to_end:.4f} "
         f"{gap:.4f} {begin:.4f}\n"
     )
 
@@ -146,6 +146,24 @@ class SummarizeTest(unittest.TestCase):
         self.assertAlmostEqual(summary["gpu_idle_ms"], 2.5 / 6)
         self.assertAlmostEqual(summary["gpu_prediction_error_ms"], (0.0 + 4 * 1.0 - 1.0) / 6)
         self.assertEqual(summary["start_wait_completed"], 0)
+
+    def test_splits_input_latency_by_whether_the_frame_ran_an_update(self):
+        # One warm-up frame, then two steady frames with a tick, one without
+        # and one whose tick count is absent.
+        rows = [
+            gl_row(0, 18.0, 17.0, 0.0, 0.0, latency=99.0),
+            gl_row(1, 18.0, 17.0, 0.0, 0.0, latency=18.0),
+            gl_row(2, 18.0, 17.0, 0.0, 0.0, updates=2, latency=16.0),
+            gl_row(3, 18.0, 17.0, 0.0, 0.0, updates=0, latency=32.0),
+            gl_row(4, 18.0, 17.0, 0.0, 0.0, updates="-", latency=30.0),
+        ]
+        summary = summarize(parse_records(HEADER + "".join(rows)), frozenset())
+
+        self.assertAlmostEqual(summary["input_to_present_ms"], 24.0)
+        self.assertEqual(summary["input_to_present_p99_ms"], 32.0)
+        self.assertAlmostEqual(summary["updated_input_to_present_ms"], 17.0)
+        self.assertEqual(summary["updated_input_to_present_p99_ms"], 18.0)
+        self.assertEqual(summary["frames_without_update"], 1)
 
 
 if __name__ == "__main__":

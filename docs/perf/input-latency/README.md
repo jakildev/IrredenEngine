@@ -347,13 +347,25 @@ from the five run statistics, independently of that timestamp uncertainty.
 
 On the million scene pacing passes both latency rows and fails throughput: a
 paced frame takes **0.607 ms longer** than an unpaced one, against a limit of
-0.144 ms. The p99 latency row does not measure pacing. In every arm it reads
-the frames that ran no update tick.
+0.144 ms. The latency limits count only the frames that ran an update tick; a
+frame without one never polls input, so pacing cannot move its latency.
 
 The fifteen runs used one Release binary built at `04c8924f1`, before any
 change to the pacing schedule, with the command, presets and rotation above.
 Every run recorded `QUIET=guarded` and `RESULT=CLEAN`.
 [Reports, summaries and manifests](opengl/frame-start-pacing/2026-12-24-baseline/)
+
+Graded rows. The latency rows cover steady frames with an update tick, and the
+wall row covers every steady frame:
+
+| Row | Control | Paced | Rise ms | Limit ms | Result |
+|---|---:|---:|---:|---:|---|
+| Input mean, against serialized | 16.446 | 16.455 | 0.009 | 0.192 | pass |
+| Input p99, against serialized | 18.231 | 18.655 | 0.424 | 0.680 | pass |
+| Wall mean, against unpaced | 15.668 | 16.276 | 0.607 | 0.144 | **fail** |
+
+Each limit is the control arm's five-round spread. Over every steady frame,
+reported with no limit on the latency columns:
 
 | Arm | Input mean ms (spread) | Input p99 ms (spread) | Wall mean ms (spread) | Steady frames with no tick |
 |---|---:|---:|---:|---:|
@@ -361,11 +373,10 @@ Every run recorded `QUIET=guarded` and `RESULT=CLEAN`.
 | Unpaced | 32.130 (0.214) | 46.625 (1.045) | 15.668 (0.144) | 66/1125 |
 | Paced | 16.803 (0.102) | 31.965 (0.593) | 16.276 (0.219) | 26/1125 |
 
-| Row | Rise ms | Limit ms | Result |
-|---|---:|---:|---|
-| Input mean, paced over serialized | 0.056 | 0.306 | pass |
-| Input p99, paced over serialized | -0.530 | 0.412 | pass |
-| Wall mean, paced over unpaced | 0.607 | 0.144 | **fail** |
+`scripts/perf/frame_overlap_records.py` prints both sets of latency readings
+for each report: `latency` and `latency_p99` over every steady frame,
+`updated_latency` and `updated_latency_p99` over those with a tick, and
+`no_update` for the count without one.
 
 Pacing was active on all 225 steady frames of every paced run, and every one
 started in short mode. By timestamp, 93.78% to 95.11% of them started before
@@ -385,8 +396,8 @@ preceding frame has ended.
   averages 15.971 ms in the fifth of frames with the smallest gap (0.459 ms)
   and 16.647 ms in the fifth with the largest (1.912 ms).
 
-**p99 latency.** The loop polls OS events only when an update tick is due. A
-frame faster than the 16.667 ms tick sometimes has none due, keeps the
+**Frames with no tick.** The loop polls OS events only when an update tick is
+due. A frame faster than the 16.667 ms tick sometimes has none due, keeps the
 previous frame's poll, and so reads one frame older.
 
 | Arm | Frames with a tick, ms | Frames with no tick, ms |
@@ -395,11 +406,10 @@ previous frame's poll, and so reads one frame older.
 | Unpaced | 29.536 to 34.666 | 45.792 to 48.644 |
 | Paced | 15.573 to 20.423 | 31.342 to 33.773 |
 
-The ranges do not overlap within any arm. The reported p99 is the third
+The ranges do not overlap within any arm. The all-frame p99 is the third
 highest of a run's 224 or 225 samples, so it reads about 32 ms as soon as
 three steady frames run no tick. Two of the five serialized runs had exactly
-three. Over the frames that polled their own input, p99 is 18.231 ms
-serialized (spread 0.680) and 18.655 ms paced.
+three, so that figure follows the tick count, not the pacing.
 
 ## Not measured here
 
