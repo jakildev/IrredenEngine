@@ -557,7 +557,6 @@ status = {
 PYEOF
 status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
     GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
-out=$(cat "$TMP/out.txt")
 assert_eq "$status" "0" "fresh capture-status run exits 0"
 fresh_line=$(grep "capture: overdue" "$TMP/out.txt")
 assert_contains "$fresh_line" "live-dispatches" "fresh lane reason replaces waiting-hours"
@@ -577,7 +576,6 @@ path.write_text(json.dumps(status))
 PYEOF
 status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
     GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
-out=$(cat "$TMP/out.txt")
 stale_line=$(grep "capture: overdue" "$TMP/out.txt")
 assert_eq "$status" "0" "stale capture-status run exits 0"
 assert_contains "$stale_line" "waiting-hours" "stale lane reason falls back to waiting-hours"
