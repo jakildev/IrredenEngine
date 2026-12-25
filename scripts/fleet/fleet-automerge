@@ -12,7 +12,8 @@
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
 # status is replaced by the verdict fleet_checks_aggregate computes from the
-# head's live checks, as the last gate), a changed-file set in an
+# head's live checks and the always-run workflows master already had at the
+# head's earliest pull-request run, as the last gate), a changed-file set in an
 # ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
@@ -391,6 +392,9 @@ def computed_all_checks(slug, number, head, always_run):
         commit, workflows = always_run()
         statuses = checks_aggregate.commit_statuses(api, slug, head)
         check_runs, workflow_runs = checks_aggregate.head_runs(api, slug, head)
+        owed = checks_aggregate.owed_always_run_workflows(
+            api.get, slug, workflow_runs, workflows
+        )
         # Last, so a push during any read above is seen.
         live = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "headRefOid"],
                        timeout=checks_aggregate.API_TIMEOUT_SECONDS)["headRefOid"]
@@ -402,7 +406,7 @@ def computed_all_checks(slug, number, head, always_run):
             return False, f"status {context} is gone from the head"
         if posted.get("state") not in ("pending", "success"):
             return False, f"status {context} is {str(posted.get('state') or '?').upper()}"
-        state, description = checks_aggregate.verdict(check_runs, workflow_runs, workflows,
+        state, description = checks_aggregate.verdict(check_runs, workflow_runs, owed,
                                                       statuses)
         return state == "success", (
             f"{context} verdict computed as {state}: {description} (workflows of master "

@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 
+import fleet_checks_aggregate
 import fleet_github
 import fleet_merge_class
 import fleet_not_started
@@ -252,6 +253,7 @@ class GateReader:
         self.malformed_suites = set()
         self.started = {}
         self.not_started = {}
+        self.owed = {}
 
     def load(self):
         if self.gates is not None:
@@ -558,6 +560,22 @@ class GateReader:
             )
         return self.head_runs[sha]
 
+    def owed_gates(self, sha):
+        if sha not in self.owed:
+            self.load()
+            try:
+                owed = fleet_checks_aggregate.owed_always_run_workflows(
+                    gh_api,
+                    self.slug,
+                    self.all_runs(sha),
+                    {path: path for path in self.gates},
+                    self.branch,
+                )
+            except fleet_checks_aggregate.ApiError as exc:
+                raise Unreadable(str(exc)) from exc
+            self.owed[sha] = set(owed)
+        return self.owed[sha]
+
     def in_flight(self, sha):
         return any(run.get("status") in {"queued", "in_progress"}
                    for run in self.all_runs(sha))
@@ -627,7 +645,7 @@ class GateReader:
         carried = {}
         seen = {sha}
         source = sha
-        wanted = self.unfinished(sha).union(self.gates)
+        wanted = self.unfinished(sha).union(self.owed_gates(sha))
         for _ in range(CARRY_HOPS):
             if all(path in latest for path in wanted):
                 break
@@ -660,12 +678,13 @@ class GateReader:
         latest = self.latest_runs(sha)
         short = sha[:9]
         carried = self.carry_missing(sha, latest)
+        owed = self.owed_gates(sha)
         awaiting = [
             f"{path} has no completed run on head {short} — Update branch to trigger it"
-            for path in self.gates
+            for path in owed
             if path not in latest
         ]
-        for path in self.gates:
+        for path in owed:
             if path not in latest:
                 master = self.master_run(path)
                 if master is not None:
@@ -682,7 +701,7 @@ class GateReader:
             holds += [
                 f"{path} is still running on head {short} and no carried head "
                 "finished it — nothing to trigger"
-                for path in sorted(self.unfinished(sha) - set(latest) - set(self.gates))
+                for path in sorted(self.unfinished(sha) - set(latest) - owed)
             ]
         head_not_started = False
         for path, run in sorted(latest.items()):
@@ -843,7 +862,7 @@ def stranded_state(reader, pr):
         run.get("path", "").split("@", 1)[0]
         for run in runs
     }
-    missing = [path for path in reader.gates if path not in run_paths]
+    missing = [path for path in reader.owed_gates(sha) if path not in run_paths]
     if not missing:
         return {"state": "no", "reason": "every gate has a run", "missing": []}
     if any(run.get("status") != "completed" for run in runs):

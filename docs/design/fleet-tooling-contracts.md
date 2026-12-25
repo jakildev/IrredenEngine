@@ -381,6 +381,15 @@ force-push event naming that head. A later reopen is GitHub-backed completion
 memory, so the same retarget is never repaired twice. Claims, park labels,
 non-master bases, conflicts and open children exclude the repair.
 
+A workflow added to master after the head's earliest `pull_request` run is not
+a missing gate for that head. The aggregate status, auto-merge lane, and gate
+reader share this owed-set rule: they find master's commit at that earliest run
+time and require the workflow only when that commit's copy was always-run too.
+They never read the pull request's tree. A reopen's later run does not move the
+time forward, and missing run history or unreadable master history fails closed
+to the current tip set. This rule also keeps tier-0 from spending a close and
+reopen on a workflow GitHub could not have started for the original head.
+
 Tier-0 records the repository, PR and head atomically before closing and sets a
 retry deadline before either mutation. Every later pass settles records first:
 an open or merged PR drops the record; a closed, unmerged PR on the recorded

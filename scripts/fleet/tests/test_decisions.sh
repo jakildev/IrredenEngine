@@ -169,6 +169,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 out, spec = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text())
 slug = "jakildev/IrredenEngine"
@@ -193,6 +194,28 @@ put(f"repos/{slug}/contents/.github/workflows?ref=master", [
 for name, text in spec["workflows"].items():
     put(f"repos/{slug}/contents/.github/workflows/{name}?ref=master",
         {"content": base64.b64encode(text.encode()).decode()})
+history_sha = "3" * 40
+history_listing = [
+    {"name": name, "path": f".github/workflows/{name}", "type": "file"}
+    for name in spec["workflows"]
+]
+put(f"repos/{slug}/contents/.github/workflows?ref={history_sha}", history_listing)
+for name, text in spec["workflows"].items():
+    put(
+        f"repos/{slug}/contents/.github/workflows/{name}?ref={history_sha}",
+        {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()},
+    )
+first_run_times = {
+    run.get("created_at")
+    for runs in spec["runs"].values()
+    for run in runs
+    if run.get("event") == "pull_request" and run.get("created_at")
+}
+for created_at in first_run_times:
+    put(
+        f"repos/{slug}/commits?sha=master&until={quote(created_at, safe='')}&per_page=1",
+        [{"sha": history_sha}],
+    )
 registry_oid = "1" * 40
 checker_oid = "2" * 40
 put(f"repos/{slug}/contents/scripts/ratchet_registry.py?ref=master", {"sha": registry_oid})

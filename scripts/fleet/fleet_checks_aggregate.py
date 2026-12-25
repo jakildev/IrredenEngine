@@ -17,9 +17,11 @@ The verdict, read on the newest check run per check name:
 An always-run workflow is one whose pull_request trigger fires on every head
 push: no paths / branches filter and no types list narrower than GitHub's
 default. The set is derived from the workflow files under `--root` (the
-default branch's checkout), so a path-filtered workflow that never started on
-a head is simply not counted. A workflow run with no check run of its own (a
-startup failure, or one still queued) is judged by its own status.
+default branch's checkout). A missing workflow is owed only if it was already
+always-run on master at the head's earliest pull-request run; unreadable
+history fails closed to the tip set. A path-filtered workflow that never
+started on a head is simply not counted. A workflow run with no check run of
+its own (a startup failure, or one still queued) is judged by its own status.
 
 `fleet-automerge` applies the same verdict, through `head_runs` and `verdict`,
 to a head whose posted status is still pending.
@@ -35,11 +37,13 @@ the default branch's workflow files.
 """
 
 import argparse
+import base64
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import fleet_github
 
@@ -223,6 +227,64 @@ def always_run_workflows(root):
     return found
 
 
+def owed_always_run_workflows(get, repo, workflow_runs, always_run, branch="master"):
+    """The tip's always-run workflows that this head owes.
+
+    A missing workflow is owed only when it was already always-run on the
+    default branch at the head's earliest pull-request run. Existing runs are
+    never removed from the verdict, and absent history fails closed.
+    """
+    run_paths = {_workflow_path(run) for run in workflow_runs}
+    missing = set(always_run) - run_paths
+    if not missing:
+        return always_run
+    first_run = min(
+        (
+            run["created_at"]
+            for run in workflow_runs
+            if run.get("event") == "pull_request" and run.get("created_at")
+        ),
+        default=None,
+    )
+    if first_run is None:
+        return always_run
+
+    encoded_branch = quote(branch, safe="")
+    encoded_time = quote(first_run, safe="")
+    commits = get(
+        f"repos/{repo}/commits?sha={encoded_branch}&until={encoded_time}&per_page=1"
+    )
+    if not isinstance(commits, list) or not commits:
+        raise ApiError("master commit at the head's first pull-request run is unreadable")
+    commit = commits[0].get("sha") if isinstance(commits[0], dict) else None
+    if not commit:
+        raise ApiError("master commit at the head's first pull-request run has no sha")
+
+    listing = get(f"repos/{repo}/contents/{WORKFLOW_DIR}?ref={commit}")
+    if not isinstance(listing, list) or not listing:
+        raise ApiError(f"workflow file listing at {commit[:9]} is unreadable or empty")
+    entries = {
+        entry.get("path"): entry
+        for entry in listing
+        if isinstance(entry, dict) and entry.get("type") == "file"
+    }
+    owed = dict(always_run)
+    for path in sorted(missing):
+        if path not in entries:
+            owed.pop(path, None)
+            continue
+        blob = get(f"repos/{repo}/contents/{path}?ref={commit}")
+        if not isinstance(blob, dict) or blob.get("encoding") != "base64":
+            raise ApiError(f"workflow file {path} at {commit[:9]} is unreadable")
+        try:
+            text = base64.b64decode(blob["content"]).decode("utf-8")
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise ApiError(f"workflow file {path} at {commit[:9]} is unreadable") from exc
+        if not runs_on_every_pr(text):
+            owed.pop(path, None)
+    return owed
+
+
 # ----------------------------------------------------------------------
 # Verdict
 # ----------------------------------------------------------------------
@@ -350,7 +412,9 @@ def reconcile(api, repo, sha, root, target_url=None):
         current = ("pending", "recomputing")
         write_status(api, repo, sha, *current, target_url)
     check_runs, workflow_runs = head_runs(api, repo, sha)
-    computed = verdict(check_runs, workflow_runs, always_run_workflows(root), statuses)
+    always_run = always_run_workflows(root)
+    owed = owed_always_run_workflows(api.get, repo, workflow_runs, always_run)
+    computed = verdict(check_runs, workflow_runs, owed, statuses)
     if computed != current:
         write_status(api, repo, sha, *computed, target_url)
     return computed
