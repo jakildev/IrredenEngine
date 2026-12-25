@@ -194,6 +194,10 @@ constexpr int kDetachPartCount = 3;
 constexpr float kDetachedSpinBaseRadPerFrame = IRMath::kPi / 450.0f;
 
 constexpr IRMath::ivec3 kReVoxSolidSize{12, 12, 12}; // base box; the L is carved from it
+// The shadow floor's centre and thickness; its top is half a thickness above.
+constexpr float kFloorZ = 4.0f; // a few u below the spin-cube bottoms (z=0)
+constexpr float kFloorThickness = 4.0f;
+constexpr IRMath::vec3 kHoverCanaryWorldPos{0.0f, 0.0f, -48.0f};
 // Keep the full rotated 12-cell cube above the floor at z=2.
 constexpr float kReVoxProbeHeight = -12.0f;
 // ~0.5° / frame — full revolution in ~720 frames; slow enough to read as a
@@ -308,6 +312,11 @@ struct CanvasStressState {
     std::vector<std::string> sweepShotLabels_;
     CompositeProbeState composite_{};
 };
+
+// Whether `--only` named `group`. An unfiltered run requests none.
+inline bool groupRequested(const CanvasStressState &state, std::uint32_t group) {
+    return (state.settings_.onlyGroups_ & group) != 0u;
+}
 
 } // namespace CanvasStress
 
