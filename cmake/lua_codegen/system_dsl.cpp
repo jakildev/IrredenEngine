@@ -33,13 +33,13 @@ const std::vector<Intrinsic> kIntrinsicRegistry = {
     {"math", "sin",   "IRMath::sin",   1},
     {"math", "cos",   "IRMath::cos",   1},
     {"math", "sqrt",  "IRMath::sqrt",  1},
-    {"math", "abs",   "IRMath::abs",   1},
+    {"math", "abs",   "IRMath::abs",   1, false, nullptr, IntrinsicResult::ARGUMENTS},
     {"math", "floor", "IRMath::floor", 1},
     {"math", "ceil",  "IRMath::ceil",  1},
-    {"math", "min",   "IRMath::min",   2},
-    {"math", "max",   "IRMath::max",   2},
+    {"math", "min",   "IRMath::min",   2, false, nullptr, IntrinsicResult::ARGUMENTS},
+    {"math", "max",   "IRMath::max",   2, false, nullptr, IntrinsicResult::ARGUMENTS},
     // --- IRMath.* ---
-    {"IRMath", "clamp", "IRMath::clamp", 3},
+    {"IRMath", "clamp", "IRMath::clamp", 3, false, nullptr, IntrinsicResult::ARGUMENTS},
     // --- IRRender.* render-glue setters ----------------------------
     //
     // Whitelisted side-effecting (void) engine bindings: allowed as a bare
@@ -62,28 +62,28 @@ const std::vector<Intrinsic> kIntrinsicRegistry = {
     // state is not a whitelisted component column, and declaring one as a
     // column would iterate a one-row archetype to fetch one value.
     {"IRRender", "getActiveLodTier", "IRRender::getActiveLodTier", 0, false,
-     "irreden/render/lod_utils.hpp", true},
+     "irreden/render/lod_utils.hpp", IntrinsicResult::INT32},
     // --- IRNav.* and IRSpatial.* ------------------------------------
     {"IRNav", "flowX", "IRScript::detail::navFlowX", 3, false,
-     "irreden/script/lua_nav_bindings.hpp", false,
+     "irreden/script/lua_nav_bindings.hpp", IntrinsicResult::FLOAT,
      "IRScript::detail::refreshSpatialQueryCaches()"},
     {"IRNav", "flowY", "IRScript::detail::navFlowY", 3, false,
-     "irreden/script/lua_nav_bindings.hpp", false,
+     "irreden/script/lua_nav_bindings.hpp", IntrinsicResult::FLOAT,
      "IRScript::detail::refreshSpatialQueryCaches()"},
     {"IRNav", "distance", "IRScript::detail::navDistance", 3, false,
-     "irreden/script/lua_nav_bindings.hpp", false,
+     "irreden/script/lua_nav_bindings.hpp", IntrinsicResult::FLOAT,
      "IRScript::detail::refreshSpatialQueryCaches()"},
     {"IRSpatial", "gather", "IRScript::detail::spatialGather", 5, false,
-     "irreden/script/lua_spatial_bindings.hpp", true,
+     "irreden/script/lua_spatial_bindings.hpp", IntrinsicResult::INT32,
      "IRScript::detail::refreshSpatialQueryCaches()"},
     {"IRSpatial", "hitX", "IRScript::detail::spatialHitX", 1, false,
-     "irreden/script/lua_spatial_bindings.hpp", false,
+     "irreden/script/lua_spatial_bindings.hpp", IntrinsicResult::FLOAT,
      "IRScript::detail::refreshSpatialQueryCaches()"},
     {"IRSpatial", "hitY", "IRScript::detail::spatialHitY", 1, false,
-     "irreden/script/lua_spatial_bindings.hpp", false,
+     "irreden/script/lua_spatial_bindings.hpp", IntrinsicResult::FLOAT,
      "IRScript::detail::refreshSpatialQueryCaches()"},
     {"IRSpatial", "hitZ", "IRScript::detail::spatialHitZ", 1, false,
-     "irreden/script/lua_spatial_bindings.hpp", false,
+     "irreden/script/lua_spatial_bindings.hpp", IntrinsicResult::FLOAT,
      "IRScript::detail::refreshSpatialQueryCaches()"},
 };
 
@@ -1397,14 +1397,19 @@ struct Emitter {
     }
 
     // Emit `cppExpression_(arg0, arg1, ...)` with no trailing
-    // punctuation. Shared by both intrinsic-call positions.
-    void emitIntrinsicCall(const Expr &e, const Intrinsic &intr) {
+    // punctuation. Shared by both intrinsic-call positions. Returns the type
+    // of the call's value, which only the expression position uses.
+    ExprType emitIntrinsicCall(const Expr &e, const Intrinsic &intr) {
+        bool argsAreInt32 = true;
         out_ << intr.cppExpression_ << "(";
         for (size_t i = 0; i < e.args_.size(); ++i) {
             if (i) out_ << ", ";
-            emitExpr(*e.args_[i]);
+            argsAreInt32 = (emitExpr(*e.args_[i]) == ExprType::INT32) && argsAreInt32;
         }
         out_ << ")";
+        const bool isInt32 = intr.result_ == IntrinsicResult::INT32 ||
+                             (intr.result_ == IntrinsicResult::ARGUMENTS && argsAreInt32);
+        return isInt32 ? ExprType::INT32 : ExprType::FLOAT;
     }
 
     // True when this expression is exactly the per-row loop variable
@@ -1664,6 +1669,63 @@ struct Emitter {
         out_ << (proven ? ");\n" : "));\n");
     }
 
+    // An expression emitted aside, for a lowering whose text depends on the
+    // operand's type.
+    struct Operand {
+        std::string text_;
+        ExprType type_;
+    };
+
+    Operand emitOperand(const Expr &e) {
+        std::ostringstream outer = std::exchange(out_, std::ostringstream{});
+        const ExprType type = emitExpr(e);
+        return {std::exchange(out_, std::move(outer)).str(), type};
+    }
+
+    // Lua's `/` never truncates, so two int32 operands divide as floats.
+    ExprType emitDivision(const Expr &e) {
+        const Operand lhs = emitOperand(*e.lhs_);
+        requireNotVector(lhs.type_, e.line_);
+        const Operand rhs = emitOperand(*e.rhs_);
+        requireNotVector(rhs.type_, e.line_);
+        if (lhs.type_ == ExprType::INT32 && rhs.type_ == ExprType::INT32) {
+            out_ << "(static_cast<float>(" << lhs.text_ << ") / static_cast<float>(" << rhs.text_
+                 << "))";
+        } else {
+            out_ << "(" << lhs.text_ << " / " << rhs.text_ << ")";
+        }
+        return ExprType::FLOAT;
+    }
+
+    // Lua's `%` floors, so the result takes the divisor's sign. A literal
+    // divisor keeps a zero one, whose Lua result is NaN, out of the generated
+    // code.
+    ExprType emitRemainder(const Expr &e) {
+        const Operand dividend = emitOperand(*e.lhs_);
+        requireNotVector(dividend.type_, e.line_);
+        if (dividend.type_ != ExprType::INT32) {
+            fail(file_, e.line_,
+                 "the left operand of `%` must be an int32 expression in CODEGEN bodies");
+        }
+        const auto divisor = integerLiteralValue(*e.rhs_);
+        using Limits = std::numeric_limits<std::int32_t>;
+        if (!divisor || *divisor == 0 || *divisor < Limits::min() || *divisor > Limits::max()) {
+            fail(file_, e.line_,
+                 "the right operand of `%` must be a non-zero int32 literal in CODEGEN bodies");
+        }
+        requiredIncludes_.insert("irreden/script/lua_codegen_math.hpp");
+        out_ << "IRScript::floorRemainder<" << *divisor << ">(" << dividend.text_ << ")";
+        return ExprType::INT32;
+    }
+
+    void requireNotVector(ExprType type, int line) const {
+        if (type == ExprType::VEC3 || type == ExprType::IVEC3 || type == ExprType::VEC4) {
+            fail(file_, line,
+                 "vector values have no whole-vector operators in CODEGEN; operate on "
+                 "components via `.x` / `.y` / `.z` / `.w`");
+        }
+    }
+
     // Emit an expression. Returns its inferred type for caller chaining.
     ExprType emitExpr(const Expr &e) {
         if (isEntityExpr(e)) {
@@ -1742,13 +1804,15 @@ struct Emitter {
                 return ExprType::BOOL;
             }
             case ExprKind::BINARY_OP: {
+                if (e.binOp_ == BinOp::DIV) return emitDivision(e);
+                if (e.binOp_ == BinOp::MOD) return emitRemainder(e);
                 const char *op = nullptr;
                 switch (e.binOp_) {
                     case BinOp::ADD: op = "+"; break;
                     case BinOp::SUB: op = "-"; break;
                     case BinOp::MUL: op = "*"; break;
-                    case BinOp::DIV: op = "/"; break;
-                    case BinOp::MOD: op = "%"; break;
+                    case BinOp::DIV:
+                    case BinOp::MOD: break;
                     case BinOp::LT:  op = "<"; break;
                     case BinOp::GT:  op = ">"; break;
                     case BinOp::LE:  op = "<="; break;
@@ -1760,27 +1824,17 @@ struct Emitter {
                 }
                 out_ << "(";
                 ExprType lt = emitExpr(*e.lhs_);
-                if (lt == ExprType::VEC3 || lt == ExprType::IVEC3 || lt == ExprType::VEC4) {
-                    fail(file_, e.line_,
-                         "vector values have no whole-vector operators in CODEGEN; operate on "
-                         "components via `.x` / `.y` / `.z` / `.w`");
-                }
+                requireNotVector(lt, e.line_);
                 out_ << " " << op << " ";
                 ExprType rt = emitExpr(*e.rhs_);
                 out_ << ")";
-                if (rt == ExprType::VEC3 || rt == ExprType::IVEC3 || rt == ExprType::VEC4) {
-                    fail(file_, e.line_,
-                         "vector values have no whole-vector operators in CODEGEN; operate on "
-                         "components via `.x` / `.y` / `.z` / `.w`");
-                }
+                requireNotVector(rt, e.line_);
                 // Result-type inference (kept simple for v1):
                 switch (e.binOp_) {
                     case BinOp::LT: case BinOp::GT: case BinOp::LE: case BinOp::GE:
                     case BinOp::EQ: case BinOp::NEQ:
                     case BinOp::AND: case BinOp::OR:
                         return ExprType::BOOL;
-                    case BinOp::MOD:
-                        return (lt == ExprType::FLOAT || rt == ExprType::FLOAT) ? ExprType::FLOAT : ExprType::INT32;
                     default:
                         if (lt == ExprType::FLOAT || rt == ExprType::FLOAT) return ExprType::FLOAT;
                         if (lt == ExprType::INT32 && rt == ExprType::INT32) return ExprType::INT32;
@@ -1873,11 +1927,7 @@ struct Emitter {
                 if (intr.beginTickExpression_) {
                     beginTickExpressions_.insert(intr.beginTickExpression_);
                 }
-                emitIntrinsicCall(e, intr);
-                // Value-returning intrinsics are float unless flagged int32
-                // (C++ template deduction handles the math.* int overloads
-                // where the result feeds further float math).
-                return intr.returnsInt32_ ? ExprType::INT32 : ExprType::FLOAT;
+                return emitIntrinsicCall(e, intr);
             }
             case ExprKind::COLUMN_AT: {
                 const auto *schema = findComponent(e.componentName_);
@@ -2108,8 +2158,18 @@ struct Emitter {
                                      "` is not supported in CODEGEN bodies (declare another "
                                      "`local`)");
                         }
+                        const bool isInt32Local = it->second.type_ == ExprType::INT32;
                         out_ << s.assignTarget_.name_ << " = ";
-                        emitExpr(*s.assignRhs_);
+                        // The C++ variable keeps its initialiser's type, so the
+                        // fraction Lua keeps would be dropped.
+                        if (emitExpr(*s.assignRhs_) == ExprType::FLOAT && isInt32Local) {
+                            fail(file_, s.line_,
+                                 "assignment of a float to the int32 local `" +
+                                     s.assignTarget_.name_ +
+                                     "` in a CODEGEN body; declare it as a float: write a literal "
+                                     "initialiser with a decimal point (`0.0`), or multiply any "
+                                     "other initialiser by `1.0`");
+                        }
                         out_ << ";\n";
                         return;
                     }

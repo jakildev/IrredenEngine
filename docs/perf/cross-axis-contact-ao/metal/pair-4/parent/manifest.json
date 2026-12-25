@@ -1,7 +1,7 @@
 {
   "head": "1ce3d77bed479720a440292232e025ec597dc079",
   "changes": " M scripts/fleet/fleet_codex_policy.py\n M scripts/fleet/tests/test_fleet_codex.py\n M scripts/perf/repeat_profile.py\n M scripts/perf/test_repeat_profile.py\n?? .issue-4999.json\n?? .pr5108.diff\n?? .pr5118.diff\n?? docs/perf/cross-axis-contact-ao/\n?? scripts/perf/cross_axis_contact_ao_timing.py\n",
-  "source_dir": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-2",
+  "source_dir": "<worktree>",
   "host": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "host_power": "AC Power",
   "host_cpus": 14,
@@ -13,7 +13,7 @@
   "command": [
     "fleet-run",
     "--build-dir",
-    "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-2/build-release-parent",
+    "<worktree>/build-release-parent",
     "--timeout",
     "900",
     "IRPerfGrid",

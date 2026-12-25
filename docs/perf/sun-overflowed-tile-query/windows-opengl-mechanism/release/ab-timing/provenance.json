@@ -21,7 +21,7 @@
       }
     },
     "post": {
-      "build_dir": "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build-release",
+      "build_dir": "<worktree>/build-release",
       "build_type": "Release",
       "binary_sha256": "71387cb90d784eb8ccb82f0aeac89d662bbdef77d0e3e7277815c99cd48471ae",
       "pristine_sampler_sha256": "3e11bc35735b6f44e3ba3cb1405fcc76c50d617054485e7451ed6ca68d6db578",

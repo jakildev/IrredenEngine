@@ -1,5 +1,5 @@
 {
-  "capture": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/docs/pr-screenshots/codex/sun-geometry-capture/oblique-lower/index.csv.gz",
+  "capture": "<worktree>/docs/pr-screenshots/codex/sun-geometry-capture/oblique-lower/index.csv.gz",
   "capture_sha256": "5135180b41e0ba4a442860508d4f0d22096c96a1adb4d59c10df2ff9bf9937ea",
   "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "cases": {
@@ -1255,7 +1255,7 @@
   "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)\nTarget: arm64-apple-darwin25.5.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
   "command": [
     "scripts/perf/sun_hierarchy_probe.py",
-    "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/docs/pr-screenshots/codex/sun-geometry-capture/oblique-lower/index.csv.gz",
+    "<worktree>/docs/pr-screenshots/codex/sun-geometry-capture/oblique-lower/index.csv.gz",
     "--output",
     "/tmp/sun-hierarchy-publish/oblique-lower"
   ],

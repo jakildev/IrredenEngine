@@ -4,7 +4,7 @@ Only ROOT and WINDOW differ from docs/pr-screenshots/claude/4813-gl-fog-surface-
 """
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
-ROOT = Path(r"C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2")
+ROOT = Path(r"<worktree>")
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_common import collect_full_frames, platform_launch_argv, run_result
 
