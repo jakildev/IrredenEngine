@@ -99,6 +99,7 @@ jobs:
           cmake --preset linux-debug
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
 
       - name: Compile prefab headers standalone
         run: time cmake --build build --target prefab-header-compile -j $(nproc)
@@ -144,7 +145,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-linux-build-cold2-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
           restore-keys: |
             ccache-linux-build-cold2-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
 
@@ -266,4 +267,4 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-linux-build-cold2-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
