@@ -1,5 +1,5 @@
 {
-  "driver_sha256": "7255f762655a7b0e9fbf3e2468202176cb1f3a129d52075cdace50745d687467",
+  "driver_sha256": "4decf5fcb47b12393002bd20cca49c9e7d8c08c121b82dff8ec61f1670494f48",
   "artifacts": {
     "guarded-depth": {
       "path": "/tmp/sun-overflow-engine-pair/guarded-depth",
@@ -690,7 +690,7 @@
       "executable_sha256": "ff093ee5053bb699b6a48bbc3dba08fddf8fe85b0a0631b98a4b4d02cebe8206"
     }
   },
-  "cli_source": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/creations/demos/canvas_stress/main.cpp",
+  "cli_source": "<worktree>/creations/demos/canvas_stress/main.cpp",
   "cli_source_sha256": "e8da235d1fc14acbaf047bbdb291667cb0f6f29e2d08d3dacff40ac65b6165e5",
   "cases": {
     "floor-touch-yaw0": [

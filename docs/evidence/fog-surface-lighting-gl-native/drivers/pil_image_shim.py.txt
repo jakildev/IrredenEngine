@@ -6,7 +6,7 @@ Copy of the #4813 pil_image_shim, pointed at pool-2.
 import importlib.util
 from pathlib import Path
 
-_RC = Path(r"C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/scripts/render-compare.py")
+_RC = Path(r"<worktree>/scripts/render-compare.py")
 _spec = importlib.util.spec_from_file_location("render_compare", _RC)
 _rc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_rc)

@@ -60,7 +60,7 @@ EOF
 
 cat > "$WORKTREE/scripts/perf/perf_grid_matrix.sh" <<'EOF'
 #!/usr/bin/env bash
-[[ "$#" -eq 0 ]] || exit 2
+printf '%s\n' "$#" "$@" > "$TEST_MATRIX_ARGS"
 mkdir -p "$TEST_OUTPUT_DIR"
 printf '{}\n' > "$TEST_OUTPUT_DIR/manifest.json"
 printf 'perf_grid_matrix: done, output in %s\n' "$TEST_OUTPUT_DIR"
@@ -68,6 +68,8 @@ EOF
 
 cat > "$TOOLS/bin/ir-acquire" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$1" > "$TEST_ACQUIRE_ARG"
+[[ "$1" != "--quiet-guard" ]] || shift
 [[ "${1:-}" == "benchmark" && "${2:-}" == "--" ]] || exit 2
 shift 2
 case "$IR_PERF_GRID_TEST_MODE" in
@@ -75,9 +77,18 @@ case "$IR_PERF_GRID_TEST_MODE" in
         printf 'REFUSED\n' > "${IR_QUIET_REPORT_FILE:-$TEST_FALLBACK_REPORT}"
         exit 75
         ;;
+    budget)
+        printf 'ir-acquire: QUIET-BUDGET budget frees in 900s\n' >&2
+        printf 'REFUSED\n- budget\n' > "${IR_QUIET_REPORT_FILE:-$TEST_FALLBACK_REPORT}"
+        exit 75
+        ;;
+    guarded)
+        "$@"
+        printf 'GUARDED\n' > "${IR_QUIET_REPORT_FILE:-$TEST_FALLBACK_REPORT}"
+        ;;
     breached)
         "$@"
-        printf 'BREACH\n' > "${IR_QUIET_REPORT_FILE:-$TEST_FALLBACK_REPORT}"
+        printf 'BREACH\npane-1 uncovered\n' > "${IR_QUIET_REPORT_FILE:-$TEST_FALLBACK_REPORT}"
         exit 76
         ;;
     unguarded)
@@ -105,14 +116,17 @@ chmod +x "$TOOLS/bin/ir-acquire" "$TOOLS/bin/ir-host-probe" \
 export TEST_WORKTREE_ROOT="$WORKTREE"
 export TEST_CACHE_ROOT="$FIXTURE/cache"
 export TEST_FALLBACK_REPORT="$FIXTURE/quiet.report"
+export TEST_MATRIX_ARGS="$FIXTURE/matrix.args"
+export TEST_ACQUIRE_ARG="$FIXTURE/acquire.arg"
 export PATH="$STUBS:$PATH"
 
 run_case() {
     local mode="$1" name="$2"
+    shift 2
     export IR_PERF_GRID_TEST_MODE="$mode"
     export TEST_OUTPUT_DIR="$FIXTURE/$name"
     set +e
-    OUTPUT=$(cd "$WORKTREE" && "$TOOLS/bin/ir-perf-grid" 2>&1)
+    OUTPUT=$(cd "$WORKTREE" && "$TOOLS/bin/ir-perf-grid" "$@" 2>&1)
     RC=$?
     set -e
 }
@@ -140,6 +154,8 @@ if [[ -f "$TEST_OUTPUT_DIR.contaminated/manifest.json" ]]; then
 fi
 assert_absent "$BREACHED_MANIFEST" '"calibration"' \
     "quiet breach skips the calibration splice"
+assert_eq "$(cat "$TEST_OUTPUT_DIR.contaminated/quiet.report" 2>/dev/null)" \
+    $'BREACH\npane-1 uncovered' "the breach and its cause reach the matrix record unchanged"
 
 run_case unguarded unguarded-output
 assert_eq "$RC" "0" "disabled quiet window preserves matrix success"
@@ -151,5 +167,33 @@ fi
 UNGUARDED_MANIFEST=$(<"$TEST_OUTPUT_DIR/manifest.json")
 assert_contains "$UNGUARDED_MANIFEST" '"calibration"' \
     "unguarded success still receives calibration metadata"
+assert_eq "$(cat "$TEST_OUTPUT_DIR/quiet.report" 2>/dev/null)" "UNGUARDED" \
+    "an unguarded matrix carries its verdict too"
+assert_eq "$(cat "$TEST_ACQUIRE_ARG")" "benchmark" "without the flag no guard is asked for"
+
+run_case guarded guarded-output --quiet-guard --quick --demo-arg --quiet-guard
+assert_eq "$RC" "0" "a guarded matrix succeeds"
+assert_eq "$(cat "$TEST_ACQUIRE_ARG")" "--quiet-guard" "the flag turns the guard on for the hold"
+assert_eq "$(tr '\n' ' ' < "$TEST_MATRIX_ARGS")" "3 --quick --demo-arg --quiet-guard " \
+    "the tool keeps its own flag and forwards the rest"
+assert_eq "$(cat "$TEST_OUTPUT_DIR/quiet.report" 2>/dev/null)" "GUARDED" \
+    "a guarded matrix carries its verdict"
+assert_eq "$([[ -e "$TEST_OUTPUT_DIR/UNGUARDED" ]] && echo marked || echo no)" "no" \
+    "a guarded matrix has no unguarded marker"
+
+run_case unguarded flagged-unguarded-output --quiet-guard
+assert_eq "$RC" "1" "a flagged matrix that reads unguarded fails"
+assert_eq "$(cat "$TEST_OUTPUT_DIR/quiet.report" 2>/dev/null)" "UNGUARDED" \
+    "and its record is still written"
+
+run_case budget budget-output --quiet-guard
+assert_eq "$RC" "75" "a spent budget propagates exit 75"
+assert_contains "$OUTPUT" "budget frees in 900s" "with the budget's line"
+assert_eq "$([[ -e "$TEST_OUTPUT_DIR" ]] && echo dir || echo none)" "none" \
+    "a spent budget leaves no matrix directory"
+
+HELP=$("$TOOLS/bin/ir-perf-grid" --help)
+assert_contains "$HELP" "--quiet-guard" "--help lists the guard flag"
+assert_contains "$HELP" "quiet.report" "--help reaches the end of its header"
 
 summarize "ir-perf-grid quiet tests"

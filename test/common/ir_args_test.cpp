@@ -434,6 +434,26 @@ TEST(IRArgsAutoRecordTest, BareRecordBeforeRealTimeKeepsDefaultWindow) {
     EXPECT_TRUE(p.autoRecordRealTime());
 }
 
+TEST(IRArgsScriptedRunTest, RecognizesEveryAutomatedVerbIndependentOfFrameCount) {
+    for (const std::vector<std::string> args : {
+             std::vector<std::string>{"prog", "--auto-screenshot"},
+             std::vector<std::string>{"prog", "--auto-record", "12"},
+             std::vector<std::string>{"prog", "--auto-profile"},
+             std::vector<std::string>{"prog", "--auto-profile=7"},
+             std::vector<std::string>{"prog", "--auto-record-realtime"},
+         }) {
+        Parser parser(nullptr, Common::ENGINE);
+        Argv argv(args);
+        parser.parse(argv.argc(), argv.argv());
+        EXPECT_TRUE(parser.isScriptedRun()) << args[1];
+    }
+
+    Parser interactive(nullptr, Common::ENGINE);
+    Argv interactiveArgs({"prog", "--exit-after-frames", "4"});
+    interactive.parse(interactiveArgs.argc(), interactiveArgs.argv());
+    EXPECT_FALSE(interactive.isScriptedRun());
+}
+
 TEST(IRArgsExitAfterFramesTest, SpaceAndInlineFormsReadBack) {
     Parser p(nullptr, Common::ENGINE);
     Argv a({"prog", "--exit-after-frames", "60"});

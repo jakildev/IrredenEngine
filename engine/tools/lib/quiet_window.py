@@ -8,6 +8,7 @@ import ctypes
 import ctypes.wintypes
 import functools
 import json
+import math
 import os
 import platform
 import re
@@ -24,8 +25,25 @@ RECORDS = ROOT / "records"
 LEASES = ROOT / "leases"
 DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
+LEDGER = ROOT / "ledger"
 REQUIRED_RECORD_FIELDS = frozenset(
     {"pid", "phase", "requested_at", "linger_seconds", "max_seconds"}
+)
+# What a ledger entry keeps of its record: the stamps that say when it kept the
+# dispatcher's gate closed. All are on the now() clock.
+LEDGER_FIELDS = (
+    "requested_at",
+    "draining_at",
+    "held_at",
+    "barrier_at",
+    "released_at",
+    "linger_seconds",
+    "max_seconds",
+    "budget_ends_at",
+)
+LEDGER_LAYOUTS = (
+    frozenset({"requested_at", "linger_seconds", "max_seconds"}),
+    frozenset({"disabled_at", "enabled_at"}),
 )
 # A hung table read freezes covered_through, which reads as an uncovered lease.
 MSYS_PS_TIMEOUT_SECONDS = 5.0
@@ -619,6 +637,52 @@ def lease_rows() -> list[dict]:
     return rows
 
 
+def phase_starts(row: dict) -> list[float]:
+    """When each phase the record has reached began, in order; `released` is not one."""
+    held_at = row.get("held_at", row.get("barrier_at"))
+    stamps = (row["requested_at"], row.get("draining_at"), held_at)
+    return [float(stamp) for stamp in stamps if stamp is not None]
+
+
+def gate_intervals(row: dict, stamp: float) -> list[tuple[float, float]]:
+    """The intervals up to `stamp` in which `row` kept the dispatcher's gate closed.
+
+    Each phase closes it for at most `max_seconds` and a release for the
+    linger, none of them past the record's end or its budget's.
+    """
+    limit = min(
+        stamp, float(row.get("ended_at", math.inf)), float(row.get("budget_ends_at", math.inf))
+    )
+    spans = [(start, start + float(row["max_seconds"])) for start in phase_starts(row)]
+    if "released_at" in row:
+        released_at = float(row["released_at"])
+        spans.append((released_at, released_at + float(row["linger_seconds"])))
+    following = [start for start, _ in spans[1:]] + [math.inf]
+    clipped = [
+        (start, min(end, after, limit)) for (start, end), after in zip(spans, following)
+    ]
+    return [(start, end) for start, end in clipped if end > start]
+
+
+def write_ledger(record_id: str, row: dict, ended_at: float | None = None) -> None:
+    """Keep what `row` spent after its record is gone; `ended_at` closes the entry.
+
+    A closed entry is final, so a second reader that finds the same dead holder
+    adds nothing. A write that fails loses that spending but never the caller:
+    every parker and gate read comes through here.
+    """
+    path = LEDGER / f"{record_id}.json"
+    if ended_at is not None and "ended_at" in (read_json(path) or {}):
+        return
+    entry = {field: row[field] for field in LEDGER_FIELDS if field in row}
+    if ended_at is not None:
+        entry["ended_at"] = ended_at
+    try:
+        atomic_json(path, entry)
+    except OSError as error:
+        print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
+
+
 def record_rows(owner: str | None = None) -> list[dict]:
     rows = []
     stamp = now()
@@ -633,6 +697,7 @@ def record_rows(owner: str | None = None) -> list[dict]:
         phase = row.get("phase")
         alive = pid_alive(int(row.get("pid", 0)), str(row.get("owner_token", "")))
         if phase != "released" and not alive:
+            write_ledger(path.name, row, ended_at=stamp)
             shutil.rmtree(path, ignore_errors=True)
             continue
         phase_started_at = None
@@ -641,14 +706,16 @@ def record_rows(owner: str | None = None) -> list[dict]:
         elif phase == "draining":
             phase_started_at = row.get("draining_at", row["requested_at"])
         elif phase == "held":
-            phase_started_at = row.get("barrier_at", row["requested_at"])
-        if phase_started_at is not None and stamp - float(phase_started_at) >= float(
-            row["max_seconds"]
+            phase_started_at = row.get("held_at", row.get("barrier_at", row["requested_at"]))
+        budget_ended = stamp >= float(row.get("budget_ends_at", math.inf))
+        if phase_started_at is not None and (
+            budget_ended or stamp - float(phase_started_at) >= float(row["max_seconds"])
         ):
             row["state"] = "expired"
         elif phase == "released":
             released = float(row.get("released_at", 0))
-            if stamp - released >= float(row["linger_seconds"]):
+            if budget_ended or stamp - released >= float(row["linger_seconds"]):
+                write_ledger(path.name, row)
                 shutil.rmtree(path, ignore_errors=True)
                 continue
             row["state"] = "linger"
@@ -662,6 +729,125 @@ def record_rows(owner: str | None = None) -> list[dict]:
 
 def disabled_row() -> dict | None:
     return read_json(DISABLED)
+
+
+def seconds_value(text: str) -> float | None:
+    """A configured number of seconds; None when it is not one."""
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def merge_spans(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def subtract_spans(
+    spans: list[tuple[float, float]], holes: list[tuple[float, float]]
+) -> list[tuple[float, float]]:
+    for low, high in holes:
+        parts = [part for start, end in spans
+                 for part in ((start, min(end, low)), (max(start, high), end))]
+        spans = [(start, end) for start, end in parts if end > start]
+    return spans
+
+
+def ledger_entries() -> dict[Path, dict]:
+    """The entries this helper can read; one of another layout is left alone."""
+    readable = {}
+    for path in LEDGER.glob("*.json") if LEDGER.exists() else ():
+        entry = read_json(path) or {}
+        if any(fields.issubset(entry) for fields in LEDGER_LAYOUTS):
+            readable[path] = entry
+    return readable
+
+
+def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
+    """When guarded windows kept the gate closed in the trailing period, merged.
+
+    Entries are read before records: a record writes its entry after itself and
+    its end before it goes, so an entry that is still open on a second read
+    after its record is gone was left by a helper that keeps no ledger. It ends
+    now. Entries that ended before the period are removed.
+    """
+    floor = stamp - period
+    entries = ledger_entries()
+    rows = {Path(row["path"]).name: row for row in record_rows()}
+    spans = [span for row in rows.values() for span in gate_intervals(row, stamp)]
+    holes = []
+    for path, entry in entries.items():
+        if path.stem in rows:
+            continue
+        if "disabled_at" in entry:
+            found = [(float(entry["disabled_at"]), float(entry["enabled_at"]))]
+            holes += found
+        else:
+            if "released_at" not in entry and "ended_at" not in entry:
+                entry = read_json(path) or entry
+            if "released_at" not in entry and "ended_at" not in entry:
+                write_ledger(path.stem, entry, ended_at=stamp)
+            found = gate_intervals(entry, stamp)
+            spans += found
+        if all(end <= floor for _, end in found):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    disabled = disabled_row()
+    if disabled:
+        holes.append((float(disabled["at"]), math.inf))
+    closed = subtract_spans(merge_spans(spans), holes)
+    return [(max(start, floor), end) for start, end in closed if end > floor]
+
+
+def spent_seconds(spans: list[tuple[float, float]]) -> float:
+    return sum(end - start for start, end in spans)
+
+
+def frees_in(
+    spans: list[tuple[float, float]], budget: float, period: float, stamp: float
+) -> int | None:
+    """Whole seconds after which some budget is left if no window closes the gate until then.
+
+    None when none ever is: the budget is zero.
+    """
+    excess = spent_seconds(spans) - budget
+    if excess < 0:
+        return 0
+    for start, end in spans:
+        if end - start > excess:
+            return max(0, math.floor(start + excess + period - stamp)) + 1
+        excess -= end - start
+    return None
+
+
+def print_budget_refusal(
+    spans: list[tuple[float, float]], budget: float, period: float, stamp: float
+) -> None:
+    """One line, which readers of a run log know by its QUIET-BUDGET mark."""
+    wait = frees_in(spans, budget, period, stamp)
+    frees = "no budget frees: it is 0" if wait is None else f"budget frees in {wait}s"
+    print(
+        f"ir-acquire: QUIET-BUDGET guarded windows closed dispatch for"
+        f" {spent_seconds(spans):.0f}s of {budget:g}s in the last {period:g}s; {frees}",
+        file=sys.stderr,
+    )
+
+
+def write_report(path: str, outcome: str, causes: list[str]) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join([outcome, *causes]) + "\n", encoding="utf-8")
+
+
+BUDGET_CAUSE = "- budget"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -975,10 +1161,29 @@ def cmd_status(args: argparse.Namespace) -> int:
     """`guard` is what an unflagged benchmark from the caller's environment gets.
 
     The switch forces it off. The exit code tracks only the window, so a bad
-    configured value is reported, never turned into a status failure.
+    configured value is reported, never turned into a status failure. The budget
+    fields are what guarded windows spent in the trailing period and what is left.
     """
     payload = status_payload(args.owner)
     payload.setdefault("guard", args.guard)
+    budget_text = ""
+    if args.budget is not None:
+        budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
+        spent = left = None
+        if budget is not None and period is not None:
+            spent = spent_seconds(closed_spans(period, now()))
+            left = max(0.0, budget - spent)
+        payload.update(
+            budget_seconds=budget,
+            budget_period_seconds=period,
+            budget_spent_seconds=spent,
+            budget_left_seconds=left,
+        )
+        budget_text = (
+            " budget=invalid"
+            if spent is None
+            else f" budget_spent={math.ceil(spent)}s budget_left={math.floor(left)}s"
+        )
     if args.json:
         print(json.dumps(payload, sort_keys=True))
     else:
@@ -992,7 +1197,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             detail = f" reason={switch.get('reason', '-')} age={int(now() - float(switch['at']))}s"
         busy = payload.get("busy", 0)
         parked = payload.get("parked", 0)
-        print(f"{payload['state']}{detail} busy={busy} parked={parked} guard={payload['guard']}")
+        print(f"{payload['state']}{detail} busy={busy} parked={parked} guard={payload['guard']}"
+              f"{budget_text}")
     return 0 if payload["state"] in {"waiting", "draining", "held", "linger"} else 1
 
 
@@ -1003,6 +1209,16 @@ def cmd_disable(args: argparse.Namespace) -> int:
 
 
 def cmd_enable(_: argparse.Namespace) -> int:
+    """The gate was open under the switch, so that time is taken out of what windows spent."""
+    disabled = disabled_row()
+    if disabled and (ledger_entries() or record_rows()):
+        try:
+            atomic_json(
+                LEDGER / f"switch-{uuid.uuid4().hex}.json",
+                {"disabled_at": disabled["at"], "enabled_at": now()},
+            )
+        except OSError as error:
+            print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
     try:
         DISABLED.unlink()
     except FileNotFoundError:
@@ -1011,29 +1227,60 @@ def cmd_enable(_: argparse.Namespace) -> int:
 
 
 def cmd_record_create(args: argparse.Namespace) -> int:
+    """Admit a guarded call and raise its window, or refuse it before it raises one.
+
+    Only a requester that holds a lease is held to the budget. Its record
+    carries the time the budget runs out, fixed here: read again during the
+    window, budget that frees would put an expired record back in force after
+    its parkers had left.
+    """
     if disabled_row():
         print("disabled")
         return 0
+    limits = {}
+    if args.budget is not None:
+        budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
+        if budget is None or period is None:
+            print(
+                "ir-acquire: [quiet] budget_seconds and budget_period_seconds must be"
+                f" seconds, got '{args.budget}' and '{args.budget_period}'",
+                file=sys.stderr,
+            )
+            return 2
+        if args.owner and any(row["tag"] == args.owner for row in lease_rows()):
+            stamp = now()
+            spans = closed_spans(period, stamp)
+            left = budget - spent_seconds(spans)
+            if left <= 0:
+                print_budget_refusal(spans, budget, period, stamp)
+                if args.report and Path(args.report).parent.is_dir():
+                    write_report(args.report, "REFUSED", [BUDGET_CAUSE])
+                return 75
+            limits = {
+                "budget_ends_at": stamp + left,
+                "budget_seconds": budget,
+                "budget_period_seconds": period,
+            }
     record_id = f"{os.getpid()}-{time.time_ns()}"
     path = RECORDS / record_id
     path.mkdir(parents=True, exist_ok=False)
     (path / "events").mkdir()
-    atomic_json(
-        path / "record.json",
-        {
-            "id": record_id,
-            "pid": args.pid,
-            "owner_token": args.owner_token,
-            "owner": args.owner,
-            "phase": "waiting",
-            "requested_at": now(),
-            "linger_seconds": args.linger,
-            "max_seconds": args.maximum,
-            "drain_seconds": args.drain,
-            "settle_cpu": args.settle_cpu,
-            "settle_sample_seconds": args.settle_sample,
-        },
-    )
+    record = {
+        "id": record_id,
+        "pid": args.pid,
+        "owner_token": args.owner_token,
+        "owner": args.owner,
+        "phase": "waiting",
+        "requested_at": now(),
+        "linger_seconds": args.linger,
+        "max_seconds": args.maximum,
+        "drain_seconds": args.drain,
+        "settle_cpu": args.settle_cpu,
+        "settle_sample_seconds": args.settle_sample,
+        **limits,
+    }
+    atomic_json(path / "record.json", record)
+    write_ledger(record_id, record)
     print(record_id)
     return 0
 
@@ -1045,14 +1292,31 @@ def update_record(record_id: str, **values: object) -> dict:
         raise FileNotFoundError(record_id)
     record.update(values)
     atomic_json(path, record)
+    write_ledger(record_id, record)
     return record
 
 
+def budget_ended(record: dict) -> bool:
+    return now() >= float(record.get("budget_ends_at", math.inf))
+
+
+def refuse_ended_budget(record: dict) -> int:
+    period, stamp = float(record["budget_period_seconds"]), now()
+    print_budget_refusal(
+        closed_spans(period, stamp), float(record["budget_seconds"]), period, stamp
+    )
+    return 75
+
+
 def cmd_barrier(args: argparse.Namespace) -> int:
+    record = read_json(RECORDS / args.record / "record.json") or {}
+    if budget_ended(record):
+        return refuse_ended_budget(record)
     draining_at = now()
     record = update_record(args.record, phase="draining", draining_at=draining_at)
-    deadline = draining_at + min(
-        float(record["drain_seconds"]), float(record["max_seconds"])
+    deadline = min(
+        draining_at + min(float(record["drain_seconds"]), float(record["max_seconds"])),
+        float(record.get("budget_ends_at", math.inf)),
     )
     while now() < deadline:
         if disabled_row():
@@ -1064,6 +1328,7 @@ def cmd_barrier(args: argparse.Namespace) -> int:
                 args.record,
                 phase="held",
                 barrier_at=barrier_at,
+                held_at=now(),
                 snapshot=[row["tag"] for row in leases],
             )
             return 0
@@ -1076,6 +1341,8 @@ def cmd_barrier(args: argparse.Namespace) -> int:
                 f"ir-acquire: QUIET-REFUSED {detail}",
                 file=sys.stderr,
             )
+    if budget_ended(record):
+        return refuse_ended_budget(record)
     return 75
 
 
@@ -1121,11 +1388,12 @@ def cmd_finish(args: argparse.Namespace) -> int:
         return args.command_exit
     record["path"] = str(path)
     released_at = time.time()
+    over_budget = budget_ended(record)
     failures = coverage(record, released_at)
-    state = "BREACH" if failures else "GUARDED"
+    if over_budget:
+        failures.append(BUDGET_CAUSE)
     if args.report:
-        report = state + "\n" + "\n".join(failures) + ("\n" if failures else "")
-        Path(args.report).write_text(report, encoding="utf-8")
+        write_report(args.report, "BREACH" if failures else "GUARDED", failures)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
     update_record(args.record, phase="released", released_at=now())
@@ -1135,8 +1403,18 @@ def cmd_finish(args: argparse.Namespace) -> int:
 
 
 def cmd_refuse(args: argparse.Namespace) -> int:
-    if args.report:
-        Path(args.report).write_text("REFUSED\n", encoding="utf-8")
+    """End a record whose command never ran.
+
+    A refusal creates no directory for its report: the caller's own output
+    directory would then exist before the retry that creates it.
+    """
+    record = read_json(RECORDS / args.record / "record.json")
+    if args.report and Path(args.report).parent.is_dir():
+        write_report(
+            args.report, "REFUSED", [BUDGET_CAUSE] if record and budget_ended(record) else []
+        )
+    if record:
+        write_ledger(args.record, record, ended_at=now())
     shutil.rmtree(RECORDS / args.record, ignore_errors=True)
     return 0
 
@@ -1178,6 +1456,8 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--owner")
     status.add_argument("--json", action="store_true")
     status.add_argument("--guard", choices=("on", "off", "invalid"), default="off")
+    status.add_argument("--budget")
+    status.add_argument("--budget-period", default="")
     status.set_defaults(func=cmd_status)
     disable = sub.add_parser("disable")
     disable.add_argument("reason", nargs="?")
@@ -1193,6 +1473,9 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--drain", type=float, required=True)
     create.add_argument("--settle-cpu", type=float, required=True)
     create.add_argument("--settle-sample", type=float, required=True)
+    create.add_argument("--budget", help="seconds of closed dispatch per --budget-period")
+    create.add_argument("--budget-period", default="")
+    create.add_argument("--report", help="where a budget refusal is written")
     create.set_defaults(func=cmd_record_create)
     barrier = sub.add_parser("barrier")
     barrier.add_argument("record")
