@@ -243,7 +243,8 @@ RC=$?
 assert_eq "$RC" "75" "a drain that runs out is refused"
 assert_absent "$OUT" "QUIET-BUDGET" "a busy host is not reported as a spent budget"
 assert_eq "$(tr -d '\r' < "$TMP_ROOT/drain")" "REFUSED" "its report has no cause line"
-SPENT=$(field "$(date +%s)" budget_spent_seconds)
+# `date` drops the fraction of a second, so the next whole one is past the drain's end.
+SPENT=$(field "$(( $(date +%s) + 1 ))" budget_spent_seconds)
 assert_eq "$(( SPENT >= 2 ))" "1" "the refused drain spends the time the gate was closed ($SPENT s)"
 
 echo "the end of a budget:"
