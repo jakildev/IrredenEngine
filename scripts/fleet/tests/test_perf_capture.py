@@ -32,6 +32,7 @@ if missing:
     raise SystemExit(3)
 sys.path.insert(0, str(FLEET))
 
+import fleet_perf_capture as capture_module  # noqa: E402
 from fleet_perf_capture import (  # noqa: E402
     LABEL,
     RequestError,
@@ -105,6 +106,15 @@ def dispatch_record(wrapper_pid):
         "wrapper_pid": wrapper_pid,
         "claim_marker": 1,
     }
+
+
+def fixed_datetime(instant):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is None else instant.astimezone(tz)
+
+    return FixedDatetime
 
 
 class RequestParserTests(unittest.TestCase):
@@ -403,6 +413,10 @@ class ReachabilityTests(unittest.TestCase):
 
 
 class StateAndReportTests(unittest.TestCase):
+    def setUp(self):
+        RUNNER._busy_candidates = []
+        RUNNER._busy_candidates_at = None
+
     def run_git(self, root, *args):
         return subprocess.run(
             ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
@@ -420,6 +434,308 @@ class StateAndReportTests(unittest.TestCase):
         self.assertEqual(acquisition_layer("scripts/perf/collider_controls.py"), "fleet-run")
         self.assertEqual(acquisition_layer("scripts/perf/million_controls.py"), "fleet-run")
         self.assertEqual(acquisition_layer("scripts/perf/repeat_profile.py"), "fleet-run")
+
+    def test_whole_window_uses_start_boundary_and_accepts_valid_edges(self):
+        timezone = datetime.fromisoformat("2026-12-19T01:00:00-08:00").tzinfo
+        now = datetime.fromisoformat("2026-12-19T02:00:00-08:00")
+        before_start = datetime.fromisoformat("2026-12-19T00:59:00-08:00")
+        after_start = datetime.fromisoformat("2026-12-19T01:01:00-08:00")
+        self.assertEqual(capture_module.capture_window_minutes("01:00-01:30"), (60, 90))
+        self.assertEqual(
+            RUNNER.whole_windows_waited(before_start, now, "01:00-01:30"), 1
+        )
+        self.assertEqual(
+            RUNNER.whole_windows_waited(after_start, now, "01:00-01:30"), 0
+        )
+        self.assertEqual(
+            RUNNER.whole_windows_waited(
+                datetime(2026, 12, 19, tzinfo=timezone),
+                datetime.fromisoformat("2026-12-20T00:00:00-08:00"),
+                "00:00-24:00",
+            ),
+            1,
+        )
+
+    def test_wait_reason_logs_on_change_and_hourly_and_clears_empty_status(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-18T00:00:00Z", None,
+                "2026-12-18T00:00:01Z", (LABEL,), "master"
+            )
+            request = RUNNER.read_request(candidate)
+            now = datetime.fromisoformat("2026-12-19T01:00:00-08:00")
+            output = io.StringIO()
+            with mock.patch.object(RUNNER, "utc_now", return_value="2026-12-19T09:00:00Z"), \
+                    mock.patch.object(RUNNER.sys, "stderr", output):
+                RUNNER.report_waiting_reason(
+                    state, [(candidate, request)], now, 100, "00:00-07:00", 900,
+                    None, ["dispatch"]
+                )
+                RUNNER.report_waiting_reason(
+                    state, [(candidate, request)], now, 160, "00:00-07:00", 900,
+                    None, ["dispatch", "other"]
+                )
+                RUNNER.report_waiting_reason(
+                    state, [(candidate, request)], now, 3700, "00:00-07:00", 900,
+                    None, ["dispatch"]
+                )
+                RUNNER.report_waiting_reason(
+                    state, [], now, 3800, "00:00-07:00", 900, None, []
+                )
+            lines = output.getvalue().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(all(line.startswith("2026-12-19T09:00:00Z ") for line in lines))
+            status = json.loads((state / "perf-capture-status.json").read_text())
+            self.assertEqual(status["waiting_count"], 0)
+            self.assertEqual(status["whole_window_count"], 0)
+            self.assertIsNone(status["reason"])
+
+    def test_busy_ticks_bound_candidate_reads_and_log_the_reason_value(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / "state"
+            dispatch = state / "dispatch"
+            dispatch.mkdir(parents=True)
+            (dispatch / "pending.json").write_text(json.dumps(dispatch_record(0)))
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T00:00:01Z", (LABEL,), "master"
+            )
+            environment = {
+                "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                "FLEET_STATE_DIR": str(state),
+                "FLEET_CAPTURE_TEST_PLATFORM": "1",
+            }
+            output = io.StringIO()
+            pinned = datetime.fromisoformat("2026-12-19T01:00:00")
+            with mock.patch.dict(os.environ, environment, clear=False), \
+                    mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
+                    mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
+                    mock.patch.object(
+                        RUNNER, "fetch_candidates", return_value=[candidate]
+                    ) as fetch, \
+                    mock.patch.object(
+                        RUNNER.time, "time", side_effect=[100, 100, 500, 500]
+                    ), \
+                    mock.patch.object(RUNNER, "datetime", fixed_datetime(pinned)), \
+                    mock.patch.object(
+                        RUNNER, "utc_now", return_value="2026-12-19T09:00:00Z"
+                    ), \
+                    mock.patch.object(RUNNER.sys, "stderr", output):
+                lock_type.return_value.acquire.return_value = True
+                self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+            fetch.assert_called_once_with("jakildev/IrredenEngine")
+            self.assertEqual(
+                output.getvalue().splitlines(),
+                [
+                    "2026-12-19T09:00:00Z fleet-perf-capture: waiting requests=1 "
+                    "reason=live-dispatches value=1"
+                ],
+            )
+
+    def test_terminal_request_for_current_label_writes_no_wait_line(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / "state"
+            dispatch = state / "dispatch"
+            dispatch.mkdir(parents=True)
+            (dispatch / "pending.json").write_text(json.dumps(dispatch_record(0)))
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T00:00:01Z", (LABEL,), "master"
+            )
+            request = RUNNER.read_request(candidate)
+            request_state = (
+                root / "captures" / "owed" / "pr-1" / request.request_hash / "state.json"
+            )
+            request_state.parent.mkdir(parents=True)
+            request_state.write_text(json.dumps({
+                "attempt": 1,
+                "terminal": True,
+                "label_applied_at": candidate.label_applied_at,
+            }))
+            environment = {
+                "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                "FLEET_STATE_DIR": str(state),
+                "FLEET_CAPTURE_TEST_PLATFORM": "1",
+            }
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, environment, clear=False), \
+                    mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
+                    mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
+                    mock.patch.object(RUNNER, "fetch_candidates", return_value=[candidate]), \
+                    mock.patch.object(RUNNER.time, "time", return_value=100), \
+                    mock.patch.object(RUNNER.sys, "stderr", output):
+                lock_type.return_value.acquire.return_value = True
+                self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+            self.assertEqual(output.getvalue(), "")
+            status = json.loads((state / "perf-capture-status.json").read_text())
+            self.assertEqual(status["waiting_count"], 0)
+
+    def test_tick_logs_window_and_idle_reasons(self):
+        cases = (
+            (
+                "outside window",
+                datetime.fromisoformat("2026-12-19T12:00:00"),
+                None,
+                100,
+                "reason=outside-window value=00:00-07:00",
+            ),
+            (
+                "idle interval",
+                datetime.fromisoformat("2026-12-19T01:00:00"),
+                0,
+                300,
+                "reason=idle-seconds value=300 of 900",
+            ),
+        )
+        for name, pinned, idle_since, now_seconds, expected in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                state = root / "state"
+                state.mkdir()
+                if idle_since is not None:
+                    (state / "perf-capture-idle-since").write_text(str(idle_since))
+                candidate = RUNNER.Candidate(
+                    "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                    "2026-12-19T00:00:01Z", (LABEL,), "master"
+                )
+                environment = {
+                    "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                    "FLEET_STATE_DIR": str(state),
+                    "FLEET_CAPTURE_IDLE_SECONDS": "900",
+                    "FLEET_CAPTURE_TEST_PLATFORM": "1",
+                }
+                output = io.StringIO()
+                with mock.patch.dict(os.environ, environment, clear=False), \
+                        mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
+                        mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
+                        mock.patch.object(
+                            RUNNER, "fetch_candidates", return_value=[candidate]
+                        ), \
+                        mock.patch.object(RUNNER.time, "time", return_value=now_seconds), \
+                        mock.patch.object(RUNNER, "datetime", fixed_datetime(pinned)), \
+                        mock.patch.object(
+                            RUNNER, "utc_now", return_value="2026-12-19T09:00:00Z"
+                        ), \
+                        mock.patch.object(RUNNER.sys, "stderr", output):
+                    lock_type.return_value.acquire.return_value = True
+                    self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                self.assertIn(expected, output.getvalue())
+
+    def test_attempt_tick_has_no_wait_reason_and_records_last_idle_time(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / "state"
+            state.mkdir()
+            (state / "perf-capture-idle-since").write_text("0")
+            candidate = RUNNER.Candidate(
+                "pr", 1, body(), "2026-12-19T00:00:00Z", None,
+                "2026-12-19T00:00:01Z", (LABEL,), "master"
+            )
+            environment = {
+                "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                "FLEET_STATE_DIR": str(state),
+                "FLEET_CAPTURE_IDLE_SECONDS": "900",
+                "FLEET_CAPTURE_TEST_PLATFORM": "1",
+            }
+            output = io.StringIO()
+            pinned = datetime.fromisoformat("2026-12-19T01:00:00")
+            with mock.patch.dict(os.environ, environment, clear=False), \
+                    mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
+                    mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
+                    mock.patch.object(RUNNER, "fetch_candidates", return_value=[candidate]), \
+                    mock.patch.object(RUNNER, "process_candidate", return_value=False), \
+                    mock.patch.object(RUNNER.time, "time", return_value=900), \
+                    mock.patch.object(RUNNER, "datetime", fixed_datetime(pinned)), \
+                    mock.patch.object(
+                        RUNNER, "utc_now", return_value="2026-12-19T09:00:00Z"
+                    ), \
+                    mock.patch.object(RUNNER.sys, "stderr", output):
+                lock_type.return_value.acquire.return_value = True
+                self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+            self.assertEqual(output.getvalue(), "")
+            status = json.loads((state / "perf-capture-status.json").read_text())
+            self.assertIsNone(status["reason"])
+            self.assertEqual(status["last_idle_at"], "2026-12-19T09:00:00Z")
+
+    def test_tick_preserves_capture_path_for_report_filtered_candidates(self):
+        request = parse_request(body())
+        cases = (
+            ("resume attempt two", body(), {
+                "resume_attempt": 2, "terminal": False,
+                "label_applied_at": "2026-12-19T00:00:01Z",
+            }, request.request_hash),
+            ("reapplied terminal", body(), {
+                "attempt": 2, "terminal": True,
+                "label_applied_at": "2026-12-18T00:00:01Z",
+            }, request.request_hash),
+            ("invalid request", "not a capture request", None, "invalid"),
+        )
+        for name, request_body, state_value, request_hash in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                state_dir = root / "state"
+                state_dir.mkdir()
+                (state_dir / "perf-capture-idle-since").write_text("0")
+                candidate = RUNNER.Candidate(
+                    "pr", 1, request_body, "2026-12-19T00:00:00Z", None,
+                    "2026-12-19T00:00:01Z", (LABEL,), "master"
+                )
+                if state_value is not None:
+                    request_state = (
+                        root / "captures" / "owed" / "pr-1" / request_hash / "state.json"
+                    )
+                    request_state.parent.mkdir(parents=True)
+                    request_state.write_text(json.dumps(state_value))
+                environment = {
+                    "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                    "FLEET_STATE_DIR": str(state_dir),
+                    "FLEET_CAPTURE_IDLE_SECONDS": "0",
+                    "FLEET_CAPTURE_TEST_PLATFORM": "1",
+                }
+                with mock.patch.dict(os.environ, environment, clear=False), \
+                        mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
+                        mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
+                        mock.patch.object(RUNNER, "fetch_candidates", return_value=[candidate]), \
+                        mock.patch.object(RUNNER, "within_window", return_value=True), \
+                        mock.patch.object(RUNNER.time, "time", return_value=1000), \
+                        mock.patch.object(
+                            RUNNER, "process_candidate", return_value=False
+                        ) as process:
+                    lock_type.return_value.acquire.return_value = True
+                    self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+                process.assert_called_once_with(
+                    "jakildev/IrredenEngine", candidate, root / "captures", state_dir
+                )
+
+    def test_tick_writes_zero_status_after_owed_set_empties(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_dir = root / "state"
+            state_dir.mkdir()
+            (state_dir / "perf-capture-status.json").write_text(json.dumps({
+                "written_at": "2026-12-19T00:00:00Z",
+                "waiting_count": 1,
+                "whole_window_count": 1,
+                "reason": "live-dispatches",
+            }))
+            environment = {
+                "FLEET_CAPTURE_ROOT": str(root / "captures"),
+                "FLEET_STATE_DIR": str(state_dir),
+                "FLEET_CAPTURE_TEST_PLATFORM": "1",
+            }
+            with mock.patch.dict(os.environ, environment, clear=False), \
+                    mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
+                    mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
+                    mock.patch.object(RUNNER, "fetch_candidates", return_value=[]):
+                lock_type.return_value.acquire.return_value = True
+                self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
+            status = json.loads((state_dir / "perf-capture-status.json").read_text())
+            self.assertEqual(status["waiting_count"], 0)
+            self.assertEqual(status["whole_window_count"], 0)
 
     def test_real_dispatch_records_and_witness_report_live_overlap(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -486,7 +802,10 @@ class StateAndReportTests(unittest.TestCase):
                 lock_type.return_value.acquire.return_value = True
                 self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
                 self.assertFalse(idle_stamp.exists())
-                fetch.assert_not_called()
+                fetch.assert_called_once_with("jakildev/IrredenEngine")
+                status = json.loads((state / "perf-capture-status.json").read_text())
+                self.assertEqual(status["reason"], "live-dispatches")
+                self.assertEqual(status["reason_value"], "1")
 
                 record.unlink()
                 with mock.patch.object(RUNNER.time, "time", return_value=1000):
