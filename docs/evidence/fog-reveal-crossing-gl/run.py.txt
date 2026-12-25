@@ -13,7 +13,7 @@ import sys
 import types
 from pathlib import Path
 
-WT = "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2"
+WT = "<worktree>"
 SCRIPT = WT + "/scripts/render-yaw-crossing-metric.py"
 BUILDS = {"head": WT + "/build", "parent": "C:/msys64/tmp/p5209/parent/build"}
 OUT = Path("C:/msys64/tmp/p5209/out")

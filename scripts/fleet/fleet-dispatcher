@@ -209,11 +209,11 @@ FLEET_UP_RESOLVED_KNOBS=(
     FLEET_CONCURRENCY_WORKER FLEET_CONCURRENCY_OPUS_WORKER
     FLEET_CONCURRENCY_SONNET_AUTHOR FLEET_CONCURRENCY_SONNET_REVIEWER
     FLEET_CONCURRENCY_OPUS_REVIEWER FLEET_CONCURRENCY_MERGER
-    FLEET_CONCURRENCY_FEEDBACK_REVIEW
+    FLEET_CONCURRENCY_FEEDBACK_REVIEW FLEET_CONCURRENCY_TRIAGE
     FLEET_EFFORT
     FLEET_MODEL_FABLE FLEET_MODEL_OPUS FLEET_MODEL_SONNET
     FLEET_MODEL_MERGER FLEET_MODEL_OPUS_REVIEWER FLEET_FABLE_FALLBACK
-    FLEET_MODEL_FEEDBACK_REVIEW FLEET_EFFORT_FEEDBACK_REVIEW
+    FLEET_MODEL_FEEDBACK_REVIEW FLEET_EFFORT_FEEDBACK_REVIEW FLEET_TRIAGE
     FLEET_GH_IDENTITY
     OPUS_MODEL SONNET_MODEL
 )
@@ -239,6 +239,7 @@ _env_smoke_worker="${FLEET_CONCURRENCY_SMOKE_WORKER:-}"
 _env_epic_steward="${FLEET_CONCURRENCY_EPIC_STEWARD:-}"
 _env_design_answerer="${FLEET_CONCURRENCY_DESIGN_ANSWERER:-}"
 _env_feedback_review="${FLEET_CONCURRENCY_FEEDBACK_REVIEW:-}"
+_env_triage="${FLEET_CONCURRENCY_TRIAGE:-}"
 # Same capture-before-source guard for per-role effort (FLEET_EFFORT_<ROLE>),
 # consumed by the ROLE_EFFORT map further down. Caller env wins over conf.
 _env_effort_worker="${FLEET_EFFORT_WORKER:-}"
@@ -272,12 +273,14 @@ _env_model_feedback_review="${FLEET_MODEL_FEEDBACK_REVIEW:-}"
 _env_model_fable_fallback="${FLEET_MODEL_FABLE_FALLBACK-__unset__}"
 _env_fable_cap="${FLEET_CONCURRENCY_MODEL_FABLE:-}"
 _env_cap_mode="${FLEET_CAP_MODE:-}"
+_env_plan_wait_bound="${FLEET_PLAN_WAIT_BOUND_SECONDS:-}"
 # Host-profile knobs (fleet-up.conf.sample "Host profile"): the served-role
 # allowlist and the worker lane's pinned-only mode. Same capture-before-source
 # precedence as the caps above.
 _env_dispatch_roles="${FLEET_DISPATCH_ROLES-__unset__}"
 _env_pinned_only="${FLEET_WORKER_HOST_PINNED_ONLY:-}"
 _env_catchup_on_boot="${FLEET_CATCHUP_ON_BOOT-__unset__}"
+_env_triage_flag="${FLEET_TRIAGE-__unset__}"
 # Preserve explicit environment overrides while exporting config to the adapters.
 declare -A _runtime_env=()
 _runtime_keys=(FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
@@ -321,7 +324,11 @@ fi
 if [[ "$_env_catchup_on_boot" != "__unset__" ]]; then
     FLEET_CATCHUP_ON_BOOT="$_env_catchup_on_boot"
 fi
+if [[ "$_env_triage_flag" != "__unset__" ]]; then
+    FLEET_TRIAGE="$_env_triage_flag"
+fi
 FLEET_CATCHUP_ON_BOOT="${FLEET_CATCHUP_ON_BOOT:-0}"
+FLEET_TRIAGE="${FLEET_TRIAGE:-0}"
 # Exported: fleet_task_class.py reads it on every --pick / resolve call
 # (resolve_worker_class, assign_for_pane), and a conf-sourced value is a
 # plain shell variable until it is.
@@ -333,7 +340,7 @@ export FLEET_WORKER_HOST_PINNED_ONLY
 unset _env_model_fable _env_model_opus _env_model_sonnet \
       _env_model_merger _env_model_opus_reviewer _env_model_epic_steward _env_model_design_answerer _env_model_feedback_review \
       _env_model_fable_fallback _env_fable_cap _env_dispatch_roles _env_pinned_only \
-      _env_catchup_on_boot
+      _env_catchup_on_boot _env_triage_flag
 # Unified worker cap (P2). FLEET_CONCURRENCY_WORKER wins (env > conf); when
 # it's unset, sum the deprecated per-lane caps if an operator set either
 # (so a pre-P2 conf with OPUS_WORKER=2 + SONNET_AUTHOR=2 keeps a cap of 4);
@@ -358,12 +365,13 @@ declare -A ROLE_CONCURRENCY=(
     ["epic-steward"]="${_env_epic_steward:-${FLEET_CONCURRENCY_EPIC_STEWARD:-1}}"
     ["design-answerer"]="${_env_design_answerer:-${FLEET_CONCURRENCY_DESIGN_ANSWERER:-1}}"
     ["feedback-review"]="${_env_feedback_review:-${FLEET_CONCURRENCY_FEEDBACK_REVIEW:-1}}"
+    ["triage"]="${_env_triage:-${FLEET_CONCURRENCY_TRIAGE:-1}}"
     ["platform-catchup"]="1"
 )
 unset _env_worker _worker_cap _dep_opus _dep_sonnet \
       _env_opus_worker _env_sonnet_author _env_sonnet_reviewer \
       _env_opus_reviewer _env_queue_manager _env_merger _env_smoke_worker \
-      _env_epic_steward _env_design_answerer _env_feedback_review
+      _env_epic_steward _env_design_answerer _env_feedback_review _env_triage
 # How a per-role cap binds. `elastic` (default): the cap is a reservation —
 # every launch holds back one free pane for each OTHER role with a standing
 # trigger and headroom under its own cap, and a role at its cap may take
@@ -378,6 +386,17 @@ if [[ "$CAP_MODE" != "elastic" && "$CAP_MODE" != "strict" ]]; then
     CAP_MODE=elastic
 fi
 unset _env_cap_mode
+# How long a plannable issue may wait before the worker lane plans it ahead of
+# claimable work (promote_overdue_plan); 0 turns that off. Exported for
+# fleet_task_class.py --overdue-plans, which holds the same default.
+FLEET_PLAN_WAIT_BOUND_SECONDS="${_env_plan_wait_bound:-${FLEET_PLAN_WAIT_BOUND_SECONDS:-7200}}"
+if [[ ! "$FLEET_PLAN_WAIT_BOUND_SECONDS" =~ ^[0-9]+$ ]]; then
+    printf '[%s dispatcher] FLEET_PLAN_WAIT_BOUND_SECONDS=%q is not a non-negative integer; falling back to 7200\n' \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$FLEET_PLAN_WAIT_BOUND_SECONDS" >&2
+    FLEET_PLAN_WAIT_BOUND_SECONDS=7200
+fi
+export FLEET_PLAN_WAIT_BOUND_SECONDS
+unset _env_plan_wait_bound
 # Roles whose cap is a ceiling in BOTH modes. Elastic borrowing exists for
 # the fan-out lanes (worker, reviewers), where every launch takes a
 # different item. A single-claim lane gains nothing from it: the epic
@@ -393,6 +412,7 @@ declare -A HARD_CAP_ROLES=(
     ["merger"]=1
     ["design-answerer"]=1
     ["feedback-review"]=1
+    ["triage"]=1
     ["platform-catchup"]=1
 )
 
@@ -696,7 +716,7 @@ fi
 # broke elsewhere: it failed for the worker because that role doc mandates a
 # multi-minute queue walk before a legitimate decline. A role with no such walk
 # still exits fast when idle and runs long when busy.
-NO_CLAIM_FABRIC_ROLES="${FLEET_DISPATCHER_NO_CLAIM_FABRIC_ROLES:-merger feedback-review platform-catchup}"
+NO_CLAIM_FABRIC_ROLES="${FLEET_DISPATCHER_NO_CLAIM_FABRIC_ROLES:-merger feedback-review triage platform-catchup}"
 EMPTY_EXIT_SECONDS="${FLEET_DISPATCHER_EMPTY_EXIT_SECONDS:-60}"
 EMPTY_STREAK_CAP="${FLEET_DISPATCHER_EMPTY_STREAK_CAP:-3}"
 EMPTY_STREAK_DIR="$STATE_DIR/empty-streak"
@@ -804,6 +824,9 @@ fi
 if [[ "${FLEET_FEEDBACK_REVIEW:-0}" == "1" ]]; then
     DISPATCHED_ROLES+=("feedback-review")
 fi
+if [[ "$FLEET_TRIAGE" == "1" ]]; then
+    DISPATCHED_ROLES+=("triage")
+fi
 if [[ "$FLEET_CATCHUP_ON_BOOT" == "1" ]]; then
     DISPATCHED_ROLES+=("platform-catchup")
 fi
@@ -819,11 +842,19 @@ fi
 # `roles=none` on every `config:` line rather than failing the boot. A cap
 # of 0 means UNCAPPED (dispatch_role), so this list — not a zero cap — is
 # how a lane is switched off.
-ALL_DISPATCHABLE_ROLES=(merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer feedback-review platform-catchup)
+ALL_DISPATCHABLE_ROLES=(merger sonnet-reviewer opus-reviewer worker smoke-worker epic-steward design-answerer feedback-review triage platform-catchup)
 if [[ -n "${FLEET_DISPATCH_ROLES:-}" ]]; then
     _wanted=" ${FLEET_DISPATCH_ROLES//,/ } "
     _kept=()
     for _r in "${ALL_DISPATCHABLE_ROLES[@]}"; do
+        if [[ "$_r" == "triage" && "$FLEET_TRIAGE" != "1" ]]; then
+            if [[ "$_wanted" == *" triage "* ]]; then
+                printf '[%s dispatcher] triage requires FLEET_TRIAGE=1 on the designated host; dropped\n' \
+                    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >&2
+                _wanted="${_wanted// triage / }"
+            fi
+            continue
+        fi
         if [[ "$_wanted" == *" $_r "* ]]; then
             _kept+=("$_r")
             _wanted="${_wanted// $_r / }"
@@ -883,6 +914,7 @@ declare -A ROLE_MODEL=(
     ["epic-steward"]="${FLEET_MODEL_EPIC_STEWARD:-$OPUS_MODEL}"
     ["design-answerer"]="${FLEET_MODEL_DESIGN_ANSWERER:-$FABLE_MODEL}"
     ["feedback-review"]="${FLEET_MODEL_FEEDBACK_REVIEW:-$OPUS_MODEL}"
+    ["triage"]="$OPUS_MODEL"
     ["platform-catchup"]="$OPUS_MODEL"
 )
 # The worker lane resolves a per-task class from its projection slice,
@@ -911,6 +943,7 @@ declare -A ROLE_EFFORT=(
     ["epic-steward"]="${_env_effort_epic_steward:-${FLEET_EFFORT_EPIC_STEWARD:-${FLEET_EFFORT:-xhigh}}}"
     ["design-answerer"]="${_env_effort_design_answerer:-${FLEET_EFFORT_DESIGN_ANSWERER:-${FLEET_EFFORT:-xhigh}}}"
     ["feedback-review"]="${_env_effort_feedback_review:-${FLEET_EFFORT_FEEDBACK_REVIEW:-${FLEET_EFFORT:-xhigh}}}"
+    ["triage"]="high"
     ["platform-catchup"]="high"
 )
 unset _env_effort_worker _env_effort_opus_worker _env_effort_sonnet_author \
@@ -1045,7 +1078,7 @@ log() {
 # --print-config.
 describe_config() {
     local role caps=""
-    for role in worker sonnet-reviewer opus-reviewer merger smoke-worker epic-steward design-answerer feedback-review platform-catchup queue-manager; do
+    for role in worker sonnet-reviewer opus-reviewer merger smoke-worker epic-steward design-answerer feedback-review triage platform-catchup queue-manager; do
         caps+=" $role=${ROLE_CONCURRENCY[$role]}"
     done
     local roles="${DISPATCHED_ROLES[*]:-}"
@@ -3620,6 +3653,53 @@ print(data.get(sys.argv[2], "") if isinstance(data, dict) else "")' "$1" "$2" 2>
         | tr -d '\r' || true
 }
 
+# The planning target promote_overdue_plan claimed for the pane being launched,
+# and how long it had been plannable. While PROMOTED_TARGET is set, DISPATCH_CLASS
+# / _MODEL / _EFFORT describe that plan so the command, the record and the launch
+# line carry its class; ELECTED_DISPATCH holds the lane's own values until
+# restore_elected_class puts them back.
+PROMOTED_TARGET="" PROMOTED_WAIT=""
+ELECTED_DISPATCH=()
+# Set by dispatch_role while this tick may still promote one plan.
+PROMOTE_PENDING=""
+
+restore_elected_class() {
+    [[ -n "$PROMOTED_TARGET" ]] || return 0
+    DISPATCH_CLASS="${ELECTED_DISPATCH[0]}"
+    DISPATCH_MODEL="${ELECTED_DISPATCH[1]}"
+    DISPATCH_EFFORT="${ELECTED_DISPATCH[2]}"
+    PROMOTED_TARGET="" PROMOTED_WAIT=""
+}
+
+# Claim the longest-waiting overdue planning target for the pane, ahead of the
+# elected class's picks, unless a planning dispatch is already in flight on this
+# host. $1 = agent, $2 = pane key, $3 = worker slice. Exit 0 = assigned, with
+# PROMOTED_TARGET set; 1 = none could be claimed or routed, and the pane takes
+# the ordinary order. Never prunes the refusal memos: the overdue list is not
+# its classes' full pick list.
+promote_overdue_plan() {
+    local agent="$1" pane_key="$2" slice="$3" overdue target cls effort waited
+    (( FLEET_PLAN_WAIT_BOUND_SECONDS > 0 )) || return 1
+    ! grep -qs '"target":"plan:' "$DISPATCH_DIR"/*.json || return 1
+    overdue=$(FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_task_class.py" \
+        --overdue-plans "$slice" "$DISPATCH_FABLE_BLOCKED" 2>/dev/null | tr -d '\r') || return 1
+    [[ -n "$overdue" ]] || return 1
+    ELECTED_DISPATCH=("$DISPATCH_CLASS" "$DISPATCH_MODEL" "$DISPATCH_EFFORT")
+    while read -r target cls effort waited; do
+        ! claim_refusal_standing "worker|$cls|$target" || continue
+        PROMOTED_TARGET="$target" PROMOTED_WAIT="$waited"
+        DISPATCH_CLASS="$cls" DISPATCH_MODEL="${CLASS_MODEL[$cls]:-}" DISPATCH_EFFORT="$effort"
+        if walk_claim_candidates worker "$agent" "$pane_key" "$slice" "$target"; then
+            return 0
+        fi
+        restore_elected_class
+    done <<< "$overdue"
+    # The ordinary walk that follows reports its own class's refusals.
+    merge_claim_walk_refusals
+    reset_claim_walk_refusals
+    return 1
+}
+
 # Bind the pane about to be dispatched to one target: walk the lane's
 # ordered candidates and take the first claim that is granted. $1 = role,
 # $2 = the pane's worktree basename (the claim agent name — see
@@ -3649,6 +3729,10 @@ assign_for_pane() {
     fi
     local slice="$STATE_DIR/projections/$role.json"
     [[ -f "$slice" ]] || return 2
+    if [[ "$role" == worker && -n "$PROMOTE_PENDING" ]]; then
+        PROMOTE_PENDING=""
+        promote_overdue_plan "$agent" "$pane_key" "$slice" && return 0
+    fi
     local key="$role:$DISPATCH_CLASS"
     if [[ "$PICKS_CACHE_KEY" != "$key" ]]; then
         PICKS_CACHE_KEY="$key"
@@ -3669,6 +3753,21 @@ assign_for_pane() {
     fi
     prune_claim_refusals_for_walk "$role" "$DISPATCH_CLASS" "$PICKS_CACHE"
     [[ -n "$PICKS_CACHE" ]] || return 1
+    walk_claim_candidates "$role" "$agent" "$pane_key" "$slice" "$PICKS_CACHE"
+}
+
+# True while a refused claim ($1 = its CLAIM_REFUSED_AT key) is too recent to
+# attempt again.
+claim_refusal_standing() {
+    [[ -n "${CLAIM_REFUSED_AT[$1]+x}" ]] \
+        && (( $(date +%s) - CLAIM_REFUSED_AT[$1] < CLAIM_REFUSE_TTL_SECONDS ))
+}
+
+# Route and claim the first grantable target of $5 (newline-separated) for the
+# pane, at the class DISPATCH_* describes. $1 = role, $2 = agent, $3 = pane key,
+# $4 = the role's slice. Exit status as assign_for_pane's 0, 1 and 3.
+walk_claim_candidates() {
+    local role="$1" agent="$2" pane_key="$3" slice="$4" picks="$5"
     local auth_route_open=1
     claude_auth_gate_acquire "$pane_key" || auth_route_open=0
     ASSIGN_AUTH_PRECHECKED=1
@@ -3700,8 +3799,7 @@ assign_for_pane() {
         [[ -n "$line" ]] || continue
         [[ "$inflight" == *"\"target\":\"$line\""* ]] && continue
         refusal_key="$role|$DISPATCH_CLASS|$line"
-        if [[ -n "${CLAIM_REFUSED_AT[$refusal_key]+x}" ]] \
-            && (( now - CLAIM_REFUSED_AT[$refusal_key] < CLAIM_REFUSE_TTL_SECONDS )); then
+        if claim_refusal_standing "$refusal_key"; then
             note_claim_walk_refusal "${CLAIM_REFUSED_REASON[$refusal_key]:-no reason given}"
             continue
         fi
@@ -3785,7 +3883,7 @@ assign_for_pane() {
         fi
         note_claim_walk_refusal "$CLAIM_TARGET_ERROR"
         CLAIM_REFUSED_AT[$refusal_key]=$now
-    done <<< "$PICKS_CACHE"
+    done <<< "$picks"
     claude_auth_canary_rollback "$pane_key"
     (( runtime_blocked )) && return 3
     return 1
@@ -4420,7 +4518,9 @@ dispatch_role() {
     done
     unset "CAP_DEFER_LOGGED[$role-noclaim]" "CAP_DEFER_LOGGED[$role-claimcap]"
 
-    local dispatched=0 dispatched_class=0
+    # dispatched_promoted: launches that served an overdue plan ahead of the
+    # elected class, so they cover none of its claimable headroom.
+    local dispatched=0 dispatched_class=0 dispatched_promoted=0
     local gap_blocked=""
     local registration_skipped=""
     local mode_skipped=""
@@ -4445,7 +4545,10 @@ dispatch_role() {
     CLAIM_PASS_REFUSAL_TOTAL=0
     CLAIM_PASS_REFUSAL_DOMINANT=""
     CLAIM_PASS_REFUSAL_DOMINANT_COUNT=0
+    PROMOTE_PENDING=""
+    [[ "$role" != worker || -n "$pin_only" ]] || PROMOTE_PENDING=1
     while IFS= read -r pane_id; do
+        restore_elected_class
         [[ -n "$pane_id" ]] || continue
         # Role-cap headroom: stop once this tick's launches have consumed the
         # role's remaining cap slots (cap - active at tick start). Records
@@ -4459,6 +4562,11 @@ dispatch_role() {
         # headroom is per class). Extra idle panes would only no-op claim.
         # claim_headroom<0 is the uncapped (legacy) path.
         if (( claim_headroom >= 0 && dispatched_class >= claim_headroom )); then
+            break
+        fi
+        # DISPATCH_FABLE_BLOCKED predates a fable plan promoted this tick.
+        if [[ "$DISPATCH_CLASS" == fable ]] && (( dispatched_promoted > 0 \
+            && $(count_active_for_class fable) >= FABLE_CONCURRENCY_CAP )); then
             break
         fi
         # Skip panes that already have an in-flight dispatch record.
@@ -4688,7 +4796,7 @@ dispatch_role() {
         local launch_note=""
         if [[ -n "$DISPATCH_CLASS" ]]; then
             launch_note="class=$DISPATCH_CLASS effort=$DISPATCH_EFFORT"
-        elif [[ "$role" == "platform-catchup" ]]; then
+        elif [[ "$role" == "platform-catchup" || "$role" == "triage" ]]; then
             launch_note="class=$(dispatch_class_key "$role") effort=${ROLE_EFFORT[$role]}"
         fi
         if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_STAMP" ]]; then
@@ -4699,6 +4807,9 @@ dispatch_role() {
         fi
         if [[ -n "$over_cap" ]]; then
             launch_note="${launch_note:+$launch_note }over-cap=$over_cap"
+        fi
+        if [[ -n "$PROMOTED_TARGET" ]]; then
+            log "$role: $PROMOTED_TARGET goes ahead of class=${ELECTED_DISPATCH[0]} work: plannable for ${PROMOTED_WAIT}s (bound ${FLEET_PLAN_WAIT_BOUND_SECONDS}s)"
         fi
         log "dispatching $role -> $pane_id${launch_note:+ [$launch_note]} runtime=$launch_runtime"
         # Reset the input line with C-u (kill-line) before sending the
@@ -4770,9 +4881,16 @@ dispatch_role() {
         LAST_DISPATCH_EPOCH=$now_epoch
         cap_release_forget "$role"
         dispatched=$((dispatched + 1))
-        # A pinned resume is not a pick of the elected class.
-        [[ -n "$ASSIGN_PINNED" ]] || dispatched_class=$((dispatched_class + 1))
+        # Neither a promoted plan nor a pinned resume is a pick of the elected
+        # class.
+        if [[ -n "$PROMOTED_TARGET" ]]; then
+            dispatched_promoted=$((dispatched_promoted + 1))
+        elif [[ -z "$ASSIGN_PINNED" ]]; then
+            dispatched_class=$((dispatched_class + 1))
+        fi
     done <<< "$idle_panes"
+    restore_elected_class
+    local dispatched_lane=$((dispatched - dispatched_promoted))
 
     # Publish this call's pane count for the dry-run gate in main(). `dispatched`
     # is final here; every post-loop return path below carries this value.
@@ -4857,11 +4975,11 @@ dispatch_role() {
     # false-actionable trigger from spinning the pane forever (every ~11s). The
     # scout re-arms on the next
     # genuine projection change; a real long-running claim resets the streak in
-    # cleanup_stale_dispatches. Guarded on dispatched>0 so a tick that sent
-    # nothing leaves the existing min-gap/retry semantics untouched.
+    # cleanup_stale_dispatches. Guarded on dispatched_lane>0 so a tick that sent
+    # the lane nothing leaves the existing min-gap/retry semantics untouched.
     local _streak_class
     _streak_class=$(dispatch_class_key "$role")
-    if (( dispatched > 0 )) && empty_streak_over_cap "$role" "$_streak_class"; then
+    if (( dispatched_lane > 0 )) && empty_streak_over_cap "$role" "$_streak_class"; then
         rm -f "$trigger_file"
         reset_empty_streak "$role" "$_streak_class"
         # After the reset (which clears it): pace the periodic re-arm so an
@@ -4917,9 +5035,9 @@ dispatch_role() {
         # actually COVERED the claimable headroom — see
         # should_retain_trigger_for_coverage for why `dispatched > 0` alone
         # does not mean they did.
-        if should_retain_trigger_for_coverage "$dispatched" "$claim_headroom"; then
+        if should_retain_trigger_for_coverage "$dispatched_lane" "$claim_headroom"; then
             if [[ -z "${CAP_DEFER_LOGGED[$role-uncovered]+x}" ]]; then
-                log "$role: dispatched $dispatched of $claim_headroom claimable; trigger kept for freed panes"
+                log "$role: dispatched $dispatched_lane of $claim_headroom claimable; trigger kept for freed panes"
                 CAP_DEFER_LOGGED["$role-uncovered"]=1
             fi
             return

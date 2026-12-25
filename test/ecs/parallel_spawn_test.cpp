@@ -19,7 +19,9 @@
 #include <irreden/job/job_manager.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <set>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -76,7 +78,19 @@ TEST_F(ParallelSpawnFixture, WorkerSpawnedEntitiesExistAfterFlush) {
     constexpr int kCount = 4096;
     std::vector<IREntity::EntityId> ids(kCount, IREntity::kNullEntity);
 
+    // The dispatching thread pumps chunks too and could finish them all, so
+    // its chunks wait for a worker to start one. The deadline makes a dead
+    // worker pool fail the assertion below instead of hanging the test.
+    std::atomic<bool> workerStarted{false};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     IRJob::parallelFor(0, kCount, 64, [&](int rangeBegin, int rangeEnd) {
+        if (!IRJob::isMainThread()) {
+            workerStarted.store(true, std::memory_order_relaxed);
+        }
+        while (!workerStarted.load(std::memory_order_relaxed) &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
         for (int i = rangeBegin; i < rangeEnd; ++i) {
             ids[i] = IREntity::createEntity(
                 ParallelSpawnPayload{IRJob::workerId(), i}
@@ -107,14 +121,9 @@ TEST_F(ParallelSpawnFixture, WorkerSpawnedEntitiesExistAfterFlush) {
         }
     }
     EXPECT_EQ(liveCount, kCount);
-    // At least one chunk should have landed off-main, otherwise the
-    // per-worker buffer path was never exercised (see
-    // `IRJobFixture.ParallelForRunsOnAtLeastOneWorker` for the same
-    // logic on the IRJob side — probabilistic guarantee, not
-    // structural).
     EXPECT_GT(offMainCount, 0)
-        << "expected at least one chunk to run off the main thread; "
-           "if this fires consistently the worker pool isn't picking up tasks";
+        << "no worker started a chunk before the deadline, so the per-worker "
+           "buffer path was never exercised";
 }
 
 TEST_F(ParallelSpawnFixture, WorkerDestroyDrainsThroughDestroyMarked) {

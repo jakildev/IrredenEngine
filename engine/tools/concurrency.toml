@@ -47,6 +47,12 @@ queue_timeout_seconds = 600
 guard = "off"
 linger_seconds = 30
 max_seconds = 1200
+# How long guarded windows together may keep the dispatcher from launching in
+# any budget_period_seconds. A leased session's guarded benchmark is refused
+# (exit 75) once it is spent, and its window ends when it runs out; a call with
+# no lease is counted and never refused.
+budget_seconds = 1800
+budget_period_seconds = 7200
 drain_seconds = 600
 settle_cpu = 0.25
 settle_sample_seconds = 2

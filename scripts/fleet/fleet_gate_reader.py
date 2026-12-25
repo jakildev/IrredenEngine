@@ -694,6 +694,27 @@ class GateReader:
         for run in self.latest_runs(sha).values():
             self.never_started(run)
 
+    def unread_gate_line(self, sha, path):
+        """The `awaiting` line for a gate with no reading for `sha`.
+        `fleet-decisions` matches the no-unfinished-run line by its exact text."""
+        short = sha[:9]
+        pending = [
+            run
+            for run in self.all_runs(sha)
+            if run.get("status") != "completed"
+            and run.get("path", "").split("@", 1)[0] == path
+        ]
+        if not pending:
+            return (
+                f"{path} has no completed run on head {short} — Update branch to trigger it"
+            )
+        newest = max(pending, key=lambda run: (run["created_at"], run["id"]))
+        state = "running" if newest.get("status") == "in_progress" else "queued"
+        return (
+            f"{path} is {state} on head {short} (run created {newest['created_at']}) "
+            "— nothing to trigger"
+        )
+
     def holds(self, sha):
         """`(holds, notes, awaiting, head_not_started, carried)` for head `sha`.
         `awaiting` is the no-completed-run holds, kept apart because they are
@@ -705,7 +726,7 @@ class GateReader:
         short = sha[:9]
         carried = self.carry_missing(sha, latest)
         awaiting = [
-            f"{path} has no completed run on head {short} — Update branch to trigger it"
+            self.unread_gate_line(sha, path)
             for path in self.gates
             if path not in latest
         ]
@@ -1110,9 +1131,23 @@ def classify_stranded_repo(slug):
     return rows
 
 
+def shape_repo(slug):
+    """Every open PR with why tier-0 may not rebase it, "" when it may."""
+    prs = _live_prs(slug)
+    return [
+        {
+            "number": pr["number"],
+            "headRefName": pr.get("headRefName"),
+            "headRefOid": pr.get("headRefOid"),
+            "reason": eligible_shape(pr, prs),
+        }
+        for pr in prs
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("classify", "stranded", "skip-regex"))
+    parser.add_argument("command", choices=("classify", "stranded", "shape", "skip-regex"))
     parser.add_argument("--repo")
     parser.add_argument("--eligible-only", action="store_true")
     args = parser.parse_args()
@@ -1121,11 +1156,12 @@ def main():
         return
     if not args.repo:
         parser.error(f"{args.command} requires --repo")
-    rows = (
-        classify_stranded_repo(args.repo)
-        if args.command == "stranded"
-        else classify_repo(args.repo)
-    )
+    readers = {
+        "classify": classify_repo,
+        "stranded": classify_stranded_repo,
+        "shape": shape_repo,
+    }
+    rows = readers[args.command](args.repo)
     if args.eligible_only:
         rows = [
             row for row in rows

@@ -22,7 +22,7 @@
         }
       },
       "post": {
-        "build_dir": "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "build_dir": "<worktree>/build",
         "build_type": "Debug",
         "binary_sha256": "8c3e90d1541a10748e5d443624b66b64f17e6b4a7ab9f1b931bfa1eed29161cd",
         "pristine_sampler_sha256": "3e11bc35735b6f44e3ba3cb1405fcc76c50d617054485e7451ed6ca68d6db578",
@@ -87,7 +87,7 @@
         "70"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -219,7 +219,7 @@
         "70"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -351,7 +351,7 @@
         "70"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -490,7 +490,7 @@
         "--probe-record-pool-filler-last"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -664,7 +664,7 @@
         "--probe-record-pool-filler-last"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -838,7 +838,7 @@
         "--probe-record-pool-filler-last"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -1011,7 +1011,7 @@
         "0"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -1184,7 +1184,7 @@
         "0"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -1357,7 +1357,7 @@
         "0"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -1535,7 +1535,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last-frozen/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last-frozen/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -1713,7 +1713,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last-frozen/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last-frozen/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -1891,7 +1891,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last-frozen/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-last-frozen/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2068,7 +2068,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first-frozen/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first-frozen/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2245,7 +2245,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first-frozen/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first-frozen/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2422,7 +2422,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first-frozen/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/pre/far-128-filler-first-frozen/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2553,7 +2553,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -2589,7 +2589,7 @@
         "70"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2685,7 +2685,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -2721,7 +2721,7 @@
         "70"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2817,7 +2817,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -2853,7 +2853,7 @@
         "70"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -2949,7 +2949,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -2992,7 +2992,7 @@
         "--probe-record-pool-filler-last"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -3123,7 +3123,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -3166,7 +3166,7 @@
         "--probe-record-pool-filler-last"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -3297,7 +3297,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -3340,7 +3340,7 @@
         "--probe-record-pool-filler-last"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -3471,7 +3471,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -3513,7 +3513,7 @@
         "0"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -3644,7 +3644,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -3686,7 +3686,7 @@
         "0"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -3817,7 +3817,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -3859,7 +3859,7 @@
         "0"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -3990,7 +3990,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -4037,7 +4037,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last-frozen/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last-frozen/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -4168,7 +4168,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -4215,7 +4215,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last-frozen/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last-frozen/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -4346,7 +4346,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -4393,7 +4393,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last-frozen/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-last-frozen/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -4524,7 +4524,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -4570,7 +4570,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first-frozen/production/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first-frozen/production/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -4701,7 +4701,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -4747,7 +4747,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first-frozen/ablation/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first-frozen/ablation/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",
@@ -4878,7 +4878,7 @@
         "--timeout",
         "900",
         "--build-dir",
-        "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/build",
+        "<worktree>/build",
         "IRCanvasStress",
         "--only",
         "shadowbox,floor",
@@ -4924,7 +4924,7 @@
         "65536"
       ],
       "environment": {
-        "IR_COMPOSITE_DRAW_WITNESS": "60,5,C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first-frozen/early-tests/witness.csv"
+        "IR_COMPOSITE_DRAW_WITNESS": "60,5,<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/debug/witness/post/far-128-filler-first-frozen/early-tests/witness.csv"
       },
       "result": "CLEAN",
       "csv": "witness.csv",

@@ -26,6 +26,13 @@ a stretch of autonomous running:
   * Is the scheduled render watch healthy? The newest control record warns
     while red or older than three enabled intervals; a failed run warns until
     a later status replaces it.
+  * Why is an owed performance capture waiting? The lane's durable status
+    names the owed count, oldest wait, hold reason, last idle time, and whether
+    a request has waited through a complete capture window.
+  * Is planning keeping up? How many plannable issues wait for a plan and the
+    longest wait, from the scout's `plannable_since` stamps; a wait past
+    FLEET_PLAN_WAIT_BOUND_SECONDS (fleet-up.conf) warns. An issue whose plan
+    is being written still counts: its wait ends when the plan posts.
   * Standing alerts, empty-exit streaks / stand-down backoffs, and the
     iterations running right now. A red master workflow (the scout's
     `scout-master-ci-*` alerts) renders with its sha, run age and URL and
@@ -48,7 +55,7 @@ Sources (all read-only; nothing here mutates fleet state):
   ~/.fleet/logs/dispatcher.log, fleet-rebase.log, state-scout.log
   ~/.fleet/state/{dispatcher.pid,scout.pid,dispatch-mode,host-profile,dispatch/,
                   empty-streak/,runtime-cooldown/,runtime-problems/,state.json,
-                  gh-accounting/}
+                  gh-accounting/,perf-capture-status.json}
   ~/.fleet/sessions/*.session.json, ~/.fleet/alerts/, ~/.fleet/fleet-up.conf
   the host's process table (how many fleet-state-scout daemons are alive)
 
@@ -79,6 +86,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_task_class  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -573,6 +581,36 @@ def collect_runtimes(conf, state_dir, alerts_dir, state_json, rows):
     }
 
 
+def collect_plan_wait(state_json, conf):
+    waits = []
+    try:
+        repos = json.loads(Path(state_json).read_text()).get("repos") or {}
+    except (OSError, ValueError):
+        repos = {}
+    for repo, sections in repos.items():
+        for issue in sections.get("needs_plan") or []:
+            since = parse_ts(issue.get("plannable_since") or "")
+            if since is not None:
+                waits.append((since, f"{repo}#{issue['number']}", any(
+                    label.startswith("fleet:planning-") for label in issue.get("labels") or [])))
+    reading = {"count": len(waits), "longest": None, "bound_s": fleet_task_class.plan_wait_bound(
+        conf.get(fleet_task_class.PLAN_WAIT_BOUND_ENV))}
+    if waits:
+        since, issue, claimed = min(waits)
+        reading["longest"] = {"issue": issue, "claimed": claimed,
+                              "wait_s": max(0, int((now_utc() - since).total_seconds()))}
+    return reading
+
+
+def plan_wait_warnings(plan_wait):
+    longest = plan_wait["longest"]
+    if not longest or not 0 < plan_wait["bound_s"] < longest["wait_s"]:
+        return []
+    return [f"planning wait: {longest['issue']} has been plannable for "
+            f"{fmt_age(longest['wait_s'])} (bound {fmt_age(plan_wait['bound_s'])}); "
+            f"{plan_wait['count']} issue(s) wait for a plan"]
+
+
 # --- Misc state ------------------------------------------------------------------
 
 def collect_worktree_leaks():
@@ -763,7 +801,7 @@ NO_OP_RATIO = 0.5
 
 
 def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktrees,
-                    automerge=None, render_watch=None):
+                    automerge=None, render_watch=None, perf_capture=None):
     w = []
     if automerge:
         if automerge["rollbacks"]:
@@ -781,6 +819,11 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
         w.append("dispatcher is not running")
     if not daemons["scout"]["alive"]:
         w.append("state-scout is not running")
+    if perf_capture and perf_capture.get("whole_window_count", 0):
+        w.append(
+            "performance capture lane: "
+            f"{perf_capture['whole_window_count']} request(s) waited through a whole window"
+        )
     scouts = daemons["scout"].get("processes")
     if scouts is not None and scouts > 1:
         w.append(f"{scouts} fleet-state-scout daemons are running (expected 1): "
@@ -883,6 +926,15 @@ def render_text(report):
         o.append(line)
     o.append(f"  mode        {d['mode']}")
     o.append(f"  profile     {d.get('profile', 'full')}")
+    capture = report.get("perf_capture")
+    if capture:
+        reason = capture["reason"] or "none"
+        reason_value = capture["reason_value"] or "none"
+        o.append(
+            f"  capture     owed={capture['waiting_count']} oldest={capture['oldest_wait']} "
+            f"reason={reason} reason-value={reason_value} last-idle={capture['last_idle']} "
+            f"record-age={capture['age']}"
+        )
     terms = report["public_text_terms"]
     o.append(f"  public text terms {'configured' if terms['configured'] else 'not configured'} "
              f"({terms['path']})")
@@ -969,6 +1021,15 @@ def render_text(report):
             row = g["rows"][actor]
             o.append(f"  {actor:16s}" + "".join(f"{row[key]:10d}" for key, _ in cols))
         o.append(f"  {'(all)':16s}" + "".join(f"{g['totals'][key]:10d}" for key, _ in cols))
+    pw = report["plan_wait"]
+    longest = pw["longest"]
+    o.append("")
+    o.append("## Planning wait")
+    line = f"  plannable issues={pw['count']}"
+    if longest:
+        line += (f" longest={fmt_age(longest['wait_s'])} {longest['issue']}"
+                 f"{' (planning claim held)' if longest['claimed'] else ''}")
+    o.append(f"{line} bound={fmt_age(pw['bound_s']) if pw['bound_s'] else 'off'}")
     live = report["live"]
     o.append("")
     o.append("## Running now")
@@ -1060,6 +1121,34 @@ def build_report(args):
                "perf_capture": {"pid": cpid, "alive": calive,
                                 "active": (state_dir / "perf-capture-active.json").exists()},
                "mode": mode, "profile": profile}
+    try:
+        capture_status = json.loads((state_dir / "perf-capture-status.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        capture_status = {}
+    now = now_utc()
+    if capture_status:
+        try:
+            written = dt.datetime.fromisoformat(capture_status["written_at"].replace("Z", "+00:00"))
+            oldest_value = capture_status.get("oldest_label_at")
+            oldest = (
+                dt.datetime.fromisoformat(oldest_value.replace("Z", "+00:00"))
+                if oldest_value
+                else None
+            )
+            perf_capture = {
+                **capture_status,
+                "age": fmt_age(max(0, int((now - written).total_seconds()))),
+                "oldest_wait": (
+                    fmt_age(max(0, int((now - oldest).total_seconds())))
+                    if oldest
+                    else "none"
+                ),
+                "last_idle": capture_status.get("last_idle_at") or "none",
+            }
+        except (KeyError, TypeError, ValueError):
+            perf_capture = {}
+    else:
+        perf_capture = {}
     alerts = collect_alerts(alerts_dir)
     worktrees = collect_worktree_leaks()
     watch_worktree = (fleet_dir / "render-watch" / "worktree").resolve()
@@ -1080,6 +1169,7 @@ def build_report(args):
         "rebase": rebase,
         "automerge": automerge,
         "runtimes": runtimes,
+        "plan_wait": collect_plan_wait(state_dir / "state.json", conf),
         "live": collect_live(dispatch_dir, sessions_dir),
         "streaks": collect_streaks(state_dir),
         "alerts": alerts,
@@ -1090,9 +1180,10 @@ def build_report(args):
             "path": str(terms_path),
             "configured": terms_path.is_file(),
         },
+        "perf_capture": perf_capture,
     }
     report["warnings"] = derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts,
-                                     worktrees, automerge, render_watch)
+                                     worktrees, automerge, render_watch, perf_capture)
     return report
 
 
@@ -1116,6 +1207,7 @@ def main(argv=None):
     except ValueError as e:
         print(f"fleet-health: {e}", file=sys.stderr)
         return 2
+    report["warnings"] += plan_wait_warnings(report["plan_wait"])
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

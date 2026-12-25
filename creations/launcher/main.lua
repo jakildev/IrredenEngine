@@ -52,7 +52,8 @@ app.discoveredRoots = app.discover()
 app.settings = settingsModule.new(SETTINGS_STORE)
 -- A scripted capture run starts from empty settings, so no earlier run's
 -- favourites, folds or roots move the rows it clicks or the screen it captures.
-if IRLauncher.scripted() then
+-- `layout_reopen` reads the store the `layout_close` run before it left.
+if IRLauncher.scripted() and IRLauncher.session() ~= "layout_reopen" then
     IRSave.clear(SETTINGS_STORE)
     IRSave.save(SETTINGS_STORE)
 end
@@ -696,6 +697,14 @@ IRCommand.createCommand(KEY, PRESSED, IRInput.Key.ESCAPE, function()
     catalogView.clearFilter(app, app.tree)
     app.refreshDetails()
 end, nil, nil, "Clear", "Clear the filter and the selection")
+
+-- Called once a close is accepted, while the dock tree is still live. Before
+-- the first reflow the tree holds no size the user has seen.
+function IRLauncher.onClose()
+    if app.defaultLayout and not settingsModule.saveLayout(app.settings) then
+        error("the panel layout could not be saved")
+    end
+end
 
 local C_LauncherTick = IRComponent.register("LauncherTick", { n = 0 })
 IREntity.singleton(C_LauncherTick)

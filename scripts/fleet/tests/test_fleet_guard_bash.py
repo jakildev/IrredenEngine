@@ -478,7 +478,7 @@ DENY["merge"] = cases(
     "./scripts/fleet/fleet-automerge",
     "./fleet-automerge",
     "~/bin/fleet-automerge",
-    "/Users/someone/bin/fleet-automerge --once",
+    "/Users/runner/bin/fleet-automerge --once",
     '"$HOME"/bin/fleet-automerge',
     "python3 scripts/fleet/fleet-automerge",
     "python3 ./scripts/fleet/fleet-automerge --once",

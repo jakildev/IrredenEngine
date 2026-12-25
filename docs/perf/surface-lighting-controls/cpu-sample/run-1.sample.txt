@@ -1,6 +1,6 @@
 Analysis of sampling IRCanvasStress (pid 32429) every 1 millisecond
 Process:         IRCanvasStress [32429]
-Path:            /Users/USER/*/IRCanvasStress
+Path:            <home>/*/IRCanvasStress
 Load Address:    0x100dac000
 Identifier:      IRCanvasStress
 Version:         0

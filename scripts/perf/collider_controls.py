@@ -43,8 +43,11 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from compare_perf_runs import parse_report
+from quiet_guard import BUDGET_MARK, add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import upper_bound_95
+from verify_common import platform_launch_argv  # noqa: E402
 
 TARGET = "IRCollisionOverlapDemo"
 PROFILE_FRAMES = 600
@@ -100,6 +103,15 @@ CHUNK_CHANGE_RE = re.compile(
 CLASS_ROW_RE = re.compile(r"(?P<name>.+)\[(?P<class>[1-3])\]")
 BODIES_RE = re.compile(
     r"SCALE_STRESS_BODIES rows=(\d+) pairs=(\d+) hits=(\d+) repairs=(\d+)"
+)
+MAINTENANCE_DESTROY_RE = re.compile(
+    r"COLLIDER_MAINTENANCE_DESTROY count=(?P<count>\d+) ms=(?P<ms>[0-9.]+) "
+    r"compactions=(?P<compactions>\d+) records=(?P<records>\d+) remaining=(?P<remaining>\d+)"
+)
+MAINTENANCE_CANDIDATES_RE = re.compile(
+    r"COLLIDER_MAINTENANCE_CANDIDATES solids=(?P<solids>\d+) workers=(?P<workers>-?\d+) "
+    r"slots=(?P<slots>\d+) candidate_size=(?P<candidate_size>\d+) "
+    r"aggregate_bytes=(?P<aggregate_bytes>\d+) capacities=(?P<capacities>[0-9,]+)"
 )
 BASELINE_RE = re.compile(r"^\| (?P<cell>[a-z0-9-]+) \| `(?P<line>SCALE_STRESS [^`]+)` \|$")
 
@@ -216,6 +228,7 @@ def both_workers(*bases: str) -> list[Cell]:
 # listening scans the same L(L-1) pairs as 100,000 with only movers listening,
 # so the table times the second.
 SUBSETS = {
+    "maintenance": [],
     "table": both_workers(
         "response-n10000-m1000-dynamic",
         "response-n100000-m10000-static",
@@ -276,6 +289,111 @@ SUBSETS = {
         "response-n10000-m1000-dynamic",
     ),
 }
+
+
+def parse_maintenance(log_text: str) -> dict:
+    destroys = {}
+    for match in MAINTENANCE_DESTROY_RE.finditer(log_text):
+        count = int(match["count"])
+        destroys[count] = {
+            "ms": float(match["ms"]),
+            "compactions": int(match["compactions"]),
+            "records": int(match["records"]),
+            "remaining": int(match["remaining"]),
+        }
+    candidate_matches = list(MAINTENANCE_CANDIDATES_RE.finditer(log_text))
+    if sorted(destroys) != [400, 4000, 32000] or not candidate_matches:
+        raise ValueError("maintenance probe is missing a destroy or candidate result line")
+    match = candidate_matches[-1]
+    capacities = [int(value) for value in match["capacities"].split(",")]
+    candidates = {
+        key: int(match[key])
+        for key in ("solids", "workers", "slots", "candidate_size", "aggregate_bytes")
+    }
+    candidates["capacities"] = capacities
+    if len(capacities) != candidates["slots"]:
+        raise ValueError("maintenance candidate capacity count differs from slots")
+    return {"destroy": destroys, "candidates": candidates}
+
+
+def run_maintenance(
+    output: Path, release: bool, build_dir: Path | None, repeats: int, timeout: int
+) -> int:
+    output.mkdir(parents=True, exist_ok=False)
+    runs = []
+    for round_index in range(1, repeats + 1):
+        for worker_name, workers in WORKERS.items():
+            command = [
+                "fleet-run",
+                *(["--release"] if release else ["--build-dir", str(build_dir)]),
+                TARGET,
+                "--scale-mode",
+                "maintenance",
+                "--worker-threads",
+                workers,
+            ]
+            log_path = output / f"round-{round_index}-{worker_name}.log"
+            try:
+                with log_path.open("w") as log:
+                    completed = subprocess.run(
+                        platform_launch_argv(command),
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        timeout=timeout,
+                    )
+            except subprocess.TimeoutExpired as error:
+                raise ValueError(f"maintenance probe timed out; inspect {log_path}") from error
+            log_text = log_path.read_text()
+            if completed.returncode != 0:
+                raise ValueError(f"maintenance probe failed; inspect {log_path}")
+            runs.append({
+                "round": round_index,
+                "workers": worker_name,
+                **parse_maintenance(log_text),
+            })
+    revision = subprocess.run(
+        ["git", "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    payload = {
+        "host": host_slug(),
+        "build_type": "Release" if release else "Debug",
+        "commit": revision + (" (dirty)" if dirty else ""),
+        "runs": runs,
+    }
+    (output / "maintenance.json").write_text(json.dumps(payload, indent=2) + "\n")
+    lines = [
+        f"- Host: `{payload['host']}`",
+        f"- Build type: {payload['build_type']}",
+        f"- Commit: `{payload['commit']}`",
+        "",
+        "| Round | Workers | Count | ms | Compactions | Records | Remaining |",
+        "|---:|---|---:|---:|---:|---:|---:|",
+    ]
+    for run in runs:
+        for count, reading in run["destroy"].items():
+            lines.append(
+                f"| {run['round']} | {run['workers']} | {count} | {reading['ms']:.4f} | "
+                f"{reading['compactions']} | {reading['records']} | {reading['remaining']} |"
+            )
+    lines += [
+        "",
+        "| Round | Workers | Slots | Candidate bytes | Aggregate bytes | Capacities |",
+        "|---:|---|---:|---:|---:|---|",
+    ]
+    for run in runs:
+        candidates = run["candidates"]
+        lines.append(
+            f"| {run['round']} | {run['workers']} | {candidates['slots']} | "
+            f"{candidates['candidate_size']} | {candidates['aggregate_bytes']} | "
+            f"{','.join(str(value) for value in candidates['capacities'])} |"
+        )
+    (output / "maintenance.md").write_text("\n".join(lines) + "\n")
+    print(output / "maintenance.md")
+    return 0
 
 
 def scale_line(log_text: str) -> dict | None:
@@ -404,6 +522,13 @@ def run_result(log_text: str) -> str | None:
     return match[-1] if match else None
 
 
+def refuse_spent_budget(name: str, log_text: str) -> None:
+    """A spent dispatch budget frees over a budget period, which no retry waits out."""
+    for line in log_text.splitlines():
+        if BUDGET_MARK in line:
+            raise ValueError(f"{name}: not retried, the host's quiet budget is spent: {line}")
+
+
 def set_aside(directory: Path) -> None:
     """Keep a round that did not count beside the rounds that did, as `.rejected-<n>`."""
     index = 1
@@ -425,6 +550,7 @@ def run_cell(cell: Cell, directory: Path, runner_options: list[str]) -> dict:
         log_path = directory / "run-1.log"
         log_text = log_path.read_text() if log_path.exists() else ""
         report_path = directory / "run-1.txt"
+        refuse_spent_budget(cell.name, log_text)
         retry = run_result(log_text) in RETRY_RESULTS
         if not retry:
             if completed.returncode == 0:
@@ -483,19 +609,21 @@ def rule4_verdict(master_values: list[float], slice_values: list[float]) -> dict
 
 
 def run_rule4_arm(cell: Rule4Cell, name: str, build_dir: Path, directory: Path,
-                  timeout: int) -> dict:
+                  timeout: int, quiet_guard: bool = False) -> dict:
     """One run of a keep rule 4 cell from one arm's Release tree."""
     runner = Path(__file__).with_name("repeat_profile.py")
     for attempt in range(RETRIES + 1):
         command = [
             sys.executable, str(runner), "--target", TARGET, "--repeats", "1",
             "--output", str(directory), "--timeout", str(timeout),
-            "--build-dir", str(build_dir), "--allow-unsupported-gpu-frame", "--",
+            "--build-dir", str(build_dir), "--allow-unsupported-gpu-frame",
+            *quiet_guard_options(quiet_guard), "--",
             *cell.demo_args,
         ]
         completed = subprocess.run(command)
         log_path = directory / "run-1.log"
         log_text = log_path.read_text() if log_path.exists() else ""
+        refuse_spent_budget(f"rule4-{name}", log_text)
         result = run_result(log_text)
         if completed.returncode == 0 and result == "CLEAN":
             report = parse_report(directory / "run-1.txt", f"rule4-{name}")
@@ -564,7 +692,7 @@ def write_rule4_summary(output: Path, host: str, cell: Rule4Cell, runs: list[dic
 
 
 def run_rule4(cell: Rule4Cell, output: Path, master_build: Path, slice_build: Path,
-              timeout: int) -> int:
+              timeout: int, quiet_guard: bool = False) -> int:
     output.mkdir(parents=True, exist_ok=False)
     host = host_slug()
     runs = []
@@ -575,7 +703,8 @@ def run_rule4(cell: Rule4Cell, output: Path, master_build: Path, slice_build: Pa
         for arm in order:
             build_dir = slice_build if arm == "slice" else master_build
             directory = output / f"round-{round_index}" / arm
-            result[arm] = run_rule4_arm(cell, arm, build_dir, directory, timeout)
+            result[arm] = run_rule4_arm(cell, arm, build_dir, directory, timeout,
+                                        quiet_guard)
         runs.append(result)
         verdict = write_rule4_summary(output, host, cell, runs)
     print(output / "rule4.md")
@@ -985,6 +1114,7 @@ def selected_cells(subset: str, names: list[str]) -> list[Cell]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     build = parser.add_mutually_exclusive_group()
     build.add_argument("--release", action="store_true", help="the worktree's build-release")
     build.add_argument("--build-dir", type=Path, help="an explicit release tree")
@@ -1017,6 +1147,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("one of --release or --build-dir is required")
     if args.repeats < 2:
         parser.error("the upper bound needs at least two repeats")
+    if args.subset == "maintenance" and (args.cell or args.resume or args.resummarize):
+        parser.error("the maintenance subset does not accept --cell, --resume, or --resummarize")
     return args
 
 
@@ -1030,7 +1162,19 @@ def main() -> int:
             args.rule4_master_build_dir.resolve(),
             args.build_dir.resolve(),
             args.timeout,
+            args.quiet_guard,
         )
+    if args.subset == "maintenance":
+        try:
+            return run_maintenance(
+                args.output.resolve(),
+                args.release,
+                None if args.build_dir is None else args.build_dir.resolve(),
+                args.repeats,
+                args.timeout,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     baseline = read_baseline(args.baseline) if args.baseline else None
     if args.list:
         print("\n".join(cell.name for cell in grid()))
@@ -1048,7 +1192,8 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=args.resume)
     runner_options = ["--timeout", str(args.timeout),
                       *(["--release"] if args.release else []),
-                      *(["--build-dir", str(args.build_dir.resolve())] if args.build_dir else [])]
+                      *(["--build-dir", str(args.build_dir.resolve())] if args.build_dir else []),
+                      *quiet_guard_options(args.quiet_guard)]
     header = {"host": host_slug(), "build_type": None, "commit": None, "binary_sha256": None}
     (output / "cells.json").write_text(json.dumps(
         {"cells": [cell.name for cell in cells], "repeats": args.repeats,

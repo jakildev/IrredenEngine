@@ -12,6 +12,7 @@ Usage:
         [--demo-arg <v>]... [--render-env NAME=VALUE]...
         [--config <name> ...]
         [--rounds 4] [--frames 600] [--rerun <name>=<rounds>] [--out <dir>]
+        [--quiet-guard]
 
 A `--demo-arg` or `--render-env` belongs to the `--config` before it.
 `--demo-arg` takes the next token verbatim, so `--demo-arg --yaw` works.
@@ -23,17 +24,21 @@ checkout's driver; the run fails when a cell log's `ir-run: running` line names
 another build dir. The tool refuses to start when the base, the head or its own
 checkout has a tracked file marked assume-unchanged or skip-worktree.
 
-The quiet guard is the caller's: the hold inherits whatever setting the
-`ir-acquire benchmark` call would get. No pair starts that is expected to end
-past the hold's deadline: the held record's `barrier_at + max_seconds` when
-the hold is guarded, else `max_seconds` from the first run, less a margin.
+`--quiet-guard` raises the benchmark quiet window for the capture's hold; a
+hold that then reads UNGUARDED is a failed capture. Without the flag the hold
+inherits whatever setting the `ir-acquire benchmark` call would get. No pair
+starts that is expected to end past the hold's deadline: the held record's
+`barrier_at + max_seconds`, or the end of its dispatch budget when that is
+earlier, when the hold is guarded, else `max_seconds` from the first run, less
+a margin.
 
 Output: `save_files/perf/stage-capture/<stamp>[-rerun-<name>]/` (or `--out`)
 with `report.md`, `report.json`, `runs.jsonl` and every run's manifest, cell
 reports and logs under `runs/<config>/r<k>-<side>/`.
 
 Exit: 0 complete; 1 a failed run, a missing or failed cell report (a cell
-whose fleet-run exited nonzero is not read) or a budget stop;
+whose fleet-run exited nonzero is not read), a budget stop or an unguarded hold
+under `--quiet-guard`;
 2 usage; 3 a hidden tracked edit; 75 the hold was refused (nothing ran);
 76 the hold was breached (the report is still written).
 
@@ -62,6 +67,7 @@ TOOL_ROOT = SCRIPT_PATH.parent.parent.parent
 sys.path.insert(0, str(SCRIPT_PATH.parent.parent))
 sys.path.insert(0, str(SCRIPT_PATH.parent))
 from compare_perf_runs import GPU_STAGE_FORMAT_EXCLUSIVE, CellReport, parse_report  # noqa: E402
+from quiet_guard import QUIET_GUARD_FLAG, quiet_guard_options  # noqa: E402
 from repeat_profile import RENDER_EXPERIMENT_ENV  # noqa: E402
 from verify_common import platform_launch_argv  # noqa: E402
 
@@ -118,6 +124,7 @@ class Options:
     frames: int = DEFAULT_FRAMES
     rerun: Optional[Tuple[str, int]] = None
     out: Optional[Path] = None
+    quiet_guard: bool = False
 
 
 class UsageError(Exception):
@@ -149,6 +156,10 @@ def parse_args(argv: Sequence[str]) -> Options:
         token = argv[i]
         if token in ("-h", "--help"):
             raise HelpRequested()
+        if token == QUIET_GUARD_FLAG:
+            opts.quiet_guard = True
+            i += 1
+            continue
         flag, separator, inline = token.partition("=")
         if flag not in value_flags:
             raise UsageError(f"unknown argument {token!r}")
@@ -276,6 +287,15 @@ def held_record(holder_pid: str) -> Optional[dict]:
         if str(record.get("pid")) == holder_pid and record.get("barrier_at") is not None:
             return record
     return None
+
+
+def record_deadline(record: dict) -> Tuple[float, str]:
+    """When a held record stops being in force: at its cap or its budget's end."""
+    cap = float(record["barrier_at"]) + float(record["max_seconds"])
+    budget_end = record.get("budget_ends_at")
+    if budget_end is not None and float(budget_end) < cap:
+        return float(budget_end), "the held quiet record's budget_ends_at"
+    return cap, "the held quiet record's barrier_at + max_seconds"
 
 
 def run_environment(checkout: Path, config: Config) -> Dict[str, str]:
@@ -462,12 +482,11 @@ def inner_main(plan_path: Path) -> int:
     keep_display_awake()
     holder = os.environ.get("IR_ACQUIRE_HOLDER_PID", "")
     record = held_record(holder) if holder else None
+    deadline: Optional[float] = None
     if record is not None:
-        deadline: Optional[float] = (float(record["barrier_at"]) + float(record["max_seconds"])
-                                     - DEADLINE_MARGIN_SECONDS)
-        deadline_source = "the held quiet record's barrier_at + max_seconds"
+        record_end, deadline_source = record_deadline(record)
+        deadline = record_end - DEADLINE_MARGIN_SECONDS
     else:
-        deadline = None
         deadline_source = "max_seconds from the first run (no held quiet record)"
     completed = {config.name: 0 for config in configs}
     pair_estimate = 0.0
@@ -807,8 +826,9 @@ def main(argv: Sequence[str]) -> int:
     quiet_report = capture_dir / "quiet.report"
     env = {**os.environ, "IR_QUIET_REPORT_FILE": str(quiet_report),
            "IR_QUIET_MEASURE_ROOT": str(os.getpid())}
-    command = [acquire_tool(), "benchmark", "--", Path(sys.executable).as_posix(),
-               SCRIPT_PATH.as_posix(), "--inner", plan_path.as_posix()]
+    command = [acquire_tool(), *quiet_guard_options(opts.quiet_guard), "benchmark", "--",
+               Path(sys.executable).as_posix(), SCRIPT_PATH.as_posix(), "--inner",
+               plan_path.as_posix()]
     started = now()
     status = subprocess.run(platform_launch_argv(command), env=env).returncode
     wall = now() - started
@@ -839,7 +859,11 @@ def main(argv: Sequence[str]) -> int:
     print(f"stage_capture: report at {capture_dir / 'report.md'}")
     if status == EXIT_BREACH:
         return EXIT_BREACH
-    incomplete = (status != 0 or not state_path.exists() or state["budget_stop"]
+    unguarded = opts.quiet_guard and outcome == "UNGUARDED"
+    if unguarded:
+        print("stage_capture: the quiet guard was asked for and the hold was unguarded",
+              file=sys.stderr)
+    incomplete = (status != 0 or unguarded or not state_path.exists() or state["budget_stop"]
                   or any(r["failure"] for r in runs) or data["reading"]["missing_reports"])
     return EXIT_INCOMPLETE if incomplete else 0
 

@@ -51,6 +51,13 @@
 #   - An approved, mergeable, master-based PR whose failed checks are all
 #     stale is refreshed after live eligibility checks. At most one branch is
 #     refreshed per pass, and no repository with queued Actions work is used.
+#   - A PR whose merge GitHub refused because the fleet's App lacks the
+#     `workflows` permission (the hold record fleet-automerge writes) is
+#     rebased when master changed one of its workflow files since it branched:
+#     the app may merge only workflow files some branch already holds, and the
+#     rebased head holds the merge result. At most one a repository a pass,
+#     with no wait for an empty Actions queue. Where no rebase can cure it, or
+#     three failed, the answer file tells fleet-automerge the owner merges it.
 #   - A mergeable, master-based PR whose push predates its base change and has
 #     required workflows with no run is closed and immediately reopened. So is
 #     one that ran them while stacked and still owes a workflow that starts only
@@ -1206,8 +1213,133 @@ refresh_one_stale_head() {
     done
 }
 
+# The request is fleet-automerge's hold record; the answer is this script's own
+# file, naming the hold by head and start so it cannot outlive it.
+WORKFLOW_UPDATE_ATTEMPTS=3
+WORKFLOW_UPDATE_RETRY_SECONDS=300
+WORKFLOW_ANSWER_SECONDS=60
+
+write_workflow_answer() {  # $1 file, $2 head, $3 since, $4 attempts, $5 answer, $6 reason
+    local tmp
+    (( DRY_RUN )) && return 0
+    mkdir -p "$(dirname "$1")"
+    tmp=$(mktemp "$(dirname "$1")/.answer.XXXXXX")
+    jq -cn --arg head "$2" --arg since "$3" --argjson attempts "$4" \
+        --arg answer "$5" --arg reason "$6" \
+        '{head:$head,since:$since,attempts:$attempts,answer:$answer,reason:$reason}' > "$tmp"
+    mv "$tmp" "$1"
+}
+
+# Why no rebase of head $2 can cure the refusal, on stdout; nothing when one
+# can. Returns 1 when git cannot answer.
+workflow_update_excluded() {
+    local wt="$1" head_sha="$2" fork merges ours theirs
+    fork=$(git -C "$wt" merge-base origin/master "$head_sha" 2>/dev/null) || return 1
+    merges=$(git -C "$wt" rev-list --merges --max-count=1 "origin/master..$head_sha" \
+        2>/dev/null) || return 1
+    if [[ -n "$merges" ]]; then
+        echo "the branch has a merge commit"
+        return 0
+    fi
+    ours=$(git -C "$wt" diff --name-only --no-renames "$fork" "$head_sha" -- .github/workflows \
+        2>/dev/null) || return 1
+    theirs=$(git -C "$wt" diff --name-only --no-renames "$fork" origin/master -- .github/workflows \
+        2>/dev/null) || return 1
+    if [[ -z "$(comm -12 <(sort <<< "$ours") <(sort <<< "$theirs") | sed '/^$/d')" ]]; then
+        echo "master has not changed its workflow files since it branched"
+    fi
+}
+
+update_workflow_holds() {
+    local repo_key slug repo_path prefix record rows row pr head_sha since head reason
+    local answer attempts attempted result wt excluded
+    for repo_key in engine game; do
+        slug=$(repo_slug_for "$repo_key")
+        repo_path=$(repo_path_for "$repo_key")
+        prefix="${slug//\//_}"
+        for answer in "$STATE_DIR/workflow-update/$prefix."*.json; do
+            [[ -e "$answer" && ! -e "$STATE_DIR/automerge-latch/${answer##*/}" ]] || continue
+            (( DRY_RUN )) || rm -f "$answer"
+        done
+        rows=""
+        attempted=0
+        for record in "$STATE_DIR/automerge-latch/$prefix."*.json; do
+            [[ -e "$record" && -e "$repo_path/.git" ]] || continue
+            IFS=$'\t' read -r pr head_sha since < <(jq -r \
+                'select(.workflow_hold == true) | [.pr, .head, .since] | @tsv' \
+                "$record" 2>/dev/null | tr -d '\r') || continue
+            answer="$STATE_DIR/workflow-update/${record##*/}"
+            attempts=0
+            row=$(jq -r --arg head "$head_sha" --arg since "$since" \
+                'select(.head == $head and .since == $since) | "\(.attempts) \(.answer)"' \
+                "$answer" 2>/dev/null | tr -d '\r') || row=""
+            [[ -n "$row" ]] && attempts="${row%% *}"
+            [[ "${row#* }" == "owner" ]] && continue
+            if [[ -z "$rows" ]] && ! rows=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" shape \
+                    --repo "$slug" 2>/dev/null); then
+                log "$repo_key: open PRs unreadable; workflow updates wait"
+                defer_tier0 "$WORKFLOW_UPDATE_RETRY_SECONDS"
+                break
+            fi
+            IFS=$'\t' read -r head reason < <(jq -r --argjson pr "$pr" --arg head "$head_sha" \
+                '.[] | select(.number == $pr and .headRefOid == $head)
+                 | [.headRefName, .reason] | @tsv' <<< "$rows" | tr -d '\r') || true
+            if [[ -z "$head" ]]; then
+                log "$repo_key#$pr: head moved or closed since the workflow refusal; nothing to update"
+                continue
+            fi
+            if [[ -n "$reason" && "$reason" != "open child" ]]; then
+                log "$repo_key#$pr: workflow update deferred ($reason)"
+                continue
+            fi
+            excluded=""
+            result=0
+            if [[ "$reason" == "open child" ]]; then
+                excluded="another pull request is stacked on its branch"
+            elif (( attempted )); then
+                log "$repo_key#$pr: workflow update waits; one a pass"
+                continue
+            elif ! wt=$(ensure_scratch "$repo_key") \
+                    || ! git -C "$wt" fetch origin "+refs/heads/master:refs/remotes/origin/master" \
+                        "+refs/heads/$head:refs/remotes/origin/$head" 2>/dev/null \
+                    || ! excluded=$(workflow_update_excluded "$wt" "$head_sha"); then
+                attempted=1
+                result=1
+            elif [[ -z "$excluded" ]]; then
+                attempted=1
+                attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || result=$?
+                (( DRY_RUN )) && continue
+                if (( result == 3 )); then
+                    continue
+                fi
+                if (( result == 0 )) && [[ "$(git -C "$wt" rev-parse \
+                        "refs/remotes/origin/$head" 2>/dev/null)" != "$head_sha" ]]; then
+                    log "$repo_key#$pr: workflow update pushed; the approval and checks settle before the next merge"
+                    rm -f "$answer"
+                    continue
+                fi
+                result=1
+            fi
+            if (( result )); then
+                attempts=$((attempts + 1))
+                log "$repo_key#$pr: workflow update attempt $attempts of $WORKFLOW_UPDATE_ATTEMPTS failed"
+                if (( attempts < WORKFLOW_UPDATE_ATTEMPTS )); then
+                    write_workflow_answer "$answer" "$head_sha" "$since" "$attempts" "" ""
+                    defer_tier0 "$WORKFLOW_UPDATE_RETRY_SECONDS"
+                    continue
+                fi
+                excluded="$attempts branch updates failed"
+            fi
+            log "$repo_key#$pr: no branch update cures the workflow refusal ($excluded); the owner merges it"
+            write_workflow_answer "$answer" "$head_sha" "$since" "$attempts" owner "$excluded"
+            defer_tier0 "$WORKFLOW_ANSWER_SECONDS"
+        done
+    done
+}
+
 settle_stranded_repairs
 repair_stranded_heads
+update_workflow_holds
 
 if [[ ! -f "$SLICE" ]]; then
     log "no merger slice at $SLICE; nothing to do"

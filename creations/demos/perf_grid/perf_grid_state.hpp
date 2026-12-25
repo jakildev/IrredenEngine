@@ -63,6 +63,7 @@ struct PerfGridSettings {
     // 1/8-density lattice that reads as hollow under yaw and striped at
     // cardinals (configs/perf/sparse_lattice.lua keeps that scene).
     float spacing_ = 1.0f;
+    bool scatteredSpawnOrder_ = false;
     WaveMode waveMode_ = WaveMode::PerCell;
     // 5.0 sits just under the per-cell tear threshold λ/(2π) ≈ 5.09 (see the
     // WaveMode note): the traveling wave stays fully visible while every

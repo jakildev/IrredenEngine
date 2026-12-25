@@ -1,28 +1,28 @@
 Warning: truncated output (original token count: 20360)
 Total output lines: 801
 
-ir-run: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/build/IrredenEngineTest --gtest_filter=FogCrossSection*:FogRevealEval*:LuaFog* --gtest_brief=1 (timeout: 60s) (window mode: background)
-Running main() from /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/build/_deps/googletest-src/googletest/src/gtest_main.cc
-/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/test/render/fog_cross_section_test.cpp:2735: Skipped
+ir-run: <worktree>/build/IrredenEngineTest --gtest_filter=FogCrossSection*:FogRevealEval*:LuaFog* --gtest_brief=1 (timeout: 60s) (window mode: background)
+Running main() from <worktree>/build/_deps/googletest-src/googletest/src/gtest_main.cc
+<worktree>/test/render/fog_cross_section_test.cpp:2735: Skipped
 The FogCrossSection GPU probe targets the OpenGL backend (hidden GL 4.5 context); source parity is covered by FogCrossSectionShaderParity.
 
 [2026-10-13 16:42:42.137] [GLAPILog] [critical] ASSERTION: !frame.rotating_
-	FILE: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/engine/prefabs/irreden/render/fog_line_of_sight.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/fog_line_of_sight.hpp
 	FUNCTION: losColumnPoint(...)
 	LINE: 85
 	ERROR: the cardinal column point needs a cardinal raster frame
 [2026-10-13 16:42:42.138] [GLAPILog] [critical] ASSERTION: registered
-	FILE: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 914
 	ERROR: setVisionCircleCeiling: source 2 is not a registered vision circle (count 2)
 [2026-10-13 16:42:42.138] [GLAPILog] [critical] ASSERTION: registered
-	FILE: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 914
 	ERROR: setVisionCircleCeiling: source -1 is not a registered vision circle (count 2)
 [2026-10-13 16:42:42.138] [GLAPILog] [critical] ASSERTION: registered
-	FILE: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 914
 	ERROR: visionCircleCeiling: source 2 is not a registered vision circle (count 2)

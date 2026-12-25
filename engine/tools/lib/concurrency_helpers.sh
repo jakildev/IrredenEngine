@@ -339,6 +339,14 @@ ir_quiet_drain() {
     _ir_config quiet drain_seconds IR_QUIET_DRAIN
 }
 
+ir_quiet_budget() {
+    _ir_config quiet budget_seconds IR_QUIET_BUDGET
+}
+
+ir_quiet_budget_period() {
+    _ir_config quiet budget_period_seconds IR_QUIET_BUDGET_PERIOD
+}
+
 ir_quiet_settle_cpu() {
     _ir_config quiet settle_cpu IR_QUIET_SETTLE_CPU
 }
@@ -363,7 +371,8 @@ ir_quiet_status() {
         on|off) ;;
         *) guard=invalid ;;
     esac
-    python3 "$IR_QUIET_HELPER" status --guard "$guard" "$@"
+    python3 "$IR_QUIET_HELPER" status --guard "$guard" \
+        --budget "$(ir_quiet_budget)" --budget-period "$(ir_quiet_budget_period)" "$@"
 }
 
 ir_quiet_lease_create() {
@@ -384,6 +393,18 @@ ir_quiet_park() {
     local runtime=()
     [[ -z "$_IR_RUNTIME_ROOT" ]] || runtime=(--runtime-root "$_IR_RUNTIME_ROOT")
     python3 "$IR_QUIET_HELPER" park "$tag" ${runtime[@]+"${runtime[@]}"} "$@"
+}
+
+# ir_quiet_session <tag> <holder-pid> — replaces the calling shell with the
+# session parker of the lease <tag>, so a signal to that shell's pid reaches
+# the parker itself. It ends when the holder dies or the lease is replaced.
+ir_quiet_session() {
+    local tag="$1" pid="$2"
+    local runtime=()
+    [[ -z "$_IR_RUNTIME_ROOT" ]] || runtime=(--runtime-root "$_IR_RUNTIME_ROOT")
+    exec python3 "$IR_QUIET_HELPER" park "$tag" --session --launcher-pid "$pid" \
+        --launcher-owner-token "$(ir_owner_token_for_pid "$pid")" \
+        ${runtime[@]+"${runtime[@]}"}
 }
 
 # _ir_quiet_defer_nonbenchmark [--nonblock] — parks a non-benchmark acquire

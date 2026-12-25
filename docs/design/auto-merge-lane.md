@@ -231,6 +231,41 @@ the `hold_secs` recorded on the `merge` event, not the current conf. Three
 failed passes, however many steps each failed, leave the audit to a human. A
 refusal by GitHub appends `merge-failed` and is not retried that run.
 
+### Exact-tree master reading
+
+After an engine `merge` event, the lane runs that tree's own
+`scripts/fleet/tests/run_all.sh --tier fast` in a full clone owned under the
+fleet root. The clone has its own object store and is reset and cleaned to the
+merge commit, so neither shared clone nor a pane worktree supplies or receives
+state. The clone, fetch, checkout, full tier, failed-suite confirmation and
+atomic record share one 300-second deadline. A tree predating the fast-tier
+manifest is `not-applicable` and counts as read.
+
+A full pass records `green`. Ordinary suite failures record `red` only when
+the same suite names fail alone on a second run. A member timeout, checkout
+mutation, runner/tool error, expired deadline or failed clone operation records
+`unread`; the next lane tick retries it. Records are keyed by repository and
+tree, with a commit index, so another commit with the same tree reuses the
+reading.
+
+Before candidate assessment, the engine lane settles an asynchronous merge
+and requires its newest merge to have a usable reading. An unsettled
+`merge-pending`, missing or unread reading, or red reading not yet delivered
+to an incident merges nothing. Once any `fleet:master-red` incident is open,
+gate 8 alone applies so its fixing PR can merge. `--dry-run` reports this hold
+without taking a reading or writing state. Three consecutive identical unread
+ticks emit one escalation and create
+`fleet-automerge-unread-<repository>` under the alerts directory; later ticks
+refresh it silently, and a usable reading clears the counter and alert.
+
+Red and covered green host readings use the same `fleet:master-red` incident
+and `scout-master-ci-fleet-tests.yml` alert as hosted workflow runs. A
+per-workflow mutation lock serializes the two sources from tracker lookup
+through create or comment; a dead holder is reclaimed only after the new
+holder re-reads GitHub. Evidence is ordered by commit. A host green clears the
+alert only when its tier covered every suite in the incident's newest red
+evidence, and never closes the incident; only a fixing PR does that.
+
 The lane counts GitHub refusals per PR head in one record per PR at
 `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
 holds the head, so GitHub's timeout wording receives two more attempts but an
@@ -243,6 +278,49 @@ held head after assessment and before the merge call. `--dry-run` still lists
 a counting head as mergeable, and lists a held head as refused with its count
 and start time.
 
+### A refusal for want of the `workflows` permission
+
+An app without the `workflows` permission may merge a pull request when every
+workflow file in the merge result already exists, byte for byte, on some
+branch of the repository. GitHub documents this for the OAuth `workflow`
+[scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
+and holds the app to it too. So a pull request that edits a workflow file
+merges as long as `master` has not changed that file since it branched; when
+both did, the merge would write content no branch holds, and GitHub answers
+`refusing to allow a GitHub App to create or update workflow`. A later attempt
+on the same head gets `the base branch policy prohibits the merge` from the
+`gh` client.
+
+`workflow_holds` reads such refusals from the ledger, so the lane and
+`fleet-decisions` agree on them. The first one holds the head, whatever
+ordinary refusals came before; it does not count toward the three, and the
+policy text counts as the same refusal only on a head that already had the
+workflow text. The hold record then carries `workflow_hold: true`, which is
+the request `fleet-rebase` answers on the same merger tick:
+
+- **Update.** Where `master` changed one of the pull request's workflow files
+  since the merge base and tier-0 may rebase the head (`eligible_shape`), it
+  rebases and pushes over SSH. The head now holds the merge result, the auto
+  re-review keeps the approval, and the lane merges the new head. At most one
+  update a repository a pass, with no wait for an empty Actions queue.
+- **Owner.** An open child, a merge commit in the range, workflow files
+  `master` did not change, or three failed updates: no update cures it. The
+  answer goes to `$FLEET_STATE_DIR/workflow-update/<owner_repo>.<pr>.json`,
+  and the lane's next run records it once as a `workflow-hold` event with
+  `outcome: owner`. Only then do the alert and `fleet-decisions` list the pull
+  request, as "edits a workflow file; the fleet's app may not merge it".
+- **Defer.** Any other `eligible_shape` answer (`not mergeable`, a claim or
+  skip label, no approval) passes by itself: no outcome, no counted attempt.
+
+The hold ends when the head changes, when the pull request merges or closes,
+or on evidence that the app gained the permission: the lane merges a pull
+request whose squash commit changes a workflow file to content its head does
+not hold. That appends `workflow-hold-released`, which ends every hold in the
+repository recorded before it and takes their refusals out of the count. A
+release that proves wrong costs one attempt, and the head is held again.
+
+### Transient failures and clearing
+
 Rate limits, HTTP 5xx responses, requests that never received an answer
 (`Get`, `Post`, `Put`, `Patch` or `Delete` against an HTTP(S) URL, or
 `error connecting to`) and GitHub's instruction to try the merge again are
@@ -252,13 +330,16 @@ other error is a refusal. The record and any hold clear when the
 PR's head changes, the PR is no longer an open approved PR (including a merge
 by hand), that PR merges through the lane, or the record is deleted. One alert
 per repo, `~/.fleet/alerts/fleet-automerge-refused-<owner_repo>`, lists only
-held heads and their latest refusal text; it is removed once no hold stands.
+held heads and their latest refusal text (for a workflow hold, the reason
+above); it is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
 `files`, `areas`, `flags`), `merge-pending` (the same fields less
 `merge_sha`, plus the request `uuid`), `audit-complete` (`steps`,
 `nit_closed`), `audit-error` (`step`, `attempt`, `error`), `merge-failed`,
+`workflow-hold` (`head`, `outcome`, `reason`), `workflow-hold-released` (`pr`
+and `merge_sha` of the merge that showed it, `files`),
 `rollback` (`pr`, `revert_pr`, `merge_sha`, `revert_merge_sha`),
 `rollback-scan-incomplete` (`query`, `read`, `recorded`). `areas` is the
 change's top areas by file count (`engine/<module>`, `scripts/fleet`, …, at
@@ -299,7 +380,10 @@ the PR does not close). It reads the complete ledger independently of the
 digest cursor. When the newest current-head lane event, ignoring transient
 failures, is a `merge-failed` refusal, the PR instead returns to the owner's
 ready count with GitHub's text; a later `merge-pending` makes it the lane's
-again. This applies under a red master and a narrower enabled class, while a
+again. A workflow-permission refusal is read apart: while its branch update is
+due the PR stays under auto-merging, and once the ledger holds its `owner`
+outcome it is ready for the owner with that reason in place of GitHub's text.
+This applies under a red master and a narrower enabled class, while a
 lane that is off, stopped or not serving the repo changes nothing. That
 reading names a PR as the lane's only under `all`, since the digest reads no
 paths; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
@@ -340,7 +424,8 @@ has the lane's gates as its only merge guard.
 ## Consumers
 
 `scripts/fleet/fleet-automerge`, `fleet-merge-preview` (the role-allowed
-`--dry-run`), `fleet_merge_class.py`, `fleet-dispatcher`
+`--dry-run`), `fleet_merge_class.py`, `fleet-rebase` (the workflow
+branch update), `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
 `fleet_codex_policy.py` (denials), `docs/agents/FLEET.md` § Who merges,

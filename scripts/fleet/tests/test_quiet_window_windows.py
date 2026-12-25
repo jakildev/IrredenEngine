@@ -2,7 +2,7 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child, launcher-pin and lease-binding cases run on every host; the
+reaped-child, ended-park, launcher-pin and lease-binding cases run on every host; the
 classes gated on native Windows drive real MSYS processes.
 """
 
@@ -437,6 +437,61 @@ class ReapedChildTest(unittest.TestCase):
 
     def test_reaped_child_is_not_subtracted_on_windows(self):
         self.assertEqual(self.sample("Windows"), 2.0)
+
+
+class EndedParkTest(unittest.TestCase):
+    """A park that ends inside a sample hands its CPU to an ancestor; that is not work."""
+
+    PARK = 60
+
+    def sample(self, *, row_left, before_parents, after_parents, after, system="Darwin"):
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            row = Path(temp) / "60.json"
+            if row_left:
+                row.write_text("{}")
+            parks = {self.PARK: row}
+            snapshots = iter([({HOLDER: 1.0}, before_parents), (after, after_parents)])
+            with mock.patch.object(helper.platform, "system", return_value=system), \
+                    mock.patch.object(helper, "tree_snapshot",
+                                      side_effect=lambda *args: next(snapshots)), \
+                    mock.patch.object(helper, "pid_alive", return_value=True), \
+                    mock.patch.object(helper, "cpu_time", return_value=2.0), \
+                    mock.patch.object(helper.time, "sleep"), \
+                    mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
+                cores = helper.sample_cores(HOLDER, {self.PARK}, 1.0, parks=parks)[0]
+            return cores, parks
+
+    def test_a_park_that_ended_by_itself_is_not_work(self):
+        cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
+                                   after_parents={}, after={HOLDER: 3.0})
+        self.assertEqual((cores, parks), (0.0, {}))
+
+    def test_work_beside_a_park_that_ended_still_counts(self):
+        cores, _ = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
+                               after_parents={}, after={HOLDER: 4.5})
+        self.assertEqual(cores, 1.5)
+
+    def test_a_killed_park_takes_nothing_off(self):
+        cores, _ = self.sample(row_left=True, before_parents={self.PARK: HOLDER},
+                               after_parents={}, after={HOLDER: 2.5})
+        self.assertEqual(cores, 1.5)
+
+    def test_the_credit_is_capped_by_what_the_ancestor_gained(self):
+        cores, _ = self.sample(row_left=False, before_parents={self.PARK: 50, 50: HOLDER},
+                               after_parents={}, after={HOLDER: 1.5, 70: 1.0})
+        self.assertEqual(cores, 1.0)
+
+    def test_a_park_whose_caller_still_exits_stays_tracked(self):
+        parents = {self.PARK: HOLDER}
+        cores, parks = self.sample(row_left=False, before_parents=parents,
+                                   after_parents=parents, after={HOLDER: 1.5})
+        self.assertEqual((cores, list(parks)), (0.5, [self.PARK]))
+
+    def test_windows_folds_nothing_so_nothing_is_taken_off(self):
+        cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
+                                   after_parents={}, after={HOLDER: 3.0}, system="Windows")
+        self.assertEqual((cores, parks), (2.0, {}))
 
 
 class LauncherPinTest(unittest.TestCase):

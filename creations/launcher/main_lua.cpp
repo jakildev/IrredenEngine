@@ -44,6 +44,9 @@
 //     fixture without losing its asset association.
 //   * dockspace_roundtrip — splitter resize, persistence, revert and panel
 //     docking reflow every zone while a live voxel preview remains attached.
+//   * layout_close, then layout_reopen in a second process — a dragged splitter
+//     survives a close without a Save, and an unsaved favourite does not. Any
+//     scripted run between the two clears the store they share.
 //   * update_status — the supervisor's skipped, failed, ready and current
 //     status files: the first two name the installed revision and say it is
 //     behind, ready turns Update into Restart, current shows no row.
@@ -122,6 +125,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <fmt/chrono.h>
 #include <fmt/format.h>
 
 namespace IRLauncher {
@@ -143,10 +147,7 @@ int g_updateStatusShot = 0;
 std::unordered_map<std::string, std::string> g_reports;
 
 Session parseSession(const std::string &name) {
-    const auto *found = std::find(std::begin(kSessionNames), std::end(kSessionNames), name);
-    return found == std::end(kSessionNames)
-               ? Session::NONE
-               : static_cast<Session>(found - std::begin(kSessionNames));
+    return static_cast<Session>(std::ranges::find(kSessionNames, name) - std::begin(kSessionNames));
 }
 
 void setEnvVar(const char *name, const char *value) {
@@ -290,19 +291,8 @@ std::string formatTime(double seconds) {
     if (!(seconds > 0.0)) {
         return "?";
     }
-    using namespace std::chrono;
-    const sys_seconds point{std::chrono::seconds{static_cast<long long>(seconds)}};
-    const sys_days day = floor<days>(point);
-    const year_month_day date{day};
-    const hh_mm_ss time{point - day};
-    return fmt::format(
-        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
-        static_cast<int>(date.year()),
-        static_cast<unsigned>(date.month()),
-        static_cast<unsigned>(date.day()),
-        time.hours().count(),
-        time.minutes().count()
-    );
+    const std::chrono::sys_seconds point{std::chrono::seconds{static_cast<long long>(seconds)}};
+    return fmt::format("{:%Y-%m-%d %H:%M} UTC", point);
 }
 
 // The run directory relative to the tool root, or nothing when it lies
@@ -493,6 +483,8 @@ const ReportCheck kDockInitial{"layoutWidths", "200"};
 const ReportCheck kDockDefaultReverted{"layoutWidths", "200|230|200"};
 const ReportCheck kDockSaved{"layoutWidths", "200|230|200|230"};
 const ReportCheck kDockReverted{"layoutWidths", "200|230|200|230|250|230"};
+const ReportCheck kDockDragged{"layoutWidths", "200|230"};
+const ReportCheck kDockReopened{"layoutWidths", "230"};
 const ReportCheck kDockRestored{"layoutRestored", "true"};
 const ReportPair kDockSwapped{"layoutPanelXs", "layoutSwappedXs"};
 const ReportCheck kDockContained{"layoutContained", "true"};
@@ -642,6 +634,17 @@ const ShotAssertions kDockspaceAssertions[] = {
      predicate(&reportMatches, &kAssetSubjectMatches, "viewport_subject_survived")},
 };
 
+const ShotAssertions kLayoutCloseAssertions[] = {
+    {predicate(&reportMatches, &kDockInitial, "initial_catalog_width")},
+    {predicate(&reportMatches, &kFavouriteAdded, "favourite_added")},
+    {predicate(&reportMatches, &kDockDragged, "splitter_dragged")},
+};
+const ShotAssertions kLayoutReopenAssertions[] = {
+    {predicate(&reportMatches, &kDockReopened, "splitter_kept_across_close"),
+     predicate(&reportMatches, &kDockRestored, "layout_restored"),
+     predicate(&reportMatches, &kTreeAll, "unsaved_favourite_not_kept")},
+};
+
 const ShotAssertions kUpdateStatusAssertions[] = {
     {predicate(&reportMatches, &kStatusSkipped, "skipped_names_the_copy_behind"),
      predicate(&reportMatches, &kStatusSkippedReason, "skipped_reason_logged"),
@@ -711,33 +714,23 @@ struct SessionTable {
         , assertions_{assertions} {}
 };
 
-SessionTable sessionTable(Session session) {
-    switch (session) {
-    case Session::CATALOG_TREE:
-        return {kCatalogTreeShots, kCatalogTreeAssertions};
-    case Session::DETAILS_BUILD:
-        return {kDetailsBuildShots, kDetailsBuildAssertions};
-    case Session::DETAILS_PACKAGE:
-        return {kDetailsPackageShots, kDetailsPackageAssertions};
-    case Session::RUN_HAND_OFF:
-        return {kRunHandOffShots, kRunHandOffAssertions};
-    case Session::SETTINGS_ROUNDTRIP:
-        return {kSettingsShots, kSettingsAssertions};
-    case Session::ASSET_PREVIEW:
-        return {kAssetPreviewShots, kAssetPreviewAssertions};
-    case Session::THUMBNAIL_CHAIN:
-        return {kThumbnailShots, kThumbnailAssertions};
-    case Session::DOCKSPACE_ROUNDTRIP:
-        return {kDockspaceShots, kDockspaceAssertions};
-    case Session::UPDATE_STATUS:
-        return {kUpdateStatusShots, kUpdateStatusAssertions};
-    case Session::MULTI_ROOT:
-        return {kMultiRootShots, kMultiRootAssertions};
-    case Session::NONE:
-        break;
-    }
-    return {kMainShots, kMainAssertions};
-}
+// In `Session` order.
+const SessionTable kSessionTables[] = {
+    {kMainShots, kMainAssertions},
+    {kCatalogTreeShots, kCatalogTreeAssertions},
+    {kDetailsBuildShots, kDetailsBuildAssertions},
+    {kDetailsPackageShots, kDetailsPackageAssertions},
+    {kRunHandOffShots, kRunHandOffAssertions},
+    {kSettingsShots, kSettingsAssertions},
+    {kAssetPreviewShots, kAssetPreviewAssertions},
+    {kThumbnailShots, kThumbnailAssertions},
+    {kDockspaceShots, kDockspaceAssertions},
+    {kUpdateStatusShots, kUpdateStatusAssertions},
+    {kMultiRootShots, kMultiRootAssertions},
+    {kLayoutCloseShots, kLayoutCloseAssertions},
+    {kLayoutReopenShots, kLayoutReopenAssertions},
+};
+static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
 IRPrefab::GuiTest::LatchState g_assertLatch;
 SessionScript g_script;
@@ -748,7 +741,7 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         std::filesystem::remove_all(g_multiRootBase / kSecondRoot, error);
     }
     g_script.aim(shotIndex);
-    const SessionTable table = sessionTable(g_session);
+    const SessionTable &table = kSessionTables[static_cast<std::size_t>(g_session)];
     if (g_session == Session::UPDATE_STATUS) {
         g_updateStatusShot = shotIndex;
     }
@@ -1075,6 +1068,17 @@ void registerLuaBindings() {
             }
             return resolved->string();
         };
+        // A failed save never holds the window open. A timed run shares the
+        // interactive store but not the user's canvas, so it saves nothing.
+        IRWindow::setCloseGuard([&script, &args]() {
+            sol::protected_function onClose = script.lua()["IRLauncher"]["onClose"];
+            if (onClose.valid() && args.exitAfterFrames() <= 0 && args.autoProfileFrames() <= 0) {
+                if (const auto result = onClose(); !result.valid()) {
+                    IR_LOG_ERROR("IRLauncher.onClose: {}", result.get<sol::error>().what());
+                }
+            }
+            return true;
+        });
         if (args.getFlag("--supervised") ||
             IRLauncher::g_session == IRLauncher::Session::UPDATE_STATUS) {
             launcher["requestUpdate"] = []() {
@@ -1142,12 +1146,7 @@ void initSystems() {
     );
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>(),
-        }
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
@@ -1181,7 +1180,8 @@ void initSystems() {
     );
 
     if (IRLauncher::g_autoWarmupFrames > 0) {
-        IRLauncher::g_script.load(IRLauncher::sessionTable(IRLauncher::g_session).shots_);
+        const auto session = static_cast<std::size_t>(IRLauncher::g_session);
+        IRLauncher::g_script.load(IRLauncher::kSessionTables[session].shots_);
         const std::span<const IRVideo::GuiTestShot> shots = IRLauncher::g_script.shots();
         IRVideo::GuiTestConfig config{};
         config.warmupFrames_ = IRLauncher::g_autoWarmupFrames;

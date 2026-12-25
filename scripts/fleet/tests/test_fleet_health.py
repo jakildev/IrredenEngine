@@ -29,6 +29,12 @@ fleet_health = importlib.util.module_from_spec(spec)
 fleet_health.__file__ = str(SUBJECT)
 exec(compile(SUBJECT.read_text(), str(SUBJECT), "exec"), fleet_health.__dict__)  # noqa: S102
 fleet_github = fleet_health.fleet_github
+sys.path.insert(0, str(SUBJECT.parent))
+try:
+    from fleet_perf_capture import write_capture_status  # noqa: E402
+except ImportError:
+    def write_capture_status(state_dir, value):
+        (state_dir / "perf-capture-status.json").write_text(json.dumps(value))
 
 
 def _line(ts, source, msg):
@@ -244,6 +250,55 @@ class Env(unittest.TestCase):
 
         self.assertTrue(report["public_text_terms"]["configured"])
         self.assertEqual(report["public_text_terms"]["path"], str(override))
+
+    def test_performance_capture_status_renders_and_warns_for_a_whole_window(self):
+        status = {
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 2,
+            "oldest_label_at": "2026-09-09T03:00:00Z",
+            "reason": "live-dispatches",
+            "reason_value": "3",
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 1,
+        }
+        write_capture_status(self.root / "state", status)
+        rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        capture = report["perf_capture"]
+        self.assertEqual(rc, 1)
+        self.assertEqual(capture["waiting_count"], 2)
+        self.assertEqual(capture["oldest_wait"], "3h")
+        self.assertEqual(capture["age"], "60m")
+        self.assertEqual(capture["last_idle"], "2026-09-09T04:00:00Z")
+        text = fleet_health.render_text(report)
+        self.assertIn("capture     owed=2 oldest=3h", text)
+        self.assertIn("reason=live-dispatches reason-value=3", text)
+        self.assertTrue(any("waited through a whole window" in item
+                            for item in report["warnings"]))
+
+        status["whole_window_count"] = 0
+        write_capture_status(self.root / "state", status)
+        _rc, later = self.run_report_at("2026-09-09T07:00:00Z")
+        self.assertEqual(later["perf_capture"]["oldest_wait"], "4h")
+        self.assertEqual(later["perf_capture"]["age"], "2h")
+        self.assertFalse(any("performance capture lane" in item
+                             for item in later["warnings"]))
+
+    def test_performance_capture_zero_status_clears_warning(self):
+        status_path = self.root / "state" / "perf-capture-status.json"
+        status_path.write_text(json.dumps({
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 0,
+            "oldest_label_at": None,
+            "reason": None,
+            "reason_value": None,
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 0,
+        }))
+        _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        self.assertEqual(report["perf_capture"]["oldest_wait"], "none")
+        self.assertIn("reason=none reason-value=none", fleet_health.render_text(report))
+        self.assertFalse(any("performance capture lane" in item
+                             for item in report["warnings"]))
 
 
 class Dispatches(Env):
@@ -772,7 +827,7 @@ class DaemonsAndWindow(Env):
         m = fleet_health.is_scout_daemon_argv
         for argv in (
             r"C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout",
-            "/usr/bin/python3 /home/x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /home/<account>/scripts/fleet/fleet-state-scout",
             "python3 fleet-state-scout",
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"
@@ -839,6 +894,64 @@ class DaemonsAndWindow(Env):
         self.assertIn("## Merger ladder", res.stdout)
         self.assertIn("merger: 4 of 4 completed dispatches did no work", res.stdout)
         self.assertIn("witness-roster.stuck", res.stdout)
+
+
+class PlanWait(Env):
+    """Clock: the longest-waiting record was stamped exactly 9 h before NOW."""
+
+    NOW = "2026-09-09T15:00:00Z"
+    NINE_HOURS = 9 * 3600
+
+    def setUp(self):
+        super().setUp()
+        def issue(number, since=None, *labels, blocked=False):
+            row = {"number": number, "labels": ["fleet:needs-plan", *labels], "blocked": blocked}
+            return dict(row, plannable_since=since) if since else row
+        (self.root / "state" / "state.json").write_text(json.dumps({"repos": {
+            "engine": {"needs_plan": [
+                issue(70, "2026-09-09T13:00:00Z"),
+                issue(80, "2026-09-09T06:00:00Z", "fleet:planning-mac-pool-3"),
+                issue(90, blocked=True), issue(91, None, "fleet:needs-human")]},
+            "game": {"needs_plan": [issue(7, "2026-09-09T14:00:00Z")]}}}))
+
+    def report(self, bound=None):
+        conf = 'FLEET_RUNTIMES="claude"\n'
+        if bound is not None:
+            conf += f"FLEET_PLAN_WAIT_BOUND_SECONDS={bound}\n"
+        (self.root / "fleet-up.conf").write_text(conf)
+        rc, rep = self.run_report_at(self.NOW)
+        return rc, rep, [w for w in rep["warnings"] if w.startswith("planning wait")]
+
+    def test_count_and_longest_wait_read_only_stamped_records(self):
+        _, rep, _ = self.report()
+        self.assertEqual(rep["plan_wait"], {"count": 3, "bound_s": 7200, "longest": {
+            "issue": "engine#80", "wait_s": self.NINE_HOURS, "claimed": True}})
+        self.assertIn("  plannable issues=3 longest=9h engine#80 (planning claim held) bound=2h\n",
+                      fleet_health.render_text(rep))
+
+    def test_warns_past_the_bound_and_not_at_or_under_it(self):
+        rc, _, warnings = self.report(self.NINE_HOURS - 1)
+        self.assertEqual((rc, len(warnings)), (1, 1))
+        self.assertIn("engine#80 has been plannable for 9h", warnings[0])
+        self.assertIn("3 issue(s) wait for a plan", warnings[0])
+        for bound in (self.NINE_HOURS, self.NINE_HOURS + 1):
+            self.assertEqual(self.report(bound)[2], [])
+
+    def test_zero_bound_reports_without_warning(self):
+        _, rep, warnings = self.report(0)
+        self.assertEqual(warnings, [])
+        self.assertEqual(rep["plan_wait"]["longest"]["issue"], "engine#80")
+        self.assertIn("engine#80 (planning claim held) bound=off", fleet_health.render_text(rep))
+
+    def test_a_non_integer_bound_reads_as_the_default(self):
+        _, rep, warnings = self.report("2h")
+        self.assertEqual((rep["plan_wait"]["bound_s"], len(warnings)), (7200, 1))
+
+    def test_no_state_file_reads_empty(self):
+        (self.root / "state" / "state.json").unlink()
+        _, rep, warnings = self.report()
+        self.assertEqual((rep["plan_wait"]["count"], rep["plan_wait"]["longest"], warnings),
+                         (0, None, []))
 
 
 class RenderWatchHealth(Env):

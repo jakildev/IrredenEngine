@@ -399,6 +399,73 @@ class Eligibility(unittest.TestCase):
         self.assertEqual(classify.call_args.args[1]["number"], 7)
 
 
+class UnreadGate(unittest.TestCase):
+    path = ".github/workflows/a.yml"
+    sha = "c" * 40
+    no_run = (
+        ".github/workflows/a.yml has no completed run on head ccccccccc"
+        " — Update branch to trigger it"
+    )
+
+    def awaiting(self, *runs):
+        reader = FakeReader(list(runs), gates=[self.path])
+        with mock.patch.object(reader, "carry_source", return_value=None):
+            return reader.holds(self.sha)[2]
+
+    def assert_waiting(self, lines, state, created):
+        self.assertEqual(lines, [
+            f"{self.path} is {state} on head ccccccccc (run created {created})"
+            " — nothing to trigger"
+        ])
+
+    def test_queued_gate_is_waiting(self):
+        lines = self.awaiting(
+            run(1, self.path, None, "2026-01-01T05:33:00Z", "queued")
+        )
+        self.assert_waiting(lines, "queued", "2026-01-01T05:33:00Z")
+
+    def test_in_progress_gate_is_waiting(self):
+        lines = self.awaiting(
+            run(1, self.path, None, "2026-01-01T05:33:00Z", "in_progress")
+        )
+        self.assert_waiting(lines, "running", "2026-01-01T05:33:00Z")
+
+    def test_other_unfinished_status_reads_as_queued(self):
+        lines = self.awaiting(
+            run(1, self.path, None, "2026-01-01T05:33:00Z", "pending")
+        )
+        self.assert_waiting(lines, "queued", "2026-01-01T05:33:00Z")
+
+    def test_cancelled_run_with_queued_replacement_names_the_replacement(self):
+        lines = self.awaiting(
+            run(1, self.path, "cancelled", "2026-01-01T05:00:00Z"),
+            run(2, self.path, None, "2026-01-01T05:33:00Z", "queued"),
+        )
+        self.assert_waiting(lines, "queued", "2026-01-01T05:33:00Z")
+
+    def test_newest_unfinished_run_is_named(self):
+        lines = self.awaiting(
+            run(2, self.path, None, "2026-01-01T05:33:00Z", "queued"),
+            run(1, self.path, None, "2026-01-01T05:00:00Z", "in_progress"),
+        )
+        self.assert_waiting(lines, "queued", "2026-01-01T05:33:00Z")
+
+    def test_gate_with_no_run_keeps_the_remedy(self):
+        self.assertEqual(self.awaiting(), [self.no_run])
+
+    def test_cancelled_run_without_replacement_keeps_the_remedy(self):
+        lines = self.awaiting(
+            run(1, self.path, "cancelled", "2026-01-01T05:00:00Z")
+        )
+        self.assertEqual(lines, [self.no_run])
+
+    def test_another_workflows_queued_run_does_not_cover_the_gate(self):
+        lines = self.awaiting(
+            run(1, ".github/workflows/b.yml", None, "2026-01-01T05:33:00Z", "queued")
+        )
+        self.assertEqual(lines, [self.no_run])
+
+
 class StrandedHead(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
