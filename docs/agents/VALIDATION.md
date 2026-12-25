@@ -19,7 +19,7 @@ page; PR evidence records each run. A criterion without one is not done.
 | C++ portability | no gcc-13-only C++ feature (matrix §4a) | `python3 scripts/lint_cpp_portability.py [--against <ref>]` | cpp-portability.yml |
 | Pi conversions | no hand-written pi or degree/radian conversion outside `engine/math/` | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_pi_conversion_check.cmake` | header-checks.yml |
 | Creation size | tracked creation `.cpp` / `.hpp` files stay within 1,000 lines or their shrink-only file and directory budgets (plus `SEAM_HEADROOM` on four directories), and each creation's count of `IRArgs` argument declarations never rises | `python3 scripts/lint_creation_size.py [--against <ref>]` | creation-size.yml on creation changes |
-| Creation manifests | `creation.json` files; roster names in `fleet-run-targets` are CMake targets | `python3 scripts/lint_creation_manifests.py [--build-dir build]` | engine-tests.yml |
+| Creation manifests | `creation.json` files; roster names in `fleet-run-targets` are CMake targets | `python3 scripts/lint_creation_manifests.py [--build-dir build]` | engine-tests.yml and header-checks.yml |
 | Creation pipelines | no raw suite-owned stage or empty tick; shrink-only baseline | `python3 scripts/lint_creation_pipelines.py [--against REF] [--update-baseline]` | creation-pipelines.yml |
 | Demo presentation | tiers, fixture harness descriptions and shrink-only rule debt | `python3 scripts/lint_demo_presentation.py` | demo-presentation.yml |
 | Comment refs | no issue/PR numbers gained in code comments | `python3 scripts/lint_comment_refs.py [--against <ref>]` | comment-refs.yml on every PR, against its first parent |
