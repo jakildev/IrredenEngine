@@ -81,12 +81,22 @@ void SceneBuilder::initAoContactProbeScene() {
         C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
     );
     IREntity::getComponent<C_VoxelSetNew>(corner).carve([](vec3 position) {
-        return position.x < 0.0f && position.y < 0.0f && position.z < 1.0f;
+        return position.z < 1.0f && ((position.x < 0.0f && position.y < 0.0f) ||
+                                     (position.x > 0.0f && position.y > 0.0f));
     });
     IREntity::createEntity(
-        C_LocalTransform{vec3(12.0f, 0.0f, 0.0f)},
-        C_VoxelSetNew{ivec3(5), Color{180, 180, 180, 255}, true}
+        C_LocalTransform{vec3(12.49f, 0.49f, 0.49f)},
+        C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
     );
+    auto detached =
+        IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
+    detached.visible_ = false;
+    IREntity::createEntity(
+        C_LocalTransform{vec3(0.0f)},
+        C_VoxelSetNew{ivec3(4), Color{80, 200, 120, 255}, true, detached.canvasEntity_}
+    );
+    const C_LocalTransform detachedTransform{vec3(-12.0f, 0.0f, 0.0f)};
+    IREntity::createEntity(detachedTransform, C_RotationMode{RotationMode::DETACHED}, detached);
     setupCanvasLighting();
 }
 

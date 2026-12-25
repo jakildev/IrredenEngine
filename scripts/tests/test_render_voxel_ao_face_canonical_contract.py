@@ -10,7 +10,7 @@ GRID_SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_build_light_o
 LIGHTING_SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_lighting_to_trixel.hpp"
 PIPELINE = ROOT / "engine/prefabs/irreden/render/pipeline_suite_registry.hpp"
 GENERATED_METAL = ROOT / "engine/render/src/shaders/generated_metal.json"
-SHAPE_DEBUG = ROOT / "creations/demos/shape_debug/main.cpp"
+SHAPE_DEBUG = ROOT / "creations/demos/shape_debug/scenes/default_scene.cpp"
 SHAPE_DEBUG_CAPTURE = ROOT / "creations/demos/shape_debug/shape_debug_capture.cpp"
 VALIDATION_RENDER = ROOT / "docs/agents/VALIDATION-RENDER.md"
 
