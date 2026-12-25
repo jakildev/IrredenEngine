@@ -23,7 +23,7 @@
 //     `SaveMigration<C_VoxelSetNew>`.
 //
 // `read` reconstructs the set in STAGED mode (`numVoxels_ == 0`,
-// `pendingVoxels_` populated) via the zero-pool `C_VoxelSetNew::StagedInit`
+// `pendingVoxels()` populated) via the zero-pool `C_VoxelSetNew::StagedInit`
 // ctor, so it performs NO pool allocation — safe to call in the loader's
 // mutation-free validate pass (`world_snapshot.cpp` phase 2b dry-runs `read`).
 // The post-load `C_VoxelSetNew::attachToCanvas` seed pass then moves the staged
@@ -89,7 +89,7 @@ template <> struct SaveSerialize<IRComponents::C_VoxelSetNew> {
         // `authoredRecords()` picks the pool-independent source: the staging
         // vector, or — for a GRID-mode set saved mid-rotation, whose pool span
         // REBUILD_GRID_VOXELS has rearranged into dest-cell order with colors
-        // duplicated across covered cells — the authored `rotationSourceVoxels_`
+        // duplicated across covered cells — the authored `rotationSourceVoxels()`
         // snapshot, else the span. Both are dense-box-index ordered, so `read()`
         // (which rebuilds geometry from `boundsMin + index`) restores
         // identically either way. Its size is `recordCount()` by construction.

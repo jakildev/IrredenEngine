@@ -13,10 +13,8 @@ namespace IRPrefab::Voxel {
 namespace detail {
 
 inline std::span<IRComponents::C_Voxel> editableRecords(IRComponents::C_VoxelSetNew &set) {
-    if (!set.pendingVoxels_.empty()) {
-        return set.pendingVoxels_;
-    }
-    return set.voxels_;
+    const std::span<IRComponents::C_Voxel> staged = set.pendingVoxels();
+    return staged.empty() ? set.voxels_ : staged;
 }
 
 inline void placeVoxel(IRComponents::C_Voxel &voxel, IRMath::Color color) {

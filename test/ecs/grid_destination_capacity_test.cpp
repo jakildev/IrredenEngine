@@ -506,7 +506,7 @@ TEST_F(GridDestinationCapacityTest, SpinRebuildEditRestoreAndReuseKeepSourceAndN
 
     // Identity restores the authored records and parks the tail, keeping capacity.
     rebuild(plate, {Axis::Y, 0.0});
-    EXPECT_TRUE(set(plate).rotationSourceVoxels_.empty());
+    EXPECT_TRUE(set(plate).rotationSourceVoxels().empty());
     EXPECT_EQ(set(plate).allocatedVoxels_, capacity);
     EXPECT_TRUE(sameColor(set(plate).voxels_[0].color_, edited));
     for (int i = 1; i < 144; ++i) {
@@ -721,7 +721,7 @@ TEST_F(VoxelPoolCapacityTest, RestageReleasesTheWholeAllocationAndKeepsAuthoredR
     IRPrefab::VoxelPool::restageSet(set(plate));
     EXPECT_EQ(pool(canvas).residentSlotCount(), 0u);
     EXPECT_EQ(set(plate).allocatedVoxels_, 0);
-    EXPECT_EQ(set(plate).pendingVoxels_.size(), 144u);
+    EXPECT_EQ(set(plate).pendingVoxels().size(), 144u);
     EXPECT_EQ(authoredBytes(set(plate)), authored);
     ASSERT_TRUE(set(plate).attachToCanvas(canvas));
     EXPECT_EQ(set(plate).allocatedVoxels_, 144);

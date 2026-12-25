@@ -954,7 +954,7 @@ inline void queueStamped(const StampedRecords &stamped) {
 ) {
     const std::span<IRComponents::C_Voxel> records = poolRecords(pool, voxelSet);
     stampBodyCarrierRecords(records, body, factor);
-    stampBodyCarrierRecords(voxelSet.rotationSourceVoxels_, body, factor);
+    stampBodyCarrierRecords(voxelSet.rotationSourceVoxels(), body, factor);
     if (records.empty()) {
         return {};
     }

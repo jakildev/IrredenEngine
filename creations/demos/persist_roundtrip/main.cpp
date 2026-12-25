@@ -13,7 +13,7 @@
 //      onDestroy returns its pool span (pool back to baseline); the
 //      C_Persistent canvas / camera / C_VoxelPool survive,
 //   4. IRWorld::loadWorld — sets come back in STAGED mode (numVoxels_ == 0,
-//      pendingVoxels_ populated), invisible to the pool pipeline,
+//      pendingVoxels() populated), invisible to the pool pipeline,
 //   5. gameLoop — the SEED_STAGED_VOXELS UPDATE system runs
 //      C_VoxelSetNew::attachToCanvas over every staged set, moving it into a
 //      live pool span; the scene renders lit and --auto-screenshot captures it.
@@ -23,7 +23,7 @@
 //   - post-reset the pool waterline returns to its pre-scene baseline,
 //   - post-load every set is STAGED with recordCount == its saved voxel count,
 //   - post-gameLoop (after the seed system ran) every set is pool-resident
-//     (numVoxels_ > 0, pendingVoxels_ empty) and the waterline is idempotent
+//     (numVoxels_ > 0, pendingVoxels() empty) and the waterline is idempotent
 //     versus the original live scene — no pool growth across the round-trip.
 // The --auto-screenshot frame is the visual "renders lit / non-blank" proof.
 
@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
         }
         const C_VoxelSetNew &set = IREntity::getComponent<C_VoxelSetNew>(id);
         checkTrue(set.numVoxels_ > 0, "seeded set exited staged mode (pool-resident)");
-        checkTrue(set.pendingVoxels_.empty(), "seeded set cleared its staging buffer");
+        checkTrue(set.pendingVoxels().empty(), "seeded set cleared its staging buffer");
         checkTrue(set.recordCount() == kSetVoxelCount, "seeded set recordCount == saved count");
     }
     checkTrue(

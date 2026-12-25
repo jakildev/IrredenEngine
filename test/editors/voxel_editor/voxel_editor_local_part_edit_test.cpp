@@ -97,8 +97,10 @@ TEST_F(VoxelEditorLocalPartEdit, AuthoredEditsDoNotOverwriteRotatedSourceWithRas
     set.size_ = IRMath::ivec3(2);
     set.numVoxels_ = 8;
     set.voxels_ = raster;
-    set.rotationSourceVoxels_.assign(8, IRComponents::C_Voxel{IRMath::Color{0, 0, 0, 0}});
-    set.rotationSourceVoxels_[1].color_ = IRMath::Color{17, 0, 0, 255};
+    set.captureRotationSource(
+        std::vector<IRComponents::C_Voxel>(8, IRComponents::C_Voxel{IRMath::Color{0, 0, 0, 0}})
+    );
+    set.rotationSourceVoxels()[1].color_ = IRMath::Color{17, 0, 0, 255};
     set.mutableAuthoredRecords()[1].color_ = IRMath::Color{31, 0, 0, 255};
     set.resyncAfterAuthoredEdits();
     EXPECT_EQ(set.authoredRecords()[1].color_.red_, 31);

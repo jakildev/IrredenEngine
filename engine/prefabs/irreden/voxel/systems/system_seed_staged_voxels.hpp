@@ -4,7 +4,7 @@
 // SEED_STAGED_VOXELS (UPDATE pipeline) — the canvas-attach / post-load
 // seed pass. After IRWorld::loadWorld restores the ECS
 // graph, every C_VoxelSetNew deserialized by SaveSerialize<C_VoxelSetNew>
-// arrives in STAGED mode (numVoxels_ == 0, pendingVoxels_ holds the canonical
+// arrives in STAGED mode (numVoxels_ == 0, pendingVoxels() holds the canonical
 // voxel data, empty pool spans) — invisible to the pool pipeline, which gates
 // on numVoxels_ > 0. This system moves each staged set into a live pool span
 // via C_VoxelSetNew::attachToCanvas so it renders; everything downstream
@@ -12,7 +12,7 @@
 // pool on the next render tick with no explicit work.
 //
 // No dirty flag: attachToCanvas is a no-op once a set is pool-resident, so the
-// "is this set staged" gate is the set's own honest state (pendingVoxels_
+// "is this set staged" gate is the set's own honest state (pendingVoxels()
 // non-empty), never a bool the caller must set/clear (see cpp-ecs.md "No dirty
 // flags"). The system iterates C_VoxelSetNew every tick and seeds only the
 // still-staged ones; a fully-seeded scene leaves it a cheap O(sets) walk of
@@ -74,7 +74,7 @@ template <> struct System<SEED_STAGED_VOXELS> {
             if (voxelSets[i].attachToCanvas()) {
                 seeded_.push_back(entities[i]);
             } else if (
-                settling && voxelSets[i].numVoxels_ == 0 && !voxelSets[i].pendingVoxels_.empty()
+                settling && voxelSets[i].numVoxels_ == 0 && !voxelSets[i].pendingVoxels().empty()
             ) {
                 IRPrefab::Static::noteHeld(entities[i]);
             }

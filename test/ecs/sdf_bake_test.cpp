@@ -211,13 +211,13 @@ TEST_F(SdfBakePool, HeadlessAssetAttachesWithAnchorsMasksAndAllSixFaceBits) {
             const auto &staged = IREntity::getComponent<C_VoxelSetNew>(object);
             EXPECT_EQ(staged.numVoxels_, 0);
             EXPECT_EQ(staged.recordCount(), 125u);
-            EXPECT_EQ(staged.pendingVoxels_.size(), 125u);
+            EXPECT_EQ(staged.pendingVoxels().size(), 125u);
             EXPECT_EQ(staged.canvasEntity_, IREntity::kNullEntity);
         }
         const auto canvas = IREntity::createEntity(C_VoxelPool{ivec3(8)});
         auto &set = IREntity::getComponent<C_VoxelSetNew>(object);
         ASSERT_TRUE(set.attachToCanvas(canvas));
-        EXPECT_TRUE(set.pendingVoxels_.empty());
+        EXPECT_TRUE(set.pendingVoxels().empty());
         ASSERT_EQ(set.numVoxels_, 125);
         const auto &pool = IREntity::getComponent<C_VoxelPool>(canvas);
         for (int z = 0; z < 5; ++z)

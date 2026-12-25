@@ -814,7 +814,7 @@ set of every static entity.
 The one new field is `bool ownerStatic_`. It sits beside `visible_`,
 `ghostHeld_` and `lodCulled_`, in the padding byte before `lodMin_`, whose
 `IRRender::LodLevel` is a `std::uint32_t` enum. So `sizeof(C_VoxelSetNew)`
-stays 200, which the header's `static_assert` checks. Only the main-thread
+stays 144, which the header's `static_assert` checks. Only the main-thread
 drain writes the bit: it sets it at adoption, and clears it when it drops a
 note because the entity is no longer static. The error can only go one way:
 
@@ -1327,7 +1327,7 @@ Per settled single-voxel resident with the million control's component set.
 
 | | Before | After | Source |
 |---|---:|---:|---|
-| `C_VoxelSetNew` | 200 | 200 | Measured `sizeof`, this tree (192 in the 2026-10-04 registration log the ticket cites) |
+| `C_VoxelSetNew` | 144 | 144 | Measured `sizeof`; `static_assert` in the header. Staging and rotation data sit in a separate heap block, which a resident at identity does not own. |
 | `C_Modifiers` | 72 | 72 | Measured `sizeof` |
 | `C_LocalTransform` | 44 | 44 | Measured `sizeof` |
 | `C_WorldTransform` | 40 | 40 | Measured `sizeof` |
@@ -1336,8 +1336,8 @@ Per settled single-voxel resident with the million control's component set.
 | Entity id column | 8 | 8 | Measured `sizeof` |
 | Entity index entry | about 54 | about 54 | Estimated: the ticket's 490-byte total less its itemised sizes; not re-measured |
 | `C_Static`, `C_Settled` columns | 0 | 9 | Read from source: a column is a `std::vector` of the component; `C_Static` holds the 8-byte `settleStamp_`, and the empty `C_Settled` occupies one byte |
-| `C_VoxelSetNew::ownerEntityId_`, `ownerStatic_` | (in the 200) | (in the 200) | Read from source: an existing field, now written for every set of a static entity, and one bool in an existing padding byte; the header's `static_assert` holds the size |
-| **Resident in memory** | **about 498** | **about 507** | Sum |
+| `C_VoxelSetNew::ownerEntityId_`, `ownerStatic_` | (in the 144) | (in the 144) | Read from source: an existing field, now written for every set of a static entity, and one bool in an existing padding byte; the header's `static_assert` holds the size |
+| **Resident in memory** | **about 442** | **about 451** | Sum |
 | **Read by the GPU** | 36 | 36 | Read from source: position 16, record 12, id 8 |
 | **Streamed per fixed update** | about 760 | 0 | Before: the ticket's derived estimate for the four systems. After: no deriving system or pose writer matches the row. |
 | **Position bytes uploaded per rendered frame** | 16 | 0 | Read from source: one `VoxelGpuPosition` per voxel, re-queued by every `UPDATE_VOXEL_SET_CHILDREN` dispatch today |

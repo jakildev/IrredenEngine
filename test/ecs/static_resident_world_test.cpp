@@ -629,7 +629,7 @@ TEST(StaticWorld, AHiddenSetStillHoldingARotatedRasterIsHeldUntilItIsShown) {
         IREntity::getComponent<C_LocalTransform>(entity).rotation_ = quarterTurn;
     }
     h.frames(2);
-    ASSERT_FALSE(h.set(pair.entity_).rotationSourceVoxels_.empty());
+    ASSERT_FALSE(h.set(pair.entity_).rotationSourceVoxels().empty());
 
     const LodLevel shownTier = IREntity::singleton<C_ActiveLodLevel>().current_;
     IREntity::singleton<C_ActiveLodLevel>().current_ = LodLevel::LOD_0;
@@ -638,7 +638,7 @@ TEST(StaticWorld, AHiddenSetStillHoldingARotatedRasterIsHeldUntilItIsShown) {
     }
     h.frame();
     ASSERT_TRUE(h.set(pair.entity_).lodCulled_);
-    ASSERT_FALSE(h.set(pair.entity_).rotationSourceVoxels_.empty())
+    ASSERT_FALSE(h.set(pair.entity_).rotationSourceVoxels().empty())
         << "the culled set was not rasterized back to identity";
 
     ASSERT_EQ(Static::freeze(pair.entity_), Static::FreezeResult::FROZEN);
@@ -649,7 +649,7 @@ TEST(StaticWorld, AHiddenSetStillHoldingARotatedRasterIsHeldUntilItIsShown) {
     IREntity::singleton<C_ActiveLodLevel>().current_ = shownTier;
     h.frames(3);
     EXPECT_TRUE(Static::isSettled(pair.entity_));
-    EXPECT_TRUE(h.set(pair.entity_).rotationSourceVoxels_.empty());
+    EXPECT_TRUE(h.set(pair.entity_).rotationSourceVoxels().empty());
     h.expectTwin(pair, "shown again at identity");
 }
 
