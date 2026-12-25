@@ -1,6 +1,7 @@
 add_library(IrredenEngineScripting STATIC
     src/lua_api_dump.cpp
     src/lua_script.cpp
+    src/lua_spatial_bindings.cpp
     src/path_grants.cpp
     src/prefab_api.cpp
     src/prefab_component_factory.cpp

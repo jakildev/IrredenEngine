@@ -11,14 +11,17 @@
 
 namespace IRScript::detail {
 
-inline sol::error entityArgumentError(const char *function, const char *param, const char *reason) {
-    return sol::error{std::string{"IREntity."} + function + ": " + param + reason};
+inline sol::error entityArgumentError(
+    const char *function, const char *param, const char *reason, const char *api = "IREntity"
+) {
+    return sol::error{std::string{api} + "." + function + ": " + param + reason};
 }
 
 // The id an entity argument names: an integer id or a `LuaEntity`, flag bits
 // stripped. Raises on any other value; says nothing about liveness.
-inline IREntity::EntityId
-requireEntityId(const sol::object &value, const char *function, const char *param) {
+inline IREntity::EntityId requireEntityId(
+    const sol::object &value, const char *function, const char *param, const char *api = "IREntity"
+) {
     IREntity::EntityId entity = IREntity::kNullEntity;
     if (value.is<IRScript::LuaEntity>()) {
         entity = value.as<IRScript::LuaEntity>().entity;
@@ -26,14 +29,14 @@ requireEntityId(const sol::object &value, const char *function, const char *para
         constexpr double kLargestExactLuaInteger = 9007199254740991.0;
         const double number = value.as<double>();
         if (!(number >= 0.0 && number <= kLargestExactLuaInteger)) {
-            throw entityArgumentError(function, param, " must be an integer entity id");
+            throw entityArgumentError(function, param, " must be an integer entity id", api);
         }
         entity = static_cast<IREntity::EntityId>(number);
         if (static_cast<double>(entity) != number) {
-            throw entityArgumentError(function, param, " must be an integer entity id");
+            throw entityArgumentError(function, param, " must be an integer entity id", api);
         }
     } else {
-        throw entityArgumentError(function, param, " must be an entity id or LuaEntity");
+        throw entityArgumentError(function, param, " must be an entity id or LuaEntity", api);
     }
     return entity & IREntity::IR_ENTITY_ID_BITS;
 }

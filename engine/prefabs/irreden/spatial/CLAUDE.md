@@ -46,8 +46,10 @@ of the batched-foreign-entity rule in
 | `components/component_spatial_index.hpp` | `C_SpatialIndex` (singleton owning the grid) + `C_SpatialQueryable` (opt-in tag). |
 | `systems/system_build_spatial_index.hpp` | `BUILD_SPATIAL_INDEX` — rebuilds the singleton each frame. |
 | `spatial_query.hpp` | `IRPrefab::Spatial::queryRadius` / `queryAabb` free functions over the singleton (C++ surface). |
+| `lua_query_scratch.hpp` | Per-thread bounded hit storage shared by Lua EVAL calls and generated systems. |
 
-The Lua surface (`IRSpatial.queryRadius`) lives with the other Lua bindings
+The Lua surface (`IRSpatial.queryRadius`, allocation-free `gather` / `hit*`,
+and `setQueryable`) lives with the other Lua bindings
 in `engine/script/include/irreden/script/lua_spatial_bindings.hpp`, wired
 into `bindLuaDrivenEcs()`.
 

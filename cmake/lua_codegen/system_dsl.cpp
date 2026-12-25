@@ -63,6 +63,28 @@ const std::vector<Intrinsic> kIntrinsicRegistry = {
     // column would iterate a one-row archetype to fetch one value.
     {"IRRender", "getActiveLodTier", "IRRender::getActiveLodTier", 0, false,
      "irreden/render/lod_utils.hpp", true},
+    // --- IRNav.* and IRSpatial.* ------------------------------------
+    {"IRNav", "flowX", "IRScript::detail::navFlowX", 3, false,
+     "irreden/script/lua_nav_bindings.hpp", false,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
+    {"IRNav", "flowY", "IRScript::detail::navFlowY", 3, false,
+     "irreden/script/lua_nav_bindings.hpp", false,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
+    {"IRNav", "distance", "IRScript::detail::navDistance", 3, false,
+     "irreden/script/lua_nav_bindings.hpp", false,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
+    {"IRSpatial", "gather", "IRScript::detail::spatialGather", 5, false,
+     "irreden/script/lua_spatial_bindings.hpp", true,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
+    {"IRSpatial", "hitX", "IRScript::detail::spatialHitX", 1, false,
+     "irreden/script/lua_spatial_bindings.hpp", false,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
+    {"IRSpatial", "hitY", "IRScript::detail::spatialHitY", 1, false,
+     "irreden/script/lua_spatial_bindings.hpp", false,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
+    {"IRSpatial", "hitZ", "IRScript::detail::spatialHitZ", 1, false,
+     "irreden/script/lua_spatial_bindings.hpp", false,
+     "IRScript::detail::refreshSpatialQueryCaches()"},
 };
 
 const std::vector<ComponentSchema> kEngineComponentRegistry = {
@@ -1336,6 +1358,8 @@ struct Emitter {
     // Merged into outRequiredIncludes by emitSystem.
     std::set<std::string> requiredIncludes_;
 
+    std::set<std::string> beginTickExpressions_;
+
     // True once the body names the row's entity, which selects the
     // entity-id tick form.
     bool usesEntity_ = false;
@@ -1846,6 +1870,9 @@ struct Emitter {
                 if (intr.requiredInclude_) {
                     requiredIncludes_.insert(intr.requiredInclude_);
                 }
+                if (intr.beginTickExpression_) {
+                    beginTickExpressions_.insert(intr.beginTickExpression_);
+                }
                 emitIntrinsicCall(e, intr);
                 // Value-returning intrinsics are float unless flagged int32
                 // (C++ template deduction handles the math.* int overloads
@@ -2251,6 +2278,9 @@ struct Emitter {
                 if (intr.requiredInclude_) {
                     requiredIncludes_.insert(intr.requiredInclude_);
                 }
+                if (intr.beginTickExpression_) {
+                    beginTickExpressions_.insert(intr.beginTickExpression_);
+                }
                 writeIndent();
                 emitIntrinsicCall(e, intr);
                 out_ << ";\n";
@@ -2531,7 +2561,17 @@ void emitSystem(
         case Concurrency::MAIN_THREAD:  concCpp = "IRSystem::Concurrency::MAIN_THREAD"; break;
     }
     out += "        ,\n";
-    out += "        /* functionBeginTick */ nullptr,\n";
+    if (emitter.beginTickExpressions_.empty()) {
+        out += "        /* functionBeginTick */ nullptr,\n";
+    } else {
+        out += "        /* functionBeginTick */ []() {\n";
+        for (const std::string &expression : emitter.beginTickExpressions_) {
+            out += "            ";
+            out += expression;
+            out += ";\n";
+        }
+        out += "        },\n";
+    }
     out += "        /* functionEndTick */ nullptr,\n";
     out += "        /* extraParams */ {},\n";
     out += "        /* functionRelationTick */ nullptr,\n";

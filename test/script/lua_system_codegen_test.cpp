@@ -26,6 +26,9 @@
 #include <irreden/job/job_manager.hpp>
 #include <irreden/script/lua_codegen_array.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/spatial/components/component_nav_fields.hpp>
+#include <irreden/spatial/components/component_spatial_index.hpp>
+#include <irreden/spatial/nav_flow_field.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/update/components/component_velocity_3d_lua.hpp>
 #include <irreden/utility/file_utils.hpp>
@@ -257,6 +260,52 @@ TEST_F(LuaSystemCodegenTest, RegistryReturnsAllCodegenSystemIds) {
     EXPECT_NE(ids.CodegenEngineWorldRead, ids.CodegenEngineVelocityStep);
     EXPECT_NE(ids.CodegenEngineVelocityStep, ids.CodegenEngineVelocityExcluded);
     EXPECT_NE(ids.CodegenEngineVelocityExcluded, ids.CodegenEngineParallelTransformStep);
+    EXPECT_NE(ids.CodegenEngineParallelTransformStep, ids.CodegenNavGather);
+}
+
+TEST_F(LuaSystemCodegenTest, NavAndGatherBodyMatchesUnderEval) {
+    using IRComponents::C_CodegenSysNavMover;
+
+    auto &fields = IREntity::singleton<IRComponents::C_NavFields>();
+    const std::int32_t fieldId = IRPrefab::Nav::createField(fields, {{0, 0}, {8, 4}, 1.0f});
+    ASSERT_EQ(fieldId, 0);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            ASSERT_TRUE(IRPrefab::Nav::setCost(fields, fieldId, {x, y}, 1));
+        }
+    }
+    ASSERT_TRUE(IRPrefab::Nav::setGoal(fields, fieldId, {7, 1}));
+    ASSERT_TRUE(IRPrefab::Nav::rebuild(fields, fieldId));
+
+    auto &index = IREntity::singleton<IRComponents::C_SpatialIndex>();
+    for (int i = 0; i < 5; ++i) {
+        index.grid_.insert(static_cast<IREntity::EntityId>(100 + i), {1.0f + i, 1.5f, 0.0f});
+    }
+
+    C_CodegenSysNavMover initial;
+    initial.x_ = 1.5f;
+    initial.y_ = 1.5f;
+    const auto entity = IREntity::createEntity(initial);
+
+    m_system_manager.executeSystem(IRScript::CodegenRegistry::createSystem_CodegenNavGather());
+    const C_CodegenSysNavMover codegen = IREntity::getComponent<C_CodegenSysNavMover>(entity);
+    EXPECT_EQ(codegen.count_, 5);
+    EXPECT_FLOAT_EQ(codegen.x_, 2.5f);
+    EXPECT_FLOAT_EQ(codegen.y_, 1.5f);
+
+    IREntity::setComponent(entity, initial);
+    m_lua.setEcsDefaultMode(IRScript::EcsMode::EVAL);
+    m_lua.scriptFile(IR_LUA_SYSTEM_CODEGEN_FIXTURE);
+    const lua_Integer evalId =
+        m_lua.lua()["CodegenNavGatherEvalId"].get<sol::optional<lua_Integer>>().value_or(0);
+    ASSERT_NE(evalId, 0);
+    m_system_manager.executeSystem(static_cast<IRSystem::SystemId>(evalId));
+
+    const auto &eval = IREntity::getComponent<C_CodegenSysNavMover>(entity);
+    EXPECT_EQ(eval.count_, codegen.count_);
+    EXPECT_FLOAT_EQ(eval.x_, codegen.x_);
+    EXPECT_FLOAT_EQ(eval.y_, codegen.y_);
+    EXPECT_FLOAT_EQ(eval.z_, codegen.z_);
 }
 
 // ---- `reads` lowers to a const pack entry --------------------------------
