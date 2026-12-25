@@ -30,12 +30,6 @@ page; PR evidence records each run. A criterion without one is not done.
 | Plan lint | `## Plan` structure + static acceptance checks | `fleet-plan-lint <issue> [--repo game]` | planner-time |
 | Tick singletons | no prefab system `tick`/`endTick` gains a singleton-accessor call | `python3 scripts/fleet/lint_tick_singletons.py`; suite `--only tick_singletons` | header-checks.yml on PRs |
 | Ratchet baselines | ordinary PRs do not edit debt; stale entries pass; regressions fail; the master-side step alone lowers registered files | `python3 scripts/check_ratchet_baseline_edits.py --base <ref>`; each ratchet flat | `baseline-edits` status plus ratchet-tree.yml |
-| All-checks status | one `all-checks` commit status per PR head: `failure` if any other check failed, `pending` while one runs or an always-run workflow has not reported, else `success`; path-filtered workflows that never started do not count; advisory, not required | `python3 scripts/fleet/fleet_checks_aggregate.py --repo <owner/name> --sha <head>` (posts the status; needs `gh` auth) | all-checks.yml on every workflow completion; fleet-tests.yml tests the helper |
-| PR-body acceptance lint | each closing issue's criteria have evidence rows before publication | `fleet-pr-body-lint <issue> --body-file .pr-body.md [--repo game]` | fleet-tests.yml |
-| PR closes lint | every issue the merge would close (title, every commit message raw, body code-stripped) is declared on a body link line | `fleet-pr-closes-lint --base <branch> --title <t> --body-file .pr-body.md [--repo game]`, or `--pr <N>`; 0 clean, 1 undeclared, 2 unreadable / zero commits | required pr-closes-lint.yml (`closes-lint`) on every push and title/body edit; red is a needs-fix per REVIEWER-PROTOCOL.md |
-| Open-PR overlap | trial merges classify ancestry, inherited base conflicts, unsequenced overlap, stale stack bases and issue-blocked competitors | `fleet-pr-overlap --base <branch> [--repo game]` — quote its rows and `VERDICT:` line; 0 clean, 1 overlap or sequenced, 3 block, 2 ungraded | fleet-tests.yml |
-| Role/skill contract | every role or skill wrapper answers its shared flow's delta keys, with non-empty role and skill lanes | `fleet-validate-roles --strict --repo-root <engine-root>` | fleet-tests.yml |
-| Label state machine | a label transition is a declared edge | `fleet-transition <edge> <N>` | fleet-tests.yml |
 | macOS Dock smoke | unattended launches never become Dock apps | `python3 scripts/macos_dock_smoke.py`; needs a macOS GUI session | host-only |
 | Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
 | Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | rules-sweep.yml |
@@ -52,6 +46,7 @@ when the change touches its area or a citation names a validator on its line.
 | [VALIDATION-EDITOR-GUI.md](VALIDATION-EDITOR-GUI.md) | the voxel editor, GUI widgets or input routing, or the trixel or native fonts | Editor screen alignment; Camera gesture ownership; Editor Box/Line; Editor shadow return; GUI behaviour; Complete editor session matrix; GUI trixel font art (large and small sets); Native font strikes (Irreden Mono); GUI scale-1 text legibility |
 | [VALIDATION-PACKAGING.md](VALIDATION-PACKAGING.md) | a `<target>Package` archive or its runtime closure | Package clean-box smoke; Windows package closure; macOS package closure; Linux package closure |
 | [VALIDATION-PERF.md](VALIDATION-PERF.md) | the perf gate, its baselines or a capture script, or a per-frame hot path | Perf gate; Interleaved stage capture; Perf gate (Windows ship host); Perf load gate; Collider scaling |
+| [VALIDATION-FLEET.md](VALIDATION-FLEET.md) | Fleet task dispatch, PR publication, checks, claims, labels, or workflow tooling | All-checks status; PR-body acceptance lint; PR closes lint; Open-PR overlap; Role/skill contract; Label state machine |
 
 When citing a validator:
 
