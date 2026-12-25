@@ -3,7 +3,9 @@
 import importlib.util
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -18,6 +20,12 @@ set -u
 name="test_probe.py"
 if [[ -f suite-name ]]; then name=$(cat suite-name); fi
 if [[ -f slow ]]; then sleep 5; fi
+if [[ "$name" == "test_fleet_test_subjects.py" && -f subject-under-test \
+      && ! -f subject-registered ]]; then
+    printf '%s\n' "RUN   $name" "FAIL  $name (exit 1)" \
+        "run_all.sh: 1 suite(s) — 0 passed, 1 failed, 0 skipped"
+    exit 1
+fi
 if [[ -f probe-fail ]]; then
     printf '%s\n' "RUN   $name" "FAIL  $name (exit 1)" \
         "run_all.sh: 1 suite(s) — 0 passed, 1 failed, 0 skipped"
@@ -53,12 +61,22 @@ class MasterReadingCase(unittest.TestCase):
         run("git", "push", "origin", "HEAD:master", cwd=self.seed)
         run("git", "worktree", "add", str(self.pane), "HEAD", cwd=self.seed)
 
-    def commit(self, message, *, failing=False, slow=False, name="test_probe.py"):
+    def commit(
+        self,
+        message,
+        *,
+        failing=False,
+        slow=False,
+        name="test_probe.py",
+        subject=False,
+    ):
         tests = self.seed / "scripts" / "fleet" / "tests"
         tests.mkdir(parents=True, exist_ok=True)
         (tests / "run_all.sh").write_text(RUNNER, encoding="utf-8")
         (tests / "tier_fast.txt").write_text(f"{name}\n", encoding="utf-8")
         (self.seed / "suite-name").write_text(name, encoding="utf-8")
+        if subject:
+            (self.seed / "subject-under-test").write_text("tracked\n", encoding="utf-8")
         for marker, active in (("probe-fail", failing), ("slow", slow)):
             path = self.seed / marker
             if active:
@@ -127,20 +145,123 @@ class MasterReadingCase(unittest.TestCase):
         healthy = self.commit("healthy")
         self.assertEqual(self.take(healthy)["verdict"], "green")
 
+    def test_every_phase_receives_one_absolute_deadline(self):
+        now = [10.0]
+        deadlines = []
+
+        def clock():
+            return now[0]
+
+        def runner(args, cwd, deadline, _env, _clock):
+            deadlines.append(deadline)
+            now[0] += 1
+            if args[:2] == ["git", "clone"]:
+                clone = Path(args[-1])
+                tests = clone / "scripts" / "fleet" / "tests"
+                tests.mkdir(parents=True)
+                (tests / "tier_fast.txt").write_text("test_probe.py\n")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(args, 0, "tree\n", "")
+            if "--tier" in args:
+                output = "FAIL  test_probe.py (exit 1)\n"
+                return subprocess.CompletedProcess(args, 1, output, "")
+            if "--only" in args:
+                output = "FAIL  test_probe.py (exit 1)\n"
+                return subprocess.CompletedProcess(args, 1, output, "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        result = reading.take_reading(
+            reading.ENGINE_REPO,
+            "a" * 40,
+            "fixture.invalid/repo.git",
+            self.fleet,
+            deadline_seconds=100,
+            runner=runner,
+            clock=clock,
+            env={},
+        )
+        self.assertEqual(result["verdict"], "red")
+        self.assertGreaterEqual(len(deadlines), 7)
+        self.assertEqual(set(deadlines), {105.0})
+
+    def test_timeout_kills_descendants_outside_the_parent_process_group(self):
+        if os.name == "nt":
+            self.skipTest("POSIX process-group regression")
+        pid_file = self.root / "child.pid"
+        script = (
+            "import pathlib, subprocess, sys, time; "
+            "child=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
+            "start_new_session=True); "
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid)); "
+            "time.sleep(60)"
+        )
+        started = time.monotonic()
+        result = reading._run_process(
+            [sys.executable, "-c", script],
+            self.root,
+            time.monotonic() + 0.5,
+            dict(os.environ),
+        )
+        self.assertEqual(result.returncode, 124)
+        self.assertLess(time.monotonic() - started, 6)
+        child_pid = int(pid_file.read_text())
+        status = subprocess.run(
+            ["ps", "-p", str(child_pid), "-o", "stat="],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        self.assertTrue(not status or status.startswith("Z"), status)
+
+    def test_non_utf8_process_output_is_replaced(self):
+        result = reading._run_process(
+            [sys.executable, "-c", "import os; os.write(1, b'bad\\xff\\n')"],
+            self.root,
+            time.monotonic() + 5,
+            dict(os.environ),
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("\ufffd", result.stdout)
+
     def test_tree_without_fast_manifest_is_not_applicable(self):
         commit = run("git", "rev-parse", "HEAD", cwd=self.seed)
         result = self.take(commit)
         self.assertEqual(result["verdict"], "not-applicable")
 
     def test_incident_replay_names_the_suite_that_only_the_combined_tree_breaks(self):
-        merge_a = self.commit("merge A")
+        merge_a = self.commit("merge A", subject=True)
         self.assertEqual(self.take(merge_a)["verdict"], "green")
         merge_b = self.commit(
-            "merge B", failing=True, name="test_fleet_test_subjects.py"
+            "merge B", name="test_fleet_test_subjects.py"
         )
         result = self.take(merge_b)
         self.assertEqual(result["verdict"], "red")
         self.assertEqual(result["failed_suites"], ["test_fleet_test_subjects.py"])
+
+    def test_tree_reuse_does_not_carry_incident_delivery_to_another_commit(self):
+        original = self.commit("red", failing=True)
+        self.assertEqual(self.take(original)["verdict"], "red")
+        reading.mark_delivered(self.fleet, reading.ENGINE_REPO, original, 77)
+        run("git", "commit", "--allow-empty", "-m", "same tree", cwd=self.seed)
+        reused_commit = run("git", "rev-parse", "HEAD", cwd=self.seed)
+        run("git", "push", "origin", "HEAD:master", cwd=self.seed)
+        reused = self.take(reused_commit)
+        self.assertEqual(reused["verdict"], "red")
+        self.assertIsNone(reused["delivered_issue"])
+
+    def test_stale_index_lock_is_removed_before_reset(self):
+        first = self.commit("first")
+        self.assertEqual(self.take(first)["verdict"], "green")
+        clone, _records, _commits = reading.reading_paths(
+            self.fleet, reading.ENGINE_REPO
+        )
+        (clone / ".git" / "index.lock").write_text("stale\n", encoding="utf-8")
+        run("git", "commit", "--allow-empty", "-m", "second", cwd=self.seed)
+        second = run("git", "rev-parse", "HEAD", cwd=self.seed)
+        run("git", "push", "origin", "HEAD:master", cwd=self.seed)
+        self.assertEqual(self.take(second)["verdict"], "green")
+        self.assertFalse((clone / ".git" / "index.lock").exists())
 
     def test_unread_escalates_on_three_and_a_reading_clears_state(self):
         state = self.root / "state"

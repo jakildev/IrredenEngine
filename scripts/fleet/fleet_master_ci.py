@@ -6,11 +6,15 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 import fleet_github
 import fleet_public_text
@@ -38,11 +42,12 @@ class MasterCiError(RuntimeError):
 
 
 class TrackerUpdate:
-    __slots__ = ("issue", "applied")
+    __slots__ = ("issue", "applied", "stale")
 
-    def __init__(self, issue: int | None, applied: bool):
+    def __init__(self, issue: int | None, applied: bool, stale: bool = False):
         self.issue = issue
         self.applied = applied
+        self.stale = stale
 
 
 def _state_dir() -> Path:
@@ -50,57 +55,55 @@ def _state_dir() -> Path:
     return Path(os.environ.get("FLEET_STATE_DIR") or home / ".fleet" / "state")
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+def _try_advisory_lock(handle) -> bool:
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        if os.name == "nt":
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         return False
-    except (OSError, PermissionError):
-        return True
     return True
+
+
+def _unlock_advisory(handle) -> None:
+    if os.name == "nt":
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class _TrackerLock:
     def __init__(self, workflow: str, state_dir: Path, wait_seconds: float):
         key = re.sub(r"[^A-Za-z0-9_.-]", "_", workflow)
-        self.path = Path(state_dir) / "master-ci-locks" / f"{key}.lock.d"
+        self.path = Path(state_dir) / "master-ci-locks" / f"{key}.lock"
         self.wait_seconds = wait_seconds
-        self.held = False
+        self.handle = None
 
     def __enter__(self):
         deadline = time.monotonic() + self.wait_seconds
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = self.path.open("a+b", buffering=0)
+        if self.path.stat().st_size == 0:
+            self.handle.write(b"\0")
         while True:
-            try:
-                self.path.mkdir()
-                (self.path / "owner.json").write_text(
-                    json.dumps({"pid": os.getpid(), "created_at": time.time()}) + "\n",
-                    encoding="utf-8",
-                )
-                self.held = True
+            if _try_advisory_lock(self.handle):
                 return self
-            except FileExistsError:
-                try:
-                    owner = json.loads(
-                        (self.path / "owner.json").read_text(encoding="utf-8")
-                    )
-                    pid = int(owner.get("pid") or 0)
-                except (OSError, ValueError, TypeError):
-                    pid = os.getpid()
-                if not _pid_alive(pid):
-                    shutil.rmtree(self.path, ignore_errors=True)
-                    continue
-                if time.monotonic() >= deadline:
-                    raise MasterCiError(
-                        f"master-ci tracker lock for {self.path.stem} is held by pid {pid}"
-                    )
-                time.sleep(0.05)
+            if time.monotonic() >= deadline:
+                self.handle.close()
+                self.handle = None
+                raise MasterCiError(
+                    f"master-ci tracker lock for {self.path.stem} is held"
+                )
+            time.sleep(0.05)
 
     def __exit__(self, *_args):
-        if self.held:
-            shutil.rmtree(self.path, ignore_errors=True)
+        if self.handle is not None:
+            _unlock_advisory(self.handle)
+            self.handle.close()
+            self.handle = None
 
 
 def alert_path(alerts_dir: Path, workflow: str) -> Path:
@@ -494,6 +497,10 @@ def _compare_status(base: str, head: str) -> str:
     return status
 
 
+def _suite_name(value: str) -> str:
+    return value.rsplit("@", 1)[0]
+
+
 def _upsert_tracker_unlocked(
     workflow: str,
     run: dict,
@@ -531,8 +538,12 @@ def _upsert_tracker_unlocked(
     if host_rows:
         host_commit = str(host_rows[-1]["commit"])
         run_commit = str(run.get("headSha") or "")
-        if run_commit and _compare_status(host_commit, run_commit) in {"behind", "identical"}:
-            return TrackerUpdate(int(open_tracker["number"]) if open_tracker else None, False)
+        if run_commit and _compare_status(host_commit, run_commit) == "behind":
+            return TrackerUpdate(
+                int(open_tracker["number"]) if open_tracker else None,
+                False,
+                stale=True,
+            )
     if conclusion == "red":
         if open_tracker is None:
             return TrackerUpdate(_create_tracker(workflow, run, details, git_root), True)
@@ -618,7 +629,11 @@ def _upsert_host_unlocked(
             open_rows = rows
     commit = str(reading["commit"])
     if any(row["source"] == "host" and row["id"] == commit for row in all_rows):
-        return TrackerUpdate(int(open_tracker["number"]) if open_tracker else None, False)
+        return TrackerUpdate(
+            int(open_tracker["number"]) if open_tracker else None,
+            False,
+            stale=True,
+        )
     verdict = str(reading["verdict"])
     if verdict == "red":
         if open_tracker is None:
@@ -635,10 +650,13 @@ def _upsert_host_unlocked(
     if latest_red.get("commit"):
         status = _compare_status(str(latest_red["commit"]), commit)
         if status not in {"ahead", "identical"}:
-            return TrackerUpdate(int(open_tracker["number"]), False)
-    covered = set(str(name) for name in reading.get("suites") or [])
-    if not set(latest_red.get("failed_suites") or []).issubset(covered):
-        return TrackerUpdate(int(open_tracker["number"]), False)
+            return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
+    required = {
+        _suite_name(str(name)) for name in latest_red.get("failed_suites") or []
+    }
+    covered = {_suite_name(str(name)) for name in reading.get("suites") or []}
+    if not required or not required.issubset(covered):
+        return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
     if open_rows and open_rows[-1]["conclusion"] == "green":
         return TrackerUpdate(int(open_tracker["number"]), False)
     number = int(open_tracker["number"])
@@ -668,7 +686,7 @@ def apply_host_reading(
                 "url": f"https://github.com/{ENGINE_REPO}/commit/{reading['commit']}",
             }
             _write_alert(path, render_alert(workflow, run, update.issue))
-        elif reading.get("verdict") == "green" and update.applied:
+        elif reading.get("verdict") == "green" and not update.stale:
             try:
                 path.unlink()
             except OSError:

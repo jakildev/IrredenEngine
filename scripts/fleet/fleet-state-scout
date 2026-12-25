@@ -6079,7 +6079,7 @@ def run_master_ci_lane() -> None:
                 except fleet_master_ci.MasterCiError as exc:
                     raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
                 issue = result.issue if hasattr(result, "issue") else result
-                if issue is None:
+                if issue is None or getattr(result, "stale", False):
                     continue
                 _master_ci_mark_red(workflow, run, issue)
             else:
@@ -6090,7 +6090,7 @@ def run_master_ci_lane() -> None:
                     )
                 except fleet_master_ci.MasterCiError as exc:
                     raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
-                if not hasattr(result, "applied") or result.applied:
+                if not getattr(result, "stale", False):
                     _master_ci_mark_green(workflow)
     except _MasterCiMiss as miss:
         _spawn_failed("master-ci", miss.kind,

@@ -63,6 +63,54 @@ def _remaining(deadline: float, clock) -> float:
     return remaining
 
 
+def _descendant_pids(pid: int) -> list[int]:
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,ppid="],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=1,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children: dict[int, list[int]] = {}
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        child, parent = (int(field) for field in fields)
+        children.setdefault(parent, []).append(child)
+    descendants = []
+    pending = list(children.get(pid, []))
+    while pending:
+        child = pending.pop()
+        descendants.append(child)
+        pending.extend(children.get(child, []))
+    return descendants
+
+
+def _kill_process_tree(process: subprocess.Popen) -> None:
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=2,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            process.kill()
+        return
+    descendants = _descendant_pids(process.pid)
+    for pid in [process.pid, *reversed(descendants)]:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def _run_process(args: list[str], cwd: Path, deadline: float, env: dict, clock=time.monotonic):
     timeout = _remaining(deadline, clock)
     process = subprocess.Popen(
@@ -72,16 +120,26 @@ def _run_process(args: list[str], cwd: Path, deadline: float, env: dict, clock=t
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        errors="replace",
         start_new_session=os.name != "nt",
     )
     try:
         stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            process.kill()
-        else:
-            os.killpg(process.pid, signal.SIGKILL)
-        stdout, stderr = process.communicate()
+    except subprocess.TimeoutExpired as expired:
+        _kill_process_tree(process)
+        try:
+            stdout, stderr = process.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            stdout = expired.stdout or ""
+            stderr = expired.stderr or ""
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.stderr is not None:
+                process.stderr.close()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
         return subprocess.CompletedProcess(args, 124, stdout, stderr)
     return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
@@ -235,6 +293,10 @@ def _prepare_clone(
         "remote",
     )
     _checked(runner(["git", "fetch", "origin", commit], clone, deadline, env, clock), "fetch")
+    try:
+        (clone / ".git" / "index.lock").unlink()
+    except FileNotFoundError:
+        pass
     _checked(runner(["git", "reset", "--hard", commit], clone, deadline, env, clock), "reset")
     _checked(runner(["git", "clean", "-ffdx"], clone, deadline, env, clock), "clean")
     result = runner(["git", "rev-parse", "HEAD^{tree}"], clone, deadline, env, clock)
@@ -283,6 +345,8 @@ def take_reading(
             "not-applicable",
         }:
             reused = dict(prior, commit=commit)
+            if prior.get("commit") != commit:
+                reused["delivered_issue"] = None
             _clone, _records, commits = reading_paths(fleet_root, repository)
             _write_atomic(commits / f"{commit}.json", reused)
             return reused

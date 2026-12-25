@@ -133,16 +133,22 @@ class TestAlertLifecycle(_MasterCiCase):
     def test_red_then_green_clears_the_alert(self):
         self.tick({"ci.yml": _done(_run_json("failure"))})
         self.age_marker()
-        self.tick({"ci.yml": _done(_run_json("success"))})
+        update = _mod.fleet_master_ci.TrackerUpdate(None, False)
+        self.tick({"ci.yml": _done(_run_json("success"))}, tracker_result=update)
         self.assertFalse(self.alert_path("ci.yml").exists())
 
     def test_an_older_green_that_was_not_applied_keeps_the_alert(self):
         self.tick({"ci.yml": _done(_run_json("failure"))})
         before = self.alert_path("ci.yml").read_text()
         self.age_marker()
-        update = _mod.fleet_master_ci.TrackerUpdate(900, False)
+        update = _mod.fleet_master_ci.TrackerUpdate(900, False, stale=True)
         self.tick({"ci.yml": _done(_run_json("success"))}, tracker_result=update)
         self.assertEqual(self.alert_path("ci.yml").read_text(), before)
+
+    def test_an_older_red_does_not_restore_a_cleared_alert(self):
+        stale = _mod.fleet_master_ci.TrackerUpdate(900, False, stale=True)
+        self.tick({"ci.yml": _done(_run_json("failure"))}, tracker_result=stale)
+        self.assertFalse(self.alert_path("ci.yml").exists())
 
     def test_a_still_red_workflow_logs_once_and_a_new_red_sha_logs_again(self):
         self.tick({"ci.yml": _done(_run_json("failure"))})

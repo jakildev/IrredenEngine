@@ -2,7 +2,6 @@
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -249,6 +248,27 @@ class TrackerCase(unittest.TestCase):
         self.assertEqual(self.call(fake, older), 900)
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
 
+    def test_hosted_red_at_the_same_commit_is_not_ignored(self):
+        fake = FakeGitHub()
+        reading = {
+            "commit": RUN["headSha"],
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+        }
+        self.call_host(fake, reading)
+        with patch.object(tracker.fleet_github, "run", fake):
+            update = tracker.upsert_tracker_result(
+                "fleet-tests.yml",
+                RUN,
+                DETAILS,
+                "red",
+                ROOT.parent,
+                state_dir=self.root,
+            )
+        self.assertFalse(update.stale)
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
+
     def test_newer_hosted_green_advances_a_host_red_incident(self):
         fake = FakeGitHub()
         red = {
@@ -316,25 +336,80 @@ class TrackerCase(unittest.TestCase):
         self.assertFalse(alert.exists())
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
 
-    def test_dead_incident_lock_is_reclaimed_but_live_lock_fails_closed(self):
-        lock = tracker._TrackerLock("fleet-tests.yml", self.root, 0).path
-        lock.mkdir(parents=True)
-        (lock / "owner.json").write_text(json.dumps({"pid": 99999999}))
+    def test_host_green_normalizes_hosted_suite_identities(self):
+        fake = FakeGitHub()
+        body = (
+            tracker._workflow_marker("fleet-tests.yml")
+            + "\n"
+            + tracker._evidence("fleet-tests.yml", RUN, DETAILS, "red")
+        )
+        fake.issues.append(issue(body=body))
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        tracker._write_alert(alert, tracker.render_alert("fleet-tests.yml", RUN, 900))
+        green = {
+            "commit": "b" * 40,
+            "verdict": "green",
+            "failed_suites": [],
+            "suites": ["test_one.py", "test_two.sh"],
+        }
+        update = self.call_host(fake, green)
+        self.assertTrue(update.applied)
+        self.assertFalse(update.stale)
+        self.assertFalse(alert.exists())
+
+    def test_host_green_cannot_cover_red_evidence_without_named_suites(self):
+        details = dict(DETAILS, failed_suites=[])
+        body = (
+            tracker._workflow_marker("fleet-tests.yml")
+            + "\n"
+            + tracker._evidence("fleet-tests.yml", RUN, details, "red")
+        )
+        fake = FakeGitHub([issue(body=body)])
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        tracker._write_alert(alert, tracker.render_alert("fleet-tests.yml", RUN, 900))
+        green = {
+            "commit": "b" * 40,
+            "verdict": "green",
+            "failed_suites": [],
+            "suites": ["test_one.py"],
+        }
+        update = self.call_host(fake, green)
+        self.assertTrue(update.stale)
+        self.assertTrue(alert.exists())
+        self.assertEqual(fake.sent, [])
+
+    def test_green_without_an_open_tracker_clears_the_standing_alert(self):
+        fake = FakeGitHub()
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        tracker._write_alert(alert, tracker.render_alert("fleet-tests.yml", RUN, 900))
+        green = {
+            "commit": "b" * 40,
+            "verdict": "green",
+            "failed_suites": [],
+            "suites": ["test_one.py"],
+        }
+        update = self.call_host(fake, green)
+        self.assertFalse(update.applied)
+        self.assertFalse(update.stale)
+        self.assertFalse(alert.exists())
+
+    def test_incident_lock_is_process_lifetime_exclusive(self):
+        lock_path = tracker._TrackerLock("fleet-tests.yml", self.root, 0).path
+        lock_path.parent.mkdir(parents=True)
+        lock_path.touch()
+        with tracker._TrackerLock("fleet-tests.yml", self.root, 0):
+            with self.assertRaises(tracker.MasterCiError):
+                with tracker._TrackerLock("fleet-tests.yml", self.root, 0):
+                    pass
         self.assertEqual(self.call(FakeGitHub()), 900)
-        lock.mkdir(parents=True)
-        (lock / "owner.json").write_text(json.dumps({"pid": os.getpid()}))
-        with patch.object(tracker.fleet_github, "run", FakeGitHub()), self.assertRaises(
-            tracker.MasterCiError
-        ):
-            tracker.upsert_tracker(
-                "fleet-tests.yml",
-                RUN,
-                DETAILS,
-                "red",
-                ROOT.parent,
-                state_dir=self.root,
-                lock_wait_seconds=0,
-            )
+
+    def test_retry_after_create_reuses_the_incident(self):
+        fake = FakeGitHub()
+        self.assertEqual(self.call(fake), 900)
+        self.assertEqual(self.call(fake), 900)
+        self.assertEqual(
+            [kind for kind, _body, _args in fake.sent].count("create"), 1
+        )
 
     def test_inherited_evidence_lists_shared_and_head_only_suites(self):
         reader = fleet_gate_reader.GateReader(tracker.ENGINE_REPO)
