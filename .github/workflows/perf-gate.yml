@@ -72,6 +72,10 @@ jobs:
   perf-gate:
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        reading: [1, 2, 3, 4, 5]
     env:
       # Set only for builds that never write a capture; empty turns every cache
       # step off. The cache is engine-tests.yml's prefab-header-compile entry:
@@ -150,6 +154,7 @@ jobs:
       - name: Initialize compiler cache
         if: env.CCACHE_DIR != '' && steps.scope.outputs.graded != 'false'
         run: |
+          ccache --clear
           ccache --zero-stats
           ccache --show-config
 
@@ -311,6 +316,7 @@ jobs:
         run: scripts/perf/ci_compare_step.sh
         env:
           BASELINE_ROOT: ${{ steps.baseline.outputs.root }}
+          FORCE_CONFIRMATION: '1'
           BASELINE_HISTORY: ${{ steps.baseline.outputs.history }}
           HEAD_DIR: ${{ steps.head.outputs.dir }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -336,7 +342,7 @@ jobs:
         if: always() && steps.scope.outputs.graded != 'false'
         uses: actions/upload-artifact@v7
         with:
-          name: perf-run-${{ github.run_id }}
+          name: perf-run-${{ github.run_id }}-${{ matrix.reading }}
           path: save_files/perf/
           if-no-files-found: warn
           retention-days: 7
