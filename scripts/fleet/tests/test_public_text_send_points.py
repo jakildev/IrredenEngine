@@ -43,7 +43,7 @@ EXEMPT = {
     ("fleet-queue-backfill-model-labels", "<module>"): (1, "label-only edit sends no text"),
     ("fleet-queue-ingest", "<module>"): (11, "labels and tool-generated engine queue state"),
     ("fleet-rebase", "park_orphaned_base"): (2, "tool-generated engine branch state"),
-    ("fleet-rebase", "attempt_orphaned_base"): (6, "labels and tool-generated engine branch state"),
+    ("fleet-rebase", "attempt_orphaned_base"): (7, "labels and tool-generated engine branch state"),
     ("fleet-rebase", "cleanup_mergeable_label"): (1, "label-only edit sends no text"),
     ("fleet-rebase", "cleanup_stale_base_park"): (1, "label-only edit sends no text"),
     ("fleet-reconcile-amendments", "revert_orphan_label"): (4, "labels and fixed recovery text"),
