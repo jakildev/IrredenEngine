@@ -640,7 +640,7 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
     // edit path either.
     const auto viewportControllers = IRVoxelEditor::createViewportControllerSystems(editor);
 
-    // Scrubber + FPS sync.
+    // Scrubber + FPS sync. Runs in INPUT, after WIDGET_APPLY_SLIDER
     // so the drag value is already committed to C_WidgetSlider::currentValue_.
     // When the slider is pressed (user dragging), drives switchToFrame.
     // When not pressed, mirrors g_editor.anim_.activeFrame_ back onto the slider so
