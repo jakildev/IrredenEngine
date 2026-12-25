@@ -76,3 +76,5 @@ Add cross-cutting validators here and others to their area page, copying each
 first-column name into its area-table row. `test_validation_index.py` enforces
 the match. Fleet tools need a neighbouring `tests/test_<name>` suite;
 gates need a CI workflow.
+
+<!-- probe: closed without merging -->
