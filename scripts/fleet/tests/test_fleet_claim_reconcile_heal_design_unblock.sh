@@ -11,7 +11,8 @@
 # persistence-gated by reconcile_heal_design_unblock with the same tick
 # threshold R2 escalation uses, so a freshly-opened WIP PR mid-claim-propagation
 # is NEVER healed. Covers: the heal at threshold, the freshly-opened no-op below
-# threshold, report-only purity, idempotency once healed, and recurrence.
+# threshold, report-only purity, idempotency once healed, recurrence, and the
+# deferral while a sibling PR of the same issue is being amended.
 #
 # Like the C1/C2 tests, `gh` is stubbed so the label/PR surfaces are canned JSON.
 # The stub is stateful for the R2 state-drift tracker (R2 still flags this same
@@ -566,6 +567,49 @@ run_reconcile --apply
 run_reconcile --apply
 run_reconcile --apply
 c=$(du_adds 850); [[ "$c" -gt 2 ]] && ok "control: the unblocked twin DOES heal on the same ticks" || bad "control did not heal — the blocked-issue quiet proves nothing (#850 adds=$c, want >2)"
+
+echo "=== Phase 11: an amending sibling defers the heal for every PR of its issue ==="
+# Issue 1200's amended PR is on the issue's own branch; issue 1300's is on a
+# topic branch linked only by its Closes line. Each has a claimless wip sibling
+# with no design label. The amending label is another host's, so R10 leaves it.
+cat > "$ISSUES_JSON" <<'JSON'
+[
+  {"number":1200,"state":"OPEN","labels":[{"name":"fleet:queued"}]},
+  {"number":1300,"state":"OPEN","labels":[{"name":"fleet:queued"}]}
+]
+JSON
+sibling_prs() {   # $1: extra label JSON for the two amended PRs
+    cat > "$PRS_JSON" <<JSON
+[
+  {"number":1250,"headRefName":"claude/1200-main","body":"Closes #1200",
+   "labels":[{"name":"fleet:wip"},{"name":"fleet:design-unblocked"}$1]},
+  {"number":1260,"headRefName":"claude/1200-proof","body":"Refs #1200",
+   "labels":[{"name":"fleet:wip"}]},
+  {"number":1350,"headRefName":"claude/topic-branch","body":"Closes #1300",
+   "labels":[{"name":"fleet:wip"},{"name":"fleet:design-unblocked"}$1]},
+  {"number":1360,"headRefName":"claude/1300-proof","body":"Refs #1300",
+   "labels":[{"name":"fleet:wip"}]}
+]
+JSON
+}
+sibling_prs ',{"name":"fleet:amending-linux-pool-3"}'
+for _ in 1 2 3 4; do run_reconcile --apply; done
+python3 - "$REPORT" <<'PY' && ok "amending sibling → no R7 finding for the proof PRs #1260 and #1360" || bad "R7 fired on a PR whose sibling is being amended"
+import sys, json
+r = json.load(open(sys.argv[1]))
+hits = [f["target"] for f in r["findings"] if f["rule"] == "R7" and f["target"] in (1260, 1360)]
+assert not hits, hits
+PY
+c=$(du_adds 1260); [[ "$c" == "0" ]] && ok "4 apply ticks: branch-linked sibling never healed" || bad "healed under an amending sibling (#1260 adds=$c)"
+c=$(du_adds 1360); [[ "$c" == "0" ]] && ok "4 apply ticks: Closes-linked sibling never healed" || bad "healed under an amending sibling (#1360 adds=$c)"
+
+sibling_prs ''   # amending-release
+run_reconcile --apply
+run_reconcile --apply
+c="$(du_adds 1260)/$(du_adds 1360)"; [[ "$c" == "0/0" ]] && ok "released: still persistence-gated below threshold" || bad "healed early after release (adds=$c)"
+run_reconcile --apply
+c=$(du_adds 1260); [[ "$c" == "1" ]] && ok "released: branch-linked sibling healed at threshold" || bad "deferral never ended (#1260 adds=$c, want 1)"
+c=$(du_adds 1360); [[ "$c" == "1" ]] && ok "released: Closes-linked sibling healed at threshold" || bad "deferral never ended (#1360 adds=$c, want 1)"
 
 echo
 echo "================================"
