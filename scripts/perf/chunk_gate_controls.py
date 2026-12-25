@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 
 from compare_perf_runs import parse_report
@@ -18,6 +19,7 @@ PRESETS = {
 }
 COMMON = ["--no-overlay", "--pivot-origin", "--yaw", "0.785398163"]
 EXPECTED_YAW_DEGREES = 45.0
+ROUND_RE = re.compile(r"round-(\d+)")
 
 
 def cases(builds: list[str], profiling: str = "both") -> dict[str, list[str]]:
@@ -80,16 +82,17 @@ def verify_case(name: str, report) -> None:
         raise ValueError(f"{name}: dropped {dropped} overflow entries")
 
 
-def verify_profiled_pairs(reports: dict[str, object]) -> None:
+def verify_frozen_pairs(reports: dict[str, object]) -> None:
     for grid_name, grid in reports.items():
-        if "-profiling-on-grid-" not in grid_name or not grid_name.endswith("-frozen"):
+        if "-grid-" not in grid_name or not grid_name.endswith("-frozen"):
             continue
         scattered_name = paired_name(grid_name, "scattered")
         scattered = reports[scattered_name]
-        if grid.cull.samples == 0 or scattered.cull.samples == 0:
-            raise ValueError(f"{grid_name}: profiling-on survivor counts are missing")
-        if survivors(grid) != survivors(scattered):
-            raise ValueError(f"{grid_name}: spawn orders changed Visible + Feeder")
+        if "-profiling-on-" in grid_name:
+            if grid.cull.samples == 0 or scattered.cull.samples == 0:
+                raise ValueError(f"{grid_name}: profiling-on survivor counts are missing")
+            if survivors(grid) != survivors(scattered):
+                raise ValueError(f"{grid_name}: spawn orders changed Visible + Feeder")
         gate = scattered.witness.chunk_gate
         if gate.admitted < gate.total * 0.95:
             raise ValueError(f"{scattered_name}: admitted under 95% of chunks")
@@ -113,14 +116,23 @@ def verify_moving_pairs(reports: dict[str, object]) -> None:
 def verify_reports(reports: dict[str, object]) -> None:
     for name, report in reports.items():
         verify_case(name, report)
-    verify_profiled_pairs(reports)
+    verify_frozen_pairs(reports)
     verify_moving_pairs(reports)
 
 
 def load_reports(output: Path, selected: dict[str, list[str]]) -> dict[str, object]:
     reports = {}
     for name in selected:
-        paths = sorted((output / name).glob("round-*/run-1.txt"))
+        found = [
+            (ROUND_RE.fullmatch(path.parent.name), path)
+            for path in (output / name).glob("round-*/run-1.txt")
+        ]
+        paths = [
+            path
+            for _, path in sorted(
+                (int(match.group(1)), path) for match, path in found if match
+            )
+        ]
         if not paths:
             raise ValueError(f"{name}: missing report")
         reports[name] = parse_report(paths[-1], name)

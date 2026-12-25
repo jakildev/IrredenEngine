@@ -1089,7 +1089,7 @@ void createGridEntities() {
     }
 
     const int cellCount = n * n * n;
-    int scatterStride = cellCount * 618 / 1000;
+    std::int64_t scatterStride = static_cast<std::int64_t>(cellCount) * 618 / 1000;
     while (std::gcd(cellCount, scatterStride) != 1)
         --scatterStride;
     for (int visit = 0; visit < cellCount; ++visit) {

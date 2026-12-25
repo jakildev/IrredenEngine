@@ -1,11 +1,13 @@
 import contextlib
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from chunk_gate_controls import COMMON, cases, main, verify_reports
+from chunk_gate_controls import COMMON, cases, load_reports, main, verify_reports
 
 
 def report(name, admitted=None, total=100, visible=7.0, bytes_=60):
@@ -71,6 +73,19 @@ class ChunkGateControlsTest(unittest.TestCase):
         verify_reports(valid_reports())
         verify_reports(valid_reports("on"))
 
+    def test_load_reports_selects_latest_round_numerically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            for round_number in (9, 10):
+                report_path = output / "case" / f"round-{round_number}" / "run-1.txt"
+                report_path.parent.mkdir(parents=True)
+                report_path.write_text("report")
+            with patch(
+                "chunk_gate_controls.parse_report",
+                side_effect=lambda path, _: path.parent.name,
+            ):
+                self.assertEqual(load_reports(output, {"case": []})["case"], "round-10")
+
     def test_verifier_rejects_each_case_witness_failure(self):
         faults = (
             ("entity_count", 999_999),
@@ -117,6 +132,20 @@ class ChunkGateControlsTest(unittest.TestCase):
                     target.static_residents.position_bytes = value
                 with self.assertRaises(ValueError):
                     verify_reports(reports)
+
+        reports = valid_reports("off")
+        off_scattered = reports["release-profiling-off-scattered-zoom4-frozen"]
+        off_scattered.witness.chunk_gate.admitted = 94
+        with self.assertRaises(ValueError):
+            verify_reports(reports)
+
+        reports = valid_reports("on")
+        grid = reports["release-profiling-on-grid-zoom16-frozen"]
+        scattered = reports["release-profiling-on-scattered-zoom16-frozen"]
+        grid.witness.chunk_gate.admitted = 97
+        scattered.witness.chunk_gate.admitted = 96
+        with self.assertRaises(ValueError):
+            verify_reports(reports)
 
 
 if __name__ == "__main__":
