@@ -35,5 +35,10 @@
       ]
     }
   ],
-  "tier": "tool"
+  "tier": "tool",
+  "source": [
+    {"path": "creations/editors/font_maker/font_editor.hpp", "note": "the editing model: sets, strikes, save and revert"},
+    {"path": "creations/editors/font_maker/systems/system_font_maker.hpp", "note": "the widgets and the drawn table, grid and sample"},
+    {"path": "engine/render/include/irreden/render/trixel_font.hpp", "note": "the glyph tables this tool edits"}
+  ]
 }
