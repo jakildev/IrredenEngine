@@ -2,6 +2,9 @@ set(IR_VOXEL_EDITOR_RUNTIME_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_VOXEL_EDITOR_RUNTIME_DIR})
 add_executable(IRVoxelEditor
     main.cpp
+    construction/construction.cpp
+    construction/controller_systems.cpp
+    viewport.cpp
     editor_core.cpp
     document/document.cpp
     document/previews.cpp

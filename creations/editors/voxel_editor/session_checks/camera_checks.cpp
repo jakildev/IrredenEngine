@@ -230,7 +230,7 @@ void prepareSpatialNavigation(EditorState &editor, int shot) {
     editor.sculpt_.tool_ = SculptTool::BRUSH;
     editor.sculpt_.showGrid_ = true;
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::NORMALS);
-    resetEditorView();
+    resetEditorView(editor);
     IRPrefab::Camera::setOrbitAngles(
         spec.initial_.azimuth_,
         spec.initial_.elevation_,
