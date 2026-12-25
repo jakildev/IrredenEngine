@@ -115,7 +115,7 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 use `IRNav` and `IRSpatial.setQueryable`; a CODEGEN body may call
 `IRNav.flowX`/`flowY`/`distance`, `IRSpatial.gather`, and `hitX`/`hitY`/`hitZ`.
 The full contracts are [`lua_nav_bindings.hpp`](include/irreden/script/lua_nav_bindings.hpp)
-and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp).
+and, for `gather`, ["Query surface (Lua)"](../../docs/design/lua-world-space-neighbour-query.md).
 
 ## Lua-defined systems (`IRSystem.registerSystem`)
 
@@ -152,11 +152,11 @@ and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp
   unresolved checks fail at loop end. A vetoed close waits; pre-loop failure skips.
 - **`IRScene`** ([binding](include/irreden/script/lua_scene_bindings.hpp)) `define`s
   already-registered system lists once; `request` records a target and `SCENE_APPLY`
-  applies it in INPUT. Hooks cannot `apply`, which never replaces its executing
-  pipeline; errors log. Reset preserves singletons and `C_Persistent` entities.
-- `IRAsset` voxel loading follows the [voxel authoring contract](../prefabs/irreden/voxel/CLAUDE.md).
+  applies it in INPUT. Hooks cannot call `apply`, and `apply` never replaces the
+  executing pipeline; errors log. Reset preserves singletons and `C_Persistent` entities.
+- `IRAsset.loadVoxelSet` follows the [prefab part anchor rule](../../docs/design/prefab-part-anchor.md).
 - [`IRFog`](include/irreden/script/lua_fog_bindings.hpp) setup/EVAL calls retain
-  their documented thread, channel, visibility, and pipeline-order contracts.
+  their documented thread, channel, visibility, and pipeline-order contracts. `setVision`, `addVision` and `clearVisions`: see [`setVisionCircle`/`addVisionCircle`](../prefabs/irreden/render/fog_of_war.hpp) (Lua names drop `Circle`).
 - `IREngine.handOff` is main-thread blocking handoff under the
   [engine hand-off contract](../../docs/design/engine-hand-off.md).
 - [`IRFile`](include/irreden/script/lua_file_bindings.hpp), [`IRCatalog`](include/irreden/script/lua_catalog_bindings.hpp), [`IRSave`](include/irreden/script/lua_persistence_bindings.hpp), and
