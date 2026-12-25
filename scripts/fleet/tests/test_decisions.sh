@@ -100,6 +100,10 @@ source "$(dirname "$0")/lib_hermetic.sh"
 hermetic_poison_gh_env "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# The digest reads these from the environment before fleet-up.conf, so a
+# caller's exports would choose the runtimes and models the fixtures choose.
+unset FLEET_RUNTIMES FLEET_DISPATCH_ID "${!FLEET_CODEX_MODEL_@}"
+
 # --- fixtures ---------------------------------------------------------------
 
 cat > "$TMP/engine-prs.json" << 'EOF'
@@ -381,6 +385,15 @@ touch -t 202401010000 "$TMP/fleet-home/feedback/role-worker.md"
 touch -t 202401020000 "$TMP/fleet-home/feedback/.last-reviewed"
 touch -t 202401030000 "$TMP/fleet-home/feedback/merger.md"
 
+# `codex` fails closed: only the model-decision block swaps in a working stub,
+# and the last case asserts that no other digest started a CLI.
+write_closed_codex() {
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s/codex-calls"\nexit 99\n' "$TMP" \
+        > "$TMP/bin/codex"
+    chmod +x "$TMP/bin/codex"
+}
+write_closed_codex
+
 run_decisions() {
     PATH="$TMP/bin:$PATH" FLEET_HOME="$TMP/fleet-home" \
         "$FLEET_DECISIONS" "$@" > "$TMP/out.txt" 2> "$TMP/err.txt"
@@ -493,7 +506,8 @@ status=$(run_decisions --repo=engine)
 assert_eq "$status" "0" "answered model digest exits 0"
 assert_absent "$(cat "$TMP/out.txt")" "host codex-model" "matching model answer hides the digest row"
 rm -f "$TMP/fleet-home/decisions/ledger.jsonl" "$TMP/fleet-home/state/codex-models.json"
-rm -f "$TMP/fleet-home/fleet-up.conf" "$TMP/bin/codex"
+rm -f "$TMP/fleet-home/fleet-up.conf"
+write_closed_codex
 
 # --- baseline-edits ready-list holds ---------------------------------------
 
@@ -2511,5 +2525,7 @@ filed_count=$(grep -c 'https://example.test/issues/903' "$TMP/out.txt")
 assert_eq "$filed_count" "1" "a filed issue is shown once"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
+
+assert_eq "$(cat "$TMP/codex-calls" 2>/dev/null)" "" "no digest outside the model-decision block started codex"
 
 summarize "fleet-decisions tests"

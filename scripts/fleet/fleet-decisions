@@ -97,8 +97,10 @@
 # A PR opened by any other account, or from a fork, is listed apart whatever
 # its labels: no fleet lane merges it.
 #
-# Read-only on GitHub: changes no labels. The only state it writes is its own
-# seen markers, so each line of a host-local log renders in exactly one digest:
+# Read-only on GitHub: changes no labels. It writes two kinds of host-local
+# state. ~/.fleet/state/codex-models.json is the Codex catalog reading, taken at
+# most once a day by a run outside a dispatch (fleet_codex_models.py). Its own
+# seen markers make each line of a host-local log render in exactly one digest:
 # ~/.fleet/triage/.decisions-seen for the fleet:agent-approved stamps in
 # ~/.fleet/triage/log.jsonl, and ~/.fleet/reconcile/.decisions-seen for the
 # issues reconcile closed as delivered

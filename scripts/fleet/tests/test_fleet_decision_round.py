@@ -23,6 +23,24 @@ if MODULE.is_file():
 NOW = "2026-12-24T12:00:00-08:00"
 
 
+def isolate_codex(test, root):
+    """Drop the caller's Codex settings and fail on any start of a `codex` CLI."""
+    stub_dir = Path(root) / "codex-bin"
+    stub_dir.mkdir()
+    calls = stub_dir / "calls"
+    stub = stub_dir / "codex"
+    stub.write_text(f"#!/bin/sh\necho \"$*\" >> '{calls}'\nexit 99\n", encoding="utf-8")
+    stub.chmod(0o755)
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("FLEET_RUNTIMES", "FLEET_DISPATCH_ID")
+           and not name.startswith("FLEET_CODEX_MODEL_")}
+    env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
+    patcher = mock.patch.dict(os.environ, env, clear=True)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    return calls
+
+
 def labels(*values):
     return [{"name": value} for value in values]
 
@@ -50,6 +68,7 @@ def event(label, when="2026-12-24T18:00:00Z"):
 class WrapperRoutingTest(unittest.TestCase):
     def test_round_check_routes_before_the_report_path(self):
         with tempfile.TemporaryDirectory() as temp:
+            isolate_codex(self, temp)
             home = Path(temp) / "fleet"
             home.mkdir()
             (home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=0\n",
@@ -65,6 +84,7 @@ class WrapperRoutingTest(unittest.TestCase):
 class DecisionRoundTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.codex_calls = isolate_codex(self, self.temp.name)
         self.home = Path(self.temp.name) / "fleet"
         (self.home / "state").mkdir(parents=True)
         (self.home / "state" / "host-profile").write_text("full\n", encoding="utf-8")
@@ -81,7 +101,9 @@ class DecisionRoundTest(unittest.TestCase):
         self.write_fixture([], [], {}, {})
 
     def tearDown(self):
+        started = self.codex_calls.exists()
         self.temp.cleanup()
+        self.assertFalse(started, "a case started the codex CLI")
 
     def write_fixture(self, issues, prs, events, survey_repo):
         self.issues.write_text(json.dumps(issues), encoding="utf-8")
@@ -543,6 +565,20 @@ raise SystemExit(64)
             ])
             self.assertEqual(rounds.record_round(args), 2)
             self.assertFalse(ledger.exists())
+
+        evening = "2026-12-24T18:00:00-08:00"  # already 2026-12-25 in UTC
+        path = Path(self.temp.name) / "lapsed-in-utc.json"
+        path.write_text(json.dumps({**base, "keep_until": "2026-12-25"}), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", evening,
+            "--record-file", str(path),
+        ])
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual(rounds.record_round(args), 2)
+        self.assertFalse(ledger.exists())
+        self.assertIn("exactly one of model or keep_until", output.getvalue())
+        self.assertIn("after 2026-12-25 (today, UTC)", output.getvalue())
 
         valid = {**base, "model": "gpt-new-sol"}
         path = Path(self.temp.name) / "valid.json"

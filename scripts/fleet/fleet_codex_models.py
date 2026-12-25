@@ -31,6 +31,11 @@ def parse_time(value):
     return parsed
 
 
+def utc_date(value):
+    """The date a keep answer is accepted and lapses against, on every host."""
+    return value.astimezone(timezone.utc).date()
+
+
 def host_key(system=None):
     name = (system or platform.system()).lower()
     if name == "darwin":
@@ -150,7 +155,8 @@ def _findings(rows, env):
         candidates = sorted(listed.get(family, []), key=lambda row: row["priority"])
         best = candidates[0]["slug"] if candidates else None
         current = by_slug.get(model)
-        if current and current["visibility"] == "list" and model == best:
+        if current and current["visibility"] == "list" \
+                and current["priority"] <= candidates[0]["priority"]:
             continue
         if current is None:
             reason = "absent from the catalog"
@@ -193,7 +199,7 @@ def _ledger_answers(path):
 def _visible_findings(findings, first_seen, ledger_path, now):
     answers = _ledger_answers(ledger_path)
     visible = []
-    today = now.date()
+    today = utc_date(now)
     for finding in findings:
         identity = finding["identity"]
         answer = answers.get(identity, {})

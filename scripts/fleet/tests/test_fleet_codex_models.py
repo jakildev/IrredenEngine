@@ -94,20 +94,41 @@ class CodexModelsTest(unittest.TestCase):
         self.assertNotIn("gpt-6.2-astra", {item["best_model"] for item in found.values()})
         self.assertEqual({item["age_days"] for item in found.values()}, {0})
 
-    def test_best_models_have_no_findings_and_resolution_is_unchanged(self):
+    def test_best_models_have_no_findings(self):
         env = {**self.base_env,
                "FLEET_CODEX_MODEL_FABLE": "gpt-6.3-astra",
                "FLEET_CODEX_MODEL_OPUS": "gpt-6.2-sol",
                "FLEET_CODEX_MODEL_SONNET": "gpt-6.1-terra"}
-        before = [fleet_runtime.resolve_assignment(
-            "codex", "worker", cls, "unused", "medium", env) for cls in models.CLASSES]
-        result = self.check(env=env)
-        after = [fleet_runtime.resolve_assignment(
-            "codex", "worker", cls, "unused", "medium", env) for cls in models.CLASSES]
-        self.assertEqual(result["findings"], [])
-        self.assertEqual(after, before)
-        self.assertEqual({path.relative_to(self.home).parts[0]
-                          for path in self.home.rglob("*") if path.is_file()}, {"state"})
+        self.assertEqual(self.check(env=env)["findings"], [])
+
+    def test_model_tied_on_the_best_priority_is_not_outranked(self):
+        env = {**self.base_env,
+               "FLEET_CODEX_MODEL_FABLE": "gpt-6.3-astra",
+               "FLEET_CODEX_MODEL_OPUS": "gpt-6.2-sol",
+               "FLEET_CODEX_MODEL_SONNET": "gpt-6.1-terra"}
+        tied = catalog(
+            row("gpt-6.3-astra", priority=1), row("gpt-6.1-sol", priority=3),
+            row("gpt-6.2-sol", priority=3), row("gpt-6.1-terra", priority=5))
+        self.assertEqual(self.check(StubCodex(tied), env=env)["findings"], [])
+
+    def test_resolution_is_unchanged_while_every_class_has_a_finding(self):
+        def resolved():
+            return [fleet_runtime.resolve_assignment(
+                "codex", "worker", cls, "unused", "medium", self.base_env)
+                for cls in models.CLASSES]
+
+        conf = self.home / "fleet-up.conf"
+        conf.write_text("FLEET_CODEX_MODEL_OPUS=gpt-5.6-sol\n", encoding="utf-8")
+        env_before, conf_before, before = dict(self.base_env), conf.read_bytes(), resolved()
+        for now in (NOW, NOW + timedelta(hours=1)):
+            result = self.check(now=now)
+            self.assertEqual({item["class"] for item in result["findings"]},
+                             set(models.CLASSES))
+            self.assertEqual(resolved(), before)
+        self.assertEqual((self.base_env, conf.read_bytes()), (env_before, conf_before))
+        self.assertEqual({path.relative_to(self.temp.name).as_posix()
+                          for path in Path(self.temp.name).rglob("*") if path.is_file()},
+                         {"fleet/fleet-up.conf", "fleet/state/codex-models.json"})
 
     def test_conf_override_is_used_when_process_does_not_override_it(self):
         (self.home / "fleet-up.conf").write_text(
@@ -158,18 +179,24 @@ class CodexModelsTest(unittest.TestCase):
         (failed_home / "state").mkdir(parents=True)
         failed = StubCodex(self.live, failure="nonzero")
         models.check(failed_home, self.base_env, NOW, failed)
-        models.check(failed_home, self.base_env, NOW + timedelta(hours=23), failed)
+        models.check(failed_home, self.base_env,
+                     NOW + timedelta(hours=23, minutes=59), failed)
         self.assertEqual(len(failed.calls), 1)
+        models.check(failed_home, self.base_env, NOW + timedelta(hours=24), failed)
+        self.assertEqual(len(failed.calls), 2)
 
     def test_dispatch_reads_stored_finding_without_starting_cli_or_writing(self):
         self.check()
         state = self.home / "state" / "codex-models.json"
         before = state.read_bytes()
         stub = StubCodex(self.live)
-        result = self.check(stub, env={**self.base_env, "FLEET_DISPATCH_ID": "dispatch"})
+        due = NOW + timedelta(hours=24)
+        result = self.check(stub, due, {**self.base_env, "FLEET_DISPATCH_ID": "dispatch"})
         self.assertEqual(len(result["findings"]), 3)
         self.assertEqual(stub.calls, [])
         self.assertEqual(state.read_bytes(), before)
+        self.check(stub, due)
+        self.assertEqual(len(stub.calls), 3, "the same read outside a dispatch was due")
 
     def test_answer_hides_only_matching_identity_and_new_best_returns(self):
         env = {**self.base_env,

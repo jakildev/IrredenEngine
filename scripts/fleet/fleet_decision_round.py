@@ -515,16 +515,16 @@ def record_round(args):
                       "or keep_until", file=sys.stderr)
                 return 2
             if has_keep:
+                today = fleet_codex_models.utc_date(
+                    parse_time(args.now) if args.now else datetime.now(timezone.utc))
                 try:
                     keep_until = date.fromisoformat(record["keep_until"])
                 except ValueError:
-                    print("fleet-decisions: keep_until must be an ISO date after today",
-                          file=sys.stderr)
-                    return 2
-                today = (parse_time(args.now) if args.now else datetime.now().astimezone()).date()
-                if keep_until <= today:
-                    print("fleet-decisions: keep_until must be an ISO date after today",
-                          file=sys.stderr)
+                    keep_until = None
+                if keep_until is None or keep_until <= today:
+                    print("fleet-decisions: codex-model answer requires exactly one of model "
+                          f"or keep_until, and keep_until must be an ISO date after {today} "
+                          "(today, UTC)", file=sys.stderr)
                     return 2
     ledger = home / "decisions" / "ledger.jsonl"
     ledger.parent.mkdir(parents=True, exist_ok=True)
