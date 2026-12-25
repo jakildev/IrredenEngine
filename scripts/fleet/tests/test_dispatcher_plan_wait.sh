@@ -148,7 +148,7 @@ wrapped_effort() {
         fleet-dispatch-wrap() { "$SCRIPT_DIR/fleet-dispatch-wrap" "$@"; }
         export FLEET_DISPATCH_PRINT_LAUNCH=1
         eval "$(head -n 1 "$SEND_LOG")"
-    ) | sed -n 's/.* --effort \([a-z]*\) .*/\1/p'
+    ) | sed -n -e 's/.* --effort \([a-z]*\) .*/\1/p' -e 's/.* effort=\([a-z]*\) .*/\1/p'
 }
 session_sidecar() { # $1 = effort  $2 = target; a worker session left on pool-1
     printf '{"session_id":"S1","role":"worker","model":"opus","effort":"%s","runtime":"claude","target":"%s","class":"opus"}\n' \
@@ -330,5 +330,13 @@ done
 sed -i.bak 's/"role":"worker"/"role":"merger"/' "$FLEET_SESSIONS_DIR/pool-1.session.json"
 out=$(tick STUB_PANES=1)
 assert_eq "$(launches "$out")/$(wrapped_effort)" "$OPUS_10/high" "another role's session is not resumed"
+for resumed in task:engine:10=xhigh task:engine:77=medium; do
+    session_sidecar xhigh "${resumed%=*}"
+    sed -i.bak 's/"runtime":"claude"/"runtime":"codex"/' "$FLEET_SESSIONS_DIR/pool-1.session.json"
+    out=$(tick STUB_PANES=1 PATH="$CODEX_BIN:$PATH" FLEET_RUNTIMES=claude,codex FLEET_WORKER_RUNTIME=codex)
+    assert_eq "$(launches "$out")/$(wrapped_effort)" \
+        "class=opus effort=${resumed#*=} target=task:engine:10/${resumed#*=}" \
+        "a Codex launch of task 10 over a session on ${resumed%=*}"
+done
 
 summarize "dispatcher plan-wait tests"
