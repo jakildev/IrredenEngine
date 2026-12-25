@@ -181,18 +181,27 @@ void applyGuiTextScaleConfig(int scale) {
 
 } // namespace
 
-std::unique_ptr<IRWorld::detail::WindowPlacement> World::installWindowPlacement() {
+std::unique_ptr<IRWorld::detail::WindowPlacement>
+World::installWindowPlacement(const IRWorld::detail::PlacementRun &run) {
     auto placement = std::make_unique<IRWorld::detail::WindowPlacement>(kWindowPlacementPath);
     IRWorld::detail::GlfwPlacementWindow window{m_IRGLFWWindow};
-    placement->install(window, desktopMinimumSize(m_worldConfig));
+    if (!placement->install(window, desktopMinimumSize(m_worldConfig), run)) {
+        return nullptr;
+    }
     return placement;
 }
 
-std::unique_ptr<IRWorld::detail::WindowPlacement> World::prepareWindow(bool showLoadingScreen) {
+std::unique_ptr<IRWorld::detail::WindowPlacement> World::prepareWindow(bool exitAfterFrames) {
+    const bool showLoadingScreen = m_worldConfig.showLoadingScreen();
     std::unique_ptr<IRWorld::detail::WindowPlacement> placement;
-    if (showLoadingScreen && m_worldConfig["desktop_window"].get_boolean() &&
-        !glfwGetWindowMonitor(m_IRGLFWWindow.getRawWindow())) {
-        placement = installWindowPlacement();
+    if (showLoadingScreen) {
+        // `capture_` stays false: capture runs suppress the loading screen.
+        placement = installWindowPlacement({
+            .desktopWindow_ = m_worldConfig["desktop_window"].get_boolean(),
+            .exitAfterFrames_ = exitAfterFrames,
+            .windowMode_ = m_IRGLFWWindow.getWindowMode(),
+            .fullscreen_ = glfwGetWindowMonitor(m_IRGLFWWindow.getRawWindow()) != nullptr,
+        });
     }
     m_startup.open(showLoadingScreen);
     return placement;
@@ -218,7 +227,7 @@ World::World(
           m_worldConfig.showLoadingScreen() ||
               (IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean())
       }
-    , m_windowPlacement{prepareWindow(m_worldConfig.showLoadingScreen())}
+    , m_windowPlacement{prepareWindow(overrides.exitAfterFrames_)}
     , m_lua{}
     , m_entityManager{}
     , m_commandManager{}
@@ -672,7 +681,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                 IREntity::setComponent(gui, IRComponents::C_WindowSizedGui{.liveResize_ = true});
             }
             if (!m_windowPlacement) {
-                m_windowPlacement = installWindowPlacement();
+                m_windowPlacement = installWindowPlacement(placementRun);
             }
         }
         if (!failedBeforeFirstFrame && IRVideo::isAutoCaptureActive()) {

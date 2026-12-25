@@ -57,11 +57,13 @@ desktop_min_height = 640,
 
 The minimums default to the initial client dimensions. Interactive windowed
 runs use the actual framebuffer size at the configured GUI scale. Each run
-directory keeps its restored client size and maximized state in
-`save_files/desktop_window.irkv`. The engine saves after the close guard
-accepts shutdown. Fixed-resolution games, fullscreen, hidden runs and
-automated captures retain their authored resolution by default. The launcher
-also stores its panel layout at an accepted close.
+directory keeps its restored client size, position, maximized state and monitor
+in `save_files/desktop_window.irkv`. A window whose title bar would be out of
+reach, for example because its monitor is gone, opens centred on the primary
+monitor instead. The engine saves after the close guard accepts shutdown.
+Fixed-resolution games, fullscreen, hidden runs and automated captures retain
+their authored resolution by default. The launcher also stores its panel layout
+at an accepted close.
 
 On Windows and macOS, a border drag can render several frames between
 simulation ticks. Keep simulation work in UPDATE. Lay out C++ widgets from
