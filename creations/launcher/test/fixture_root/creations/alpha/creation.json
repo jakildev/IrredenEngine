@@ -5,6 +5,11 @@
   "group": "fixture/one",
   "tags": ["fixture", "stub"],
   "kind": "demo",
+  "tier": "showcase",
+  "source": [
+    { "path": "creations/launcher/main.lua", "note": "App entry" },
+    { "path": "creations/launcher/scripts/details.lua", "note": "Details pane" }
+  ],
   "targets": [
     {
       "name": "IRLauncherStub",

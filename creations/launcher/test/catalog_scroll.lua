@@ -53,6 +53,60 @@ assert(view.thumbY + view.thumbH == L.tree.track.y + L.tree.track.h)
 y = 80
 check(0)
 
+local function tiered(dir, ...)
+    local targets = {}
+    for index, tier in ipairs({ ... }) do
+        targets[index] = { name = "IR" .. dir .. index, display = dir, tier = tier }
+    end
+    return { dir = dir, root = ".", manifest = { name = dir, description = "", kind = "demo",
+        group = "", tags = {}, tier = "", targets = targets } }
+end
+local hidden = {
+    creations = { tiered("probe", "fixture", "fixture"), tiered("shiny", "showcase"),
+        tiered("mixed", "example", "fixture"), tiered("plain", "") },
+    settings = { favourites = { probe = true } },
+    rootList = function() return { "." } end,
+}
+local labels = {}
+IRGui.makeLabel = function(_, _, text)
+    labels[#labels + 1] = text
+    return 1
+end
+local tree = catalog.new(hidden)
+local function names()
+    local found = {}
+    for _, row in ipairs(tree.rows) do
+        found[#found + 1] = row.kind == "group" and row.name or row.creation.dir
+    end
+    return table.concat(found, ",")
+end
+local function redraw(needle, showFixtures)
+    hidden.settings.showFixtures, tree.needle, labels = showFixtures, needle, {}
+    catalog.rebuild(hidden, tree)
+    return names()
+end
+assert(redraw("", false) == "mixed,plain,shiny", names())
+assert(catalog.hiddenCount(hidden) == 1)
+local drawn = table.concat(labels, "|") .. "|"
+assert(drawn:find("|example+|", 1, true) and drawn:find("|showcase|", 1, true), drawn)
+assert(not drawn:find("fixture", 1, true), drawn)
+assert(redraw("", true) == "FAVOURITES,probe,mixed,plain,probe,shiny", names())
+assert(catalog.hiddenCount(hidden) == 0)
+assert(redraw("probe", false) == "FAVOURITES,probe,probe", names())
+assert(redraw("fixture", false) == "FAVOURITES,probe,mixed,probe", names())
+assert(redraw("example", false) == "mixed", names())
+
+-- A row with no room for the whole tier word takes the short one, and the name
+-- is cut only when even that does not fit beside it.
+local measure = IRText.measureCaption
+IRText.measureCaption = function(text) return #text * 10, 16 end
+hidden.creations = { tiered("medium_x", "showcase"), tiered("a_much_longer_name", "example") }
+redraw("", false)
+drawn = table.concat(labels, "|") .. "|"
+assert(drawn:find("|  medium_x|show|", 1, true), drawn)
+assert(drawn:find("...|ex|", 1, true), drawn)
+IRText.measureCaption = measure
+
 local activity = require("log_panel")
 local log = activity.new(app)
 activity.setResult(log, "CLEAN")
