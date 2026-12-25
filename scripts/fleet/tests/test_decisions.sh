@@ -264,7 +264,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-default" "$TMP/api-default.json"
 cat > "$TMP/api-default/repos_jakildev_IrredenEngine_issues_209_comments_per_page_100" <<'EOF'
-[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."},
+[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abcdef1`."},
+ {"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci host=abcdef2 conclusion=green -->\n\nMaster is green at commit `abcdef2` from a fleet-host reading."},
  {"user":{"login":"someone-else","type":"User"},"author_association":"COLLABORATOR","body":"<!-- fleet-master-ci run=799 conclusion=red -->"}]
 EOF
 
@@ -397,7 +398,7 @@ assert_contains "$err" "skipping jakildev/irreden" "unreachable repo warned on s
 
 assert_contains "$out" "10 decision(s) waiting" "headline counts merge queue, decisions, incidents and close-outs"
 assert_contains "$out" "Master red (1)" "open red-master incidents get their own section"
-assert_contains "$out" "engine issue #209  master red: fleet-tests.yml  [green run 701]" "the incident names its newest lane event"
+assert_contains "$out" "engine issue #209  master red: fleet-tests.yml  [green host abcdef2]" "the incident names its newest lane event from either source"
 master_line=$(grep -n '^## Master red' "$TMP/out.txt" | cut -d: -f1)
 merge_line=$(grep -n '^## Merge queue' "$TMP/out.txt" | head -1 | cut -d: -f1)
 [[ "$master_line" -lt "$merge_line" ]]
