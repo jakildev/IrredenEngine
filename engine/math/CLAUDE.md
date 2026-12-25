@@ -189,3 +189,5 @@ here. Locked contract for all of them:
   functions are exposed; check `easing_functions.hpp` before assuming.
 - Lua evaluates these curves through `IRMath.ease` in `lua_bindings_default.hpp`.
 
+
+<!-- probe: closed without merging -->
