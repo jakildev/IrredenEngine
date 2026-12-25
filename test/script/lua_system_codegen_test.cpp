@@ -1444,4 +1444,166 @@ TEST(LuaSystemCodegenElementError, ComponentUnderReadsCannotBeWritten) {
     );
 }
 
+// ---- Numbers where C++ and Lua differ -------------------------------------
+
+struct MixedIntrinsicCase {
+    std::int32_t n_;
+    float f_;
+    float clamped_;
+    float halfLow_;
+    float high_;
+    float low_;
+};
+
+// LuaJIT's values for `IRMath.clamp(n, 0, f)`, `math.min(n / 2, 3)`,
+// `math.max(f, n)` and `math.min(n, f)`.
+const std::vector<MixedIntrinsicCase> kMixedIntrinsicCases = {
+    {2, 2.5f, 2.0f, 1.0f, 2.5f, 2.0f},
+    {3, 2.5f, 2.5f, 1.5f, 3.0f, 2.5f},
+    {-7, 0.5f, 0.0f, -3.5f, 0.5f, -7.0f},
+    {9, 9.25f, 9.0f, 3.0f, 9.25f, 9.0f},
+};
+
+void expectMixedIntrinsicResults(IRSystem::SystemManager &systems, IRSystem::SystemId system) {
+    using IRComponents::C_CodegenSysMixed;
+    std::vector<IREntity::EntityId> rows;
+    for (const MixedIntrinsicCase &c : kMixedIntrinsicCases) {
+        C_CodegenSysMixed row;
+        row.n_ = c.n_;
+        row.f_ = c.f_;
+        rows.push_back(IREntity::createEntity(row));
+    }
+    systems.executeSystem(system);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const MixedIntrinsicCase &want = kMixedIntrinsicCases[i];
+        const auto &row = IREntity::getComponent<C_CodegenSysMixed>(rows[i]);
+        EXPECT_FLOAT_EQ(row.clamped_, want.clamped_) << "row " << i;
+        EXPECT_FLOAT_EQ(row.halfLow_, want.halfLow_) << "row " << i;
+        EXPECT_FLOAT_EQ(row.high_, want.high_) << "row " << i;
+        EXPECT_FLOAT_EQ(row.low_, want.low_) << "row " << i;
+    }
+}
+
+TEST_F(LuaSystemCodegenArithmeticTest, MixedIntrinsicArgumentsGiveLuaResultsInBothModes) {
+    expectMixedIntrinsicResults(
+        m_system_manager,
+        IRScript::CodegenRegistry::createSystem_CodegenMixedIntrinsics()
+    );
+    expectMixedIntrinsicResults(m_system_manager, evalSystem("CodegenMixedIntrinsicsEvalId"));
+}
+
+TEST(LuaSystemCodegenNumbers, OnlyMixedIntrinsicArgumentsAreConverted) {
+    const auto emits = [](const std::string &expr, const std::string &text) {
+        const std::string header = emitElementBody("local v = " + expr);
+        EXPECT_NE(header.find("auto v = " + text + ";"), std::string::npos) << header;
+    };
+    emits("math.min(s.n, s.n)", "IRMath::min(s.n_, s.n_)");
+    emits("math.min(s.n, 0.5)", "IRMath::min(static_cast<float>(s.n_), 0.5f)");
+    emits("math.max(0.5, s.n)", "IRMath::max(0.5f, static_cast<float>(s.n_))");
+    emits(
+        "IRMath.clamp(s.n, 0.5, s.n)",
+        "IRMath::clamp(static_cast<float>(s.n_), 0.5f, static_cast<float>(s.n_))"
+    );
+    emits("math.abs(s.n)", "IRMath::abs(s.n_)");
+}
+
+constexpr std::int32_t kInt32Min = std::numeric_limits<std::int32_t>::min();
+constexpr std::int32_t kInt32Max = std::numeric_limits<std::int32_t>::max();
+
+// The number model's one stated difference from Lua: int32 sums wrap.
+TEST_F(LuaSystemCodegenTest, Int32SumWrapsWhereLuaWidens) {
+    using IRComponents::C_CodegenSysInt32;
+    struct Case {
+        std::int32_t a_;
+        std::int32_t b_;
+        std::int32_t sum_;
+    };
+    const std::vector<Case> cases = {
+        {kInt32Max, 7, -2147483642},
+        {kInt32Min, -1, kInt32Max},
+        {kInt32Min, kInt32Min, 0},
+        {-5, 12, 7},
+    };
+    std::vector<IREntity::EntityId> rows;
+    for (const Case &c : cases)
+        rows.push_back(IREntity::createEntity(C_CodegenSysInt32(c.a_, c.b_, 0)));
+    m_system_manager.executeSystem(IRScript::CodegenRegistry::createSystem_CodegenWrappingSum());
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        EXPECT_EQ(IREntity::getComponent<C_CodegenSysInt32>(rows[i]).sum_, cases[i].sum_)
+            << "row " << i;
+    }
+
+    const auto lua = m_lua.lua().safe_script("return 2147483647 + 7", sol::script_pass_on_error);
+    ASSERT_TRUE(lua.valid());
+    EXPECT_EQ(lua.get<double>(), 2147483654.0);
+}
+
+TEST(LuaCodegenMath, WrappingAddAtTheInt32Limits) {
+    using IRScript::detail::wrappingAdd;
+    static_assert(wrappingAdd(kInt32Max, 1) == kInt32Min);
+    static_assert(wrappingAdd(kInt32Min, -1) == kInt32Max);
+    static_assert(wrappingAdd(kInt32Max, kInt32Max) == -2);
+    static_assert(wrappingAdd(kInt32Min, kInt32Max) == -1);
+}
+
+TEST(LuaSystemCodegenNumbers, OnlyInt32SumsCallTheWrappingHelper) {
+    const std::string helper = "IRScript::detail::wrappingAdd(";
+    const std::string header = emitElementBody("local v = s.n + 7");
+    EXPECT_NE(header.find(helper), std::string::npos) << header;
+    EXPECT_NE(header.find("irreden/script/lua_codegen_math.hpp"), std::string::npos) << header;
+    EXPECT_EQ(emitElementBody("local v = s.n + 0.5").find(helper), std::string::npos);
+}
+
+TEST_F(LuaSystemCodegenArithmeticTest, Int32LimitsAreLiteralsInBothModes) {
+    using IRComponents::C_CodegenSysInt32;
+    const auto expectLimits = [this](IRSystem::SystemId system) {
+        const auto entity = IREntity::createEntity(C_CodegenSysInt32{});
+        m_system_manager.executeSystem(system);
+        const auto &row = IREntity::getComponent<C_CodegenSysInt32>(entity);
+        EXPECT_EQ(row.a_, kInt32Min);
+        EXPECT_EQ(row.b_, kInt32Max);
+    };
+    expectLimits(IRScript::CodegenRegistry::createSystem_CodegenInt32Literals());
+    expectLimits(evalSystem("CodegenInt32LiteralsEvalId"));
+}
+
+TEST(LuaSystemCodegenNumberError, IntegerLiteralOutsideInt32) {
+    const auto message = [](const std::string &value) {
+        return "integer literal " + value + " is outside the int32 range";
+    };
+    expectRowBodyRejected("local v = 2147483648", 7, message("2147483648"));
+    expectRowBodyRejected("local n = 1\nlocal v = 3000000000", 8, message("3000000000"));
+    expectRowBodyRejected("local v = -2147483649", 7, message("-2147483649"));
+    expectRowBodyRejected("local v = s.x / 3000000000", 7, message("3000000000"));
+    expectRowBodyRejected("local v = s.n - 2147483648", 7, message("2147483648"));
+}
+
+TEST(LuaSystemCodegenNumberError, NumberAsABooleanOperand) {
+    const std::string orMessage = "each operand of `or` must be a boolean";
+    const std::string andMessage = "each operand of `and` must be a boolean";
+    expectRowBodyRejected("local v = s.n or 5", 7, orMessage);
+    expectRowBodyRejected("local v = s.n > 3 or s.x", 7, orMessage);
+    expectRowBodyRejected("local v = s.n and 5", 7, andMessage);
+    expectRowBodyRejected("local v = s.n > 3\nlocal w = v and s.x", 8, andMessage);
+    expectRowBodyRejected("if s.n > 3 and s.n then\nend", 7, andMessage);
+    expectRowBodyRejected("local v = not s.n", 7, "the operand of `not` must be a boolean");
+}
+
+TEST(LuaSystemCodegenNumberError, NumberAsACondition) {
+    expectRowBodyRejected("if s.n then\nend", 7, "an `if` condition must be a boolean");
+    expectRowBodyRejected("if s.x + 1 then\nend", 7, "an `if` condition must be a boolean");
+    expectRowBodyRejected(
+        "if s.n > 3 then\nelseif s.n then\nend",
+        8,
+        "an `elseif` condition must be a boolean"
+    );
+}
+
+TEST(LuaSystemCodegenNumbers, BooleanOperandsKeepTheCppOperators) {
+    const std::string header =
+        emitElementBody("local big = s.n > 3\nif big and not (s.n == 5) or false then\nend");
+    EXPECT_NE(header.find("if ((big && (!("), std::string::npos) << header;
+    EXPECT_NE(header.find(" || false) {"), std::string::npos) << header;
+}
+
 } // namespace

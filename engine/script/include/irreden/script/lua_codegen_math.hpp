@@ -4,6 +4,7 @@
 // PURPOSE: Lua arithmetic that no C++ operator matches. `ir_lua_codegen` emits
 //   calls to these in the tick bodies that use such an operator.
 
+#include <bit>
 #include <cstdint>
 
 namespace IRScript {
@@ -18,6 +19,18 @@ template <std::int32_t Divisor>
     const bool signsDiffer = remainder != 0 && (remainder < 0) != (Divisor < 0);
     return static_cast<std::int32_t>(signsDiffer ? remainder + Divisor : remainder);
 }
+
+namespace detail {
+
+/// The sum modulo 2^32, which the CODEGEN number model gives `+` on two int32
+/// operands. Lua's own sum would not fit the type.
+[[nodiscard]] constexpr std::int32_t wrappingAdd(std::int32_t lhs, std::int32_t rhs) {
+    return std::bit_cast<std::int32_t>(
+        static_cast<std::uint32_t>(lhs) + static_cast<std::uint32_t>(rhs)
+    );
+}
+
+} // namespace detail
 
 } // namespace IRScript
 
