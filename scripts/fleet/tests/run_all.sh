@@ -296,7 +296,12 @@ run_with_timeout() {
     local cmd_pid=$!
     (
         sleep "$secs"
-        kill -TERM -- "-$cmd_pid" 2>/dev/null && : > "$marker"
+        # Marker first: the signal can end the suite, and the caller then stops
+        # this watcher, before another command here runs.
+        if kill -0 -- "-$cmd_pid" 2>/dev/null; then
+            : > "$marker"
+            kill -TERM -- "-$cmd_pid" 2>/dev/null
+        fi
         sleep 5
         kill -KILL -- "-$cmd_pid" 2>/dev/null
     ) >/dev/null 2>&1 </dev/null &

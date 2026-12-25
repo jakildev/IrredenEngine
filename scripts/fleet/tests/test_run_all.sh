@@ -191,6 +191,22 @@ else
     bad "T10c the fallback does not wait out the 20s timeout on suites that finished (took ${elapsed}s)"
 fi
 
+echo "T10d: the fallback reports a timeout when its watcher stalls right after the signal"
+d=$(new_sandbox t10d)
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$d/test_hang.sh"
+out=$(
+    kill() {
+        builtin kill "$@"
+        local status=$?
+        [[ "$1" != "-TERM" ]] || sleep 1
+        return "$status"
+    }
+    export -f kill
+    RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --timeout 1 2>&1
+); rc=$?
+assert_eq "$rc" "1" "T10d a stalled watcher still fails the run"
+assert_contains "$out" "timed out after 1s" "T10d a stalled watcher still reports the timeout"
+
 echo "T11: --timeout 0 disables the guard"
 d=$(new_sandbox t11)
 fixture_pass "$d" alpha
