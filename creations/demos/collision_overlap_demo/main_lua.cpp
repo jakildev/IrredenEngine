@@ -33,7 +33,6 @@
 #include <irreden/update/systems/system_velocity.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_build_collider_index.hpp>
-#include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
 #include <irreden/world/systems/system_assign_cadence_class.hpp>
@@ -275,7 +274,6 @@ void registerLuaBindings() {
                 IRSystem::VELOCITY_3D,
                 IRSystem::PROPAGATE_TRANSFORM,
                 IRSystem::BUILD_COLLIDER_INDEX,
-                IRSystem::COLLISION_EVENT_CLEAR,
                 IRSystem::COLLISION_NOTE_PLATFORM,
                 IRSystem::DISPATCH_LUA_OVERLAP,
                 IRSystem::COLLISION_RESPONSE,
@@ -309,7 +307,6 @@ void registerDefaultUpdatePipeline() {
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
     };
     updatePipeline.splice(updatePipeline.end(), CollisionDemo::transformStage());
-    updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>());
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>());
     updatePipeline.push_back(IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>());
     updatePipeline.push_back(IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP));

@@ -90,12 +90,10 @@ contact events.
   the collider index, with a swept AABB narrow phase
   (`IRMath::sweptAabbHit`). A listener is a collider with
   `C_ContactEvent`; the system rolls its enter/stay/exit flags forward.
-- `COLLISION_EVENT_CLEAR` system
-  (`system_collision_event_clear.hpp`) — deprecated, does nothing.
 
-**Lua reachability today:** every component bound; both systems bound
-via `IRSystem.SystemName` (`COLLISION_NOTE_PLATFORM` line 99,
-`COLLISION_EVENT_CLEAR` line 98). A Lua-only consumer can already
+**Lua reachability today:** every component bound; the system bound
+via `IRSystem.SystemName` (`COLLISION_NOTE_PLATFORM` line 99). A
+Lua-only consumer can already
 read `entered_` / `otherEntity_` / `normal_` and dispatch from Lua
 inside a Lua-defined system body. **Missing:** the underlying
 AABB overlap test as a direct Lua query
@@ -227,7 +225,7 @@ sol2 lambda, that's a "no".
 | Surface | Component | System | Reachable today? |
 |---|---|---|---|
 | Velocity integration | `C_Velocity3D` (bound) | `VELOCITY_3D`, `ACCELERATION_3D`, `GRAVITY_3D`, `VELOCITY_DRAG` (all bound) | **Yes** |
-| AABB collision | `C_ColliderIso3DAABB` (bound), `C_CollisionLayer` (bound), `C_ContactEvent` (bound) | `COLLISION_NOTE_PLATFORM`, `COLLISION_EVENT_CLEAR` (both bound) | **Yes** for the per-frame all-pairs path. **No** for "did this point/ray overlap that AABB" ad-hoc query. |
+| AABB collision | `C_ColliderIso3DAABB` (bound), `C_CollisionLayer` (bound), `C_ContactEvent` (bound) | `COLLISION_NOTE_PLATFORM` (bound) | **Yes** for the per-frame all-pairs path. **No** for "did this point/ray overlap that AABB" ad-hoc query. |
 | Hover / hitbox | `C_HitBox2D`, `C_HitBox2DGui` — **no `_lua.hpp` binding** | `HITBOX_MOUSE_TEST*` (both bound) | **Partly.** The hover-detect handlers are bound (`IRInput.onEntityHovered` / `onEntityClicked` / ...), but the hitbox components have no Lua binding, so hitboxes are still attached from C++. |
 | CPU raycast | n/a (free function) | n/a | **No** |
 | Mouse → world | n/a (renderer free functions) | n/a | **No** |
@@ -388,7 +386,7 @@ existing pipeline-binding table (`lua_pipeline_bindings.hpp:80-162`):
 | System | Bound in `IRSystem.SystemName`? | Needs Lua hook? |
 |---|---|---|
 | `VELOCITY_3D`, `ACCELERATION_3D`, `GRAVITY_3D`, `VELOCITY_DRAG` | Yes (90, 91, 92, 104) | No — pure C++ per-component integration; Lua just provides data. |
-| `COLLISION_NOTE_PLATFORM`, `COLLISION_EVENT_CLEAR` | Yes (99, 98) | No — emits `C_ContactEvent` that Lua-defined systems can read. |
+| `COLLISION_NOTE_PLATFORM` | Yes (99) | No — emits `C_ContactEvent` that Lua-defined systems can read. |
 | `HITBOX_MOUSE_TEST`, `HITBOX_MOUSE_TEST_GUI` | Yes (87, 88) | No — stamps `hovered_` for the hover-detect system. |
 | `ENTITY_HOVER_DETECT` | Yes (86) | **Yes** — but the hook is the callback registration (proposal §3), not the system itself. |
 | Voxel editor picking (`editor_picking.hpp`, not a system) | Not bound; editor-only | **No** in v1 — but a Lua editor could need it. The proposed `IRPhysics.castCursorRay` is the ad-hoc alternative that doesn't require driving the editor's own picking from Lua. |

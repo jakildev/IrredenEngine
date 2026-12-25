@@ -318,14 +318,14 @@ three more, each pinned by a named case; the owner accepted the first two on
 owner's sign-off to remove an engine component or system
 (`docs/agents/CLAUDE-BASELINE.md:179-185`), so each retired piece is
 deprecated with the markers of `docs/agents/CODE-CONVENTIONS.md:140-150` and
-stays:
+stays until the owner signs off:
 
 | Surface | Slice | What it becomes |
 |---|---|---|
-| `C_OverlapContactBatch` and `ContactPair` | 4 | Deprecated and unused; its save row stays (`engine/world/include/irreden/world/save_component_inventory.hpp:267`, `:608`) |
+| `C_OverlapContactBatch` and `ContactPair` | 4 | Deprecated by the slice; removed, with its save row, on the owner's decision of 2026-12-24. `C_ContactBuffer` replaces them |
 | `C_ContactEvent::normal_` | 4 | Kept, and set from the primary's face instead of a constant; zero when the boxes already overlapped. Issue #5467 leaves the field in place for the same reason |
-| `C_ContactEvent::previousTranslation_`, `hasPreviousTranslation_` | 8 | Deprecated and unused; the sweep start moves to `C_ColliderMover` |
-| `COLLISION_EVENT_CLEAR` | 8 | A deprecated no-op that keeps its `SystemName` and Lua binding (`engine/system/include/irreden/system/ir_system_types.hpp:93`, `engine/script/include/irreden/script/lua_pipeline_bindings.hpp:121`), as the render module keeps its retired setters (`render/CLAUDE.md:194-200`). A pipeline that still registers it beside the detection system therefore ages nothing twice |
+| `C_ContactEvent::previousTranslation_`, `hasPreviousTranslation_` | 8 | Deprecated by the slice; removed on the owner's decision of 2026-12-24. The sweep start is on `C_ColliderMover` |
+| `COLLISION_EVENT_CLEAR` | 8 | Deprecated by the slice as a no-op; removed, with its `SystemName` and Lua name, on the owner's decision of 2026-12-24 |
 | New: `C_ContactBuffer`, `C_ColliderIndexed`, `C_ColliderMover`, the index singleton | 4, 6 | A save-inventory row each, all opted out: they are derived, and a load rebuilds them |
 
 | Lua surface | Change |
@@ -592,4 +592,3 @@ Lua binding of `C_CollisionResponse`, and the 12 point-index cases of
 |---|---|
 | **Sleep, in detail.** Who may wake a sleeper, and is a sleeper saved? | Answered by [collision sleep](collision-sleep.md). |
 | **How exact must a contact between cadence classes be?** Answered on 2026-12-20: within k × v × dt, the slow body's travel over its interval ([`cadence-classes.md`](cadence-classes.md#the-owners-answer)) | Who assigns a class is decided: the creation, per chunk. A fast mover meets a slow one at its last sampled box, so the error is the slow body's travel over its interval. Contact times of different classes compare only in the absolute form defined above |
-| **Removing the deprecated surface.** `C_OverlapContactBatch`, the sweep fields on `C_ContactEvent`, and `COLLISION_EVENT_CLEAR` | Each stays as a deprecated no-op until approved. `COLLISION_EVENT_CLEAR` is registered by the demo and three suites (`main.lua:58`) |
