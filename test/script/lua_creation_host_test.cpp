@@ -386,8 +386,14 @@ TEST_F(LuaCreationHostGpuTest, SystemCreatesCanvasTextStages) {
         sol::script_pass_on_error
     );
     ASSERT_TRUE(result.valid()) << sol::error{result}.what();
-    EXPECT_NE(IRRender::getNamedResourceOrNull<IRRender::ShaderProgram>("TextToTrixelProgram"), nullptr);
-    EXPECT_NE(IRRender::getNamedResourceOrNull<IRRender::Buffer>("GlyphDrawCommandBuffer"), nullptr);
+    EXPECT_NE(
+        IRRender::getNamedResourceOrNull<IRRender::ShaderProgram>("TextToTrixelProgram"),
+        nullptr
+    );
+    EXPECT_NE(
+        IRRender::getNamedResourceOrNull<IRRender::Buffer>("GlyphDrawCommandBuffer"),
+        nullptr
+    );
     EXPECT_NE(
         IRRender::getNamedResourceOrNull<IRRender::ShaderProgram>("CanvasImageToTrixelProgram"),
         nullptr

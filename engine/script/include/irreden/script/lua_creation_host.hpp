@@ -30,9 +30,10 @@
 //       the whole resolver pipeline, so ask for one before the first
 //       `IRModifier` call that needs it.
 //   IRCanvas.text(name, text, x, y, opts?)
-//       Queues text on a canvas. In RENDER, create TEXT_TO_TRIXEL first,
-//       then the world suite and other canvas producers, then CANVAS_DRAW,
-//       then the `present()` stages.
+//       Queues text on a canvas. The RENDER list starts with TEXT_TO_TRIXEL,
+//       followed by the world suite and other canvas producers, CANVAS_DRAW,
+//       then the `present()` stages. IRCanvas.framebufferImage is unsupported
+//       because the host does not expose IMAGE_TO_FRAMEBUFFER.
 //   IRCapture.setShots({ { zoom =, x =, y =, yaw = 0, label = }, ... })
 //       Declares the `--auto-screenshot` shot table: camera zoom, iso offset
 //       and Z-yaw in radians. The last call wins. Raises once the entry script

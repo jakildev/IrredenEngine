@@ -92,7 +92,6 @@ template <IRSystem::SystemName N> Stage resolverStage() {
 
 // Every row of the suite tables, then the systems outside a suite.
 const Stage kStages[] = {
-    stage<IRSystem::TEXT_TO_TRIXEL>(),
     stage<IRSystem::LOD_UPDATE>(),
     stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
     stage<IRSystem::PROPAGATE_TRANSFORM>(),
@@ -124,8 +123,9 @@ const Stage kStages[] = {
     stage<IRSystem::SPRITE_TO_SCREEN>(),
     stage<IRSystem::GUI_CANVAS_TO_SCREEN>(),
     stage<IRSystem::SCREEN_TEXT>(),
-    stage<IRSystem::CANVAS_DRAW>(),
 
+    stage<IRSystem::TEXT_TO_TRIXEL>(),
+    stage<IRSystem::CANVAS_DRAW>(),
     stage<IRSystem::LIFETIME>(),
     stage<IRSystem::VELOCITY_3D>(),
     stage<IRSystem::BUILD_SPATIAL_INDEX>(),
