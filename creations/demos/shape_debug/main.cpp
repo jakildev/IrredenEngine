@@ -22,7 +22,6 @@
 #include <irreden/script/lua_script.hpp>
 #include <irreden/script/prefab_api.hpp>
 
-#include "gui_test/pointer_pick_fixtures.hpp"
 #include "glitch_fixture.hpp"
 #include "glitch_subject_fixture.hpp"
 #include "post_effects_fixture.hpp"
@@ -30,6 +29,7 @@
 #include "lod_scene.hpp"
 #include "lod_zoom_profile_scene.hpp"
 #include "sdf_voxel_scene.hpp"
+#include "gui_test/pointer_pick_fixtures.hpp"
 #include "shape_debug_args.hpp"
 #include "shape_debug_state.hpp"
 #include "shape_debug_verification.hpp"
@@ -51,6 +51,7 @@
 #include <irreden/common/components/component_auto_spin_lua.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
+#include <irreden/render/entity_canvas.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/voxel_pool_api.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
@@ -64,6 +65,7 @@
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
+#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
 // SYSTEMS
 #include <irreden/update/systems/system_auto_spin_local_transform.hpp>
