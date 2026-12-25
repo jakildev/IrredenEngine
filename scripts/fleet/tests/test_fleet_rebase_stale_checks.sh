@@ -147,6 +147,12 @@ case "$path" in
     repos/jakildev/IrredenEngine/pulls/"$pr"/reviews\?per_page=100)
         if [[ "$test_case" == late_pending ]]; then cat "$TEST_PENDING_REVIEW"; else echo '[]'; fi
         ;;
+    repos/jakildev/IrredenEngine/pulls/16)
+        printf '{"head":{"sha":"%s"},"labels":[]}\n' "$second"
+        ;;
+    repos/jakildev/IrredenEngine/pulls/16/reviews\?per_page=100)
+        echo '[]'
+        ;;
     repos/jakildev/IrredenEngine/pulls\?state=open\&per_page=100*)
         printf '[{"number":%s}%s%s]\n' "$pr" "$child_census" "$extra_census"
         ;;
