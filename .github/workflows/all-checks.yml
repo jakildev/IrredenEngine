@@ -8,7 +8,9 @@ name: All Checks
 #
 # A path-filtered workflow that never started on a head is not counted, so the
 # status always reports and can be a required context without the deadlock a
-# required path-filtered check has.
+# required path-filtered check has. The exception is a workflow that starts only
+# for pull requests aimed at master: a head aimed at master whose changed files
+# its `paths:` list admits stays `pending` until it has a run.
 #
 # Triggered by the completion of every other workflow, listed by `name:`. The
 # suite derives the names from the workflow files and fails when this list
@@ -70,6 +72,7 @@ permissions:
   actions: read
   checks: read
   contents: read
+  pull-requests: read
   statuses: write
 
 concurrency:

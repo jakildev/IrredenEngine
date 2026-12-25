@@ -25,7 +25,10 @@ on:
       - '!**/*.md'
       - 'creations/editors/font_maker/README.md'
       - 'test/catalog/fixtures/root/docs/design/x.md'
+  # A stacked pull request does not start this workflow; it runs once the pull
+  # request is replayed onto master, and the merge lane waits for it there.
   pull_request:
+    branches: [master]
     paths:
       - 'engine/**'
       - 'creations/**'

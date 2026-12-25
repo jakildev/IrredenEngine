@@ -10,16 +10,19 @@ The verdict, read on the newest check run per check name:
 
   failure  any concluded failure, timed_out, startup_failure or action_required
   pending  otherwise, any check queued or running, a newest run that was
-           cancelled or went stale, or an always-run workflow with no run on
-           the head yet
+           cancelled or went stale, an always-run workflow with no run on the
+           head yet, or a workflow the head owes with no `pull_request` run
   success  otherwise; skipped and neutral are green
 
 An always-run workflow is one whose pull_request trigger fires on every head
 push: no paths / branches filter and no types list narrower than GitHub's
 default. The set is derived from the workflow files under `--root` (the
 default branch's checkout), so a path-filtered workflow that never started on
-a head is simply not counted. A workflow run with no check run of its own (a
-startup failure, or one still queued) is judged by its own status.
+a head is not counted, with one exception: a workflow whose trigger is limited
+to pull requests aimed at master, on a head an open pull request aimed at master
+owes it for (`fleet_owed_workflows`). An owed set that cannot be computed is
+`pending`. A workflow run with no check run of its own (a startup failure, or
+one still queued) is judged by its own status.
 
 `fleet-automerge` applies the same verdict, through `head_runs` and `verdict`,
 to a head whose posted status is still pending.
@@ -42,10 +45,16 @@ import sys
 from pathlib import Path
 
 import fleet_github
+import fleet_owed_workflows as owed_workflows
+from fleet_owed_workflows import (
+    DEFAULT_PR_TYPES,
+    WORKFLOW_DIR,
+    WORKFLOW_SUFFIXES,
+    workflow_name,
+    workflow_triggers,  # noqa: F401  (read by fleet-state-scout through this module)
+)
 
 CONTEXT = "all-checks"
-WORKFLOW_DIR = ".github/workflows"
-WORKFLOW_SUFFIXES = (".yml", ".yaml")
 OWN_WORKFLOW = f"{WORKFLOW_DIR}/all-checks.yml"
 
 FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
@@ -54,7 +63,6 @@ GREEN = {"success", "skipped", "neutral"}
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
-DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
 
 PER_PAGE = 100
 MAX_PAGES = 10
@@ -95,113 +103,39 @@ class GhApi:
         return run.stdout
 
 
-def list_all(api, path, key):
-    """Every item of the paged REST list at `path`. A list still full at
-    MAX_PAGES is an error: its tail was never read."""
+def list_all(api, path, key=None, max_pages=MAX_PAGES):
+    """Every item of the paged REST list at `path`, found under `key` or, with
+    none, a bare array. A list still full at `max_pages` is an error: its tail
+    was never read."""
     items = []
     sep = "&" if "?" in path else "?"
-    for page in range(1, MAX_PAGES + 1):
+    for page in range(1, max_pages + 1):
         body = api.get(f"{path}{sep}per_page={PER_PAGE}&page={page}")
-        if not isinstance(body, dict) or not isinstance(body.get(key), list):
-            raise ApiError(f"{path.split('?')[0]}: no `{key}` list in the response")
-        items.extend(body[key])
-        if len(body[key]) < PER_PAGE:
+        if key:
+            rows = body.get(key) if isinstance(body, dict) else None
+        else:
+            rows = body
+        if not isinstance(rows, list):
+            raise ApiError(f"{path.split('?')[0]}: no `{key or 'array'}` list in the response")
+        items.extend(rows)
+        if len(rows) < PER_PAGE:
             return items
-    raise ApiError(f"{path.split('?')[0]}: more than {PER_PAGE * MAX_PAGES} items")
+    raise ApiError(f"{path.split('?')[0]}: more than {PER_PAGE * max_pages} items")
 
 
 # ----------------------------------------------------------------------
 # Always-run workflows, from the workflow files
 # ----------------------------------------------------------------------
-def _strip_comments(text):
-    return [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
-
-
-def _flow_items(value):
-    """The words of a flow sequence or scalar: `[a, 'b']` or `a`."""
-    return re.findall(r"[A-Za-z_][\w-]*", value)
-
-
-def _block(lines, start):
-    """The lines after `lines[start]` indented deeper than it, and the index
-    past them. Blank lines ride along."""
-    indent = len(lines[start]) - len(lines[start].lstrip())
-    end = start + 1
-    while end < len(lines) and (not lines[end].strip()
-                                or len(lines[end]) - len(lines[end].lstrip()) > indent):
-        end += 1
-    return lines[start + 1:end], end
-
-
-def _mapping(lines):
-    """`{key: (inline value, child lines)}` for the shallowest keys of a block,
-    or None when the block is a sequence."""
-    body = [line for line in lines if line.strip()]
-    if not body:
-        return {}
-    if body[0].lstrip().startswith("- "):
-        return None
-    indent = min(len(line) - len(line.lstrip()) for line in body)
-    keys, i = {}, 0
-    while i < len(lines):
-        line = lines[i]
-        if line.strip() and len(line) - len(line.lstrip()) == indent:
-            key, _, value = line.strip().partition(":")
-            children, i = _block(lines, i)
-            keys[key.strip().strip("'\"")] = (value.strip(), children)
-        else:
-            i += 1
-    return keys
-
-
-def workflow_triggers(text):
-    """`{event: (inline value, child lines)}` for a workflow's `on:`, empty when
-    it has none. Parsed without a YAML library: `on:` has a scalar, a list, and
-    a mapping form, and only the mapping's entries carry anything."""
-    lines = _strip_comments(text)
-    at = next((i for i, line in enumerate(lines)
-               if re.match(r"""^["']?on["']?\s*:""", line)), None)
-    if at is None:
-        return {}
-    inline = lines[at].split(":", 1)[1].strip()
-    if inline:
-        return {event: ("", []) for event in _flow_items(inline)}
-    block, _ = _block(lines, at)
-    events = _mapping(block)
-    if events is None:
-        return {line.strip()[2:].strip().strip("'\""): ("", [])
-                for line in block if line.strip().startswith("- ")}
-    return events
-
-
 def runs_on_every_pr(text):
     """True when the workflow's pull_request trigger fires on every head push:
     the trigger may carry filter keys."""
-    events = workflow_triggers(text)
-    if "pull_request" not in events:
+    try:
+        filters = owed_workflows.pull_request_filters(text)
+    except owed_workflows.OwedError:
         return False
-    value, children = events["pull_request"]
-    if value.startswith("{"):
-        filters = {k.strip(): v for k, _, v in
-                   (part.partition(":") for part in re.split(r",\s*(?![^\[]*\])",
-                                                             value.strip("{}")))}
-    elif value and value not in ("~", "null"):
+    if filters is None or PR_FILTER_KEYS & set(filters):
         return False
-    else:
-        filters = {k: v if v else " ".join(c.strip() for c in ch)
-                   for k, (v, ch) in (_mapping(children) or {}).items()}
-    if PR_FILTER_KEYS & set(filters):
-        return False
-    return "types" not in filters or DEFAULT_PR_TYPES <= set(_flow_items(filters["types"]))
-
-
-def workflow_name(text):
-    """The top-level `name:` of a workflow file, or None."""
-    for line in _strip_comments(text):
-        match = re.match(r"^name\s*:\s*(.+)$", line)
-        if match:
-            return match.group(1).strip().strip("'\"")
-    return None
+    return DEFAULT_PR_TYPES <= owed_workflows.pull_request_types(text)
 
 
 def workflow_files(root):
@@ -209,18 +143,17 @@ def workflow_files(root):
     return sorted(p for p in directory.iterdir() if p.suffix in WORKFLOW_SUFFIXES)
 
 
+def workflow_texts(root):
+    """`{repo-relative path: text}` of the workflow files under `root`."""
+    return {f"{WORKFLOW_DIR}/{path.name}": path.read_text(encoding="utf-8")
+            for path in workflow_files(root)}
+
+
 def always_run_workflows(root):
     """`{repo-relative path: name}` of every other workflow that runs on every
     pull request head."""
-    found = {}
-    for path in workflow_files(root):
-        rel = f"{WORKFLOW_DIR}/{path.name}"
-        if rel == OWN_WORKFLOW:
-            continue
-        text = path.read_text(encoding="utf-8")
-        if runs_on_every_pr(text):
-            found[rel] = workflow_name(text) or rel
-    return found
+    return {path: workflow_name(text) or path for path, text in workflow_texts(root).items()
+            if path != OWN_WORKFLOW and runs_on_every_pr(text)}
 
 
 # ----------------------------------------------------------------------
@@ -263,8 +196,9 @@ def _reading(status, conclusion):
     return "pending"
 
 
-def verdict(check_runs, workflow_runs, always_run, statuses=None):
-    """`(state, description)` for one head."""
+def verdict(check_runs, workflow_runs, always_run, statuses=None, owed=None):
+    """`(state, description)` for one head. `owed` is the `{path: name}` of the
+    deferred workflows it owes."""
     own_suites = {r.get("check_suite_id") for r in workflow_runs
                   if _workflow_path(r) == OWN_WORKFLOW}
     workflow_runs = [r for r in workflow_runs if _workflow_path(r) != OWN_WORKFLOW]
@@ -300,6 +234,8 @@ def verdict(check_runs, workflow_runs, always_run, statuses=None):
     if readings["failure"]:
         return "failure", _describe("failed", readings["failure"])
     missing = [name for path, name in always_run.items() if path not in runs]
+    started = owed_workflows.newest_pull_request_runs(workflow_runs)
+    missing += [name for path, name in (owed or {}).items() if path not in started]
     if readings["pending"] or missing:
         parts = []
         if readings["pending"]:
@@ -325,13 +261,36 @@ def current_status(api, repo, sha, statuses=None):
     return None
 
 
+def head_workflow_runs(api, repo, sha):
+    return list_all(api, f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
+
+
 def head_runs(api, repo, sha):
     """`(check runs, workflow runs)` of one head, as `verdict` takes them."""
     check_runs = list_all(api, f"repos/{repo}/commits/{sha}/check-runs?filter=latest",
                           "check_runs")
-    workflow_runs = list_all(api, f"repos/{repo}/actions/runs?head_sha={sha}",
-                             "workflow_runs")
-    return check_runs, workflow_runs
+    return check_runs, head_workflow_runs(api, repo, sha)
+
+
+def owed_on_head(api, repo, sha, deferred):
+    """`{path: name}` of the deferred workflows commit `sha` owes: what its open
+    pull requests aimed at master owe. The listing also names pull requests that
+    merely contain the commit, a stacked child among them. Raises OwedError on
+    any unreadable input."""
+    owed = {}
+    try:
+        for pull in list_all(api, f"repos/{repo}/commits/{sha}/pulls"):
+            if (pull["state"] != "open" or pull["head"]["sha"] != sha
+                    or pull["base"]["ref"] != owed_workflows.TRUNK):
+                continue
+            path = f"repos/{repo}/pulls/{pull['number']}"
+            count = api.get(path)["changed_files"]
+            files = [row["filename"] for row in list_all(
+                api, f"{path}/files", max_pages=owed_workflows.MAX_FILE_PAGES)]
+            owed.update(owed_workflows.owed(deferred, pull["base"]["ref"], files, count))
+    except (ApiError, LookupError, TypeError) as e:
+        raise owed_workflows.OwedError(f"{type(e).__name__}: {e}") from e
+    return owed
 
 
 def write_status(api, repo, sha, state, description, target_url):
@@ -350,7 +309,18 @@ def reconcile(api, repo, sha, root, target_url=None):
         current = ("pending", "recomputing")
         write_status(api, repo, sha, *current, target_url)
     check_runs, workflow_runs = head_runs(api, repo, sha)
-    computed = verdict(check_runs, workflow_runs, always_run_workflows(root), statuses)
+    always_run = always_run_workflows(root)
+    computed = verdict(check_runs, workflow_runs, always_run, statuses)
+    # Only a head that would pass is asked what it owes: this runs once per
+    # completed workflow, and the answer takes three reads or more.
+    if computed[0] == "success":
+        try:
+            deferred = owed_workflows.deferred_workflows(workflow_texts(root))
+            if set(deferred) - set(owed_workflows.newest_pull_request_runs(workflow_runs)):
+                owed = owed_on_head(api, repo, sha, deferred)
+                computed = verdict(check_runs, workflow_runs, always_run, statuses, owed)
+        except owed_workflows.OwedError as e:
+            computed = ("pending", f"owed workflows not computed: {e}"[:DESCRIPTION_LIMIT])
     if computed != current:
         write_status(api, repo, sha, *computed, target_url)
     return computed

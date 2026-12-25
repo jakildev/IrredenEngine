@@ -9,6 +9,9 @@
   - Posting, through a recording stub that fails closed on any request it was
     not given: no write when unchanged, `pending` first when starting from
     `success`, an API failure exits 1 with no verdict written.
+  - Owed workflows: a head aimed at master that never ran a workflow it owes
+    is pending, a stacked head is not, and an owed set that cannot be computed
+    is pending.
   - Always-run derivation over fixture workflow files and the committed tree.
   - The workflow file, read as text: its trigger list names every other
     workflow (and only those), its permissions, its checkout, its concurrency
@@ -277,7 +280,7 @@ def head(current=None, checks=None, runs=None, baseline="success"):
     }
 
 
-class Posting(unittest.TestCase):
+class MainCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = self._tmp.name
@@ -299,6 +302,8 @@ class Posting(unittest.TestCase):
     def states(self, api):
         return [fields["state"] for _, fields in api.posts]
 
+
+class Posting(MainCase):
     def test_no_status_yet_writes_the_verdict_once(self):
         api = StubApi(head(current=None))
         code, out, _ = self.run_main(api, "--target-url", "https://example.invalid/run/1")
@@ -400,6 +405,94 @@ class Posting(unittest.TestCase):
                     agg.main(argv, api=api)
                 self.assertEqual(raised.exception.code, 2)
         self.assertEqual(api.requested, [])
+
+
+DEFERRED_YML = ("name: Long Build\non:\n  pull_request:\n    branches: [master]\n"
+                "    paths:\n      - 'engine/**'\n")
+PULLS_PATH = f"repos/{REPO}/commits/{SHA}/pulls"
+
+
+class OwedWorkflows(MainCase):
+    """The fixture head's checks all pass and it has no run of Long Build."""
+
+    def setUp(self):
+        super().setUp()
+        self.workflows = Path(self.root) / ".github/workflows"
+        (self.workflows / "long.yml").write_text(DEFERRED_YML)
+
+    def api(self, *pulls, runs=None, files=("engine/a.cpp",), count=None, **over):
+        gets = head(current=None, runs=runs, **over)
+        gets[page(PULLS_PATH, 1)] = [
+            {"number": n, "state": state, "base": {"ref": base}, "head": {"sha": sha}}
+            for n, state, base, sha in pulls]
+        for n, *_ in pulls:
+            path = f"repos/{REPO}/pulls/{n}"
+            gets[path] = {"changed_files": len(files) if count is None else count}
+            gets[page(f"{path}/files", 1)] = [{"filename": name} for name in files]
+        return StubApi(gets)
+
+    def verdict_of(self, api):
+        code, _, err = self.run_main(api)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(api.posts), 1)
+        return api.posts[0][1]["state"], api.posts[0][1]["description"]
+
+    ON_MASTER = (7, "open", "master", SHA)
+    STACKED = (8, "open", "claude/7-parent", SHA)
+
+    def test_a_head_aimed_at_master_with_no_run_is_pending_and_names_it(self):
+        self.assertEqual(self.verdict_of(self.api(self.ON_MASTER)),
+                         ("pending", "not reported: Long Build"))
+
+    def test_only_a_pull_request_run_reports_it(self):
+        run = wrun(11, "Long", path=".github/workflows/long.yml")
+        for event, expected in (("pull_request", "success"), ("workflow_dispatch", "pending")):
+            with self.subTest(event=event):
+                api = self.api(self.ON_MASTER, runs=[wrun(10, "Always"), {**run, "event": event}])
+                self.assertEqual(self.verdict_of(api)[0], expected)
+
+    def test_a_stacked_head_owes_nothing(self):
+        self.assertEqual(self.verdict_of(self.api(self.STACKED))[0], "success")
+
+    def test_a_shared_head_is_judged_as_the_one_aimed_at_master(self):
+        for pulls in ((self.STACKED, self.ON_MASTER), (self.ON_MASTER, self.STACKED)):
+            self.assertEqual(self.verdict_of(self.api(*pulls))[0], "pending")
+
+    def test_a_listed_pull_request_with_another_head_or_closed_changes_nothing(self):
+        for other in ((9, "open", "master", "b" * 40), (9, "closed", "master", SHA)):
+            with self.subTest(other=other):
+                self.assertEqual(self.verdict_of(self.api(self.STACKED, other))[0], "success")
+
+    def test_a_change_the_filter_does_not_admit_owes_nothing(self):
+        api = self.api(self.ON_MASTER, files=("docs/a.md",))
+        self.assertEqual(self.verdict_of(api)[0], "success")
+
+    def test_an_owed_set_that_cannot_be_computed_is_pending(self):
+        broken = "owed workflows not computed: "
+        state, description = self.verdict_of(self.api(self.ON_MASTER, count=2))
+        self.assertEqual((state, description[:len(broken)]), ("pending", broken))
+        for path in (PULLS_PATH, f"repos/{REPO}/pulls/7", f"repos/{REPO}/pulls/7/files"):
+            with self.subTest(unreadable=path):
+                api = self.api(self.ON_MASTER)
+                api.fail_get = path
+                state, description = self.verdict_of(api)
+                self.assertEqual((state, description[:len(broken)]), ("pending", broken))
+                self.assertLessEqual(len(description), agg.DESCRIPTION_LIMIT)
+        (self.workflows / "long.yml").write_text(DEFERRED_YML + "    types: [opened]\n")
+        self.assertEqual(self.verdict_of(self.api(self.ON_MASTER))[0], "pending")
+
+    def test_a_head_that_would_not_pass_is_not_asked(self):
+        """Every completed workflow recomputes the status, and the token's
+        request budget is per hour."""
+        api = self.api(self.ON_MASTER, checks=[check(1, "lint", conclusion="failure")])
+        self.assertEqual(self.verdict_of(api), ("failure", "failed: lint"))
+        self.assertNotIn(page(PULLS_PATH, 1), api.requested)
+
+    def test_a_repository_that_defers_nothing_is_not_asked(self):
+        (self.workflows / "long.yml").unlink()
+        api = self.api(self.ON_MASTER)
+        self.assertEqual(self.verdict_of(api)[0], "success")
+        self.assertNotIn(page(PULLS_PATH, 1), api.requested)
 
 
 class AlwaysRun(unittest.TestCase):
@@ -554,7 +647,7 @@ class WorkflowShape(unittest.TestCase):
     def test_permissions_are_exactly_the_needed_ones(self):
         self.assertEqual(sorted(top_level_block(self.text, "permissions")),
                          ["actions: read", "checks: read", "contents: read",
-                          "statuses: write"])
+                          "pull-requests: read", "statuses: write"])
         self.assertEqual(len(re.findall(r"(?m)^\s*permissions:", self.text)), 1,
                          "a job-level permissions block would widen or replace these")
 

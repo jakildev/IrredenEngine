@@ -154,6 +154,7 @@ class PrGate(unittest.TestCase):
         for name, expected in (
             ("engine-tests.yml", False),
             ("perf-gate.yml", False),
+            ("render-harness-tests.yml", False),
             ("fleet-tests.yml", True),
         ):
             text = (workflows / name).read_text(encoding="utf-8")
@@ -306,6 +307,136 @@ class StrandedHead(unittest.TestCase):
                  "baseRefName": "feature"}
         self.assertEqual(subject.stranded_eligible_shape(self.pr, [self.pr, child]),
                          "open child")
+
+
+class UnbuiltHead(unittest.TestCase):
+    """A head whose every gate ran while the PR was stacked, now on master."""
+
+    LINT = ".github/workflows/lint.yml"
+    CLOSES = ".github/workflows/closes.yml"
+    LONG = ".github/workflows/long.yml"
+    TEXTS = {
+        LINT: "on:\n  pull_request:\n",
+        CLOSES: "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n",
+        LONG: ("name: Long\non:\n  pull_request:\n    branches: [master]\n"
+               "    paths:\n      - 'engine/**'\n"),
+    }
+    RETARGETED = "2026-01-01T01:00:00Z"
+
+    def setUp(self):
+        self.pr = {"number": 7, "headRefName": "feature", "headRefOid": "a" * 40,
+                   "baseRefName": "master", "mergeable": "MERGEABLE", "labels": [],
+                   "statusCheckRollup": []}
+        self.runs = [self.pr_run(1, self.LINT, "2026-01-01T00:00:00Z"),
+                     self.pr_run(2, self.CLOSES, "2026-01-01T01:00:05Z")]
+        self.events = [{"event": "base_ref_changed", "created_at": self.RETARGETED}]
+        self.files = ["engine/a.cpp"]
+        self.count = None
+        self.texts = dict(self.TEXTS)
+        self.reads = []
+
+    @staticmethod
+    def pr_run(id_, path, created, conclusion="success", status="completed",
+               event="pull_request"):
+        return {**run(id_, path, conclusion, created, status), "event": event}
+
+    def api(self, path):
+        self.reads.append(path)
+        if "/issues/7/events" in path:
+            return self.events
+        if "/pulls/7/files" in path:
+            return [{"filename": name} for name in self.files]
+        if path.endswith("/pulls/7"):
+            return {"changed_files": len(self.files) if self.count is None else self.count}
+        raise AssertionError(f"unmodelled read {path}")
+
+    def state(self, **pr):
+        reader = FakeReader(self.runs, gates=[self.CLOSES, self.LINT])
+        reader.workflow_texts = self.texts
+        self.reads.clear()
+        with mock.patch.object(subject, "gh_api", self.api):
+            return subject.stranded_state(reader, {**self.pr, **pr})
+
+    def assert_no(self, reason, **pr):
+        result = self.state(**pr)
+        self.assertEqual((result["state"], result["reason"]), ("no", reason))
+
+    def test_either_base_change_event_makes_it_repairable(self):
+        for event in ("base_ref_changed", "automatic_base_change_succeeded"):
+            with self.subTest(event=event):
+                self.events[0]["event"] = event
+                result = self.state()
+                self.assertEqual((result["state"], result["missing"]),
+                                 ("repairable", [self.LONG]))
+                self.assertEqual(result["base_changed_at"], self.RETARGETED)
+
+    def test_a_reopen_after_the_base_change_is_not_repaired_again(self):
+        self.events.append({"event": "reopened", "created_at": "2026-01-01T02:00:00Z"})
+        self.runs.append(self.pr_run(3, self.LINT, "2026-01-01T02:00:05Z", None, "queued"))
+        result = self.state()
+        self.assertEqual((result["state"], result["reopened_at"]),
+                         ("reopened", "2026-01-01T02:00:00Z"))
+
+    def test_a_reopen_before_the_base_change_is_no_memory(self):
+        self.events.append({"event": "reopened", "created_at": "2026-01-01T00:30:00Z"})
+        self.assertEqual(self.state()["state"], "repairable")
+
+    def test_no_repair_without_evidence_that_the_base_changed_after_the_lints(self):
+        stale = "base change is not newer than the head's lints"
+        self.runs[0]["created_at"] = "2026-01-01T01:00:05Z"
+        self.assert_no(stale)
+        self.runs[0]["created_at"] = self.RETARGETED
+        self.assert_no(stale)
+        self.runs[0].update(created_at="2026-01-01T00:00:00Z", event="workflow_dispatch")
+        self.assert_no(stale)
+        self.events.clear()
+        self.assert_no("no base change on record")
+        self.assertEqual([path for path in self.reads if "/pulls/" in path], [])
+
+    def test_a_run_of_any_status_is_not_missing(self):
+        self.runs.append(self.pr_run(3, self.LONG, "2026-01-01T00:00:00Z", "cancelled"))
+        self.assert_no("every gate has a run")
+        self.runs[-1]["event"] = "workflow_dispatch"
+        self.assertEqual(self.state()["state"], "repairable")
+
+    def test_failed_and_unfinished_work_is_excluded(self):
+        other = ".github/workflows/other.yml"
+        for conclusion, status, reason in (("failure", "completed", "head has a failed run"),
+                                           (None, "queued", "head has an in-flight run")):
+            with self.subTest(reason=reason):
+                extra = self.pr_run(3, other, "2026-01-01T00:00:00Z", conclusion, status)
+                self.runs.append(extra)
+                self.assert_no(reason)
+                self.runs.remove(extra)
+        self.assert_no("head has a failed check", statusCheckRollup=[
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"}])
+        self.assert_no("head has an in-flight check run", statusCheckRollup=[
+            {"__typename": "CheckRun", "status": "IN_PROGRESS"}])
+
+    def test_a_stacked_head_and_a_change_not_admitted_owe_nothing(self):
+        self.assert_no("every gate has a run", baseRefName="claude/1-parent")
+        self.assertEqual(self.reads, [])
+        self.files = ["docs/a.md"]
+        self.assert_no("every owed workflow has a run")
+
+    def test_a_repository_that_defers_nothing_reads_nothing_more(self):
+        del self.texts[self.LONG]
+        self.assert_no("every gate has a run")
+        self.assertEqual(self.reads, [])
+
+    def test_an_owed_set_that_cannot_be_computed_never_authorizes_a_close(self):
+        self.count = 2
+        result = self.state()
+        self.assertEqual(result["state"], "no")
+        self.assertIn("owed workflows not computed: changed-file count 2", result["reason"])
+        self.texts[self.LONG] += "    types: [opened]\n"
+        self.assertIn("is not modelled", self.state()["reason"])
+        self.texts = dict(self.TEXTS)
+        self.count = None
+        with mock.patch.object(FakeReader, "changed_files",
+                               side_effect=subject.Unreadable("HTTP 502")), \
+                self.assertRaises(subject.Unreadable):
+            self.state()
 
 
 if __name__ == "__main__":

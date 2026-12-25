@@ -31,7 +31,10 @@ on:
       - 'scripts/tests/run_all.sh'
       - '!**/*.md'
       - 'scripts/perf/README.md'
+  # A stacked pull request does not start this workflow; it runs once the pull
+  # request is replayed onto master, and the merge lane waits for it there.
   pull_request:
+    branches: [master]
     paths:
       - 'engine/render/**'
       - 'engine/prefabs/irreden/render/**'

@@ -42,6 +42,9 @@ def save():
 
 def workflow(path_name):
     text = "name: gate\non:\n  pull_request:\n"
+    if state.get("unbuilt") and path_name.endswith("/c.yml"):
+        text = ("name: Long\non:\n  pull_request:\n    branches: [master]\n"
+                "    paths:\n      - 'engine/**'\n")
     return {"content": base64.b64encode(text.encode()).decode(), "path": path_name}
 
 
@@ -51,7 +54,7 @@ def pr_row():
         "createdAt": "2026-01-01T00:00:00Z",
         "headRefName": "feature",
         "headRefOid": state["head"],
-        "baseRefName": "master",
+        "baseRefName": state.get("base", "master"),
         "mergeable": state.get("mergeable", "MERGEABLE"),
         "labels": [{"name": item} for item in state.get("labels", [])],
         "statusCheckRollup": [{
@@ -68,6 +71,10 @@ if args[:1] == ["api"]:
         body = {"default_branch": "master"}
     elif bare == "repos/jakildev/IrredenEngine/pulls":
         body = [pr_row()] if state["state"] == "OPEN" else []
+    elif bare == "repos/jakildev/IrredenEngine/pulls/44":
+        body = {"changed_files": state.get("changed_files", 1)}
+    elif bare == "repos/jakildev/IrredenEngine/pulls/44/files":
+        body = [{"filename": "engine/a.cpp"}]
     elif bare.endswith("/contents/.github/workflows"):
         body = [
             {"type": "file", "name": "a.yml", "path": ".github/workflows/a.yml"},
@@ -105,6 +112,12 @@ if args[:1] == ["api"]:
                     "status": "completed", "conclusion": "success",
                     "created_at": "2026-01-01T00:03:00Z",
                 })
+            if state.get("unbuilt") and not state.get("runs_started"):
+                # Every gate ran while the pull request was stacked; c.yml never.
+                runs.append({**runs[0], "id": 4,
+                             "path": ".github/workflows/b.yml@refs/heads/master"})
+            for row in runs:
+                row["event"] = "pull_request"
             body = {"total_count": len(runs), "workflow_runs": runs}
     elif bare.endswith("/issues/44/events"):
         body = state["events"]
@@ -219,5 +232,38 @@ echo "T5: dry-run performs no mutation"
 reset_state
 "$SUBJECT" --auto --rearm-trigger --dry-run >/dev/null 2>&1
 assert_eq "$(calls)" "" "dry-run neither closes nor reopens"
+
+echo "T6: a head that ran its lints while stacked is reopened once for the workflow it owes"
+unbuilt() {  # <base change event> [<extra state, a JSON object>]
+    reset_state
+    python3 - "$1" "${2:-}" <<'PY'
+import json, os, sys
+path = os.environ["STUB_STATE"]
+state = json.load(open(path))
+state["unbuilt"] = True
+state["events"] = [{"event": sys.argv[1], "created_at": "2026-01-01T00:01:00Z"}]
+state.update(json.loads(sys.argv[2] or "{}"))
+json.dump(state, open(path, "w"))
+PY
+}
+for event in base_ref_changed automatic_base_change_succeeded; do
+    unbuilt "$event"
+    "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+    assert_eq "$(calls)" "close reopen" "$event: one close followed by one reopen"
+    "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+    assert_eq "$(calls)" "close reopen" "$event: the reopened head is not closed again"
+done
+# 2026-01-01T00:01:00Z is 1767225660.
+unbuilt base_ref_changed
+FLEET_REBASE_NOW=1767225900 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+assert_eq "$(calls)" "" "nothing is closed inside the delivery window"
+FLEET_REBASE_NOW=1767225961 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+assert_eq "$(calls)" "close reopen" "the same head is repaired once the window has passed"
+for extra in '{"base":"claude/1-parent"}' '{"labels":["fleet:claim-host"]}' \
+        '{"labels":["fleet:wip"]}' '{"inflight":true}' '{"events":[]}' '{"changed_files":2}'; do
+    unbuilt base_ref_changed "$extra"
+    "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+    assert_eq "$(calls)" "" "left alone: $extra"
+done
 
 summarize

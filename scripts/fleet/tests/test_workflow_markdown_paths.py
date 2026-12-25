@@ -9,7 +9,6 @@ https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-synt
 stdlib-only; reads the two workflow files and nothing else.
 """
 
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -17,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "fleet"))
 
+from fleet_owed_workflows import admits, pattern_matches, starts  # noqa: E402
 from fleet_test_subjects import paths_list  # noqa: E402
 
 ENGINE = "engine-tests.yml"
@@ -61,29 +61,6 @@ ROWS = [
     (["scripts/fleet/new.py"], set()),
     *(([path], {name}) for name, paths in READ_MARKDOWN.items() for path in sorted(paths)),
 ]
-
-
-def pattern_matches(pattern, path):
-    """One positive filter pattern against a whole repo-relative path."""
-    regex = ""
-    for token in re.findall(r"\*\*/|\*\*|\*|[^*]", pattern):
-        if token in "?+[]!":
-            raise ValueError(f"{pattern!r}: {token!r} is not modelled here")
-        regex += {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}.get(token) or re.escape(token)
-    return re.fullmatch(regex, path) is not None
-
-
-def admits(patterns, path):
-    admitted = False
-    for pattern in patterns:
-        negated = pattern.startswith("!")
-        if pattern_matches(pattern[negated:], path):
-            admitted = not negated
-    return admitted
-
-
-def starts(patterns, changed):
-    return any(admits(patterns, path) for path in changed)
 
 
 def workflow_text(name):
