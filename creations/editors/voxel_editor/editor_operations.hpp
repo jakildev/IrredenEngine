@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@
 namespace IRVoxelEditor {
 
 bool documentInteractionBlocked();
+bool authoringInteractionBlocked();
 void setTransformMode(bool on);
 void selectEditorPart(int index, bool createGizmos = true);
 IRMath::ivec3 nextPartSize();
@@ -27,19 +29,47 @@ std::vector<IRMath::vec3> editorFocusPoints();
 IRMath::ivec3 voxelSetCellOrigin(
     const IRComponents::C_VoxelSetNew &set, const IRComponents::C_WorldTransform &worldTransform
 );
+IRMath::vec3 voxelSetLocalToWorld(
+    const IRComponents::C_VoxelSetNew &set,
+    const IRComponents::C_WorldTransform &worldTransform,
+    IRMath::vec3 local
+);
+std::optional<IRMath::vec3> voxelSetWorldToLocal(
+    const IRComponents::C_VoxelSetNew &set,
+    const IRComponents::C_WorldTransform &worldTransform,
+    IRMath::vec3 world
+);
+
+void applyEditRaw(
+    IREntity::EntityId voxelSetEntity,
+    IRComponents::C_VoxelSetNew &set,
+    IRMath::ivec3 localIdx,
+    std::size_t flat,
+    bool place,
+    IRMath::Color placeColor,
+    std::uint8_t boneId,
+    bool paintOnly = false
+);
+
+// How a binding change reaches the RECIPES sliders. IF_SHOWN writes them only
+// while they already describe the bound recipe; REPOINT first points the list
+// and the sliders at it.
+enum class RecipeSliderSync { NONE, IF_SHOWN, REPOINT };
+
+struct RecipeBindingChange {
+    std::string partId_;
+    std::optional<PartRecipeBinding> before_;
+    std::optional<PartRecipeBinding> after_;
+    RecipeSliderSync sliderSync_ = RecipeSliderSync::NONE;
+};
+
+void commitStroke(
+    bool derivedStateAlreadySynced = false,
+    std::optional<RecipeBindingChange> bindingChange = std::nullopt
+);
 
 // The fill-mode status label's current text, "" until the label is built.
 std::string fillModeLabelText();
-
-const EditorPart *recipeHandlePart();
-const ModuleRecipe *boundRecipe(const EditorPart &part, std::size_t &index);
-bool evaluateRecipeCells(
-    std::size_t recipeIndex,
-    const std::vector<float> &values,
-    const std::vector<RecipeClassMaskEntry> &mask,
-    const IRComponents::C_VoxelSetNew &set,
-    std::vector<RecipeCell> &cells
-);
 
 void markDocumentEdited();
 void requestDocumentAction(DocumentAction action, DocumentLocation target = {});

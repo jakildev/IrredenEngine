@@ -5,6 +5,8 @@ add_executable(
     main.cpp
     canvas_stress_args.cpp
     canvas_stress_probes.cpp
+    canvas_stress_scene.cpp
+    canvas_stress_scene_modes.cpp
     canvas_stress_spawners.cpp
 )
 target_link_libraries(IRCanvasStress PUBLIC IrredenEngine)

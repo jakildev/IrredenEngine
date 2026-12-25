@@ -1,6 +1,7 @@
 #include "session_checks.hpp"
 
 #include "../editor_operations.hpp"
+#include "../panels/panels.hpp"
 
 #include <irreden/render/depth_tested_owner.hpp>
 
@@ -381,8 +382,9 @@ bool evaluateRecipeHandleTexelCheck(const void *context, std::string &actual) {
     const auto [editor, check] = boundCheck<RecipeHandleTexelCheck>(context);
     IREntity::EntityId handle = IREntity::kNullEntity;
     std::size_t recipeIndex = 0;
-    const EditorPart *part = recipeHandlePart();
-    if (const ModuleRecipe *recipe = part != nullptr ? boundRecipe(*part, recipeIndex) : nullptr) {
+    const EditorPart *part = recipeHandlePart(editor);
+    if (const ModuleRecipe *recipe =
+            part != nullptr ? boundRecipe(editor, *part, recipeIndex) : nullptr) {
         for (std::size_t i = 0; i < recipe->handles_.size(); ++i) {
             if (recipe->handles_[i].name_ == check.handle_ &&
                 i < editor.recipeHandles_.entities_.size())
