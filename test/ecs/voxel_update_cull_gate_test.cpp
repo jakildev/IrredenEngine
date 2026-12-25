@@ -15,11 +15,15 @@
 #include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
+#include <irreden/job/job_manager.hpp>
 #include <irreden/voxel/set_cull_gate.hpp>
 #include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
 #include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -336,6 +340,207 @@ TEST_F(VoxelUpdateCullGateTest, YawUpdateWritesOnlyTheSetsInsideTheViewport) {
     EXPECT_TRUE(isAt(2, m_translations[2]));
     EXPECT_FALSE(isAt(1, m_translations[1]));
     EXPECT_FALSE(isAt(3, m_translations[3]));
+}
+
+class VoxelUpdateRangeTest : public ::testing::Test {
+  protected:
+    struct PoolResult {
+        std::vector<IRRender::VoxelGpuPosition> globals_;
+        std::vector<bool> uploadedSlots_;
+        std::vector<IREntity::EntityId> owners_;
+        C_VoxelPool::CullDebt cullDebt_;
+    };
+
+    struct RunResult {
+        PoolResult first_;
+        PoolResult second_;
+        PoolResult allocationSpanningChunks_;
+        vec3 allocationSpanningChunksPosition_{};
+        bool allocationSpanningChunksUploaded_ = false;
+        bool lastRowUploaded_ = false;
+    };
+
+    IREntity::EntityManager m_entities;
+
+    static PoolResult capture(C_VoxelPool &pool) {
+        PoolResult result;
+        result.globals_ = pool.getPositionGlobals();
+        result.uploadedSlots_.resize(result.globals_.size(), false);
+        for (const auto &[start, count] : pool.getPendingPositionRanges()) {
+            for (std::size_t slot = start; slot < start + count; ++slot) {
+                result.uploadedSlots_[slot] = true;
+            }
+        }
+        result.owners_ = pool.getEntityIds();
+        result.cullDebt_ = pool.pendingCullDebt();
+        return result;
+    }
+
+    static void prepareCullState(C_VoxelPool &pool) {
+        pool.rebuildChunkBounds(CardinalIndex::k0, false, 0.0f);
+        pool.prepareChunkWorldBounds();
+        pool.refreshOldestChunkWorldBounds(std::numeric_limits<std::size_t>::max());
+        pool.clearPendingPositionRanges();
+        static_cast<void>(pool.consumeCullRebuildCounters());
+    }
+
+    RunResult run(bool rangeTick) {
+        const IREntity::EntityId firstCanvas =
+            IREntity::createEntity(C_VoxelPool{ivec3(32, 32, 32)});
+        const IREntity::EntityId secondCanvas =
+            IREntity::createEntity(C_VoxelPool{ivec3(32, 32, 32)});
+        const IREntity::EntityId spanningCanvas =
+            IREntity::createEntity(C_VoxelPool{ivec3(32, 32, 32)});
+        C_VoxelPool &firstPool = IREntity::getComponent<C_VoxelPool>(firstCanvas);
+        C_VoxelPool &secondPool = IREntity::getComponent<C_VoxelPool>(secondCanvas);
+        C_VoxelPool &spanningPool = IREntity::getComponent<C_VoxelPool>(spanningCanvas);
+
+        constexpr int kExtraRows = 37;
+        const int rowCount = Update::kGrainSize * 2 + kExtraRows;
+        std::vector<IREntity::EntityId> entities;
+        std::vector<C_VoxelSetNew> voxelSets;
+        std::vector<C_WorldTransform> transforms;
+        entities.reserve(static_cast<std::size_t>(rowCount));
+        voxelSets.reserve(static_cast<std::size_t>(rowCount));
+        transforms.reserve(static_cast<std::size_t>(rowCount));
+
+        voxelSets.emplace_back(
+            ivec3(1),
+            IRMath::Color{180, 100, 40, 255},
+            EntityAnchor::CORNER,
+            spanningCanvas
+        );
+        if (!voxelSets.back().growAllocation(spanningPool, kChunk + 44)) {
+            ADD_FAILURE() << "fixture could not grow the allocation across chunks";
+            return {};
+        }
+        const std::size_t spanningStart = voxelSets.back().voxelStartIdx_;
+        for (int i = 0; i < voxelSets.back().allocatedVoxels_; ++i) {
+            spanningPool.getPositionGlobals()[spanningStart + static_cast<std::size_t>(i)].pos_ =
+                kOutside;
+        }
+        const std::size_t visibleTail = spanningStart + static_cast<std::size_t>(kChunk + 8);
+        spanningPool.getPositionGlobals()[visibleTail].pos_ = kInside;
+        spanningPool.getColors()[visibleTail].color_.alpha_ = 255;
+        entities.push_back(900001);
+        transforms.emplace_back(kOutsideFar, IRMath::vec4(0, 0, 0, 1), vec3(1));
+
+        for (int i = 1; i < rowCount; ++i) {
+            const bool empty = i % 31 == 0;
+            const bool first = i == rowCount - 1 || (i / 3) % 2 == 0;
+            const IREntity::EntityId canvas = first ? firstCanvas : secondCanvas;
+            if (empty) {
+                voxelSets.emplace_back();
+            } else {
+                const ivec3 size = i == 7 ? ivec3(17, 17, 1) : ivec3(1);
+                voxelSets.emplace_back(
+                    size,
+                    IRMath::Color{90, 170, 210, 255},
+                    EntityAnchor::CORNER,
+                    canvas
+                );
+            }
+            C_VoxelSetNew &set = voxelSets.back();
+            if (!empty && i % 17 == 0) {
+                set.visible_ = false;
+            }
+            if (!empty && i % 19 == 0) {
+                set.lodCulled_ = true;
+            }
+            if (!empty && i % 23 == 0) {
+                set.canvasEntity_ = 987654321;
+            }
+            if (!empty && i % 13 == 0) {
+                set.gpuTransformSlot_ = 1;
+            }
+            if (!empty && i % 11 == 0) {
+                set.ownerEntityId_ = 77;
+                (first ? firstPool : secondPool)
+                    .setEntityIdForRange(set.voxelStartIdx_, set.allocatedVoxels_, 77);
+            }
+            entities.push_back(static_cast<IREntity::EntityId>(900001 + i));
+            const vec3 translation = first ? vec3(static_cast<float>(i % 7), 0.0f, 0.0f) : kOutside;
+            transforms.emplace_back(translation, IRMath::vec4(0, 0, 0, 1), vec3(1));
+        }
+
+        for (IRRender::VoxelGpuPosition &global : secondPool.getPositionGlobals()) {
+            global.pos_ = kOutside;
+        }
+        prepareCullState(firstPool);
+        prepareCullState(secondPool);
+        prepareCullState(spanningPool);
+
+        Update update;
+        update.canvasToPool_[firstCanvas] = &firstPool;
+        update.canvasToPool_[secondCanvas] = &secondPool;
+        update.canvasToPool_[spanningCanvas] = &spanningPool;
+        update.activeCanvas_ = IREntity::kNullEntity;
+        update.activePool_ = nullptr;
+        update.pendingByWorker_.assign(static_cast<std::size_t>(IRJob::workerCount()) + 1u, {});
+        update.cullValid_ = true;
+        update.viewport_ = gateViewport(kCardinal);
+
+        if (rangeTick) {
+            update.tick(IREntity::Archetype{}, entities, voxelSets, transforms);
+        } else {
+            for (int i = 0; i < rowCount; ++i) {
+                update.tickDynamicRow(entities[i], voxelSets[i], transforms[i]);
+            }
+        }
+        update.endTick();
+
+        RunResult result{
+            capture(firstPool),
+            capture(secondPool),
+            capture(spanningPool),
+            spanningPool.getPositionGlobals()[spanningStart].pos_
+        };
+        result.allocationSpanningChunksUploaded_ =
+            result.allocationSpanningChunks_.uploadedSlots_[spanningStart];
+        const C_VoxelSetNew &lastSet = voxelSets.back();
+        const PoolResult &lastPool =
+            lastSet.canvasEntity_ == firstCanvas ? result.first_ : result.second_;
+        result.lastRowUploaded_ = lastPool.uploadedSlots_[lastSet.voxelStartIdx_];
+        return result;
+    }
+
+    static void expectPoolEqual(const PoolResult &actual, const PoolResult &expected) {
+        ASSERT_EQ(actual.globals_.size(), expected.globals_.size());
+        for (std::size_t i = 0; i < actual.globals_.size(); ++i) {
+            EXPECT_EQ(actual.globals_[i].pos_, expected.globals_[i].pos_) << "slot " << i;
+        }
+        EXPECT_EQ(actual.uploadedSlots_, expected.uploadedSlots_);
+        EXPECT_EQ(actual.owners_, expected.owners_);
+        EXPECT_EQ(actual.cullDebt_.cardinalChunks_, expected.cullDebt_.cardinalChunks_);
+        EXPECT_EQ(actual.cullDebt_.worldChunks_, expected.cullDebt_.worldChunks_);
+    }
+
+    void expectRangeMatchesRowOracle() {
+        const RunResult expected = run(false);
+        const RunResult actual = run(true);
+        expectPoolEqual(actual.first_, expected.first_);
+        expectPoolEqual(actual.second_, expected.second_);
+        expectPoolEqual(actual.allocationSpanningChunks_, expected.allocationSpanningChunks_);
+        EXPECT_EQ(actual.allocationSpanningChunksPosition_, kOutsideFar);
+        EXPECT_TRUE(actual.allocationSpanningChunksUploaded_);
+        EXPECT_TRUE(actual.lastRowUploaded_);
+        EXPECT_TRUE(
+            std::none_of(
+                actual.second_.uploadedSlots_.begin(),
+                actual.second_.uploadedSlots_.end(),
+                [](bool uploaded) { return uploaded; }
+            )
+        );
+    }
+};
+
+TEST_F(VoxelUpdateRangeTest, SerialRangeMatchesRowOracle) {
+    expectRangeMatchesRowOracle();
+}
+
+TEST_F(VoxelUpdateRangeTest, ParallelRangeMatchesRowOracle) {
+    std::unique_ptr<IRJob::JobManager> jobs = std::make_unique<IRJob::JobManager>(2);
+    expectRangeMatchesRowOracle();
 }
 
 // `destinationBounds` is O(1) from the authored box, so it must contain every

@@ -78,6 +78,16 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
     // steady state is allocation-free.
     std::vector<std::vector<PendingRange>> pendingByWorker_;
 
+    struct PoolArrays {
+        C_VoxelPool *pool_ = nullptr;
+        IRRender::VoxelGpuPosition *globals_ = nullptr;
+        std::size_t globalCount_ = 0;
+        const IRRender::VoxelGpuPosition *positions_ = nullptr;
+        std::size_t positionCount_ = 0;
+        const vec3 *offsets_ = nullptr;
+        std::size_t offsetCount_ = 0;
+    };
+
     // Cull viewport captured from the previous render frame (one-frame lag,
     // consistent with the GPU cull and invisible for camera pans). cullValid_
     // is false until the render pipeline produces a non-zero canvas size.
@@ -141,9 +151,13 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
                     tickSettlingRow(entities[i], voxelSets[i], worldTransforms[i]);
                 }
             } else {
-                for (int i = rowBegin; i < rowEnd; ++i) {
-                    tickDynamicRow(entities[i], voxelSets[i], worldTransforms[i]);
-                }
+                tickDynamicRange(
+                    rowBegin,
+                    rowEnd,
+                    entities.data(),
+                    voxelSets.data(),
+                    worldTransforms.data()
+                );
             }
         };
         if (rowCount > kGrainSize && IRJob::workerCount() > 0 && IRJob::isMainThread()) {
@@ -158,28 +172,61 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
     void tickDynamicRow(
         IREntity::EntityId entityId, C_VoxelSetNew &voxelSet, const C_WorldTransform &worldTransform
     ) {
-        if (!voxelSet.renders() || voxelSet.numVoxels_ <= 0) {
-            return;
+        tickDynamicRange(0, 1, &entityId, &voxelSet, &worldTransform);
+    }
+
+    void tickDynamicRange(
+        int rowBegin,
+        int rowEnd,
+        IREntity::EntityId *entities,
+        C_VoxelSetNew *voxelSets,
+        const C_WorldTransform *worldTransforms
+    ) {
+        std::vector<PendingRange> &pending =
+            pendingByWorker_[static_cast<std::size_t>(IRJob::workerId())];
+        PendingRange openRange;
+        IREntity::EntityId cachedCanvas = IREntity::kNullEntity;
+        bool hasCachedCanvas = false;
+        PoolArrays arrays;
+        std::size_t cachedCullChunk = 0;
+        bool cachedChunkVisible = false;
+        bool hasCachedCullChunk = false;
+
+        for (int i = rowBegin; i < rowEnd; ++i) {
+            C_VoxelSetNew &voxelSet = voxelSets[i];
+            if (!voxelSet.renders() || voxelSet.numVoxels_ <= 0) {
+                continue;
+            }
+
+            const IREntity::EntityId canvas = voxelSet.canvasEntity_ == IREntity::kNullEntity
+                                                  ? activeCanvas_
+                                                  : voxelSet.canvasEntity_;
+            if (!hasCachedCanvas || canvas != cachedCanvas) {
+                cachedCanvas = canvas;
+                hasCachedCanvas = true;
+                arrays = poolArrays(poolFor(voxelSet));
+                hasCachedCullChunk = false;
+            }
+            if (arrays.pool_ == nullptr) {
+                continue;
+            }
+
+            const C_WorldTransform &worldTransform = worldTransforms[i];
+            if (cullValid_ && !dynamicRowVisible(
+                                  voxelSet,
+                                  worldTransform,
+                                  arrays,
+                                  cachedCullChunk,
+                                  cachedChunkVisible,
+                                  hasCachedCullChunk
+                              )) {
+                continue;
+            }
+            writeRowCached(entities[i], voxelSet, worldTransform, arrays, pending, openRange);
         }
-        C_VoxelPool *poolPtr = poolFor(voxelSet);
-        if (poolPtr == nullptr) {
-            return; // no pool for this canvas (headless / pre-canvas set)
+        if (openRange.count_ > 0) {
+            appendPendingRange(pending, openRange);
         }
-        // Cull gate: skip the CPU→GPU position update when neither this
-        // set's stored pool chunks nor its current transform reach the camera
-        // viewport. On-screen sets re-upload every frame (unconditional per
-        // ECS no-dirty-flags rule). cullValid_ is false before the first
-        // render frame — fail-safe to doing the work rather than silently
-        // dropping geometry at startup.
-        if (cullValid_ && !IRPrefab::Voxel::isVoxelSetCullVisible(
-                              voxelSet,
-                              *poolPtr,
-                              worldTransform,
-                              viewport_
-                          )) {
-            return;
-        }
-        writeRow(entityId, voxelSet, worldTransform, *poolPtr);
     }
 
     // A settling static entity's set: no later dispatch makes up for a
@@ -213,21 +260,95 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
         return poolIt != canvasToPool_.end() ? poolIt->second : nullptr;
     }
 
+    PoolArrays poolArrays(C_VoxelPool *pool) const {
+        if (pool == nullptr) {
+            return {};
+        }
+        std::vector<IRRender::VoxelGpuPosition> &globals = pool->getPositionGlobals();
+        const std::vector<IRRender::VoxelGpuPosition> &positions = pool->getPositions();
+        const std::vector<vec3> &offsets = pool->getPositionOffsets();
+        return PoolArrays{
+            pool,
+            globals.data(),
+            globals.size(),
+            positions.data(),
+            positions.size(),
+            offsets.data(),
+            offsets.size()
+        };
+    }
+
+    bool dynamicRowVisible(
+        const C_VoxelSetNew &voxelSet,
+        const C_WorldTransform &worldTransform,
+        const PoolArrays &arrays,
+        std::size_t &cachedCullChunk,
+        bool &cachedChunkVisible,
+        bool &hasCachedCullChunk
+    ) const {
+        const std::size_t chunkSize = static_cast<std::size_t>(IRRender::kVoxelChunkSize);
+        const std::size_t chunk = voxelSet.voxelStartIdx_ / chunkSize;
+        const bool allocationFitsChunk =
+            voxelSet.allocatedVoxels_ > 0 && static_cast<std::size_t>(voxelSet.allocatedVoxels_) <=
+                                                 chunkSize - voxelSet.voxelStartIdx_ % chunkSize;
+        bool storedVisible = false;
+        if (allocationFitsChunk && hasCachedCullChunk && cachedCullChunk == chunk) {
+            storedVisible = cachedChunkVisible;
+        } else {
+            storedVisible = arrays.pool_->isRangeVisible(
+                voxelSet.voxelStartIdx_,
+                static_cast<std::size_t>(voxelSet.allocatedVoxels_),
+                viewport_
+            );
+            if (allocationFitsChunk) {
+                cachedCullChunk = chunk;
+                cachedChunkVisible = storedVisible;
+                hasCachedCullChunk = true;
+            } else {
+                hasCachedCullChunk = false;
+            }
+        }
+        if (storedVisible || voxelSet.voxelStartIdx_ >= arrays.positionCount_) {
+            return true;
+        }
+        const IRComponents::ChunkWorldBounds bounds =
+            IRPrefab::Voxel::destinationBounds(voxelSet, *arrays.pool_, worldTransform);
+        return arrays.pool_->isWorldBoundsVisible(bounds.worldMin_, bounds.worldMax_, viewport_);
+    }
+
     void writeRow(
         IREntity::EntityId entityId,
         C_VoxelSetNew &voxelSet,
         const C_WorldTransform &worldTransform,
         C_VoxelPool &pool
     ) {
-        // updateAsChild writes only this set's disjoint pool span
-        // [voxelStartIdx_, voxelStartIdx_ + safeCount) — safe under
-        // concurrency. Returns the number of positions actually written
-        // (may be < numVoxels_ if the pool-bounds guard fires).
-        const int writtenCount = voxelSet.updateAsChild(
+        std::vector<PendingRange> &pending =
+            pendingByWorker_[static_cast<std::size_t>(IRJob::workerId())];
+        PendingRange openRange;
+        writeRowCached(entityId, voxelSet, worldTransform, poolArrays(&pool), pending, openRange);
+        if (openRange.count_ > 0) {
+            appendPendingRange(pending, openRange);
+        }
+    }
+
+    void writeRowCached(
+        IREntity::EntityId entityId,
+        C_VoxelSetNew &voxelSet,
+        const C_WorldTransform &worldTransform,
+        const PoolArrays &arrays,
+        std::vector<PendingRange> &pending,
+        PendingRange &openRange
+    ) {
+        const int writtenCount = IRComponents::detail::updateVoxelSetChildPositions(
+            voxelSet.voxelStartIdx_,
+            voxelSet.numVoxels_,
             worldTransform.translation_,
-            pool.getPositionGlobals(),
-            pool.getPositions(),
-            pool.getPositionOffsets()
+            arrays.globals_,
+            arrays.globalCount_,
+            arrays.positions_,
+            arrays.positionCount_,
+            arrays.offsets_,
+            arrays.offsetCount_
         );
         // A GPU-transform-indirected set has binding 5 written by the
         // UPDATE_VOXEL_POSITIONS_GPU prepass each frame. Its CPU global mirror
@@ -243,21 +364,29 @@ template <> struct System<UPDATE_VOXEL_SET_CHILDREN> {
         // concurrent store TSan would flag).
         if (writtenCount > 0) {
             const bool isStatic = voxelSet.gpuTransformSlot_ == IRRender::kVoxelTransformStatic;
-            appendPendingRange(
-                pendingByWorker_[static_cast<std::size_t>(IRJob::workerId())],
-                PendingRange{
-                    &pool,
-                    voxelSet.voxelStartIdx_,
-                    static_cast<std::size_t>(writtenCount),
-                    isStatic
-                }
-            );
+            const PendingRange next{
+                arrays.pool_,
+                voxelSet.voxelStartIdx_,
+                static_cast<std::size_t>(writtenCount),
+                isStatic
+            };
+            if (openRange.count_ > 0 &&
+                (openRange.pool_ != next.pool_ || openRange.upload_ != next.upload_ ||
+                 openRange.startIdx_ + openRange.count_ != next.startIdx_)) {
+                appendPendingRange(pending, openRange);
+                openRange = {};
+            }
+            if (openRange.count_ == 0) {
+                openRange = next;
+            } else {
+                openRange.count_ += next.count_;
+            }
         }
         if (voxelSet.ownerEntityId_ == IREntity::kNullEntity && entityId != IREntity::kNullEntity &&
             voxelSet.numVoxels_ > 0) {
             // Disjoint per-set span fill + idempotent dirty bool — benign
             // under concurrency (each set owns [voxelStartIdx_, +allocatedVoxels_)).
-            IRPrefab::Voxel::adoptOwner(voxelSet, entityId, pool);
+            IRPrefab::Voxel::adoptOwner(voxelSet, entityId, *arrays.pool_);
         }
     }
 
