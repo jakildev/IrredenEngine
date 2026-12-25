@@ -265,8 +265,9 @@ preview that advances nothing.
 cycler ahead of the composite, because the hover readback has to precede
 `TRIXEL_TO_FRAMEBUFFER`'s reset of it, so each shot's pose is written between
 the two systems. Each of those three registration branches calls
-`keepFullOverflowLaneForGuiCycler` (`creations/demos/shape_debug/main.cpp`),
-which calls `IRPrefab::PerAxisCanvas::setOverflowRejectionEnabled(false)`,
+`keepFullOverflowLaneForGuiCycler`
+(`creations/demos/shape_debug/gui_test/rotation_pick_fixtures.cpp`), which calls
+`IRPrefab::PerAxisCanvas::setOverflowRejectionEnabled(false)`,
 once the voxel system exists and before the first render pass. They keep the
 full lane for the whole run, and the cycler stays in the slot where it reads
 the completed hover. The frame a pose lands on then draws as it would without
