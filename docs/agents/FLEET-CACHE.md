@@ -232,8 +232,10 @@ symlinks, so a `master` behind `origin/master` runs stale fleet code.
 `clone_freshness: {head, origin_master_head, behind, fresh}`; `fleet-claim
 claim` refuses while `fresh` is false (`assert_clone_fresh`;
 `FLEET_SKIP_CLONE_FRESHNESS=1` opts out). A persistently false value means
-the clone is off-master, dirty, or diverged:
-`git -C ~/src/IrredenEngine merge --ff-only origin/master`.
+the clone is off-master, dirty, or diverged. The `clone-freshness-<repo>` alert
+names which in `reason=` and what to do in `remedy=`; follow that. For
+`dirty`, `merge --ff-only` cannot work: ship or discard the changes and the
+advance resumes by itself.
 
 ### Daemon source staleness
 

@@ -269,6 +269,33 @@ to an unguarded advance is how the rule acquired its "every arm" clause. The
 general form: an unattended mutation of shared state gates on liveness, not
 on recoverability.
 
+One tracked-dirty state is repaired and not left alone: a fast-forward that
+wrote every file and then failed to write the index. `HEAD` and the index
+stay at the old commit while the working tree holds a later one, so the clone
+reads dirty forever and the alert's own `merge --ff-only` fails on the files
+it would overwrite. `_heal_half_applied_ff` finishes that merge on the
+dispatcher tick and at `fleet-up`. It meets the liveness rule because the
+state holds no work of anyone's:
+
+- the clone is on `master`, nothing is staged, no `index.lock` exists and no
+  merge, rebase, cherry-pick or revert is in progress;
+- one commit on the first-parent chain of `HEAD..origin/master` accounts for
+  every tracked difference, the files it adds and the files it deletes
+  included.
+
+Moving `HEAD` and the index to that commit is then the same act as a healthy
+tick's advance, and the repair writes no working-tree file. Just before the
+reset it checks the branch, the staged state and `HEAD` again, and gives up if
+any of them changed during the match, so it does not move a session's branch,
+drop its staging or take `master` backwards. A failing git command means no
+match, and the tree is left alone with the usual warning.
+
+A fast-forward that stopped partway through its file writes is not repaired.
+Finishing or undoing it means overwriting files, and a session that copied
+one upstream file by hand leaves the same tree. That state keeps the `dirty`
+warning, and the alert carries git's own message so a person can see which
+case it is.
+
 ## Windows CRLF and byte-level guards
 
 Native `jq` and native `python3` on MSYS2 CRLF-terminate stdout. `mapfile`

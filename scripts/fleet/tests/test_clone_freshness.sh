@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Exercises three entry points against throwaway git repos:
+# Exercises the entry points against throwaway git repos:
 #   clone_behind_count  — rev-parse-only behind count (no fetch)
 #   assert_clone_fresh  — fail-loud claim gate
 #   advance_main_clone  — guarded, rate-limited ff-only advance; the guards
 #                         are the point — never clobber an off-master / dirty
 #                         / diverged shared main clone.
+#   restore_main_clone_to_master — the fleet-up-time variant
+# plus the half-applied fast-forward both of the last two finish.
 
 set -euo pipefail
 
@@ -597,6 +599,266 @@ unset -f git
 echo "$out" | grep -q "'git status' failed" && ok "restore warns on the failed status" || fail "no status-failed warning: $out"
 git_q "$CLONE3" checkout master
 git_q "$CLONE3" branch -D claude/t29-parked
+
+# --- half-applied fast-forward ----------------------------------------------
+# HEAD and index at A, working tree at C, C a strict ancestor of origin/master:
+# what `git merge --ff-only` leaves when it dies between the file writes and
+# the index write.
+ORIGIN4="$TMPROOT/origin4.git"
+PUSHER4="$TMPROOT/pusher4"
+git init --bare -q "$ORIGIN4"
+git -c init.defaultBranch=master init -q "$PUSHER4"
+git -C "$PUSHER4" config user.email t@t
+git -C "$PUSHER4" config user.name test
+git -C "$PUSHER4" remote add origin "$ORIGIN4"
+commit4() { git_q "$PUSHER4" add -A; git_q "$PUSHER4" commit -m "$1"; }
+for f in edited gone keep later; do echo "$f v1" > "$PUSHER4/$f"; done
+printf '#!/bin/sh\n' > "$PUSHER4/script"
+commit4 A
+git_q "$PUSHER4" branch -M master
+A4=$(git -C "$PUSHER4" rev-parse HEAD)
+# One commit ahead of C, so C is not simply the first candidate.
+echo "edited v1.5" > "$PUSHER4/edited"
+commit4 between
+mkdir "$PUSHER4/dir"
+echo "edited v2" > "$PUSHER4/edited"
+echo "added v1" > "$PUSHER4/dir/added file"
+rm "$PUSHER4/gone"
+chmod +x "$PUSHER4/script"
+git_q "$PUSHER4" add -A
+git_q "$PUSHER4" update-index --chmod=+x script
+git_q "$PUSHER4" commit -m C
+C4=$(git -C "$PUSHER4" rev-parse HEAD)
+echo "later v2" > "$PUSHER4/later"
+commit4 tip
+git_q "$PUSHER4" push -u origin master
+git -C "$ORIGIN4" symbolic-ref HEAD refs/heads/master
+
+CLONE4="$TMPROOT/clone4"
+COUNTER4="$FLEET_STATE_DIR/.clone4-freshness-skip"
+ALERT4="$FLEET_ALERTS_DIR/clone-freshness-clone4"
+
+half_apply() {  # $1 = clone, $2 = commit whose files land
+    cp "$1/.git/index" "$TMPROOT/saved-index"
+    git_q "$1" read-tree -m -u HEAD "$2"
+    cp "$TMPROOT/saved-index" "$1/.git/index"
+}
+
+fresh_clone_at() {  # $1 = commit
+    rm -rf "$CLONE4"
+    git clone -q "$ORIGIN4" "$CLONE4"
+    git -C "$CLONE4" config user.email t@t
+    git -C "$CLONE4" config user.name test
+    git_q "$CLONE4" checkout -B master "$1"
+}
+
+fresh_half_applied() {
+    fresh_clone_at "$A4"
+    half_apply "$CLONE4" "$C4"
+}
+
+snapshot() {  # HEAD, branch, index entries, and every file's bytes and x bit
+    git -C "$1" rev-parse HEAD
+    git -C "$1" symbolic-ref -q HEAD || true
+    git -C "$1" ls-files -s
+    (cd "$1" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do
+        x=-; [[ -x "$f" ]] && x=x
+        echo "$x $(cksum < "$f") $f"
+    done)
+}
+
+alert_field() {  # $1 = alert file, $2 = field, read the way the consumers do
+    python3 - "$SCRIPT_DIR" "$1" "$2" <<'PY' | tr -d '\r'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import fleet_alerts
+path = Path(sys.argv[2])
+text = path.read_text(encoding="utf-8") if path.is_file() else ""
+print(fleet_alerts.parse_fields(text).get(sys.argv[3], ""))
+PY
+}
+
+run_path() {  # $1 = tick | boot
+    if [[ "$1" == tick ]]; then
+        reset_rate_limit
+        advance_main_clone "$CLONE4" 2>&1 || true
+    else
+        restore_main_clone_to_master "$CLONE4" 2>&1 || true
+    fi
+}
+
+# --- T30: the half-applied state heals on both paths -------------------------
+echo "T30: half-applied fast-forward -> healed and advanced"
+fresh_half_applied
+[[ "$(git -C "$CLONE4" rev-parse HEAD)" == "$A4" && -f "$CLONE4/dir/added file" && ! -e "$CLONE4/gone" ]] \
+    && ok "fixture holds C's files with HEAD at A" || fail "fixture did not half-apply"
+! git_q "$CLONE4" merge --ff-only origin/master && ok "a plain ff-only merge cannot clear it" || fail "fixture is not wedged"
+
+for path in tick boot; do
+    fresh_half_applied
+    : > "$CLONE4/unrelated"
+    reset_skip_counter
+    # State left by earlier skipped ticks.
+    echo "3 1 dirty|master" > "$COUNTER4"
+    echo "stale" > "$ALERT4"
+    out=$(run_path "$path")
+    [[ "$(git -C "$CLONE4" rev-parse HEAD)" == "$(git -C "$CLONE4" rev-parse origin/master)" ]] \
+        && ok "$path: HEAD at origin/master" || fail "$path: HEAD not advanced: $out"
+    [[ "$(git -C "$CLONE4" status --porcelain)" == "?? unrelated" ]] \
+        && ok "$path: only the unrelated untracked file is left" || fail "$path: porcelain: $(git -C "$CLONE4" status --porcelain)"
+    [[ "$(echo "$out" | grep -c "half-applied")" == "1" ]] && echo "$out" | grep "half-applied" | grep -q "${C4:0:9}" \
+        && ok "$path: one line names the heal and C" || fail "$path: heal line: $out"
+    if [[ "$path" == tick ]]; then
+        [[ ! -f "$COUNTER4" && ! -f "$ALERT4" ]] && ok "tick: earlier counter and alert cleared" || fail "tick: counter or alert survived the heal"
+    fi
+
+    fresh_half_applied
+    out=$(run_path "$path")
+    [[ -z "$(git -C "$CLONE4" status --porcelain)" && "$(clone_behind_count "$CLONE4")" == 0 ]] \
+        && ok "$path: porcelain is empty without the unrelated file" || fail "$path: not clean and current: $out"
+
+    # The executable-bit change is invisible in the worktree on such a clone.
+    fresh_half_applied
+    git -C "$CLONE4" config core.fileMode false
+    out=$(run_path "$path")
+    [[ -z "$(git -C "$CLONE4" status --porcelain)" && "$(clone_behind_count "$CLONE4")" == 0 ]] \
+        && ok "$path: heals under core.fileMode=false" || fail "$path: core.fileMode=false not healed: $out"
+done
+reset_skip_counter
+
+# --- T31: anything short of the exact state is live work ----------------------
+echo "T31: near misses of the half-applied state -> untouched, warned as before"
+break_tracked_byte()    { echo "edited v3" > "$CLONE4/edited"; }
+break_added_byte()      { echo "added v2" > "$CLONE4/dir/added file"; }
+break_staged()          { git_q "$CLONE4" add edited; }
+break_file_at_a()       { git -C "$CLONE4" show "$A4:edited" > "$CLONE4/edited"; }
+break_added_missing()   { rm "$CLONE4/dir/added file"; }
+break_deleted_present() { git -C "$CLONE4" show "$A4:gone" > "$CLONE4/gone"; }
+break_extra_edit()      { echo wip > "$CLONE4/keep"; }
+break_index_lock()      { : > "$CLONE4/.git/index.lock"; }
+break_merge_head()      { echo "$C4" > "$CLONE4/.git/MERGE_HEAD"; }
+break_no_commit()       { git_q "$CLONE4" checkout -f -- .; rm -rf "$CLONE4/dir"; echo wip > "$CLONE4/keep"; }
+# A local commit the candidate does not contain, under a tree that equals it.
+break_local_commit() {
+    fresh_clone_at "$A4"
+    echo mine > "$CLONE4/keep"
+    git_q "$CLONE4" commit -am mine
+    half_apply "$CLONE4" "$C4"
+}
+for path in tick boot; do
+    for miss in tracked_byte added_byte staged file_at_a added_missing deleted_present \
+                extra_edit index_lock merge_head no_commit local_commit; do
+        fresh_half_applied
+        "break_$miss"
+        first=$(git -C "$CLONE4" status --porcelain | grep -v '^??' | head -n1 | cut -c4-)
+        before=$(snapshot "$CLONE4")
+        reset_skip_counter
+        out=$(run_path "$path")
+        if [[ "$path" == tick ]]; then
+            want="fleet-clone-freshness: $CLONE4 has uncommitted changes (first tracked path: $first) — skipping advance."
+        else
+            want="fleet-clone-freshness: $CLONE4 has tracked modifications on 'master' — leaving it alone (live WIP wins). Claims stay blocked until it is clean and on master; commit or ship the WIP, then rerun fleet-up."
+        fi
+        [[ "$(snapshot "$CLONE4")" == "$before" ]] && ok "$path/$miss: HEAD, index and files unchanged" || fail "$path/$miss: clone changed: $out"
+        [[ "$out" == "$want" ]] && ok "$path/$miss: warns exactly as before" || fail "$path/$miss: warning: $out"
+    done
+done
+fresh_half_applied
+git_q "$CLONE4" checkout -b claude/session-branch
+before=$(snapshot "$CLONE4")
+out=$(run_path boot)
+[[ "$(snapshot "$CLONE4")" == "$before" ]] && ok "boot: the same tree on a session branch is untouched" || fail "boot: moved a session branch: $out"
+reset_skip_counter
+
+# --- T32: an add-only commit leaves no tracked change -------------------------
+echo "T32: half-applied add-only fast-forward -> healed from the refused merge"
+D4=$(git -C "$PUSHER4" rev-parse HEAD)
+echo "solo" > "$PUSHER4/solo"
+commit4 add-only
+E4=$(git -C "$PUSHER4" rev-parse HEAD)
+echo "later v3" > "$PUSHER4/later"
+commit4 after-add-only
+git_q "$PUSHER4" push origin master
+for path in tick boot; do
+    fresh_clone_at "$D4"
+    half_apply "$CLONE4" "$E4"
+    [[ "$(git -C "$CLONE4" status --porcelain)" == "?? solo" ]] && ok "$path: fixture is untracked-only" || fail "$path: fixture: $(git -C "$CLONE4" status --porcelain)"
+    out=$(run_path "$path")
+    [[ -z "$(git -C "$CLONE4" status --porcelain)" && "$(clone_behind_count "$CLONE4")" == 0 ]] \
+        && ok "$path: add-only state healed" || fail "$path: add-only state left: $out"
+done
+reset_skip_counter
+
+# --- T33: the repair itself backs off ----------------------------------------
+echo "T33: a change under the match or a refused reset leaves the clone alone"
+fresh_half_applied
+target_fn=$(declare -f _half_applied_target || true)
+_half_applied_target() { git_q "$CLONE4" update-ref refs/heads/master "$C4"; echo "$A4"; }
+_heal_half_applied_ff "$CLONE4" 2>/dev/null && fail "healed over a HEAD that moved" || ok "gives up when HEAD moved"
+[[ "$(git -C "$CLONE4" rev-parse HEAD)" == "$C4" ]] && ok "master not moved backwards" || fail "master moved backwards"
+
+fresh_half_applied
+_half_applied_target() { git_q "$CLONE4" checkout -b claude/session-branch; echo "$C4"; }
+_heal_half_applied_ff "$CLONE4" 2>/dev/null && fail "healed over a branch switch" || ok "gives up when the branch switched"
+[[ "$(git -C "$CLONE4" rev-parse claude/session-branch)" == "$A4" ]] \
+    && ok "session branch not moved" || fail "session branch moved"
+
+fresh_half_applied
+_half_applied_target() { git_q "$CLONE4" add edited; echo "$C4"; }
+_heal_half_applied_ff "$CLONE4" 2>/dev/null && fail "healed over a new staged entry" || ok "gives up when something was staged"
+[[ "$(git -C "$CLONE4" diff --cached --name-only)" == edited ]] \
+    && ok "staged entry kept" || fail "staged entry dropped"
+eval "$target_fn"
+
+export FLEET_FRESHNESS_SKIP_ESCALATE_N=1
+for path in tick boot; do
+    fresh_half_applied
+    before=$(snapshot "$CLONE4")
+    git() { [[ " $* " == *" reset "* ]] && { echo "fatal: reset 'refused' here" >&2; return 128; }; command git "$@"; }
+    out=$(run_path "$path")
+    unset -f git
+    [[ "$(snapshot "$CLONE4")" == "$before" ]] && ok "$path: refused reset leaves the clone unchanged" || fail "$path: refused reset changed the clone"
+    echo "$out" | grep -q "fatal: reset 'refused' here" && ok "$path: warn carries the reset's reason" || fail "$path: no reset reason: $out"
+done
+[[ "$(alert_field "$ALERT4" detail)" == *"fatal: reset refused here" ]] \
+    && ok "alert detail carries the reset's reason" || fail "alert: $(cat "$ALERT4" 2>/dev/null)"
+unset FLEET_FRESHNESS_SKIP_ESCALATE_N
+reset_skip_counter
+
+# --- T34: a refused fast-forward keeps git's reason ---------------------------
+echo "T34: refused ff-only advance reports what git said"
+fresh_clone_at "$C4"
+: > "$CLONE4/.git/index.lock"
+export FLEET_FRESHNESS_SKIP_ESCALATE_N=1
+for path in tick boot; do
+    out=$(run_path "$path")
+    echo "$out" | grep "refused" | grep -q "index.lock': File exists" \
+        && ok "$path: warn carries git's message" || fail "$path: no git message: $out"
+done
+detail=$(alert_field "$ALERT4" detail)
+[[ "$detail" == *"Unable to create"*"index.lock: File exists"* ]] \
+    && ok "alert detail holds the message past the lock path" || fail "detail cut or missing: $detail"
+grep -q "ff-refused|master$" "$COUNTER4" 2>/dev/null && ok "message stays out of the counter key" || fail "counter: $(cat "$COUNTER4" 2>/dev/null)"
+rm -f "$CLONE4/.git/index.lock"
+
+# --- T35: the remedy fits the reason -----------------------------------------
+echo "T35: alert remedy by reason"
+reset_skip_counter
+echo wip > "$CLONE4/keep"
+out=$(run_path tick)
+remedy=$(alert_field "$ALERT4" remedy)
+[[ "$(alert_field "$ALERT4" reason)" == dirty && -n "$remedy" ]] && ok "dirty alert has a remedy" || fail "alert: $(cat "$ALERT4" 2>/dev/null)"
+[[ "$remedy" != *"merge --ff-only"* && "$remedy" != *"fleet-up"* ]] && ok "dirty remedy names neither ff-only nor fleet-up" || fail "dirty remedy: $remedy"
+[[ "$remedy" == *"resumes by itself" ]] && ok "dirty remedy parses whole" || fail "dirty remedy cut: $remedy"
+git_q "$CLONE4" checkout -- keep
+reset_skip_counter
+git_q "$CLONE4" checkout -b claude/t35-parked
+out=$(run_path tick)
+[[ "$(alert_field "$ALERT4" remedy)" == "git -C $CLONE4 checkout master && git -C $CLONE4 merge --ff-only origin/master  (or rerun fleet-up)" ]] \
+    && ok "parked remedy unchanged" || fail "parked remedy: $(alert_field "$ALERT4" remedy)"
+unset FLEET_FRESHNESS_SKIP_ESCALATE_N
+reset_skip_counter
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"
