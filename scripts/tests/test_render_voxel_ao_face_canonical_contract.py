@@ -10,6 +10,7 @@ GRID_SYSTEM = ROOT / "engine/prefabs/irreden/render/systems/system_build_light_o
 PIPELINE = ROOT / "engine/prefabs/irreden/render/pipeline_suite_registry.hpp"
 GENERATED_METAL = ROOT / "engine/render/src/shaders/generated_metal.json"
 SHAPE_DEBUG = ROOT / "creations/demos/shape_debug/main.cpp"
+SHAPE_DEBUG_CAPTURE = ROOT / "creations/demos/shape_debug/shape_debug_capture.cpp"
 VALIDATION_RENDER = ROOT / "docs/agents/VALIDATION-RENDER.md"
 
 
@@ -132,8 +133,9 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
         self.assertIn("detached.visible_ = false", source)
         self.assertIn("position.x < 0.0f && position.y < 0.0f", source)
         self.assertIn("position.x > 0.0f && position.y > 0.0f", source)
+        capture = SHAPE_DEBUG_CAPTURE.read_text()
         for shot in ("ao_contact_yaw90", "ao_contact_yaw180", "ao_contact_yaw270"):
-            self.assertIn(shot, source)
+            self.assertIn(shot, capture)
 
         validation = VALIDATION_RENDER.read_text()
         self.assertIn("| yaw | 0 | 15 | 30 | 45 | 60 | 75 | 90 | 180 | 270 |", validation)
