@@ -172,6 +172,8 @@ assert_eq "$(q "$F5" "len([g for g in d['hooks']['PreToolUse'] if 'fleet-quiet-w
     "1" "fresh settings contain exactly one quiet-wait hook"
 assert_eq "$(q "$F5" "[g for g in d['hooks']['PreToolUse'] if 'fleet-quiet-wait' in str(g)][0]['matcher']")" "*" \
     "quiet-wait hook covers every tool call"
+assert_eq "$(q "$F5" "[h['timeout'] - int(h['command'].split('--park-seconds ')[1].split()[0]) >= 60 for g in d['hooks']['PreToolUse'] for h in g['hooks'] if 'fleet-quiet-wait' in h['command']]")" \
+    "[True]" "quiet-wait hook ends its park at least 60 s before its registered timeout"
 assert_eq "$(q "$F5" "len([g for g in d['hooks']['PreToolUse'] if 'fleet-guard-bash' in str(g)])")" \
     "1" "fresh settings contain exactly one Bash guard hook"
 assert_eq "$(q "$F5" "next((g for g in d['hooks']['PreToolUse'] if 'fleet-guard-bash' in str(g)), {}).get('matcher', '')")" "Bash" \

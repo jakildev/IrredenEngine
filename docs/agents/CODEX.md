@@ -111,9 +111,14 @@ every hook visible to the session, so the launcher first inspects the working
 root's `.codex/` directory. Only the generated `rules/fleet.rules` is accepted;
 any other entry disables the hook and bypass and is named on stderr. The fleet
 test suite also refuses tracked `.codex/` configuration. The command hook waits
-synchronously for shell and in-process edit tools. Codex CLI 0.156.1 accepted
-`timeoutSec=1500` but did not enforce either `timeoutSec` or `timeout_sec` in
-host probes; the quiet-window record's own maximum ends the park.
+synchronously for shell and in-process edit tools. The limit is the handler key
+`timeout`, in seconds, default 600; Codex CLI 0.166.0 ignores `timeoutSec`. A
+hook that reaches it is killed and **its call runs**, so the registration states
+`timeout=600` and the hook command passes `--park-seconds 540`. A window still
+open at that bound refuses the call with the `PreToolUse` deny document: the
+model reads that the call was not run, and the same call issued again waits
+again. A held call the model cancels never runs. What a window certifies:
+[`engine/tools/README.md`](../../engine/tools/README.md).
 
 ## Command guards
 

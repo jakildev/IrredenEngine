@@ -153,6 +153,34 @@ during the hold and the measurement is contaminated. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
+`GUARDED` certifies this: for every lease in the snapshot, one process sampled
+the lease's process tree from before the barrier until after the release, and
+every sample was below `settle_cpu`; no lease was created or dropped; the cap
+was not reached; the switch was not flipped. That process is the lease's
+*session parker*, `ir-acquire --quiet-session <tag> <holder-pid>`, which
+`fleet-dispatch-wrap` runs for as long as the dispatch, so a hold does not
+depend on any one held call. The calls themselves are held by *call parks*: the
+`PreToolUse` hook's, a deferred `ir-acquire`'s, the wrapper's at launch, and a
+queued benchmark's own.
+
+- The barrier still needs a held call. A lease counts as parked while a call
+  park holds one of its calls and every live row of the lease reads parked; a
+  session row alone never passes it.
+- A park that is killed and re-entered with nothing run between leaves the hold
+  `GUARDED`. Work in the tree ends it `BREACH` with `<tag> uncovered` and at
+  least one `<tag> busy <cores> <from>-<to>` line. A lease with no session
+  parker is covered only by a call park that spans the hold.
+- `fleet-quiet-wait --park-seconds N` ends a hook's park after N seconds. If
+  the window is still open it refuses the call with the `PreToolUse` deny
+  document; the same call issued again waits again. Both runtimes run a call
+  whose hook reaches its registered timeout, so each registration passes a bound
+  at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
+  A deferred `ir-acquire` has no bound, since its call is already running.
+- A call that no hook gates and that stays under `settle_cpu` is not reported.
+- A row counts only while its writer lives, by pid and start stamp. The CPU of a
+  park that ended by itself is not charged to its lease; a killed park's is not
+  either, because it never reaches the tree.
+
 A caller that reads only a profile report's counts, never its timing (the
 occlusion fire verifier), runs `ir-run --counts-only <exe> --auto-profile N`.
 That launch takes `gpu` in place of `benchmark`: it still serializes with other

@@ -395,6 +395,18 @@ ir_quiet_park() {
     python3 "$IR_QUIET_HELPER" park "$tag" ${runtime[@]+"${runtime[@]}"} "$@"
 }
 
+# ir_quiet_session <tag> <holder-pid> — replaces the calling shell with the
+# session parker of the lease <tag>, so a signal to that shell's pid reaches
+# the parker itself. It ends when the holder dies or the lease is replaced.
+ir_quiet_session() {
+    local tag="$1" pid="$2"
+    local runtime=()
+    [[ -z "$_IR_RUNTIME_ROOT" ]] || runtime=(--runtime-root "$_IR_RUNTIME_ROOT")
+    exec python3 "$IR_QUIET_HELPER" park "$tag" --session --launcher-pid "$pid" \
+        --launcher-owner-token "$(ir_owner_token_for_pid "$pid")" \
+        ${runtime[@]+"${runtime[@]}"}
+}
+
 # _ir_quiet_defer_nonbenchmark [--nonblock] — parks a non-benchmark acquire
 # while its owner's benchmark quiet window is open. Returns 0 after a park, 1
 # when there was nothing to defer to, 2 when --nonblock found an open window,
