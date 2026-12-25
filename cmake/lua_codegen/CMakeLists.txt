@@ -7,8 +7,6 @@
 # engine/script/CMakeLists.txt). This subdir is added AFTER engine/ in the
 # top-level CMakeLists so both deps resolve.
 
-irreden_use_strict_umbrellas()
-
 # The system-body DSL (parser, emitter, intrinsic registry) is standard-library
 # only. It is a library of its own so IrredenEngineTest can walk the intrinsic
 # registry against the EVAL runtime without moving it into engine headers.

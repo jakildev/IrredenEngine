@@ -19,7 +19,6 @@ function(
         target_compile_definitions(${targetName} PUBLIC "IS_WINDOWS")
     endif()
 endfunction()
-
 # INTERFACE only: the one caller is the IrredenEnginePlatform INTERFACE target,
 # which hands the definition to everything linking it. On a STATIC target this
 # would skip the target's own sources.
@@ -630,18 +629,4 @@ function(irreden_package_target target)
         COMMENT "Packaging ${target} -> ${target}-${_os}-${_arch}.zip"
         COMMAND_EXPAND_LISTS
         VERBATIM)
-endfunction()
-
-# Definitions that drop the deprecated forwards from the engine umbrella
-# headers, so a first-party build proves nothing it compiles depends on them.
-# Every tracked directory that adds targets calls irreden_use_strict_umbrellas();
-# a target created outside such a directory (the top-level prefab-header-compile
-# objects) takes the list itself. Out-of-tree consumers (creations/game and
-# IRREDEN_USER_PROJECTS, both added from the top-level directory) must never get
-# it: they are what the forwards exist for. Hence directory scope here, and never
-# a PUBLIC or INTERFACE requirement on an engine library.
-set(IRREDEN_STRICT_UMBRELLA_DEFINITIONS IR_RENDER_STRICT_UMBRELLA)
-
-function(irreden_use_strict_umbrellas)
-    add_compile_definitions(${IRREDEN_STRICT_UMBRELLA_DEFINITIONS})
 endfunction()
