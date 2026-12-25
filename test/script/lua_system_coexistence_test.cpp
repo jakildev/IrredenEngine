@@ -27,6 +27,8 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/common/components/component_local_transform_lua.hpp>
+#include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_script.hpp>
 
 #include <cstddef>
@@ -47,6 +49,8 @@ class LuaSystemCoexistenceTest : public testing::Test {
         , m_entity_manager{}
         , m_system_manager{} {
         m_lua.bindLuaDrivenEcs();
+        IRScript::registerStandardBindings(m_lua);
+        m_lua.registerTypeFromTraits<IRComponents::C_LocalTransform>();
         IRScript::CodegenRegistry::registerCodegenComponents(m_lua);
         // Mirror the build-time default (CODEGEN by default for this fixture)
         // so the runtime pass over the same .lua file no-ops the unmarked
@@ -280,6 +284,107 @@ TEST_F(LuaSystemCoexistenceTest, DeferredComponentBodyMatchesUnderBothModes) {
     m_entity_manager.flushStructuralChanges();
     expectTagged(codegenRows);
     expectTagged(evalRows);
+}
+
+// ---- Row and field access: one body each, both modes --------------------
+
+struct MoverRow {
+    int hits_;
+    bool live_;
+    IRMath::vec3 pos_;
+    float speed_;
+    IRMath::vec3 translation_;
+};
+
+class LuaSystemCoexistenceAccessTest : public LuaSystemCoexistenceTest {
+  protected:
+    // Spawns the same two rows for each mode, runs both systems twice, and
+    // checks every row against the same literals.
+    void expectBothModes(
+        IRSystem::SystemId codegenId, const char *evalGlobal, const std::vector<MoverRow> &expected
+    ) {
+        m_lua.scriptFile(fixturePath().c_str());
+        const auto evalId = static_cast<IRSystem::SystemId>(
+            m_lua.lua()[evalGlobal].get<sol::optional<lua_Integer>>().value_or(0)
+        );
+        ASSERT_NE(evalId, IRSystem::SystemId{0}) << "the EVAL twin did not register";
+
+        const auto codegenRows = spawnMovers();
+        const auto evalRows = spawnMovers();
+        for (const IREntity::EntityId entity : evalRows) {
+            IREntity::setComponent(entity, IRComponents::C_CoexistEvalRow{});
+        }
+        for (int tick = 0; tick < 2; ++tick) {
+            m_system_manager.executeSystem(codegenId);
+            m_system_manager.executeSystem(evalId);
+        }
+        {
+            SCOPED_TRACE("CODEGEN");
+            expectMovers(codegenRows, expected);
+        }
+        {
+            SCOPED_TRACE("EVAL");
+            expectMovers(evalRows, expected);
+        }
+    }
+
+  private:
+    std::vector<IREntity::EntityId> spawnMovers() {
+        using namespace IRComponents;
+        return {
+            IREntity::createEntity(
+                C_CoexistMover(3, false, IRMath::vec3(1.0f, 2.0f, 3.0f), 0.5f),
+                C_CoexistScale(4.0f),
+                C_LocalTransform(IRMath::vec3(10.0f, 20.0f, 30.0f))
+            ),
+            IREntity::createEntity(
+                C_CoexistMover(-1, true, IRMath::vec3(-1.0f, 0.0f, 8.0f), 0.25f),
+                C_CoexistScale(2.0f),
+                C_LocalTransform(IRMath::vec3(0.0f, 0.0f, -4.0f))
+            ),
+        };
+    }
+
+    void expectMovers(
+        const std::vector<IREntity::EntityId> &entities, const std::vector<MoverRow> &expected
+    ) {
+        ASSERT_EQ(entities.size(), expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            SCOPED_TRACE("row " + std::to_string(i));
+            const auto &mover = IREntity::getComponent<IRComponents::C_CoexistMover>(entities[i]);
+            const auto &transform =
+                IREntity::getComponent<IRComponents::C_LocalTransform>(entities[i]);
+            EXPECT_EQ(mover.hits_, expected[i].hits_);
+            EXPECT_EQ(mover.live_, expected[i].live_);
+            EXPECT_EQ(mover.pos_, expected[i].pos_);
+            EXPECT_FLOAT_EQ(mover.speed_, expected[i].speed_);
+            EXPECT_EQ(transform.translation_, expected[i].translation_);
+        }
+    }
+};
+
+TEST_F(LuaSystemCoexistenceAccessTest, WholeRowBodyGivesTheSameRowsUnderBothModes) {
+    const auto ids = IRScript::CodegenRegistry::registerCodegenSystems();
+    expectBothModes(
+        ids.CoexistRowCodegen,
+        "CoexistRowEvalSysId",
+        {
+            {5, false, {1.0f, 2.0f, 3.0f}, 2.0f, {10.0f, 20.0f, 30.0f}},
+            {1, false, {-1.0f, 0.0f, 8.0f}, 1.0f, {0.0f, 0.0f, -4.0f}},
+        }
+    );
+}
+
+TEST_F(LuaSystemCoexistenceAccessTest, FieldBodyGivesTheSameRowsUnderBothModes) {
+    const auto ids = IRScript::CodegenRegistry::registerCodegenSystems();
+    expectBothModes(
+        ids.CoexistFieldCodegen,
+        "CoexistFieldEvalSysId",
+        {
+            {5, true, {5.0f, 2.0f, 30.0f}, 0.5f, {14.0f, 24.0f, 30.0f}},
+            {1, false, {0.0f, 0.0f, -4.0f}, 0.25f, {1.0f, -1.5f, -4.0f}},
+        }
+    );
 }
 
 } // namespace
