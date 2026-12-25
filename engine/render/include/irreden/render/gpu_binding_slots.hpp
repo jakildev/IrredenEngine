@@ -70,6 +70,11 @@ constexpr std::uint32_t kBufferIndex_SourceVoxelFaces = kBufferIndex_VoxelActive
 constexpr std::uint32_t kBufferIndex_EntityTransforms = 18;
 constexpr std::uint32_t kBufferIndex_UpdateParams = 19;
 constexpr std::uint32_t kBufferIndex_ShapeDescriptors = 20;
+// Transient scratch: LIGHTING_TO_TRIXEL's overflow relight binds the world
+// occupancy grid here, because its own slot 28 holds the sun-depth map during
+// lighting. No pass owns slot 21 across a dispatch, so a later pass may bind it
+// without a restore.
+constexpr std::uint32_t kBufferIndex_OverflowOcclusionGrid = 21;
 constexpr std::uint32_t kBufferIndex_AnimationParams = 22;
 // Shape production and shadow receiving borrow the animation slot for
 // per-pixel sample owners and restore it after dispatch.
@@ -89,9 +94,10 @@ constexpr std::uint32_t kBufferIndex_IndirectDispatchParams = 26;
 // and restores IndirectDispatchParams before returning.
 constexpr std::uint32_t kBufferIndex_SunFaceAdmissionScratch = kBufferIndex_IndirectDispatchParams;
 constexpr std::uint32_t kBufferIndex_FrameDataLightingToTrixel = 27;
-// Slot 28: feeds only the light-volume propagate shader (voxel-existence
-// + SDF-blocker bits). Neither AO nor sun-shadow reads this bitfield SSBO
-// (see `kBufferIndex_SunShadowDepthMap` below for the slot-28 alias).
+// Slot 28: the world occupancy grid. The light-volume propagate shader reads
+// its voxel-existence and SDF-blocker bits; the AO shader reads voxel existence.
+// Sun-shadow does not (see `kBufferIndex_SunShadowDepthMap` below for the
+// slot-28 alias).
 constexpr std::uint32_t kBufferIndex_LightOcclusionGrid = 28;
 constexpr std::uint32_t kBufferIndex_FrameDataSun = 29;
 constexpr std::uint32_t kBufferIndex_ShapeTileDescriptors = 30;

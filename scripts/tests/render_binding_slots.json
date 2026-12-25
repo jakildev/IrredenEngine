@@ -176,6 +176,12 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
+    "name": "LightOcclusionGrid",
+    "constant": "kBufferIndex_OverflowOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_light_overflow_faces.glsl",
     "name": "LightVolumeParams",
     "constant": "kBufferIndex_LightVolumeParams"
   },
@@ -1246,6 +1252,12 @@
     "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
     "name": "lights",
     "constant": "kBufferIndex_LightSourceBuffer"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_light_overflow_faces.metal",
+    "name": "occlusionGrid",
+    "constant": "kBufferIndex_OverflowOcclusionGrid"
   },
   {
     "backend": "metal",

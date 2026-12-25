@@ -295,8 +295,8 @@ struct PerAxisCanvasStore {
     // [entriesBaseUints_, +overflowCap_*kFaceSortRecordWords) — overflow entries,
     //     kFaceSortRecordWords uints
     //     each: {iso cell x|y (16+15) with cut flag in bit 31, colorPacked,
-    //     encoded distance, 28-bit voxel pool index | 4-bit AO factor}. Height is below 32768; the
-    //     exact (cell, value) pair the cardinal store would have written, so
+    //     encoded distance, 28-bit voxel pool index | 4-bit contact count}. Height is below
+    //     32768; the exact (cell, value) pair the cardinal store would have written, so
     //     the scatter's overflow branch reuses the cell path's recovery
     //     bit-for-bit.
     // A Buffer (not textures) because Metal has only one image-atomic scratch

@@ -6,9 +6,11 @@
 // taps textually absent. IR_STAGE1_KERNEL_NAME must equal the file stem —
 // metalFunctionNameForStage derives the function name from it. The store twin
 // is c_voxel_to_trixel_stage_1_per_axis.metal.
+#include "ir_glsl_dialect.metal"
 #include "ir_iso_common.metal"
 #include "ir_constants.metal"
 #include "ir_voxel_dispatch.metal"
+#include "../ir_voxel_contact_ao.glsl"
 
 #define IR_FEEDER_PASS 0
 #define IR_STORE_WINNER_ELECTION 0

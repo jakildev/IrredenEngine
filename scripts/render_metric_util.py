@@ -71,13 +71,15 @@ SHADOW_MAX_G = 90     # magenta: low green
 LIT_MAX = 70          # lit: all channels near zero
 
 
-_CAPTURE = re.compile(r"screenshot_(\d+)\.png$")
+def newest_captures(directory: Path, count: int, crop: str = "") -> list[Path]:
+    """The newest ``count`` auto-screenshot captures in ``directory``, in shot order.
 
-
-def newest_captures(directory: Path, count: int) -> list[Path]:
-    """The newest ``count`` auto-screenshot captures in ``directory``, in shot order."""
+    ``crop`` names a shot's ROI crop, whose files are read instead of the full frames.
+    """
+    suffix = rf"(?:_.*)?__crop_{re.escape(crop)}" if crop else ""
+    capture = re.compile(rf"screenshot_(\d+){suffix}\.png$")
     found = sorted((int(m.group(1)), path) for path in directory.iterdir()
-                   if (m := _CAPTURE.search(path.name)))
+                   if (m := capture.search(path.name)))
     if len(found) < count:
         raise ValueError(f"{directory}: {len(found)} captures, sweep needs {count}")
     return [path for _, path in found[-count:]]

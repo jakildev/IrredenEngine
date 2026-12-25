@@ -84,9 +84,9 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
   interpolated varying; producers place through `placeGatherQuad` ([contract](../../docs/design/trixel-gather-sampling.md)).
 - CPU frame-data structs and shader blocks must agree on field order, `std140`
   padding, and binding index; every hard-coded binding has a `kBufferIndex_*` twin.
-- Metal buffer indices 0–30 except 21 are occupied. A pass needing another
-  buffer must use slot 21 or bind an occupied slot transiently and restore the
-  prior binding itself.
+- Metal buffer indices 0–30 are occupied, 21 only as transient scratch that no
+  pass owns past its dispatch. A pass needing another buffer binds slot 21, or
+  binds an occupied slot transiently and restores the prior binding itself.
 
 ## GPU resource contracts
 

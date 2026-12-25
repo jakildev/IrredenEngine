@@ -102,6 +102,7 @@ inline constexpr CreateEdge kCreateEdges[] = {
     // LightOcclusionGridBuffer.
     {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_VOXEL_AO},
     {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_LIGHT_VOLUME},
+    {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::LIGHTING_TO_TRIXEL},
     // ComputeSunShadowFrameData.
     {IRSystem::COMPUTE_SUN_SHADOW, IRSystem::LIGHTING_TO_TRIXEL},
     // LightVolumeParamsBuffer, LightSourceBuffer.
