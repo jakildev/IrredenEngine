@@ -104,6 +104,10 @@ source "$(dirname "$0")/lib_hermetic.sh"
 hermetic_poison_gh_env "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# The digest reads these from the environment before fleet-up.conf, so a
+# caller's exports would choose the runtimes and models the fixtures choose.
+unset FLEET_RUNTIMES FLEET_DISPATCH_ID "${!FLEET_CODEX_MODEL_@}"
+
 # --- fixtures ---------------------------------------------------------------
 
 cat > "$TMP/engine-prs.json" << 'EOF'
@@ -273,7 +277,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-default" "$TMP/api-default.json"
 cat > "$TMP/api-default/repos_jakildev_IrredenEngine_issues_209_comments_per_page_100" <<'EOF'
-[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."},
+[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abcdef1`."},
+ {"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci host=abcdef2 conclusion=green -->\n\nMaster is green at commit `abcdef2` from a fleet-host reading."},
  {"user":{"login":"someone-else","type":"User"},"author_association":"COLLABORATOR","body":"<!-- fleet-master-ci run=799 conclusion=red -->"}]
 EOF
 
@@ -389,6 +394,15 @@ touch -t 202401010000 "$TMP/fleet-home/feedback/role-worker.md"
 touch -t 202401020000 "$TMP/fleet-home/feedback/.last-reviewed"
 touch -t 202401030000 "$TMP/fleet-home/feedback/merger.md"
 
+# `codex` fails closed: only the model-decision block swaps in a working stub,
+# and the last case asserts that no other digest started a CLI.
+write_closed_codex() {
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s/codex-calls"\nexit 99\n' "$TMP" \
+        > "$TMP/bin/codex"
+    chmod +x "$TMP/bin/codex"
+}
+write_closed_codex
+
 run_decisions() {
     PATH="$TMP/bin:$PATH" FLEET_HOME="$TMP/fleet-home" \
         "$FLEET_DECISIONS" "$@" > "$TMP/out.txt" 2> "$TMP/err.txt"
@@ -406,7 +420,7 @@ assert_contains "$err" "skipping jakildev/irreden" "unreachable repo warned on s
 
 assert_contains "$out" "10 decision(s) waiting" "headline counts merge queue, decisions, incidents and close-outs"
 assert_contains "$out" "Master red (1)" "open red-master incidents get their own section"
-assert_contains "$out" "engine issue #209  master red: fleet-tests.yml  [green run 701]" "the incident names its newest lane event"
+assert_contains "$out" "engine issue #209  master red: fleet-tests.yml  [green host abcdef2]" "the incident names its newest lane event from either source"
 master_line=$(grep -n '^## Master red' "$TMP/out.txt" | cut -d: -f1)
 merge_line=$(grep -n '^## Merge queue' "$TMP/out.txt" | head -1 | cut -d: -f1)
 [[ "$master_line" -lt "$merge_line" ]]
@@ -453,6 +467,56 @@ assert_absent  "$out" "has no completed run" "every gate ran on every approved h
 assert_absent  "$out" "failed on head" \
     "a failed run superseded by a later success on the same head is no hold"
 assert_absent  "$out" "gate coverage unreadable" "a readable coverage answer prints no unreadable hold"
+
+# One outdated Codex class is one counted host decision. The same state is
+# excluded from a game-only digest, and a matching ledger answer hides it.
+cat > "$TMP/bin/codex" << 'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    "debug models")
+        printf '%s\n' '{"models":[{"slug":"gpt-6.3-astra","visibility":"list","priority":1},{"slug":"gpt-6.2-sol","visibility":"list","priority":1},{"slug":"gpt-5.6-sol","visibility":"hide","priority":9},{"slug":"gpt-6.1-terra","visibility":"list","priority":1}]}'
+        ;;
+    "debug models --bundled")
+        printf '%s\n' '{"models":[{"slug":"gpt-6-astra","visibility":"list","priority":1}]}'
+        ;;
+    "--version") printf '%s\n' 'codex-cli 9.9.9' ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$TMP/bin/codex"
+cat > "$TMP/fleet-home/fleet-up.conf" << 'EOF'
+FLEET_RUNTIMES=claude,codex
+FLEET_CODEX_MODEL_FABLE=gpt-6.3-astra
+FLEET_CODEX_MODEL_OPUS=gpt-5.6-sol
+FLEET_CODEX_MODEL_SONNET=gpt-6.1-terra
+EOF
+rm -f "$TMP/fleet-home/state/codex-models.json"
+status=$(run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "digest with a model finding exits 0"
+assert_contains "$out" "11 decision(s) waiting" "model finding increments the headline"
+assert_contains "$out" "## Decisions (6)" "model finding increments the Decisions heading"
+assert_contains "$out" "host codex-model opus:gpt-6.2-sol" "model finding has a stable identity"
+assert_contains "$out" "opus uses gpt-5.6-sol (visibility is hide); best listed model is gpt-6.2-sol" \
+    "model finding names the class, current model, reason and replacement"
+assert_contains "$out" "source FLEET_CODEX_MODEL_OPUS" "model finding names its override source"
+
+printf '[]\n' > "$TMP/empty-game-prs.json"
+printf '[]\n' > "$TMP/empty-game-issues.json"
+status=$(GH_STUB_GAME_PRS="$TMP/empty-game-prs.json" \
+    GH_STUB_GAME_ISSUES="$TMP/empty-game-issues.json" run_decisions --repo=game)
+assert_eq "$status" "0" "game-only digest with model state exits 0"
+assert_absent "$(cat "$TMP/out.txt")" "codex-model" "game-only digest does not repeat host model decisions"
+
+mkdir -p "$TMP/fleet-home/decisions"
+printf '%s\n' '{"outcome":"answered","model":"gpt-6.2-sol","item":{"repo":"host","kind":"codex-model","identity":"opus:gpt-6.2-sol"}}' \
+    > "$TMP/fleet-home/decisions/ledger.jsonl"
+status=$(run_decisions --repo=engine)
+assert_eq "$status" "0" "answered model digest exits 0"
+assert_absent "$(cat "$TMP/out.txt")" "host codex-model" "matching model answer hides the digest row"
+rm -f "$TMP/fleet-home/decisions/ledger.jsonl" "$TMP/fleet-home/state/codex-models.json"
+rm -f "$TMP/fleet-home/fleet-up.conf"
+write_closed_codex
 
 # --- baseline-edits ready-list holds ---------------------------------------
 
@@ -545,6 +609,79 @@ assert_contains "$almost_line" "119m old" "a 1h59m capture remains informational
 assert_absent "$almost_line" "OVERDUE" "a 1h59m capture is not overdue"
 assert_contains "$overdue_line" "OVERDUE" "a two-hour capture is overdue"
 assert_contains "$overdue_line" "waiting-hours" "capture debt names its runner state"
+
+python3 - "$TMP/fleet-home" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+fleet_home = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+status = {
+    "written_at": now.isoformat().replace("+00:00", "Z"),
+    "waiting_count": 2,
+    "oldest_label_at": (now - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+    "reason": "live-dispatches",
+    "reason_value": "3",
+    "whole_window_count": 0,
+}
+(fleet_home / "state" / "perf-capture-status.json").write_text(json.dumps(status))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+assert_eq "$status" "0" "fresh capture-status run exits 0"
+fresh_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_contains "$fresh_line" "live-dispatches" "fresh lane reason replaces waiting-hours"
+
+python3 - "$TMP/fleet-home/state/perf-capture-status.json" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+path = Path(sys.argv[1])
+status = json.loads(path.read_text())
+status["written_at"] = (
+    datetime.now(timezone.utc) - timedelta(seconds=601)
+).isoformat().replace("+00:00", "Z")
+path.write_text(json.dumps(status))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+stale_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_eq "$status" "0" "stale capture-status run exits 0"
+assert_contains "$stale_line" "waiting-hours" "stale lane reason falls back to waiting-hours"
+assert_absent "$stale_line" "live-dispatches" "stale lane reason is not reused"
+
+python3 - "$TMP/fleet-home" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+fleet_home = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+status = {
+    "written_at": now.isoformat().replace("+00:00", "Z"),
+    "waiting_count": 2,
+    "oldest_label_at": (now - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+    "reason": "live-dispatches",
+    "reason_value": "3",
+    "whole_window_count": 0,
+}
+(fleet_home / "state" / "perf-capture-status.json").write_text(json.dumps(status))
+PYEOF
+
+mkdir -p "$TMP/fleet-home/captures/owed/issue-6102/fixture"
+printf '%s\n' '{"status":"failed"}' > \
+    "$TMP/fleet-home/captures/owed/issue-6102/fixture/state.json"
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+failed_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_eq "$status" "0" "attempt-state capture run exits 0"
+assert_contains "$failed_line" "failed" "request attempt state outranks lane-wide reason"
 
 rm -f "$TMP/fleet-home/state/declined/task-engine-204"
 status=$(run_decisions --repo=engine)
@@ -839,10 +976,17 @@ assert_eq "$status" "0" "failed-repair digest exits 0"
 assert_contains "$(retarget_block 6101)" "close and reopen the PR to trigger it" \
     "a failed tier-0 repair becomes an owner action"
 rm -f "$TMP/fleet-home/state/stranded-pr-repair/engine-6101.json"
-for number in 6102 6103 6104 6105; do
+for number in 6102 6104 6105; do
     assert_contains "$(retarget_block "$number")" "Update branch to trigger it" \
         "control PR $number keeps the ordinary missing-run remedy"
 done
+assert_contains "$(retarget_block 6103)" \
+    "hold: .github/workflows/instruction-size.yml is queued on head 610361036 (run created 2026-12-18T01:02:00Z) — nothing to trigger" \
+    "a queued gate reads as waiting"
+assert_absent "$(retarget_block 6103)" "Update branch" \
+    "a queued gate does not advise Update branch"
+assert_contains "$out" "9 decision(s) waiting (0 ready to merge, 5 held)" \
+    "a waiting gate is still held, not ready"
 
 # --- a workflow that starts only for a pull request aimed at master ----------
 
@@ -1334,8 +1478,15 @@ assert_eq "$status" "0" "spellings run exits 0"
 derived=$(sed -n 's|.*hold: \.github/workflows/\([^ ]*\) has no completed run.*|\1|p' "$TMP/out.txt" \
     | sort | tr '\n' ' ')
 assert_eq "$derived" \
-    "block-list.yml flow-list.yml map-bare.yml scalar.yml types-block.yml types-superset.yml " \
-    "only pull_request triggers that fire on every head push are gates; a queued or cancelled run is no reading"
+    "block-list.yml flow-list.yml map-bare.yml types-block.yml types-superset.yml " \
+    "only pull_request triggers that fire on every head push are gates; a cancelled run is no reading"
+assert_contains "$out" \
+    "hold: .github/workflows/scalar.yml is running on head bbbbbbbbb (run created 2026-01-01T00:00:00Z) — nothing to trigger" \
+    "a running gate reads as waiting"
+assert_absent "$out" "scalar.yml has no completed run" \
+    "a running gate has no Update-branch line"
+assert_contains "$out" "5 decision(s) waiting (0 ready to merge, 1 held)" \
+    "a waiting gate leaves the derivation headline unchanged"
 assert_contains "$out" \
     "hold: .github/workflows/map-filtered.yml failed on head bbbbbbbbb (master: none)" \
     "a failed filtered workflow is held; no master run reads as none"
@@ -2045,8 +2196,8 @@ assert_contains "$out" "game issue #401" "game's issue is read from its own arti
 
 mkdir -p "$TMP/fleet-home/triage"
 cat > "$TMP/fleet-home/triage/log.jsonl" << 'EOF'
-{"repo":"jakildev/IrredenEngine","issue":203,"labels":["fleet:agent-approved","fleet:sonnet"],"ts":"2026-10-17T00:00:00Z","mode":"stamp","class":"rebless"}
-{"repo":"jakildev/IrredenEngine","issue":999,"labels":["fleet:agent-approved","fleet:opus"],"ts":"2026-10-17T00:01:00Z","mode":"apply","class":"docs-capture"}
+{"repo":"jakildev/IrredenEngine","issue":203,"labels":["fleet:agent-approved","fleet:sonnet"],"ts":"2026-10-17T00:00:00Z","mode":"stamp","class":"default","verdict":"recommend-approve"}
+{"repo":"jakildev/IrredenEngine","issue":999,"labels":["fleet:agent-approved","fleet:opus"],"ts":"2026-10-17T00:01:00Z","mode":"apply","class":"docs-capture","verdict":"recommend-approve"}
 {"repo":"jakildev/IrredenEngine","issue":204,"labels":["human:approved","fleet:sonnet"],"ts":"2026-10-17T00:02:00Z","mode":"apply"}
 {"repo":"jakildev/IrredenEngine","issue":205,"labels":["fleet:agent-approved","fleet:sonnet"]}
 {"repo":"jakildev/irreden","issue":7,"labels":["fleet:agent-approved","fleet:sonnet"],"ts":"2026-10-17T00:03:00Z","mode":"stamp","class":"rebless"}
@@ -2056,8 +2207,8 @@ status=$(run_decisions --repo=engine)
 out=$(cat "$TMP/out.txt")
 assert_eq "$status" "0" "digest with agent-approved stamps exits 0"
 assert_contains "$out" "## Agent-approved since last digest (2)" "every unseen graduated stamp in scope renders"
-assert_contains "$out" "engine issue #203  idea: untriaged thing  [rebless via stamp, 2026-10-17T00:00:00Z]" \
-    "a stamp names its issue, class, mode and time"
+assert_contains "$out" "engine issue #203  idea: untriaged thing  [recommend-approve · default via stamp, 2026-10-17T00:00:00Z]" \
+    "a default stamp names its issue, verdict, class, mode and time"
 assert_contains "$out" "engine issue #999  (not open)" "a stamp on an issue no longer open still renders"
 section=$(printf '%s\n' "$out" | awk '/^## Agent-approved since last digest/{p=1; next} /^## /{p=0} p')
 assert_absent  "$section" "#204" "a human:approved apply line is not an agent-approved stamp"
@@ -2356,6 +2507,42 @@ cat >> "$AM_LEDGER" << 'EOF'
 EOF
 out=$(run_lane)
 assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "merge-pending after a refusal says the lane is working again"
+
+# A refusal for want of the `workflows` permission: the fleet's until the lane
+# records that the owner merges it, never GitHub's raw text.
+WORKFLOW_REASON="edits a workflow file; the fleet's app may not merge it"
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: refusing to allow a GitHub App to create or update workflow `.github/workflows/x.yml` without `workflows` permission (mergePullRequest)"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"X Pull request jakildev/IrredenEngine#401 is not mergeable: the base branch policy prohibits the merge."}
+EOF
+out=$(run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "engine PR #401" "a pending workflow update is the fleet's, not the owner's"
+assert_contains "$taking" "the fleet updates this branch, then the auto-merge lane merges it" "the row says what the fleet does next"
+assert_absent "$(section_of "$out" "## Merge queue: ready")" "#401" "a pending workflow update is not in the owner's list"
+assert_absent "$out" "refusing to allow" "GitHub's workflow text is shown nowhere"
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+assert_contains "$(section_of "$(run_lane)" "## Merge queue: auto-merging")" "engine PR #401" "a pending update is the fleet's under a narrower class too"
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:02:00Z","event":"workflow-hold","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","outcome":"owner","reason":"fixture"}
+EOF
+out=$(run_lane)
+ready_section=$(section_of "$out" "## Merge queue: ready")
+row="engine PR #401"
+assert_eq "$(printf '%s\n' "$ready_section" | grep -cF "$row")" "1" "an owner outcome lists the PR once under the owner's merges"
+assert_contains "$ready_section" "$WORKFLOW_REASON; merge this yourself" "the row gives the reason"
+assert_absent "$ready_section" "base branch policy" "the later policy text is attributed to the hold"
+assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#401" "an owner outcome leaves the lane's list"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:03:00Z","event":"workflow-hold-released","repo":"jakildev/IrredenEngine","pr":399,"files":[".github/workflows/x.yml"]}
+EOF
+out=$(run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "engine PR #401" "a released head is the lane's again"
+assert_contains "$taking" "note: the auto-merge lane merges this once every check on the head is green" "a released head carries no refusal"
 rm -f "$AM_LEDGER" "$AM_CURSOR"
 
 printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
@@ -2465,5 +2652,7 @@ filed_count=$(grep -c 'https://example.test/issues/903' "$TMP/out.txt")
 assert_eq "$filed_count" "1" "a filed issue is shown once"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
+
+assert_eq "$(cat "$TMP/codex-calls" 2>/dev/null)" "" "no digest outside the model-decision block started codex"
 
 summarize "fleet-decisions tests"

@@ -42,6 +42,7 @@ add_executable(IrredenEngineTest
   common/allocation_counter.cpp
   common/array_transforms_test.cpp
   common/command_registry_test.cpp
+  common/creation_identity_test.cpp
   common/ir_args_test.cpp
   common/ir_platform_test.cpp
   common/scoped_temp_dir_test.cpp
@@ -82,6 +83,7 @@ add_executable(IrredenEngineTest
   ecs/store_tie_signal_test.cpp
   ecs/voxel_set_children_render_placement_test.cpp
   ecs/parallel_spawn_test.cpp
+  ecs/deferred_order_test.cpp
   ecs/skeleton_components_test.cpp
   ecs/skeleton_skinning_test.cpp
   ecs/skinning_pipeline_consistency_test.cpp
@@ -410,6 +412,7 @@ add_executable(IrredenEngineTest
   world/world_config_metal_overlap_test.cpp
   world/world_config_audio_monitor_test.cpp
   world/world_config_gui_pixelated_test.cpp
+  world/window_placement_test.cpp
   world/world_config_window_mode_test.cpp
   world/world_config_subdivision_test.cpp
   world/save_serializers_test.cpp

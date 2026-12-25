@@ -23,6 +23,24 @@ if MODULE.is_file():
 NOW = "2026-12-24T12:00:00-08:00"
 
 
+def isolate_codex(test, root):
+    """Drop the caller's Codex settings and fail on any start of a `codex` CLI."""
+    stub_dir = Path(root) / "codex-bin"
+    stub_dir.mkdir()
+    calls = stub_dir / "calls"
+    stub = stub_dir / "codex"
+    stub.write_text(f"#!/bin/sh\necho \"$*\" >> '{calls}'\nexit 99\n", encoding="utf-8")
+    stub.chmod(0o755)
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("FLEET_RUNTIMES", "FLEET_DISPATCH_ID")
+           and not name.startswith("FLEET_CODEX_MODEL_")}
+    env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
+    patcher = mock.patch.dict(os.environ, env, clear=True)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    return calls
+
+
 def labels(*values):
     return [{"name": value} for value in values]
 
@@ -50,6 +68,7 @@ def event(label, when="2026-12-24T18:00:00Z"):
 class WrapperRoutingTest(unittest.TestCase):
     def test_round_check_routes_before_the_report_path(self):
         with tempfile.TemporaryDirectory() as temp:
+            isolate_codex(self, temp)
             home = Path(temp) / "fleet"
             home.mkdir()
             (home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=0\n",
@@ -65,6 +84,7 @@ class WrapperRoutingTest(unittest.TestCase):
 class DecisionRoundTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.codex_calls = isolate_codex(self, self.temp.name)
         self.home = Path(self.temp.name) / "fleet"
         (self.home / "state").mkdir(parents=True)
         (self.home / "state" / "host-profile").write_text("full\n", encoding="utf-8")
@@ -81,7 +101,9 @@ class DecisionRoundTest(unittest.TestCase):
         self.write_fixture([], [], {}, {})
 
     def tearDown(self):
+        started = self.codex_calls.exists()
         self.temp.cleanup()
+        self.assertFalse(started, "a case started the codex CLI")
 
     def write_fixture(self, issues, prs, events, survey_repo):
         self.issues.write_text(json.dumps(issues), encoding="utf-8")
@@ -471,6 +493,113 @@ raise SystemExit(64)
                          ["answered", "skipped"])
         self.assertEqual(rounds.read_json(
             self.home / "state" / "decision-round.json", {})["carried_items"], [])
+
+    def test_codex_model_identities_do_not_merge_and_one_answer_leaves_the_other(self):
+        findings = [{
+            "class": cls, "model": f"gpt-old-{cls}", "source": "CODEX_MODELS",
+            "best_model": f"gpt-new-{cls}", "reason": "outranked",
+            "identity": f"{cls}:gpt-new-{cls}", "first_seen": "2026-12-24T10:00:00Z",
+            "host": "mac", "version": "codex-cli 1",
+        } for cls in ("opus", "sonnet")]
+        listings = {"engine": {"issues": [], "prs": []}}
+        survey = {"repos": {"engine": {"dependents": {}}}}
+        with mock.patch.object(rounds.fleet_codex_models, "check",
+                               return_value={"findings": findings, "cue": None}):
+            items, _ = rounds.collect_items(
+                listings, survey, {}, self.home, lambda _repo, _number: [])
+        self.assertEqual({rounds.item_key(item) for item in items}, {
+            "host:codex-model:opus:gpt-new-opus",
+            "host:codex-model:sonnet:gpt-new-sonnet",
+        })
+
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text(json.dumps({
+            "outcome": "answered", "model": "gpt-new-opus",
+            "item": {**items[0], "label_event_at": "2026-12-24T10:00:00Z"},
+        }) + "\n", encoding="utf-8")
+        with mock.patch.object(rounds.fleet_codex_models, "check",
+                               return_value={"findings": findings, "cue": None}):
+            remaining, _ = rounds.collect_items(
+                listings, survey, {}, self.home, lambda _repo, _number: [])
+        self.assertEqual([item["class"] for item in remaining], ["sonnet"])
+
+    def test_old_codex_model_finding_opens_a_round_by_itself(self):
+        finding = {
+            "class": "opus", "model": "gpt-old-sol", "source": "CODEX_MODELS",
+            "best_model": "gpt-new-sol", "reason": "outranked",
+            "identity": "opus:gpt-new-sol", "first_seen": "2026-12-24T10:00:00Z",
+            "host": "mac", "version": "codex-cli 1",
+        }
+        with mock.patch.object(rounds.fleet_codex_models, "check",
+                               return_value={"findings": [finding], "cue": None}):
+            status, output = self.invoke("--json")
+        self.assertEqual(status, 0, output)
+        snapshot = json.loads(output)
+        self.assertEqual((snapshot["verdict"], snapshot["count"]), ("open", 1))
+        self.assertEqual(snapshot["items"][0]["identity"], "opus:gpt-new-sol")
+
+    def test_codex_model_record_requires_identity_and_one_valid_answer_field(self):
+        base = {
+            "asked_at": "2026-12-24T20:00:00Z",
+            "item": {"repo": "host", "kind": "codex-model",
+                     "identity": "opus:gpt-new-sol"},
+            "options": ["change", "keep"], "recommendation": "change",
+            "outcome": "answered", "answer": "change", "seconds_to_answer": 5,
+            "write": "PR",
+        }
+        invalid = [
+            {**base},
+            {**base, "model": "gpt-new-sol", "keep_until": "2026-12-30"},
+            {**base, "keep_until": "2026-12-24"},
+            {**base, "item": {"repo": "host", "kind": "codex-model"},
+             "model": "gpt-new-sol"},
+        ]
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        for index, record in enumerate(invalid):
+            path = Path(self.temp.name) / f"invalid-{index}.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            args = rounds.parser().parse_args([
+                "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+                "--record-file", str(path),
+            ])
+            self.assertEqual(rounds.record_round(args), 2)
+            self.assertFalse(ledger.exists())
+
+        evening = "2026-12-24T18:00:00-08:00"  # already 2026-12-25 in UTC
+        path = Path(self.temp.name) / "lapsed-in-utc.json"
+        path.write_text(json.dumps({**base, "keep_until": "2026-12-25"}), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", evening,
+            "--record-file", str(path),
+        ])
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual(rounds.record_round(args), 2)
+        self.assertFalse(ledger.exists())
+        self.assertIn("exactly one of model or keep_until", output.getvalue())
+        self.assertIn("after 2026-12-25 (today, UTC)", output.getvalue())
+
+        valid = {**base, "model": "gpt-new-sol"}
+        path = Path(self.temp.name) / "valid.json"
+        path.write_text(json.dumps(valid), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+            "--record-file", str(path),
+        ])
+        self.assertEqual(rounds.record_round(args), 0)
+        self.assertEqual(json.loads(ledger.read_text())["model"], "gpt-new-sol")
+
+        valid_keep = {**base, "keep_until": "2026-12-30"}
+        path = Path(self.temp.name) / "valid-keep.json"
+        path.write_text(json.dumps(valid_keep), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+            "--record-file", str(path),
+        ])
+        self.assertEqual(rounds.record_round(args), 0)
+        records = [json.loads(line) for line in ledger.read_text().splitlines()]
+        self.assertEqual(records[-1]["keep_until"], "2026-12-30")
 
 
 if __name__ == "__main__":

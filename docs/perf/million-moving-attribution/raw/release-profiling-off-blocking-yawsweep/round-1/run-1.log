@@ -1,0 +1,11 @@
+ir-run: running debug tree <worktree>/build-release
+ir-run: display before wake: CoreGraphics online=1 awake=1 NSScreen=1
+ir-run: display wake requested: /usr/bin/caffeinate -d -u -w 14947 (pid 15166) holds PreventUserIdleDisplaySleep for the run
+ir-run: display ready after 0.1s: CoreGraphics online=1 awake=1 NSScreen=1
+ir-run: <worktree>/engine/tools/bin/ir-acquire benchmark -- <worktree>/build-release/creations/demos/perf_grid/IRPerfGrid --wave-freeze --no-overlay --pivot-origin --auto-profile 300 --config-preset configs/perf/million-profiling-off-blocking.lua --yaw 0 --yaw-step 0.020943951 (timeout: 900s) (window mode: offscreen)
+ir-acquire: QUIET-UNGUARDED (quiet guard off; --quiet-guard raises the window)
+ir-run: benchmark lock granted after 0s; run clock started
+FOG-EVALUATED subjects=0.0 sd=0.0 max=0 n=225
+ir-run: IRPerfGrid exited cleanly after 6s
+ir-run: QUIET=unguarded exe=IRPerfGrid
+ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0

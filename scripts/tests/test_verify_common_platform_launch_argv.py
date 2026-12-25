@@ -47,7 +47,7 @@ _HAZARDOUS_ARGV = [
     "--blocks",
     "center axis",                        # space: splits into two arguments
     "--out",
-    "C:/Users/evin j/save_files/shots",   # space inside a path
+    "C:/Users/<account name>/save_files/shots",  # space inside a path
     "--label",
     "a;b$HOME*",                          # shell metacharacters
 ]

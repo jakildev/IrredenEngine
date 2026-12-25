@@ -153,6 +153,34 @@ during the hold and the measurement is contaminated. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
+`GUARDED` certifies this: for every lease in the snapshot, one process sampled
+the lease's process tree from before the barrier until after the release, and
+every sample was below `settle_cpu`; no lease was created or dropped; the cap
+was not reached; the switch was not flipped. That process is the lease's
+*session parker*, `ir-acquire --quiet-session <tag> <holder-pid>`, which
+`fleet-dispatch-wrap` runs for as long as the dispatch, so a hold does not
+depend on any one held call. The calls themselves are held by *call parks*: the
+`PreToolUse` hook's, a deferred `ir-acquire`'s, the wrapper's at launch, and a
+queued benchmark's own.
+
+- The barrier still needs a held call. A lease counts as parked while a call
+  park holds one of its calls and every live row of the lease reads parked; a
+  session row alone never passes it.
+- A park that is killed and re-entered with nothing run between leaves the hold
+  `GUARDED`. Work in the tree ends it `BREACH` with `<tag> uncovered` and at
+  least one `<tag> busy <cores> <from>-<to>` line. A lease with no session
+  parker is covered only by a call park that spans the hold.
+- `fleet-quiet-wait --park-seconds N` ends a hook's park after N seconds. If
+  the window is still open it refuses the call with the `PreToolUse` deny
+  document; the same call issued again waits again. Both runtimes run a call
+  whose hook reaches its registered timeout, so each registration passes a bound
+  at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
+  A deferred `ir-acquire` has no bound, since its call is already running.
+- A call that no hook gates and that stays under `settle_cpu` is not reported.
+- A row counts only while its writer lives, by pid and start stamp. The CPU of a
+  park that ended by itself is not charged to its lease; a killed park's is not
+  either, because it never reaches the tree.
+
 A caller that reads only a profile report's counts, never its timing (the
 occlusion fire verifier), runs `ir-run --counts-only <exe> --auto-profile N`.
 That launch takes `gpu` in place of `benchmark`: it still serializes with other
@@ -174,6 +202,33 @@ fail immediately without leaving a parker. A parker failure fails a blocking
 acquisition rather than granting it, since a failed park never proves the
 window closed.
 
+Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
+(1,800) in any `budget_period_seconds` (7,200), resolved like the other keys
+(env `IR_QUIET_BUDGET`, `IR_QUIET_BUDGET_PERIOD`).
+
+- What is spent is the time the dispatcher's gate was closed (`waiting`,
+  `draining`, `held`, `linger`), whoever raised the window. Overlapping windows
+  count once, a refused drain counts, and time under the `--quiet-disable`
+  switch does not. An unguarded benchmark neither spends the budget nor reads it.
+- A requester whose `IR_QUIET_OWNER` names a live lease is refused when none is
+  left: exit 75, `REFUSED` with the cause `- budget`, no lock, no window, and one
+  stderr line marked `QUIET-BUDGET` with the seconds until some frees. Seconds
+  free as they leave the period. A requester with no lease is never refused.
+- A leased requester's window ends when its budget does, at a time fixed when it
+  is admitted: the gate opens and parked sessions resume. A call that has not
+  reached the hold by then exits 75 as above; a hold still running reads `BREACH`
+  with the cause `- budget`, exit 76. The command is not stopped.
+- The ledger is one file per window under `quiet/ledger/` in the lock root,
+  removed once it is older than the period. A reboot that clears the lock root
+  resets the budget.
+
+`ir-acquire --quiet-report <file> benchmark -- <cmd>` writes the verdict to a
+file, as env `IR_QUIET_REPORT_FILE` does: `GUARDED`, `UNGUARDED`, `REFUSED` or
+`BREACH`, then a cause a line. Named `quiet.report` at the top of the directory a
+batch writes into, it is the batch's hold record; one hold has one directory. The
+command may create that directory itself. A refusal does not create it, so the
+same command can be issued again.
+
 The `[quiet]` values in `concurrency.toml` are stamped on each request so all
 readers sharing the lock root agree. `ir-acquire --quiet-disable [reason]`
 writes the host-wide kill switch: every later run is unguarded, `--quiet-guard`
@@ -181,7 +236,10 @@ included, and a flip during a hold breaches it. The switch lives under the lock
 root, so a reboot clears it. `--quiet-enable` removes the switch; benchmarks
 then follow `[quiet] guard` and `--quiet-guard`. `--quiet-status [--json]`
 reports the window state and `guard=on|off|invalid`, what an unflagged
-benchmark from the same environment would get (`off` under the switch).
+benchmark from the same environment would get (`off` under the switch). In every
+state it also gives the budget: `budget_spent=<n>s budget_left=<n>s` on the line,
+and `budget_seconds`, `budget_period_seconds`, `budget_spent_seconds` and
+`budget_left_seconds` in the JSON.
 On native Windows a lease's process tree is the Win32 creator links overlaid
 with each runtime's own process table (`<runtime>/usr/bin/ps.exe` for the
 lease holder's runtime and the parker's). An MSYS `exec` leaves the new image
@@ -245,6 +303,7 @@ scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinis
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
+scripts/fleet/tests/test_quiet_budget.sh                # guarded windows' dispatch budget, --quiet-report
 ```
 
 The moved suites isolate their own cache, lock-root, quiet-window and display

@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
@@ -29,6 +30,12 @@ fleet_health = importlib.util.module_from_spec(spec)
 fleet_health.__file__ = str(SUBJECT)
 exec(compile(SUBJECT.read_text(), str(SUBJECT), "exec"), fleet_health.__dict__)  # noqa: S102
 fleet_github = fleet_health.fleet_github
+sys.path.insert(0, str(SUBJECT.parent))
+try:
+    from fleet_perf_capture import write_capture_status  # noqa: E402
+except ImportError:
+    def write_capture_status(state_dir, value):
+        (state_dir / "perf-capture-status.json").write_text(json.dumps(value))
 
 
 def _line(ts, source, msg):
@@ -56,6 +63,21 @@ def pinned_clock(instant):
         yield
     finally:
         os.environ.pop("FLEET_HEALTH_NOW", None)
+
+
+@contextmanager
+def pinned_timezone(name):
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
 
 
 DISPATCHER_LOG = "\n".join([
@@ -186,7 +208,10 @@ class Env(unittest.TestCase):
         self._saved = {k: os.environ.pop(k, None) for k in
                        ("FLEET_STATE_DIR", "FLEET_SESSIONS_DIR", "FLEET_ALERTS_DIR",
                         "FLEET_CONF", "FLEET_DIR", "FLEET_HEALTH_NOW",
-                        "FLEET_PUBLIC_TEXT_TERM_FILE", "HOME")}
+                        "FLEET_PUBLIC_TEXT_TERM_FILE", "HOME", "TZ")}
+        os.environ["TZ"] = "UTC"
+        if hasattr(time, "tzset"):
+            time.tzset()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = build_fleet_dir(Path(self.tmp.name) / "fleet")
         self.home = Path(self.tmp.name) / "home"
@@ -210,6 +235,8 @@ class Env(unittest.TestCase):
             os.environ.pop(k, None)
             if v is not None:
                 os.environ[k] = v
+        if hasattr(time, "tzset"):
+            time.tzset()
 
     def run_report(self, *args):
         out = io.StringIO()
@@ -244,6 +271,55 @@ class Env(unittest.TestCase):
 
         self.assertTrue(report["public_text_terms"]["configured"])
         self.assertEqual(report["public_text_terms"]["path"], str(override))
+
+    def test_performance_capture_status_renders_and_warns_for_a_whole_window(self):
+        status = {
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 2,
+            "oldest_label_at": "2026-09-09T03:00:00Z",
+            "reason": "live-dispatches",
+            "reason_value": "3",
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 1,
+        }
+        write_capture_status(self.root / "state", status)
+        rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        capture = report["perf_capture"]
+        self.assertEqual(rc, 1)
+        self.assertEqual(capture["waiting_count"], 2)
+        self.assertEqual(capture["oldest_wait"], "3h")
+        self.assertEqual(capture["age"], "60m")
+        self.assertEqual(capture["last_idle"], "2026-09-09T04:00:00Z")
+        text = fleet_health.render_text(report)
+        self.assertIn("capture     owed=2 oldest=3h", text)
+        self.assertIn("reason=live-dispatches reason-value=3", text)
+        self.assertTrue(any("waited through a whole window" in item
+                            for item in report["warnings"]))
+
+        status["whole_window_count"] = 0
+        write_capture_status(self.root / "state", status)
+        _rc, later = self.run_report_at("2026-09-09T07:00:00Z")
+        self.assertEqual(later["perf_capture"]["oldest_wait"], "4h")
+        self.assertEqual(later["perf_capture"]["age"], "2h")
+        self.assertFalse(any("performance capture lane" in item
+                             for item in later["warnings"]))
+
+    def test_performance_capture_zero_status_clears_warning(self):
+        status_path = self.root / "state" / "perf-capture-status.json"
+        status_path.write_text(json.dumps({
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 0,
+            "oldest_label_at": None,
+            "reason": None,
+            "reason_value": None,
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 0,
+        }))
+        _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        self.assertEqual(report["perf_capture"]["oldest_wait"], "none")
+        self.assertIn("reason=none reason-value=none", fleet_health.render_text(report))
+        self.assertFalse(any("performance capture lane" in item
+                             for item in report["warnings"]))
 
 
 class Dispatches(Env):
@@ -772,7 +848,7 @@ class DaemonsAndWindow(Env):
         m = fleet_health.is_scout_daemon_argv
         for argv in (
             r"C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout",
-            "/usr/bin/python3 /home/x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /home/<account>/scripts/fleet/fleet-state-scout",
             "python3 fleet-state-scout",
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"
@@ -841,6 +917,64 @@ class DaemonsAndWindow(Env):
         self.assertIn("witness-roster.stuck", res.stdout)
 
 
+class PlanWait(Env):
+    """Clock: the longest-waiting record was stamped exactly 9 h before NOW."""
+
+    NOW = "2026-09-09T15:00:00Z"
+    NINE_HOURS = 9 * 3600
+
+    def setUp(self):
+        super().setUp()
+        def issue(number, since=None, *labels, blocked=False):
+            row = {"number": number, "labels": ["fleet:needs-plan", *labels], "blocked": blocked}
+            return dict(row, plannable_since=since) if since else row
+        (self.root / "state" / "state.json").write_text(json.dumps({"repos": {
+            "engine": {"needs_plan": [
+                issue(70, "2026-09-09T13:00:00Z"),
+                issue(80, "2026-09-09T06:00:00Z", "fleet:planning-mac-pool-3"),
+                issue(90, blocked=True), issue(91, None, "fleet:needs-human")]},
+            "game": {"needs_plan": [issue(7, "2026-09-09T14:00:00Z")]}}}))
+
+    def report(self, bound=None):
+        conf = 'FLEET_RUNTIMES="claude"\n'
+        if bound is not None:
+            conf += f"FLEET_PLAN_WAIT_BOUND_SECONDS={bound}\n"
+        (self.root / "fleet-up.conf").write_text(conf)
+        rc, rep = self.run_report_at(self.NOW)
+        return rc, rep, [w for w in rep["warnings"] if w.startswith("planning wait")]
+
+    def test_count_and_longest_wait_read_only_stamped_records(self):
+        _, rep, _ = self.report()
+        self.assertEqual(rep["plan_wait"], {"count": 3, "bound_s": 7200, "longest": {
+            "issue": "engine#80", "wait_s": self.NINE_HOURS, "claimed": True}})
+        self.assertIn("  plannable issues=3 longest=9h engine#80 (planning claim held) bound=2h\n",
+                      fleet_health.render_text(rep))
+
+    def test_warns_past_the_bound_and_not_at_or_under_it(self):
+        rc, _, warnings = self.report(self.NINE_HOURS - 1)
+        self.assertEqual((rc, len(warnings)), (1, 1))
+        self.assertIn("engine#80 has been plannable for 9h", warnings[0])
+        self.assertIn("3 issue(s) wait for a plan", warnings[0])
+        for bound in (self.NINE_HOURS, self.NINE_HOURS + 1):
+            self.assertEqual(self.report(bound)[2], [])
+
+    def test_zero_bound_reports_without_warning(self):
+        _, rep, warnings = self.report(0)
+        self.assertEqual(warnings, [])
+        self.assertEqual(rep["plan_wait"]["longest"]["issue"], "engine#80")
+        self.assertIn("engine#80 (planning claim held) bound=off", fleet_health.render_text(rep))
+
+    def test_a_non_integer_bound_reads_as_the_default(self):
+        _, rep, warnings = self.report("2h")
+        self.assertEqual((rep["plan_wait"]["bound_s"], len(warnings)), (7200, 1))
+
+    def test_no_state_file_reads_empty(self):
+        (self.root / "state" / "state.json").unlink()
+        _, rep, warnings = self.report()
+        self.assertEqual((rep["plan_wait"]["count"], rep["plan_wait"]["longest"], warnings),
+                         (0, None, []))
+
+
 class RenderWatchHealth(Env):
 
     def enable(self, interval=100):
@@ -877,6 +1011,140 @@ class RenderWatchHealth(Env):
                 _, report = self.run_report_at("2026-09-09T04:06:00Z")
                 self.assertIn(f"render watch {label} at bbbbbbbbb: no display",
                               report["warnings"])
+
+
+class DecisionRoundHealth(Env):
+
+    def enable(self):
+        (self.root / "fleet-up.conf").write_text(
+            'FLEET_RUNTIMES="claude"\nFLEET_DECISION_ROUNDS=1\n')
+        (self.root / "state" / "host-profile").write_text("full\n")
+
+    def snapshot(self, checked_at, verdict="open", threshold_since=None):
+        value = {
+            "checked_at": checked_at,
+            "verdict": verdict,
+            "count": 4,
+            "oldest": "2026-09-09T00:00:00Z",
+            "largest_gate": 5,
+            "thresholds": {"round_interval_seconds": 10800,
+                           "check_interval_seconds": 7200,
+                           "quiet_hours_local": [22, 8]},
+        }
+        if threshold_since is not None:
+            value["threshold_met_since"] = threshold_since
+        (self.root / "state" / "decision-round-check.json").write_text(json.dumps(value))
+
+    def test_report_names_snapshot_metrics_and_last_round(self):
+        self.enable()
+        self.snapshot("2026-09-09T10:00:00Z", threshold_since="2026-09-09T10:00:00Z")
+        (self.root / "state" / "decision-round.json").write_text(
+            json.dumps({"opened_at": "2026-09-09T09:00:00Z"}))
+        _, report = self.run_report_at("2026-09-09T11:00:00Z")
+        decision = report["decision_rounds"]
+        self.assertEqual(decision["count"], 4)
+        self.assertEqual(decision["oldest_age_s"], 39600)
+        self.assertEqual(decision["last_round"], "2026-09-09T09:00:00Z")
+        text = fleet_health.render_text(report)
+        self.assertIn("waiting=4 oldest=11h largest-gate=5", text)
+
+    def test_due_and_stopped_checks_warn_after_two_intervals(self):
+        self.enable()
+        self.snapshot("2026-09-09T08:00:00Z", threshold_since="2026-09-09T08:00:00Z")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
+        self.assertIn("decision rounds: last check ran 4h ago (more than two intervals)",
+                      report["warnings"])
+
+    def test_quiet_hours_and_disabled_or_satellite_states_do_not_warn(self):
+        if not hasattr(time, "tzset"):
+            self.skipTest("process-local timezone selection is unavailable")
+        self.enable()
+        self.snapshot("2026-09-09T04:50:00Z", threshold_since="2026-09-09T04:50:00Z")
+        with pinned_timezone("America/Los_Angeles"):
+            _, report = self.run_report_at("2026-09-09T15:30:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in report["warnings"]))
+        (self.root / "state" / "host-profile").write_text("satellite\n")
+        _, satellite = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in satellite["warnings"]))
+        self.assertIn("not running on satellite profile", fleet_health.render_text(satellite))
+
+    def test_recent_check_round_since_and_disabled_do_not_warn(self):
+        self.enable()
+        self.snapshot("2026-09-09T08:00:00Z", threshold_since="2026-09-09T08:00:00Z")
+        _, recent = self.run_report_at("2026-09-09T11:59:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in recent["warnings"]))
+        (self.root / "state" / "decision-round.json").write_text(
+            json.dumps({"opened_at": "2026-09-09T10:30:00Z"}))
+        _, round_since = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertNotIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            round_since["warnings"],
+        )
+        (self.root / "fleet-up.conf").write_text('FLEET_RUNTIMES="claude"\n')
+        _, disabled = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertFalse(any(row.startswith("decision rounds:") for row in disabled["warnings"]))
+        self.assertIn("(disabled)", fleet_health.render_text(disabled))
+
+    def test_missing_or_damaged_snapshot_is_safe(self):
+        self.enable()
+        _, missing = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn(
+            "decision rounds: no check has run for more than two intervals", missing["warnings"]
+        )
+        (self.root / "state" / "decision-round-check.json").write_text("{")
+        _, damaged = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn("decision rounds: last check snapshot is unreadable", damaged["warnings"])
+        self.assertIn("last check: unreadable", fleet_health.render_text(damaged))
+
+        self.snapshot("2026-09-09T10:00:00Z")
+        value = json.loads((self.root / "state" / "decision-round-check.json").read_text())
+        value["thresholds"] = "damaged"
+        (self.root / "state" / "decision-round-check.json").write_text(json.dumps(value))
+        _, damaged_fields = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn("decision rounds: last check snapshot is unreadable",
+                      damaged_fields["warnings"])
+
+        self.snapshot("2026-09-09T10:00:00")
+        _, naive_time = self.run_report_at("2026-09-09T11:00:00Z")
+        self.assertIn("decision rounds: last check snapshot is unreadable",
+                      naive_time["warnings"])
+
+    def test_missing_snapshot_uses_dispatcher_boot_not_report_window(self):
+        self.enable()
+        log = self.root / "logs" / "dispatcher.log"
+        log.write_text(DISPATCHER_LOG + _line(
+            "2026-09-09T10:30:00Z", "dispatcher", "started (pid=70000, interval=10s)") + "\n")
+        _, young_boot = self.run_report_at("2026-09-09T11:00:00Z", "--since", "7d")
+        self.assertFalse(any(row.startswith("decision rounds:")
+                             for row in young_boot["warnings"]))
+
+        log.write_text(DISPATCHER_LOG)
+        _, narrow_window = self.run_report_at("2026-09-09T11:00:00Z", "--since", "1h")
+        self.assertIn("decision rounds: no check has run for more than two intervals",
+                      narrow_window["warnings"])
+
+    def test_failed_read_keeps_threshold_warning(self):
+        self.enable()
+        self.snapshot("2026-09-09T12:00:00Z", verdict="error",
+                      threshold_since="2026-09-09T08:00:00Z")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
+
+    def test_failed_read_without_threshold_does_not_warn(self):
+        self.enable()
+        self.snapshot("2026-09-09T12:00:00Z", verdict="error")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertNotIn(
+            "decision rounds: threshold has been met for more than two intervals without a round",
+            report["warnings"],
+        )
 
 
 class WorktreeLeaks(Env):

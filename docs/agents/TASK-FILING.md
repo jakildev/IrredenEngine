@@ -14,11 +14,13 @@ gh issue create --repo jakildev/IrredenEngine --title "<short title>" --body-fil
 (`--repo jakildev/irreden` for game-side work.)
 
 State labels (`fleet:task`, `fleet:queued`, `fleet:needs-plan`,
-`fleet:opus` / `fleet:sonnet`, …) belong to reviewers, the human, and the
-scout's ingest: the human stamps `human:approved` and the scout adds the
-rest. The filer-owned exceptions are the agent-approved follow-up lane
-below and the triage role's graduated classes
-([`triage-protocol.md`](triage-protocol.md) § Graduation).
+`fleet:opus` / `fleet:sonnet`, …) belong to the triage and ingest lanes. An
+unlabeled trusted-author filing enters `projections/triage.json`: exact
+`recommend-approve` receives `fleet:agent-approved` plus its model and then
+passes through the normal planning gate. The five owner-only classes become
+one-read questions under `fleet:needs-human`; an outside or unreadable author
+never enters the lane ([`triage-protocol.md`](triage-protocol.md) § Graduation).
+The filer-owned exception is the agent-approved follow-up lane below.
 
 **Owner-cued stamp.** A session the owner is driving may apply
 `human:approved` for them, only on the owner's instruction in that session

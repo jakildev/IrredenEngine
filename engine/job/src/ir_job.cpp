@@ -1,4 +1,5 @@
 #include <irreden/ir_job.hpp>
+#include <irreden/job/dispatch_order.hpp>
 #include <irreden/job/job_manager.hpp>
 
 #include <irreden/ir_math.hpp>
@@ -7,6 +8,7 @@
 
 #include <TaskScheduler.h>
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -24,6 +26,71 @@ extern thread_local bool t_registered;
 
 namespace {
 
+thread_local detail::DispatchOrder t_dispatchOrder{};
+thread_local bool t_insideDispatch = false;
+std::atomic<std::uint64_t> g_dispatchSequence{0};
+
+/// Spans one dispatch and its join. A dispatch entered from a body, such as
+/// a serial fallback reached on a worker, keeps the outer position and leaves
+/// the counter alone: its work runs in place there.
+class DispatchScope {
+  public:
+    DispatchScope()
+        : m_nested(t_insideDispatch)
+        , m_sequence(m_nested ? t_dispatchOrder.sequence_ : ++g_dispatchSequence) {}
+    ~DispatchScope() {
+        if (!m_nested) {
+            t_dispatchOrder = {++g_dispatchSequence, 0};
+        }
+    }
+    DispatchScope(const DispatchScope &) = delete;
+    DispatchScope &operator=(const DispatchScope &) = delete;
+    bool nested() const {
+        return m_nested;
+    }
+    std::uint64_t sequence() const {
+        return m_sequence;
+    }
+
+  private:
+    bool m_nested;
+    std::uint64_t m_sequence;
+};
+
+/// Gives the calling thread the position of one chunk while its body runs.
+/// Restores the previous state on unwind, so a throwing body leaves the
+/// thread outside the dispatch.
+class BodyScope {
+  public:
+    BodyScope(std::uint64_t sequence, std::uint32_t begin)
+        : m_order(t_dispatchOrder)
+        , m_inside(t_insideDispatch) {
+        t_dispatchOrder = {sequence, begin};
+        t_insideDispatch = true;
+    }
+    ~BodyScope() {
+        t_dispatchOrder = m_order;
+        t_insideDispatch = m_inside;
+    }
+    BodyScope(const BodyScope &) = delete;
+    BodyScope &operator=(const BodyScope &) = delete;
+
+  private:
+    detail::DispatchOrder m_order;
+    bool m_inside;
+};
+
+/// Runs `fn` on the calling thread as a dispatch of one chunk.
+template <typename Fn> void runInline(const Fn &fn) {
+    const DispatchScope dispatch;
+    if (dispatch.nested()) {
+        fn();
+        return;
+    }
+    const BodyScope body{dispatch.sequence(), 0};
+    fn();
+}
+
 /// True when a dispatch can actually fan out: a manager exists and it
 /// owns worker threads. The two "no" cases are a null manager (unit
 /// tests, startup-error paths) and inline-serial mode (`--worker-threads
@@ -33,6 +100,15 @@ bool hasWorkerPool() {
 }
 
 } // namespace
+
+namespace detail {
+DispatchOrder currentDispatchOrder() {
+    return t_dispatchOrder;
+}
+bool isInsideDispatch() {
+    return t_insideDispatch;
+}
+} // namespace detail
 
 void parallelFor(
     int begin, int end, int grainSize, const std::function<void(int rangeBegin, int rangeEnd)> &fn
@@ -48,7 +124,7 @@ void parallelFor(
     }
     if (g_jobManager->isInlineSerial()) {
         // No pool: the whole range is one chunk on the calling thread.
-        fn(begin, end);
+        runInline([&] { fn(begin, end); });
         return;
     }
     const int range = end - begin;
@@ -59,12 +135,16 @@ void parallelFor(
     // Capture `fn` by reference — `parallelFor` is blocking, so the
     // caller's std::function outlives the task. begin/end go in by
     // value (cheap).
+    const DispatchScope dispatch;
     enki::TaskSet task(
         static_cast<uint32_t>(range),
-        [&fn, begin](enki::TaskSetPartition r, uint32_t /*threadnum*/) {
+        [&fn,
+         begin,
+         sequence = dispatch.sequence()](enki::TaskSetPartition r, uint32_t /*threadnum*/) {
             // r.start / r.end are offsets into [0, range); shift back
             // into the caller's coordinate space.
             detail::registerSelf(g_jobManager->scheduler());
+            const BodyScope body{sequence, r.start};
             fn(begin + static_cast<int>(r.start), begin + static_cast<int>(r.end));
         }
     );
@@ -85,7 +165,7 @@ void parallelForAutoGrain(
     // PROPAGATE_TRANSFORM use.
     const bool runParallel = hasWorkerPool() && totalItems >= tuning.minItemsToParallelize_;
     if (!runParallel) {
-        fn(0, totalItems);
+        runInline([&] { fn(0, totalItems); });
         return;
     }
 
@@ -123,9 +203,11 @@ void parallelChunks(
         hasWorkerPool() && (n >= tuning.minNodes_ || totalRows >= tuning.minItemsToParallelize_);
 
     if (!runParallel) {
-        for (int i = 0; i < n; ++i) {
-            fn(i, 0, nodeLengths[i]);
-        }
+        runInline([&] {
+            for (int i = 0; i < n; ++i) {
+                fn(i, 0, nodeLengths[i]);
+            }
+        });
         return;
     }
 
@@ -166,7 +248,7 @@ void run(std::string_view name, const std::function<void()> &fn) {
         // comparable across the worker-count axis.
         const std::string label(name);
         IR_PROFILE_BLOCK(label.c_str(), IR_PROFILER_COLOR_SYSTEMS);
-        fn();
+        runInline(fn);
         return;
     }
     enki::TaskScheduler &scheduler = g_jobManager->scheduler();
@@ -175,11 +257,15 @@ void run(std::string_view name, const std::function<void()> &fn) {
     // outlives this stack frame only briefly under WaitforTask, but
     // copying keeps the semantics simple).
     std::string label(name);
+    const DispatchScope dispatch;
     enki::TaskSet task(
         1u,
-        [&fn, label = std::move(label)](enki::TaskSetPartition, uint32_t /*threadnum*/) {
+        [&fn,
+         sequence = dispatch.sequence(),
+         label = std::move(label)](enki::TaskSetPartition, uint32_t /*threadnum*/) {
             detail::registerSelf(g_jobManager->scheduler());
             IR_PROFILE_BLOCK(label.c_str(), IR_PROFILER_COLOR_SYSTEMS);
+            const BodyScope body{sequence, 0};
             fn();
         }
     );
@@ -197,10 +283,15 @@ void pinTo(int workerId, const std::function<void()> &fn) {
     );
     enki::TaskScheduler &scheduler = g_jobManager->scheduler();
 
-    enki::LambdaPinnedTask task(static_cast<uint32_t>(workerId), [&fn]() {
-        detail::registerSelf(g_jobManager->scheduler());
-        fn();
-    });
+    const DispatchScope dispatch;
+    enki::LambdaPinnedTask task(
+        static_cast<uint32_t>(workerId),
+        [&fn, sequence = dispatch.sequence()]() {
+            detail::registerSelf(g_jobManager->scheduler());
+            const BodyScope body{sequence, 0};
+            fn();
+        }
+    );
     scheduler.AddPinnedTask(&task);
     scheduler.WaitforTask(&task);
 }

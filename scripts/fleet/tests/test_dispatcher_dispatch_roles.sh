@@ -52,7 +52,7 @@ mkdir -p "$FLEET_STATE_DIR/projections" "$FLEET_STATE_DIR/dispatch" \
          "$FLEET_STATE_DIR/triggers" "$FLEET_STATE_DIR/usage" "$FLEET_RESERVATIONS_DIR"
 # The knobs under test are read from the conf; make sure the pane's own
 # environment cannot pre-empt them.
-unset FLEET_DISPATCH_ROLES FLEET_WORKER_HOST_PINNED_ONLY FLEET_SMOKE_WORKER FLEET_EPIC_STEWARD
+unset FLEET_DISPATCH_ROLES FLEET_WORKER_HOST_PINNED_ONLY FLEET_SMOKE_WORKER FLEET_EPIC_STEWARD FLEET_TRIAGE
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
 # A dispatched pane exports its host's caps (FLEET_CONCURRENCY_WORKER=5 and
 # friends), which outrank the conf; T4c asserts the default cap.
@@ -146,6 +146,12 @@ assert_eq "$(roles_field)" "merger sonnet-reviewer opus-reviewer worker smoke-wo
     "the boot knob serves platform-catchup on a full-profile host"
 assert_contains "$(config_line)" "platform-catchup=1" "the config line reports its cap"
 
+echo "T1f: FLEET_TRIAGE alone enables the singleton lane"
+printf 'FLEET_TRIAGE=1\n' > "$FLEET_CONF"
+assert_eq "$(roles_field)" "merger sonnet-reviewer opus-reviewer worker smoke-worker triage" \
+    "the designated host serves triage"
+assert_contains "$(config_line)" "triage=1" "triage has hard cap one"
+
 echo "T2: FLEET_DISPATCH_ROLES is the exact served set, in canonical order"
 printf 'FLEET_DISPATCH_ROLES="worker, smoke-worker"\n' > "$FLEET_CONF"
 assert_eq "$(roles_field)" "worker smoke-worker" "comma/space list, canonical order, no opt-in flag needed"
@@ -161,6 +167,23 @@ assert_eq "$(roles_field)" "worker" "known roles survive"
 echo "T2c: a list of only unknown names serves nothing, visibly"
 printf 'FLEET_DISPATCH_ROLES="bogus"\n' > "$FLEET_CONF"
 assert_eq "$(config_line | cut -d' ' -f1)" "roles=none" "empty served set prints roles=none"
+
+echo "T2c2: an allowlist cannot bypass the singleton flag"
+printf 'FLEET_DISPATCH_ROLES="triage"\nFLEET_TRIAGE=0\n' > "$FLEET_CONF"
+warn=$(run_dispatcher windows --print-config 2>&1)
+assert_contains "$warn" "triage requires FLEET_TRIAGE=1" "disabled-host skip logs its reason"
+assert_contains "$warn" "roles=none" "a non-designated host serves no triage lane"
+printf 'live\n' > "$FLEET_STATE_DIR/dispatch-mode"
+: > "$FLEET_STATE_DIR/triggers/triage"
+warn=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
+assert_contains "$warn" "triage requires FLEET_TRIAGE=1" \
+    "the disabled-host tick logs why triage was skipped"
+if [[ -f "$FLEET_STATE_DIR/triggers/triage" ]]; then
+    ok "the disabled-host skip retains the triage edge"
+else
+    bad "the disabled-host skip retains the triage edge"
+fi
+rm -f "$FLEET_STATE_DIR/triggers/triage"
 
 echo "T2d: the caller's environment outranks the conf"
 printf 'FLEET_DISPATCH_ROLES="merger"\n' > "$FLEET_CONF"
@@ -200,6 +223,19 @@ else
 fi
 out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
 assert_absent "$out" "dispatching platform-catchup" "a second tick launches no duplicate"
+
+echo "T3b2: triage launches once at opus/high on the designated host"
+rm -f "$FLEET_STATE_DIR/dispatch/"*
+printf 'FLEET_DISPATCH_ROLES="triage"\nFLEET_TRIAGE=1\n' > "$FLEET_CONF"
+: > "$FLEET_STATE_DIR/triggers/triage"
+out=$(run_dispatcher windows --dispatch-tick 2>&1 >/dev/null)
+assert_contains "$out" "dispatching triage -> %1 [class=opus effort=high]" \
+    "triage dispatch uses opus/high"
+if [[ ! -f "$FLEET_STATE_DIR/triggers/triage" ]]; then
+    ok "triage trigger consumed after one dispatch"
+else
+    bad "triage trigger consumed after one dispatch"
+fi
 
 echo "T3c: platform-catchup stays on Claude on a mixed-runtime host"
 rm -f "$FLEET_STATE_DIR/dispatch/"*

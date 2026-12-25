@@ -24,12 +24,14 @@
 #     fleet:agent-approved plus the model label; an incomplete bar, a
 #     direction entry or a verdict other than exactly recommend-approve
 #     refuses the whole apply with no gh write; a park entry
-#     stages human:owned; the audit line carries the class and the mode
+#     stages human:owned; an owner-only entry posts its question before
+#     needs-human; the audit line carries empty fields without shifting
 #   - apply: labels_at_staging narrows the race guard to labels gained beyond
 #     the staged set
 #   - stamp: a complete graduated comment posts and stamps; direction and an
 #     incomplete bar recommend; an issue already carrying any fleet:/human:
-#     label or a `## Triage` comment is skipped with no write; a state label
+#     label is skipped with no write; a prior `## Triage` comment is retriaged
+#     after its state label is removed; a state label
 #     or a close that lands between the first read and the label write stops
 #     the label and audit writes; a closed issue is skipped with no write; a
 #     live view or re-read without its list or state refuses;
@@ -82,15 +84,44 @@ EOF
 cat >> "$TMP/bin/gh" << 'EOF'
 repo=""
 fields=""
+body_file=""
 prev=""
 for arg in "$@"; do
     [[ "$prev" == "--repo" ]] && repo="$arg"
     [[ "$prev" == "--json" ]] && fields="$arg"
+    [[ "$prev" == "--body-file" ]] && body_file="$arg"
     prev="$arg"
 done
 case "$1 $2 $repo" in
+    "api repos/jakildev/IrredenEngine/issues?state=open&per_page=100 ")
+        python3 - "$fixtures/issues.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1], encoding="utf-8"))
+for row in rows:
+    author = row.get("author") or {}
+    login = author.get("login", "")
+    row["user"] = {"login": login, "type": "Bot" if author.get("is_bot") else "User"}
+    row["author_association"] = "OWNER" if login == "jakildev" else "COLLABORATOR" if login == "trusted-member" else "NONE"
+print(json.dumps(rows))
+PY
+        ;;
+    api\ repos/jakildev/IrredenEngine/issues/[0-9]*\ )
+        number="${2##*/}"
+        python3 - "$fixtures/view-$number.json" <<'PY'
+import json, sys
+row = json.load(open(sys.argv[1], encoding="utf-8"))
+author = row.get("author") or {}
+login = author.get("login", "")
+print(json.dumps({"number": row.get("number"),
+                  "user": {"login": login, "type": "Bot" if author.get("is_bot") else "User"},
+                  "author_association": "OWNER" if login == "jakildev" else "COLLABORATOR" if login == "trusted-member" else "NONE"}))
+PY
+        ;;
     "issue list jakildev/IrredenEngine") cat "$fixtures/issues.json" ;;
-    "issue edit jakildev/IrredenEngine") echo "$*" >> "$fixtures/gh-writes.log" ;;
+    "issue edit jakildev/IrredenEngine")
+        echo "$*" >> "$fixtures/gh-writes.log"
+        echo "edit $3" >> "$fixtures/gh-actions.log"
+        ;;
     "issue close jakildev/IrredenEngine")
         echo "$*" >> "$fixtures/gh-closes.log" ;;
     # Like gh, the view emits only the --json fields asked for.
@@ -106,7 +137,11 @@ with open(sys.argv[1], encoding="utf-8") as f:
     view = json.load(f)
 print(json.dumps({k: view[k] for k in sys.argv[2].split(",") if k in view}))
 ' "$src" "$fields" ;;
-    "issue comment jakildev/IrredenEngine") echo "$*" >> "$fixtures/gh-comments.log" ;;
+    "issue comment jakildev/IrredenEngine")
+        echo "$*" >> "$fixtures/gh-comments.log"
+        echo "comment $3" >> "$fixtures/gh-actions.log"
+        [[ -n "$body_file" ]] && cat "$body_file" >> "$fixtures/gh-comment-bodies.log"
+        ;;
     *) echo "gh stub: unexpected invocation: $*" >&2; exit 99 ;;
 esac
 EOF
@@ -388,6 +423,36 @@ assert_contains "$writes" "issue edit 302 --repo jakildev/IrredenEngine --add-la
 assert_contains "$(tail -2 "$TMP/fleet-home/triage/log.jsonl")" '"class":"rebless"' "audit log records the class"
 assert_contains "$(tail -2 "$TMP/fleet-home/triage/log.jsonl")" '"mode":"apply"' "audit log records the mode"
 assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"ts":"20' "audit log records a timestamp"
+assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"verdict":"park"' \
+    "an empty class does not shift the verdict audit field"
+assert_absent "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"class":' \
+    "an empty class stays absent from the audit line"
+
+cat > "$TMP/owner-question-apply.json" << 'EOF'
+{
+  "repo": "jakildev/IrredenEngine",
+  "human_confirmed": true,
+  "entries": [
+    {"number": 301, "verdict": "recommend-approve", "class": "product-call",
+     "question": "Should this capability become part of the product?",
+     "options": ["Keep it private.", "Add it to the product."],
+     "recommendation": "Keep it private until a caller is approved.",
+     "basis": "The requested behavior is a product choice.",
+     "labels": ["fleet:needs-human"], "confirmed": true}
+  ]
+}
+EOF
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"; : > "$TMP/gh-comment-bodies.log"; : > "$TMP/gh-actions.log"
+status=$(run_sweep apply --repo engine "$TMP/owner-question-apply.json")
+assert_eq "$status" "0" "owner-only apply exits 0"
+assert_contains "$(cat "$TMP/gh-comments.log")" "issue comment 301" \
+    "owner-only apply posts the staged question"
+assert_contains "$(cat "$TMP/gh-comment-bodies.log")" "**Question:** Should this capability become part of the product?" \
+    "owner-only apply renders the question into the comment"
+assert_contains "$(cat "$TMP/gh-writes.log")" "issue edit 301 --repo jakildev/IrredenEngine --add-label fleet:needs-human" \
+    "owner-only apply labels the issue after posting the question"
+assert_eq "$(cat "$TMP/gh-actions.log")" $'comment 301\nedit 301' \
+    "owner-only apply posts the question before its state label"
 
 cat > "$TMP/incomplete.json" << 'EOF'
 {
@@ -634,18 +699,20 @@ assert_contains "$out" "skipped   #307: already carries fleet:triage-recommend" 
 assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "no label write on a held issue"
 assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "no comment on a held issue"
 
-# An interrupted stamp: its comment landed, its label write never did.
+# An interrupted stamp, or an owner-requested re-triage: its prior state label
+# is absent, so the current verdict must finish rather than loop forever.
 : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
 log_lines=$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')
 status=$(run_sweep stamp --repo engine 308 --comment-file "$TMP/triage-rebless.md")
 out=$(cat "$TMP/out.txt")
 assert_eq "$status" "0" "stamp on an issue with a prior triage comment exits 0"
-assert_contains "$out" "skipped   #308: already has a \`## Triage\` comment" \
-    "the idempotency guard names the prior comment"
-assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "no label write after a prior triage comment"
-assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "no duplicate triage comment"
-assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$log_lines" \
-    "no audit line for a skipped stamp"
+assert_absent "$out" "skipped" "the removed state label re-arms triage"
+assert_contains "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" \
+    "re-triage writes the current verdict label"
+assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "1" \
+    "re-triage posts the current comment"
+assert_eq "$(wc -l < "$TMP/fleet-home/triage/log.jsonl" | tr -d ' ')" "$((log_lines + 1))" \
+    "re-triage records its completed stamp"
 
 # The same heading from an outside account holds nothing out.
 : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
@@ -753,6 +820,67 @@ err=$(cat "$TMP/err.txt")
 assert_eq "$status" "1" "stamp without --comment-file is refused"
 assert_contains "$err" "--comment-file" "refusal names the missing flag"
 
+# --- default approval and owner-only questions ------------------------------
+
+echo '{"state": "OPEN", "author": {"login": "trusted-member", "is_bot": false}, "labels": [], "comments": []}' > "$TMP/view-324.json"
+cat > "$TMP/triage-default.md" << 'EOF'
+## Triage
+
+**Verdict:** recommend-approve
+**Class:** default
+**Objective:** (none — defect-shaped)
+**Suggested model:** opus
+**Basis:** The trusted author supplied a scoped, verifiable defect.
+EOF
+cat > "$TMP/triage-owner-question.md" << 'EOF'
+## Triage
+
+**Verdict:** recommend-approve
+**Class:** product-call
+**Objective:** roadmap
+**Suggested model:** opus
+**Question:** Should this capability become part of the product?
+**Options:**
+- Keep the capability private.
+- Add it to the product.
+- Defer the choice.
+**Recommendation:** Keep it private until a caller is approved.
+**Basis:** The requested behavior is a product choice.
+EOF
+
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+status=$(run_sweep stamp --repo engine 324 --comment-file "$TMP/triage-default.md")
+assert_eq "$status" "0" "a REST-settled collaborator reaches default approval"
+assert_contains "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" \
+    "default approval stamps fleet:agent-approved"
+assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"verdict":"recommend-approve"' \
+    "the audit line records the exact verdict"
+assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"class":"default"' \
+    "the audit line records the default class"
+
+for owner_class in objective-amendment non-goal-crossing engine-api-removal gated-self-config product-call; do
+    sed "s/\*\*Class:\*\* product-call/**Class:** $owner_class/" \
+        "$TMP/triage-owner-question.md" > "$TMP/triage-owner-$owner_class.md"
+    : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+    status=$(run_sweep stamp --repo engine 306 \
+        --comment-file "$TMP/triage-owner-$owner_class.md")
+    assert_eq "$status" "0" "$owner_class: a complete owner-only question stamps"
+    assert_contains "$(cat "$TMP/gh-writes.log")" "--add-label fleet:needs-human" \
+        "$owner_class: the owner-only class writes only the question label"
+    assert_absent "$(cat "$TMP/gh-writes.log")" "fleet:agent-approved" \
+        "$owner_class: the owner-only class never approves"
+done
+
+: > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"
+sed '/^- Defer the choice\./d;/^- Add it to the product\./d' \
+    "$TMP/triage-owner-question.md" > "$TMP/triage-owner-malformed.md"
+status=$(run_sweep stamp --repo engine 306 --comment-file "$TMP/triage-owner-malformed.md")
+assert_eq "$status" "1" "a malformed owner-only question is refused"
+assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" \
+    "a malformed question writes no label"
+assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" \
+    "a malformed question posts no comment"
+
 # --- arg handling -----------------------------------------------------------
 
 status=$(run_sweep list)
@@ -802,7 +930,7 @@ assert_eq "$status" "0" "list with outside issues exits 0"
 assert_contains "$out" "2 untriaged issue(s)" "only the owner's and the bot's issues are counted"
 assert_contains "$out" "#301" "the owner's issue is listed"
 assert_contains "$out" "#322" "a fleet bot's issue is listed"
-assert_contains "$out" "not listed, 2 opened by neither the owner nor a bot: #320 #321" \
+assert_contains "$out" "not listed, 2 opened by an outside or unreadable author: #320 #321" \
     "the outside issues are named by number"
 assert_absent "$out" "OUTSIDE_TITLE" "an outside account's title is never printed"
 assert_absent "$out" "UNSIGNED_TITLE" "an issue with no readable author is not listed"
@@ -820,7 +948,7 @@ for n in 320 321; do
     status=$(run_sweep stamp --repo engine "$n" --comment-file "$TMP/triage-rebless.md")
     out=$(cat "$TMP/out.txt")
     assert_eq "$status" "1" "stamp on #$n (not the owner's) exits 1"
-    assert_contains "$out" "refused   #$n: not opened by the repository's owner or a fleet bot" \
+    assert_contains "$out" "refused   #$n: author is outside or unreadable" \
         "the refusal for #$n names why"
     assert_eq "$(wc -l < "$TMP/gh-writes.log" | tr -d ' ')" "0" "a refused stamp on #$n writes no label"
     assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "a refused stamp on #$n posts no comment"
@@ -849,9 +977,9 @@ EOF
 status=$(run_sweep apply --repo engine "$TMP/outside-apply.json")
 out=$(cat "$TMP/out.txt")
 writes=$(cat "$TMP/gh-writes.log")
-assert_contains "$out" "#320: not opened by the repository's owner or a fleet bot" \
+assert_contains "$out" "#320: author is outside or unreadable" \
     "apply skips an outside account's issue and says why"
-assert_contains "$out" "#321: not opened by the repository's owner or a fleet bot" \
+assert_contains "$out" "#321: author is outside or unreadable" \
     "apply skips an issue with no readable author"
 assert_contains "$writes" "issue edit 301" "apply still labels the owner's issue"
 assert_absent "$writes" "issue edit 320" "apply writes no label on an outside account's issue"

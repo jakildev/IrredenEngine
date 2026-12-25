@@ -205,6 +205,8 @@ def get(state, route, query):
     parts = route.split("/")
     if route == "":
         return {"default_branch": "master"}
+    if route == "commits/master":
+        return {"sha": object_id("refs/heads/master")}
     if route.startswith("git/ref/heads/"):
         sha = object_id(f"refs/heads/{route[len('git/ref/heads/'):]}")
         return {"object": {"sha": sha}} if sha else not_found()
@@ -238,6 +240,29 @@ def get(state, route, query):
         if parts[0] == "issues" and parts[2] == "comments":
             return []
     return miss("route")
+
+
+def workflow_files():
+    """Master's commit and the text of its workflow files, in GraphQL's shape."""
+    directory = os.path.dirname(WORKFLOW)
+    names = git("ls-tree", "--name-only", f"refs/heads/master:{directory}").splitlines()
+    entries = [{"name": name, "object": {
+        "text": git("cat-file", "blob", f"refs/heads/master:{directory}/{name}"),
+        "isTruncated": False}} for name in names]
+    return {"data": {"repository": {"ref": {"target": {
+        "oid": object_id("refs/heads/master"), "file": {"object": {"entries": entries}}}}}}}
+
+
+def graphql(fields):
+    """The one query a consumer sends: master's workflow files."""
+    query = fields.get("query", "")
+    asked = (f'file(path: "{os.path.dirname(WORKFLOW)}")',
+             'ref(qualifiedName: "refs/heads/master")')
+    if set(fields) != {"query", "owner", "name"} or not all(part in query for part in asked):
+        miss("graphql query")
+    if f"{fields['owner']}/{fields['name']}" != SLUG:
+        miss("repository")
+    return workflow_files()
 
 
 def approved_numbers(rows):
@@ -280,12 +305,14 @@ def api_command(argv):
     positional, flags = parse("api", argv)
     if len(positional) != 1:
         miss("endpoint")
+    fields = dict(field.split("=", 1) for field in flags.get("-f", []))
+    if positional == ["graphql"] and set(flags) == {"-f"}:
+        return graphql(fields)
     path, _, raw_query = positional[0].partition("?")
     prefix = f"repos/{SLUG}"
     if path != prefix and not path.startswith(prefix + "/"):
         miss("repository")
     route = urllib.parse.unquote(path[len(prefix) + 1:])
-    fields = dict(field.split("=", 1) for field in flags.get("-f", []))
     # gh sends a request with fields as a POST unless --method says otherwise.
     method = flags.get("--method", ["POST" if fields else "GET"])[-1]
     if method == "POST" and route.startswith("statuses/"):

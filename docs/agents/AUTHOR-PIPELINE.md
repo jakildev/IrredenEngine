@@ -131,16 +131,17 @@ passes, and every other failing row has the same metrics on a master control
 run in that session and an open re-bless issue. A row that fails only on the
 PR head, or a tracked row whose metrics differ from its control, still fails.
 
-A pixel-level clause for a placement re-bless follows the contract in
+A pixel-level clause for a placement or coverage re-bless follows the contract in
 [`PLANNING-PROTOCOL.md`](PLANNING-PROTOCOL.md) (whole-pixel translation vs
-sub-pixel colour locality vs shade-factor re-sampling); run it on the first
-capture and record the readings with the script. "Old" is `origin/master`'s
+sub-pixel colour locality vs shade-factor re-sampling vs
+[coverage](VALIDATION-RENDER-FEATURES.md#coverage-re-bless-clause)); run it
+on the first capture and record the readings with the script. "Old" is `origin/master`'s
 committed reference for a render-verify row. A light-verify row whose master
 reference is stale cannot be re-derived from committed files: its "old" is the
 same-session master control capture. For shade-factor re-sampling, "old" is
-always the same-session parent capture, never a committed reference: the
-[clause](VALIDATION-RENDER-FEATURES.md#shade-factor-re-bless-clause) is an
-exact compare.
+always the same-session parent capture, never a committed reference; the same
+is true for coverage. Both [shade-factor](VALIDATION-RENDER-FEATURES.md#shade-factor-re-bless-clause)
+and coverage clauses use an exact compare.
 
 If `commit-and-push`'s simplify pass applies a behavior-affecting fix,
 re-run the affected checks before the PR opens; the reviewer grades this

@@ -47,6 +47,36 @@ assert_quick_wait() {
 
 assert_quick_wait "unset-owner fast path" 100
 
+# A bound the hook cannot read is no bound; a parker that fails is no refusal.
+STUB_ROOT="$TMP_ROOT/stub"
+mkdir -p "$STUB_ROOT/bin" "$STUB_ROOT/locks/quiet/records/open"
+printf '{}\n' > "$STUB_ROOT/locks/quiet/records/open/record.json"
+cat > "$STUB_ROOT/bin/ir-acquire" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$STUB_LOG"
+echo "parker noise"
+exit "$STUB_PARK_RC"
+STUB
+chmod +x "$STUB_ROOT/bin/ir-acquire"
+bounded_wait() {
+    local park_rc="$1"
+    shift
+    PATH="$STUB_ROOT/bin:$PATH" STUB_LOG="$STUB_ROOT/args" STUB_PARK_RC="$park_rc" \
+        IR_LOCK_ROOT="$STUB_ROOT/locks" IR_QUIET_OWNER=stubbed fleet-quiet-wait "$@"
+}
+assert_contains "$(bounded_wait 3 --park-seconds 5)" '"permissionDecision": "deny"' \
+    "a park that reaches its bound refuses the call"
+assert_contains "$(cat "$STUB_ROOT/args")" "--deadline" "the bound reaches the parker"
+for park_rc in 0 1 2 137 143; do
+    assert_eq "$(bounded_wait "$park_rc" --park-seconds 5)" "" \
+        "a parker exit of $park_rc writes no output"
+done
+for bound in "" "soon"; do
+    bounded_wait 0 --park-seconds "$bound"
+    assert_absent "$(cat "$STUB_ROOT/args")" "--deadline" \
+        "the bound '$bound' parks without one"
+done
+
 export IR_QUIET_OWNER=missing-lease
 mkdir -p "$IR_LOCK_ROOT/quiet/records/fake"
 printf '{"phase":"held"}\n' > "$IR_LOCK_ROOT/quiet/records/fake/record.json"

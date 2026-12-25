@@ -60,7 +60,8 @@ runs use the actual framebuffer size at the configured GUI scale. Each run
 directory keeps its restored client size and maximized state in
 `save_files/desktop_window.irkv`. The engine saves after the close guard
 accepts shutdown. Fixed-resolution games, fullscreen, hidden runs and
-automated captures retain their authored resolution by default.
+automated captures retain their authored resolution by default. The launcher
+also stores its panel layout at an accepted close.
 
 On Windows and macOS, a border drag can render several frames between
 simulation ticks. Keep simulation work in UPDATE. Lay out C++ widgets from

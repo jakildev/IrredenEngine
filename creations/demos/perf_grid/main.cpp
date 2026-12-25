@@ -11,7 +11,6 @@
 #include <irreden/math/easing_functions.hpp>
 #include <irreden/profile/scope_timer.hpp>
 #include <irreden/render/camera.hpp>
-
 // Components
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
@@ -28,7 +27,6 @@
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
-
 // Systems
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
@@ -51,22 +49,19 @@
 #include <irreden/common/systems/system_modifier_decay.hpp>
 #include <irreden/update/systems/system_periodic_idle.hpp>
 #include <irreden/update/systems/system_periodic_idle_position_offset.hpp>
-
 // Command suites
 #include <irreden/common/command_suite_capture.hpp>
-
 #include "perf_grid_state.hpp"
-
 #include <fmt/format.h>
-
 #include <algorithm>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
 // IRPerfGrid stress test: voxel_set vs sdf share the same lattice (positions,
 // colors, periodic-idle wave). They are *not* lighting-equivalent today:
 // BUILD_LIGHT_OCCLUSION_GRID only walks the voxel pool; sdf mode never allocates
@@ -478,6 +473,11 @@ void applyPerfGridTable(sol::table perfGrid) {
     g_state.settings_.mode_ = parseMode(mode);
     readLuaValue(perfGrid, "grid_size", g_state.settings_.gridSize_);
     readLuaValue(perfGrid, "spacing", g_state.settings_.spacing_);
+    std::string spawnOrder = g_state.settings_.scatteredSpawnOrder_ ? "scattered" : "grid";
+    readLuaValue(perfGrid, "spawn_order", spawnOrder);
+    g_state.settings_.scatteredSpawnOrder_ = spawnOrder == "scattered";
+    if (spawnOrder != "grid" && !g_state.settings_.scatteredSpawnOrder_)
+        IR_LOG_WARN("Unknown perf_grid spawn_order '{}'; using grid", spawnOrder);
     std::string waveMode = waveModeName(g_state.settings_.waveMode_);
     readLuaValue(perfGrid, "wave_mode", waveMode);
     g_state.settings_.waveMode_ = parseWaveMode(waveMode);
@@ -1034,12 +1034,13 @@ void createGridEntities() {
     const int n = g_state.settings_.gridSize_;
     const int expectedEntities = n * n * n;
     const std::string workload = fmt::format(
-        "perf_grid mode={} grid_size={} entity_count={} spacing={} wave_mode={} wave_amplitude={} "
-        "wave_period={}",
+        "perf_grid mode={} grid_size={} entity_count={} spacing={} spawn_order={} wave_mode={} "
+        "wave_amplitude={} wave_period={}",
         modeName(g_state.settings_.mode_),
         n,
         expectedEntities,
         g_state.settings_.spacing_,
+        g_state.settings_.scatteredSpawnOrder_ ? "scattered" : "grid",
         waveModeName(g_state.settings_.waveMode_),
         g_state.settings_.waveAmplitude_,
         g_state.settings_.wavePeriodSeconds_
@@ -1087,117 +1088,120 @@ void createGridEntities() {
         return;
     }
 
-    for (int z = 0; z < n; ++z) {
-        for (int y = 0; y < n; ++y) {
-            for (int x = 0; x < n; ++x) {
-                vec3 pos = positionForCell(x, y, z);
-                const Color color = colorForCell(x, y, z, n);
-                const int cellIndex = (z * n + y) * n + x;
-                // --wave-freeze: bake the phase-0 offset into the spawn
-                // position and skip attaching C_PeriodicIdle, so the cell
-                // never moves. A --moving-fraction cell keeps the live wave.
-                const bool frozenCell = g_state.staticFixture_.waveFreeze_ &&
-                                        !(g_state.staticFixture_.movingStride_ > 0 &&
-                                          cellIndex % g_state.staticFixture_.movingStride_ == 0);
-                if (frozenCell) {
-                    pos += waveFreezeOffset(x, y, z);
+    const int cellCount = n * n * n;
+    std::int64_t scatterStride = static_cast<std::int64_t>(cellCount) * 618 / 1000;
+    while (std::gcd(cellCount, scatterStride) != 1)
+        --scatterStride;
+    for (int visit = 0; visit < cellCount; ++visit) {
+        const int cellIndex = g_state.settings_.scatteredSpawnOrder_
+                                  ? (static_cast<std::int64_t>(visit) * scatterStride) % cellCount
+                                  : visit;
+        const int z = cellIndex / (n * n);
+        const int y = cellIndex / n % n;
+        const int x = cellIndex % n;
+        vec3 pos = positionForCell(x, y, z);
+        const Color color = colorForCell(x, y, z, n);
+        // --wave-freeze: bake the phase-0 offset into the spawn
+        // position and skip attaching C_PeriodicIdle, so the cell
+        // never moves. A --moving-fraction cell keeps the live wave.
+        const bool frozenCell = g_state.staticFixture_.waveFreeze_ &&
+                                !(g_state.staticFixture_.movingStride_ > 0 &&
+                                  cellIndex % g_state.staticFixture_.movingStride_ == 0);
+        if (frozenCell) {
+            pos += waveFreezeOffset(x, y, z);
+        }
+        if (g_state.settings_.mode_ == PerfGridMode::VoxelSet) {
+            EntityId cellEntity;
+            if (frozenCell && g_state.staticFixture_.staticCells_) {
+                cellEntity = IREntity::createEntity(
+                    C_LocalTransform{pos},
+                    C_VoxelSetNew{ivec3(1, 1, 1), color, false},
+                    C_Modifiers{},
+                    C_Static{}
+                );
+            } else if (frozenCell) {
+                cellEntity = IREntity::createEntity(
+                    C_LocalTransform{pos},
+                    C_VoxelSetNew{ivec3(1, 1, 1), color, false},
+                    C_Modifiers{}
+                );
+            } else {
+                cellEntity = IREntity::createEntity(
+                    C_LocalTransform{pos},
+                    C_VoxelSetNew{ivec3(1, 1, 1), color, false},
+                    makeWaveIdle(x, y, z),
+                    C_Modifiers{}
+                );
+            }
+            // Cross-set face occupancy: single-voxel sets can't see
+            // their grid neighbors, so without this every interior
+            // voxel reports all six faces exposed and the compact
+            // pass rasters the full n³ volume instead of the ~6n²
+            // shell. Worse than the perf cost: under residual yaw the
+            // per-axis scatter composites those covered-face quads
+            // against the true surface at exact-tie depths (a
+            // half-integer-centered grid's same-voxel face planes
+            // share their lattice origin), and the tie resolution
+            // alternates per cell — the chevron shading stipple. The
+            // lattice is known analytically here, so stamp the
+            // occluded bits directly. Valid only while the cells
+            // actually touch (spacing 1.0) and stay touching: the
+            // rigid wave moves the whole block in phase, and a zero
+            // amplitude is static in either mode. An ACTIVE (or
+            // frozen) per-cell wave shears neighbors apart, where a
+            // stale mask would carve holes — those configurations
+            // stay unstamped.
+            const bool alwaysTouching = g_state.settings_.waveMode_ == WaveMode::Rigid ||
+                                        g_state.settings_.waveAmplitude_ == 0.0f;
+            if (alwaysTouching && IRMath::abs(g_state.settings_.spacing_ - 1.0f) < 1e-4f) {
+                std::uint8_t occluded = 0;
+                if (x > 0)
+                    occluded |= VoxelFlags::kFaceOccludedNegX;
+                if (x + 1 < n)
+                    occluded |= VoxelFlags::kFaceOccludedPosX;
+                if (y > 0)
+                    occluded |= VoxelFlags::kFaceOccludedNegY;
+                if (y + 1 < n)
+                    occluded |= VoxelFlags::kFaceOccludedPosY;
+                if (z > 0)
+                    occluded |= VoxelFlags::kFaceOccludedNegZ;
+                if (z + 1 < n)
+                    occluded |= VoxelFlags::kFaceOccludedPosZ;
+                auto cellSet = IREntity::getComponentOptional<C_VoxelSetNew>(cellEntity);
+                if (cellSet.has_value()) {
+                    cellSet.value()->voxels_[0].flags_ |= occluded;
+                    cellSet.value()->markPoolRecordsChanged(0, 1);
                 }
-                if (g_state.settings_.mode_ == PerfGridMode::VoxelSet) {
-                    EntityId cellEntity;
-                    if (frozenCell && g_state.staticFixture_.staticCells_) {
-                        cellEntity = IREntity::createEntity(
-                            C_LocalTransform{pos},
-                            C_VoxelSetNew{ivec3(1, 1, 1), color, false},
-                            C_Modifiers{},
-                            C_Static{}
-                        );
-                    } else if (frozenCell) {
-                        cellEntity = IREntity::createEntity(
-                            C_LocalTransform{pos},
-                            C_VoxelSetNew{ivec3(1, 1, 1), color, false},
-                            C_Modifiers{}
-                        );
-                    } else {
-                        cellEntity = IREntity::createEntity(
-                            C_LocalTransform{pos},
-                            C_VoxelSetNew{ivec3(1, 1, 1), color, false},
-                            makeWaveIdle(x, y, z),
-                            C_Modifiers{}
-                        );
-                    }
-                    // Cross-set face occupancy: single-voxel sets can't see
-                    // their grid neighbors, so without this every interior
-                    // voxel reports all six faces exposed and the compact
-                    // pass rasters the full n³ volume instead of the ~6n²
-                    // shell. Worse than the perf cost: under residual yaw the
-                    // per-axis scatter composites those covered-face quads
-                    // against the true surface at exact-tie depths (a
-                    // half-integer-centered grid's same-voxel face planes
-                    // share their lattice origin), and the tie resolution
-                    // alternates per cell — the chevron shading stipple. The
-                    // lattice is known analytically here, so stamp the
-                    // occluded bits directly. Valid only while the cells
-                    // actually touch (spacing 1.0) and stay touching: the
-                    // rigid wave moves the whole block in phase, and a zero
-                    // amplitude is static in either mode. An ACTIVE (or
-                    // frozen) per-cell wave shears neighbors apart, where a
-                    // stale mask would carve holes — those configurations
-                    // stay unstamped.
-                    const bool alwaysTouching = g_state.settings_.waveMode_ == WaveMode::Rigid ||
-                                                g_state.settings_.waveAmplitude_ == 0.0f;
-                    if (alwaysTouching && IRMath::abs(g_state.settings_.spacing_ - 1.0f) < 1e-4f) {
-                        std::uint8_t occluded = 0;
-                        if (x > 0)
-                            occluded |= VoxelFlags::kFaceOccludedNegX;
-                        if (x + 1 < n)
-                            occluded |= VoxelFlags::kFaceOccludedPosX;
-                        if (y > 0)
-                            occluded |= VoxelFlags::kFaceOccludedNegY;
-                        if (y + 1 < n)
-                            occluded |= VoxelFlags::kFaceOccludedPosY;
-                        if (z > 0)
-                            occluded |= VoxelFlags::kFaceOccludedNegZ;
-                        if (z + 1 < n)
-                            occluded |= VoxelFlags::kFaceOccludedPosZ;
-                        auto cellSet = IREntity::getComponentOptional<C_VoxelSetNew>(cellEntity);
-                        if (cellSet.has_value()) {
-                            cellSet.value()->voxels_[0].flags_ |= occluded;
-                            cellSet.value()->markPoolRecordsChanged(0, 1);
-                        }
-                    }
-                    if (g_state.staticFixture_.staticCycle_ &&
-                        cellIndex % kStaticCycleStride == 0) {
-                        g_state.staticFixture_.staticCycleCells_.push_back(cellEntity);
-                    }
-                    if (g_state.fog_.fogReveal_) {
-                        IRPrefab::Fog::setEntityRevealGoverned(cellEntity);
-                    }
-                } else {
-                    if (frozenCell && g_state.staticFixture_.staticCells_) {
-                        IREntity::createEntity(
-                            C_LocalTransform{pos},
-                            makeFogGovernedBox(color),
-                            C_FogRevealed{},
-                            C_Modifiers{},
-                            C_Static{}
-                        );
-                    } else if (frozenCell) {
-                        IREntity::createEntity(
-                            C_LocalTransform{pos},
-                            makeFogGovernedBox(color),
-                            C_FogRevealed{},
-                            C_Modifiers{}
-                        );
-                    } else {
-                        IREntity::createEntity(
-                            C_LocalTransform{pos},
-                            makeFogGovernedBox(color),
-                            C_FogRevealed{},
-                            makeWaveIdle(x, y, z),
-                            C_Modifiers{}
-                        );
-                    }
-                }
+            }
+            if (g_state.staticFixture_.staticCycle_ && cellIndex % kStaticCycleStride == 0)
+                g_state.staticFixture_.staticCycleCells_.push_back(cellEntity);
+            if (g_state.fog_.fogReveal_) {
+                IRPrefab::Fog::setEntityRevealGoverned(cellEntity);
+            }
+        } else {
+            if (frozenCell && g_state.staticFixture_.staticCells_) {
+                IREntity::createEntity(
+                    C_LocalTransform{pos},
+                    makeFogGovernedBox(color),
+                    C_FogRevealed{},
+                    C_Modifiers{},
+                    C_Static{}
+                );
+            } else if (frozenCell) {
+                IREntity::createEntity(
+                    C_LocalTransform{pos},
+                    makeFogGovernedBox(color),
+                    C_FogRevealed{},
+                    C_Modifiers{}
+                );
+            } else {
+                IREntity::createEntity(
+                    C_LocalTransform{pos},
+                    makeFogGovernedBox(color),
+                    C_FogRevealed{},
+                    makeWaveIdle(x, y, z),
+                    C_Modifiers{}
+                );
             }
         }
     }
