@@ -966,12 +966,13 @@ class DriverGuardTest(unittest.TestCase):
 
     def first_launch(self, driver, arguments):
         module = importlib.import_module(driver)
-        real_run = subprocess.run
 
-        def run(command, *args, **kwargs):
+        def run(command, *_args, **_kwargs):
             if any(str(part).endswith(".py") for part in command[:2]):
                 raise LaunchedError(command)
-            return real_run(command, *args, **kwargs)
+            if command == ["ir-host-probe", "--slug"]:
+                return subprocess.CompletedProcess(command, 0, "fixture-host\n", "")
+            raise AssertionError(f"{driver} ran {command} before its first launch")
 
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary) / "tree"
