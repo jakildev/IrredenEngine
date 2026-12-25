@@ -11,7 +11,6 @@
 #include <irreden/render/presentation.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
-#include <irreden/render/text_default.hpp>
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/commands/command_gui_zoom.hpp>
 
@@ -887,7 +886,7 @@ Session sessionFromName(const std::string &name) {
 void initSystems(int warmupFrames);
 void initCommands();
 void setHoverHelp() {
-    const FontMaker::Widgets &widgets = g_app.widgets_;
+    FontMaker::Widgets &widgets = g_app.widgets_;
     IRPrefab::HoverHelp::set(widgets.picker_, "Choose the glyph set or BDF strike to edit.");
     IRPrefab::HoverHelp::set(widgets.save_, "Save the selected glyph to its source file.");
     IRPrefab::HoverHelp::set(widgets.revert_, "Discard unsaved changes to the selected glyph.");
@@ -899,16 +898,16 @@ void setHoverHelp() {
     IRPrefab::HoverHelp::set(widgets.addGlyph_, "Add the entered character to the active strike.");
     IRPrefab::HoverHelp::set(widgets.sampleText_, "Change the sample text preview.");
     IRPrefab::HoverHelp::set(
-        IRPrefab::Widget::makeHitRegion({4, 42}, {160, 64}, -1),
-        "Click a character cell to select it; blue is empty, red is missing, orange is malformed, "
-        "red bars mark findings, and green marks are unsaved edits."
+        widgets.tableHelp_ = IRPrefab::Widget::makeHitRegion({4, 42}, {160, 64}, -1),
+        "Click to select. Blue: empty, red: missing, orange: malformed, red bar: finding, green: "
+        "unsaved."
     );
-    const IREntity::EntityId gridHelp = IRPrefab::Widget::makeHitRegion({4, 112}, {160, 124}, -1);
+    widgets.gridHelp_ = IRPrefab::Widget::makeHitRegion({4, 112}, {160, 124}, -1);
     IRPrefab::HoverHelp::set(
-        gridHelp,
+        widgets.gridHelp_,
         "Click a texel to toggle it; parity shading shows orientation and red marks findings."
     );
-    IRPrefab::HoverHelp::setProbeTarget(gridHelp);
+    IRPrefab::HoverHelp::setProbeTarget(widgets.gridHelp_);
 }
 
 int main(int argc, char **argv) {
@@ -932,9 +931,6 @@ int main(int argc, char **argv) {
         "none"
     );
     IREngine::init(argc, argv);
-    const IRRender::FontId builtin = IRPrefab::Text::builtinFont();
-    IR_ASSERT(builtin != IRRender::kInvalidFontId, "IRFontMaker needs the bundled font");
-    IRPrefab::Text::setDefault(builtin, 12);
     g_session = sessionFromName(IREngine::args().getEnum("--font-maker-test"));
 
     Editor &editor = g_app.editor_;
