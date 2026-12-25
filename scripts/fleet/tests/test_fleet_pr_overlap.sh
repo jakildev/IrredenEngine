@@ -34,7 +34,10 @@
 #      a park chain one remove behind self is sequenced and named, while an
 #      direct and PR-hop dependency chains are named, while an unparked link,
 #      an unsequenced second closer, or a dependency cycle that never reaches
-#      self still blocks; moved closing and Blocked by references exit 2
+#      self still blocks; moved closing and Blocked by references exit 2;
+#      a competitor stacked on a sequenced one is sequenced up the whole
+#      stack, while one stacked on an unsequenced or cross-repository head
+#      still blocks and a base that moves mid-run exits 2
 #   13 the missing-subject guard skips with exit 3 and no tally
 #   14 a conflict the competitor already has with the base the head carries
 #      is a base-conflict row, overlap, exit 1; a head that adds a conflict,
@@ -1050,6 +1053,93 @@ stub_fixtures "$TMP/prs-12m.json" "$MERGED_CHAIN_ISSUES_12"
 run_tool
 assert_rc 1 "T12r a merged PR blocker beside a live self blocker still sequences"
 assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #5734 -> blocked by #3988)" "T12r the live blocker names the chain"
+
+echo "--- 12 (stacked): a competitor based on a sequenced one lands after self ---"
+branch_from pr-407 pr-402
+edit_line src/z.txt 12 "z line 12 child-407"
+commit_all child-407
+publish_pr 407 pr-407
+branch_from pr-408 pr-407
+edit_line src/z.txt 20 "z line 20 grandchild-408"
+commit_all grandchild-408
+publish_pr 408 pr-408
+branch_from pr-409 origin/master
+edit_line src/y.txt 3 "y line 3 waits-409"
+commit_all waits-409
+publish_pr 409 pr-409
+g checkout -q feature-12
+AWAITING_LABEL_12='[{"name":"fleet:awaiting-infra"}]'
+CHILD_407="$(PR_ROW_BODY_JSON="\"Closes #${LINK_ISSUE_12}\"" pr_row 407 pr-407 pr-402 false - src/y.txt src/z.txt)"
+GRANDCHILD_408="$(pr_row 408 pr-408 pr-407 false - src/y.txt src/z.txt)"
+WAITS_ON_CHILD_409="$(PR_ROW_BODY_JSON="\"Parked-until: #${LINK_ISSUE_12}\"" PR_ROW_LABELS_JSON="$AWAITING_LABEL_12" pr_row 409 pr-409 master false - src/y.txt)"
+
+pr_json "$TMP/prs-12s.json" "$SELF_12" "$SEQUENCED_12" "$CHILD_407"
+stub_fixtures "$TMP/prs-12s.json" "$ISSUES_12"
+run_tool
+assert_rc 1 "T12s an unparked child of a sequenced competitor exits 1"
+assert_contains "$OUT" "#402 src/y.txt sequenced (Parked-until: #3988)" "T12s the parked parent is sequenced"
+assert_contains "$OUT" "#407 src/y.txt sequenced (stacked on #402 -> #3988)" "T12s the child's row names the parent"
+assert_eq "$(verdict_line)" "VERDICT: sequenced" "T12s verdict sequenced"
+
+pr_json "$TMP/prs-12t.json" "$SELF_12" "$SEQUENCED_12" "$CHILD_407" "$GRANDCHILD_408" "$WAITS_ON_CHILD_409"
+stub_fixtures "$TMP/prs-12t.json" "$ISSUES_12"
+run_tool
+assert_rc 1 "T12t a whole stack above a sequenced competitor exits 1"
+assert_contains "$OUT" "#408 src/y.txt sequenced (stacked on #407 -> stacked on #402 -> #3988)" "T12t the grandchild's row names the stack"
+assert_contains "$OUT" "#409 src/y.txt sequenced (Parked-until: #5717 -> #407 -> stacked on #402 -> #3988)" "T12t a park behind the child's own issue is sequenced"
+assert_eq "$(verdict_line)" "VERDICT: sequenced" "T12t verdict sequenced"
+
+pr_json "$TMP/prs-12u.json" "$SELF_12" "$NO_LABEL_12" "$CHILD_407"
+stub_fixtures "$TMP/prs-12u.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12u a child of an unsequenced competitor blocks"
+assert_contains "$OUT" "#407 src/y.txt conflicts" "T12u the child is an ordinary conflict"
+assert_eq "$(verdict_line)" "VERDICT: block" "T12u verdict block"
+
+CROSS_CHILD_407="$(pr_row 407 pr-407 pr-402 true - src/y.txt src/z.txt)"
+pr_json "$TMP/prs-12v.json" "$SELF_12" "$SEQUENCED_12" "$CROSS_CHILD_407"
+stub_fixtures "$TMP/prs-12v.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12v a cross-repository competitor whose base name matches blocks"
+assert_contains "$OUT" "#407 src/y.txt conflicts" "T12v the cross-repository row is an ordinary conflict"
+assert_eq "$(verdict_line)" "VERDICT: block" "T12v verdict block"
+
+# The parent's head branch lives in another repository, so the child's base is
+# a different branch that happens to share its name.
+CROSS_PARENT_402="$(PR_ROW_BODY_JSON="$SEQUENCED_12_BODY" PR_ROW_LABELS_JSON="$AWAITING_LABEL_12" pr_row 402 pr-402 master true - src/y.txt)"
+pr_json "$TMP/prs-12w.json" "$SELF_12" "$CROSS_PARENT_402" "$CHILD_407"
+stub_fixtures "$TMP/prs-12w.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12w a cross-repository head sequences no same-named base"
+assert_contains "$OUT" "#407 src/y.txt conflicts" "T12w the child is an ordinary conflict"
+
+# A second open PR from the parent's head branch can land it before self does.
+SECOND_HEAD_410="$(PR_ROW_OID=$(oid pr-402) pr_row 410 pr-402 release false - src/z.txt)"
+g push -q origin "pr-402:refs/pull/410/head" "origin/master:refs/heads/release"
+pr_json "$TMP/prs-12x.json" "$SELF_12" "$SEQUENCED_12" "$SECOND_HEAD_410" "$CHILD_407"
+stub_fixtures "$TMP/prs-12x.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12x an unsequenced second PR on the parent's branch blocks"
+assert_contains "$OUT" "#407 src/y.txt conflicts" "T12x the child is an ordinary conflict"
+
+# A parked PR that merges the default branch elsewhere is no stack parent.
+DEFAULT_HEAD_411="$(PR_ROW_BODY_JSON="$SEQUENCED_12_BODY" PR_ROW_LABELS_JSON="$AWAITING_LABEL_12" PR_ROW_OID=$(oid origin/master) pr_row 411 master release false - src/z.txt)"
+g push -q origin "origin/master:refs/pull/411/head"
+pr_json "$TMP/prs-12y.json" "$SELF_12" "$DEFAULT_HEAD_411" "$ORDINARY_12"
+stub_fixtures "$TMP/prs-12y.json" "$ISSUES_12"
+run_tool
+assert_rc 3 "T12y a parked PR headed by the default branch sequences no other PR"
+assert_contains "$OUT" "#403 src/y.txt conflicts" "T12y the default-based competitor is an ordinary conflict"
+
+reset_stub
+cp "$ISSUES_12" "$GH_STUB_DIR/issues.json"
+pr_json "$GH_STUB_DIR/prs.1.json" "$SELF_12" "$SEQUENCED_12" "$CHILD_407"
+RETARGETED_407="$(PR_ROW_BODY_JSON="\"Closes #${LINK_ISSUE_12}\"" pr_row 407 pr-407 master false - src/y.txt src/z.txt)"
+pr_json "$GH_STUB_DIR/prs.2.json" "$SELF_12" "$SEQUENCED_12" "$RETARGETED_407"
+run_tool
+assert_rc 2 "T12z a stacked child's base edit mid-run exits 2"
+assert_contains "$ERR" "#407 base changed (pr-402 → master)" "T12z the delta names the child and its bases"
+assert_absent "$OUT" "VERDICT:" "T12z no verdict"
 
 # 14 and 15 sit above 13 so the missing-subject guard stays the suite's last section.
 echo "=== 14: a conflict the competitor already has with the base the head carries ==="
