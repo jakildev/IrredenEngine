@@ -40,6 +40,7 @@ class Transport(unittest.TestCase):
                 text = codex.prompt(role, "live", target, "gpt-6.3-astra", "medium")
                 self.assertIn("model gpt-6.3-astra at medium effort", text)
                 self.assertIn(f"— {role} (Codex, gpt-6.3-astra, medium)", text)
+                self.assertIn("above its `Reviewed by` footer and keeps the footer", text)
         with self.assertRaises(TypeError):
             codex.prompt("worker", "live", "task:engine:123")
 

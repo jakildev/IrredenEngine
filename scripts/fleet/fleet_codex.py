@@ -66,6 +66,7 @@ def prompt(role, mode, target, model, effort, worktree=None, brief=""):
         f"This launch uses model {model} at {effort} effort. Sign every plan, review, "
         f"pull request, and issue comment exactly — {role} (Codex, {model}, {effort}); "
         "use this launch-supplied model ID and never guess it. "
+        "A review carries that line above its `Reviewed by` footer and keeps the footer. "
     )
     if role == "opus-architect":
         return (f"Read AGENTS.md, docs/agents/CODEX.md, and {role_path}. "
