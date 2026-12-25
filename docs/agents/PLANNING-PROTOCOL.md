@@ -163,11 +163,11 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      scale `scale`, exact RGB compare, a `2·scale`-pixel frame border
      ignored. It does not prove a colour that vanished (run the reverse
      direction, old in new, to see it). A change that re-samples a shading
-     factor (sun visibility, ambient occlusion, light falloff) takes the
-     [shade-factor clause](VALIDATION-RENDER-FEATURES.md#shade-factor-re-bless-clause).
+     factor takes the [shade-factor clause](VALIDATION-RENDER-FEATURES.md#shade-factor-re-bless-clause).
+     A coverage-only change takes the [coverage clause](VALIDATION-RENDER-FEATURES.md#coverage-re-bless-clause).
      Never use face-colour equality ("new equals adjacent lit face"): it fails on
-     the merged reference. The first capture host records scripted readings; never
-     leave pixel evidence as a prediction for its twin. Executor and "old" source: `AUTHOR-PIPELINE.md` §"Render-verify and light-verify rows".
+     the merged reference. Executor and "old" source: `AUTHOR-PIPELINE.md`
+     §"Render-verify and light-verify rows".
    - **Gotchas** — invariants the implementation must not violate.
    - **Cross-system audit** when deleting or migrating a shared resource
      (component, SSBO, GPU buffer, system, coordinate convention): every
@@ -230,13 +230,13 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
    `fleet:needs-human` when a planner needs a decision, and PR review.
 
 4. **Plan review.** While `fleet:plan-review` is on, `fleet-queue-ingest`
-   skips the issue. A plan reviewer (the architect, or the opus reviewer
-   loop) judges the `## Plan` comment against step 2 — verified current
-   state, every load-bearing decision locked, sibling/in-flight
-   reconciliation, required audits, measured premises and positive-fire criteria. Inspect
-   argv, never evaluate pasted Markdown; re-run acceptance commands recorded under one
-   minute and other cheap measurements. Failures must match their recorded failure;
-   mutation, network, host and owner routes stay named.
+   skips the issue. A plan reviewer judges the `## Plan` comment against
+   step 2 — verified current state, every load-bearing decision locked,
+   sibling/in-flight reconciliation, required audits, measured premises and
+   positive-fire criteria. Inspect argv, never evaluate pasted Markdown; re-run
+   acceptance commands recorded under one minute and other cheap measurements.
+   Before replacing a pixel clause, run the replacement on a candidate capture; otherwise
+   keep the plan's reading. Failures must match its recorded failure; mutation, network, host and owner routes stay named.
    `fleet-plan-lint <N>` is the structural and static-command half.
 
    **Drift is not a bounce.** A moved symbol, a neighbour PR merged or open
