@@ -19,6 +19,7 @@ import fleet_trial_merge as trial  # noqa: E402
 RUNNER = """#!/usr/bin/env bash
 set -u
 name=test_probe.sh
+[[ "${1:-}" == --only ]] && name=$2
 if [[ -n "${FLEET_TRIAL_COUNT:-}" ]]; then
   printf 'run\\n' >> "$FLEET_TRIAL_COUNT"
 fi
@@ -188,6 +189,78 @@ class TrialMergeCase(unittest.TestCase):
         self.assertGreater(after, before)
         self.assertIn("test_probe.sh", result["suites"])
         self.assertEqual(result["tree"], tree)
+
+    def suites(self, commit, names, head=None, **over):
+        return trial.read_suites("example/repo", commit, names, str(self.repo), self.fleet,
+                                 head=head, env=self.env, **over)
+
+    def skewed_pair(self):
+        """`(head, tip)` that fail test_probe.sh only when merged, with a suite
+        outside the tier that behaves the same way."""
+        (self.repo / "scripts/fleet/tests/test_probe.sh").write_text("", encoding="utf-8")
+        (self.repo / "scripts/fleet/tests/test_outside.sh").write_text("", encoding="utf-8")
+        base = self.commit("suites")
+        self.checkout("master-side", base)
+        (self.repo / "subject").write_text("present\n", encoding="utf-8")
+        tip = self.commit("add subject")
+        self.checkout("head-side", base)
+        (self.repo / "checker").write_text("enabled\n", encoding="utf-8")
+        return self.commit("add checker"), tip
+
+    def runs(self):
+        return self.count.read_text(encoding="utf-8").count("run\n") if self.count.exists() else 0
+
+    def test_named_suites_are_read_on_a_commit_and_on_a_merged_tree_once(self):
+        head, tip = self.skewed_pair()
+        names = ["test_outside.sh", "test_gone.sh"]
+        self.assertEqual(self.suites(tip, names),
+                         {"test_outside.sh": "pass", "test_gone.sh": "absent"})
+        self.assertEqual(self.suites(tip, names, head=head),
+                         {"test_outside.sh": "fail", "test_gone.sh": "absent"})
+        before = self.runs()
+        self.assertEqual(self.suites(tip, names, head=head)["test_outside.sh"], "fail")
+        self.assertEqual(self.runs(), before)
+
+    def test_named_suites_are_never_the_trees_full_reading(self):
+        head, tip = self.skewed_pair()
+        self.suites(tip, ["test_probe.sh"])
+        self.assertIsNone(master_reading.read_commit_record(self.fleet, "example/repo", tip))
+        self.suites(tip, ["test_outside.sh"], head=head)
+        self.assertIsNone(trial.read_trial(self.fleet, "example/repo", head, tip))
+        before = self.runs()
+        self.assertEqual(self.take(head, tip)["verdict"], "red")
+        self.assertGreater(self.runs(), before)
+
+    def test_a_full_reading_answers_for_the_suites_it_names(self):
+        head, tip = self.skewed_pair()
+        self.take(head, tip)
+        before = self.runs()
+        self.assertEqual(self.suites(tip, ["test_probe.sh"], head=head), {"test_probe.sh": "fail"})
+        self.assertEqual(self.runs(), before)
+        self.assertEqual(
+            trial.known_suites(self.fleet, "example/repo", tip,
+                               ["test_probe.sh", "test_outside.sh"], head=head),
+            {"test_probe.sh": "fail"})
+
+    def test_a_suite_with_no_usable_reading_raises_and_is_read_again(self):
+        head, tip = self.skewed_pair()
+        answers = {"a timeout": [(124, "")],
+                   "a flaky failure": [(1, "FAIL  test_outside.sh (exit 1)\n"), (0, "")],
+                   "a changed checkout": [
+                       (1, "FAIL  test_outside.sh (mutated host worktree)\n")]}
+        for name, replies in answers.items():
+            replies = list(replies)
+
+            def runner(args, cwd, deadline, env, clock, replies=replies):
+                if any(str(arg).endswith("run_all.sh") for arg in args):
+                    rc, out = replies.pop(0)
+                    return subprocess.CompletedProcess(args, rc, out, "")
+                return master_reading._run_process(args, cwd, deadline, env, clock)
+            with self.subTest(name), self.assertRaisesRegex(trial.TrialMergeError,
+                                                            "no usable reading of test_outside"):
+                self.suites(tip, ["test_outside.sh"], head=head, runner=runner)
+        self.assertEqual(self.suites(tip, ["test_outside.sh"], head=head),
+                         {"test_outside.sh": "fail"})
 
     def test_merge_commit_reuses_the_tried_tree_without_running_a_suite(self):
         self.checkout("master-side", self.base)

@@ -16,10 +16,12 @@ of its inputs so the hermetic suite pins every arm:
   the lane waits for it. `covers` lets a drift test prove the predicate stays
   a superset of the scout's and `fleet-rebase`'s park sets.
 - `master_red_block_reason` holds the lane while a red-master tracker is open,
-  for every PR except one that closes it (`closing_numbers` reads which).
+  for every PR except one that closes it (`closing_numbers` reads which), and
+  `incidents_merged_through` names the open incidents a PR may merge through
+  when its trial adds no failure to master's.
 - `read_enablement` parses `~/.fleet/fleet-up.conf` for the enabled classes,
   the repos the lane may merge in, the lane accounts, the smoke-debt policy,
-  and the hold window. It
+  the hold window, the trial switch and the red-master policy. It
   is the only enablement input: no CLI flag and no environment variable can
   turn a class or a repo on, and anything malformed means an empty enabled set.
 - `summarize_paths` is what a merge touched, for the ledger and the digest.
@@ -46,6 +48,10 @@ REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
 SMOKE_DEBT_POLICIES = ("merge", "wait")
+MASTER_RED_POLICIES = ("through", "hold")
+# The one workflow whose failures are itemized by suite and can be read again
+# on this host, by file name as an incident's marker spells it.
+SUITE_WORKFLOW = "fleet-tests.yml"
 
 _REFERENCES_RE = re.compile(r"(?:^|/)test/references/")
 _SCREENSHOTS_PREFIX = "docs/pr-screenshots/"
@@ -368,6 +374,21 @@ def master_red_block_reason(open_trackers, closes):
             "only a PR that closes it merges")
 
 
+def incidents_merged_through(open_trackers, closes, enablement):
+    """The open incidents a PR that closes none of them may merge through, in
+    order; empty when gate 8 decides alone. `open_trackers` maps each incident
+    to the workflow its marker names, or None. Every one must be for the suite
+    workflow, and the trial must be on: the trial reads suites, so it can vouch
+    for no other workflow."""
+    if set(closes) & set(open_trackers):
+        return ()
+    if not (enablement.master_red_through and enablement.trial_enabled):
+        return ()
+    if any(workflow != SUITE_WORKFLOW for workflow in open_trackers.values()):
+        return ()
+    return tuple(sorted(open_trackers))
+
+
 def _check_run_start(item):
     """A check run's start time, "" when it has none to order by. GitHub
     writes year 1 for a run that never started."""
@@ -480,6 +501,7 @@ class Enablement:
     authors: frozenset = frozenset()  # lower-cased lane accounts; empty = the repo owner
     smoke_waits: bool = False       # the lane leaves a PR alone while smoke is owed
     trial_enabled: bool = True      # the lane reads the head merged onto master's tip
+    master_red_through: bool = False  # a suite incident holds only a PR that adds a failure
 
     @property
     def enabled(self):
@@ -531,12 +553,14 @@ def _logins(values, name, problems):
 def read_enablement(conf_path):
     """The lane's configuration from the daemon's conf file alone. A missing,
     unreadable or malformed file enables nothing; a malformed hold, repo list
-    account list or trial switch also enables nothing, because the knobs are read as one
-    contract. `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo
+    account list, trial switch or red-master policy also enables nothing, because the
+    knobs are read as one contract. `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo
     alone; `FLEET_AUTOMERGE_AUTHORS` unset or empty means each repository's
     owner (`lane_authors`); `FLEET_AUTOMERGE_SMOKE_DEBT` is `merge` (the
     default: smoke debt never holds a merge) or `wait`.
-    `FLEET_AUTOMERGE_TRIAL` is `on` by default and accepts only `on` or `off`."""
+    `FLEET_AUTOMERGE_TRIAL` is `on` by default and accepts only `on` or `off`.
+    `FLEET_AUTOMERGE_MASTER_RED` is `through` (the default: a suite incident
+    holds only a PR whose trial adds a failure) or `hold`."""
     problems = []
     try:
         with open(conf_path, encoding="utf-8") as f:
@@ -565,7 +589,13 @@ def read_enablement(conf_path):
         problems.append("FLEET_AUTOMERGE_TRIAL is malformed (not one quoted or bare word)")
     elif trial_raw not in ("on", "off"):
         problems.append(f"FLEET_AUTOMERGE_TRIAL is not on or off: {trial_raw!r}")
+    red_raw = values.get("FLEET_AUTOMERGE_MASTER_RED", "through")
+    if red_raw is None:
+        problems.append("FLEET_AUTOMERGE_MASTER_RED is malformed (not one quoted or bare word)")
+    elif red_raw not in MASTER_RED_POLICIES:
+        problems.append(f"FLEET_AUTOMERGE_MASTER_RED is not through or hold: {red_raw!r}")
     if problems:
         return Enablement(frozenset(), 0, tuple(problems))
     return Enablement(frozenset(classes), hold, (), frozenset(repos) or DEFAULT_REPOS,
-                      frozenset(authors), smoke_raw == "wait", trial_raw != "off")
+                      frozenset(authors), smoke_raw == "wait", trial_raw != "off",
+                      red_raw == "through")
