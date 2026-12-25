@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-// Scene builders the entry file defines and the scene units call.
+// SDF shape builders the scene units share.
 IREntity::EntityId createShape(
     IRMath::vec3 position, IRRender::ShapeType type, IRMath::vec4 params, IRMath::Color color
 );
@@ -112,6 +112,8 @@ void probeColumnTop(State &state);
 void initOcclusionScene(State &state);
 
 IREntity::EntityId createEdgeGroundSlab(IRMath::ivec2 footprint = {60, 60});
+// Builds the scene the parsed flags select and configures its sun and fog.
+void initSceneEntities(State &demo);
 
 // Runs at the render front; logs FOG-PAINT-PROBE for the central pillar.
 void probeCeilingPillarPaint(State &demo);
