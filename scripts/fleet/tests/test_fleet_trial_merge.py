@@ -22,6 +22,10 @@ name=test_probe.sh
 if [[ -n "${FLEET_TRIAL_COUNT:-}" ]]; then
   printf 'run\\n' >> "$FLEET_TRIAL_COUNT"
 fi
+if [[ ! -f "$(dirname "$0")/$name" ]]; then
+  echo 'run_all.sh: no suites matched' >&2
+  exit 1
+fi
 failed=0
 if [[ -f checker && -f subject ]] && ! grep -qx subject registry; then
   failed=1
