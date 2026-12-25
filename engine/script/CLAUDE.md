@@ -150,28 +150,28 @@ and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp
 - **`IRRun`** ([binding](../world/src/run_verdict_lua.cpp), main thread): `fail`
   keeps the first reason, `finish` closes cleanly, `expect`/`pass` track checks, and
   unresolved checks fail at loop end. A vetoed close waits; pre-loop failure skips.
-- **`IRScene`** ([binding](include/irreden/script/lua_scene_bindings.hpp)) creates
-  systems once; `request` records a target and `SCENE_APPLY` applies it in INPUT;
-  hooks cannot `apply` and errors log. Reset preserves singletons and `C_Persistent`
-  entities without replacing its executing pipeline.
+- **`IRScene`** ([binding](include/irreden/script/lua_scene_bindings.hpp)) `define`s
+  already-registered system lists once; `request` records a target and `SCENE_APPLY`
+  applies it in INPUT. Hooks cannot `apply`, which never replaces its executing
+  pipeline; errors log. Reset preserves singletons and `C_Persistent` entities.
 - `IRAsset` voxel loading follows the [voxel authoring contract](../prefabs/irreden/voxel/CLAUDE.md).
 - [`IRFog`](include/irreden/script/lua_fog_bindings.hpp) setup/EVAL calls retain
   their documented thread, channel, visibility, and pipeline-order contracts.
 - `IREngine.handOff` is main-thread blocking handoff under the
   [engine hand-off contract](../../docs/design/engine-hand-off.md).
-- [`IRFile`](include/irreden/script/lua_file_bindings.hpp),
-  [`IRCatalog`](include/irreden/script/lua_catalog_bindings.hpp), `IRSave`, and
+- [`IRFile`](include/irreden/script/lua_file_bindings.hpp), [`IRCatalog`](include/irreden/script/lua_catalog_bindings.hpp), [`IRSave`](include/irreden/script/lua_persistence_bindings.hpp), and
   [`IRDialog`](include/irreden/script/lua_file_dialog_bindings.hpp) use contained
   roots; absolute paths enter only through the [native dialog](../../docs/design/native-file-dialog.md).
 - [`IRModifier`](include/irreden/script/lua_modifier_bindings.hpp) resolved values
   require `registerResolverPipeline()` in UPDATE; cache binding ids in hot code.
 - [`IRCollision`](include/irreden/script/lua_collision_bindings.hpp) callbacks need
   `DISPATCH_LUA_OVERLAP` after `COLLISION_NOTE_PLATFORM` in UPDATE.
-- [`IRPersist`](include/irreden/script/lua_persistence_bindings.hpp) saves/loads only
+- [`IRPersist`](include/irreden/script/lua_world_snapshot_bindings.hpp) saves/loads only
   at frame boundaries; call `IRWorld.resetGameplay()` immediately before loading.
 - `IRGui.draw*` / [`IRDebug.draw*`](include/irreden/script/lua_debug_overlay_bindings.hpp)
   are immediate: re-issue after `TEXT_TO_TRIXEL` / before `DEBUG_OVERLAY` in RENDER.
-- [Widgets](include/irreden/script/lua_widget_bindings.hpp), [render](include/irreden/script/lua_render_bindings.hpp),
+- [Widgets](include/irreden/script/lua_widget_bindings.hpp) Lua handlers need `WIDGET_LUA_DISPATCH` after `WIDGET_INPUT`;
+  [render](include/irreden/script/lua_render_bindings.hpp),
   [viewports](../../docs/design/secondary-viewport.md), and [audio](include/irreden/script/lua_audio_bindings.hpp) retain their pipeline ordering.
 - [`IRCanvas`](include/irreden/script/lua_canvas_draw_bindings.hpp) queues draws for
   `CANVAS_DRAW`; re-issue every frame before it ([layers](../../docs/design/canvas-draw-layers.md)).
