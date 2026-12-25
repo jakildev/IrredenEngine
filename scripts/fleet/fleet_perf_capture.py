@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Callable, Sequence
 
@@ -417,6 +417,37 @@ def within_window(now: datetime, window: str, timeout_seconds: int) -> bool:
 
 def idle_ready(idle_since: float, now: float, required_seconds: int) -> bool:
     return required_seconds >= 0 and now - idle_since >= required_seconds
+
+
+def whole_windows_waited(label_at: datetime, now: datetime, window: str) -> int:
+    """Count completed same-day capture windows after a request was labelled."""
+    start_text, end_text = window.split("-", 1)
+    start_hour, start_minute = (int(part) for part in start_text.split(":"))
+    end_hour, end_minute = (int(part) for part in end_text.split(":"))
+    if not (0 <= start_hour <= 23 and 0 <= end_hour <= 24 and start_hour < end_hour):
+        raise RequestError("capture window must be a same-day increasing interval")
+    count = 0
+    day = label_at.date()
+    while day <= now.date():
+        end = datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo).replace(
+            hour=end_hour, minute=end_minute
+        )
+        if label_at <= end <= now:
+            count += 1
+        day += timedelta(days=1)
+    return count
+
+
+def read_capture_status(state_dir: Path) -> dict[str, Any]:
+    try:
+        value = json.loads((state_dir / "perf-capture-status.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def write_capture_status(state_dir: Path, value: dict[str, Any]) -> None:
+    atomic_json(state_dir / "perf-capture-status.json", value)
 
 
 def redact_report(text: str, replacements: dict[Path, str]) -> str:

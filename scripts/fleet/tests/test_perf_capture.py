@@ -486,7 +486,10 @@ class StateAndReportTests(unittest.TestCase):
                 lock_type.return_value.acquire.return_value = True
                 self.assertFalse(RUNNER.tick(Namespace(repo="jakildev/IrredenEngine")))
                 self.assertFalse(idle_stamp.exists())
-                fetch.assert_not_called()
+                fetch.assert_called_once_with("jakildev/IrredenEngine")
+                status = json.loads((state / "perf-capture-status.json").read_text())
+                self.assertEqual(status["reason"], "live-dispatches")
+                self.assertEqual(status["reason_value"], "1")
 
                 record.unlink()
                 with mock.patch.object(RUNNER.time, "time", return_value=1000):

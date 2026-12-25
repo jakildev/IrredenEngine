@@ -236,12 +236,14 @@ PYTHONIOENCODING=utf-8 python3 - "$manifest" "$workdir" "$feedback_f" "$marker_a
     "$FLEET_HOME/logs/automerge-audit.log" "$FLEET_HOME/digest/automerge-cursor" "${FLEET_AUTOMERGE_LEDGER_END:-}" \
     "$FLEET_HOME/reconcile" << 'PYEOF'
 import base64
+import datetime
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
@@ -685,6 +687,16 @@ perf_captures = []  # (repo, kind, item, age_seconds, runner_state)
 
 
 def capture_state(kind, number):
+    status_path = os.path.join(os.environ["FLEET_HOME"], "state", "perf-capture-status.json")
+    try:
+        with open(status_path, encoding="utf-8") as status_file:
+            capture_status = json.load(status_file)
+        written_at = str(capture_status["written_at"]).replace("Z", "+00:00")
+        captured_at = datetime.datetime.fromisoformat(written_at).timestamp()
+        if time.time() - captured_at <= 600:
+            return str(capture_status.get("reason") or "waiting-hours")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     root = os.path.join(os.environ["FLEET_HOME"], "captures", "owed", f"{kind}-{number}")
     states = []
     try:
