@@ -1,16 +1,22 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
 
 #include <irreden/common/components/entity_anchor.hpp>
+#include <irreden/job/dispatch_order.hpp>
+#include <irreden/job/job_manager.hpp>
 #include <irreden/render/components/component_canvas_local_rotation.hpp>
 #include <irreden/render/components/component_per_axis_trixel_canvases.hpp>
 #include <irreden/render/voxel_pool_upload.hpp>
@@ -1250,6 +1256,229 @@ TEST_F(ChunkBoundsEvictionTest, CullDebtCountsWriteDebtUntilEachCacheConsumerPay
     seedSlot(pool, 1, vec3(61, 60, 0), true);
     pool.queuePositionRange(1, 1);
     EXPECT_EQ(pool.pendingCullDebt().cardinalChunks_, 0u);
+}
+
+} // namespace
+
+namespace {
+
+// ---- Batched rebuilds on the job workers ----------------------------------
+//
+// A large batch of chunks rebuilds on the job workers. Every value a caller
+// can read must match a pool that never had a worker.
+
+using BoundsBits = std::array<std::uint32_t, 5>;
+using WorldBoundsBits = std::array<std::uint32_t, 6>;
+
+constexpr std::size_t kFirstSpanSlots = 100 * kChunk + 100;
+constexpr std::size_t kSecondSpanSlots = 40 * kChunk;
+constexpr std::size_t kBatchSlots = kFirstSpanSlots + kSecondSpanSlots;
+constexpr std::size_t kBatchChunks = 141;
+constexpr std::size_t kEmptyChunk = 7;
+static_assert(kBatchSlots % kChunk != 0 && (kBatchSlots + kChunk - 1) / kChunk == kBatchChunks);
+
+struct RebuildReading {
+    std::vector<BoundsBits> bounds_;
+    std::vector<std::optional<WorldBoundsBits>> worldBounds_;
+    std::vector<std::uint32_t> mask_;
+    std::array<std::size_t, 6> counters_{};
+    std::size_t cardinalDebt_ = 0;
+    std::size_t worldDebt_ = 0;
+    std::size_t queueSize_ = 0;
+    std::size_t refreshed_ = 0;
+};
+
+RebuildReading readPool(C_VoxelPool &pool) {
+    RebuildReading reading;
+    for (const auto &bounds : pool.getChunkBounds()) {
+        reading.bounds_.push_back(std::bit_cast<BoundsBits>(bounds));
+    }
+    for (std::size_t chunk = 0; chunk < static_cast<std::size_t>(pool.getChunkCount()); ++chunk) {
+        reading.worldBounds_.push_back(
+            pool.isChunkWorldBoundsCurrent(chunk)
+                ? std::optional(std::bit_cast<WorldBoundsBits>(pool.chunkWorldBounds(chunk)))
+                : std::nullopt
+        );
+    }
+    const auto counters = pool.consumeCullRebuildCounters();
+    reading.counters_ = {
+        counters.cardinalChunks_,
+        counters.cardinalSlots_,
+        counters.worldChunks_,
+        counters.worldSlots_,
+        counters.wholeCacheSlots_,
+        counters.writeNotifications_,
+    };
+    const auto debt = pool.pendingCullDebt();
+    reading.cardinalDebt_ = debt.cardinalChunks_;
+    reading.worldDebt_ = debt.worldChunks_;
+    reading.queueSize_ = pool.worldBoundsRefreshQueueStorageSize();
+    return reading;
+}
+
+// Moves every slot of the chunks [firstChunk, endChunk) that `stride` selects.
+void moveChunks(
+    C_VoxelPool &pool, int pose, std::size_t firstChunk, std::size_t endChunk, std::size_t stride
+) {
+    for (std::size_t chunk = firstChunk; chunk < endChunk; chunk += stride) {
+        const std::size_t begin = chunk * kChunk;
+        const std::size_t end = IRMath::min(begin + kChunk, kBatchSlots);
+        for (std::size_t slot = begin; slot < end; ++slot) {
+            const float along = static_cast<float>((slot * 37 + 11 * pose) % 509);
+            pool.getPositionGlobals()[slot].pos_ = vec3(
+                along * 0.37f - 90.0f,
+                static_cast<float>(chunk) - 0.5f * pose,
+                along * -0.11f
+            );
+        }
+        pool.markCullBoundsDirty(begin, end - begin);
+    }
+}
+
+C_VoxelPool makeBatchPool() {
+    C_VoxelPool pool(ivec3(32, 32, 64));
+    pool.allocateVoxels(kFirstSpanSlots);
+    pool.allocateVoxels(kSecondSpanSlots);
+    for (std::size_t slot = 0; slot < kBatchSlots; ++slot) {
+        seedSlot(pool, slot, vec3(0), slot / kChunk != kEmptyChunk && slot % 5 != 0);
+    }
+    pool.resyncActiveMaskFromColors(0, kBatchSlots);
+    moveChunks(pool, 0, 0, kBatchChunks, 1);
+    return pool;
+}
+
+std::vector<RebuildReading> runRebuildScript() {
+    C_VoxelPool pool = makeBatchPool();
+    const IsoBounds2D viewport{vec2(-60.0f), vec2(60.0f)};
+    std::vector<RebuildReading> readings;
+    int pose = 0;
+
+    const auto rebuild = [&](CardinalIndex ci, bool continuousYaw, float yaw) {
+        const auto &mask =
+            IRSystem::buildChunkVisibilityMask(pool, viewport, ci, continuousYaw, yaw);
+        readings.push_back(readPool(pool));
+        readings.back().mask_.assign(mask.begin(), mask.end());
+        if (!continuousYaw) {
+            for (std::size_t chunk = 0; chunk < kBatchChunks; ++chunk) {
+                expectBoundsMatchOracle(pool, static_cast<int>(chunk), ci);
+            }
+        }
+    };
+    const auto rebuildFullSparseAndDense = [&](CardinalIndex ci, bool continuousYaw, float yaw) {
+        rebuild(ci, continuousYaw, yaw);
+        moveChunks(pool, ++pose, 2, kBatchChunks, 31);
+        rebuild(ci, continuousYaw, yaw);
+        moveChunks(pool, ++pose, 0, kBatchChunks, 1);
+        rebuild(ci, continuousYaw, yaw);
+    };
+    const auto refresh = [&](std::size_t budget) {
+        const std::size_t refreshed = pool.refreshOldestChunkWorldBounds(budget);
+        readings.push_back(readPool(pool));
+        readings.back().refreshed_ = refreshed;
+    };
+
+    for (const CardinalIndex ci :
+         {CardinalIndex::k0, CardinalIndex::k90, CardinalIndex::k180, CardinalIndex::k270}) {
+        rebuildFullSparseAndDense(ci, false, 0.0f);
+    }
+    rebuildFullSparseAndDense(CardinalIndex::k0, true, 0.4f);
+
+    // The budget stops inside the debt, a paid chunk is written again, and the
+    // rest is paid by the other world consumer and then by the refresh itself.
+    moveChunks(pool, ++pose, 0, kBatchChunks, 1);
+    refresh(80);
+    moveChunks(pool, ++pose, 3, 5, 1);
+    refresh(5);
+    rebuild(CardinalIndex::k0, true, 0.9f);
+    moveChunks(pool, ++pose, 0, kBatchChunks, 1);
+    refresh(50);
+    refresh(2 * kBatchChunks);
+    refresh(1);
+    return readings;
+}
+
+void expectSameReadings(
+    const std::vector<RebuildReading> &got, const std::vector<RebuildReading> &want
+) {
+    ASSERT_EQ(got.size(), want.size());
+    for (std::size_t step = 0; step < want.size(); ++step) {
+        SCOPED_TRACE(::testing::Message() << "step " << step);
+        ASSERT_EQ(got[step].bounds_.size(), want[step].bounds_.size());
+        ASSERT_EQ(got[step].worldBounds_.size(), want[step].worldBounds_.size());
+        for (std::size_t chunk = 0; chunk < want[step].bounds_.size(); ++chunk) {
+            EXPECT_EQ(got[step].bounds_[chunk], want[step].bounds_[chunk]) << "chunk " << chunk;
+        }
+        for (std::size_t chunk = 0; chunk < want[step].worldBounds_.size(); ++chunk) {
+            EXPECT_EQ(got[step].worldBounds_[chunk], want[step].worldBounds_[chunk])
+                << "world chunk " << chunk;
+        }
+        EXPECT_EQ(got[step].mask_, want[step].mask_);
+        EXPECT_EQ(got[step].counters_, want[step].counters_);
+        EXPECT_EQ(got[step].cardinalDebt_, want[step].cardinalDebt_);
+        EXPECT_EQ(got[step].worldDebt_, want[step].worldDebt_);
+        EXPECT_EQ(got[step].queueSize_, want[step].queueSize_);
+        EXPECT_EQ(got[step].refreshed_, want[step].refreshed_);
+    }
+}
+
+TEST_F(ChunkBoundsEvictionTest, BatchRebuildScriptCoversPartialBudgetsAndDebt) {
+    ASSERT_EQ(g_jobManager, nullptr);
+    const std::vector<RebuildReading> readings = runRebuildScript();
+    ASSERT_EQ(readings.size(), 21u);
+    EXPECT_EQ(readings[0].counters_[0], kBatchChunks);
+    EXPECT_EQ(readings[0].counters_[1], kBatchSlots) << "the tail chunk stops at the prefix";
+    EXPECT_EQ(readings[1].counters_[0], 5u) << "a sparse write rebuilds its own chunks";
+    EXPECT_EQ(readings[2].counters_[0], kBatchChunks);
+    EXPECT_EQ(readings[2].counters_[4], 0u) << "a dense write is not a whole-cache sweep";
+    EXPECT_EQ(readings[15].refreshed_, 80u);
+    EXPECT_EQ(readings[15].worldDebt_, kBatchChunks - 80);
+    EXPECT_EQ(readings[16].refreshed_, 5u);
+    EXPECT_EQ(readings[16].worldDebt_, kBatchChunks - 80 + 2 - 5);
+    EXPECT_EQ(readings[17].worldDebt_, 0u);
+    EXPECT_EQ(readings[19].refreshed_, kBatchChunks - 50);
+    EXPECT_EQ(readings[20].refreshed_, 0u);
+}
+
+TEST_F(ChunkBoundsEvictionTest, InlineSerialBatchRebuildsMatchNoJobManager) {
+    const std::vector<RebuildReading> want = runRebuildScript();
+    const IRJob::JobManager jobs(0);
+    expectSameReadings(runRebuildScript(), want);
+}
+
+TEST_F(ChunkBoundsEvictionTest, WorkerBatchRebuildsMatchNoJobManager) {
+    const std::vector<RebuildReading> want = runRebuildScript();
+    const IRJob::JobManager jobs(2);
+    expectSameReadings(runRebuildScript(), want);
+}
+
+TEST_F(ChunkBoundsEvictionTest, BatchRebuildOnAWorkerRunsInPlace) {
+    const std::vector<RebuildReading> want = runRebuildScript();
+    const IRJob::JobManager jobs(2);
+    std::vector<RebuildReading> got;
+    bool onMainThread = true;
+    IRJob::pinTo(1, [&] {
+        onMainThread = IRJob::isMainThread();
+        got = runRebuildScript();
+    });
+    EXPECT_FALSE(onMainThread);
+    expectSameReadings(got, want);
+}
+
+TEST_F(ChunkBoundsEvictionTest, BatchRebuildInsideAMainThreadDispatchBodyRunsInPlace) {
+    const std::vector<RebuildReading> want = runRebuildScript();
+    const IRJob::JobManager jobs(2);
+    std::vector<RebuildReading> got;
+    bool onMainThread = false;
+    bool insideDispatch = false;
+    // One item is under the fan-out threshold, so the body runs on this thread.
+    IRJob::parallelForAutoGrain(1, [&](int, int) {
+        onMainThread = IRJob::isMainThread();
+        insideDispatch = IRJob::detail::isInsideDispatch();
+        got = runRebuildScript();
+    });
+    EXPECT_TRUE(onMainThread);
+    EXPECT_TRUE(insideDispatch);
+    expectSameReadings(got, want);
 }
 
 } // namespace

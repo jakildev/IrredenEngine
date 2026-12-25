@@ -1,7 +1,9 @@
 #ifndef COMPONENT_VOXEL_POOL_H
 #define COMPONENT_VOXEL_POOL_H
 
+#include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
+#include <irreden/job/dispatch_order.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/voxel_pool_allocation.hpp>
 
@@ -509,20 +511,29 @@ struct C_VoxelPool {
 
     std::size_t refreshOldestChunkWorldBounds(std::size_t budget) {
         prepareChunkWorldBounds();
-        const int chunkCount = getChunkCount();
-        std::size_t rebuilt = 0;
-        while (m_pendingWorldChunkRead_ < m_pendingWorldChunks.size() && rebuilt < budget) {
+        const std::size_t chunkCount = static_cast<std::size_t>(getChunkCount());
+        // The selected chunks overwrite the entries this call consumes, so the
+        // batch needs no list of its own.
+        const std::size_t batchStart = m_pendingWorldChunkRead_;
+        std::size_t selected = 0;
+        while (m_pendingWorldChunkRead_ < m_pendingWorldChunks.size() && selected < budget) {
             const std::size_t chunk = m_pendingWorldChunks[m_pendingWorldChunkRead_++];
             if (chunk >= m_chunkCullPending.size() ||
                 (m_chunkCullPending[chunk] & kCullPendingWorld) == 0) {
                 continue;
             }
             m_chunkCullPending[chunk] &= static_cast<std::uint8_t>(~kCullPendingWorld);
-            if (static_cast<int>(chunk) < chunkCount) {
-                rebuildChunkWorldBounds(static_cast<int>(chunk));
-                ++rebuilt;
+            if (chunk < chunkCount) {
+                m_pendingWorldChunks[batchStart + selected] = chunk;
+                ++selected;
             }
         }
+        const ChunkBatchWork work = rebuildListedChunks(
+            std::span<const std::size_t>(m_pendingWorldChunks).subspan(batchStart, selected),
+            [this](int chunk) { storeChunkWorldBounds(chunk); }
+        );
+        m_cullRebuildCounters.worldChunks_ += work.chunks_;
+        m_cullRebuildCounters.worldSlots_ += work.slots_;
         if (m_pendingWorldChunkRead_ == m_pendingWorldChunks.size()) {
             m_pendingWorldChunks.clear();
             m_pendingWorldChunkRead_ = 0;
@@ -533,7 +544,7 @@ struct C_VoxelPool {
             );
             m_pendingWorldChunkRead_ = 0;
         }
-        return rebuilt;
+        return selected;
     }
 
     std::size_t worldBoundsRefreshQueueStorageSize() const {
@@ -667,25 +678,21 @@ struct C_VoxelPool {
             return;
         }
         m_chunkBounds.resize(static_cast<std::size_t>(chunkCount));
+        const auto rebuildChunk = [this, cardinalIndex](int chunk) {
+            m_chunkBounds[static_cast<std::size_t>(chunk)] =
+                reduceCardinalChunkBounds(chunk, cardinalIndex);
+        };
+        const ChunkBatchWork work =
+            fullRebuild ? rebuildEveryChunk(rebuildChunk)
+                        : rebuildListedChunks(m_pendingCardinalChunks, rebuildChunk);
+        m_cullRebuildCounters.cardinalChunks_ += work.chunks_;
+        m_cullRebuildCounters.cardinalSlots_ += work.slots_;
         if (fullRebuild) {
-            const std::size_t slotsBefore = m_cullRebuildCounters.cardinalSlots_;
-            for (int c = 0; c < chunkCount; ++c) {
-                rebuildCardinalChunkBounds(c, cardinalIndex);
-            }
-            m_cullRebuildCounters.wholeCacheSlots_ +=
-                m_cullRebuildCounters.cardinalSlots_ - slotsBefore;
-            dropPendingChunks(m_pendingCardinalChunks, kCullPendingCardinal);
-        } else {
-            // Consume ONLY the cardinal bit: the world-AABB consumer runs on
-            // different frames and must still see this chunk as pending.
-            for (const std::size_t c : m_pendingCardinalChunks) {
-                m_chunkCullPending[c] &= static_cast<std::uint8_t>(~kCullPendingCardinal);
-                if (static_cast<int>(c) < chunkCount) {
-                    rebuildCardinalChunkBounds(static_cast<int>(c), cardinalIndex);
-                }
-            }
-            m_pendingCardinalChunks.clear();
+            m_cullRebuildCounters.wholeCacheSlots_ += work.slots_;
         }
+        // Consume ONLY the cardinal bit: the world-AABB consumer runs on
+        // different frames and must still see these chunks as pending.
+        dropPendingChunks(m_pendingCardinalChunks, kCullPendingCardinal);
         m_lastBoundsCardinalIndex = cardinalIndex;
         m_chunkBoundsDirty = false;
     }
@@ -1305,7 +1312,6 @@ struct C_VoxelPool {
     }
 
     // Clear one consumer's bit across its whole pending list, then empty it.
-    // Used after a whole-cache rebuild has covered every chunk.
     void dropPendingChunks(std::vector<std::size_t> &pending, std::uint8_t bit) {
         for (const std::size_t c : pending) {
             m_chunkCullPending[c] &= static_cast<std::uint8_t>(~bit);
@@ -1349,12 +1355,10 @@ struct C_VoxelPool {
         return {begin, IRMath::max(begin, end)};
     }
 
-    // Reduce into a local bound and store once to avoid per-voxel writes
-    // to the cache entry.
-    void rebuildCardinalChunkBounds(int chunk, CardinalIndex cardinalIndex) {
+    // The cardinal bound of @p chunk, from the position and color arrays alone:
+    // job workers call it, so it touches no counter, queue or pending bit.
+    ChunkBounds reduceCardinalChunkBounds(int chunk, CardinalIndex cardinalIndex) const {
         const auto [begin, end] = chunkSlotRange(chunk);
-        ++m_cullRebuildCounters.cardinalChunks_;
-        m_cullRebuildCounters.cardinalSlots_ += static_cast<std::size_t>(end - begin);
         ChunkBounds bounds;
         for (int i = begin; i < end; ++i) {
             if (m_voxelColors[i].color_.alpha_ == 0)
@@ -1376,21 +1380,85 @@ struct C_VoxelPool {
                 static_cast<float>(IRMath::pos3DtoDistance(rasterCell))
             );
         }
-        m_chunkBounds[static_cast<std::size_t>(chunk)] = bounds;
+        return bounds;
     }
 
-    // Reduce into a local world bound before storing the cache entry.
-    void rebuildChunkWorldBounds(int chunk) {
+    // The world bound of @p chunk, under the same worker contract as
+    // `reduceCardinalChunkBounds`.
+    ChunkWorldBounds reduceChunkWorldBounds(int chunk) const {
         const auto [begin, end] = chunkSlotRange(chunk);
-        ++m_cullRebuildCounters.worldChunks_;
-        m_cullRebuildCounters.worldSlots_ += static_cast<std::size_t>(end - begin);
         ChunkWorldBounds bounds;
         for (int i = begin; i < end; ++i) {
             if (m_voxelColors[i].color_.alpha_ == 0)
                 continue;
             bounds.expand(m_voxelPositionsGlobal[i].pos_);
         }
-        m_chunkWorldBounds[static_cast<std::size_t>(chunk)] = bounds;
+        return bounds;
+    }
+
+    // What one batch re-derived, summed on the calling thread.
+    struct ChunkBatchWork {
+        std::size_t chunks_ = 0;
+        std::size_t slots_ = 0;
+    };
+
+    // Counted in chunks of up to `kVoxelChunkSize` slots, each far heavier than
+    // the rows the `ParallelTuning` defaults assume.
+    static constexpr IRJob::ParallelTuning kChunkBatchTuning{
+        .minItemsToParallelize_ = 64,
+        .minChunk_ = 16,
+    };
+
+    // Run `rebuildItem(i)` for each i in [0, itemCount), on the job workers
+    // when the batch is large enough. Items must write distinct cache entries.
+    // A rebuild reached from a worker or from inside a dispatch body runs in
+    // place, since a dispatch cannot nest.
+    template <typename RebuildItem>
+    static void dispatchChunkBatch(int itemCount, const RebuildItem &rebuildItem) {
+        const auto rebuildRange = [&rebuildItem](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                rebuildItem(i);
+            }
+        };
+        if (!IRJob::isMainThread() || IRJob::detail::isInsideDispatch()) {
+            rebuildRange(0, itemCount);
+            return;
+        }
+        IRJob::parallelForAutoGrain(itemCount, rebuildRange, kChunkBatchTuning);
+    }
+
+    template <typename RebuildChunk>
+    ChunkBatchWork rebuildEveryChunk(const RebuildChunk &rebuildChunk) const {
+        const int chunkCount = getChunkCount();
+        dispatchChunkBatch(chunkCount, rebuildChunk);
+        return {static_cast<std::size_t>(chunkCount), static_cast<std::size_t>(m_voxelPoolIndex)};
+    }
+
+    // @p chunks holds no duplicates; entries past the allocated prefix are skipped.
+    template <typename RebuildChunk>
+    ChunkBatchWork rebuildListedChunks(
+        std::span<const std::size_t> chunks, const RebuildChunk &rebuildChunk
+    ) const {
+        const std::size_t chunkCount = static_cast<std::size_t>(getChunkCount());
+        dispatchChunkBatch(static_cast<int>(chunks.size()), [&](int i) {
+            const std::size_t chunk = chunks[static_cast<std::size_t>(i)];
+            if (chunk < chunkCount) {
+                rebuildChunk(static_cast<int>(chunk));
+            }
+        });
+        ChunkBatchWork work;
+        for (const std::size_t chunk : chunks) {
+            if (chunk < chunkCount) {
+                const auto [begin, end] = chunkSlotRange(static_cast<int>(chunk));
+                ++work.chunks_;
+                work.slots_ += static_cast<std::size_t>(end - begin);
+            }
+        }
+        return work;
+    }
+
+    void storeChunkWorldBounds(int chunk) {
+        m_chunkWorldBounds[static_cast<std::size_t>(chunk)] = reduceChunkWorldBounds(chunk);
     }
 
     // World bounds are camera-independent and reusable across yaw frames.
@@ -1403,28 +1471,23 @@ struct C_VoxelPool {
             return;
         }
         m_chunkWorldBounds.resize(static_cast<std::size_t>(chunkCount));
+        const auto rebuildChunk = [this](int chunk) { storeChunkWorldBounds(chunk); };
+        const ChunkBatchWork work = fullRebuild
+                                        ? rebuildEveryChunk(rebuildChunk)
+                                        : rebuildListedChunks(
+                                              std::span<const std::size_t>(m_pendingWorldChunks)
+                                                  .subspan(m_pendingWorldChunkRead_),
+                                              rebuildChunk
+                                          );
+        m_cullRebuildCounters.worldChunks_ += work.chunks_;
+        m_cullRebuildCounters.worldSlots_ += work.slots_;
         if (fullRebuild) {
-            const std::size_t slotsBefore = m_cullRebuildCounters.worldSlots_;
-            for (int c = 0; c < chunkCount; ++c) {
-                rebuildChunkWorldBounds(c);
-            }
-            m_cullRebuildCounters.wholeCacheSlots_ +=
-                m_cullRebuildCounters.worldSlots_ - slotsBefore;
-            dropPendingChunks(m_pendingWorldChunks, kCullPendingWorld);
-            m_pendingWorldChunkRead_ = 0;
-        } else {
-            // Consume ONLY the world bit — the cardinal consumer may not have
-            // run yet and must still see these chunks as pending.
-            for (std::size_t i = m_pendingWorldChunkRead_; i < m_pendingWorldChunks.size(); ++i) {
-                const std::size_t c = m_pendingWorldChunks[i];
-                m_chunkCullPending[c] &= static_cast<std::uint8_t>(~kCullPendingWorld);
-                if (static_cast<int>(c) < chunkCount) {
-                    rebuildChunkWorldBounds(static_cast<int>(c));
-                }
-            }
-            m_pendingWorldChunks.clear();
-            m_pendingWorldChunkRead_ = 0;
+            m_cullRebuildCounters.wholeCacheSlots_ += work.slots_;
         }
+        // Consume ONLY the world bit — the cardinal consumer may not have
+        // run yet and must still see these chunks as pending.
+        dropPendingChunks(m_pendingWorldChunks, kCullPendingWorld);
+        m_pendingWorldChunkRead_ = 0;
         m_chunkWorldBoundsDirty = false;
     }
 
