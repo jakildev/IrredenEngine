@@ -307,6 +307,28 @@ class Transport(unittest.TestCase):
                 self.assertIn(f"pattern={json.dumps(pattern)}, decision=\"allow\"", text)
             self.assertNotIn('pattern=["python3"]', text)
 
+    def test_the_quiet_guard_flag_keeps_a_capture_tools_decision(self):
+        def decisions(text, command):
+            rules = re.findall(r'pattern=(\[.*?\]), decision="(\w+)"', text)
+            return {decision for pattern, decision in rules
+                    if command[:len(json.loads(pattern))] == json.loads(pattern)}
+
+        repo = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            text = policy.rules(root, "worker")
+            for script in ("scripts/perf/repeat_profile.py", "scripts/perf/stage_capture.py"):
+                tool_help = subprocess.run(
+                    [sys.executable, str(repo / script), "--help"],
+                    check=True, capture_output=True, text=True, timeout=30).stdout
+                self.assertIn("--quiet-guard", tool_help)
+                for form in (script, str(root / script)):
+                    with self.subTest(form=form):
+                        plain = decisions(text, ["python3", form])
+                        self.assertEqual(plain, {"allow"})
+                        self.assertEqual(
+                            decisions(text, ["python3", form, "--quiet-guard"]), plain)
+
     @unittest.skipUnless(shutil.which("codex"), "codex CLI absent; text-level case above")
     def test_package_smoke_gets_the_display_validator_decision(self):
         with tempfile.TemporaryDirectory() as temp:

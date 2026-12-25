@@ -6,8 +6,9 @@ Optional macOS CPU sampling retains call stacks; sampled timings include its ove
 The fleet runner owns benchmark resource coordination. No build is performed.
 Use --release for the worktree's build-release tree, --build-dir for an explicit
 tree, or IRREDEN_BUILD_DIR for an inherited explicit tree. --render-env sets
-approved experiment variables without a shell environment prefix. The manifest
-records the tree, build type and variables.
+approved experiment variables without a shell environment prefix, and --quiet-guard
+runs inside a benchmark quiet window. The manifest records the tree, build type,
+variables and each run's guard verdict.
 """
 
 import argparse
@@ -33,6 +34,7 @@ from compare_perf_runs import (  # noqa: E402
     parse_report,
 )
 from portable_paths import neutralize_value  # noqa: E402
+from quiet_guard import GUARD_ENV, add_quiet_guard_argument  # noqa: E402
 from verify_common import platform_launch_argv  # noqa: E402
 
 TARGETS = {
@@ -994,6 +996,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME=VALUE",
         help="Set and record an approved render experiment variable for the demo",
     )
+    add_quiet_guard_argument(parser)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=120)
@@ -1061,6 +1064,8 @@ def main() -> int:
         name, _separator, value = assignment.partition("=")
         render_environment[name] = value
         os.environ[name] = value
+    if args.quiet_guard:
+        os.environ[GUARD_ENV] = "on"
     demo_args = args.validated_demo_args
     canvas_frames = args.canvas_frames
     shape_args = args.shape_args
@@ -1101,6 +1106,7 @@ def main() -> int:
         "command": command,
         "render_environment": render_environment,
         "allow_unsupported_gpu_frame": args.allow_unsupported_gpu_frame,
+        "quiet_guard": args.quiet_guard,
         "runs": [],
     }
     sdf_scene = shape_args is not None and shape_args["--sdf-voxel-scene"] != "off"
@@ -1140,6 +1146,11 @@ def main() -> int:
             "fresh_report": fresh,
             "clean": clean,
             "quiet": quiet_matches[-1] if quiet_matches else "unknown",
+            "quiet_guard_failure": (
+                "the quiet guard was asked for and the run was unguarded"
+                if args.quiet_guard and quiet_matches and quiet_matches[-1] == "unguarded"
+                else None
+            ),
             "engine_logged": engine_logged(log_text),
         }
         if shape_args is not None:
@@ -1176,6 +1187,7 @@ def main() -> int:
             not clean
             or not fresh
             or not gpu_accepted
+            or run["quiet_guard_failure"] is not None
             or run.get("measurement_failure") is not None
             or (shape_args is not None and (
                 run["quiet"] != "guarded" or not run["configuration_unchanged"]
@@ -1188,6 +1200,7 @@ def main() -> int:
             or (sampling is not None and not sampling["complete"])
         ):
             reasons = [
+                run["quiet_guard_failure"],
                 run.get("yaw_pose_mismatch"),
                 run.get("pivot_mismatch"),
                 run.get("overflow_failure"),
