@@ -1010,6 +1010,9 @@ def run(path, created, **over):
 
 
 linted = [run(lint, ago(90))]
+built = run(long_build, ago(85), id=2)
+# A native stack member's run: started, and its one job skipped.
+skipped = run(long_build, ago(80), id=3, conclusion="skipped")
 retarget = [{"event": "base_ref_changed", "created_at": ago(60)}]
 rows = {  # number: (base, extra labels, changed files, runs on the head, events)
     6201: ("master", [], ["engine/a.cpp"], linted, retarget),
@@ -1022,9 +1025,14 @@ rows = {  # number: (base, extra labels, changed files, runs on the head, events
     6206: ("master", [], ["docs/a.md"], linted, retarget),
     6207: ("master", [], ["engine/a.cpp"], linted + [run(long_build, ago(80), id=2)], retarget),
     6208: ("master", [], ["engine/a.cpp"], linted, retarget),
+    6209: ("master", [], ["engine/a.cpp"], linted + [skipped], retarget),
+    6210: ("master", [], ["engine/a.cpp"], linted + [built, skipped], retarget),
     6211: ("claude/1-parent", [], ["engine/a.cpp"], linted, []),
     6212: ("claude/1-parent", [], ["docs/a.md"], linted, []),
     6213: ("claude/1-parent", [], ["engine/a.cpp"], linted, []),
+    6214: ("claude/1-parent", [], ["engine/a.cpp"], linted + [built], []),
+    6215: ("claude/1-parent", [], ["engine/a.cpp"], linted + [skipped], []),
+    6216: ("claude/1-parent", [], ["engine/a.cpp"], linted + [built, skipped], []),
     6221: ("master", [], ["engine/a.cpp"], linted, retarget),
 }
 heads = {number: f"{number}" * 10 for number in rows}
@@ -1032,7 +1040,9 @@ spec = {
     "workflows": {
         "lint.yml": "on:\n  pull_request:\n",
         "long.yml": ("name: Long Build\non:\n  pull_request:\n    branches: [master]\n"
-                     "    paths:\n      - 'engine/**'\n")},
+                     "    paths:\n      - 'engine/**'\njobs:\n  build:\n"
+                     "    if: github.event_name != 'pull_request' || "
+                     "github.event.pull_request.base.ref == 'master'\n")},
     "runs": {**{heads[number]: row[3] for number, row in rows.items()}, "6222" * 10: linted},
     "files": {str(number): row[2] for number, row in rows.items()},
     "changed_files": {"6208": 2, "6213": 2},
@@ -1083,16 +1093,24 @@ assert_eq "$(owed_holds 6204)" \
 assert_eq "$(owed_holds 6205)" "$(owed_line 620562056 "$by_hand")" \
     "a reopen that started nothing becomes a person's"
 assert_eq "$(owed_holds 6221)" "$(owed_line 622162216 "$by_hand")" "an open child is a person's"
-for number in 6201 6202 6203 6204 6205 6208 6211 6213 6221; do
+assert_eq "$(owed_holds 6209)" "$(owed_line 620962096 "tier-0 will close and reopen the PR")" \
+    "a head whose newest run was skipped is held as one with no run"
+assert_eq "$(owed_holds 6210)" "$(owed_line 621062106 "tier-0 will close and reopen the PR")" \
+    "an older passing run under a skipped one is no build"
+for number in 6201 6202 6203 6204 6205 6208 6209 6210 6211 6213 6215 6216 6221; do
     assert_contains "$(section_of "$number")" "Merge queue: held" "PR $number is listed as held"
 done
-for number in 6206 6207 6212; do
+for number in 6206 6207 6212 6214; do
     assert_contains "$(section_of "$number")" "Merge queue: ready" "PR $number is listed as ready"
     assert_eq "$(owed_holds "$number")" "" "PR $number has no hold"
 done
 assert_eq "$(owed_holds 6211)" \
     "hold: long workflows (Long Build) run when this PR is replayed onto master — nothing to trigger, and a merge from the stack would land it unbuilt" \
     "a stacked PR waits for its replay and asks nobody to trigger a run"
+for number in 6215 6216; do
+    assert_eq "$(owed_holds "$number")" "$(owed_holds 6211)" \
+        "PR $number: a stacked head whose newest run was skipped waits for its replay"
+done
 for number in 6208 6213; do
     assert_eq "$(owed_holds "$number")" \
         "hold: owed workflows unreadable (changed-file count 2 != listed 1)" \

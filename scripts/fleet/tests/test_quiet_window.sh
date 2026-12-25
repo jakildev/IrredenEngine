@@ -402,14 +402,16 @@ HOLDER_PID=""
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease delayed-drain create "$HOLDER_PID"
-RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$$" --owner delayed --linger 0 --maximum .1 --drain .1 \
+# The request is stamped a minute in the past, so its queue time exceeds both
+# bounds while the bounds stay far above the process starts of a loaded host.
+RECORD=$(IR_QUIET_NOW=$(( $(date +%s) - 60 )) \
+    python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
+    --pid "$$" --owner delayed --linger 0 --maximum 30 --drain 30 \
     --settle-cpu .25 --settle-sample .05)
 PARKERS=$(parker_dir delayed-drain)
 mkdir -p "$PARKERS"
 printf '{"pid":%s,"state":"parked","quiet_since":0,"covered_through":9999999999}\n' \
     "$HOLDER_PID" > "$PARKERS/$HOLDER_PID.json"
-sleep .2
 OUT=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD" 2>&1)
 RC=$?
 assert_eq "$RC" "0" "lock-queue time does not consume the drain deadline"

@@ -941,8 +941,14 @@ STALE = {"context": "all-checks", "state": "pending", "updated_at": "2026-10-20T
 BASELINE_ROW = {"context": "baseline-edits", "state": "success", "description": "current"}
 ALWAYS_YML = "name: {}\non:\n  pull_request:\n"
 FILTERED_YML = "name: Filtered\non:\n  pull_request:\n    paths:\n      - 'engine/**'\n"
-DEFERRED_YML = ("name: {}\non:\n  pull_request:\n    branches: [master]\n    paths:\n"
-                "      - '{}/**'\n")
+DEFERRED_JOBS = ("jobs:\n  build:\n    if: github.event_name != 'pull_request' || "
+                 "github.event.pull_request.base.ref == 'master'\n")
+
+
+def deferred_yml(name, directory, trigger="", jobs=DEFERRED_JOBS):
+    """A workflow that builds only for a pull request aimed at master."""
+    return (f"name: {name}\non:\n  pull_request:\n    branches: [master]\n    paths:\n"
+            f"      - '{directory}/**'\n{trigger}{jobs}")
 
 
 def workflow_file(name, text, truncated=False):
@@ -1218,8 +1224,8 @@ class OwedWorkflows(AutomergeCase):
 
     LONG = "Long Build (.github/workflows/long-build.yml)"
     FILES = [workflow_file("fixture-lint.yml", ALWAYS_YML.format("Fixture Lint")),
-             workflow_file("long-build.yml", DEFERRED_YML.format("Long Build", "engine")),
-             workflow_file("long-perf.yml", DEFERRED_YML.format("Long Perf", "engine/perf"))]
+             workflow_file("long-build.yml", deferred_yml("Long Build", "engine")),
+             workflow_file("long-perf.yml", deferred_yml("Long Perf", "engine/perf"))]
     LINT = workflow_run(10, "fixture-lint")
     BUILD = workflow_run(11, "long-build", suite=2)
     CHECKS = [check_run(1, "closes-lint"), check_run(2, "linux-build", suite=2)]
@@ -1280,7 +1286,8 @@ class OwedWorkflows(AutomergeCase):
                 ([build(None, "in_progress")], "in_progress/?"),
                 ([build("failure")], "completed/failure"),
                 ([self.BUILD, build("cancelled")], "completed/cancelled"),
-                ([build("skipped")], "completed/skipped"),
+                ([build("skipped")], "newest pull_request run was skipped"),
+                ([self.BUILD, build("skipped")], "newest pull_request run was skipped"),
                 ([build("neutral")], "completed/neutral"),
                 ([build(event="workflow_dispatch")], "no pull_request run")):
             with self.subTest(reading=reading):
@@ -1322,8 +1329,9 @@ class OwedWorkflows(AutomergeCase):
         self.merged()
 
     def test_an_owed_set_that_cannot_be_computed_refuses(self):
-        text = DEFERRED_YML.format("Long Build", "engine")
-        for bad in (text + "    types: [opened]\n", text + "      - 'a?b'\n"):
+        for bad in (deferred_yml("Long Build", "engine", "    types: [opened]\n"),
+                    deferred_yml("Long Build", "engine", "      - 'a?b'\n"),
+                    deferred_yml("Long Build", "engine", jobs="jobs:\n  build:\n    runs-on: x\n")):
             with self.subTest(text=bad):
                 self.head([self.LINT, self.BUILD],
                           workflow_files=[self.FILES[0], workflow_file("long-build.yml", bad)])

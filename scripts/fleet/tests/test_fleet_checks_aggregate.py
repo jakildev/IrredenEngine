@@ -407,8 +407,10 @@ class Posting(MainCase):
         self.assertEqual(api.requested, [])
 
 
-DEFERRED_YML = ("name: Long Build\non:\n  pull_request:\n    branches: [master]\n"
-                "    paths:\n      - 'engine/**'\n")
+DEFERRED_TRIGGER = ("name: Long Build\non:\n  pull_request:\n    branches: [master]\n"
+                    "    paths:\n      - 'engine/**'\n")
+DEFERRED_JOBS = f"jobs:\n  build:\n    if: {agg.owed_workflows.JOB_CONDITION}\n"
+DEFERRED_YML = DEFERRED_TRIGGER + DEFERRED_JOBS
 PULLS_PATH = f"repos/{REPO}/commits/{SHA}/pulls"
 
 
@@ -451,8 +453,30 @@ class OwedWorkflows(MainCase):
                 api = self.api(self.ON_MASTER, runs=[wrun(10, "Always"), {**run, "event": event}])
                 self.assertEqual(self.verdict_of(api)[0], expected)
 
+    @staticmethod
+    def long_runs(*conclusions):
+        """Pull request runs of Long Build, oldest first, beside the lint's."""
+        return [wrun(10, "Always")] + [
+            {**wrun(11 + i, "Long", conclusion, path=".github/workflows/long.yml"),
+             "event": "pull_request"} for i, conclusion in enumerate(conclusions)]
+
+    def test_a_skipped_newest_run_is_no_build_of_the_workflow(self):
+        for conclusions, expected in ((("skipped",), "pending"),
+                                      (("success", "skipped"), "pending"),
+                                      (("failure", "skipped"), "pending"),
+                                      (("skipped", "success"), "success")):
+            with self.subTest(conclusions=conclusions):
+                api = self.api(self.ON_MASTER, runs=self.long_runs(*conclusions))
+                state, description = self.verdict_of(api)
+                self.assertEqual(state, expected)
+                if expected == "pending":
+                    self.assertEqual(description, "not reported: Long Build")
+                    self.assertIn(page(PULLS_PATH, 1), api.requested)
+
     def test_a_stacked_head_owes_nothing(self):
         self.assertEqual(self.verdict_of(self.api(self.STACKED))[0], "success")
+        api = self.api(self.STACKED, runs=self.long_runs("skipped"))
+        self.assertEqual(self.verdict_of(api)[0], "success")
 
     def test_a_shared_head_is_judged_as_the_one_aimed_at_master(self):
         for pulls in ((self.STACKED, self.ON_MASTER), (self.ON_MASTER, self.STACKED)):
@@ -478,8 +502,11 @@ class OwedWorkflows(MainCase):
                 state, description = self.verdict_of(api)
                 self.assertEqual((state, description[:len(broken)]), ("pending", broken))
                 self.assertLessEqual(len(description), agg.DESCRIPTION_LIMIT)
-        (self.workflows / "long.yml").write_text(DEFERRED_YML + "    types: [opened]\n")
-        self.assertEqual(self.verdict_of(self.api(self.ON_MASTER))[0], "pending")
+        for text in (DEFERRED_TRIGGER + "    types: [opened]\n" + DEFERRED_JOBS,
+                     DEFERRED_TRIGGER + "jobs:\n  build:\n    runs-on: ubuntu-latest\n"):
+            (self.workflows / "long.yml").write_text(text)
+            state, description = self.verdict_of(self.api(self.ON_MASTER))
+            self.assertEqual((state, description[:len(broken)]), ("pending", broken))
 
     def test_a_head_that_would_not_pass_is_not_asked(self):
         """Every completed workflow recomputes the status, and the token's
