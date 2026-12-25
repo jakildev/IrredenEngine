@@ -30,7 +30,8 @@ REPORT = (
     "envelope {envelope:.3f} 1.000 9.000 10\n"
     "{stages}"
     "--- Voxel cull stats ---\n"
-    "Visible {visible:.1f} 9 12\nTotal 1000000.0 1000000 12\nAxisEntries 0.0 0 12\n"
+    "Visible {visible:.1f} {visible_peak} {samples}\nTotal 1000000.0 1000000 {samples}\n"
+    "AxisEntries {axis:.1f} {axis_peak} {samples}\n"
     "--- Static residents ---\n"
     "Population: static={static} settling=0 settled={static}\n"
     "Position upload: bytes=1280000 max_frame_bytes=160000 "
@@ -70,6 +71,10 @@ def write_round(
     power="AC Power",
     envelope=5.0,
     visible=7.0,
+    visible_peak=9,
+    axis=0.0,
+    axis_peak=0,
+    samples=12,
     entities=1000177,
     stages=None,
     logged=None,
@@ -117,6 +122,10 @@ def write_round(
             p99=avg + 4,
             envelope=envelope,
             visible=visible,
+            visible_peak=visible_peak,
+            axis=axis,
+            axis_peak=axis_peak,
+            samples=samples,
             entities=entities,
             stages=STAGES if stages else "",
             witness=witness if witnessed else "",
@@ -527,6 +536,51 @@ class FingerprintTest(unittest.TestCase):
             write_round(output, "release-profiling-on-yaw45", 2, 30.0, binary="r", visible=8.0)
             with self.assertRaisesRegex(ValueError, "yaw45: builds disagree"):
                 verify_artifacts(output, ["debug", "release"])
+
+    def verify_rounds(self, pose, first, second):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            for index, counts in ((1, first), (2, second)):
+                write_round(output, f"release-profiling-on-yaw{pose}", index, 30.0, **counts)
+            verify_artifacts(output, ["release"])
+
+    # Two rounds of one Release sweep, the second short of one cull readback.
+    FULL_SWEEP = {
+        "visible": 798068.7,
+        "visible_peak": 811173,
+        "axis": 2390479.4,
+        "axis_peak": 2433519,
+        "samples": 300,
+    }
+    SHORT_SWEEP = {**FULL_SWEEP, "visible": 798057.6, "axis": 2390433.5, "samples": 299}
+
+    def test_a_sweep_short_of_one_sample_may_move_its_mean_by_that_sample(self):
+        self.verify_rounds("sweep", self.FULL_SWEEP, self.SHORT_SWEEP)
+        self.verify_rounds("sweep", self.SHORT_SWEEP, self.FULL_SWEEP)
+
+    def test_a_sweep_mean_that_moved_further_than_its_missing_samples_is_refused(self):
+        # One sample of 300 weighs at most 811173 / 300 = 2703.91 visible
+        # voxels and 2433519 / 300 = 8111.73 axis entries.
+        for count, weight in (("visible", 2703.91), ("axis", 8111.73)):
+            full = self.FULL_SWEEP
+            inside = {**self.SHORT_SWEEP, count: full[count] - weight + 1}
+            outside = {**self.SHORT_SWEEP, count: full[count] - weight - 1}
+            with self.subTest(count=count):
+                self.verify_rounds("sweep", full, inside)
+                with self.assertRaisesRegex(ValueError, "yawsweep: builds disagree"):
+                    self.verify_rounds("sweep", full, outside)
+
+    def test_sweeps_with_equal_sample_counts_must_agree_exactly(self):
+        moved = {**self.FULL_SWEEP, "visible": 798068.6}
+        with self.assertRaisesRegex(ValueError, "yawsweep: builds disagree"):
+            self.verify_rounds("sweep", self.FULL_SWEEP, moved)
+
+    def test_a_fixed_pose_must_agree_exactly_whatever_its_sample_count(self):
+        for pose in ("0", "45"):
+            with self.subTest(pose=pose):
+                self.verify_rounds(pose, self.FULL_SWEEP, {**self.FULL_SWEEP, "samples": 299})
+                with self.assertRaisesRegex(ValueError, f"yaw{pose}: builds disagree"):
+                    self.verify_rounds(pose, self.FULL_SWEEP, self.SHORT_SWEEP)
 
     def test_a_case_that_is_not_the_scene_its_name_says_is_refused(self):
         faults = {

@@ -241,9 +241,10 @@ nothing.
   build and on every arm, stage profiling off included. The cross-build check
   stays for a different reason: with the wave frozen the culled counts
   fingerprint the scene at a pose, so two trees that disagree were not built
-  from one source. `engine_logged` stays in the manifest for the same kind of
-  reason: a Release tree that logs, or a Debug tree that does not, is not the
-  build its cache says.
+  from one source. A sweep culls a different pose each frame, so a report that
+  lacks a cull readback may differ by at most that sample's weight.
+  `engine_logged` stays in the manifest for the same kind of reason: a Release
+  tree that logs, or a Debug tree that does not, is not the build its cache says.
 - **Stage profiling off is not instrumentation off.** The off preset disables
   the CPU scope profiler and the GPU stage timers. `--auto-profile` still turns
   on per-system wall timers and the full-frame GPU timestamps, which is what
