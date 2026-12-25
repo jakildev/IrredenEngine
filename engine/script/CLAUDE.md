@@ -114,7 +114,7 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 [`lua_creation_host.hpp`](include/irreden/script/lua_creation_host.hpp). Setup may
 use `IRNav` and `IRSpatial.setQueryable`; a CODEGEN body may call
 `IRNav.flowX`/`flowY`/`distance`, `IRSpatial.gather`, and `hitX`/`hitY`/`hitZ`.
-Contracts: [`lua_nav_bindings.hpp`](include/irreden/script/lua_nav_bindings.hpp)
+The full contracts are [`lua_nav_bindings.hpp`](include/irreden/script/lua_nav_bindings.hpp)
 and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp).
 
 ## Lua-defined systems (`IRSystem.registerSystem`)
