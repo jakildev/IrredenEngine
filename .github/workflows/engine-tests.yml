@@ -60,7 +60,7 @@ jobs:
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 5G
+      CCACHE_MAXSIZE: 300M
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -120,7 +120,7 @@ jobs:
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 5G
+      CCACHE_MAXSIZE: 2.1G
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -144,9 +144,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          key: ccache-linux-build-cold2-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
           restore-keys: |
-            ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+            ccache-linux-build-cold2-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
 
       - name: Initialize compiler cache
         run: |
@@ -171,7 +171,7 @@ jobs:
           total_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
           min_available_kb=$total_kb
           set +e
-          /usr/bin/time -v cmake --build --preset linux-tests --parallel 4 &
+          /usr/bin/time -v cmake --build --preset linux-tests --parallel 2 &
           build_pid=$!
           while kill -0 "$build_pid" 2>/dev/null; do
             available_kb=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
@@ -266,4 +266,4 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          key: ccache-linux-build-cold2-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
