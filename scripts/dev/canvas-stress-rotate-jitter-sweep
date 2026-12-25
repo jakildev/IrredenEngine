@@ -67,10 +67,10 @@ STEPS="${4:-36}"
 WARMUP="${WARMUP:-60}"
 # Floor on clean master is jitter_score ~= 1.2 (central-half ROI, 15 deg / 36-step
 # camera-yaw sweep, --no-spin), with run-to-run variation in the hundredths. The
-# gate at 4.0 mirrors the sibling shape-rotate-jitter-sweep: same metric,
-# same ~1.2 clean floor, leaving a >3x margin so speckle variation passes while a
-# real crawl regression (the sibling's failing shapes hit 6-11) fails. See the
-# harness doc's canvas_stress baseline for the measured numbers.
+# gate at 4.0 leaves a >3x margin, so speckle variation passes while a real crawl
+# regression fails: the sibling shape-rotate-jitter-sweep's crawling SDF shapes
+# score 7.9 and 14.2 on the same metric. See the harness doc's canvas_stress
+# baseline for the measured numbers.
 MAX_JITTER="${MAX_JITTER:-4.0}"
 ROI_FRAC="${ROI_FRAC:-0.5}"
 
