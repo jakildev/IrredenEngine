@@ -114,9 +114,10 @@ checklist remains eligible for the steward's heal-on-first-claim flow.
 ## Workflow path filters are two ratchets on one axis each
 
 `fleet-tests.yml` is the only thing that executes the fleet suites, so a
-suite whose subject lives outside `scripts/**` runs only if that path is in
-the workflow's `paths:` filter — and GitHub Actions has no YAML anchors, so
-the `push:` and `pull_request:` blocks are hand-duplicated and drift
+suite whose subject lives outside `scripts/**` runs on a pull request only if
+that path is in the workflow's `covered` list. Workflows that filter by
+`paths:` have a second problem: GitHub Actions has no YAML anchors, so the
+`push:` and `pull_request:` blocks are hand-duplicated and drift
 independently. `OUT_OF_TREE_SUBJECTS` in
 `tests/test_fleet_tests_workflow_paths.sh` is that one workflow's own
 subject-domain list; a subject absent from it is a subject nothing guards,
@@ -132,6 +133,36 @@ side is the one a hand-maintained list cannot follow. The filter's first
 glob is `scripts/**` rather than `scripts/fleet/**` because
 `lint_python_registry.py` derives its population from the wider root; the
 overlap with `render-harness-tests.yml`'s `scripts/*.py` is deliberate.
+
+## Which fleet suites a pull request runs
+
+`fleet-tests.yml` is one job. A push or a manual run executes every suite, so
+`master` holds the full reading and a waiting `master` run that a newer one
+replaces loses nothing. A pull request runs no suite when the detector covers
+no changed file. Otherwise `fleet_test_selection.py` answers with suite names
+or with `ALL` and the reason. A narrowed green run says nothing about the
+suites it left out.
+
+**Names in suite sources are not enough.** Check F1 of
+`fleet_test_subjects.py` sees a file a suite's source names. It cannot see a
+file the tool under test opens, or a directory scan. Of the 84 listed single
+files some suite reads, 75 had a reader F1 misses. `suite_reads.txt` declares
+those readers, and the hosted run checks the declaration: before a suite, each
+covered file's access time is set back a day, and a file whose time has moved
+afterwards was read. A suite that opened a file selection would not have
+picked it for fails, with the missing row in its output. Narrowed runs check
+too: a tool outside `scripts/fleet/` can gain an import without triggering a
+full run.
+
+**What the check cannot see.** A read through a git object (`git show`, `git
+archive`) moves no access time, and git opens `.gitignore` on its own. The
+first kind is declared by hand; a changed `.gitignore` runs everything. Python
+suites run without cached bytecode, because a cached module is imported
+without opening its source.
+
+**Why each worker has a clone.** A shared checkout cannot say which of four
+suites changed it, and one suite's damage would reach the others. Linked
+worktrees share refs, and tools resolve the main checkout through them.
 
 ## Claim lanes and force-pushes
 
@@ -504,8 +535,8 @@ the lints finish. Trusted means: from the Actions app, passing, and naming a
 full sha. The walk is bounded at 16 markers, because the child at position p is
 restacked p−1 times before its turn. Failures carry as failures, and every
 carried reading names its source head. The carry saves the wait on the gates
-GitHub does not require. `fleet-tests` alone runs about 20 minutes when it is
-not path-skipped.
+GitHub does not require. `fleet-tests` is the longest of them whenever it runs
+every suite ([below](#which-fleet-suites-a-pull-request-runs)).
 
 **What it never carries.**
 - It never replaces a completed run on the head itself.

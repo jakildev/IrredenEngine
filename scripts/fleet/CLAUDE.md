@@ -54,12 +54,12 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
 - **A new executable ships with `tests/test_<name>.{sh,py}` in the same PR.**
 - **A missing subject under test exits 3** (`run_all.sh` tallies "skipped"),
   with a `SKIP:` stderr prefix reserved for that case; an environment-dependency
-  skip may stay `exit 0`. A subject outside `scripts/**` joins both
-  hand-duplicated `paths:` blocks of `fleet-tests.yml` **and**
-  `OUT_OF_TREE_SUBJECTS` in `tests/test_fleet_tests_workflow_paths.sh`. Run
-  `python3 scripts/fleet/fleet_test_subjects.py` (T5; T6 in
-  `tests/test_workflow_paths_sync.sh`), which derives the population and names
-  any member either omits — don't hand-audit the list.
+  skip may stay `exit 0`. A subject outside `scripts/**` joins the
+  `covered` list of `fleet-tests.yml` **and** `OUT_OF_TREE_SUBJECTS` in
+  `tests/test_fleet_tests_workflow_paths.sh`;
+  `python3 scripts/fleet/fleet_test_subjects.py` names any member either omits.
+- **A suite that opens a covered file its source does not name** needs a row in
+  `tests/suite_reads.txt`; `run_all.sh --jobs <n> --check-reads` prints it.
 - **Bash suites source `tests/lib_assert.sh`** (`ok`/`bad`, `assert_eq`,
   `assert_contains`, `assert_absent`, PASS/FAIL counters) and **end with
   `summarize`** — never a private tally line or a local `summarize()`.

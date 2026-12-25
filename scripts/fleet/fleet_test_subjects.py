@@ -54,6 +54,7 @@ and need no manifest. A missing, unreadable, or empty input is a setup error
 (exit 2), never a pass.
 """
 import argparse
+import functools
 import os
 import re
 import subprocess
@@ -280,8 +281,15 @@ def filter_entry_matches(entry, path):
     outside that grammar matches conservatively so a new workflow syntax
     cannot make the local pre-push gate silently narrower than CI.
     """
+    pattern = _entry_pattern(entry)
+    return pattern is None or pattern.fullmatch(path) is not None
+
+
+@functools.lru_cache(maxsize=None)
+def _entry_pattern(entry):
+    """The compiled form of a filter entry, or None outside the known grammar."""
     if any(token in entry for token in ("[", "]", "{", "}", "!", "(", ")", "|")):
-        return True
+        return None
 
     pattern = []
     index = 0
@@ -302,7 +310,7 @@ def filter_entry_matches(entry, path):
         else:
             pattern.append(re.escape(char))
         index += 1
-    return re.fullmatch("".join(pattern), path) is not None
+    return re.compile("".join(pattern))
 
 
 def fleet_test_paths(text):
