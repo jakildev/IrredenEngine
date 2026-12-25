@@ -1,7 +1,7 @@
 {
   "head": "45a220089c6b843cab5fb09007ae34356b2df275",
   "changes": "?? .pr-comment.md\n?? docs/perf/sun-overflowed-tile-query/windows-opengl-mechanism/\n",
-  "source_dir": "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3",
+  "source_dir": "<worktree>",
   "host": "Windows-10-10.0.19045-SP0",
   "host_power": "AC Power",
   "host_cpus": 32,

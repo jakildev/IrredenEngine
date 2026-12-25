@@ -1,9 +1,12 @@
 """Sampling must never attach to a different fleet run."""
 
+import ast
+import importlib
 import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -787,6 +790,8 @@ class ManifestEnvironmentTest(unittest.TestCase):
                 environment.update({name: value for name, value in expected.items()
                                     if value is not None})
                 inherited = []
+                portable_source = (Path("/") / "Users" / "sampleuser" / "src"
+                                   / "IrredenEngine" / ".claude" / "worktrees" / "fixture")
 
                 def launch(command, **kwargs):
                     child_env = kwargs.get("env")
@@ -811,6 +816,7 @@ class ManifestEnvironmentTest(unittest.TestCase):
                                        "--output", str(output), "--repeats", "1", "--",
                                        "--auto-profile"]),
                     patch("repeat_profile.subprocess.check_output", return_value="fixture"),
+                    patch("repeat_profile.cmake_source_dir", return_value=portable_source),
                     patch("repeat_profile.platform.platform", return_value="fixture host"),
                     patch("repeat_profile.host_power_source", return_value=None),
                     patch("repeat_profile.host_battery_percent", return_value=None),
@@ -820,13 +826,183 @@ class ManifestEnvironmentTest(unittest.TestCase):
                 ):
                     self.assertEqual(main(), 0, stdout.getvalue())
                 manifest_text = (output / "manifest.json").read_text()
-                recorded = json.loads(manifest_text)["render_environment"]
+                manifest = json.loads(manifest_text)
+                recorded = manifest["render_environment"]
                 self.assertEqual(recorded, expected)
+                self.assertEqual(manifest["source_dir"], "<worktree>")
+                self.assertNotIn(str(portable_source), manifest_text)
                 self.assertEqual(inherited, [recorded])
                 self.assertNotIn("private-value-not-for-manifest", manifest_text)
                 self.assertNotIn("UNRELATED_SECRET", manifest_text)
                 self.assertNotIn("IR_PERAXIS_SECRET", manifest_text)
                 self.assertNotIn("IR_PERAXIS_VISIBILITY_PREPASS_TOKEN", manifest_text)
+
+
+class QuietGuardTest(unittest.TestCase):
+    """What --quiet-guard gives a run, and what each guard verdict does to it."""
+
+    def profile(self, *flags, quiet="guarded", log="", exit_code=0, fresh=True):
+        """main()'s exit, the guard each launch saw, the manifest, stdout and whether a summary."""
+        launched_ns = 1_700_000_000_000_000_000
+        seen = []
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            demo = root / "build/creations/demos/canvas_stress"
+            for name in ("shaders", "scripts", "save_files"):
+                (demo / name).mkdir(parents=True)
+            (demo / "IRCanvasStress").write_bytes(b"fixture executable")
+            report = demo / "save_files/profile_report.txt"
+            report.write_text(WITNESSED_REPORT.replace("maxDropped=7", "maxDropped=0"))
+            stamp = launched_ns + (1_000_000_000 if fresh else -1_000_000_000)
+            os.utime(report, ns=(stamp, stamp))
+            output = root / "results"
+
+            def launch(command, **kwargs):
+                seen.append((command, (kwargs.get("env") or os.environ).get("IR_QUIET_GUARD")))
+                kwargs["stdout"].write(
+                    f"{log}ir-run: QUIET={quiet} exe=x\n"
+                    + ("ir-run: RESULT=CLEAN\n" if exit_code == 0
+                       else f"ir-run: RESULT=HOST-NOT-QUIET exe=x exit={exit_code}\n"))
+                process = MagicMock()
+                process.__enter__.return_value = process
+                process.wait.return_value = exit_code
+                return process
+
+            environment = {name: value for name, value in os.environ.items()
+                           if name != "IR_QUIET_GUARD"}
+            environment["IRREDEN_BUILD_DIR"] = str(root / "build")
+            with (
+                patch("repeat_profile.__file__", str(root / "scripts/perf/repeat_profile.py")),
+                patch.dict(os.environ, environment, clear=True),
+                patch("sys.argv", ["repeat_profile.py", "--target", "IRCanvasStress", *flags,
+                                   "--output", str(output), "--repeats", "2", "--",
+                                   "--auto-profile"]),
+                patch("repeat_profile.subprocess.check_output", return_value="fixture"),
+                patch("repeat_profile.platform.platform", return_value="fixture host"),
+                patch("repeat_profile.host_power_source", return_value=None),
+                patch("repeat_profile.host_battery_percent", return_value=None),
+                patch("repeat_profile.time.time_ns", return_value=launched_ns),
+                patch("repeat_profile.subprocess.Popen", side_effect=launch),
+                patch("sys.stdout", new_callable=io.StringIO) as stdout,
+            ):
+                code = main()
+            manifest = json.loads((output / "manifest.json").read_text())
+            return code, seen, manifest, stdout.getvalue(), (output / "summary.md").exists()
+
+    def test_the_flag_turns_the_guard_on_for_every_launch_and_only_then(self):
+        code, seen, manifest, stdout, _ = self.profile("--quiet-guard")
+        self.assertEqual(code, 0, stdout)
+        self.assertEqual([guard for _, guard in seen], ["on", "on"])
+        self.assertEqual({command[0] for command, _ in seen}, {"fleet-run"})
+        self.assertIs(manifest["quiet_guard"], True)
+        self.assertEqual([run["quiet"] for run in manifest["runs"]], ["guarded"] * 2)
+        code, seen, manifest, stdout, _ = self.profile(quiet="unguarded")
+        self.assertEqual(code, 0, stdout)
+        self.assertEqual([guard for _, guard in seen], [None, None])
+        self.assertIs(manifest["quiet_guard"], False)
+
+    def test_a_flagged_run_that_reads_unguarded_fails_and_is_recorded(self):
+        code, _, manifest, stdout, summary = self.profile("--quiet-guard", quiet="unguarded")
+        self.assertEqual(code, 1)
+        self.assertIn("the run was unguarded", stdout)
+        self.assertEqual([run["quiet"] for run in manifest["runs"]], ["unguarded"])
+        self.assertFalse(summary)
+
+    def test_a_spent_budget_reports_no_timing(self):
+        code, _, manifest, stdout, summary = self.profile(
+            "--quiet-guard", quiet="refused", exit_code=75, fresh=False,
+            log="ir-acquire: QUIET-BUDGET budget frees in 900s\n")
+        self.assertEqual(code, 1)
+        self.assertNotIn("frame avg", stdout)
+        self.assertEqual([run["quiet"] for run in manifest["runs"]], ["refused"])
+        self.assertFalse(summary)
+
+
+class LaunchedError(Exception):
+    """Stops a driver at its first launch of a capture tool."""
+
+
+class DriverGuardTest(unittest.TestCase):
+    """Every driver that launches repeat_profile.py hands the guard flag on."""
+
+    PERF = Path(__file__).resolve().parent
+    TREES = ("--parent-build", "p", "--head-build", "h")
+    # What each driver needs to reach its first launch; a driver with two launch
+    # paths has a row for each.
+    ARGUMENTS = {
+        "box_shadow_controls": [()],
+        "capacity_envelope": [("--platform", "p", "--backend", "b", "--hardware", "h",
+                               "--power-thermal-state", "s")],
+        "collider_controls": [
+            ("--release",),
+            ("--build-dir", "slice", "--rule4-master-build-dir", "master"),
+        ],
+        "cross_axis_contact_ao_timing": [
+            (*TREES, "--parent-commit", "p", "--head-commit", "h")],
+        "grid_capacity_controls": [TREES],
+        "million_controls": [("--tree", "TREE", "--motion", "moving")],
+        "rotation_controls": [("--suite", "motion")],
+        "sdf_controls": [()],
+        "sun_depth_slab_timing": [("--baseline", "b", "--head", "h")],
+        "surface_lighting_controls": [()],
+        "timing_controls": [()],
+    }
+
+    def derived_drivers(self):
+        """Runnable scripts that call run_rounds or name repeat_profile.py in code."""
+        drivers = set()
+        for path in self.PERF.glob("*.py"):
+            text = path.read_text()
+            if path.name.startswith("test_") or '__name__ == "__main__"' not in text:
+                continue
+            for node in ast.walk(ast.parse(text)):
+                called = isinstance(node, ast.Call) and (
+                    getattr(node.func, "id", getattr(node.func, "attr", None)) == "run_rounds")
+                named = isinstance(node, ast.Constant) and isinstance(node.value, str) and (
+                    node.value.split("/")[-1] == "repeat_profile.py")
+                if called or named:
+                    drivers.add(path.stem)
+        return drivers
+
+    def first_launch(self, driver, arguments):
+        module = importlib.import_module(driver)
+
+        def run(command, *_args, **_kwargs):
+            if any(str(part).endswith(".py") for part in command[:2]):
+                raise LaunchedError(command)
+            if command == ["ir-host-probe", "--slug"]:
+                return subprocess.CompletedProcess(command, 0, "fixture-host\n", "")
+            raise AssertionError(f"{driver} ran {command} before its first launch")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / "tree"
+            tree.mkdir()
+            (tree / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n")
+            argv = [driver, "--output", str(Path(temporary) / "output"),
+                    *(str(tree) if argument == "TREE" else argument for argument in arguments)]
+            with (
+                patch("sys.argv", argv),
+                patch("subprocess.run", side_effect=run),
+                patch("sys.stdout", new_callable=io.StringIO),
+                patch("sys.stderr", new_callable=io.StringIO),
+                self.assertRaises(LaunchedError) as launched,
+            ):
+                module.main()
+        return launched.exception.args[0]
+
+    def test_each_driver_in_the_tree_passes_the_flag_to_the_tool_it_launches(self):
+        drivers = self.derived_drivers()
+        self.assertEqual(drivers, set(self.ARGUMENTS),
+                         "a driver that launches repeat_profile.py needs a row here")
+        for driver in sorted(drivers):
+            for arguments in self.ARGUMENTS[driver]:
+                with self.subTest(driver=driver, arguments=arguments):
+                    plain = self.first_launch(driver, arguments)
+                    self.assertNotIn("--quiet-guard", plain)
+                    self.assertEqual(plain[0], sys.executable)
+                    flagged = self.first_launch(driver, (*arguments, "--quiet-guard"))
+                    own = flagged[:flagged.index("--")] if "--" in flagged else flagged
+                    self.assertEqual(own.count("--quiet-guard"), 1)
 
 
 class RuntimeAssetsTest(unittest.TestCase):

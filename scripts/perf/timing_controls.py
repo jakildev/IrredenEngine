@@ -12,6 +12,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, summarize, verify_artifacts, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 
 
 def cases(output: Path, pose: str) -> dict[str, list[str]]:
@@ -48,6 +49,7 @@ def verify_timing_modes(output: Path, selected: dict[str, list[str]]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--pose", choices=("all", "low", "dense", "rotated"), default="all")
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--frames", type=int, default=120)
@@ -80,7 +82,8 @@ def main() -> int:
             "neither kind establishes exclusive GPU busy time or a shipping speedup."
         ))
 
-    run_rounds(output, selected, common, args.rounds, after_round)
+    run_rounds(output, selected, common, args.rounds, after_round,
+               runner_options=quiet_guard_options(args.quiet_guard))
     return 0
 
 
