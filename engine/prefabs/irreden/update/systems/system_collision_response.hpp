@@ -604,12 +604,13 @@ template <> struct System<COLLISION_RESPONSE> {
                 bodyNeighborsByWorker_[slot].clear();
             }
         }
-        for (std::vector<detail::CollisionCandidate> &candidates : candidatesByWorker_) {
-            candidates.reserve(solidCount_);
-        }
         constexpr std::size_t kInitialQueryCapacity = 64u;
         const std::size_t queryCapacity =
             solidCount_ < kInitialQueryCapacity ? solidCount_ : kInitialQueryCapacity;
+        for (std::vector<detail::CollisionCandidate> &candidates : candidatesByWorker_) {
+            candidates.clear();
+            candidates.reserve(queryCapacity);
+        }
         for (std::vector<IRPrefab::Spatial::ColliderHit> &hits : hitsByWorker_) {
             hits.clear();
             hits.reserve(queryCapacity);
