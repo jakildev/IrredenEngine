@@ -500,12 +500,12 @@ class AutomergeCase(unittest.TestCase):
             self.assertEqual(self.gh_calls(prefix), [], f"unexpected write: {prefix}")
 
     def assert_refused(self, reason_fragment):
-        result = self.run_tool("--auto", "--repo", SLUG)
+        result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(reason_fragment, result.stderr)
         self.assert_no_writes()
         self.assertEqual(self.events("merge"), [])
-        dry = self.run_tool("--dry-run", "--repo", SLUG)
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertIn("human", dry.stdout)
         self.assertIn(reason_fragment, dry.stdout)
         return result
