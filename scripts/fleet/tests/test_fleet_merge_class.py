@@ -359,6 +359,36 @@ class MasterRed(unittest.TestCase):
         self.assertIsNone(mc.master_red_block_reason([900, 905], [7, 905]))
 
 
+class MergedThrough(unittest.TestCase):
+    """Which open incidents a PR may merge through, on its trial's word."""
+
+    SUITES = mc.SUITE_WORKFLOW
+
+    def through(self, trackers, closes=(), **policy):
+        fields = {"master_red_through": True, "trial_enabled": True, **policy}
+        return mc.incidents_merged_through(
+            trackers, closes, mc.Enablement(frozenset({"all"}), 0, (), **fields))
+
+    def test_suite_incidents_alone_let_a_pr_through(self):
+        self.assertEqual(self.through({905: self.SUITES, 900: self.SUITES}), (900, 905))
+        self.assertEqual(self.through({}), ())
+
+    def test_any_other_incident_holds(self):
+        for other in ("engine-tests.yml", None):
+            with self.subTest(other=other):
+                trackers = {900: self.SUITES, 905: other}
+                self.assertEqual(self.through(trackers), ())
+                self.assertIsNotNone(mc.master_red_block_reason(trackers, []))
+
+    def test_a_pr_that_closes_an_incident_is_judged_as_the_fix(self):
+        self.assertEqual(self.through({900: self.SUITES}, closes=[900]), ())
+        self.assertIsNone(mc.master_red_block_reason({900: self.SUITES}, [900]))
+
+    def test_hold_or_no_trial_lets_nothing_through(self):
+        self.assertEqual(self.through({900: self.SUITES}, master_red_through=False), ())
+        self.assertEqual(self.through({900: self.SUITES}, trial_enabled=False), ())
+
+
 class ClosingNumbers(unittest.TestCase):
     SLUG = "example-owner/Example"
 
@@ -732,6 +762,25 @@ class Enablement(unittest.TestCase):
                 )
                 self.assertFalse(en.enabled)
                 self.assertTrue(any("AUTOMERGE_TRIAL" in problem for problem in en.problems))
+
+    def test_master_red_policy_defaults_to_through(self):
+        for text, through in (("", True), ("FLEET_AUTOMERGE_MASTER_RED=through\n", True),
+                              ('FLEET_AUTOMERGE_MASTER_RED="hold"\n', False)):
+            with self.subTest(text=text):
+                en = self.read("FLEET_AUTOMERGE_CLASSES=all\n" + text)
+                self.assertTrue(en.enabled)
+                self.assertEqual(en.master_red_through, through)
+        for value in ("on", "THROUGH", "", '"hold'):
+            with self.subTest(value=value):
+                en = self.read(f"FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_MASTER_RED={value}\n")
+                self.assertFalse(en.enabled)
+                self.assertFalse(en.master_red_through)
+                self.assertTrue(any("MASTER_RED" in problem for problem in en.problems))
+
+    def test_the_sample_lists_both_policies(self):
+        sample = (ROOT / "fleet-up.conf.sample").read_text(encoding="utf-8")
+        self.assertIn('# FLEET_AUTOMERGE_MASTER_RED="through"', sample)
+        self.assertIn("`hold`: only a PR that closes the incident merges", sample)
 
     def test_authors_default_to_empty_and_resolve_to_the_owner(self):
         en = self.read("FLEET_AUTOMERGE_CLASSES=all\n")

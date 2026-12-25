@@ -266,6 +266,13 @@ def _workflow_marker(workflow: str) -> str:
     return f"<!-- fleet-master-ci workflow={workflow} -->"
 
 
+def incident_workflow(issue: dict) -> str | None:
+    """The workflow a red-master incident is for, or None when its body does
+    not carry exactly one workflow marker. Whose body it is, the caller judges."""
+    names = set(WORKFLOW_MARKER_RE.findall(str(issue.get("body") or "")))
+    return names.pop() if len(names) == 1 else None
+
+
 def _run_marker(run: dict, conclusion: str) -> str:
     return f"<!-- fleet-master-ci run={int(run['databaseId'])} conclusion={conclusion} -->"
 

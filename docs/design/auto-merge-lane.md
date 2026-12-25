@@ -104,6 +104,9 @@ narrower classes are the ways to keep one for a human click.
    merge refusal. An `all-checks` status in any other state, and every other
    status, is judged as above.
 
+   One failed run is superseded instead of refused: the suite workflow's
+   (§ Superseded suite run).
+
    A rollup shows only the checks that started, so the lane also requires each
    workflow the head **owes** (`owed_reading`). The long workflows build only
    for a pull request aimed at `master`. A head pushed while its pull request
@@ -131,7 +134,8 @@ narrower classes are the ways to keep one for a human click.
    tracker in the repository, only a PR whose closing references name one of
    the open trackers merges (`master_red_block_reason`). The tracker list is
    read once a run, and only when a PR has passed every gate above; an
-   unreadable list refuses.
+   unreadable list refuses. A tracker for the suite workflow holds less
+   (§ Merging through a suite incident).
 9. The hold window: `fleet:approved`'s newest `labeled` event is at least
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
@@ -148,13 +152,13 @@ merges nothing and exits 1.
 
 `FLEET_AUTOMERGE_CLASSES`, `FLEET_AUTOMERGE_REPOS`,
 `FLEET_AUTOMERGE_AUTHORS`, `FLEET_AUTOMERGE_SMOKE_DEBT`,
-`FLEET_AUTOMERGE_HOLD_SECS` and `FLEET_AUTOMERGE_TRIAL` in
-`~/.fleet/fleet-up.conf` are the only inputs.
+`FLEET_AUTOMERGE_HOLD_SECS`, `FLEET_AUTOMERGE_TRIAL` and
+`FLEET_AUTOMERGE_MASTER_RED` in `~/.fleet/fleet-up.conf` are the only inputs.
 The executor parses the file itself; it reads no environment variable and
 takes no class or repo flag that enables anything, and an unknown class, an
 unknown repo key, a token that is not an account login, a smoke-debt policy
 other than `merge` or `wait`, a trial policy other than `on` or `off`, a
-malformed hold, or a knob value that is not
+red-master policy other than `through` or `hold`, a malformed hold, or a knob value that is not
 one quoted or bare shell word (an unterminated quote, text glued to a closing
 quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
 (`engine`, `game`); unset or empty means `engine` alone. The class list is one
@@ -189,6 +193,8 @@ paths: the lane then runs only on the ticks other merger work arms.
 A head whose last check finishes under a stale pending `all-checks` status
 wakes nothing either: the scout's row for it does not change at that moment.
 It merges on the next tick other merger work arms, or on the stalled re-arm.
+A head whose suite run the lane would supersede waits for such a tick too: the
+scout adds no row for a red head.
 
 ## Merge and audit
 
@@ -306,12 +312,75 @@ one can be attributed. One comment per head and tip records the failed suites
 and either the collision or why it could not be named. An unread trial refuses
 without posting a status; its channel-wide consecutive-attempt counter and
 `trial-merge-unread-<repository>` alert are separate from the post-merge
-reading's counter and alert. A usable reading clears them. The ordinary
-check-rollup gate ignores the status context because this last gate owns it;
-only a red trial's failed status routes the head to its author through R12.
+reading's counter and alert. A usable reading clears them.
+
+A suite the trial fails is first read on the tip alone: one that fails there is
+`master`'s failure, not the head's. The lane reads `master` only after its own
+merges, so a merge made any other way can leave the tip broken with no incident
+open. The lane then takes the tip's full reading, which opens the incident, and
+refuses the head for this run with a reason that names `master`; the next run
+can merge through the incident (§ Merging through a suite incident). No failure
+status, comment or collision search covers such a suite; any other failed suite
+is the head's as above. A tip that cannot be read makes the trial unread. A PR
+that closes an open incident is not compared: it has to pass every suite.
+
+The ordinary check-rollup gate ignores the status context because this last
+gate owns it; only a red trial's failed status routes the head to its author
+through R12.
 
 `--dry-run` runs no suite and writes nothing. It reports a cached trial for the
 exact head and tip when one exists, otherwise `trial: not taken`.
+
+### Superseded suite run
+
+A suite run tests the head merged into the `master` of its day, so a break on
+`master` turns it red with nothing wrong in the head, and the head keeps that
+run until something pushes it. Gate 4 passes a failed `fleet-tests.yml` run
+when all of these hold:
+
+1. It is the newest run of that workflow on the head, the only failed check is
+   its suite job (`SUITE_JOB`), and every other check is green by gate 4's rule,
+   `all-checks` and `trial-merge` aside.
+2. It names its failed suites in a well-formed annotation. A run that stopped
+   early because a suite changed the checkout read only part of the list, so it
+   does not count. Neither does one naming a suite that failed `--check-reads`
+   alone: no reading on the host runs that check.
+3. Each named suite also fails at the base that run tested, which the run's
+   checkout line names. `master`'s hosted run answers when it is on the base,
+   or on an ancestor whose reading carries forward to it
+   (`GateReader.reading_at`). A red run on a later commit does not: it may be
+   red for a reason the base never had. With no hosted run, the lane runs the
+   named suites on the base commit in the reading clone.
+4. The trial of the head on `master`'s tip passes the fast tier and each named
+   suite. A named suite outside the tier is run on the trial tree as well.
+5. The `all-checks` verdict, computed as gate 4 computes a pending one but with
+   that run counted as passed, is `success`.
+
+Together 3 and 4 are the evidence a new head's green run would give, without a
+push. They are read after gates 5 to 9, and the trial last. Host and hosted
+readings are compared by suite name, because a failure's identity differs
+between hosts. Anything unreadable refuses, and so does a lane with the trial
+off. A refusal keeps gate 4's reason and adds the condition that failed.
+
+Named-suite readings live in their own records beside the trial index, never
+in the tree's record: a few suites must not pass for a full reading. A tree's
+full reading does answer for the suites it lists. A failure counts only when a
+second run repeats it.
+
+### Merging through a suite incident
+
+While every open `fleet:master-red` incident is for `fleet-tests.yml`, by the
+marker in a body the fleet wrote, a PR that closes none of them still merges
+when its trial fails no suite that `master`'s tip passes. The lane reads the
+suites the trial fails on the tip itself and refuses for any that pass there,
+naming them; the collision search and the comment cover those suites alone.
+Condition 4 above then reads: passes each named suite, or the tip fails it too.
+A PR that closes the incident is judged as before, on a green trial.
+
+`FLEET_AUTOMERGE_MASTER_RED=through` is the default, and `hold` gives gate 8
+without the exception. The trial vouches for suites and nothing else, so an
+incident for any other workflow, or one whose workflow cannot be read, holds
+every merge but its fix under either value, as does a lane with the trial off.
 
 The lane counts GitHub refusals per PR head in one record per PR at
 `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
@@ -382,11 +451,14 @@ above); it is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
-`files`, `areas`, `flags`, `trial_tree`, `trial_duration`, plus `branch` for
-synchronous merges), `branch-settled` (`repo`, `pr`, `head`, `branch`,
-`reason`, and the current `tip` when it moved), `merge-pending` (the `merge`
-fields less `merge_sha` and `branch`, plus the request `uuid`),
-`audit-complete` (`steps`, `nit_closed`), `audit-error` (`step`, `attempt`, `error`), `merge-failed`,
+`files`, `areas`, `flags`, `trial_tree`, `trial_duration`; `branch` for
+synchronous merges; `superseded_run` with `run`, `suites`, `base` and
+`base_reading` when a suite run was superseded; `merged_through` with
+`incidents` and the `suites` the tip fails too when an incident was open),
+`branch-settled` (`repo`, `pr`, `head`, `branch`, `reason`, and the current
+`tip` when it moved), `merge-pending` (the `merge` fields less `merge_sha` and
+`branch`, plus the request `uuid`), `audit-complete` (`steps`, `nit_closed`),
+`audit-error` (`step`, `attempt`, `error`), `merge-failed`,
 `workflow-hold` (`head`, `outcome`, `reason`), `workflow-hold-released` (`pr`
 and `merge_sha` of the merge that showed it, `files`),
 `rollback` (`pr`, `revert_pr`, `merge_sha`, `revert_merge_sha`),
@@ -425,7 +497,7 @@ against the lane's account, label and red-master predicates: one the lane
 takes is listed under `## Merge queue: auto-merging` and leaves the count of
 decisions waiting; one it leaves alone stays in the queue with the reason
 (another account, a fork, smoke owed under `wait`, an open red-master tracker
-the PR does not close). It reads the complete ledger independently of the
+the PR neither closes nor may merge through). It reads the complete ledger independently of the
 digest cursor. When the newest current-head lane event, ignoring transient
 failures, is a `merge-failed` refusal, the PR instead returns to the owner's
 ready count with GitHub's text; a later `merge-pending` makes it the lane's
