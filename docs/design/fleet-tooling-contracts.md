@@ -356,15 +356,24 @@ from master's newer failed set; an unitemized red remains the pull request's.
 Tier-0 refreshes only a master-based branch with no active claim, skip label,
 merge commit, in-flight run, or open child. Force-pushing a parent does not
 cascade into native-stack children; admitting one would leave their histories
-on the old parent until a separate stack sync. A repository with queued Actions
-work is also withheld, and one pass refreshes at most one oldest candidate.
-The queue gate is the rate bound because a successful push immediately changes
-the scout projection and can arm another pass.
+on the old parent until a separate stack sync. One pass refreshes at most one
+oldest candidate.
 
-Each admitted attempt records the current master SHA before branch work. A
-mechanical conflict, file-set drift, refused lease, or failed live preflight
-therefore cannot loop against the same master head. Unreadable classification,
-child/compare reads, and the repository queue gate do not consume that memo.
+The rate bound counts tier-0's own outstanding refreshes, because a successful
+push immediately changes the scout projection and can arm another pass. No head
+is refreshed while `FLEET_REBASE_STALE_REFRESH_MAX` (default 2) heads pushed by
+earlier refreshes, across both repositories, still have an unfinished run. A
+head whose run list cannot be read counts, and so does one with no run yet
+inside the five-minute delivery window. Other work queued in Actions does not
+count. A pass the bound withholds goes through the hung-lock escalate-then-quiet
+cycle, at its threshold.
+
+Each admitted attempt records the current master SHA before branch work, and a
+push adds the pushed head, so an attempt that pushes nothing is never
+outstanding. A mechanical conflict, file-set drift, refused lease, or failed
+live preflight therefore cannot loop against the same master head. Unreadable
+classification, child/compare reads, and a pass at the bound do not consume that
+memo.
 
 ## Restarting workflows after a push-before-retarget
 

@@ -104,7 +104,7 @@ out=$(tick epic-steward "")
 assert_contains "$out" "dispatching epic-steward -> %1 runtime=codex" \
   "closed gate launches epic steward on Codex"
 assert_contains "$(<"$SEND_LOG")" \
-  "fleet-dispatch-wrap pane-1 gpt-5.6-sol medium epic-steward '' live target= codex opus" \
+  "fleet-dispatch-wrap pane-1 gpt-6.3-astra medium epic-steward '' live target= codex opus" \
   "Codex epic steward uses the target-less 9-argument launch"
 assert_absent "$out" "claude-quota-closed" "successful fallback is not reported as Claude-blocked"
 
@@ -172,7 +172,7 @@ out=$(tick merger $'merge:engine:77\n')
 assert_contains "$out" "dispatching merger -> %1 [target=merge:engine:77] runtime=codex" \
   "closed gate launches the merger target on Codex"
 assert_contains "$(<"$SEND_LOG")" \
-  "fleet-dispatch-wrap pane-1 gpt-5.6-terra medium merger '' live target=merge:engine:77 codex sonnet" \
+  "fleet-dispatch-wrap pane-1 gpt-6.2-sol medium merger '' live target=merge:engine:77 codex sonnet" \
   "Codex merger keeps the assigned target"
 assert_absent "$out" "claude-quota-closed" "merge fallback is not reported as Claude-blocked"
 

@@ -33,7 +33,7 @@ namespace IRCommand {
 /// Identifies an engine-shipped default-binding manifest. Crosses the Lua
 /// boundary as an integer (`IRCommand.Suite.CAMERA`) per
 /// `.claude/rules/cpp-lua-enums.md` — never as a string name.
-enum class Suite { CAMERA, CAPTURE };
+enum class Suite { CAMERA, CAPTURE, PRESENTATION };
 
 /// Camera control defaults: Escape closes, `=`/`-` zoom, WASD pans.
 ///
@@ -64,6 +64,13 @@ inline constexpr DefaultBinding kCaptureSuite[] = {
     {RECORD_TOGGLE, IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonF9},
 };
 
+inline constexpr DefaultBinding kPresentationSuite[] = {
+    {TOGGLE_HELP_OVERLAY, IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonF1},
+    {TOGGLE_HELP_OVERLAY, IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonGraveAccent},
+    {TOGGLE_PERF_HUD, IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonF3},
+    {TOGGLE_SETTINGS_MENU, IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonEscape},
+};
+
 /// The default-binding manifest @p suite would register, in registration order.
 /// Reports what the engine binds *by default*, independent of what any
 /// particular creation actually registered.
@@ -73,6 +80,8 @@ inline std::span<const DefaultBinding> suiteDefaults(Suite suite) {
         return kCameraSuite;
     case Suite::CAPTURE:
         return kCaptureSuite;
+    case Suite::PRESENTATION:
+        return kPresentationSuite;
     }
     return {};
 }

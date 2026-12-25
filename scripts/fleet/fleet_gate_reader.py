@@ -1162,10 +1162,21 @@ def shape_repo(slug):
     ]
 
 
+def run_state(slug, sha):
+    """`unfinished`, `finished`, or `none` for a head no run has started on."""
+    reader = GateReader(slug)
+    if reader.unfinished(sha):
+        return "unfinished"
+    return "finished" if reader.all_runs(sha) else "none"
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("classify", "stranded", "shape", "skip-regex"))
+    parser.add_argument(
+        "command", choices=("classify", "stranded", "shape", "run-state", "skip-regex")
+    )
     parser.add_argument("--repo")
+    parser.add_argument("--sha")
     parser.add_argument("--eligible-only", action="store_true")
     args = parser.parse_args()
     if args.command == "skip-regex":
@@ -1173,6 +1184,14 @@ def main():
         return
     if not args.repo:
         parser.error(f"{args.command} requires --repo")
+    if args.command == "run-state":
+        if not args.sha:
+            parser.error("run-state requires --sha")
+        try:
+            print(run_state(args.repo, args.sha))
+        except Unreadable as exc:
+            raise SystemExit(str(exc)) from exc
+        return
     readers = {
         "classify": classify_repo,
         "stranded": classify_stranded_repo,

@@ -1095,7 +1095,7 @@ chmod +x "$STUB_BIN/codex"
 export FLEET_RUNTIMES=claude,codex
 write_slice worker '{"tasks_open":[{"issue":"#910","model":"fable","owner":"free","blocked":false,"labels":["fleet:runtime-codex"]}]}'
 out=$(tick worker 1)
-assert_contains "$(cat "$SEND_LOG")" "gpt-6-astra xhigh worker" "Astra receives design-class work"
+assert_contains "$(cat "$SEND_LOG")" "gpt-6.3-astra xhigh worker" "Astra receives design-class work"
 assert_contains "$(cat "$SEND_LOG")" "target=task:engine:910 codex fable" "target, provider and class reach wrapper"
 assert_contains "$(<"$FLEET_STATE_DIR/dispatch/pane-1.json")" '"launch_class":"fable"' \
     "record stamps the class the wrapper's argv asserts"

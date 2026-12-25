@@ -1,9 +1,11 @@
-// The pipeline suites' option resolution and the lit-canvas check. Both are
-// pure, so no render device, World or system is created here.
+// The pipeline suites' option resolution, presentation preconditions and
+// lit-canvas check. No render device or World is created here.
 
 #include <gtest/gtest.h>
 
+#include <irreden/ir_entity.hpp>
 #include <irreden/render/lit_canvas_check.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/pipeline_suite_create.hpp>
 #include <irreden/render/pipeline_suite_unlit_world.hpp>
 
@@ -13,6 +15,7 @@
 namespace {
 
 using IRPrefab::Pipeline::kPresent;
+using IRPrefab::Pipeline::kPresentation;
 using IRPrefab::Pipeline::kUnlitWorld;
 using IRPrefab::Pipeline::kVoxelUpdate;
 using IRPrefab::Pipeline::kWorldRender;
@@ -28,6 +31,7 @@ Stage named(SystemName name) {
 }
 
 TEST(PipelineSuite, DefaultsAreTheSharedStages) {
+    EXPECT_EQ(resolve(kPresentation, {}), (Names{IRSystem::PERF_HUD, IRSystem::HELP_OVERLAY}));
     EXPECT_EQ(
         resolve(kPresent, {}),
         (Names{
@@ -57,6 +61,54 @@ TEST(PipelineSuite, DefaultsAreTheSharedStages) {
             IRSystem::COMPUTE_LIGHT_VOLUME,
             IRSystem::LIGHTING_TO_TRIXEL,
         })
+    );
+}
+
+TEST(PipelineSuite, PresentationOptionsCoverEveryOwnershipCombination) {
+    using IRPrefab::Presentation::EscapeKey;
+    using IRPrefab::Presentation::Options;
+    using IRPrefab::Presentation::WidgetOwner;
+
+    for (const EscapeKey escape : {EscapeKey::SETTINGS, EscapeKey::CLOSE, EscapeKey::UNBOUND}) {
+        for (const WidgetOwner widgets : {WidgetOwner::SUITE, WidgetOwner::CREATION}) {
+            const Options options{escape, widgets};
+            EXPECT_EQ(
+                IRPrefab::Presentation::includesSettings(options),
+                escape == EscapeKey::SETTINGS
+            );
+            EXPECT_EQ(
+                IRPrefab::Presentation::includesWidgetSystems(options),
+                escape == EscapeKey::SETTINGS && widgets == WidgetOwner::SUITE
+            );
+        }
+    }
+}
+
+TEST(PipelineSuite, CreationOwnedPresentationRequiresInputWidgetSystems) {
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+
+    EXPECT_THROW(
+        IRPrefab::Presentation::inputSystems(
+            {.escape_ = IRPrefab::Presentation::EscapeKey::SETTINGS,
+             .widgets_ = IRPrefab::Presentation::WidgetOwner::CREATION}
+        ),
+        std::runtime_error
+    );
+}
+
+TEST(PipelineSuite, CreationOwnedPresentationRequiresRenderWidgetSystems) {
+    IREntity::EntityManager entityManager;
+    IRSystem::SystemManager systemManager;
+    const IRSystem::SystemId textMarker = IRSystem::createFrameSystem("TextMarker", [] {});
+    systemManager.recordEngineSystemId(IRSystem::TEXT_TO_TRIXEL, textMarker);
+
+    EXPECT_THROW(
+        IRPrefab::Presentation::renderSystems(
+            {.escape_ = IRPrefab::Presentation::EscapeKey::SETTINGS,
+             .widgets_ = IRPrefab::Presentation::WidgetOwner::CREATION}
+        ),
+        std::runtime_error
     );
 }
 

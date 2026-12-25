@@ -117,6 +117,9 @@ IRCommand.Suite.CAMERA = nil
 ---@type integer
 IRCommand.Suite.CAPTURE = nil
 
+---@type integer
+IRCommand.Suite.PRESENTATION = nil
+
 function IRCommand.actionKeys(...) end
 
 function IRCommand.addActionKey(...) end

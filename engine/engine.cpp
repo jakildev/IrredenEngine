@@ -46,6 +46,11 @@ void applyPreInitLuaConfig(const char *configFile) {
 }
 
 void exitIfAutoCaptureVerbUnhandled() {
+    if (args().getFlag("--help-probe") && !args().wasProvided("--auto-screenshot")) {
+        IRE_LOG_ERROR("--help-probe requires --auto-screenshot [warmup frames]");
+        g_world.reset();
+        std::exit(EXIT_FAILURE);
+    }
     const IRVideo::AutoCaptureVerbs requested{
         args().wasProvided("--auto-screenshot"),
         args().wasProvided("--auto-record")
@@ -54,6 +59,14 @@ void exitIfAutoCaptureVerbUnhandled() {
         IRVideo::unhandledAutoCaptureVerbs(requested, IRVideo::declaredAutoCaptureHandlers());
     if (!unhandled.any()) {
         return;
+    }
+    if (args().getFlag("--help-probe") && unhandled.screenshot_) {
+        IRE_LOG_ERROR(
+            "--help-probe was requested but no presentation probe was appended; call "
+            "IRPrefab::Presentation::appendProbeIfRequested before registerPipeline."
+        );
+        g_world.reset();
+        std::exit(EXIT_FAILURE);
     }
     IRE_LOG_ERROR(
         "No capture handler registered for {}: this run could never capture or exit, so "

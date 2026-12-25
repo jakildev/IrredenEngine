@@ -25,12 +25,22 @@ inside one call is rejected. A dispatched iteration starts with no
 launch, so a plain `Add File` is the normal first write.
 
 The queue classes `fable` / `opus` / `sonnet` describe task complexity;
-`FLEET_ROLE_MODEL` carries the class independently of the model. Design
-work uses Astra at `xhigh`; substantial implementation and final review
-Sol; bounded implementation Terra; Luna only when selected explicitly for
-mechanical tasks; never Ultra implicitly inside a worker. Record the
-actual model and runtime in authorship and review; never imply a Claude
-session did work Codex did.
+`FLEET_ROLE_MODEL` carries the class independently of the model. The
+Codex model for each class is `CODEX_MODELS` in
+`scripts/fleet/fleet_runtime.py`:
+
+| Class | Work | Model | Effort |
+|---|---|---|---|
+| `fable` | design | `gpt-6.3-astra` | `xhigh` |
+| `opus` | substantial implementation, final review | `gpt-6.3-astra` | `medium`; `high` for the final review |
+| `sonnet` | bounded implementation, first review | `gpt-6.2-sol` | `medium` |
+
+Luna runs only when selected explicitly for mechanical tasks, and a worker
+never uses `max` or Ultra implicitly. A model that `codex debug models`
+hides, or that has a newer release in its family, is out of date. The
+owner picks its replacement; the ID then changes in this table and in
+`CODEX_MODELS` together. Record the actual model ID and runtime in
+authorship and review; never imply a Claude session did work Codex did.
 
 Skill names are procedures, not commands: read the named `SKILL.md` and
 execute it with the tools above. The one skill with an executable twin is
@@ -342,7 +352,7 @@ From a dedicated architect worktree at `.claude/worktrees/<architect-name>`,
 outside the transient pool:
 
 ```bash
-fleet-codex --interactive --role opus-architect --model gpt-6-astra --effort xhigh
+fleet-codex --interactive --role opus-architect --model gpt-6.3-astra --effort xhigh
 ```
 
 It starts with the shared architect instructions and render-skill

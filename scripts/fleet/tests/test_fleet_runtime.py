@@ -45,23 +45,23 @@ class Routing(unittest.TestCase):
             ({}, "epic-steward", "opus", "opus", "xhigh", "open",
              ("claude", "opus", "opus", "xhigh")),
             ({}, "epic-steward", "opus", "opus", "xhigh", "closed",
-             ("codex", "opus", "gpt-5.6-sol", "medium")),
+             ("codex", "opus", "gpt-6.3-astra", "medium")),
             ({"FLEET_CODEX_EFFORT_OPUS": "high"}, "epic-steward", "opus", "opus",
-             "xhigh", "closed", ("codex", "opus", "gpt-5.6-sol", "high")),
+             "xhigh", "closed", ("codex", "opus", "gpt-6.3-astra", "high")),
             ({"FLEET_WORKER_RUNTIME": "claude"}, "epic-steward", "opus", "opus",
              "xhigh", "closed", ("claude", "opus", "opus", "xhigh")),
             ({"FLEET_WORKER_RUNTIME": "codex"}, "epic-steward", "opus", "opus",
-             "xhigh", "open", ("codex", "opus", "gpt-5.6-sol", "medium")),
+             "xhigh", "open", ("codex", "opus", "gpt-6.3-astra", "medium")),
             ({"FLEET_RUNTIMES": "claude"}, "epic-steward", "opus", "opus", "xhigh",
              "closed", ("claude", "opus", "opus", "xhigh")),
             ({"FLEET_RUNTIMES": "codex"}, "epic-steward", "opus", "opus", "xhigh",
-             "open", ("codex", "opus", "gpt-5.6-sol", "medium")),
+             "open", ("codex", "opus", "gpt-6.3-astra", "medium")),
             ({}, "design-answerer", "fable", "fable", "xhigh", "open",
              ("claude", "fable", "fable", "xhigh")),
             ({"FLEET_WORKER_RUNTIME": "codex"}, "design-answerer", "fable", "fable",
-             "xhigh", "open", ("codex", "fable", "gpt-6-astra", "xhigh")),
+             "xhigh", "open", ("codex", "fable", "gpt-6.3-astra", "xhigh")),
             ({"FLEET_WORKER_RUNTIME": "codex"}, "triage", "opus", "opus",
-             "high", "open", ("codex", "opus", "gpt-5.6-sol", "medium")),
+             "high", "open", ("codex", "opus", "gpt-6.3-astra", "medium")),
             ({}, "platform-catchup", "opus", "opus", "high", "open",
              ("claude", "opus", "opus", "high")),
             ({}, "platform-catchup", "opus", "opus", "high", "closed",
@@ -96,7 +96,7 @@ class Routing(unittest.TestCase):
                                  "opus", "xhigh", "closed"], env=env,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "codex opus gpt-5.6-sol medium")
+        self.assertEqual(result.stdout.strip(), "codex opus gpt-6.3-astra medium")
 
     def test_route_diagnostic_escalates_reappears_and_clears(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -167,8 +167,8 @@ class Routing(unittest.TestCase):
         plain = {"number": 903, "labels": ["fleet:author-claude"], "review_class": "sonnet"}
         bare = {"number": 904, "labels": ["fleet:author-claude"]}
         data = {"candidate_prs": [core, plain, bare]}
-        self.assertEqual(first_pass(data, 902), ("codex", "opus", "gpt-5.6-sol", "medium"))
-        self.assertEqual(first_pass(data, 903)[1:3], ("sonnet", "gpt-5.6-terra"))
+        self.assertEqual(first_pass(data, 902), ("codex", "opus", "gpt-6.3-astra", "medium"))
+        self.assertEqual(first_pass(data, 903)[1:3], ("sonnet", "gpt-6.2-sol"))
         self.assertEqual(first_pass(data, 904)[1], "opus",
                          "no stamp fails safe to opus class")
         # Claude side: a Codex-authored core PR holds until the class has a
@@ -264,7 +264,7 @@ class Routing(unittest.TestCase):
         data = {"tasks_open": [{"id": "#905", "labels": ["fleet:runtime-codex"]}]}
         self.assertEqual(runtime.route(data, "task:engine:905", "worker", "fable",
                                        "fable", "high", self.env),
-                         ("codex", "fable", "gpt-6-astra", "xhigh"))
+                         ("codex", "fable", "gpt-6.3-astra", "xhigh"))
         data["tasks_open"][0]["effort"] = "max"
         self.assertEqual(runtime.route(data, "task:engine:905", "worker", "fable",
                                        "fable", "high", self.env)[3], "max")

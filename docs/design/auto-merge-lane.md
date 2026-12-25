@@ -192,9 +192,21 @@ It merges on the next tick other merger work arms, or on the stalled re-arm.
 
 ## Merge and audit
 
-The merge is `gh pr merge --squash --delete-branch --match-head-commit
+The merge is `gh pr merge --squash --match-head-commit
 <classified head> --subject "<PR title> (#<N>)" --body-file <PR body>`, the
 subject GitHub's own merge button writes; at most one per run.
+
+After a synchronous merge is recorded, the lane lists every open pull request
+whose base is the merged head branch. It keeps the branch while that list is
+non-empty, allowing tier-0 to replay an unlinked child onto `master`. A later
+enabled `--auto` run retries every branch still owed before assessing a new
+candidate. With no open child, the lane deletes the branch only when its tip
+still equals the classified head; a moved tip is let go and an already-missing
+branch is settled. An unreadable child list or tip, or a failed delete, leaves
+the branch owed; the merge's own run always logs it, and later runs log once
+per repository until the failure clears. The kill switch, lane enablement and
+repository opt-in all gate this cleanup; the master reading, a red master and
+the hold window do not. Dry runs never delete or write the ledger.
 
 GitHub refuses that call for a member of a stack. The lane then requests the
 same squash (head, subject, body, `merge_action: direct_merge`) through
@@ -337,7 +349,7 @@ the request `fleet-rebase` answers on the same merger tick:
   since the merge base and tier-0 may rebase the head (`eligible_shape`), it
   rebases and pushes over SSH. The head now holds the merge result, the auto
   re-review keeps the approval, and the lane merges the new head. At most one
-  update a repository a pass, with no wait for an empty Actions queue.
+  update a repository a pass, outside the stale-refresh bound.
 - **Owner.** An open child, a merge commit in the range, workflow files
   `master` did not change, or three failed updates: no update cures it. The
   answer goes to `$FLEET_STATE_DIR/workflow-update/<owner_repo>.<pr>.json`,
@@ -370,9 +382,11 @@ above); it is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
-`files`, `areas`, `flags`, `trial_tree`, `trial_duration`), `merge-pending` (the same fields less
-`merge_sha`, plus the request `uuid`), `audit-complete` (`steps`,
-`nit_closed`), `audit-error` (`step`, `attempt`, `error`), `merge-failed`,
+`files`, `areas`, `flags`, `trial_tree`, `trial_duration`, plus `branch` for
+synchronous merges), `branch-settled` (`repo`, `pr`, `head`, `branch`,
+`reason`, and the current `tip` when it moved), `merge-pending` (the `merge`
+fields less `merge_sha` and `branch`, plus the request `uuid`),
+`audit-complete` (`steps`, `nit_closed`), `audit-error` (`step`, `attempt`, `error`), `merge-failed`,
 `workflow-hold` (`head`, `outcome`, `reason`), `workflow-hold-released` (`pr`
 and `merge_sha` of the merge that showed it, `files`),
 `rollback` (`pr`, `revert_pr`, `merge_sha`, `revert_merge_sha`),

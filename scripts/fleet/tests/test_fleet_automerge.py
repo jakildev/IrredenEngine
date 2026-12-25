@@ -173,7 +173,9 @@ def view_obj(rec, number):
             "url": "https://github.com/x/pull/%d" % number,
             "author": rec.get("author", {"login": "jakildev"}),
             "isCrossRepository": rec.get("cross", False),
-            "headRefName": rec.get("branch"), "createdAt": rec.get("createdAt", ""),
+            "headRefName": (rec.get("branch") or rec.get("head_branch")
+                            or "feat/pr-%d" % number),
+            "createdAt": rec.get("createdAt", ""),
             "closingIssuesReferences": [
                 {"number": n, "repository": {"name": "IrredenEngine",
                                              "owner": {"login": "jakildev"}}}
@@ -213,20 +215,31 @@ def main():
         # GET /pulls is newest first, one per_page page unless --paginate walks them all.
         path, _, query = argv[1].partition("?")
         params = dict(kv.split("=", 1) for kv in query.split("&"))
+        import urllib.parse
+        if "base" in params:
+            params["base"] = urllib.parse.unquote(params["base"])
         if path.split("/")[3:] != ["pulls"] or params.get("state") != "open":
             die("unmodeled api " + argv[1])
         if opt(argv, "--jq") is None:
             print(json.dumps([{"number": int(num)} for num, rec in state["pulls"].items()
                               if rec["state"] == "OPEN"])); return
-        want = '.[] | select(any(.labels[]; .name == "fleet:approved")) | .number'
-        if opt(argv, "--jq") != want: die("unmodeled jq " + str(opt(argv, "--jq")))
+        want = opt(argv, "--jq")
+        candidate_jq = '.[] | select(any(.labels[]; .name == "fleet:approved")) | .number'
+        if want not in (candidate_jq, ".[].number"): die("unmodeled jq " + str(want))
+        if want == ".[].number" and state.get("branch_fail") == "list":
+            die("gh: Bad Gateway (HTTP 502)", 1)
         rows = [(int(num), rec) for num, rec in sorted(state["pulls"].items(),
                                                        key=lambda kv: -int(kv[0]))
                 if rec["state"] == "OPEN"
                 and rec.get("base", "master") == params.get("base", rec.get("base", "master"))]
         if "--paginate" not in argv:
             rows = rows[:int(params.get("per_page", 30))]
-        print("\n".join(str(n) for n, rec in rows if "fleet:approved" in rec.get("labels", [])))
+        if want == ".[].number" and state.get("branch_fail") == "malformed-list":
+            print("not-a-number")
+            return
+        if want == candidate_jq:
+            rows = [(n, rec) for n, rec in rows if "fleet:approved" in rec.get("labels", [])]
+        print("\n".join(str(n) for n, _rec in rows))
         return
     if argv[:2] == ["pr", "view"]:
         num = argv[2]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
@@ -334,6 +347,18 @@ def main():
     if argv[:1] == ["api"] and "per_page=100&page=" in argv[1]:
         listing(state, argv); return
     if argv[:1] == ["api"]:
+        if argv[1:3] == ["-X", "DELETE"]:
+            import urllib.parse
+            parts = argv[3].split("/")
+            if parts[3:6] != ["git", "refs", "heads"]: die("unmodeled delete " + argv[3])
+            if state.get("branch_fail") == "delete": die("gh: Bad Gateway (HTTP 502)", 1)
+            branch = urllib.parse.unquote("/".join(parts[6:]))
+            if branch not in state.get("branches", {}): die("gh: Not Found (HTTP 404)", 1)
+            del state["branches"][branch]
+            for child in state["pulls"].values():
+                if child["state"] == "OPEN" and child.get("base", "master") == branch:
+                    child["state"] = "CLOSED"
+            save(state); return
         path = argv[1]; jq = opt(argv, "--jq")
         parts = path.split("/")
         if parts == ["repos", "jakildev", "IrredenEngine", "commits", "master"]:
@@ -353,6 +378,16 @@ def main():
             collision = (collision_map or {}).get(parts[4], state.get("collision_pr", 77))
             print(json.dumps([{"number": collision, "merged_at": "2026-10-19T00:00:00Z"}]))
             return
+        if parts[3:6] == ["git", "ref", "heads"]:
+            import urllib.parse
+            branch = urllib.parse.unquote("/".join(parts[6:]))
+            if argv[1:3] == ["-X", "DELETE"]:
+                die("unmodeled delete placement")
+            if state.get("branch_fail") == "tip": die("gh: Bad Gateway (HTTP 502)", 1)
+            tip = state.get("branches", {}).get(branch)
+            if tip is None: die("gh: Not Found (HTTP 404)", 1)
+            if jq != ".object.sha": die("unmodeled jq " + str(jq))
+            print(tip); return
         if len(parts) == 6 and parts[3] == "commits" and parts[5] == "status":
             rec = next((row for row in state["pulls"].values()
                         if row["head"] == parts[4]), None) or die("no head " + parts[4], 1)
@@ -414,7 +449,7 @@ def main():
         die("unmodeled api " + path)
     if argv[:2] == ["pr", "merge"]:
         num = argv[2]; rec = state["pulls"][num]
-        for flag in ("--squash", "--delete-branch"):
+        for flag in ("--squash",):
             if flag not in argv: die("merge without " + flag)
         if rec.get("stack"):
             die("GraphQL: This pull request is part of a stack and must be merged using the "
@@ -432,6 +467,12 @@ def main():
         with open(opt(argv, "--body-file"), encoding="utf-8") as f:
             rec["merged_body"] = f.read()
         state["merges"] = state.get("merges", 0) + 1
+        if "--delete-branch" in argv:
+            branch = rec.get("head_branch", "feat/pr-" + num)
+            state.setdefault("branches", {}).pop(branch, None)
+            for child in state["pulls"].values():
+                if child["state"] == "OPEN" and child.get("base", "master") == branch:
+                    child["state"] = "CLOSED"
         save(state); return
     if argv[:2] == ["pr", "edit"]:
         num = argv[2]; rec = state["pulls"][num]
@@ -544,7 +585,10 @@ class AutomergeCase(unittest.TestCase):
         self.conf.write_text(text, encoding="utf-8")
 
     def set_state(self, pulls, **extra):
-        state = {"repo": SLUG, "pulls": pulls,
+        branches = {(rec.get("head_branch") or rec.get("branch") or f"feat/pr-{number}"):
+                    rec["head"]
+                    for number, rec in pulls.items()}
+        state = {"repo": SLUG, "pulls": pulls, "branches": branches,
                  "rule_oids": {"scripts/ratchet_registry.py": REGISTRY_OID,
                                 "scripts/check_ratchet_baseline_edits.py": CHECKER_OID},
                  "workflow_files": [workflow_file("fixture-lint.yml",
@@ -583,7 +627,8 @@ class AutomergeCase(unittest.TestCase):
         return [r for r in rows if kind is None or r["event"] == kind]
 
     def assert_no_writes(self):
-        for prefix in ("pr merge", "pr edit", "pr comment", "fleet-nit-close-for-pr"):
+        for prefix in ("pr merge", "pr edit", "pr comment", "api -X DELETE",
+                       "fleet-nit-close-for-pr"):
             self.assertEqual(self.gh_calls(prefix), [], f"unexpected write: {prefix}")
 
     def assert_refused(self, reason_fragment):
@@ -1373,6 +1418,154 @@ class AllClass(AutomergeCase):
         self.assert_refused("changed-file count 3001 != listed 1")
 
 
+class BranchLifecycle(AutomergeCase):
+    PARENT_BRANCH = "feat/parent"
+
+    def parent_and_child(self):
+        parent = eligible_pr(10, HEAD_A, head_branch=self.PARENT_BRANCH)
+        child = eligible_pr(11, HEAD_B, base=self.PARENT_BRANCH,
+                            head_branch="feat/child", labels=["fleet:wip"])
+        self.set_state({"10": parent, "11": child})
+
+    def seed_owed_branch(self, **state_overrides):
+        parent = eligible_pr(10, HEAD_A, head_branch=self.PARENT_BRANCH, state="MERGED")
+        self.set_state({"10": parent}, **state_overrides)
+        event = {"event": "merge", "repo": SLUG, "pr": 10, "head": HEAD_A,
+                 "branch": self.PARENT_BRANCH, "ts": NOW}
+        self.ledger.write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+    def test_an_unlinked_child_survives_and_the_branch_is_deleted_later(self):
+        self.parent_and_child()
+        first = self.run_in_process("--auto", "--repo", SLUG)
+        state = self.state()
+        self.assertEqual(state["pulls"]["10"]["state"], "MERGED")
+        self.assertEqual(state["pulls"]["11"]["state"], "OPEN")
+        self.assertEqual(state["pulls"]["11"]["base"], self.PARENT_BRANCH)
+        self.assertEqual(state["branches"][self.PARENT_BRANCH], HEAD_A)
+        self.assertEqual(self.events("merge")[0]["branch"], self.PARENT_BRANCH)
+        self.assertEqual(self.gh_calls("api -X DELETE"), [])
+        self.assertIn("kept for open child pull request(s) #11", first.stderr)
+
+        self.gh_log.write_text("")
+        second = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertNotIn("branch 'feat/parent' kept", second.stderr)
+        self.assertEqual(self.gh_calls("api -X DELETE"), [])
+
+        state = self.state()
+        state["pulls"]["11"]["base"] = "master"
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.run_in_process("--auto", "--repo", SLUG)
+        self.assertNotIn(self.PARENT_BRANCH, self.state()["branches"])
+        self.assertEqual(len(self.gh_calls("api -X DELETE")), 1)
+        self.assertEqual(self.events("branch-settled")[0]["reason"], "deleted")
+
+        self.gh_log.write_text("")
+        self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(self.gh_calls("api -X DELETE"), [])
+
+    def test_stub_delete_branch_closes_the_unlinked_child(self):
+        self.parent_and_child()
+        body = self.dir / "merge-body.md"
+        body.write_text("fixture body\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(self.bin / "gh"), "pr", "merge", "10", "--repo", SLUG,
+             "--squash", "--delete-branch", "--match-head-commit", HEAD_A,
+             "--body-file", str(body)],
+            capture_output=True, text=True, timeout=60, env=self.env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.state()["pulls"]["11"]["state"], "CLOSED")
+
+    def test_moved_and_missing_branches_are_settled_without_delete(self):
+        for branch_state, reason in ((HEAD_B, "tip-moved"), (None, "already-gone")):
+            with self.subTest(reason=reason):
+                self.seed_owed_branch()
+                state = self.state()
+                if branch_state is None:
+                    del state["branches"][self.PARENT_BRANCH]
+                else:
+                    state["branches"][self.PARENT_BRANCH] = branch_state
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                self.run_in_process("--auto", "--repo", SLUG)
+                self.assertEqual(self.events("branch-settled")[-1]["reason"], reason)
+                self.assertEqual(self.gh_calls("api -X DELETE"), [])
+                self.ledger.unlink()
+                self.gh_log.write_text("")
+
+    def test_a_closed_or_merged_child_releases_the_branch(self):
+        for child_state in ("CLOSED", "MERGED"):
+            with self.subTest(child_state=child_state):
+                self.parent_and_child()
+                self.run_in_process("--auto", "--repo", SLUG)
+                state = self.state()
+                state["pulls"]["11"]["state"] = child_state
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                self.gh_log.write_text("")
+                self.run_in_process("--auto", "--repo", SLUG)
+                self.assertNotIn(self.PARENT_BRANCH, self.state()["branches"])
+                self.assertEqual(len(self.gh_calls("api -X DELETE")), 1)
+                self.ledger.unlink()
+                self.gh_log.write_text("")
+
+    def test_branch_read_and_delete_failures_keep_the_debt_and_log_once(self):
+        for failure in ("list", "malformed-list", "tip", "delete"):
+            with self.subTest(failure=failure):
+                self.seed_owed_branch(branch_fail=failure)
+                first = self.run_in_process("--auto", "--repo", SLUG)
+                second = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertEqual(self.events("branch-settled"), [])
+                self.assertIn("branch 'feat/parent' kept", first.stderr)
+                self.assertNotIn("branch 'feat/parent' kept", second.stderr)
+                state = self.state()
+                state.pop("branch_fail")
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                self.run_in_process("--auto", "--repo", SLUG)
+                self.assertEqual(self.events("branch-settled")[-1]["reason"], "deleted")
+                self.ledger.unlink()
+                self.gh_log.write_text("")
+
+    def test_a_merge_whose_branch_step_fails_is_recorded_and_says_why(self):
+        reasons = {"list": "open-child read failed", "malformed-list": "open-child read failed",
+                   "tip": "tip read failed", "delete": "delete failed"}
+        for failure, reason in reasons.items():
+            with self.subTest(failure=failure):
+                self.set_state({"10": eligible_pr(10, HEAD_A, head_branch=self.PARENT_BRANCH)},
+                               branch_fail=failure)
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    standing = lane.Paths().branch_error_marker(SLUG)
+                standing.parent.mkdir(parents=True, exist_ok=True)
+                standing.write_text("")
+                first = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED")
+                self.assertEqual(self.events("merge")[-1]["pr"], 10)
+                self.assertIn(f"PR #10: branch 'feat/parent' kept; {reason}", first.stderr)
+                self.assertIn(self.PARENT_BRANCH, self.state()["branches"])
+                self.assertEqual(self.events("branch-settled"), [])
+                later = "".join(self.run_in_process("--auto", "--repo", SLUG).stderr
+                                for _ in range(3))
+                self.assertLessEqual(later.count("kept; "), 1)
+                self.ledger.unlink()
+
+    def test_an_unread_master_does_not_hold_the_branch_step(self):
+        self.seed_owed_branch()
+        self.reading_fixture.write_text(
+            json.dumps({"default": {"verdict": "unread", "error": "deadline"}}),
+            encoding="utf-8")
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("merging nothing", result.stderr)
+        self.assertEqual(self.events("branch-settled")[-1]["reason"], "deleted")
+
+    def test_switches_and_dry_run_do_not_settle_owed_branches(self):
+        self.seed_owed_branch()
+        kill = self.home / ".fleet" / "automerge.off"
+        kill.write_text("")
+        self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn(self.PARENT_BRANCH, self.state()["branches"])
+        kill.unlink()
+        self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn(self.PARENT_BRANCH, self.state()["branches"])
+        self.assertEqual(self.events("branch-settled"), [])
+
+
 class LaneAccounts(AutomergeCase):
     """The repository is public: only a lane account's PR, from a branch of the
     repository itself, vouched for by a lane account's review, merges."""
@@ -1550,6 +1743,8 @@ class StackMember(AutomergeCase):
             "commit_message": "## Summary\n- bless 10\n"}])
         self.assertEqual([e["event"] for e in self.events()], ["merge", "audit-complete"])
         self.assertEqual(self.events("merge")[0]["merge_sha"], "m" * 39 + "0")
+        self.assertNotIn("branch", self.events("merge")[0])
+        self.assertEqual(self.gh_calls("api -X DELETE"), [])
         self.assertIn("fleet:auto-merged", rec["labels"])
 
     def test_a_refused_request_is_a_merge_failure(self):
@@ -2209,7 +2404,9 @@ class PositiveFire(AutomergeCase):
         merges = self.gh_calls("pr merge")
         self.assertEqual(len(merges), 1)
         self.assertIn("pr merge 10 --repo", merges[0])
+        self.assertNotIn("--delete-branch", merges[0])
         self.assertIn(f"--match-head-commit {HEAD_A}", merges[0])
+        self.assertEqual(len(self.gh_calls("api -X DELETE")), 1)
         self.assertIn("merged=1", result.stderr)
         rec = self.state()["pulls"]["10"]
         self.assertEqual(rec["state"], "MERGED")
@@ -2224,7 +2421,7 @@ class PositiveFire(AutomergeCase):
         self.assertEqual(self.gh_calls("fleet-nit-close-for-pr"),
                          [f"fleet-nit-close-for-pr --repo {SLUG}"])
         kinds = [e["event"] for e in self.events()]
-        self.assertEqual(kinds, ["merge", "audit-complete"])
+        self.assertEqual(kinds, ["merge", "branch-settled", "audit-complete"])
         merge = self.events("merge")[0]
         self.assertEqual((merge["pr"], merge["class"], merge["head"]), (10, "rebless", HEAD_A))
         self.assertEqual(merge["merge_sha"], "m" * 39 + "0")
@@ -2831,7 +3028,8 @@ class AuditRecovery(AutomergeCase):
         self.set_state({"10": eligible_pr(10, HEAD_A)}, comment_fail=True)
         first = self.run_tool("--auto", "--repo", SLUG)
         self.assertIn("audit step comment failed", first.stderr)
-        self.assertEqual([e["event"] for e in self.events()], ["merge", "audit-error"])
+        self.assertEqual([e["event"] for e in self.events()],
+                         ["merge", "branch-settled", "audit-error"])
         self.assertEqual(self.events("audit-error")[0]["step"], "comment")
         self.assertIn("fleet:auto-merged", self.state()["pulls"]["10"]["labels"])
 
@@ -2844,13 +3042,13 @@ class AuditRecovery(AutomergeCase):
         self.assertEqual(self.gh_calls("pr merge"), [])
         self.assertEqual(len(self.state()["pulls"]["10"]["comments"]), 1)
         self.assertEqual([e["event"] for e in self.events()],
-                         ["merge", "audit-error", "audit-complete"])
+                         ["merge", "branch-settled", "audit-error", "audit-complete"])
 
         self.gh_log.write_text("")
         third = self.run_tool("--auto", "--repo", SLUG)
         self.assertNotIn("completing the audit", third.stderr)
         self.assertEqual(self.gh_calls("pr comment"), [])
-        self.assertEqual(len(self.events()), 3)
+        self.assertEqual(len(self.events()), 4)
 
     def recover_beside(self, key):
         """Audit comments posted when recovery finds one already in `key`."""
