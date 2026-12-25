@@ -47,8 +47,10 @@
 # fleet-decisions and fleet-health read the ledger.
 #
 # A GitHub refusal is counted per PR head. The third refusal holds that head;
-# permission refusals hold immediately. One alert file per repo names only the
-# heads currently held. See docs/design/auto-merge-lane.md.
+# permission refusals hold immediately. A refusal for want of the `workflows`
+# permission holds at once too, and its record asks fleet-rebase for a branch
+# update; where no update cures it the owner merges the PR. One alert file per
+# repo names only the heads held for the owner. See docs/design/auto-merge-lane.md.
 #
 # Usage:
 #   fleet-automerge --auto      [--repo engine|game|owner/name]   at most one merge
@@ -178,10 +180,14 @@ class Paths:
         self.kill_marker = self.state / ".automerge-killswitch-logged"
         self.repos = self.state / "repos.json"
         self.latch_dir = self.state / "automerge-latch"
+        self.update_dir = self.state / "workflow-update"  # fleet-rebase's answers
         self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
 
     def latch_path(self, slug, number):
         return self.latch_dir / f"{repo_key(slug)}.{number}.json"
+
+    def update_path(self, slug, number):
+        return self.update_dir / f"{repo_key(slug)}.{number}.json"
 
     def alert_path(self, slug):
         return self.alerts / f"fleet-automerge-refused-{repo_key(slug)}"
@@ -751,25 +757,89 @@ def refusal_held(record):
         record.get("permission_hold"))
 
 
+def read_workflow_holds(paths, slug):
+    """The workflow-permission holds standing in `slug`."""
+    holds = mc.workflow_holds(read_ledger(paths.ledger), slug)
+    return {key: hold for key, hold in holds.items() if hold.held}
+
+
 def sync_alert(paths, slug):
-    """Rewrite the repo alert from held records; remove it when none stand."""
-    latches = {number: rec for number, rec in read_latches(paths, slug).items()
-               if refusal_held(rec)}
+    """Rewrite the repo alert from held records; remove it when none stand. A
+    workflow hold still waiting for its branch update is not the owner's."""
+    holds = read_workflow_holds(paths, slug)
+    held = {}
+    for number, rec in read_latches(paths, slug).items():
+        hold = holds.get((number, rec["head"]))
+        if hold and hold.owner:
+            held[number] = (hold.since, f"PR #{number} head={rec['head']} "
+                                        f"{mc.WORKFLOW_HOLD_REASON}: merge it yourself")
+        elif not hold and refusal_held(rec):
+            held[number] = (rec["since"], f"PR #{number} head={rec['head']} "
+                                          f"refusals={rec['count']} error={rec['error']}")
     alert = paths.alert_path(slug)
-    if not latches:
+    if not held:
         alert.unlink(missing_ok=True)
         return
-    since = min(rec["since"] for rec in latches.values())
-    lines = [f"repo={slug} reason=merge-refusal since={since} count={len(latches)}"]
-    for number, rec in sorted(latches.items()):
-        lines.append(f"PR #{number} head={rec['head']} refusals={rec['count']} "
-                     f"error={rec['error']}")
+    since = min(since for since, _ in held.values())
+    lines = [f"repo={slug} reason=merge-refusal since={since} count={len(held)}"]
+    lines += [line for _, (_, line) in sorted(held.items())]
     write_atomic(alert, "\n".join(lines) + "\n")
+
+
+def write_latch(paths, slug, rec):
+    write_atomic(paths.latch_path(slug, rec["pr"]), json.dumps(rec, sort_keys=True) + "\n")
+
+
+def ordinary_count(rec, hold):
+    """The refusals of a record that count toward MAX_MERGE_REFUSALS. A record
+    without `workflow_hold` may have counted the hold's own."""
+    count = int(rec.get("count") or 0)
+    return count if rec.get("workflow_hold") else max(0, count - hold.refusals)
+
+
+def request_update(paths, slug, number, head, rec, hold, error=None):
+    """Mark the head's record as a workflow hold: the request fleet-rebase
+    answers. Writes nothing when the record already says so. `error` is a
+    refusal just received, which the record has not counted."""
+    rec = rec or {}
+    count = int(rec.get("count") or 0) if error else ordinary_count(rec, hold)
+    wanted = {**rec, "repo": slug, "pr": number, "head": head, "since": hold.since,
+              "count": count, "workflow_hold": True,
+              "permission_hold": bool(rec.get("permission_hold")),
+              "error": error or rec.get("error") or mc.WORKFLOW_HOLD_REASON}
+    if wanted != rec:
+        write_latch(paths, slug, wanted)
+
+
+def publish_owner_outcome(paths, slug, number, head, hold):
+    """Record, once per hold, fleet-rebase's answer that no branch update
+    cures it. The answer names the hold it is for by head and start."""
+    if hold.owner:
+        return
+    try:
+        answer = json.loads(paths.update_path(slug, number).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(answer, dict) or answer.get("answer") != mc.OWNER_OUTCOME \
+            or (answer.get("head"), answer.get("since")) != (head, hold.since):
+        return
+    reason = str(answer.get("reason") or "")
+    append_event(paths.ledger, event=mc.WORKFLOW_OUTCOME_EVENT, repo=slug, pr=number, head=head,
+                 outcome=mc.OWNER_OUTCOME, reason=reason)
+    log(f"PR #{number}: {mc.WORKFLOW_HOLD_REASON}; the owner merges it ({reason})")
 
 
 def record_refusal_count(paths, slug, assessment, error):
     prior = read_latches(paths, slug).get(assessment.number, {})
     same_head = prior.get("head") == assessment.head
+    hold = read_workflow_holds(paths, slug).get((assessment.number, assessment.head))
+    if hold:
+        request_update(paths, slug, assessment.number, assessment.head,
+                       prior if same_head else None, hold, error)
+        log(f"PR #{assessment.number}: {mc.WORKFLOW_HOLD_REASON}; holding head "
+            f"{assessment.head[:9]} until the head changes, the PR closes or merges, or the "
+            "app gains the permission; fleet-rebase updates the branch if that cures it")
+        return
     count = int(prior.get("count") or 0) + 1 if same_head else 1
     permission_hold = bool(same_head and prior.get("permission_hold"))
     permission_hold = permission_hold or PERMISSION_REFUSAL in error
@@ -777,7 +847,7 @@ def record_refusal_count(paths, slug, assessment, error):
            "error": error, "count": count, "permission_hold": permission_hold,
            "since": (prior.get("since") if same_head else None)
                     or now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")}
-    write_atomic(paths.latch_path(slug, assessment.number), json.dumps(rec, sort_keys=True) + "\n")
+    write_latch(paths, slug, rec)
     if refusal_held(rec) and not refusal_held(prior):
         reason = "permission refusal" if permission_hold and count < MAX_MERGE_REFUSALS else (
             f"{count} refusals")
@@ -799,9 +869,51 @@ def release_permission_holds(paths, slug, merged_number):
         if not rec.get("permission_hold") or int(rec.get("count") or 0) >= MAX_MERGE_REFUSALS:
             continue
         rec["permission_hold"] = False
-        write_atomic(paths.latch_path(slug, number), json.dumps(rec, sort_keys=True) + "\n")
+        write_latch(paths, slug, rec)
         log(f"PR #{number}: permission hold released after another merge; "
             f"refusal count remains {rec.get('count')}")
+
+
+def new_workflow_files(slug, head, merge_sha):
+    """The workflow files the squash commit wrote with content the PR's head
+    does not hold. Only the files that commit changes count: its tree holds
+    master's other workflow files too, and those differ from any older head."""
+    blobs = '[.filename, .sha] | @tsv'
+    written = gh_lines(["api", f"repos/{slug}/commits/{merge_sha}", "--paginate", "--jq",
+                        f'.files[] | select(.filename | startswith("{mc.WORKFLOW_PREFIX}")) '
+                        f'| select(.status != "removed") | {blobs}'])
+    if not written:
+        return []
+    on_head = set(gh_lines(["api", f"repos/{slug}/contents/{mc.WORKFLOW_PREFIX.rstrip('/')}"
+                            f"?ref={head}", "--jq", ".[] | [.path, .sha] | @tsv"]))
+    return sorted(row.split("\t")[0] for row in written if row not in on_head)
+
+
+def release_workflow_holds(paths, slug, merged_number, head, merge_sha):
+    """End every workflow hold in the repository once a merge shows the app
+    may write a workflow file no branch held. Refusals the holds account for
+    leave the count, so a released head is attempted again."""
+    holds = read_workflow_holds(paths, slug)
+    if not holds or not merge_sha:
+        return
+    try:
+        files = new_workflow_files(slug, head, merge_sha)
+    except GhError as exc:
+        log(f"PR #{merged_number}: workflow holds kept; the merge's files are unread: {exc}")
+        return
+    if not files:
+        return
+    append_event(paths.ledger, event=mc.WORKFLOW_RELEASE_EVENT, repo=slug, pr=merged_number,
+                 merge_sha=merge_sha, files=files)
+    for number, rec in read_latches(paths, slug).items():
+        hold = holds.get((number, rec["head"]))
+        if not hold:
+            continue
+        rec["count"] = ordinary_count(rec, hold)
+        rec["workflow_hold"] = False
+        write_latch(paths, slug, rec)
+        log(f"PR #{number}: workflow hold released; PR #{merged_number} merged with new content "
+            f"in {', '.join(files)}")
 
 
 # --- merge -------------------------------------------------------------------------------
@@ -945,6 +1057,7 @@ def record_merge(paths, slug, assessment, hold_secs, merge_sha=None):
     log(f"PR #{assessment.number}: merged ({assessment.kind}) head={assessment.head[:9]} "
         f"merge={str(merge_sha)[:9]}")
     release_permission_holds(paths, slug, assessment.number)
+    release_workflow_holds(paths, slug, assessment.number, assessment.head, merge_sha)
     sync_alert(paths, slug)
     run_audit(paths, slug, assessment.number, audit_comment(assessment, hold_secs), set(), 1)
 
@@ -1142,6 +1255,7 @@ def mode_dry_run(paths, slug):
         return 1
     rows = []
     latches = read_latches(paths, slug)
+    holds = read_workflow_holds(paths, slug)
     in_flight = pending_merges(read_ledger(paths.ledger), slug)
     master_red = once(lambda: open_master_red(slug))
     always_run = once(lambda: master_always_run(slug))
@@ -1153,7 +1267,12 @@ def mode_dry_run(paths, slug):
             continue
         held = latches.get(number)
         flying = in_flight.get(number)
-        if a.eligible and held and held.get("head") == a.head and refusal_held(held):
+        hold = holds.get((number, a.head))
+        if a.eligible and hold:
+            move = "merge it yourself" if hold.owner else "a branch update by fleet-rebase is due"
+            why = f"{mc.WORKFLOW_HOLD_REASON}; held since {hold.since}: {move}"
+            a = Assessment(number, a.title, a.kind, why, False, a.head, a.body)
+        elif a.eligible and held and held.get("head") == a.head and refusal_held(held):
             why = (f"merge refusal held after {held.get('count')} attempt(s) since "
                    f"{held.get('since')}: {held.get('error')}")
             a = Assessment(number, a.title, a.kind, why, False, a.head, a.body)
@@ -1204,6 +1323,7 @@ def mode_auto(paths, slug):
             log(f"candidate list unreadable: {exc}")
             return 1
         latches = read_latches(paths, slug)
+        holds = read_workflow_holds(paths, slug)
         for number in sorted(set(latches) - set(numbers)):
             clear_latch(paths, slug, number, "no longer an open approved PR")
             del latches[number]
@@ -1222,6 +1342,13 @@ def mode_auto(paths, slug):
             held = latches.get(number)
             if held and held.get("head") != a.head:
                 clear_latch(paths, slug, number, "the head changed")
+                held = None
+            hold = holds.get((number, a.head))
+            if hold:
+                request_update(paths, slug, number, a.head, held, hold)
+                if a.eligible:
+                    publish_owner_outcome(paths, slug, number, a.head, hold)
+                    continue
             elif held and a.eligible and refusal_held(held):
                 continue
             if not a.eligible:
