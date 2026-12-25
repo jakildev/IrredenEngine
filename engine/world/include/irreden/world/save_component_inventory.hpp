@@ -155,7 +155,6 @@
 #include <irreden/update/components/component_lerp_component.hpp>
 #include <irreden/update/components/component_lifetime.hpp>
 #include <irreden/update/components/component_magnitude.hpp>
-#include <irreden/update/components/component_overlap_contact_batch.hpp>
 #include <irreden/update/components/component_periodic_idle.hpp>
 #include <irreden/update/components/component_prefab_parts.hpp>
 #include <irreden/update/components/component_procedural_animation.hpp>
@@ -250,7 +249,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_CameraZoomFrameState)
 // Class C — transient per-frame events / device input
 IR_SAVE_OPT_OUT(IRComponents::C_ContactBuffer)
 IR_SAVE_OPT_OUT(IRComponents::C_ContactEvent)
-IR_SAVE_OPT_OUT(IRComponents::C_OverlapContactBatch)
 IR_SAVE_OPT_OUT(IRComponents::C_MouseScroll)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessage)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageData)
@@ -573,7 +571,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_CameraZoomFrameState,
     IRComponents::C_ContactBuffer,
     IRComponents::C_ContactEvent,
-    IRComponents::C_OverlapContactBatch,
     IRComponents::C_MouseScroll,
     IRComponents::C_MidiMessage,
     IRComponents::C_MidiMessageData,

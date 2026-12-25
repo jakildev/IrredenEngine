@@ -24,7 +24,6 @@
 #include <irreden/update/components/component_rhythmic_launch.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_build_collider_index.hpp>
-#include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
@@ -75,7 +74,6 @@ class CollisionContactTraceTest : public testing::Test {
             IRTime::Events::UPDATE,
             {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
              IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-             IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>(),
              IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
              m_dispatch}
         );
@@ -274,8 +272,7 @@ class CollisionContactBufferTest : public testing::Test {
         , m_systemManager{} {
         m_systemManager.registerPipeline(
             IRTime::Events::UPDATE,
-            {IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>(),
-             IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()}
+            {IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()}
         );
     }
 
@@ -349,13 +346,11 @@ class LuaCollisionContactTraceTest : public testing::Test {
         , m_systemManager{} {
         m_lua.bindLuaDrivenEcs();
         m_lua.registerPrefabSystems<
-            IRSystem::COLLISION_EVENT_CLEAR,
             IRSystem::COLLISION_NOTE_PLATFORM,
             IRSystem::DISPATCH_LUA_OVERLAP>();
         m_systemManager.registerPipeline(
             IRTime::Events::UPDATE,
-            {IRSystem::findSystem(IRSystem::COLLISION_EVENT_CLEAR),
-             IRSystem::findSystem(IRSystem::COLLISION_NOTE_PLATFORM),
+            {IRSystem::findSystem(IRSystem::COLLISION_NOTE_PLATFORM),
              IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP)}
         );
     }
@@ -512,7 +507,6 @@ TEST(CollisionContactTraceNamedCase, MoverCreatedAfterPropagateStartsAtOriginAnd
         IRTime::Events::UPDATE,
         {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
          spawn,
-         IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>(),
          IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()}
     );
 
