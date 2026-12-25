@@ -147,6 +147,7 @@ LABELS=(
     "fleet:verified-linux|0e8a16|Smoking agent set this on a successful Linux smoke run; audit trail, not a merge gate"
     "fleet:verified-macos|0e8a16|Smoking agent set this on a successful macOS smoke run; audit trail, not a merge gate"
     "fleet:verified-windows|0e8a16|Windows smoke worker or platform-catchup set this on a successful Windows smoke; audit trail"
+    "fleet:same-provider-review|0e8a16|A review of this PR ran on its author's provider: the Codex gate was closed; audit trail"
     "fleet:needs-gl-host|c5def5|Remaining work needs an OpenGL-4.5 host (Linux/Windows); Metal panes skip unless backend-symmetric"
     "fleet:needs-macos-host|c5def5|Remaining work needs a macOS host; non-mac panes skip (dispatch, claim, amending-claim)"
     "fleet:backend-symmetric|c5def5|Task fixes both .glsl and .metal twins; Metal hosts may claim despite fleet:needs-gl-host"

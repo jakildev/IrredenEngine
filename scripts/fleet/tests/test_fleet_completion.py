@@ -81,6 +81,20 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(verdict, fc.VERDICT_NOOP)
         self.assertEqual(detail, "claim released without target progress")
 
+    def test_the_dispatchers_audit_label_is_not_progress(self):
+        timeline = [
+            event("labeled", label={"name": "fleet:reviewing-mac-pool-3"}),
+            event("labeled", label={"name": "fleet:same-provider-review"}),
+            event("unlabeled", label={"name": "fleet:reviewing-mac-pool-3"}),
+        ]
+        self.assertEqual(
+            fc.assess(LABEL, [], [], HOST_AGENT, DISPATCHED, timeline=timeline)[0],
+            fc.VERDICT_NOOP)
+        timeline.append(event("labeled", label={"name": "fleet:approved"}))
+        self.assertEqual(
+            fc.assess(LABEL, [], [], HOST_AGENT, DISPATCHED, timeline=timeline)[0],
+            fc.VERDICT_FINISHED)
+
     def test_progress_event_since_dispatch_is_finished(self):
         owner = {"user": {"login": "jakildev", "type": "User"},
                  "author_association": "OWNER"}
