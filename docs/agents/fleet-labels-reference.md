@@ -68,9 +68,9 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   spike"). Ingest stamps every approved, non-skip task up front, with its
   model label and `fleet:blocked` where a predecessor is open.
 - `fleet:master-red` — **master-CI scout and auto-merge host reader**, on the
-  single open incident for an engine workflow. Either source comments red and
-  green evidence; only a fixing PR closes it. It is approved, no-plan work
-  elected before ordinary tasks but after conflict and feedback work.
+  single open incident for an engine workflow. Only a fixing PR closes it. It
+  is approved, no-plan work, elected before all other work
+  ([evidence, culprit and order](../design/master-red-recovery.md)).
 - `fleet:fable` / `fleet:opus` / `fleet:sonnet` — **ingest**, from the
   `**Model:**` field (opus when absent). The dispatcher launches each iteration
   with its task's class and `fleet-claim` exact-matches it. A reviewer may add
@@ -333,7 +333,7 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
   `fleet:resolving-*`, no design park, no live `fleet:reviewing-*` or
   `fleet:amending-*` (the lane force-pushes; both namespaces are disjoint,
   so each is excluded explicitly); stacked children defer to their base. Counts as one opus
-  item in the class election, ranked ahead of feedback and task pickup.
+  item in the class election, ranked ahead of feedback and ordinary tasks.
 - `fleet:needs-gl-host` / `fleet:needs-macos-host` — issue and PR. **Human/architect** signal
   (GL scout backstop, precision-first: an explicit Linux / Windows / OpenGL need or a
   `src/opengl/` file, never `.glsl` or `src/metal/`) naming the host (GL 4.5, or macOS) the
