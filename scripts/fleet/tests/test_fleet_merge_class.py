@@ -715,6 +715,24 @@ class Enablement(unittest.TestCase):
                 self.assertFalse(en.smoke_waits)
                 self.assertTrue(any(problem in p for p in en.problems))
 
+    def test_trial_switch_defaults_on_and_accepts_only_on_or_off(self):
+        self.assertTrue(self.read("FLEET_AUTOMERGE_CLASSES=all\n").trial_enabled)
+        self.assertTrue(
+            self.read("FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_TRIAL=on\n")
+            .trial_enabled
+        )
+        self.assertFalse(
+            self.read("FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_TRIAL=off\n")
+            .trial_enabled
+        )
+        for value in ("yes", "ON", "", "maybe"):
+            with self.subTest(value=value):
+                en = self.read(
+                    f"FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_TRIAL={value}\n"
+                )
+                self.assertFalse(en.enabled)
+                self.assertTrue(any("AUTOMERGE_TRIAL" in problem for problem in en.problems))
+
     def test_authors_default_to_empty_and_resolve_to_the_owner(self):
         en = self.read("FLEET_AUTOMERGE_CLASSES=all\n")
         self.assertEqual(en.classes, frozenset({"all"}))

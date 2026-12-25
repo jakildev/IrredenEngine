@@ -132,12 +132,14 @@ merges nothing and exits 1.
 ## Enablement
 
 `FLEET_AUTOMERGE_CLASSES`, `FLEET_AUTOMERGE_REPOS`,
-`FLEET_AUTOMERGE_AUTHORS`, `FLEET_AUTOMERGE_SMOKE_DEBT` and
-`FLEET_AUTOMERGE_HOLD_SECS` in `~/.fleet/fleet-up.conf` are the only inputs.
+`FLEET_AUTOMERGE_AUTHORS`, `FLEET_AUTOMERGE_SMOKE_DEBT`,
+`FLEET_AUTOMERGE_HOLD_SECS` and `FLEET_AUTOMERGE_TRIAL` in
+`~/.fleet/fleet-up.conf` are the only inputs.
 The executor parses the file itself; it reads no environment variable and
 takes no class or repo flag that enables anything, and an unknown class, an
 unknown repo key, a token that is not an account login, a smoke-debt policy
-other than `merge` or `wait`, a malformed hold, or a knob value that is not
+other than `merge` or `wait`, a trial policy other than `on` or `off`, a
+malformed hold, or a knob value that is not
 one quoted or bare shell word (an unterminated quote, text glued to a closing
 quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
 (`engine`, `game`); unset or empty means `engine` alone. The class list is one
@@ -253,6 +255,37 @@ holder re-reads GitHub. Evidence is ordered by commit. A host green clears the
 alert only when its tier covered every suite in the incident's newest red
 evidence, and never closes the incident; only a fixing PR does that.
 
+### Trial merge gate
+
+After every cheaper candidate gate passes, the engine lane reads master's tip
+from GitHub, fetches that exact commit and the candidate head into the owned
+reading clone, and builds their tree with `git merge-tree --write-tree`. It
+runs the fast tier from that synthetic merge tree under one 300-second budget,
+then re-reads master's tip and refuses a stale tree if it moved during the run.
+`FLEET_AUTOMERGE_TRIAL=on` is the default; `off` skips this gate. A repository
+without the fast-tier manifest keeps its existing merge behavior.
+
+The full reading shares the exact-tree record store above. A record answers a
+request only when its `suites` cover every requested suite, so the failed-suite
+reads used during collision search never masquerade as a full-tier result. A
+second assessment of the same head and tip reuses the tree reading, and a
+later merge commit with that tree reuses it as the post-merge reading.
+
+A green trial posts the `trial-merge` success status and admits the merge. A
+red trial posts failure, refuses the candidate, then checks the head on its
+merge base before bisecting master's first-parent commits to the current tip.
+It runs only the failed suites and names the first colliding pull request when
+one can be attributed. One comment per head and tip records the failed suites
+and either the collision or why it could not be named. An unread trial refuses
+without posting a status; its channel-wide consecutive-attempt counter and
+`trial-merge-unread-<repository>` alert are separate from the post-merge
+reading's counter and alert. A usable reading clears them. The ordinary
+check-rollup gate ignores the status context because this last gate owns it;
+only a red trial's failed status routes the head to its author through R12.
+
+`--dry-run` runs no suite and writes nothing. It reports a cached trial for the
+exact head and tip when one exists, otherwise `trial: not taken`.
+
 The lane counts GitHub refusals per PR head in one record per PR at
 `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
 holds the head, so GitHub's timeout wording receives two more attempts but an
@@ -322,7 +355,7 @@ above); it is removed once no hold stands.
 
 Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `pr`, `class`, `head`, `merge_sha`, `title`, `provenance`, `hold_secs`,
-`files`, `areas`, `flags`), `merge-pending` (the same fields less
+`files`, `areas`, `flags`, `trial_tree`, `trial_duration`), `merge-pending` (the same fields less
 `merge_sha`, plus the request `uuid`), `audit-complete` (`steps`,
 `nit_closed`), `audit-error` (`step`, `attempt`, `error`), `merge-failed`,
 `workflow-hold` (`head`, `outcome`, `reason`), `workflow-hold-released` (`pr`
@@ -389,7 +422,8 @@ Merging the implementation enables nothing. The lane's `gh` calls run under
 the dispatcher's identity, the fleet's GitHub App where one is configured
 ([`FLEET-RUNTIME.md`](../agents/FLEET-RUNTIME.md) § GitHub App), so before
 the first enablement the App needs **Contents: read & write** (the squash
-merge and the branch delete); without it every attempt lands as a
+merge and the branch delete) and **Commit statuses: read & write** (the
+`trial-merge` result); without them every attempt lands as a
 `merge-failed` event and nothing merges. The human reviews the operator
 dry-run (`fleet-merge-preview`), then sets `FLEET_AUTOMERGE_CLASSES`. A
 host widening one class at a time reads `fleet-health --since 7d` between

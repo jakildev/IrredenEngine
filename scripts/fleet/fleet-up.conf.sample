@@ -607,8 +607,9 @@
 # Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
 # enablement, and grant the fleet's GitHub App "Contents: read & write"
-# first: the lane merges as the App, and a read-only App turns every attempt
-# into a merge-failed event.
+# and "Commit statuses: read & write" first: the lane merges as the App and
+# publishes the trial result; a read-only App turns every attempt into a
+# refusal or merge-failed event.
 # FLEET_AUTOMERGE_CLASSES="rebless ratchet"
 # Repo keys the lane may merge in (engine, game); unset or empty = engine
 # only. The class list above applies to every repo named here, so leave out
@@ -628,6 +629,9 @@
 # veto window; 0 = merge on the first tick). `human:hold` on a PR and
 # ~/.fleet/automerge.off on a host stop the lane regardless.
 # FLEET_AUTOMERGE_HOLD_SECS=0
+# `on` (default) runs the fast fleet tier on the exact head-on-master trial
+# tree before merging. `off` is the owner's fail-open switch for this gate.
+# FLEET_AUTOMERGE_TRIAL="on"
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------
 # These settings are read/exported by fleet-dispatcher. Restart the dispatcher
