@@ -18,11 +18,13 @@ suites.
 that pipes the runner (`run_all.sh | tee`) must run with pipefail, or the
 job goes green on any suite failure.
 """
+import os
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -49,9 +51,9 @@ if __name__ == "__main__":
 """
 
 
-def _run_runner(directory: Path) -> subprocess.CompletedProcess:
+def _run_runner(directory: Path, *options: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [verify_common.resolve_bash(), str(_RUN_ALL), str(directory)],
+        [verify_common.resolve_bash(), str(_RUN_ALL), *options, str(directory)],
         capture_output=True, text=True)
 
 
@@ -125,6 +127,124 @@ class RunAllRunnerTest(unittest.TestCase):
         r = _run_runner(Path("/nonexistent-dir-for-run-all-test"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("not a directory", r.stderr)
+
+    # ------------------------------------------------------------------
+    # The worker count changes the order of the results and nothing else.
+    # ------------------------------------------------------------------
+
+    def _parallel_fixture(self, d: Path) -> None:
+        """Six passing suites and one failing one; two print many lines."""
+        for name in "abcdef":
+            _write(d, f"test_{name}.py", _TRIVIAL_CASE)
+        for name in ("test_c.py", "test_noisy.py"):
+            _write(d, name,
+                   f"for i in range(400):\n    print('{name}', i, flush=True)\n"
+                   "raise SystemExit(5)\n")
+
+    def test_worker_count_does_not_change_the_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            self._parallel_fixture(d)
+            serial, parallel = (_run_runner(d, "--jobs", n) for n in ("1", "4"))
+            results, annotations = [], []
+            for r, jobs in ((serial, 1), (parallel, 4)):
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f"{jobs} worker(s)", r.stdout.splitlines()[0])
+                self.assertIn("7 suite(s) — 5 passed, 2 failed", r.stdout)
+                results.append(sorted(re.findall(r"^(?:PASS|FAIL)  .*$", r.stdout, re.M)))
+                annotations.append(re.findall(r"^::error.*$", r.stdout, re.M))
+            self.assertEqual(len(results[0]), 7)
+            self.assertEqual(results[0], results[1])
+            self.assertEqual(annotations[0], annotations[1])
+            self.assertEqual(annotations[0], [
+                "::error title=fleet-tests failed suites::test_c.py@? test_noisy.py@?"])
+            self.assertEqual(serial.stderr, parallel.stderr)
+
+    def test_parallel_output_blocks_do_not_interleave(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            self._parallel_fixture(d)
+            lines = _run_runner(d, "--jobs", "4").stdout.splitlines()
+            for name in ("test_c.py", "test_noisy.py"):
+                start = lines.index(f"FAIL  {name} (exit 5)")
+                self.assertEqual(lines[start + 1:start + 401],
+                                 [f"      | {name} {i}" for i in range(400)])
+                self.assertRegex(lines[start + 401], rf"^TIME  {re.escape(name)} [0-9.]+s$")
+
+    def test_jobs_runs_suites_at_the_same_time(self):
+        """Each suite waits for the other's marker, so one worker cannot pass."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for mine, other in (("a", "b"), ("b", "a")):
+                _write(d, f"test_{mine}.py",
+                       "import time\nfrom pathlib import Path\n"
+                       "here = Path(__file__).resolve().parent\n"
+                       f"(here / 'up_{mine}').touch()\n"
+                       "end = time.monotonic() + 3\n"
+                       f"while not (here / 'up_{other}').exists():\n"
+                       "    if time.monotonic() > end:\n"
+                       "        raise SystemExit('alone')\n"
+                       "    time.sleep(0.01)\n" + _TRIVIAL_CASE)
+            r = _run_runner(d, "--jobs=2")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for marker in d.glob("up_*"):
+                marker.unlink()
+            r = _run_runner(d, "--jobs=1")
+            self.assertIn("FAIL  test_a.py (exit 1)", r.stdout)
+
+    def test_bad_options_are_usage_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write(Path(tmp), "test_a.py", _TRIVIAL_CASE)
+            for options in (("--jobs", "0"), ("--jobs", "-1"), ("--jobs", "two"),
+                            ("--jobs", "1.5"), ("--jobs", ""), ("--jobs=",),
+                            ("--jobs=0",), ("--workers", "2"), ("-j2",)):
+                with self.subTest(options=options):
+                    r = _run_runner(Path(tmp), *options)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn("usage:", r.stderr)
+                    self.assertNotIn("PASS", r.stdout)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_killed_worker_fails_the_suites_it_leaves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            _write(d, "test_a.py", _TRIVIAL_CASE)
+            _write(d, "test_b.py", "import os\nos.kill(os.getppid(), 9)\n")
+            _write(d, "test_c.py", _TRIVIAL_CASE)
+            r = _run_runner(d)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("PASS  test_a.py (1 tests)", r.stdout)
+            for name in ("test_b.py", "test_c.py"):
+                self.assertIn(f"FAIL  {name} (no result)", r.stdout)
+            self.assertIn("suites::test_b.py@? test_c.py@?\n", r.stdout)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_stopped_runner_leaves_no_suite_running(self):
+        """A suite's own child must die too: the compilers are such children."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in "ab":
+                _write(d, f"test_{name}.py",
+                       "import subprocess\nfrom pathlib import Path\n"
+                       "child = subprocess.Popen(['sleep', '60'])\n"
+                       "here = Path(__file__).resolve().parent\n"
+                       f"(here / 'tmp_{name}').write_text(str(child.pid))\n"
+                       f"(here / 'tmp_{name}').rename(here / 'pid_{name}')\n"
+                       "child.wait()\n")
+            runner = subprocess.Popen(
+                [verify_common.resolve_bash(), str(_RUN_ALL), "--jobs", "2", str(d)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(runner.kill)
+            end = time.monotonic() + 30
+            while len(list(d.glob("pid_*"))) < 2 and time.monotonic() < end:
+                time.sleep(0.02)
+            pids = [int(p.read_text()) for p in d.glob("pid_*")]
+            self.assertEqual(len(pids), 2)
+            runner.terminate()
+            self.assertEqual(runner.wait(timeout=30), 143)
+            for pid in pids:
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
 
     # ------------------------------------------------------------------
     # The regression lock for per-process isolation.

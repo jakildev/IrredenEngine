@@ -54,7 +54,8 @@ exception tier with `python3 -m pip install pillow`; CI pins the version in
 `render-harness-tests.yml`. Shader contract suites also require `c++`: a host
 without it reports the suite as skipped, and the CI workflow rejects that
 result. `run_all.sh` prints each suite's test count, so a suite that skipped or
-never ran reads differently from one that passed.
+never ran reads differently from one that passed; `--jobs <N>` runs up to N
+suites at once (default 1) with the same results and exit status.
 
 ## Default-off features need a positive enabled-path test
 

@@ -524,14 +524,31 @@ class CommandLineTest(unittest.TestCase):
 
 
 class CheckedInTreeTest(unittest.TestCase):
-    def test_checked_in_tree_is_clean(self):
-        failures, counts = audit.audit(audit.DEFAULT_ROOT, audit.DEFAULT_ALLOWLIST)
-        self.assertEqual(failures, [])
-        self.assertGreater(counts["glsl"], 0)
-        self.assertGreater(counts["metal"], 0)
-        self.assertGreater(counts["shared"], 0)
-        self.assertGreater(counts["twins"], 0)
-        self.assertGreater(counts["generated"], 0)
+    """The audit reads the checked-in tree. Its findings are graded by the
+    Shader Parity workflow, not here."""
+
+    POPULATIONS = ("glsl", "metal", "shared", "twins", "generated")
+
+    def assert_reads_the_tree(self, root, allowlist):
+        _, counts = audit.audit(root, allowlist)
+        for name in self.POPULATIONS:
+            self.assertGreater(counts[name], 0, name)
+        # The audit reports an unreadable allowlist as a finding.
+        entries, twins, _ = audit.load_allowlist(allowlist)
+        self.assertTrue(entries or twins, f"no allowlist rows read from {allowlist}")
+
+    def test_audit_reads_the_checked_in_tree(self):
+        self.assert_reads_the_tree(audit.DEFAULT_ROOT, audit.DEFAULT_ALLOWLIST)
+
+    def test_an_empty_or_unreadable_tree_is_caught(self):
+        tree = Tree()
+        self.addCleanup(tree.close)
+        with self.assertRaises(AssertionError):
+            self.assert_reads_the_tree(tree.root, audit.DEFAULT_ALLOWLIST)
+        with self.assertRaises(FileNotFoundError):
+            self.assert_reads_the_tree(tree.root / "absent", audit.DEFAULT_ALLOWLIST)
+        with self.assertRaises(AssertionError):
+            self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.root / "absent.json")
 
 
 if __name__ == "__main__":
