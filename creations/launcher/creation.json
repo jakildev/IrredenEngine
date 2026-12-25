@@ -13,5 +13,6 @@
       "description": "Run it through ir-launcher, which installs and updates it.",
       "presets": [{ "name": "Interactive", "args": [] }]
     }
-  ]
+  ],
+  "tier": "tool"
 }

@@ -11,7 +11,7 @@
     {
       "name": "IRRepositionStress",
       "display": "Reposition stress",
-      "description": "Exercises live entity repositioning, churn, and stale-handle probes.",
+      "description": "Verifies live entity repositioning and churn do not leave stale handles; the fleet-run harness executes the stress probes.",
       "presets": [
         {
           "name": "Interactive",
@@ -19,5 +19,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

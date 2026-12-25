@@ -21,8 +21,10 @@
 #include <irreden/audio/components/component_midi_lua_handlers.hpp>
 #include <irreden/common/static_audit.hpp>
 #include <irreden/common/static_residents.hpp>
+#include <irreden/common/identity.hpp>
 
 #include <irreden/world.hpp>
+#include <irreden/world/live_resize_frame_hook.hpp>
 #include <irreden/world/main_loop_frame.hpp>
 #include <irreden/world/run_verdict_lua.hpp>
 
@@ -249,7 +251,9 @@ std::unique_ptr<World::WindowPlacement> World::prepareWindow(bool showLoadingScr
 World::World(
     const char *configFileName,
     const char *configPresetFile,
-    const WorldConfigOverrides &overrides
+    const WorldConfigOverrides &overrides,
+    const std::filesystem::path &creationManifestPath,
+    std::string_view executableStem
 )
     : m_worldConfig{configFileName, configPresetFile, overrides}
     , m_IRGLFWWindow{
@@ -381,6 +385,12 @@ World::World(
     // name -> dead-id entry that asserts on the next getEntityByName.
     IREntity::singleton<IRComponents::C_EntityEventHandlers>();
     IREntity::singleton<IRComponents::C_MidiLuaHandlers>();
+    if (!creationManifestPath.empty()) {
+        IRPrefab::Identity::load(creationManifestPath, executableStem);
+        if (IRPrefab::Identity::loaded()) {
+            IRWindow::setWindowTitle(IRPrefab::Identity::title());
+        }
+    }
     m_fileDialogPanel = [this](const IRWindow::FileDialogRequest &request) {
         return IRWindow::platformOpenFileDialog(m_IRGLFWWindow.getRawWindow(), request);
     };
@@ -604,6 +614,7 @@ void World::setCaptureRunRequested(bool requested) {
 
 struct World::FrameStages {
     World &world_;
+    bool paceFrames_;
 
     bool shouldUpdate() {
         return world_.m_timeManager.shouldUpdate();
@@ -611,36 +622,30 @@ struct World::FrameStages {
     void pollEvents() {
         IRRender::device()->prepareInput();
         auto &window = world_.m_IRGLFWWindow;
-#if defined(_WIN32)
-        // Only dispatch extra frames inside event polling. A programmatic
-        // resize in a system must never recursively run its own pipeline.
-        static thread_local World *pollingWorld = nullptr;
         const auto gui = IREntity::getComponentOptional<IRComponents::C_WindowSizedGui>(
             IRRender::getCanvas("gui")
         );
-        const bool live = gui && (*gui)->liveResize_ && !world_.m_captureRunRequested &&
-                          window.getWindowMode() == IRWindow::WindowMode::NORMAL;
-        GLFWwindowsizefun previous = nullptr;
+        const bool live = shouldDrawLiveResizeFrames(
+            IRPlatform::kOperatingSystem,
+            gui && (*gui)->liveResize_,
+            world_.m_captureRunRequested,
+            window.getWindowMode()
+        );
+        LiveResizeFrameHook hook(window, [this]() {
+            auto *device = IRRender::device();
+            device->prepareCpuFrame(paceFrames_);
+            device->setLiveResizePresent(true);
+            world_.render();
+            device->setLiveResizePresent(false);
+        });
         if (live) {
-            pollingWorld = &world_;
-            previous =
-                glfwSetWindowSizeCallback(window.getRawWindow(), [](GLFWwindow *, int w, int h) {
-                    if (pollingWorld == nullptr || w <= 0 || h <= 0) {
-                        return;
-                    }
-                    auto *world = std::exchange(pollingWorld, nullptr);
-                    world->render();
-                    pollingWorld = world;
-                });
+            hook.arm();
         }
-#endif
         window.pollEvents();
-#if defined(_WIN32)
-        if (live) {
-            glfwSetWindowSizeCallback(window.getRawWindow(), previous);
-            pollingWorld = nullptr;
+        hook.disarm();
+        if (hook.framesDrawn() > 0) {
+            IRRender::device()->prepareCpuFrame(paceFrames_);
         }
-#endif
         world_.m_inputLatency.recordPoll(IRRender::steadyClockSeconds);
         world_.m_renderer.recordPickInputPoll(IRRender::steadyClockSeconds());
     }
@@ -772,7 +777,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                 );
             }
 
-            FrameStages stages{*this};
+            FrameStages stages{*this, paceFrames};
             const uint32_t updateTicksThisFrame = runMainLoopFrame(stages);
             if (m_handOffLeaseLost) {
                 break;

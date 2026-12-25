@@ -181,6 +181,47 @@ TEST(ScaleIntervalsTest, AllScalesHaveValidSize) {
 }
 
 // ---------------------------------------------------------------------------
+// MIDI timing
+// ---------------------------------------------------------------------------
+
+static_assert(kMidiTicksPerWholeNote == 1920);
+static_assert(midiTicksPerMeasure(4, 4) == 1920.0);
+static_assert(midiMeasuresPerSecond(120.0, 4, 4) == 0.5);
+static_assert(midiTicksPerSecond(120.0, 4, 4) == 960.0);
+static_assert(midiSequenceLengthTicks(4, 4, 2) == 3840.0);
+static_assert(midiTicksPerFixedUpdate(120.0, 4, 4) == 16.0);
+
+TEST(MidiTiming, TicksPerMeasureFollowsTheTimeSignature) {
+    EXPECT_DOUBLE_EQ(midiTicksPerMeasure(3, 4), 1440.0);
+    EXPECT_DOUBLE_EQ(midiTicksPerMeasure(6, 8), 1440.0);
+    EXPECT_DOUBLE_EQ(midiTicksPerMeasure(7, 8), 1680.0);
+}
+
+TEST(MidiTiming, RatesScaleWithTempo) {
+    EXPECT_DOUBLE_EQ(midiMeasuresPerSecond(60.0, 4, 4), 0.25);
+    EXPECT_DOUBLE_EQ(midiMeasuresPerSecond(90.0, 3, 4), 0.5);
+    EXPECT_DOUBLE_EQ(midiTicksPerSecond(60.0, 4, 4), 480.0);
+    EXPECT_DOUBLE_EQ(midiTicksPerSecond(90.0, 3, 4), 720.0);
+}
+
+TEST(MidiTiming, SequenceLengthIsMeasuresTimesMeasureTicks) {
+    EXPECT_DOUBLE_EQ(midiSequenceLengthTicks(3, 4, 2), 2880.0);
+    EXPECT_DOUBLE_EQ(midiSequenceLengthTicks(7, 8, 3), 5040.0);
+}
+
+TEST(MidiTiming, FixedUpdateAdvanceDividesTheRateByTheFrameRate) {
+    EXPECT_DOUBLE_EQ(midiTicksPerFixedUpdate(60.0, 4, 4), 8.0);
+    EXPECT_DOUBLE_EQ(midiTicksPerFixedUpdate(90.0, 3, 4), 12.0);
+}
+
+TEST(MidiTiming, TempoIsSinglePrecision) {
+    // 140 BPM in 3/4 is 1120 ticks/s exactly, but the single-precision rate
+    // sits just below it, which decides the truncated length of a note hold.
+    EXPECT_LT(midiTicksPerSecond(140.0, 3, 4), 1120.0);
+    EXPECT_EQ(static_cast<int>(0.25 * midiTicksPerSecond(140.0, 3, 4)), 279);
+}
+
+// ---------------------------------------------------------------------------
 // kNumScaleModes sentinel
 // ---------------------------------------------------------------------------
 

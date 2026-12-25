@@ -13,6 +13,7 @@ fleet-luajit creations/launcher/test/catalog_scroll.lua
 fleet-luajit creations/launcher/test/text_scale_layout.lua
 fleet-luajit creations/launcher/test/launch_descriptor.lua
 fleet-luajit creations/launcher/test/update_status.lua
+fleet-luajit creations/launcher/test/source_rows.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout-check \
@@ -50,12 +51,15 @@ which otherwise follows the display; a layout change passes every session at bot
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
-  `test/stub_editors/` — the whole PATH `settings_roundtrip` sees (`code` only);
+  `test/stub_editors/` — the whole PATH `settings_roundtrip` and `catalog_tree`
+  see (`code` only);
   `test/multi_root/` — the base and worktree `multi_root` copies into its run
   directory; `test/stub_bin/ir-run` — the hand-off target it records.
 
 ## Gotchas
 
+- **Fixture-tier creations are hidden, never removed.** A typed filter still
+  finds them and the header's fixtures button lists them.
 - **Only one child at a time.** A Build, an editor launch and a Run share the
   engine's single tool slot; `handOff` raises while a tool run is live, so Run
   on an unbuilt target waits for its Build to exit.

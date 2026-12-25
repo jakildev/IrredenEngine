@@ -156,6 +156,8 @@ READS = {
     "fleet_close_delivered.py": (
         1, "the title goes into the ledger of an issue the scout's screened task "
            "list named; no role reads it back"),
+    "fleet_decision_round.py": (
+        1, "withhold_listing keeps each row and withholds an outside title and body"),
     "fleet_codex.py": (1, "no fetch: the Codex CLI's own --json"),
     "fleet_codex_policy.py": (
         5, "no fetch: commands its policy rules name and its policy check is asked about"),

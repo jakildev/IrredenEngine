@@ -90,6 +90,7 @@ inline void appendRunProfile(IRProfile::ProfileReport &report) {
     report.witness_.maskUploads_ = summarizeUploads(witness.maskUploads_);
 
     witness.closePoolFrame();
+    report.witness_.chunkGate_ = witness.chunkGate_;
     const IRPrefab::Static::Stats residents = IRPrefab::Static::stats();
     report.staticResidents_.static_ = residents.static_;
     report.staticResidents_.settling_ = residents.settling_;

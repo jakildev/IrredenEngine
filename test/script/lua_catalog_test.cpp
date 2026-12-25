@@ -165,6 +165,56 @@ TEST(LuaCatalogTest, MirrorsPackageFlagAndArchivePath) {
 
 }
 
+TEST(LuaCatalogTest, MirrorsTierAndSourceWithTargetOverrides) {
+    const IRTest::ScopedTempDir tempDir("lua-catalog-tier");
+    const auto base = tempDir.path();
+    std::error_code error;
+    std::filesystem::create_directories(base / "creations/demos/tiered", error);
+    ASSERT_FALSE(error);
+    std::filesystem::create_directories(base / "creations/demos/plain", error);
+    ASSERT_FALSE(error);
+    std::ofstream(base / "creations/demos/tiered/creation.json") << R"json({
+  "version": 1,
+  "name": "Tiered",
+  "tier": "showcase",
+  "source": [{"path": "creations/demos/tiered/main.cpp", "note": "Entry point"}],
+  "targets": [
+    {"name": "IRInherits"},
+    {"name": "IROverrides", "tier": "fixture",
+     "source": [{"path": "creations/demos/tiered/probe.cpp", "note": "Probe"}]}
+  ]
+})json";
+    std::ofstream(base / "creations/demos/plain/creation.json") << R"json({
+  "version": 1,
+  "name": "Plain",
+  "targets": [{"name": "IRPlain"}]
+})json";
+
+    IRScript::LuaScript script;
+    script.bindLuaCatalog(base);
+    const auto result = script.lua().safe_script(R"lua(
+        local byName = {}
+        for _, creation in ipairs(IRCatalog.scan{}.creations) do
+            byName[creation.manifest.name] = creation.manifest
+        end
+        local tiered = byName.Tiered
+        assert(tiered.tier == "showcase")
+        assert(#tiered.source == 1)
+        assert(tiered.source[1].path == "creations/demos/tiered/main.cpp")
+        assert(tiered.source[1].note == "Entry point")
+        assert(tiered.targets[1].tier == "showcase")
+        assert(tiered.targets[1].source[1].path == "creations/demos/tiered/main.cpp")
+        assert(tiered.targets[2].tier == "fixture")
+        assert(#tiered.targets[2].source == 1)
+        assert(tiered.targets[2].source[1].path == "creations/demos/tiered/probe.cpp")
+        assert(tiered.targets[2].source[1].note == "Probe")
+        local plain = byName.Plain
+        assert(plain.tier == "" and plain.targets[1].tier == "")
+        assert(#plain.source == 0 and #plain.targets[1].source == 0)
+    )lua");
+    EXPECT_TRUE(result.valid()) << sol::error(result).what();
+}
+
 TEST(LuaCatalogTest, MirrorsLaunchDescriptorStatusAndOptions) {
     const IRTest::ScopedTempDir tempDir("lua-catalog-descriptor");
     const auto base = tempDir.path();

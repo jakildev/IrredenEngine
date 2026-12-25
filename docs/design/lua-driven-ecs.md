@@ -111,9 +111,11 @@ invocation per matching archetype per tick.
 A per-entity convenience wrapper may land later — but it loops in Lua,
 not C++, so authors see and own the cost.
 
-Lua can mix Lua-defined component types and C++-bound component types
-in the iterated list. C++ types come through as their existing
-usertype view; Lua-typed components come through as a typed-column view.
+Lua can mix Lua-defined component types and C++-bound component types in the
+iterated list. EVAL exposes C++ types through their usertype view; CODEGEN
+permits only the `kEngineComponentRegistry` entries, currently the transform
+translations and `C_Velocity3D.velocity`. Lua-typed components come through as
+a typed-column view.
 
 **Why:** the function-call overhead is the dominant Lua cost; amortize
 it across the archetype rather than paying it per entity. Anything else
@@ -422,7 +424,9 @@ with `lua_perf_grid` parity; if you can't hit 1.5×, fall back to
 C++**. Lua is suitable for hot loops *if* the fields are native (the
 default after Q1) and the body is archetype-batched (mandated by Q2).
 Lua remains the right home for content/data-driven logic and slow-tick
-systems regardless.
+systems regardless. A creation can now be Lua-only: `irreden_lua_creation`
+loads its scripts while `IRPipeline` and `IRCapture` build and verify its
+pipeline; see `engine/script/include/irreden/script/lua_creation_host.hpp`.
 
 ## Out of scope
 
@@ -432,10 +436,6 @@ when the need actually appears:
 - **Hot-reloading component schemas** (mid-run archetype migration).
   The runtime cost is real and the migration semantics need a
   separate design pass.
-- **Generic `IRLuaCreation` boot binary** so a creation is literally a
-  directory of Lua + a manifest, with no per-creation `main_lua.cpp`.
-  Natural endpoint of "fully create games using Lua" but purely
-  additive on top of #293.
 - **Lua-defined relation components** — the ECS supports relation
   components today; binding that to Lua is its own design.
 - **LuaJIT migration** — only if PR 6's parity gate fails. Then it
@@ -493,20 +493,13 @@ corrective decision instead of the testbed PR being merged.
 ### Stage 2 — LuaJIT 2.1 + sol2 (T-105, dev-mode floor)
 
 T-105 swapped the engine's Lua runtime to LuaJIT 2.1, exercised the
-existing `lua_perf_grid` testbed under EVAL mode, and documented the
-trace-JIT-collapsed dispatch cost as the dev-iteration floor. Per-row
-work becomes a compiled inner loop after warmup; expected ratio is
-2–10× C++.
-
-> *EVAL+LuaJIT measurements at canonical 16³ / 64³ grids are pending
-> Linux-fleet host validation. The macOS host these were attempted on
-> exhibits a render-pipeline crash unrelated to this work that prevents
-> the C++ baseline from rendering its lattice past a few frames at
-> grid_size ≥ 8 (no precompiled .metallib without full Xcode). The
-> EVAL build's profiling infrastructure is present in
-> `creations/demos/lua_perf_grid/` and runs cleanly at grid_size=4 in
-> CODEGEN mode, so the larger-grid + EVAL-mode measurements are a
-> mechanical follow-up, not a design question.*
+existing `lua_perf_grid` testbed under EVAL mode. Hosted Linux readings on an
+EPYC 9V45 (captured at `perf-baseline` `5b78726f2`, first-party code at `-O3`) show that
+the dev-iteration path is much slower: `LuaWaveTick` averages 8.211 ms versus
+0.030 ms CODEGEN at 16³, and 518.922 ms versus 0.882 ms at 64³. EVAL runs on
+the main thread while CODEGEN uses worker threads, so these ratios include that
+choice; the 64³ EVAL cell has 14 frames and the others have 60. This epic
+measures EVAL; it does not optimize it.
 
 EVAL mode exists as the dev-iteration runtime: hot-reloadable
 (T-103's `IRSystem.replaceSystemBody` is alive only here),
@@ -578,9 +571,7 @@ easing-dispatch + stage-storage cost noted above, not the runtime path.
 > ratio ~0.46×, 300 frames each via `--auto-profile`). Both confirm
 > the gate. The C++-side variance is host warmup/thermal state, not
 > a regression. Linux fleet remains the canonical perf-comparison
-> host; per-host re-measurement is mechanical follow-up. EVAL-mode
-> canonical-grid measurements are still pending — they appear in
-> Stage 2 above.*
+> host; per-host re-measurement is mechanical follow-up.*
 
 ### Architect decision: two coexisting paths
 
@@ -591,9 +582,10 @@ runtime, EVAL as the dev-iteration opt-out.**
   emits C++ from Lua schemas + bodies; per-row work is native.
   Hot-reload (T-103) is unavailable; rebuild to change a system
   body.
-- `IR_LUA_ECS_DEFAULT_MODE=EVAL` — runtime sol2 dispatch on
-  LuaJIT 2.1; T-103 hot-reload is alive. Per-tick cost is
-  2–10× CODEGEN (target; canonical-grid measurement pending).
+- `IR_LUA_ECS_DEFAULT_MODE=EVAL` — runtime sol2 dispatch on LuaJIT 2.1;
+  T-103 hot-reload is alive. Its published EPYC 9V45 `LuaWaveTick` readings
+  are 274× CODEGEN at 16³ and 588× at 64³, including CODEGEN's worker-thread
+  advantage.
 
 Per-system override via `IRSystem.registerSystem({ mode = "eval"
 | "codegen", ... })` lets a creation pin individual systems to
@@ -674,10 +666,9 @@ workload.
 
 ### G1 — structured / container component field types
 
-Lua component fields are scalar-only today (`int32 / float / bool / string /
-function / table`; `engine/script/include/irreden/script/lua_component_data.hpp`
-`LuaFieldType`), and CODEGEN supports only `int32 / float / bool / string`.
-The #1400 ask has two independent halves.
+Lua component fields include scalars, packed vectors, and fixed-size numeric
+arrays; variable-length data remains an EVAL-table or engine-owned choice. The
+#1400 ask has two independent halves.
 
 **G1a — `vec2 / vec3 / ivec3 / quat` scalar-packed fields → Lua-expresses.**
 Today every vector field is hand-decomposed to N float fields — the
@@ -707,9 +698,9 @@ yields an `int32`-valued member usable as a field default
   Declared via the explicit-tag form `{ type = "vec3" }` with an `{ x, y, z }`
   (or positional `{ 1, 2, 3 }`) default; short-form inference only fires when
   the creation has registered a `vec3` usertype. Packed fields are **not**
-  modifier-targetable (the auto-registry stays scalar-only). `vec2` / `quat`
-  are the same mechanism and extend trivially — deferred until a consumer
-  needs them. The `lua_perf_grid` `vec3 → 3 floats` flatten (one of #1368's
+  modifier-targetable (the auto-registry stays scalar-only). `vec2` remains
+  deferred; `vec4` and `quat` now lower in both paths. The `lua_perf_grid`
+  `vec3 → 3 floats` flatten (one of #1368's
   two concrete shapes) is now a single packed field.
 
 **G1b — per-entity dynamic array (variable-length list, e.g. a waypoint path)
@@ -728,9 +719,8 @@ Two honest paths cover the real need:
    variable-length Lua field uses the existing EVAL `table` type and pays the
    `sol::table` cost on purpose (Q1's opaque-table opt-in).
 
-- **Actionable as (engine task):** a bounded inline-array field type
-  (`float` or `int32` with `count = K`), CODEGEN-lowerable to a flat struct.
-  Unbounded ragged columns stay out of scope.
+- **Status (#6320):** bounded `float` and `int32` inline arrays ship in EVAL
+  and CODEGEN; unbounded ragged columns remain out of scope.
 - **EVAL shape.** `count` is a whole number in 1..64 (`count = 1` is a plain
   scalar field) and `default` is one number for every element. The column holds
   `rows x K` contiguous elements. A tick reads and writes one element with
@@ -738,17 +728,24 @@ Two honest paths cover the real need:
   outside `0..K-1` raises. Whole-field and whole-row access uses a 1-based Lua
   sequence; one shorter than `K` fills the rest with the default, and one that is
   longer, holed or non-numeric leaves the field unchanged. `C.fields.f.count`
-  reports `K`, and an array is not modifier-targetable. The CODEGEN tool rejects
-  an array field until its lowering lands.
-- **Status (#1368): variable-length array fields ruled out, not implemented.**
-  #1368's second concrete shape — a per-entity A* waypoint list
+  reports `K`, and an array is not modifier-targetable.
+- **CODEGEN shape.** The struct member is a `std::array<T, K>`. `:getElem` is a
+  scalar expression and `:setElem` a statement; a body that names the array any
+  other way is a build error. An index that is an integer literal, or a nested
+  loop variable with literal bounds, is checked at build time and costs nothing
+  at run time. Any other int32 index is guarded: it asserts, and with asserts
+  compiled out an access outside `0..K-1` is skipped, a read giving the default.
+  `C.new(...)` takes only the scalar fields, so `:setAt` and
+  `IREntity.deferredSetComponent` reset the arrays to their default. Attach from
+  Lua takes the same sequence as EVAL.
+Issue #1368's second concrete shape — a per-entity A* waypoint list
   (`std::vector<IRMath::ivec3>`) — is the unbounded ragged case above and stays
   out of scope per this ruling: an A* path is the output of the G3 pathfinder
   primitive, engine-owned, not re-stored as a per-entity Lua column. An author
   who needs a bounded per-entity list gets the inline-array field above; one who
   needs genuinely variable-length data uses the EVAL `table` type and pays the
   `sol::table` cost deliberately.
-  #1368 implements only G1a (`vec3` / `ivec3`).
+  #1368 supplied packed vectors; #6320 supplies the bounded array form.
 
 ### G2 — cross-entity / shared-index capability → engine-primitive (already decided)
 
@@ -768,15 +765,12 @@ grid, crowd-score grid) once per frame — is **deferred in favour of
 engine-owned shared structures**, for the same reason as G3: a Lua `beginTick`
 that mutates shared cross-archetype state is C++-only state that cannot lower
 to CODEGEN, and it re-opens the cross-entity-ownership question the spatial
-index answers cleanly. The spatial index is the first such primitive; a shared
-**field-grid** primitive is its sibling, to be filed when a flow-field consumer
-actually exists rather than speculatively.
+index answers cleanly. The spatial index is the first such primitive; the
+engine-owned flow field is its shared field-grid sibling.
 
-- **Actionable as (engine task):** the spatial-index *implementation* task
-  already blocked on #1354's doc (see its "Migration status"). A `C_FieldGrid`
-  / `propagateField` primitive is a separate task filed when flow-fields land.
-  Lua `beginTick`/`endTick` remains out of scope (consistent with
-  `engine/script/CLAUDE.md` §"Lua-defined systems" → "No begin/end ticks yet").
+- **Status (#6321):** `IRSpatial.gather` supplies the shared neighbour index and
+  `IRNav` supplies flow fields. Lua `beginTick`/`endTick` remains out of scope
+  (consistent with `engine/script/CLAUDE.md` §"Lua-defined systems").
 
 ### G3 — CODEGEN control-flow for iterative kernels → engine-primitive (solvers stay C++)
 
@@ -791,8 +785,9 @@ cross-entity stateful solvers — the architectural boundary the ruling draws.
 native C++ with no static bound is a footgun (a non-terminating tick body the
 DSL cannot prove safe), and the solvers it would enable are exactly the
 cross-entity state the engine should own. Instead the graph-search / field
-solvers stay **C++ engine primitives Lua composes** — `Nav.findPath(start,
-goal) -> path`, `propagateField(...)` — mirroring the G2 spatial-index decision.
+solvers stay **C++ engine primitives Lua composes** — the shipped flow field in
+`IRPrefab::Nav` — mirroring the G2 spatial-index decision. Per-agent
+`findPath` was rejected for this epic.
 
 A **bounded** counted loop with `break` is compatible with the boundary: `for k
 = 0, math.min(n - 1, 15) do ... if done then break end end` proves its trip
@@ -800,8 +795,9 @@ count from literals, capped at 1024. It serves a **bounded per-entity** kernel
 (a fixed relaxation step, not open-ended graph search) and is explicitly *not* a
 license for unbounded `while`.
 
-- **Actionable as (engine task):** a pathfinder / flow-field primitive surface
-  (C++ core + Lua binding returning a batched result) when a consumer needs it.
+- **Status (#6321):** `IRNav` creates, costs, rebuilds, and samples flow fields;
+  `distance` is -1 in obstacles and outside the field. New cells are blocked
+  until assigned a cost, and a changed cost takes effect on the next `rebuild`.
 
 ### G4 — structural change in a Lua tick → Lua-expresses (deferred-command shim)
 
@@ -836,26 +832,22 @@ many-entity navigation/steering in Lua-defined ECS (or an explicit *stays C++*
 ruling)." With the decisions above, the path is a **hybrid**: engine primitives
 own the cross-entity structures, Lua owns the per-entity arithmetic.
 
-> **Note:** The path below assumes all four gaps have been closed; steps 2–5
-> reference engine primitives (`Spatial.queryRadius`, `Nav.findPath`) that are
-> future tasks — see the per-gap Actionable-as lines above for implementation
-> status.
+1. **Prepare** — create and cost an `IRNav` flow field, then `rebuild`; tag
+   agents with `IRSpatial.setQueryable`. [G2 + G3]
+2. **Order UPDATE** — run `PROPAGATE_TRANSFORM`, then `BUILD_SPATIAL_INDEX`,
+   then steering systems, so they read this update's world positions. [G2]
+3. **Steer** — a Lua CODEGEN system samples `IRNav.flowX`/`flowY`/`distance`,
+   calls `IRSpatial.gather`, and reads its `hit*` values for separation. Hits
+   are a batch, never foreign component reads. [G1a + G2 + G3]
+4. **Store bounded state** — use an inline array when a per-agent fixed-size
+   ring is enough; leave variable paths engine-owned. [G1b]
+5. **Consume orders** — add or remove a component through the deferred shim.
+   A `PARALLEL_FOR` system's deferred application order varies; use `SERIAL`
+   for a repeatable run with render references. [G4]
 
-1. **Index** — the engine rebuilds the world-space spatial index once per frame
-   (`BUILD_SPATIAL_INDEX`, ordered before every consumer). [G2]
-2. **Steer** — a Lua CODEGEN system calls `Spatial.queryRadius(pos, r)` → a
-   batched `{ id, pos }` vector, and computes separation / alignment / cohesion
-   (or collision push-out) as native per-entity arithmetic over `vec3` fields.
-   No per-neighbour foreign read. [G1a + G2]
-3. **Path-find** — pathfinding is an engine primitive: `Nav.findPath(start,
-   goal)` returns a path; the Lua system *follows* it (waypoint advance is a
-   bounded per-entity kernel). The path lives in an engine handle or a bounded
-   inline-array field, not an unbounded Lua column. [G1b + G3]
-4. **Flow-field** — flow fields are an engine field-grid primitive (sibling to
-   the spatial index); a Lua system samples the field per entity (native read)
-   and integrates velocity. [G2 + G3]
-5. **One-shot orders** — a "move-to" order consumed once is dropped via the
-   deferred-structural shim. [G4]
+`creations/demos/lua_steering/` is the worked example: 4,096 agents follow two
+flow fields, avoid neighbours, use an inline speed ring, and set/remove arrival
+state without C++.
 
 Net: the steering integration, force accumulation, waypoint follow, and field
 sampling are authored in Lua at native speed; the spatial index, pathfinder,
@@ -869,12 +861,12 @@ for.
 
 | Gap | Capability | Decision | Actionable as |
 |-----|------------|----------|---------------|
-| G1a | `vec2/vec3/ivec3/quat` packed fields | **Lua-expresses** | add vec/quat to `LuaFieldType` + `LuaFieldColumn` + CODEGEN field set |
-| G1b | per-entity variable-length list | **Engine/bounded** | bounded inline-array field (`count = K`); unbounded out of scope |
-| G2  | spatial index / neighbour query | **Engine-primitive** (decided) | spatial-index impl (blocked on #1354 doc); field-grid sibling later |
+| G1a | `vec2/vec3/ivec3/quat` packed fields | **Lua-expresses** | vec3/ivec3/vec4/quat ship; vec2 deferred |
+| G1b | per-entity variable-length list | **Engine/bounded** | inline arrays ship; unbounded out of scope |
+| G2  | spatial index / neighbour query | **Engine-primitive** | `IRSpatial.gather` and `hit*` ship |
 | G2′ | Lua `beginTick`/`endTick` shared accumulator | **Deferred** | covered by engine primitives; not exposed |
-| G3  | graph-search / iterative control-flow | **Engine-primitive** | pathfinder/field primitive; bounded nested `for` + `break` in CODEGEN |
-| G4  | structural change mid-tick | **Lua-expresses** | bind deferred ECS ops to Lua + CODEGEN lowering |
+| G3  | graph-search / iterative control-flow | **Engine-primitive** | `IRNav` flow fields ship; bounded nested `for` + `break` in CODEGEN |
+| G4  | structural change mid-tick | **Lua-expresses** | deferred set/remove ship in EVAL and CODEGEN |
 
 These follow-ups are filed as engine tasks from this doc once the human
 approves the recorded decisions; per fleet convention this design PR does not

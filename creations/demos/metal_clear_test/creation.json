@@ -13,7 +13,7 @@
     {
       "name": "IRMetalClearTest",
       "display": "Metal clear test",
-      "description": "Runs the minimal Metal clear test scene.",
+      "description": "Verifies the minimal Metal frame clears to the expected output without stale contents; the render-verify harness checks the capture.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

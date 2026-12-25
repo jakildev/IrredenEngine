@@ -12,7 +12,7 @@
 // slots cannot be runtime-parameterized in GLSL/MSL.
 // Metal twin: metal/ir_voxel_face_select.metal — keep byte-identical math.
 // GLSL's include resolver is recursive with a visited-set cycle guard
-// (opengl_shader.cpp `resolveShaderIncludes`), so this fragment
+// (shader_sources.cpp `ShaderSources::expand`), so this fragment
 // self-includes its own prerequisites rather than relying solely on
 // the wrapper's include order — the wrapper's earlier include of
 // ir_iso_common.glsl makes this a suppressed duplicate (the

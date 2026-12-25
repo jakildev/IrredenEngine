@@ -129,6 +129,17 @@ class Verdict(unittest.TestCase):
         state, _ = agg.verdict([check(1, "always-job")], [wrun(10, "Always")], always)
         self.assertEqual(state, "success")
 
+    def test_committed_long_builds_that_never_started_are_not_counted(self):
+        """A markdown-only head starts neither, and `all-checks` still passes."""
+        always = agg.always_run_workflows(REPO_ROOT)
+        for name in ("engine-tests.yml", "perf-gate.yml"):
+            text = (REPO_ROOT / agg.WORKFLOW_DIR / name).read_text(encoding="utf-8")
+            self.assertFalse(agg.runs_on_every_pr(text), name)
+        runs = [wrun(10 + i, name, suite=i, path=path)
+                for i, (path, name) in enumerate(sorted(always.items()))]
+        checks = [check(100 + i, name, suite=i) for i, name in enumerate(sorted(always.values()))]
+        self.assertEqual(agg.verdict(checks, runs, always)[0], "success")
+
     def test_always_run_workflow_with_no_run_is_pending(self):
         state, description = agg.verdict(
             [check(1, "filtered-job", suite=2)],

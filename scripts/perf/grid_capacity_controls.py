@@ -23,6 +23,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import percentile
 
 FIXTURES = {"plate": ["--focus-exact-fit-plate"], "cube": []}
@@ -119,6 +120,7 @@ def probe(output: Path, build: Path, frames: int) -> dict[str, list[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--parent-build", type=Path, required=True)
     parser.add_argument("--head-build", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=4)
@@ -141,7 +143,8 @@ def main() -> int:
         summarize(output, selected)
 
     run_rounds(output, selected, common, args.rounds, after_round, environments,
-               runner_options=("--target", "IRCanvasStress", "--timeout", "240"))
+               runner_options=("--target", "IRCanvasStress", "--timeout", "240",
+                               *quiet_guard_options(args.quiet_guard)))
     probe(output, builds["head"], args.frames)
     return 0
 

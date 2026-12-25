@@ -38,6 +38,8 @@ struct ComponentField {
     FieldType type_;
     std::string cppMember_;                   // empty -> Lua field name + "_"
     bool writable_ = true;
+    int count_ = 1;                           // elements; above 1 the member is a std::array
+    std::string elemDefault_;                 // C++ literal, set for an array field
 };
 
 struct ComponentSchema {
@@ -111,6 +113,7 @@ enum class ExprKind {
     INTRINSIC_CALL,    // math.sin(x), IRMath.lerp(a, b, t)
     COLUMN_AT,         // arch.Comp:at(i)
     COLUMN_GET_FIELD,  // arch.Comp:getField(i, "field")
+    COLUMN_GET_ELEM,   // arch.Comp:getElem(i, "field", k)
     COMPONENT_NEW,     // Comp.new(args...)
     ENTITY_AT,         // arch.entityAt(i)
 };
@@ -169,10 +172,13 @@ struct Expr {
     //   componentName_, fieldNameLiteral_ ("field" — must be a string literal),
     //   args_[0] holds the index expression
 
+    // COLUMN_GET_ELEM: arch.Comp:getElem(i, "field", k)
+    //   as COLUMN_GET_FIELD, and args_[1] holds the element index
+
     // COMPONENT_NEW: Comp.new(a, b)
     //   componentName_ = "Comp"
-    //   args_ holds the constructor arguments (in alphabetical order, matching
-    //   the generated component's constructor field order)
+    //   args_ holds the constructor arguments (the scalar fields in alphabetical
+    //   order, matching the generated component's constructor)
 
     // ENTITY_AT: arch.entityAt(i)
     //   args_[0] holds the index expression
@@ -183,7 +189,7 @@ struct Expr {
 
 enum class StmtKind {
     LOCAL_DECL,         // local x = expr
-    ASSIGN,             // x = expr,  obj.field = expr,  arch.Comp:setAt(i, val), arch.Comp:setField(i, "f", val)
+    ASSIGN,             // x = expr,  obj.field = expr,  arch.Comp:setAt(i, val), arch.Comp:setField(i, "f", val), arch.Comp:setElem(i, "f", k, val)
     IF,                 // if .. then .. (elseif .. then ..)* (else ..)? end
     FOR_NUMERIC,        // for i = lo, hi do ... end   (nested: lo and hi prove a bounded trip count)
     BREAK,              // break   (nested FOR_NUMERIC only; exits the innermost)
@@ -193,19 +199,21 @@ enum class StmtKind {
     DEFERRED_REMOVE,    // IREntity.deferredRemoveComponent(e, C)
 };
 
-// LHS of an assignment. Either a local name or a column-write (setAt/setField).
+// LHS of an assignment. Either a local name or a column-write (setAt/setField/setElem).
 enum class AssignTargetKind {
     NAME,                  // bare name = expr
     COLUMN_SET_AT,         // arch.Comp:setAt(i, value)  — value is the rhs
     COLUMN_SET_FIELD,      // arch.Comp:setField(i, "field", value)  — value is the rhs
+    COLUMN_SET_ELEM,       // arch.Comp:setElem(i, "field", k, value)  — value is the rhs
 };
 
 struct AssignTarget {
     AssignTargetKind kind_;
     std::string name_;                 // for NAME
-    std::string componentName_;        // for COLUMN_SET_AT / COLUMN_SET_FIELD
-    std::string fieldNameLiteral_;     // for COLUMN_SET_FIELD
-    ExprPtr indexExpr_;                // for COLUMN_SET_AT / COLUMN_SET_FIELD
+    std::string componentName_;        // for every COLUMN_SET_*
+    std::string fieldNameLiteral_;     // for COLUMN_SET_FIELD / COLUMN_SET_ELEM
+    ExprPtr indexExpr_;                // row index, for every COLUMN_SET_*
+    ExprPtr elemIndexExpr_;            // for COLUMN_SET_ELEM
     int line_ = 0;
 };
 
@@ -354,6 +362,13 @@ std::string sliceFunctionBody(
     int &outBodyStartLine
 );
 
+// The type of a value-returning intrinsic's result.
+enum class IntrinsicResult {
+    FLOAT,
+    INT32,
+    ARGUMENTS,    // int32 when every argument is, else float
+};
+
 // Whitelisted intrinsic registry. Each entry maps a Lua call (namespace.name)
 // to a C++ emission template (e.g. `IRMath::sin`) and an arity.
 struct Intrinsic {
@@ -376,10 +391,13 @@ struct Intrinsic {
     // an always-included core header (ir_math.hpp etc.).
     const char *requiredInclude_ = nullptr;
 
-    // Value-returning intrinsics type their result as float unless this is
-    // set; an integer engine read (`IRRender.getActiveLodTier()`) sets it so
-    // the result compares and stores as int32 without a float round-trip.
-    bool returnsInt32_ = false;
+    // Must agree with the C++ type cppExpression_ returns: the emitter types
+    // locals and picks arithmetic lowerings from it.
+    IntrinsicResult result_ = IntrinsicResult::FLOAT;
+
+    // Optional once-per-dispatch setup emitted as the system's beginTick.
+    // Intrinsics sharing the same setup expression are deduplicated.
+    const char *beginTickExpression_ = nullptr;
 };
 
 const std::vector<Intrinsic> &intrinsicRegistry();

@@ -563,6 +563,10 @@ if tmux has-session -t "$SESSION" 2>/dev/null; then
     exit 0
 fi
 
+rm -f "${FLEET_STATE_DIR:-$HOME/.fleet/state}/claude-auth-fault" \
+    "${FLEET_STATE_DIR:-$HOME/.fleet/state}/claude-auth-retest" \
+    "${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/claude-auth-fault"
+
 # ----------------------------------------------------------------------
 # Step 0: resolve the model classes
 # ----------------------------------------------------------------------
@@ -579,10 +583,12 @@ fi
 # tier ALIASES, which resolve per the installed CLI — so this is the one
 # place the fleet can see which release a class actually landed on; a
 # stale CLI otherwise pins last month's model silently.
+FLEET_STREAM_AUTH_CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fleet-claude-stream"
 probe_model() {
-    local model="$1" pid watchdog rc=1 out
+    local model="$1" pid watchdog rc=1 out auth_checker="${FLEET_STREAM_AUTH_CHECK:-}"
     out=$(mktemp "${TMPDIR:-/tmp}/fleet-model-probe.XXXXXX")
     RESOLVED_MODEL_ID=""
+    PROBE_AUTH_FAILURE=0
     claude --model "$model" -p 'Reply with exactly: ok' \
         --output-format json >"$out" 2>/dev/null &
     pid=$!
@@ -594,6 +600,10 @@ probe_model() {
     if [[ "$rc" -eq 0 ]]; then
         # First key of the result's "modelUsage" object = the model billed.
         RESOLVED_MODEL_ID=$(sed -n 's/.*"modelUsage":{"\([^"]*\)".*/\1/p' "$out" | head -n 1)
+    fi
+    if [[ -n "$auth_checker" ]] \
+        && python3 "$auth_checker" --auth-failure-file "$out" >/dev/null 2>&1; then
+        PROBE_AUTH_FAILURE=1
     fi
     rm -f "$out"
     return "$rc"
@@ -632,6 +642,11 @@ else
             echo "ok — fable class -> $FLEET_MODEL_FABLE${FLEET_RESOLVED_FABLE:+ (resolves to $FLEET_RESOLVED_FABLE)}"
             break
         fi
+        if [[ "$PROBE_AUTH_FAILURE" == "1" ]]; then
+            echo "failed" >&2
+            echo "fleet-up: Claude authentication expired; run claude auth login, then retry fleet-up" >&2
+            exit 1
+        fi
         echo "unavailable"
     done
     unset _candidate _last_candidate
@@ -658,10 +673,16 @@ if [[ "${FLEET_MODEL_PROBE:-1}" != "0" ]]; then
     if probe_model "$FLEET_MODEL_OPUS"; then
         FLEET_RESOLVED_OPUS="$RESOLVED_MODEL_ID"
         echo "fleet-up: opus class -> $FLEET_MODEL_OPUS${FLEET_RESOLVED_OPUS:+ (resolves to $FLEET_RESOLVED_OPUS)}"
+    elif [[ "$PROBE_AUTH_FAILURE" == "1" ]]; then
+        echo "fleet-up: Claude authentication expired; run claude auth login, then retry fleet-up" >&2
+        exit 1
     fi
     if probe_model "$FLEET_MODEL_SONNET"; then
         FLEET_RESOLVED_SONNET="$RESOLVED_MODEL_ID"
         echo "fleet-up: sonnet class -> $FLEET_MODEL_SONNET${FLEET_RESOLVED_SONNET:+ (resolves to $FLEET_RESOLVED_SONNET)}"
+    elif [[ "$PROBE_AUTH_FAILURE" == "1" ]]; then
+        echo "fleet-up: Claude authentication expired; run claude auth login, then retry fleet-up" >&2
+        exit 1
     fi
 fi
 
@@ -1302,7 +1323,10 @@ engine_root   = sys.argv[4]
 tool_shell    = sys.argv[5]
 
 baseline = [
-    "Edit(*)",
+    # The bare tool name allows every path. `Edit(*)` is a narrower rule:
+    # Claude Code scopes it to the working directories and warns about it at
+    # startup.
+    "Edit",
     "Bash(grep:*)",
     "Bash(find:*)",
     "Bash(head:*)",
@@ -1404,6 +1428,10 @@ baseline = [
     "Bash(rm -rf /tmp/fleet-:*)",
 ]
 
+# Spellings the baseline holds in another form. One found in an existing file
+# is the fleet's own entry, not a user grant, so it is not carried forward.
+SUPERSEDED_ALLOWS = {"Edit(*)"}
+
 # Preserve any user-granted "always allow" entries from previous sessions,
 # but skip ones that look like specific inline python3 -c commands — those
 # are session-specific one-liners that shouldn't outlive a session, and
@@ -1416,8 +1444,9 @@ if os.path.isfile(settings_file):
     try:
         d = json.load(open(settings_file))
         for a in d.get("permissions", {}).get("allow", []):
-            if a not in baseline and 'python3 -c' not in a:
-                existing_extra.append(a)
+            if a in baseline or a in SUPERSEDED_ALLOWS or 'python3 -c' in a:
+                continue
+            existing_extra.append(a)
         if isinstance(d.get("hooks"), dict):
             existing_hooks = d["hooks"]
         if isinstance(d.get("env"), dict):

@@ -264,7 +264,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-default" "$TMP/api-default.json"
 cat > "$TMP/api-default/repos_jakildev_IrredenEngine_issues_209_comments_per_page_100" <<'EOF'
-[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abc`."},
+[{"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci run=701 conclusion=green -->\n\nMaster is green at commit `abcdef1`."},
+ {"user":{"login":"jakildev","type":"User"},"body":"<!-- fleet-master-ci host=abcdef2 conclusion=green -->\n\nMaster is green at commit `abcdef2` from a fleet-host reading."},
  {"user":{"login":"someone-else","type":"User"},"author_association":"COLLABORATOR","body":"<!-- fleet-master-ci run=799 conclusion=red -->"}]
 EOF
 
@@ -397,7 +398,7 @@ assert_contains "$err" "skipping jakildev/irreden" "unreachable repo warned on s
 
 assert_contains "$out" "10 decision(s) waiting" "headline counts merge queue, decisions, incidents and close-outs"
 assert_contains "$out" "Master red (1)" "open red-master incidents get their own section"
-assert_contains "$out" "engine issue #209  master red: fleet-tests.yml  [green run 701]" "the incident names its newest lane event"
+assert_contains "$out" "engine issue #209  master red: fleet-tests.yml  [green host abcdef2]" "the incident names its newest lane event from either source"
 master_line=$(grep -n '^## Master red' "$TMP/out.txt" | cut -d: -f1)
 merge_line=$(grep -n '^## Merge queue' "$TMP/out.txt" | head -1 | cut -d: -f1)
 [[ "$master_line" -lt "$merge_line" ]]
@@ -536,6 +537,79 @@ assert_contains "$almost_line" "119m old" "a 1h59m capture remains informational
 assert_absent "$almost_line" "OVERDUE" "a 1h59m capture is not overdue"
 assert_contains "$overdue_line" "OVERDUE" "a two-hour capture is overdue"
 assert_contains "$overdue_line" "waiting-hours" "capture debt names its runner state"
+
+python3 - "$TMP/fleet-home" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+fleet_home = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+status = {
+    "written_at": now.isoformat().replace("+00:00", "Z"),
+    "waiting_count": 2,
+    "oldest_label_at": (now - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+    "reason": "live-dispatches",
+    "reason_value": "3",
+    "whole_window_count": 0,
+}
+(fleet_home / "state" / "perf-capture-status.json").write_text(json.dumps(status))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+assert_eq "$status" "0" "fresh capture-status run exits 0"
+fresh_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_contains "$fresh_line" "live-dispatches" "fresh lane reason replaces waiting-hours"
+
+python3 - "$TMP/fleet-home/state/perf-capture-status.json" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+path = Path(sys.argv[1])
+status = json.loads(path.read_text())
+status["written_at"] = (
+    datetime.now(timezone.utc) - timedelta(seconds=601)
+).isoformat().replace("+00:00", "Z")
+path.write_text(json.dumps(status))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+stale_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_eq "$status" "0" "stale capture-status run exits 0"
+assert_contains "$stale_line" "waiting-hours" "stale lane reason falls back to waiting-hours"
+assert_absent "$stale_line" "live-dispatches" "stale lane reason is not reused"
+
+python3 - "$TMP/fleet-home" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+fleet_home = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+status = {
+    "written_at": now.isoformat().replace("+00:00", "Z"),
+    "waiting_count": 2,
+    "oldest_label_at": (now - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+    "reason": "live-dispatches",
+    "reason_value": "3",
+    "whole_window_count": 0,
+}
+(fleet_home / "state" / "perf-capture-status.json").write_text(json.dumps(status))
+PYEOF
+
+mkdir -p "$TMP/fleet-home/captures/owed/issue-6102/fixture"
+printf '%s\n' '{"status":"failed"}' > \
+    "$TMP/fleet-home/captures/owed/issue-6102/fixture/state.json"
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+failed_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_eq "$status" "0" "attempt-state capture run exits 0"
+assert_contains "$failed_line" "failed" "request attempt state outranks lane-wide reason"
 
 rm -f "$TMP/fleet-home/state/declined/task-engine-204"
 status=$(run_decisions --repo=engine)

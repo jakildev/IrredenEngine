@@ -235,6 +235,28 @@ IRComponent.register('CodegenSysScan', {
     trips = 0,
 })
 
+IRComponent.register('CodegenSysNavMover', {
+    count = 0,
+    x = { type = 'float', default = 0 },
+    y = { type = 'float', default = 0 },
+    z = { type = 'float', default = 0 },
+})
+
+CodegenNavGatherEvalId = IRSystem.registerSystem({
+    name = 'CodegenNavGather',
+    components = { 'CodegenSysNavMover' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local mover = arch.CodegenSysNavMover:at(i)
+            local dx = IRNav.flowX(0, mover.x, mover.y)
+            local dy = IRNav.flowY(0, mover.x, mover.y)
+            local count = IRSpatial.gather(mover.x, mover.y, mover.z, 4.0, 64)
+            arch.CodegenSysNavMover:setAt(i,
+                CodegenSysNavMover.new(count, mover.x + dx, mover.y + dy, mover.z))
+        end
+    end,
+})
+
 -- Accumulates until the running total reaches `limit` or the row's own count,
 -- capped at 16, runs out. The global holds the SystemId when the runtime loads
 -- this file under EVAL.
@@ -394,6 +416,47 @@ IRSystem.registerSystem({
     end,
 })
 
+-- ---- Arithmetic that C++ operators do not match ---------------------------
+
+IRComponent.register('CodegenSysArith', {
+    a = 0,
+    b = 1,
+    halfAbs = { type = 'float', default = 0 },
+    quotient = { type = 'float', default = 0 },
+    remEight = 0,
+    remMinusThree = 0,
+    sum = { type = 'float', default = 0 },
+})
+
+CodegenArithmeticEvalId = IRSystem.registerSystem({
+    name = 'CodegenArithmetic',
+    components = { 'CodegenSysArith' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysArith:at(i)
+            local sum = 0.0
+            for k = 0, 7 do
+                sum = sum + 0.5
+            end
+            arch.CodegenSysArith:setAt(i, CodegenSysArith.new(
+                r.a, r.b, math.abs(r.a) / 2, r.a / r.b, r.a % 8, r.a % -3, sum))
+        end
+    end,
+})
+
+-- Separate because an int32 remainder overflows for the int32 minimum.
+CodegenRemainderMinusOneEvalId = IRSystem.registerSystem({
+    name = 'CodegenRemainderMinusOne',
+    components = { 'CodegenSysArith' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysArith:at(i)
+            arch.CodegenSysArith:setAt(i, CodegenSysArith.new(
+                r.a, r.b, 0.0, 0.0, r.a % -1, 0, 0.0))
+        end
+    end,
+})
+
 -- ---- Row entity + deferred component statements ---------------------------
 
 local CodegenSysStamp = IRComponent.register('CodegenSysStamp', {
@@ -473,6 +536,115 @@ IRSystem.registerSystem({
     tick = function(arch)
         for i = 0, arch.length - 1 do
             IREntity.deferredRemoveComponent(arch.entityAt(i), CodegenSysMark)
+        end
+    end,
+})
+
+-- ---- Inline array fields -------------------------------------------------
+
+local CodegenSysTrail = IRComponent.register('CodegenSysTrail', {
+    before = 5,
+    total = { type = 'float', default = 0 },
+    xs = { type = 'float', count = 8, default = 0.5 },
+    zAfter = { type = 'float', default = 9 },
+})
+IRComponent.register('CodegenSysTrailCursor', {
+    head = 0,
+    sample = { type = 'float', default = 1 },
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailRecord',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail', 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local c = arch.CodegenSysTrailCursor:at(i)
+            arch.CodegenSysTrail:setElem(i, 'xs', c.head, c.sample)
+            arch.CodegenSysTrailCursor:setField(i, 'head', (c.head + 1) % 8)
+            arch.CodegenSysTrailCursor:setField(i, 'sample', c.sample + 1.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailSum',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    concurrency = IRSystem.Concurrency.PARALLEL_FOR,
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local sum = 0.0
+            for k = 0, 7 do
+                sum = sum + arch.CodegenSysTrail:getElem(i, 'xs', k)
+            end
+            arch.CodegenSysTrail:setField(i, 'total', sum)
+        end
+    end,
+})
+
+-- `c` was read before the cursor moved, so both accesses use the old head.
+IRSystem.registerSystem({
+    name = 'CodegenTrailIndexAfterMove',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail', 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local c = arch.CodegenSysTrailCursor:at(i)
+            arch.CodegenSysTrailCursor:setField(i, 'head', c.head + 1)
+            arch.CodegenSysTrail:setField(i, 'total', arch.CodegenSysTrail:getElem(i, 'xs', c.head))
+            arch.CodegenSysTrail:setElem(i, 'xs', c.head, -1)
+        end
+    end,
+})
+
+-- `c` was read before `sample` changed, so the element takes the old value.
+IRSystem.registerSystem({
+    name = 'CodegenTrailValueAfterMove',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail', 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local c = arch.CodegenSysTrailCursor:at(i)
+            arch.CodegenSysTrailCursor:setField(i, 'sample', 100.0)
+            arch.CodegenSysTrail:setElem(i, 'xs', 7, c.sample)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailReadHead',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    reads = { 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local head = arch.CodegenSysTrailCursor:getField(i, 'head')
+            arch.CodegenSysTrail:setField(i, 'total', arch.CodegenSysTrail:getElem(i, 'xs', head))
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailWriteHead',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    reads = { 'CodegenSysTrailCursor' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local head = arch.CodegenSysTrailCursor:getField(i, 'head')
+            arch.CodegenSysTrail:setElem(i, 'xs', head, 99.0)
+        end
+    end,
+})
+
+IRSystem.registerSystem({
+    name = 'CodegenTrailReplaceRow',
+    mode = 'codegen',
+    components = { 'CodegenSysTrail' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            arch.CodegenSysTrail:setAt(i, CodegenSysTrail.new(6, 1.5, 2.5))
         end
     end,
 })

@@ -85,8 +85,8 @@ if(kernel_count EQUAL 0)
 endif()
 
 # Transitive `#include "..."` closure, resolved against the directory of the
-# file doing the including -- the same rule metal_pipeline.cpp's
-# loadAndPreprocessMetalSource applies at runtime, with the same visited-set
+# file doing the including -- the same rule shader_sources.cpp's
+# ShaderSources::expand applies at runtime, with the same visited-set
 # cycle guard. Angle-bracket includes are Metal stdlib headers and are skipped.
 function(ir_resolve_metal_include_closure entry_file out_var)
     set(pending "${entry_file}")

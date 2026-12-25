@@ -14,12 +14,12 @@
 # ($HOME/src/IrredenEngine). Override on hosts that clone elsewhere — e.g.
 # the native-Windows fleet (host key `windows`, MSYS2 bash + tmux), whose
 # repo lives under the Windows profile. Use an MSYS2/Git-Bash POSIX path:
-# FLEET_ENGINE_ROOT="/c/Users/you/VSCODE_PROJECTS/repos/IrredenEngine"
+# FLEET_ENGINE_ROOT="/c/Users/<account>/VSCODE_PROJECTS/repos/IrredenEngine"
 #
 # Windows hosts: run fleet-up from an MSYS2 bash shell that has tmux
 # (`pacman -S tmux`), and pin HOME to the Windows profile so MSYS2 bash and
 # Claude's Git Bash share ~/.fleet (set `db_home: windows` in
-# /etc/nsswitch.conf, or `export HOME=/c/Users/you`). See docs/agents/FLEET.md
+# /etc/nsswitch.conf, or `export HOME=/c/Users/<account>`). See docs/agents/FLEET.md
 # "Cross-platform parity".
 #
 # GitHub App identity (#1394 Q4). When all three are set, fleet-gh-token
@@ -540,6 +540,15 @@
 # FLEET_CONCURRENCY_DESIGN_ANSWERER=1
 # FLEET_EFFORT_DESIGN_ANSWERER=xhigh
 # FLEET_MODEL_DESIGN_ANSWERER=       # defaults to the fable class model
+
+# --- Timed owner decision rounds ------------------------------------------
+#
+# FLEET_DECISION_ROUNDS=1 lets the full-profile main host check whether an
+# owner decision round should open. Default off; satellite profiles always
+# skip. Thresholds and quiet hours are printed by fleet-decisions
+# --round-check --json.
+
+# FLEET_DECISION_ROUNDS=0
 
 # --- Weekly fleet-feedback review -----------------------------------------
 #

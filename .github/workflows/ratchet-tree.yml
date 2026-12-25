@@ -43,12 +43,16 @@ jobs:
             lint: scripts/lint_instruction_refs.py
           - ratchet: comment-refs
             lint: scripts/lint_comment_refs.py
+          - ratchet: home-paths
+            lint: scripts/lint_home_paths.py
           - ratchet: cpp-portability
             lint: scripts/lint_cpp_portability.py
           - ratchet: creation-size
             lint: scripts/lint_creation_size.py
           - ratchet: creation-pipelines
             lint: scripts/lint_creation_pipelines.py
+          - ratchet: demo-presentation
+            lint: scripts/lint_demo_presentation.py
           - ratchet: tick-singletons
             lint: scripts/fleet/lint_tick_singletons.py
           - ratchet: cmake-text-ratchets

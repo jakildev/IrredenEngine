@@ -175,7 +175,8 @@ SystemId SystemManager::createSystemDynamic(
     Concurrency concurrency,
     std::uint32_t cadence,
     std::uint32_t offset,
-    Archetype readOnly
+    Archetype readOnly,
+    std::function<void()> beginTick
 ) {
     // A runtime-typed system cannot say which columns its body writes, so
     // every included component counts as written unless listed read-only.
@@ -200,7 +201,7 @@ SystemId SystemManager::createSystemDynamic(
     );
     SystemRecord newRecord;
     newRecord.name_ = std::move(name);
-    newRecord.beginTick_ = []() {};
+    newRecord.beginTick_ = beginTick ? std::move(beginTick) : std::function<void()>{[]() {}};
     newRecord.endTick_ = []() {};
     newRecord.tick_ = std::move(body);
     newRecord.includeArchetype_ = std::move(includeArchetype);

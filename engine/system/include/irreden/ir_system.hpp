@@ -547,7 +547,8 @@ inline SystemId createSystemDynamic(
     IREntity::Archetype excludeArchetype,
     std::function<void(IREntity::ArchetypeNode *)> body,
     Concurrency concurrency = Concurrency::SERIAL,
-    IREntity::Archetype readOnly = {}
+    IREntity::Archetype readOnly = {},
+    std::function<void()> beginTick = {}
 ) {
     return getSystemManager().createSystemDynamic(
         std::move(name),
@@ -557,7 +558,8 @@ inline SystemId createSystemDynamic(
         concurrency,
         1,
         0,
-        std::move(readOnly)
+        std::move(readOnly),
+        std::move(beginTick)
     );
 }
 

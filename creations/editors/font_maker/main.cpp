@@ -6,8 +6,8 @@
 
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
@@ -968,9 +968,7 @@ void initSystems(int warmupFrames) {
     updatePipeline.push_front(inputSystem);
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
-    std::list<IRSystem::SystemId> renderPipeline = {
-        IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
-    };
+    std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Pipeline::unlitWorld();
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
          IRComponents::WidgetKind::LABEL,

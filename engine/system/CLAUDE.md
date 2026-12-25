@@ -73,7 +73,8 @@ as a non-deriving system with no writes.
 ### Runtime-typed systems and one-shot queries
 
 `createSystemDynamic` accepts resolved include/exclude archetypes and invokes a
-`void(ArchetypeNode *)` body once per matching node. The body owns row iteration.
+`void(ArchetypeNode *)` body once per matching node. The body owns row iteration;
+its optional `beginTick` hook runs once before those nodes each dispatch.
 Dynamic systems have no `SystemName` registry entry and cannot use
 `Concurrency::PARALLEL_FOR` because they have no ranged row binder.
 

@@ -297,7 +297,7 @@ TEST(FileDialogBackendArguments, ZenityArgumentsPerMode) {
 
     request.mode_ = FileDialogMode::OPEN_FILES;
     request.title_ = "Choose images";
-    request.directory_ = "/home/user/pictures";
+    request.directory_ = "/home/<account>/pictures";
     request.filters_ = {{"Images | all", {"png", "jpg"}}, {"All files", {"*"}}};
     EXPECT_EQ(
         IRWindow::detail::zenityArguments(request, kSeparator),
@@ -306,7 +306,7 @@ TEST(FileDialogBackendArguments, ZenityArgumentsPerMode) {
             "--title=Choose images",
             "--multiple",
             "--separator=" + std::string{kSeparator},
-            "--filename=/home/user/pictures/",
+            "--filename=/home/<account>/pictures/",
             "--file-filter=Images / all | *.png *.jpg",
             "--file-filter=All files | *",
         })
@@ -314,10 +314,10 @@ TEST(FileDialogBackendArguments, ZenityArgumentsPerMode) {
 
     FileDialogRequest folder;
     folder.mode_ = FileDialogMode::OPEN_FOLDER;
-    folder.directory_ = "/home/user/";
+    folder.directory_ = "/home/<account>/";
     EXPECT_EQ(
         IRWindow::detail::zenityArguments(folder, kSeparator),
-        (std::vector<std::string>{"--file-selection", "--directory", "--filename=/home/user/"})
+        (std::vector<std::string>{"--file-selection", "--directory", "--filename=/home/<account>/"})
     );
 }
 

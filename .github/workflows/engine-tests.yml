@@ -1,5 +1,9 @@
 name: Engine Tests
 
+# A change of markdown alone does not start this workflow: `!**/*.md` follows
+# the directory globs, and the markdown a step reads is listed after it. Order
+# decides, so a new directory glob goes above the negated line.
+
 on:
   push:
     branches: [master]
@@ -18,6 +22,9 @@ on:
       - 'scripts/tests/test_lint_creation_manifests.py'
       - '.luarc.json'
       - '.github/workflows/engine-tests.yml'
+      - '!**/*.md'
+      - 'creations/editors/font_maker/README.md'
+      - 'test/catalog/fixtures/root/docs/design/x.md'
   pull_request:
     paths:
       - 'engine/**'
@@ -34,6 +41,9 @@ on:
       - 'scripts/tests/test_lint_creation_manifests.py'
       - '.luarc.json'
       - '.github/workflows/engine-tests.yml'
+      - '!**/*.md'
+      - 'creations/editors/font_maker/README.md'
+      - 'test/catalog/fixtures/root/docs/design/x.md'
   workflow_dispatch:
 
 concurrency:
@@ -47,6 +57,10 @@ jobs:
   prefab-header-compile:
     # Keep this expensive ratchet parallel to linux-build.
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 300M
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -55,22 +69,58 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-13 g++-13 cmake ninja-build pkg-config \
+            gcc-13 g++-13 cmake ninja-build pkg-config ccache \
             libgl1-mesa-dev libglu1-mesa-dev xorg-dev xvfb xauth \
             libwayland-dev libxkbcommon-dev wayland-protocols \
             libasound2-dev libpulse-dev libjack-jackd2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libavdevice-dev libavfilter-dev
 
+      - name: Read compiler package version
+        id: compiler
+        run: echo "version=$(dpkg-query -W -f='${Version}' g++-13)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          restore-keys: |
+            ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+
+      - name: Initialize compiler cache
+        run: |
+          ccache --zero-stats
+          ccache --show-config
+
       - name: Configure
-        run: cmake --preset linux-debug
+        run: >-
+          cmake --preset linux-debug
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Compile prefab headers standalone
         run: time cmake --build build --target prefab-header-compile -j $(nproc)
 
+      - name: Report compiler cache
+        if: ${{ always() }}
+        run: ccache --show-stats --verbose
+
+      - name: Save compiler cache
+        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+
   linux-build:
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2.1G
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -79,14 +129,35 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-13 g++-13 cmake ninja-build pkg-config \
+            gcc-13 g++-13 cmake ninja-build pkg-config ccache \
             libgl1-mesa-dev libglu1-mesa-dev xorg-dev xvfb xauth \
             libasound2-dev libpulse-dev libjack-jackd2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libavdevice-dev libavfilter-dev
 
+      - name: Read compiler package version
+        id: compiler
+        run: echo "version=$(dpkg-query -W -f='${Version}' g++-13)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+
+      - name: Initialize compiler cache
+        run: |
+          ccache --zero-stats
+          ccache --show-config
+
       - name: Configure
-        run: cmake --preset linux-debug
+        run: >-
+          cmake --preset linux-debug
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Validate creation manifests
         run: |
@@ -94,7 +165,31 @@ jobs:
           python3 scripts/lint_creation_manifests.py --build-dir build
 
       - name: Build tests
-        run: cmake --build --preset linux-tests --parallel 2
+        run: |
+          echo "Runner cores: $(nproc)"
+          free -m
+          total_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+          min_available_kb=$total_kb
+          set +e
+          set -m
+          /usr/bin/time -v cmake --build --preset linux-tests --parallel 2 &
+          build_pid=$!
+          set +m
+          trap 'kill -TERM -- "-$build_pid" 2>/dev/null; exit 130' INT TERM
+          while kill -0 "$build_pid" 2>/dev/null; do
+            available_kb=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
+            if (( available_kb < min_available_kb )); then
+              min_available_kb=$available_kb
+            fi
+            sleep 1
+          done
+          wait "$build_pid"
+          build_status=$?
+          trap - INT TERM
+          set -e
+          echo "Lowest available memory: $((min_available_kb / 1024)) MiB of $((total_kb / 1024)) MiB"
+          free -m
+          exit "$build_status"
 
       - name: Run tests
         run: ctest --preset linux-default-tests
@@ -165,3 +260,14 @@ jobs:
           python3 scripts/lua_api_definitions.py "$dump_path" \
             --out engine/script/lua_definitions --check \
             --binder-source engine/script/src/lua_api_dump_main.cpp
+
+      - name: Report compiler cache
+        if: ${{ always() }}
+        run: ccache --show-stats --verbose
+
+      - name: Save compiler cache
+        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}

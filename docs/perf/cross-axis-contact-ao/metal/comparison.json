@@ -7,14 +7,14 @@
     "head": "1ce3d77be"
   },
   "trees": {
-    "parent": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-2/build-release-parent",
-    "head": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-2/build-release-head"
+    "parent": "<worktree>/build-release-parent",
+    "head": "<worktree>/build-release-head"
   },
   "commands": {
     "parent": [
       "fleet-run",
       "--build-dir",
-      "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-2/build-release-parent",
+      "<worktree>/build-release-parent",
       "--timeout",
       "900",
       "IRPerfGrid",
@@ -31,7 +31,7 @@
     "head": [
       "fleet-run",
       "--build-dir",
-      "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-2/build-release-head",
+      "<worktree>/build-release-head",
       "--timeout",
       "900",
       "IRPerfGrid",

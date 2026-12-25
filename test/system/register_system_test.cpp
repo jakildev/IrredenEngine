@@ -236,6 +236,27 @@ TEST_F(RegisterSystemTest, BeginAndEndFireWithZeroEntities) {
     EXPECT_EQ(params->tickCount_, 0);
 }
 
+TEST_F(RegisterSystemTest, DynamicBeginTickFiresOnceBeforeAllMatchedNodes) {
+    IREntity::createEntity(C_ValueA{});
+    IREntity::createEntity(C_ValueA{}, C_ValueB{});
+    int beginCount = 0;
+    int nodeCount = 0;
+
+    const auto system = IRSystem::createSystemDynamic(
+        "DynamicBeginTick",
+        IREntity::getArchetype<C_ValueA>(),
+        {},
+        [&nodeCount](IREntity::ArchetypeNode *) { ++nodeCount; },
+        IRSystem::Concurrency::SERIAL,
+        {},
+        [&beginCount]() { ++beginCount; }
+    );
+    m_system_manager.executeSystem(system);
+
+    EXPECT_EQ(beginCount, 1);
+    EXPECT_EQ(nodeCount, 2);
+}
+
 TEST_F(RegisterSystemTest, DistinctSystemsHaveIndependentParams) {
     IREntity::createEntity(C_ValueA{0});
     IREntity::createEntity(C_ValueB{0});

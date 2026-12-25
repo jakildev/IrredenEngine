@@ -1,11 +1,14 @@
 #ifndef HELP_OVERLAY_LAYOUT_H
 #define HELP_OVERLAY_LAYOUT_H
 
+#include <irreden/asset/creation_manifest.hpp>
 #include <irreden/ir_math.hpp>
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // Character-grid line layout for the help overlay's command list. Pure string
 // work with no canvas or GPU dependency, so a headless test can pin it.
@@ -15,6 +18,12 @@ namespace IRPrefab::HelpOverlay {
 // budget that leaves less than this beside the body column wraps flush left
 // instead of into an unreadably narrow column.
 inline constexpr int kMinHangingLineChars = 8;
+
+enum class Section : std::size_t { ABOUT = 0, COMMANDS, MOUSE, CODE, COUNT };
+
+using LineRange = std::pair<int, int>;
+
+inline constexpr LineRange kEmptyLineRange{-1, -1};
 
 // A block of '\n'-terminated lines and the measurements a panel sized around
 // it needs.
@@ -109,6 +118,63 @@ struct WrappedText {
         }
     }
 };
+
+inline int appendSectionHeading(WrappedText &output, std::string_view heading) {
+    output.appendRow("", heading, 0, 0);
+    output.appendLine("");
+    return output.lineCount_;
+}
+
+inline void appendSectionSeparator(WrappedText &output) {
+    if (!output.text_.empty()) {
+        output.appendLine("");
+    }
+}
+
+inline LineRange appendAboutSection(
+    WrappedText &output,
+    std::string_view title,
+    std::string_view description,
+    int maxLineChars,
+    int titleLineSpan = 1
+) {
+    const int first = output.lineCount_;
+    appendSectionHeading(output, "ABOUT");
+    output.appendLine(title);
+    for (int line = 1; line < titleLineSpan; ++line) {
+        output.appendLine("");
+    }
+    output.appendRow("", description, 0, maxLineChars);
+    return {first, output.lineCount_};
+}
+
+inline LineRange appendCodeSection(
+    WrappedText &output,
+    std::span<const IRAsset::CreationSource> sources,
+    int maxLineChars,
+    int globalLineOffset = 0
+) {
+    if (sources.empty()) {
+        return kEmptyLineRange;
+    }
+
+    appendSectionSeparator(output);
+    const int first = globalLineOffset + output.lineCount_;
+    appendSectionHeading(output, "CODE");
+    std::size_t pathWidth = 0;
+    for (const auto &source : sources) {
+        pathWidth = IRMath::max(pathWidth, source.path_.size());
+    }
+    const int noteColumn = static_cast<int>(pathWidth) + 2;
+    for (const auto &source : sources) {
+        output.appendRow(source.path_, source.note_, noteColumn, maxLineChars);
+    }
+    return {first, globalLineOffset + output.lineCount_};
+}
+
+inline int bodyRowOffset(int line, int bodyLineHeight) {
+    return line * bodyLineHeight;
+}
 
 } // namespace IRPrefab::HelpOverlay
 

@@ -3,9 +3,6 @@
 #include "common/scoped_temp_dir.hpp"
 
 #include <irreden/render/shader_sources.hpp>
-#if defined(IR_GRAPHICS_OPENGL)
-#include <irreden/render/opengl/opengl_shader.hpp>
-#endif
 
 #include <filesystem>
 #include <fstream>
@@ -18,7 +15,7 @@ namespace {
 using IRRender::detail::ShaderDialect;
 using IRRender::detail::ShaderSources;
 
-class GlslIncludeResolver : public ::testing::Test {
+class ShaderIncludeResolver : public ::testing::Test {
   protected:
     // Writes `contents` to `relativePath` under the fixture dir, creating any
     // intermediate directories so nested-include cases can use subdirs.
@@ -30,11 +27,7 @@ class GlslIncludeResolver : public ::testing::Test {
     }
 
     std::string resolve(const std::string &source) {
-#if defined(IR_GRAPHICS_OPENGL)
-        return IRRender::detail::resolveShaderIncludes(source, m_dir);
-#else
         return ShaderSources{}.expand(source, m_dir).value();
-#endif
     }
 
     // Resolves a source read from a real file, passing its path so the visited
@@ -54,11 +47,11 @@ class GlslIncludeResolver : public ::testing::Test {
         return count;
     }
 
-    IRTest::ScopedTempDir m_tempDir{"glsl-include-resolver"};
+    IRTest::ScopedTempDir m_tempDir{"shader-include-resolver"};
     const std::filesystem::path &m_dir = m_tempDir.path();
 };
 
-TEST_F(GlslIncludeResolver, SharedSourcesKeepIncludeOrderAndCyclesLocalToEachStage) {
+TEST_F(ShaderIncludeResolver, SharedSourcesKeepIncludeOrderAndCyclesLocalToEachStage) {
     writeShader("a.glsl", "A\n#include \"b.glsl\"\n");
     writeShader("b.glsl", "B\n#include \"a.glsl\"\n");
     ShaderSources sources;
@@ -68,7 +61,7 @@ TEST_F(GlslIncludeResolver, SharedSourcesKeepIncludeOrderAndCyclesLocalToEachSta
     EXPECT_EQ(sources.load(b, ShaderDialect::GLSL), "B\nA\n\n");
 }
 
-TEST_F(GlslIncludeResolver, SourceSnapshotIsLimitedToOneStartup) {
+TEST_F(ShaderIncludeResolver, SourceSnapshotIsLimitedToOneStartup) {
     ShaderSources sources;
     writeShader("shared.glsl", "original");
     EXPECT_EQ(sources.expand("#include \"shared.glsl\"", m_dir), "original\n\n");
@@ -77,7 +70,7 @@ TEST_F(GlslIncludeResolver, SourceSnapshotIsLimitedToOneStartup) {
     EXPECT_EQ(resolve("#include \"shared.glsl\""), "updated\n\n");
 }
 
-TEST_F(GlslIncludeResolver, MetalKeepsSystemIncludesAndExpandsSharedFragmentsOncePerLibrary) {
+TEST_F(ShaderIncludeResolver, MetalKeepsSystemIncludesAndExpandsSharedFragmentsOncePerLibrary) {
     writeShader("common.glsl", "shared\n#include \"./metal/a.metal\"\n");
     writeShader("metal/a.metal", "#include <metal_stdlib>\n#include\t\"../common.glsl\"\nA");
     writeShader("b.metal", "#include\"common.glsl\"\n#include \"./common.glsl\"\nB\n");
@@ -94,7 +87,7 @@ TEST_F(GlslIncludeResolver, MetalKeepsSystemIncludesAndExpandsSharedFragmentsOnc
     EXPECT_EQ(ShaderSources{}.load(m_dir / "b.metal", ShaderDialect::METAL), "updated\nB\n");
 }
 
-TEST_F(GlslIncludeResolver, MissingMetalIncludeNamesTheFileAndCanBeRetried) {
+TEST_F(ShaderIncludeResolver, MissingMetalIncludeNamesTheFileAndCanBeRetried) {
     writeShader("root.metal", "#include \"missing.metal\"\n");
     ShaderSources sources;
     auto result = sources.load(m_dir / "root.metal", ShaderDialect::METAL);
@@ -105,7 +98,7 @@ TEST_F(GlslIncludeResolver, MissingMetalIncludeNamesTheFileAndCanBeRetried) {
 }
 
 // Baseline: a source with no directives is passed through unchanged.
-TEST_F(GlslIncludeResolver, PassesNonDirectiveLinesThrough) {
+TEST_F(ShaderIncludeResolver, PassesNonDirectiveLinesThrough) {
     const std::string resolved = resolve("#version 450 core\nvoid main() {}\n");
     EXPECT_EQ(resolved, "#version 450 core\nvoid main() {}\n");
 }
@@ -113,7 +106,7 @@ TEST_F(GlslIncludeResolver, PassesNonDirectiveLinesThrough) {
 // A fragment may self-include its prerequisites: the nested directive is
 // expanded, not emitted verbatim. An unexpanded `#include` reaching the driver
 // is a GLSL syntax error.
-TEST_F(GlslIncludeResolver, ExpandsIncludeNestedInsideAnIncludedFile) {
+TEST_F(ShaderIncludeResolver, ExpandsIncludeNestedInsideAnIncludedFile) {
     writeShader("prerequisite.glsl", "int prerequisiteSymbol = 1;\n");
     writeShader("fragment.glsl", "#include \"prerequisite.glsl\"\nint fragmentSymbol = 2;\n");
 
@@ -127,7 +120,7 @@ TEST_F(GlslIncludeResolver, ExpandsIncludeNestedInsideAnIncludedFile) {
 // A nested include resolves against the directory of the file that pulled it
 // in, not the top-level shader dir — the resolver recurses with
 // `includePath.parent_path()` as the new base.
-TEST_F(GlslIncludeResolver, ResolvesNestedIncludeRelativeToItsIncluder) {
+TEST_F(ShaderIncludeResolver, ResolvesNestedIncludeRelativeToItsIncluder) {
     writeShader("sub/sibling.glsl", "int siblingSymbol = 1;\n");
     writeShader("sub/entry.glsl", "#include \"sibling.glsl\"\nint entrySymbol = 2;\n");
 
@@ -141,7 +134,7 @@ TEST_F(GlslIncludeResolver, ResolvesNestedIncludeRelativeToItsIncluder) {
 // The visited set spans the whole resolve, not one branch: a header reached
 // from two different branches is pasted once. GLSL has no `#pragma once`, so a
 // second paste would be a redefinition error at compile time.
-TEST_F(GlslIncludeResolver, PastesSharedPrerequisiteOnlyOnce) {
+TEST_F(ShaderIncludeResolver, PastesSharedPrerequisiteOnlyOnce) {
     writeShader("shared.glsl", "int sharedSymbol = 1;\n");
     writeShader("branch_a.glsl", "#include \"shared.glsl\"\nint branchASymbol = 2;\n");
     writeShader("branch_b.glsl", "#include \"shared.glsl\"\nint branchBSymbol = 3;\n");
@@ -158,7 +151,7 @@ TEST_F(GlslIncludeResolver, PastesSharedPrerequisiteOnlyOnce) {
 // The same visited check is the cycle guard: a mutually-recursive pair
 // terminates, and each body still lands exactly once. Without it this recurses
 // until the stack is exhausted.
-TEST_F(GlslIncludeResolver, TerminatesOnCyclicIncludeWithoutDuplicating) {
+TEST_F(ShaderIncludeResolver, TerminatesOnCyclicIncludeWithoutDuplicating) {
     writeShader("cycle_a.glsl", "int cycleASymbol = 1;\n#include \"cycle_b.glsl\"\n");
     writeShader("cycle_b.glsl", "int cycleBSymbol = 2;\n#include \"cycle_a.glsl\"\n");
 
@@ -174,9 +167,8 @@ TEST_F(GlslIncludeResolver, TerminatesOnCyclicIncludeWithoutDuplicating) {
 // reach their cycle through *included* files only, so the top-level body is
 // never a re-entry candidate there; here it is. Seeding the visited set with
 // the source's own path drops the re-entry — without the seed the top-level
-// body is pasted a second time, a GLSL redefinition error. Metal's twin gets
-// this for free by taking a filepath rather than a source string.
-TEST_F(GlslIncludeResolver, TerminatesOnCycleThroughTheTopLevelSource) {
+// body is pasted a second time, a GLSL redefinition error.
+TEST_F(ShaderIncludeResolver, TerminatesOnCycleThroughTheTopLevelSource) {
     writeShader("top.glsl", "int topSymbol = 1;\n#include \"leaf.glsl\"\n");
     writeShader("leaf.glsl", "int leafSymbol = 2;\n#include \"top.glsl\"\n");
 
@@ -189,7 +181,7 @@ TEST_F(GlslIncludeResolver, TerminatesOnCycleThroughTheTopLevelSource) {
 }
 
 // Degenerate cycle: a file that includes itself. Same guard, one paste.
-TEST_F(GlslIncludeResolver, TerminatesOnSelfInclude) {
+TEST_F(ShaderIncludeResolver, TerminatesOnSelfInclude) {
     writeShader("self.glsl", "int selfSymbol = 1;\n#include \"self.glsl\"\n");
 
     const std::string resolved = resolve("#include \"self.glsl\"\n");
@@ -201,7 +193,7 @@ TEST_F(GlslIncludeResolver, TerminatesOnSelfInclude) {
 // Indented directives are recognized (the resolver trims leading whitespace
 // before matching), and a repeat of an already-pasted include contributes
 // nothing rather than re-pasting.
-TEST_F(GlslIncludeResolver, RecognizesIndentedDirectiveAndSkipsRepeats) {
+TEST_F(ShaderIncludeResolver, RecognizesIndentedDirectiveAndSkipsRepeats) {
     writeShader("once.glsl", "int onceSymbol = 1;\n");
 
     const std::string resolved = resolve("    #include \"once.glsl\"\n#include \"once.glsl\"\n");
@@ -217,7 +209,7 @@ TEST_F(GlslIncludeResolver, RecognizesIndentedDirectiveAndSkipsRepeats) {
 // includes that prerequisite first, so the canonical path is already in the
 // visited set when the fragment's own self-include is reached, and the
 // redundant directive is dropped as a no-op.
-TEST_F(GlslIncludeResolver, SelfIncludedPrerequisiteIsANoOpWhenWrapperAlreadyIncludesIt) {
+TEST_F(ShaderIncludeResolver, SelfIncludedPrerequisiteIsANoOpWhenWrapperAlreadyIncludesIt) {
     writeShader("prerequisite.glsl", "int prerequisiteSymbol = 1;\n");
     writeShader("fragment_without_self_include.glsl", "int fragmentSymbol = 2;\n");
     writeShader(
