@@ -108,7 +108,7 @@ jobs:
         run: ccache --show-stats --verbose
 
       - name: Save compiler cache
-        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -144,9 +144,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-linux-build-cancel-probe-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
           restore-keys: |
-            ccache-linux-build-cancel-probe-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+            ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
 
       - name: Initialize compiler cache
         run: |
@@ -262,8 +262,8 @@ jobs:
         run: ccache --show-stats --verbose
 
       - name: Save compiler cache
-        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-cancelled-${{ github.sha }}
+          key: ccache-linux-build-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
