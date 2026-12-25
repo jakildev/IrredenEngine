@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 
 from profile_matrix import run_rounds, summarize, verify_artifacts, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 
 
 def cases(suite="span"):
@@ -30,6 +31,7 @@ def cases(suite="span"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--suite", choices=["span", "oblique"], default="span")
     args = parser.parse_args()
@@ -50,7 +52,8 @@ def main():
         summarize(output, selected)
 
     run_rounds(output, selected, common, args.rounds, after_round,
-               runner_options=["--target", "IRCanvasStress"])
+               runner_options=["--target", "IRCanvasStress",
+                               *quiet_guard_options(args.quiet_guard)])
     return 0
 
 

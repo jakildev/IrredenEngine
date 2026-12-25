@@ -462,7 +462,7 @@ and the anonymous-namespace globals (`main.cpp:511`, `:6410`) move to a header.
 | Seam | Proof |
 |---|---|
 | 1. Session evaluators (done, in `creations/editors/voxel_editor/session_checks/`): called only from the assert-frame hook, and some prepare editor state before they read it, so the move keeps callback order and per-frame mutation | GUI behaviour on the default table and every named session; Render regression 2/2 |
-| 2. Commands | GUI behaviour on `actions_workflow` and `actions_restart` |
+| 2. Commands (done, in `creations/editors/voxel_editor/commands/`) | GUI behaviour on `actions_workflow` and `actions_restart` |
 | 3. Panels, one per PR, largest first | GUI behaviour on that panel's session with `--gui-layout-check` |
 | 4. Tools, then document | the sessions that drive each tool; GUI behaviour on `document_workflow` |
 | 5. Prefab promotions, each an engine PR with the editor as first adopter and the second adopter named | Unit tests for the promoted header; both adopters' gates |

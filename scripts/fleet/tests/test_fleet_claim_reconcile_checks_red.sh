@@ -232,4 +232,16 @@ mend_gh events-lag
 out=$(reconcile --apply)
 assert_contains "$out" "$R12_HUMAN" "once they are listed the later head goes to a human"
 
+echo "=== 4h. a cancelled base run makes the replay unread ==="
+arm "fleet:approved" red "$H1"
+live "fleet:approved" "$H1" "$RED_BUILD"
+printf '{"701":"test_a.sh@1 test_b.sh@1"}\n' > "$STUB_DATA/suites.json"
+printf '%s\n' '{"engine-tests.yml":[
+  {"id":9000,"head_sha":"pppppppppppppppppppppppppppppppppppppppp","status":"completed","conclusion":"success","created_at":"2026-11-10T08:00:00Z"},
+  {"id":9001,"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","status":"completed","conclusion":"cancelled","created_at":"2026-11-10T09:00:00Z"},
+  {"id":9002,"head_sha":"cccccccccccccccccccccccccccccccccccccccc","status":"in_progress","conclusion":null,"created_at":"2026-11-10T10:00:00Z"}
+]}' > "$STUB_DATA/master-history.json"
+seed_routed author "$H2"
+assert_quiet "the replay whose base has no graded reading"
+
 summarize "reconcile R12 handoff"

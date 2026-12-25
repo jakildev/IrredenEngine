@@ -3,7 +3,7 @@ import glob, json, sys
 from collections import defaultdict
 from pathlib import Path
 from PIL import Image
-sys.path.insert(0, '/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/scripts')
+sys.path.insert(0, '<worktree>/scripts')
 import render_receiver_shadow_polygon as oracle
 final = Path(sys.argv[1])
 def arg(command, flag, n):

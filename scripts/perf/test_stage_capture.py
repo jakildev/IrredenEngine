@@ -93,12 +93,19 @@ ACQUIRE_STUB = textwrap.dedent('''\
         status = os.environ.get("STUB_QUIET_STATUS", '{"state": "disabled"}')
         print(status.replace("HOLDER_PID", os.environ.get("IR_ACQUIRE_HOLDER_PID", "")))
         sys.exit(0)
+    if args[:1] == ["--quiet-guard"]:
+        args = args[1:]
     assert args[:2] == ["benchmark", "--"], args
+    if os.environ.get("STUB_REFUSAL"):
+        sys.stderr.write(os.environ["STUB_REFUSAL"] + "\\n")
+        with open(os.environ["IR_QUIET_REPORT_FILE"], "w") as report:
+            report.write("REFUSED\\n- budget\\n")
+        sys.exit(75)
     env = dict(os.environ, IR_ACQUIRE_HOLDER_PID=str(os.getpid()), IR_ACQUIRE_HELD_VERB="benchmark")
     status = subprocess.run(args[2:], env=env).returncode
     with open(os.environ["IR_QUIET_REPORT_FILE"], "w") as report:
-        report.write("UNGUARDED\\n")
-    sys.exit(status)
+        report.write(os.environ.get("STUB_QUIET_REPORT", "UNGUARDED\\n"))
+    sys.exit(status or int(os.environ.get("STUB_QUIET_EXIT", "0")))
 ''')
 
 
@@ -249,6 +256,68 @@ class StageCaptureTest(unittest.TestCase):
         self.assertEqual(data["completed_rounds"], {"a": 2})
         self.assertEqual(data["budget_stop"]["round"], 3)
         self.assertIn("budget stop: before round 3 of `a`", (self.out / "report.md").read_text())
+
+    def test_no_pair_starts_past_the_held_records_budget_end(self):
+        barrier, cap, budget_end = 1000.0, 1200.0, 1500.0
+        clock = self.root / "clock"
+        clock.write_text(repr(budget_end - stage_capture.DEADLINE_MARGIN_SECONDS - 70.0))
+        record = {"pid": "HOLDER_PID", "barrier_at": barrier, "max_seconds": cap,
+                  "budget_ends_at": budget_end, "phase": "held"}
+        self.env.update({
+            "IR_STAGE_CAPTURE_CLOCK_FILE": str(clock), "STUB_CLOCK_STEP": "7.5",
+            "STUB_QUIET_STATUS": json.dumps({"state": "held", "records": [record]}),
+        })
+        result, data = self.capture(*self.CONFIG_A)
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE, result.stderr)
+        self.assertEqual(data["completed_rounds"], {"a": 2})
+        self.assertIn("budget_ends_at", data["deadline_source"])
+
+    def test_a_budget_end_past_the_cap_leaves_the_cap_as_the_deadline(self):
+        record = {"barrier_at": 1000.0, "max_seconds": 1200.0, "budget_ends_at": 2300.0}
+        deadline, source = stage_capture.record_deadline(record)
+        self.assertEqual(deadline, 2200.0)
+        self.assertIn("barrier_at + max_seconds", source)
+
+    def acquisitions(self):
+        calls = [json.loads(line) for line in self.acquire_log.read_text().splitlines()]
+        return [call for call in calls if "benchmark" in call]
+
+    def test_the_guard_flag_reaches_the_hold_and_only_then(self):
+        self.env["STUB_QUIET_REPORT"] = "GUARDED\n"
+        result, data = self.capture(*self.CONFIG_A, rounds=1, extra=("--quiet-guard",))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call[:2] for call in self.acquisitions()],
+                         [["--quiet-guard", "benchmark"]])
+        self.assertEqual(data["guard"], {"outcome": "GUARDED", "causes": []})
+        self.acquire_log.unlink()
+        self.out = self.root / "unflagged"
+        result, _ = self.capture(*self.CONFIG_A, rounds=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call[0] for call in self.acquisitions()], ["benchmark"])
+
+    def test_a_flagged_hold_that_reads_unguarded_fails_with_its_report_written(self):
+        result, data = self.capture(*self.CONFIG_A, rounds=1, extra=("--quiet-guard",))
+        self.assertEqual(result.returncode, stage_capture.EXIT_INCOMPLETE)
+        self.assertIn("the hold was unguarded", result.stderr)
+        self.assertEqual(data["guard"]["outcome"], "UNGUARDED")
+
+    def test_a_breach_and_its_causes_reach_the_record_unchanged(self):
+        self.env.update({"STUB_QUIET_REPORT": "BREACH\npane-1 uncovered\n- budget\n",
+                         "STUB_QUIET_EXIT": "76"})
+        result, data = self.capture(*self.CONFIG_A, rounds=1, extra=("--quiet-guard",))
+        self.assertEqual(result.returncode, stage_capture.EXIT_BREACH, result.stderr)
+        self.assertEqual(data["guard"],
+                         {"outcome": "BREACH", "causes": ["pane-1 uncovered", "- budget"]})
+        self.assertEqual((self.out / "quiet.report").read_text(),
+                         self.env["STUB_QUIET_REPORT"])
+
+    def test_a_spent_budget_ends_the_capture_with_no_report(self):
+        self.env["STUB_REFUSAL"] = "ir-acquire: QUIET-BUDGET budget frees in 900s"
+        result, data = self.capture(*self.CONFIG_A, extra=("--quiet-guard",))
+        self.assertEqual(result.returncode, stage_capture.EXIT_REFUSED)
+        self.assertIn("budget frees in 900s", result.stderr)
+        self.assertIsNone(data)
+        self.assertFalse(self.run_log.exists())
 
     def assert_refused(self, side, flag):
         tree = self.trees[side]

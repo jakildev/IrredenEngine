@@ -1,9 +1,11 @@
 -- Left zone: the catalog tree. Groups come from each manifest's slash-path
 -- `group`; favourites float to a pinned group at the top and invalid or
--- manifest-less directories to a trailing Unsorted group, so nothing on disk
--- is hidden. With two or more configured roots each root is a top-level group
--- holding its own groups and Unsorted; with one, the tree has no root tier.
--- A filter keeps matching rows' ancestors open without changing saved folds.
+-- manifest-less directories to a trailing Unsorted group. A creation whose
+-- every target is a fixture is listed only while the fixtures setting is on or
+-- a filter is typed. With two or more configured roots each root is a top-level
+-- group holding its own groups and Unsorted; with one, the tree has no root
+-- tier. A filter keeps matching rows' ancestors open without changing saved
+-- folds.
 
 local L = require("launcher_layout")
 local Scroll = require("scroll")
@@ -15,6 +17,7 @@ local SMALL = IRText.Size.SMALL
 local FAVOURITES = "\1favourites"
 local UNSORTED = "\1unsorted"
 local ROOT_GROUP = "\3"
+local SHORT_TIER = { showcase = "show", example = "ex", fixture = "fix" }
 
 local function lower(text)
     return string.lower(text or "")
@@ -42,6 +45,67 @@ function M.matchingTarget(creation, filter)
     end
 end
 
+local function isFixtureTarget(creation, index)
+    local target = creation.manifest and creation.manifest.targets[index]
+    return target ~= nil and target.tier == "fixture"
+end
+
+function M.isFixture(creation)
+    local targets = creation.manifest and creation.manifest.targets
+    if not targets or #targets == 0 then
+        return false
+    end
+    for index = 1, #targets do
+        if not isFixtureTarget(creation, index) then
+            return false
+        end
+    end
+    return true
+end
+
+function M.hiddenCount(app)
+    local count = 0
+    for _, creation in ipairs(app.creations) do
+        if not app.settings.showFixtures and M.isFixture(creation) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+-- Indices of the targets the details pane lists. A fixture target of a creation
+-- that also has others is listed while fixtures show or while it is @p selected,
+-- so a search that lands on one can still run it.
+function M.listedTargets(creation, showFixtures, selected)
+    local all = showFixtures or M.isFixture(creation)
+    local listed = {}
+    for index = 1, #creation.targets do
+        if all or index == selected or not isFixtureTarget(creation, index) then
+            listed[#listed + 1] = index
+        end
+    end
+    return listed
+end
+
+function M.defaultTarget(creation, showFixtures)
+    return M.listedTargets(creation, showFixtures)[1] or 1
+end
+
+-- The first target's tier, marked `+` when another target differs from it.
+function M.badge(creation)
+    local targets = creation.manifest and creation.manifest.targets
+    local tier = targets and targets[1] and targets[1].tier or ""
+    if tier == "" then
+        return ""
+    end
+    for _, target in ipairs(targets) do
+        if target.tier ~= tier then
+            return tier .. "+"
+        end
+    end
+    return tier
+end
+
 local function matches(creation, needle)
     if needle == "" then
         return true
@@ -49,8 +113,12 @@ local function matches(creation, needle)
     local manifest = creation.manifest
     local haystack
     if manifest then
-        haystack = table.concat({ manifest.name, manifest.description, manifest.kind,
-            manifest.group, creation.dir, table.concat(manifest.tags, " ") }, "\n")
+        local words = { manifest.name, manifest.description, manifest.kind,
+            manifest.group, creation.dir, table.concat(manifest.tags, " "), manifest.tier }
+        for _, target in ipairs(manifest.targets or {}) do
+            words[#words + 1] = target.tier
+        end
+        haystack = table.concat(words, "\n")
         if M.matchingTarget(creation, needle) then return true end
     else
         haystack = creation.dir
@@ -166,21 +234,36 @@ local function emitRoot(view, rows, root, creations, needle, depth)
     emitPinned(view, rows, "UNSORTED", root .. "\2" .. UNSORTED, unsorted, needle, depth)
 end
 
+-- The creations the tree draws from: a typed filter reaches the hidden ones.
+local function searchable(app, needle)
+    if needle ~= "" or app.settings.showFixtures then
+        return app.creations
+    end
+    local creations = {}
+    for _, creation in ipairs(app.creations) do
+        if not M.isFixture(creation) then
+            creations[#creations + 1] = creation
+        end
+    end
+    return creations
+end
+
 local function buildRows(app, view)
     local favourites, byRoot = {}, {}
-    for _, creation in ipairs(app.creations) do
+    local needle = lower(view.needle)
+    local all = searchable(app, needle)
+    for _, creation in ipairs(all) do
         byRoot[creation.root] = byRoot[creation.root] or {}
         table.insert(byRoot[creation.root], creation)
         if app.settings.favourites[creation.dir] then
             favourites[#favourites + 1] = creation
         end
     end
-    local needle = lower(view.needle)
     local rows = {}
     emitPinned(view, rows, "FAVOURITES", FAVOURITES, favourites, needle, 0)
     local roots = app.rootList()
     if #roots < 2 then
-        emitRoot(view, rows, roots[1], app.creations, needle, 0)
+        emitRoot(view, rows, roots[1], all, needle, 0)
         return rows
     end
     for _, root in ipairs(roots) do
@@ -211,6 +294,25 @@ local function rowText(app, row)
     return indent .. marker .. M.displayName(row.creation)
 end
 
+-- The tier label a row has room for and the width left to its text, given
+-- @p prefixW of indent and marker: the whole word beside the whole text, else
+-- the short one, cutting the name only while eight columns of it remain.
+local function fitBadge(badge, text, prefixW, width)
+    if badge == "" then
+        return "", width
+    end
+    local spare = width - L.width(text, L.heading) - 4
+    if L.width(badge) <= spare then
+        return badge, width - L.width(badge) - 4
+    end
+    local short = badge:gsub("%a+", SHORT_TIER)
+    local room = width - L.width(short) - 4
+    if L.width(short) <= spare or room - prefixW >= L.width("M", L.heading) * 8 then
+        return short, room
+    end
+    return "", width
+end
+
 local function report(app, view)
     if not IRTest then
         return
@@ -228,6 +330,7 @@ local function report(app, view)
     end
     IRTest.report("tree", table.concat(parts, "|"))
     IRTest.report("treeCreations", tostring(count))
+    IRTest.report("hiddenFixtures", tostring(M.hiddenCount(app)))
     IRTest.report("filter", view.needle)
 end
 
@@ -342,10 +445,20 @@ function M.rebuild(app, view)
         local y = L.tree.rowTop + (slot - 1) * L.tree.rowStep
         local group = row.kind == "group"
         local selected = not group and app.selectedDir == row.creation.dir
-        local text = L.fit(rowText(app, row), L.tree.rowTextW, L.heading)
+        local full = rowText(app, row)
+        local prefixW = L.width(string.rep(" ", row.depth * 2 + 2), L.heading)
+        local badge, nameW = fitBadge(group and "" or M.badge(row.creation), full, prefixW,
+            L.tree.rowTextW)
+        local text = L.fit(full, nameW, L.heading)
         local color = group and L.section or (selected and L.accent or nil)
         local label = IRGui.makeLabel(L.tree.x + L.tree.indent, y + 3, text, color, L.heading)
         view.widgets[#view.widgets + 1] = label
+        if badge ~= "" then
+            local x = L.tree.x + L.tree.indent + L.tree.rowTextW +
+                L.width(L.tree.marker, L.heading) - L.width(badge)
+            view.widgets[#view.widgets + 1] = IRGui.makeLabel(x,
+                y + 3 + math.floor((L.headingH - L.bodyH) / 2), badge, L.muted, SMALL)
+        end
         local region = IRGui.makeHitRegion(
             L.tree.x + 2, y, L.tree.w - 17, L.tree.rowStep, {
                 onHover = function() IRGui.setLabelText(label, text .. L.tree.marker) end,

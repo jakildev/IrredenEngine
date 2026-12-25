@@ -42,6 +42,7 @@ add_executable(IrredenEngineTest
   common/allocation_counter.cpp
   common/array_transforms_test.cpp
   common/command_registry_test.cpp
+  common/creation_identity_test.cpp
   common/ir_args_test.cpp
   common/ir_platform_test.cpp
   common/scoped_temp_dir_test.cpp
@@ -279,6 +280,7 @@ add_executable(IrredenEngineTest
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
   script/lua_intrinsic_parity_test.cpp
+  script/lua_nav_bindings_test.cpp
   script/lua_hitbox_2d_test.cpp
   script/lua_component_codegen_test.cpp
   # A second includer proves generated-header definitions are safe across

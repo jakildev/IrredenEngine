@@ -1317,6 +1317,7 @@ void LuaScript::bindLuaDrivenSystems() {
                     LuaCppColumnView{impl, accessor, node->length_, includeReadOnly[i]};
             }
 
+            const detail::SpatialQueryEvalRowsScope spatialQueryRowsScope;
             sol::protected_function_result result = (*tickRef)(archView);
             if (!result.valid()) {
                 sol::error err = result;
@@ -1330,7 +1331,8 @@ void LuaScript::bindLuaDrivenSystems() {
             std::move(excludeArchetype),
             std::move(body),
             concurrency,
-            std::move(readOnlyArchetype)
+            std::move(readOnlyArchetype),
+            &detail::refreshSpatialQueryCaches
         );
         m_luaSystemTicks.emplace(systemId, tickRef);
         return sol::make_object(m_lua, static_cast<lua_Integer>(systemId));

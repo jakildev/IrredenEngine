@@ -8,6 +8,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
+#include <irreden/update/components/component_angular_velocity.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +19,7 @@
 
 // The mutable state canvas_stress's entry file owns: one CanvasStressState
 // instance, passed by reference to whatever is extracted out of main.cpp.
-// Types only; the header defines no object.
+// Types and the constants more than one unit reads; the header defines no object.
 
 namespace CanvasStress {
 
@@ -185,6 +186,52 @@ struct CanvasStressSettings {
 };
 
 constexpr int kDetachPartCount = 3;
+
+// Per-entity continuous spin for DETACHED canvases. 0.4° / frame
+// base rate scales by (i + 1) so adjacent canvases visibly de-sync within
+// the auto-screenshot capture window. The slowest entity completes a full
+// rotation in ~900 frames (~15 s at 60 fps); the fastest is ~5×.
+constexpr float kDetachedSpinBaseRadPerFrame = IRMath::kPi / 450.0f;
+
+constexpr IRMath::ivec3 kReVoxSolidSize{12, 12, 12}; // base box; the L is carved from it
+// Keep the full rotated 12-cell cube above the floor at z=2.
+constexpr float kReVoxProbeHeight = -12.0f;
+// ~0.5° / frame — full revolution in ~720 frames; slow enough to read as a
+// smooth true-3D tumble, not a strobe.
+constexpr float kReVoxSpinPerFrame = IRMath::kPi / 360.0f;
+
+// ── Angular-impulse region (`--only impulse`) ───────────────────────
+// One DETACHED_REVOXELIZE solid and one GRID solid sit at rest, take a single
+// C_AngularVelocity impulse at UPDATE tick kImpulseKickTick, spin, and decay to
+// a stop. The capture replaces the base suite with two shots kImpulseSettleFrames
+// apart: `impulse_midspin` lands a few ticks after the kick, `impulse_settled`
+// after the rate has snapped to rest. With the manifest pass's 6-frame warmup
+// the shots fall near ticks 126 and 246, either side of the tick the impulse
+// comes to rest on (kImpulseRestTick).
+constexpr int kImpulseKickTick = 100;
+constexpr int kImpulseSettleFrames = 120;
+constexpr float kImpulseRadPerFrame = 0.2f;
+constexpr float kImpulseDampingPerFrame = 0.06f;
+
+constexpr int kImpulseRestTick =
+    kImpulseKickTick +
+    IRComponents::C_AngularVelocity::ticksToRest(kImpulseRadPerFrame, kImpulseDampingPerFrame);
+static_assert(
+    kImpulseKickTick < kImpulseSettleFrames && kImpulseSettleFrames < kImpulseRestTick,
+    "impulse_midspin must land after the kick and before the impulse rests"
+);
+static_assert(
+    kImpulseRestTick <= 2 * kImpulseSettleFrames,
+    "impulse_settled must land after the impulse rests"
+);
+
+// Stand-in for "an impulse when clicked": counts UPDATE ticks down, then kicks
+// the entity's own C_AngularVelocity once.
+struct C_ImpulseKick {
+    int ticksUntilKick_ = 0;
+    IRMath::vec3 axis_ = IRMath::vec3(0.0f, 0.0f, 1.0f);
+    float radiansPerFrame_ = 0.0f;
+};
 
 struct CompositeHost {
     IREntity::EntityId entity_ = IREntity::kNullEntity;

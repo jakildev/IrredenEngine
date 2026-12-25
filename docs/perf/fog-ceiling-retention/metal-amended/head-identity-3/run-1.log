@@ -1,8 +1,8 @@
-ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire benchmark -- /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/build/creations/demos/perf_grid/IRPerfGrid --auto-profile 300 --grid-size 64 --yaw 0 --fog-reveal (timeout: 120s) (window mode: offscreen)
+ir-run: <worktree>/engine/tools/bin/ir-acquire benchmark -- <worktree>/build/creations/demos/perf_grid/IRPerfGrid --auto-profile 300 --grid-size 64 --yaw 0 --fog-reveal (timeout: 120s) (window mode: offscreen)
 [2026-10-13 23:16:41.371] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-13 23:16:41.372] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/build/creations/demos/perf_grid/scripts/config.lua
+[2026-10-13 23:16:41.372] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-13 23:16:41.372] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-13 23:16:41.372] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/build/creations/demos/perf_grid/scripts/config.lua
+[2026-10-13 23:16:41.372] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-13 23:16:41.372] [EngineLog] [info] --window-mode / IR_WINDOW_MODE override: window_mode = offscreen
 [2026-10-13 23:16:41.411] [EngineLog] [info] Window mode 'offscreen': activation policy set to accessory (no Dock icon).
 [2026-10-13 23:16:41.411] [EngineLog] [info] Discovered 1 display monitors
@@ -180,7 +180,7 @@ ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire benchmark
 [2026-10-13 23:16:42.200] [EngineLog] [info] Initalized game world
 [2026-10-13 23:16:42.200] [ClientLog] [info] Starting creation: perf_grid
 [2026-10-13 23:16:42.200] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-13 23:16:42.200] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1/build/creations/demos/perf_grid/scripts/config.lua
+[2026-10-13 23:16:42.200] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-13 23:16:42.200] [ClientLog] [warning] perf_grid voxel_set mode will allocate all 262144 voxels in the global pool; do not add particle or other voxel-pool consumers to this scene.
 [2026-10-13 23:16:42.200] [EngineLog] [info] Regestered component type=N12IRComponents14C_PeriodicIdleE, sizeof=88 with id=413
 [2026-10-13 23:16:42.200] [EngineLog] [info] Regestered component type=N12IRComponents11C_ModifiersE, sizeof=72 with id=414

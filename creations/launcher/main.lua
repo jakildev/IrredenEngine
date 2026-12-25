@@ -184,6 +184,7 @@ function app.applyCatalog(result)
     if app.selectedDir and not app.byDir[app.selectedDir] then
         app.selectedDir = nil
     end
+    app.refreshHeader()
     catalogView.rebuild(app, app.tree)
     app.refreshDetails()
 end
@@ -296,7 +297,8 @@ function app.select(dir)
     local match = creation and catalogView.matchingTarget(creation, app.tree.needle)
     if app.selectedDir ~= dir or match then
         app.selectedDir = dir
-        app.selectedTarget = match or 1
+        app.selectedTarget = match or
+            creation and catalogView.defaultTarget(creation, app.settings.showFixtures) or 1
         app.details.reveal = true
         rememberTarget()
     end
@@ -323,6 +325,22 @@ function app.setPresetIndex(presetKey, index)
         app.log("Could not save launch preset")
     end
     settingsModule.report(app.settings)
+end
+
+function app.toggleFixtures()
+    app.settings.showFixtures = not app.settings.showFixtures
+    if not settingsModule.saveShowFixtures(app.settings) then
+        app.log("Could not save the fixtures filter")
+    end
+    -- A fixture target of a mixed creation does not stay selected once hidden.
+    local creation = app.selected()
+    local target = creation and creation.manifest and creation.manifest.targets[app.selectedTarget]
+    if target and target.tier == "fixture" and not app.settings.showFixtures then
+        app.selectedTarget = catalogView.defaultTarget(creation, false)
+    end
+    app.refreshHeader()
+    catalogView.rebuild(app, app.tree)
+    app.refreshDetails()
 end
 
 function app.toggleFavourite(dir)
@@ -562,9 +580,20 @@ end
 
 -- Header: title, settings, the supervised-only update button, and the banner.
 local headerWidgets = {}
+
+local function fixtureCaptions()
+    if app.settings.showFixtures then
+        return { "Fixtures: on" }
+    end
+    return { string.format("Fixtures: off (%d hidden)", catalogView.hiddenCount(app)),
+        "Fixtures: off" }
+end
+
 local function buildHeader(width)
     local banner = app.updateStatus.row
-    L.updateHeader(width, banner, app.updateStatus.windowsShortcut)
+    local fixtures = fixtureCaptions()
+    app.fixtureCaption = fixtures[1]
+    L.updateHeader(width, banner, app.updateStatus.windowsShortcut, fixtures)
     WidgetList.clear(headerWidgets)
     local widgets = headerWidgets
     widgets[#widgets + 1] = IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
@@ -579,6 +608,9 @@ local function buildHeader(width)
     local hs = L.header.settings
     widgets[#widgets + 1] = WidgetList.mark("settings", IRGui.makeButton(hs.x, hs.y, hs.w, hs.h,
         "Settings", function() app.openSettings() end, SMALL))
+    local hf = L.header.fixtures
+    widgets[#widgets + 1] = WidgetList.mark("fixtures", IRGui.makeButton(hf.x, hf.y, hf.w, hf.h,
+        hf.text, function() app.toggleFixtures() end, SMALL))
     if IRLauncher.requestUpdate then
         local hu, caption = L.header.update, L.header.updateText
         widgets[#widgets + 1] = IRGui.makeButton(hu.x, hu.y, hu.w, hu.h, caption, function()
@@ -603,6 +635,14 @@ local function buildHeader(width)
     end
 
     app.refreshPicker()
+end
+
+-- Rebuilds the header only when the fixtures caption moved, so a rescan never
+-- closes an open worktree picker. A window too short for a header has none.
+function app.refreshHeader()
+    if #headerWidgets > 0 and fixtureCaptions()[1] ~= app.fixtureCaption then
+        buildHeader(L.header.w)
+    end
 end
 
 -- Returns true when the supervisor's status changed.
