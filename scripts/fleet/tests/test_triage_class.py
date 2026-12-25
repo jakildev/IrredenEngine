@@ -1,6 +1,4 @@
-"""fleet_triage_class: one positive and one refusal per graduated class,
-direction stays recommend-only, the `## Triage` comment parser and decide(),
-and the protocol and authority-table docs naming every class."""
+"""The closed triage approval and owner-question vocabularies."""
 
 import sys
 import unittest
@@ -15,6 +13,7 @@ sys.path.insert(0, str(SUBJECT.parent))
 import fleet_triage_class as tc  # noqa: E402
 
 FULL = {
+    "default": {},
     "rebless": {"measurement": "14/14 rows match, max delta 0, PSNR inf on macos-debug",
                 "host": "macos", "confinement": "one framebuffer pixel (criterion 2)"},
     "docs-capture": {"ruling": "https://example.invalid/issues/1#issuecomment-2",
@@ -40,6 +39,21 @@ COMMENT = """## Triage
 - confinement: one framebuffer pixel (criterion 2)
 **Basis:** PR #4303 merged; the six rows moved by whole pixels.
 Second basis line.
+"""
+
+OWNER_QUESTION = """## Triage
+
+**Verdict:** recommend-approve
+**Class:** product-call
+**Objective:** roadmap
+**Suggested model:** opus
+**Question:** Should the engine expose this behavior publicly?
+**Options:**
+- Keep it private.
+- Add the public surface.
+- Defer the capability.
+**Recommendation:** Keep it private until a caller is approved.
+**Basis:** The issue requests a product choice.
 """
 
 
@@ -72,6 +86,9 @@ class Bars(unittest.TestCase):
         self.assertIn("unknown class", reason)
         for bar in (None, [], "text"):
             self.assertFalse(tc.check("rebless", bar)[0])
+        for name in tc.OWNER_ONLY:
+            with self.subTest(cls=name):
+                self.assertFalse(tc.check(name, {})[0])
 
     def test_filer_and_no_plan_values_are_judged(self):
         bad_filer = dict(FULL["objective-row"], filer="worker")
@@ -96,6 +113,8 @@ class Labels(unittest.TestCase):
     def test_label_set_and_model_and_class_guards(self):
         self.assertEqual(tc.labels_for("sonnet", "rebless"),
                          ["fleet:agent-approved", "fleet:sonnet"])
+        self.assertEqual(tc.labels_for("opus", "default"),
+                         ["fleet:agent-approved", "fleet:opus"])
         self.assertEqual(tc.labels_for("opus", "verification-run"),
                          ["fleet:agent-approved", "fleet:opus", "fleet:no-plan"])
         with self.assertRaises(ValueError):
@@ -128,6 +147,11 @@ class Comments(unittest.TestCase):
             "measurement": "14/14 rows match, max delta 0 on macos-debug",
             "host": "macos",
             "confinement": "one framebuffer pixel (criterion 2)"})
+        owner = tc.parse_triage_comment(OWNER_QUESTION)
+        self.assertEqual(owner["options"], ["Keep it private.",
+                                             "Add the public surface.",
+                                             "Defer the capability."])
+        self.assertTrue(owner["question"].endswith("?"))
 
     def test_triage_heading_is_a_heading_line_not_a_mention(self):
         for text in (COMMENT, "Repro.\n\n## Triage\n", "   ## triage\n", "##\tTriage"):
@@ -188,6 +212,49 @@ class Comments(unittest.TestCase):
                 self.assertEqual(labels, ["fleet:triage-recommend"])
                 self.assertIn(expected, reason)
 
+    def test_default_approves_and_owner_classes_ask(self):
+        default = COMMENT.replace("**Class:** rebless", "**Class:** default")
+        labels, reason = tc.decide(tc.parse_triage_comment(default))
+        self.assertEqual(labels, ["fleet:agent-approved", "fleet:sonnet"])
+        self.assertIn("default", reason)
+
+        for name in tc.OWNER_ONLY:
+            with self.subTest(cls=name):
+                text = OWNER_QUESTION.replace("**Class:** product-call",
+                                              f"**Class:** {name}")
+                labels, reason = tc.decide(tc.parse_triage_comment(text))
+                self.assertEqual(labels, ["fleet:needs-human"])
+                self.assertEqual(reason, "complete owner question")
+
+    def test_check_owner_question_requires_the_complete_schema(self):
+        fields = tc.parse_triage_comment(OWNER_QUESTION)
+        self.assertEqual(tc.check_owner_question(fields),
+                         (True, "complete owner question"))
+        fields["options"] = fields["options"][:1]
+        self.assertEqual(tc.check_owner_question(fields),
+                         (False, "owner-only class needs two to four options"))
+        fields["options"] = ["one", "two", "three", "four", "five"]
+        self.assertEqual(tc.check_owner_question(fields),
+                         (False, "owner-only class needs two to four options"))
+        fields["question"] = "Is this a product call? Should it ship?"
+        self.assertEqual(
+            tc.check_owner_question(fields),
+            (False, "owner-only class needs one question sentence ending in ?"),
+        )
+
+    def test_malformed_owner_question_refuses_all_writes(self):
+        cases = (
+            OWNER_QUESTION.replace("?", ".", 1),
+            OWNER_QUESTION.replace("- Defer the capability.\n", "").replace(
+                "- Add the public surface.\n", ""),
+            OWNER_QUESTION.replace(
+                "**Recommendation:** Keep it private until a caller is approved.\n", ""),
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                labels, _reason = tc.decide(tc.parse_triage_comment(text))
+                self.assertEqual(labels, [])
+
 
 class Docs(unittest.TestCase):
     def test_protocol_and_authority_table_name_every_class(self):
@@ -198,22 +265,17 @@ class Docs(unittest.TestCase):
             with self.subTest(cls=name):
                 self.assertIn(f"`{name}`", graduation)
                 self.assertIn(f"`{name}`", unblock)
+        for name in tc.OWNER_ONLY:
+            with self.subTest(cls=name):
+                self.assertIn(f"`{name}`", graduation)
+                self.assertIn(f"`{name}`", unblock)
         self.assertNotIn("(not in effect)", graduation.splitlines()[0])
 
-    def test_role_wrapper_carries_every_class_row(self):
+    def test_role_wrapper_delegates_policy_to_the_judge(self):
         wrapper = (REPO / ".claude/commands/role-triage.md").read_text(encoding="utf-8")
-        table = wrapper.split("## Graduated classes", 1)[1]
-        rows = {line.split("|")[1].strip(): line for line in table.splitlines()
-                if line.startswith("| `")}
-        self.assertEqual(set(rows), {f"`{name}`" for name in tc.GRADUATED})
-        for name in tc.GRADUATED:
-            with self.subTest(cls=name):
-                row = rows[f"`{name}`"]
-                for key in tc.CLASSES[name][0]:
-                    self.assertIn(f"`{key}`", row)
-                for label in tc.CLASS_LABELS.get(name, ()):
-                    self.assertIn(f"`{label}`", row)
-                self.assertEqual(row.count(tc.NO_PLAN), len(tc.CLASS_LABELS.get(name, ())))
+        self.assertIn("docs/agents/triage-protocol.md", wrapper)
+        self.assertIn("scripts/fleet/fleet_triage_class.py", wrapper)
+        self.assertIn("fleet-triage-sweep stamp", wrapper)
 
 
 if __name__ == "__main__":

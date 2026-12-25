@@ -452,7 +452,7 @@
 # FLEET_DISPATCH_ROLES — the EXACT set of roles this host's dispatcher
 # serves (space- or comma-separated; known names: merger sonnet-reviewer
 # opus-reviewer worker smoke-worker epic-steward design-answerer
-# feedback-review platform-catchup). It
+# feedback-review triage platform-catchup). It
 # replaces the default list AND the FLEET_SMOKE_WORKER / FLEET_EPIC_STEWARD /
 # FLEET_DESIGN_ANSWERER knobs: naming smoke-worker enables it, omitting
 # merger disables it. This is the only way to switch a lane off — a
@@ -520,6 +520,16 @@
 # FLEET_EPIC_STEWARD=0
 # FLEET_CONCURRENCY_EPIC_STEWARD=1
 # FLEET_EFFORT_EPIC_STEWARD=xhigh   # umbrella triage needs heavier reasoning
+
+# --- Autonomous issue triage -----------------------------------------------
+#
+# Exactly one host sets FLEET_TRIAGE=1. Its scout projects trusted-author
+# engine issues with no fleet:/human: state label, and its dispatcher runs one
+# opus/high triage pass at a time. Other hosts neither serve nor bootstrap the
+# lane, even if their FLEET_DISPATCH_ROLES list names triage.
+
+# FLEET_TRIAGE=0
+# FLEET_CONCURRENCY_TRIAGE=1
 
 # --- Design-answerer (dispatched architect for parked design questions) ----
 #

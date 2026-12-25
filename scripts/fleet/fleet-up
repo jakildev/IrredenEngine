@@ -264,6 +264,7 @@ _env_sonnet_author="${FLEET_CONCURRENCY_SONNET_AUTHOR:-}"
 _env_sonnet_reviewer="${FLEET_CONCURRENCY_SONNET_REVIEWER:-}"
 _env_opus_reviewer="${FLEET_CONCURRENCY_OPUS_REVIEWER:-}"
 _env_merger="${FLEET_CONCURRENCY_MERGER:-}"
+_env_triage_concurrency="${FLEET_CONCURRENCY_TRIAGE:-}"
 # Per-role effort: capture caller-env architect overrides before the conf
 # source (same precedence guard as the caps above). Dispatched-role effort
 # is resolved inside fleet-dispatcher; fleet-up only needs the architect
@@ -292,6 +293,7 @@ _env_model_fable_fallback="${FLEET_MODEL_FABLE_FALLBACK-__unset__}"
 _env_dispatch_roles="${FLEET_DISPATCH_ROLES-__unset__}"
 _env_pinned_only="${FLEET_WORKER_HOST_PINNED_ONLY:-}"
 _env_catchup_on_boot="${FLEET_CATCHUP_ON_BOOT-__unset__}"
+_env_triage="${FLEET_TRIAGE-__unset__}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
@@ -307,11 +309,15 @@ fi
 if [[ "$_env_catchup_on_boot" != "__unset__" ]]; then
     FLEET_CATCHUP_ON_BOOT="$_env_catchup_on_boot"
 fi
+if [[ "$_env_triage" != "__unset__" ]]; then
+    FLEET_TRIAGE="$_env_triage"
+fi
 FLEET_CONCURRENCY_OPUS_WORKER="${_env_opus_worker:-${FLEET_CONCURRENCY_OPUS_WORKER:-2}}"
 FLEET_CONCURRENCY_SONNET_AUTHOR="${_env_sonnet_author:-${FLEET_CONCURRENCY_SONNET_AUTHOR:-2}}"
 FLEET_CONCURRENCY_SONNET_REVIEWER="${_env_sonnet_reviewer:-${FLEET_CONCURRENCY_SONNET_REVIEWER:-4}}"
 FLEET_CONCURRENCY_OPUS_REVIEWER="${_env_opus_reviewer:-${FLEET_CONCURRENCY_OPUS_REVIEWER:-1}}"
 FLEET_CONCURRENCY_MERGER="${_env_merger:-${FLEET_CONCURRENCY_MERGER:-1}}"
+FLEET_CONCURRENCY_TRIAGE="${_env_triage_concurrency:-${FLEET_CONCURRENCY_TRIAGE:-1}}"
 # FLEET_CONCURRENCY_WORKER: unified worker cap (any model class per task).
 # Deprecated-alias path: if caller set old per-class vars but not the new one,
 # derive from their sum so old fleet-up.conf files keep working.
@@ -336,15 +342,17 @@ if [[ "$_env_model_fable_fallback" != "__unset__" ]]; then
     FLEET_MODEL_FABLE_FALLBACK="$_env_model_fable_fallback"
 fi
 unset _env_worker _env_opus_worker _env_sonnet_author _env_sonnet_reviewer \
-      _env_opus_reviewer _env_merger \
+      _env_opus_reviewer _env_merger _env_triage_concurrency \
       _env_effort_opus_architect _env_effort_game_architect \
       _env_model_fable _env_model_opus _env_model_sonnet \
       _env_model_merger _env_model_opus_reviewer _env_model_fable_fallback \
-      _env_dispatch_roles _env_pinned_only _env_catchup_on_boot
+      _env_dispatch_roles _env_pinned_only _env_catchup_on_boot _env_triage
 export FLEET_CONCURRENCY_WORKER
 export FLEET_CONCURRENCY_OPUS_WORKER FLEET_CONCURRENCY_SONNET_AUTHOR  # deprecated
 export FLEET_CONCURRENCY_SONNET_REVIEWER FLEET_CONCURRENCY_OPUS_REVIEWER
 export FLEET_CONCURRENCY_MERGER
+export FLEET_CONCURRENCY_TRIAGE
+if [[ -v FLEET_TRIAGE ]]; then export FLEET_TRIAGE; fi
 for _feedback_knob in FLEET_FEEDBACK_REVIEW FLEET_FEEDBACK_REVIEW_DAYS \
     FLEET_FEEDBACK_REVIEW_MIN_ENTRIES FLEET_FEEDBACK_REVIEW_MAX_ISSUES \
     FLEET_FEEDBACK_REVIEW_MAX_SLICES FLEET_FEEDBACK_REVIEW_SLICE_BYTES \
@@ -940,7 +948,7 @@ migrate_legacy_worker_worktrees "$ENGINE" \
 # Generic pane pool: pool-1..pool-9 are role-agnostic worktrees, each
 # reserved for its pane, not for a role. The dispatcher routes ANY
 # transient role (worker, reviewers, merger, smoke, epic-steward,
-# design-answerer) to any idle pool pane; per-role parallelism is bounded
+# design-answerer, triage) to any idle pool pane; per-role parallelism is bounded
 # by the FLEET_CONCURRENCY_<ROLE> caps, not by pane topology.
 # FLEET_SMOKE_WORKER / FLEET_EPIC_STEWARD / FLEET_DESIGN_ANSWERER (or the
 # FLEET_DISPATCH_ROLES allowlist) gate whether
@@ -2010,6 +2018,9 @@ def design_answerer_actionable(p):
 def feedback_review_actionable(p):
     return bool(p.get("triggers"))
 
+def triage_actionable(p):
+    return bool(p.get("issues"))
+
 # Host profile: the dispatcher serves only FLEET_DISPATCH_ROLES when it is
 # set, so a bootstrap trigger for any other role would sit unread forever.
 served = os.environ.get("FLEET_DISPATCH_ROLES", "").replace(",", " ").split()
@@ -2023,7 +2034,10 @@ for role, predicate in [
     ("epic-steward", epic_steward_actionable),
     ("design-answerer", design_answerer_actionable),
     ("feedback-review", feedback_review_actionable),
+    ("triage", triage_actionable),
 ]:
+    if role == "triage" and os.environ.get("FLEET_TRIAGE", "0") != "1":
+        continue
     if served and role not in served:
         continue
     proj = proj_dir / f"{role}.json"
@@ -2145,7 +2159,7 @@ seed_sidecar_resume_triggers() {
         [[ -f "$sc" ]] || continue
         sc_role=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("role",""))' "$sc" 2>/dev/null | tr -d '\r' || true)
         case "$sc_role" in
-            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review|platform-catchup)
+            worker|sonnet-reviewer|opus-reviewer|merger|smoke-worker|epic-steward|design-answerer|feedback-review|triage|platform-catchup)
                 mkdir -p "$trig_dir"
                 touch "$trig_dir/$sc_role"
                 echo "fleet-up: bootstrap-triggered $sc_role (session sidecar $(basename "$sc") pending resume)"
@@ -2382,7 +2396,7 @@ launch_cmd() {
 #
 # Pool panes are role- AND model-class-agnostic: the dispatcher routes
 # any transient role (worker, sonnet-reviewer, opus-reviewer, merger,
-# smoke-worker, epic-steward, design-answerer) to any idle pool pane and
+# smoke-worker, epic-steward, design-answerer, triage) to any idle pool pane and
 # passes the role + model class as arguments. All nine pool panes are
 # equivalent; role and model/effort routing happens at dispatch time, not
 # at pane-creation time. Per-role parallelism is bounded only by the
@@ -2660,7 +2674,7 @@ layout (two windows):
   window 3 "campaigns" (only when FLEET_CAMPAIGNS is set):
     one persistent fable pane per slug — campaigns: ${FLEET_CAMPAIGN_SLUGS[*]:-none}
   pool panes run ANY transient role (worker, reviewers, merger, smoke,
-  epic-steward, design-answerer) and any model class per dispatch; per-role parallelism
+  epic-steward, design-answerer, triage) and any model class per dispatch; per-role parallelism
   is bounded by FLEET_CONCURRENCY_<ROLE>, not pane topology. Labels
   start [idle]; per-dispatch re-tag shows the live role + model.
 
