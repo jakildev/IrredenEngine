@@ -1,4 +1,5 @@
 #include "panels.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_picking.hpp"
 #include "../recipe_reapply.hpp"
@@ -240,7 +241,16 @@ static bool reapplyRecipe(
     if (!edits)
         return false;
     for (const RecipeReapplyEdit &edit : *edits)
-        applyEditRaw(voxelSetEntity, set, edit.local_, edit.flat_, edit.place_, edit.color_, 0);
+        applyEditRaw(
+            editor,
+            voxelSetEntity,
+            set,
+            edit.local_,
+            edit.flat_,
+            edit.place_,
+            edit.color_,
+            0
+        );
     set.resyncAfterAuthoredEdits();
     return true;
 }
@@ -298,6 +308,7 @@ void endRecipeHandleDrag(EditorState &editor) {
     PartRecipeBinding before = after;
     before.values_ = state.pressValues_;
     commitStroke(
+        editor,
         true,
         RecipeBindingChange{state.dragPartId_, std::move(before), after, RecipeSliderSync::IF_SHOWN}
     );
@@ -598,6 +609,7 @@ static void applyRecipe(EditorState &editor, int recipeIndex) {
             return;
         for (const RecipeReapplyEdit &edit : *edits) {
             applyEditRaw(
+                editor,
                 editor.sceneVoxelSetEntity_,
                 set,
                 edit.local_,
@@ -619,6 +631,7 @@ static void applyRecipe(EditorState &editor, int recipeIndex) {
             const std::size_t flat =
                 static_cast<std::size_t>(IRMath::index3DtoIndex1D(local, set.size_));
             applyEditRaw(
+                editor,
                 editor.sceneVoxelSetEntity_,
                 set,
                 local,
@@ -632,10 +645,10 @@ static void applyRecipe(EditorState &editor, int recipeIndex) {
     }
     if (part != nullptr && afterBinding) {
         const std::string partId = part->id_;
-        commitStroke(false, RecipeBindingChange{partId, beforeBinding, afterBinding});
+        commitStroke(editor, false, RecipeBindingChange{partId, beforeBinding, afterBinding});
         setPartBinding(editor, partId, afterBinding, RecipeSliderSync::NONE);
     } else {
-        commitStroke();
+        commitStroke(editor);
     }
     std::string valueText;
     for (std::size_t i = 0; i < values.size(); ++i)
@@ -708,7 +721,16 @@ void paintSelectedRecipeClass(EditorState &editor, ivec3 local) {
             continue;
         const std::size_t flat =
             static_cast<std::size_t>(IRMath::index3DtoIndex1D(oldCell.local_, set.size_));
-        applyEditRaw(part->entity_, set, oldCell.local_, flat, false, after.fallbackColor_, 0);
+        applyEditRaw(
+            editor,
+            part->entity_,
+            set,
+            oldCell.local_,
+            flat,
+            false,
+            after.fallbackColor_,
+            0
+        );
     }
     for (const RecipeCell &newCell : newCells) {
         const auto oldCell = cellAt(oldCells, newCell.local_);
@@ -725,6 +747,7 @@ void paintSelectedRecipeClass(EditorState &editor, ivec3 local) {
         const std::size_t flat =
             static_cast<std::size_t>(IRMath::index3DtoIndex1D(newCell.local_, set.size_));
         applyEditRaw(
+            editor,
             part->entity_,
             set,
             newCell.local_,
@@ -735,7 +758,7 @@ void paintSelectedRecipeClass(EditorState &editor, ivec3 local) {
         );
     }
     part->recipeBinding_ = after;
-    commitStroke(false, RecipeBindingChange{part->id_, before, after});
+    commitStroke(editor, false, RecipeBindingChange{part->id_, before, after});
 }
 
 static void updateRecipesPanel(EditorState &editor) {
