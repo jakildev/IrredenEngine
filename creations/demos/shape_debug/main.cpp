@@ -4,20 +4,17 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_profile.hpp>
-#include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_constants.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/canvas_draw.hpp>
-#include <irreden/render/per_axis_surface_lighting.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/shape_sample_probe.hpp>
 #include <irreden/math/sdf.hpp>
 #include <irreden/asset/voxel_set_format.hpp>
-#include <irreden/voxel/dense_bridge.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/script/prefab_api.hpp>
 #include "glitch_fixture.hpp"
@@ -35,76 +32,45 @@
 #include "shape_debug_capture.hpp"
 #include "shape_debug_state.hpp"
 #include "shape_debug_verification.hpp"
-#include "sweep_shots.hpp"
+#include "scenes/scenes.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <iterator>
-#include <span>
 #include <stdexcept>
-#include <string>
-#include <string_view>
 #include <vector>
 #include <irreden/common/components/component_auto_spin_lua.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
-#include <irreden/voxel/components/component_voxel_set.hpp>
 #include <irreden/render/entity_canvas.hpp>
 #include <irreden/voxel/components/component_voxel_pool.hpp>
-#include <irreden/voxel/voxel_pool_api.hpp>
-#include <irreden/voxel/components/component_shape_descriptor.hpp>
-#include <irreden/voxel/components/component_joint.hpp>
-#include <irreden/voxel/components/component_skeleton.hpp>
-#include <irreden/render/components/component_canvas_ao_texture.hpp>
-#include <irreden/render/components/component_canvas_light_volume.hpp>
-#include <irreden/render/components/component_canvas_sun_shadow.hpp>
-#include <irreden/render/components/component_gui_canvas.hpp>
-#include <irreden/render/components/component_light_source.hpp>
-#include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
-#include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 
 #include <irreden/update/systems/system_auto_spin_local_transform.hpp>
 #include <irreden/update/systems/system_prefab_lod_parts.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/render/systems/system_gate_voxel_sets_by_lod.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
-#include <irreden/render/systems/system_lod_update.hpp>
 #include <irreden/render/systems/system_propagate_canvas_rotation.hpp>
 #include <irreden/voxel/systems/system_rebuild_detached_voxels.hpp>
-#include <irreden/voxel/systems/system_rebuild_grid_voxels.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
-#include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_build_distance_hiz.hpp>
 #include <irreden/render/systems/system_canvas_draw.hpp>
-#include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
-#include <irreden/render/systems/system_compute_voxel_ao.hpp>
 #include <irreden/render/systems/system_resolve_per_axis_screen_depth.hpp>
 #include <irreden/render/systems/system_bake_sun_shadow_map.hpp>
-#include <irreden/render/systems/system_compute_sun_shadow.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
-#include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
-#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_screen_text_to_framebuffer.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_render_text_input.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/camera_controls.hpp>
-#include <irreden/common/settings_registry.hpp>
-#include <irreden/common/sim_clock.hpp>
 #include <irreden/render/cursor_pivot.hpp>
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/perf_hud.hpp>
@@ -113,8 +79,6 @@
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
-#include <irreden/render/components/component_gui_position.hpp>
-#include <irreden/render/components/component_text_segment.hpp>
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/systems/system_image_to_framebuffer.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
@@ -122,7 +86,6 @@
 #include <irreden/render/systems/system_auto_yaw_rotate.hpp>
 #include <irreden/render/systems/system_sync_viewport_subjects.hpp>
 #include <irreden/render/systems/system_viewport_to_framebuffer.hpp>
-#include <irreden/render/viewport.hpp>
 
 #include <irreden/common/command_suite_capture.hpp>
 #include <irreden/render/commands/command_toggle_culling_freeze.hpp>
@@ -152,15 +115,6 @@ bool framebufferImageScene() {
            g_state.scene_ == Scene::IMAGE_ROTATION_SAMPLE;
 }
 
-// A voxel cube falling over a voxel floor in quarter-voxel steps: shot i holds
-// the caster at kMovingCasterStart + i * kMovingCasterStep. At zoom 2 with a
-// base subdivision of 2 the raster places it on a quarter-voxel lattice while a
-// sun-map texel spans about a voxel, so a cast shadow that follows sub-voxel
-// placement moves on every shot.
-constexpr vec3 kMovingCasterStart{-2.0f, -2.0f, -4.0f};
-constexpr vec3 kMovingCasterStep{0.0f, 0.0f, 0.25f};
-constexpr int kMovingCasterSubdivisions = 2;
-constexpr vec3 kMovingCasterSunDirection{0.5f, 0.7f, -0.5f};
 // Sim rate in effect before the PAUSE SIMULATION setting was flipped on, so
 // unpausing restores it instead of hard-resetting to 1x — the contract
 // `System<SETTINGS_MENU>::destroyMenu()` keeps for its own pause path, and this
@@ -182,60 +136,6 @@ constexpr vec3 kMovingCasterSunDirection{0.5f, 0.7f, -0.5f};
 // animation), every sibling frame loads and the set plays back.
 // --vxs-frame <N>: pin a multi-frame set to frame N instead of playing it back,
 // so a screenshot names the pose it captured. Negative = play back.
-
-// The loaded animation's frames and the entity they swap into. A single-frame
-// asset holds exactly one entry and never registers the playback system, so its
-// render path is byte-identical to the pre-animation one.
-// Playback rate, read from frame 0's `fps` META entry (the editor writes it
-// from its FPS slider). The editor's own default when the key is absent.
-// Accepted range for that entry. tickVxsPlayback casts kFPS / fps to int, so the
-// floor keeps the quotient representable; the ceiling is the tick rate, past
-// which every tick would advance a frame anyway.
-constexpr float kVxsMinFps = 0.01f;
-constexpr float kVxsMaxFps = static_cast<float>(IRConstants::kFPS);
-// Ticks elapsed since the playback system started, so the cadence is counted in
-// engine ticks rather than wall time. File-scope rather than a tick-local
-// static, per .claude/rules/cpp-systems.md.
-
-// Advance the loaded animation one step every `kVxsFramesPerStep` ticks. The
-// engine drives a fixed-step UPDATE under --auto-screenshot (isAutoCaptureActive
-// pins one tick per render frame), so a tick-counted cadence steps the same way
-// on every host instead of drifting with the frame time.
-void tickVxsPlayback();
-
-// Swap frame `index`'s voxels into the loaded set: a span copy over the
-// already-allocated pool records, no reallocation.
-//
-// The copy writes the raw `voxels_` span, so it closes with
-// `resyncAfterRawEdits()` (engine/prefabs/irreden/voxel/CLAUDE.md). The
-// load-bearing half is the pool's active mask: it mirrors `color_.alpha_ != 0`,
-// it is what `c_voxel_visibility_compact` reads *instead of* alpha, and
-// it lives in the pool rather than in the voxel records — so copying records
-// updates alpha and leaves the mask describing the frame that just left, and
-// the swap renders a blend of the two poses. Same call, same reason, as the
-// editor's own loadFrameToLive.
-void showVxsFrame(int index) {
-    if (g_state.vxsEntity_ == IREntity::kNullEntity || g_state.vxsFrames_.empty())
-        return;
-    const std::vector<IRComponents::C_Voxel> &frame =
-        g_state.vxsFrames_[static_cast<std::size_t>(index) % g_state.vxsFrames_.size()];
-    auto &set = IREntity::getComponent<IRComponents::C_VoxelSetNew>(g_state.vxsEntity_);
-    if (frame.size() != set.voxels_.size())
-        return;
-    std::copy(frame.begin(), frame.end(), set.voxels_.begin());
-    set.resyncAfterRawEdits();
-}
-
-void tickVxsPlayback() {
-    if (g_state.vxsFrames_.size() <= 1)
-        return;
-    const int ticksPerStep =
-        IRMath::max(1, static_cast<int>(static_cast<float>(IRConstants::kFPS) / g_state.vxsFps_));
-    ++g_state.vxsPlaybackTick_;
-    if (g_state.vxsPlaybackTick_ % ticksPerStep != 0)
-        return;
-    showVxsFrame(g_state.vxsPlaybackTick_ / ticksPerStep);
-}
 
 // --spin-yaw [deg/sec]: drive the camera's Z-yaw at a constant
 // rate so the cardinal/residual rebracket can be eyeballed (live) or sampled
@@ -293,21 +193,13 @@ const char *pivotVerifyBlockName() {
 // must not move. The sun, ambient and albedo are the values
 // scripts/render-detached-lighting-metric.py computes its expected face
 // colours from, so that oracle reads the portrait region directly.
-constexpr vec3 kPortraitSunDirection = vec3(-0.42f, -0.60f, -0.55f);
-constexpr float kPortraitSunAmbient = 0.30f;
-constexpr Color kPortraitSubjectColor{80, 120, 240, 255};
-constexpr Color kPortraitDecoyColor{240, 160, 70, 255};
-constexpr float kPortraitZoom = 16.0f;
 // --viewport-lod-swap (with --viewport-portrait): the subject is two co-located
 // variants on disjoint LOD bands, both tagged. The world at zoom 1 draws the
 // coarse orange cube; the portrait at zoom 16 draws the fine blue ball. The
 // cube's edges reach past the ball, so a portrait that stacked both — its own
 // tier ignored — shows an orange cube with the ball's faces inset.
-constexpr Color kPortraitCoarseColor{220, 150, 70, 255};
 
 // --text-scale: -1 keeps the config's text scale.
-constexpr const char *kNativeTextHiddenRun = "HIDDEN BEFORE";
-constexpr int kNativeTextHiddenSizePx = 24;
 
 // The cover keeps a 2-texel margin round the hidden run at any text scale.
 void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
@@ -354,8 +246,6 @@ void queueNativeTextSampleCover(IRRender::RectFillScratch &scratch) {
 // --canvas-image-pan stretches the centre image over the whole canvas and
 // moves its crop every frame, so everything else paints over a moving image.
 // --canvas-image-file draws another image file in place of the probe.
-constexpr const char *kCanvasImageLayerName = "canvasImageSample";
-constexpr int kCanvasImageCubeSize = 24;
 
 // --recorder-frame-probe: see recorder_frame_fixture.hpp.
 // --framebuffer-image-sample: images drawn into the main framebuffer, one
@@ -368,9 +258,6 @@ constexpr int kCanvasImageCubeSize = 24;
 // colour probe at the BEHIND depth, so the cube covers it and BEHIND canvas
 // text paints over it. Over the cube's corner, a crop and a tinted copy at the
 // FRONT depth, the later call on top where they meet, under FRONT canvas text.
-constexpr const char *kFramebufferImageLayerName = "framebufferImageSample";
-constexpr const char *kFramebufferImageDetailPath = "data/shape_debug/framebuffer_image_sample.png";
-constexpr int kFramebufferImageCubeSize = 40;
 
 // --image-rotation-sample: the --framebuffer-image-sample scene's cube, layer
 // and colour probe, with every image turned about its box's centre. Top row,
@@ -497,6 +384,8 @@ void onPivotFocusCaptureFrame(int shotIndex) {
     logPivotFocusAssert(g_state, shotIndex);
 }
 
+// The capture frame of shot i places the caster for shot i + 1, which then
+// settles before its own capture.
 void onMovingCasterCaptureFrame(int shotIndex) {
     IREntity::getComponent<C_LocalTransform>(g_state.movingCasterEntity_).translation_ =
         kMovingCasterStart + kMovingCasterStep * static_cast<float>(shotIndex + 1);
@@ -583,12 +472,6 @@ bool resizeWindowForFramebuffer(ivec2 requestedSize) {
 void initSystems();
 void initCommands();
 void initEntities();
-void initGlitchFixture();
-void initPostEffectsFixture();
-void initGlitchSubjectFixture();
-void queueCanvasImageSample();
-void queueFramebufferImageSample();
-void queueImageRotationSample();
 int main(int argc, char **argv) {
     registerCliArgs(g_state);
     IREngine::args().parse(argc, argv);
@@ -736,9 +619,10 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
-    initGlitchFixture();
-    initGlitchSubjectFixture();
-    initPostEffectsFixture();
+    SceneBuilder scenes{g_state};
+    scenes.initGlitchFixture();
+    scenes.initGlitchSubjectFixture();
+    scenes.initPostEffectsFixture();
     if (g_state.recorderFrameProbe_) {
         g_state.recorderFrame_.init(g_state.autoRecordFrames_);
     }
@@ -922,7 +806,7 @@ void initSystems() {
     // per-entity tick (.claude/rules/cpp-ecs.md, alternative 3).
     if (!g_state.loadVxsPath_.empty() && g_state.vxsFrame_ < 0) {
         updatePipeline.push_front(IRSystem::createFrameSystem("ShapeDebugVxsPlayback", []() {
-            tickVxsPlayback();
+            SceneBuilder{g_state}.tickVxsPlayback();
         }));
     }
     if (g_state.gatherFilterFixture_) {
@@ -1034,7 +918,7 @@ void initSystems() {
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createFrameSystem("ShapeDebugCanvasImageSample", []() {
-                queueCanvasImageSample();
+                SceneBuilder{g_state}.queueCanvasImageSample();
             })
         );
         IRSystem::insertBefore(
@@ -1050,7 +934,7 @@ void initSystems() {
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
             IRSystem::createFrameSystem("ShapeDebugFramebufferImageSample", []() {
-                queueFramebufferImageSample();
+                SceneBuilder{g_state}.queueFramebufferImageSample();
             })
         );
         IRSystem::insertBefore(
@@ -1356,1706 +1240,78 @@ void initCommands() {
         );
     });
 }
-
-// ---------------------------------------------------------------------------
-// Live-togglable demo settings
-// ---------------------------------------------------------------------------
-
-void applyCheckerboard(C_VoxelSetNew &voxelSet, Color baseColor) {
-    for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-        if (voxelSet.voxels_[i].color_.alpha_ == 0)
-            continue;
-        ivec3 cellPos = IRMath::roundVec3HalfUp(voxelSet.positions_[i].pos_);
-        Color c = baseColor;
-        if (((cellPos.x + cellPos.y + cellPos.z) & 1) != 0) {
-            c.red_ = static_cast<std::uint8_t>(c.red_ * 0.55f);
-            c.green_ = static_cast<std::uint8_t>(c.green_ * 0.55f);
-            c.blue_ = static_cast<std::uint8_t>(c.blue_ * 0.55f);
-        }
-        voxelSet.voxels_[i].color_ = c;
-    }
-    voxelSet.markPoolRecordsChanged();
-}
-
-// Bounding half-extent mirroring the GPU formula in
-// system_shapes_to_trixel.hpp / c_shapes_to_trixel_body.glsl, so that CPU depth
-// normalization uses the exact same range as the GPU shader.
-// Classic HSV->RGB (h,s,v in [0,1]) matching the shader's hsvToRgb helper.
-vec3 hsvToRgbCpu(vec3 c) {
-    const vec4 K(1.0f, 2.0f / 3.0f, 1.0f / 3.0f, 3.0f);
-    vec3 p = IRMath::abs(IRMath::fract(vec3(c.x) + vec3(K)) * 6.0f - vec3(K.w));
-    return c.z * IRMath::mix(vec3(K.x), IRMath::clamp(p - vec3(K.x), vec3(0.0f), vec3(1.0f)), c.y);
-}
-
-// Color each active voxel by its LOCAL iso-depth (x+y+z), normalized to
-// [0,1] across the shape's bounding dExtent.  Matches the GPU depth-color
-// path in c_shapes_to_trixel_body.glsl exactly, so the voxel-pool mirror is
-// indistinguishable from the SDF render.
-void applyDepthColor(C_VoxelSetNew &voxelSet, IRRender::ShapeType type, vec4 sdfParams) {
-    auto sdfType = static_cast<IRMath::SDF::ShapeType>(type);
-    vec3 boundingHalf = IRMath::SDF::boundingHalf(sdfType, sdfParams);
-    // Match GPU: in iso camera convention, smaller d = closer, so visible
-    // window is [-dColor, +dColor/3] and front → t=0 (red), back → t=1.
-    float dColor = boundingHalf.x + boundingHalf.y + boundingHalf.z;
-    float denom = IRMath::max((4.0f / 3.0f) * dColor, 1.0f);
-
-    for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-        if (voxelSet.voxels_[i].color_.alpha_ == 0)
-            continue;
-        ivec3 cellPos = IRMath::roundVec3HalfUp(voxelSet.positions_[i].pos_);
-        float d = static_cast<float>(cellPos.x + cellPos.y + cellPos.z);
-        float t = IRMath::clamp((d + dColor) / denom, 0.0f, 1.0f);
-        vec3 rgb = hsvToRgbCpu(vec3(0.66f * t, 1.0f, 1.0f));
-        Color c{
-            static_cast<std::uint8_t>(IRMath::clamp(rgb.x, 0.0f, 1.0f) * 255.0f),
-            static_cast<std::uint8_t>(IRMath::clamp(rgb.y, 0.0f, 1.0f) * 255.0f),
-            static_cast<std::uint8_t>(IRMath::clamp(rgb.z, 0.0f, 1.0f) * 255.0f),
-            255
-        };
-        voxelSet.voxels_[i].color_ = c;
-    }
-    voxelSet.markPoolRecordsChanged();
-}
-
-// The centered grid fixes the sampling phase: even sizes put cell centers half
-// a voxel off the entity-position lattice. Baking preserves that authored phase.
-EntityId createVoxelPoolShapeSized(
-    vec3 position, IRRender::ShapeType type, vec4 shapeParams, Color color, ivec3 size
-) {
-    const auto dense = IRPrefab::Voxel::bakeSdfGrid(size, type, shapeParams, color);
-    EntityId entity = IREntity::createEntity(
-        C_LocalTransform{position},
-        IRPrefab::DenseVoxel::toComponent(dense, EntityAnchor::CENTER)
-    );
-    auto &vs = IREntity::getComponent<C_VoxelSetNew>(entity);
-
-    auto sdfType = static_cast<IRMath::SDF::ShapeType>(type);
-    vec4 sdfParams = IRMath::SDF::effectiveParams(sdfType, shapeParams);
-
-    int activeCount = 0;
-    for (const auto &voxel : vs.voxels_) {
-        activeCount += voxel.color_.alpha_ != 0;
-    }
-    // Debug tint is opt-in: --depth-color visualizes z-bands; --checkerboard
-    // distinguishes adjacent same-color voxels. Default is plain shape color
-    // — the checkerboard path was flickering frame-to-frame and breaking
-    // visual regression tests.
-    if (g_state.depthColor_) {
-        applyDepthColor(vs, type, sdfParams);
-        // Set the scatter path's per-pixel depth-color mode so non-cardinal
-        // yaw evaluates hue continuously in the fragment shader.
-        vec3 bh = IRMath::SDF::boundingHalf(sdfType, sdfParams);
-        IRRender::setDepthColorDebug(true, bh.x + bh.y + bh.z);
-    } else if (g_state.checkerboard_) {
-        applyCheckerboard(vs, color);
-    }
-
-    IR_LOG_INFO(
-        "VoxelPool shape entity={} canvas={} total={} active={}",
-        entity,
-        vs.canvasEntity_,
-        vs.numVoxels_,
-        activeCount
-    );
-    return entity;
-}
-
-// createVoxelPoolShapeSized over the odd, lattice-centered box of half-extent
-// @p halfExtent.
-EntityId createVoxelPoolShape(
-    vec3 position, IRRender::ShapeType type, vec4 shapeParams, Color color, ivec3 halfExtent
-) {
-    return createVoxelPoolShapeSized(position, type, shapeParams, color, halfExtent * 2 + ivec3(1));
-}
-
-// Directly-authored asymmetric voxel figure — the non-uniform stress case for
-// analytic per-axis-scatter edge coverage. Unlike the symmetric SDF
-// primitives, it has appendages (a horizontal right arm, a RAISED diagonal
-// staircase left arm, two legs in an offset stance) and slanted, non-axis-aligned
-// surface planes (the staircase arm + a head visor), so under camera Z-yaw many
-// differently-oriented silhouette edges face the camera at once — exactly where a
-// corner-spike / dashing / seam regression would show. Centred at origin so
-// --spin-shape's yaw-about-origin keeps it screen-locked. Opt-in (--spin-shape
-// figure); never in the default scene, so committed references stay byte-identical.
-EntityId createCustomVoxelFigure(vec3 position, Color color) {
-    const ivec3 size{13, 9, 17}; // centred: x[-6,6] y[-4,4] z[-8,8] — demo native scale
-    EntityId entity =
-        IREntity::createEntity(C_LocalTransform{position}, C_VoxelSetNew{size, color, true});
-    auto &vs = IREntity::getComponent<C_VoxelSetNew>(entity);
-
-    const auto box = [](int v, int lo, int hi) { return v >= lo && v <= hi; };
-    const auto solid = [&](int x, int y, int z) -> bool {
-        if (box(x, -2, 2) && box(y, -1, 1) && box(z, -3, 4))
-            return true; // torso
-        if (box(x, -1, 1) && box(y, -1, 1) && box(z, 5, 7))
-            return true; // head (adjacent to torso top at z=4)
-        if (box(x, 3, 5) && box(y, 0, 1) && box(z, 1, 2))
-            return true;               // right arm (box appendage)
-        for (int s = 0; s <= 3; ++s) { // left arm (raised staircase)
-            if (x == -3 - s && box(y, -1, 0) && z == 3 + s)
-                return true;
-        }
-        if (box(x, -2, -1) && box(y, -1, 1) && box(z, -8, -4))
-            return true; // left leg
-        if (box(x, 1, 2) && box(y, 0, 2) && box(z, -8, -4))
-            return true;               // right leg (offset stance)
-        for (int s = 0; s <= 1; ++s) { // head visor (slanted plane)
-            if (box(x, -1, 1) && y == 2 + s && z == 6 - s)
-                return true;
-        }
-        return false;
-    };
-
-    int activeCount = 0;
-    vs.editVoxels([&](int, C_Voxel &voxel, vec3 p) {
-        if (!solid(IRMath::round(p.x), IRMath::round(p.y), IRMath::round(p.z))) {
-            voxel.deactivate();
-        } else {
-            ++activeCount;
-        }
-    });
-    IR_LOG_INFO(
-        "Custom voxel figure entity={} canvas={} size=({},{},{}) active={}",
-        entity,
-        vs.canvasEntity_,
-        size.x,
-        size.y,
-        size.z,
-        activeCount
-    );
-    return entity;
-}
-
-// Create an SDF shape entity at the given position.
-EntityId createSDFShape(vec3 position, IRRender::ShapeType type, vec4 params, Color color) {
-    C_ShapeDescriptor desc{type, params, color};
-    // Same opt-in debug-tint toggle as createVoxelPoolShape, applied GPU-side
-    // via shader flags. Default is no tint — the checkerboard path flickered
-    // frame-to-frame on this side too.
-    if (g_state.depthColor_) {
-        desc.flags_ |= IRRender::SHAPE_FLAG_DEPTH_COLOR;
-    } else if (g_state.checkerboard_) {
-        desc.flags_ |= IRRender::SHAPE_FLAG_CHECKERBOARD;
-    }
-    EntityId entity = IREntity::createEntity(C_LocalTransform{position}, desc);
-    auto &sd = IREntity::getComponent<C_ShapeDescriptor>(entity);
-    IR_LOG_INFO(
-        "SDF shape entity={} canvas={} type={} params=({},{},{},{})",
-        entity,
-        sd.canvasEntity_,
-        static_cast<int>(type),
-        params.x,
-        params.y,
-        params.z,
-        params.w
-    );
-    return entity;
-}
-
-void setupCanvasLighting();
-
-void initVoxelEntityCubeScene() {
-    for (int z = 0; z < kVoxelEntityCubeSize; ++z) {
-        for (int y = 0; y < kVoxelEntityCubeSize; ++y) {
-            for (int x = 0; x < kVoxelEntityCubeSize; ++x) {
-                createCornerVoxel(kVoxelEntityCubeOrigin + vec3(x, y, z), kVoxelEntityCubeColor);
-            }
-        }
-    }
-    IREntity::createEntity(
-        C_LocalTransform{kVoxelEntityCubeOrigin + kVoxelEntityCubeTwinOffset},
-        C_VoxelSetNew{
-            ivec3(kVoxelEntityCubeSize),
-            kVoxelEntityCubeColor,
-            IRComponents::EntityAnchor::CORNER
-        }
-    );
-}
-
-// The off-axis GPU-skinned pose escapes the occluder while its unskinned CPU
-// mirror sits behind it. Keeping the transformed set in its own chunk makes
-// the GPU-transform exclusion the only reason the visible pose survives NONE.
-void createGpuVoxelTransformSmoke() {
-    const ivec3 size{17, 1, 1};
-    const ivec3 occluderSize{67, 67, 1};
-    const vec4 rot =
-        IRMath::quatAxisAngle(IRMath::normalize(vec3(0.3f, 0.7f, 0.5f)), IRMath::kQuarterPi);
-
-    // Tile the conservative Hi-Z footprint, including its neighboring-texel
-    // border, at a depth well in front of the bind-pose chunk query.
-    for (const float isoX : {-32.0f, 32.0f}) {
-        for (const float isoY : {-32.0f, 32.0f}) {
-            IREntity::createEntity(
-                C_LocalTransform{IRRender::unprojectView(vec2(isoX, isoY), -192.0f)},
-                C_VoxelSetNew{occluderSize, Color{220, 90, 80, 255}, EntityAnchor::CENTER}
-            );
-        }
-    }
-    auto &pool = IREntity::getComponent<C_VoxelPool>(IRRender::getActiveCanvasEntity());
-    // Give the transformed actor a whole chunk so the negative control can
-    // reject it without also rejecting an occluder.
-    const int alignment =
-        (IRRender::kVoxelChunkSize - pool.getLiveVoxelCount() % IRRender::kVoxelChunkSize) %
-        IRRender::kVoxelChunkSize;
-    if (alignment > 0) {
-        IREntity::createEntity(
-            C_LocalTransform{vec3(256.0f)},
-            C_VoxelSetNew{ivec3{alignment, 1, 1}, Color{0, 0, 0, 0}}
-        );
-    }
-
-    const EntityId entity = IREntity::createEntity(
-        C_LocalTransform{},
-        C_VoxelSetNew{size, Color{120, 220, 160, 255}, EntityAnchor::CENTER}
-    );
-    auto &vs = IREntity::getComponent<C_VoxelSetNew>(entity);
-    for (C_Voxel &voxel : vs.voxels_) {
-        voxel.bone_id_ = 0;
-    }
-    vs.markPoolRecordsChanged();
-
-    const EntityId joint =
-        IREntity::createEntity(C_Joint{}, C_LocalTransform{vec3(192.0f, 0.0f, 0.0f), rot});
-    IREntity::setParent(joint, entity);
-    C_Skeleton skeleton;
-    skeleton.joints_ = {joint};
-    skeleton.bindPose_ = {
-        IRMath::SQT{vec3(1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f)},
-    };
-    IREntity::setComponent(entity, skeleton);
-    IR_LOG_INFO(
-        "GPU voxel-transform occlusion smoke off-axis=(0.3,0.7,0.5) "
-        "entity={} canvas={} start={} voxels={} joint={}",
-        entity,
-        vs.canvasEntity_,
-        vs.voxelStartIdx_,
-        vs.numVoxels_,
-        joint
-    );
-    IREntity::createEntity(
-        C_LocalTransform{vec3(256.0f)},
-        C_VoxelSetNew{ivec3{IRRender::kVoxelChunkSize - size.x, 1, 1}, Color{0, 0, 0, 0}}
-    );
-}
-
-// Spawn one 2-bone rigged voxel bar skinned through the per-voxel bone→slot
-// seed path. The bar spans x ∈ [-8, 8]; voxels left of the midpoint
-// are painted bone 0 (root, at the left end), the rest bone 1 (elbow, at the
-// midpoint, posed 30° off its bind rotation). UPDATE_JOINT_MATRICES allocates
-// the skeleton's slot block on its first tick and auto-seeds binding 17 with
-// `slotBase + bone_id`, so the right half visibly bends about the midpoint —
-// a rigid entity transform cannot produce that, making the bend direct proof
-// the per-voxel slots route through the joint skin matrices. Opt-in
-// (--skin-smoke) so the default scene stays byte-identical.
-void createSkinnedVoxelSmoke() {
-    const vec3 position = vec3(0.0f, 16.0f, -14.0f);
-    const ivec3 size = ivec3(17, 3, 3);
-
-    EntityId rigRoot = IREntity::createEntity(
-        C_LocalTransform{position},
-        C_VoxelSetNew{size, Color{220, 140, 100, 255}, true}
-    );
-    auto &vs = IREntity::getComponent<C_VoxelSetNew>(rigRoot);
-
-    // Paint bone ids from each voxel's entity-local x: left half follows the
-    // root bone, right half the elbow.
-    for (std::size_t i = 0; i < vs.voxels_.size(); ++i) {
-        vs.voxels_[i].bone_id_ = (vs.positions_[i].pos_.x < 0.0f) ? 0 : 1;
-    }
-    vs.markPoolRecordsChanged();
-
-    // Root joint at the bar's left end; elbow at the midpoint, CHILD_OF the
-    // root with a +8 local offset and posed 30° about +Y away from its rest.
-    // bindPose_ holds the rig-root-local REST chain (no pose rotation), so the
-    // elbow's skin matrix is non-identity and bends the right half.
-    EntityId rootJoint =
-        IREntity::createEntity(C_Joint{}, C_LocalTransform{vec3(-8.0f, 0.0f, 0.0f)});
-    IREntity::setParent(rootJoint, rigRoot);
-    const vec4 elbowPose = IRMath::quatAxisAngle(vec3(0.0f, 1.0f, 0.0f), IRMath::kPi / 6.0f);
-    EntityId elbowJoint =
-        IREntity::createEntity(C_Joint{}, C_LocalTransform{vec3(8.0f, 0.0f, 0.0f), elbowPose});
-    IREntity::setParent(elbowJoint, rootJoint);
-
-    C_Skeleton skeleton;
-    skeleton.joints_ = {rootJoint, elbowJoint};
-    skeleton.bindPose_ = {
-        IRMath::SQT{vec3(1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(-8.0f, 0.0f, 0.0f)},
-        IRMath::SQT{vec3(1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 0.0f)},
-    };
-    IREntity::setComponent(rigRoot, skeleton);
-
-    IR_LOG_INFO(
-        "Skinned voxel smoke entity={} canvas={} voxels={} joints={}",
-        rigRoot,
-        vs.canvasEntity_,
-        vs.numVoxels_,
-        skeleton.joints_.size()
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Shape definitions — each entry produces one voxel-pool entity and one
-// SDF entity, placed side by side for visual comparison.
-// ---------------------------------------------------------------------------
-
-struct ShapeTestCase {
-    const char *label_;
-    IRRender::ShapeType type_;
-    vec4 params_;
-    ivec3 halfExtent_;
-    Color color_;
-};
-
-// Minimal scene for --pivot-focus-demo: a tall, off-center pillar plus
-// four distinct ground markers ringing it (one per world cardinal). The dedicated
-// shot table pins the camera Z-yaw pivot on the pillar's true center, so the
-// pillar holds dead-center while the markers visibly orbit it; with
-// --pivot-origin the z=0 origin pivot swings the whole group in an arc. Isolated
-// from the cluttered default scene so the pin is unambiguous.
-void initPivotFocusScene() {
-    // Pillar at kPivotPillarCenter (z 0..20, off the world origin in x/y).
-    createVoxelPoolShape(
-        kPivotPillarCenter,
-        IRRender::ShapeType::BOX,
-        vec4(5, 5, 21, 0),
-        Color{230, 200, 120, 255},
-        ivec3(2, 2, 10)
-    );
-    // Asymmetric ground markers (z just above 0) so rotation is legible and its
-    // direction unambiguous — distinct colors at +X / +Y / -X / -Y of the pillar.
-    struct Marker {
-        vec3 offset_;
-        Color color_;
-    };
-    const Marker markers[] = {
-        {vec3(14.0f, 0.0f, 0.0f), Color{220, 80, 80, 255}},
-        {vec3(0.0f, 14.0f, 0.0f), Color{80, 120, 220, 255}},
-        {vec3(-14.0f, 0.0f, 0.0f), Color{90, 200, 110, 255}},
-        {vec3(0.0f, -14.0f, 0.0f), Color{210, 110, 210, 255}},
-    };
-    for (const auto &m : markers) {
-        const vec3 pos = vec3(kPivotPillarCenter.x, kPivotPillarCenter.y, 1.0f) + m.offset_;
-        createVoxelPoolShape(
-            pos,
-            IRRender::ShapeType::BOX,
-            vec4(3, 3, 3, 0),
-            m.color_,
-            ivec3(1, 1, 1)
-        );
-    }
-}
-
-// Minimal scene for --pivot-verify: ONE bright vertical voxel cylinder centered
-// on the active block's probe point, nothing else. The scorer uses a
-// whole-frame THRESHOLD mask (any lit pixel), which is immune to the
-// shading-orientation bias that contaminates a color-locked mask: sun/AO
-// shading rotates with camera yaw, so a mask that keys on the lit base color
-// tracks the lit faces and fabricates an orbit-like centroid swing on
-// perfectly pinned geometry.
-void initPivotVerifyScene() {
-    const vec3 center = pivotVerifyProbeCenter(g_state);
-    if (g_state.pivotVerifySdf_) {
-        createSDFShape(
-            center,
-            IRRender::ShapeType::CYLINDER,
-            pivotVerifyProbeParams(g_state),
-            Color{235, 235, 235, 255}
-        );
-    } else {
-        createVoxelPoolShapeSized(
-            center,
-            IRRender::ShapeType::CYLINDER,
-            pivotVerifyProbeParams(g_state),
-            Color{235, 235, 235, 255},
-            pivotVerifyProbeGridSize(g_state)
-        );
-    }
-    // Spawn the cursor-pivot marker up front, hidden — cursorLatchOnFrame only
-    // reveals it, once the latch resolves. It cannot be spawned from that hook:
-    // the hook runs inside the RENDER pipeline, past SHAPES_TO_TRIXEL, so a
-    // marker created there never reaches the render archetype (measured: zero
-    // pixels changed). The real drag path spawns from CAMERA_MOUSE_ROTATE — also
-    // a RENDER-pipeline system, but registered BEFORE SHAPES_TO_TRIXEL (this
-    // demo splices standardControlSystems() at the head of renderPipeline), so
-    // its spawn is visible to the pass the same frame. Ordering relative to
-    // SHAPES_TO_TRIXEL is what decides this, not which pipeline the spawner
-    // lives in.
-    if (g_state.cursorPivotIndicator_) {
-        g_state.cursorLatchIndicator_ = IRPrefab::CursorPivot::createIndicator();
-    }
-    IR_LOG_INFO(
-        "Pivot-verify scene: block '{}' probe {} cylinder at ({},{},{})",
-        pivotVerifyBlockName(),
-        g_state.pivotVerifySdf_ ? "SDF" : "voxel",
-        center.x,
-        center.y,
-        center.z
-    );
-}
-
-// Map a --spin-shape token to its ShapeType. Tokens match the lower-cased
-// fixture shapes below; returns false (leaving `out` untouched) on an unknown
-// name so the caller can diagnose it.
-bool spinShapeTypeFromName(const std::string &name, IRRender::ShapeType &out) {
-    struct SpinShapeName {
-        const char *token_;
-        IRRender::ShapeType type_;
-    };
-    static const SpinShapeName kSpinShapeNames[] = {
-        {"box", IRRender::ShapeType::BOX},
-        {"sphere", IRRender::ShapeType::SPHERE},
-        {"cylinder", IRRender::ShapeType::CYLINDER},
-        {"ellipsoid", IRRender::ShapeType::ELLIPSOID},
-        {"cone", IRRender::ShapeType::CONE},
-        {"torus", IRRender::ShapeType::TORUS},
-        {"wedge", IRRender::ShapeType::WEDGE},
-        {"curved_panel", IRRender::ShapeType::CURVED_PANEL},
-    };
-    for (const auto &entry : kSpinShapeNames) {
-        if (name == entry.token_) {
-            out = entry.type_;
-            return true;
-        }
-    }
-    return false;
-}
-
-// Lighting settings shared by the full fixture scene and the --spin-shape
-// single-shape scene. worldRender() owns the active canvas attachment.
-void setupCanvasLighting() {
-    EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    IR_LOG_INFO("Active canvas entity: {}", mainCanvas);
-
-    // Default sun direction: high and slightly off-axis so every demo
-    // shape casts a visible shadow without any further setup.
-    IRRender::setSunDirection(vec3(0.35f, 0.85f, -0.4f));
-    IRRender::setAOEnabled(!IREngine::args().getFlag("--no-ao"));
-    IRRender::setSunShadowsEnabled(!IREngine::args().getFlag("--no-shadows"));
-    if (IREngine::args().getFlag("--surface-lighting")) {
-        IRPrefab::PerAxisSurfaceLighting::setEnabled(true);
-    }
-}
-
-void initVoxelTextSampleScene() {
-    using IRRender::VoxelTextFacing;
-    constexpr int kLeft = 8;
-    constexpr int kGap = 8;
-    const auto line = [](const char *text, ivec2 pos, const C_TextStyle &style) {
-        IREntity::createEntity(C_TextSegment{text}, C_GuiPosition{pos}, C_GuiElement{}, style);
-        return pos.y + IRRender::voxelGlyphBoxSize(style.voxel_).y + kGap;
-    };
-    int y = kLeft;
-    y = line(
-        "IRREDEN",
-        ivec2(kLeft, y),
-        C_TextStyle::voxel(IRRender::shadedVoxelFaceColors(Color{235, 200, 90, 255}), 2)
-    );
-    // Explicit faces: X red, Y green, Z blue, so each face's role reads off
-    // the capture.
-    const IRRender::VoxelFaceColors rgb{
-        Color{220, 60, 60, 255},
-        Color{60, 200, 80, 255},
-        Color{70, 110, 235, 255},
-    };
-    line("XFACE", ivec2(kLeft, y), C_TextStyle::voxel(rgb, 2, VoxelTextFacing::X_FACE, 2));
-    y = line(
-        "YFACE",
-        ivec2(kLeft + 128, y),
-        C_TextStyle::voxel(rgb, 2, VoxelTextFacing::Y_FACE, 2)
-    );
-    y = line(
-        "GUI TEXT 0123",
-        ivec2(kLeft, y),
-        C_TextStyle::voxel(IRRender::shadedVoxelFaceColors(Color{110, 200, 235, 255}), 1)
-    );
-    C_TextStyle centred = C_TextStyle::voxel(rgb, 1, VoxelTextFacing::CAMERA, 2);
-    centred.alignH_ = TextAlignH::CENTER;
-    centred.boxWidth_ = 256;
-    line("CENTRED\nDEPTH 2", ivec2(kLeft, y), centred);
-}
-
-// The --canvas-image-sample scene (see kCanvasImageSampleShots).
-void initCanvasImageSampleScene() {
-    IREntity::createEntity(
-        C_LocalTransform{vec3(0.0f)},
-        C_VoxelSetNew{
-            ivec3(kCanvasImageCubeSize),
-            Color{200, 205, 215, 255},
-            IRComponents::EntityAnchor::CENTER
-        }
-    );
-    g_state.canvasImageLayer_ = IRPrefab::CanvasDraw::createLayer(kCanvasImageLayerName);
-    g_state.canvasImageHandle_ = IRPrefab::CanvasDraw::loadImage(g_state.canvasImagePath_);
-    IR_ASSERT(
-        g_state.canvasImageHandle_ != IRPrefab::CanvasDraw::kInvalidImage,
-        "the canvas image sample needs {}",
-        g_state.canvasImagePath_
-    );
-}
-
-// One frame of the --canvas-image-sample layer; re-issued every frame.
-void queueCanvasImageSample() {
-    namespace Draw = IRPrefab::CanvasDraw;
-    constexpr int kGap = 12;
-    constexpr int kTileCount = 5;
-    constexpr int kLabelHeight = 14;
-    const ivec2 canvas = IREntity::getComponent<C_SizeTriangles>(g_state.canvasImageLayer_).size_;
-    // A canvas texel is two pixels wide and one tall, so a w x 4w/3 box
-    // shows a 3:2 image undistorted.
-    const int tileWidth = (canvas.x - (kTileCount + 1) * kGap) / kTileCount;
-    const ivec2 tile(tileWidth, tileWidth * 4 / 3);
-    const float phase = static_cast<float>(g_state.canvasImageFrame_++) * 0.03f;
-
-    // Centred on the canvas, where the world origin's cube projects. Queued
-    // first, so every draw that meets it paints over it.
-    const int top = kGap + tile.y + kLabelHeight + kGap;
-    const int backdropHeight = 2 * (canvas.y / 2 - top);
-    ivec2 backdrop(backdropHeight * 3 / 4, backdropHeight);
-    ivec2 backdropPos = (canvas - backdrop) / 2;
-    Draw::ImageOptions backdropOptions;
-    if (g_state.canvasImagePan_) {
-        // A window between the whole image and 60% of it, wandering.
-        const float span = 0.8f + 0.2f * IRMath::cos(phase);
-        const vec2 origin =
-            (1.0f - span) *
-            (vec2(0.5f) + 0.5f * vec2(IRMath::sin(phase * 1.3f), IRMath::cos(phase)));
-        backdropOptions.uvRect_ = vec4(origin, origin + vec2(span));
-        backdrop = canvas;
-        backdropPos = ivec2(0);
-    }
-    Draw::queueImage(
-        g_state.canvasImageLayer_,
-        g_state.canvasImageHandle_,
-        backdropPos,
-        backdrop,
-        backdropOptions,
-        Draw::kDepthBehind
-    );
-
-    struct Tile {
-        const char *label_;
-        Draw::ImageOptions options_;
-    };
-    const Tile tiles[kTileCount] = {
-        {"FULL", {}},
-        {"CROP", {.uvRect_ = vec4(0.12f, 0.2f, 0.52f, 0.6f)}},
-        {"CELL 4", {.cell_ = 4}},
-        {"CELL 12", {.cell_ = 12}},
-        {"POSTER", {.tint_ = Color{255, 170, 90, 255}, .levels_ = 4}},
-    };
-    for (int i = 0; i < kTileCount; ++i) {
-        const ivec2 pos(kGap + i * (tile.x + kGap), kGap);
-        Draw::queueImage(
-            g_state.canvasImageLayer_,
-            g_state.canvasImageHandle_,
-            pos,
-            tile,
-            tiles[i].options_,
-            Draw::kDepthFront
-        );
-        Draw::queueText(
-            g_state.canvasImageLayer_,
-            tiles[i].label_,
-            ivec2(pos.x, pos.y + tile.y + 4),
-            {},
-            Draw::kDepthFront
-        );
-    }
-
-    const ivec2 centre = canvas / 2;
-    Draw::queueImage(
-        g_state.canvasImageLayer_,
-        g_state.canvasImageHandle_,
-        centre + ivec2(tile.x / 2, tile.y / 3),
-        tile,
-        {.cell_ = 2, .tint_ = Color{150, 220, 255, 255}},
-        Draw::kDepthFront
-    );
-    Draw::VoxelTextOptions title;
-    title.faces_ = IRRender::shadedVoxelFaceColors(Color{235, 200, 90, 255});
-    title.style_ = {3, 2, IRRender::VoxelTextFacing::CAMERA};
-    title.alignH_ = TextAlignH::CENTER;
-    title.boxWidth_ = canvas.x;
-    Draw::queueVoxelText(
-        g_state.canvasImageLayer_,
-        "IN FRONT",
-        ivec2(0, centre.y - 12),
-        title,
-        Draw::kDepthFront
-    );
-}
-
-// The --framebuffer-image-sample scene (see kFramebufferImageSampleShots).
-void initFramebufferImageSampleScene() {
-    namespace Draw = IRPrefab::CanvasDraw;
-    IREntity::createEntity(
-        C_LocalTransform{vec3(0.0f)},
-        C_VoxelSetNew{
-            ivec3(kFramebufferImageCubeSize),
-            Color{200, 205, 215, 255},
-            IRComponents::EntityAnchor::CENTER
-        }
-    );
-    g_state.framebufferImageLayer_ = Draw::createLayer(kFramebufferImageLayerName);
-    g_state.framebufferImageDetail_ = Draw::loadImage(kFramebufferImageDetailPath);
-    g_state.framebufferImageColour_ = Draw::loadImage(g_state.canvasImagePath_);
-    IR_ASSERT(
-        g_state.framebufferImageDetail_ != Draw::kInvalidImage &&
-            g_state.framebufferImageColour_ != Draw::kInvalidImage,
-        "the framebuffer image sample needs {} and {}",
-        kFramebufferImageDetailPath,
-        g_state.canvasImagePath_
-    );
-}
-
-// One frame of the --framebuffer-image-sample draws, or of the
-// --image-rotation-sample draws that take their place; re-issued every frame.
-void queueFramebufferImageSample() {
-    namespace Draw = IRPrefab::CanvasDraw;
-    if (g_state.scene_ == Scene::IMAGE_ROTATION_SAMPLE) {
-        queueImageRotationSample();
-        return;
-    }
-    constexpr int kGap = 12;
-    constexpr int kLabelGap = 4;
-    const ivec2 framebuffer = Draw::framebufferSize();
-    // A layer texel is two framebuffer pixels wide and one tall.
-    const auto texel = [](ivec2 pixel) { return ivec2(pixel.x / 2, pixel.y); };
-    const auto label = [&texel](const char *text, ivec2 pixel, int distance, int fontSize = 1) {
-        Draw::TextOptions options;
-        options.fontSize_ = fontSize;
-        Draw::queueText(g_state.framebufferImageLayer_, text, texel(pixel), options, distance);
-    };
-
-    // One framebuffer pixel per image pixel on both paths.
-    const ivec2 detail = Draw::imageSize(g_state.framebufferImageDetail_);
-    const ivec2 canvasPos(kGap, kGap);
-    const ivec2 framebufferPos(canvasPos.x + detail.x + kGap, kGap);
-    Draw::queueImage(
-        g_state.framebufferImageLayer_,
-        g_state.framebufferImageDetail_,
-        texel(canvasPos),
-        texel(detail),
-        {},
-        Draw::kDepthFront
-    );
-    Draw::queueFramebufferImage(
-        g_state.framebufferImageDetail_,
-        framebufferPos,
-        detail,
-        {},
-        Draw::kDepthFront
-    );
-    label("CANVAS", canvasPos + ivec2(0, detail.y + kLabelGap), Draw::kDepthFront);
-    label("FRAMEBUFFER", framebufferPos + ivec2(0, detail.y + kLabelGap), Draw::kDepthFront);
-
-    struct Tile {
-        const char *label_;
-        Draw::ImageOptions options_;
-    };
-    const Tile tiles[] = {
-        {"CELL 6", {.cell_ = 6}},
-        {"POSTER", {.levels_ = 4}},
-        {"TINT", {.tint_ = Color{255, 170, 90, 255}}},
-    };
-    const ivec2 tile(240, 160);
-    ivec2 tilePos(framebufferPos.x + detail.x + 2 * kGap, kGap);
-    for (const Tile &entry : tiles) {
-        Draw::queueFramebufferImage(
-            g_state.framebufferImageColour_,
-            tilePos,
-            tile,
-            entry.options_,
-            Draw::kDepthFront
-        );
-        label(entry.label_, tilePos + ivec2(0, tile.y + kLabelGap), Draw::kDepthFront);
-        tilePos.x += tile.x + kGap;
-    }
-
-    // Around the framebuffer's centre, where the world origin's cube projects.
-    const ivec2 centre = framebuffer / 2;
-    const ivec2 backdrop(540, 360);
-    const ivec2 backdropPos = centre - ivec2(backdrop.x / 2, 160);
-    Draw::queueFramebufferImage(
-        g_state.framebufferImageColour_,
-        backdropPos,
-        backdrop,
-        {},
-        Draw::kDepthBehind
-    );
-    label("TEXT OVER", backdropPos + ivec2(24, 290), Draw::kDepthBehind, 2);
-
-    const ivec2 inset(180, 120);
-    const ivec2 insetPos = centre + ivec2(20, 10);
-    Draw::queueFramebufferImage(
-        g_state.framebufferImageColour_,
-        insetPos,
-        inset,
-        {.uvRect_ = vec4(0.12f, 0.2f, 0.52f, 0.6f)},
-        Draw::kDepthFront
-    );
-    Draw::queueFramebufferImage(
-        g_state.framebufferImageColour_,
-        insetPos + ivec2(100, 70),
-        inset,
-        {.tint_ = Color{150, 220, 255, 255}},
-        Draw::kDepthFront
-    );
-    label("FRONT", insetPos + ivec2(6, 4), Draw::kDepthFront);
-}
-
-// One frame of the --image-rotation-sample draws; re-issued every frame.
-void queueImageRotationSample() {
-    namespace Draw = IRPrefab::CanvasDraw;
-    const ivec2 framebuffer = Draw::framebufferSize();
-    // A layer texel is two framebuffer pixels wide and one tall.
-    const auto texel = [](ivec2 pixel) { return ivec2(pixel.x / 2, pixel.y); };
-    const auto label = [&texel](const char *text, ivec2 pixel) {
-        Draw::queueText(g_state.framebufferImageLayer_, text, texel(pixel), {}, Draw::kDepthFront);
-    };
-
-    struct Tile {
-        const char *label_;
-        Draw::ImageOptions options_;
-    };
-    const Tile tiles[] = {
-        {"BACK 0.5", {.rotation_ = -0.5f}},
-        {"0.79", {.rotation_ = 0.25f * IRMath::kPi}},
-        {"0.2", {.rotation_ = 0.2f}},
-        {"0.35 CELL 6", {.cell_ = 6, .rotation_ = 0.35f}},
-        {"1.57 CROP", {.uvRect_ = vec4(0.12f, 0.2f, 0.52f, 0.6f), .rotation_ = IRMath::kHalfPi}},
-    };
-    // The box in framebuffer pixels, the column pitch, and how far a box
-    // turned to its diagonal reaches from its centre.
-    const ivec2 tile(180, 120);
-    constexpr int kPitch = 250;
-    constexpr int kFirstColumn = 140;
-    constexpr int kReach = 118;
-    const int canvasRow = kReach + 12;
-    const int framebufferRow = framebuffer.y - kReach - 4;
-    label("CANVAS", ivec2(12, canvasRow - kReach));
-    label("FRAMEBUFFER", ivec2(12, framebufferRow - kReach));
-    int column = kFirstColumn;
-    for (const Tile &entry : tiles) {
-        Draw::queueImage(
-            g_state.framebufferImageLayer_,
-            g_state.framebufferImageColour_,
-            texel(ivec2(column, canvasRow) - tile / 2),
-            texel(tile),
-            entry.options_,
-            Draw::kDepthFront
-        );
-        Draw::queueFramebufferImage(
-            g_state.framebufferImageColour_,
-            ivec2(column, framebufferRow) - tile / 2,
-            tile,
-            entry.options_,
-            Draw::kDepthFront
-        );
-        label(entry.label_, ivec2(column - tile.x / 2, canvasRow + kReach - 8));
-        column += kPitch;
-    }
-
-    // Around the framebuffer's centre, where the world origin's cube projects.
-    struct Overlap {
-        ivec2 offset_;
-        float rotation_;
-    };
-    const Overlap overlaps[] = {
-        {ivec2(-70, -8), -0.3f},
-        {ivec2(0, 16), 0.12f},
-        {ivec2(56, 38), 0.45f},
-    };
-    const ivec2 box(210, 140);
-    for (const Overlap &entry : overlaps) {
-        Draw::queueFramebufferImage(
-            g_state.framebufferImageColour_,
-            framebuffer / 2 + entry.offset_ - box / 2,
-            box,
-            {.rotation_ = entry.rotation_},
-            Draw::kDepthBehind
-        );
-    }
-}
-
-// The --text-size-sample scene (see kTextSizeSampleShots).
-void initTextSizeSampleScene() {
-    // The 63 characters both sets cover, 21 per line.
-    constexpr const char *kCharacterSheet = "ABCDEFGHIJKLMNOPQRSTU\n"
-                                            "VWXYZ0123456789.,:;!?\n"
-                                            "-_/\\()[]=+@#*% |<>~'\"";
-    constexpr int kTop = 8;
-    constexpr int kGap = 6;
-    constexpr int kWidgetWidth = 120;
-    struct Column {
-        IRRender::TextSize size_;
-        int x_;
-    };
-    for (const Column column :
-         {Column{IRRender::TextSize::LARGE, 8}, Column{IRRender::TextSize::SMALL, 192}}) {
-        const IRRender::TextSize size = column.size_;
-        const int stepY = IRPrefab::Text::lineHeight({size});
-        IREntity::createEntity(
-            C_TextSegment{kCharacterSheet},
-            C_GuiPosition{column.x_, kTop},
-            C_GuiElement{},
-            C_TextStyle{IRColors::kWhite, 0, TextAlignH::LEFT, TextAlignV::TOP, 0, 0, 1, size}
-        );
-        int y = kTop + 3 * stepY + kGap;
-        IRPrefab::Widget::makeLabel(ivec2(column.x_, y), "LABEL 0.50", Color{0, 0, 0, 0}, size);
-        y += stepY + kGap;
-        const int rowHeight = stepY + 4;
-        IRPrefab::Widget::makeButton(ivec2(column.x_, y), ivec2(72, rowHeight), "BUTTON", size);
-        y += rowHeight + kGap;
-        IRPrefab::Widget::makeSlider(
-            ivec2(column.x_, y),
-            ivec2(kWidgetWidth, stepY + 8),
-            "GAIN",
-            0.0f,
-            1.0f,
-            0.25f,
-            size
-        );
-        y += stepY + 8 + kGap;
-        IRPrefab::Widget::makeCheckbox(
-            ivec2(column.x_, y),
-            ivec2(kWidgetWidth, rowHeight),
-            "LOCK",
-            true,
-            size
-        );
-        y += rowHeight + kGap;
-        const EntityId dropdown = IRPrefab::Widget::makeDropdown(
-            ivec2(column.x_, y),
-            ivec2(kWidgetWidth, rowHeight),
-            {"RAMP", "TRIANGLE", "SINE"},
-            1,
-            rowHeight,
-            size
-        );
-        IREntity::getComponent<C_WidgetDropdown>(dropdown).isOpen_ = true;
-    }
-}
-
-// The --viewport-portrait scene (see kViewportPortraitShots).
-void initViewportPortraitScene() {
-    EntityId subject = IREntity::kNullEntity;
-    EntityId fineVariant = IREntity::kNullEntity;
-    if (g_state.viewportLodSwap_) {
-        const LodVariantPair pair =
-            spawnLodVariantPair(4, kPortraitCoarseColor, 4, kPortraitSubjectColor);
-        subject = pair.coarse_;
-        fineVariant = pair.fine_;
-    } else {
-        subject = IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f)},
-            C_VoxelSetNew{ivec3(4), kPortraitSubjectColor, true}
-        );
-    }
-    IREntity::createEntity(
-        C_LocalTransform{vec3(12.0f, -12.0f, 0.0f)},
-        C_VoxelSetNew{ivec3(4), kPortraitDecoyColor, true}
-    );
-
-    // Right third of the screen, in GUI trixels whatever the GUI scale.
-    const ivec2 guiSize = IREntity::getComponent<C_SizeTriangles>(IRRender::getCanvas("gui")).size_;
-    IRPrefab::Viewport::Desc desc{};
-    desc.rectOrigin_ = ivec2(guiSize.x * 5 / 8, guiSize.y / 4);
-    desc.rectSize_ = ivec2(guiSize.x / 4, guiSize.y / 2);
-    desc.zoom_ = kPortraitZoom;
-    desc.yawRadians_ = IREngine::args().getFloat("--viewport-yaw");
-    const EntityId viewport = IRPrefab::Viewport::create(desc, "portrait");
-    IRPrefab::Viewport::setSubject(viewport, subject);
-    if (fineVariant != IREntity::kNullEntity) {
-        IREntity::setComponent(fineVariant, IRComponents::C_ViewportSubject{viewport});
-    }
-    IR_LOG_INFO(
-        "Viewport-portrait: subject={} viewport={} rect=({},{} {}x{}) of gui {}x{} zoom={} yaw={}",
-        subject,
-        viewport,
-        desc.rectOrigin_.x,
-        desc.rectOrigin_.y,
-        desc.rectSize_.x,
-        desc.rectSize_.y,
-        guiSize.x,
-        guiSize.y,
-        desc.zoom_,
-        desc.yawRadians_
-    );
-}
-
-// Every capturing glitch mode adds a cube that steps one voxel per engine
-// tick, so a held band shows it where the history snapshot caught it, and the
-// sentinel sprite drawn after the pass.
-void initGlitchFixture() {
-    using IRShapeDebug::GlitchFixture;
-    if (g_state.glitchMode_ == GlitchFixture::Mode::NONE) {
-        return;
-    }
-    IRPrefab::Glitch::setState(GlitchFixture::state(g_state.glitchMode_));
-    if (g_state.glitchMode_ == GlitchFixture::Mode::STANDARD_OFF) {
-        return;
-    }
-    const IREntity::EntityId mover = GlitchFixture::spawnMover();
-    GlitchFixture::spawnSentinel();
-    IRSystem::insertIntoPipelineBefore(
-        IRTime::Events::RENDER,
-        IRSystem::createFrameSystem(
-            "ShapeDebugGlitchMover",
-            [mover]() {
-                IREntity::getComponent<C_LocalTransform>(mover).translation_ =
-                    GlitchFixture::moverPosition();
-            }
-        ),
-        IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1)
-    );
-}
-
-void initPostEffectsFixture() {
-    using IRShapeDebug::PostEffectsFixture;
-    if (g_state.postEffectsMode_ == PostEffectsFixture::Mode::NONE) {
-        return;
-    }
-    IRPrefab::PostEffects::setState(PostEffectsFixture::state(g_state.postEffectsMode_));
-}
-
-// Every capturing subject mode adds two striped voxel subjects (eight for
-// `all`) and a RENDER controller ahead of the voxel raster that poses and
-// configures them each tick.
-void initGlitchSubjectFixture() {
-    using IRShapeDebug::GlitchSubjectFixture;
-    if (!g_state.glitchSubject_.captures()) {
-        return;
-    }
-    IRPrefab::Glitch::setState(GlitchSubjectFixture::clockState(g_state.glitchSubject_.mode_));
-    g_state.glitchSubject_.spawn();
-    for (int i = 0; i < g_state.glitchSubject_.subjectCount_; ++i) {
-        IRPrefab::Glitch::setSubject(
-            g_state.glitchSubject_.subjects_[static_cast<std::size_t>(i)],
-            GlitchSubjectFixture::inactive()
-        );
-    }
-    IRSystem::insertIntoPipelineBefore(
-        IRTime::Events::RENDER,
-        IRSystem::createFrameSystem(
-            "ShapeDebugGlitchSubjectControl",
-            []() { g_state.glitchSubject_.controlFrame(); }
-        ),
-        IRSystem::findSystem(IRSystem::VOXEL_TO_TRIXEL_STAGE_1)
-    );
-}
-
-// Checker palette: four colours on the plane r + g + b = 380, indexed by the
-// voxel's x and y parity. Every other owner and the black background sits at
-// least 50 off that plane.
-constexpr std::array<Color, 4> kGatherFilterChecker{{
-    Color{200, 60, 120, 255},
-    Color{60, 200, 120, 255},
-    Color{120, 60, 200, 255},
-    Color{60, 120, 200, 255},
-}};
-constexpr ivec3 kGatherFilterBodySize = ivec3(16, 16, 2);
-// One step along (-1, +1, 0) moves two iso columns at a constant iso row.
-constexpr vec3 kGatherFilterColumn = vec3(-1.0f, 1.0f, 0.0f);
-
-void initGatherFilterFixture() {
-    using IRComponents::RotationMode;
-    IR_LOG_INFO("--- Gather-filter fixture scene ---");
-    const vec3 bodyRow = kZoomCalibrationBoxWorld + vec3(0.0f, 0.0f, 6.0f);
-    const std::array<RotationMode, 3> presentations{
-        RotationMode::GRID,
-        RotationMode::DETACHED,
-        RotationMode::DETACHED_REVOXELIZE
-    };
-    for (std::size_t index = 0; index < presentations.size(); ++index) {
-        const float column = (static_cast<float>(index) - 1.0f) * 22.0f;
-        const EntityId body = IREntity::createEntity(
-            C_LocalTransform{bodyRow + kGatherFilterColumn * column},
-            C_VoxelSetNew{kGatherFilterBodySize, kGatherFilterChecker[0], EntityAnchor::CENTER}
-        );
-        IREntity::getComponent<C_VoxelSetNew>(body).editVoxels([](int, C_Voxel &voxel, vec3 p) {
-            const int x = static_cast<int>(IRMath::floor(p.x));
-            const int y = static_cast<int>(IRMath::floor(p.y));
-            voxel.color_ = kGatherFilterChecker[(x & 1) + 2 * (y & 1)];
-        });
-        if (presentations[index] != RotationMode::GRID) {
-            IRPrefab::RotationMode::setMode(body, presentations[index]);
-        }
-    }
-    const vec3 propRow = bodyRow + vec3(0.0f, 0.0f, -30.0f);
-    createSDFShape(
-        propRow + kGatherFilterColumn * -22.0f,
-        IRRender::ShapeType::BOX,
-        vec4(12.0f, 12.0f, 6.0f, 0.0f),
-        Color{20, 60, 120, 255}
-    );
-    // Two flat-colour boxes sharing a face: the touching-owner boundary.
-    IREntity::createEntity(
-        C_LocalTransform{propRow + kGatherFilterColumn * -4.0f},
-        C_VoxelSetNew{ivec3(6), Color{250, 40, 40, 255}, EntityAnchor::CORNER}
-    );
-    IREntity::createEntity(
-        C_LocalTransform{propRow + kGatherFilterColumn * -4.0f + vec3(6.0f, 0.0f, 0.0f)},
-        C_VoxelSetNew{ivec3(6), Color{40, 250, 40, 255}, EntityAnchor::CORNER}
-    );
-    // The one-cell silhouette.
-    IREntity::createEntity(
-        C_LocalTransform{propRow + kGatherFilterColumn * 10.0f},
-        C_VoxelSetNew{ivec3(1), Color{250, 250, 0, 255}, EntityAnchor::CORNER}
-    );
-    // A one-voxel-thick bar turned off the lattice: the thin detached child.
-    const EntityId bar = IREntity::createEntity(
-        C_LocalTransform{
-            propRow + kGatherFilterColumn * 22.0f,
-            IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), IRMath::kPi / 6.0f)
-        },
-        C_VoxelSetNew{ivec3(14, 1, 1), Color{255, 255, 255, 255}, EntityAnchor::CENTER}
-    );
-    IRPrefab::RotationMode::setMode(bar, RotationMode::DETACHED);
-    // Detached canvases need the main canvas's lighting resources bound; the
-    // UNLIT overlay then passes every albedo through unmodulated.
-    setupCanvasLighting();
-    IRRender::setAOEnabled(false);
-    IRRender::setSunShadowsEnabled(false);
-    IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
-    // The sweep shots set this pose per capture; a profile run keeps it.
-    IRRender::setCameraPosition2DIso(kZoomCalibrationCamera);
-}
-
 void initEntities() {
+    SceneBuilder scenes{g_state};
     switch (g_state.scene_) {
     case Scene::ROTATION_PICK:
-        initRotationPickFixture(g_state);
+        scenes.initRotationPickScene();
         return;
     case Scene::SDF_VOXEL:
-        g_state.sdfVoxelMemory_ = IRShapeDebug::SdfVoxelScene::initialize(
-            g_state.sdfVoxelMode_ == SdfVoxelMode::BAKED,
-            IREngine::args().getFlag("--sdf-voxel-blockers"),
-            g_state.sdfVoxelPose_,
-            !IREngine::args().getFlag("--no-local-lights"),
-            g_state.sdfVoxelPresentation_,
-            IREngine::args().getInt("--sdf-voxel-density"),
-            IREngine::args().getInt("--sdf-voxel-copies"),
-            IREngine::args().getFlag("--sdf-voxel-overlap"),
-            IREngine::args().getFlag("--sdf-voxel-motion")
-        );
-        setupCanvasLighting();
+        scenes.initSdfVoxelScene();
         return;
     case Scene::MOVING_CASTER:
-        IR_LOG_INFO("--- Moving sub-voxel caster scene ---");
-        IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f, 0.0f, 4.0f)},
-            C_VoxelSetNew{ivec3(40, 40, 1), Color{150, 150, 160, 255}, true}
-        );
-        g_state.movingCasterEntity_ = IREntity::createEntity(
-            C_LocalTransform{kMovingCasterStart},
-            C_VoxelSetNew{ivec3(4, 4, 4), Color{220, 140, 100, 255}, true}
-        );
-        setupCanvasLighting();
-        IRRender::setSunDirection(kMovingCasterSunDirection);
-        IRRender::setVoxelRenderSubdivisions(kMovingCasterSubdivisions);
+        scenes.initMovingCasterScene();
         return;
     case Scene::VOXEL_ENTITY_CUBE:
-        IR_LOG_INFO("--- Voxel-entity cube fixture scene ---");
-        initVoxelEntityCubeScene();
-        setupCanvasLighting();
+        scenes.initVoxelEntityCubeScene();
         return;
-    case Scene::NATIVE_TEXT_SAMPLE: {
-        const auto font = IRPrefab::Text::builtinFont();
-        IR_ASSERT(font != 0, "Native text sample requires the bundled font");
-        const ivec2 center =
-            IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")).size_ / 2;
-        const auto add = [&](const char *text, ivec2 pos, int size) {
-            C_TextStyle style;
-            style.font_ = font;
-            style.sizePx_ = size;
-            IREntity::createEntity(
-                C_TextSegment{text},
-                C_GuiPosition{pos.x, pos.y},
-                C_GuiElement{},
-                style
-            );
-        };
-        add("Agjp 0159 ->", center + ivec2(-80, -80), 12);
-        add("Agjp 0159 ->", center + ivec2(-80, -40), 24);
-        add(kNativeTextHiddenRun, center + ivec2(-80, 40), kNativeTextHiddenSizePx);
+    case Scene::NATIVE_TEXT_SAMPLE:
+        scenes.initNativeTextSampleScene();
         return;
-    }
-    case Scene::NATIVE_TEXT_FALLBACK: {
-        std::string error;
-        const auto bitmapFirst =
-            IRPrefab::Text::loadFont("data/shape_debug/native_text_fallback.irfont", error);
-        IR_ASSERT(bitmapFirst != 0, "Native fallback sample requires the bitmap-first family");
-        const auto outlineFirst =
-            IRPrefab::Text::loadFont("data/shape_debug/proggy_clean/proggy_clean.irfont", error);
-        IR_ASSERT(outlineFirst != 0, "Native fallback sample requires the outline-first family");
-        const ivec2 center =
-            IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")).size_ / 2;
-        const auto add = [&](const char *text, ivec2 pos, IRRender::FontId font) {
-            C_TextStyle style;
-            style.font_ = font;
-            style.sizePx_ = 16;
-            IREntity::createEntity(
-                C_TextSegment{text},
-                C_GuiPosition{pos.x, pos.y},
-                C_GuiElement{},
-                style
-            );
-        };
-        add("Irreden Mono + outline: Caf\xc3\xa9", center + ivec2(-100, -30), bitmapFirst);
-        add("Outline + Irreden Mono: -> \xe2\x86\x92", center + ivec2(-100, 10), outlineFirst);
+    case Scene::NATIVE_TEXT_FALLBACK:
+        scenes.initNativeTextFallbackScene();
         return;
-    }
     case Scene::TEXT_SIZE_SAMPLE:
-        IR_LOG_INFO("--- GUI text-size sample scene ---");
-        initTextSizeSampleScene();
+        scenes.initTextSizeSampleScene();
         return;
     case Scene::VOXEL_TEXT_SAMPLE:
-        IR_LOG_INFO("--- GUI voxel text sample scene ---");
-        initVoxelTextSampleScene();
+        scenes.initVoxelTextSampleScene();
         return;
     case Scene::CANVAS_IMAGE_SAMPLE:
-        IR_LOG_INFO("--- Canvas image sample scene ---");
-        initCanvasImageSampleScene();
-        setupCanvasLighting();
+        scenes.initCanvasImageSampleScene();
         return;
     case Scene::FRAMEBUFFER_IMAGE_SAMPLE:
     case Scene::IMAGE_ROTATION_SAMPLE:
-        IR_LOG_INFO("--- Framebuffer image sample scene ---");
-        initFramebufferImageSampleScene();
-        setupCanvasLighting();
+        scenes.initFramebufferImageSampleScene();
         return;
     case Scene::VIEWPORT_PORTRAIT:
-        IR_LOG_INFO("--- Secondary-viewport portrait fixture scene ---");
-        initViewportPortraitScene();
-        setupCanvasLighting();
-        IRRender::setSunDirection(kPortraitSunDirection);
-        IRRender::setSunAmbient(kPortraitSunAmbient);
+        scenes.initViewportPortraitScene();
         return;
-    case Scene::AO_CONTACT_PROBE: {
-        const EntityId corner = IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f)},
-            C_VoxelSetNew{ivec3(9, 9, 5), Color{200, 80, 120, 255}, true}
-        );
-        IREntity::getComponent<C_VoxelSetNew>(corner).carve([](vec3 position) {
-            return position.z < 1.0f && ((position.x < 0.0f && position.y < 0.0f) ||
-                                         (position.x > 0.0f && position.y > 0.0f));
-        });
-        IREntity::createEntity(
-            C_LocalTransform{vec3(12.49f, 0.49f, 0.49f)},
-            C_VoxelSetNew{ivec3(5), Color{80, 120, 220, 255}, true}
-        );
-        auto detached =
-            IRPrefab::EntityCanvas::createWithVoxelPool("aoContactDetached", ivec2(48), ivec3(8));
-        detached.visible_ = false;
-        IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f)},
-            C_VoxelSetNew{ivec3(4), Color{80, 200, 120, 255}, true, detached.canvasEntity_}
-        );
-        const C_LocalTransform detachedTransform{vec3(-12.0f, 0.0f, 0.0f)};
-        IREntity::createEntity(detachedTransform, C_RotationMode{RotationMode::DETACHED}, detached);
-        setupCanvasLighting();
+    case Scene::AO_CONTACT_PROBE:
+        scenes.initAoContactProbeScene();
         return;
-    }
     case Scene::CULL_EVICT_TEST:
-        IR_LOG_INFO("--- #2830 cull-invalidation fixture scene ---");
-        initCullEvictScene(g_state);
-        setupCanvasLighting();
+        scenes.initCullEvictTestScene();
         return;
     case Scene::LOD_SCENE:
-        g_state.lodSceneState_.initialize(*g_state.prefabLua_);
-        setupCanvasLighting();
+        scenes.initLodScene();
         return;
     case Scene::LOD_ZOOM_PROFILE:
-        IR_LOG_INFO("--- LOD zoom-profile fixture scene ---");
-        g_state.lodZoomProfileState_.initialize();
-        setupCanvasLighting();
+        scenes.initLodZoomProfileScene();
         return;
     case Scene::LOD_DENSE_SWAP:
-        IR_LOG_INFO("--- DENSE LOD-swap fixture scene ---");
-        initLodDenseSwapScene();
-        setupCanvasLighting();
+        scenes.initLodDenseSwapScene();
         return;
     case Scene::LOAD_PREFAB:
-        IR_LOG_INFO("--- Prefab manifest scene ---");
-        initLoadPrefabScene(g_state);
-        setupCanvasLighting();
+        scenes.initLoadPrefabScene();
         return;
     case Scene::PIVOT_VERIFY:
-        IR_LOG_INFO("--- Pivot-verify probe scene ({}) ---", pivotVerifyBlockName());
-        initPivotVerifyScene();
+        scenes.initPivotVerifyScene();
         return;
     case Scene::ZOOM_CALIBRATION:
     case Scene::ZOOM_SWEEP:
-        if (g_state.gatherFilterFixture_) {
-            initGatherFilterFixture();
-            return;
-        }
-        // No setupCanvasLighting: the cube keeps its flat albedo, so the
-        // metric can pick the silhouette out by exact colour.
-        IR_LOG_INFO("--- Continuous-zoom calibration scene ---");
-        IREntity::createEntity(
-            C_LocalTransform{kZoomCalibrationBoxWorld},
-            C_VoxelSetNew{
-                kZoomCalibrationBoxSize,
-                kZoomCalibrationColor,
-                IRComponents::EntityAnchor::CORNER
-            }
-        );
+        scenes.initZoomCalibrationScene();
         return;
     case Scene::PIVOT_FOCUS_DEMO:
-        IR_LOG_INFO("--- Camera pivot-focus demo scene (#1921) ---");
-        initPivotFocusScene();
+        scenes.initPivotFocusScene();
         return;
     case Scene::GPU_VOXEL_SMOKE:
-        IR_LOG_INFO("--- GPU voxel-position prepass occlusion smoke ---");
-        IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
-        createGpuVoxelTransformSmoke();
-        setupCanvasLighting();
+        scenes.initGpuVoxelSmokeScene();
         return;
     case Scene::DEFAULT:
     case Scene::GUI_TEST:
     case Scene::CONTINUOUS_ZOOM_GUI_TEST:
-        break;
-    }
-
-    constexpr float kSpacingX = 16.0f;
-    constexpr float kRowSeparationY = 12.0f;
-
-    // params follow C_ShapeDescriptor conventions:
-    //   BOX:          (sizeX, sizeY, sizeZ, 0)     — voxel counts per axis
-    //   SPHERE:       (radius, radius, radius, 0)
-    //   CYLINDER:     (radius, radius, height, 0)   — height = full height
-    //   ELLIPSOID:    (2*rx, 2*ry, 2*rz, 0)        — diameters
-    //   CONE:         (baseRadius, baseRadius, height, 0)
-    //   TORUS:        (majorR, minorR, 0, 0)
-    //   WEDGE:        (width, depth, height, 0)     — full sizes like BOX
-    //   CURVED_PANEL: (width, depth, thickness, curvature)
-    ShapeTestCase cases[] = {
-        {"Box 7",
-         IRRender::ShapeType::BOX,
-         vec4(7, 7, 7, 0),
-         ivec3(3, 3, 3),
-         Color{100, 200, 220, 255}},
-
-        {"Sphere r4",
-         IRRender::ShapeType::SPHERE,
-         vec4(4, 4, 4, 0),
-         ivec3(5, 5, 5),
-         Color{220, 180, 100, 255}},
-
-        {"Cylinder",
-         IRRender::ShapeType::CYLINDER,
-         vec4(3, 3, 7, 0),
-         ivec3(4, 4, 4),
-         Color{100, 220, 140, 255}},
-
-        {"Ellipsoid",
-         IRRender::ShapeType::ELLIPSOID,
-         vec4(8, 6, 4, 0),
-         ivec3(5, 4, 3),
-         Color{200, 130, 220, 255}},
-
-        {"Cone",
-         IRRender::ShapeType::CONE,
-         vec4(4, 4, 8, 0),
-         ivec3(5, 5, 4),
-         Color{220, 140, 100, 255}},
-
-        {"Torus",
-         IRRender::ShapeType::TORUS,
-         vec4(4, 2, 0, 0),
-         ivec3(7, 7, 3),
-         Color{100, 180, 220, 255}},
-
-        {"Wedge",
-         IRRender::ShapeType::WEDGE,
-         vec4(7, 7, 7, 0),
-         ivec3(4, 4, 4),
-         Color{180, 220, 100, 255}},
-
-        {"CurvedPanel",
-         IRRender::ShapeType::CURVED_PANEL,
-         vec4(8, 8, 2, 0.5f),
-         ivec3(5, 5, 5),
-         Color{220, 100, 180, 255}},
-    };
-    constexpr int kNumCases = sizeof(cases) / sizeof(cases[0]);
-
-    // Origin-centred shapes stay screen-centred under camera yaw. The default
-    // black background isolates temporal jitter; an optional neutral floor
-    // permits shadow measurements without introducing local lights.
-    if (!g_state.spinShapeType_.empty()) {
-        if (IREngine::args().getFlag("--spin-shape-floor")) {
-            const EntityId floor = createSDFShape(
-                vec3(0.0f, 0.0f, 5.0f),
-                IRRender::ShapeType::BOX,
-                vec4(64.0f, 64.0f, 2.0f, 0.0f),
-                Color{150, 150, 160, 255}
-            );
-            IREntity::setComponent(floor, C_LightBlocker{false, false, 0.0f});
-        }
-        // "figure" is the non-uniform stress case (not an SDF primitive): a
-        // directly-authored asymmetric voxel set with appendages + slanted
-        // planes, to verify analytic edge coverage under camera yaw.
-        if (g_state.spinShapeType_ == "figure") {
-            createCustomVoxelFigure(vec3(0.0f, 0.0f, 0.0f), Color{210, 180, 140, 255});
-            IR_LOG_INFO("Spin-shape single fixture: custom voxel figure");
-            setupCanvasLighting();
-            return;
-        }
-        IRRender::ShapeType want;
-        if (spinShapeTypeFromName(g_state.spinShapeType_, want)) {
-            for (const auto &tc : cases) {
-                if (tc.type_ != want) {
-                    continue;
-                }
-                if (g_state.spinShapeVoxel_) {
-                    createVoxelPoolShape(
-                        vec3(0.0f, 0.0f, 0.0f),
-                        tc.type_,
-                        tc.params_,
-                        tc.color_,
-                        tc.halfExtent_
-                    );
-                } else {
-                    createSDFShape(vec3(0.0f, 0.0f, 0.0f), tc.type_, tc.params_, tc.color_);
-                }
-                IR_LOG_INFO(
-                    "Spin-shape single fixture: {} ({})",
-                    tc.label_,
-                    g_state.spinShapeVoxel_ ? "voxel-pool" : "SDF"
-                );
-                break;
-            }
-        } else {
-            IR_LOG_ERROR(
-                "--spin-shape: unknown shape '{}' "
-                "(box|sphere|cylinder|ellipsoid|cone|torus|wedge|curved_panel|figure)",
-                g_state.spinShapeType_
-            );
-        }
-        setupCanvasLighting();
+        scenes.initDefaultScene();
         return;
-    }
-
-    for (int i = 0; i < kNumCases; ++i) {
-        auto &tc = cases[i];
-        float xPos = i * kSpacingX;
-
-        IR_LOG_INFO("--- {} ---", tc.label_);
-
-        createVoxelPoolShape(
-            vec3(xPos, 0.0f, 0.0f),
-            tc.type_,
-            tc.params_,
-            tc.color_,
-            tc.halfExtent_
-        );
-
-        createSDFShape(vec3(xPos, kRowSeparationY, 0.0f), tc.type_, tc.params_, tc.color_);
-    }
-
-    // LOD demonstration. The engine LOD filter is an inclusive band
-    // [lodMax_ .. lodMin_], so co-located variants with DISJOINT bands render
-    // exclusively — exactly one per zoom, swapping in place instead of
-    // stacking. Three variants with deliberately distinct silhouettes
-    // (cube -> cone -> sphere) share one world position; as the camera zooms
-    // in the silhouette visibly changes, the unambiguous "LOD is working"
-    // signal the issue asks for. A single-LOD control shape beside the stack
-    // stays constant at every zoom for comparison.
-    //
-    // Bands vs. zoom (computeLodLevel: zoom<2 -> LOD_4, <4 -> LOD_3, <8 ->
-    // LOD_2, <16 -> LOD_1, >=16 -> LOD_0):
-    //   coarse cube   band [LOD_3 .. LOD_4]  -> zoom 1..3
-    //   mid    cone   band [LOD_1 .. LOD_2]  -> zoom 4..15
-    //   fine   sphere band [LOD_0 .. LOD_0]  -> zoom >=16 (persists at 32/64)
-    // The coarsest variant keeps lodMin_ = LOD_4 (persists at min zoom); the
-    // finest keeps lodMax_ = LOD_0 (persists past its threshold).
-    constexpr float kLodFixtureY = -16.0f;
-    constexpr float kLodControlX = 14.0f;
-    struct LodVariant {
-        IRRender::ShapeType type_;
-        vec4 params_;
-        IRRender::LodLevel lodMin_; // coarsest tier (largest index) visible
-        IRRender::LodLevel lodMax_; // finest tier (smallest index) visible
-        Color color_;
-        const char *label_;
-    };
-    const LodVariant lodStack[] = {
-        {IRRender::ShapeType::BOX,
-         vec4(8, 8, 8, 0),
-         IRRender::LodLevel::LOD_4,
-         IRRender::LodLevel::LOD_3,
-         Color{80, 130, 240, 255},
-         "coarse cube (zoom 1-3)"},
-        {IRRender::ShapeType::CONE,
-         vec4(5, 5, 11, 0),
-         IRRender::LodLevel::LOD_2,
-         IRRender::LodLevel::LOD_1,
-         Color{80, 240, 100, 255},
-         "mid cone (zoom 4-15)"},
-        {IRRender::ShapeType::SPHERE,
-         vec4(4, 4, 4, 0),
-         IRRender::LodLevel::LOD_0,
-         IRRender::LodLevel::LOD_0,
-         Color{240, 80, 80, 255},
-         "fine sphere (zoom >=16)"},
-    };
-    for (const auto &v : lodStack) {
-        IR_LOG_INFO("--- LOD variant: {} ---", v.label_);
-        C_ShapeDescriptor desc{v.type_, v.params_, v.color_};
-        desc.lodMin_ = v.lodMin_;
-        desc.lodMax_ = v.lodMax_;
-        IREntity::createEntity(C_LocalTransform{vec3(0.0f, kLodFixtureY, 0.0f)}, desc);
-    }
-
-    // Single-LOD control: default band (always visible), constant across the
-    // whole zoom range so the swapping stack reads against a fixed reference.
-    {
-        IR_LOG_INFO("--- LOD control: constant cylinder (all zooms) ---");
-        C_ShapeDescriptor control{
-            IRRender::ShapeType::CYLINDER,
-            vec4(4, 4, 9, 0),
-            Color{230, 200, 90, 255}
-        };
-        IREntity::createEntity(C_LocalTransform{vec3(kLodControlX, kLodFixtureY, 0.0f)}, control);
-    }
-
-    // Rotation test: SDF shapes with non-identity entity rotation,
-    // paired with unrotated copies for visual comparison.
-    constexpr float kRotFixtureY = -32.0f;
-    constexpr float kRotPairSpacing = 14.0f;
-    struct RotFixture {
-        const char *label_;
-        IRRender::ShapeType type_;
-        vec4 params_;
-        vec3 axis_;
-        float angleDeg_;
-        Color color_;
-    };
-    const RotFixture rotFixtures[] = {
-        {"Box 45° Z",
-         IRRender::ShapeType::BOX,
-         vec4(7, 7, 7, 0),
-         vec3(0, 0, 1),
-         45.0f,
-         Color{100, 200, 220, 255}},
-        {"Cylinder 30° Z",
-         IRRender::ShapeType::CYLINDER,
-         vec4(3, 3, 7, 0),
-         vec3(0, 0, 1),
-         30.0f,
-         Color{100, 220, 140, 255}},
-        {"Ellipsoid 45° Y",
-         IRRender::ShapeType::ELLIPSOID,
-         vec4(8, 6, 4, 0),
-         vec3(0, 1, 0),
-         45.0f,
-         Color{200, 130, 220, 255}},
-        {"Cone 60° X",
-         IRRender::ShapeType::CONE,
-         vec4(4, 4, 8, 0),
-         vec3(1, 0, 0),
-         60.0f,
-         Color{220, 140, 100, 255}},
-    };
-    constexpr int kNumRotFixtures = sizeof(rotFixtures) / sizeof(rotFixtures[0]);
-    for (int i = 0; i < kNumRotFixtures; ++i) {
-        const auto &rf = rotFixtures[i];
-        float xBase = i * (kRotPairSpacing * 2.0f);
-        float angleRad = IRMath::radians(rf.angleDeg_);
-        vec4 rot = IRMath::quatAxisAngle(rf.axis_, angleRad);
-
-        createSDFShape(vec3(xBase, kRotFixtureY, 0.0f), rf.type_, rf.params_, rf.color_);
-
-        C_ShapeDescriptor desc{rf.type_, rf.params_, rf.color_};
-        if (g_state.depthColor_)
-            desc.flags_ |= IRRender::SHAPE_FLAG_DEPTH_COLOR;
-        else if (g_state.checkerboard_)
-            desc.flags_ |= IRRender::SHAPE_FLAG_CHECKERBOARD;
-        IREntity::createEntity(
-            C_LocalTransform{vec3(xBase + kRotPairSpacing, kRotFixtureY, 0.0f), rot},
-            desc
-        );
-    }
-
-    // Floor so AO / sun-shadow lighting has a surface to fall on. +Z is
-    // downward in this iso convention, so shape bottoms sit at max +z ≈ 4
-    // (sphere r4, cone h8); floor sits just below at z ≈ 5.
-    constexpr float kFloorZ = 5.0f;
-
-    IR_LOG_INFO("--- Floor ---");
-    EntityId floorEntity = createSDFShape(
-        vec3((kNumCases - 1) * kSpacingX * 0.5f, kRowSeparationY * 0.5f, kFloorZ),
-        IRRender::ShapeType::BOX,
-        vec4(kNumCases * kSpacingX + 16.0f, kRowSeparationY + 24.0f, 2.0f, 0.0f),
-        Color{150, 150, 160, 255}
-    );
-    IREntity::setComponent(floorEntity, C_LightBlocker{false, false, 0.0f});
-
-    if (g_state.scene_ == Scene::GUI_TEST || g_state.scene_ == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
-        initHoverParityFixture(g_state);
-    }
-    if (g_state.scene_ == Scene::GUI_TEST) {
-        initNativeWidgetFixture(g_state);
-    }
-    if (g_state.scene_ == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
-        initContinuousZoomGuiFixture(g_state);
-    }
-
-    setupCanvasLighting();
-
-    // Emissive point light placed between the shape rows so its colored
-    // falloff is visible across both the voxel-pool and SDF copies of the
-    // nearby shapes. Cyan reads cleanly against the warm shape palette.
-    if (!IREngine::args().getFlag("--no-local-lights")) {
-        IREntity::createEntity(
-            C_LocalTransform{vec3(40.0f, 6.0f, -2.0f)},
-            C_LightSource{
-                LightType::EMISSIVE,
-                Color{80, 200, 255, 255},
-                2.0f,
-                static_cast<uint8_t>(30)
-            }
-        );
-    }
-
-    // --load-vxs: load a DENSE-mode .vxs file and place the voxel set at the
-    // origin so it can be compared against the procedural shapes. A
-    // `<base>_frame_<N>.vxs` path brings in every sibling frame; frame 0 seeds
-    // the entity and the rest are kept for the playback swap.
-    if (!g_state.loadVxsPath_.empty()) {
-        // Decode, translate and validate EVERY frame into CPU-owned vectors
-        // before any of them reaches a C_VoxelSetNew, then build exactly one
-        // set — the one the entity takes ownership of.
-        //
-        // The ordering is load-bearing. By this point the render canvas exists,
-        // so C_VoxelSetNew's dense ctor takes the pooled path and reserves a
-        // canvas voxel-pool span; the span comes back only in onDestroy(), which
-        // the ECS calls for a component an entity owns. There is no destructor,
-        // so a per-frame local strands a whole frame's worth of pool slots for
-        // the process lifetime — invisible in a capture, and it scales with
-        // animation length until the pool runs out. Building the one set after
-        // the loop is also what makes the refusal total: a malformed frame N
-        // leaves no entity and no reservation.
-        std::vector<std::vector<IRComponents::C_Voxel>> frames;
-        ivec3 frameBoundsMin{0};
-        ivec3 frameBoundsMax{0};
-        float framesFps = g_state.vxsFps_;
-        bool loadFailed = false;
-
-        // Pool high-water mark, sampled either side of the load so the run log
-        // states how many slots the whole set actually reserved. Zero when the
-        // canvas has no pool component.
-        const auto poolLiveVoxelCount = []() -> int {
-            const IREntity::EntityId canvas = IRPrefab::VoxelPool::activeCanvasEntityOrNull();
-            if (canvas == IREntity::kNullEntity)
-                return 0;
-            auto pool = IREntity::getComponentOptional<IRComponents::C_VoxelPool>(canvas);
-            return pool ? pool.value()->getLiveVoxelCount() : 0;
-        };
-        const int poolLiveBefore = poolLiveVoxelCount();
-
-        // The asset loader enumerates the frame set and refuses it whole when a
-        // frame's records or bounds disagree with frame 0, so every frame here
-        // decodes to frame 0's extent and the playback swap is a plain copy.
-        auto loaded = IRAsset::loadDenseVoxelFrames(g_state.loadVxsPath_);
-        if (!loaded.ok()) {
-            IR_LOG_ERROR("--load-vxs: {}", loaded.status_.message_);
-            loadFailed = true;
-        } else {
-            const IRAsset::DenseVoxelSet &frame0 = loaded.value_.front();
-            frameBoundsMin = frame0.boundsMin_;
-            frameBoundsMax = frame0.boundsMax_;
-            // Frame 0's META carries the animation's playback rate.
-            for (const IRAsset::MetaEntry &entry : frame0.meta_) {
-                // A hand-edited or foreign file can carry anything here, and a
-                // throw would take down a demo run over a playback rate — keep
-                // the editor's default instead.
-                if (entry.key_ != "fps")
-                    continue;
-                const float fps = std::strtof(entry.value_.c_str(), nullptr);
-                if (fps >= kVxsMinFps && fps <= kVxsMaxFps) {
-                    framesFps = fps;
-                } else {
-                    IR_LOG_WARN(
-                        "--load-vxs: '{}' has fps '{}' outside [{}, {}]; keeping {} FPS",
-                        g_state.loadVxsPath_,
-                        entry.value_,
-                        kVxsMinFps,
-                        kVxsMaxFps,
-                        framesFps
-                    );
-                }
-            }
-            frames.reserve(loaded.value_.size());
-            for (const IRAsset::DenseVoxelSet &dense : loaded.value_)
-                frames.push_back(IRPrefab::DenseVoxel::toVoxels(dense));
-        }
-
-        if (!loadFailed) {
-            g_state.vxsFps_ = framesFps;
-            g_state.vxsEntity_ = IREntity::createEntity(
-                C_LocalTransform{vec3(-20.0f, -8.0f, 0.0f)},
-                IRComponents::C_VoxelSetNew{
-                    frameBoundsMin,
-                    frameBoundsMax,
-                    std::span<const IRComponents::C_Voxel>{frames.front()}
-                }
-            );
-            g_state.vxsFrames_ = std::move(frames);
-        }
-
-        // Refusing the set has to be total. Checking the entity before the pool
-        // count means a regression that moves entity creation back inside the
-        // loop reports the live entity rather than the pool-count symptom it
-        // also produces.
-        if (loadFailed) {
-            g_state.vxsFrames_.clear();
-            IR_ASSERT(
-                g_state.vxsEntity_ == IREntity::kNullEntity,
-                "--load-vxs refused '{}' but left voxel-set entity {} live",
-                g_state.loadVxsPath_,
-                g_state.vxsEntity_
-            );
-        }
-
-        // One frame's worth of slots for the whole set, however many frames it
-        // has — and nothing at all when the set was refused. Compared with `<=`
-        // because the pool hands a recycled free span back without moving the
-        // high-water mark, so the delta can only under-report a reservation,
-        // never invent one: the bound fails on exactly the leak it guards and
-        // has no false-positive branch.
-        const std::size_t expectedVoxels =
-            g_state.vxsFrames_.empty() ? 0u : g_state.vxsFrames_.front().size();
-        const int poolReserved = poolLiveVoxelCount() - poolLiveBefore;
-        IR_ASSERT(
-            poolReserved <= static_cast<int>(expectedVoxels),
-            "--load-vxs reserved {} pool voxels for {} frame(s); one entity-owned set is {}",
-            poolReserved,
-            g_state.vxsFrames_.size(),
-            expectedVoxels
-        );
-
-        if (!loadFailed) {
-            IR_LOG_INFO(
-                "--load-vxs: loaded '{}' -> entity {} ({} voxels, {} frame(s) at {} FPS, {} pool "
-                "voxels reserved)",
-                g_state.loadVxsPath_,
-                g_state.vxsEntity_,
-                expectedVoxels,
-                g_state.vxsFrames_.size(),
-                g_state.vxsFps_,
-                poolReserved
-            );
-            if (g_state.vxsFrame_ >= 0)
-                showVxsFrame(g_state.vxsFrame_);
-        }
-    }
-
-    if (g_state.skinSmoke_) {
-        IR_LOG_INFO("--- Skinned voxel bone->slot smoke (#1605) ---");
-        createSkinnedVoxelSmoke();
     }
 }

@@ -25,6 +25,8 @@ namespace {
 
 using namespace IRShapeDebug;
 
+// Framebuffer pixels at the 1280x720 game resolution; on a HiDPI host these
+// crops land in the upper-left quadrant of the capture.
 constexpr IRVideo::RoiCrop kCropsZoom4Origin[] = {
     {520, 280, 128, 128, "center_cube_top"},
     {220, 280, 128, 128, "left_cube_silhouette"},
@@ -36,6 +38,7 @@ constexpr IRVideo::RoiCrop kCropsZoom8Origin[] = {
     {300, 400, 128, 128, "lower_left_face"},
 };
 
+// Framebuffer pixels of a 2560x1440 HiDPI capture, unlike the tables above.
 constexpr IRVideo::RoiCrop kCropsPivotPillar[] = {
     {1130, 460, 300, 520, "pivot_pillar_center"},
 };
@@ -223,6 +226,9 @@ void IRShapeDebug::appendAutoScreenshotSystem(
     if (state.cullValidate_) {
         const float sweepZoom = state.initialZoom_ > 0.0f ? state.initialZoom_ : 4.0f;
         constexpr int kYawSteps = 8;
+        // The freeze reference (zoom 1 at the origin) sees every sweep pose, so a
+        // frozen frame is the ground truth for the live frame at the same pose:
+        // live shot i pairs with frozen shot i + posesPerPhase + 1.
         const vec2 kPanOffsets[] = {vec2(12, 0), vec2(-12, 0), vec2(0, 12), vec2(0, -12)};
         constexpr int kNumPans = std::size(kPanOffsets);
         const int posesPerPhase = kYawSteps + kNumPans;
@@ -505,6 +511,8 @@ void IRShapeDebug::appendAutoScreenshotSystem(
             cfg.numShots_ = static_cast<int>(state.pivotVerifyShots_.size());
             cfg.onCaptureFrame_ = callbacks.pivotFocusCapture_;
             useGuiTestCycler = state.pivotVerifyBlock_ == PivotVerifyBlock::CURSOR_LATCH;
+            // The cursor-latch hook injects the cursor from live camera terms, so
+            // these shots carry no input table.
             if (useGuiTestCycler) {
                 state.cursorLatchShots_.reserve(state.pivotVerifyShots_.size());
                 for (const IRVideo::AutoScreenshotShot &shot : state.pivotVerifyShots_) {
@@ -528,6 +536,8 @@ void IRShapeDebug::appendAutoScreenshotSystem(
         case Scene::ZOOM_SWEEP: {
             const float sweepYaw = state.initialYawSet_ ? state.initialYaw_ : 0.0f;
             const int numShots = state.zoomSweepCount_;
+            // Half a cell keeps the calibration cube's near edge clear of a raster
+            // tie in every graded shot.
             const vec2 pan = state.panSweep_ ? vec2(0.5f, 0.0f) : vec2(0.0f);
             emitSweepShots(
                 state.zoomSweepShots_,
@@ -637,6 +647,8 @@ void IRShapeDebug::appendAutoScreenshotSystem(
             buildLoadPrefabShots(state);
             cfg.shots_ = state.loadPrefabShots_.data();
             cfg.numShots_ = static_cast<int>(state.loadPrefabShots_.size());
+            // The parts follow a tier change once the tier has settled and their
+            // spawns have flushed.
             cfg.settleFrames_ = IRConstants::kPrefabPartsTierSettleTicks + 3;
             break;
         case Scene::DEFAULT:
@@ -650,6 +662,8 @@ void IRShapeDebug::appendAutoScreenshotSystem(
             break;
         }
     }
+    // Ahead of the cycler, so the tracker reads a frame before the next shot's
+    // pose lands.
     if (pivotVerifyIsDefaultBlock(state)) {
         renderPipeline.push_back(
             IRSystem::createFrameSystem("ShapeDebugPivotFocusTrack", [&state]() {
