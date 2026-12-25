@@ -574,7 +574,7 @@ for clone in ${listed[@]+"${listed[@]}"}; do
             keep "$path" "$reason"
             continue
         fi
-        for d in "${BUILDS[@]}"; do
+        for d in ${BUILDS[@]+"${BUILDS[@]}"}; do
             build_dir "$d" "$path" "leak$SEP$clone$SEP$path" 1
         done
     done <<< "${ROWS[$clone]}"
