@@ -1479,12 +1479,13 @@ struct Emitter {
         return *schema;
     }
 
+    static bool isNumber(ExprType type) {
+        return type == ExprType::INT32 || type == ExprType::FLOAT;
+    }
+
     // Lua numbers convert between int32 and float; every other type is exact.
     static bool canAssign(FieldType field, ExprType value) {
         const ExprType want = fieldTypeToExprType(field);
-        const auto isNumber = [](ExprType t) {
-            return t == ExprType::INT32 || t == ExprType::FLOAT;
-        };
         return want == value || (isNumber(want) && isNumber(value));
     }
 
@@ -2220,11 +2221,27 @@ struct Emitter {
                                      "` is not supported in CODEGEN bodies (declare another "
                                      "`local`)");
                         }
-                        const bool isInt32Local = it->second.type_ == ExprType::INT32;
+                        const ExprType localType = it->second.type_;
                         out_ << s.assignTarget_.name_ << " = ";
-                        // The C++ variable keeps its initialiser's type, so the
-                        // fraction Lua keeps would be dropped.
-                        if (emitExpr(*s.assignRhs_) == ExprType::FLOAT && isInt32Local) {
+                        const ExprType valueType = emitExpr(*s.assignRhs_);
+                        // The C++ variable keeps its initialiser's type, and C++
+                        // converts between bool and numbers where Lua does not.
+                        if (localType == ExprType::BOOL) {
+                            requireBool(
+                                valueType,
+                                "the value assigned to the boolean local `" +
+                                    s.assignTarget_.name_ + "`",
+                                s.line_
+                            );
+                        }
+                        if (isNumber(localType) && valueType == ExprType::BOOL) {
+                            fail(file_, s.line_,
+                                 "assignment of a boolean to the number local `" +
+                                     s.assignTarget_.name_ +
+                                     "` in a CODEGEN body (declare another `local`)");
+                        }
+                        // The fraction Lua keeps would be dropped.
+                        if (localType == ExprType::INT32 && valueType == ExprType::FLOAT) {
                             fail(file_, s.line_,
                                  "assignment of a float to the int32 local `" +
                                      s.assignTarget_.name_ +

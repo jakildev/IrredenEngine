@@ -1599,6 +1599,29 @@ TEST(LuaSystemCodegenNumberError, NumberAsACondition) {
     );
 }
 
+TEST(LuaSystemCodegenNumberError, NumberAssignedToABooleanLocal) {
+    const std::string message = "the value assigned to the boolean local `b` must be a boolean";
+    expectRowBodyRejected("local b = false\nb = s.n\nif b then\nend", 8, message);
+    expectRowBodyRejected("local b = s.n > 3\nb = s.x", 8, message);
+    expectRowBodyRejected("local b = true\nfor k = 0, 3 do\nb = k + 1\nend", 9, message);
+}
+
+TEST(LuaSystemCodegenNumberError, BooleanAssignedToANumberLocal) {
+    const std::string message = "assignment of a boolean to the number local `v`";
+    expectRowBodyRejected("local v = s.n\nv = true", 8, message);
+    expectRowBodyRejected("local v = s.x\nv = s.n > 3", 8, message);
+    expectRowBodyRejected("local v = 0.5\nif s.n > 3 then\nv = not (s.n == 5)\nend", 9, message);
+}
+
+TEST(LuaSystemCodegenNumbers, LocalsAcceptAValueOfTheirOwnKind) {
+    const std::string header = emitElementBody(
+        "local big = false\nbig = s.n > 3\nlocal v = 0.5\nv = s.n\nlocal n = 0\nn = s.n"
+    );
+    EXPECT_NE(header.find("big = (s.n_ > "), std::string::npos) << header;
+    EXPECT_NE(header.find("v = s.n_;"), std::string::npos) << header;
+    EXPECT_NE(header.find("n = s.n_;"), std::string::npos) << header;
+}
+
 TEST(LuaSystemCodegenNumbers, BooleanOperandsKeepTheCppOperators) {
     const std::string header =
         emitElementBody("local big = s.n > 3\nif big and not (s.n == 5) or false then\nend");
