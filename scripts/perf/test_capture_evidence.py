@@ -107,11 +107,13 @@ class CaptureEvidenceTest(unittest.TestCase):
         result = self.run_tool(str(diagnostic))
         self.assertEqual(result.returncode, 0)
         self.assertIn("diagnostic: comparison only", result.stdout)
-        set_aside = self.root / ".rejected-1"
-        shutil.copytree(self.records / "breach", set_aside)
-        result = self.run_tool(str(set_aside))
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("set aside", result.stdout)
+        for name in ("matrix.contaminated", "round.rejected-1"):
+            with self.subTest(name=name):
+                set_aside = self.root / name
+                shutil.copytree(self.records / "breach", set_aside)
+                result = self.run_tool(str(set_aside))
+                self.assertEqual(result.returncode, 0)
+                self.assertIn("set aside", result.stdout)
 
     def test_a_path_without_a_record_is_an_error(self):
         empty = self.root / "empty"
@@ -119,6 +121,13 @@ class CaptureEvidenceTest(unittest.TestCase):
         result = self.run_tool(str(empty))
         self.assertEqual(result.returncode, 2)
         self.assertIn("no capture record", result.stderr)
+
+    def test_each_path_must_contain_a_record(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        result = self.run_tool(str(self.records / "guarded"), str(empty))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(str(empty.relative_to(self.root)), result.stderr)
 
 
 class RatchetTest(unittest.TestCase):
@@ -162,6 +171,27 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("INHERITED", result.stdout)
 
+    def test_a_different_refusal_overwriting_a_record_is_new(self):
+        manifest = self.records / "unknown" / "manifest.json"
+        document = json.loads(manifest.read_text())
+        document["runs"][0]["quiet"] = "breach"
+        manifest.write_text(json.dumps(document))
+        self.commit()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REFUSED", result.stdout)
+
+    def test_a_new_run_with_the_same_refusal_is_new(self):
+        manifest = self.records / "unknown" / "manifest.json"
+        document = json.loads(manifest.read_text())
+        document["runs"][0]["launched_utc"] = "2099-01-01T00:00:00Z"
+        document["runs"][0]["finished_utc"] = "2099-01-01T00:01:00Z"
+        manifest.write_text(json.dumps(document))
+        self.commit()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REFUSED", result.stdout)
+
     def test_an_identical_move_is_inherited_but_a_copy_is_new(self):
         moved = self.records / "moved"
         (self.records / "unknown").rename(moved)
@@ -177,6 +207,19 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("REFUSED", result.stdout)
         print("EVIDENCE: copied unguarded record\n" + result.stdout.strip())
+
+    def test_a_similar_replacement_at_a_new_path_is_new(self):
+        old = self.records / "unknown"
+        replacement = self.records / "replacement"
+        old.rename(replacement)
+        manifest = replacement / "manifest.json"
+        document = json.loads(manifest.read_text())
+        document["runs"][0]["quiet"] = "unguarded"
+        manifest.write_text(json.dumps(document, indent=2))
+        self.commit()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REFUSED", result.stdout)
 
     def test_a_new_diagnostic_record_is_listed_and_green(self):
         target = self.records / "diagnostic-copy"
@@ -212,6 +255,27 @@ class RatchetTest(unittest.TestCase):
         result = self.run_tool()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no changed capture records", result.stdout)
+
+    def test_against_works_from_a_subdirectory(self):
+        manifest = self.records / "unknown" / "manifest.json"
+        document = json.loads(manifest.read_text())
+        document["runs"][0]["quiet"] = "breach"
+        manifest.write_text(json.dumps(document))
+        self.commit()
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(TOOL),
+                "--against",
+                self.base,
+                ".",
+            ],
+            cwd=self.records,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REFUSED", result.stdout)
 
 
 if __name__ == "__main__":
