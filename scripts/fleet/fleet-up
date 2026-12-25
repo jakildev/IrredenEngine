@@ -2091,6 +2091,13 @@ def host_tag():
     return ""
 
 
+def fleet_home():
+    # The shell side of fleet-up reads $HOME. A native Windows Python expands
+    # "~" from USERPROFILE and ignores HOME, so HOME is named first: the two
+    # sides then agree on every host.
+    return pathlib.Path(os.environ.get("HOME") or "~").expanduser() / ".fleet"
+
+
 def origin_master(repo):
     run = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "origin/master"],
@@ -2115,7 +2122,7 @@ if (game / ".git").exists():
     repos.append(game)
 
 behind = not tag
-marker_dir = pathlib.Path("~/.fleet/platform-catchup").expanduser()
+marker_dir = fleet_home() / "platform-catchup"
 for repo in repos:
     head = origin_master(repo)
     marker = marker_dir / f"{marker_name(repo)}-{tag}.json"
@@ -2127,7 +2134,7 @@ for repo in repos:
         behind = True
 
 if behind:
-    trigger = pathlib.Path("~/.fleet/state/triggers/platform-catchup").expanduser()
+    trigger = fleet_home() / "state" / "triggers" / "platform-catchup"
     trigger.parent.mkdir(parents=True, exist_ok=True)
     trigger.touch()
     print("fleet-up: bootstrap-triggered platform-catchup (catch-up marker behind origin/master)")
