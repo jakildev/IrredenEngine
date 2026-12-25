@@ -141,15 +141,16 @@ READS = {
     "fleet-start-next-task": (
         1, "the --jq program selects on the author before it takes the title"),
     "fleet-state-scout": (
-        11, "screens each thread before caching it (_screen_cached_thread); the open-PR "
+        12, "screens each thread before caching it (_screen_cached_thread); the open-PR "
             "list keeps insider_rows of its reviews; the issue lists pass through "
             "_drop_outside_issues; a blocker's own row gives its state only; the GraphQL "
             "query asks for the rate limit only"),
     "fleet-survey": (
         1, "withhold_listing keeps the row and withholds an outside title and body"),
     "fleet-triage-sweep": (
-        2, "lists, stamps and applies only what author_trusted opened; a Triage "
-           "comment counts only from the fleet's accounts"),
+        5, "list and apply settle every issue author through fleet_trust; stamp settles "
+           "the named issue author, and a Triage comment counts only from the fleet's "
+           "accounts"),
     "fleet-validate-stack": (2, "screen_issue on a named child and on the umbrella"),
     "fleet_checks_red.py": (1, "routed_heads and inherited_reported keep from_fleet rows"),
     "fleet_close_delivered.py": (
