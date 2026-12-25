@@ -243,9 +243,9 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
 - `human:baseline-raise` — **repository owner**: permits baseline growth; agents never apply or remove it, and Fleet holds until `baseline-edits` is current.
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
-- `fleet:checks-red` — **reconcile R12** handed an approved master-based engine PR's own red head to
-  `fleet:needs-fix` (first) or `fleet:needs-human` (later); its comment names the runs. Not for one
-  whose failed suites all fail on master, never started, or stale (tier-0). A stack child keeps `fleet:approved`.
+- `fleet:checks-red` — **reconcile R12** compared an approved master-based engine PR's red head with the
+  master base that run tested, then handed an own failure to `fleet:needs-fix` (first) or `fleet:needs-human`
+  (later); inherited, unread, never-started and stale failures do not route. A stack child keeps `fleet:approved`.
 - `fleet:merger-cooldown` — **merger** touched the PR; skip until the next
   iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's
