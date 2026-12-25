@@ -1602,6 +1602,21 @@ def mode_auto(paths, slug):
                 log(f"PR #{number}: refused: {a.reason}" + (f" (class={a.kind})"
                                                             if a.kind != "human" else ""))
                 continue
+            if a.trial:
+                if paths.kill_switch.exists():
+                    log(f"PR #{number}: refused: kill switch set during the trial")
+                    break
+                try:
+                    again = assess(
+                        slug, number, en, now, lambda: open_master_red(slug), always_run,
+                        paths=paths, tip_reader=lambda: a.trial["tip"],
+                    )
+                except GhError as exc:
+                    log(f"PR #{number}: refused: unreadable after the trial: {exc}")
+                    continue
+                if not again.eligible or again.head != a.head:
+                    log(f"PR #{number}: refused after the trial: {again.reason}")
+                    continue
             if a.computed:
                 log(f"PR #{number}: {a.computed}")
             outcome = merge_one(paths, slug, a, en.hold_secs)

@@ -1831,7 +1831,7 @@ class PositiveFire(AutomergeCase):
         self.assertEqual(merge["provenance"]["review_author"], "jakildev")
         self.assertEqual((merge["files"], merge["areas"], merge["flags"]),
                          (2, ["creations/demos", "docs/pr-screenshots"], []))
-        self.assertEqual(len(self.gh_calls(TRACKER_READ)), 1)
+        self.assertEqual(len(self.gh_calls(TRACKER_READ)), 2)
         self.assertEqual(self.events("audit-complete")[0]["nit_closed"],
                          ["closed #900 (nit of PR)"])
         self.assertEqual(self.state()["pulls"]["11"]["state"], "OPEN")
@@ -2062,6 +2062,58 @@ class TrialMergeGate(AutomergeCase):
             json.dumps({"default": {"verdict": verdict, "tree": "7" * 40, **fields}}),
             encoding="utf-8",
         )
+
+    def assert_change_during_trial_refuses(self, change, message):
+        original = lane.trial_gate
+        changed = False
+
+        def trial_then_change(*args, **kwargs):
+            nonlocal changed
+            result = original(*args, **kwargs)
+            if not changed and kwargs.get("take"):
+                change()
+                changed = True
+            return result
+
+        with mock.patch.object(lane, "trial_gate", trial_then_change):
+            result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.state().get("merges", 0), 0)
+
+    def test_hold_added_during_trial_refuses_merge(self):
+        def add_hold():
+            state = self.state()
+            state["pulls"]["10"]["labels"].append("human:hold")
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        self.assert_change_during_trial_refuses(add_hold, "blocked by label human:hold")
+
+    def test_needs_fix_replacing_approval_during_trial_refuses_merge(self):
+        def request_fix():
+            state = self.state()
+            labels = state["pulls"]["10"]["labels"]
+            labels.remove("fleet:approved")
+            labels.append("fleet:needs-fix")
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        self.assert_change_during_trial_refuses(request_fix, "missing fleet:approved")
+
+    def test_kill_switch_set_during_trial_refuses_merge(self):
+        def set_kill_switch():
+            (self.home / ".fleet" / "automerge.off").touch()
+
+        self.assert_change_during_trial_refuses(
+            set_kill_switch, "kill switch set during the trial"
+        )
+
+    def test_master_red_opened_during_trial_refuses_merge(self):
+        def open_tracker():
+            state = self.state()
+            state["master_red"] = [900]
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        self.assert_change_during_trial_refuses(open_tracker, "master is red (#900)")
 
     def real_trial_pair(self, kind):
         repo = self.dir / f"trial-{kind}"
