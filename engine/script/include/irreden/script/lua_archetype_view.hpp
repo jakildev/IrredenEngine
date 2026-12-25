@@ -83,11 +83,27 @@ class LuaCppColumnView {
         m_accessor->replacer_(sol::state_view{ts}, m_data, row, value);
     }
 
+    // A struct column has no per-field storage to index, so both raise.
+    lua_Number getElem(sol::variadic_args) const {
+        throw elementAccessError("getElem");
+    }
+
+    void setElem(sol::variadic_args) const {
+        throw elementAccessError("setElem");
+    }
+
     int length() const {
         return m_length;
     }
 
   private:
+    static sol::error elementAccessError(const std::string &method) {
+        return sol::error{
+            method + " on a C++ column: only a Lua-typed column has array elements in an EVAL "
+                     "tick. Over a codegen'd component, pin the system with mode = \"codegen\""
+        };
+    }
+
     IREntity::IComponentData *m_data = nullptr;
     const LuaCppColumnAccessor *m_accessor = nullptr;
     int m_length = 0;
@@ -124,6 +140,26 @@ class LuaTypedColumnView {
         m_data->writeFieldAt(row, fieldIdx, value);
     }
 
+    // Element @p element of an array field, 0-based like @p row. A scalar
+    // int32 or float field has the one element 0. Raises on an unknown or
+    // non-numeric field and on a row or element out of range.
+    lua_Number getElem(int row, const std::string &fieldName, lua_Integer element) const {
+        const int fieldIdx = requireElement("getElem", row, fieldName, element);
+        return m_data->readElementAt(row, fieldIdx, static_cast<int>(element));
+    }
+
+    // Raises like `getElem`; a value the field cannot store leaves the element
+    // unchanged, as `setField` does.
+    void setElem(
+        int row, const std::string &fieldName, lua_Integer element, const sol::object &value
+    ) const {
+        if (m_readOnly) {
+            throw sol::error{"setElem on a column the system listed under 'reads'"};
+        }
+        const int fieldIdx = requireElement("setElem", row, fieldName, element);
+        m_data->writeElementAt(row, fieldIdx, static_cast<int>(element), value);
+    }
+
     sol::table getRow(int row, sol::this_state ts) const {
         return m_data->readRowAsTable(row, sol::state_view{ts});
     }
@@ -140,6 +176,33 @@ class LuaTypedColumnView {
     }
 
   private:
+    int requireElement(
+        const char *method, int row, const std::string &fieldName, lua_Integer element
+    ) const {
+        // Built on the failure paths only: this runs once per element access.
+        const auto fail = [&](const std::string &reason) {
+            throw sol::error{std::string{method} + ": field '" + fieldName + "' " + reason};
+        };
+        const int fieldIdx = m_data->findFieldIndex(fieldName);
+        if (fieldIdx < 0) {
+            fail("does not exist");
+        }
+        const LuaFieldSchema &field = m_data->schema()[fieldIdx];
+        if (field.type_ != LuaFieldType::INT32 && field.type_ != LuaFieldType::FLOAT) {
+            fail(std::string{"is a "} + toString(field.type_) + ", not an array");
+        }
+        if (row < 0 || row >= m_length) {
+            fail("row " + std::to_string(row) + " is outside 0.." + std::to_string(m_length - 1));
+        }
+        if (element < 0 || element >= field.count_) {
+            fail(
+                "element " + std::to_string(element) + " is outside 0.." +
+                std::to_string(field.count_ - 1)
+            );
+        }
+        return fieldIdx;
+    }
+
     IComponentDataLuaTyped *m_data = nullptr;
     int m_length = 0;
     bool m_readOnly = false;

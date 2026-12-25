@@ -236,6 +236,27 @@ TEST_F(RegisterSystemTest, BeginAndEndFireWithZeroEntities) {
     EXPECT_EQ(params->tickCount_, 0);
 }
 
+TEST_F(RegisterSystemTest, DynamicBeginTickFiresOnceBeforeAllMatchedNodes) {
+    IREntity::createEntity(C_ValueA{});
+    IREntity::createEntity(C_ValueA{}, C_ValueB{});
+    int beginCount = 0;
+    int nodeCount = 0;
+
+    const auto system = IRSystem::createSystemDynamic(
+        "DynamicBeginTick",
+        IREntity::getArchetype<C_ValueA>(),
+        {},
+        [&nodeCount](IREntity::ArchetypeNode *) { ++nodeCount; },
+        IRSystem::Concurrency::SERIAL,
+        {},
+        [&beginCount]() { ++beginCount; }
+    );
+    m_system_manager.executeSystem(system);
+
+    EXPECT_EQ(beginCount, 1);
+    EXPECT_EQ(nodeCount, 2);
+}
+
 TEST_F(RegisterSystemTest, DistinctSystemsHaveIndependentParams) {
     IREntity::createEntity(C_ValueA{0});
     IREntity::createEntity(C_ValueB{0});
@@ -285,6 +306,16 @@ TEST_F(RegisterSystemTest, FindSystemReportsANameThatWasNeverCreated) {
     EXPECT_EQ(IRSystem::findSystem(IRSystem::TEST_REGISTER_SYSTEM_B), IRSystem::kNullSystemId);
 }
 
+TEST_F(RegisterSystemTest, FindSystemByNameRequiresExactlyOneMatch) {
+    const auto unique = m_system_manager.createFrameSystem("Unique", []() {}, {});
+    m_system_manager.createFrameSystem("Duplicate", []() {}, {});
+    m_system_manager.createFrameSystem("Duplicate", []() {}, {});
+
+    EXPECT_EQ(IRSystem::findSystemByName("Unique"), unique);
+    EXPECT_EQ(IRSystem::findSystemByName("Missing"), IRSystem::kNullSystemId);
+    EXPECT_EQ(IRSystem::findSystemByName("Duplicate"), IRSystem::kNullSystemId);
+}
+
 // The miss sentinel has to be unreachable as a real id, and id 0 — handed to
 // whichever system registers first — is the one value a `kNullEntity`-based
 // sentinel could not express.
@@ -314,6 +345,7 @@ TEST(FindSystemNoManagerTest, ReportsNullWhenNoSystemManagerExists) {
         << "precondition: no SystemManager is alive between fixtures";
 
     EXPECT_EQ(IRSystem::findSystem(IRSystem::TEST_REGISTER_SYSTEM_A), IRSystem::kNullSystemId);
+    EXPECT_EQ(IRSystem::findSystemByName("TestRegisterSystemA"), IRSystem::kNullSystemId);
 }
 
 } // namespace

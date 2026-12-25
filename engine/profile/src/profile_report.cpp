@@ -1107,6 +1107,23 @@ void writeProfileReport(const ProfileReport &report, const char *outputPath) {
         );
     }
     std::fprintf(f, "Per-axis store: maxDropped=%u\n", w.maxStoreDropped_);
+    std::fprintf(
+        f,
+        "Chunk gate: admitted=%llu tested=%llu total=%llu max_frame_admitted=%llu "
+        "max_frame_total=%llu frames=%u\n",
+        static_cast<unsigned long long>(w.chunkGate_.admitted_),
+        static_cast<unsigned long long>(w.chunkGate_.tested_),
+        static_cast<unsigned long long>(w.chunkGate_.total_),
+        static_cast<unsigned long long>(w.chunkGate_.maxFrameAdmitted_),
+        static_cast<unsigned long long>(w.chunkGate_.maxFrameTotal_),
+        w.chunkGate_.frames_
+    );
+    std::fprintf(
+        f,
+        "Chunk gate sun faces: admitted=%llu frames=%u\n",
+        static_cast<unsigned long long>(w.chunkGate_.sunFaceAdmitted_),
+        w.chunkGate_.sunFaceFrames_
+    );
     std::fprintf(f, "\n");
 
     // Parsed by scripts/perf/compare_perf_runs.py like the section above.
@@ -1145,6 +1162,14 @@ void writeProfileReport(const ProfileReport &report, const char *outputPath) {
         residents.positionUploadFrames_,
         residents.poolFrames_
     );
+    if (residents.positionCopiesSupported_) {
+        std::fprintf(
+            f,
+            "Position copies: total=%llu max_frame=%llu\n",
+            static_cast<unsigned long long>(residents.positionCopies_),
+            static_cast<unsigned long long>(residents.maxFramePositionCopies_)
+        );
+    }
     std::fprintf(
         f,
         "Cull bounds: slots_rebuilt=%llu max_frame_slots=%llu frames=%u of %u\n",

@@ -4,10 +4,10 @@
 Scout-cache freshness must derive from the in-file `generated_at` (canonical
 helper `fleet_poll_topology.state_age_seconds`; contract in
 `docs/agents/FLEET-RUNTIME.md`), never from the file's `st_mtime`. Under Q2
-centralized polling (#1394) a follower rewrites `state.json` every tick while
+centralized polling a follower rewrites `state.json` every tick while
 preserving a *dead* leader's `generated_at`, so the file mtime stays fresh while
 the snapshot is stale — mtime lies. The mtime shape was introduced twice
-independently (`fleet-dispatcher`, `fleet-epic-status`; PR #2231) with no gate
+independently (`fleet-dispatcher`, `fleet-epic-status`) with no gate
 to catch the third, so this is that gate.
 
 It is a best-effort co-occurrence heuristic, NOT a hard ban — `st_mtime` has
@@ -26,7 +26,7 @@ is Python attribute syntax that never appears in shell.
 
 Exit non-zero when any unsuppressed finding remains (a warn-only exit-0 step is
 green-CI-ignorable, and the whole motivation is that silent surfacing already
-failed to catch #2231); exit 0 otherwise. Wired into the same CI lint job as
+failed to catch this shape); exit 0 otherwise. Wired into the same CI lint job as
 `ruff check scripts/`, which runs on the Windows runner — so this is pure
 `pathlib` with no shell/grep dependency and emits POSIX `file:line` refs.
 """

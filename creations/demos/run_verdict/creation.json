@@ -12,7 +12,7 @@
     {
       "name": "IRRunVerdict",
       "display": "Lua run verdict",
-      "description": "Runs a short Lua check and returns its verdict as the process exit status.",
+      "description": "Verifies a short Lua check reaches the process result channel with the expected exit status; the fleet-run harness reads the verdict.",
       "presets": [
         {
           "name": "Pass",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

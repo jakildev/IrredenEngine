@@ -379,6 +379,8 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     // visible (the model-space re-voxelize canvas shows the whole solid).
     std::vector<std::uint32_t> activeMaskClearScratch_;
     std::vector<std::uint32_t> allVisibleChunkScratch_;
+    std::vector<std::uint32_t> chunkMaskScratch_;
+    std::vector<std::uint32_t> sunFaceChunkMaskScratch_;
 
     std::uint32_t uploadSunFaceChunkMask(
         const std::uint32_t *mask,
@@ -898,7 +900,11 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 Texture2D *distances = tex.distances_.second;
 
                 if (!resetListedCells) {
-                    IRRender::device()->clearTexImage(distances, 0, &kDistanceClear);
+                    distances->clear(
+                        PixelDataFormat::RED_INTEGER,
+                        PixelDataType::INT32,
+                        &kDistanceClear
+                    );
                     tex.colors_.second->clear(
                         PixelDataFormat::RGBA,
                         PixelDataType::UNSIGNED_BYTE,
@@ -1314,7 +1320,6 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         mainFramebuffer_->clear();
         quadVao_->bind();
         scatterProgram_->use();
-        IRRender::device()->setPolygonMode(PolygonMode::FILL);
         IRPrefab::PerAxisCanvas::drawPerAxisCells(axes, [&axes](int axis) {
             const C_PerAxisTrixelCanvases::AxisTextures &tex = axes.axes_[axis];
             tex.colors_.second->bind(0);
@@ -1831,30 +1836,41 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
             const auto view = spatial
                                   ? IRMath::orthographicViewBasis(frameData_.cameraViewRotation_)
                                   : IRMath::OrthographicViewBasis{};
-            const auto &uploadMask = buildChunkVisibilityMask(
-                voxelPool,
-                chunkVp,
-                chunkCardinal,
-                rotating,
-                frameData_.visualYaw_,
-                spatial ? &view : nullptr,
-                admittedChunkCount
+            std::uint32_t sunFaceAdmittedChunkCount = 0;
+            {
+                // Both builds in one scope and no upload inside it, so the row
+                // is the gate's CPU cost with one sample per canvas.
+                IR_PROFILE_SCOPE("vs1_chunk_gate");
+                const auto buildMask = [&](const IsoBounds2D &viewport,
+                                           std::vector<std::uint32_t> &mask) {
+                    return buildChunkVisibilityMask(
+                        voxelPool,
+                        viewport,
+                        chunkCardinal,
+                        rotating,
+                        frameData_.visualYaw_,
+                        spatial ? &view : nullptr,
+                        mask
+                    );
+                };
+                const ChunkGateCounts gate = buildMask(chunkVp, chunkMaskScratch_);
+                admittedChunkCount = gate.admitted_;
+                renderRunWitness().recordChunkGate(gate.admitted_, gate.tested_, gate.total_);
+                if (voxelFaceBaker_ != nullptr) {
+                    sunFaceAdmittedChunkCount =
+                        buildMask(sunFaceChunkVp, sunFaceChunkMaskScratch_).admitted_;
+                    renderRunWitness().recordSunFaceChunkGate(sunFaceAdmittedChunkCount);
+                }
+            }
+            chunkVisBuf_->subData(
+                0,
+                chunkMaskScratch_.size() * sizeof(std::uint32_t),
+                chunkMaskScratch_.data()
             );
-            chunkVisBuf_->subData(0, uploadMask.size() * sizeof(std::uint32_t), uploadMask.data());
             if (voxelFaceBaker_ != nullptr) {
-                std::uint32_t sunFaceAdmittedChunkCount = 0;
-                const auto &sunFaceMask = buildChunkVisibilityMask(
-                    voxelPool,
-                    sunFaceChunkVp,
-                    chunkCardinal,
-                    rotating,
-                    frameData_.visualYaw_,
-                    spatial ? &view : nullptr,
-                    sunFaceAdmittedChunkCount
-                );
                 sunFaceAdmittedCount = uploadSunFaceChunkMask(
-                    sunFaceMask.data(),
-                    sunFaceMask.size(),
+                    sunFaceChunkMaskScratch_.data(),
+                    sunFaceChunkMaskScratch_.size(),
                     sunFaceAdmittedChunkCount,
                     effectiveVoxelCount
                 );
@@ -2330,8 +2346,8 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 // the distance state GL's texture holds, so visible-domain texels
                 // resolve to the identical values stage 2 is about to re-store
                 // (its winner test IS scratch equality), untouched texels resolve
-                // sentinel onto sentinel (clearTexImage mirrors the clear into the
-                // scratch), and only the texels GL has and Metal lacks change.
+                // sentinel onto sentinel (Texture2D::clear resets the scratch
+                // too), and only the texels GL has and Metal lacks change.
                 // Stage 2 is order-independent of this blit — it re-tests depth
                 // from the scratch, never from the texture.
                 if (shadowFeederRing && !occlusionCullActive) {

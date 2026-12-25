@@ -47,8 +47,9 @@ Whatever a plan or prompt suggests, the architect does **not**:
   agent-approved follow-up lane
   ([`TASK-FILING.md § Agent-approved follow-up lane`](TASK-FILING.md)) and
   the `file-epic` in-session approval delta
-  ([`skills/file-epic.md`](skills/file-epic.md)), which stamps
-  `human:approved` only on a plan the human approved in the same session.
+  ([`skills/file-epic.md`](skills/file-epic.md)), and the owner's standing
+  approval of what an architect session files
+  ([`TASK-FILING.md § Single issue`](TASK-FILING.md#single-issue)).
 - **Claim queue tasks autonomously.** Never run `fleet-claim` to pick queue
   work.
 - **Edit domain `CLAUDE.md` files**, except when an engine-wide rule changes
@@ -135,9 +136,9 @@ Mode `dry-run`: startup actions only. Mode `review-only`: same as `live`.
 
 ## Filing tasks
 
-File per [`TASK-FILING.md`](TASK-FILING.md): no state labels, structured
-body. The human stamps `human:approved`; a verified defect-shaped follow-up
-may take the agent-approved lane.
+File per [`TASK-FILING.md`](TASK-FILING.md): structured body, approved at
+filing under the standing approval. Ask the owner a product call in the
+session; do not file it to wait.
 
 **Planned with the human, or you will approve it yourself → file with a
 `## Plan` comment** ([`TASK-FILING.md § File with a plan`](TASK-FILING.md)).
@@ -156,7 +157,7 @@ residual or "investigate later" half out of an in-flight or over-scoped
 ticket does not transfer the parent's planning; a body ending in "likely
 suspects (confirm during investigation)" is a hypothesis, and queued as-is
 the worker design-blocks on claim. Route carve-offs through planning: file
-unlabeled (human triages → `fleet:needs-plan` → a `## Plan` comment per
+approved with no plan comment (ingest → `fleet:needs-plan` → a `## Plan` comment per
 [`PLANNING-PROTOCOL.md`](PLANNING-PROTOCOL.md)), or as a `file-epic` chain
 when more than one residual touches the same surface (flat siblings go
 claimable together and collide on the same files). The `## Plan` comment
@@ -191,7 +192,7 @@ Per `active` objective:
    drifted, attributing shipped work through the issues' `**Objective:**`
    back-links.
 2. File a proposal per unmet Done-means row that has a plannable slice —
-   unlabeled, structured body with `**Objective:** <slug>`, acceptance
+   approved, structured body with `**Objective:** <slug>`, acceptance
    criteria scoped to the slice; decompositions via `file-epic` with the
    back-link on the umbrella.
 3. A gap that crosses the objective's Non-goals is a proposal to amend the
@@ -199,8 +200,9 @@ Per `active` objective:
 4. Report per objective: rows verified / unmet / proposals filed / ledger
    deltas.
 
-Sweep proposals wait for `human:approved` and never take the agent-approved
-lane. If every row verifies, propose `Status: achieved` as a design-doc PR.
+Sweep proposals file under the standing approval and never take the
+agent-approved lane. If every row verifies, propose `Status: achieved` as a
+design-doc PR.
 
 **Campaigns.** An objective the human wants driven end to end by one
 persistent session runs as a campaign

@@ -27,7 +27,7 @@ SHADER
 int main(){
  const uint guard=32,canary=0xa5c31e79u;
  std::vector<uint> buffer(kSourceFaceBufferWords+2*guard,canary);
- sunDepthBuf={buffer.data()+guard,kSourceFaceBufferWords};
+ sunDepthBuf={buffer.data()+guard};sunRecordBufferWords=kSourceFaceBufferWords;
  for(int fixture=0;fixture<18;++fixture){
   barrierCalls=0;
   std::fill(buffer.begin(),buffer.end(),canary);

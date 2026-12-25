@@ -9,7 +9,10 @@ from compare_perf_runs import (
     FRAME_SPLIT_TERMS,
     GPU_STAGE_FORMAT_EXCLUSIVE,
     GPU_STAGE_FORMAT_WINDOW,
+    VOXEL_CHUNK_SLOTS,
     CellReport,
+    ChunkGate,
+    SunFaceChunkGate,
     changed_workload_cells,
     parse_report,
     render_markdown,
@@ -103,6 +106,17 @@ class GpuReportParserTest(unittest.TestCase):
         self.assertIn("incompatible count units", report)
         self.assertNotIn("-200.0pp", report)
 
+    def test_head_only_cells_include_frame_readings(self):
+        added = CellReport("target=IRLuaPerfGridEval,grid=16")
+        added.frame.avg = 12.5
+        added.frame.p99 = 14.75
+        report = render_markdown(
+            Path("before"), Path("after"), {}, {added.cell_id: added},
+            5, 5, False, False
+        )
+        self.assertIn("only in head:", report)
+        self.assertIn("frame avg 12.500 ms, p99 14.750 ms", report)
+
     def test_axis_work_is_separate_from_unique_survivors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profile.txt"
@@ -178,6 +192,9 @@ WITNESSED_REPORT = (
     "Voxel record upload bytes: first=12000000 laterMean=0.0 laterMax=0 frames=8\n"
     "Voxel mask upload bytes: first=125000 laterMean=4.5 laterMax=36 frames=8\n"
     "Per-axis store: maxDropped=11\n"
+    "Chunk gate: admitted=800 tested=1600 total=2000 max_frame_admitted=120 "
+    "max_frame_total=250 frames=8\n"
+    "Chunk gate sun faces: admitted=960 frames=6\n"
     "\n"
     "--- Static residents ---\n"
     "Population: static=990000 settling=0 settled=990000\n"
@@ -185,6 +202,7 @@ WITNESSED_REPORT = (
     "refused=6\n"
     "Transition cost: promotion_ms_max=2.250 drain_ms_max=3.500\n"
     "Position upload: bytes=1280000 max_frame_bytes=160000 frames=8 of 8\n"
+    "Position copies: total=80 max_frame=10\n"
     "Cull bounds: slots_rebuilt=4096 max_frame_slots=512 frames=7 of 8\n"
     "Cull bounds camera/full rebuild: slots=3072 frames=2 of 8\n"
     "Cull writes: notifications=12 frames=6 of 8\n"
@@ -198,6 +216,13 @@ WITNESSED_REPORT = (
     "1 1 0\n"
     "\n"
     "=== END REPORT ===\n"
+)
+
+CULL_SECTION = (
+    "--- Voxel cull stats ---\n"
+    "Visible              5000.0           5000          8\n"
+    "Feeder                120.0            120          8\n"
+    "\n"
 )
 
 
@@ -242,6 +267,38 @@ class RunWitnessParserTest(unittest.TestCase):
         # The series must not leak into the stage table above it.
         self.assertEqual([stage.name for stage in report.gpu_stages], ["voxelStage1"])
 
+    def test_chunk_gate_lines_are_read(self):
+        witness = self.parse(WITNESSED_REPORT).witness
+        self.assertEqual(witness.chunk_gate, ChunkGate(
+            admitted=800, tested=1600, total=2000, max_frame_admitted=120,
+            max_frame_total=250, frames=8))
+        self.assertEqual(witness.sun_face_chunk_gate, SunFaceChunkGate(admitted=960, frames=6))
+
+    def test_a_report_without_the_chunk_gate_lines_reads_absent_never_zero(self):
+        lines = [line for line in WITNESSED_REPORT.splitlines(keepends=True)
+                 if not line.startswith("Chunk gate")]
+        report = self.parse(CULL_SECTION + "".join(lines))
+        self.assertIsNone(report.witness.chunk_gate)
+        self.assertIsNone(report.witness.sun_face_chunk_gate)
+        self.assertIsNone(report.slots_per_survivor())
+        # The lines around the removed ones still parse.
+        self.assertEqual(report.witness.store_max_dropped, 11)
+        self.assertEqual(report.static_residents.settled, 990000)
+
+    def test_slots_per_survivor_needs_the_cull_stats(self):
+        # 800 chunks over 8 frames admit 25,600 slots a frame; 5,120 survive.
+        self.assertEqual(self.parse(CULL_SECTION + WITNESSED_REPORT).slots_per_survivor(), 5.0)
+        self.assertIsNone(self.parse(WITNESSED_REPORT).slots_per_survivor())
+        idle = WITNESSED_REPORT.replace("total=250 frames=8", "total=250 frames=0")
+        self.assertIsNone(self.parse(CULL_SECTION + idle).slots_per_survivor())
+
+    def test_the_chunk_size_is_the_engines(self):
+        header = (
+            Path(__file__).resolve().parents[2]
+            / "engine/render/include/irreden/render/ir_render_types.hpp"
+        ).read_text()
+        self.assertRegex(header, rf"\bkVoxelChunkSize = {VOXEL_CHUNK_SLOTS};")
+
     def test_static_resident_witnesses_are_read(self):
         residents = self.parse(WITNESSED_REPORT).static_residents
         self.assertEqual(
@@ -258,6 +315,7 @@ class RunWitnessParserTest(unittest.TestCase):
              residents.position_upload_frames),
             (1280000, 160000, 8),
         )
+        self.assertEqual((residents.position_copies, residents.position_max_frame_copies), (80, 10))
         self.assertEqual(
             (residents.cull_slots, residents.cull_max_frame_slots,
              residents.cull_rebuild_frames, residents.pool_frames),
@@ -277,8 +335,15 @@ class RunWitnessParserTest(unittest.TestCase):
         residents = self.parse(text).static_residents
         self.assertIsNone(residents.settling)
         self.assertIsNone(residents.position_bytes)
+        self.assertIsNone(residents.position_copies)
         self.assertIsNone(residents.cull_max_frame_slots)
         self.assertIsNone(residents.cull_write_notifications)
+
+    def test_a_report_without_position_copies_reads_absent_never_zero(self):
+        text = WITNESSED_REPORT.replace("Position copies: total=80 max_frame=10\n", "")
+        residents = self.parse(text).static_residents
+        self.assertIsNone(residents.position_copies)
+        self.assertIsNone(residents.position_max_frame_copies)
 
     def test_the_walked_column_is_read_and_optional(self):
         rows = (
@@ -357,12 +422,16 @@ class RunWitnessParserTest(unittest.TestCase):
             '"Camera pivot: explicit focus on %u of %u frames\\n"',
             '"Per-axis overflow: maxEntries=%u maxDropped=%u cap=%u samples=%u\\n"',
             '"Voxel %s upload bytes: first=%llu laterMean=%.1f laterMax=%llu frames=%u\\n"',
+            '"Chunk gate: admitted=%llu tested=%llu total=%llu max_frame_admitted=%llu "',
+            '"max_frame_total=%llu frames=%u\\n"',
+            '"Chunk gate sun faces: admitted=%llu frames=%u\\n"',
             '"--- Static residents ---\\n"',
             '"Population: static=%llu settling=%llu settled=%llu\\n"',
             '"Transitions: promoted=%llu thawed=%llu resettled=%llu restarted=%llu held=%llu "',
             '"held_by_global=%llu refused=%llu\\n"',
             '"Transition cost: promotion_ms_max=%.3f drain_ms_max=%.3f\\n"',
             '"Position upload: bytes=%llu max_frame_bytes=%llu frames=%u of %u\\n"',
+            '"Position copies: total=%llu max_frame=%llu\\n"',
             '"Cull bounds: slots_rebuilt=%llu max_frame_slots=%llu frames=%u of %u\\n"',
             '"Cull bounds camera/full rebuild: slots=%llu frames=%u of %u\\n"',
             '"Cull writes: notifications=%llu frames=%u of %u\\n"',

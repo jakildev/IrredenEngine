@@ -1,5 +1,4 @@
 include(GoogleTest)
-irreden_use_strict_umbrellas()
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/ir_dependency_pins.cmake")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
@@ -28,6 +27,7 @@ add_executable(IrredenEngineTest
   audio/midi_hand_off_test.cpp
   audio/midi_message_ring_test.cpp
   audio/midi_multiport_test.cpp
+  audio/midi_sequence_out_test.cpp
   audio/music_theory_test.cpp
   catalog/catalog_assets_test.cpp
   catalog/catalog_inventory_test.cpp
@@ -69,6 +69,7 @@ add_executable(IrredenEngineTest
   ecs/modifier_runtime_test.cpp
   ecs/modifier_types_test.cpp
   ecs/modifier_vec3_runtime_test.cpp
+  ecs/nav_flow_field_test.cpp
   ecs/pick_priority_test.cpp
   ecs/propagate_transform_test.cpp
   ecs/rebuild_detached_voxels_guard_test.cpp
@@ -118,6 +119,7 @@ add_executable(IrredenEngineTest
   render/camera_zoom_policy_test.cpp
   render/subdivision_mode_test.cpp
   render/canvas_part_test.cpp
+  render/canvas_reset_test.cpp
   render/canvas_residency_test.cpp
   render/canvas_rotation_test.cpp
   render/cull_viewport_singleton_test.cpp
@@ -152,7 +154,6 @@ add_executable(IrredenEngineTest
   render/per_axis_cast_subcell_test.cpp
   render/per_axis_store_frame_test.cpp
   render/per_axis_surface_lighting_test.cpp
-  render/render_umbrella_forward_test.cpp
   render/render_umbrella_strict_test.cpp
   render/frame_data_sun_layout_test.cpp
   render/gl_api_loader_test.cpp
@@ -192,7 +193,7 @@ add_executable(IrredenEngineTest
   render/named_resource_probe_test.cpp
   render/help_overlay_layout_test.cpp
   render/rendering_resource_manager_test.cpp
-  render/opengl_shader_include_test.cpp
+  render/shader_include_test.cpp
   render/per_canvas_light_scope_test.cpp
   render/perf_hud_test.cpp
   render/perf_stats_overlay_reset_test.cpp
@@ -211,6 +212,7 @@ add_executable(IrredenEngineTest
   render/sun_shadow_feeder_ring_test.cpp
   render/sun_shadow_probe_test.cpp
   render/sun_record_pool_layout_test.cpp
+  render/sun_record_pool_publication_test.cpp
   render/viewport_test.cpp
   render/lod_zoom_profile_test.cpp
   render/canvas_draw_image_test.cpp
@@ -272,10 +274,12 @@ add_executable(IrredenEngineTest
   script/lua_collision_response_test.cpp
   script/lua_catalog_test.cpp
   script/lua_command_test.cpp
+  script/lua_creation_host_test.cpp
   script/lua_cursor_position_test.cpp
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
   script/lua_intrinsic_parity_test.cpp
+  script/lua_nav_bindings_test.cpp
   script/lua_hitbox_2d_test.cpp
   script/lua_component_codegen_test.cpp
   # A second includer proves generated-header definitions are safe across
@@ -365,6 +369,7 @@ add_executable(IrredenEngineTest
   update/collision_contact_trace_test.cpp
   update/collision_playground_test.cpp
   update/collision_scale_scene_test.cpp
+  update/collision_body_response_test.cpp
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
   update/gravity_test.cpp
@@ -388,6 +393,7 @@ add_executable(IrredenEngineTest
   world/chunk_membership_migration_test.cpp
   world/chunk_persistence_test.cpp
   world/hand_off_test.cpp
+  world/live_resize_frame_hook_test.cpp
   world/tool_spawn_test.cpp
   world/field_chunk_persistence_test.cpp
   world/fog_explored_decay_test.cpp
@@ -429,6 +435,7 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 target_link_libraries(IrredenEngineTest PUBLIC
     IrredenEngine
+    IrredenEngineLuaHost
     ir_lua_system_dsl
     gtest_main
 )
@@ -489,6 +496,15 @@ target_compile_definitions(IrredenEngineTest PRIVATE
 )
 add_dependencies(IrredenEngineTest ir_lua_codegen)
 
+# LuaCreationHostGpuTest creates the engine's lit stages, which load
+# `shaders/...` relative to the working directory, so it runs from the hosted
+# fixture's staged layout.
+add_subdirectory(script/lua_creation_host_fixture)
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_HOST_FIXTURE_DIR="$<TARGET_FILE_DIR:IRLuaCreationHostFixture>"
+)
+add_dependencies(IrredenEngineTest IRLuaCreationHostFixtureAssets)
+
 # Build lua_system_codegen_fixtures.hpp from the sibling .lua fixture.
 # The codegen tool processes IRSystem.registerSystem({...}) calls, slices
 # the tick function source, parses the DSL subset, and emits typed C++
@@ -500,6 +516,11 @@ irreden_lua_codegen(IrredenEngineTest
     SOURCES script/lua_system_codegen_fixtures.lua
     OUTPUT_HPP ${CMAKE_CURRENT_BINARY_DIR}/codegen/lua_system_codegen_fixtures.hpp
     DEFAULT_MODE CODEGEN
+)
+
+# The test also loads this fixture at runtime under EVAL, to compare modes.
+target_compile_definitions(IrredenEngineTest PRIVATE
+    IR_LUA_SYSTEM_CODEGEN_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_system_codegen_fixtures.lua"
 )
 
 # LodTierLua's CODEGEN fixture: a system reading the active LOD tier through

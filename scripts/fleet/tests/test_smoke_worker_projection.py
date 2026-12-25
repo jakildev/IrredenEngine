@@ -226,9 +226,9 @@ class GatesApplyToWindows(unittest.TestCase):
 
 
 class NeedsHumanParkSkipsSmokeLane(unittest.TestCase):
-    """#3443: the dispatch circuit breaker's fleet:needs-human park was not
-    honored by the smoke lane — the parked PR stayed dispatchable and the
-    breaker re-fired every ~2 min on the same head.
+    """The smoke lane honors the dispatch circuit breaker's fleet:needs-human
+    park: a parked PR left dispatchable re-fires the breaker every ~2 min on
+    the same head.
 
     Admission for BOTH project_smoke_worker (the wake trigger) and
     slice_smoke_worker (the payload every downstream consumer reads) flows
@@ -247,9 +247,9 @@ class NeedsHumanParkSkipsSmokeLane(unittest.TestCase):
 
 
 class SliceRecordsCarryUpdatedAtAndRepo(unittest.TestCase):
-    """#3443: slice_smoke_worker hand-rolled a 4-key record with no
-    `updatedAt`/`repo`, which made fleet_task_class._declined's staleness
-    compare unconditionally fail open (a record with no `updatedAt` "cannot
+    """slice_smoke_worker records carry `updatedAt` and `repo`: without them
+    fleet_task_class._declined's staleness
+    compare unconditionally fails open (a record with no `updatedAt` "cannot
     be compared and is offered"). Both fields are now folded into the
     trimmed record — the slice stays small (TwoRepos pins the key set) and
     the decline memory has its key.
@@ -267,7 +267,7 @@ class SliceRecordsCarryUpdatedAtAndRepo(unittest.TestCase):
 
 
 class DeclineMemoryIsHonored(unittest.TestCase):
-    """#3443 criterion (c): fleet_task_class.pick_role("smoke-worker", …)
+    """fleet_task_class.pick_role("smoke-worker", …)
     must suppress a PR whose decline record is fresh and whose slice
     updatedAt is not newer than the stored stamp — the mechanism
     fleet_task_class._declined already implements, but which the missing

@@ -12,12 +12,10 @@
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
-
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 
 namespace {
 
@@ -28,12 +26,17 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
 void initSystems() {
     IRSystem::registerPipeline(
         IRTime::Events::UPDATE,
-        {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-         IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>()}
+        IRPrefab::Pipeline::voxelUpdate(
+            {.omit_ = {
+                 IRSystem::LOD_UPDATE,
+                 IRSystem::REBUILD_GRID_VOXELS,
+                 IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+             }}
+        )
     );
 
     auto renderPipeline = IRPrefab::Camera::standardControlSystems();
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }

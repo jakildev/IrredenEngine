@@ -650,7 +650,7 @@ void main() {
     // in subdivision units on both branches, so the encode scale is unchanged.
     const int depthBase = isDetachedCanvas > 0.5
         ? isoDepthAlongAxis(microPositionFixed, voxelDepthAxis.xyz)
-        : (microPositionFixed.x + microPositionFixed.y + microPositionFixed.z);
+        : pos3DtoDistance(microPositionFixed);
     const int voxelDistance = encodeDepthWithFace(depthBase, slot, riserFlip);
     const ivec2 base = frameOffsetFixed + pos3DtoPos2DIso(microPositionFixed);
     emitDeformedFace(
@@ -670,7 +670,7 @@ void main() {
             faceMicroPositionFixed6(viewFaceId ^ 1, viewCellFixed, u, v, subdivisions);
         const int depthOpposite = isDetachedCanvas > 0.5
             ? isoDepthAlongAxis(microOpposite, voxelDepthAxis.xyz)
-            : (microOpposite.x + microOpposite.y + microOpposite.z);
+            : pos3DtoDistance(microOpposite);
         // The opposite plane is by construction the non-triplet polarity of
         // this slot (riserFlip is always 0 when both polarities are exposed).
         const int distanceOpposite = encodeDepthWithFace(depthOpposite, slot, riserFlip ^ 1);

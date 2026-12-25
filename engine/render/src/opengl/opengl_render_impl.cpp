@@ -302,40 +302,6 @@ class OpenGLRenderDevice final : public RenderDevice {
         ENG_API->glDrawArraysInstanced(toGLDrawMode(drawMode), first, count, instanceCount);
     }
 
-    void copyImageSubData(
-        std::uint32_t srcHandle,
-        int srcLevel,
-        int srcX,
-        int srcY,
-        int srcZ,
-        std::uint32_t dstHandle,
-        int dstLevel,
-        int dstX,
-        int dstY,
-        int dstZ,
-        int width,
-        int height,
-        int depth
-    ) override {
-        ENG_API->glCopyImageSubData(
-            srcHandle,
-            GL_TEXTURE_2D,
-            srcLevel,
-            srcX,
-            srcY,
-            srcZ,
-            dstHandle,
-            GL_TEXTURE_2D_ARRAY,
-            dstLevel,
-            dstX,
-            dstY,
-            dstZ,
-            width,
-            height,
-            depth
-        );
-    }
-
     void copyTexture2D(const Texture2D &source, Texture2D &destination) override {
         IR_ASSERT(
             source.getSize() == destination.getSize() &&
@@ -360,10 +326,6 @@ class OpenGLRenderDevice final : public RenderDevice {
             static_cast<GLsizei>(size.y),
             1
         );
-    }
-
-    void setPolygonMode(PolygonMode polygonMode) override {
-        ENG_API->glPolygonMode(GL_FRONT_AND_BACK, toGLPolygonMode(polygonMode));
     }
 
     void bindDefaultFramebuffer() override {
@@ -419,13 +381,6 @@ class OpenGLRenderDevice final : public RenderDevice {
 
     void setDepthWrite(bool enabled) override {
         ENG_API->glDepthMask(enabled ? GL_TRUE : GL_FALSE);
-    }
-
-    void clearTexImage(const Texture2D *texture, int level, const void *data) override {
-        if (texture == nullptr) {
-            return;
-        }
-        ENG_API->glClearTexImage(texture->getHandle(), level, GL_RED_INTEGER, GL_INT, data);
     }
 
     using RenderDevice::fillBuffer;

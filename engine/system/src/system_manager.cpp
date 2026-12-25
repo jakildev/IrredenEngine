@@ -64,20 +64,32 @@ struct ExecutingEventScope {
 struct DispatchContextScope {
     SystemId &system_;
     CadenceClassId &class_;
+    CadenceClassId &lastClass_;
     const SystemId outerSystem_;
     const CadenceClassId outerClass_;
+    const CadenceClassId outerLastClass_;
 
-    DispatchContextScope(SystemId &system, CadenceClassId &cls, SystemId dispatching)
+    DispatchContextScope(
+        SystemId &system,
+        CadenceClassId &cls,
+        CadenceClassId &lastClass,
+        SystemId dispatching,
+        CadenceClassId lastDispatched
+    )
         : system_(system)
         , class_(cls)
+        , lastClass_(lastClass)
         , outerSystem_(system)
-        , outerClass_(cls) {
+        , outerClass_(cls)
+        , outerLastClass_(lastClass) {
         system_ = dispatching;
         class_ = kDefaultCadenceClass;
+        lastClass_ = lastDispatched;
     }
     ~DispatchContextScope() {
         system_ = outerSystem_;
         class_ = outerClass_;
+        lastClass_ = outerLastClass_;
     }
     DispatchContextScope(const DispatchContextScope &) = delete;
     DispatchContextScope &operator=(const DispatchContextScope &) = delete;
@@ -163,7 +175,8 @@ SystemId SystemManager::createSystemDynamic(
     Concurrency concurrency,
     std::uint32_t cadence,
     std::uint32_t offset,
-    Archetype readOnly
+    Archetype readOnly,
+    std::function<void()> beginTick
 ) {
     // A runtime-typed system cannot say which columns its body writes, so
     // every included component counts as written unless listed read-only.
@@ -188,7 +201,7 @@ SystemId SystemManager::createSystemDynamic(
     );
     SystemRecord newRecord;
     newRecord.name_ = std::move(name);
-    newRecord.beginTick_ = []() {};
+    newRecord.beginTick_ = beginTick ? std::move(beginTick) : std::function<void()>{[]() {}};
     newRecord.endTick_ = []() {};
     newRecord.tick_ = std::move(body);
     newRecord.includeArchetype_ = std::move(includeArchetype);
@@ -1005,13 +1018,31 @@ void SystemManager::executeClassedSystem(SystemId system, SystemRecord &executed
         classNodes[cursor[nodeClasses[i]]++] = nodes[i];
     }
 
-    const DispatchContextScope dispatchScope{m_dispatchingSystem, m_dispatchingClass, system};
+    const auto rowNodes = [&classBegin](CadenceClassId cls) {
+        return classBegin[cls + 1] - classBegin[cls];
+    };
+    std::array<bool, kCadenceClassCount> dispatched{};
+    CadenceClassId lastClass = kDefaultCadenceClass;
     for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
-        const std::size_t count = classBegin[cls + 1] - classBegin[cls];
-        if ((enabledMask & (1u << cls)) == 0 || !cadenceClassDue(event, cls) ||
-            (cls != kDefaultCadenceClass && count == 0)) {
+        dispatched[cls] = (enabledMask & (1u << cls)) != 0 && cadenceClassDue(event, cls) &&
+                          (cls == kDefaultCadenceClass || rowNodes(cls) > 0);
+        if (dispatched[cls]) {
+            lastClass = cls;
+        }
+    }
+
+    const DispatchContextScope dispatchScope{
+        m_dispatchingSystem,
+        m_dispatchingClass,
+        m_lastDispatchClass,
+        system,
+        lastClass
+    };
+    for (CadenceClassId cls = 0; cls < kCadenceClassCount; ++cls) {
+        if (!dispatched[cls]) {
             continue;
         }
+        const std::size_t count = rowNodes(cls);
         TimingClock::time_point t0;
         if (m_timingEnabled) {
             t0 = TimingClock::now();

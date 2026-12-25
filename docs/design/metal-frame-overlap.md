@@ -13,6 +13,22 @@ Before any subsequent commit, the device waits for that submitted buffer.
 The admission bound is one executing submission, independent of drawables.
 `finish()` joins it, commits the current recording buffer, and waits for both.
 
+The runtime retains its recording command buffer independently of the
+autorelease pool that created it. Replacing that buffer retains the new one
+before releasing the old one, and shutdown releases the final recording
+buffer. This matters during native macOS resize tracking: AppKit can drain an
+autorelease pool between frames drawn from inside `glfwPollEvents`.
+
+Live-resize frames enter through `prepareCpuFrame` just like ordinary loop
+frames, so time blocked in the native event poll is outside their CPU sample.
+For only that frame, the Metal layer enables `presentsWithTransaction`; after
+the command buffer is committed and scheduled, the drawable is presented in
+the active Core Animation resize transaction. Ordinary frames continue to
+encode `presentDrawable` on the command buffer. The world clears the mode
+after every nested present and restarts frame preparation once event polling
+returns. A drag deliberately does not call `resumeAfterSuspend`: RENDER keeps
+moving during the drag, while the existing update-lag clamp bounds catch-up.
+
 Completion polling, serial advancement, GPU frame timing and
 `FrameCompletionQueue::finished` run on the main thread. Completion callbacks
 were ruled out: they would require a synchronized handoff to the main thread,
@@ -235,8 +251,12 @@ A submit exchanges them only after the preceding submission completes.
 Completion recycles only the submitted set, preserving slices already written
 for the frame the CPU is recording. Buffer writes consult both encoded sets.
 Each buffer upload polls completion before deciding which rule applies.
-Whole writes replace backings; aligned partial writes use staged GPU copies;
-unaligned writes deliberately drain before writing.
+Whole writes replace backings; aligned partial writes use bounded blits or one
+scatter dispatch from packed payload and destination-index staging slices;
+unaligned writes deliberately drain before writing. The scatter encoder binds
+its resources directly and leaves the engine's sticky bind tables and active
+pipeline untouched. Every staged path marks the destination backing encoded,
+so a later CPU write cannot pass queued GPU work.
 
 Texture clears and 2D/3D uploads use ordered blits while a command buffer is
 open. A buffer remains open between overlapped frames, including a frame with

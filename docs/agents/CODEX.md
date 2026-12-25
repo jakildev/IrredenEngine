@@ -276,9 +276,11 @@ Every host must enable cross-provider review; a Claude-only host declares
 PR last amended by Codex goes to Claude and vice versa.
 
 The target-less `epic-steward`, `design-answerer`, and `feedback-review` stay on Claude while the
-Claude usage gate is open and fall back to Codex when it closes.
-`FLEET_WORKER_RUNTIME=claude` pins them to Claude and makes them wait at a
-closed gate; `codex` moves them to Codex even while Claude is available.
+Claude usage gate is open and fall back to Codex when it closes. `platform-catchup` is also
+target-less, but remains on Claude and waits while its gate is closed: its marker and run logs live
+outside Codex's writable roots, and its display launch form is not a Codex-qualified bare command.
+For the other target-less roles, `FLEET_WORKER_RUNTIME=claude` pins them to Claude and makes them
+wait at a closed gate; `codex` moves them to Codex even while Claude is available.
 Target-bound work follows the same gate: while the Claude gate binding the
 lane's launch model is closed, any target routed to Claude (task, stack, plan,
 feedback, conflict, merge, unstamped review) goes to Codex unless its Claude
@@ -292,7 +294,7 @@ Codex keeps Codex through its claim, reservation or sidecar. The fall-over
 writes no label: a Codex session amending a PR it took over stamps
 `fleet:author-codex` as on any Codex amend, so the next review goes to Claude.
 The steward, answerer and merger stamp no author provenance: a rebase is not
-authorship; neither batch role opens a PR.
+authorship; none of the batch roles opens a PR.
 
 Claims stay the cross-host authority; provider choice precedes claim and
 launch. Reservations resume the original Codex target, model, effort, and

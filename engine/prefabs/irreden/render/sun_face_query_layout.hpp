@@ -16,7 +16,8 @@ namespace IRPrefab::SunShadow {
 // offsets from that capacity. The kSourceFace*Offset constants describe the
 // default allocation and stay valid for a buffer created at
 // kSourceFaceCapacity records. Metal reads the live capacity from the header
-// word at kSourceFaceCapacityOffset; GLSL derives it from the bound length.
+// word at kSourceFaceCapacityOffset; GLSL derives it from the buffer word
+// count the bake system publishes in FrameDataSun::sunRecordBufferWords_.
 constexpr std::uint32_t kSourceFaceMapDimension = kSunShadowMapDim;
 constexpr std::uint32_t kSourceFaceCascadeCount = kSunShadowCascadeCount;
 constexpr std::uint32_t kSourceFaceTileEdge = 8u;
@@ -153,8 +154,9 @@ struct SourceFaceLayout {
     constexpr std::uint32_t bufferWords() const {
         return hierarchyOrderEntriesOffset() + capacity_;
     }
-    // The shader twins recover the capacity from the bound length (GLSL) or the
-    // header word (Metal); the length form must invert bufferWords exactly.
+    // The shader twins recover the capacity from the published word count
+    // (GLSL) or the header word (Metal); the word-count form must invert
+    // bufferWords exactly.
     static constexpr std::uint32_t capacityForBufferWords(std::uint32_t words) {
         return (words - kSourceFaceRecordOffset - kSourceFaceTailFixedWords) /
                kSourceFaceWordsPerRecord;
@@ -318,7 +320,7 @@ static_assert(
         SourceFaceLayout::capacityForBufferWords(
             SourceFaceLayout{kSourceFaceCapacityCeiling}.bufferWords()
         ) == kSourceFaceCapacityCeiling,
-    "The bound length must identify the record capacity"
+    "The buffer word count must identify the record capacity"
 );
 static_assert(
     grownSourceFaceCapacity(

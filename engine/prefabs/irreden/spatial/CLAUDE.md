@@ -46,8 +46,10 @@ of the batched-foreign-entity rule in
 | `components/component_spatial_index.hpp` | `C_SpatialIndex` (singleton owning the grid) + `C_SpatialQueryable` (opt-in tag). |
 | `systems/system_build_spatial_index.hpp` | `BUILD_SPATIAL_INDEX` — rebuilds the singleton each frame. |
 | `spatial_query.hpp` | `IRPrefab::Spatial::queryRadius` / `queryAabb` free functions over the singleton (C++ surface). |
+| `lua_query_scratch.hpp` | Per-thread bounded hit storage shared by Lua EVAL calls and generated systems. |
 
-The Lua surface (`IRSpatial.queryRadius`) lives with the other Lua bindings
+The Lua surface (`IRSpatial.queryRadius`, allocation-free `gather` / `hit*`,
+and `setQueryable`) lives with the other Lua bindings
 in `engine/script/include/irreden/script/lua_spatial_bindings.hpp`, wired
 into `bindLuaDrivenEcs()`.
 
@@ -116,6 +118,11 @@ The invariant, in one sentence:
 | `field_clearance.hpp` | capped integer **squared** EDT (Felzenszwalb–Huttenlocher), incremental over the dirty set |
 | `field_regions.hpp` | per-chunk connected components + seam-stitching union-find |
 | `field_placement.hpp` | `PlacementField`, seeded Poisson-disk draw, `queryPlacements` + `PlacementQueryStats` |
+
+The navigation sibling in `nav_flow_field.hpp` owns a bounded 8-connected
+integration solve over the same storage. Its cost, goal, and integrated fields
+live in the world-scoped `C_NavFields` singleton; sampling takes that component
+by reference so a parallel caller can cache the singleton once per frame.
 
 Which of those exist yet is tracked in **one** place — the doc's "Migration
 status" table. Don't mirror per-file status here; two owners of the same

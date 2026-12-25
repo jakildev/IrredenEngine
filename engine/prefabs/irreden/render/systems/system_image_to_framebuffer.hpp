@@ -119,7 +119,6 @@ template <> struct System<IMAGE_TO_FRAMEBUFFER> {
             IRRender::BufferTarget::UNIFORM,
             IRRender::kBufferIndex_ImageToFramebufferFrameData
         );
-        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->setDepthTest(true);
         IRRender::device()->setDepthWrite(true);
     }

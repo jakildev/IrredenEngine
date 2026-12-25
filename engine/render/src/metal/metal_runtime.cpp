@@ -6,6 +6,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -68,9 +69,9 @@ struct MetalRuntimeState {
     // map key is cleared at its own site, releaseImageAtomicScratchBuffer,
     // because the entry owns the mapped MTL::Buffer and has to release it
     // rather than just drop the reference. ~MetalTexture2DImpl calls it; only
-    // 2D textures ever reach the map (ensureImageAtomicScratchBuffer's sole
-    // caller is the 2D bindAsImage path), so the 3D destructor is complete
-    // without it.
+    // 2D textures ever reach the map (MetalTexture2DImpl's clear and bindImage
+    // are the callers of ensureImageAtomicScratchBuffer), so the 3D destructor
+    // is complete without it.
     std::unordered_map<MTL::Texture *, MTL::Buffer *> imageAtomicScratchBuffers_;
     MTL::Buffer *currentImageAtomicScratch_ = nullptr;
 
@@ -83,6 +84,7 @@ struct MetalRuntimeState {
     SubmissionResources submitted_;
     std::size_t stagingBufferAllocationCount_ = 0;
     BufferWriteStats bufferWriteStats_;
+    std::array<MTL::ComputePipelineState *, 3> sparsePatchPipelines_{};
     DeviceErrorStats deviceErrorStats_;
     std::string firstCommandBufferErrorText_;
     bool hasFirstCommandBufferError_ = false;
@@ -98,6 +100,87 @@ struct MetalRuntimeState {
 MetalRuntimeState &g_runtime() {
     static auto *state = new MetalRuntimeState{};
     return *state;
+}
+
+constexpr std::string_view kSparsePatchSource = R"metal(
+#include <metal_stdlib>
+using namespace metal;
+
+kernel void sparsePatch4(
+    device uint *destination [[buffer(0)]],
+    device const uint *source [[buffer(1)]],
+    device const uint *indices [[buffer(2)]],
+    uint id [[thread_position_in_grid]]) {
+    destination[indices[id]] = source[id];
+}
+
+kernel void sparsePatch8(
+    device uint2 *destination [[buffer(0)]],
+    device const uint2 *source [[buffer(1)]],
+    device const uint *indices [[buffer(2)]],
+    uint id [[thread_position_in_grid]]) {
+    destination[indices[id]] = source[id];
+}
+
+kernel void sparsePatch16(
+    device uint4 *destination [[buffer(0)]],
+    device const uint4 *source [[buffer(1)]],
+    device const uint *indices [[buffer(2)]],
+    uint id [[thread_position_in_grid]]) {
+    destination[indices[id]] = source[id];
+}
+)metal";
+
+std::size_t sparsePatchPipelineIndex(std::size_t elementBytes) {
+    IR_ASSERT(
+        elementBytes == 4 || elementBytes == 8 || elementBytes == 16,
+        "Metal sparse patch element size must be 4, 8, or 16 bytes"
+    );
+    return elementBytes == 4 ? 0 : elementBytes == 8 ? 1 : 2;
+}
+
+void createSparsePatchPipelines() {
+    auto &runtime = g_runtime();
+    NS::Error *error = nullptr;
+    NS::String *source = NS::String::string(kSparsePatchSource.data(), NS::UTF8StringEncoding);
+    MTL::Library *library = runtime.device_->newLibrary(source, nullptr, &error);
+    if (library == nullptr) {
+        const char *description = error != nullptr && error->localizedDescription() != nullptr
+                                      ? error->localizedDescription()->utf8String()
+                                      : "<unknown Metal compiler error>";
+        throw std::runtime_error(
+            "Metal sparse patch library creation failed: " + std::string(description)
+        );
+    }
+
+    constexpr std::array<const char *, 3> kNames{"sparsePatch4", "sparsePatch8", "sparsePatch16"};
+    for (std::size_t i = 0; i < kNames.size(); ++i) {
+        MTL::Function *function =
+            library->newFunction(NS::String::string(kNames[i], NS::UTF8StringEncoding));
+        error = nullptr;
+        runtime.sparsePatchPipelines_[i] =
+            function == nullptr ? nullptr : runtime.device_->newComputePipelineState(function, &error);
+        if (function != nullptr) {
+            function->release();
+        }
+        if (runtime.sparsePatchPipelines_[i] == nullptr) {
+            const char *description = error != nullptr && error->localizedDescription() != nullptr
+                                          ? error->localizedDescription()->utf8String()
+                                          : "<unknown Metal pipeline error>";
+            for (MTL::ComputePipelineState *pipeline : runtime.sparsePatchPipelines_) {
+                if (pipeline != nullptr) {
+                    pipeline->release();
+                }
+            }
+            runtime.sparsePatchPipelines_ = {};
+            library->release();
+            throw std::runtime_error(
+                "Metal sparse patch pipeline creation failed for '" + std::string(kNames[i]) +
+                "': " + description
+            );
+        }
+    }
+    library->release();
 }
 
 std::array<MetalBufferBinding, kMaxMetalBufferBindings> &bufferBindingsForTarget(BufferTarget target) {
@@ -161,8 +244,20 @@ void setMetalBootstrapDevice(MTL::Device *device) {
     g_runtime().device_ = device;
 }
 
+MTL::ComputePipelineState *metalSparsePatchPipeline(std::size_t elementBytes) {
+    auto &runtime = g_runtime();
+    if (runtime.sparsePatchPipelines_[0] == nullptr) {
+        createSparsePatchPipelines();
+    }
+    return runtime.sparsePatchPipelines_[sparsePatchPipelineIndex(elementBytes)];
+}
+
 void shutdownMetalRuntime() {
     endMetalRenderPass();
+    if (g_runtime().commandBuffer_ != nullptr) {
+        g_runtime().commandBuffer_->release();
+        g_runtime().commandBuffer_ = nullptr;
+    }
     if (g_runtime().commandQueue_ != nullptr) {
         g_runtime().commandQueue_->release();
         g_runtime().commandQueue_ = nullptr;
@@ -179,6 +274,12 @@ void shutdownMetalRuntime() {
         g_runtime().depthTestWriteState_->release();
         g_runtime().depthTestWriteState_ = nullptr;
     }
+    for (MTL::ComputePipelineState *pipeline : g_runtime().sparsePatchPipelines_) {
+        if (pipeline != nullptr) {
+            pipeline->release();
+        }
+    }
+    g_runtime().sparsePatchPipelines_ = {};
     releaseDeferredMetalBuffers();
     for (auto &chunk : g_runtime().recording_.stagingChunks_) {
         chunk.buffer_->release();
@@ -344,8 +445,14 @@ bool consumeMetalRenderPipelineFailureForTesting() {
 }
 
 void setMetalCommandBuffer(MTL::CommandBuffer *commandBuffer) {
+    if (commandBuffer != nullptr) {
+        commandBuffer->retain();
+    }
     if (commandBuffer != g_runtime().commandBuffer_) {
         endMetalRenderPass();
+    }
+    if (g_runtime().commandBuffer_ != nullptr) {
+        g_runtime().commandBuffer_->release();
     }
     g_runtime().commandBuffer_ = commandBuffer;
 }

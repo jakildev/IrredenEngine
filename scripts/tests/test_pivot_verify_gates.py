@@ -1,9 +1,8 @@
-"""Tests for pivot-verify.py's per-pass gating — every pass can fail (#2851).
+"""Tests for pivot-verify.py's per-pass gating — every pass can fail.
 
-#2648 removed the `focus-ctr` SDF twin's only gate rather than bounding it to
-the destination-grid floor its evidence measures, leaving the twin the single
-pass in the harness that could not fail: a 200px silhouette drift on it exited
-0. These tests lock the replacement — a floor-aware bound in game px
+Without a gate of its own, the `focus-ctr` SDF twin would be the single pass
+in the harness that cannot fail: a 200px silhouette drift on it would exit 0.
+These tests lock its floor-aware bound in game px
 (`SDF_BOUND_GAME_PX`) — plus the loud-classification guard that closes the same
 hole for any future unclassified block.
 
@@ -221,7 +220,7 @@ class CensusEveryPassCanFail(unittest.TestCase):
 
 
 class LoudClassification(unittest.TestCase):
-    """A block no oracle covers must fail before any capture runs (#2851 §4)."""
+    """A block no oracle covers must fail before any capture runs."""
 
     def _expect_systemexit_before_capture(self, argv):
         h = _Harness()
@@ -323,7 +322,7 @@ class SdfFocusRow(unittest.TestCase):
 
 
 class PerBlockBoundSurvives(unittest.TestCase):
-    """#2758's zoom-scaled center-axis bound must not regress to the default."""
+    """The zoom-scaled center-axis bound must not regress to the default."""
 
     def test_t6_center_axis_keeps_its_zoom_scaled_bound(self):
         # 6.0 game px sits above the 1.5px default and below center-axis's own

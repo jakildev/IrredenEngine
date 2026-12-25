@@ -142,9 +142,9 @@ void *createMetalLayerForWindow(void *glfwWindow, void *mtlDevice) {
     return (__bridge void *)metalLayer;
 }
 
-void resizeMetalLayer(void *layerPtr, int widthPixels, int heightPixels) {
+void setMetalPresentsWithTransaction(void *layerPtr, bool enabled) {
     CAMetalLayer *layer = (__bridge CAMetalLayer *)layerPtr;
-    layer.drawableSize = CGSizeMake(widthPixels, heightPixels);
+    layer.presentsWithTransaction = enabled ? YES : NO;
 }
 
 } // namespace IRRender

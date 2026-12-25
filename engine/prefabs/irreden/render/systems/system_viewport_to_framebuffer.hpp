@@ -111,7 +111,6 @@ template <> struct System<VIEWPORT_TO_FRAMEBUFFER> {
             IRRender::getNamedResource<IRRender::Buffer>("TrixelToFramebufferFrameData");
         IRRender::getNamedResource<IRRender::VAO>("QuadVAO")->bind();
         IRRender::getNamedResource<IRRender::ShaderProgram>("CanvasToFramebufferProgram")->use();
-        IRRender::device()->setPolygonMode(IRRender::PolygonMode::FILL);
         IRRender::device()->setDepthTest(false);
         IRRender::device()->setDepthWrite(false);
         for (const Instance &instance : instances_) {

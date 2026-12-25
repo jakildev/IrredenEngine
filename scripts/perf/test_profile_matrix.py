@@ -143,6 +143,24 @@ class RoundOrderTest(unittest.TestCase):
         self.assertEqual([kwargs["env"] for _, kwargs in calls][:2], [None, environments["b"]])
         self.assertTrue(all(kwargs["check"] for _, kwargs in calls))
 
+    def test_each_case_can_supply_its_own_common_arguments(self):
+        calls = []
+        selected = {"frozen": ["--yaw", "0"], "moving": ["--yaw", "1"]}
+        common = {"frozen": ["--wave-freeze"], "moving": ["--wave-live"]}
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch(
+                "profile_matrix.subprocess.run",
+                side_effect=lambda *a, **k: calls.append((a, k)),
+            ),
+        ):
+            run_rounds(Path(temporary), selected, common, 1, lambda: None)
+        commands = [arguments[0] for arguments, _ in calls]
+        self.assertEqual(
+            [command[command.index("--") + 1:] for command in commands],
+            [["--wave-freeze", "--yaw", "0"], ["--wave-live", "--yaw", "1"]],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

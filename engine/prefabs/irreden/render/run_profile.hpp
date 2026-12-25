@@ -90,6 +90,7 @@ inline void appendRunProfile(IRProfile::ProfileReport &report) {
     report.witness_.maskUploads_ = summarizeUploads(witness.maskUploads_);
 
     witness.closePoolFrame();
+    report.witness_.chunkGate_ = witness.chunkGate_;
     const IRPrefab::Static::Stats residents = IRPrefab::Static::stats();
     report.staticResidents_.static_ = residents.static_;
     report.staticResidents_.settling_ = residents.settling_;
@@ -106,6 +107,9 @@ inline void appendRunProfile(IRProfile::ProfileReport &report) {
     report.staticResidents_.positionBytes_ = witness.positionBytes_;
     report.staticResidents_.maxFramePositionBytes_ = witness.maxFramePositionBytes_;
     report.staticResidents_.positionUploadFrames_ = witness.positionUploadFrames_;
+    report.staticResidents_.positionCopies_ = witness.positionCopies_;
+    report.staticResidents_.maxFramePositionCopies_ = witness.maxFramePositionCopies_;
+    report.staticResidents_.positionCopiesSupported_ = witness.positionCopiesSupported_;
     report.staticResidents_.cullSlots_ = witness.cullSlots_;
     report.staticResidents_.maxFrameCullSlots_ = witness.maxFrameCullSlots_;
     report.staticResidents_.cullRebuildFrames_ = witness.cullRebuildFrames_;

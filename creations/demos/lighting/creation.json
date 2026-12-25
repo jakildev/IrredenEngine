@@ -85,7 +85,7 @@
     {
       "name": "IRLightingDebugOverlays",
       "display": "Lighting: debug overlays",
-      "description": "Displays diagnostic overlays for lighting intermediate buffers.",
+      "description": "Verifies diagnostic lighting overlays expose the expected intermediate buffers; fleet-run captures each overlay for inspection.",
       "presets": [
         {
           "name": "Interactive",
@@ -98,7 +98,8 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingPoint",
@@ -157,7 +158,7 @@
     {
       "name": "IRLightingSunShading",
       "display": "Lighting: sun shading",
-      "description": "Shows sun shading across the voxel and shape scene.",
+      "description": "Verifies sun shading across the voxel and shape reference scene; fleet-run captures the controlled result for inspection.",
       "presets": [
         {
           "name": "Interactive",
@@ -170,7 +171,8 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingSdfCascade",
@@ -193,7 +195,7 @@
     {
       "name": "IRLightingSdfBlocker",
       "display": "Lighting: SDF blocker",
-      "description": "Places an SDF blocker to inspect its shadow contribution.",
+      "description": "Verifies an SDF blocker contributes the expected sun shadow to the reference scene; render-verify compares the captured image.",
       "presets": [
         {
           "name": "Interactive",
@@ -206,7 +208,8 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingSunOrbit",
@@ -247,7 +250,7 @@
     {
       "name": "IRLightingPerCanvasScope",
       "display": "Lighting: per-canvas scope",
-      "description": "Scopes lighting independently for each render canvas.",
+      "description": "Verifies lighting remains independently scoped to each render canvas; fleet-run captures both canvas results for inspection.",
       "presets": [
         {
           "name": "Interactive",
@@ -260,7 +263,8 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingHDR",
@@ -283,7 +287,7 @@
     {
       "name": "IRLightingOccludedBoundary",
       "display": "Lighting: occluded boundary",
-      "description": "Exercises occluded boundaries in the lighting volume.",
+      "description": "Verifies occluded boundaries are handled correctly in the lighting volume; the light-verify harness checks the boundary case.",
       "presets": [
         {
           "name": "Interactive",
@@ -296,12 +300,13 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     },
     {
       "name": "IRLightingPerLightFalloff",
       "display": "Lighting: per-light falloff",
-      "description": "Compares isolated radius-8 and radius-32 local-light footprints.",
+      "description": "Verifies radius-8 and radius-32 local lights keep isolated falloff footprints; the light-verify harness compares both regions.",
       "presets": [
         {
           "name": "Interactive",
@@ -314,7 +319,9 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     }
-  ]
+  ],
+  "tier": "showcase"
 }

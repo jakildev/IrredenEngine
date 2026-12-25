@@ -1,4 +1,4 @@
-"""Tests for fetch_task_queue's `plan_gated` capture in fleet-state-scout (#2740).
+"""Tests for fetch_task_queue's `plan_gated` capture in fleet-state-scout.
 
 This is the reachability half of the retract round-trip, and the reason the
 candidate list is NOT derived from `tasks.open`:
@@ -8,7 +8,7 @@ candidate list is NOT derived from `tasks.open`:
     would cover only the `fleet:needs-plan` arm — the same shape as the defect
     itself (the input-set builder filters the target before the detector runs).
   - A CLAIMED issue routes to `tasks.in_progress`, not `tasks.open`. A gate
-    landing on a claimed issue is the #2734 incident shape exactly.
+    can land on a claimed issue.
 
 So the capture sits inside the loop above the section filters, and these tests
 pin it there: each case asserts the issue is in `plan_gated` AND states which
@@ -19,7 +19,7 @@ section (if any) it reached, so a future refactor that moves the capture below a
 already out of `tasks.open` unconditionally, so there is no pickup defect to
 retract and the remove-half would spend API budget on a no-op edit.
 
-`human:review-plan` was retired by PR #3112 and must NOT re-arm as a gate.
+`human:review-plan` is retired and must NOT re-arm as a gate.
 """
 import importlib.machinery
 import importlib.util
@@ -127,7 +127,7 @@ class GateSetDriftGuard(unittest.TestCase):
     constants — coupling them would make any future addition to the skip set
     silently become a retract gate. But the containment must hold in one
     direction: a planning gate that holds ingest and is NOT retractable
-    reproduces #2740 exactly (the gate blocks queuing but not pickup)."""
+    blocks queuing but not pickup."""
 
     def test_every_retract_gate_also_holds_ingest(self):
         self.assertLessEqual(

@@ -17,6 +17,12 @@
 ///       "tags": ["reference"],              optional array of strings
 ///       "kind": "demo",                     optional: demo | editor | game | tool | test
 ///                                           (default demo)
+///       "tier": "showcase",                 optional: showcase | example | fixture | tool
+///       "source": [                         optional, one to three entries
+///         { "path": "creations/demos/example/main.cpp",
+///                                           repository-relative tracked file
+///           "note": "Scene entry point" }
+///       ],
 ///       "thumbnail": "path/to.png",         optional, relative to the creation directory
 ///       "docs": ["docs/design/x.md"],       optional array, each relative to the tool
 ///                                           root (the checkout)
@@ -30,6 +36,8 @@
 ///                                           isTargetName
 ///           "display": "Shape debug",       optional, defaults to name
 ///           "description": "...",           optional string
+///           "tier": "fixture",              optional, overrides the creation tier
+///           "source": [{...}],               optional, replaces the creation source list
 ///           "package": true,                optional boolean (default false): the
 ///                                           target has a `<name>Package` build
 ///                                           target (`irreden_package_target`)
@@ -49,7 +57,7 @@
 /// whole manifest with its key path and reason, so a bad target is never
 /// offered for Build or Run:
 ///   - every `targets[].name` must pass `isTargetName`;
-///   - `thumbnail` and each `docs` and `shared` entry must pass
+///   - `thumbnail`, each `source[].path`, and each `docs` and `shared` entry must pass
 ///     `IRUtility::containedPathRejection` (no empty, NUL, absolute or `..`).
 /// The parser touches no filesystem. Whoever opens a path resolves it with
 /// `IRUtility::resolveContainedPath` against that key's base, which also
@@ -57,8 +65,8 @@
 ///
 /// Version history
 /// ---------------
-/// v1 (initial) — the schema above. `targets[].package` and `shared` are
-/// additive v1 keys: an older reader ignores them as unknown.
+/// v1 (initial) — the schema above. `targets[].package`, `shared`, `tier`,
+/// and `source` are additive v1 keys: an older reader ignores them as unknown.
 
 #include <cstdint>
 #include <expected>
@@ -78,6 +86,19 @@ enum class CreationKind : std::uint8_t {
     TEST,
 };
 
+enum class CreationTier : std::uint8_t {
+    UNSPECIFIED = 0,
+    SHOWCASE,
+    EXAMPLE,
+    FIXTURE,
+    TOOL,
+};
+
+struct CreationSource {
+    std::string path_;
+    std::string note_;
+};
+
 struct CreationPreset {
     std::string name_;
     std::vector<std::string> args_;
@@ -87,6 +108,8 @@ struct CreationTarget {
     std::string name_;
     std::string display_;
     std::string description_;
+    CreationTier tier_ = CreationTier::UNSPECIFIED;
+    std::vector<CreationSource> sources_;
     bool package_ = false;
     std::vector<CreationPreset> presets_;
 };
@@ -98,6 +121,8 @@ struct CreationManifest {
     std::string group_;
     std::vector<std::string> tags_;
     CreationKind kind_ = CreationKind::DEMO;
+    CreationTier tier_ = CreationTier::UNSPECIFIED;
+    std::vector<CreationSource> sources_;
     std::string thumbnail_;
     std::vector<std::string> docs_;
     std::vector<std::string> shared_;
@@ -115,6 +140,13 @@ struct ManifestError {
 };
 
 std::expected<CreationManifest, ManifestError> parseCreationManifest(std::string_view text);
+
+CreationTier effectiveTier(const CreationManifest &manifest, const CreationTarget &target);
+const std::vector<CreationSource> &
+effectiveSources(const CreationManifest &manifest, const CreationTarget &target);
+std::string_view
+effectiveDescription(const CreationManifest &manifest, const CreationTarget &target);
+const CreationTarget *findTarget(const CreationManifest &manifest, std::string_view executableStem);
 
 /// True iff @p name matches `^[A-Za-z0-9_][A-Za-z0-9_.+-]*$` and its stem (up
 /// to the first `.`) is not a reserved Windows device name: `CON`, `PRN`,

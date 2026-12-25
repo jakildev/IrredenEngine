@@ -68,15 +68,22 @@ luaPrintArgumentText(const sol::protected_function &tostring, const sol::object 
 
 // Modifier-targetable field types — only these auto-register a
 // FieldBindingId because the modifier resolver writes float scalars
-// (see docs/design/modifiers.md). String / function / table fields are
-// stored natively but cannot be modifier targets.
-bool isModifierTargetable(LuaFieldType t) {
-    return t == LuaFieldType::INT32 || t == LuaFieldType::FLOAT || t == LuaFieldType::BOOL;
+// (see docs/design/modifiers.md). String / function / table / array fields
+// are stored natively but cannot be modifier targets.
+bool isModifierTargetable(const LuaFieldSchema &field) {
+    const LuaFieldType t = field.type_;
+    return field.count_ == 1 &&
+           (t == LuaFieldType::INT32 || t == LuaFieldType::FLOAT || t == LuaFieldType::BOOL);
 }
 
-// The values writeFieldAt stores for `type`; anything else it would skip.
-bool fieldAcceptsValue(LuaFieldType type, const sol::object &value) {
-    switch (type) {
+// The values writeFieldAt stores in `field`; anything else it would skip.
+bool fieldAcceptsValue(const LuaTypedComponentField &field, const sol::object &value) {
+    if (field.count_ > 1) {
+        return field.type_ == LuaFieldType::INT32
+                   ? detail::isNumberSequence<std::int32_t>(value, field.count_)
+                   : detail::isNumberSequence<float>(value, field.count_);
+    }
+    switch (field.type_) {
     case LuaFieldType::INT32:
         return value.get_type() == sol::type::number &&
                value.as<double>() == IRMath::floor(value.as<double>());
@@ -118,7 +125,11 @@ makeLuaTypedFieldValidator(std::string componentName, std::vector<LuaTypedCompon
             if (field == fields.end()) {
                 return "'" + componentName + "' has no field '" + *key + "'";
             }
-            if (!fieldAcceptsValue(field->type_, kv.second)) {
+            if (!fieldAcceptsValue(*field, kv.second)) {
+                if (field->count_ > 1) {
+                    return "'" + componentName + "." + *key + "' expects a sequence of up to " +
+                           std::to_string(field->count_) + " " + toString(field->type_) + " values";
+                }
                 return "'" + componentName + "." + *key + "' expects a " + toString(field->type_) +
                        " value";
             }
@@ -174,11 +185,48 @@ std::string LuaScript::componentDisplayName(IREntity::ComponentId componentId) c
     return "component id " + std::to_string(componentId);
 }
 
+sol::error LuaScript::notLuaAttachableError(
+    IREntity::ComponentId componentId, const std::string &context
+) const {
+    return sol::error{
+        context + ": " + componentDisplayName(componentId) +
+        " cannot be attached from Lua. Components declared with IRComponent.register attach "
+        "directly; codegen'd components require registerCodegenComponents() to have run first; "
+        "any other C++-bound component must be attached from C++ via the templated "
+        "setComponent<T>(entity, value)."
+    };
+}
+
+void LuaScript::replaceComponentFromLua(
+    IREntity::EntityId entity,
+    IREntity::ComponentId componentId,
+    const sol::optional<sol::table> &overrides
+) {
+    auto &em = IREntity::getEntityManager();
+    const IREntity::EntityRecord *record = em.findRecord(entity);
+    if (record == nullptr || record->archetypeNode == nullptr) {
+        return;
+    }
+    // Only the Lua-typed path merges into an existing row; an attach factory
+    // builds a whole value.
+    if (m_luaTypedComponentIds.contains(componentId)) {
+        auto [data, row] = em.getComponentDataAndRow(entity, componentId);
+        if (data != nullptr) {
+            static_cast<IComponentDataLuaTyped *>(data)->resetRow(row);
+        }
+    }
+    attachComponentFromLua(entity, componentId, overrides);
+}
+
 void LuaScript::attachComponentFromLua(
     IREntity::EntityId entity,
     IREntity::ComponentId componentId,
     const sol::optional<sol::table> &overrides
 ) {
+    if (!isLuaAttachable(componentId)) {
+        throw notLuaAttachableError(componentId, "IREntity attach");
+    }
+
     // C++-typed (codegen'd) component: the emitted factory default-
     // constructs the struct, applies the overrides field-by-field, and
     // attaches through the templated `setComponent<T>`. Checked first
@@ -192,26 +240,14 @@ void LuaScript::attachComponentFromLua(
 
     // Lua-typed component: `IComponentDataLuaTyped` supports a default row,
     // so the entity core can append one and the overrides write per field.
-    if (m_luaTypedComponentIds.find(componentId) != m_luaTypedComponentIds.end()) {
-        auto &em = IREntity::getEntityManager();
-        em.addComponentDynamic(entity, componentId);
-        if (!overrides) {
-            return;
-        }
-        auto [data, row] = em.getComponentDataAndRow(entity, componentId);
-        IR_ASSERT(data != nullptr, "attachComponentFromLua: post-add lookup failed");
-        auto *typed = static_cast<IComponentDataLuaTyped *>(data);
-        typed->writeRowFromTable(row, *overrides);
+    auto &em = IREntity::getEntityManager();
+    em.addComponentDynamic(entity, componentId);
+    if (!overrides) {
         return;
     }
-
-    throw sol::error{
-        "IREntity attach: " + componentDisplayName(componentId) +
-        " cannot be attached from Lua. Components declared with IRComponent.register attach "
-        "directly; codegen'd components require registerCodegenComponents() to have run first; "
-        "any other C++-bound component must be attached from C++ via the templated "
-        "setComponent<T>(entity, value)."
-    };
+    auto [data, row] = em.getComponentDataAndRow(entity, componentId);
+    IR_ASSERT(data != nullptr, "attachComponentFromLua: post-add lookup failed");
+    static_cast<IComponentDataLuaTyped *>(data)->writeRowFromTable(row, *overrides);
 }
 
 sol::object
@@ -554,14 +590,19 @@ void LuaScript::bindLuaDrivenEcs() {
         schema.reserve(parsedFields.size());
         for (const LuaEcsSchema::Field &field : parsedFields) {
             schema.push_back(
-                LuaFieldSchema{field.name_, toLuaFieldType(field.kind_), field.default_}
+                LuaFieldSchema{
+                    field.name_,
+                    toLuaFieldType(field.kind_),
+                    field.default_,
+                    field.count_
+                }
             );
         }
 
         std::vector<IRComponents::FieldBindingId> fieldIds;
         fieldIds.reserve(schema.size());
         for (const auto &f : schema) {
-            if (!isModifierTargetable(f.type_)) {
+            if (!isModifierTargetable(f)) {
                 fieldIds.push_back(IRComponents::kInvalidFieldId);
                 continue;
             }
@@ -591,7 +632,7 @@ void LuaScript::bindLuaDrivenEcs() {
         info.componentId_ = componentId;
         info.fields_.reserve(schema.size());
         for (const auto &f : schema) {
-            info.fields_.push_back(LuaTypedComponentField{f.name_, f.type_});
+            info.fields_.push_back(LuaTypedComponentField{f.name_, f.type_, f.count_});
         }
         // A manifest's `components = { <name> = { ... } }` spawns this component
         // through the same attach path as `addLuaComponent`.
@@ -612,6 +653,7 @@ void LuaScript::bindLuaDrivenEcs() {
             sol::table fieldEntry = m_lua.create_table();
             fieldEntry["name"] = schema[i].name_;
             fieldEntry["type"] = std::string{toString(schema[i].type_)};
+            fieldEntry["count"] = static_cast<lua_Integer>(schema[i].count_);
             fieldEntry["bindingId"] = static_cast<lua_Integer>(fieldIds[i]);
             fieldEntry["index"] = static_cast<lua_Integer>(i);
             fieldsTable[schema[i].name_] = fieldEntry;
@@ -632,7 +674,9 @@ void LuaScript::bindLuaDrivenEcs() {
                     "name",
                     info.fields_[f].name_,
                     "type",
-                    std::string{toString(info.fields_[f].type_)}
+                    std::string{toString(info.fields_[f].type_)},
+                    "count",
+                    static_cast<lua_Integer>(info.fields_[f].count_)
                 );
             }
             out[i + 1] = m_lua.create_table_with(
@@ -758,15 +802,10 @@ void LuaScript::bindLuaDrivenEcs() {
                 const IREntity::ComponentId componentId =
                     componentDef.get<lua_Integer>("componentId");
                 if (!isLuaAttachable(componentId)) {
-                    throw sol::error{
-                        "IREntity.deferredCreate: componentList entry " + std::to_string(i) +
-                        " is " + componentDisplayName(componentId) +
-                        ", which cannot be attached from Lua. Components declared with "
-                        "IRComponent.register attach directly; codegen'd components require "
-                        "registerCodegenComponents() to have run first; any other C++-bound "
-                        "component must be attached from C++ via the templated "
-                        "setComponent<T>(entity, value)."
-                    };
+                    throw notLuaAttachableError(
+                        componentId,
+                        "IREntity.deferredCreate: componentList entry " + std::to_string(i)
+                    );
                 }
                 pending.emplace_back(componentId, entry.get<sol::optional<sol::table>>(2));
             }
@@ -784,6 +823,50 @@ void LuaScript::bindLuaDrivenEcs() {
         });
         return entity;
     };
+
+    // `deferredSetComponent(entity, C, overrides?)` and
+    // `deferredRemoveComponent(entity, C)` attach-or-replace and remove a
+    // Lua-attachable component at the next `flushStructuralChanges`.
+    //
+    // - `entity` is an integer id or a `LuaEntity`; one that is dead at the
+    //   flush is skipped. A `C` Lua cannot attach raises here, staging nothing.
+    // - After a set the row is the schema defaults overlaid with `overrides`,
+    //   even when the entity already had `C` — unlike `addLuaComponent`, which
+    //   keeps a Lua-typed row's unnamed fields.
+    // - The flush applies every removal before any set, so a remove and a set of
+    //   one component leave it present whichever was called first. For the same
+    //   reason a removal cannot reach an entity `deferredCreate`d since the
+    //   last flush; a set can.
+    // - `overrides` is held by reference and read at the flush: pass a fresh
+    //   table per call, not one the tick reuses.
+    m_lua["IREntity"]["deferredSetComponent"] = [this](
+                                                    sol::object entityObj,
+                                                    sol::table componentDef,
+                                                    sol::optional<sol::table> overrides
+                                                ) {
+        const IREntity::EntityId entity =
+            detail::requireEntityId(entityObj, "deferredSetComponent", "entity");
+        const IREntity::ComponentId componentId = componentDef.get<lua_Integer>("componentId");
+        if (!isLuaAttachable(componentId)) {
+            throw notLuaAttachableError(componentId, "IREntity.deferredSetComponent");
+        }
+        IREntity::getEntityManager().stageStructuralChange(
+            [this, entity, componentId, overrides = std::move(overrides)]() {
+                replaceComponentFromLua(entity, componentId, overrides);
+            }
+        );
+    };
+
+    m_lua["IREntity"]["deferredRemoveComponent"] =
+        [this](sol::object entityObj, sol::table componentDef) {
+            const IREntity::EntityId entity =
+                detail::requireEntityId(entityObj, "deferredRemoveComponent", "entity");
+            const IREntity::ComponentId componentId = componentDef.get<lua_Integer>("componentId");
+            if (!isLuaAttachable(componentId)) {
+                throw notLuaAttachableError(componentId, "IREntity.deferredRemoveComponent");
+            }
+            IREntity::removeComponentDeferred(entity, componentId);
+        };
 
     m_lua["IREntity"]["deferredDestroy"] = [](IREntity::EntityId entity) {
         // markEntityForDeletion mutates the flag bit on its arg ref; the local
@@ -1069,6 +1152,10 @@ void LuaScript::bindLuaDrivenSystems() {
         &LuaCppColumnView::at,
         "setAt",
         &LuaCppColumnView::setAt,
+        "getElem",
+        &LuaCppColumnView::getElem,
+        "setElem",
+        &LuaCppColumnView::setElem,
         "length",
         &LuaCppColumnView::length
     );
@@ -1080,6 +1167,10 @@ void LuaScript::bindLuaDrivenSystems() {
         &LuaTypedColumnView::getField,
         "setField",
         &LuaTypedColumnView::setField,
+        "getElem",
+        &LuaTypedColumnView::getElem,
+        "setElem",
+        &LuaTypedColumnView::setElem,
         "getRow",
         &LuaTypedColumnView::getRow,
         "setRow",
@@ -1105,7 +1196,12 @@ void LuaScript::bindLuaDrivenSystems() {
             resolvedMode = EcsMode::EVAL;
         }
         if (resolvedMode == EcsMode::CODEGEN) {
-            return sol::make_object(m_lua, static_cast<lua_Integer>(0));
+            const IRSystem::SystemId id = IRSystem::findSystemByName(systemName);
+            const bool isEvalSystem = m_luaSystemTicks.contains(id);
+            return sol::make_object(
+                m_lua,
+                static_cast<lua_Integer>(id == IRSystem::kNullSystemId || isEvalSystem ? 0 : id)
+            );
         }
 
         auto tickRef = std::make_shared<sol::protected_function>(spec.tick_);
@@ -1221,6 +1317,7 @@ void LuaScript::bindLuaDrivenSystems() {
                     LuaCppColumnView{impl, accessor, node->length_, includeReadOnly[i]};
             }
 
+            const detail::SpatialQueryEvalRowsScope spatialQueryRowsScope;
             sol::protected_function_result result = (*tickRef)(archView);
             if (!result.valid()) {
                 sol::error err = result;
@@ -1234,7 +1331,8 @@ void LuaScript::bindLuaDrivenSystems() {
             std::move(excludeArchetype),
             std::move(body),
             concurrency,
-            std::move(readOnlyArchetype)
+            std::move(readOnlyArchetype),
+            &detail::refreshSpatialQueryCaches
         );
         m_luaSystemTicks.emplace(systemId, tickRef);
         return sol::make_object(m_lua, static_cast<lua_Integer>(systemId));

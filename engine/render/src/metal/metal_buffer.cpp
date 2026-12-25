@@ -4,6 +4,7 @@
 #include <irreden/ir_profile.hpp>
 
 #include <cstring>
+#include <limits>
 #include <span>
 
 namespace IRRender {
@@ -15,6 +16,9 @@ namespace {
 std::size_t backingBytes(std::size_t size) {
     return (size + 3u) & ~std::size_t{3u};
 }
+
+constexpr std::size_t kSparsePatchBlitLimit = 16;
+constexpr std::size_t kSparsePatchThreadsPerThreadgroup = 64;
 } // namespace
 
 class MetalBufferImpl final : public BufferImpl {
@@ -69,19 +73,11 @@ class MetalBufferImpl final : public BufferImpl {
     void subDataRanges(std::span<const BufferUploadRange> ranges) const override {
         std::size_t writtenBytes = 0;
         std::size_t alignmentBits = 0;
-        std::size_t previousEnd = 0;
         for (const BufferUploadRange &range : ranges) {
+            const std::size_t rangeEnd =
+                static_cast<std::size_t>(range.offset_) + range.size_;
             IR_ASSERT(
-                range.offset_ >= 0 && static_cast<std::size_t>(range.offset_) >= previousEnd,
-                "Metal buffer subDataRanges ranges must be sorted and disjoint"
-            );
-            IR_ASSERT(
-                range.data_ != nullptr || range.size_ == 0,
-                "Metal buffer subDataRanges range has no data"
-            );
-            previousEnd = static_cast<std::size_t>(range.offset_) + range.size_;
-            IR_ASSERT(
-                previousEnd <= m_size,
+                rangeEnd <= m_size,
                 "Metal buffer subDataRanges write exceeded buffer size"
             );
             writtenBytes += range.size_;
@@ -115,7 +111,7 @@ class MetalBufferImpl final : public BufferImpl {
             return;
         }
 
-        stagePatch(ranges, writtenBytes);
+        stagePatch(ranges, writtenBytes, alignmentBits);
     }
 
     void getSubData(std::ptrdiff_t offset, std::size_t size, void *data) const override {
@@ -180,7 +176,11 @@ class MetalBufferImpl final : public BufferImpl {
     // encoders created before this call read the old bytes, encoders created
     // after it read the new ones, and bytes outside the ranges are never
     // touched. A CPU read sees the new bytes once the submission completes.
-    void stagePatch(std::span<const BufferUploadRange> ranges, std::size_t writtenBytes) const {
+    void stagePatch(
+        std::span<const BufferUploadRange> ranges,
+        std::size_t writtenBytes,
+        std::size_t alignmentBits
+    ) const {
         const MetalStagingBufferSlice staging = reserveMetalStaging(writtenBytes);
         std::uint8_t *packed = staging.contents();
         for (const BufferUploadRange &range : ranges) {
@@ -190,29 +190,80 @@ class MetalBufferImpl final : public BufferImpl {
             }
         }
 
-        auto *blit = createMetalBlitEncoder();
-        IR_ASSERT(blit != nullptr, "Metal buffer patch needs an open command buffer");
-        NS::UInteger sourceOffset = staging.offset_;
+        std::size_t rangeCount = 0;
         for (const BufferUploadRange &range : ranges) {
-            if (range.size_ == 0) {
-                continue;
-            }
-            blit->copyFromBuffer(
-                staging.buffer_,
-                sourceOffset,
-                m_buffer,
-                static_cast<NS::UInteger>(range.offset_),
-                static_cast<NS::UInteger>(range.size_)
-            );
-            sourceOffset += static_cast<NS::UInteger>(range.size_);
+            rangeCount += range.size_ != 0 ? 1u : 0u;
         }
-        blit->endEncoding();
+
+        BufferWriteStats &stats = metalBufferWriteStats();
+        if (rangeCount > kSparsePatchBlitLimit) {
+            const std::size_t elementBytes = (alignmentBits & 15u) == 0 ? 16u
+                                             : (alignmentBits & 7u) == 0 ? 8u
+                                                                         : 4u;
+            const std::size_t elementCount = writtenBytes / elementBytes;
+            const MetalStagingBufferSlice indices =
+                reserveMetalStaging(elementCount * sizeof(std::uint32_t));
+            auto *destinationIndices = reinterpret_cast<std::uint32_t *>(indices.contents());
+            std::size_t indexCursor = 0;
+            for (const BufferUploadRange &range : ranges) {
+                const std::size_t first = static_cast<std::size_t>(range.offset_) / elementBytes;
+                const std::size_t count = range.size_ / elementBytes;
+                IR_ASSERT(
+                    count == 0 ||
+                        (first <= std::numeric_limits<std::uint32_t>::max() &&
+                         count - 1 <= std::numeric_limits<std::uint32_t>::max() - first),
+                    "Metal sparse patch index exceeds 32 bits"
+                );
+                for (std::size_t i = 0; i < count; ++i) {
+                    destinationIndices[indexCursor++] = static_cast<std::uint32_t>(first + i);
+                }
+            }
+
+            auto *encoder = createMetalComputeEncoder();
+            IR_ASSERT(encoder != nullptr, "Metal sparse buffer patch needs an open command buffer");
+            encoder->setComputePipelineState(metalSparsePatchPipeline(elementBytes));
+            encoder->setBuffer(m_buffer, 0, 0);
+            encoder->setBuffer(staging.buffer_, staging.offset_, 1);
+            encoder->setBuffer(indices.buffer_, indices.offset_, 2);
+            encoder->dispatchThreads(
+                MTL::Size(elementCount, 1, 1),
+                MTL::Size(kSparsePatchThreadsPerThreadgroup, 1, 1)
+            );
+            encoder->endEncoding();
+            ++stats.stagedGpuCopies_;
+            stats.stagedIndexBytes_ += elementCount * sizeof(std::uint32_t);
+            recordStagingAllocation(stats, indices);
+        } else {
+            auto *blit = createMetalBlitEncoder();
+            IR_ASSERT(blit != nullptr, "Metal buffer patch needs an open command buffer");
+            NS::UInteger sourceOffset = staging.offset_;
+            for (const BufferUploadRange &range : ranges) {
+                if (range.size_ == 0) {
+                    continue;
+                }
+                blit->copyFromBuffer(
+                    staging.buffer_,
+                    sourceOffset,
+                    m_buffer,
+                    static_cast<NS::UInteger>(range.offset_),
+                    static_cast<NS::UInteger>(range.size_)
+                );
+                sourceOffset += static_cast<NS::UInteger>(range.size_);
+                ++stats.stagedGpuCopies_;
+            }
+            blit->endEncoding();
+        }
         // A later CPU write this frame must not land before the queued copy.
         markMetalBufferEncoded(m_buffer);
 
-        BufferWriteStats &stats = metalBufferWriteStats();
         ++stats.stagedPatches_;
         stats.stagedBytes_ += writtenBytes;
+        recordStagingAllocation(stats, staging);
+    }
+
+    static void recordStagingAllocation(
+        BufferWriteStats &stats, const MetalStagingBufferSlice &staging
+    ) {
         if (staging.allocatedBytes_ != 0) {
             ++stats.partialWriteAllocations_;
             stats.partialWriteAllocatedBytes_ += staging.allocatedBytes_;

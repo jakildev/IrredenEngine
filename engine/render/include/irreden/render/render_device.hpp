@@ -31,6 +31,10 @@ struct BufferWriteStats {
     // Partial writes copied into the buffer on the GPU timeline from staging.
     std::uint64_t stagedPatches_ = 0;
     std::uint64_t stagedBytes_ = 0;
+    // GPU operations used by staged patches: one per blit or scatter dispatch,
+    // plus the bytes occupied by scatter destination indices.
+    std::uint64_t stagedGpuCopies_ = 0;
+    std::uint64_t stagedIndexBytes_ = 0;
     // Writes covering the whole buffer, served by a fresh backing.
     std::uint64_t fullReplacements_ = 0;
     // Writes that waited for the GPU to drain before landing.
@@ -199,6 +203,12 @@ class RenderDevice {
     // Makes a backend command stream available without acquiring a drawable.
     // INPUT-side GPU work must preserve the normal beginFrame() acquire point.
     virtual void prepareFrameCommands() {}
+    // Presents the current frame inside the host window's live-resize
+    // transaction when supported. Call before beginFrame() and clear after
+    // present(); backends without such a transaction ignore it.
+    virtual void setLiveResizePresent(bool enabled) {
+        static_cast<void>(enabled);
+    }
     virtual void beginFrame() = 0;
     virtual void present() = 0;
 
@@ -225,27 +235,11 @@ class RenderDevice {
     virtual void drawArrays(DrawMode drawMode, int first, int count) = 0;
     virtual void
     drawArraysInstanced(DrawMode drawMode, int first, int count, int instanceCount) = 0;
-    virtual void copyImageSubData(
-        std::uint32_t srcHandle,
-        int srcLevel,
-        int srcX,
-        int srcY,
-        int srcZ,
-        std::uint32_t dstHandle,
-        int dstLevel,
-        int dstX,
-        int dstY,
-        int dstZ,
-        int width,
-        int height,
-        int depth
-    ) = 0;
     // GPU-to-GPU copy of @p source's whole level-0 extent into @p destination,
     // ordered with the surrounding commands, with no CPU wait and no format
     // conversion. Both must be 2D textures of identical size and native pixel
     // format.
     virtual void copyTexture2D(const Texture2D &source, Texture2D &destination) = 0;
-    virtual void setPolygonMode(PolygonMode polygonMode) = 0;
     virtual void bindDefaultFramebuffer() = 0;
     virtual void clearDefaultFramebuffer() = 0;
     virtual bool readDefaultFramebuffer(int x, int y, int width, int height, void *rgbaData) = 0;
@@ -253,7 +247,6 @@ class RenderDevice {
     virtual void disableBlending() = 0;
     virtual void setDepthTest(bool enabled) = 0;
     virtual void setDepthWrite(bool enabled) = 0;
-    virtual void clearTexImage(const Texture2D *texture, int level, const void *data) = 0;
     // GPU-side repeating-single-byte fill of @p sizeBytes of a buffer from
     // @p offsetBytes — the semantics Metal's blit fillBuffer offers natively,
     // matched on GL by glClearNamedBufferSubData with an R8UI pattern. Suited
@@ -306,11 +299,11 @@ class RenderDevice {
     // Idempotent and value-safe: texels the atomics never touched resolve
     // their own clear value back onto themselves.
     //
-    // Level 0 only, unlike clearTexImage's explicit @p level: the scratch is
-    // allocated per texture at its base dimensions (ensureImageAtomicScratchBuffer),
-    // so there is no per-level state to resolve. Every image-atomic texture in the
-    // engine is single-mip; a mipped one would need the scratch keyed by level
-    // first, not just a level argument here.
+    // Level 0 only, like Texture2D::clear: the scratch is allocated per texture
+    // at its base dimensions (ensureImageAtomicScratchBuffer), so there is no
+    // per-level state to resolve. Every image-atomic texture in the engine is
+    // single-mip; a mipped one would need the scratch keyed by level first, not
+    // just a level argument here.
     virtual void resolveImageAtomicScratch(const Texture2D *) {}
 
     virtual GpuTimestampHandle createTimestampPair() {

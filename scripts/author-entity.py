@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """author-entity — author a voxel entity by replaying an editor session, verify it,
-and commit the asset (#766 F-1.6).
+and commit the asset.
 
 Drives ``IRVoxelEditor``'s ``--gui-session <name>`` recipe through the GUI-test
 harness (the same ``run_capture`` flow ``gui-verify`` uses), then:

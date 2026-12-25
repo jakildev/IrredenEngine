@@ -8,7 +8,7 @@
 #
 # The satellite profile is the whole point of the flag (docs/agents/
 # FLEET-CROSS-HOST-SMOKE.md § "Satellite host profile"): the dispatcher
-# serves only smoke-worker + worker, the worker lane elects only
+# serves only smoke-worker + worker + one platform-catchup boot run, the worker lane elects only
 # **Host:**-pinned items, and the architect panes stay up. A regression
 # that dropped either knob would boot a full fleet on the ship-platform box.
 #
@@ -40,7 +40,7 @@ else
 fi
 
 # resolve <HOST_PROFILE> [conf-style assignments...] — runs the lifted block
-# in a fresh bash and prints the two knobs it leaves behind.
+# in a fresh bash and prints the three knobs it leaves behind.
 resolve() {
     local profile="$1"; shift
     env -i PATH="$PATH" HOME="$TMPROOT" "$BASH" -c '
@@ -48,26 +48,29 @@ resolve() {
         HOST_PROFILE="$1"; shift
         for kv in "$@"; do eval "$kv"; done
         source "$0" >/dev/null
-        printf "roles=%s pinned=%s\n" "${FLEET_DISPATCH_ROLES:-<unset>}" "${FLEET_WORKER_HOST_PINNED_ONLY:-<unset>}"
+        printf "roles=%s pinned=%s catchup=%s\n" "${FLEET_DISPATCH_ROLES:-<unset>}" "${FLEET_WORKER_HOST_PINNED_ONLY:-<unset>}" "${FLEET_CATCHUP_ON_BOOT:-<unset>}"
     ' "$BLOCK" "$profile" "$@"
 }
 
-echo "T1: --satellite sets both dispatcher knobs"
-assert_eq "$(resolve satellite)" "roles=smoke-worker worker pinned=1" "satellite profile knobs"
+echo "T1: --satellite sets the dispatcher knobs and enables one boot catch-up"
+assert_eq "$(resolve satellite)" "roles=smoke-worker worker platform-catchup pinned=1 catchup=1" "satellite profile knobs"
+assert_eq "$(resolve satellite 'FLEET_CATCHUP_ON_BOOT=0')" "roles=smoke-worker worker pinned=1 catchup=0" \
+    "an explicit zero keeps satellite catch-up off"
 
 echo "T2: the default profile leaves the knobs alone"
-assert_eq "$(resolve full)" "roles=<unset> pinned=<unset>" "full profile sets nothing"
+assert_eq "$(resolve full)" "roles=<unset> pinned=<unset> catchup=0" "full profile leaves catch-up off"
 
 echo "T3: a conf value survives a full launch and is outranked by the flag"
-assert_eq "$(resolve full 'FLEET_DISPATCH_ROLES="smoke-worker"')" "roles=smoke-worker pinned=<unset>" \
+assert_eq "$(resolve full 'FLEET_DISPATCH_ROLES="smoke-worker"')" "roles=smoke-worker pinned=<unset> catchup=0" \
     "conf-only satellite (smoke-only) stays as configured"
-assert_eq "$(resolve satellite 'FLEET_DISPATCH_ROLES="merger"')" "roles=smoke-worker worker pinned=1" \
+assert_eq "$(resolve satellite 'FLEET_DISPATCH_ROLES="merger"')" "roles=smoke-worker worker platform-catchup pinned=1 catchup=1" \
     "the flag wins over a conflicting conf"
 
 echo "T4: the block announces the resolved profile"
 out=$(env -i PATH="$PATH" HOME="$TMPROOT" "$BASH" -c 'HOST_PROFILE=satellite; source "$0"' "$BLOCK")
 assert_contains "$out" "host profile: satellite" "boot line names the profile"
-assert_contains "$out" "dispatch roles: smoke-worker worker" "boot line names the served roles"
+assert_contains "$out" "dispatch roles: smoke-worker worker platform-catchup" "boot line names the served roles"
+assert_contains "$out" "catchup-on-boot: 1" "boot line names the catch-up setting"
 
 echo "T5: the flag is accepted by both argument loops and documented"
 src=$(<"$FLEET_UP")
@@ -78,8 +81,10 @@ assert_contains "$src" '#   fleet-up [mode] [--no-attach] [--satellite]' "header
 echo "T6: the profile reaches the dispatcher as launch environment, never an export"
 assert_contains "$src" '_dispatcher_env+=(FLEET_DISPATCH_ROLES="$FLEET_DISPATCH_ROLES"' \
     "dispatcher launch env carries FLEET_DISPATCH_ROLES"
-assert_contains "$src" 'FLEET_WORKER_HOST_PINNED_ONLY="$FLEET_WORKER_HOST_PINNED_ONLY")' \
+assert_contains "$src" 'FLEET_WORKER_HOST_PINNED_ONLY="$FLEET_WORKER_HOST_PINNED_ONLY"' \
     "dispatcher launch env carries FLEET_WORKER_HOST_PINNED_ONLY"
+assert_contains "$src" 'FLEET_CATCHUP_ON_BOOT="$FLEET_CATCHUP_ON_BOOT")' \
+    "dispatcher launch env carries FLEET_CATCHUP_ON_BOOT"
 assert_absent "$src" "export FLEET_DISPATCH_ROLES" "no export of the roles knob"
 assert_absent "$src" "export FLEET_WORKER_HOST_PINNED_ONLY" "no export of the pinned-only knob"
 

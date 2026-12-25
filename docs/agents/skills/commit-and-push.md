@@ -110,9 +110,17 @@ In this order:
   scripts/` must exit 0 (CI-gated; `docs/agents/BUILD.md` §"Pinned
   development tools").
 - The **simplify skill**, for every diff type. Afterwards re-run `git
-  status`; a clean tree means stop and report. Your next action after
-  processing its results is a tool call into step 4, not a prose summary
-  that ends the turn.
+  status`; a clean tree means stop and report.
+- When the repo has `scripts/fleet/fleet_fast_tests.py`, run `python3
+  scripts/fleet/fleet_fast_tests.py` with a five-minute tool timeout. Any
+  non-zero result blocks the push; include its output in the PR test plan.
+  If it names a failing suite, fetch and check that suite on `origin/master`.
+  Rebase and re-run when the fix is already there. If master is still red,
+  leave the unrelated repair to the open `fleet:master-red` incident and
+  report the inherited red as the reason this push is held.
+
+After processing these results, the next action is a tool call into step 4,
+not a prose summary that ends the turn.
 
 ### 4. Commit message
 

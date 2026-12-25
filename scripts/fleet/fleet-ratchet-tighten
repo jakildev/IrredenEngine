@@ -27,6 +27,7 @@ FLAT_CHECKS = (
     ("python3", "scripts/lint_duplicate_functions.py"),
     ("python3", "scripts/lint_creation_size.py"),
     ("python3", "scripts/lint_creation_pipelines.py"),
+    ("python3", "scripts/lint_demo_presentation.py"),
     ("python3", "scripts/lint_instruction_refs.py"),
     ("python3", "scripts/lint_instruction_size.py", "--at-wall"),
     ("python3", "scripts/fleet/lint_tick_singletons.py"),

@@ -99,9 +99,6 @@ enum class BarrierType : std::uint8_t {
     BUFFER_UPDATE
 };
 
-/// Polygon rasterization mode. @c LINE / @c POINT are useful for wireframe debugging.
-enum class PolygonMode : std::uint8_t { FILL, LINE, POINT };
-
 /// Primitive topology for a draw call.
 enum class DrawMode : std::uint8_t { TRIANGLES, LINES };
 

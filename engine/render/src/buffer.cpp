@@ -1,4 +1,5 @@
 #include <irreden/render/buffer.hpp>
+#include <irreden/ir_profile.hpp>
 
 #include <utility>
 
@@ -44,6 +45,18 @@ void Buffer::subData(std::ptrdiff_t offset, std::size_t size, const void *data) 
 }
 
 void Buffer::subDataRanges(std::span<const BufferUploadRange> ranges) const {
+    std::size_t previousEnd = 0;
+    for (const BufferUploadRange &range : ranges) {
+        IR_ASSERT(
+            range.offset_ >= 0 && static_cast<std::size_t>(range.offset_) >= previousEnd,
+            "Buffer subDataRanges ranges must be sorted and disjoint"
+        );
+        IR_ASSERT(
+            range.data_ != nullptr || range.size_ == 0,
+            "Buffer subDataRanges range has no data"
+        );
+        previousEnd = static_cast<std::size_t>(range.offset_) + range.size_;
+    }
     m_impl->subDataRanges(ranges);
 }
 

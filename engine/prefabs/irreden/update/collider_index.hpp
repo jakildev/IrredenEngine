@@ -15,7 +15,9 @@
 //
 // `build` is the one function that maintains it. `BUILD_COLLIDER_INDEX` calls
 // it after `PROPAGATE_TRANSFORM`, and a consumer that finds the index without
-// this tick's stamp calls it itself; it is a no-op once the stamp is current.
+// this tick's stamp calls it itself. A current stamp is normally a no-op; a
+// queued wake can require a rebuild that preserves sweeps sampled earlier in
+// the update.
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_job.hpp>
@@ -30,6 +32,7 @@
 #include <irreden/spatial/collider_grid.hpp>
 #include <irreden/system/cadence_class_tags.hpp>
 #include <irreden/system/components/component_static.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_index.hpp>
 #include <irreden/update/components/component_collider_indexed.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
@@ -41,10 +44,12 @@
 #include <irreden/update/components/component_velocity_3d.hpp>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace IRPrefab::Collision {
@@ -72,14 +77,28 @@ enum RecordFlag : std::uint32_t {
     kSleeper = 1u << 4u,
     /// An awake record: the collider is not declared static.
     kAwake = 1u << 5u,
+    /// A response body that also carries `C_BodyContactResponse`.
+    kBodyContact = 1u << 6u,
 };
 
 /// Where an awake record's cadence class sits in its flags.
 inline constexpr std::uint32_t kClassShift = 8u;
 inline constexpr std::uint32_t kClassMask = IRSystem::kCadenceClassCount - 1u;
 
+inline constexpr IRSystem::CadenceClassId flagsClass(std::uint32_t flags) {
+    return static_cast<IRSystem::CadenceClassId>((flags >> kClassShift) & kClassMask);
+}
+
 inline IRSystem::CadenceClassId recordClass(const Spatial::ColliderRecord &record) {
-    return static_cast<IRSystem::CadenceClassId>((record.flags_ >> kClassShift) & kClassMask);
+    return flagsClass(record.flags_);
+}
+
+/// Whether `a` samples its colliders more often than `b`; classes of one
+/// cadence rank by id.
+inline bool fasterClass(IRSystem::CadenceClassId a, IRSystem::CadenceClassId b) {
+    const std::uint32_t cadenceA = IRSystem::getCadenceClassCadence(a);
+    const std::uint32_t cadenceB = IRSystem::getCadenceClassCadence(b);
+    return cadenceA < cadenceB || (cadenceA == cadenceB && a < b);
 }
 
 inline constexpr std::uint8_t classBit(IRSystem::CadenceClassId cls) {
@@ -100,6 +119,14 @@ struct BuildCounts {
     std::uint64_t pairs_ = 0;
     bool built_ = false;
 };
+
+/// Whether `COLLISION_RESPONSE` resolves the two colliders against each other:
+/// both opted in, both solid, and each mask selects the other's layer.
+inline bool bodiesRespond(const Spatial::ColliderRecord &a, const Spatial::ColliderRecord &b) {
+    constexpr std::uint32_t kBody = kSolid | kBodyContact;
+    return (a.flags_ & b.flags_ & kBody) == kBody && (a.mask_ & b.layer_) != 0u &&
+           (b.mask_ & a.layer_) != 0u;
+}
 
 namespace detail {
 
@@ -178,6 +205,9 @@ inline std::uint32_t nodeFlags(const IREntity::ArchetypeNode *node) {
     std::uint32_t flags = 0u;
     if (nodeHas(node, entities.findComponentType<IRComponents::C_CollisionResponse>())) {
         flags |= kResponseBody;
+        if (nodeHas(node, entities.findComponentType<IRComponents::C_BodyContactResponse>())) {
+            flags |= kBodyContact;
+        }
     }
     if (nodeHas(node, entities.findComponentType<IRComponents::C_ContactEvent>())) {
         flags |= kListener;
@@ -461,6 +491,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 noteContactChange(index, entity);
                 index.adopted_.push_back(current);
                 index.firstSight_.push_back(current);
+                if ((current.flags_ & kListener) != 0u) {
+                    index.filedListeners_.push_back(current.id_);
+                }
                 memberships.push_back(membershipOf(current));
                 if (responseSolid(current.flags_)) {
                     addStaticResponseSolid(index, current);
@@ -480,6 +513,9 @@ inline std::uint64_t adopt(IRComponents::C_ColliderIndex &index) {
                 }
             }
             index.adopted_.push_back(current);
+            if ((current.flags_ & kListener) != 0u) {
+                index.filedListeners_.push_back(current.id_);
+            }
             index.removals_.push_back(
                 Spatial::ColliderGridRemoval{
                     entity,
@@ -562,6 +598,8 @@ inline void filePartition(
     partition.grid_.clearMovers();
     partition.solidCount_ = 0;
     partition.listenerCount_ = 0;
+    partition.bodyContactCount_ = 0;
+    partition.filing_ = ++index.filingCount_;
     partition.responseSolids_.clear();
     for (const Spatial::ColliderHit &hit : partition.movers_) {
         partition.grid_.insertMover(hit.record_, hit.displacement_, hit.moverIndex_);
@@ -569,6 +607,9 @@ inline void filePartition(
             IRMath::max(index.maxContactMagnitude_, hit.record_.contactMagnitude_);
         if ((hit.record_.flags_ & kListener) != 0u) {
             ++partition.listenerCount_;
+        }
+        if ((hit.record_.flags_ & kBodyContact) != 0u) {
+            ++partition.bodyContactCount_;
         }
         if (responseSolid(hit.record_.flags_)) {
             ++partition.solidCount_;
@@ -698,7 +739,8 @@ refileHeldClass(IRComponents::C_ColliderIndex &index, IRSystem::CadenceClassId c
 /// Movers: every collider that is not declared static and whose cadence class
 /// this build samples gets one record, filled across workers into `movers_` in
 /// class, node and row order.
-inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint64_t tick) {
+inline std::uint64_t
+rebinMovers(IRComponents::C_ColliderIndex &index, std::uint64_t tick, bool rebuild) {
     IREntity::EntityManager &entities = IREntity::getEntityManager();
     const IREntity::ComponentId staticTag = entities.findComponentType<IRComponents::C_Static>();
     const IREntity::ComponentId sleepingTag =
@@ -768,43 +810,63 @@ inline std::uint64_t rebinMovers(IRComponents::C_ColliderIndex &index, std::uint
     index.classBegin_[IRSystem::kCadenceClassCount] = total;
     index.movers_.resize(total);
 
-    IRJob::parallelChunks(
-        index.moverNodeLengths_,
-        index.chunks_,
-        [&index, tick](int nodeIndex, int rowBegin, int rowEnd) {
-            const IRComponents::ColliderIndexMoverNode &mover = index.moverNodes_[nodeIndex];
-            for (int row = rowBegin; row < rowEnd; ++row) {
-                const IRComponents::C_WorldTransform &transform = (*mover.transforms_)[row];
-                const std::uint32_t slot = mover.firstRecord_ + static_cast<std::uint32_t>(row);
-                std::uint32_t flags = mover.flags_;
-                IRMath::vec3 displacement(0.0f);
-                if (mover.movers_ != nullptr) {
-                    IRComponents::C_ColliderMover &state = (*mover.movers_)[row];
-                    // A row not seen in the previous build (first seen, or
-                    // back from a thaw) is not swept from a stale start.
-                    if ((flags & kSwept) != 0u && state.tick_ == mover.previousTick_) {
-                        displacement = transform.translation_ - state.previousTranslation_;
-                    } else {
-                        flags &= ~kSwept;
+    const auto fillMovers = [&index, tick]<bool PreserveSweep>(std::bool_constant<PreserveSweep>) {
+        IRJob::parallelChunks(
+            index.moverNodeLengths_,
+            index.chunks_,
+            [&index, tick](int nodeIndex, int rowBegin, int rowEnd) {
+                const IRComponents::ColliderIndexMoverNode &mover = index.moverNodes_[nodeIndex];
+                for (int row = rowBegin; row < rowEnd; ++row) {
+                    const IRComponents::C_WorldTransform &transform = (*mover.transforms_)[row];
+                    const std::uint32_t slot = mover.firstRecord_ + static_cast<std::uint32_t>(row);
+                    std::uint32_t flags = mover.flags_;
+                    IRMath::vec3 displacement(0.0f);
+                    if (mover.movers_ != nullptr) {
+                        IRComponents::C_ColliderMover &state = (*mover.movers_)[row];
+                        if constexpr (PreserveSweep) {
+                            const std::uint32_t previousRecord = state.record_;
+                            const IREntity::EntityId entity = rowEntity(mover.node_, row);
+                            const bool rebuiltRecord =
+                                state.tick_ == tick &&
+                                previousRecord < index.previousMovers_.size() &&
+                                index.previousMovers_[previousRecord].record_.id_ == entity;
+                            if (rebuiltRecord) {
+                                const Spatial::ColliderHit &previous =
+                                    index.previousMovers_[previousRecord];
+                                displacement = previous.displacement_;
+                                flags = (flags & ~kSwept) | (previous.record_.flags_ & kSwept);
+                            } else {
+                                flags &= ~kSwept;
+                            }
+                        } else if ((flags & kSwept) != 0u && state.tick_ == mover.previousTick_) {
+                            displacement = transform.translation_ - state.previousTranslation_;
+                        } else {
+                            flags &= ~kSwept;
+                        }
+                        state.previousTranslation_ = transform.translation_;
+                        state.record_ = slot;
+                        state.tick_ = tick;
                     }
-                    state.previousTranslation_ = transform.translation_;
-                    state.record_ = slot;
-                    state.tick_ = tick;
+                    index.movers_[slot] = Spatial::ColliderHit{
+                        record(
+                            rowEntity(mover.node_, row),
+                            transform,
+                            (*mover.colliders_)[row],
+                            (*mover.layers_)[row],
+                            flags
+                        ),
+                        displacement,
+                        slot
+                    };
                 }
-                index.movers_[slot] = Spatial::ColliderHit{
-                    record(
-                        rowEntity(mover.node_, row),
-                        transform,
-                        (*mover.colliders_)[row],
-                        (*mover.layers_)[row],
-                        flags
-                    ),
-                    displacement,
-                    slot
-                };
             }
-        }
-    );
+        );
+    };
+    if (rebuild) {
+        fillMovers(std::true_type{});
+    } else {
+        fillMovers(std::false_type{});
+    }
 
     for (const IRComponents::ColliderIndexMoverNode &mover : index.moverNodes_) {
         if (mover.movers_ == nullptr && mover.node_->length_ > 0) {
@@ -904,15 +966,19 @@ inline void queryColliders(
 
 /// The solids a response body can meet and the listeners a contact can name:
 /// the statics, this build's class 0 movers and the held records of the other
-/// classes.
+/// classes. Counts the bodies this build sampled that respond to each other.
 inline void countResponseSolids(IRComponents::C_ColliderIndex &index) {
     index.solidCount_ = index.staticSolidCount_;
     index.listenerCount_ = index.staticListenerCount_;
+    index.bodyContactCount_ = 0;
     index.responseSolids_ = index.staticResponseSolids_;
     for (std::uint32_t slot = 0; slot < index.classBegin_[1]; ++slot) {
         const Spatial::ColliderRecord &mover = index.movers_[slot].record_;
         if ((mover.flags_ & kListener) != 0u) {
             ++index.listenerCount_;
+        }
+        if ((mover.flags_ & kBodyContact) != 0u) {
+            ++index.bodyContactCount_;
         }
         if (responseSolid(mover.flags_)) {
             ++index.solidCount_;
@@ -921,7 +987,11 @@ inline void countResponseSolids(IRComponents::C_ColliderIndex &index) {
             }
         }
     }
-    for (const IRComponents::ColliderClassPartition &partition : index.partitions_) {
+    for (IRSystem::CadenceClassId cls = 1; cls < IRSystem::kCadenceClassCount; ++cls) {
+        const IRComponents::ColliderClassPartition &partition = index.partitions_[cls - 1];
+        if ((index.freshClasses_ & classBit(cls)) != 0u) {
+            index.bodyContactCount_ += partition.bodyContactCount_;
+        }
         index.listenerCount_ += partition.listenerCount_;
         index.solidCount_ += partition.solidCount_;
         if (index.solidCount_ <= kMaxDirectResponseSolids) {
@@ -951,7 +1021,8 @@ inline const IRComponents::C_ColliderIndex *indexOrNull() {
 
 /// Brings the index up to this UPDATE tick: evicts, adopts and re-bins the
 /// awake movers of every class that is due, then sorts. A no-op that returns
-/// `built_ == false` when the index already carries this tick. Main thread only;
+/// `built_ == false` when the index already carries this tick and no queued wake
+/// requires a rebuild. Main thread only;
 /// the membership and sweep-state attaches it queues apply at the next
 /// structural flush.
 inline BuildCounts build() {
@@ -967,6 +1038,9 @@ inline BuildCounts build() {
     IR_PROFILE_SCOPE("buildColliderIndex");
     detail::ensureDestroyHook(index);
     const bool rebuild = index.tick_ == tick;
+    if (rebuild) {
+        std::swap(index.previousMovers_, index.movers_);
+    }
     if (!rebuild) {
         index.previousTick_ = index.tick_;
         index.tick_ = tick;
@@ -979,6 +1053,9 @@ inline BuildCounts build() {
     index.removals_.clear();
     index.adopted_.clear();
     index.firstSight_.clear();
+    if (!rebuild) {
+        index.filedListeners_.clear();
+    }
     counts.rows_ += detail::evict(index);
     counts.rows_ += detail::adopt(index);
     std::sort(
@@ -999,7 +1076,7 @@ inline BuildCounts build() {
     for (const Spatial::ColliderRecord &adopted : index.adopted_) {
         index.grid_.insertStatic(adopted);
     }
-    counts.rows_ += detail::rebinMovers(index, tick);
+    counts.rows_ += detail::rebinMovers(index, tick, rebuild);
     index.grid_.build(kStaticSortsPerBuild);
     if (index.rebuildStaticResponseSolids_) {
         detail::rebuildStaticResponseSolids(index);
@@ -1120,7 +1197,14 @@ class SleepAttachKeyOwner {
         }
         const auto evidence = index->sleepEvidence_.find(entity);
         if (evidence == index->sleepEvidence_.end() ||
-            evidence->second.count_ < kCollisionSleepRestTicks) {
+            evidence->second.count_ < kCollisionSleepRestTicks ||
+            std::any_of(
+                evidence->second.supports_.begin(),
+                evidence->second.supports_.end(),
+                [index](IREntity::EntityId support) {
+                    return index->queuedWakes_.contains(support);
+                }
+            )) {
             return false;
         }
         IREntity::EntityManager &entities = IREntity::getEntityManager();
@@ -1194,7 +1278,8 @@ inline bool sameCollider(
 
 /// Records one completed response result, `interval` updates after the body's
 /// previous one at the body's cadence. Returns true when the body has reached
-/// the promotion threshold on this result.
+/// the promotion threshold on this result. A support counts when it cannot
+/// move: a settled static solid, or a body that is itself asleep.
 inline bool observeRested(
     IREntity::EntityId entity,
     const IRComponents::C_LocalTransform &local,
@@ -1241,6 +1326,9 @@ inline bool observeRested(
                 return true;
             }
             const auto &type = supportRecord->archetypeNode->type_;
+            if (sleepingTag != IREntity::kNullComponent && type.contains(sleepingTag)) {
+                return index.queuedWakes_.contains(support);
+            }
             return staticTag == IREntity::kNullComponent ||
                    settledTag == IREntity::kNullComponent || !type.contains(staticTag) ||
                    !type.contains(settledTag);
@@ -1393,6 +1481,14 @@ inline void wake(IREntity::EntityId entity) {
         }
         membership.value()->filedFlags_ &= ~(ColliderIndex::kSleeper | ColliderIndex::kListener);
         ColliderIndex::detail::unlinkSleeper(*index, entity);
+        // Whatever sleeps on this body loses its support.
+        const auto dependents = index->supportSleepers_.find(entity);
+        if (dependents != index->supportSleepers_.end()) {
+            const std::vector<IREntity::EntityId> sleepers = dependents->second;
+            for (IREntity::EntityId sleeper : sleepers) {
+                wake(sleeper);
+            }
+        }
         const auto world = IREntity::getComponentOptional<IRComponents::C_WorldTransform>(entity);
         if (world) {
             IREntity::setComponentDeferred(
@@ -1407,6 +1503,28 @@ inline void wake(IREntity::EntityId entity) {
         IREntity::removeComponentDeferred<IRComponents::C_ColliderIndexed>(entity);
         IREntity::removeComponentDeferred<IRComponents::C_Sleeping>(entity);
         index->rebuildRequired_ = true;
+    }
+}
+
+/// Wakes a sleeper that another body hit, the bodies it sleeps on, and
+/// through `wake` whatever sleeps on any of them.
+inline void wakePile(IREntity::EntityId entity) {
+    IRComponents::C_ColliderIndex &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    std::vector<IREntity::EntityId> pile{entity & IREntity::IR_ENTITY_ID_BITS};
+    for (std::size_t next = 0; next < pile.size(); ++next) {
+        const auto supports = index.sleeperSupports_.find(pile[next]);
+        if (supports == index.sleeperSupports_.end()) {
+            continue;
+        }
+        for (IREntity::EntityId support : supports->second) {
+            if (index.sleeperSupports_.contains(support) &&
+                std::find(pile.begin(), pile.end(), support) == pile.end()) {
+                pile.push_back(support);
+            }
+        }
+    }
+    for (IREntity::EntityId sleeper : pile) {
+        wake(sleeper);
     }
 }
 

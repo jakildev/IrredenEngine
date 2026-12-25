@@ -24,6 +24,7 @@
 #include <irreden/spatial/spatial_cell.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -74,11 +75,17 @@ class SpatialGrid {
         bucket.push_back(SpatialHit{entity, worldPos});
     }
 
-    // Gather every inserted entity within `radius` of `center`. Clears `out`
-    // then appends the hits; pass a reused scratch vector to stay alloc-free.
-    void queryRadius(IRMath::vec3 center, float radius, std::vector<SpatialHit> &out) const {
+    // Gather inserted entities within `radius` of `center`, stopping at
+    // `maxHits`. Clears `out` then appends the hits; pass a reused scratch
+    // vector to stay alloc-free. The default preserves the uncapped C++ API.
+    void queryRadius(
+        IRMath::vec3 center,
+        float radius,
+        std::vector<SpatialHit> &out,
+        std::size_t maxHits = std::numeric_limits<std::size_t>::max()
+    ) const {
         out.clear();
-        if (radius <= 0.0f) {
+        if (radius <= 0.0f || maxHits == 0) {
             return;
         }
         const float radiusSq = radius * radius;
@@ -96,6 +103,9 @@ class SpatialGrid {
                         const IRMath::vec3 delta = hit.pos_ - center;
                         if (IRMath::dot(delta, delta) <= radiusSq) {
                             out.push_back(hit);
+                            if (out.size() == maxHits) {
+                                return;
+                            }
                         }
                     }
                 }

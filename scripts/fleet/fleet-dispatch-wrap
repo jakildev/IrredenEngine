@@ -221,6 +221,12 @@ rm -f "$FLEET_THROTTLE_FLAG"
 export FLEET_QUOTA_FLAG="$RATE_LIMIT_DIR/$PANE_KEY.quota-seen"
 rm -f "$FLEET_QUOTA_FLAG"
 
+# Expired-login detection. The stream touches this only for the CLI's complete
+# synthetic authentication failure record. The wrapper turns it into the
+# host-wide marker the dispatcher gates on and a pane-scoped completion signal.
+export FLEET_AUTH_FLAG="$RATE_LIMIT_DIR/$PANE_KEY.auth-seen"
+rm -f "$FLEET_AUTH_FLAG"
+
 # Dispatch-outcome marker. fleet-claim touches this whenever the
 # iteration takes or releases a fleet lock — i.e. whenever it did productive
 # work — and fleet-dispatcher reads it back in cleanup_stale_dispatches to
@@ -258,7 +264,7 @@ SIDECAR="$SESSIONS_DIR/$worktree_name.session.json"
 # a continuation of finished work.
 _resume_role=0
 case "$ROLE" in
-    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|smoke-worker) _resume_role=1 ;;
+    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|platform-catchup|smoke-worker) _resume_role=1 ;;
 esac
 
 # Is there genuine unfinished work in this worktree that a resumed session should
@@ -661,10 +667,24 @@ else
 fi
 quiet_lease_cleanup
 TRIGGERS_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}/triggers"
+AUTH_SEEN=0
+[[ -f "$FLEET_AUTH_FLAG" ]] && AUTH_SEEN=1
+rm -f "$FLEET_AUTH_FLAG"
 QUOTA_SEEN=0
 [[ -f "$FLEET_QUOTA_FLAG" ]] && QUOTA_SEEN=1
 rm -f "$FLEET_QUOTA_FLAG"
-if { [[ "$FLEET_RUNTIME" == claude && "$rc" == "2" ]] || (( rc != 0 && QUOTA_SEEN )); }; then
+if [[ "$FLEET_RUNTIME" == claude && "$AUTH_SEEN" == "1" ]]; then
+    mkdir -p "$TRIGGERS_DIR" "$RATE_LIMIT_DIR"
+    _auth_epoch=$(date +%s)
+    _auth_marker="${FLEET_STATE_DIR:-$HOME/.fleet/state}/claude-auth-fault"
+    _auth_tmp=$(mktemp "${_auth_marker}.XXXXXX")
+    printf '%s\n' "$_auth_epoch" > "$_auth_tmp"
+    mv -f "$_auth_tmp" "$_auth_marker"
+    printf '%s\n' "$_auth_epoch" > "$RATE_LIMIT_DIR/$PANE_KEY.auth.ts"
+    touch "$TRIGGERS_DIR/$ROLE"
+    echo "fleet-dispatch-wrap: Claude authentication expired on $ROLE ($PANE_KEY); recorded host fault + re-armed $ROLE" >&2
+    unset _auth_epoch _auth_marker _auth_tmp
+elif { [[ "$FLEET_RUNTIME" == claude && "$rc" == "2" ]] || (( rc != 0 && QUOTA_SEEN )); }; then
     # Usage-limit (quota) exit — long cooldown via the .ts marker, and re-arm
     # the role. The dispatcher consumed the trigger at launch, and nothing
     # else re-arms a mid-task resume: the claim took the item out of the
@@ -746,7 +766,7 @@ fi
 #   - otherwise (task finished + worktree reset, or a no-op iteration) -> clear.
 if (( _resume_role )); then
     if (( RESUMED )) && [[ "$rc" != "0" ]]; then
-        if [[ "$rc" == "2" || "$THROTTLE_SEEN" == "1" || "$QUOTA_SEEN" == "1" ]]; then
+        if [[ "$rc" == "2" || "$THROTTLE_SEEN" == "1" || "$QUOTA_SEEN" == "1" || "$AUTH_SEEN" == "1" ]]; then
             :
         else
             _rfail=$(_read_sidecar resume_failures); _rfail=${_rfail:-0}

@@ -1,4 +1,4 @@
-"""Tests for ``platform_launch_argv`` — the Windows bash-launch rewrite (#3007).
+"""Tests for ``platform_launch_argv`` — the Windows bash-launch rewrite.
 
 ``fleet-run`` / ``fleet-build`` are extensionless bash scripts on PATH, and
 native-Windows Python resolves an argv[0] with no extension only by appending
@@ -116,7 +116,7 @@ class TestWindowsWrapsThroughBash(unittest.TestCase):
 
 
 class TestResolveBash(unittest.TestCase):
-    """Direct coverage of ``resolve_bash`` (#3052) — ``platform_launch_argv``
+    """Direct coverage of ``resolve_bash`` — ``platform_launch_argv``
     only exercises it through the Windows branch above, leaving the
     non-Windows early return unpinned."""
 

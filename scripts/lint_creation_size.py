@@ -17,6 +17,14 @@ REPO = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).resolve().with_name("lint_creation_size_baseline.json")
 FILE_CAP = 1_000
 WARN_BAND = 10
+# Lines a directory may hold above its recorded total while its entry file is
+# split: a move adds includes and declarations. File budgets get no allowance.
+SEAM_HEADROOM = {
+    "creations/editors/voxel_editor": 600,
+    "creations/demos/shape_debug": 400,
+    "creations/demos/fog_demo": 300,
+    "creations/demos/canvas_stress": 250,
+}
 SOURCE_SUFFIXES = {".cpp", ".hpp"}
 FLAG_DECLARATION = re.compile(
     r'\.(?:flag|integer|number|string|optionalInt|numbers|enumValue)\(\s*"(--[^"]*)"'
@@ -112,7 +120,7 @@ def budgets(counts, baseline):
     }
     active_roots = {creation_root(rel) for rel in baseline["files"]}
     directory_budgets = {
-        root: baseline["directories"][root]
+        root: baseline["directories"][root] + SEAM_HEADROOM.get(root, 0)
         for root in active_roots
         if root in counts["directories"] and root in baseline["directories"]
     }
@@ -188,7 +196,9 @@ def write_baseline(counts, prior, path=None, at_wall=False):
     roots = sorted({creation_root(rel) for rel in oversized})
     directory_totals = {root: counts["directories"][root] for root in roots}
     for root, lines in directory_totals.items():
-        if root in prior["directories"] and lines > prior["directories"][root]:
+        if root in SEAM_HEADROOM and root in prior["directories"]:
+            directory_totals[root] = prior["directories"][root]
+        elif root in prior["directories"] and lines > prior["directories"][root]:
             if at_wall and lines <= prior["directories"][root] + WARN_BAND:
                 directory_totals[root] = prior["directories"][root]
             else:
@@ -298,6 +308,13 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
             if name in base_counts[kind]
         }
         floors = dict.fromkeys(head, FILE_CAP if kind == "files" else 0)
+        if kind == "directories":
+            # The base's measured total would take the headroom back.
+            floors.update(
+                (name, base[name][1])
+                for name in SEAM_HEADROOM
+                if name in head and name in base
+            )
         graded_budgets[kind] = {
             name: ratchet_against.effective_budget(budget, base.get(name), floors[name])
             for name, (_, budget) in head.items()

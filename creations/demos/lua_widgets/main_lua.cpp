@@ -9,13 +9,12 @@
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
-#include <irreden/update/systems/system_propagate_transform.hpp>
-#include <irreden/voxel/systems/system_update_voxel_set_children.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_sync_viewport_subjects.hpp>
 #include <irreden/render/systems/system_viewport_to_framebuffer.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_camera_scroll_zoom.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
@@ -111,22 +110,23 @@ void initSystems() {
          IRSystem::System<IRSystem::CAMERA_SCROLL_ZOOM>::create()}
     );
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
-    IRSystem::registerPipeline(
-        IRTime::Events::UPDATE,
-        {
-            IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-            IRSystem::createSystem<IRSystem::UPDATE_VOXEL_SET_CHILDREN>(),
-            IRSystem::createSystem<IRSystem::LIFETIME>(),
-        }
+    std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
+        {.omit_ = {
+             IRSystem::LOD_UPDATE,
+             IRSystem::REBUILD_GRID_VOXELS,
+             IRSystem::REBUILD_GRID_VOXELS_IMPLICIT,
+         }}
     );
+    updatePipeline.push_back(IRSystem::createSystem<IRSystem::LIFETIME>());
+    IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(
         renderPipeline.end(),
         {
             IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
         }
     );
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
         {IRComponents::WidgetKind::PANEL,
          IRComponents::WidgetKind::LABEL,

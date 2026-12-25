@@ -41,30 +41,7 @@ layout(std430, binding = 28) restrict buffer SunShadowDepthMap {
 
 #include "ir_frame_data_voxel_to_trixel.glsl"
 
-layout(std140, binding = 29) uniform FrameDataSun {
-    uniform vec4 sunDirection;
-    uniform float sunIntensity;
-    uniform float sunAmbient;
-    uniform int shadowsEnabled;
-    uniform int aoEnabled;
-    uniform vec4 sunBasisU;
-    uniform vec4 sunBasisV;
-    uniform vec2 sunBufferOriginUV;
-    uniform vec2 sunBufferTexelSize;
-    uniform vec2 cascadeOriginUV_0;
-    uniform vec2 cascadeTexelSize_0;
-    uniform vec2 cascadeOriginUV_1;
-    uniform vec2 cascadeTexelSize_1;
-    uniform float cascadeSplitDepth;
-    uniform int cascadeCount;
-    // Coverage-splat radius (sun texels), doubling as the kill switch —
-    // 0 ⇒ the exact single-write path. Mirrors FrameDataSun in ir_render_types.hpp;
-    // see docs/design/sun-shadow-bake-coverage.md.
-    uniform float sunSplatMaxTexels;
-    uniform float sunMaxShadowThrow;  // unused here (receiver-only)
-    uniform vec4 sunCasterViewToWorld;  // unused here; places fogCeilingEnabled at 144
-    uniform ivec4 fogCeilingEnabled;
-};
+#include "ir_sun_frame_data.glsl"
 
 layout(r32i, binding = 0) readonly uniform iimage2D trixelDistances;
 layout(rg32ui, binding = 3) readonly uniform uimage2D trixelEntityIds;

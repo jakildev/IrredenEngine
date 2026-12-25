@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <list>
 #include <type_traits>
 #include <utility>
@@ -240,6 +241,12 @@ class SystemManager {
         return system == m_dispatchingSystem ? m_dispatchingClass : kDefaultCadenceClass;
     }
 
+    /// The last class the running pass of `system` dispatches, for work done
+    /// once after every class; 0 for an unclassed system and outside a dispatch.
+    CadenceClassId lastDispatchClass(SystemId system) const {
+        return system == m_dispatchingSystem ? m_lastDispatchClass : kDefaultCadenceClass;
+    }
+
     template <typename Tag> void addSystemTag(SystemId system) {
         SystemRecord &tagged = record(system);
         tagged.includeArchetype_.insert(IREntity::getComponentType<Tag>());
@@ -284,7 +291,8 @@ class SystemManager {
         Concurrency concurrency = Concurrency::SERIAL,
         std::uint32_t cadence = 1,
         std::uint32_t offset = 0,
-        Archetype readOnly = {}
+        Archetype readOnly = {},
+        std::function<void()> beginTick = {}
     );
 
     /// A system with no component pack: `beginTick` and `endTick` run once
@@ -437,6 +445,20 @@ class SystemManager {
     SystemId findEngineSystem(SystemName name) const {
         const auto it = m_engineSystemIds.find(name);
         return it == m_engineSystemIds.end() ? kNullSystemId : it->second;
+    }
+    SystemId findSystemByName(std::string_view name) const {
+        SystemId match = kNullSystemId;
+        for (std::size_t index = 0; index < m_records.size(); ++index) {
+            const SystemId id = static_cast<SystemId>(index);
+            if (m_records[id].name_ != name) {
+                continue;
+            }
+            if (match != kNullSystemId) {
+                return kNullSystemId;
+            }
+            match = id;
+        }
+        return match;
     }
     const TimingAccum &getTimingAccum(SystemId id) const {
         return record(id).timing_;
@@ -704,6 +726,7 @@ class SystemManager {
     PerEventClass<bool> m_classDue{};
     SystemId m_dispatchingSystem = kNullSystemId;
     CadenceClassId m_dispatchingClass = kDefaultCadenceClass;
+    CadenceClassId m_lastDispatchClass = kDefaultCadenceClass;
     // Main-thread scratch for a classed dispatch: each matched node's class,
     // then the nodes ordered by class. A classed system never shares a group.
     std::vector<CadenceClassId> m_nodeClassScratch;

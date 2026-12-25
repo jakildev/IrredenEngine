@@ -387,11 +387,6 @@ class RecordingRenderDevice final : public IRTest::NullRenderDevice {
     void drawArraysInstanced(IRRender::DrawMode, int, int, int) override {
         m_log.push_back("device:drawArraysInstanced");
     }
-    void copyImageSubData(
-        std::uint32_t, int, int, int, int, std::uint32_t, int, int, int, int, int, int, int
-    ) override {
-        m_log.push_back("device:copyImageSubData");
-    }
     void copyTexture2D(const IRRender::Texture2D &, IRRender::Texture2D &) override {
         m_log.push_back("device:copyTexture2D");
     }
@@ -400,9 +395,6 @@ class RecordingRenderDevice final : public IRTest::NullRenderDevice {
     }
     void clearDefaultFramebuffer() override {
         m_log.push_back("device:clearDefaultFramebuffer");
-    }
-    void clearTexImage(const IRRender::Texture2D *, int, const void *) override {
-        m_log.push_back("device:clearTexImage");
     }
 
   private:

@@ -1,18 +1,13 @@
-// ir_render.hpp under IR_RENDER_STRICT_UMBRELLA (every first-party target
-// defines it): the umbrella must not reach any render-internal header, and
+// ir_render.hpp must not reach any render-internal header, and
 // ir_render_internal.hpp must provide all of them. Header presence is read
 // from the include guards; the second block re-reads them after the internal
 // include, so a renamed guard fails here instead of passing vacuously.
-
-#ifndef IR_RENDER_STRICT_UMBRELLA
-#error "IrredenEngineTest must build with IR_RENDER_STRICT_UMBRELLA defined"
-#endif
 
 #include <irreden/ir_render.hpp>
 
 #if defined(SHADER_NAMES_H) || defined(SHAPES_2D_H) || defined(SHADER_H) || defined(VAO_H) ||      \
     defined(IMAGE_DATA_H) || defined(IR_RENDER_INTERNAL_H)
-#error "ir_render.hpp exports a render-internal header under IR_RENDER_STRICT_UMBRELLA"
+#error "ir_render.hpp exports a render-internal header"
 #endif
 
 #include <irreden/render/ir_render_internal.hpp>

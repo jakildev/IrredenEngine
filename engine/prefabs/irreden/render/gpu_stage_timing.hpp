@@ -389,12 +389,16 @@ struct RenderRunWitness {
     // fields are the frame in progress; `closePoolFrame` folds them into
     // the run.
     std::uint64_t framePositionBytes_ = 0;
+    std::uint64_t framePositionCopies_ = 0;
     std::uint64_t frameCullSlots_ = 0;
     std::uint64_t frameCullWholeCacheSlots_ = 0;
     std::uint64_t frameCullWriteNotifications_ = 0;
     std::uint64_t positionBytes_ = 0;
     std::uint64_t maxFramePositionBytes_ = 0;
     std::uint32_t positionUploadFrames_ = 0;
+    std::uint64_t positionCopies_ = 0;
+    std::uint64_t maxFramePositionCopies_ = 0;
+    bool positionCopiesSupported_ = false;
     std::uint64_t cullSlots_ = 0;
     std::uint64_t maxFrameCullSlots_ = 0;
     std::uint32_t cullRebuildFrames_ = 0;
@@ -404,6 +408,16 @@ struct RenderRunWitness {
     std::uint32_t cullWriteFrames_ = 0;
     std::uint32_t poolFrames_ = 0;
     bool poolFrameOpen_ = false;
+    // Chunk visibility gate over the world pool canvases. A detached canvas
+    // never queries the gate, so it adds nothing here. `frame*` and the two
+    // flags are the frame in progress, folded like the pool work above.
+    std::uint64_t frameChunksAdmitted_ = 0;
+    std::uint64_t frameChunksTested_ = 0;
+    std::uint64_t frameChunksTotal_ = 0;
+    std::uint64_t frameSunFaceChunksAdmitted_ = 0;
+    bool frameChunkGateRan_ = false;
+    bool frameSunFaceChunkGateRan_ = false;
+    IRProfile::ChunkGateSummary chunkGate_;
 
     void openPoolFrame() {
         closePoolFrame();
@@ -419,6 +433,8 @@ struct RenderRunWitness {
         positionBytes_ += framePositionBytes_;
         maxFramePositionBytes_ = IRMath::max(maxFramePositionBytes_, framePositionBytes_);
         positionUploadFrames_ += framePositionBytes_ != 0 ? 1u : 0u;
+        positionCopies_ += framePositionCopies_;
+        maxFramePositionCopies_ = IRMath::max(maxFramePositionCopies_, framePositionCopies_);
         cullSlots_ += frameCullSlots_;
         maxFrameCullSlots_ = IRMath::max(maxFrameCullSlots_, frameCullSlots_);
         cullRebuildFrames_ += frameCullSlots_ != 0 ? 1u : 0u;
@@ -427,9 +443,39 @@ struct RenderRunWitness {
         cullWriteNotifications_ += frameCullWriteNotifications_;
         cullWriteFrames_ += frameCullWriteNotifications_ != 0 ? 1u : 0u;
         framePositionBytes_ = 0;
+        framePositionCopies_ = 0;
         frameCullSlots_ = 0;
         frameCullWholeCacheSlots_ = 0;
         frameCullWriteNotifications_ = 0;
+        chunkGate_.admitted_ += frameChunksAdmitted_;
+        chunkGate_.tested_ += frameChunksTested_;
+        chunkGate_.total_ += frameChunksTotal_;
+        chunkGate_.maxFrameAdmitted_ =
+            IRMath::max(chunkGate_.maxFrameAdmitted_, frameChunksAdmitted_);
+        chunkGate_.maxFrameTotal_ = IRMath::max(chunkGate_.maxFrameTotal_, frameChunksTotal_);
+        chunkGate_.frames_ += frameChunkGateRan_ ? 1u : 0u;
+        chunkGate_.sunFaceAdmitted_ += frameSunFaceChunksAdmitted_;
+        chunkGate_.sunFaceFrames_ += frameSunFaceChunkGateRan_ ? 1u : 0u;
+        frameChunksAdmitted_ = 0;
+        frameChunksTested_ = 0;
+        frameChunksTotal_ = 0;
+        frameSunFaceChunksAdmitted_ = 0;
+        frameChunkGateRan_ = false;
+        frameSunFaceChunkGateRan_ = false;
+    }
+
+    // One world canvas's raster and shadow-feeder gate query in the open frame.
+    void recordChunkGate(std::uint32_t admitted, std::uint32_t tested, std::uint32_t total) {
+        frameChunksAdmitted_ += admitted;
+        frameChunksTested_ += tested;
+        frameChunksTotal_ += total;
+        frameChunkGateRan_ = true;
+    }
+
+    // One world canvas's sun-face caster gate query in the open frame.
+    void recordSunFaceChunkGate(std::uint32_t admitted) {
+        frameSunFaceChunksAdmitted_ += admitted;
+        frameSunFaceChunkGateRan_ = true;
     }
 
     void recordPose(float yaw, float zoom, bool explicitPivot) {

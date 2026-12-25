@@ -5,6 +5,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/script/lua_script.hpp>
 
+#include <irreden/update/components/component_body_contact_response_lua.hpp>
 #include <irreden/update/components/component_collision_response_lua.hpp>
 
 #include <sol/sol.hpp>
@@ -17,6 +18,7 @@
 
 namespace {
 
+using IRComponents::C_BodyContactResponse;
 using IRComponents::C_CollisionResponse;
 using IREntity::EntityId;
 
@@ -28,8 +30,11 @@ class LuaCollisionResponseTest : public testing::Test {
         , m_system_manager{} {
         m_lua.bindLuaDrivenEcs();
         m_lua.registerType<IRMath::ivec3, IRMath::ivec3(int, int, int)>("ivec3");
-        m_lua.registerTypesFromTraits<C_CollisionResponse>();
+        m_lua.registerTypesFromTraits<C_CollisionResponse, C_BodyContactResponse>();
         m_lua.registerCreateEntityBatchFunction<C_CollisionResponse>("createResponders");
+        m_lua.registerCreateEntityBatchFunction<C_CollisionResponse, C_BodyContactResponse>(
+            "createContactBodies"
+        );
     }
 
     IRScript::LuaScript m_lua;
@@ -76,6 +81,31 @@ TEST_F(LuaCollisionResponseTest, BatchFactoryAttachesClampedResponses) {
     EXPECT_TRUE(floored.hasFloor_);
     EXPECT_EQ(floored.floorZ_, 12.0f);
     EXPECT_FALSE(floored.restOnSupport_);
+}
+
+// Opting in is a component of its own, so the plain factory leaves it out.
+TEST_F(LuaCollisionResponseTest, BatchFactoryOptsBodiesIntoEachOther) {
+    auto result = m_lua.lua().safe_script(
+        R"lua(
+        assert(IRComponent.C_BodyContactResponse ~= nil)
+        local opted = IREntity.createContactBodies(
+            ivec3.new(2, 1, 1),
+            function() return C_CollisionResponse.new(0.5, 0.25, true) end,
+            function() return C_BodyContactResponse.new() end
+        )
+        local plain = IREntity.createResponders(
+            ivec3.new(1, 1, 1),
+            function() return C_CollisionResponse.new(0.5, 0.25, true) end
+        )
+        return opted[1].entity, opted[2].entity, plain[1].entity
+    )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    const auto [first, second, plain] = result.get<std::tuple<EntityId, EntityId, EntityId>>();
+    EXPECT_TRUE(IREntity::getComponentOptional<C_BodyContactResponse>(first).has_value());
+    EXPECT_TRUE(IREntity::getComponentOptional<C_BodyContactResponse>(second).has_value());
+    EXPECT_FALSE(IREntity::getComponentOptional<C_BodyContactResponse>(plain).has_value());
 }
 
 TEST_F(LuaCollisionResponseTest, RestSpeedClampsAndRestingIsReadOnly) {

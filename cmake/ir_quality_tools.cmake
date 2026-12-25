@@ -341,8 +341,6 @@ function(irreden_add_quality_targets)
         add_library(irreden_prefab_headers_passing OBJECT EXCLUDE_FROM_ALL
             ${prefab_passing_tus})
         target_link_libraries(irreden_prefab_headers_passing PRIVATE IrredenEngine)
-        target_compile_definitions(irreden_prefab_headers_passing PRIVATE
-            ${IRREDEN_STRICT_UMBRELLA_DEFINITIONS})
         target_compile_options(irreden_prefab_headers_passing PRIVATE
             "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-g0>")
         if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -356,8 +354,6 @@ function(irreden_add_quality_targets)
         add_library(irreden_prefab_headers_baseline OBJECT EXCLUDE_FROM_ALL
             ${prefab_baseline_tus})
         target_link_libraries(irreden_prefab_headers_baseline PRIVATE IrredenEngine)
-        target_compile_definitions(irreden_prefab_headers_baseline PRIVATE
-            ${IRREDEN_STRICT_UMBRELLA_DEFINITIONS})
         target_compile_options(irreden_prefab_headers_baseline PRIVATE
             "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-g0>")
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

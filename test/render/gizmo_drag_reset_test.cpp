@@ -271,14 +271,55 @@ TEST(GizmoDragGestureTest, PendingPressCannotSurviveReleaseDisableCameraOrGui) {
     }
 }
 
-TEST(GizmoDragGestureTest, CurrentPressUsesHoverWithoutQuery) {
-    GizmoDrag drag;
-    PressQueries queries;
-    drag.mouseLeftPressedThisFrame_ = drag.mouseLeftDown_ = true;
-    drag.updatePress(queries, false, false, {});
-    EXPECT_TRUE(drag.useHover_);
-    EXPECT_EQ(queries.requests_, 0);
-    EXPECT_EQ(drag.pressStats_.requests_, 0u);
+// Two live handles and a left press. A current pick must decide the drag by
+// itself: GIZMO_HOVER stamps hover_ from an earlier pick call, which can have
+// served an older frame. The cases stop at startsDrag because beginDrag needs
+// a live RenderManager.
+class GizmoCurrentPressTest : public GizmoDragResetTest {
+  protected:
+    GizmoCurrentPressTest() {
+        m_picked.anchorEntity_ = IREntity::createEntity();
+        m_other.anchorEntity_ = IREntity::createEntity();
+        m_drag.mouseLeftPressedThisFrame_ = m_drag.mouseLeftDown_ = true;
+    }
+
+    void press(IREntity::EntityId entity) {
+        m_drag.updatePress(m_queries, false, false, {.entity_ = entity});
+    }
+
+    IREntity::EntityId m_pickedId = IREntity::createEntity();
+    IREntity::EntityId m_otherId = IREntity::createEntity();
+    IRComponents::C_GizmoHandle m_picked;
+    IRComponents::C_GizmoHandle m_other;
+    GizmoDrag m_drag;
+    PressQueries m_queries;
+};
+
+TEST_F(GizmoCurrentPressTest, StartsOnThePickedHandleWhenNoHandleIsHovered) {
+    press(m_pickedId);
+    EXPECT_FALSE(m_drag.startsDrag(m_otherId, m_other));
+    EXPECT_TRUE(m_drag.startsDrag(m_pickedId, m_picked));
+    EXPECT_TRUE(m_drag.useHover_);
+    EXPECT_EQ(m_queries.requests_, 0);
+    EXPECT_EQ(m_drag.pressStats_.requests_, 0u);
+}
+
+TEST_F(GizmoCurrentPressTest, IgnoresAStaleHoverOnAnotherHandle) {
+    m_other.hover_ = true;
+    press(m_pickedId);
+    EXPECT_FALSE(m_drag.startsDrag(m_otherId, m_other));
+    EXPECT_TRUE(m_drag.startsDrag(m_pickedId, m_picked));
+}
+
+TEST_F(GizmoCurrentPressTest, EmptyPickStartsNothingAndTheResultLastsOneTick) {
+    m_picked.hover_ = true;
+    press(IREntity::kNullEntity);
+    EXPECT_FALSE(m_drag.startsDrag(m_pickedId, m_picked));
+
+    press(m_pickedId);
+    m_drag.mouseLeftPressedThisFrame_ = false;
+    m_drag.updatePress(m_queries, false, false, {});
+    EXPECT_FALSE(m_drag.startsDrag(m_pickedId, m_picked));
 }
 
 } // namespace

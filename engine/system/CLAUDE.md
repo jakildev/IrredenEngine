@@ -73,7 +73,8 @@ as a non-deriving system with no writes.
 ### Runtime-typed systems and one-shot queries
 
 `createSystemDynamic` accepts resolved include/exclude archetypes and invokes a
-`void(ArchetypeNode *)` body once per matching node. The body owns row iteration.
+`void(ArchetypeNode *)` body once per matching node. The body owns row iteration;
+its optional `beginTick` hook runs once before those nodes each dispatch.
 Dynamic systems have no `SystemName` registry entry and cannot use
 `Concurrency::PARALLEL_FOR` because they have no ranged row binder.
 
@@ -88,10 +89,11 @@ nothing when no archetype matches. Cadence never gates direct queries.
 the id, filters, params, cadence, concurrency, and pipeline membership unchanged;
 row-iterating systems cannot use it.
 
-`findSystem(SystemName)` returns the enum-registered system id or
-`kNullSystemId`. Dynamic systems are absent. Treat `0` as a valid id and use only
-`kNullSystemId` as the missing sentinel. Registering one name to different ids is
-a debug assertion failure.
+`findSystem(SystemName)` returns the enum-registered system id;
+`findSystemByName(string_view)` returns an id only for one exact record-name match.
+Both return `kNullSystemId` on a miss. Treat `0` as a valid id and use only
+`kNullSystemId` as the missing sentinel. Registering one enum name to different ids
+is a debug assertion failure.
 
 ## Per-system parameters
 

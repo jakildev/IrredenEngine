@@ -3,4 +3,14 @@
 
 IRSpatial = {}
 
+function IRSpatial.gather(...) end
+
+function IRSpatial.hitX(...) end
+
+function IRSpatial.hitY(...) end
+
+function IRSpatial.hitZ(...) end
+
 function IRSpatial.queryRadius(...) end
+
+function IRSpatial.setQueryable(...) end

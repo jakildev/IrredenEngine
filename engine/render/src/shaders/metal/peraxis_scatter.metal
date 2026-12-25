@@ -234,7 +234,7 @@ vertex VertexOut v_peraxis_scatter(
     out.ownerPixel = frameData.overflowMode != 0 ? int2(-1) : ij;
     // Cell-anchor sum — keeps the depth-color binning consistent with the
     // authored-lattice depth the composite key carries.
-    out.isoDepth = origin.x + origin.y + origin.z - 1.5f;
+    out.isoDepth = pos3DtoDistance(origin) - 1.5f;
     out.depthColorMode = frameData.depthColorMode;
     out.depthColorExtent = frameData.depthColorExtent;
     if (frameData.scatterDebugMode == kOverlayPerAxisId) {

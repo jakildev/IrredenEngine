@@ -38,7 +38,7 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 - `cmake/run_glsl_reserved_word_check.cmake` rejects GLSL reserved words as
   `.glsl` identifiers (NVIDIA GL fails); rename the `.metal` twin.
 - Derive large SSBO word indices at runtime; constant ones cost NVIDIA minutes per cold link.
-- The sun record pool (slot 28) is capacity-parametric: GLSL derives the capacity from the bound length, Metal reads the header word at `kSourceFaceCapacityOffset`, and every word from the spill counter on is addressed through the `sourceFace*Index` helpers. The `kSourceFace*Offset` constants describe the default allocation only; a CPU reader takes the bake system's `recordLayout_` ([capacity design](../../docs/design/sun-face-index-capacity.md#record-pool-exhaustion)).
+- The sun record pool (slot 28) is capacity-parametric: GLSL derives the capacity from `FrameDataSun.sunRecordBufferWords` (the bake system publishes the pool's word count with each frame upload; a kernel that addresses the pool binds slot 29 with it), Metal reads the header word at `kSourceFaceCapacityOffset`, and every word from the spill counter on is addressed through the `sourceFace*Index` helpers. The `kSourceFace*Offset` constants describe the default allocation only; a CPU reader takes the bake system's `recordLayout_` ([capacity design](../../docs/design/sun-face-index-capacity.md#record-pool-exhaustion)).
 - NVIDIA GL defers a self-fed indirect dispatch; what releases it: `detail::forEachOverflowSortStep`.
 - NVIDIA GL blocks the CPU until the GPU drains on a `subData` into a buffer a queued shader wrote, on an indirect dispatch or draw from a buffer a shader wrote this frame, and on a readback of the newest GPU counters. Each goes through a GPU-timeline copy: `IRRender::resetBufferFromSeed` from a constant buffer (`HoveredEntityIdReset`, `overflowCtrlSeed_`, `cellIndirectReset_`), `IRRender::publishIndirectArgs` into an args copy no program binds (`indirectArgsBuf_`, `perAxisIndirectArgsBuf_`, `cellIndirectArgs_`, `overflowSortArgsCopyBuf_`, `overflowDrawArgs_`), and for readbacks a `detail::GpuReadbackRing` slot handed over only once `completedSubmissionSerial()` reaches the serial that encoded its copy (`cullStatsRing_`, `overflowCtrlRing_`); never gate a readback on "N writes ago", since on Metal a frame's writes share one uncommitted command buffer and `getSubData` reads shared storage without waiting.
 
@@ -110,13 +110,12 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
   on destruction; destroyed attachments fall back to the default render target.
 - Metal R32I image atomics land in scratch storage. For a canvas's own texture,
   call `resolveImageAtomicScratch` after atomic passes and before its first reader,
-  having cleared it through `clearTexImage`. A later dispatch consuming a foreign
+  having cleared it. A later dispatch consuming a foreign
   canvas's atomic depth resolves it into a main-canvas-layout texture first.
 - Metal `Texture2D::clear()` / `subImage2D()` writes are ordered through the
   frame command buffer; a same-frame CPU `getBytes` read still needs an explicit commit and wait.
-- Both Metal texture-clear APIs share immutable clear-source buffers. A changed
-  pattern replaces the source until queued work drains; unchanged patterns reuse
-  it. Encoder timing and R32I scratch mirroring remain caller-specific.
+  `clear()` is the only whole-texture clear: it resets an R32I texture's atomic scratch too, and
+  reads an immutable source buffer; a changed pattern gets a new one, the old retiring after queued work.
 
 ## Camera and raster contracts
 
@@ -190,8 +189,3 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 - GUI canvas size defaults to `mainCanvasSize / guiScale` (`setGuiCanvasFullResolution()`: main-framebuffer resolution).
   `getViewport()` is physical framebuffer pixels; cursors are window points until `windowPointsToFramebufferPx`,
   and a GUI or hitbox hover test compares in `getMousePositionMainFramebuffer()` space, never the output view.
-
-## Deprecated
-
-- `ir_render.hpp` re-exporting `shader_names.hpp`, `shapes_2d.hpp`, `shader.hpp`, `vao.hpp`, `image_data.hpp`:
-  include `<irreden/render/ir_render_internal.hpp>` (or the specific header) where you use them. Define `IR_RENDER_STRICT_UMBRELLA` to find dependents; every first-party target defines it. #5537.
