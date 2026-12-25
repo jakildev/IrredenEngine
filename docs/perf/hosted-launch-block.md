@@ -99,3 +99,11 @@ rebuilds.
   one, `IRLuaPerfGrid` zoom 1 reads about 8% better against it and
   `IRLuaPerfGridEval` at grid 16 about 2%, which can earn a pull request a
   `perf:improved` label it did not cause.
+
+Six hosted jobs on four runner classes measured the result. None of 18 timed
+grid 64 zoom 1 cells has a block: six `IRLuaPerfGrid` cells of a first head, and
+six of each binary from rebuilt sides. `IRLuaPerfGridEval` at grid 16 has none in
+three, against 20 of 26 stored captures.
+
+The launches add 153 to 175 s to a matrix that settles three binaries and 87 to
+109 s to one that settles two.
