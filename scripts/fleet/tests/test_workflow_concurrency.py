@@ -237,7 +237,14 @@ def policy_errors(name: str, text: str) -> list[str]:
             errors.append("Fleet Tests suite replacement bypasses detector admission")
         else:
             suite_group = match.group("group")
-            errors.extend(_suite_cancel_errors(match.group("cancel"), contexts))
+            cancels = {
+                label: evaluate_flag(match.group("cancel"), context)
+                for label, context in contexts.items()
+            }
+            if not all(cancels[label] for label in ("pr_a1", "pr_a2", "pr_b")):
+                errors.append("a pull request head does not cancel its running suite")
+            if any(cancels[label] for label in ("push_a1", "push_a2", "push_b")):
+                errors.append("a push cancels a running suite")
             suite_keys = {
                 label: evaluate_group(suite_group, context)
                 for label, context in contexts.items()
@@ -310,6 +317,19 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "\n".join(policy_errors("dependency-pins.yml", text)),
         )
 
+    def test_push_finishes_cancel_arm_mutations_fail(self):
+        text = self.workflow("render-harness-tests.yml")
+        match = _TOP_CONCURRENCY_RE.search(text)
+        self.assertIsNotNone(match)
+        start, end = match.span("cancel")
+        for literal, finding in (
+            ("true", "a push cancels a running suite"),
+            ("false", "a pull request head does not cancel its running suite"),
+        ):
+            with self.subTest(literal=literal):
+                mutated = text[:start] + literal + text[end:]
+                self.assertEqual(policy_errors("render-harness-tests.yml", mutated), [finding])
+
     def test_exception_mutations_fail(self):
         all_checks = self.workflow("all-checks.yml").replace(
             "github.event.workflow_run.head_sha || inputs.sha", "github.run_id"
@@ -342,22 +362,17 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "\n".join(policy_errors("baseline-edits-label.yml", label_grader)),
         )
 
-    def test_suite_cancel_arm_mutations_fail(self):
-        for name, block in (
-            ("fleet-tests.yml", _FLEET_JOB_RE),
-            ("render-harness-tests.yml", _TOP_CONCURRENCY_RE),
+    def test_fleet_suite_cancel_arm_mutations_fail(self):
+        text = self.workflow("fleet-tests.yml")
+        match = _FLEET_JOB_RE.search(text)
+        self.assertIsNotNone(match)
+        start, end = match.span("cancel")
+        for literal, finding in (
+            ("true", "a push cancels a running suite"),
+            ("false", "a pull request head does not cancel its running suite"),
         ):
-            text = self.workflow(name)
-            match = block.search(text)
-            self.assertIsNotNone(match)
-            start, end = match.span("cancel")
-            for literal, finding in (
-                ("true", "a push cancels a running suite"),
-                ("false", "a pull request head does not cancel its running suite"),
-            ):
-                with self.subTest(workflow=name, literal=literal):
-                    mutated = text[:start] + literal + text[end:]
-                    self.assertEqual(policy_errors(name, mutated), [finding])
+            mutated = text[:start] + literal + text[end:]
+            self.assertEqual(policy_errors("fleet-tests.yml", mutated), [finding])
 
     def test_fleet_suite_comment_mutations_fail(self):
         text = self.workflow("fleet-tests.yml")
