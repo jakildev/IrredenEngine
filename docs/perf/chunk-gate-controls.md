@@ -10,6 +10,8 @@ python3 scripts/perf/chunk_gate_controls.py \
 
 Omit `--profiling` to run both profiling states. `--dry-run` prints the cases without creating the output directory. The matrix intentionally makes no frame-time claim.
 
+`--sun-record-capacity N` holds the sun shadow record pool at `N` records in every case, a power of two from 8 to 16,777,216. Without it the demo's default pool applies. It exists because the pool, not the draw, sets the `perAxisSurfaceFb` difference between the two orders ([why](surface-draw-allocation-order.md)).
+
 | Spawn order | Zoom | Motion | Purpose |
 |---|---:|---|---|
 | grid | 4 | frozen | On-screen survivor baseline |

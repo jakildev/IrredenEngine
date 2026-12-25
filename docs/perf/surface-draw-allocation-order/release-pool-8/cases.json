@@ -1,0 +1,61 @@
+{
+  "rounds": 1,
+  "common": [
+    "--no-overlay",
+    "--pivot-origin",
+    "--yaw",
+    "0.785398163",
+    "--auto-profile",
+    "60",
+    "--sun-record-capacity",
+    "8",
+    "--sun-record-ceiling",
+    "8"
+  ],
+  "cases": {
+    "release-profiling-on-grid-zoom4-frozen": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--zoom",
+      "4",
+      "--wave-freeze"
+    ],
+    "release-profiling-on-grid-zoom16-frozen": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--zoom",
+      "16",
+      "--wave-freeze"
+    ],
+    "release-profiling-on-grid-zoom16-moving": [
+      "--config-preset",
+      "configs/perf/million.lua",
+      "--zoom",
+      "16"
+    ],
+    "release-profiling-on-scattered-zoom4-frozen": [
+      "--config-preset",
+      "configs/perf/million-scattered.lua",
+      "--zoom",
+      "4",
+      "--wave-freeze"
+    ],
+    "release-profiling-on-scattered-zoom16-frozen": [
+      "--config-preset",
+      "configs/perf/million-scattered.lua",
+      "--zoom",
+      "16",
+      "--wave-freeze"
+    ],
+    "release-profiling-on-scattered-zoom16-moving": [
+      "--config-preset",
+      "configs/perf/million-scattered.lua",
+      "--zoom",
+      "16"
+    ]
+  },
+  "trees": {
+    "release": "build-release"
+  },
+  "order": "forward on odd rounds; reverse on even rounds"
+}
