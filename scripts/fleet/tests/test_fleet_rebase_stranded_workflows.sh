@@ -44,7 +44,9 @@ def workflow(path_name):
     text = "name: gate\non:\n  pull_request:\n"
     if state.get("unbuilt") and path_name.endswith("/c.yml"):
         text = ("name: Long\non:\n  pull_request:\n    branches: [master]\n"
-                "    paths:\n      - 'engine/**'\n")
+                "    paths:\n      - 'engine/**'\njobs:\n  build:\n"
+                "    if: github.event_name != 'pull_request' || "
+                "github.event.pull_request.base.ref == 'master'\n")
     return {"content": base64.b64encode(text.encode()).decode(), "path": path_name}
 
 
@@ -113,9 +115,13 @@ if args[:1] == ["api"]:
                     "created_at": "2026-01-01T00:03:00Z",
                 })
             if state.get("unbuilt") and not state.get("runs_started"):
-                # Every gate ran while the pull request was stacked; c.yml never.
+                # Every gate ran while the pull request was stacked; c.yml never
+                # built: no run, or in a native stack a run with its job skipped.
                 runs.append({**runs[0], "id": 4,
                              "path": ".github/workflows/b.yml@refs/heads/master"})
+                if state.get("skipped"):
+                    runs.append({**runs[0], "id": 5, "conclusion": "skipped",
+                                 "path": ".github/workflows/c.yml@refs/heads/master"})
             for row in runs:
                 row["event"] = "pull_request"
             body = {"total_count": len(runs), "workflow_runs": runs}
@@ -247,11 +253,13 @@ json.dump(state, open(path, "w"))
 PY
 }
 for event in base_ref_changed automatic_base_change_succeeded; do
-    unbuilt "$event"
-    "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
-    assert_eq "$(calls)" "close reopen" "$event: one close followed by one reopen"
-    "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
-    assert_eq "$(calls)" "close reopen" "$event: the reopened head is not closed again"
+    for extra in '{}' '{"skipped":true}'; do
+        unbuilt "$event" "$extra"
+        "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+        assert_eq "$(calls)" "close reopen" "$event $extra: one close followed by one reopen"
+        "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
+        assert_eq "$(calls)" "close reopen" "$event $extra: the reopened head is not closed again"
+    done
 done
 # 2026-01-01T00:01:00Z is 1767225660.
 unbuilt base_ref_changed

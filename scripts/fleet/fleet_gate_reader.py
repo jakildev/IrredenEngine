@@ -245,6 +245,7 @@ class GateReader:
         self.branch = None
         self.gates = None
         self.workflow_texts = {}
+        self.deferred = None
         self.head_runs = {}
         self.master = {}
         self.master_listings = {}
@@ -578,13 +579,16 @@ class GateReader:
     def deferred_workflows(self):
         """OwedError when a workflow file cannot be read for the answer."""
         self.load()
-        return owed_workflows.deferred_workflows(self.workflow_texts)
+        if self.deferred is None:
+            self.deferred = owed_workflows.deferred_workflows(self.workflow_texts)
+        return self.deferred
 
-    def deferred_not_started(self, sha):
-        """The deferred workflows with no pull_request run on `sha`."""
+    def deferred_unbuilt(self, sha):
+        """The deferred workflows with no build on `sha`: no pull_request run,
+        or a newest one that concluded skipped."""
         deferred = self.deferred_workflows()
-        started = owed_workflows.newest_pull_request_runs(self.all_runs(sha)) if deferred else {}
-        return {path: row for path, row in deferred.items() if path not in started}
+        built = owed_workflows.builds(self.all_runs(sha)) if deferred else {}
+        return {path: row for path, row in deferred.items() if path not in built}
 
     def admitted(self, pr, deferred):
         """`{path: name}`: which of `deferred` the PR's changed files admit,
@@ -618,6 +622,19 @@ class GateReader:
             ):
                 latest[path] = run
         return latest
+
+    def readings(self, sha):
+        """`latest_runs`, less each deferred workflow's run that is no reading
+        of the head: any run on a head with no build of it, and a skipped run
+        under a newer one."""
+        latest = self.latest_runs(sha)
+        deferred = self.deferred_workflows()
+        if not deferred:
+            return latest
+        built = owed_workflows.builds(self.all_runs(sha))
+        return {path: run for path, run in latest.items()
+                if path not in deferred
+                or (path in built and run.get("conclusion") != "skipped")}
 
     def carry_source(self, sha):
         """The head a trusted restack-carry check on `sha` names, or None.
@@ -679,7 +696,7 @@ class GateReader:
             if source is None or source in seen:
                 break
             seen.add(source)
-            for path, run in self.latest_runs(source).items():
+            for path, run in self.readings(source).items():
                 if path not in latest:
                     latest[path] = run
                     carried[path] = source
@@ -722,7 +739,7 @@ class GateReader:
         a failed head run was one of those; `carried` is `{path: source sha}`
         for each reading a restack-carry chain filled."""
         self.load()
-        latest = self.latest_runs(sha)
+        latest = self.readings(sha)
         short = sha[:9]
         carried = self.carry_missing(sha, latest)
         awaiting = [
@@ -969,7 +986,7 @@ def unbuilt_state(reader, pr):
     if pr.get("baseRefName") != owed_workflows.TRUNK:
         return no("every gate has a run")
     try:
-        absent = reader.deferred_not_started(sha)
+        absent = reader.deferred_unbuilt(sha)
         if not absent:
             return no("every gate has a run")
         runs = reader.all_runs(sha)

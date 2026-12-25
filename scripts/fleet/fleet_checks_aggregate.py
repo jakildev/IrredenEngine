@@ -11,7 +11,8 @@ The verdict, read on the newest check run per check name:
   failure  any concluded failure, timed_out, startup_failure or action_required
   pending  otherwise, any check queued or running, a newest run that was
            cancelled or went stale, an always-run workflow with no run on the
-           head yet, or a workflow the head owes with no `pull_request` run
+           head yet, or a workflow the head owes with no build there (a run
+           of it that concluded skipped is none)
   success  otherwise; skipped and neutral are green
 
 An always-run workflow is one whose pull_request trigger fires on every head
@@ -234,8 +235,8 @@ def verdict(check_runs, workflow_runs, always_run, statuses=None, owed=None):
     if readings["failure"]:
         return "failure", _describe("failed", readings["failure"])
     missing = [name for path, name in always_run.items() if path not in runs]
-    started = owed_workflows.newest_pull_request_runs(workflow_runs)
-    missing += [name for path, name in (owed or {}).items() if path not in started]
+    built = owed_workflows.builds(workflow_runs)
+    missing += [name for path, name in (owed or {}).items() if path not in built]
     if readings["pending"] or missing:
         parts = []
         if readings["pending"]:
@@ -316,7 +317,7 @@ def reconcile(api, repo, sha, root, target_url=None):
     if computed[0] == "success":
         try:
             deferred = owed_workflows.deferred_workflows(workflow_texts(root))
-            if set(deferred) - set(owed_workflows.newest_pull_request_runs(workflow_runs)):
+            if set(deferred) - set(owed_workflows.builds(workflow_runs)):
                 owed = owed_on_head(api, repo, sha, deferred)
                 computed = verdict(check_runs, workflow_runs, always_run, statuses, owed)
         except owed_workflows.OwedError as e:

@@ -10,6 +10,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 import fleet_gate_reader as subject  # noqa: E402
+import fleet_owed_workflows as owed_workflows  # noqa: E402
 
 
 def run(run_id, path, conclusion, created, status="completed"):
@@ -556,11 +557,13 @@ class UnbuiltHead(unittest.TestCase):
     LINT = ".github/workflows/lint.yml"
     CLOSES = ".github/workflows/closes.yml"
     LONG = ".github/workflows/long.yml"
+    LONG_TRIGGER = ("name: Long\non:\n  pull_request:\n    branches: [master]\n"
+                    "    paths:\n      - 'engine/**'\n")
+    LONG_JOBS = f"jobs:\n  build:\n    if: {owed_workflows.JOB_CONDITION}\n"
     TEXTS = {
         LINT: "on:\n  pull_request:\n",
         CLOSES: "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n",
-        LONG: ("name: Long\non:\n  pull_request:\n    branches: [master]\n"
-               "    paths:\n      - 'engine/**'\n"),
+        LONG: LONG_TRIGGER + LONG_JOBS,
     }
     RETARGETED = "2026-01-01T01:00:00Z"
 
@@ -640,6 +643,22 @@ class UnbuiltHead(unittest.TestCase):
         self.runs[-1]["event"] = "workflow_dispatch"
         self.assertEqual(self.state()["state"], "repairable")
 
+    def test_a_skipped_newest_run_is_no_build(self):
+        """A native stack member's run: started, and every job skipped."""
+        self.runs.append(self.pr_run(3, self.LONG, "2026-01-01T00:00:00Z", "skipped"))
+        for event in ("base_ref_changed", "automatic_base_change_succeeded"):
+            with self.subTest(event=event):
+                self.events[0]["event"] = event
+                result = self.state()
+                self.assertEqual((result["state"], result["missing"]),
+                                 ("repairable", [self.LONG]))
+        self.runs.insert(0, self.pr_run(0, self.LONG, "2025-12-31T00:00:00Z"))
+        self.assertEqual(self.state()["state"], "repairable")
+        self.events.append({"event": "reopened", "created_at": "2026-01-01T02:00:00Z"})
+        self.assertEqual(self.state()["state"], "reopened")
+        self.runs.append(self.pr_run(4, self.LONG, "2026-01-01T02:00:05Z", None, "queued"))
+        self.assert_no("every gate has a run")
+
     def test_failed_and_unfinished_work_is_excluded(self):
         other = ".github/workflows/other.yml"
         for conclusion, status, reason in (("failure", "completed", "head has a failed run"),
@@ -670,14 +689,81 @@ class UnbuiltHead(unittest.TestCase):
         result = self.state()
         self.assertEqual(result["state"], "no")
         self.assertIn("owed workflows not computed: changed-file count 2", result["reason"])
-        self.texts[self.LONG] += "    types: [opened]\n"
+        self.texts[self.LONG] = self.LONG_TRIGGER + "    types: [opened]\n" + self.LONG_JOBS
         self.assertIn("is not modelled", self.state()["reason"])
+        self.texts[self.LONG] = self.LONG_TRIGGER + "jobs:\n  build:\n    runs-on: x\n"
+        self.assertIn("job 'build' lacks", self.state()["reason"])
         self.texts = dict(self.TEXTS)
         self.count = None
         with mock.patch.object(FakeReader, "changed_files",
                                side_effect=subject.Unreadable("HTTP 502")), \
                 self.assertRaises(subject.Unreadable):
             self.state()
+
+
+class DeferredReadings(unittest.TestCase):
+    """What the hold reading and a restack carry take from a deferred workflow."""
+
+    LINT = UnbuiltHead.LINT
+    LONG = UnbuiltHead.LONG
+    OTHER = ".github/workflows/other.yml"
+    HEAD, REPLACED = "a" * 40, "b" * 40
+
+    class Reader(FakeReader):
+        def __init__(self, by_sha, carry):
+            super().__init__([], gates=[DeferredReadings.LINT])
+            self.workflow_texts = dict(UnbuiltHead.TEXTS)
+            self.by_sha = by_sha
+            self.carry = carry
+
+        def all_runs(self, sha):
+            return self.by_sha.get(sha, [])
+
+        def carry_source(self, sha):
+            return self.carry.get(sha)
+
+    def long(self, id_, conclusion="success", status="completed"):
+        return UnbuiltHead.pr_run(id_, self.LONG, f"2026-01-01T00:00:{id_:02d}Z",
+                                  conclusion, status)
+
+    def reading(self, *runs):
+        return self.Reader({self.HEAD: list(runs)}, {}).readings(self.HEAD).get(self.LONG)
+
+    def test_a_skipped_run_is_never_a_reading(self):
+        for runs, expected in (
+                ([self.long(1, "skipped")], None),
+                ([self.long(1), self.long(2, "skipped")], None),
+                ([self.long(1, "failure"), self.long(2, "skipped")], None),
+                ([self.long(1, "skipped"), self.long(2, None, "in_progress")], None),
+                ([self.long(1, "skipped"), self.long(2, "cancelled")], None),
+                ([self.long(1, "skipped"), self.long(2)], 2),
+                ([self.long(1, "failure")], 1)):
+            with self.subTest(runs=runs):
+                reading = self.reading(*runs)
+                self.assertEqual(reading and reading["id"], expected)
+
+    def test_a_skipped_run_of_another_workflow_is_a_reading(self):
+        skipped = UnbuiltHead.pr_run(1, self.OTHER, "2026-01-01T00:00:00Z", "skipped")
+        reader = self.Reader({self.HEAD: [skipped]}, {})
+        self.assertEqual(reader.readings(self.HEAD), {self.OTHER: skipped})
+
+    def carried(self, *replaced):
+        """The carry onto a restacked head whose long workflow is running."""
+        lint = UnbuiltHead.pr_run(9, self.LINT, "2026-01-01T00:00:00Z")
+        other = UnbuiltHead.pr_run(8, self.OTHER, "2026-01-01T00:00:00Z")
+        reader = self.Reader(
+            {self.HEAD: [lint, self.long(7, None, "in_progress")],
+             self.REPLACED: [other, *replaced]}, {self.HEAD: self.REPLACED})
+        *lines, carried = reader.holds(self.HEAD)
+        return lines, carried
+
+    def test_a_replaced_head_with_only_skipped_runs_carries_as_one_with_none(self):
+        no_run = self.carried()
+        self.assertEqual(no_run[1], {self.OTHER: self.REPLACED})
+        self.assertEqual(self.carried(self.long(1, "skipped")), no_run)
+        self.assertEqual(self.carried(self.long(1), self.long(2, "skipped")), no_run)
+        self.assertEqual(self.carried(self.long(1))[1],
+                         {self.OTHER: self.REPLACED, self.LONG: self.REPLACED})
 
 
 if __name__ == "__main__":

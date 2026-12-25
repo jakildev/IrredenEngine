@@ -3,21 +3,28 @@
 
 A workflow is deferred when its `pull_request` trigger starts only for a pull
 request aimed at the trunk: a `branches` filter that lists the trunk and nothing
-else. A stacked pull request does not start it, so a missing run has two
-meanings: the `paths:` filter did not match, or the head was pushed while the
-pull request was stacked and was never built. `owed` tells them apart.
+else. A pull request stacked by its base alone does not start it. GitHub starts
+it on a native stack member as if the member were aimed at the stack's base, so
+every job of a deferred workflow also carries `JOB_CONDITION`, and that run
+concludes `skipped` with no job run. A head with no build of a deferred
+workflow is then one of two things: the `paths:` filter did not match, or the
+head was pushed while the pull request was stacked. `owed` tells them apart.
 
   owed    base is the trunk, and the workflow's `paths:` list admits one of the
           changed files (a deferred workflow with no list is admitted by any)
-  paid    the newest `pull_request` run of the workflow on that head completed
-          with `success`; `unpaid` names every owed workflow short of that
+  built   the newest `pull_request` run of the workflow on that head did not
+          conclude `skipped` (`builds`); every reader treats a head without
+          one as a head with no run
+  paid    built, and that run completed with `success`; `unpaid` names every
+          owed workflow short of that
 
 The inputs are the trunk's own workflow files, never the pull request's. The
 trigger parser here is also the one `fleet_checks_aggregate` reads with.
 
 Every input this module cannot answer from raises `OwedError`: a trigger or
-pattern it does not model, a changed-file list shorter than the pull request's
-own count. A caller treats that as owed, never as "owes nothing".
+pattern it does not model, a deferred workflow with a job that lacks the
+condition, a changed-file list shorter than the pull request's own count. A
+caller treats that as owed, never as "owes nothing".
 """
 
 import functools
@@ -33,6 +40,11 @@ DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
 MODELLED_KEYS = {"branches", "paths"}
 # GitHub's listing of a pull request's files stops here, 100 to a page.
 MAX_FILE_PAGES = 30
+# The whole `if:` of every job of a deferred workflow. It reads the pull
+# request's own base, where the trigger's `branches` filter reads the base of
+# the stack a native member belongs to.
+JOB_CONDITION = ("github.event_name != 'pull_request' || "
+                 f"github.event.pull_request.base.ref == '{TRUNK}'")
 
 
 class OwedError(ValueError):
@@ -143,6 +155,17 @@ def workflow_name(text):
     return None
 
 
+def job_conditions(text):
+    """`{job id: the value of its `if:`, or None}` for a workflow's jobs."""
+    lines = strip_comments(text)
+    at = next((i for i, line in enumerate(lines) if re.match(r"^jobs\s*:", line)), None)
+    if at is None:
+        return {}
+    jobs = _mapping(_block(lines, at)[0]) or {}
+    return {job: (_mapping(children) or {}).get("if", (None, []))[0]
+            for job, (_, children) in jobs.items()}
+
+
 _ENTRY = r"""'[^']*'|"[^"\\]*"|[^\s,'"\[\]{}&*!|>%@`][^,'"\[\]{}]*"""
 
 
@@ -219,6 +242,12 @@ def deferred_workflows(texts):
             if unmodelled:
                 raise OwedError(f"pull_request key {unmodelled[0]!r} is not modelled")
             paths = _entries(*filters["paths"]) if "paths" in filters else None
+            conditions = job_conditions(text)
+            if not conditions:
+                raise OwedError("no job found to carry the base condition")
+            bare = sorted(job for job, value in conditions.items() if value != JOB_CONDITION)
+            if bare:
+                raise OwedError(f"job {bare[0]!r} lacks `if: {JOB_CONDITION}`")
         except OwedError as exc:
             raise OwedError(f"{path}: {exc}") from exc
         found[path] = Deferred(workflow_name(text) or path, paths)
@@ -252,15 +281,27 @@ def newest_pull_request_runs(workflow_runs):
     return newest
 
 
+def builds(workflow_runs):
+    """`{path: run}`: the build each workflow has among one head's runs, read
+    for a deferred workflow only. It is the newest `pull_request` run, unless
+    that run concluded `skipped`: no job ran, so the head has no build, exactly
+    as with no run. The newest run alone decides, so an older run of any
+    conclusion under a skipped one is no build either."""
+    return {path: run for path, run in newest_pull_request_runs(workflow_runs).items()
+            if run.get("conclusion") != "skipped"}
+
+
 def unpaid(owed_set, workflow_runs):
-    """`{path: reading}` for each owed workflow with no passing run on the head
-    `workflow_runs` were read from. A skipped or neutral run built nothing."""
+    """`{path: reading}` for each owed workflow with no passing build on the
+    head `workflow_runs` were read from. A neutral run built nothing."""
     newest = newest_pull_request_runs(workflow_runs)
+    built = builds(workflow_runs)
     readings = {}
     for path in owed_set:
-        run = newest.get(path)
+        run = built.get(path)
         if run is None:
-            readings[path] = "no pull_request run"
+            readings[path] = ("newest pull_request run was skipped" if path in newest
+                              else "no pull_request run")
         elif run.get("status") != "completed" or run.get("conclusion") != "success":
             readings[path] = f"{run.get('status') or '?'}/{run.get('conclusion') or '?'}"
     return readings

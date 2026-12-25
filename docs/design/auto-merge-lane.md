@@ -105,17 +105,19 @@ narrower classes are the ways to keep one for a human click.
    status, is judged as above.
 
    A rollup shows only the checks that started, so the lane also requires each
-   workflow the head **owes** (`owed_reading`). The long workflows start only
+   workflow the head **owes** (`owed_reading`). The long workflows build only
    for a pull request aimed at `master`. A head pushed while its pull request
    was stacked can therefore have passing lints, a `success` `all-checks` status
    and no build. `fleet_owed_workflows.py` derives what is owed from the same
    master commit's workflow files and the changed files already read. The newest
    `pull_request` run of each owed workflow on the classified head must be
-   `completed` with `success`. `skipped` and `neutral` built nothing, and
-   neither a dispatched run, a run on an earlier head nor a carried reading
-   counts. The refusal names the workflow and the head whatever the posted
-   status says. An owed set that cannot be computed refuses. This is read after
-   gates 5 to 9, just before a pending `all-checks` is settled.
+   `completed` with `success`. A `skipped` run is no build
+   ([`fleet-tooling-contracts.md` § Restarting workflows after a push-before-retarget](fleet-tooling-contracts.md#restarting-workflows-after-a-push-before-retarget)),
+   `neutral` built nothing, and neither a dispatched run, a run on an earlier
+   head nor a carried reading counts. The refusal names the workflow and the
+   head whatever the posted status says. An owed set that cannot be computed
+   refuses. This is read after gates 5 to 9, just before a pending `all-checks`
+   is settled.
 5. A current green `baseline-edits` answer whose base, owner label and master
    rule blobs all match.
 6. The path class is enabled (above). A `ratchet` head is also re-read against

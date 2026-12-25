@@ -29,11 +29,13 @@
 # a gate has no run of any status, the remedy is close and reopen, not Update
 # branch: the base edit did not emit a pull_request event for the final head.
 #
-# A workflow whose pull_request trigger is limited to master does not start for
-# a stacked PR (fleet_owed_workflows.py). An approved PR on master is held for
-# each such workflow its changed files admit that never ran on its head, with
-# tier-0's repair or a person's as the remedy. An approved stacked PR whose
-# changed files admit one is held until its replay onto master.
+# A workflow whose pull_request trigger is limited to master builds nothing for
+# a stacked PR: it does not start, or in a native stack its run concludes
+# skipped, which reads as no run (fleet_owed_workflows.py). An approved PR on
+# master is held for each such workflow its changed files admit that has no
+# build on its head, with tier-0's repair or a person's as the remedy. An
+# approved stacked PR is held the same way until its replay onto master; one
+# whose head has a build of each is not.
 #
 # A red that master already carries is told apart from the PR's own. When the
 # head and master both failed a workflow whose jobs annotate their failed
@@ -410,19 +412,19 @@ def stranded_remedy(reader, pr, prs, repo):
 
 
 def owed_workflow_holds(reader, pr, carried, remedy):
-    """The holds for the workflows that start only for a pull request aimed at
-    master. `remedy` is called when a head aimed at master lacks a run."""
+    """The holds for the workflows that build only for a pull request aimed at
+    master, each on a head with no build of it and no carried reading. `remedy`
+    is called when that head is aimed at master."""
     try:
-        if fleet_checks_red.stack_base(pr):
-            later = reader.admitted(pr, reader.deferred_workflows())
-            return [f"long workflows ({', '.join(sorted(later.values()))}) run when this PR is "
-                    "replayed onto master — nothing to trigger, and a merge from the stack "
-                    "would land it unbuilt"] if later else []
-        absent = {path: row for path, row in reader.deferred_not_started(pr["headRefOid"]).items()
+        absent = {path: row for path, row in reader.deferred_unbuilt(pr["headRefOid"]).items()
                   if path not in carried}
         owed = reader.admitted(pr, absent)
     except (Unreadable, KeyError, TypeError, ValueError) as e:
         return [f"owed workflows unreadable ({e})"]
+    if owed and fleet_checks_red.stack_base(pr):
+        return [f"long workflows ({', '.join(sorted(owed.values()))}) run when this PR is "
+                "replayed onto master — nothing to trigger, and a merge from the stack "
+                "would land it unbuilt"]
     return [f"{name} ({path}) never ran on head {pr['headRefOid'][:9]}, which owes it before "
             f"master — {remedy()}" for path, name in sorted(owed.items())]
 

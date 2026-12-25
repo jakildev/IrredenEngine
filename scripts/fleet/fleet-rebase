@@ -60,7 +60,7 @@
 #     three failed, the answer file tells fleet-automerge the owner merges it.
 #   - A mergeable, master-based PR whose push predates its base change and has
 #     required workflows with no run is closed and immediately reopened. So is
-#     one that ran them while stacked and still owes a workflow that starts only
+#     one that ran them while stacked and still owes a workflow that builds only
 #     for pull requests aimed at master (fleet_owed_workflows.py). The repair
 #     preserves the head and review state and is crash-recoverable.
 #
