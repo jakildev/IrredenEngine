@@ -196,14 +196,15 @@ cell_list() {
 }
 
 VERDICT_LINE=""
-if [[ $STATUS -eq 1 ]]; then
+if [[ $STATUS -eq 1 || "${FORCE_PAIRS:-}" == "1" ]]; then
+  STORED_STATUS=$STATUS
   STATUS=0
   [[ -n "$FIRST_PARENT" ]] || cannot_confirm "HEAD is not a two-parent merge, so there is no base to measure"
   # A head that read slower than its stored capture has shown no improvement.
   : > "$IMPROVED_CELLS"
   : > "$PAIR_SECTIONS"
   measure_pair --confirm "$PAIR_DIR" "$HEAD_DIR" "Same-runner confirmation" "$FIRST_PAIR_CELLS"
-  if [[ ! -s "$FIRST_PAIR_CELLS" ]]; then
+  if [[ ! -s "$FIRST_PAIR_CELLS" && "${FORCE_PAIRS:-}" != "1" ]]; then
     VERDICT_LINE=":white_check_mark: **Not confirmed** — the stored comparison is over ${REGRESS_PCT}%, but on this runner no graded cell is. The first same-runner pair decided, so the check is green."
   else
     measure_pair --reproduce "${PAIR_DIR}-again" "$PAIR_RETURN_DIR" "Second same-runner pair" "$SECOND_PAIR_CELLS"
@@ -213,6 +214,10 @@ if [[ $STATUS -eq 1 ]]; then
       VERDICT_LINE=":warning: **Regression detected** — over ${REGRESS_PCT}% on mean frame avg against the stored capture, and in both same-runner pairs on $(cell_list <<< "$CONFIRMED_CELLS"). Fix or justify before merging."
     else
       VERDICT_LINE=":white_check_mark: **Not reproduced** — the first same-runner pair is over ${REGRESS_PCT}% on $(cell_list < "$FIRST_PAIR_CELLS"), but no cell is over it in both pairs. The second pair decided, so the check is green."
+    fi
+    if [[ "${FORCE_PAIRS:-}" == "1" ]]; then
+      VERDICT_LINE="PROOF HEAD, both pairs forced: stored status ${STORED_STATUS}; first pair over the threshold on [$(cell_list < "$FIRST_PAIR_CELLS")]; second pair on [$(cell_list < "$SECOND_PAIR_CELLS")]; both on [$(cell_list <<< "$CONFIRMED_CELLS")]; status ${STATUS}."
+      echo "perf-gate: ${VERDICT_LINE}"
     fi
   fi
 fi
