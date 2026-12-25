@@ -1,6 +1,7 @@
 #include "editor_state.hpp"
 #include "editor_operations.hpp"
 #include "commands/commands.hpp"
+#include "panels/panels.hpp"
 #include "session_checks/session_checks.hpp"
 #include "editor_typography.hpp"
 #include "editor_widget_geometry.hpp"
@@ -175,7 +176,6 @@
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include "hierarchy_panel.hpp"
 #include "part_edit_history.hpp"
-#include "recipe_reapply.hpp"
 #include "local_part_edit.hpp"
 #include "motion_preview.hpp"
 #include "motion_preview_panel.hpp"
@@ -277,7 +277,6 @@ void replayDocumentUndo(bool redo) {
 
 constexpr float kRotationSensitivity = 0.004f;
 
-void refreshRecipeHandles();
 void disableJointAuthoringForLocalEdit();
 void refreshLocalPartEdit();
 
@@ -295,7 +294,7 @@ void setTransformMode(bool on) {
         on;
     IRSystem::getSystemParams<System<IRSystem::GIZMO_DRAG>>(g_editor.gizmoDragSystem_)->enabled_ =
         on;
-    refreshRecipeHandles();
+    refreshRecipeHandles(g_editor);
 }
 
 struct RotateParams {
@@ -613,7 +612,7 @@ void selectEditorPart(int index, bool createGizmos) {
     syncPartModeDropdown();
     reseatEditorMirrorAxes();
     syncPartSizeReadout();
-    refreshRecipeHandles();
+    refreshRecipeHandles(g_editor);
 }
 
 void closeLocalPartEdit() {
@@ -628,7 +627,7 @@ void closeLocalPartEdit() {
     g_editor.sceneVoxelSetEntity_ = source;
     g_editor.documentStatus_ = "Returned to assembly; local edits kept.";
     reseatEditorMirrorAxes();
-    refreshRecipeHandles();
+    refreshRecipeHandles(g_editor);
 }
 
 void refreshLocalPartEdit() {
@@ -801,7 +800,7 @@ void clearEntitySceneForLoad() {
     closeLocalPartEdit();
     clearUndoHistory();
     g_editor.entityScene_.clear();
-    refreshRecipeHandles();
+    refreshRecipeHandles(g_editor);
     g_editor.editableVoxelSet_ = IREntity::kNullEntity;
     g_editor.sceneVoxelSetEntity_ = IREntity::kNullEntity;
     if (g_editor.partsList_ != IREntity::kNullEntity) {
@@ -1151,7 +1150,7 @@ void applyEditRaw(
     bool place,
     Color placeColor,
     std::uint8_t boneId,
-    bool paintOnly = false
+    bool paintOnly
 ) {
     if (paintOnly && set.mutableAuthoredRecords()[flat].color_.alpha_ == 0)
         return;
@@ -1310,27 +1309,8 @@ void applyEdit(
     }
 }
 
-// How a binding change reaches the RECIPES sliders. IF_SHOWN writes them only
-// while they already describe the bound recipe; REPOINT first points the list
-// and the sliders at it.
-enum class RecipeSliderSync { NONE, IF_SHOWN, REPOINT };
-
-struct RecipeBindingChange {
-    std::string partId_;
-    std::optional<PartRecipeBinding> before_;
-    std::optional<PartRecipeBinding> after_;
-    RecipeSliderSync sliderSync_ = RecipeSliderSync::NONE;
-};
-
-void setPartBinding(
-    const std::string &partId,
-    const std::optional<PartRecipeBinding> &binding,
-    RecipeSliderSync sync
-);
-
 void commitStroke(
-    bool derivedStateAlreadySynced = false,
-    std::optional<RecipeBindingChange> bindingChange = std::nullopt
+    bool derivedStateAlreadySynced, std::optional<RecipeBindingChange> bindingChange
 ) {
     if (g_editor.pendingStroke_.empty() && !bindingChange) {
         return;
@@ -1401,6 +1381,7 @@ void commitStroke(
         refreshLocalPartEdit();
         if (bindingChange) {
             setPartBinding(
+                g_editor,
                 bindingChange->partId_,
                 redo ? bindingChange->after_ : bindingChange->before_,
                 bindingChange->sliderSync_
@@ -2387,7 +2368,7 @@ void finishPartEdits() {
                     edit.partId_,
                     redo ? edit.after_ : edit.before_
                 );
-                refreshRecipeHandles();
+                refreshRecipeHandles(g_editor);
             };
             IRVoxelEditor::pushDocumentUndo(
                 {"TRANSFORM PART", [replay]() { replay(false); }, [replay]() { replay(true); }, {}}
@@ -2421,7 +2402,7 @@ bool cancelPartEdits() {
             g_editor.gizmoDragSystem_
         );
         drag->dragHandle_ = IREntity::kNullEntity;
-        refreshRecipeHandles();
+        refreshRecipeHandles(g_editor);
         cancelled = true;
     }
     if (const auto *pending = g_editor.lodGesture_.pending()) {
@@ -2827,752 +2808,6 @@ void seedDemoSkeleton() {
     voxelSet.markPoolRecordsChanged();
 }
 
-void destroyWidgetPager(
-    IREntity::EntityId &previous, IREntity::EntityId &next, IREntity::EntityId &label
-) {
-    for (IREntity::EntityId *pager : {&previous, &next, &label}) {
-        if (*pager != IREntity::kNullEntity)
-            IREntity::destroyEntity(*pager);
-        *pager = IREntity::kNullEntity;
-    }
-}
-
-void destroyRecipePager() {
-    destroyWidgetPager(
-        g_editor.recipePagePrevBtn_,
-        g_editor.recipePageNextBtn_,
-        g_editor.recipePageLabel_
-    );
-}
-
-// The step a RECIPES slider nudges and Ctrl-snaps by for @p param: the
-// declared lattice, one unit for an INT, else the slider default of a
-// hundredth of the range.
-float recipeParamSliderStep(const RecipeParam &param) {
-    if (param.step_)
-        return *param.step_;
-    if (param.type_ == RecipeParamType::INT)
-        return 1.0f;
-    return (param.max_ - param.min_) / 100.0f;
-}
-
-void bindRecipeSliders() {
-    const std::vector<ModuleRecipe> &recipes = g_editor.moduleHost_.recipes();
-    const bool valid =
-        g_editor.slidersRecipe_ >= 0 && g_editor.slidersRecipe_ < static_cast<int>(recipes.size());
-    const int first = g_editor.recipeParamPage_ * kRecipeParamRowsPerPage;
-    for (int i = 0; i < kRecipeParamRowsPerPage; ++i) {
-        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_editor.recipeSliders_[i]);
-        const bool used =
-            valid &&
-            first + i <
-                static_cast<int>(
-                    recipes[static_cast<std::size_t>(g_editor.slidersRecipe_)].params_.size()
-                );
-        if (used) {
-            const RecipeParam &param = recipes[static_cast<std::size_t>(g_editor.slidersRecipe_)]
-                                           .params_[static_cast<std::size_t>(first + i)];
-            slider.label_ = param.name_;
-            slider.minValue_ = param.min_;
-            slider.maxValue_ = param.max_;
-            slider.step_ = recipeParamSliderStep(param);
-            IRPrefab::Widget::setSliderValue(
-                slider,
-                g_editor.recipeParamValues_[static_cast<std::size_t>(first + i)]
-            );
-        } else {
-            slider.label_.clear();
-            slider.minValue_ = 0.0f;
-            slider.maxValue_ = 1.0f;
-            slider.currentValue_ = 0.0f;
-        }
-        IRPrefab::Widget::setDisabled(g_editor.recipeSliders_[i], !used);
-    }
-}
-
-// Copies the visible rows into the full value vector, snapping a stepped
-// FLOAT row's slider onto its lattice first so the readout, the vector and
-// APPLY hold the same value whatever moved the thumb.
-void syncVisibleRecipeSliderValues() {
-    if (g_editor.slidersRecipe_ < 0 ||
-        g_editor.slidersRecipe_ >= static_cast<int>(g_editor.moduleHost_.recipes().size()))
-        return;
-    const std::vector<RecipeParam> &params =
-        g_editor.moduleHost_.recipes()[static_cast<std::size_t>(g_editor.slidersRecipe_)].params_;
-    const int first = g_editor.recipeParamPage_ * kRecipeParamRowsPerPage;
-    for (int i = 0; i < kRecipeParamRowsPerPage &&
-                    first + i < static_cast<int>(g_editor.recipeParamValues_.size());
-         ++i) {
-        const std::size_t index = static_cast<std::size_t>(first + i);
-        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_editor.recipeSliders_[i]);
-        slider.currentValue_ = recipeParamLatticeValue(params[index], slider.currentValue_);
-        g_editor.recipeParamValues_[index] = slider.currentValue_;
-    }
-}
-
-// Points the parameter sliders at recipe @p recipeIndex and seeds its complete
-// value vector from the recipe defaults. -1 disables all rows.
-void configureRecipeSliders(int recipeIndex) {
-    destroyRecipePager();
-    g_editor.slidersRecipe_ = recipeIndex;
-    g_editor.recipeParamPage_ = 0;
-    g_editor.recipeParamValues_.clear();
-    const std::vector<ModuleRecipe> &recipes = g_editor.moduleHost_.recipes();
-    if (recipeIndex >= 0 && recipeIndex < static_cast<int>(recipes.size())) {
-        const ModuleRecipe &recipe = recipes[static_cast<std::size_t>(recipeIndex)];
-        for (const RecipeParam &param : recipe.params_)
-            g_editor.recipeParamValues_.push_back(param.default_);
-        const int pageCount = recipeParamPageCount(static_cast<int>(recipe.params_.size()));
-        if (pageCount > 1) {
-            g_editor.recipePagePrevBtn_ =
-                IRPrefab::Widget::makeButton(kRecipePagePrevPos, kRecipePageButtonSize, "<");
-            g_editor.recipePageNextBtn_ =
-                IRPrefab::Widget::makeButton(kRecipePageNextPos, kRecipePageButtonSize, ">");
-            g_editor.recipePageLabel_ =
-                IRPrefab::Widget::makeLabel(kRecipePageLabelPos, "1/" + std::to_string(pageCount));
-            IRPrefab::Widget::setDisabled(g_editor.recipePagePrevBtn_, true);
-        }
-    }
-    g_editor.docks_.attach("recipes", g_editor.recipePagePrevBtn_);
-    g_editor.docks_.attach("recipes", g_editor.recipePageNextBtn_);
-    g_editor.docks_.attach("recipes", g_editor.recipePageLabel_);
-    bindRecipeSliders();
-}
-
-// The registered recipe @p binding names, with its index, or null.
-const ModuleRecipe *bindingRecipe(const PartRecipeBinding &binding, std::size_t &index) {
-    const auto &recipes = g_editor.moduleHost_.recipes();
-    const auto found = std::find_if(recipes.begin(), recipes.end(), [&](const auto &recipe) {
-        return recipe.name_ == binding.recipe_;
-    });
-    if (found == recipes.end())
-        return nullptr;
-    index = static_cast<std::size_t>(found - recipes.begin());
-    return &*found;
-}
-
-const ModuleRecipe *boundRecipe(const EditorPart &part, std::size_t &index) {
-    return part.recipeBinding_ ? bindingRecipe(*part.recipeBinding_, index) : nullptr;
-}
-
-void syncRecipeSliders(const PartRecipeBinding &binding, RecipeSliderSync sync) {
-    if (sync == RecipeSliderSync::NONE || g_editor.recipesPanel_ == IREntity::kNullEntity)
-        return;
-    std::size_t recipeIndex = 0;
-    const ModuleRecipe *recipeDefinition = bindingRecipe(binding, recipeIndex);
-    if (recipeDefinition == nullptr)
-        return;
-    const int recipe = static_cast<int>(recipeIndex);
-    if (sync == RecipeSliderSync::IF_SHOWN && g_editor.slidersRecipe_ != recipe)
-        return;
-    // updateRecipesPanel resets the sliders whenever the list selection and
-    // g_editor.slidersRecipe_ differ, so both move together.
-    IRPrefab::Widget::setListSelectedIndex(g_editor.recipeList_, recipe);
-    if (g_editor.slidersRecipe_ != recipe)
-        configureRecipeSliders(recipe);
-    g_editor.recipeParamValues_.clear();
-    g_editor.recipeParamValues_.reserve(recipeDefinition->params_.size());
-    for (std::size_t i = 0; i < recipeDefinition->params_.size(); ++i) {
-        g_editor.recipeParamValues_.push_back(
-            i < binding.values_.size() ? binding.values_[i] : recipeDefinition->params_[i].default_
-        );
-    }
-    bindRecipeSliders();
-}
-
-// Sets the binding of the part whose id is @p partId, if it still exists, and
-// re-places the handles. The sliders follow only for the selected part.
-void setPartBinding(
-    const std::string &partId,
-    const std::optional<PartRecipeBinding> &binding,
-    RecipeSliderSync sync
-) {
-    EditorPart *part = g_editor.entityScene_.findPart(partId);
-    if (part == nullptr)
-        return;
-    part->recipeBinding_ = binding;
-    if (binding && part == g_editor.entityScene_.selectedPart())
-        syncRecipeSliders(*binding, sync);
-    refreshRecipeHandles();
-}
-
-// Recipe @p recipeIndex's in-bounds cells in @p set at @p values under
-// @p mask, or false with the failure logged.
-bool evaluateRecipeCells(
-    std::size_t recipeIndex,
-    const std::vector<float> &values,
-    const std::vector<RecipeClassMaskEntry> &mask,
-    const C_VoxelSetNew &set,
-    std::vector<RecipeCell> &cells
-) {
-    std::string error;
-    if (!g_editor.moduleHost_.evaluate(recipeIndex, values, set.size_, mask, cells, error)) {
-        IR_LOG_ERROR("Recipe evaluation failed: {}", error);
-        return false;
-    }
-    std::erase_if(cells, [&set](const RecipeCell &cell) {
-        const ivec3 local = cell.local_;
-        return local.x < 0 || local.x >= set.size_.x || local.y < 0 || local.y >= set.size_.y ||
-               local.z < 0 || local.z >= set.size_.z;
-    });
-    return true;
-}
-
-// Replaces the cells @p binding's recipe makes at its values with the ones it
-// makes at @p newValues, in the pending stroke: a cell only the old values
-// made is cleared, and every new cell is written with the colour rule of the
-// APPLY that bound it. Resyncs the set, so a held drag shows each frame's shape.
-bool reapplyRecipe(
-    IREntity::EntityId voxelSetEntity,
-    std::size_t recipeIndex,
-    const PartRecipeBinding &binding,
-    const std::vector<float> &newValues
-) {
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(voxelSetEntity);
-    std::vector<RecipeCell> oldCells;
-    std::vector<RecipeCell> newCells;
-    if (!evaluateRecipeCells(recipeIndex, binding.values_, binding.mask_, set, oldCells) ||
-        !evaluateRecipeCells(recipeIndex, newValues, binding.mask_, set, newCells))
-        return false;
-    const auto edits = planRecipeReapply(
-        oldCells,
-        newCells,
-        set.authoredRecords(),
-        set.size_,
-        binding.fallbackColor_,
-        binding.fallbackColor_
-    );
-    if (!edits)
-        return false;
-    for (const RecipeReapplyEdit &edit : *edits)
-        applyEditRaw(voxelSetEntity, set, edit.local_, edit.flat_, edit.place_, edit.color_, 0);
-    set.resyncAfterAuthoredEdits();
-    return true;
-}
-
-// Recipe handles: drawn for the selected part's binding while transform mode
-// is on. A handle is a gizmo handle GIZMO_DRAG never drags (null anchor);
-// GIZMO_HOVER flags it from the entity-id readback and updateRecipeHandleDrag
-// runs the gesture.
-constexpr Color kRecipeHandleColor{235, 90, 200, 255};
-
-void setPartGizmoClearance(IREntity::EntityId part, float clearance) {
-    IREntity::forEachComponent<C_GizmoHandle>([&](IREntity::EntityId, C_GizmoHandle &handle) {
-        if (handle.anchorEntity_ == part)
-            handle.viewClearance_ = clearance;
-    });
-}
-
-const EditorPart *recipeHandlePart() {
-    for (const EditorPart &part : g_editor.entityScene_.parts()) {
-        if (part.entity_ == g_editor.recipeHandles_.part_)
-            return &part;
-    }
-    return nullptr;
-}
-
-// Ends the drag in progress, committing what it changed as one undo record.
-void endRecipeHandleDrag() {
-    RecipeHandleState &state = g_editor.recipeHandles_;
-    if (state.dragHandle_ < 0)
-        return;
-    const int handle = state.dragHandle_;
-    state.dragHandle_ = -1;
-    const EditorPart *part = g_editor.entityScene_.findPart(state.dragPartId_);
-    if (part == nullptr || !part->recipeBinding_) {
-        g_editor.pendingStroke_.clear();
-        return;
-    }
-    const PartRecipeBinding after = *part->recipeBinding_;
-    std::size_t recipeIndex = 0;
-    const ModuleRecipe *recipe = bindingRecipe(after, recipeIndex);
-    if (recipe == nullptr || recipeIndex != state.recipe_) {
-        g_editor.pendingStroke_.clear();
-        return;
-    }
-    const RecipeHandle &declared = recipe->handles_[static_cast<std::size_t>(handle)];
-    IR_LOG_INFO(
-        "recipe_handle_released handle={} raw=({:.3f},{:.3f},{:.3f})",
-        declared.name_,
-        state.dragRawPoint_.x,
-        state.dragRawPoint_.y,
-        state.dragRawPoint_.z
-    );
-    if (after.values_ == state.pressValues_ && g_editor.pendingStroke_.empty())
-        return;
-    PartRecipeBinding before = after;
-    before.values_ = state.pressValues_;
-    commitStroke(
-        true,
-        RecipeBindingChange{state.dragPartId_, std::move(before), after, RecipeSliderSync::IF_SHOWN}
-    );
-}
-
-void destroyRecipeHandles() {
-    endRecipeHandleDrag();
-    for (IREntity::EntityId entity : g_editor.recipeHandles_.entities_) {
-        if (entity != IREntity::kNullEntity)
-            IREntity::destroyEntity(entity);
-    }
-    if (const EditorPart *part = recipeHandlePart())
-        setPartGizmoClearance(part->entity_, g_editor.entityScene_.partViewClearance(*part));
-    g_editor.recipeHandles_.entities_.clear();
-    g_editor.recipeHandles_.points_.clear();
-    g_editor.recipeHandles_.part_ = IREntity::kNullEntity;
-}
-
-IREntity::EntityId spawnRecipeHandle(int index) {
-    const IREntity::EntityId handle = IRPrefab::Gizmo::createJointMarker();
-    auto &gizmo = IREntity::getComponent<C_GizmoHandle>(handle);
-    gizmo.baseColor_ = kRecipeHandleColor;
-    IREntity::getComponent<C_ShapeDescriptor>(handle).color_ = kRecipeHandleColor;
-    // placeRecipeHandles writes the clearance every frame; the modifier
-    // carries its displacement.
-    IREntity::setComponent(handle, C_Modifiers{});
-    IREntity::setComponent(handle, C_EditorRecipeHandle{index});
-    return handle;
-}
-
-// True when @p part's set holds its authored cells, so a re-apply can rewrite
-// them in place. A GRID part re-voxelizes its span under any turn or scale;
-// the DETACHED modes turn the part's canvas instead.
-bool partCellsEditableInPlace(const EditorPart &part) {
-    return part.mode_ != RotationMode::GRID ||
-           IRPrefab::GridRotation::isIdentityTransform(
-               IREntity::getComponent<C_WorldTransform>(part.entity_)
-           );
-}
-
-// The recipe whose handles the selected part shows, with its index, or null:
-// in transform mode, on a recipe-bound voxel part whose cells a drag can
-// rewrite in place.
-const ModuleRecipe *shownHandleRecipe(const EditorPart *&part, std::size_t &recipeIndex) {
-    part = g_editor.entitySceneMode_ ? g_editor.entityScene_.selectedPart() : nullptr;
-    if (!g_editor.transformMode_ || part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET ||
-        !partCellsEditableInPlace(*part))
-        return nullptr;
-    const ModuleRecipe *recipe = boundRecipe(*part, recipeIndex);
-    return recipe != nullptr && !recipe->handles_.empty() ? recipe : nullptr;
-}
-
-void refreshRecipeHandles() {
-    const EditorPart *part = nullptr;
-    std::size_t recipeIndex = 0;
-    const ModuleRecipe *bound = shownHandleRecipe(part, recipeIndex);
-    if (bound == nullptr) {
-        destroyRecipeHandles();
-        return;
-    }
-    const PartRecipeBinding &binding = *part->recipeBinding_;
-    const ModuleRecipe &recipe = *bound;
-    if (g_editor.recipeHandles_.part_ != part->entity_ ||
-        g_editor.recipeHandles_.recipe_ != recipeIndex) {
-        destroyRecipeHandles();
-        g_editor.recipeHandles_.part_ = part->entity_;
-        g_editor.recipeHandles_.recipe_ = recipeIndex;
-        g_editor.recipeHandles_.entities_.assign(recipe.handles_.size(), IREntity::kNullEntity);
-        g_editor.recipeHandles_.points_.assign(recipe.handles_.size(), vec3(0.0f));
-    }
-    const ivec3 size = IREntity::getComponent<C_VoxelSetNew>(part->entity_).size_;
-    for (std::size_t i = 0; i < recipe.handles_.size(); ++i) {
-        IREntity::EntityId &entity = g_editor.recipeHandles_.entities_[i];
-        std::string error;
-        if (!g_editor.moduleHost_.evaluateHandleAt(
-                recipeIndex,
-                i,
-                binding.values_,
-                size,
-                g_editor.recipeHandles_.points_[i],
-                error
-            )) {
-            IR_LOG_ERROR("Recipe handle not placed: {}", error);
-            if (entity != IREntity::kNullEntity)
-                IREntity::destroyEntity(entity);
-            entity = IREntity::kNullEntity;
-            continue;
-        }
-        if (entity == IREntity::kNullEntity)
-            entity = spawnRecipeHandle(static_cast<int>(i));
-    }
-}
-
-// Seats each handle on its point and sets the view clearances that order the
-// drawing: every handle in front of all of its part's content, and the part's
-// own gizmo in front of every handle on any pixel they share.
-//
-// With C the part's clearance and d a handle's distance from the part's
-// pivot, a handle cleared by d + C has no point behind the pivot's depth + C.
-// GIZMO_SCREEN_SPACE_SIZE rounds a clearance plus the handle's radius r up to
-// whole view-diagonal steps s, so no point of the handle is nearer than
-// 2d + C + 2r + s; a gizmo cleared by more than that is in front of it.
-void placeRecipeHandles() {
-    const EditorPart *part = recipeHandlePart();
-    if (part == nullptr)
-        return;
-    const auto &set = IREntity::getComponent<C_VoxelSetNew>(part->entity_);
-    const auto &world = IREntity::getComponent<C_WorldTransform>(part->entity_);
-    const float partClearance = g_editor.entityScene_.partViewClearance(*part);
-    const float zoom = IRMath::max(IRRender::getCameraZoom().x, 1e-3f);
-    const float step = IRMath::sqrt(3.0f);
-    float gizmoClearance = partClearance;
-    for (std::size_t i = 0; i < g_editor.recipeHandles_.entities_.size(); ++i) {
-        const IREntity::EntityId entity = g_editor.recipeHandles_.entities_[i];
-        if (entity == IREntity::kNullEntity)
-            continue;
-        const vec3 point = voxelSetLocalToWorld(set, world, g_editor.recipeHandles_.points_[i]);
-        const float reach = IRMath::length(point - world.translation_);
-        IREntity::getComponent<C_LocalTransform>(entity).translation_ = point;
-        auto &handle = IREntity::getComponent<C_GizmoHandle>(entity);
-        handle.viewClearance_ = reach + partClearance;
-        const float radius = handle.referenceParams_.x / zoom;
-        gizmoClearance =
-            IRMath::max(gizmoClearance, 2.0f * reach + partClearance + 2.0f * radius + step + 1.0f);
-    }
-    setPartGizmoClearance(part->entity_, gizmoClearance);
-}
-
-void beginRecipeHandleDrag(int handle) {
-    const EditorPart *part = recipeHandlePart();
-    if (part == nullptr || !part->recipeBinding_)
-        return;
-    RecipeHandleState &state = g_editor.recipeHandles_;
-    const auto &set = IREntity::getComponent<C_VoxelSetNew>(part->entity_);
-    const vec3 point = voxelSetLocalToWorld(
-        set,
-        IREntity::getComponent<C_WorldTransform>(part->entity_),
-        state.points_[static_cast<std::size_t>(handle)]
-    );
-    const vec3 canvasPoint = IRMath::rotateCardinalZ(
-        point,
-        IRMath::rasterYawCardinalIndex(IRPrefab::Camera::getRasterYaw())
-    );
-    state.dragHandle_ = handle;
-    state.dragPartId_ = part->id_;
-    state.pressValues_ = part->recipeBinding_->values_;
-    state.dragPlaneDepth_ = canvasPoint.x + canvasPoint.y + canvasPoint.z;
-}
-
-// One drag frame: the cursor's point on the press plane, taken into the
-// part's set frame and snapped to the cell lattice, goes to the handle's
-// `drag` with the values the drag started from; a change of the clamped
-// result re-applies the recipe and moves the sliders.
-void applyRecipeHandleDrag() {
-    RecipeHandleState &state = g_editor.recipeHandles_;
-    EditorPart *part = g_editor.entityScene_.findPart(state.dragPartId_);
-    if (part == nullptr || !part->recipeBinding_)
-        return;
-    std::size_t recipeIndex = 0;
-    if (boundRecipe(*part, recipeIndex) == nullptr || recipeIndex != state.recipe_)
-        return;
-    PartRecipeBinding binding = *part->recipeBinding_;
-    const auto &set = IREntity::getComponent<C_VoxelSetNew>(part->entity_);
-    const std::optional<vec3> local = voxelSetWorldToLocal(
-        set,
-        IREntity::getComponent<C_WorldTransform>(part->entity_),
-        IRRender::mouseWorldPos3DAtIsoDepthExact(state.dragPlaneDepth_)
-    );
-    if (!local)
-        return;
-    state.dragRawPoint_ = *local;
-    std::vector<float> values;
-    std::string error;
-    if (!g_editor.moduleHost_.evaluateHandleDrag(
-            recipeIndex,
-            static_cast<std::size_t>(state.dragHandle_),
-            state.pressValues_,
-            set.size_,
-            IRMath::roundVec3HalfUp(state.dragRawPoint_),
-            values,
-            error
-        )) {
-        IR_LOG_ERROR("Recipe handle drag ignored: {}", error);
-        return;
-    }
-    if (values == binding.values_ || !reapplyRecipe(part->entity_, recipeIndex, binding, values))
-        return;
-    binding.values_ = std::move(values);
-    setPartBinding(state.dragPartId_, binding, RecipeSliderSync::REPOINT);
-}
-
-// Runs every frame after GIZMO_HOVER: a press on a hovered recipe handle in
-// transform mode starts a drag, which lasts while the button is held.
-void updateRecipeHandleDrag() {
-    if (g_editor.sculpt_.cameraInputBlocked_) {
-        endRecipeHandleDrag();
-        placeRecipeHandles();
-        return;
-    }
-    RecipeHandleState &state = g_editor.recipeHandles_;
-    // A turn, a scale or a mode switch can start or stop the selected part's
-    // handles with no selection or binding change to refresh them.
-    const EditorPart *shownPart = nullptr;
-    std::size_t shownRecipe = 0;
-    if ((shownHandleRecipe(shownPart, shownRecipe) != nullptr) !=
-        (state.part_ != IREntity::kNullEntity))
-        refreshRecipeHandles();
-    const bool pressed = IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
-    const bool down =
-        pressed || IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::HELD);
-    if (state.dragHandle_ >= 0 && !down)
-        endRecipeHandleDrag();
-    if (state.dragHandle_ < 0 && pressed && g_editor.transformMode_) {
-        for (std::size_t i = 0; i < state.entities_.size(); ++i) {
-            const IREntity::EntityId entity = state.entities_[i];
-            if (entity != IREntity::kNullEntity &&
-                IREntity::getComponent<C_GizmoHandle>(entity).hover_) {
-                beginRecipeHandleDrag(static_cast<int>(i));
-                break;
-            }
-        }
-    }
-    if (state.dragHandle_ >= 0)
-        applyRecipeHandleDrag();
-    placeRecipeHandles();
-}
-
-// Evaluates recipe @p recipeIndex at the slider values and writes its cells
-// into the editable set as one stroke, so one Ctrl+Z removes them all. Cells
-// outside the set are skipped and counted. On an entity-scene part the APPLY
-// also binds the part to the recipe at those values, and the undo record
-// restores the binding it replaced.
-void applyRecipe(int recipeIndex) {
-    if (g_editor.sceneVoxelSetEntity_ == IREntity::kNullEntity)
-        return;
-    const ModuleRecipe &recipe =
-        g_editor.moduleHost_.recipes()[static_cast<std::size_t>(recipeIndex)];
-    syncVisibleRecipeSliderValues();
-    std::vector<float> values = g_editor.recipeParamValues_;
-    for (std::size_t i = 0; i < recipe.params_.size(); ++i) {
-        if (recipe.params_[i].type_ == RecipeParamType::INT)
-            values[i] = static_cast<float>(IRMath::roundHalfUp(values[i]));
-        else
-            values[i] = recipeParamLatticeValue(recipe.params_[i], values[i]);
-    }
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sceneVoxelSetEntity_);
-    EditorPart *part = g_editor.entitySceneMode_ ? g_editor.entityScene_.selectedPart() : nullptr;
-    const std::optional<PartRecipeBinding> beforeBinding =
-        part != nullptr ? part->recipeBinding_ : std::nullopt;
-    std::optional<PartRecipeBinding> afterBinding;
-    if (part != nullptr && part->entity_ == g_editor.sceneVoxelSetEntity_) {
-        PartRecipeBinding binding;
-        binding.recipe_ = recipe.name_;
-        binding.values_ = values;
-        binding.fallbackColor_ = g_editor.palette_.color(g_editor.activeSwatchIdx_);
-        if (beforeBinding && beforeBinding->recipe_ == recipe.name_)
-            binding.mask_ = beforeBinding->mask_;
-        afterBinding = std::move(binding);
-    }
-    std::vector<RecipeCell> cells;
-    std::string error;
-    if (!g_editor.moduleHost_.evaluate(
-            static_cast<std::size_t>(recipeIndex),
-            values,
-            set.size_,
-            afterBinding ? afterBinding->mask_ : std::vector<RecipeClassMaskEntry>{},
-            cells,
-            error
-        )) {
-        IR_LOG_ERROR("Recipe apply failed: {}", error);
-        return;
-    }
-    const Color fallbackColor = g_editor.palette_.color(g_editor.activeSwatchIdx_);
-    int written = 0;
-    int skipped = 0;
-    if (beforeBinding && afterBinding && beforeBinding->recipe_ == recipe.name_) {
-        std::vector<RecipeCell> oldCells;
-        if (!evaluateRecipeCells(
-                static_cast<std::size_t>(recipeIndex),
-                beforeBinding->values_,
-                beforeBinding->mask_,
-                set,
-                oldCells
-            ))
-            return;
-        const auto edits = planRecipeReapply(
-            oldCells,
-            cells,
-            set.authoredRecords(),
-            set.size_,
-            beforeBinding->fallbackColor_,
-            fallbackColor
-        );
-        if (!edits)
-            return;
-        for (const RecipeReapplyEdit &edit : *edits) {
-            applyEditRaw(
-                g_editor.sceneVoxelSetEntity_,
-                set,
-                edit.local_,
-                edit.flat_,
-                edit.place_,
-                edit.color_,
-                0
-            );
-            ++written;
-        }
-    } else {
-        for (const RecipeCell &cell : cells) {
-            const ivec3 local = cell.local_;
-            if (local.x < 0 || local.x >= set.size_.x || local.y < 0 || local.y >= set.size_.y ||
-                local.z < 0 || local.z >= set.size_.z) {
-                ++skipped;
-                continue;
-            }
-            const std::size_t flat =
-                static_cast<std::size_t>(IRMath::index3DtoIndex1D(local, set.size_));
-            applyEditRaw(
-                g_editor.sceneVoxelSetEntity_,
-                set,
-                local,
-                flat,
-                true,
-                cell.color_.value_or(fallbackColor),
-                0
-            );
-            ++written;
-        }
-    }
-    if (part != nullptr && afterBinding) {
-        const std::string partId = part->id_;
-        commitStroke(false, RecipeBindingChange{partId, beforeBinding, afterBinding});
-        setPartBinding(partId, afterBinding, RecipeSliderSync::NONE);
-    } else {
-        commitStroke();
-    }
-    std::string valueText;
-    for (std::size_t i = 0; i < values.size(); ++i)
-        valueText +=
-            (i == 0 ? "" : ",") + recipe.params_[i].name_ + "=" + std::to_string(values[i]);
-    IR_LOG_INFO(
-        "recipe_applied name={} values={} cells={} skipped={}",
-        recipe.name_,
-        valueText,
-        written,
-        skipped
-    );
-}
-
-bool classPaintAppliesTo(IREntity::EntityId entity) {
-    if (!g_editor.classPaintMode_ || !g_editor.entitySceneMode_ || g_editor.activeSwatchIdx_ < 0)
-        return false;
-    const EditorPart *part = g_editor.entityScene_.selectedPart();
-    if (part == nullptr || part->entity_ != entity || !part->recipeBinding_)
-        return false;
-    std::size_t recipeIndex = 0;
-    const ModuleRecipe *recipe = boundRecipe(*part, recipeIndex);
-    return recipe != nullptr &&
-           g_editor.activeSwatchIdx_ < static_cast<int>(recipe->classes_.size());
-}
-
-void paintSelectedRecipeClass(ivec3 local) {
-    EditorPart *part = g_editor.entityScene_.selectedPart();
-    if (part == nullptr || !part->recipeBinding_)
-        return;
-    std::size_t recipeIndex = 0;
-    const ModuleRecipe *recipe = boundRecipe(*part, recipeIndex);
-    if (recipe == nullptr || g_editor.activeSwatchIdx_ < 0 ||
-        g_editor.activeSwatchIdx_ >= static_cast<int>(recipe->classes_.size()))
-        return;
-
-    const PartRecipeBinding before = *part->recipeBinding_;
-    PartRecipeBinding after = before;
-    const std::string &className =
-        recipe->classes_[static_cast<std::size_t>(g_editor.activeSwatchIdx_)];
-    auto entry = std::find_if(after.mask_.begin(), after.mask_.end(), [&](const auto &candidate) {
-        return candidate.local_ == local;
-    });
-    if (entry == after.mask_.end())
-        after.mask_.push_back({local, className});
-    else
-        entry->className_ = className;
-
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(part->entity_);
-    std::vector<RecipeCell> oldCells;
-    std::vector<RecipeCell> newCells;
-    std::string error;
-    if (!g_editor.moduleHost_
-             .evaluate(recipeIndex, before.values_, set.size_, before.mask_, oldCells, error) ||
-        !g_editor.moduleHost_
-             .evaluate(recipeIndex, after.values_, set.size_, after.mask_, newCells, error)) {
-        IR_LOG_ERROR("Class paint failed: {}", error);
-        return;
-    }
-    auto cellAt = [](const std::vector<RecipeCell> &cells, ivec3 position) {
-        return std::find_if(cells.begin(), cells.end(), [&](const auto &cell) {
-            return cell.local_ == position;
-        });
-    };
-    for (const RecipeCell &oldCell : oldCells) {
-        if (cellAt(newCells, oldCell.local_) != newCells.end())
-            continue;
-        if (oldCell.local_.x < 0 || oldCell.local_.x >= set.size_.x || oldCell.local_.y < 0 ||
-            oldCell.local_.y >= set.size_.y || oldCell.local_.z < 0 ||
-            oldCell.local_.z >= set.size_.z)
-            continue;
-        const std::size_t flat =
-            static_cast<std::size_t>(IRMath::index3DtoIndex1D(oldCell.local_, set.size_));
-        applyEditRaw(part->entity_, set, oldCell.local_, flat, false, after.fallbackColor_, 0);
-    }
-    for (const RecipeCell &newCell : newCells) {
-        const auto oldCell = cellAt(oldCells, newCell.local_);
-        if (oldCell != oldCells.end() &&
-            oldCell->color_.has_value() == newCell.color_.has_value()) {
-            if (!oldCell->color_ ||
-                oldCell->color_->toPackedRGBA() == newCell.color_->toPackedRGBA())
-                continue;
-        }
-        if (newCell.local_.x < 0 || newCell.local_.x >= set.size_.x || newCell.local_.y < 0 ||
-            newCell.local_.y >= set.size_.y || newCell.local_.z < 0 ||
-            newCell.local_.z >= set.size_.z)
-            continue;
-        const std::size_t flat =
-            static_cast<std::size_t>(IRMath::index3DtoIndex1D(newCell.local_, set.size_));
-        applyEditRaw(
-            part->entity_,
-            set,
-            newCell.local_,
-            flat,
-            true,
-            newCell.color_.value_or(after.fallbackColor_),
-            0
-        );
-    }
-    part->recipeBinding_ = after;
-    commitStroke(false, RecipeBindingChange{part->id_, before, after});
-}
-
-void updateRecipesPanel() {
-    if (g_editor.recipesPanel_ == IREntity::kNullEntity)
-        return;
-    const int selected = IRPrefab::Widget::listSelectedIndex(g_editor.recipeList_);
-    if (selected != g_editor.slidersRecipe_)
-        configureRecipeSliders(selected);
-    syncVisibleRecipeSliderValues();
-    if (g_editor.recipePageNextBtn_ != IREntity::kNullEntity) {
-        const int pageCount =
-            recipeParamPageCount(static_cast<int>(g_editor.recipeParamValues_.size()));
-        const int page = IRMath::clamp(
-            g_editor.recipeParamPage_ +
-                (IRPrefab::Widget::wasClicked(g_editor.recipePageNextBtn_) ? 1 : 0) -
-                (IRPrefab::Widget::wasClicked(g_editor.recipePagePrevBtn_) ? 1 : 0),
-            0,
-            pageCount - 1
-        );
-        if (page != g_editor.recipeParamPage_) {
-            g_editor.recipeParamPage_ = page;
-            bindRecipeSliders();
-            IRPrefab::Widget::setLabelText(
-                g_editor.recipePageLabel_,
-                std::to_string(page + 1) + "/" + std::to_string(pageCount)
-            );
-            IRPrefab::Widget::setDisabled(g_editor.recipePagePrevBtn_, page == 0);
-            IRPrefab::Widget::setDisabled(g_editor.recipePageNextBtn_, page == pageCount - 1);
-        }
-    }
-    if (selected >= 0 && IRPrefab::Widget::wasClicked(g_editor.recipeApplyBtn_))
-        applyRecipe(selected);
-}
-
 // True while the cursor is over the module UI. A rectangle test rather than
 // widget hover: a docked panel holds widgets the module built, and a click on
 // any of them must not fall through to the scene.
@@ -3814,440 +3049,19 @@ bool cursorOverEditorUi() {
     return false;
 }
 
-// What ATTACH targets: the root while ROOT is checked, else the selected part.
-// Nullopt outside entity-scene mode or with no part selected.
-std::optional<int> componentTarget() {
-    if (!g_editor.entitySceneMode_ || !g_editor.entityScene_.active())
-        return std::nullopt;
-    if (IRPrefab::Widget::checkboxState(g_editor.componentRootToggle_))
-        return kEntitySceneRootTarget;
-    const int selected = g_editor.entityScene_.selectedIndex();
-    return selected >= 0 ? std::optional<int>{selected} : std::nullopt;
-}
-
-void destroyComponentFieldRows() {
-    for (const ComponentFieldRow &row : g_editor.componentFieldRows_) {
-        if (row.label_ != IREntity::kNullEntity)
-            IREntity::destroyEntity(row.label_);
-        if (row.input_ != IREntity::kNullEntity)
-            IREntity::destroyEntity(row.input_);
-    }
-    g_editor.componentFieldRows_.clear();
-    destroyWidgetPager(
-        g_editor.componentPagePrevBtn_,
-        g_editor.componentPageNextBtn_,
-        g_editor.componentPageLabel_
-    );
-}
-
-// Builds page g_editor.componentFieldPage_ of @p record's fields.
-void buildComponentFieldRows(const ComponentRecord &record) {
-    if (record.source_ == ComponentSource::ENGINE) {
-        ComponentFieldRow note;
-        note.label_ = IRPrefab::Widget::makeLabel(
-            ivec2(kComponentFieldLabelX, componentFieldRowY(0)),
-            "NO FIELD REFLECTION"
-        );
-        g_editor.componentFieldRows_.push_back(note);
-        ComponentFieldRow overrides;
-        overrides.input_ = IRPrefab::Widget::makeTextInput(
-            ivec2(kComponentFieldLabelX, componentFieldRowY(1)),
-            kComponentOverridesInputSize,
-            record.overrides_
-        );
-        g_editor.docks_.attach("components", overrides.label_);
-        g_editor.docks_.attach("components", overrides.input_);
-        g_editor.componentFieldRows_.push_back(overrides);
-        return;
-    }
-    const int fieldCount = static_cast<int>(record.fields_.size());
-    const int pageCount = componentFieldPageCount(fieldCount);
-    const int first = g_editor.componentFieldPage_ * kComponentFieldRowsPerPage;
-    const int last = IRMath::min(first + kComponentFieldRowsPerPage, fieldCount);
-    for (int i = first; i < last; ++i) {
-        const ComponentField &field = record.fields_[static_cast<std::size_t>(i)];
-        const int rowY = componentFieldRowY(i - first);
-        const ivec2 inputPos(kComponentFieldInputX, rowY);
-        ComponentFieldRow row;
-        row.field_ = i;
-        row.label_ = IRPrefab::Widget::makeLabel(ivec2(kComponentFieldLabelX, rowY), field.name_);
-        switch (field.type_) {
-        case IRScript::LuaFieldType::BOOL:
-            row.checkbox_ = true;
-            row.input_ = IRPrefab::Widget::makeCheckbox(
-                inputPos,
-                ivec2(kComponentFieldInputSize.y),
-                "",
-                std::holds_alternative<bool>(field.value_) && std::get<bool>(field.value_)
-            );
-            break;
-        case IRScript::LuaFieldType::FUNCTION:
-        case IRScript::LuaFieldType::TABLE:
-            g_editor.componentFieldRows_.push_back(row);
-            row = ComponentFieldRow{};
-            row.label_ = IRPrefab::Widget::makeLabel(
-                inputPos,
-                std::string("(") + IRScript::toString(field.type_) + ")"
-            );
-            break;
-        default:
-            row.input_ = IRPrefab::Widget::makeTextInput(
-                inputPos,
-                kComponentFieldInputSize,
-                formatFieldValue(field.value_)
-            );
-            break;
-        }
-        g_editor.componentFieldRows_.push_back(row);
-    }
-    if (pageCount > 1) {
-        g_editor.componentPagePrevBtn_ =
-            IRPrefab::Widget::makeButton(kComponentPagePrevPos, kComponentButtonSize, "PREV");
-        g_editor.componentPageNextBtn_ =
-            IRPrefab::Widget::makeButton(kComponentPageNextPos, kComponentButtonSize, "NEXT");
-        g_editor.componentPageLabel_ = IRPrefab::Widget::makeLabel(
-            kComponentPageLabelPos,
-            std::to_string(g_editor.componentFieldPage_ + 1) + "/" + std::to_string(pageCount)
-        );
-        IRPrefab::Widget::setDisabled(
-            g_editor.componentPagePrevBtn_,
-            g_editor.componentFieldPage_ == 0
-        );
-        IRPrefab::Widget::setDisabled(
-            g_editor.componentPageNextBtn_,
-            g_editor.componentFieldPage_ == pageCount - 1
-        );
-    }
-}
-
-// Applies what the author typed into @p row. Text the field's type cannot
-// hold, or an apply the factory rejects, leaves the record as it was; the
-// next sync puts its value back in the input.
-void commitComponentFieldText(
-    const ComponentFieldRow &row, ComponentRecord &record, IREntity::EntityId entity
-) {
-    const std::string text = IRPrefab::Widget::textInputValue(row.input_);
-    if (text.empty())
-        return;
-    IRScript::LuaScript &script = g_editor.moduleHost_.script();
-    std::optional<std::string> error;
-    if (row.field_ < 0) {
-        error = applyComponentLiteral(script, entity, record, text);
-    } else {
-        ComponentRecord edited = record;
-        ComponentField &field = edited.fields_[static_cast<std::size_t>(row.field_)];
-        const std::optional<ComponentFieldValue> parsed = parseFieldText(field.type_, text);
-        if (!parsed) {
-            error = "'" + text + "' is not a " + IRScript::toString(field.type_);
-        } else {
-            field.value_ = *parsed;
-            error = applyComponentRecord(script, entity, edited);
-            if (!error)
-                record = std::move(edited);
-        }
-    }
-    if (error) {
-        IR_LOG_WARN("Component field not set: {}", *error);
-        return;
-    }
-    markDocumentEdited();
-    IR_LOG_INFO("component_field_set name={} value={}", record.name_, componentLiteral(record));
-}
-
-// Keeps each field widget showing its record value, except a text input
-// being typed into: focusing one clears it for the new value, and losing
-// focus (Enter, or a click elsewhere) commits it.
-void syncComponentFieldRows(ComponentRecord &record, IREntity::EntityId entity) {
-    for (ComponentFieldRow &row : g_editor.componentFieldRows_) {
-        if (row.input_ == IREntity::kNullEntity)
-            continue;
-        if (row.checkbox_) {
-            if (IRPrefab::Widget::wasClicked(row.input_)) {
-                ComponentRecord edited = record;
-                edited.fields_[static_cast<std::size_t>(row.field_)].value_ =
-                    IRPrefab::Widget::checkboxState(row.input_);
-                if (auto error =
-                        applyComponentRecord(g_editor.moduleHost_.script(), entity, edited))
-                    IR_LOG_WARN("Component field not set: {}", *error);
-                else {
-                    record = std::move(edited);
-                    markDocumentEdited();
-                }
-            }
-            const ComponentFieldValue &value =
-                record.fields_[static_cast<std::size_t>(row.field_)].value_;
-            IRPrefab::Widget::setCheckboxState(
-                row.input_,
-                std::holds_alternative<bool>(value) && std::get<bool>(value)
-            );
-            continue;
-        }
-        const bool focused = IREntity::getComponent<C_WidgetState>(row.input_).focused_;
-        if (focused && !row.wasFocused_)
-            IRPrefab::Widget::setTextInputValue(row.input_, "");
-        else if (!focused && row.wasFocused_)
-            commitComponentFieldText(row, record, entity);
-        row.wasFocused_ = focused;
-        if (focused)
-            continue;
-        const std::string shown =
-            row.field_ < 0
-                ? record.overrides_
-                : formatFieldValue(record.fields_[static_cast<std::size_t>(row.field_)].value_);
-        if (IRPrefab::Widget::textInputValue(row.input_) != shown)
-            IRPrefab::Widget::setTextInputValue(row.input_, shown);
-    }
-}
-
-void updateComponentsPanel() {
-    if (g_editor.componentsPanel_ == IREntity::kNullEntity)
-        return;
-    const int row = IRPrefab::Widget::listSelectedIndex(g_editor.componentList_);
-    const std::string *name = row >= 0 && row < static_cast<int>(g_editor.componentNames_.size())
-                                  ? &g_editor.componentNames_[static_cast<std::size_t>(row)]
-                                  : nullptr;
-    const std::optional<int> target = componentTarget();
-    const IREntity::EntityId entity =
-        target ? g_editor.entityScene_.targetEntity(*target) : IREntity::kNullEntity;
-    std::vector<ComponentRecord> *records =
-        target ? g_editor.entityScene_.targetComponents(*target) : nullptr;
-    auto findRecord = [&]() -> ComponentRecord * {
-        if (records == nullptr || name == nullptr)
-            return nullptr;
-        for (ComponentRecord &record : *records) {
-            if (record.name_ == *name)
-                return &record;
-        }
-        return nullptr;
-    };
-    ComponentRecord *record = findRecord();
-    IRScript::LuaScript &script = g_editor.moduleHost_.script();
-
-    if (IRPrefab::Widget::wasClicked(g_editor.componentAttachBtn_) && name != nullptr &&
-        records != nullptr && record == nullptr) {
-        ComponentRecord attached = makeComponentRecord(script, *name);
-        if (auto error = applyComponentRecord(script, entity, attached)) {
-            IR_LOG_WARN("Component not attached: {}", *error);
-        } else {
-            IR_LOG_INFO("component_attached name={} target={}", *name, *target);
-            markDocumentEdited();
-            records->push_back(std::move(attached));
-            record = &records->back();
-        }
-    }
-    if (IRPrefab::Widget::wasClicked(g_editor.componentDetachBtn_) && record != nullptr) {
-        markDocumentEdited();
-        detachComponentRecord(script, entity, *record);
-        IR_LOG_INFO("component_detached name={} target={}", record->name_, *target);
-        records->erase(records->begin() + (record - records->data()));
-        record = nullptr;
-    }
-
-    std::string status = "PICK A COMPONENT";
-    if (!target) {
-        status = "NO TARGET (CTRL+P)";
-    } else if (name != nullptr) {
-        status = (*target == kEntitySceneRootTarget
-                      ? std::string("ROOT")
-                      : g_editor.entityScene_.parts()[static_cast<std::size_t>(*target)].id_) +
-                 (record != nullptr ? " ATTACHED" : " NOT ATTACHED");
-    }
-    if (status.size() > 24)
-        status = status.substr(0, 21) + "...";
-    IRPrefab::Widget::setLabelText(g_editor.componentStatusLabel_, std::move(status));
-
-    const std::string key =
-        record != nullptr ? record->name_ + "@" + std::to_string(entity) : std::string{};
-    if (key != g_editor.componentFieldRowsKey_) {
-        destroyComponentFieldRows();
-        g_editor.componentFieldPage_ = 0;
-        if (record != nullptr)
-            buildComponentFieldRows(*record);
-        g_editor.componentFieldRowsKey_ = key;
-    }
-    for (const auto &row : g_editor.componentFieldRows_) {
-        g_editor.docks_.attach("components", row.label_);
-        g_editor.docks_.attach("components", row.input_);
-    }
-    if (record == nullptr)
-        return;
-    // Synced before a page turn: pressing the pager took the focus from a
-    // text input, and its typed text commits here while its row still exists.
-    syncComponentFieldRows(*record, entity);
-    if (g_editor.componentPageNextBtn_ == IREntity::kNullEntity)
-        return;
-    const int lastPage = componentFieldPageCount(static_cast<int>(record->fields_.size())) - 1;
-    const int turned = IRMath::clamp(
-        g_editor.componentFieldPage_ +
-            (IRPrefab::Widget::wasClicked(g_editor.componentPageNextBtn_) ? 1 : 0) -
-            (IRPrefab::Widget::wasClicked(g_editor.componentPagePrevBtn_) ? 1 : 0),
-        0,
-        lastPage
-    );
-    if (turned != g_editor.componentFieldPage_) {
-        destroyComponentFieldRows();
-        g_editor.componentFieldPage_ = turned;
-        buildComponentFieldRows(*record);
-    }
-}
-
-
-std::vector<std::string> componentPaletteNames(const ModuleSessionView &view) {
-    std::vector<std::string> names;
-    for (const ComponentRecord &component : view.components_)
-        names.push_back(component.name_);
-    return names;
-}
-
-// Builds the COMPONENTS panel when there is anything to attach.
-void initComponentsUi() {
-    const ModuleSessionView view = g_editor.moduleHost_.sessionView();
-    g_editor.componentNames_ = componentPaletteNames(view);
-    if (g_editor.componentNames_.empty())
-        return;
-    const std::size_t moduleCount = g_editor.moduleHost_.script().luaTypedComponents().size();
-    std::vector<std::string> rows;
-    for (std::size_t i = 0; i < g_editor.componentNames_.size(); ++i)
-        rows.push_back(
-            i < moduleCount ? g_editor.componentNames_[i] : "C++ " + g_editor.componentNames_[i]
-        );
-
-    const auto dockBefore = g_editor.docks_.before();
-    g_editor.componentsPanel_ = makeEditorPanel(
-        kComponentsPanelPos,
-        kComponentsPanelSize,
-        "COMPONENTS",
-        g_editor.panelTitleFont_
-    );
-    IREntity::setComponent(
-        g_editor.componentsPanel_,
-        IRComponents::C_HitBox2DGui{kComponentsPanelSize}
-    );
-    IREntity::getComponent<IRComponents::C_Widget>(g_editor.componentsPanel_).zOrder_ = -1;
-    g_editor.componentList_ = IRPrefab::Widget::makeList(
-        kComponentListPos,
-        kComponentListSize,
-        std::move(rows),
-        0,
-        kComponentListItemHeight
-    );
-    g_editor.componentRootToggle_ = IRPrefab::Widget::makeCheckbox(
-        kComponentRootTogglePos,
-        kComponentRootToggleSize,
-        "ROOT",
-        false
-    );
-    g_editor.componentAttachBtn_ =
-        IRPrefab::Widget::makeButton(kComponentAttachPos, kComponentButtonSize, "ATTACH");
-    g_editor.componentDetachBtn_ =
-        IRPrefab::Widget::makeButton(kComponentDetachPos, kComponentButtonSize, "DETACH");
-    g_editor.componentStatusLabel_ =
-        IRPrefab::Widget::makeLabel(kComponentStatusPos, "", {}, IRRender::TextSize::SMALL);
-    g_editor.helpEntries_.push_back(
-        {g_editor.componentsPanel_,
-         "COMPONENTS: attach to the selected part, or the root with ROOT."}
-    );
-    g_editor.helpEntries_.push_back(
-        {g_editor.componentList_,
-         "COMPONENT: module components first, then C++ ones with a factory."}
-    );
-    g_editor.helpEntries_.push_back(
-        {g_editor.componentAttachBtn_, "ATTACH: add the component; its fields appear below."}
-    );
-    g_editor.helpEntries_.push_back(
-        {g_editor.componentDetachBtn_, "DETACH: remove the component."}
-    );
-    g_editor.helpEntries_.push_back(
-        {g_editor.componentRootToggle_,
-         "ROOT: target the entity root instead of the selected part."}
-    );
-    g_editor.docks_.collect("components", g_editor.componentsPanel_, DockSide::RIGHT, dockBefore);
-}
-
-// Builds the RECIPES panel and docks one panel per IREditor.registerPanel
-// below it. A no-op without --module; false when a panel's build function
-// raises, which fails the launch the same way a module load error does.
-bool initModuleUi() {
-    if (!g_editor.moduleHost_.loaded())
-        return true;
-    auto dockBefore = g_editor.docks_.before();
-    g_editor.recipesPanel_ =
-        makeEditorPanel(kRecipesPanelPos, kRecipesPanelSize, "RECIPES", g_editor.panelTitleFont_);
-    IREntity::setComponent(g_editor.recipesPanel_, IRComponents::C_HitBox2DGui{kRecipesPanelSize});
-    IREntity::getComponent<IRComponents::C_Widget>(g_editor.recipesPanel_).zOrder_ = -1;
-    std::vector<std::string> names;
-    const int labelWidth = kRecipeListSize.x - IRPrefab::Widget::defaultTheme().padding_ * 4;
-    const auto labelText = widgetTextNow(IRRender::TextSize::SMALL);
-    for (const ModuleRecipe &recipe : g_editor.moduleHost_.recipes()) {
-        names.push_back(clipToWidth(recipe.name_, labelWidth, labelText));
-    }
-    const int initialRecipe = names.empty() ? -1 : 0;
-    g_editor.recipeList_ = IRPrefab::Widget::makeList(
-        kRecipeListPos,
-        kRecipeListSize,
-        std::move(names),
-        initialRecipe,
-        kRecipeListItemHeight,
-        IRRender::TextSize::SMALL
-    );
-    for (int i = 0; i < kRecipeParamRowsPerPage; ++i) {
-        const SliderGeometry geom = recipeParamSliderGeometry(i);
-        g_editor.recipeSliders_[i] = IRPrefab::Widget::makeSlider(
-            geom.pos_,
-            geom.size_,
-            "",
-            0.0f,
-            1.0f,
-            0.0f,
-            IRRender::TextSize::SMALL
-        );
-    }
-    g_editor.recipeApplyBtn_ =
-        IRPrefab::Widget::makeButton(kRecipeApplyPos, kRecipeApplySize, "APPLY");
-    configureRecipeSliders(initialRecipe);
-    g_editor.helpEntries_.push_back(
-        {g_editor.recipesPanel_, "RECIPES: pick a module recipe, set its params, APPLY."}
-    );
-    g_editor.helpEntries_.push_back(
-        {g_editor.recipeList_, "RECIPE: choose the module recipe to apply."}
-    );
-    g_editor.helpEntries_.push_back(
-        {g_editor.recipeApplyBtn_, "APPLY: write the recipe's cells into the set (Ctrl+Z undoes)."}
-    );
-
-    g_editor.docks_.collect("recipes", g_editor.recipesPanel_, DockSide::LEFT, dockBefore);
-    const std::vector<std::string> &panelNames = g_editor.moduleHost_.panelNames();
-    for (std::size_t i = 0; i < panelNames.size(); ++i) {
-        dockBefore = g_editor.docks_.before();
-        const ivec2 pos = modulePanelPos(static_cast<int>(i));
-        const IREntity::EntityId panel =
-            makeEditorPanel(pos, kModulePanelSize, panelNames[i], g_editor.panelTitleFont_);
-        IREntity::setComponent(panel, IRComponents::C_HitBox2DGui{kModulePanelSize});
-        IREntity::getComponent<IRComponents::C_Widget>(panel).zOrder_ = -1;
-        g_editor.dockedModulePanels_.push_back(DockedModulePanel{panel, pos});
-        std::string error;
-        if (!g_editor.moduleHost_.buildPanel(i, pos, kModulePanelSize, error)) {
-            IR_LOG_ERROR("Module panel build failed: {}", error);
-            return false;
-        }
-        g_editor.docks_.collect("module:" + panelNames[i], panel, DockSide::LEFT, dockBefore);
-    }
-    return true;
-}
-
 DocumentLocation legacyDocumentLocation() {
     return {std::string(kSceneSaveDir), std::string(kSceneBaseName)};
 }
 
 void settleDocumentEdits() {
-    endRecipeHandleDrag();
+    endRecipeHandleDrag(g_editor);
     finishSculptStroke();
     finishPartEdits();
     for (const auto &row : g_editor.componentFieldRows_) {
         if (row.input_ != IREntity::kNullEntity && !row.checkbox_)
             IREntity::getComponent<C_WidgetState>(row.input_).focused_ = false;
     }
-    updateComponentsPanel();
+    updateComponentsPanel(g_editor);
     g_editor.fillTool_.dragging_ = false;
     hideSculptGhost();
     g_editor.anim_.playing_ = false;
@@ -4394,7 +3208,7 @@ bool replaceWithSingleDocument(
         return false;
     }
     closeLocalPartEdit();
-    destroyRecipeHandles();
+    destroyRecipeHandles(g_editor);
     const auto oldSingle =
         g_editor.entitySceneMode_ ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
     g_editor.entityScene_.clear();
@@ -5592,9 +4406,9 @@ int main(int argc, char **argv) {
     }
     initEntities();
     IRRender::setHoveredTrixelVisible(false);
-    if (!IRVoxelEditor::initModuleUi())
+    if (!IRVoxelEditor::initModuleUi(IRVoxelEditor::g_editor))
         return exitCleanly(2);
-    IRVoxelEditor::initComponentsUi();
+    IRVoxelEditor::initComponentsUi(IRVoxelEditor::g_editor);
     IRVoxelEditor::updateWorkspaces();
     IRVoxelEditor::g_editor.docks_.load();
     // Let the transform pipeline complete once before framing world-space bounds.
@@ -6000,8 +4814,13 @@ void initSystems() {
                     const IRVoxelEditor::EditorPart *part =
                         IRVoxelEditor::g_editor.entityScene_.selectedPart();
                     std::size_t recipeIndex = 0;
-                    const IRVoxelEditor::ModuleRecipe *recipe =
-                        part != nullptr ? IRVoxelEditor::boundRecipe(*part, recipeIndex) : nullptr;
+                    const IRVoxelEditor::ModuleRecipe *recipe = part != nullptr
+                                                                    ? IRVoxelEditor::boundRecipe(
+                                                                          IRVoxelEditor::g_editor,
+                                                                          *part,
+                                                                          recipeIndex
+                                                                      )
+                                                                    : nullptr;
                     status =
                         recipe != nullptr && IRVoxelEditor::g_editor.activeSwatchIdx_ >= 0 &&
                                 IRVoxelEditor::g_editor.activeSwatchIdx_ <
@@ -6201,15 +5020,17 @@ void initSystems() {
                 if (target || (!ordinaryRegion && hit && hit->faceNormal_ != ivec3(0))) {
                     auto &drag = IRVoxelEditor::g_editor.fillTool_;
                     drag.dragInverted_ = farSideDown;
-                    const ivec3 startPos = target
-                                               ? target->world_
-                                               : (IRVoxelEditor::classPaintAppliesTo(hit->entity_)
-                                                      ? hit->voxelPos_
-                                                      : IRVoxelEditor::editTargetCell(
-                                                            *hit,
-                                                            IRVoxelEditor::g_editor.eraseMode_,
-                                                            farSideDown
-                                                        ));
+                    const ivec3 startPos = target ? target->world_
+                                                  : (IRVoxelEditor::classPaintAppliesTo(
+                                                         IRVoxelEditor::g_editor,
+                                                         hit->entity_
+                                                     )
+                                                         ? hit->voxelPos_
+                                                         : IRVoxelEditor::editTargetCell(
+                                                               *hit,
+                                                               IRVoxelEditor::g_editor.eraseMode_,
+                                                               farSideDown
+                                                           ));
                     drag.dragging_ = true;
                     drag.dragStartWorld_ = startPos;
                     drag.dragStartEntity_ =
@@ -6253,13 +5074,14 @@ void initSystems() {
                     hit && hit->faceNormal_ != ivec3(0) &&
                     (!ordinaryRegion || hit->entity_ == drag.dragStartEntity_)
                 ) {
-                    endPos = IRVoxelEditor::classPaintAppliesTo(hit->entity_)
-                                 ? hit->voxelPos_
-                                 : IRVoxelEditor::editTargetCell(
-                                       *hit,
-                                       IRVoxelEditor::g_editor.eraseMode_,
-                                       drag.dragInverted_
-                                   );
+                    endPos =
+                        IRVoxelEditor::classPaintAppliesTo(IRVoxelEditor::g_editor, hit->entity_)
+                            ? hit->voxelPos_
+                            : IRVoxelEditor::editTargetCell(
+                                  *hit,
+                                  IRVoxelEditor::g_editor.eraseMode_,
+                                  drag.dragInverted_
+                              );
                 } else if (ordinaryRegion) {
                     if (const auto local = IRVoxelEditor::pickEditablePlane(
                             drag.dragStartEntity_,
@@ -6301,12 +5123,13 @@ void initSystems() {
                 // were already captured in the hit-cell frame at PRESS / HELD.
                 const bool place = !IRVoxelEditor::g_editor.eraseMode_;
 
-                const bool classPaint = IRVoxelEditor::classPaintAppliesTo(targetEntity);
+                const bool classPaint =
+                    IRVoxelEditor::classPaintAppliesTo(IRVoxelEditor::g_editor, targetEntity);
                 if (classPaint && startPos == endPos) {
                     ivec3 local{};
                     std::size_t flat = 0;
                     if (IRVoxelEditor::worldVoxelToLocal(set, gpos, startPos, local, flat))
-                        IRVoxelEditor::paintSelectedRecipeClass(local);
+                        IRVoxelEditor::paintSelectedRecipeClass(IRVoxelEditor::g_editor, local);
                 } else if (classPaint) {
                     return;
                 } else if (startPos == endPos) {
@@ -6863,21 +5686,7 @@ void initSystems() {
         }
     );
 
-    // RECIPES panel: a list click re-targets the parameter sliders, APPLY
-    // writes the selected recipe's cells. COMPONENTS: ATTACH / DETACH and the
-    // field edits. Runs after WIDGET_APPLY_LIST / WIDGET_APPLY_SLIDER /
-    // WIDGET_APPLY_TEXT_INPUT so this frame's selection and values are
-    // committed.
-    auto recipesSystem = IRSystem::createFrameSystem(
-        "EditorRecipes",
-        []() {},
-        []() {
-            if (IRVoxelEditor::authoringInteractionBlocked())
-                return;
-            IRVoxelEditor::updateRecipesPanel();
-            IRVoxelEditor::updateComponentsPanel();
-        }
-    );
+    auto recipesSystem = IRVoxelEditor::createRecipesSystem(IRVoxelEditor::g_editor);
 
     // Joint-authoring bind-pose sync (placement-vs-posing split). A
     // TRANSLATE_ARROW drag on a rig joint is authoring: recapture
@@ -6892,15 +5701,7 @@ void initSystems() {
     IRVoxelEditor::g_editor.gizmoHoverSystem_ = gizmoHoverId;
     IRVoxelEditor::g_editor.gizmoDragSystem_ = gizmoDragId;
     IRVoxelEditor::setTransformMode(false);
-    // Recipe handles: runs after GIZMO_HOVER, whose hover flag starts a drag.
-    auto recipeHandleSystem = IRSystem::createFrameSystem(
-        "EditorRecipeHandles",
-        []() {},
-        []() {
-            if (!IRVoxelEditor::authoringInteractionBlocked())
-                IRVoxelEditor::updateRecipeHandleDrag();
-        }
-    );
+    auto recipeHandleSystem = IRVoxelEditor::createRecipeHandleSystem(IRVoxelEditor::g_editor);
     auto partTransformHistorySystem = IRSystem::createFrameSystem(
         "EditorPartTransformHistory",
         []() {},
