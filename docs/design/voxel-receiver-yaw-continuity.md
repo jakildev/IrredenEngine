@@ -16,6 +16,25 @@ Both call `worldSurfaceLighting`, which varies only sun visibility across a
 face. Ambient occlusion, the local-light sample and the material are taken once
 per face on either side of the crossing.
 
+### Contact ambient occlusion
+
+Contact AO is face-canonical for integer-lattice marked attached-world voxel
+surfaces. The cardinal single-canvas route uses the entity-ID cardinal-voxel
+lattice marker, rounds the recovered receiver to its base voxel face, and
+evaluates the same four world-space tangent contacts as the rotating per-axis
+route. Fractionally translated receivers retain per-fragment AO because their
+world voxel cell cannot be recovered from the subdivided pixel alone. The
+contacts read the world occupancy grid rather than a camera-visible per-axis
+store: a store contains only its current visible polarity, so its contents can
+change when the nearest-cardinal frame rebrackets even though the receiver and
+candidate world faces have not changed.
+
+That boundary is intentionally narrow. Unmarked single-canvas receivers, cut
+faces, detached and private canvases, analytic shapes and spatial-camera
+receivers retain their per-fragment reconstruction. Sun visibility also
+remains the continuous per-fragment model described above; face-canonical
+contact AO does not quantize the sun-shadow receiver.
+
 The switch is `C_PerAxisSurfaceLighting::enabled_`, unset by default. Unset,
 it is on for every pipeline (`IRPrefab::PerAxisSurfaceLighting::enabledFor`),
 whether or not the pipeline registers `FOG_TO_TRIXEL`.

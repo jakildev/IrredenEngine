@@ -96,13 +96,15 @@ def section_after_heading(text, wanted, exact_level=None):
 
 def body_acceptance_section(text):
     lines = clean_markdown(text).splitlines()
-    marker = re.compile(r"^\s*\*\*Acceptance criteria\*\*\s*:(.*)$", re.I)
+    # Text after the bold words without a colon is a wrapped sentence, not the field.
+    marker = re.compile(r"^\s*\*\*Acceptance criteria\*\*\s*(?::(.*))?$", re.I)
     next_field = re.compile(r"^\s*\*\*[^*]+\*\*\s*:?")
     for index, line in enumerate(lines):
         match = marker.match(line)
         if not match:
             continue
-        section = [match.group(1).strip()] if match.group(1).strip() else []
+        inline = (match.group(1) or "").strip()
+        section = [inline] if inline else []
         for later in lines[index + 1 :]:
             if HEADING_RE.match(later.strip()) or next_field.match(later):
                 break

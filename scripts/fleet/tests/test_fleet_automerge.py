@@ -64,6 +64,7 @@ CODE_FILE = "engine/fixture/src/fixture.cpp"
 OBJECTIVE_FILE = "docs/design/objectives/fixture-objective.md"
 CANDIDATE_READ = f"api repos/{SLUG}/pulls?"
 TRACKER_READ = f"api repos/{SLUG}/issues?state=open&labels=fleet:master-red"
+KEY = SLUG.replace("/", "_")
 ASYNC_PUT = "api -X PUT"
 STACK_REFUSAL = ("GraphQL: This pull request is part of a stack and must be merged using the "
                  "asynchronous merge REST API. (mergePullRequest)")
@@ -156,6 +157,7 @@ def view_obj(rec, number):
             "url": "https://github.com/x/pull/%d" % number,
             "author": rec.get("author", {"login": "jakildev"}),
             "isCrossRepository": rec.get("cross", False),
+            "headRefName": rec.get("branch"), "createdAt": rec.get("createdAt", ""),
             "closingIssuesReferences": [
                 {"number": n, "repository": {"name": "IrredenEngine",
                                              "owner": {"login": "jakildev"}}}
@@ -186,7 +188,8 @@ def main():
             print(json.dumps([{k: r.get(k) for k in fields} for r in rows])); return
         rows = []
         for num, rec in sorted(state["pulls"].items(), key=lambda kv: -int(kv[0])):
-            if rec["state"] != "OPEN" or rec.get("base", "master") != base: continue
+            if rec["state"] != "OPEN": continue
+            if base and rec.get("base", "master") != base: continue
             if label and label not in rec.get("labels", []): continue
             rows.append({k: view_obj(rec, int(num))[k] for k in fields})
         print(json.dumps(rows[:limit])); return
@@ -196,6 +199,9 @@ def main():
         params = dict(kv.split("=", 1) for kv in query.split("&"))
         if path.split("/")[3:] != ["pulls"] or params.get("state") != "open":
             die("unmodeled api " + argv[1])
+        if opt(argv, "--jq") is None:
+            print(json.dumps([{"number": int(num)} for num, rec in state["pulls"].items()
+                              if rec["state"] == "OPEN"])); return
         want = '.[] | select(any(.labels[]; .name == "fleet:approved")) | .number'
         if opt(argv, "--jq") != want: die("unmodeled jq " + str(opt(argv, "--jq")))
         rows = [(int(num), rec) for num, rec in sorted(state["pulls"].items(),
@@ -212,6 +218,9 @@ def main():
         jq = opt(argv, "--jq")
         if jq == ".labels[].name":
             print("\n".join(n["name"] for n in obj["labels"]))
+            return
+        if jq == '[.state, .baseRefName, ([.labels[].name] | join(","))] | @tsv':
+            print("\t".join((obj["state"], obj["baseRefName"], ",".join(rec.get("labels", [])))))
             return
         if jq: die("unmodeled jq " + jq)
         print(json.dumps({k: obj[k] for k in fields})); return
@@ -306,6 +315,23 @@ def main():
                         if row["head"] == parts[4]), None) or die("no head " + parts[4], 1)
             answer = rec.get("baseline_status")
             print(json.dumps({"statuses": [answer] if answer is not None else []})); return
+        if len(parts) == 5 and parts[3] == "commits":
+            # GET /commits/<sha>: `files` is the change against the parent.
+            if jq != ('.files[] | select(.filename | startswith(".github/workflows/")) '
+                      '| select(.status != "removed") | [.filename, .sha] | @tsv') \
+                    or "--paginate" not in argv:
+                die("unmodeled jq " + str(jq))
+            files = state.get("commits", {}).get(parts[4])
+            if files is None: die("gh: No commit found for SHA (HTTP 422)", 1)
+            for name, blob, status in files:
+                if name.startswith(".github/workflows/") and status != "removed":
+                    print(name + "\t" + blob)
+            return
+        if parts[3:5] == ["contents", ".github"] and parts[5].startswith("workflows?ref="):
+            if jq != ".[] | [.path, .sha] | @tsv": die("unmodeled jq " + str(jq))
+            tree = state.get("workflow_trees", {}).get(parts[5].split("=", 1)[1])
+            if tree is None: die("gh: Not Found (HTTP 404)", 1)
+            print("\n".join(k + "\t" + v for k, v in tree.items())); return
         if len(parts) >= 5 and parts[3] == "contents":
             rel = "/".join(parts[4:])
             oid = state.get("rule_oids", {}).get(rel)
@@ -350,6 +376,11 @@ def main():
         if rec.get("stack"):
             die("GraphQL: This pull request is part of a stack and must be merged using the "
                 "asynchronous merge REST API. (mergePullRequest)", 1)
+        # The refusals one head gets, in order; the last one repeats.
+        errors = rec.get("merge_errors", {}).get(rec["head"])
+        if errors:
+            error = errors.pop(0) if len(errors) > 1 else errors[0]
+            save(state); die(error, 1)
         fail = rec.get("merge_fail") or state.get("merge_fail")
         if fail: die(fail if isinstance(fail, str) else "merge refused by fixture", 1)
         if opt(argv, "--match-head-commit") != rec["head"]: die("head mismatch", 1)
@@ -1749,6 +1780,237 @@ class RefusalRecord(AutomergeCase):
         self.assertEqual(attempts, 3)
         self.assertEqual(json.loads(self.latch.read_text())["count"], 3)
         self.assertTrue(self.alert.exists())
+
+
+WORKFLOW_FILE = ".github/workflows/fixture.yml"
+WORKFLOW_REFUSAL = ("GraphQL: refusing to allow a GitHub App to create or update workflow "
+                    f"`{WORKFLOW_FILE}` without `workflows` permission (mergePullRequest)")
+POLICY_REFUSAL = (f"X Pull request {SLUG}#10 is not mergeable: the base branch policy prohibits "
+                  "the merge.\nTo have the pull request merged after all the requirements have "
+                  "been met, add the `--auto` flag.")
+HOLD_REASON = "edits a workflow file; the fleet's app may not merge it"
+MERGED_11 = "m" * 39 + "1"  # the squash commit the stub gives PR 11
+
+
+def workflow_pr(number, head, **over):
+    """An approved PR that edits a workflow file; `refusals` is what GitHub
+    answers a merge of this head, in order."""
+    refusals = over.pop("refusals", None)
+    if refusals:
+        over["merge_errors"] = {head: list(refusals)}
+    return eligible_pr(number, head, files=[WORKFLOW_FILE], **over)
+
+
+class WorkflowHoldCase(AutomergeCase):
+    def setUp(self):
+        super().setUp()
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
+        self.alert = self.home / ".fleet" / "alerts" / f"fleet-automerge-refused-{KEY}"
+        self.latch = self.state_dir / "automerge-latch" / f"{KEY}.10.json"
+        self.answer = self.state_dir / "workflow-update" / f"{KEY}.10.json"
+
+    def auto(self):
+        self.gh_log.write_text("")
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def attempts(self, number=10):
+        return [c for c in self.gh_calls("pr merge") if c.split()[2] == str(number)]
+
+    def record(self):
+        return json.loads(self.latch.read_text(encoding="utf-8"))
+
+    def refuse(self, *refusals, **over):
+        refusals = refusals or (WORKFLOW_REFUSAL, POLICY_REFUSAL)
+        self.set_state({"10": workflow_pr(10, HEAD_A, refusals=refusals, **over)})
+        return self.auto()
+
+    def write_legacy_incident(self, head=HEAD_A):
+        """The ledger and record a lane without the classification left behind:
+        three counted refusals, the record keeping only the last text."""
+        stamps = ("2026-10-20T06:37:11Z", "2026-10-20T06:38:42Z", "2026-10-20T06:41:29Z")
+        errors = (WORKFLOW_REFUSAL, POLICY_REFUSAL, POLICY_REFUSAL)
+        self.ledger.write_text("".join(json.dumps(
+            {"event": "merge-failed", "repo": SLUG, "pr": 10, "head": head, "ts": ts,
+             "error": error}) + "\n" for ts, error in zip(stamps, errors)), encoding="utf-8")
+        self.latch.parent.mkdir(parents=True, exist_ok=True)
+        self.latch.write_text(json.dumps(
+            {"repo": SLUG, "pr": 10, "head": head, "error": POLICY_REFUSAL.replace("\n", " "),
+             "count": 3, "permission_hold": False, "since": stamps[0]}), encoding="utf-8")
+
+    def write_answer(self, reason="fixture"):
+        self.answer.parent.mkdir(parents=True, exist_ok=True)
+        rec = self.record()
+        self.answer.write_text(json.dumps(
+            {"head": rec["head"], "since": rec["since"], "attempts": 0, "answer": "owner",
+             "reason": reason}), encoding="utf-8")
+
+    def merge_eleven(self, merged_blob, head_blob, changed=True):
+        """Merge PR 11, whose squash commit holds `merged_blob` for the
+        workflow file and whose head holds `head_blob`."""
+        state = self.state()
+        state["pulls"]["11"] = workflow_pr(11, HEAD_B)
+        state["commits"] = {MERGED_11: [[WORKFLOW_FILE, merged_blob, "modified"]] if changed
+                            else [["docs/x.md", merged_blob, "modified"]]}
+        state["workflow_trees"] = {HEAD_B: {WORKFLOW_FILE: head_blob}}
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.auto()
+        self.assertEqual(self.state()["pulls"]["11"]["state"], "MERGED", result.stderr)
+        return result
+
+
+class WorkflowHold(WorkflowHoldCase):
+    """A refusal for want of the `workflows` permission is its own hold."""
+
+    def test_the_first_refusal_holds_and_no_second_attempt_is_made(self):
+        first = self.refuse()
+        self.assertEqual(len(self.attempts()), 1)
+        self.assertIn(f"PR #10: {HOLD_REASON}; holding head", first.stderr)
+        self.assertNotIn("is removed", first.stderr)
+        self.assertEqual((self.record()["workflow_hold"], self.record()["count"]), (True, 0))
+        for _ in range(3):
+            self.assertNotIn("refused by GitHub", self.auto().stderr)
+            self.assertEqual(self.attempts(), [])
+        self.assertEqual(len(self.events("merge-failed")), 1)
+
+    def test_ordinary_refusals_before_it_neither_delay_the_hold_nor_are_lost(self):
+        self.refuse(NOT_MERGEABLE, WORKFLOW_REFUSAL)
+        self.auto()
+        self.assertEqual(len(self.attempts()), 1)
+        self.auto()
+        self.assertEqual(self.attempts(), [])
+        self.assertEqual((self.record()["workflow_hold"], self.record()["count"]), (True, 1))
+
+    def test_the_incident_replay_never_reaches_three_refusals(self):
+        out = self.refuse(WORKFLOW_REFUSAL, POLICY_REFUSAL, POLICY_REFUSAL).stderr
+        out += self.auto().stderr + self.auto().stderr
+        self.assertNotIn("3 refusals; holding head", out)
+        self.assertEqual(len(self.events("merge-failed")), 1)
+
+    def test_an_incident_already_counted_to_three_is_read_as_a_workflow_hold(self):
+        self.set_state({"10": workflow_pr(10, HEAD_A)})
+        self.write_legacy_incident()
+        self.auto()
+        self.assertEqual(self.attempts(), [])
+        self.assertEqual((self.record()["workflow_hold"], self.record()["count"]), (True, 0))
+        self.assertFalse(self.alert.exists(), "a pending update is not the owner's")
+
+    def test_the_policy_text_alone_stays_an_ordinary_refusal(self):
+        out = self.refuse(POLICY_REFUSAL).stderr + self.auto().stderr + self.auto().stderr
+        self.assertIn("3 refusals; holding head", out)
+        self.assertIn("base branch policy", self.alert.read_text())
+        self.assertNotIn("workflow_hold", self.record())
+
+    def test_a_stack_member_is_held_the_same_way(self):
+        self.refuse(stack=True, async_fail=f"gh: {WORKFLOW_REFUSAL} (HTTP 403)")
+        self.assertTrue(self.record()["workflow_hold"])
+        self.auto()
+        self.assertEqual(self.gh_calls(ASYNC_PUT), [])
+
+    def test_the_owner_outcome_is_recorded_once_and_reaches_the_alert(self):
+        self.refuse()
+        self.assertFalse(self.alert.exists())
+        self.write_answer("another pull request is stacked on its branch")
+        out = self.auto().stderr + self.auto().stderr
+        self.assertEqual(len(self.events("workflow-hold")), 1)
+        self.assertEqual(self.events("workflow-hold")[0]["outcome"], "owner")
+        alert = self.alert.read_text()
+        self.assertEqual(alert.count("PR #10"), 1)
+        self.assertIn(HOLD_REASON, alert)
+        for text in ("refusing to allow", "base branch policy", "is removed"):
+            self.assertNotIn(text, alert + out)
+
+    def test_an_answer_for_another_hold_is_ignored(self):
+        self.refuse()
+        self.write_answer()
+        self.answer.write_text(self.answer.read_text().replace(HEAD_A, HEAD_B))
+        self.auto()
+        self.assertEqual(self.events("workflow-hold"), [])
+
+    def test_the_dry_run_names_the_hold_and_whose_move_it_is(self):
+        self.refuse()
+        dry = self.run_in_process("--dry-run", "--repo", SLUG).stdout
+        self.assertIn(HOLD_REASON, dry)
+        self.assertIn("a branch update by fleet-rebase is due", dry)
+        self.write_answer()
+        self.auto()
+        self.assertIn("merge it yourself", self.run_in_process("--dry-run", "--repo", SLUG).stdout)
+
+    def test_a_new_head_drops_the_hold(self):
+        self.refuse()
+        state = self.state()
+        state["pulls"]["10"] = workflow_pr(10, HEAD_B)
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.auto()
+        self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED", result.stderr)
+        self.assertFalse(self.latch.exists())
+
+    def test_a_merge_or_a_close_by_hand_drops_the_hold(self):
+        for ended in ("MERGED", "CLOSED"):
+            with self.subTest(ended=ended):
+                self.ledger.unlink(missing_ok=True)
+                self.refuse()
+                self.write_answer()
+                self.auto()
+                self.assertTrue(self.alert.exists())
+                state = self.state()
+                state["pulls"]["10"]["state"] = ended
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                self.auto()
+                self.assertFalse(self.latch.exists())
+                self.assertFalse(self.alert.exists())
+
+    def test_a_merge_with_new_workflow_content_releases_the_hold(self):
+        self.refuse()
+        result = self.merge_eleven(merged_blob="1" * 40, head_blob="2" * 40)
+        self.assertIn("workflow hold released", result.stderr)
+        self.assertEqual(self.events("workflow-hold-released")[0]["files"], [WORKFLOW_FILE])
+        self.assertFalse(self.record()["workflow_hold"])
+
+    def test_a_merge_that_proves_nothing_keeps_the_hold(self):
+        cases = {"the merged file is the head's": ("1" * 40, "1" * 40, True),
+                 "no workflow file changed; the head's copy is old": ("1" * 40, "2" * 40, False)}
+        for name, (merged, head, changed) in cases.items():
+            with self.subTest(name):
+                self.ledger.unlink(missing_ok=True)
+                self.refuse()
+                self.merge_eleven(merged, head, changed)
+                self.assertEqual(self.events("workflow-hold-released"), [])
+                self.assertTrue(self.record()["workflow_hold"])
+                self.auto()
+                self.assertEqual(self.attempts(), [])
+
+    def test_an_unreadable_merge_commit_keeps_the_hold(self):
+        self.refuse()
+        state = self.state()
+        state["pulls"]["11"] = workflow_pr(11, HEAD_B)
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.auto()
+        self.assertIn("workflow holds kept", result.stderr)
+        self.assertEqual(len(self.events("audit-complete")), 1, "the audit still runs")
+        self.assertTrue(self.record()["workflow_hold"])
+
+    def test_a_released_incident_gets_exactly_one_new_attempt(self):
+        for name, answer in (("the workflow text", WORKFLOW_REFUSAL),
+                             ("the policy text", POLICY_REFUSAL)):
+            with self.subTest(name):
+                self.set_state({"10": workflow_pr(10, HEAD_A, refusals=[answer])})
+                self.write_legacy_incident()
+                self.answer.unlink(missing_ok=True)
+                self.auto()
+                self.write_answer()
+                self.auto()
+                self.assertTrue(self.alert.exists())
+                self.merge_eleven(merged_blob="1" * 40, head_blob="2" * 40)
+                self.assertFalse(self.alert.exists(), "a released head is no longer the owner's")
+                attempts = 0
+                for _ in range(4):
+                    self.auto()
+                    attempts += len(self.attempts())
+                self.assertEqual(attempts, 1)
+                self.assertTrue(self.record()["workflow_hold"])
+                self.assertFalse(self.alert.exists(), "an answer to the released hold is stale")
 
 
 class PositiveFire(AutomergeCase):

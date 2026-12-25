@@ -842,8 +842,8 @@ own the cross-entity structures, Lua owns the per-entity arithmetic.
 4. **Store bounded state** — use an inline array when a per-agent fixed-size
    ring is enough; leave variable paths engine-owned. [G1b]
 5. **Consume orders** — add or remove a component through the deferred shim.
-   A `PARALLEL_FOR` system's deferred application order varies; use `SERIAL`
-   for a repeatable run with render references. [G4]
+   Deferred changes apply in serial order at every worker count, so a
+   `PARALLEL_FOR` system repeats across runs too. [G4]
 
 `creations/demos/lua_steering/` is the worked example: 4,096 agents follow two
 flow fields, avoid neighbours, use an inline speed ring, and set/remove arrival

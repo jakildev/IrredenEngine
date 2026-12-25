@@ -273,7 +273,9 @@ Parallel-agent fleet (tmux + Claude)
                                  should open; exits 0 open, 3 skip, 2 unreadable
   fleet-decisions --round-open   persist the last open check as the active round
   fleet-decisions --round-record --record-file <path>
-                                 append one asked-item record to the ledger
+                                 append one asked-item record to the ledger;
+                                 a codex-model answer carries exactly one of
+                                 model or keep_until (an ISO date after today, UTC)
   fleet-triage-sweep list --repo …   [--json]
   fleet-triage-sweep apply --repo … <staging-file> [--dry-run]
                                  architect-managed triage sweep: enumerate a
@@ -337,8 +339,10 @@ Parallel-agent fleet (tmux + Claude)
                                  runs one transient-role claude iteration;
                                  records rate-limit exits for fleet-dispatcher's
                                  per-pane cooldown (issue #520)
-  fleet-quiet-wait               park a dispatched session during a guarded
-                                 benchmark window (hook / wrapper helper)
+  fleet-quiet-wait [--park-seconds N]
+                                 park a dispatched session during a guarded
+                                 benchmark window (hook / wrapper helper);
+                                 refuses the call if the window outlasts N
   fleet-reconcile-amendments     boot-time reconciler for fleet:human-amending
                                  PRs vs worktree/reservation state; invoked by
                                  fleet-up at start

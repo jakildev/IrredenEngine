@@ -26,6 +26,12 @@ ROLES = ("worker", "sonnet-reviewer", "opus-reviewer", "smoke-worker", "merger",
 DISPLAY_ROLES = ("worker", "smoke-worker", "opus-architect")
 
 
+# Codex reads `timeout`, whose default is this value; it ignores `timeoutSec`.
+# A hook that reaches it is killed and its call runs, so the park ends first.
+QUIET_HOOK_TIMEOUT_SECONDS = 600
+QUIET_PARK_SECONDS = 540
+
+
 def quiet_hook_command():
     owner = os.environ.get("IR_QUIET_OWNER", "")
     lock_root = os.environ.get("IR_LOCK_ROOT", "")
@@ -38,14 +44,15 @@ def quiet_hook_command():
     environment = " ".join(
         f"{name}={shlex.quote(value)}" for name, value in values.items()
     )
-    return f"{environment} {shlex.quote(str(ROOT / 'scripts/fleet/fleet-quiet-wait'))}"
+    hook = shlex.quote(str(ROOT / "scripts/fleet/fleet-quiet-wait"))
+    return f"{environment} {hook} --park-seconds {QUIET_PARK_SECONDS}"
 
 
 def quiet_hook_override():
     command = json.dumps(quiet_hook_command())
     return (
         "hooks.PreToolUse=[{hooks=[{type=\"command\","
-        f"command={command},timeoutSec=1500}}]}}]"
+        f"command={command},timeout={QUIET_HOOK_TIMEOUT_SECONDS}}}]}}]"
     )
 
 

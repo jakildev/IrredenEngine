@@ -13,6 +13,9 @@ namespace ScaleStress {
 // Declares the demo arguments that pick a cell. Call before IREngine::init.
 void registerArgs();
 
+bool maintenanceRequested();
+void runMaintenanceProbe();
+
 // True when the parsed arguments ask for this scene.
 bool requested();
 

@@ -29,9 +29,9 @@ namespace IRWorld {
 /// explicit serializer is needed only for the heap-owning `stages_` vector and
 /// the derived private cache, not for the easing.
 ///
-/// The private cache (`m_angleIncrementPerTick`, `m_currentValue`,
-/// `m_previousValue`) is derived, so `read` reconstructs through the
-/// constructor — which computes the per-tick angle increment from
+/// The private cache (`m_angleIncrementPerTick`, `m_currentValue`) is derived,
+/// so `read` reconstructs through the constructor — which computes the
+/// per-tick angle increment from
 /// `periodLengthSeconds_` — and then re-evaluates the current value rather
 /// than persisting either. `updateValue()` indexes `stages_`, so it only runs
 /// once the restored stage list is known to cover the restored index; a set

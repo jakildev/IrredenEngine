@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_actions.hpp"
 #include "../editor_operations.hpp"
@@ -45,7 +46,7 @@ void registerEditorActions(EditorState &editor) {
         registerEditorAction(
             editor,
             kSculptToolbarActions[i],
-            [i]() { activateSculptButton(i); },
+            [&editor, i]() { activateSculptButton(editor, i); },
             kSculptButtons[i].shortcutNumber_
         );
     for (std::size_t i = 0; i < kWorkspaceActions.size(); ++i)

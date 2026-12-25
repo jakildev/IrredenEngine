@@ -25,6 +25,9 @@ of its inputs so the hermetic suite pins every arm:
 - `summarize_paths` is what a merge touched, for the ledger and the digest.
 - `is_merge_refusal` separates a GitHub answer from a request that never
   received one, so the lane and digest apply the same retry policy.
+- `workflow_holds` reads from the ledger which heads GitHub refused because the
+  fleet's App lacks the `workflows` permission, so the lane and digest agree on
+  which holds those are and which of them the owner merges.
 
 `profile_class` is the historical eight-row profile from the lane's design
 issue; it exists for the checked-in fixture and never grants a merge.
@@ -83,6 +86,18 @@ _TRANSIENT_MERGE_FAILURES = (
     "try the merge again",
 )
 _TRANSPORT_REQUEST_RE = re.compile(r'\b(?:get|post|put|patch|delete) "https?://')
+
+WORKFLOW_PREFIX = ".github/workflows/"
+WORKFLOW_REFUSAL = "refusing to allow a github app to create or update workflow"
+# The gh client's own pre-check on the merge state. A missing required check
+# gives the same text, so alone it says nothing about workflow files.
+POLICY_REFUSAL = "the base branch policy prohibits the merge"
+WORKFLOW_HOLD_REASON = "edits a workflow file; the fleet's app may not merge it"
+# Ledger events: the outcome of one head's hold, and the release of every hold
+# in a repository.
+WORKFLOW_OUTCOME_EVENT = "workflow-hold"
+WORKFLOW_RELEASE_EVENT = "workflow-hold-released"
+OWNER_OUTCOME = "owner"
 
 # Exact labels that refuse a grant. The first group mirrors
 # fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS, the second
@@ -152,6 +167,50 @@ def is_merge_refusal(error):
             or any(fragment in text for fragment in _TRANSIENT_MERGE_FAILURES)):
         return False
     return re.search(r"\bhttp\s+5\d\d\b", text) is None
+
+
+def is_workflow_refusal(error, seen=False):
+    """True when GitHub refused the merge for want of the `workflows`
+    permission. With `seen`, an earlier refusal of the same head said so, and
+    the client's merge-state refusal is the same one."""
+    text = " ".join(str(error or "").lower().split())
+    return WORKFLOW_REFUSAL in text or (seen and POLICY_REFUSAL in text)
+
+
+@dataclass
+class WorkflowHold:
+    held: bool = False
+    since: str = ""     # the first of the refusals since the latest release
+    refusals: int = 0   # refusals since the latest release
+    owner: bool = False  # no branch update cures it: the owner merges
+
+
+def workflow_holds(events, slug):
+    """{(pr, head): WorkflowHold} for each head of `slug` that GitHub ever
+    refused for want of the `workflows` permission, read from the lane's ledger
+    in order. A release ends every hold recorded before it; a PR the lane
+    merged has none."""
+    holds = {}
+    for entry in events:
+        if entry.get("repo") != slug:
+            continue
+        event, pr = entry.get("event"), entry.get("pr")
+        key = (pr, entry.get("head"))
+        if event == "merge-failed":
+            if not is_workflow_refusal(entry.get("error"), seen=key in holds):
+                continue
+            hold = holds.setdefault(key, WorkflowHold())
+            if not hold.held:
+                hold.held, hold.since = True, str(entry.get("ts") or "")
+            hold.refusals += 1
+        elif event == WORKFLOW_OUTCOME_EVENT:
+            if key in holds and holds[key].held:
+                holds[key].owner = entry.get("outcome") == OWNER_OUTCOME
+        elif event == WORKFLOW_RELEASE_EVENT:
+            holds = {k: WorkflowHold() for k in holds}
+        elif event == "merge":
+            holds = {k: hold for k, hold in holds.items() if k[0] != pr}
+    return holds
 
 
 def is_rebless_path(path):

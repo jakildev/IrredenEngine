@@ -140,6 +140,12 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
+    "name": "LightOcclusionGrid",
+    "constant": "kBufferIndex_LightOcclusionGrid"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_compute_voxel_ao_body.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
   },
