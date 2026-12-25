@@ -21,7 +21,7 @@
       }
     },
     "post": {
-      "build_dir": "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-4/build",
+      "build_dir": "<worktree>/build",
       "build_type": "Debug",
       "binary_sha256": "320005d17eed53775c9f82539b7980b8e1a35709ce52a22af8ea24f82515703e",
       "pristine_sampler_sha256": "3e11bc35735b6f44e3ba3cb1405fcc76c50d617054485e7451ed6ca68d6db578",

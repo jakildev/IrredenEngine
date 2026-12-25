@@ -105,6 +105,17 @@ inline std::string builtText() {
     return system == nullptr ? std::string{} : system->layout_.text_ + system->secondColumn_.text_;
 }
 
+inline std::string aboutText() {
+    const auto *system = systemOrNull();
+    return system == nullptr ? std::string{} : system->aboutText_;
+}
+
+inline LineRange sectionLineRange(Section section) {
+    const auto *system = systemOrNull();
+    return system == nullptr ? kEmptyLineRange
+                             : system->sectionRanges_[static_cast<std::size_t>(section)];
+}
+
 // Glyph draw commands batched on the most recent frame; 0 while hidden.
 inline int lastGlyphCommandCount() {
     const auto *system = systemOrNull();
@@ -120,9 +131,10 @@ inline int lastNativeInstanceCount() {
 
 using GuiRect = IRPrefab::GuiRect;
 
-// Line of `builtText()` holding the first command row: the header and the
-// blank line under it come first.
-inline constexpr int kFirstCommandLine = 2;
+inline int firstCommandLine() {
+    const auto *system = systemOrNull();
+    return system == nullptr ? -1 : system->firstCommandLine_;
+}
 
 // The background panel as last painted. Zero-sized when the overlay has never
 // been drawn or the system is absent.
@@ -157,7 +169,8 @@ inline GuiRect textLineRect(int line) {
     if (lineEnd == std::string::npos || lineEnd == lineStart) {
         return {};
     }
-    const IRPrefab::Text::TextSpec &spec = system->textSpec_;
+    const bool title = !second && line == system->titleLine_;
+    const IRPrefab::Text::TextSpec &spec = title ? system->titleSpec_ : system->textSpec_;
     const IRMath::ivec2 requestedOrigin =
         IRSystem::kHelpOverlayPadding + IRMath::ivec2(second ? system->secondColumnOffset_ : 0, 0);
     const IRMath::ivec2 textOrigin =
@@ -165,7 +178,8 @@ inline GuiRect textLineRect(int line) {
             ? requestedOrigin
             : IRRender::parityAlignedPosition(requestedOrigin, system->canvas_->size_);
     return GuiRect{
-        textOrigin + IRMath::ivec2(0, line * IRPrefab::Text::lineHeight(spec)),
+        textOrigin +
+            IRMath::ivec2(0, bodyRowOffset(line, IRPrefab::Text::lineHeight(system->textSpec_))),
         IRPrefab::Text::measure(std::string_view(text).substr(lineStart, lineEnd - lineStart), spec)
             .size_
     };

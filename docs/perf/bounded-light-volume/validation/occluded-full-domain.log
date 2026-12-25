@@ -1,8 +1,8 @@
-ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/lighting/IRLightingOccludedBoundary --light-boundary-sweep --auto-screenshot 10 --window-mode offscreen
+ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/creations/demos/lighting/IRLightingOccludedBoundary --light-boundary-sweep --auto-screenshot 10 --window-mode offscreen
 [2026-10-04 19:40:23.554] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-04 19:40:23.555] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/lighting/scripts/config.lua
+[2026-10-04 19:40:23.555] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/lighting/scripts/config.lua
 [2026-10-04 19:40:23.555] [ClientLog] [info] Registering lua type LuaEntity
-[2026-10-04 19:40:23.555] [EngineLog] [info] Lua script loaded successfully: /Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/build/creations/demos/lighting/scripts/config.lua
+[2026-10-04 19:40:23.555] [EngineLog] [info] Lua script loaded successfully: <worktree>/build/creations/demos/lighting/scripts/config.lua
 [2026-10-04 19:40:23.555] [EngineLog] [info] --window-mode / IR_WINDOW_MODE override: window_mode = offscreen
 [2026-10-04 19:40:23.596] [EngineLog] [info] Window mode 'offscreen': activation policy set to accessory (no Dock icon).
 [2026-10-04 19:40:23.596] [EngineLog] [info] Discovered 1 display monitors

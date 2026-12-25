@@ -340,6 +340,14 @@ GLFWwindow *IRGLFWWindow::getRawWindow() const {
     return m_window;
 }
 
+void IRGLFWWindow::setWindowTitle(std::string_view title) {
+    if (m_windowMode == WindowMode::OFFSCREEN) {
+        return;
+    }
+    const std::string ownedTitle{title};
+    glfwSetWindowTitle(m_window, ownedTitle.c_str());
+}
+
 void IRGLFWWindow::swapBuffers() {
     IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_RENDER);
     if constexpr (IRPlatform::kIsOpenGL) {
