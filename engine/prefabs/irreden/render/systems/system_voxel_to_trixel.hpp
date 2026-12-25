@@ -379,6 +379,8 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
     // visible (the model-space re-voxelize canvas shows the whole solid).
     std::vector<std::uint32_t> activeMaskClearScratch_;
     std::vector<std::uint32_t> allVisibleChunkScratch_;
+    std::vector<std::uint32_t> chunkMaskScratch_;
+    std::vector<std::uint32_t> sunFaceChunkMaskScratch_;
 
     std::uint32_t uploadSunFaceChunkMask(
         const std::uint32_t *mask,
@@ -1834,30 +1836,41 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
             const auto view = spatial
                                   ? IRMath::orthographicViewBasis(frameData_.cameraViewRotation_)
                                   : IRMath::OrthographicViewBasis{};
-            const auto &uploadMask = buildChunkVisibilityMask(
-                voxelPool,
-                chunkVp,
-                chunkCardinal,
-                rotating,
-                frameData_.visualYaw_,
-                spatial ? &view : nullptr,
-                admittedChunkCount
+            std::uint32_t sunFaceAdmittedChunkCount = 0;
+            {
+                // Both builds in one scope and no upload inside it, so the row
+                // is the gate's CPU cost with one sample per canvas.
+                IR_PROFILE_SCOPE("vs1_chunk_gate");
+                const auto buildMask = [&](const IsoBounds2D &viewport,
+                                           std::vector<std::uint32_t> &mask) {
+                    return buildChunkVisibilityMask(
+                        voxelPool,
+                        viewport,
+                        chunkCardinal,
+                        rotating,
+                        frameData_.visualYaw_,
+                        spatial ? &view : nullptr,
+                        mask
+                    );
+                };
+                const ChunkGateCounts gate = buildMask(chunkVp, chunkMaskScratch_);
+                admittedChunkCount = gate.admitted_;
+                renderRunWitness().recordChunkGate(gate.admitted_, gate.tested_, gate.total_);
+                if (voxelFaceBaker_ != nullptr) {
+                    sunFaceAdmittedChunkCount =
+                        buildMask(sunFaceChunkVp, sunFaceChunkMaskScratch_).admitted_;
+                    renderRunWitness().recordSunFaceChunkGate(sunFaceAdmittedChunkCount);
+                }
+            }
+            chunkVisBuf_->subData(
+                0,
+                chunkMaskScratch_.size() * sizeof(std::uint32_t),
+                chunkMaskScratch_.data()
             );
-            chunkVisBuf_->subData(0, uploadMask.size() * sizeof(std::uint32_t), uploadMask.data());
             if (voxelFaceBaker_ != nullptr) {
-                std::uint32_t sunFaceAdmittedChunkCount = 0;
-                const auto &sunFaceMask = buildChunkVisibilityMask(
-                    voxelPool,
-                    sunFaceChunkVp,
-                    chunkCardinal,
-                    rotating,
-                    frameData_.visualYaw_,
-                    spatial ? &view : nullptr,
-                    sunFaceAdmittedChunkCount
-                );
                 sunFaceAdmittedCount = uploadSunFaceChunkMask(
-                    sunFaceMask.data(),
-                    sunFaceMask.size(),
+                    sunFaceChunkMaskScratch_.data(),
+                    sunFaceChunkMaskScratch_.size(),
                     sunFaceAdmittedChunkCount,
                     effectiveVoxelCount
                 );
