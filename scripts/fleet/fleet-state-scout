@@ -3421,6 +3421,9 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
     per-role slices. Without the blocked flag, a needs-plan issue explicitly
     parked behind an open blocker projects as plannable and fires a planner
     dispatch every tick that finds nothing to do on arrival.
+
+    Also stamps `plannable_since` (see _stamp_plannable_since), which depends
+    on `blocked`.
     """
     per_tick_cache: dict = {} if ref_cache is None else ref_cache
     for repo_key, repo_state in state["repos"].items():
@@ -3432,12 +3435,14 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
         }
 
         for issue in repo_state.get("needs_plan", []):
-            # `model` is `_plan_class`'s fallback when the issue has no class
-            # label. A carried last-known-good record has no body; keep the
-            # model it was stamped with rather than erasing it to None.
-            if "body" in issue:
-                issue["model"] = declared_class(issue["body"] or "")
-            body = issue.pop("body", "") or ""
+            # A carried last-known-good record has no body to read: it keeps
+            # the fields its live tick stamped.
+            if "body" not in issue:
+                issue.setdefault("blocked", False)
+                continue
+            body = issue.pop("body") or ""
+            # `_plan_class`'s fallback when the issue has no class label.
+            issue["model"] = declared_class(body)
             required_host = _body_required_host(body)
             if required_host:
                 issue["needs_host"] = required_host
@@ -3477,6 +3482,32 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
                     continue
                 issue["blocked"] = True
                 break
+
+        _stamp_plannable_since(repo_state.get("needs_plan", []),
+                               state.get("generated_at"))
+
+
+def _stamp_plannable_since(issues, generated_at):
+    """`plannable_since` is the generated_at of the tick that first saw the
+    issue plannable: no open predecessor and no human-gate label. A blocked or
+    gated issue has none, so its wait starts again on re-entry. Reads
+    `blocked`, and expects the previous tick's stamp already on the record
+    (_carry_plannable_since)."""
+    for issue in issues:
+        if issue["blocked"] or set(issue.get("labels", [])) & _HUMAN_GATE_LABELS:
+            issue.pop("plannable_since", None)
+        elif generated_at:
+            issue.setdefault("plannable_since", generated_at)
+
+
+def _carry_plannable_since(issues, prev_issues):
+    """Copy each issue's `plannable_since` from the last snapshot onto its
+    freshly fetched record."""
+    stamps = {prev["number"]: prev["plannable_since"]
+              for prev in prev_issues or [] if prev.get("plannable_since")}
+    for issue in issues:
+        if issue["number"] in stamps:
+            issue["plannable_since"] = stamps[issue["number"]]
 
 
 def resolve_epic_children(state, ref_cache=None):
@@ -6647,6 +6678,8 @@ def collect_state():
                 _degraded.append(key)
                 _held_empty.append(key)
                 continue
+            if field == "needs_plan":
+                _carry_plannable_since(result, prev_value)
             repos[repo_key][field] = result
 
     for repo_key, repo_state in repos.items():

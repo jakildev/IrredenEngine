@@ -896,6 +896,64 @@ class DaemonsAndWindow(Env):
         self.assertIn("witness-roster.stuck", res.stdout)
 
 
+class PlanWait(Env):
+    """Clock: the longest-waiting record was stamped exactly 9 h before NOW."""
+
+    NOW = "2026-09-09T15:00:00Z"
+    NINE_HOURS = 9 * 3600
+
+    def setUp(self):
+        super().setUp()
+        def issue(number, since=None, *labels, blocked=False):
+            row = {"number": number, "labels": ["fleet:needs-plan", *labels], "blocked": blocked}
+            return dict(row, plannable_since=since) if since else row
+        (self.root / "state" / "state.json").write_text(json.dumps({"repos": {
+            "engine": {"needs_plan": [
+                issue(70, "2026-09-09T13:00:00Z"),
+                issue(80, "2026-09-09T06:00:00Z", "fleet:planning-mac-pool-3"),
+                issue(90, blocked=True), issue(91, None, "fleet:needs-human")]},
+            "game": {"needs_plan": [issue(7, "2026-09-09T14:00:00Z")]}}}))
+
+    def report(self, bound=None):
+        conf = 'FLEET_RUNTIMES="claude"\n'
+        if bound is not None:
+            conf += f"FLEET_PLAN_WAIT_BOUND_SECONDS={bound}\n"
+        (self.root / "fleet-up.conf").write_text(conf)
+        rc, rep = self.run_report_at(self.NOW)
+        return rc, rep, [w for w in rep["warnings"] if w.startswith("planning wait")]
+
+    def test_count_and_longest_wait_read_only_stamped_records(self):
+        _, rep, _ = self.report()
+        self.assertEqual(rep["plan_wait"], {"count": 3, "bound_s": 7200, "longest": {
+            "issue": "engine#80", "wait_s": self.NINE_HOURS, "claimed": True}})
+        self.assertIn("  plannable issues=3 longest=9h engine#80 (planning claim held) bound=2h\n",
+                      fleet_health.render_text(rep))
+
+    def test_warns_past_the_bound_and_not_at_or_under_it(self):
+        rc, _, warnings = self.report(self.NINE_HOURS - 1)
+        self.assertEqual((rc, len(warnings)), (1, 1))
+        self.assertIn("engine#80 has been plannable for 9h", warnings[0])
+        self.assertIn("3 issue(s) wait for a plan", warnings[0])
+        for bound in (self.NINE_HOURS, self.NINE_HOURS + 1):
+            self.assertEqual(self.report(bound)[2], [])
+
+    def test_zero_bound_reports_without_warning(self):
+        _, rep, warnings = self.report(0)
+        self.assertEqual(warnings, [])
+        self.assertEqual(rep["plan_wait"]["longest"]["issue"], "engine#80")
+        self.assertIn("engine#80 (planning claim held) bound=off", fleet_health.render_text(rep))
+
+    def test_a_non_integer_bound_reads_as_the_default(self):
+        _, rep, warnings = self.report("2h")
+        self.assertEqual((rep["plan_wait"]["bound_s"], len(warnings)), (7200, 1))
+
+    def test_no_state_file_reads_empty(self):
+        (self.root / "state" / "state.json").unlink()
+        _, rep, warnings = self.report()
+        self.assertEqual((rep["plan_wait"]["count"], rep["plan_wait"]["longest"], warnings),
+                         (0, None, []))
+
+
 class RenderWatchHealth(Env):
 
     def enable(self, interval=100):

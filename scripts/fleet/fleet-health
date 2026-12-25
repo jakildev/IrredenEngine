@@ -29,6 +29,10 @@ a stretch of autonomous running:
   * Why is an owed performance capture waiting? The lane's durable status
     names the owed count, oldest wait, hold reason, last idle time, and whether
     a request has waited through a complete capture window.
+  * Is planning keeping up? How many plannable issues wait for a plan and the
+    longest wait, from the scout's `plannable_since` stamps; a wait past
+    FLEET_PLAN_WAIT_BOUND_SECONDS (fleet-up.conf) warns. An issue whose plan
+    is being written still counts: its wait ends when the plan posts.
   * Standing alerts, empty-exit streaks / stand-down backoffs, and the
     iterations running right now. A red master workflow (the scout's
     `scout-master-ci-*` alerts) renders with its sha, run age and URL and
@@ -82,6 +86,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_task_class  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -576,6 +581,27 @@ def collect_runtimes(conf, state_dir, alerts_dir, state_json, rows):
     }
 
 
+def collect_plan_wait(state_json, conf):
+    waits = []
+    try:
+        repos = json.loads(Path(state_json).read_text()).get("repos") or {}
+    except (OSError, ValueError):
+        repos = {}
+    for repo, sections in repos.items():
+        for issue in sections.get("needs_plan") or []:
+            since = parse_ts(issue.get("plannable_since") or "")
+            if since is not None:
+                waits.append((since, f"{repo}#{issue['number']}", any(
+                    label.startswith("fleet:planning-") for label in issue.get("labels") or [])))
+    reading = {"count": len(waits), "longest": None, "bound_s": fleet_task_class.plan_wait_bound(
+        conf.get(fleet_task_class.PLAN_WAIT_BOUND_ENV))}
+    if waits:
+        since, issue, claimed = min(waits)
+        reading["longest"] = {"issue": issue, "claimed": claimed,
+                              "wait_s": max(0, int((now_utc() - since).total_seconds()))}
+    return reading
+
+
 # --- Misc state ------------------------------------------------------------------
 
 def collect_worktree_leaks():
@@ -766,8 +792,13 @@ NO_OP_RATIO = 0.5
 
 
 def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktrees,
-                    automerge=None, render_watch=None, perf_capture=None):
+                    automerge=None, render_watch=None, perf_capture=None, plan_wait=None):
     w = []
+    longest = plan_wait and plan_wait["longest"]
+    if longest and 0 < plan_wait["bound_s"] < longest["wait_s"]:
+        w.append(f"planning wait: {longest['issue']} has been plannable for "
+                 f"{fmt_age(longest['wait_s'])} (bound {fmt_age(plan_wait['bound_s'])}); "
+                 f"{plan_wait['count']} issue(s) wait for a plan")
     if automerge:
         if automerge["rollbacks"]:
             w.append(f"auto-merge lane: {automerge['rollbacks']} rollback(s) of an auto-merged PR "
@@ -986,6 +1017,15 @@ def render_text(report):
             row = g["rows"][actor]
             o.append(f"  {actor:16s}" + "".join(f"{row[key]:10d}" for key, _ in cols))
         o.append(f"  {'(all)':16s}" + "".join(f"{g['totals'][key]:10d}" for key, _ in cols))
+    pw = report["plan_wait"]
+    longest = pw["longest"]
+    o.append("")
+    o.append("## Planning wait")
+    line = f"  plannable issues={pw['count']}"
+    if longest:
+        line += (f" longest={fmt_age(longest['wait_s'])} {longest['issue']}"
+                 f"{' (planning claim held)' if longest['claimed'] else ''}")
+    o.append(f"{line} bound={fmt_age(pw['bound_s']) if pw['bound_s'] else 'off'}")
     live = report["live"]
     o.append("")
     o.append("## Running now")
@@ -1111,6 +1151,7 @@ def build_report(args):
     worktrees["leaks"] = [row for row in worktrees["leaks"]
                           if Path(row["path"]).resolve() != watch_worktree]
     render_watch = collect_render_watch(state_dir, conf)
+    plan_wait = collect_plan_wait(state_dir / "state.json", conf)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
         "daemons": daemons,
@@ -1130,6 +1171,7 @@ def build_report(args):
         "alerts": alerts,
         "worktree_leaks": worktrees,
         "render_watch": render_watch,
+        "plan_wait": plan_wait,
         "github": collect_github(state_dir / "gh-accounting", since, now_utc()),
         "public_text_terms": {
             "path": str(terms_path),
@@ -1138,7 +1180,8 @@ def build_report(args):
         "perf_capture": perf_capture,
     }
     report["warnings"] = derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts,
-                                     worktrees, automerge, render_watch, perf_capture)
+                                     worktrees, automerge, render_watch, perf_capture,
+                                     plan_wait)
     return report
 
 
