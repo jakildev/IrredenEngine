@@ -136,10 +136,9 @@ One run is guarded with `ir-acquire --quiet-guard benchmark -- <cmd>`, or with
 `IR_QUIET_GUARD=on` prefixed to the one command whose launcher builds the
 `ir-acquire benchmark` call itself (`IR_QUIET_GUARD=on ir-run … --auto-profile
 N`). The window lives only in that call's record, so it ends with the call (after
-the stamped linger) on any exit, a signal or SIGKILL included. On the fleet host
-the guard stays off: the human or the architect session running a capture at
-the owner's cue turns it on for that one command, never exports it into a
-session, and a dispatched session never turns it on by its own judgment.
+the stamped linger) on any exit, a signal or SIGKILL included. On a fleet host,
+who may enable it and what counts as evidence follow
+[`VALIDATION-PERF.md` § Timing captures](../../docs/agents/VALIDATION-PERF.md#timing-captures).
 
 A guarded `ir-acquire benchmark` raises a quiet window under the lock root. Every
 dispatched fleet session holds a lease; the dispatcher stops launching, tool

@@ -1,0 +1,30 @@
+name: Capture Evidence
+
+on:
+  pull_request:
+    paths:
+      - docs/perf/**
+      - scripts/perf/capture_evidence.py
+      - scripts/perf/test_capture_evidence.py
+      - scripts/perf/tests/capture_evidence/**
+      - .github/workflows/capture-evidence.yml
+  workflow_dispatch:
+
+concurrency:
+  group: capture-evidence-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  capture-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Refuse new unguarded capture records
+        run: python3 scripts/perf/capture_evidence.py --against HEAD^1 docs/perf

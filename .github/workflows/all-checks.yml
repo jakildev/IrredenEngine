@@ -32,6 +32,7 @@ on:
       - Auto re-review on push to approved PR
       - Baseline Edits Grader
       - Baseline Edits Label Trigger
+      - Capture Evidence
       - Comment Refs
       - Creation Size
       - Cpp Portability
