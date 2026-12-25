@@ -17,7 +17,7 @@ from fleet_codex_usage import closed as codex_closed
 
 RUNTIMES = ("claude", "codex")
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
-CODEX_MODELS = {"fable": "gpt-6-astra", "opus": "gpt-5.6-sol", "sonnet": "gpt-5.6-terra"}
+CODEX_MODELS = {"fable": "gpt-6.3-astra", "opus": "gpt-6.3-astra", "sonnet": "gpt-6.2-sol"}
 BATCH_ROLES = ("epic-steward", "design-answerer", "feedback-review", "triage",
                "platform-catchup")
 CLAUDE_ONLY_BATCH_ROLES = ("platform-catchup",)

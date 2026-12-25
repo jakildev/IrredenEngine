@@ -646,9 +646,9 @@
 # closed, a target not fixed to Claude (a fleet:runtime-claude pin, a "claude"
 # policy, a Codex-authored review) falls back to Codex.
 # Model classes remain provider-neutral scheduling/capacity classes.
-# FLEET_CODEX_MODEL_FABLE="gpt-6-astra"
-# FLEET_CODEX_MODEL_OPUS="gpt-5.6-sol"
-# FLEET_CODEX_MODEL_SONNET="gpt-5.6-terra"
+# FLEET_CODEX_MODEL_FABLE="gpt-6.3-astra"
+# FLEET_CODEX_MODEL_OPUS="gpt-6.3-astra"
+# FLEET_CODEX_MODEL_SONNET="gpt-6.2-sol"
 # FLEET_CODEX_EFFORT_FABLE="xhigh"
 # FLEET_CODEX_EFFORT_OPUS="medium"
 # FLEET_CODEX_EFFORT_SONNET="medium"
