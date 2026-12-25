@@ -1,4 +1,5 @@
 #include "session_checks.hpp"
+#include "../document/document.hpp"
 #include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
@@ -280,8 +281,9 @@ bool evaluateSpatialNavigationEditorWitness(EditorState &editor, int shot, std::
         valid = valid &&
                 IRMath::length(IRRender::getCameraPosition2DIso() - editor.spatialCamera_) > .1f;
     if (operation == Op::ORBIT || operation == Op::UI_CROSSING)
-        valid = valid && IRRender::hasRotationPivotFocus() &&
-                IRMath::length(IRRender::getRotationPivotFocus() - editorPlaneCenter()) < .001f;
+        valid =
+            valid && IRRender::hasRotationPivotFocus() &&
+            IRMath::length(IRRender::getRotationPivotFocus() - editorPlaneCenter(editor)) < .001f;
     if (operation == Op::RESET_KEY || operation == Op::RESET_BUTTON) {
         std::string reset;
         valid = viewportHomeWitness(editor, reset) && valid;
@@ -320,7 +322,7 @@ bool viewportHomeWitness(const EditorState &editor, std::string &actual) {
     const auto area = visibleEditorWorkarea();
     if (!area)
         return false;
-    const vec3 center = editorPlaneCenter();
+    const vec3 center = editorPlaneCenter(editor);
     const float error = IRMath::length(
         vec2(IRRender::worldPos3DToMouseScreenPxExact(center)) -
         vec2(IRRender::guiTrixelToScreenPx(area->center()))

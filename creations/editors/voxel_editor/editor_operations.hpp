@@ -23,9 +23,6 @@ void selectEditorPart(int index, bool createGizmos = true);
 IRMath::ivec3 nextPartSize();
 void resetEditorView();
 bool cursorOverEditorUi();
-void updateWorkspaces();
-IRMath::vec3 editorPlaneCenter();
-std::vector<IRMath::vec3> editorFocusPoints();
 IRMath::ivec3 voxelSetCellOrigin(
     const IRComponents::C_VoxelSetNew &set, const IRComponents::C_WorldTransform &worldTransform
 );
@@ -56,13 +53,9 @@ enum class RecipeSliderSync { NONE, IF_SHOWN, REPOINT };
 std::string fillModeLabelText();
 
 void markDocumentEdited();
-void requestDocumentAction(DocumentAction action, DocumentLocation target = {});
-void beginDocumentSave(bool saveAs);
 void clearUndoHistory();
 void replayDocumentUndo(bool redo);
 
-void selectWorkspace(std::size_t i);
-void focusEditorWorkarea();
 bool localToolUnsupported(const char *tool);
 void seatEditorMirrorAxis(int axis);
 

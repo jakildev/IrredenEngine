@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "../document/document.hpp"
 #include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
@@ -86,14 +87,14 @@ void registerHistoryCommands(EditorState &editor) {
             macShortcut(
                 kKeyButtonS,
                 false,
-                [] { beginDocumentSave(false); },
+                [&editor] { beginDocumentSave(editor, false); },
                 "SAVE",
                 "SAVE CURRENT DOCUMENT"
             );
             macShortcut(
                 kKeyButtonS,
                 true,
-                [] { beginDocumentSave(true); },
+                [&editor] { beginDocumentSave(editor, true); },
                 "SAVE AS",
                 "SAVE AT THE NAME AND FOLDER IN THE DOCUMENT BAR"
             );
@@ -101,7 +102,11 @@ void registerHistoryCommands(EditorState &editor) {
                 kKeyButtonO,
                 false,
                 [&editor] {
-                    requestDocumentAction(DocumentAction::OPEN, editor.documentPanel_.target());
+                    requestDocumentAction(
+                        editor,
+                        DocumentAction::OPEN,
+                        editor.documentPanel_.target()
+                    );
                 },
                 "OPEN",
                 "OPEN THE NAME AND FOLDER IN THE DOCUMENT BAR"
@@ -109,7 +114,7 @@ void registerHistoryCommands(EditorState &editor) {
             macShortcut(
                 kKeyButtonN,
                 false,
-                [] { requestDocumentAction(DocumentAction::NEW_DOCUMENT); },
+                [&editor] { requestDocumentAction(editor, DocumentAction::NEW_DOCUMENT); },
                 "NEW",
                 "START A NEW DOCUMENT"
             );

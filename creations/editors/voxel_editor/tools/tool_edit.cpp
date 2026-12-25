@@ -294,11 +294,11 @@ int verticalVoxelDragDelta(vec3 worldStart, vec2 pointerDelta) {
     return IRMath::roundHalfUp(IRMath::dot(pointerDelta, step) / lengthSquared);
 }
 
-ConstructionPlane editorStampPlane(EditorState &editor) {
+ConstructionPlane editorStampPlane(const EditorState &editor) {
     return {vec3(IRMath::roundVec3HalfUp(editor.editableSceneOrigin_)), editor.editableSceneSize_};
 }
 
-std::optional<ConstructionPlane> editorConstructionPlane(EditorState &editor) {
+std::optional<ConstructionPlane> editorConstructionPlane(const EditorState &editor) {
     if (editor.shapesPanel_.visible() && !editor.eraseMode_)
         return editorStampPlane(editor);
     return constructionPlane(editor.editableVoxelSet_);

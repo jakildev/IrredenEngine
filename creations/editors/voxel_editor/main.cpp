@@ -1,4 +1,5 @@
 #include "panels/panel_dependencies.hpp"
+#include "document/document.hpp"
 #include "tools/tools.hpp"
 
 namespace IRVoxelEditor {
@@ -24,7 +25,7 @@ ivec3 voxelSetCellOrigin(const C_VoxelSetNew &set, const C_WorldTransform &world
 void resetEditorView() {
     if (authoringInteractionBlocked())
         return;
-    const auto center = editorPlaneCenter();
+    const auto center = editorPlaneCenter(g_editor);
     IRPrefab::Camera::setYawPitch(0.0f, 0.0f);
     IRPrefab::CursorPivot::setFocusPreservingView(center);
     if (g_editor.homeZoom_ > 0.0f)
@@ -307,7 +308,7 @@ void updateSpatialViewportScroll(RotateParams &state) {
             continue;
         }
         if (!state.scrollOrbit_) {
-            const auto center = editorPlaneCenter();
+            const auto center = editorPlaneCenter(g_editor);
             state.anchor_.beginAt(center, IRRender::worldPos3DToWindowPointsExact(center), true);
             state.scrollOrbit_ = true;
         }
@@ -362,7 +363,7 @@ void updateViewportScroll(RotateParams &state) {
     if (IRMath::abs(delta.x) > IRMath::abs(delta.y)) {
         if (!state.scrollOrbit_ || !IRRender::hasRotationPivotFocus() ||
             IRRender::getRotationPivotFocus() != state.anchor_.focusWorld_) {
-            const vec3 center = editorPlaneCenter();
+            const vec3 center = editorPlaneCenter(g_editor);
             state.anchor_
                 .beginAt(center, vec2(IRRender::worldPos3DToMouseScreenPxExact(center)), true);
             state.scrollOrbit_ = true;
@@ -428,921 +429,6 @@ bool cursorOverEditorUi() {
     return false;
 }
 
-DocumentLocation legacyDocumentLocation() {
-    return {std::string(kSceneSaveDir), std::string(kSceneBaseName)};
-}
-
-void settleDocumentEdits() {
-    endRecipeHandleDrag(g_editor);
-    finishSculptStroke(g_editor);
-    finishPartEdits();
-    for (const auto &row : g_editor.componentFieldRows_) {
-        if (row.input_ != IREntity::kNullEntity && !row.checkbox_)
-            IREntity::getComponent<C_WidgetState>(row.input_).focused_ = false;
-    }
-    updateComponentsPanel(g_editor);
-    g_editor.fillTool_.dragging_ = false;
-    hideSculptGhost(g_editor);
-    g_editor.anim_.playing_ = false;
-}
-
-void clearDocumentRig() {
-    if (g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity &&
-        IREntity::entityExists(g_editor.jointTool_.rigRoot_))
-        IREntity::destroyTree(g_editor.jointTool_.rigRoot_);
-    g_editor.jointTool_ = {};
-}
-
-void installDocumentRig(const std::optional<IRAsset::Rig> &rig) {
-    clearDocumentRig();
-    if (!rig)
-        return;
-    const auto root = ensureRigRoot();
-    std::vector<IREntity::EntityId> joints;
-    for (std::size_t index = 0; index < rig->joints_.size(); ++index) {
-        const auto &joint = rig->joints_[index];
-        const auto entity = IREntity::createEntity(
-            C_LocalTransform{vec3(joint.translation_), joint.rotation_},
-            C_Joint{},
-            C_JointName{joint.name_}
-        );
-        const bool atRoot =
-            joint.parentIndex_ == index || joint.parentIndex_ >= rig->joints_.size();
-        IREntity::setParent(entity, atRoot ? root : joints[joint.parentIndex_]);
-        IRPrefab::Gizmo::createJointMarker(entity);
-        IRPrefab::Gizmo::createTranslateGizmoForAnchor(entity);
-        joints.push_back(entity);
-        g_editor.jointTool_.parentIdx_.push_back(
-            atRoot ? -1 : static_cast<int>(joint.parentIndex_)
-        );
-    }
-    auto &skeleton = IREntity::getComponent<C_Skeleton>(root);
-    skeleton.joints_ = std::move(joints);
-    skeleton.bindPose_ = IRPrefab::Rig::bindPose(*rig);
-}
-
-std::string compositeDocumentError() {
-    if (g_editor.anim_.frameCount() != 1 || hasRigForCompositeConversion())
-        return "Composite documents cannot save animation frames or rigs yet.";
-    const auto &layers = g_editor.layerManager_.layers();
-    if (layers.size() != 1 || layers[0].id_ != 0 || layers[0].name_ != "default" ||
-        !layers[0].visible_ || g_editor.layerManager_.activeLayerId() != 0 ||
-        layers[0].colorTag_.red_ != 180 || layers[0].colorTag_.green_ != 180 ||
-        layers[0].colorTag_.blue_ != 200 || layers[0].colorTag_.alpha_ != 255)
-        return "Composite documents cannot save layer metadata yet.";
-    return {};
-}
-
-bool saveDocumentAt(const DocumentLocation &location) {
-    settleDocumentEdits();
-    if (!location.valid()) {
-        g_editor.document_.failed("Enter a directory and a single filename for this document.");
-        return false;
-    }
-    std::string error;
-    const auto opposite =
-        std::filesystem::path(location.directory_) /
-        (g_editor.entitySceneMode_ ? IRAsset::voxelFrameFileName(location.baseName_, 0)
-                                   : location.baseName_ + ".prefab.lua");
-    std::error_code pathError;
-    if (std::filesystem::exists(opposite, pathError) || pathError) {
-        g_editor.document_.failed(
-            "Target already belongs to another document kind; use a different name."
-        );
-        return false;
-    }
-    if (g_editor.entitySceneMode_) {
-        error = compositeDocumentError();
-        if (error.empty()) {
-            const auto saved = g_editor.entityScene_.save(
-                location.directory_,
-                location.baseName_,
-                g_editor.moduleHost_.recipes()
-            );
-            if (!saved.ok_)
-                error = saved.error_;
-        }
-    } else {
-        snapshotLiveToFrame(g_editor.anim_.activeFrame_);
-        std::vector<std::vector<C_Voxel>> snapshots;
-        for (const auto &frame : g_editor.anim_.frames_)
-            snapshots.push_back(frame.voxels_);
-        std::optional<IRAsset::Rig> rig;
-        if (g_editor.jointTool_.rigRoot_ != IREntity::kNullEntity) {
-            rig = skeletonToRig(g_editor.jointTool_.rigRoot_, g_editor.jointTool_.parentIdx_);
-            const auto &joints =
-                IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_).joints_;
-            for (std::size_t index = 0; index < rig->joints_.size(); ++index) {
-                const auto name = IREntity::getComponentOptional<C_JointName>(joints[index]);
-                if (name)
-                    rig->joints_[index].name_ = (*name)->name_;
-            }
-        }
-        const auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-        const auto saved = saveEditorScene(
-            location.directory_,
-            location.baseName_,
-            snapshots,
-            set.size_,
-            g_editor.layerManager_,
-            g_editor.anim_,
-            g_editor.symmetry_,
-            rig ? &*rig : nullptr
-        );
-        if (!saved.ok_)
-            error = saved.errorMsg_;
-    }
-    if (!error.empty()) {
-        g_editor.document_.failed(error);
-        g_editor.documentStatus_ = "SAVE FAILED: " + error;
-        return false;
-    }
-    g_editor.document_.saved(location);
-    g_editor.documentPanel_.setTarget(location);
-    g_editor.documentStatus_ = "SAVED " + location.baseName_;
-    return true;
-}
-
-// The replacement set allocates while the current document remains alive.
-// A failed allocation or decode leaves the current selection and history intact.
-bool replaceWithSingleDocument(
-    LoadResult loaded, const DocumentLocation &location, bool newlyCreated
-) {
-    const auto &snapshot = loaded.frameSnapshots_[static_cast<std::size_t>(loaded.activeFrame_)];
-    const auto origin = deriveSceneOrigin(loaded.gridSize_);
-    const auto replacement = IREntity::createEntity(
-        C_LocalTransform{origin},
-        C_VoxelSetNew{
-            ivec3(0),
-            loaded.gridSize_,
-            std::span<const C_Voxel>(snapshot),
-            EntityAnchor::CORNER
-        }
-    );
-    if (IREntity::getComponent<C_VoxelSetNew>(replacement).recordCount() != snapshot.size()) {
-        IREntity::destroyEntity(replacement);
-        g_editor.document_.failed(
-            "Not enough voxel storage to open this document; current document kept."
-        );
-        return false;
-    }
-    closeLocalPartEdit();
-    destroyRecipeHandles(g_editor);
-    const auto oldSingle =
-        g_editor.entitySceneMode_ ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
-    g_editor.entityScene_.clear();
-    if (oldSingle != IREntity::kNullEntity && IREntity::entityExists(oldSingle))
-        IREntity::destroyTree(oldSingle);
-    g_editor.entitySceneMode_ = false;
-    g_editor.editableVoxelSet_ = replacement;
-    g_editor.sceneVoxelSetEntity_ = replacement;
-    g_editor.editableSceneSize_ = loaded.gridSize_;
-    g_editor.editableSceneOrigin_ = origin;
-    g_editor.anim_ = {};
-    g_editor.anim_.frames_.clear();
-    for (auto &frame : loaded.frameSnapshots_)
-        g_editor.anim_.frames_.push_back(VoxelFrame{std::move(frame)});
-    g_editor.anim_.fps_ = loaded.fps_;
-    g_editor.anim_.loopMode_ = loaded.loopMode_;
-    g_editor.anim_.activeFrame_ = loaded.activeFrame_;
-    g_editor.symmetry_ = loaded.symmetry_;
-    g_editor.layerManager_.resetAndLoad(loaded.layers_, loaded.activeLayerId_, loaded.nextLayerId_);
-    installDocumentRig(loaded.rig_);
-    g_editor.loftTool_.maskXZ_.assign(
-        static_cast<std::size_t>(g_editor.editableSceneSize_.x) * g_editor.editableSceneSize_.z,
-        false
-    );
-    g_editor.loftTool_.maskYZ_.assign(
-        static_cast<std::size_t>(g_editor.editableSceneSize_.y) * g_editor.editableSceneSize_.z,
-        false
-    );
-    if (g_editor.partsList_ != IREntity::kNullEntity)
-        IRPrefab::Widget::setListItems(g_editor.partsList_, {});
-    clearUndoHistory();
-    syncAnimationControls();
-    syncPartSizeReadout();
-    if (g_editor.fpsSlider_ != IREntity::kNullEntity) {
-        auto &slider = IREntity::getComponent<C_WidgetSlider>(g_editor.fpsSlider_);
-        slider.minValue_ = IRMath::min(slider.minValue_, g_editor.anim_.fps_);
-        slider.maxValue_ = IRMath::max(slider.maxValue_, g_editor.anim_.fps_);
-        slider.currentValue_ = g_editor.anim_.fps_;
-    }
-    for (const auto &layer : g_editor.layerManager_.layers()) {
-        if (!layer.visible_)
-            applyLayerVisibility(layer.id_, false);
-    }
-    if (newlyCreated) {
-        g_editor.document_.created();
-        g_editor.initialFocusDelay_ = 2;
-    } else
-        g_editor.document_.opened(location);
-    g_editor.documentStatus_ =
-        newlyCreated ? "NEW UNTITLED DOCUMENT" : "OPENED " + location.baseName_;
-    return true;
-}
-
-bool openDocumentAt(const DocumentLocation &location) {
-    if (!location.valid()) {
-        g_editor.document_.failed("Enter a valid document directory and name.");
-        return false;
-    }
-    std::error_code error;
-    const auto directory = std::filesystem::path(location.directory_);
-    const bool composite =
-        std::filesystem::exists(directory / (location.baseName_ + ".prefab.lua"), error);
-    if (error) {
-        g_editor.document_.failed(error.message());
-        return false;
-    }
-    const bool single = std::filesystem::exists(
-        directory / IRAsset::voxelFrameFileName(location.baseName_, 0),
-        error
-    );
-    if (error || composite == single) {
-        g_editor.document_.failed(
-            composite ? "Ambiguous name: both voxel and composite documents exist."
-                      : "No document found at this directory and name."
-        );
-        return false;
-    }
-    if (!composite) {
-        auto loaded = loadEditorScene(location.directory_, location.baseName_);
-        if (!loaded.ok_) {
-            g_editor.document_.failed(loaded.errorMsg_);
-            return false;
-        }
-        return replaceWithSingleDocument(std::move(loaded), location, false);
-    }
-    closeLocalPartEdit();
-    const auto oldSingle =
-        g_editor.entitySceneMode_ ? IREntity::kNullEntity : g_editor.editableVoxelSet_;
-    const auto loaded = g_editor.entityScene_.load(
-        g_editor.moduleHost_.script(),
-        location.directory_,
-        location.baseName_,
-        g_editor.moduleHost_.recipes()
-    );
-    if (!loaded.ok_) {
-        g_editor.document_.failed(loaded.error_);
-        return false;
-    }
-    if (oldSingle != IREntity::kNullEntity && IREntity::entityExists(oldSingle))
-        IREntity::destroyTree(oldSingle);
-    clearDocumentRig();
-    g_editor.layerManager_ = {};
-    g_editor.anim_ = {};
-    g_editor.symmetry_ = {};
-    enterEntitySceneMode();
-    clearUndoHistory();
-    selectEditorPart(g_editor.entityScene_.selectedIndex());
-    g_editor.document_.opened(location);
-    g_editor.documentStatus_ = "OPENED " + location.baseName_;
-    return true;
-}
-
-void performPendingDocumentAction() {
-    auto &document = g_editor.document_;
-    if (!document.pendingReady())
-        return;
-    const auto action = document.pendingAction();
-    const auto target = document.pendingLocation();
-    bool success = true;
-    if (action == DocumentAction::CLOSE) {
-        g_editor.documentCloseApproved_ = true;
-        IRWindow::closeWindow();
-        return;
-    }
-    if (action == DocumentAction::NEW_DOCUMENT) {
-        LoadResult blank;
-        blank.gridSize_ = nextPartSize();
-        blank.layers_ = EditorLayerManager{}.layers();
-        const std::size_t count =
-            static_cast<std::size_t>(blank.gridSize_.x) * blank.gridSize_.y * blank.gridSize_.z;
-        blank.frameSnapshots_.push_back(std::vector<C_Voxel>(count, C_Voxel{Color{0, 0, 0, 0}}));
-        success = replaceWithSingleDocument(std::move(blank), {}, true);
-    } else if (action == DocumentAction::OPEN || action == DocumentAction::RELOAD) {
-        success = openDocumentAt(target);
-        if (success)
-            g_editor.documentPanel_.setTarget(target);
-    }
-    if (!success) {
-        const auto error = document.error();
-        document.cancelPending();
-        document.failed(error);
-    }
-}
-
-void requestDocumentAction(DocumentAction action, DocumentLocation target) {
-    stopMotionPreview();
-    settleDocumentEdits();
-    closeLocalPartEdit();
-    setTransformMode(false);
-    g_editor.loftTool_.active_ = false;
-    g_editor.jointTool_.active_ = false;
-    g_editor.document_.request(action, std::move(target));
-    performPendingDocumentAction();
-}
-
-void beginDocumentSave(bool saveAs) {
-    settleDocumentEdits();
-    const auto target = saveAs || !g_editor.document_.location().valid()
-                            ? g_editor.documentPanel_.target()
-                            : g_editor.document_.location();
-    if (!target.valid()) {
-        g_editor.document_.failed("Enter a directory and document name before saving.");
-        return;
-    }
-    const auto path =
-        std::filesystem::path(target.directory_) /
-        (g_editor.entitySceneMode_ ? target.baseName_ + ".prefab.lua"
-                                   : IRAsset::voxelFrameFileName(target.baseName_, 0));
-    std::error_code error;
-    const bool exists = std::filesystem::exists(path, error);
-    if (error) {
-        g_editor.document_.failed(error.message());
-        return;
-    }
-    if (exists && (saveAs || target != g_editor.document_.location())) {
-        g_editor.overwriteTarget_ = target;
-        setTransformMode(false);
-        g_editor.loftTool_.active_ = false;
-        return;
-    }
-    if (saveDocumentAt(target))
-        performPendingDocumentAction();
-}
-
-void restoreDocumentModalWidgets() {
-    g_editor.widgetHideReasons_.removeEverywhere(HideReason::DOCUMENT_MODAL);
-}
-
-void updateDocumentModalWidgets() {
-    const bool blocked = documentInteractionBlocked();
-    const auto &documentWidgets = g_editor.documentPanel_.widgets();
-    if (!blocked) {
-        restoreDocumentModalWidgets();
-        return;
-    }
-    IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id, C_Widget &widget) {
-        if (std::find(documentWidgets.begin(), documentWidgets.end(), id) != documentWidgets.end())
-            return;
-        g_editor.widgetHideReasons_.add(id, widget, HideReason::DOCUMENT_MODAL, true);
-        if (auto state = IREntity::getComponentOptional<C_WidgetState>(id))
-            **state = {};
-    });
-    IRCommand::getCommandManager().setKeyboardCaptured(true);
-}
-
-void updateDocuments() {
-    if (g_editor.helpGuard_.blocked())
-        return;
-    g_editor.documentEscapeHandled_ = false;
-    if (!g_editor.documentsEnabled_)
-        return;
-    const auto action = g_editor.documentPanel_.poll();
-    const bool escape = documentInteractionBlocked() &&
-                        IRInput::checkKeyMouseButton(IRInput::kKeyButtonEscape, IRInput::PRESSED);
-    if (action != DocumentPanelAction::NONE || escape)
-        restoreDocumentModalWidgets();
-    g_editor.documentEscapeHandled_ = escape;
-    if (action == DocumentPanelAction::CANCEL || escape) {
-        g_editor.overwriteTarget_.reset();
-        g_editor.document_.cancelPending();
-    } else if (action == DocumentPanelAction::CONFIRM_OVERWRITE && g_editor.overwriteTarget_) {
-        const auto target = *g_editor.overwriteTarget_;
-        g_editor.overwriteTarget_.reset();
-        if (saveDocumentAt(target))
-            performPendingDocumentAction();
-    } else if (action == DocumentPanelAction::DISCARD) {
-        g_editor.document_.discardPendingChanges();
-        performPendingDocumentAction();
-    } else if (action == DocumentPanelAction::SAVE_CHANGES || action == DocumentPanelAction::SAVE) {
-        beginDocumentSave(false);
-    } else if (action == DocumentPanelAction::SAVE_AS) {
-        beginDocumentSave(true);
-    } else if (action == DocumentPanelAction::OPEN) {
-        requestDocumentAction(DocumentAction::OPEN, g_editor.documentPanel_.target());
-    } else if (action == DocumentPanelAction::NEW_DOCUMENT) {
-        requestDocumentAction(DocumentAction::NEW_DOCUMENT);
-    }
-    g_editor.documentPanel_.update(g_editor.document_, g_editor.overwriteTarget_.has_value());
-    updateDocumentModalWidgets();
-}
-
-constexpr unsigned workspaceMask(Workspace workspace) {
-    return 1u << static_cast<unsigned>(workspace);
-}
-
-unsigned workspaceMembership(ivec2 pos) {
-    const auto inside = [pos](ivec2 origin, ivec2 size) {
-        return guiPointInRect(vec2(pos), origin, size);
-    };
-    constexpr unsigned sculpt = workspaceMask(Workspace::SCULPT);
-    constexpr unsigned assemble = workspaceMask(Workspace::ASSEMBLE);
-    constexpr unsigned generate = workspaceMask(Workspace::GENERATE);
-    constexpr unsigned animate = workspaceMask(Workspace::ANIMATE);
-    if (inside(kPalettePanelPos, kPalettePanelSize))
-        return sculpt | generate;
-    if (inside(ivec2(4, 558), ivec2(120, 96)) || inside(kPartSizePanelPos, kPartSizePanelSize))
-        return sculpt;
-    if (inside(kPartsPanelPos, kPartsPanelSize))
-        return sculpt | assemble | generate;
-    if (inside(kHierarchyPanelPos, kHierarchyPanelSize) || inside(kLodPanelPos, kLodPanelSize) ||
-        inside(kArrayPanelPos, kArrayPanelSize) ||
-        inside(kComponentsPanelPos, kComponentsPanelSize))
-        return assemble;
-    if (inside(kBakePanelPos, kBakePanelSize))
-        return generate;
-    if (inside(kAnimPanelPos, kAnimPanelSize) || inside(kBonePanelPos, kBonePanelSize) ||
-        inside(kSkeletonPanelPos, kSkeletonPanelSize))
-        return animate;
-    if (inside(kRecipesPanelPos, kRecipesPanelSize))
-        return generate;
-    for (const auto &panel : g_editor.dockedModulePanels_) {
-        if (inside(panel.pos_, kModulePanelSize))
-            return generate;
-    }
-    return 0;
-}
-
-void appendEditorFocusBounds(IREntity::EntityId entity, std::vector<vec3> &points) {
-    if (entity == IREntity::kNullEntity)
-        return;
-    const auto world = IREntity::getComponentOptional<C_WorldTransform>(entity);
-    if (!world)
-        return;
-    const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(entity);
-    const auto shape = IREntity::getComponentOptional<C_ShapeDescriptor>(entity);
-    if (!set && !shape)
-        return;
-    const float radius =
-        shape ? IRMath::SDF::boundingRadius((*shape)->shapeType_, (*shape)->params_) : 0.0f;
-    for (unsigned corner = 0; corner < 8; ++corner) {
-        const vec3 side((corner & 1u) != 0u, (corner & 2u) != 0u, (corner & 4u) != 0u);
-        if (set) {
-            const vec3 local = side * vec3((*set)->size_) - vec3(0.5f);
-            points.push_back(voxelSetLocalToWorld(**set, **world, local));
-        } else {
-            const vec3 local = (side * 2.0f - vec3(1.0f)) * radius;
-            points.push_back(
-                (*world)->translation_ +
-                IRMath::rotateVectorByQuat((*world)->scale_ * local, (*world)->rotation_)
-            );
-        }
-    }
-}
-
-std::vector<vec3> editorFocusPoints() {
-    std::vector<vec3> points;
-    if (g_editor.motionPreview_.active()) {
-        for (const auto &part : g_editor.entityScene_.parts())
-            appendEditorFocusBounds(g_editor.motionPreview_.part(part.id_), points);
-    } else if (g_editor.localEdit_.active())
-        appendEditorFocusBounds(g_editor.localEdit_.proxy(), points);
-    else if (
-        const auto *part = g_editor.entityScene_.selectedPart(); g_editor.entitySceneMode_ && part
-    )
-        appendEditorFocusBounds(part->entity_, points);
-    else if (g_editor.entitySceneMode_) {
-        for (const auto &part : g_editor.entityScene_.parts())
-            appendEditorFocusBounds(part.entity_, points);
-    } else
-        appendEditorFocusBounds(g_editor.editableVoxelSet_, points);
-    return points;
-}
-
-vec3 editorPlaneCenter() {
-    if (!g_editor.motionPreview_.active()) {
-        if (const auto plane = editorConstructionPlane(g_editor))
-            return plane->center();
-    }
-    // A shape, detached part or staged preview has no editable grid. Orbit
-    // about the base of the volume that Focus frames in that workspace.
-    const auto points = editorFocusPoints();
-    if (!points.empty()) {
-        vec3 low = points.front(), high = low;
-        for (const auto point : points) {
-            low = IRMath::min(low, point);
-            high = IRMath::max(high, point);
-        }
-        return {(low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f, high.z};
-    }
-    return editorStampPlane(g_editor).center();
-}
-
-void focusEditorWorkarea() {
-    finishSculptStroke(g_editor);
-    finishPartEdits();
-    g_editor.documentStatus_ = focusEditorPoints(editorFocusPoints())
-                                   ? "FOCUSED IN THE CLEAR WORK AREA"
-                                   : "FOCUS: SELECT CONTENT AND MAKE ROOM IN THE VIEWPORT";
-}
-
-void stopMotionPreview() {
-    if (!g_editor.motionPreview_.active())
-        return;
-    g_editor.motionPreview_.stop();
-    g_editor.motionPlaying_ = false;
-    g_editor.motionElapsed_ = 0.0f;
-    g_editor.motionFocusDelay_ = 0;
-    g_editor.motionPanel_.setVisible(false);
-    g_editor.widgetHideReasons_.removeEverywhere(HideReason::MOTION_PREVIEW);
-    g_editor.motionView_.restore();
-    IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "Preview");
-    g_editor.documentStatus_ = "Motion preview closed; authored poses unchanged.";
-}
-
-void toggleMotionPreview() {
-    if (g_editor.motionPreview_.active()) {
-        stopMotionPreview();
-        return;
-    }
-    settleDocumentEdits();
-    closeLocalPartEdit();
-    setTransformMode(false);
-    g_editor.loftTool_.active_ = false;
-    g_editor.jointTool_.active_ = false;
-    g_editor.bonePaint_.active_ = false;
-    g_editor.motionView_.capture();
-    ivec3 stageSize(16);
-    if (const auto *part = g_editor.entityScene_.selectedPart()) {
-        if (const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(part->entity_))
-            stageSize = (*set)->size_;
-    }
-    const vec3 offset = localEditStageOrigin(g_editor.entityScene_, stageSize);
-    const auto result = g_editor.motionPreview_.begin(g_editor.entityScene_, offset);
-    if (!result.ok_) {
-        g_editor.documentStatus_ = result.error_;
-        return;
-    }
-    const auto &documents = g_editor.documentPanel_.widgets();
-    const auto &preview = g_editor.motionPanel_.widgets();
-    IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id, C_Widget &widget) {
-        if (id == g_editor.motionButton_ || id == g_editor.focusButton_ ||
-            std::find(documents.begin(), documents.end(), id) != documents.end() ||
-            std::find(preview.begin(), preview.end(), id) != preview.end())
-            return;
-        g_editor.widgetHideReasons_.add(id, widget, HideReason::MOTION_PREVIEW);
-    });
-    g_editor.motionView_.focus(offset);
-    g_editor.motionPanel_.setVisible(true);
-    g_editor.motionPanel_.update(0, false);
-    // Clone world transforms become available after the next transform pipeline.
-    g_editor.motionFocusDelay_ = 2;
-    IRPrefab::Widget::setButtonLabel(g_editor.motionButton_, "Done preview");
-    g_editor.documentStatus_ = "AUTO SPIN PREVIEW: seek, play, reset; save keeps authored poses.";
-}
-
-void updateMotionPreview() {
-    if (documentInteractionBlocked())
-        return;
-    if (IRPrefab::Widget::wasClicked(g_editor.motionButton_))
-        toggleMotionPreview();
-    if (!g_editor.motionPreview_.active()) {
-        IRPrefab::Widget::setDisabled(
-            g_editor.motionButton_,
-            !g_editor.entityScene_.active() || g_editor.entityScene_.parts().empty()
-        );
-        return;
-    }
-    if (IRPrefab::Widget::wasClicked(g_editor.focusButton_))
-        focusEditorWorkarea();
-    if (g_editor.motionFocusDelay_ > 0 && --g_editor.motionFocusDelay_ == 0) {
-        std::vector<vec3> points;
-        for (const auto &part : g_editor.entityScene_.parts())
-            appendEditorFocusBounds(g_editor.motionPreview_.part(part.id_), points);
-        if (!focusEditorPoints(points))
-            g_editor.motionFocusDelay_ = 1;
-    }
-    const auto action = g_editor.motionPanel_.poll();
-    if (action == MotionPreviewAction::DONE ||
-        (!g_editor.documentEscapeHandled_ &&
-         IRInput::checkKeyMouseButton(IRInput::kKeyButtonEscape, IRInput::PRESSED))) {
-        IRCommand::getCommandManager().setKeyboardCaptured(true);
-        stopMotionPreview();
-        return;
-    }
-    if (IRInput::checkKeyMouseButton(IRInput::kKeyButtonS, IRInput::PRESSED) &&
-        IRInput::checkKeyMouseModifiers(IRInput::kModifierControl))
-        beginDocumentSave(IRInput::checkKeyMouseModifiers(IRInput::kModifierShift));
-    IRCommand::getCommandManager().setKeyboardCaptured(true);
-    if (action == MotionPreviewAction::PLAY_PAUSE) {
-        g_editor.motionPlaying_ = !g_editor.motionPlaying_;
-        g_editor.motionElapsed_ = 0.0f;
-        if (g_editor.motionPlaying_ && g_editor.motionPreview_.tick() == kMotionPreviewLastTick)
-            g_editor.motionPreview_.seek(0);
-    } else if (action == MotionPreviewAction::STEP) {
-        g_editor.motionPlaying_ = false;
-        g_editor.motionPreview_.seek(
-            IRMath::min(g_editor.motionPreview_.tick() + 1, kMotionPreviewLastTick)
-        );
-    } else if (action == MotionPreviewAction::RESET) {
-        g_editor.motionPlaying_ = false;
-        g_editor.motionElapsed_ = 0.0f;
-        g_editor.motionPreview_.seek(0);
-    } else if (g_editor.motionPanel_.requestedTick() != g_editor.motionPreview_.tick()) {
-        g_editor.motionPlaying_ = false;
-        g_editor.motionElapsed_ = 0.0f;
-        g_editor.motionPreview_.seek(g_editor.motionPanel_.requestedTick());
-    }
-    if (g_editor.motionPlaying_ && !g_editor.motionPanel_.scrubbing()) {
-        g_editor.motionElapsed_ += static_cast<float>(IRTime::deltaTime(IRTime::Events::UPDATE)) *
-                                   kMotionPreviewTicksPerSecond;
-        const int elapsedTicks = static_cast<int>(g_editor.motionElapsed_);
-        g_editor.motionElapsed_ -= static_cast<float>(elapsedTicks);
-        g_editor.motionPreview_.seek(
-            IRMath::min(g_editor.motionPreview_.tick() + elapsedTicks, kMotionPreviewLastTick)
-        );
-        if (g_editor.motionPreview_.tick() == kMotionPreviewLastTick)
-            g_editor.motionPlaying_ = false;
-    }
-    g_editor.motionPanel_.update(g_editor.motionPreview_.tick(), g_editor.motionPlaying_);
-}
-
-void closeLodComparison() {
-    if (!g_editor.lodPreview_.active())
-        return;
-    g_editor.lodPreviewPanel_.setVisible(false);
-    g_editor.lodPreview_.stop();
-    g_editor.widgetHideReasons_.removeEverywhere(HideReason::LOD_COMPARISON);
-    g_editor.lodView_.restore();
-    g_editor.documentStatus_ = "LOD comparison closed; authored parts unchanged.";
-}
-
-void prepareLodCapture() {
-    const auto request = g_editor.lodCapture_.request();
-    if (!request)
-        return;
-    g_editor.lodPreview_.setTier(request->tier_);
-    IRRender::setCameraZoom(request->zoom_);
-    g_editor.lodCaptureSettle_ = 3;
-}
-
-void openLodComparison() {
-    if (!g_editor.entityScene_.active() || g_editor.entityScene_.parts().empty()) {
-        g_editor.documentStatus_ = "Create a part before comparing its LODs.";
-        return;
-    }
-    settleDocumentEdits();
-    closeLocalPartEdit();
-    stopMotionPreview();
-    setTransformMode(false);
-    hideSculptGhost(g_editor);
-    g_editor.lodView_.capture();
-    const auto offset = localEditStageOrigin(g_editor.entityScene_, ivec3(16));
-    const auto result = g_editor.lodPreview_.begin(g_editor.entityScene_, offset);
-    if (!result.ok_) {
-        g_editor.documentStatus_ = result.error_;
-        return;
-    }
-    std::vector<vec3> points;
-    for (const auto &part : g_editor.entityScene_.parts())
-        appendEditorFocusBounds(part.entity_, points);
-    vec3 low = points.empty() ? vec3(0) : points.front();
-    vec3 high = low;
-    for (const auto point : points) {
-        low = IRMath::min(low, point);
-        high = IRMath::max(high, point);
-    }
-    g_editor.lodStageCenter_ = (low + high) * 0.5f + offset;
-    g_editor.lodView_.focus(g_editor.lodStageCenter_);
-    IRRender::setCameraVisualYaw(IRMath::degrees(g_editor.lodView_.yaw_));
-    const auto &preview = g_editor.lodPreviewPanel_.widgets();
-    IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id, C_Widget &widget) {
-        if (std::find(preview.begin(), preview.end(), id) != preview.end())
-            return;
-        g_editor.widgetHideReasons_.add(id, widget, HideReason::LOD_COMPARISON);
-    });
-    const auto viewport = IRRender::getViewport();
-    const int width = IRMath::min(1024, viewport.x / 16 * 16);
-    const int height = IRMath::min(768, viewport.y / 16 * 16);
-    IRRender::setCameraZoom(16.0f);
-    g_editor.lodStageView_.capture();
-    bool clipped = false;
-    for (const auto point : points) {
-        const vec2 pixel = IRRender::windowPointsToFramebufferPx(
-            vec2(IRRender::worldPos3DToMouseScreenPxExact(point + offset))
-        );
-        const vec2 delta = IRMath::abs(pixel - vec2(viewport) * 0.5f);
-        clipped = clipped || delta.x >= width * 0.5f || delta.y >= height * 0.5f;
-    }
-    g_editor.lodCapture_.begin({width, height}, clipped);
-    prepareLodCapture();
-}
-
-void holdLodComparisonView() {
-    if (!g_editor.lodPreview_.active())
-        return;
-    if (const auto request = g_editor.lodCapture_.request()) {
-        g_editor.lodStageView_.restore();
-        IRRender::setCameraZoom(request->zoom_);
-    } else {
-        g_editor.lodView_.restore();
-    }
-}
-
-void captureLodComparison() {
-    if (!g_editor.lodPreview_.active() || !g_editor.lodCapture_.request())
-        return;
-    if (g_editor.lodCaptureSettle_-- > 0)
-        return;
-    const auto request = *g_editor.lodCapture_.request();
-    const auto origin = (IRRender::getViewport() - request.size_) / 2;
-    auto image = IRRender::captureComparisonImage(origin, request.size_);
-    if (!image || !g_editor.lodCapture_.accept(std::move(*image))) {
-        closeLodComparison();
-        g_editor.documentStatus_ = "Could not capture LOD comparison.";
-        return;
-    }
-    if (g_editor.lodCapture_.complete()) {
-        const vec2 pixelScale = IRRender::windowPointsToFramebufferPx(
-                                    vec2(IRRender::guiTrixelToScreenPx(vec2(128))) -
-                                    vec2(IRRender::guiTrixelToScreenPx(vec2(0)))
-                                ) /
-                                128.0f;
-        const int scale = IRMath::roundHalfUp(pixelScale.x);
-        if (scale < 1 || IRMath::abs(pixelScale.x - scale) > 0.001f ||
-            IRMath::abs(pixelScale.y - scale) > 0.001f ||
-            !g_editor.lodPreviewPanel_.setImages(g_editor.lodCapture_, scale)) {
-            closeLodComparison();
-            g_editor.documentStatus_ =
-                "LOD native-size comparison requires uniform integer UI scale.";
-            return;
-        }
-        g_editor.lodPreviewPanel_.setVisible(true);
-        g_editor.lodView_.restore();
-    } else
-        prepareLodCapture();
-}
-
-void updateLodComparison() {
-    if (documentInteractionBlocked() || g_editor.motionPreview_.active())
-        return;
-    if (IRPrefab::Widget::wasClicked(g_editor.lodCompareButton_))
-        openLodComparison();
-    if (!g_editor.lodPreview_.active()) {
-        IRPrefab::Widget::setDisabled(
-            g_editor.lodCompareButton_,
-            !g_editor.entityScene_.active() || g_editor.entityScene_.parts().empty()
-        );
-        return;
-    }
-    IRCommand::getCommandManager().setKeyboardCaptured(true);
-    g_editor.lodPreviewPanel_.updateSelection();
-    const auto action = g_editor.lodPreviewPanel_.poll();
-    if (action == LodComparisonAction::DONE ||
-        IRInput::checkKeyMouseButton(IRInput::kKeyButtonEscape, IRInput::PRESSED)) {
-        closeLodComparison();
-    } else if (action == LodComparisonAction::REFRESH) {
-        closeLodComparison();
-        openLodComparison();
-    } else if (action == LodComparisonAction::DERIVE) {
-        const auto *source = g_editor.entityScene_.selectedPart();
-        const auto derived =
-            source ? deriveLodPart(
-                         g_editor.entityScene_,
-                         source->id_,
-                         static_cast<IRRender::LodLevel>(g_editor.lodPreviewPanel_.selectedTier())
-                     )
-                   : std::nullopt;
-        closeLodComparison();
-        if (!derived)
-            return;
-        const auto restored =
-            restoreDerivedLodPart(g_editor.entityScene_, g_editor.moduleHost_.script(), *derived);
-        if (!restored.ok()) {
-            g_editor.documentStatus_ = restored.error_;
-            return;
-        }
-        commitPartCreation({restored.entity_});
-        g_editor.documentStatus_ =
-            derived->overlapsSourceBand_
-                ? "LOD copy created. Source also uses this tier: narrow its band before editing."
-                : "LOD copy created at the same size and origin. Edit this tier independently.";
-    }
-}
-
-void selectWorkspace(std::size_t i) {
-    if (static_cast<Workspace>(i) != Workspace::SCULPT)
-        closeLocalPartEdit();
-    finishSculptStroke(g_editor);
-    finishPartEdits();
-    g_editor.fillTool_.dragging_ = false;
-    hideSculptGhost(g_editor);
-    g_editor.shapesPanel_.setVisible(false);
-    g_editor.workspace_ = static_cast<Workspace>(i);
-    g_editor.loftTool_.active_ = false;
-    if (g_editor.workspace_ != Workspace::ANIMATE && g_editor.workspace_ != Workspace::ALL) {
-        g_editor.bonePaint_.active_ = false;
-        g_editor.jointTool_.active_ = false;
-        g_editor.anim_.playing_ = false;
-    }
-}
-
-void updateWorkspaces() {
-    if (g_editor.helpGuard_.blocked())
-        return;
-    if (authoringInteractionBlocked())
-        return;
-    g_editor.docks_.restoreClipped();
-    g_editor.shapesPanel_.setVisible(g_editor.shapesPanel_.visible());
-    if (g_editor.localEditButton_ != IREntity::kNullEntity) {
-        if (IRPrefab::Widget::wasClicked(g_editor.localEditButton_))
-            IRCommand::invokeAction(kLocalEditAction.id_);
-        const auto *part = g_editor.entityScene_.selectedPart();
-        IRPrefab::Widget::setDisabled(
-            g_editor.localEditButton_,
-            !g_editor.localEdit_.active() && (!part || part->kind_ != EditorPartKind::VOXEL_SET)
-        );
-        IRPrefab::Widget::setButtonLabel(
-            g_editor.localEditButton_,
-            g_editor.localEdit_.active() ? "Done edit" : "Local edit"
-        );
-    }
-    if (g_editor.documentStatusLabel_ != IREntity::kNullEntity) {
-        IRPrefab::Widget::setLabelText(
-            g_editor.documentStatusLabel_,
-            clipToWidth(g_editor.documentStatus_, 450, widgetTextNow(IRRender::TextSize::SMALL))
-        );
-    }
-    for (std::size_t i = 0; i < g_editor.workspaceButtons_.size(); ++i) {
-        if (IRPrefab::Widget::wasClicked(g_editor.workspaceButtons_[i]))
-            IRCommand::invokeAction(kWorkspaceActions[i].id_);
-        const bool selected = static_cast<std::size_t>(g_editor.workspace_) == i;
-        IRPrefab::Widget::setButtonLabel(
-            g_editor.workspaceButtons_[i],
-            selected ? std::string(kSelectedWorkspaceMark) + kWorkspaceLabels[i]
-                     : kWorkspaceLabels[i]
-        );
-    }
-    IREntity::forEachComponent<C_Widget>([](IREntity::EntityId id, C_Widget &widget) {
-        const auto &shapeWidgets = g_editor.shapesPanel_.widgets();
-        if (std::find(shapeWidgets.begin(), shapeWidgets.end(), id) != shapeWidgets.end())
-            return;
-        const auto &previewWidgets = g_editor.motionPanel_.widgets();
-        if (std::find(previewWidgets.begin(), previewWidgets.end(), id) != previewWidgets.end())
-            return;
-        const auto &lodWidgets = g_editor.lodPreviewPanel_.widgets();
-        if (std::find(lodWidgets.begin(), lodWidgets.end(), id) != lodWidgets.end())
-            return;
-        const auto &documentWidgets = g_editor.documentPanel_.widgets();
-        if (std::find(documentWidgets.begin(), documentWidgets.end(), id) != documentWidgets.end())
-            return;
-        auto found = g_editor.workspaceMembers_.find(id);
-        if (found == g_editor.workspaceMembers_.end()) {
-            const auto position = IREntity::getComponentOptional<C_GuiPosition>(id);
-            if (!position)
-                return;
-            const unsigned mask =
-                workspaceMembership(g_editor.docks_.homePosition(id, (*position)->pos_));
-            if (mask == 0)
-                return;
-            found = g_editor.workspaceMembers_.emplace(id, WorkspaceMember{mask}).first;
-        }
-        auto &member = found->second;
-        bool allowed = g_editor.workspace_ == Workspace::ALL ||
-                       (member.mask_ & workspaceMask(g_editor.workspace_)) != 0;
-        if (g_editor.localEdit_.active()) {
-            const auto position = IREntity::getComponentOptional<C_GuiPosition>(id);
-            if (position) {
-                const auto home = g_editor.docks_.homePosition(id, (*position)->pos_);
-                if (home.x >= 4 && home.x < 124 && home.y >= 558 && home.y < 654)
-                    allowed = false;
-            }
-        }
-        if (!allowed) {
-            g_editor.widgetHideReasons_.add(id, widget, HideReason::WORKSPACE);
-        } else if (g_editor.widgetHideReasons_.contains(id, HideReason::WORKSPACE))
-            g_editor.widgetHideReasons_.remove(id, HideReason::WORKSPACE);
-    });
-    if (g_editor.docks_.update(
-            !g_editor.sculpt_.cameraInputBlocked_ && !authoringInteractionBlocked()
-        )) {
-        finishSculptStroke(g_editor);
-        g_editor.fillTool_.dragging_ = false;
-        g_editor.shapePlacement_.cancel();
-        hideSculptGhost(g_editor);
-    }
-    if (!g_editor.docks_.status().empty())
-        g_editor.documentStatus_ = g_editor.docks_.status();
-    if (g_editor.focusButton_ != IREntity::kNullEntity &&
-        IRPrefab::Widget::wasClicked(g_editor.focusButton_))
-        IRCommand::invokeAction(kFocusAction.id_);
-    if (IRPrefab::Widget::wasClicked(g_editor.resetViewButton_))
-        resetEditorView();
-    if (IRPrefab::Widget::wasClicked(g_editor.resetLayoutButton_))
-        g_editor.docks_.reset();
-    if (g_editor.initialFocusDelay_ > 0 && --g_editor.initialFocusDelay_ == 0) {
-        if (g_editor.entitySceneMode_) {
-            focusEditorWorkarea();
-        } else {
-            const auto plane = editorStampPlane(g_editor);
-            const vec3 first = plane.origin_ + vec3(-0.5f, -0.5f, plane.size_.z - 0.5f);
-            const vec3 x(plane.size_.x, 0, 0), y(0, plane.size_.y, 0);
-            focusEditorPoints(std::array{first, first + x, first + y, first + x + y});
-        }
-    }
-}
 
 } // namespace IRVoxelEditor
 
@@ -1788,7 +874,7 @@ int main(int argc, char **argv) {
     if (!IRVoxelEditor::initModuleUi(IRVoxelEditor::g_editor))
         return exitCleanly(2);
     IRVoxelEditor::initComponentsUi(IRVoxelEditor::g_editor);
-    IRVoxelEditor::updateWorkspaces();
+    IRVoxelEditor::updateWorkspaces(IRVoxelEditor::g_editor);
     IRVoxelEditor::g_editor.docks_.load();
     // Let the transform pipeline complete once before framing world-space bounds.
     if (IRVoxelEditor::g_editor.sessionId_ == IRVoxelEditor::Session::Id::NONE &&
@@ -1826,11 +912,11 @@ int main(int argc, char **argv) {
             using namespace IRVoxelEditor;
             if (g_editor.documentCloseApproved_)
                 return true;
-            stopMotionPreview();
-            settleDocumentEdits();
+            stopMotionPreview(g_editor);
+            settleDocumentEdits(g_editor);
             if (!g_editor.document_.dirty())
                 return true;
-            requestDocumentAction(DocumentAction::CLOSE);
+            requestDocumentAction(g_editor, DocumentAction::CLOSE);
             return false;
         });
     }
@@ -2039,7 +1125,8 @@ void initSystems() {
                     if (cursorOrbit)
                         rotState->anchor_.begin(true, rotState->focusOptions_);
                     else {
-                        const auto center = IRVoxelEditor::editorPlaneCenter();
+                        const auto center =
+                            IRVoxelEditor::editorPlaneCenter(IRVoxelEditor::g_editor);
                         rotState->anchor_
                             .beginAt(center, IRRender::worldPos3DToWindowPointsExact(center), true);
                     }
@@ -2178,20 +1265,10 @@ void initSystems() {
     // CHILD_OF + updates parentIdx_ + refreshes bindPose_).
     auto jointTreeSyncSystem = IRVoxelEditor::createJointTreeSyncSystem(IRVoxelEditor::g_editor);
 
-    const auto documentSystem = IRSystem::createFrameSystem(
-        "EditorDocuments",
-        []() {},
-        []() { IRVoxelEditor::updateDocuments(); }
-    );
+    const auto documentSystem = IRVoxelEditor::createDocumentSystem(IRVoxelEditor::g_editor);
 
-    const auto motionPreviewSystem = IRSystem::createFrameSystem(
-        "EditorMotionPreview",
-        []() {},
-        []() {
-            IRVoxelEditor::updateLodComparison();
-            IRVoxelEditor::updateMotionPreview();
-        }
-    );
+    const auto motionPreviewSystem =
+        IRVoxelEditor::createMotionPreviewSystem(IRVoxelEditor::g_editor);
     const auto helpPrepareSystem =
         IRSystem::createFrameSystem("EditorHelpPrepare", []() {
             const bool helpOpened = IRVoxelEditor::g_editor.helpGuard_.prepare(
@@ -2201,7 +1278,7 @@ void initSystems() {
                 IRVoxelEditor::g_editor.widgetHideReasons_
             );
             if (helpOpened || actionsOpened) {
-                IRVoxelEditor::settleDocumentEdits();
+                IRVoxelEditor::settleDocumentEdits(IRVoxelEditor::g_editor);
                 IRVoxelEditor::setTransformMode(false);
             }
         });
@@ -2281,9 +1358,7 @@ void initSystems() {
     IRSystem::insertBefore(
         worldPipeline,
         IRSystem::BUILD_LIGHT_OCCLUSION_GRID,
-        IRSystem::createFrameSystem("EditorLodStableView", []() {
-            IRVoxelEditor::holdLodComparisonView();
-        })
+        IRVoxelEditor::createLodStableViewSystem(IRVoxelEditor::g_editor)
     );
     renderPipeline.splice(renderPipeline.end(), worldPipeline);
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
@@ -2329,9 +1404,7 @@ void initSystems() {
     IRSystem::insertAfter(
         presentPipeline,
         IRSystem::FRAMEBUFFER_TO_SCREEN,
-        IRSystem::createFrameSystem("EditorLodCapture", []() {
-            IRVoxelEditor::captureLodComparison();
-        })
+        IRVoxelEditor::createLodCaptureSystem(IRVoxelEditor::g_editor)
     );
     renderPipeline.splice(renderPipeline.end(), presentPipeline);
 
@@ -2358,37 +1431,8 @@ void initSystems() {
         renderPipeline.push_back(IRVideo::createGuiTestSystem(cfg));
     }
 
-    if (IRVoxelEditor::g_editor.profileFrames_ > 0) {
-        renderPipeline
-            .push_back(
-                IRSystem::createFrameSystem("EditorShadowProfile", []() {
-                    using namespace IRVoxelEditor;
-                    if (++g_editor.profileFramesSeen_ < g_editor.profileFrames_)
-                        return;
-                    const auto &set =
-                        IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-                    const auto fingerprint = authoredVoxelFingerprint(set);
-                    const float yawError = IRMath::abs(
-                        IRMath::wrapAnglePi(
-                            IRPrefab::Camera::getYaw() -
-                            IRMath::radians(g_editor.profileYawDegrees_)
-                        )
-                    );
-                    g_editor.profileFailed_ =
-                        fingerprint != g_editor.shadowRotationFingerprint_ ||
-                        fingerprint.active_ != 219 || yawError > 0.0002f ||
-                        IRRender::getCameraZoom() != vec2(g_editor.profileZoom_) ||
-                        IRRender::getCameraPosition2DIso() != vec2(0.0f) ||
-                        !IRRender::getSunShadowsEnabled() || IRRender::getAOEnabled();
-                    IR_LOG_INFO(
-                        "EDITOR-SHADOW-PROFILE complete frames={} unchanged={}",
-                        g_editor.profileFramesSeen_,
-                        g_editor.profileFailed_ ? 0 : 1
-                    );
-                    IRWindow::closeWindow();
-                })
-            );
-    }
+    if (IRVoxelEditor::g_editor.profileFrames_ > 0)
+        renderPipeline.push_back(IRVoxelEditor::createShadowProfileSystem(IRVoxelEditor::g_editor));
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
