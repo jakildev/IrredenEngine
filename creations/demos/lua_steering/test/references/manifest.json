@@ -1,0 +1,18 @@
+{
+  "demo": "lua_steering",
+  "target": "IRLuaSteering",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "warmup": 150,
+  "shots": [
+    "overview",
+    "gates"
+  ],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  },
+  "notes": "Placement is seeded and a capture run does one fixed-step update per frame, so repeated runs match exactly. The warmup passes the first arrivals; a shorter one leaves the run verdict's arrivals check open and the capture exits non-zero."
+}

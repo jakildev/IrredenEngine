@@ -30,6 +30,8 @@ void getFramebufferSize(IRMath::ivec2 &size);
 /// @ref getWindowSize. In `offscreen` mode the screen target is resized before
 /// this returns and no OS clamp applies; see `IRGLFWWindow::setWindowSize`.
 void setWindowSize(IRMath::ivec2 sizePoints);
+/// Changes the native title in presented modes; no-op in offscreen mode.
+void setWindowTitle(std::string_view title);
 /// Writes the cursor position in window points to @p pos: GLFW's live sample,
 /// or the fixed off-window `kOffscreenCursorPoints` in `offscreen` mode.
 /// Synthetic input never reaches this call: `IRInput` substitutes the injected

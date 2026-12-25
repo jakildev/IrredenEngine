@@ -6,7 +6,8 @@
 # engine clone carries a pool worktree and a fleet-rebase scratch worktree
 # (both exempt), plus three leaks — clean-on-origin, unpushed, dirty — and the
 # game clone one clean-on-origin leak. A fourth engine leak is a registration
-# whose directory is gone.
+# whose directory is gone. T7 adds two engine leaks that each hold a game leak
+# at creations/game, one clean and one dirty.
 #
 # Worktree paths are compared by basename: `git worktree list --porcelain`
 # prints the realpath, which is not the mktemp spelling on macOS (/private/var)
@@ -153,6 +154,37 @@ assert_eq "$rc" "0" "T4 a clean sweep exits 0"
 assert_contains "$clean" "no worktrees outside the pool layout" "T4 a clean sweep says so"
 [[ -d "$ENGINE/.claude/worktrees/pool-1" && -d "$FLEET_REBASE_SCRATCH/engine" ]] \
     && ok "T4 exempt worktrees survive every prune" || bad "T4 exempt worktrees survive every prune"
+
+# --- T7: a game leak nested in an engine leak ----------------------------------
+# The engine worktree ignores creations/game, so its own status reads clean
+# whatever the game worktree inside it holds.
+echo "T7: nested leaks"
+echo "creations/game/" >> "$ENGINE/.git/info/exclude"
+for n in clean dirty; do
+    git -C "$ENGINE" worktree add -q --detach "$LEAKS/nest-$n"
+    mkdir -p "$LEAKS/nest-$n/creations"
+    git -C "$GAME" worktree add -q --detach "$LEAKS/nest-$n/creations/game"
+done
+echo wip > "$LEAKS/nest-dirty/creations/game/wip.txt"
+set +e
+nested=$(python3 "$SWEEP" --prune --no-size | tr -d '\r')
+rc=$?
+set -e
+assert_eq "$rc" "1" "T7 prune exits 1 while the dirty nested leak remains"
+[[ ! -d "$LEAKS/nest-clean" ]] && ok "T7 a clean engine leak and its clean nested game leak are removed" \
+    || bad "T7 a clean engine leak and its clean nested game leak are removed"
+assert_absent "$nested" "git worktree remove failed" "T7 the nested leak's removal is not a failure"
+assert_eq "$(git -C "$GAME" worktree list --porcelain | tr -d '\r' | grep -c 'nest-clean' || true)" "0" \
+    "T7 the removed nested leak is unregistered"
+[[ -f "$LEAKS/nest-dirty/creations/game/wip.txt" ]] && ok "T7 a dirty nested leak's file survives" \
+    || bad "T7 a dirty nested leak's file survives"
+assert_contains "$nested" "nest-dirty (contains kept worktree game)" \
+    "T7 the engine leak around a kept game leak is kept, with the reason"
+set +e
+python3 "$SWEEP" --prune --dirty-too --no-size >/dev/null
+assert_eq "$?" "0" "T7 --dirty-too clears the nested pair"
+set -e
+[[ ! -d "$LEAKS/nest-dirty" ]] && ok "T7 the nested pair is gone" || bad "T7 the nested pair is gone"
 
 # --- T5: absent clones ---------------------------------------------------------
 echo "T5: absent clones"
