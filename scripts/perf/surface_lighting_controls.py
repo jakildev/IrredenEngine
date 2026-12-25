@@ -7,6 +7,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, summarize, verify_artifacts, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 
 
 def scene_arguments(scene="shadowbox"):
@@ -128,6 +129,7 @@ def verify_routes(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--frames", type=int, default=360)
     parser.add_argument("--timeout", type=int, default=120)
@@ -195,6 +197,7 @@ def main():
                    "--target", "IRCanvasStress",
                    "--timeout", str(args.timeout),
                    *(["--release"] if args.release else []),
+                   *quiet_guard_options(args.quiet_guard),
                ])
     return 0
 

@@ -18,6 +18,14 @@ The benchmark quiet guard is off by default (`[quiet] guard`,
 `QUIET=guarded` runs: a capture that needs them, run at the owner's cue,
 prefixes the one command with `IR_QUIET_GUARD=on`, and a hand-wrapped command
 uses `ir-acquire --quiet-guard benchmark -- …`.
+`--quiet-guard` on `repeat_profile.py`, `stage_capture.py`, `ir-perf-grid` or any
+driver here that launches `repeat_profile.py` does the same without a prefix, for
+the launches that tool makes and nothing else; a run or hold that then reads
+unguarded is a failing exit. The verdict is in every record: `runs[].quiet` in a
+`repeat_profile.py` manifest, `guard.outcome` in `stage_capture.py`'s
+`report.json`, and `quiet.report` at the top of an `ir-perf-grid` matrix or of a
+hand-wrapped batch (`ir-acquire --quiet-report <dir>/quiet.report`). Inside a
+hand-wrapped hold each run reads `unknown` and the hold's record speaks for it.
 
 The [current qualification](../../docs/perf/capacity-envelope/README.md) records
 the measured Metal shortfall and the still-unqualified Windows/OpenGL row.
@@ -29,6 +37,28 @@ it holds `ir-acquire benchmark` around the whole matrix, captures an
 `ir_ref_bench` reading, and splices a `calibration` block — `ref_ms` and the
 `ir-host-probe` fingerprint (`host_slug`) — into the manifest.
 `compare_perf_runs.py` diffs two runs; `check_regression.py` is the gate.
+
+## Portable committed captures
+
+Runtime logs and generated presets keep real paths while a capture is running.
+Before committing a capture or evidence directory, normalize its text files:
+
+```bash
+python3 scripts/portable_paths.py --in-place <capture-or-evidence-directory>
+git add <capture-or-evidence-directory>
+python3 scripts/lint_home_paths.py
+```
+
+After normalization, regenerate any manifest hashes and byte counts that cover
+rewritten files before staging them.
+
+Paths inside the producing checkout become `<worktree>/<relative path>`;
+other home-relative paths become `<home>/<relative path>`. Binary and compressed
+artifacts are left unchanged. `repeat_profile.py` makes its serialized manifest
+portable directly; tools whose commands, logs, or presets must stay executable
+during capture use this commit-normalization boundary. The lint scans Git-tracked
+files, so stage new capture files before running it. A missing normalization path
+is an error, and directories named `.git` are never rewritten.
 
 `--demo-arg <arg>` (repeatable) appends its values, in order, to every
 matrix-mode cell's demo arguments and records them in the manifest as
@@ -342,14 +372,17 @@ python3 scripts/perf/stage_capture.py \
 - **Rerun.** `--rerun <name>=<rounds>`, added to the same command, runs only
   that configuration at that round count, in a hold and directory of its own.
   It settles one odd cell without repeating the capture.
-- **Guard and deadline.** The guard is the caller's: the hold gets what any
-  `ir-acquire benchmark` call gets, today the host's quiet switch
-  (`ir-acquire --quiet-status`), and the tool never changes it. A pair does
-  not start when the slowest pair so far would end past the deadline: the
-  held record's `barrier_at + max_seconds`, or `max_seconds` (`IR_QUIET_MAX`,
-  `host.toml`, `concurrency.toml`) from the first run when there is no held
-  record, less 20 s. Exit 75 (refused, nothing ran) and 76 (breached, report
-  still written) pass through.
+- **Guard and deadline.** `--quiet-guard` raises the quiet window for the
+  capture's one hold; without it the hold gets what any unflagged
+  `ir-acquire benchmark` call gets (`ir-acquire --quiet-status` shows it). A
+  flagged hold that reads `UNGUARDED` exits 1 with its report written. A pair
+  does not start when the slowest pair so far would end past the deadline: the
+  held record's `barrier_at + max_seconds`, or its `budget_ends_at` when the
+  host's budget of closed dispatch runs out earlier, or `max_seconds`
+  (`IR_QUIET_MAX`, `host.toml`, `concurrency.toml`) from the first run when
+  there is no held record, less 20 s. Exit 75 (refused, nothing ran: the host
+  stayed busy or the budget is spent) and 76 (breached, report still written)
+  pass through.
 - **Refusal.** The tool exits 3, naming the files, when the base, the head
   or its own checkout has a tracked file marked assume-unchanged or
   skip-worktree. A side is dirty when it has a tracked change, staged or not.
