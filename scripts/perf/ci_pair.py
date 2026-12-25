@@ -34,16 +34,16 @@ from ci_gate import (
     TARGET_BINARIES,
     matrix_commands,
     merge_eval_run,
+    settle_binaries,
 )
 from compare_perf_runs import load_run, pct_delta, render_markdown, unmeasured_cell_ids
+from slow_block_census import frame_series, lower_quartile
 from tree_digest import directory_digest
 
 # The workflow keeps its restored compiler cache here, untracked.
 CACHE_DIRECTORY = ".ccache"
 
-# Enough frames to run every pipeline the first cell of a matrix runs.
-WARM_LAUNCH_ARGS = ["--auto-profile", "5", "--zoom", "1", "--subdivision-mode", "full",
-                    "--base-subdivisions", "1"]
+SETTLE_CELL = "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1"
 
 
 @dataclass(frozen=True)
@@ -150,6 +150,11 @@ def build(root, command):
             checked(["ccache", "--show-stats"], root)
 
 
+def settle_frame_ms(run_dir):
+    """IRPerfGrid's frame time in the settle scene, as `run_dir` measured it."""
+    return lower_quartile(frame_series((run_dir / f"{SETTLE_CELL}.txt").read_text()))
+
+
 def run_matrix(root, label, include_eval):
     for command in matrix_commands(label, include_eval=include_eval):
         checked(command, root)
@@ -178,6 +183,7 @@ def run_pair(root, base_ref, first_head_dir, measurement=DIAGNOSTIC):
     output.mkdir(parents=True, exist_ok=False)
     binaries = measurement.binaries
     records = [record_run(root, first_head_dir, head_sha, binaries)]
+    frame_ms = settle_frame_ms(first_head_dir)
     run_dirs = []
     try:
         for sha, label in zip((base_sha, head_sha), measurement.labels):
@@ -187,8 +193,7 @@ def run_pair(root, base_ref, first_head_dir, measurement=DIAGNOSTIC):
             # relink. copy_directory retains files deleted by the measured ref.
             clear_binaries_and_assets(root, binaries)
             build(root, measurement.build_command)
-            for target in binaries:
-                checked(["fleet-run", "--timeout", "300", target, *WARM_LAUNCH_ARGS], root)
+            settle_binaries(root, binaries, frame_ms)
             run_dirs.append(run_matrix(root, label, measurement.include_eval))
             records.append(record_run(root, run_dirs[-1], sha, binaries))
     finally:

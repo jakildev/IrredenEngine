@@ -44,7 +44,8 @@ SHELL_INPUTS: Tuple[str, ...] = (
 
 CAPTURE_INPUTS = frozenset({
     *MEASUREMENT_INPUTS, *PYTHON_ENTRYPOINTS, *SHELL_INPUTS,
-    "scripts/perf/compare_perf_runs.py", "scripts/perf/tree_digest.py",
+    "scripts/perf/compare_perf_runs.py", "scripts/perf/slow_block_census.py",
+    "scripts/perf/tree_digest.py",
 })
 
 

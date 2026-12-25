@@ -82,3 +82,20 @@ this ratio so the two can be told apart.
 The block adds a median 7.6% to the frame time of the `IRLuaPerfGrid` zoom 1
 cell and 2.0% to `IRLuaPerfGridEval` at grid 16. Two measurements of one
 unchanged program differ by about that much when only one of them has it.
+
+## What the gate does about it
+
+Before a matrix is timed, `ci_gate.py` gives each binary the job has just linked
+one untimed launch whose recorded frames last at least 35 s, longer than the
+latest end of a burst seen above. `ci_pair.py` does the same for each side it
+rebuilds.
+
+- The frame count is sized to the runner: from its reference-bench reading for
+  the first launch, from a measured frame time after that. A launch that ends
+  too soon is repeated at the frame time it measured.
+- The first head's launches use a throwaway shader cache. Its first timed cell
+  still pays the cold shader compile and stays comparable with stored captures.
+- A capture taken before this carries the block. Until a runner class has a newer
+  one, `IRLuaPerfGrid` zoom 1 reads about 8% better against it and
+  `IRLuaPerfGridEval` at grid 16 about 2%, which can earn a pull request a
+  `perf:improved` label it did not cause.
