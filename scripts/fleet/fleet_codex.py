@@ -56,15 +56,21 @@ def quiet_hook_override():
     )
 
 
-def prompt(role, mode, target, worktree=None, brief=""):
+def prompt(role, mode, target, model, effort, worktree=None, brief=""):
     if role not in ROLES or mode not in ("live", "dry-run", "review-only"):
         raise ValueError("unsupported Codex role or mode")
     role_path = (worktree or ROOT) / ".claude" / "commands" / f"role-{role}.md"
     if not role_path.is_file():
         raise ValueError(f"missing role instructions: {role_path}")
+    signature = (
+        f"This launch uses model {model} at {effort} effort. Sign every plan, review, "
+        f"pull request, and issue comment exactly — {role} (Codex, {model}, {effort}); "
+        "use this launch-supplied model ID and never guess it. "
+        "A review carries that line above its `Reviewed by` footer and keeps the footer. "
+    )
     if role == "opus-architect":
         return (f"Read AGENTS.md, docs/agents/CODEX.md, and {role_path}. "
-                "You are the human-driven Codex architect using Astra at xhigh effort. "
+                f"You are the human-driven Codex architect. {signature}"
                 "Read the rendering skills linked from CODEX.md and inspect current open PRs "
                 "before proposing work. Wait for the human to choose the rendering problem. "
                 "Do not claim queue work or start implementation without a concrete assignment.")
@@ -78,7 +84,8 @@ def prompt(role, mode, target, worktree=None, brief=""):
             "the role file describes, claiming only through that file's own claim etiquette. "
             "Follow FLEET-RUNTIME.md's completion contract. Read the complete issue/PR threads. "
             "Use the available Codex tools for referenced Claude tool names. "
-            "Use the real model/runtime in authorship. Preserve human merge authority. "
+            f"{signature}"
+            "Preserve human merge authority. "
             "A permissions failure is a blocked operation: report the exact command and "
             "reason through the completion contract; do not repeatedly retry it. "
             "Finish the assigned workflow and return a final response so this iteration exits."
@@ -97,7 +104,8 @@ def prompt(role, mode, target, worktree=None, brief=""):
         "Do not discover or claim a different item. Read the complete issue/PR thread. "
         "Use the available Codex tools for referenced Claude tool names. "
         f"{provenance}"
-        "Use the real model/runtime in authorship. Preserve human merge authority. "
+        f"{signature}"
+        "Preserve human merge authority. "
         "A permissions failure is a blocked operation: report the exact command and "
         "reason through the completion contract; do not repeatedly retry it. "
         "Finish the assigned workflow and return a final response so this iteration exits."
@@ -253,7 +261,7 @@ def run(args):
               file=sys.stderr)
     brief = "" if args.resume else merged_refs_brief_from(state / "state.json", target)
     argv = command(args.model, args.effort, worktree, writable_roots(worktree, state),
-                   prompt(args.role, args.mode, target, worktree, brief),
+                   prompt(args.role, args.mode, target, args.model, args.effort, worktree, brief),
                    args.resume, args.interactive,
                    allow_quiet_hook=not unexpected)
     if args.print_launch:

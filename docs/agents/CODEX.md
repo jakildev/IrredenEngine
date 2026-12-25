@@ -39,8 +39,11 @@ Luna runs only when selected explicitly for mechanical tasks, and a worker
 never uses `max` or Ultra implicitly. A model that `codex debug models`
 hides, or that has a newer release in its family, is out of date. The
 owner picks its replacement; the ID then changes in this table and in
-`CODEX_MODELS` together. Record the actual model ID and runtime in
-authorship and review; never imply a Claude session did work Codex did.
+`CODEX_MODELS` together. Sign plans, reviews, pull requests, and issue comments as
+`— <role> (Codex, <model-id>, <effort>)`. The model ID and effort come from
+the launch prompt and are never guessed; never imply a Claude session did
+work Codex did. A review carries that line above its `Reviewed by` footer
+and keeps the footer, which verdict replay matches.
 
 Skill names are procedures, not commands: read the named `SKILL.md` and
 execute it with the tools above. The one skill with an executable twin is
