@@ -282,10 +282,12 @@ class AggregateCap(_Case):
 
 
 class RequestBudget(_Case):
-    def test_only_the_two_existing_reads(self):
+    def test_only_the_two_existing_reads_plus_the_triage_scan(self):
         self.tick([_pull(900, "Refs #50")], [_issue(50)])
         self.assertEqual(sorted(call[:3] for call in self.rest.calls),
-                         [(_ENGINE, "issues", None), (_ENGINE, "pulls", "1")])
+                         [(_ENGINE, "issues", None),
+                          (_ENGINE, "issues", None),
+                          (_ENGINE, "pulls", "1")])
         self.assertIn((_ENGINE, "issues", None, 100, 10), self.rest.calls)
 
     def test_paging_stops_where_the_thirty_merge_window_does(self):

@@ -77,6 +77,9 @@ make_child child-retarget-landed clean
 make_child child-push-fail clean
 make_child child-drift drift
 
+git -C "$AUTH" branch child-empty parent
+git -C "$AUTH" push -q origin child-empty
+
 # Forks below the parent, so the only boundary it shares with it is on master.
 git -C "$AUTH" checkout -q -b child-noboundary master
 printf 'noboundary\n' > "$AUTH/child-noboundary.txt"
@@ -85,12 +88,49 @@ git -C "$AUTH" commit -q -m child-noboundary
 git -C "$AUTH" push -q origin child-noboundary
 
 git -C "$AUTH" checkout -q master
+git -C "$AUTH" checkout -q -B parent master
+printf 'parent\n' > "$AUTH/parent.txt"
+printf 'parent\n' > "$AUTH/conflict.txt"
+git -C "$AUTH" add parent.txt conflict.txt
+git -C "$AUTH" commit -q -m parent-rewritten
+PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
+git -C "$AUTH" push -q --force origin parent
+git -C "$AUTH" checkout -q -B child-direct parent
+printf 'child-direct\n' > "$AUTH/child-direct.txt"
+git -C "$AUTH" add child-direct.txt
+git -C "$AUTH" commit -q -m child-direct
+git -C "$AUTH" push -q --force origin child-direct
+for branch in child-open child-stack child-both; do
+    git -C "$AUTH" checkout -q -B "$branch" parent
+    printf '%s\n' "$branch" > "$AUTH/$branch.txt"
+    git -C "$AUTH" add "$branch.txt"
+    git -C "$AUTH" commit -q -m "$branch"
+    git -C "$AUTH" push -q --force origin "$branch"
+done
+
+git -C "$AUTH" checkout -q master
 git -C "$AUTH" merge -q --squash parent
 git -C "$AUTH" commit -q -m "squash parent"
 PARENT_MERGE=$(git -C "$AUTH" rev-parse HEAD)
 printf 'master\n' > "$AUTH/conflict.txt"
 git -C "$AUTH" add conflict.txt
 git -C "$AUTH" commit -q -m "master conflict"
+git -C "$AUTH" push -q origin master
+
+git -C "$AUTH" checkout -q -b parent-merge master
+printf 'merge parent\n' > "$AUTH/merge-parent.txt"
+git -C "$AUTH" add merge-parent.txt
+git -C "$AUTH" commit -q -m "merge parent"
+MERGE_PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
+git -C "$AUTH" push -q origin parent-merge
+git -C "$AUTH" checkout -q -b child-merge parent-merge
+printf 'child merge\n' > "$AUTH/child-merge.txt"
+git -C "$AUTH" add child-merge.txt
+git -C "$AUTH" commit -q -m "child merge"
+git -C "$AUTH" push -q origin child-merge
+git -C "$AUTH" checkout -q master
+git -C "$AUTH" merge -q --no-ff parent-merge -m "merge parent branch"
+MERGE_PARENT_MERGE=$(git -C "$AUTH" rev-parse HEAD)
 git -C "$AUTH" push -q origin master
 git clone -q "$REMOTE" "$FLEET_ENGINE_ROOT"
 git -C "$FLEET_ENGINE_ROOT" config commit.gpgsign false
@@ -134,7 +174,8 @@ log = os.environ["EVENT_LOG"]
 
 if args[:2] == ["pr", "list"]:
     merged = {
-        "number": 90, "state": "MERGED", "headRefName": "parent",
+        "number": 90, "state": "MERGED",
+        "headRefName": os.environ.get("PARENT_BRANCH", "parent"),
         "headRefOid": os.environ["PARENT_HEAD"],
         "mergeCommit": {"oid": os.environ["PARENT_MERGE"]},
     }
@@ -161,7 +202,7 @@ if args[:1] == ["api"]:
 if args[:2] == ["pr", "view"]:
     fields = args[args.index("--json") + 1]
     if fields == "state,baseRefName,labels":
-        print("OPEN\tparent\tfleet:approved")
+        print(f"OPEN\t{os.environ.get('PARENT_BRANCH', 'parent')}\tfleet:approved")
     elif fields == "baseRefName":
         live_base = os.environ.get("LIVE_BASE")
         if live_base is None:
@@ -206,11 +247,11 @@ chmod +x "$TMPROOT/bin/gh"
 export PATH="$TMPROOT/bin:$PATH"
 
 slice_for() {
-    local number="$1" head="$2"
+    local number="$1" head="$2" base="${3:-parent}"
     export CHILD_PR="$number" CHILD_HEAD="$head"
-    printf 'parent\n' > "$PR_BASE_DIR/$head"
-    printf '{"prs":[{"repo":"engine","number":%s,"headRefName":"%s","baseRefName":"parent","mergeable":"MERGEABLE","labels":["fleet:approved"]}]}\n' \
-        "$number" "$head" > "$FLEET_STATE_DIR/projections/merger.json"
+    printf '%s\n' "$base" > "$PR_BASE_DIR/$head"
+    printf '{"prs":[{"repo":"engine","number":%s,"headRefName":"%s","baseRefName":"%s","mergeable":"MERGEABLE","labels":["fleet:approved"]}]}\n' \
+        "$number" "$head" "$base" > "$FLEET_STATE_DIR/projections/merger.json"
     : > "$EVENT_LOG"
     : > "$COMMENT_LOG"
     rm -f "$FLEET_STATE_DIR/triggers/merger"
@@ -348,5 +389,32 @@ assert_eq "$(cat "$PR_BASE_DIR/child-push-fail")" master \
     "push refusal leaves the PR targeting master"
 assert_contains "$(cat "$COMMENT_LOG")" "targets master" \
     "push-refusal comment names the mixed base/head state"
+
+echo "T15: a child on the recorded parent head repairs normally"
+export MODE=orphan
+slice_for 115 child-direct
+T15=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T15" "repaired orphaned base" "direct-parent child repaired"
+assert_eq "$(git -C "$AUTH" diff --name-only origin/master "$(remote_sha child-direct)")" \
+    "child-direct.txt" "direct-parent repair preserves only the child patch"
+
+echo "T16: an empty rewritten-parent child parks without a replay recipe"
+slice_for 116 child-empty
+T16=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T16" "parked for human repair" "empty orphan parked"
+assert_contains "$(cat "$COMMENT_LOG")" "every child commit is already present" \
+    "empty orphan gets the accurate reason"
+assert_absent "$(cat "$COMMENT_LOG")" "git rebase --onto" \
+    "empty orphan does not prescribe an empty replay"
+assert_eq "$(cat "$EVENT_LOG")" $'label\ncomment' "empty orphan does not push"
+
+echo "T17: a child on a parent merged with a merge commit repairs normally"
+export PARENT_HEAD="$MERGE_PARENT_HEAD" PARENT_MERGE="$MERGE_PARENT_MERGE"
+export PARENT_BRANCH=parent-merge
+slice_for 117 child-merge parent-merge
+T17=$("$REBASE" --auto --rearm-trigger 2>&1)
+assert_contains "$T17" "repaired orphaned base" "merge-parent child repaired"
+assert_eq "$(git -C "$AUTH" diff --name-only origin/master "$(remote_sha child-merge)")" \
+    "child-merge.txt" "merge-parent repair preserves only the child patch"
 
 summarize

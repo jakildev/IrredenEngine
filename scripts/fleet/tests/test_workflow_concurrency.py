@@ -67,6 +67,7 @@ _FLEET_JOB_RE = re.compile(
     r"      cancel-in-progress: (?P<cancel>.+)$",
     re.MULTILINE,
 )
+_FLEET_JOB_COMMENT_RE = re.compile(r"(?P<comment>(?:^  #.*\n)+)^  fleet-tests:$", re.MULTILINE)
 _SERIAL_JOB_RE = re.compile(
     r"^  grade:\n"
     r"    if: .+\n"
@@ -125,6 +126,10 @@ def evaluate_group(template: str, context: Context) -> str:
     return _EXPRESSION_RE.sub(
         lambda match: str(_eval_expression(match.group(1), context)), template
     )
+
+
+def evaluate_flag(template: str, context: Context) -> bool:
+    return evaluate_group(template, context).lower() == "true"
 
 
 def _top_policy(text: str) -> tuple[str, str]:
@@ -219,8 +224,14 @@ def policy_errors(name: str, text: str) -> list[str]:
             errors.append("Fleet Tests suite replacement bypasses detector admission")
         else:
             suite_group = match.group("group")
-            if match.group("cancel") != "true":
-                errors.append("Fleet Tests suite replacement does not cancel in progress")
+            cancels = {
+                label: evaluate_flag(match.group("cancel"), context)
+                for label, context in contexts.items()
+            }
+            if not all(cancels[label] for label in ("pr_a1", "pr_a2", "pr_b")):
+                errors.append("a pull request head does not cancel its running suite")
+            if any(cancels[label] for label in ("push_a1", "push_a2", "push_b")):
+                errors.append("a push cancels a running suite")
             suite_keys = {
                 label: evaluate_group(suite_group, context)
                 for label, context in contexts.items()
@@ -231,6 +242,11 @@ def policy_errors(name: str, text: str) -> list[str]:
                 errors.append("covered pushes to master do not share a suite group")
             if suite_keys["manual_1"] == suite_keys["manual_2"]:
                 errors.append("manual Fleet Tests suite jobs share a group")
+        comment = _FLEET_JOB_COMMENT_RE.search(text)
+        if not comment:
+            errors.append("Fleet Tests suite cancel rule is not explained in a comment")
+        elif re.search(r"#\d+", comment.group("comment")):
+            errors.append("Fleet Tests suite comment names an issue or pull request")
     return errors
 
 
@@ -319,6 +335,30 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "must not join concurrency before job admission",
             "\n".join(policy_errors("baseline-edits-label.yml", label_grader)),
         )
+
+    def test_fleet_suite_cancel_arm_mutations_fail(self):
+        text = self.workflow("fleet-tests.yml")
+        match = _FLEET_JOB_RE.search(text)
+        self.assertIsNotNone(match)
+        start, end = match.span("cancel")
+        for literal, finding in (
+            ("true", "a push cancels a running suite"),
+            ("false", "a pull request head does not cancel its running suite"),
+        ):
+            mutated = text[:start] + literal + text[end:]
+            self.assertEqual(policy_errors("fleet-tests.yml", mutated), [finding])
+
+    def test_fleet_suite_comment_mutations_fail(self):
+        text = self.workflow("fleet-tests.yml")
+        comment = _FLEET_JOB_COMMENT_RE.search(text)
+        self.assertIsNotNone(comment)
+        start, end = comment.span("comment")
+        for replacement, finding in (
+            ("", "not explained in a comment"),
+            ("  # See #1234.\n", "names an issue or pull request"),
+        ):
+            mutated = text[:start] + replacement + text[end:]
+            self.assertIn(finding, "\n".join(policy_errors("fleet-tests.yml", mutated)))
 
     def test_label_grader_uses_pull_request_events(self):
         text = self.workflow("baseline-edits-label.yml")

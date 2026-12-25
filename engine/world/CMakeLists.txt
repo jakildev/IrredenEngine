@@ -13,6 +13,7 @@ add_library(IrredenEngineWorld STATIC
     src/world_default_registry.cpp
     src/hand_off.cpp
     src/tool_spawn.cpp
+    src/window_placement.cpp
     ../process_spawn.cpp
 )
 

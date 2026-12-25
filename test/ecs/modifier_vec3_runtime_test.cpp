@@ -62,6 +62,33 @@ TEST(ModifierComposeVec3, NoModifiersReturnsBase) {
     EXPECT_FLOAT_EQ(result.z, 3.0f);
 }
 
+TEST(ModifierComposeVec3, SingletonKindsMatchExpectedAndGenericPaths) {
+    struct Case {
+        TransformKind kind;
+        IRMath::vec3 param;
+        IRMath::vec3 expected;
+    };
+    const IRMath::vec3 base{10.0f, 20.0f, 30.0f};
+    const std::vector<Case> cases{
+        {TransformKind::ADD, {1.0f, 2.0f, 3.0f}, {11.0f, 22.0f, 33.0f}},
+        {TransformKind::MULTIPLY, {2.0f, 0.5f, 3.0f}, {20.0f, 10.0f, 90.0f}},
+        {TransformKind::SET, {3.0f, 4.0f, 5.0f}, {3.0f, 4.0f, 5.0f}},
+        {TransformKind::OVERRIDE, {6.0f, 7.0f, 8.0f}, {6.0f, 7.0f, 8.0f}},
+        {TransformKind::CLAMP_MIN, {12.0f, 18.0f, 35.0f}, {12.0f, 20.0f, 35.0f}},
+        {TransformKind::CLAMP_MAX, {8.0f, 25.0f, 28.0f}, {8.0f, 20.0f, 28.0f}},
+    };
+
+    for (const auto &testCase : cases) {
+        SCOPED_TRACE(static_cast<int>(testCase.kind));
+        const ModifierVec3 target = mkV(kFieldA, testCase.kind, testCase.param);
+        const ModifierVec3 unrelated = mkV(kFieldB, TransformKind::ADD, IRMath::vec3(1000.0f));
+        const IRMath::vec3 singleton = composeForFieldVec3(base, kFieldA, {target});
+        const IRMath::vec3 generic = composeForFieldVec3(base, kFieldA, {target, unrelated});
+        EXPECT_EQ(singleton, testCase.expected);
+        EXPECT_EQ(generic, testCase.expected);
+    }
+}
+
 TEST(ModifierComposeVec3, AddStacksComponentWise) {
     std::vector<ModifierVec3> mods{
         mkV(kFieldA, TransformKind::ADD, IRMath::vec3(1.0f, 0.0f, 0.0f)),

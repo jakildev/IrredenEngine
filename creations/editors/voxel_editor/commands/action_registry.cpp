@@ -1,4 +1,6 @@
 #include "commands.hpp"
+#include "../document/document.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_actions.hpp"
 #include "../editor_operations.hpp"
@@ -45,20 +47,22 @@ void registerEditorActions(EditorState &editor) {
         registerEditorAction(
             editor,
             kSculptToolbarActions[i],
-            [i]() { activateSculptButton(i); },
+            [&editor, i]() { activateSculptButton(editor, i); },
             kSculptButtons[i].shortcutNumber_
         );
     for (std::size_t i = 0; i < kWorkspaceActions.size(); ++i)
-        registerEditorAction(editor, kWorkspaceActions[i], [i]() { selectWorkspace(i); });
+        registerEditorAction(editor, kWorkspaceActions[i], [&editor, i]() {
+            selectWorkspace(editor, i);
+        });
     registerEditorAction(editor, kLocalEditAction, []() { toggleLocalPartEdit(); });
-    registerEditorAction(editor, kFocusAction, []() { focusEditorWorkarea(); });
+    registerEditorAction(editor, kFocusAction, [&editor]() { focusEditorWorkarea(editor); });
     for (int axis = 0; axis < kPartSizeAxisCount; ++axis) {
         const auto index = static_cast<std::size_t>(axis);
         const auto revealField = [&editor, index]() {
             IRPrefab::ActionsWindow::setOpen(false);
             editor.actionsGuard_.prepare(editor.widgetHideReasons_);
             if (!IRPrefab::Widget::isVisible(editor.partDimensions_[index].widgets()[1]))
-                selectWorkspace(0);
+                selectWorkspace(editor, 0);
         };
         registerEditorAction(editor, kPartSizeFocusActions[index], [&editor, index, revealField]() {
             revealField();

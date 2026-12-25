@@ -3,6 +3,8 @@
 
 #include <irreden/ir_profile.hpp>
 
+#include <irreden/job/dispatch_order.hpp>
+
 #include <irreden/entity/ir_entity_types.hpp>
 #include <irreden/entity/archetype_node.hpp>
 #include <irreden/entity/archetype_graph.hpp>
@@ -59,19 +61,49 @@ struct TrackedChangeHookEntry {
 // Per-worker staging buffer for deferred structural mutations
 // produced from a `PARALLEL_FOR` system body. One instance per worker
 // (index 0 == main thread, 1..N == IRJob worker threads). Workers
-// write only their own slot, so no lock is needed on the producer side;
-// `flushStructuralChanges` drains every buffer serially on the main
-// thread in `workerId` order so the visible effect is deterministic.
+// write only their own slot, so no lock is needed on the producer side.
+// The scheduler decides which worker runs which chunk, so the slot of an
+// item says nothing about its place: every lane drains on the main thread
+// in dispatch order, the order a serial run would have staged the items.
 struct WorkerStaging {
-    std::vector<PendingComponentRemoval> componentRemovals_;
-    std::vector<std::function<void()>> structuralChanges_;
-    std::vector<EntityId> markedForDeletion_;
+    // Staged items in push order. A run is a stretch of them pushed from one
+    // dispatch position. A thread can pick chunks up out of range order, so
+    // the runs of one lane are not sorted.
+    template <typename T> struct Lane {
+        struct Run {
+            IRJob::detail::DispatchOrder order_;
+            std::size_t begin_;
+        };
+        std::vector<T> items_;
+        std::vector<Run> runs_;
+
+        // The item vector, ready for appends from the calling thread's
+        // current dispatch position.
+        std::vector<T> &openRun() {
+            const IRJob::detail::DispatchOrder order = IRJob::detail::currentDispatchOrder();
+            if (runs_.empty() || runs_.back().order_ != order) {
+                runs_.push_back({order, items_.size()});
+            }
+            return items_;
+        }
+        void push(T value) {
+            openRun().push_back(std::move(value));
+        }
+        void clear() {
+            items_.clear();
+            runs_.clear();
+        }
+    };
+
+    Lane<PendingComponentRemoval> componentRemovals_;
+    Lane<std::function<void()>> structuralChanges_;
+    Lane<EntityId> markedForDeletion_;
     // Members of deferred tree cascades. Drained before every plain mark,
     // deepest first, so no plain mark of a member can kill a parent ahead of
     // its children.
-    std::vector<EntityId> markedTreesForDeletion_;
+    Lane<EntityId> markedTreesForDeletion_;
     // Opaque 8-byte notes for a main-thread consumer (`stageEntityNote`).
-    std::vector<EntityId> entityNotes_;
+    Lane<EntityId> entityNotes_;
 };
 
 class EntityManager {
@@ -204,6 +236,8 @@ class EntityManager {
     /// this low-level module stays free of any prefab-component dependency.
     void destroyAllExceptPreserved(const std::vector<ComponentId> &preserveMarkers);
     void markEntityForDeletion(EntityId &entity);
+    /// Destroys every marked entity, tree marks first, and keeps going until
+    /// no mark is left, so marks added by pre-destroy hooks go in this call.
     void destroyMarkedEntities();
     NodeId getParentNodeFromRelation(RelationId relation);
     EntityId getRelatedEntityFromArchetype(Archetype type, Relation relation);
@@ -220,15 +254,16 @@ class EntityManager {
         requires(GenericAttachable<Components> && ...)
     EntityId createEntity(const Components &...components) {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_ENTITY_OPS);
-        // A `createEntity` from a `PARALLEL_FOR` worker body
-        // routes through the per-worker staging buffer. The EntityId is allocated
-        // atomically so the caller can return it
-        // immediately; the archetype-node insertion runs on the main
-        // thread at the next `flushStructuralChanges`.
-        if (!isMainThreadForDeferred()) {
+        // A `createEntity` from a dispatch body routes through the
+        // per-worker staging buffer, also when the dispatching thread runs
+        // the body itself: the caller cannot tell which thread runs its
+        // chunk. The EntityId is allocated atomically so the caller can
+        // return it immediately; the archetype-node insertion runs on the
+        // main thread at the next `flushStructuralChanges`.
+        if (!isMainThreadForDeferred() || IRJob::detail::isInsideDispatch()) {
             EntityId entity = allocateEntityIdAtomic();
             int slot = workerSlotForCurrentThread();
-            m_workerStaging[slot].structuralChanges_.push_back([this, entity, components...]() {
+            m_workerStaging[slot].structuralChanges_.push([this, entity, components...]() {
                 insertReservedEntity(entity, components...);
             });
             return entity;
@@ -246,8 +281,9 @@ class EntityManager {
         return entity;
     }
 
-    // Main-thread completion of a worker-deferred createEntity. The worker has
-    // already allocated the EntityId; this call completes archetype placement.
+    // Main-thread completion of a createEntity staged from a dispatch body,
+    // which has already allocated the EntityId; this call completes archetype
+    // placement.
     template <typename... Components>
         requires(GenericAttachable<Components> && ...)
     void insertReservedEntity(EntityId entity, const Components &...components) {
@@ -263,10 +299,10 @@ class EntityManager {
     // Deferred dynamic entity creation reserves
     // an id now (so a tick can reference / attach to the entity immediately)
     // and stage the bare-entity insert for the next `flushStructuralChanges`,
-    // mirroring the worker-thread `createEntity` path. The archetype starts
+    // mirroring the in-dispatch `createEntity` path. The archetype starts
     // empty; components are attached by follow-up `addComponentDynamic` calls
     // staged via `stageStructuralChange` — those drain after this insert
-    // because a slot's structural changes replay in push order. Runtime
+    // because changes staged from one chunk replay in push order. Runtime
     // (Lua-registered) ComponentIds are the intended payload, so the create
     // stays out of the templated `createEntity<...>` path.
     EntityId createEntityDeferred() {
@@ -614,7 +650,7 @@ class EntityManager {
         // `PARALLEL_FOR` body in any worker can call this without
         // racing on the shared pending vector.
         int slot = workerSlotForCurrentThread();
-        m_workerStaging[slot].componentRemovals_.push_back({entity, componentType});
+        m_workerStaging[slot].componentRemovals_.push({entity, componentType});
     }
 
     template <typename Component>
@@ -624,7 +660,7 @@ class EntityManager {
         // Route through the per-worker staging buffer (see
         // `removeComponentDeferred`).
         int slot = workerSlotForCurrentThread();
-        m_workerStaging[slot].structuralChanges_.push_back([this, entity, component]() {
+        m_workerStaging[slot].structuralChanges_.push([this, entity, component]() {
             // `entityExists` alone is not enough: an id allocated but not yet
             // placed in an archetype node reports `true` while its record is
             // still `{nullptr, -1}`, and `setComponent` would deref that
@@ -653,7 +689,7 @@ class EntityManager {
             "setComponentForNodeDeferred: one value per row of the node"
         );
         int slot = workerSlotForCurrentThread();
-        m_workerStaging[slot].structuralChanges_.push_back(
+        m_workerStaging[slot].structuralChanges_.push(
             [this, entities = node.entities_, values = std::move(values)]() mutable {
                 const ComponentId componentType = getComponentType<Component>();
                 const bool moved = moveNodeForAddedComponent(
@@ -687,9 +723,9 @@ class EntityManager {
     // `removeComponentDeferred` cover C++-typed ops; this generic entry point
     // exists for the Lua deferred-create and -set bindings, which must marshal
     // `sol::table` override values in a lambda the entity module cannot depend
-    // on the type of. Ops replay in push order within a slot.
+    // on the type of. Ops staged from one chunk replay in push order.
     void stageStructuralChange(std::function<void()> op) {
-        m_workerStaging[workerSlotForCurrentThread()].structuralChanges_.push_back(std::move(op));
+        m_workerStaging[workerSlotForCurrentThread()].structuralChanges_.push(std::move(op));
     }
 
     /// Append one opaque 64-bit note to the calling thread's staging slot.
@@ -697,11 +733,11 @@ class EntityManager {
     /// a note: one consumer drains them all with `takeEntityNotes` and owns
     /// their encoding.
     void stageEntityNote(EntityId note) {
-        m_workerStaging[workerSlotForCurrentThread()].entityNotes_.push_back(note);
+        m_workerStaging[workerSlotForCurrentThread()].entityNotes_.push(note);
     }
 
-    /// Moves every staged note onto the end of `out`, slots in worker-id
-    /// order and each slot in push order. Main thread only.
+    /// Moves every staged note onto the end of `out`, in the order a serial
+    /// run would have staged them. Main thread only.
     void takeEntityNotes(std::vector<EntityId> &out);
 
     void flushStructuralChanges();
@@ -935,6 +971,11 @@ class EntityManager {
     // pre-`JobManager` path (engine init, tests with no worker pool)
     // works unchanged.
     std::vector<WorkerStaging> m_workerStaging;
+    // Plain marks `destroyMarkedEntities` has taken out of the staging
+    // lanes. Those from `m_nextDrainingMark` on are not destroyed yet, and
+    // `isMarkedForDeletion` still reports them.
+    std::vector<EntityId> m_drainingMarks;
+    std::size_t m_nextDrainingMark = 0;
     // Monotonic atomic counter for cross-thread EntityId allocation.
     // worker threads can `fetch_add` without contending on a mutex.
     // IDs are not recycled; the

@@ -185,12 +185,16 @@ jobs:
               - 'scripts/render-verify.py'
               - 'test/catalog/fixtures/root/docs/design/x.md'
 
+  # A pull request's new head cancels the suite still running on its old head.
+  # A master push never cancels a running suite, because the fleet grades master
+  # on completed runs. A newer push replaces only a master suite that is still
+  # waiting for the group.
   fleet-tests:
     needs: changes
     if: needs.changes.outputs.covered == 'true'
     concurrency:
       group: fleet-tests-suite-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

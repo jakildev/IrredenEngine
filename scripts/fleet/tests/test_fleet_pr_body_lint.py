@@ -236,6 +236,23 @@ class FleetPrBodyLintTests(unittest.TestCase):
         self.assertIn("required=1, present=0", result.stdout)
         self.assertIn("bold form only", result.stdout)
 
+    def test_bold_field_alone_on_its_line_is_a_marker(self):
+        for trailing in ("", "  "):
+            with self.subTest(trailing=trailing):
+                issue = snapshot(
+                    body=(
+                        f"**Acceptance criteria**{trailing}\n\n1. first\n2. second\n\n"
+                        "**Gotchas**\n\n- not a criterion\n"
+                    ),
+                    comments=[],
+                )
+                result = self.run_lint(evidence_body(0), issue=issue)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("required=2, present=0", result.stdout)
+                result = self.run_lint(evidence_body(2), issue=issue)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("required=2, present=2", result.stdout)
+
     def test_bold_phrase_without_colon_is_prose_not_a_marker(self):
         # A hard-wrapped sentence can place "**Acceptance criteria**" at the
         # start of a physical line with no colon following — prose, not the

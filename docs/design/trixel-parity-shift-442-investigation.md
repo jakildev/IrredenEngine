@@ -161,8 +161,9 @@ must not be treated as clean baselines.
   `mouseTrixelPositionWorld()` (the lattice index, other consumers);
   `system_trixel_to_framebuffer.hpp` feeds the former into
   `mouseHoveredTriangleIndex_`.
-- `creations/demos/shape_debug/main.cpp` — the `hover_parity_*` fixture
-  (`--gui-test`): the isolated-voxel pair distinguishes a raw id read from a
+- `creations/demos/shape_debug/gui_test/hover_pick_fixtures.cpp` — the
+  `hover_parity_*` fixture (`--gui-test`): the isolated-voxel pair
+  distinguishes a raw id read from a
   shifted one; `_row_above_occupied` distinguishes a raw compare from a
   shifted one. Its `GuiTest::hoveredEntityId(expected, label, frames)`
   assertion requires `expected` on each of the last `frames` live frames,

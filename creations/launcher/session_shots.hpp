@@ -26,6 +26,8 @@ enum class Session {
     DOCKSPACE_ROUNDTRIP,
     UPDATE_STATUS,
     MULTI_ROOT,
+    LAYOUT_CLOSE,
+    LAYOUT_REOPEN,
 };
 
 /// The `--gui-session` spellings, in `Session` order.
@@ -40,7 +42,9 @@ constexpr const char *kSessionNames[] = {
     "thumbnail_chain",
     "dockspace_roundtrip",
     "update_status",
-    "multi_root"
+    "multi_root",
+    "layout_close",
+    "layout_reopen"
 };
 
 // Steps name the control they click; the scripts mark each one as they build
@@ -86,6 +90,9 @@ constexpr Step release(int frame, IRInput::KeyMouseButtons button) {
 #define IR_LAUNCHER_CLICK(frame, at)                                                               \
     move(frame, at), press((frame) + 1, IRInput::kMouseButtonLeft),                                \
         release((frame) + 2, IRInput::kMouseButtonLeft)
+#define IR_LAUNCHER_DRAG(frame, from, to)                                                          \
+    move(frame, from), press((frame) + 1, IRInput::kMouseButtonLeft), move((frame) + 4, to),       \
+        release((frame) + 5, IRInput::kMouseButtonLeft)
 #define IR_LAUNCHER_KEY(frame, key) press(frame, key), release((frame) + 1, key)
 
 constexpr Target kAwayFromWidgets{"logPanel"};
@@ -178,17 +185,9 @@ constexpr Target kCatalogSplitterSaved{"treePanel", Spot::SPLITTER, kCatalogWidt
 constexpr Target kCatalogSplitterMutated{"treePanel", Spot::SPLITTER, kCatalogWidthMutated};
 constexpr Target kAssetsTitle{"assetsPanel", Spot::TITLE_BAR};
 constexpr Target kDetailsDockTarget{"detailsPanel"};
-constexpr Step kDockSaveEvents[] = {
-    move(0, kCatalogSplitter),
-    press(1, IRInput::kMouseButtonLeft),
-    move(4, kCatalogSplitterSaved),
-    release(5, IRInput::kMouseButtonLeft),
-};
+constexpr Step kDockSaveEvents[] = {IR_LAUNCHER_DRAG(0, kCatalogSplitter, kCatalogSplitterSaved)};
 constexpr Step kDockDefaultRevertEvents[] = {
-    move(0, kCatalogSplitter),
-    press(1, IRInput::kMouseButtonLeft),
-    move(4, kCatalogSplitterSaved),
-    release(5, IRInput::kMouseButtonLeft),
+    IR_LAUNCHER_DRAG(0, kCatalogSplitter, kCatalogSplitterSaved),
     IR_LAUNCHER_CLICK(10, kSettings),
     IR_LAUNCHER_CLICK(16, kSettingsRevert),
     IR_LAUNCHER_CLICK(22, kSettingsClose),
@@ -200,19 +199,11 @@ constexpr Step kDockPersistEvents[] = {
     move(18, kSettingsSave),
 };
 constexpr Step kDockRevertEvents[] = {
-    move(0, kCatalogSplitterSaved),
-    press(1, IRInput::kMouseButtonLeft),
-    move(4, kCatalogSplitterMutated),
-    release(5, IRInput::kMouseButtonLeft),
+    IR_LAUNCHER_DRAG(0, kCatalogSplitterSaved, kCatalogSplitterMutated),
     IR_LAUNCHER_CLICK(10, kSettingsRevert),
     move(18, kSettingsRevert),
 };
-constexpr Step kDockSwapEvents[] = {
-    move(0, kAssetsTitle),
-    press(1, IRInput::kMouseButtonLeft),
-    move(4, kDetailsDockTarget),
-    release(5, IRInput::kMouseButtonLeft),
-};
+constexpr Step kDockSwapEvents[] = {IR_LAUNCHER_DRAG(0, kAssetsTitle, kDetailsDockTarget)};
 // multi_root: with both roots configured the tree rows are `.`, its `multi`
 // group, Base One, the worktree, its `multi` group, Second One.
 constexpr Target kAddFirstWorktree{"worktree0"};
@@ -277,6 +268,7 @@ constexpr Step kMultiVanishedEvents[] = {
 };
 
 #undef IR_LAUNCHER_CLICK
+#undef IR_LAUNCHER_DRAG
 #undef IR_LAUNCHER_KEY
 
 constexpr SessionShot shot(const char *label) {
@@ -324,6 +316,13 @@ constexpr SessionShot kDockspaceShots[] = {
     shot("dockspace_reverted", kDockRevertEvents),
     shot("dockspace_swapped", kDockSwapEvents),
 };
+
+constexpr SessionShot kLayoutCloseShots[] = {
+    shot("layout_close_initial"),
+    shot("layout_close_unsaved_favourite", kFavouriteEvents),
+    shot("layout_close_dragged", kDockSaveEvents),
+};
+constexpr SessionShot kLayoutReopenShots[] = {shot("layout_reopen_restored")};
 
 constexpr SessionShot kUpdateStatusShots[] = {
     shot("update_status_skipped", kStatusEvents),

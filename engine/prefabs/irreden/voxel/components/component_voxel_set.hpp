@@ -19,6 +19,37 @@ using namespace IRMath;
 
 namespace IRComponents {
 
+namespace detail {
+inline int updateVoxelSetChildPositions(
+    std::size_t voxelStartIdx,
+    int numVoxels,
+    vec3 parentPosition,
+    IRRender::VoxelGpuPosition *poolGlobalsOut,
+    std::size_t globalCount,
+    const IRRender::VoxelGpuPosition *poolPositions,
+    std::size_t positionCount,
+    const vec3 *poolOffsets,
+    std::size_t offsetCount
+) {
+    const std::size_t writableTail = globalCount > voxelStartIdx ? globalCount - voxelStartIdx : 0u;
+    const std::size_t availablePositions =
+        positionCount > voxelStartIdx ? positionCount - voxelStartIdx : 0u;
+    const std::size_t availableOffsets =
+        offsetCount > voxelStartIdx ? offsetCount - voxelStartIdx : 0u;
+    const int safeCount = IRMath::min(
+        numVoxels,
+        static_cast<int>(
+            IRMath::min(IRMath::min(availablePositions, availableOffsets), writableTail)
+        )
+    );
+    for (int i = 0; i < safeCount; ++i) {
+        const std::size_t slot = voxelStartIdx + static_cast<std::size_t>(i);
+        poolGlobalsOut[slot].pos_ = poolPositions[slot].pos_ + poolOffsets[slot] + parentPosition;
+    }
+    return safeCount;
+}
+} // namespace detail
+
 // Allocates a contiguous span of voxels in the canvas VoxelPool.
 // Prefer C_ShapeDescriptor for entities whose visual is a geometric shape
 // (box, sphere, etc.) -- it avoids per-voxel allocation entirely by
@@ -769,22 +800,17 @@ struct C_VoxelSetNew {
         const std::vector<IRRender::VoxelGpuPosition> &poolPositions,
         const std::vector<vec3> &poolOffsets
     ) {
-        const size_t writableTail =
-            poolGlobalsOut.size() > voxelStartIdx_ ? poolGlobalsOut.size() - voxelStartIdx_ : 0u;
-        const size_t availPositions =
-            poolPositions.size() > voxelStartIdx_ ? poolPositions.size() - voxelStartIdx_ : 0u;
-        const size_t availOffsets =
-            poolOffsets.size() > voxelStartIdx_ ? poolOffsets.size() - voxelStartIdx_ : 0u;
-        const int safeCount = IRMath::min(
+        return detail::updateVoxelSetChildPositions(
+            voxelStartIdx_,
             numVoxels_,
-            static_cast<int>(IRMath::min(IRMath::min(availPositions, availOffsets), writableTail))
+            parentPosition,
+            poolGlobalsOut.data(),
+            poolGlobalsOut.size(),
+            poolPositions.data(),
+            poolPositions.size(),
+            poolOffsets.data(),
+            poolOffsets.size()
         );
-        for (int i = 0; i < safeCount; i++) {
-            poolGlobalsOut[voxelStartIdx_ + i].pos_ = poolPositions[voxelStartIdx_ + i].pos_ +
-                                                      poolOffsets[voxelStartIdx_ + i] +
-                                                      parentPosition;
-        }
-        return safeCount;
     }
 
     // Re-derive the pool's per-slot active mask from this set's color
