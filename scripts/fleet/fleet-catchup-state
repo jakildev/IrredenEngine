@@ -2,12 +2,14 @@
 """fleet-catchup-state — the one reader and writer of platform-catchup run records.
 
 A run verifies one master commit, and its record outlives the session that
-started it. This command selects the run, holds its owner's lease, checks the
-whole record, and replaces it atomically.
+started it. A run of a repo that builds on the engine verifies the pair of its
+own commit and the engine commit it was built on. This command selects the
+run, holds its owner's lease, checks the whole record, and replaces it
+atomically.
 
 Usage:
   fleet-catchup-state start --repo NAME --host-tag TAG --master OID --owner NAME
-                            [--item ITEM]...
+                            [--engine OID] [--item ITEM]...
   fleet-catchup-state record --state PATH --owner NAME <target> <leg> <result>
   fleet-catchup-state batch-end --state PATH --owner NAME
   fleet-catchup-state done --state PATH --owner NAME
@@ -15,10 +17,14 @@ Usage:
   fleet-catchup-state covered --state PATH [--repo-dir DIR] <merge-commit>
 
   start      select this repo and host's run and take its lease. Prints
-             result= (created, resumed, took-over or done), master= and
-             state=. An unfinished run at another commit wins over --master.
-             --item gives the ordered work list and is read only when a run
-             is created. The owner repeats start to renew the lease.
+             result= (created, resumed, took-over or done), master=, engine=
+             for a run that has one, and state=. An unfinished run at another
+             commit wins over --master. --engine names the engine commit the
+             repo is built on: an unfinished run on another engine commit is
+             abandoned once its lease has lapsed, and a finished one does not
+             answer for this one. --item gives the ordered work list and is
+             read only when a run is created. The owner repeats start, with
+             the run's own --master and --engine, to renew the lease.
   record     store one result (build: ok, failed; run: pass, crash, hang,
              no-shots, no-verdict; parity: green, red, no-verdict, skipped)
              and take the finished item off the work list
@@ -35,7 +41,8 @@ Exit status: 0 success; 1 refused (another owner holds the run, the work list
 is not empty, the run is finished) or not covered; 2 usage, an unreadable or
 invalid record, or a git error.
 
-Records: ~/.fleet/platform-catchup/runs/<repo>-<host-tag>-<sha12>.json.
+Records: ~/.fleet/platform-catchup/runs/<repo>-<host-tag>-<sha12>.json, or
+<repo>-<host-tag>-<sha12>-<engine12>.json for a run with an engine commit.
 Contract: .claude/skills/platform-catchup/procedures/run-state.md.
 """
 
@@ -61,9 +68,12 @@ RESULTS = {
     "parity": ("green", "red", "no-verdict", "skipped"),
 }
 KEYS = ("master", "phase", "owner", "updated_at", "batches", "results", "remaining")
+# Present only on a run of a repo that builds on the engine.
+ENGINE = "engine"
 OID_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HOST_TAG_RE = re.compile(r"(linux|macos|windows)-(x86_64|arm64)")
+RUN_ID_RE = re.compile(r"[0-9a-f]{12}(?:-[0-9a-f]{12})?")
 TARGET_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
 OWNER_RE = re.compile(r"\S(?:[^\x00-\x1f\x7f]*\S)?")
 PARITY = "parity:"
@@ -158,17 +168,34 @@ def is_item(value):
     return isinstance(value, str) and bool(TARGET_RE.fullmatch(value.removeprefix(PARITY)))
 
 
-def problem_with(state, sha12):
-    """The first reason the record breaks the schema, or None."""
+def run_id(master, engine):
+    """The part of a record's name that follows the host tag."""
+    return master[:12] if engine is None else f"{master[:12]}-{engine[:12]}"
+
+
+def run_id_of(path):
+    """The run id a record's file name carries, or "" when it carries none."""
+    match = re.search(rf"-({RUN_ID_RE.pattern})$", path.stem)
+    return match.group(1) if match else ""
+
+
+def problem_with(state, named):
+    """The first reason the record breaks the schema, or None. `named` is the
+    run id in the record's file name."""
     if not isinstance(state, dict):
         return "not a JSON object"
-    if set(state) != set(KEYS):
+    if set(state) - {ENGINE} != set(KEYS):
         return (f"keys missing {sorted(set(KEYS) - set(state))}, "
-                f"unknown {sorted(set(state) - set(KEYS))}")
+                f"unknown {sorted(set(state) - set(KEYS) - {ENGINE})}")
     if not isinstance(state["master"], str) or not OID_RE.fullmatch(state["master"]):
         return "master is not a full commit id"
-    if state["master"][:12] != sha12:
-        return f"master {state['master']} does not match the file name"
+    engine = state.get(ENGINE)
+    if ENGINE in state and (not isinstance(engine, str) or not OID_RE.fullmatch(engine)):
+        return "engine is not a full commit id"
+    if run_id(state["master"], engine) != named:
+        return (f"master {state['master']}"
+                + (f" on engine {engine}" if engine else "")
+                + " does not match the file name")
     if state["phase"] not in PHASES:
         return f"phase {state['phase']!r} is not one of {', '.join(PHASES)}"
     if not isinstance(state["owner"], str) or not OWNER_RE.fullmatch(state["owner"]):
@@ -202,19 +229,20 @@ def read_state(path):
         state = json.loads(retry_sharing(lambda: path.read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:
         raise BadState(f"{path}: unreadable: {exc}") from exc
-    if problem := problem_with(state, path.stem[-12:]):
+    if problem := problem_with(state, run_id_of(path)):
         raise BadState(f"{path}: {problem}")
     return state
 
 
 def write_state(path, state):
-    if problem := problem_with(state, path.stem[-12:]):
+    if problem := problem_with(state, run_id_of(path)):
         raise BadState(f"refusing to write {path}: {problem}")
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
     try:
         # Closed before the replace: native Windows cannot rename an open file.
         with open(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump({key: state[key] for key in KEYS}, handle, indent=2)
+            json.dump({key: state[key] for key in (KEYS[0], ENGINE, *KEYS[1:])
+                       if key in state}, handle, indent=2)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -229,7 +257,7 @@ def state_path(text):
     """The record a --state argument names; never a file outside the run directory."""
     path = Path(text).resolve()
     if path.parent != runs_dir() or not re.fullmatch(
-            rf"{REPO_RE.pattern}-{HOST_TAG_RE.pattern}-[0-9a-f]{{12}}\.json", path.name):
+            rf"{REPO_RE.pattern}-{HOST_TAG_RE.pattern}-{RUN_ID_RE.pattern}\.json", path.name):
         raise BadState(f"{text} is not a run record under {runs_dir()}")
     return path
 
@@ -240,8 +268,9 @@ def run_records(repo, host_tag):
     records, problems = [], []
     prefix = f"{repo}-{host_tag}-"
     for path in sorted(runs_dir().glob(f"{prefix}*.json")):
-        if not re.fullmatch(r"[0-9a-f]{12}", path.stem[len(prefix):]):
-            problems.append(f"{path}: the name does not end in a 12-character commit id")
+        if not RUN_ID_RE.fullmatch(path.stem[len(prefix):]):
+            problems.append(f"{path}: the name does not end in a 12-character commit id, "
+                            f"or in two joined by a hyphen")
             continue
         try:
             records.append((path, read_state(path)))
@@ -268,6 +297,8 @@ def require(regex, value, what):
 def report_start(result, path, state):
     print(f"result={result}")
     print(f"master={state['master']}")
+    if ENGINE in state:
+        print(f"engine={state[ENGINE]}")
     print(f"state={path.as_posix()}")
     return 0
 
@@ -307,6 +338,8 @@ def cmd_start(args):
     require(HOST_TAG_RE, args.host_tag, "--host-tag")
     require(OID_RE, args.master, "--master")
     require(OWNER_RE, args.owner, "--owner")
+    if args.engine is not None:
+        require(OID_RE, args.engine, "--engine")
     if not all(map(is_item, args.item)) or len(set(args.item)) != len(args.item):
         raise BadState("--item takes distinct <target> or parity:<target> names")
     with run_lock():
@@ -318,15 +351,22 @@ def cmd_start(args):
             if not mine and age_of(path, state, now) < LEASE:
                 raise Refused(f"{state['owner']} is running {path}, "
                               f"last updated {state['updated_at']}")
-            state.update(owner=args.owner, updated_at=now.isoformat())
-            write_state(path, state)
-            return report_start("resumed" if mine else "took-over", path, state)
+            if state.get(ENGINE) == args.engine:
+                state.update(owner=args.owner, updated_at=now.isoformat())
+                write_state(path, state)
+                return report_start("resumed" if mine else "took-over", path, state)
+            # Results from two engine trees never share a record, and the engine
+            # tree under the build is the caller's checkout, not this run's. The
+            # run is abandoned where its successor is created or found finished.
+            expired = live
 
-        path = runs_dir() / f"{args.repo}-{args.host_tag}-{args.master[:12]}.json"
+        path = runs_dir() / (f"{args.repo}-{args.host_tag}-"
+                             f"{run_id(args.master, args.engine)}.json")
         if path.is_file():
             state = read_state(path)
-            if state["master"] != args.master:
-                raise BadState(f"{path} belongs to {state['master']}")
+            if (state["master"], state.get(ENGINE)) != (args.master, args.engine):
+                raise BadState(f"{path} belongs to {state['master']}"
+                               + (f" on engine {state[ENGINE]}" if ENGINE in state else ""))
             if state["phase"] == "done":
                 abandon(expired, now)
                 return report_start("done", path, state)
@@ -336,6 +376,8 @@ def cmd_start(args):
         state = {"master": args.master, "phase": "build", "owner": args.owner,
                  "updated_at": now.isoformat(), "batches": 0, "results": {},
                  "remaining": args.item}
+        if args.engine is not None:
+            state[ENGINE] = args.engine
         write_state(path, state)
         return report_start("created", path, state)
 
@@ -412,8 +454,9 @@ def cmd_show(args):
     require(HOST_TAG_RE, args.host_tag, "--host-tag")
     for path, state in run_records(args.repo, args.host_tag):
         if state["phase"] not in FINISHED:
+            engine = f" engine={state[ENGINE]}" if ENGINE in state else ""
             print(f"phase={state['phase']} remaining={len(state['remaining'])} "
-                  f"updated_at={state['updated_at']} master={state['master']} "
+                  f"updated_at={state['updated_at']} master={state['master']}{engine} "
                   f"owner={state['owner']} state={path.as_posix()}")
     return 0
 
@@ -446,6 +489,7 @@ def build_parser():
     start = verb("start", cmd_start, writes=True)
     for option in ("--repo", "--host-tag", "--master"):
         start.add_argument(option, required=True)
+    start.add_argument("--engine")
     start.add_argument("--item", action="append", default=[])
     record = verb("record", cmd_record, writes=True)
     record.add_argument("target")

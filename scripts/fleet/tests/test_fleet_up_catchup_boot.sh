@@ -46,8 +46,11 @@ GAME_HEAD=$(make_repo "$GAME" git@github.com:example/second-repo.git)
 [[ -n "$ENGINE_HEAD" && -n "$GAME_HEAD" ]] && ok "T0: fixture repositories have an origin/master" \
     || bad "T0: fixture repositories have an origin/master"
 
-marker() {
-    printf '{"last_verified_commit":"%s"}\n' "$2" > "$TMPROOT/home/.fleet/platform-catchup/$1-test-host.json"
+marker() {  # marker <repo-name> <verified-commit> [<engine-commit>]
+    local engine=""
+    [[ $# -ge 3 ]] && engine=$(printf ',"engine_commit":"%s"' "$3")
+    printf '{"last_verified_commit":"%s"%s}\n' "$2" "$engine" \
+        > "$TMPROOT/home/.fleet/platform-catchup/$1-test-host.json"
 }
 
 run_predicate() {
@@ -84,7 +87,7 @@ assert_trigger() {
 
 echo "T1: every mapped repo at origin/master writes no trigger"
 marker engine-repo "$ENGINE_HEAD"
-marker second-repo "$GAME_HEAD"
+marker second-repo "$GAME_HEAD" "$ENGINE_HEAD"
 run_predicate live 1 platform-catchup >/dev/null
 assert_no_trigger "matching engine and game markers stay quiet"
 
@@ -96,16 +99,27 @@ fi
 assert_no_trigger "an unset served-role list serves catch-up without arming current markers"
 
 echo "T2: one behind or absent marker arms one trigger"
-marker second-repo old-game-head
+marker second-repo old-game-head "$ENGINE_HEAD"
 run_predicate live 1 platform-catchup >/dev/null
 assert_trigger "a behind game marker arms catch-up"
 rm -f "$TMPROOT/home/.fleet/platform-catchup/second-repo-test-host.json"
 run_predicate live 1 platform-catchup >/dev/null
 assert_trigger "an absent game marker arms catch-up"
-marker second-repo "$GAME_HEAD"
+marker second-repo "$GAME_HEAD" "$ENGINE_HEAD"
 printf '\xff' > "$TMPROOT/home/.fleet/platform-catchup/engine-repo-test-host.json"
 run_predicate live 1 platform-catchup >/dev/null
 assert_trigger "a non-UTF-8 marker is unreadable and arms catch-up"
+marker engine-repo "$ENGINE_HEAD"
+marker second-repo "$GAME_HEAD" other-engine-head
+run_predicate live 1 platform-catchup >/dev/null
+assert_trigger "a second-repo marker built on another engine commit arms catch-up"
+marker second-repo "$GAME_HEAD"
+run_predicate live 1 platform-catchup >/dev/null
+assert_trigger "a second-repo marker with no engine commit arms catch-up"
+marker second-repo "$GAME_HEAD" "$ENGINE_HEAD"
+marker engine-repo "$ENGINE_HEAD" other-engine-head
+run_predicate live 1 platform-catchup >/dev/null
+assert_no_trigger "an engine commit on the engine's own marker is not read"
 marker engine-repo "$ENGINE_HEAD"
 
 echo "T3: non-live modes never arm"
@@ -127,6 +141,7 @@ echo "T5: inline marker contract stays synchronized with the skill"
 src=$(<"$BLOCK")
 skill=$(<"$SKILL")
 assert_contains "$src" 'last_verified_commit' "predicate reads the canonical marker field"
+assert_contains "$src" 'engine_commit' "predicate reads the engine commit a marker records"
 assert_contains "$skill" 'last_verified_commit' "skill retains the marker field mirrored by the predicate"
 assert_contains "$src" 'def host_tag():' "host-tag mapping remains in the tested predicate"
 assert_contains "$src" 'def origin_master(repo):' "Git-ref read remains in the tested predicate"
