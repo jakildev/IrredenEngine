@@ -91,3 +91,72 @@ CoexistTagEvalSysId = IRSystem.registerSystem({
     components = { 'CoexistTagSource', 'CoexistEvalRow' },
     tick = coexistTagTick,
 })
+
+-- ---- Row and field access: one body each, registered in both modes --------
+--
+-- `coexistRowTick` rebuilds whole rows with `:at` / `.new` / `:setAt`;
+-- `coexistFieldTick` reads and writes single fields over two components, a
+-- `reads` column, a vector field and an engine transform. `pos` is read before
+-- the write to it and used after, so both modes must hand out a copy.
+
+IRComponent.register('CoexistMover', {
+    hits  = 0,
+    live  = false,
+    pos   = { type = 'vec3' },
+    speed = { type = 'float', default = 0 },
+})
+IRComponent.register('CoexistScale', {
+    factor = { type = 'float', default = 1 },
+})
+
+local function coexistRowTick(arch)
+    for i = 0, arch.length - 1 do
+        local m = arch.CoexistMover:at(i)
+        arch.CoexistMover:setAt(i, CoexistMover.new(
+            m.hits + 1, m.speed > 1.0, m.pos, m.speed * 2.0))
+    end
+end
+
+local function coexistFieldTick(arch)
+    for i = 0, arch.length - 1 do
+        local step = arch.CoexistMover:getField(i, 'speed') *
+                     arch.CoexistScale:getField(i, 'factor')
+        local pos = arch.CoexistMover:getField(i, 'pos')
+        local translation = arch.C_LocalTransform:getField(i, 'translation')
+        arch.CoexistMover:setField(i, 'pos', vec3.new(pos.x + step, pos.y, translation.z))
+        arch.CoexistMover:setField(i, 'hits', arch.CoexistMover:getField(i, 'hits') + 1)
+        arch.CoexistMover:setField(i, 'live', step > 1.0)
+        arch.C_LocalTransform:setField(i, 'translation',
+            vec3.new(translation.x + step, translation.y + pos.x, translation.z))
+    end
+end
+
+IRSystem.registerSystem({
+    name = 'CoexistRowCodegen',
+    components = { 'CoexistMover' },
+    excludes = { 'CoexistEvalRow' },
+    tick = coexistRowTick,
+})
+
+CoexistRowEvalSysId = IRSystem.registerSystem({
+    name = 'CoexistRowEval',
+    mode = 'eval',
+    components = { 'CoexistMover', 'CoexistEvalRow' },
+    tick = coexistRowTick,
+})
+
+IRSystem.registerSystem({
+    name = 'CoexistFieldCodegen',
+    components = { 'CoexistMover', IRComponent.C_LocalTransform },
+    reads = { 'CoexistScale' },
+    excludes = { 'CoexistEvalRow' },
+    tick = coexistFieldTick,
+})
+
+CoexistFieldEvalSysId = IRSystem.registerSystem({
+    name = 'CoexistFieldEval',
+    mode = 'eval',
+    components = { 'CoexistMover', IRComponent.C_LocalTransform, 'CoexistEvalRow' },
+    reads = { 'CoexistScale' },
+    tick = coexistFieldTick,
+})

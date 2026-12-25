@@ -1,5 +1,6 @@
 add_library(IrredenEngineScripting STATIC
     src/lua_api_dump.cpp
+    src/lua_column_view.cpp
     src/lua_script.cpp
     src/lua_spatial_bindings.cpp
     src/path_grants.cpp

@@ -287,6 +287,8 @@ LuaScript::LuaScript()
         sol::lib::string,
         sol::lib::table,
         sol::lib::math,
+        // LuaJIT compiles nothing until its `jit` library is opened.
+        sol::lib::jit,
         // sol's `bit32` slot wires LuaJIT's `luaopen_bit` (the same C
         // function backing LuaJIT's `bit` module) via
         // `luaL_requiref(L, "bit32", luaopen_bit, 1)`. The global lands
@@ -492,6 +494,7 @@ LuaScript::~LuaScript() {
     // m_systemManager declaration order, reverse-destructed), so this
     // map is the last surviving owner of those refs.
     m_luaSystemTicks.clear();
+    m_cppColumnViews = {};
     // The factories IRComponent.register installed capture this script.
     for (const std::string &name : m_prefabFactoryNames) {
         IRPrefab::Prefab::unregisterComponentFactory(name);
@@ -1135,6 +1138,30 @@ std::vector<IREntity::ComponentId> resolveComponentList(
     return ids;
 }
 
+// Closes the C++ column views of one tick call however that call ends.
+class CppColumnViewScope {
+  public:
+    CppColumnViewScope(const LuaCppColumnViews &views, std::size_t capacity)
+        : m_views{views} {
+        m_open.reserve(capacity);
+    }
+    ~CppColumnViewScope() {
+        for (const sol::table &view : m_open) {
+            m_views.close(view);
+        }
+    }
+    CppColumnViewScope(const CppColumnViewScope &) = delete;
+    CppColumnViewScope &operator=(const CppColumnViewScope &) = delete;
+
+    const sol::table &open(const LuaCppColumnView &column, IREntity::ComponentId componentId) {
+        return m_open.emplace_back(m_views.open(column, componentId));
+    }
+
+  private:
+    const LuaCppColumnViews &m_views;
+    std::vector<sol::table> m_open;
+};
+
 } // namespace
 
 void LuaScript::bindLuaDrivenSystems() {
@@ -1145,6 +1172,7 @@ void LuaScript::bindLuaDrivenSystems() {
     // Column-view usertypes shared by every Lua-driven system tick.
     // Registered once; `registerSystem` plugs concrete column pointers
     // into fresh views per archetype invocation.
+    m_cppColumnViews = LuaCppColumnViews{m_lua};
     m_lua.new_usertype<LuaCppColumnView>(
         "_IRLuaCppColumnView",
         sol::no_constructor,
@@ -1156,6 +1184,10 @@ void LuaScript::bindLuaDrivenSystems() {
         &LuaCppColumnView::getElem,
         "setElem",
         &LuaCppColumnView::setElem,
+        "getField",
+        m_cppColumnViews.getField_,
+        "setField",
+        m_cppColumnViews.setField_,
         "length",
         &LuaCppColumnView::length
     );
@@ -1279,17 +1311,17 @@ void LuaScript::bindLuaDrivenSystems() {
         IREntity::Archetype excludeArchetype{excludeIds.begin(), excludeIds.end()};
 
         // Body wrapper: one sol::function invocation per matched
-        // archetype per tick. Column views are stack-allocated value
-        // types pushed into a fresh per-tick `archetype` table; the
-        // body inside Lua iterates rows itself, so per-entity work
-        // never crosses the C++/Lua boundary except through column
-        // userdata methods (sol2 method calls, not sol::function
-        // invocations).
+        // archetype per tick, given a fresh `archetype` table of column
+        // views. The body inside Lua iterates rows itself, so per-entity
+        // work crosses the C++/Lua boundary only through view methods,
+        // and not at all for a field a C++ column view reads or writes
+        // in place.
         auto body = [this, tickRef, includeIds, includeNames, includeReadOnly, systemName](
                         IREntity::ArchetypeNode *node
                     ) {
             sol::state_view lua{m_lua.lua_state()};
             sol::table archView = lua.create_table();
+            CppColumnViewScope cppColumns{m_cppColumnViews, includeIds.size()};
             archView["length"] = node->length_;
             // entity-id access without copying node->entities_ (which
             // would be O(N) per archetype tick at large entity counts).
@@ -1313,8 +1345,10 @@ void LuaScript::bindLuaDrivenSystems() {
                     systemName.c_str(),
                     cid
                 );
-                archView[includeNames[i]] =
-                    LuaCppColumnView{impl, accessor, node->length_, includeReadOnly[i]};
+                archView[includeNames[i]] = cppColumns.open(
+                    LuaCppColumnView{impl, accessor, &node->length_, includeReadOnly[i]},
+                    cid
+                );
             }
 
             const detail::SpatialQueryEvalRowsScope spatialQueryRowsScope;

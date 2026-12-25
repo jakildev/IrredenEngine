@@ -112,7 +112,7 @@ A per-entity convenience wrapper may land later — but it loops in Lua,
 not C++, so authors see and own the cost.
 
 Lua can mix Lua-defined component types and C++-bound component types in the
-iterated list. EVAL exposes C++ types through their usertype view; CODEGEN
+iterated list. EVAL exposes every bound field of a C++ type; CODEGEN
 permits only the `kEngineComponentRegistry` entries, currently the transform
 translations and `C_Velocity3D.velocity`. Lua-typed components come through as
 a typed-column view.
@@ -244,8 +244,8 @@ local kind = DeviceType.SYNTH                       -- 1; usable as an int32 def
 -- through `arch.<RegisteredName>`. The original column-list proposal
 -- (`function(hp, tag) ... for i = 1, #hp`) was superseded by this archview
 -- form before PR 3 shipped — see `engine/script/CLAUDE.md` §"Lua-defined
--- systems" for the full column-view surface (`:at`/`:setAt` for C++ columns,
--- `:getField`/`:setField`/`:getRow`/`:setRow` for Lua-defined columns).
+-- systems" for the full column-view surface (`:getField`/`:setField` for both,
+-- `:at`/`:setAt` for C++ columns, `:getRow`/`:setRow` for Lua-defined columns).
 local regenSystemId = IRSystem.registerSystem({
     name       = "Regen",
     components = { C_Hp, C_Tag },                   -- component handles; bare strings accepted but use handles for C++ types
@@ -409,8 +409,13 @@ shows the Lua-side per-archetype dispatch cost."*
 
 With native SoA storage (Q1) and archetype-batched dispatch (Q2), the
 remaining Lua overhead is one `sol::function` call per archetype per
-tick plus per-entity-loop dispatch on the inner Lua loop (we run
-plain Lua 5.4, not LuaJIT — see [Notes for implementers](#notes-for-implementers)).
+tick plus the inner Lua loop, which LuaJIT 2.1 compiles.
+
+EVAL is the iteration mode and CODEGEN is the shipping mode. EVAL has its own
+target, a frame budget: one 25-field Lua system over 4,096 rows costs 2 ms or
+less per update tick in a Release build on an Apple M4 Max, so three such
+systems fit one 60 Hz update. The reading that meets it is under
+[Stage 2](#stage-2--luajit-21--sol2-t-105-dev-mode-floor).
 
 | Pattern                                          | Target                              |
 |--------------------------------------------------|-------------------------------------|
@@ -498,8 +503,24 @@ EPYC 9V45 (captured at `perf-baseline` `5b78726f2`, first-party code at `-O3`) s
 the dev-iteration path is much slower: `LuaWaveTick` averages 8.211 ms versus
 0.030 ms CODEGEN at 16³, and 518.922 ms versus 0.882 ms at 64³. EVAL runs on
 the main thread while CODEGEN uses worker threads, so these ratios include that
-choice; the 64³ EVAL cell has 14 frames and the others have 60. This epic
-measures EVAL; it does not optimize it.
+choice; the 64³ EVAL cell has 14 frames and the others have 60.
+
+Those readings are of a body that reads rows with `:at` and rebuilds them with
+`:setAt`, on a Lua state whose compiler was off. The target for EVAL is 2 ms per update
+at 4,096 rows. A body that reads and writes single fields with `:getField` /
+`:setField` meets it: on an Apple M4 Max in Release, `LuaWaveTick` averages
+0.92 ms at 16³ (median of five processes, 60 rendered frames each), against
+6.36 ms for the `:at` / `:setAt` body before the field path existed.
+
+What the field path costs and where it does not help:
+
+- The first tick of a process compiles the loop, which takes about 21 ms
+  once; the average above includes it.
+- A row loop LuaJIT cannot compile, such as one that builds a closure per row,
+  gains nothing. With the compiler off (`jit.off()`), `:getField` is slower
+  than `:at`.
+- A field that is not a `float`, an `int32` or a `bool` bound as a member
+  pointer goes through its usertype property at the old cost.
 
 EVAL mode exists as the dev-iteration runtime: hot-reloadable
 (T-103's `IRSystem.replaceSystemBody` is alive only here),
@@ -582,10 +603,9 @@ runtime, EVAL as the dev-iteration opt-out.**
   emits C++ from Lua schemas + bodies; per-row work is native.
   Hot-reload (T-103) is unavailable; rebuild to change a system
   body.
-- `IR_LUA_ECS_DEFAULT_MODE=EVAL` — runtime sol2 dispatch on LuaJIT 2.1;
-  T-103 hot-reload is alive. Its published EPYC 9V45 `LuaWaveTick` readings
-  are 274× CODEGEN at 16³ and 588× at 64³, including CODEGEN's worker-thread
-  advantage.
+- `IR_LUA_ECS_DEFAULT_MODE=EVAL` — the tick body runs on LuaJIT 2.1;
+  T-103 hot-reload is alive. Its cost target and readings are under
+  [Performance budget](#performance-budget) and Stage 2.
 
 Per-system override via `IRSystem.registerSystem({ mode = "eval"
 | "codegen", ... })` lets a creation pin individual systems to

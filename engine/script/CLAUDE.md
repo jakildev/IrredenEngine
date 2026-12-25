@@ -5,7 +5,7 @@ and [`lua-driven-ecs.md`](../../docs/design/lua-driven-ecs.md).
 
 ## Lua runtime: LuaJIT 2.1
 
-Lua 5.1 plus `bit` and `ffi`. No `goto`, `<const>`/`<close>`, `bit32` (use
+Lua 5.1 plus `bit` and `jit` (`ffi` is closed to scripts). No `goto`, `<const>`/`<close>`, `bit32` (use
 `bit`), `math.type`, or integer subtype: a whole-number float default
 (`x = 0.0`) infers as `int32`, so write `x = { type = "float", default = 0 }`.
 Keep `SOL_EXCEPTIONS_ALWAYS_UNSAFE` defined on `IrredenEngineScripting`, or a
@@ -62,14 +62,14 @@ call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 
 | Declared as | Tick column view | `*LuaField`, `getLuaComponent` | Attach from Lua | `bindingId` |
 |---|---|---|---|---|
-| Codegen'd (`register` in an `irreden_lua_codegen` source) | `LuaCppColumnView`: `:at(i)`, `:setAt(i, C.new(...))` | raise | ✓ | ✗ |
+| Codegen'd (`register` in an `irreden_lua_codegen` source) | `LuaCppColumnView`: `:getField`/`:setField(i, "f")`, `:at(i)`, `:setAt(i, C.new(...))` | raise | ✓ | ✗ |
 | Lua-typed (`register` at runtime) | `LuaTypedColumnView`: `:getField`/`:setField(i, "f")`, `:getElem`/`:setElem(i, "f", k)`, `:getRow`/`:setRow` | ✓ | ✓ | scalars |
 | Hand-written `*_lua.hpp` | `LuaCppColumnView` | raise | via `registerComponentAttachFactory` | ✗ |
 
-`removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three.
-`:getField`/`:setField`/`:*Elem` on a codegen'd component need
-`mode = "codegen"`; the whitelist is `C_LocalTransform.translation`, read-only
-`C_WorldTransform.translation`, and `C_Velocity3D.velocity`.
+`removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three. On a C++ column in EVAL,
+`:getField`/`:setField` on a `float`, `int32` or `bool` member pointer is an inline load or store that relies on
+LuaJIT's compiler; other fields take the property and read as copies. A bad row, field or value raises.
+`:*Elem` there needs `mode = "codegen"`.
 
 ## Lua-defined enums (`IREnum.register`)
 
