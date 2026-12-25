@@ -119,3 +119,4 @@ void main() {
     }
 }
 // Trigger probe.
+// Probe: a native stack member, second head.
