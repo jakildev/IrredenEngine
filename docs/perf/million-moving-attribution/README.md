@@ -34,6 +34,7 @@ further instrument is needed. The bounds row is `vs1_chunk_gate` plus
 - [cases.json](cases.json) records the two rounds and every case's arguments.
   [summary.md](summary.md) and [gpu-summary.md](gpu-summary.md) are the tool's
   own output. [raw/](raw/) holds each run's report, log and manifest.
+  Personal checkout paths in the logs and manifests read `<worktree>`.
 - No round is a host event: every frozen round is within 2% of its arm's
   median, against a limit of 15%.
 - The 45° arms and the three `release-profiling-off-blocking-*` arms are kept in
