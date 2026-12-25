@@ -83,6 +83,7 @@ add_executable(IrredenEngineTest
   ecs/store_tie_signal_test.cpp
   ecs/voxel_set_children_render_placement_test.cpp
   ecs/parallel_spawn_test.cpp
+  ecs/deferred_order_test.cpp
   ecs/skeleton_components_test.cpp
   ecs/skeleton_skinning_test.cpp
   ecs/skinning_pipeline_consistency_test.cpp
