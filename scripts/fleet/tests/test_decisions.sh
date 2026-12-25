@@ -559,7 +559,48 @@ status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
     GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
 out=$(cat "$TMP/out.txt")
 assert_eq "$status" "0" "fresh capture-status run exits 0"
-assert_contains "$out" "live-dispatches" "fresh lane reason replaces waiting-hours"
+fresh_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_contains "$fresh_line" "live-dispatches" "fresh lane reason replaces waiting-hours"
+
+python3 - "$TMP/fleet-home/state/perf-capture-status.json" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+path = Path(sys.argv[1])
+status = json.loads(path.read_text())
+status["written_at"] = (
+    datetime.now(timezone.utc) - timedelta(seconds=601)
+).isoformat().replace("+00:00", "Z")
+path.write_text(json.dumps(status))
+PYEOF
+status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-captures.json" \
+    GH_STUB_API="$TMP/api-captures" run_decisions --repo=engine)
+out=$(cat "$TMP/out.txt")
+stale_line=$(grep "capture: overdue" "$TMP/out.txt")
+assert_eq "$status" "0" "stale capture-status run exits 0"
+assert_contains "$stale_line" "waiting-hours" "stale lane reason falls back to waiting-hours"
+assert_absent "$stale_line" "live-dispatches" "stale lane reason is not reused"
+
+python3 - "$TMP/fleet-home" <<'PYEOF'
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+fleet_home = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+status = {
+    "written_at": now.isoformat().replace("+00:00", "Z"),
+    "waiting_count": 2,
+    "oldest_label_at": (now - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+    "reason": "live-dispatches",
+    "reason_value": "3",
+    "whole_window_count": 0,
+}
+(fleet_home / "state" / "perf-capture-status.json").write_text(json.dumps(status))
+PYEOF
 
 mkdir -p "$TMP/fleet-home/captures/owed/issue-6102/fixture"
 printf '%s\n' '{"status":"failed"}' > \

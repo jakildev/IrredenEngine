@@ -29,6 +29,12 @@ fleet_health = importlib.util.module_from_spec(spec)
 fleet_health.__file__ = str(SUBJECT)
 exec(compile(SUBJECT.read_text(), str(SUBJECT), "exec"), fleet_health.__dict__)  # noqa: S102
 fleet_github = fleet_health.fleet_github
+sys.path.insert(0, str(SUBJECT.parent))
+try:
+    from fleet_perf_capture import write_capture_status  # noqa: E402
+except ImportError:
+    def write_capture_status(state_dir, value):
+        (state_dir / "perf-capture-status.json").write_text(json.dumps(value))
 
 
 def _line(ts, source, msg):
@@ -246,25 +252,36 @@ class Env(unittest.TestCase):
         self.assertEqual(report["public_text_terms"]["path"], str(override))
 
     def test_performance_capture_status_renders_and_warns_for_a_whole_window(self):
-        status_path = self.root / "state" / "perf-capture-status.json"
-        status_path.write_text(json.dumps({
+        status = {
             "written_at": "2026-09-09T05:00:00Z",
             "waiting_count": 2,
             "oldest_label_at": "2026-09-09T03:00:00Z",
             "reason": "live-dispatches",
             "reason_value": "3",
-            "last_idle_at": None,
+            "last_idle_at": "2026-09-09T04:00:00Z",
             "whole_window_count": 1,
-        }))
-        _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        }
+        write_capture_status(self.root / "state", status)
+        rc, report = self.run_report_at("2026-09-09T06:00:00Z")
         capture = report["perf_capture"]
+        self.assertEqual(rc, 1)
         self.assertEqual(capture["waiting_count"], 2)
         self.assertEqual(capture["oldest_wait"], "3h")
         self.assertEqual(capture["age"], "60m")
-        self.assertEqual(capture["last_idle"], "none")
-        self.assertIn("capture     owed=2 oldest=3h", fleet_health.render_text(report))
+        self.assertEqual(capture["last_idle"], "2026-09-09T04:00:00Z")
+        text = fleet_health.render_text(report)
+        self.assertIn("capture     owed=2 oldest=3h", text)
+        self.assertIn("reason=live-dispatches reason-value=3", text)
         self.assertTrue(any("waited through a whole window" in item
                             for item in report["warnings"]))
+
+        status["whole_window_count"] = 0
+        write_capture_status(self.root / "state", status)
+        _rc, later = self.run_report_at("2026-09-09T07:00:00Z")
+        self.assertEqual(later["perf_capture"]["oldest_wait"], "4h")
+        self.assertEqual(later["perf_capture"]["age"], "2h")
+        self.assertFalse(any("performance capture lane" in item
+                             for item in later["warnings"]))
 
     def test_performance_capture_zero_status_clears_warning(self):
         status_path = self.root / "state" / "perf-capture-status.json"
@@ -279,6 +296,7 @@ class Env(unittest.TestCase):
         }))
         _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
         self.assertEqual(report["perf_capture"]["oldest_wait"], "none")
+        self.assertIn("reason=none reason-value=none", fleet_health.render_text(report))
         self.assertFalse(any("performance capture lane" in item
                              for item in report["warnings"]))
 

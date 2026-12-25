@@ -893,9 +893,11 @@ def render_text(report):
     o.append(f"  profile     {d.get('profile', 'full')}")
     capture = report.get("perf_capture")
     if capture:
+        reason = capture["reason"] or "none"
+        reason_value = capture["reason_value"] or "none"
         o.append(
             f"  capture     owed={capture['waiting_count']} oldest={capture['oldest_wait']} "
-            f"reason={capture['reason']} last-idle={capture['last_idle']} "
+            f"reason={reason} reason-value={reason_value} last-idle={capture['last_idle']} "
             f"record-age={capture['age']}"
         )
     terms = report["public_text_terms"]
