@@ -272,13 +272,13 @@ _env_model_feedback_review="${FLEET_MODEL_FEEDBACK_REVIEW:-}"
 _env_model_fable_fallback="${FLEET_MODEL_FABLE_FALLBACK-__unset__}"
 _env_fable_cap="${FLEET_CONCURRENCY_MODEL_FABLE:-}"
 _env_cap_mode="${FLEET_CAP_MODE:-}"
+_env_plan_wait_bound="${FLEET_PLAN_WAIT_BOUND_SECONDS:-}"
 # Host-profile knobs (fleet-up.conf.sample "Host profile"): the served-role
 # allowlist and the worker lane's pinned-only mode. Same capture-before-source
 # precedence as the caps above.
 _env_dispatch_roles="${FLEET_DISPATCH_ROLES-__unset__}"
 _env_pinned_only="${FLEET_WORKER_HOST_PINNED_ONLY:-}"
 _env_catchup_on_boot="${FLEET_CATCHUP_ON_BOOT-__unset__}"
-_env_plan_wait_bound="${FLEET_PLAN_WAIT_BOUND_SECONDS:-}"
 # Preserve explicit environment overrides while exporting config to the adapters.
 declare -A _runtime_env=()
 _runtime_keys=(FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
@@ -331,20 +331,10 @@ if [[ "$FLEET_WORKER_HOST_PINNED_ONLY" != "1" ]]; then
     FLEET_WORKER_HOST_PINNED_ONLY=0
 fi
 export FLEET_WORKER_HOST_PINNED_ONLY
-# How long a plannable issue may wait before the worker lane plans it ahead of
-# claimable work (promote_overdue_plan); 0 turns that off. Exported for
-# fleet_task_class.py --overdue-plans, which holds the same default.
-FLEET_PLAN_WAIT_BOUND_SECONDS="${_env_plan_wait_bound:-${FLEET_PLAN_WAIT_BOUND_SECONDS:-7200}}"
-if [[ ! "$FLEET_PLAN_WAIT_BOUND_SECONDS" =~ ^[0-9]+$ ]]; then
-    printf '[%s dispatcher] FLEET_PLAN_WAIT_BOUND_SECONDS=%q is not a non-negative integer; falling back to 7200\n' \
-        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$FLEET_PLAN_WAIT_BOUND_SECONDS" >&2
-    FLEET_PLAN_WAIT_BOUND_SECONDS=7200
-fi
-export FLEET_PLAN_WAIT_BOUND_SECONDS
 unset _env_model_fable _env_model_opus _env_model_sonnet \
       _env_model_merger _env_model_opus_reviewer _env_model_epic_steward _env_model_design_answerer _env_model_feedback_review \
       _env_model_fable_fallback _env_fable_cap _env_dispatch_roles _env_pinned_only \
-      _env_catchup_on_boot _env_plan_wait_bound
+      _env_catchup_on_boot
 # Unified worker cap (P2). FLEET_CONCURRENCY_WORKER wins (env > conf); when
 # it's unset, sum the deprecated per-lane caps if an operator set either
 # (so a pre-P2 conf with OPUS_WORKER=2 + SONNET_AUTHOR=2 keeps a cap of 4);
@@ -389,6 +379,17 @@ if [[ "$CAP_MODE" != "elastic" && "$CAP_MODE" != "strict" ]]; then
     CAP_MODE=elastic
 fi
 unset _env_cap_mode
+# How long a plannable issue may wait before the worker lane plans it ahead of
+# claimable work (promote_overdue_plan); 0 turns that off. Exported for
+# fleet_task_class.py --overdue-plans, which holds the same default.
+FLEET_PLAN_WAIT_BOUND_SECONDS="${_env_plan_wait_bound:-${FLEET_PLAN_WAIT_BOUND_SECONDS:-7200}}"
+if [[ ! "$FLEET_PLAN_WAIT_BOUND_SECONDS" =~ ^[0-9]+$ ]]; then
+    printf '[%s dispatcher] FLEET_PLAN_WAIT_BOUND_SECONDS=%q is not a non-negative integer; falling back to 7200\n' \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$FLEET_PLAN_WAIT_BOUND_SECONDS" >&2
+    FLEET_PLAN_WAIT_BOUND_SECONDS=7200
+fi
+export FLEET_PLAN_WAIT_BOUND_SECONDS
+unset _env_plan_wait_bound
 # Roles whose cap is a ceiling in BOTH modes. Elastic borrowing exists for
 # the fan-out lanes (worker, reviewers), where every launch takes a
 # different item. A single-claim lane gains nothing from it: the epic
