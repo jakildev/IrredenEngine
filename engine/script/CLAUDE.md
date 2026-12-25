@@ -95,7 +95,7 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 - Lua-defined rows, by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
   `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic (no `^`; int32 `%` literal), comparisons, `if`, single-target `local`.
 - Numbers are int32 or float: an integer literal must fit int32, int32 `+` wraps, mixed
-  `min`/`max`/`clamp` arguments become float. `and`/`or`/`not` operands, conditions and bool locals take only bool.
+  `min`/`max`/`clamp` arguments become float. Bools and numbers never mix, `==` included; conditions and `and`/`or`/`not` operands must be bool.
 - `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
 - `arch.entityAt(i)` only feeds `IREntity.deferredSetComponent(e, C, { f = expr }?)` and
   `deferredRemoveComponent(e, C)`; this run declares `C`.

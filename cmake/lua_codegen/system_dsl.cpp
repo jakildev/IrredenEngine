@@ -1401,7 +1401,14 @@ struct Emitter {
     // of the call's value, which only the expression position uses.
     ExprType emitIntrinsicCall(const Expr &e, const Intrinsic &intr) {
         std::vector<Operand> args;
-        for (const ExprPtr &arg : e.args_) args.push_back(emitOperand(*arg));
+        for (const ExprPtr &arg : e.args_) {
+            args.push_back(emitOperand(*arg));
+            requireNotBool(
+                args.back().type_,
+                "each argument of `" + e.intrinsicNamespace_ + "." + e.intrinsicName_ + "`",
+                arg->line_
+            );
+        }
         const bool argsAreInt32 = std::all_of(args.begin(), args.end(), [](const Operand &arg) {
             return arg.type_ == ExprType::INT32;
         });
@@ -1489,6 +1496,16 @@ struct Emitter {
         return want == value || (isNumber(want) && isNumber(value));
     }
 
+    void requireAssignable(
+        const ComponentSchema &schema, const ComponentField &field, ExprType value,
+        const std::string &what, int line
+    ) const {
+        if (canAssign(field.type_, value)) return;
+        fail(file_, line,
+             what + " `" + schema.name_ + "." + field.name_ +
+                 "` does not match the field's type (" + cppTypeForFieldType(field.type_) + ")");
+    }
+
     void emitDeferredComponentStmt(const Stmt &s) {
         const bool isSet = s.kind_ == StmtKind::DEFERRED_SET;
         const std::string verb =
@@ -1529,12 +1546,7 @@ struct Emitter {
             writeIndent();
             out_ << "_ir_value." << cppMember(*field) << " = static_cast<"
                  << cppTypeForFieldType(field->type_) << ">(";
-            if (!canAssign(field->type_, emitExpr(*o.value_))) {
-                fail(file_, o.line_,
-                     "override `" + schema.name_ + "." + o.field_ +
-                         "` does not match the field's type (" +
-                         cppTypeForFieldType(field->type_) + ")");
-            }
+            requireAssignable(schema, *field, emitExpr(*o.value_), "override", o.line_);
             out_ << ");\n";
         }
         writeIndent();
@@ -1697,9 +1709,9 @@ struct Emitter {
     // Lua's `/` never truncates, so two int32 operands divide as floats.
     ExprType emitDivision(const Expr &e) {
         const Operand lhs = emitOperand(*e.lhs_);
-        requireNotVector(lhs.type_, e.line_);
+        requireArithmeticOperand(lhs.type_, "/", e.line_);
         const Operand rhs = emitOperand(*e.rhs_);
-        requireNotVector(rhs.type_, e.line_);
+        requireArithmeticOperand(rhs.type_, "/", e.line_);
         if (lhs.type_ == ExprType::INT32 && rhs.type_ == ExprType::INT32) {
             out_ << "(static_cast<float>(" << lhs.text_ << ") / static_cast<float>(" << rhs.text_
                  << "))";
@@ -1733,9 +1745,9 @@ struct Emitter {
     // An int32 sum wraps, which C++ signed addition leaves undefined.
     ExprType emitAddition(const Expr &e) {
         const Operand lhs = emitOperand(*e.lhs_);
-        requireNotVector(lhs.type_, e.line_);
+        requireArithmeticOperand(lhs.type_, "+", e.line_);
         const Operand rhs = emitOperand(*e.rhs_);
-        requireNotVector(rhs.type_, e.line_);
+        requireArithmeticOperand(rhs.type_, "+", e.line_);
         if (lhs.type_ == ExprType::INT32 && rhs.type_ == ExprType::INT32) {
             requiredIncludes_.insert("irreden/script/lua_codegen_math.hpp");
             out_ << "IRScript::detail::wrappingAdd(" << lhs.text_ << ", " << rhs.text_ << ")";
@@ -1771,6 +1783,19 @@ struct Emitter {
                  "vector values have no whole-vector operators in CODEGEN; operate on "
                  "components via `.x` / `.y` / `.z` / `.w`");
         }
+    }
+
+    // C++ converts a boolean to 0 or 1. Lua raises an error instead.
+    void requireNotBool(ExprType type, const std::string &what, int line) const {
+        if (type != ExprType::BOOL) return;
+        fail(file_, line,
+             what + " must not be a boolean in CODEGEN bodies (Lua does not convert a boolean to a "
+                    "number; pick the number with an `if`)");
+    }
+
+    void requireArithmeticOperand(ExprType type, const std::string &op, int line) const {
+        requireNotVector(type, line);
+        requireNotBool(type, "each operand of `" + op + "`", line);
     }
 
     // Emit an expression. Returns its inferred type for caller chaining.
@@ -1851,6 +1876,7 @@ struct Emitter {
                     }
                     out_ << "(-(";
                     auto t = emitExpr(*e.lhs_);
+                    requireNotBool(t, "the operand of unary `-`", e.line_);
                     out_ << "))";
                     return t;
                 }
@@ -1891,6 +1917,17 @@ struct Emitter {
                         std::string{"each operand of `"} + (e.binOp_ == BinOp::AND ? "and" : "or") + "`";
                     requireBool(lt, what, e.line_);
                     requireBool(rt, what, e.line_);
+                } else if (e.binOp_ == BinOp::EQ || e.binOp_ == BinOp::NEQ) {
+                    if ((lt == ExprType::BOOL && isNumber(rt)) ||
+                        (isNumber(lt) && rt == ExprType::BOOL)) {
+                        fail(file_, e.line_,
+                             "a boolean cannot be compared with a number in CODEGEN bodies (Lua "
+                             "never finds the two equal; C++ would convert the boolean)");
+                    }
+                } else {
+                    const std::string what = std::string{"each operand of `"} + op + "`";
+                    requireNotBool(lt, what, e.line_);
+                    requireNotBool(rt, what, e.line_);
                 }
                 // Result-type inference (kept simple for v1):
                 switch (e.binOp_) {
@@ -2069,7 +2106,11 @@ struct Emitter {
                     for (size_t i = 0; i < arity; ++i) {
                         if (i) out_ << ", ";
                         out_ << "static_cast<" << (isInt ? "std::int32_t" : "float") << ">(";
-                        emitExpr(*e.args_[i]);
+                        requireNotBool(
+                            emitExpr(*e.args_[i]),
+                            "each argument of `" + e.componentName_ + ".new`",
+                            e.args_[i]->line_
+                        );
                         out_ << ")";
                     }
                     out_ << "}";
@@ -2103,7 +2144,13 @@ struct Emitter {
                 for (size_t i = 0; i < e.args_.size(); ++i) {
                     if (i) out_ << ", ";
                     out_ << "static_cast<" << cppTypeForFieldType(scalarFields[i]->type_) << ">(";
-                    emitExpr(*e.args_[i]);
+                    requireAssignable(
+                        *schema,
+                        *scalarFields[i],
+                        emitExpr(*e.args_[i]),
+                        "the `" + e.componentName_ + ".new` argument for",
+                        e.args_[i]->line_
+                    );
                     out_ << ")";
                 }
                 out_ << ")";
@@ -2311,18 +2358,21 @@ struct Emitter {
                                          ":setField(...)` index must be the canonical loop "
                                          "variable `" + loopVarName_ + "`");
                             }
-                            out_ << "_ir_row_" << s.assignTarget_.componentName_ << "."
-                                 << cppMember(*field) << " = static_cast<"
-                                 << cppTypeForFieldType(field->type_) << ">(";
-                            emitExpr(*s.assignRhs_);
-                            out_ << ");\n";
-                            return;
+                            out_ << "_ir_row_" << s.assignTarget_.componentName_;
+                        } else {
+                            out_ << "_ir_col_" << s.assignTarget_.componentName_ << "[";
+                            emitExpr(*s.assignTarget_.indexExpr_);
+                            out_ << "]";
                         }
-                        out_ << "_ir_col_" << s.assignTarget_.componentName_ << "[";
-                        emitExpr(*s.assignTarget_.indexExpr_);
-                        out_ << "]." << cppMember(*field) << " = static_cast<"
+                        out_ << "." << cppMember(*field) << " = static_cast<"
                              << cppTypeForFieldType(field->type_) << ">(";
-                        emitExpr(*s.assignRhs_);
+                        requireAssignable(
+                            *schema,
+                            *field,
+                            emitExpr(*s.assignRhs_),
+                            "the value of `:setField` on",
+                            s.line_
+                        );
                         out_ << ");\n";
                         return;
                     }
