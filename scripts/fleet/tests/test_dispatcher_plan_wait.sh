@@ -42,6 +42,7 @@ mkdir -p "$HOME" "$FLEET_ENGINE_ROOT" "$FLEET_ALERTS_DIR" "$FLEET_SESSIONS_DIR" 
 export FLEET_MODEL_FABLE=fable FLEET_MODEL_OPUS=opus FLEET_MODEL_SONNET=sonnet
 export FLEET_CONCURRENCY_MODEL_FABLE=1 FLEET_CONCURRENCY_WORKER=5
 export FLEET_DISPATCH_MIN_GAP_SECONDS=0 FLEET_DISPATCHER_CLAIM_SETTLE_SECONDS=0
+export FLEET_DISPATCHER_BOOT_FANOUT_WINDOW_SECONDS=0
 export FLEET_SESSION="fleet-test-$$"
 export FLEET_TEST_HOST=linux
 
@@ -200,6 +201,18 @@ slice "$(tasks opus 10)" "$(plan 90 opus "$PAST_BOUND")"
 out=$(tick STUB_PANES=1)
 [[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "it stands when the plan is of the same class" \
     || bad "the worker trigger was consumed with a same-class task unlaunched"
+# Two sonnet workers still settling cover that class, so opus is elected with no
+# other class queued: only the opus task's own coverage can keep the trigger.
+slice "$(tasks sonnet 30),$(tasks opus 10)" "$(plan 90 sonnet "$PAST_BOUND")"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+for n in 30 31; do
+    printf '{"role":"worker","pane":"%%%s","class":"sonnet","dispatched_at":"x","dispatched_epoch":%s,"claim_marker":1,"target":"task:engine:%s"}\n' \
+        "$n" "$(date +%s)" "$n" > "$FLEET_STATE_DIR/dispatch/pane-$n.json"
+done
+out=$(run_ticks 1 STUB_PANES=1 FLEET_DISPATCHER_CLAIM_SETTLE_SECONDS=600)
+assert_eq "$(launches "$out")" "$PLAN_90" "a plan of a covered class still takes the pane"
+[[ -f "$FLEET_STATE_DIR/triggers/worker" ]] && ok "and does not count as covering the opus task" \
+    || bad "the promoted plan was counted as the opus task's launch"
 
 echo "T8: refusal memos outlive a promoted walk"
 slice "$(tasks opus 10 11)" "$(plan 70 opus "$PAST_BOUND"),$(plan 80 opus "$LONG_PAST")"
