@@ -1,0 +1,30 @@
+# Suites in this tier need only the checked-out tree, tolerate a dirty tree,
+# finish within the tier timeout, and have caught a pull-request regression or
+# validate the checked-out tree directly.
+test_action_major_ratchet.sh
+test_fleet_labels_check.sh
+test_fleet_tests_workflow_paths.sh
+test_install_completeness.sh
+test_settings_allowlist_completeness.sh
+test_suite_tally_forms.sh
+test_workflow_paths_sync.sh
+test_amend_claim_label_sets.py
+test_fleet_checks_aggregate.py
+test_fleet_checks_red.py
+test_fleet_codex.py
+test_fleet_test_subjects.py
+test_fleet_validate_roles.py
+test_hermetic_gh_stub_adoption.py
+test_lint_crlf_producers.py
+test_lint_gh_launches.py
+test_lint_python_registry.py
+test_lint_rules_commands.py
+test_lint_rules_registry.py
+test_lint_state_mtime.py
+test_lint_tick_singletons.py
+test_no_bare_bash_argv.py
+test_public_text_send_points.py
+test_ratchet_baseline_policy.py
+test_suite_annotation_producers.py
+test_validation_index.py
+test_workflow_concurrency.py

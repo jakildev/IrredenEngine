@@ -111,9 +111,9 @@ assert_eq "$(ir_build_preset release MINGW64_NT)" "windows-release" "Windows rel
 
 # --- T4: mixed-spelling regression -------------------------------------------
 # On native Windows, `git rev-parse --show-toplevel` (the real source of
-# ir_worktree_root's input) yields Windows-drive form (C:/Users/x), while
+# ir_worktree_root's input) yields Windows-drive form (C:/Users/<account>), while
 # `mktemp -d` above and ir_enclosing_engine_root's `cd ... && pwd` walk both
-# yield the POSIX-drive form (/c/Users/x), so the two never compare equal.
+# yield the POSIX-drive form (/c/Users/<account>), so the two never compare equal.
 # Reproduce it by asking git for ITS OWN spelling of the same real $ENG
 # directory: on MSYS2/Git-Bash that comes back Windows-drive form (a
 # genuinely different string from $ENG), on Linux/macOS it normally comes

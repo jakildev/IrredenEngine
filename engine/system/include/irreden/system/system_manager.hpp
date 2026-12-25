@@ -291,7 +291,8 @@ class SystemManager {
         Concurrency concurrency = Concurrency::SERIAL,
         std::uint32_t cadence = 1,
         std::uint32_t offset = 0,
-        Archetype readOnly = {}
+        Archetype readOnly = {},
+        std::function<void()> beginTick = {}
     );
 
     /// A system with no component pack: `beginTick` and `endTick` run once

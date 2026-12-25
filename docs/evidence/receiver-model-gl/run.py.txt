@@ -17,7 +17,7 @@ from pathlib import Path
 
 ARMS = {"head": "C:/msys64/tmp/p5138/head", "parent": "C:/msys64/tmp/p5138/parent"}
 HEAD_WT = ARMS["head"]
-ORACLE_WT = "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-7"
+ORACLE_WT = "<worktree>"
 PILSHIM = "C:/msys64/tmp/p4813/pylib"
 OUT = Path("C:/msys64/tmp/p5138/out")
 BASH = r"C:\Program Files\Git\bin\bash.exe"

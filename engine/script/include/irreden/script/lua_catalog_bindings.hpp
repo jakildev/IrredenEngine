@@ -33,6 +33,23 @@ inline const char *creationKindName(IRAsset::CreationKind kind) {
     throw std::invalid_argument("unknown creation kind");
 }
 
+// An unspecified tier is the empty string.
+inline const char *creationTierName(IRAsset::CreationTier tier) {
+    switch (tier) {
+    case IRAsset::CreationTier::UNSPECIFIED:
+        return "";
+    case IRAsset::CreationTier::SHOWCASE:
+        return "showcase";
+    case IRAsset::CreationTier::EXAMPLE:
+        return "example";
+    case IRAsset::CreationTier::FIXTURE:
+        return "fixture";
+    case IRAsset::CreationTier::TOOL:
+        return "tool";
+    }
+    throw std::invalid_argument("unknown creation tier");
+}
+
 inline const char *assetKindName(IRCatalog::AssetKind kind) {
     switch (kind) {
     case IRCatalog::AssetKind::VOXEL_SET:
@@ -89,8 +106,20 @@ inline sol::table stringsToLua(sol::state_view lua, const std::vector<std::strin
     return result;
 }
 
+inline sol::table
+sourcesToLua(sol::state_view lua, const std::vector<IRAsset::CreationSource> &sources) {
+    sol::table result = lua.create_table(static_cast<int>(sources.size()), 0);
+    for (std::size_t index = 0; index < sources.size(); ++index) {
+        sol::table source = lua.create_table(0, 2);
+        source["path"] = sources[index].path_;
+        source["note"] = sources[index].note_;
+        result[static_cast<lua_Integer>(index + 1)] = source;
+    }
+    return result;
+}
+
 inline sol::table manifestToLua(sol::state_view lua, const IRAsset::CreationManifest &manifest) {
-    sol::table result = lua.create_table(0, 10);
+    sol::table result = lua.create_table(0, 12);
     result["version"] = manifest.version_;
     result["name"] = manifest.name_;
     result["description"] = manifest.description_;
@@ -100,14 +129,18 @@ inline sol::table manifestToLua(sol::state_view lua, const IRAsset::CreationMani
     result["thumbnail"] = manifest.thumbnail_;
     result["docs"] = stringsToLua(lua, manifest.docs_);
     result["shared"] = stringsToLua(lua, manifest.shared_);
+    result["tier"] = creationTierName(manifest.tier_);
+    result["source"] = sourcesToLua(lua, manifest.sources_);
 
     sol::table targets = lua.create_table(static_cast<int>(manifest.targets_.size()), 0);
     for (std::size_t targetIndex = 0; targetIndex < manifest.targets_.size(); ++targetIndex) {
         const auto &target = manifest.targets_[targetIndex];
-        sol::table targetTable = lua.create_table(0, 5);
+        sol::table targetTable = lua.create_table(0, 7);
         targetTable["name"] = target.name_;
         targetTable["display"] = target.display_;
         targetTable["description"] = target.description_;
+        targetTable["tier"] = creationTierName(IRAsset::effectiveTier(manifest, target));
+        targetTable["source"] = sourcesToLua(lua, IRAsset::effectiveSources(manifest, target));
         targetTable["package"] = target.package_;
         sol::table presets = lua.create_table(static_cast<int>(target.presets_.size()), 0);
         for (std::size_t presetIndex = 0; presetIndex < target.presets_.size(); ++presetIndex) {

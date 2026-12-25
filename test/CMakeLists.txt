@@ -1,5 +1,4 @@
 include(GoogleTest)
-irreden_use_strict_umbrellas()
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/ir_dependency_pins.cmake")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
@@ -28,6 +27,7 @@ add_executable(IrredenEngineTest
   audio/midi_hand_off_test.cpp
   audio/midi_message_ring_test.cpp
   audio/midi_multiport_test.cpp
+  audio/midi_sequence_out_test.cpp
   audio/music_theory_test.cpp
   catalog/catalog_assets_test.cpp
   catalog/catalog_inventory_test.cpp
@@ -42,6 +42,7 @@ add_executable(IrredenEngineTest
   common/allocation_counter.cpp
   common/array_transforms_test.cpp
   common/command_registry_test.cpp
+  common/creation_identity_test.cpp
   common/ir_args_test.cpp
   common/ir_platform_test.cpp
   common/scoped_temp_dir_test.cpp
@@ -154,7 +155,6 @@ add_executable(IrredenEngineTest
   render/per_axis_cast_subcell_test.cpp
   render/per_axis_store_frame_test.cpp
   render/per_axis_surface_lighting_test.cpp
-  render/render_umbrella_forward_test.cpp
   render/render_umbrella_strict_test.cpp
   render/frame_data_sun_layout_test.cpp
   render/gl_api_loader_test.cpp
@@ -194,7 +194,7 @@ add_executable(IrredenEngineTest
   render/named_resource_probe_test.cpp
   render/help_overlay_layout_test.cpp
   render/rendering_resource_manager_test.cpp
-  render/opengl_shader_include_test.cpp
+  render/shader_include_test.cpp
   render/per_canvas_light_scope_test.cpp
   render/perf_hud_test.cpp
   render/perf_stats_overlay_reset_test.cpp
@@ -280,6 +280,7 @@ add_executable(IrredenEngineTest
   script/lua_input_bindings_test.cpp
   script/lua_input_enums_test.cpp
   script/lua_intrinsic_parity_test.cpp
+  script/lua_nav_bindings_test.cpp
   script/lua_hitbox_2d_test.cpp
   script/lua_component_codegen_test.cpp
   # A second includer proves generated-header definitions are safe across
@@ -393,6 +394,7 @@ add_executable(IrredenEngineTest
   world/chunk_membership_migration_test.cpp
   world/chunk_persistence_test.cpp
   world/hand_off_test.cpp
+  world/live_resize_frame_hook_test.cpp
   world/tool_spawn_test.cpp
   world/field_chunk_persistence_test.cpp
   world/fog_explored_decay_test.cpp

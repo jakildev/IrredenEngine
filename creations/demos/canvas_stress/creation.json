@@ -12,7 +12,7 @@
     {
       "name": "IRCanvasStress",
       "display": "Canvas stress",
-      "description": "Exercises dense canvas and detached-canvas render stress scenes.",
+      "description": "Verifies dense and detached render-canvas stress scenes remain stable; the render-verify harness captures their compositing result.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

@@ -16,7 +16,8 @@
 
 using namespace IRMath;
 
-constexpr int kTicksPerWholeNote = 480 * 4;
+// DEPRECATED — use IRAudio::kMidiTicksPerWholeNote instead.
+constexpr int kTicksPerWholeNote = IRAudio::kMidiTicksPerWholeNote;
 // a beat should be considered a quarter note
 
 // Note: A lot of stuff was shoved in here to get it working
@@ -32,22 +33,22 @@ struct C_MidiSequence {
     std::vector<std::pair<int, C_MidiMessage>> messageSequence_;
     int nextMessageIndex_;
     int lengthMeasures_;
-    double lengthMidiTicks_;
     bool looping_;
 
-    C_MidiSequence(float bpm, std::pair<int, int> timeSignature, int lengthMeasures,
-                   bool looping = true,
-                   std::vector<std::pair<int, C_MidiMessage>> messageSequence = {})
-        : bpm_{bpm}, m_bps{bpm / 60.0f}, timeSignature_{timeSignature},
-          lengthMeasures_{lengthMeasures}, messageSequence_{messageSequence}, nextMessageIndex_{0},
-          tickCount_{0}, looping_{looping},
-          lengthMidiTicks_{kTicksPerWholeNote *
-                           (static_cast<double>(timeSignature_.first) / timeSignature_.second) *
-                           lengthMeasures_},
-          m_ticksPerMeasure{kTicksPerWholeNote *
-                            (static_cast<double>(timeSignature_.first) / timeSignature_.second)},
-          m_measuresPerSecond{m_bps / timeSignature_.first * (4.0f / timeSignature_.second)},
-          m_ticksPerSecond{m_ticksPerMeasure * m_measuresPerSecond} {}
+    C_MidiSequence(
+        float bpm,
+        std::pair<int, int> timeSignature,
+        int lengthMeasures,
+        bool looping = true,
+        std::vector<std::pair<int, C_MidiMessage>> messageSequence = {}
+    )
+        : bpm_{bpm}
+        , timeSignature_{timeSignature}
+        , lengthMeasures_{lengthMeasures}
+        , messageSequence_{messageSequence}
+        , nextMessageIndex_{0}
+        , tickCount_{0}
+        , looping_{looping} {}
 
     C_MidiSequence(float bpm, int tsNum, int tsDen, int lengthMeasures, bool looping = true)
         : C_MidiSequence{bpm, std::pair<int, int>{tsNum, tsDen}, lengthMeasures, looping} {}
@@ -65,7 +66,7 @@ struct C_MidiSequence {
     void tick() {}
 
     bool isFinished() const {
-        return tickCount_ >= lengthMidiTicks_;
+        return tickCount_ >= lengthTicks();
     }
 
     std::optional<C_MidiMessage> getNextMessage() {
@@ -77,13 +78,12 @@ struct C_MidiSequence {
     }
 
     double calcMidiTicksPerFrameTick() const {
-        double ticksPerSecond = m_ticksPerMeasure * m_measuresPerSecond;
-        return ticksPerSecond / IRConstants::kFPS;
+        return IRAudio::midiTicksPerFixedUpdate(bpm_, timeSignature_.first, timeSignature_.second);
     }
 
     void reset() {
         nextMessageIndex_ = 0;
-        tickCount_ -= lengthMidiTicks_;
+        tickCount_ -= lengthTicks();
     }
 
     // 0.0 is at start of first measure, 0.5 is middle, 1.0 is start
@@ -91,10 +91,13 @@ struct C_MidiSequence {
     void insertNote(
         double start, double holdDurationSeconds, unsigned char note, unsigned char velocity
     ) {
-        int startTick = start * m_ticksPerMeasure;
-        int holdDurationTicks = holdDurationSeconds * m_ticksPerSecond;
+        int startTick =
+            start * IRAudio::midiTicksPerMeasure(timeSignature_.first, timeSignature_.second);
+        int holdDurationTicks =
+            holdDurationSeconds *
+            IRAudio::midiTicksPerSecond(bpm_, timeSignature_.first, timeSignature_.second);
         IR_ASSERT(
-            startTick >= 0.0 && startTick + holdDurationTicks <= lengthMidiTicks_,
+            startTick >= 0.0 && startTick + holdDurationTicks <= lengthTicks(),
             "Attempted to insert note on outside of sequence"
         );
 
@@ -109,18 +112,26 @@ struct C_MidiSequence {
     }
 
     float getMeasureLengthSeconds() {
-        return 1.0f / m_measuresPerSecond;
+        return static_cast<float>(1.0 / measuresPerSecond());
     }
 
     float getSequenceLengthSeconds() {
-        return lengthMeasures_ / m_measuresPerSecond;
+        return static_cast<float>(lengthMeasures_ / measuresPerSecond());
     }
 
   private:
-    float m_bps;
-    double m_ticksPerMeasure;
-    float m_measuresPerSecond;
-    double m_ticksPerSecond;
+    double lengthTicks() const {
+        return IRAudio::midiSequenceLengthTicks(
+            timeSignature_.first,
+            timeSignature_.second,
+            lengthMeasures_
+        );
+    }
+
+    double measuresPerSecond() const {
+        return IRAudio::midiMeasuresPerSecond(bpm_, timeSignature_.first, timeSignature_.second);
+    }
+
     void sortSequence() {
         std::sort(
             messageSequence_.begin(),

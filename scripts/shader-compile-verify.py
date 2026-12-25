@@ -10,7 +10,7 @@ cold cost a fresh install pays.
 Programs are the ``.glsl`` files directly in the shader directory that are not
 ``ir_*`` includes or ``*_body.glsl`` fragments; the stage comes from the
 ``c_`` / ``v_`` / ``f_`` prefix. Includes resolve as the engine's
-``detail::resolveShaderIncludes`` does: the first include of a canonical path
+``detail::ShaderSources::expand`` does: the first include of a canonical path
 wins and later ones are dropped. Each program links alone.
 
 Native Windows only (WGL through ctypes). Measure with no other engine GL

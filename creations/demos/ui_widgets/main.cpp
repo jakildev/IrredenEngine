@@ -22,8 +22,8 @@
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
-#include <irreden/render/systems/system_voxel_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
@@ -427,9 +427,9 @@ void initSystems() {
         renderPipeline.end(),
         {
             IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>(),
-            IRSystem::createSystem<IRSystem::VOXEL_TO_TRIXEL_STAGE_1>(),
         }
     );
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Widget::renderSystems(

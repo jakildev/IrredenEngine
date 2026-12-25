@@ -3,8 +3,7 @@
 
 // Render internals that are not creation API: shader file paths, the shader
 // and vertex-layout wrappers, 2D quad geometry and image I/O. Include this (or
-// the specific header) where those symbols are used; ir_render.hpp does not
-// export them once IR_RENDER_STRICT_UMBRELLA is defined.
+// the specific header) where those symbols are used.
 
 #include <irreden/render/image_data.hpp>
 #include <irreden/render/shader.hpp>

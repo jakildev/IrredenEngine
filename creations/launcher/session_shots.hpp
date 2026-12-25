@@ -28,6 +28,21 @@ enum class Session {
     MULTI_ROOT,
 };
 
+/// The `--gui-session` spellings, in `Session` order.
+constexpr const char *kSessionNames[] = {
+    "none",
+    "catalog_tree",
+    "details_build",
+    "details_package",
+    "run_hand_off",
+    "settings_roundtrip",
+    "asset_preview",
+    "thumbnail_chain",
+    "dockspace_roundtrip",
+    "update_status",
+    "multi_root"
+};
+
 // Steps name the control they click; the scripts mark each one as they build
 // it, and session_targets.hpp finds its live position.
 
@@ -48,6 +63,8 @@ constexpr Target kBuildRunFirstTarget{"buildRun"};
 constexpr Target kRunFirstTarget{"run"};
 constexpr Target kPackageFirstTarget{"package"};
 constexpr Target kFavourite{"favourite"};
+constexpr Target kFixtures{"fixtures"};
+constexpr Target kFirstSourceRow{"source0"};
 constexpr Target kSettings{"settings"};
 constexpr Target kEditorHeader{"editor"};
 constexpr Target kEditorItem1{"editor", Spot::DROPDOWN_ITEM, 0};
@@ -92,6 +109,13 @@ constexpr Step kTreeSlashFocusEvents[] = {
     IR_LAUNCHER_KEY(12, IRInput::kKeyButtonA),
     IR_LAUNCHER_KEY(14, IRInput::kKeyButtonL),
     IR_LAUNCHER_KEY(16, IRInput::kKeyButtonP),
+};
+constexpr Step kShowFixturesEvents[] = {IR_LAUNCHER_CLICK(0, kFixtures)};
+// The `alp` filter still holds, so Alpha is the third row.
+constexpr Step kOpenSourceEvents[] = {
+    IR_LAUNCHER_CLICK(0, treeRow(2)),
+    IR_LAUNCHER_CLICK(6, kFirstSourceRow),
+    move(30, kAwayFromWidgets),
 };
 constexpr Step kBuildEvents[] = {
     IR_LAUNCHER_CLICK(0, treeRow(2)),
@@ -268,6 +292,8 @@ constexpr SessionShot kCatalogTreeShots[] = {
     shot("catalog_tree_fold", kTreeFoldEvents),
     shot("catalog_tree_filter", kTreeFilterEvents),
     shot("catalog_tree_slash_focus", kTreeSlashFocusEvents),
+    shot("catalog_tree_show_fixtures", kShowFixturesEvents),
+    shot("catalog_tree_open_source", kOpenSourceEvents),
 };
 constexpr SessionShot kDetailsBuildShots[] = {shot("details_build", kBuildEvents)};
 constexpr SessionShot kDetailsPackageShots[] = {

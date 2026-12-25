@@ -1,7 +1,6 @@
 #include <irreden/ir_profile.hpp>
 
 #include <irreden/render/ir_gl_api.hpp>
-#include <irreden/render/opengl/opengl_shader.hpp>
 #include <irreden/render/opengl/opengl_types.hpp>
 #include <irreden/render/shader.hpp>
 #include <irreden/render/shader_sources.hpp>
@@ -26,14 +25,6 @@ std::string requireSource(ShaderSources::Result result) {
     return std::move(*result);
 }
 } // namespace
-
-std::string resolveShaderIncludes(
-    const std::string &source,
-    const std::filesystem::path &baseDir,
-    const std::filesystem::path &sourceFilepath
-) {
-    return requireSource(ShaderSources{}.expand(source, baseDir, sourceFilepath));
-}
 
 } // namespace detail
 

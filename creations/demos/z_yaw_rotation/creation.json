@@ -48,7 +48,7 @@
     {
       "name": "IRZYawCoverage",
       "display": "Z yaw coverage",
-      "description": "Covers Z-yaw rotation behavior with the compact coverage scene.",
+      "description": "Verifies rotated-view storage covers every captured orientation without background gaps; fleet-run supplies frames to the coverage metric.",
       "presets": [
         {
           "name": "Interactive",
@@ -61,7 +61,9 @@
             "5"
           ]
         }
-      ]
+      ],
+      "tier": "fixture"
     }
-  ]
+  ],
+  "tier": "showcase"
 }

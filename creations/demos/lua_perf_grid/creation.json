@@ -11,7 +11,7 @@
     {
       "name": "IRLuaPerfGrid",
       "display": "Lua performance grid",
-      "description": "Builds and updates the Lua performance grid scene.",
+      "description": "Verifies the Lua performance grid builds and updates at its expected scale; the perf harness measures the scripted workload.",
       "presets": [
         {
           "name": "Interactive",
@@ -26,5 +26,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

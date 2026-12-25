@@ -85,6 +85,11 @@ targets (the lighting family). Schema v1:
   "group": "render/shapes",
   "tags": ["reference", "render-verify"],
   "kind": "demo",
+  "tier": "showcase",
+  "source": [
+    { "path": "creations/demos/shape_debug/main.cpp", "note": "Scene entry point" },
+    { "path": "engine/prefabs/irreden/render/pipeline_suite_registry.hpp", "note": "Render stages" }
+  ],
   "thumbnail": "test/references/macos-debug/zoom4_origin.png",
   "docs": ["docs/design/voxel-and-sdf-rendering.md"],
   "targets": [
@@ -107,6 +112,12 @@ targets (the lighting family). Schema v1:
 - `targets[].name` is the CMake / `ir-run` name; `display` decouples the
   shown name from the target name, so the inconsistent target names are a
   separate cleanup, not a launcher blocker.
+- `tier` is one of `showcase | example | fixture | tool`. It is optional to
+  the reader for forward compatibility with private manifests and required by
+  the tracked-manifest lint. A target may override it.
+- `source` is an optional list of one to three `{path, note}` objects. Each
+  path is relative to the tool root and names a tracked file; the note tells a
+  viewer why to read it. A target's list replaces the creation-level list.
 - `presets[].args` are the exe's own arguments; the first preset is the Run
   button's default.
 - `targets[].package` (optional boolean, default `false`) says the creation
@@ -168,7 +179,8 @@ targets (the lighting family). Schema v1:
     pattern, where `*`, `?` and `[` select other binaries. It is also the
     stem of the D5 result file, where `/` or `\` would leave
     `ir-run-results/`.
-  - `thumbnail` and each `docs` entry go through the D4 path model, each
+  - `thumbnail`, each `source[].path` and each `docs` entry go through the D4
+    path model, each
     against its own base. The parser sees only the text, so it rejects the
     lexical cases on both keys (empty, a NUL byte, absolute, any `..`
     component). The D3 scan knows both bases: it resolves symlinks, and an
@@ -950,13 +962,16 @@ demo in the launcher window.
 A four-zone dockspace (`ui_dockspace` layout API, serialized to settings):
 
 - **Header.** Title, the worktree picker (only with two or more configured
-  roots, D7-v2), Settings, and the supervised-only Update.
+  roots, D7-v2), the fixtures filter, Settings, and the supervised-only Update.
 - **Left — catalog tree.** Groups from `group` paths, collapsible, with a
-  filter text input over name, tags and description. Favourites float to a
-  pinned group. Invalid manifests and manifest-less directories show in a
-  trailing "Unsorted" group so nothing on disk is invisible. With two or
-  more configured roots each root is a top-level group over its own groups
-  and Unsorted.
+  filter text input over name, tags, description and tier. Favourites float to
+  a pinned group. Invalid manifests and manifest-less directories show in a
+  trailing "Unsorted" group. Each row carries its first target's tier, marked
+  `+` when its targets differ. A creation whose every target is a fixture is
+  listed only while the header's fixtures filter is on or while a filter is
+  typed; the setting starts off, persists, and its button counts what it hides.
+  With two or more configured roots each root is a top-level group over its own
+  groups and Unsorted.
 - **Center — details.** Thumbnail, name, description, docs links (open in
   editor), tags, the creation's root when two or more are configured, and
   one row per target: display name, built state and mtime,
@@ -966,7 +981,10 @@ A four-zone dockspace (`ui_dockspace` layout API, serialized to settings):
   "latest package" line. That path is the newest `<name>-<os>-<arch>.zip`
   directly under the build directory, as `IRCatalog.scan` finds it
   (`packagePath`); it may predate the last run, whose own result is its exit
-  line in the log.
+  line in the log. Above the targets, one row per effective `source` entry of
+  the selected target (at most three): the path, which opens in the editor, and
+  its note. A creation with fixture and other targets lists the fixture ones
+  only while the fixtures filter is on or while one is selected.
 - **Bottom — log.** The live `ir-build` stream (scroll list over a line
   ring; tail follows unless scrolled up), the last hand-off result, and
   "Open log in IDE" for the full file.

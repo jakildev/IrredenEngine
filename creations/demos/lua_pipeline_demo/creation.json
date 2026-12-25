@@ -13,7 +13,7 @@
     {
       "name": "IRLuaPipelineDemo",
       "display": "Lua pipeline demo",
-      "description": "Runs the Lua-defined pipeline and its voxel scene.",
+      "description": "Verifies a Lua-defined pipeline executes its voxel scene in the declared order; the pipeline-verify harness inspects the stages.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

@@ -1,7 +1,7 @@
 {
   "head": "2ed29dcf59d88f726e65c2511074c1a1d60a7c02",
   "changes": "?? docs/perf/fog-ceiling-retention/metal-restored/\n",
-  "source_dir": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-3",
+  "source_dir": "<worktree>",
   "host": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "host_power": "AC Power",
   "host_cpus": 14,

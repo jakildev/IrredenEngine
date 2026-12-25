@@ -1,5 +1,3 @@
-irreden_use_strict_umbrellas()
-
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/default)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/metal_clear_test)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/lighting)
@@ -34,3 +32,4 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/editors/voxel_editor)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/reposition_stress)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/launcher)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/run_verdict)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/demos/lua_steering)

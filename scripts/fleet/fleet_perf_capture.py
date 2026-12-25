@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Callable, Sequence
 
@@ -23,6 +23,7 @@ NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 TARGET_RE = re.compile(r"IR[A-Za-z0-9]+")
 PLACEHOLDER_RE = re.compile(r"\{([a-z][a-z0-9_-]*)\.(checkout|build)\}")
 SHELL_RE = re.compile(r"[;&|`$<>\r\n]|\\[rn0]|[\x00-\x1f\x7f]")
+QUIET_GUARD_FLAG = "--quiet-guard"
 MAX_TIMEOUT_SECONDS = 24 * 60 * 60
 REPORT_PART_BYTES = 55_000
 
@@ -67,6 +68,9 @@ TOOL_REGISTRY = {
     "scripts/perf/collider_controls.py": ToolSpec(
         "collider_controls", "--output", "summary.md", frozenset({"build"}), "fleet-run"
     ),
+    "scripts/perf/million_controls.py": ToolSpec(
+        "million_controls", "--output", "summary.md", frozenset({"build"}), "fleet-run"
+    ),
     "scripts/perf/repeat_profile.py": ToolSpec(
         "repeat_profile", "--output", "summary.md", frozenset({"build"}), "fleet-run"
     ),
@@ -102,6 +106,10 @@ def _validate_arg(text: Any, request: CaptureRequest | None = None) -> str:
         raise RequestError("parent-directory traversal is not allowed")
     if text.split("=", 1)[0] in {"--out", "--output"}:
         raise RequestError("the capture runner owns the output argument")
+    # The tools' parsers accept an unambiguous prefix of an option as the option.
+    flag = text.split("=", 1)[0]
+    if flag.startswith("--q") and QUIET_GUARD_FLAG.startswith(flag):
+        raise RequestError("the capture lane never raises the quiet guard")
     placeholders = PLACEHOLDER_RE.findall(text)
     if "{" in text or "}" in text:
         if not placeholders or PLACEHOLDER_RE.fullmatch(text) is None:
@@ -389,7 +397,7 @@ def live_dispatches(dispatch_dir: Path) -> list[str]:
     return sorted(active)
 
 
-def within_window(now: datetime, window: str, timeout_seconds: int) -> bool:
+def capture_window_minutes(window: str) -> tuple[int, int]:
     try:
         start_text, end_text = window.split("-", 1)
         start_hour, start_minute = (int(part) for part in start_text.split(":"))
@@ -404,16 +412,48 @@ def within_window(now: datetime, window: str, timeout_seconds: int) -> bool:
         and (end_hour < 24 or end_minute == 0)
     ):
         raise RequestError("capture window contains an invalid clock time")
-    minute = now.hour * 60 + now.minute
     start = start_hour * 60 + start_minute
     end = end_hour * 60 + end_minute
     if not (0 <= start < end <= 24 * 60):
         raise RequestError("capture window must be a same-day increasing interval")
+    return start, end
+
+
+def within_window(now: datetime, window: str, timeout_seconds: int) -> bool:
+    start, end = capture_window_minutes(window)
+    minute = now.hour * 60 + now.minute
     return start <= minute and minute * 60 + now.second + timeout_seconds <= end * 60
 
 
 def idle_ready(idle_since: float, now: float, required_seconds: int) -> bool:
     return required_seconds >= 0 and now - idle_since >= required_seconds
+
+
+def whole_windows_waited(label_at: datetime, now: datetime, window: str) -> int:
+    """Count completed same-day capture windows after a request was labelled."""
+    start_minute, end_minute = capture_window_minutes(window)
+    count = 0
+    day = label_at.astimezone(now.tzinfo).date()
+    while day <= now.date():
+        midnight = datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo)
+        start = midnight + timedelta(minutes=start_minute)
+        end = midnight + timedelta(minutes=end_minute)
+        if label_at <= start and end <= now:
+            count += 1
+        day += timedelta(days=1)
+    return count
+
+
+def read_capture_status(state_dir: Path) -> dict[str, Any]:
+    try:
+        value = json.loads((state_dir / "perf-capture-status.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def write_capture_status(state_dir: Path, value: dict[str, Any]) -> None:
+    atomic_json(state_dir / "perf-capture-status.json", value)
 
 
 def redact_report(text: str, replacements: dict[Path, str]) -> str:

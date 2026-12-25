@@ -12,7 +12,7 @@
     {
       "name": "IRPerfGrid",
       "display": "Performance grid",
-      "description": "Renders the dense performance grid scene.",
+      "description": "Verifies the dense performance grid renders under its reference workload; the perf harness measures the repeatable scene.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "tier": "fixture"
 }

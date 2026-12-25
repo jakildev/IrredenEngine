@@ -1,3 +1,4 @@
-#!/usr/bin/env bash
-# The only editor on PATH in the settings_roundtrip GUI session; never run.
+#!/bin/sh
+# The only editor on PATH in the settings_roundtrip and catalog_tree GUI
+# sessions; the latter opens a source file with it.
 exit 0

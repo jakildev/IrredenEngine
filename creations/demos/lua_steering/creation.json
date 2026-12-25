@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "name": "Lua steering",
+  "description": "4,096 agents authored in Lua only follow flow fields through an obstacle field between two goals.",
+  "group": "lua/ecs",
+  "tags": [
+    "lua",
+    "ecs"
+  ],
+  "kind": "demo",
+  "thumbnail": "test/references/macos-debug/overview.png",
+  "targets": [
+    {
+      "name": "IRLuaSteering",
+      "display": "Lua steering",
+      "description": "Verifies that 4,096 Lua-authored agents follow a flow field, separate from neighbours and toggle an arrival tag; render-verify compares two shots and the run verdict checks each feature fired.",
+      "presets": [
+        {
+          "name": "Interactive",
+          "args": []
+        },
+        {
+          "name": "Screenshot",
+          "args": [
+            "--auto-screenshot",
+            "150"
+          ]
+        },
+        {
+          "name": "Profile",
+          "args": [
+            "--auto-profile",
+            "300"
+          ]
+        }
+      ]
+    }
+  ],
+  "tier": "fixture"
+}

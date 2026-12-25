@@ -17,12 +17,24 @@ struct KindName {
     CreationKind kind_;
 };
 
+struct TierName {
+    std::string_view name_;
+    CreationTier tier_;
+};
+
 constexpr std::array<KindName, 5> kKindNames{{
     {"demo", CreationKind::DEMO},
     {"editor", CreationKind::EDITOR},
     {"game", CreationKind::GAME},
     {"tool", CreationKind::TOOL},
     {"test", CreationKind::TEST},
+}};
+
+constexpr std::array<TierName, 4> kTierNames{{
+    {"showcase", CreationTier::SHOWCASE},
+    {"example", CreationTier::EXAMPLE},
+    {"fixture", CreationTier::FIXTURE},
+    {"tool", CreationTier::TOOL},
 }};
 
 std::string memberPath(const std::string &parent, std::string_view key) {
@@ -285,6 +297,59 @@ class ManifestParser {
         );
     }
 
+    bool readTier(const JsonValue &object, const std::string &parent, CreationTier &out) {
+        const JsonValue *value = findTyped(object, "tier", parent, JsonType::STRING, "a string");
+        if (value == nullptr) {
+            return !failed();
+        }
+        const std::string &text = *value->asString();
+        for (const TierName &entry : kTierNames) {
+            if (entry.name_ == text) {
+                out = entry.tier_;
+                return true;
+            }
+        }
+        return fail(
+            *value,
+            memberPath(parent, "tier"),
+            "unknown tier '" + text + "' (expected showcase, example, fixture or tool)"
+        );
+    }
+
+    bool readSources(
+        const JsonValue &object, const std::string &parent, std::vector<CreationSource> &out
+    ) {
+        const JsonValue *value = findTyped(object, "source", parent, JsonType::ARRAY, "an array");
+        if (value == nullptr) {
+            return !failed();
+        }
+        const JsonArray &elements = *value->asArray();
+        const std::string path = memberPath(parent, "source");
+        if (elements.empty() || elements.size() > 3) {
+            return fail(*value, path, "must contain one to three entries");
+        }
+        out.resize(elements.size());
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            const JsonValue &entry = elements[i];
+            const std::string entryPath = indexPath(path, i);
+            if (!entry.isObject()) {
+                return failType(entry, entryPath, "an object");
+            }
+            if (!readRequiredString(entry, "path", entryPath, out[i].path_) ||
+                !readRequiredString(entry, "note", entryPath, out[i].note_)) {
+                return false;
+            }
+            if (!checkContainedPath(
+                    *entry.find("path"),
+                    memberPath(entryPath, "path"),
+                    out[i].path_
+                )) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool readPreset(const JsonValue &value, const std::string &path, CreationPreset &out) {
         if (!value.isObject()) {
             return failType(value, path, "an object");
@@ -306,6 +371,7 @@ class ManifestParser {
         out.display_ = out.name_;
         if (!readOptionalString(value, "display", path, out.display_) ||
             !readOptionalString(value, "description", path, out.description_) ||
+            !readTier(value, path, out.tier_) || !readSources(value, path, out.sources_) ||
             !readOptionalBool(value, "package", path, out.package_)) {
             return false;
         }
@@ -350,6 +416,7 @@ class ManifestParser {
                readOptionalString(root, "description", "", out.description_) &&
                readOptionalString(root, "group", "", out.group_) &&
                readStringArray(root, "tags", "", out.tags_) && readKind(root, out.kind_) &&
+               readTier(root, "", out.tier_) && readSources(root, "", out.sources_) &&
                readOptionalPath(root, "thumbnail", out.thumbnail_) &&
                readPathArray(root, "docs", out.docs_) &&
                readPathArray(root, "shared", out.shared_) && readTargets(root, out.targets_);
@@ -372,6 +439,31 @@ std::expected<CreationManifest, ManifestError> parseCreationManifest(std::string
 
 bool isTargetName(std::string_view name) {
     return targetNameRejection(name).empty();
+}
+
+CreationTier effectiveTier(const CreationManifest &manifest, const CreationTarget &target) {
+    return target.tier_ == CreationTier::UNSPECIFIED ? manifest.tier_ : target.tier_;
+}
+
+const std::vector<CreationSource> &
+effectiveSources(const CreationManifest &manifest, const CreationTarget &target) {
+    return target.sources_.empty() ? manifest.sources_ : target.sources_;
+}
+
+std::string_view
+effectiveDescription(const CreationManifest &manifest, const CreationTarget &target) {
+    return target.description_.empty() ? std::string_view(manifest.description_)
+                                       : std::string_view(target.description_);
+}
+
+const CreationTarget *
+findTarget(const CreationManifest &manifest, std::string_view executableStem) {
+    for (const CreationTarget &target : manifest.targets_) {
+        if (target.name_ == executableStem) {
+            return &target;
+        }
+    }
+    return nullptr;
 }
 
 } // namespace IRAsset

@@ -24,7 +24,8 @@ bool dismissMetalLoadingScreenOnPresent(void *drawable);
 // mtlDevice:  MTL::Device* cast to void*
 void *createMetalLayerForWindow(void *glfwWindow, void *mtlDevice);
 
-// Resizes the CAMetalLayer's drawableSize (in backing pixels).
-void resizeMetalLayer(void *layerPtr, int widthPixels, int heightPixels);
+// Makes drawable presentation participate in the active Core Animation
+// transaction. Live-resize frames enable it only for their own frame.
+void setMetalPresentsWithTransaction(void *layerPtr, bool enabled);
 
 } // namespace IRRender

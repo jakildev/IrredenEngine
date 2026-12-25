@@ -21,6 +21,44 @@
 
 namespace IRSystem {
 
+// One mask build's work. `tested_` counts bounds compared with the viewport,
+// which a build that rejects chunks in groups keeps below `total_`.
+struct ChunkGateCounts {
+    std::uint32_t admitted_ = 0;
+    std::uint32_t tested_ = 0;
+    std::uint32_t total_ = 0;
+};
+
+// Writes one word per pool chunk into @p mask, reusing its capacity: 1 where
+// the chunk's bound overlaps @p viewport, else 0.
+inline ChunkGateCounts buildChunkVisibilityMask(
+    IRComponents::C_VoxelPool &pool,
+    IRMath::IsoBounds2D viewport,
+    IRMath::CardinalIndex cardinalIndex,
+    bool useContinuousYaw,
+    float visualYaw,
+    const IRMath::OrthographicViewBasis *spatialView,
+    std::vector<std::uint32_t> &mask
+) {
+    pool.rebuildChunkBounds(cardinalIndex, useContinuousYaw, visualYaw, spatialView);
+    const int chunkCount = pool.getChunkCount();
+    mask.assign(chunkCount, 0);
+
+    const auto &bounds = pool.getChunkBounds();
+    ChunkGateCounts counts;
+    counts.total_ = static_cast<std::uint32_t>(chunkCount);
+    for (int c = 0; c < chunkCount; ++c) {
+        const auto &cb = bounds[c];
+        ++counts.tested_;
+        if (viewport.overlapsAABB(cb.isoMin_, cb.isoMax_)) {
+            mask[c] = 1;
+            ++counts.admitted_;
+        }
+    }
+    return counts;
+}
+
+// The returned mask is a per-thread buffer the next call overwrites.
 inline const std::vector<std::uint32_t> &buildChunkVisibilityMask(
     IRComponents::C_VoxelPool &pool,
     IRMath::IsoBounds2D viewport,
@@ -31,20 +69,16 @@ inline const std::vector<std::uint32_t> &buildChunkVisibilityMask(
     std::uint32_t &admittedChunkCount
 ) {
     static thread_local std::vector<std::uint32_t> mask;
-    pool.rebuildChunkBounds(cardinalIndex, useContinuousYaw, visualYaw, spatialView);
-    int chunkCount = pool.getChunkCount();
-    mask.assign(chunkCount, 0);
-
-    auto &bounds = pool.getChunkBounds();
-    std::uint32_t admitted = 0;
-    for (int c = 0; c < chunkCount; ++c) {
-        const auto &cb = bounds[c];
-        if (viewport.overlapsAABB(cb.isoMin_, cb.isoMax_)) {
-            mask[c] = 1;
-            ++admitted;
-        }
-    }
-    admittedChunkCount = admitted;
+    const ChunkGateCounts counts = buildChunkVisibilityMask(
+        pool,
+        viewport,
+        cardinalIndex,
+        useContinuousYaw,
+        visualYaw,
+        spatialView,
+        mask
+    );
+    admittedChunkCount = counts.admitted_;
     return mask;
 }
 

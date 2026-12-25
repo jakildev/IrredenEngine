@@ -75,6 +75,11 @@ the application; the engine supplies scheduling and spatial-query primitives.
 2. Count visited/admitted chunks, retained voxels, expanded subdivision samples,
    occupied face cells, overflow entries, scratch bytes and shadow-only work.
    Measure scattered versus spatially grouped allocation at identical geometry.
+   Every profile report's run witness carries the chunk counts, profiling on or
+   off: `Chunk gate:` sums the chunks admitted, tested and present over the
+   frames that queried the gate, and `Chunk gate sun faces:` the chunks the
+   finite sun-face query admitted. `CellReport.slots_per_survivor` in
+   `scripts/perf/compare_perf_runs.py` derives the bound inflation from them.
 3. Improve hierarchical viewport rejection before per-voxel compaction and
    subdivision. Preserve unbounded depth, moving bounds, camera pivots,
    negative coordinates and off-screen caster coverage. Keep rotated Hi-Z

@@ -35,6 +35,7 @@ line-length = 100
 extend-include = [
     "scripts/fleet/fleet-automerge",
     "scripts/fleet/fleet-campaign-status",
+    "scripts/fleet/fleet-catchup-state",
     "scripts/fleet/fleet-claude-stream",
     "scripts/fleet/fleet-clip",
     "scripts/fleet/fleet-epic-status",
