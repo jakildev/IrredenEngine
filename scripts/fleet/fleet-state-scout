@@ -57,6 +57,8 @@ import fleet_merge_class
 import fleet_not_started
 import fleet_poll_topology
 import fleet_review_replay
+import fleet_review_transaction
+import fleet_runtime
 import fleet_trust
 from fleet_blocked_by import (
     is_no_blocker_value,
@@ -776,7 +778,11 @@ def derive_closes_refs(body, repo):
 # 14 -> 15: reviews narrowed. A review an outside account submitted is no
 # longer in the record, so a schema-14 record can carry one, body included,
 # and the reuse path would serve it to every role until the next ETag flip.
-PR_RECORD_SCHEMA = 15
+#
+# 15 -> 16: fleet_review_at is "" for a journaled review, and
+# pending_fleet_review added (key omitted when none). A schema-15 record would
+# offer a published transaction to the legacy verdict replay.
+PR_RECORD_SCHEMA = 16
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -3733,6 +3739,47 @@ def enrich_stackable_blocker_prs(state):
             }
 
 
+# An edit in the same second as a read leaves `updatedAt` where it was, so an
+# unchanged list is read again after this long.
+PENDING_REVIEW_REREAD_SECS = 600
+_pending_review_memo = {}  # repo key -> (PR stamps, read at, {number: summary})
+
+
+def enrich_pending_reviews(state):
+    """Stamp `pending_fleet_review` on every PR whose head carries an
+    interrupted review transaction. The PR list cannot supply it: the scout
+    reads as the App, and GitHub shows a pending review only to its author.
+    One query per repo, skipped while no PR moved and none is signalled: a
+    claim's add and release each bump `updatedAt`, and a signal matters only
+    once the claim is gone. A failed read keeps the last answer and retries
+    next tick."""
+    now = time.monotonic()
+    for repo_key, repo_state in state["repos"].items():
+        prs = repo_state.get("prs") or []
+        slug = fleet_runtime.resolve_repo(repo_key)
+        stamps = [(pr.get("number"), pr.get("updatedAt"), pr.get("headRefOid")) for pr in prs]
+        lane = f"pending-reviews-{repo_key}"
+        alert = _alerts_dir() / f"state-scout-{lane}"
+        memo = _pending_review_memo.get(repo_key)
+        if (memo is None or memo[0] != stamps or memo[2]
+                or now - memo[1] >= PENDING_REVIEW_REREAD_SECS):
+            try:
+                memo = (stamps, now, fleet_review_transaction.open_pending(slug) if prs else {})
+                _pending_review_memo[repo_key] = memo
+                _spawn_ok(lane, alert, f"{repo_key}: pending reviews read again")
+            except fleet_review_transaction.Stop as exc:
+                detail = f"{repo_key}: pending reviews unread, keeping the last answer: {exc}"
+                _spawn_failed(lane, "unread", detail, alert=(alert, detail + "\n"))
+                if memo is None:
+                    continue
+        for pr in prs:
+            found = memo[2].get(pr.get("number"))
+            if found and found["head"] == pr.get("headRefOid"):
+                pr["pending_fleet_review"] = found
+            else:
+                pr.pop("pending_fleet_review", None)
+
+
 def enrich_inflight_pr_tasks(state):
     # A queued task whose OWN issue (#N) already has an open implementation PR
     # (see the two-arm union below) is not something a fresh worker can claim
@@ -4126,6 +4173,8 @@ def project_worker(state):
             labels = set(pr["labels"])
             if "human:wip" in labels:
                 continue
+            if fleet_review_replay.transaction_pending(pr):
+                continue
             # Blocked on a gated self-config edit no worker class can push;
             # the worker that hit the gate parked it human-only. Exclude from
             # dispatch unconditionally so no feedback/conflict label on the PR
@@ -4165,7 +4214,15 @@ def _reviewable(pr, labels, head_labels):
             and not _upstream_review_gate_holds(pr, labels, head_labels))
 
 
+def _replay_admissible(labels):
+    """An interrupted transaction is finished or withdrawn without a label
+    write, so no park or merge state holds it back; only a live claim does."""
+    return not any(label.startswith(SEMANTIC_CONFLICT_SKIP_PREFIXES) for label in labels)
+
+
 def sonnet_review_admissible(pr, labels, head_labels):
+    if fleet_review_replay.transaction_pending(pr):
+        return _replay_admissible(labels)
     if not _reviewable(pr, labels, head_labels) or pr.get("isDraft"):
         return False
     # A current-head fleet review newer than every verdict event is the
@@ -4194,6 +4251,7 @@ def sonnet_review_admissible(pr, labels, head_labels):
 def opus_review_admissible(pr, labels, head_labels):
     return (_reviewable(pr, labels, head_labels)
             and bool(labels & OPUS_REVIEWER_FLAG_LABELS)
+            and not fleet_review_replay.transaction_pending(pr)
             and not fleet_review_replay.replay_pending(pr))
 
 
@@ -4206,7 +4264,7 @@ def project_sonnet_reviewer(state):
             if not sonnet_review_admissible(pr, set(pr["labels"]), head_labels):
                 continue
             item = {"repo": repo, "pr": pr["number"], "head": pr["headRefName"]}
-            if fleet_review_replay.replay_pending(pr):
+            if fleet_review_replay.owes_replay(pr):
                 item["verdict_replay"] = True
             items.append(item)
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
@@ -4260,6 +4318,7 @@ def _checks_red_edge_items(repo, repo_state, master_ci_red, generated_at=None):
     whose master the alerts describe."""
     approved_red = [pr for pr in repo_state.get("prs", [])
                     if "fleet:approved" in (pr.get("labels") or ())
+                    and not fleet_review_replay.transaction_pending(pr)
                     and pr.get("checks") == "red" and not pr.get("not_started")]
     period = int(fleet_poll_topology.parse_generated_at(generated_at)
                  or 0) // CHECKS_RED_RECHECK_SECONDS
@@ -4495,6 +4554,8 @@ def project_merger(state):
             and candidate.get("baseRefName")
         }
         for pr in repo_prs:
+            if fleet_review_replay.transaction_pending(pr):
+                continue
             labels = set(pr["labels"])
             signal = _merger_action_signal(
                 labels, pr.get("mergeable"), pr.get("baseRefName", "master"),
@@ -4722,7 +4783,7 @@ def project_smoke_worker(state):
     for repo_key, repo_state in state["repos"].items():
         for pr in repo_state.get("prs", []):
             labels = set(pr["labels"])
-            if not _smoke_pr_eligible(labels):
+            if not _smoke_pr_eligible(labels) or fleet_review_replay.transaction_pending(pr):
                 continue
             smoke_pending = sorted(labels & _SMOKE_PENDING_LABELS)
             items.append({"repo": repo_key, "pr": pr["number"],
@@ -5159,6 +5220,8 @@ def slice_worker(state):
             labels = set(pr["labels"])
             if "human:wip" in labels:
                 continue
+            if fleet_review_replay.transaction_pending(pr):
+                continue
             # Gated, human-only — mirror the project_worker exclusion so a
             # woken worker iteration doesn't even surface it as a candidate.
             if "fleet:gated" in labels:
@@ -5218,7 +5281,7 @@ def slice_sonnet_reviewer(state):
         for pr in prs:
             if sonnet_review_admissible(pr, set(pr["labels"]), head_labels):
                 record = _slice_pr_with_repo(repo_key, pr)
-                if fleet_review_replay.replay_pending(pr):
+                if fleet_review_replay.owes_replay(pr):
                     # fleet_task_class.pick_role emits `verdict-replay:` for it.
                     record["verdict_replay"] = True
                 else:
@@ -5302,11 +5365,14 @@ def slice_merger(state):
     # `merger_candidates` is the record table a `merge:<repo>:<N>` dispatch
     # target resolves against (fleet_runtime.TARGET_RECORDS): every PR
     # tier-0 could hand to the LLM pass, each tagged with its
-    # `_merger_candidate_signal`. `prs` stays the role's full read.
+    # `_merger_candidate_signal`. `prs` stays the role's full read, less a PR
+    # whose interrupted review is pinned to a head tier-0 would move.
     out = {"prs": [], "merger_candidates": []}
     for repo_key in ("engine", "game"):
         repo_state = state["repos"].get(repo_key, {})
         for pr in repo_state.get("prs", []):
+            if fleet_review_replay.transaction_pending(pr):
+                continue
             labels = set(pr["labels"])
             mergeable = pr.get("mergeable")
             base_ref = pr.get("baseRefName", "master")
@@ -5344,7 +5410,7 @@ def slice_smoke_worker(state):
     for repo_key, repo_state in state["repos"].items():
         for pr in repo_state.get("prs", []):
             labels = set(pr["labels"])
-            if not _smoke_pr_eligible(labels):
+            if not _smoke_pr_eligible(labels) or fleet_review_replay.transaction_pending(pr):
                 continue
             out["smoke_pending_prs"].append({
                 "repo": repo_key,
@@ -6979,6 +7045,7 @@ def tick_once():
         # a doomed offer on a task whose own issue already has an open PR;
         # neither pass reads pr["body"], so this ordering is safe relative
         # to the body-pop below.
+        enrich_pending_reviews(state)
         enrich_inflight_pr_tasks(state)
         enrich_stackable_blocker_prs(state)
         # After enrich_inflight_pr_tasks: its log line skips rows already tagged

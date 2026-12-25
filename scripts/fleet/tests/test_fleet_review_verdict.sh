@@ -38,15 +38,19 @@
 #   T21: --replay fails closed (exit 6, no labels) on an ambiguous body, a
 #        foreign head review, a moved head, and no head review
 #   T22: --replay needs the claim and its own argument shape
-#   T23: a swept claim is re-taken once for this dispatch's own review
-#   T24: a swept claim stays refused for a different dispatch, agent, author,
-#        head, a pre-claim id, or another reviewer's standing claim
+#   T23: a label-only verdict never re-takes a swept claim
+#   T24: --submit argument shape
 #   T25: --replay reads a reviews list gh emits as one document per page
-#   T26: an outside account's later review neither hides a stranded verdict
-#        from --replay nor blocks a swept-claim re-take; a collaborator's does
+#   T26: an outside account's later review does not hide a stranded verdict
+#        from --replay; a collaborator's does
 #   T27: the review-body guard takes the fleet's review under --agent, a
 #        trusted account's without it, an outside account's never, and a
 #        dismissed review never
+#   T29: --submit end to end through the real fleet-transition: the claim is
+#        taken before anything is written, one review and one edge land, and a
+#        refused claim leaves neither
+#   T30: --replay finishes or withdraws an interrupted --submit, no label write
+#   T31: a label-only verdict after this dispatch's own --submit
 
 set -euo pipefail
 
@@ -92,7 +96,7 @@ export FLEET_STATE_DIR="$TMPROOT/fleet/state"
 export FC_LOG="$TMPROOT/fc.log"      # fleet-claim invocations other than `host`
 export GH_LOGIN="jakildev"           # what `gh api user` reports
 export GH_REPO_SLUG="jakildev/IrredenEngine"
-unset FLEET_DISPATCH_ID                # a dispatched shell must not seed the re-take
+unset FLEET_DISPATCH_ID                # a dispatched shell must not seed a transaction
 mkdir -p "$BIN" "$STORE" "$FLEET_CLAIMS_DIR"
 mkdir -p "$FLEET_STATE_DIR"
 printf '%s\n' '{"engine":"owner/engine","game":"owner/game"}' > "$FLEET_STATE_DIR/repos.json"
@@ -130,13 +134,20 @@ if [[ "${1:-}" == "repo" && "${2:-}" == "view" && "$*" == "repo view --json name
     printf '%s\n' "$GH_REPO_SLUG"; exit 0
 fi
 if [[ "${1:-}" == "api" && "${2:-}" == "user" ]]; then
-    [[ "$*" == "api user --jq .login" ]] || exit 2
-    printf '%s\n' "$GH_LOGIN"; exit 0
+    [[ "$*" == "api user" ]] || exit 2
+    printf '{"login":"%s"}\n' "$GH_LOGIN"; exit 0
+fi
+if [[ "${1:-}" == "api" && "$#" -eq 2 && "$2" =~ /pulls/([0-9]+)$ ]]; then
+    file="$STORE/head-${BASH_REMATCH[1]}"
+    [[ -f "$file" ]] || exit 1
+    labels="$(sed 's/.*/{"name":"&"}/' "$STORE/labels-${BASH_REMATCH[1]}" | paste -sd, -)"
+    printf '{"head":{"sha":"%s"},"labels":[%s]}\n' "$(grep -v '^$' "$file")" "$labels"; exit 0
 fi
 if [[ "${1:-}" == "api" && "$#" -eq 3 && "${3:-}" == "--paginate" ]]; then
     # The full reviews list (`gh api --paginate` merges top-level arrays).
-    [[ "${2:-}" =~ /pulls/([0-9]+)/reviews$ ]] || exit 2
+    [[ "${2:-}" =~ /pulls/([0-9]+)/reviews(\?per_page=100)?$ ]] || exit 2
     file="$STORE/reviews-json-${BASH_REMATCH[1]}"
+    [[ -f "$file" || ! -f "$STORE/reviews-${BASH_REMATCH[1]}" ]] || { echo '[]'; exit 0; }
     [[ -f "$file" ]] || exit 1
     cat "$file"; exit 0
 fi
@@ -159,8 +170,8 @@ exit "${FT_RC:-0}"
 FTEOF
 chmod +x "$BIN/fleet-transition"
 
-# fleet-claim stub — `host` for the guard; `review-claim` (the swept-claim
-# re-take) is logged and, unless FC_RC says otherwise, adds the label.
+# fleet-claim stub — `host` for the guard; `review-claim` is logged and,
+# unless FC_RC says otherwise, adds the label.
 cat >"$BIN/fleet-claim" <<'FCEOF'
 #!/usr/bin/env bash
 if [[ "$1" == "host" ]]; then echo "${HOST_KEY:-mac}"; exit 0; fi
@@ -543,7 +554,7 @@ assert_eq "$(throttle_arm 1 402 stale-sha fleet:reviewing-mac-worker-2)" "5|0" \
     "T19 throttled: the review-body guard still fires"
 assert_eq "$(cat "$GH_STUB_MISSES")" "" "T19 every stub invocation was modeled"
 
-# --- Replay and swept-claim fixtures ---------------------------------------
+# --- Replay fixtures ---------------------------------------
 # The three bodies keep the verdict line and ending of three real reviews on
 # one head; approve-nits adds an amend-worthy ### Nits to the plain approve.
 BODIES="$TMPROOT/bodies"
@@ -653,53 +664,35 @@ assert_eq "$(run --replay verdict-approve 520 --agent worker-2)" "2" "T22 replay
 assert_eq "$(run --replay 520 --agent worker-2 --no-review-check)" "2" "T22 replay refuses --no-review-check"
 assert_eq "$(ft_calls)" "0" "T22 no transition"
 
-echo "T23: a swept claim is re-taken for this dispatch's own review"
+echo "T23: a label-only verdict never re-takes a swept claim"
 reset_logs; set_labels 530 fleet:wip
 set_head_review 530 head-530 "$BODIES/escalation"
-assert_eq "$(FLEET_DISPATCH_ID=disp-123 run verdict-needs-opus-recheck 530 --agent worker-2)" "0" \
-    "T23 re-take + verdict exits 0"
-assert_eq "$(cat "$FC_LOG")" "review-claim 530 worker-2" "T23 re-takes the claim exactly once"
-assert_eq "$(cat "$FT_LOG")" "verdict-needs-opus-recheck 530" "T23 then applies the verdict once"
-reset_logs; set_labels 531 fleet:wip
-set_head_review 531 head-531 "$BODIES/escalation"
-assert_eq "$(GH_REPO_SLUG=jakildev/irreden FLEET_DISPATCH_ID=disp-123 run verdict-needs-opus-recheck 531 --agent worker-2)" \
-    "0" "T23 game remote: exits 0"
-assert_eq "$(cat "$FC_LOG")" "--repo game review-claim 531 worker-2" "T23 game remote: namespaced re-take"
+assert_eq "$(FLEET_DISPATCH_ID=disp-123 run verdict-needs-opus-recheck 530 --agent worker-2)" "4" \
+    "T23 swept claim: exits 4"
+assert_eq "$(fc_calls)" "0" "T23 no claim is taken after the review is public"
+assert_eq "$(ft_calls)" "0" "T23 no transition"
 
-stage_540() {  # stage_540 <body> [author] [commit] [extra-label]
-    reset_logs
-    set_labels 540 fleet:wip ${4:+"$4"}
-    set_head_review 540 head-540 "$BODIES/$1" "${2:-jakildev}" "${3:-head-540}"
+echo "T24: --submit argument shape"
+reset_logs; set_labels 540 fleet:reviewing-mac-worker-2
+OID="$(printf 'a%.0s' {1..40})"
+submit_shape() {  # submit_shape <what> <args...>
+    local what="$1"; shift
+    assert_eq "$(FLEET_DISPATCH_ID="${DISPATCH-disp-123}" run --submit "$@")" "2" "T24 $what: exits 2"
 }
-swept_arm() {  # swept_arm <what> <dispatch-id> [VAR=value...]
-    local what="$1" dispatch="$2" rc=0
-    shift 2
-    env FLEET_DISPATCH_ID="$dispatch" "$@" "$WRAPPER" verdict-needs-opus-recheck 540 \
-        --agent worker-2 >"$TMPROOT/out" 2>&1 || rc=$?
-    assert_eq "$rc" "4" "T24 $what: still the misroute refusal"
-    assert_eq "$(ft_calls)" "0" "T24 $what: no transition"
-}
-echo "T24: a swept claim stays refused for anything but this dispatch's own review"
-stage_540 escalation;                   swept_arm "different dispatch" disp-999
-assert_eq "$(fc_calls)" "0" "T24 different dispatch: no re-take"
-stage_540 escalation-other-agent;       swept_arm "different agent" disp-123
-assert_eq "$(fc_calls)" "0" "T24 different agent: no re-take"
-stage_540 escalation;                   swept_arm "different login" disp-123 GH_LOGIN=other-login
-assert_eq "$(fc_calls)" "0" "T24 different login: no re-take"
-stage_540 escalation someone-else;      swept_arm "review by a foreign author" disp-123
-assert_eq "$(fc_calls)" "0" "T24 foreign author: no re-take"
-stage_540 escalation jakildev old-540;  swept_arm "review on an old head" disp-123
-assert_eq "$(fc_calls)" "0" "T24 old head: no re-take"
-stage_540 escalation;                   swept_arm "pre-claim dispatch id" preclaim
-assert_eq "$(fc_calls)" "0" "T24 pre-claim id: no re-take"
-stage_540 escalation;                   swept_arm "no dispatch id" ""
-assert_eq "$(fc_calls)" "0" "T24 no dispatch id: no re-take"
-stage_540 escalation jakildev head-540 fleet:reviewing-mac-worker-9
-swept_arm "another reviewer holds the claim" disp-123
-assert_eq "$(fc_calls)" "0" "T24 another reviewer's claim: never stolen"
-assert_eq "$(get_labels 540)" "fleet:reviewing-mac-worker-9 fleet:wip" "T24 the other claim is untouched"
-stage_540 escalation;                   swept_arm "re-take refused by fleet-claim" disp-123 FC_RC=1
-assert_eq "$(fc_calls)" "1" "T24 refused re-take: attempted exactly once"
+GOOD=(verdict-needs-fix 540 --agent worker-2)
+submit_shape "no --head" "${GOOD[@]}" --body-file "$BODIES/needs-fix"
+submit_shape "empty --head=" "${GOOD[@]}" --head= --body-file "$BODIES/needs-fix"
+submit_shape "short --head" "${GOOD[@]}" --head abc1234 --body-file "$BODIES/needs-fix"
+submit_shape "no --body-file" "${GOOD[@]}" --head "$OID"
+submit_shape "empty --body-file=" "${GOOD[@]}" --head="$OID" --body-file=
+submit_shape "missing body file" "${GOOD[@]}" --head="$OID" --body-file="$BODIES/absent"
+submit_shape "no --agent" verdict-needs-fix 540 --head "$OID" --body-file "$BODIES/needs-fix"
+submit_shape "with --replay" "${GOOD[@]}" --replay --head "$OID" --body-file "$BODIES/needs-fix"
+submit_shape "with --no-review-check" "${GOOD[@]}" --no-review-check --head "$OID" --body-file "$BODIES/needs-fix"
+DISPATCH="" submit_shape "no dispatch id" "${GOOD[@]}" --head "$OID" --body-file "$BODIES/needs-fix"
+DISPATCH=preclaim submit_shape "pre-claim dispatch id" "${GOOD[@]}" --head "$OID" --body-file "$BODIES/needs-fix"
+assert_eq "$(run verdict-needs-fix 540 --agent worker-2 --head "$OID")" "2" "T24 --head without --submit: exits 2"
+assert_eq "$(fc_calls)$(ft_calls)" "00" "T24 nothing is claimed or stamped"
 
 echo "T25: --replay reads a review list spread over several gh pages"
 reset_logs; set_labels 550 fleet:reviewing-mac-worker-2
@@ -727,11 +720,6 @@ assert_eq "$(cat "$FT_LOG")" "verdict-needs-fix 510" "T26 the copied approve is 
 stage_510 needs-fix
 add_review 510 teammate COLLABORATOR "hold on"
 refuse_arm "a collaborator's later review" 6
-stage_540 escalation
-add_review 540 stranger NONE "hm"
-assert_eq "$(FLEET_DISPATCH_ID=disp-123 run verdict-needs-opus-recheck 540 --agent worker-2)" "0" \
-    "T26 swept claim: an outside review does not block the re-take"
-assert_eq "$(fc_calls)" "1" "T26 swept claim: re-taken once"
 
 echo "T27: whose review satisfies the review-body guard"
 guard_arm() {  # guard_arm <what> <author> <association> <body> <rc with --agent> <rc without>
@@ -747,6 +735,131 @@ guard_arm "a collaborator's review" teammate COLLABORATOR "lgtm" 5 0
 guard_arm "an outside account's review" stranger NONE "$(cat "$BODIES/approve")" 5 5
 guard_arm "the fleet's review with no body" jakildev OWNER "" 5 0
 REVIEW_STATE=DISMISSED guard_arm "the fleet's dismissed review" jakildev OWNER "$(cat "$BODIES/approve")" 5 5
+
+# --- Transactions, through the real fleet-transition and a stateful gh -----
+TX="$TMPROOT/tx-bin"
+mkdir -p "$TX"
+cp "$(dirname "$0")/fake_review_github.py" "$TX/gh"
+chmod +x "$TX/gh"
+printf '@python3 "%%~dp0gh" %%*\r\n' >"$TX/gh.bat"
+cp "$BIN/sleep" "$TX/sleep"
+ln -s "$SCRIPT_DIR/fleet-transition" "$TX/fleet-transition"
+cat >"$TX/fleet-claim" <<'FCEOF'
+#!/usr/bin/env bash
+if [[ "$1" == "host" ]]; then echo mac; exit 0; fi
+printf '%s reviews=%s\n' "$*" "$(tx_get 'len(s["reviews"])')" >>"$FC_LOG"
+[[ "${FC_RC:-0}" -eq 0 ]] || exit "$FC_RC"
+gh pr edit "$2" --add-label "fleet:reviewing-mac-$3"
+FCEOF
+cat >"$TX/tx_get" <<'GETEOF'
+#!/usr/bin/env bash
+python3 -c 'import json,os,sys
+s = json.load(open(os.environ["FAKE_GH_STATE"]))
+print(eval(sys.argv[1]))' "$1" | tr -d '\r'
+GETEOF
+chmod +x "$TX/fleet-claim" "$TX/tx_get"
+export FAKE_GH_STATE="$TMPROOT/tx-state.json"
+cat >"$BODIES/tx" <<'BODY'
+## Review
+
+**Verdict:** needs-fix
+
+<!-- fleet-review dispatch=disp-123 agent=worker-2 -->
+Reviewed by Claude
+BODY
+
+tx_stage() {  # tx_stage [<label>...] — a fresh PR 7
+    reset_logs
+    PYTHONPATH="$(dirname "$0")" python3 - "$FAKE_GH_STATE" "$@" <<'PY'
+import json, sys
+import fake_review_github as fake
+json.dump(fake.new_state(labels=sys.argv[2:]), open(sys.argv[1], "w"))
+PY
+}
+tx_fault() {  # tx_fault <json list>
+    python3 - "$FAKE_GH_STATE" "$1" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+state["faults"], state["log"] = json.loads(sys.argv[2]), []
+json.dump(state, open(sys.argv[1], "w"))
+PY
+}
+tx_get() { "$TX/tx_get" "$1"; }
+tx_run() {  # tx_run <args...> — echoes the exit code
+    local rc=0
+    PATH="$TX:$PATH" FLEET_DISPATCH_ID=disp-123 "$WRAPPER" "$@" --agent worker-2 --repo owner/engine \
+        >"$TMPROOT/out" 2>&1 || rc=$?
+    echo "$rc"
+}
+SUBMIT=(--submit verdict-needs-fix 7 --head "$OID" --body-file "$BODIES/tx")
+marker() { cat "$FLEET_CLAIMS_DIR/_review-verdict-worker-2" 2>/dev/null || echo none; }
+STATES='[r["state"] for r in s["reviews"]]'
+EDGES='sum(e["label"]["name"] == "fleet:needs-fix" for e in s["events"])'
+
+echo "T29: --submit takes the claim, then lands one review and one edge"
+tx_stage fleet:changes-made
+assert_eq "$(tx_run "${SUBMIT[@]}")" "0" "T29 exits 0"
+assert_eq "$(cat "$FC_LOG")" "review-claim 7 worker-2 reviews=0" "T29 the claim comes before the review"
+assert_eq "$(tx_get "$STATES")" "['COMMENTED']" "T29 one published review"
+assert_eq "$(tx_get 'sorted(s["labels"])')" "['fleet:needs-fix', 'fleet:reviewing-mac-worker-2']" "T29 the edge's labels"
+assert_eq "$(tx_get "$EDGES")" "1" "T29 the edge lands once"
+assert_eq "$(marker)" "7" "T29 records the guarded-release marker"
+tx_stage fleet:changes-made
+assert_eq "$(FC_RC=1 tx_run "${SUBMIT[@]}")" "4" "T29 refused claim: exits 4"
+assert_eq "$(tx_get 's["reviews"], s["events"]')" "([], [])" "T29 refused claim: no review, no edge"
+assert_eq "$(marker)" "none" "T29 refused claim: no marker"
+tx_stage
+tx_fault '[{"match": "POST reviews", "mode": "fail"}]'
+assert_eq "$(tx_run "${SUBMIT[@]}")" "1" "T29 failed create: exits 1"
+assert_eq "$(tx_get "$STATES, $EDGES")" "([], 0)" "T29 failed create: no review, no edge"
+assert_eq "$(marker)" "none" "T29 failed create: no marker"
+for lost in '[{"match":"POST reviews","mode":"lost"}]' '[{"match":"PUT reviews","mode":"lost"}]' \
+            '[{"match":"POST reviews","mode":"ok"},{"match":"POST reviews","mode":"lost"}]'; do
+    tx_stage; tx_fault "$lost"
+    assert_eq "$(tx_run "${SUBMIT[@]}")" "0" "T29 lost answer $lost: exits 0"
+    assert_eq "$(tx_get "$STATES, $EDGES")" "(['COMMENTED'], 1)" "T29 lost answer: one review, one edge"
+done
+tx_stage fleet:changes-made
+sed 's/needs-fix/approve/' "$BODIES/tx" >"$BODIES/tx-approve"
+# The first label edit is the claim's, the second the edge.
+tx_fault '[{"match":"EDIT labels","mode":"ok"},
+           {"match":"EDIT labels","mode":"ok","then":[["head","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]}]'
+assert_eq "$(tx_run --submit verdict-approve 7 --head "$OID" --body-file "$BODIES/tx-approve")" "6" "T29 head moves under an approval: exits 6"
+assert_eq "$(tx_get '"fleet:approved" in [e["label"]["name"] for e in s["events"]]')" "True" "T29 moved head: the edge had landed"
+assert_eq "$(tx_get 'sorted(s["labels"])')" "['fleet:changes-made', 'fleet:reviewing-mac-worker-2']" "T29 moved head: the approval is off and the trigger is back"
+assert_eq "$(tx_get "$STATES")" "[]" "T29 moved head: no review, no draft"
+assert_eq "$(marker)" "none" "T29 moved head: no marker"
+
+tx_interrupt() {  # tx_interrupt — stop a submit at its publishing call
+    tx_stage; tx_fault '[{"match":"POST reviews","mode":"ok"},{"match":"POST reviews","mode":"fail"}]'
+    assert_eq "$(tx_run "${SUBMIT[@]}")" "1" "$1 the publishing call fails"
+    assert_eq "$(tx_get "$STATES, $EDGES")" "(['PENDING'], 1)" "$1 edge landed, review unpublished"
+    rm -f "$FLEET_CLAIMS_DIR/_review-verdict-worker-2"
+    tx_fault '[]'
+}
+echo "T30: --replay finishes an interrupted --submit without a label write"
+tx_interrupt T30
+assert_eq "$(tx_run --replay 7)" "0" "T30 replay exits 0"
+assert_eq "$(tx_get "$STATES, $EDGES")" "(['COMMENTED'], 1)" "T30 published once, same single edge"
+assert_eq "$(tx_get 's["log"]')" "['POST reviews']" "T30 the publishing call is the only write"
+assert_eq "$(marker)" "7" "T30 records the guarded-release marker"
+tx_fault '[]'
+assert_eq "$(tx_run --replay 7)" "0" "T30 a published review is final"
+assert_eq "$(tx_get 's["log"]')" "[]" "T30 replaying it writes nothing"
+tx_interrupt T30
+PATH="$TX:$PATH" gh pr edit 7 --remove-label fleet:needs-fix --add-label fleet:approved
+tx_fault '[]'
+assert_eq "$(tx_run --replay 7)" "0" "T30 newer verdict: exits 0"
+assert_eq "$(tx_get "$STATES")" "[]" "T30 newer verdict: the review is withdrawn"
+assert_eq "$(tx_get 's["log"]')" "['DELETE reviews']" "T30 newer verdict: no label write"
+
+echo "T31: a label-only verdict after this dispatch's own --submit"
+tx_interrupt T31
+assert_eq "$(tx_run verdict-needs-fix 7)" "7" "T31 unpublished review: exits 7"
+tx_run --replay 7 >/dev/null; tx_fault '[]'
+assert_eq "$(tx_run verdict-needs-fix 7)" "0" "T31 same edge: already in place"
+assert_eq "$(tx_run verdict-approve 7)" "7" "T31 another edge: exits 7"
+assert_eq "$(tx_get 's["log"]')" "[]" "T31 nothing is written"
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

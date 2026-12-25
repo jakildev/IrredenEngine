@@ -1668,7 +1668,8 @@ derive_dispatch_outcome() {
 # discharged it — never the pane: `declined` (a `declined:` comment from this
 # pane since dispatch, written by `fleet-claim decline`), `abandoned` (the
 # lane's claim label for this pane still standing with no record — for a
-# task, with no open PR referencing it), `noop` (claim released with only
+# task, with no open PR referencing it), `handoff` (a `review` pane left its
+# own unpublished review on the head), `noop` (claim released with only
 # claim-label churn since dispatch), or `finished` (the target shows progress).
 # Read off GitHub: the issue itself (labels + updated_at; the issues endpoint
 # serves PRs too), its comments and paginated timeline, and — for the kinds
@@ -1705,7 +1706,7 @@ assess_prs_file() {
 }
 
 # Sets ASSESS_LINE to `<verdict>\t<updated_at>\t<detail>`: verdict finished|
-# declined|abandoned|noop, or `unknown`. A variable rather
+# declined|abandoned|handoff|noop, or `unknown`. A variable rather
 # than stdout so the caller stays in this shell and the pass cache persists.
 # $1 = target, $2 = agent (the worktree basename the claim was taken
 # under), $3 = dispatch epoch.
@@ -1717,7 +1718,7 @@ assess_target_completion() {
     command -v gh >/dev/null 2>&1 || return 0
     [[ -n "$ASSESS_TMP" ]] || assess_pass_begin
     local slug key since_iso out timeline_file
-    local -a prs_arg=() timeline_arg=()
+    local -a prs_arg=() timeline_arg=() pending_arg=()
     slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
     key=$(fleet_target_key "$target")
     since_iso=$(date -u -d "@$since" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null \
@@ -1748,6 +1749,15 @@ assess_target_completion() {
         fi
         timeline_arg=(--timeline-json "$timeline_file")
     fi
+    # Only the first pass over a head is handed off. A `verdict-replay` that
+    # leaves the journal standing is judged like any other exit, so its own
+    # dispatch cap bounds the retries.
+    if [[ "$FLEET_TARGET_KIND" == review ]] \
+        && python3 "$FLEET_LIB_DIR/fleet_review_transaction.py" pending \
+            --repo "$slug" --pr "$FLEET_TARGET_NUM" \
+            > "$ASSESS_TMP/$key.pending.json" 2>/dev/null; then
+        pending_arg=(--pending-review-json "$ASSESS_TMP/$key.pending.json")
+    fi
     out=$(python3 "$FLEET_LIB_DIR/fleet_completion.py" assess \
         --claim-label "${FLEET_TARGET_LABEL[$FLEET_TARGET_KIND]:-fleet:claim-}$(host_key)-$agent" \
         --host-agent "$(host_key)-$agent" --since "$since" \
@@ -1755,9 +1765,10 @@ assess_target_completion() {
         --issue-json "$ASSESS_TMP/$key.issue.json" \
         --comments-json "$ASSESS_TMP/$key.comments.json" \
         ${timeline_arg[@]+"${timeline_arg[@]}"} \
+        ${pending_arg[@]+"${pending_arg[@]}"} \
         ${prs_arg[@]+"${prs_arg[@]}"} 2>/dev/null) || out=""
     case "${out%%$'\t'*}" in
-        finished|declined|abandoned|noop|unknown) ASSESS_LINE="$out" ;;
+        finished|declined|abandoned|handoff|noop|unknown) ASSESS_LINE="$out" ;;
     esac
 }
 
@@ -1817,6 +1828,19 @@ handle_abandoned_target() {
     else
         abandon_release "$target" "$agent" "abandoned on first exit (no resumable session)"
     fi
+}
+
+# A review pane that ended with its own unpublished review on the PR's head.
+# The sonnet lane's `verdict-replay` finishes it once the claim is gone, so
+# there is nothing to salvage or count against the target. The session goes
+# too: resumed, it would hold a review another pane is finishing.
+# $1 = target, $2 = agent, $3 = detail.
+handle_handoff_target() {
+    target_complete "$1"
+    fleet_release_assignment "$1" "$2"
+    rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json"
+    mkdir -p "$TRIGGERS_DIR" && touch "$TRIGGERS_DIR/sonnet-reviewer" || true
+    log "$1: handed off by $2 ($3) — claim released, verdict-replay re-armed"
 }
 
 # True when <agent>'s session sidecar would resume the abandoned dispatch: the
@@ -2368,6 +2392,7 @@ cleanup_stale_dispatches() {
             IFS=$'\t' read -r verdict updated detail <<< "$ASSESS_LINE"
             case "$verdict" in
                 finished)  claimed=yes; target_complete "$target" ;;
+                handoff)   claimed=yes; handle_handoff_target "$target" "$agent" "$detail" ;;
                 noop)      claimed=no ;;
                 declined)
                     claimed=no

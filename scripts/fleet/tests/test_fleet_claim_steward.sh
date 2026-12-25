@@ -50,6 +50,14 @@ assert_exit() {
 }
 
 TMPROOT=$(mktemp -d)
+# The pane running this suite may itself be a dispatched fleet iteration.
+unset FLEET_DISPATCH_ID
+export FLEET_CLAIMS_DIR="$TMPROOT/claims"
+export FLEET_STATE_DIR="$TMPROOT/state"
+export FLEET_HEARTBEATS_DIR="$TMPROOT/heartbeats"
+export FLEET_RESERVATIONS_DIR="$TMPROOT/reservations"
+mkdir -p "$FLEET_CLAIMS_DIR" "$FLEET_STATE_DIR/dispatch" "$FLEET_STATE_DIR/dispatch-current" \
+    "$FLEET_HEARTBEATS_DIR" "$FLEET_RESERVATIONS_DIR"
 export FLEET_ORPHANS_DIR="$TMPROOT/orphans"
 export FLEET_TEST_HOST="mac"
 export FLEET_CLAIM_NO_SLEEP=1
@@ -254,6 +262,68 @@ else
     ok "TTL override respected; nothing swept"
 fi
 unset FLEET_CLAIM_STALE_SECS_STEWARD
+
+echo "T8: steward-claim stamps its dispatch, steward-release removes the stamp"
+STAMP="$FLEET_CLAIMS_DIR/_steward-engine-70-epic-steward.json"
+claim_stub() {
+    case "${1:-} ${2:-}" in
+        api*) printf '[[{"name":"%s"}]]\n' "${FLEET_CLAIM_CANDIDATE:-$MINE}" ;;
+        *)    return 0 ;;
+    esac
+}
+eval "sweep_$(declare -f gh)"
+gh() { claim_stub "$@"; }
+FLEET_DISPATCH_ID=D1
+cmd_steward_claim 70 epic-steward >/dev/null 2>&1 || bad "steward-claim 70 failed"
+assert_eq "$(cat "$STAMP" 2>/dev/null)" \
+    '{"umbrella":70,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' \
+    "the stamp names the umbrella, repository, agent and dispatch"
+cmd_steward_release 70 epic-steward >/dev/null 2>&1
+[[ ! -e "$STAMP" ]] && ok "release removed the stamp" || bad "release left the stamp"
+cmd_steward_claim 70 epic-steward >/dev/null 2>&1 || bad "second steward-claim 70 failed"
+unset FLEET_DISPATCH_ID
+cmd_steward_claim 70 epic-steward >/dev/null 2>&1 || bad "id-less steward-claim 70 failed"
+[[ ! -e "$STAMP" ]] && ok "an id-less claim drops an earlier pass's stamp" \
+    || bad "an id-less claim left an earlier pass's stamp"
+
+echo "T9: a live stewardship survives the TTL; an ended or later one does not"
+gh() { sweep_gh "$@"; }
+sweep() { : > "$REMOVE_LOG"; cmd_cleanup_gh "jakildev/IrredenEngine" 2>&1; }
+swept() { grep -c -- "issue edit 70 .*--remove-label fleet:stewarding-mac-epic-steward" "$REMOVE_LOG" || true; }
+steward_record() {
+    printf '{"role":"%s","pane":"%%2","agent":"epic-steward"}\n' "$1" \
+        > "$FLEET_STATE_DIR/dispatch/pane-2.json"
+}
+printf '%s\n' '{"umbrella":70,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' > "$STAMP"
+printf 'D1\n' > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
+steward_record epic-steward
+out=$(sweep)
+assert_eq "$(swept)" 0 "a 2h-old claim with its own live dispatch is kept"
+case "$out" in
+    *"owner live: steward-dispatch"*) ok "the keep names the live owner" ;;
+    *) bad "sweep output missing the keep line: $out" ;;
+esac
+printf 'D2\n' > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
+sweep >/dev/null
+assert_eq "$(swept)" 1 "a later steward dispatch in the same pane does not keep it"
+printf 'D1\n' > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
+rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
+sweep >/dev/null
+assert_eq "$(swept)" 1 "an ended dispatch does not keep it"
+steward_record epic-steward
+rm -f "$STAMP"
+sweep >/dev/null
+assert_eq "$(swept)" 1 "a label with no stamp ages out as before"
+
+echo "T10: another host's stewarding label is judged by age alone"
+printf '%s\n' '{"umbrella":71,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' \
+    > "$FLEET_CLAIMS_DIR/_steward-engine-71-epic-steward.json"
+FRESH_AT="$STALE_AT" sweep >/dev/null
+if grep -q -- "issue edit 71 .*--remove-label $OTHER" "$REMOVE_LOG"; then
+    ok "a same-named local steward does not keep another host's label"
+else
+    bad "cross-host label kept (log: $(cat "$REMOVE_LOG"))"
+fi
 
 echo
 echo "================================"
