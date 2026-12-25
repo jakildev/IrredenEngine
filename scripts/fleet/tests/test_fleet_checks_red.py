@@ -629,15 +629,15 @@ def replay(github, comments=(), head=H1, **options):
     """`decide` for an approved head over what `github` answers."""
     live = attached(github)
     return decide([subject.APPROVED], head=head, comments=list(comments), events=SENT_BACK,
-                  readings=live["suiteReadings"], gaps=live["suiteGaps"], **options)
+                  readings=live["suiteReadings"], gaps=live.get("suiteGaps", {}), **options)
 
 
 def ungraded(head="A@1", master="A@1", **options):
     """A head whose base run was cancelled, between two green graded runs with
     a skipped one nearer on each side."""
-    return FakeGitHub(head, master, base_conclusion="cancelled",
-                      **{"before": ["skipped", "success"], "after": ["skipped", "success"],
-                         **options})
+    return FakeGitHub(head, master, **{
+        "base_conclusion": "cancelled", "before": ["skipped", "success"],
+        "after": ["skipped", "success"], **options})
 
 
 class NoReadingAtTheBase(unittest.TestCase):
@@ -668,7 +668,11 @@ class NoReadingAtTheBase(unittest.TestCase):
                 ("that run is unfinished", ungraded(others=[
                     other_run(status="in_progress", conclusion=None)])),
                 ("a master run in between is unfinished",
-                 ungraded(after=[("in_progress", None), "success"]))):
+                 ungraded(after=[("in_progress", None), "success"])),
+                ("master's run on the base is in progress",
+                 ungraded(base_conclusion=("in_progress", None))),
+                ("master's run on the base is queued",
+                 ungraded(base_conclusion=("queued", None)))):
             with self.subTest(name):
                 self.assert_left_alone(github)
 

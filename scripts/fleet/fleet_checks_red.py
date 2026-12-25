@@ -299,8 +299,9 @@ def doubts_between(reader, path, run, base, tokens, before, after):
             doubts.update(dict.fromkeys(
                 hit, "both graded master runs around that base pass, but other pull requests "
                      "tested between them failed it"))
-    if unfinished or any(row["run"] and row["run"].get("status") != "completed"
-                         for row in before[:-1] + after[:-1]):
+    master_runs = [reader.master_run_at(path, base),
+                   *(row["run"] for row in before[:-1] + after[:-1])]
+    if unfinished or any(row and row.get("status") != "completed" for row in master_runs):
         for token in tokens:
             doubts.setdefault(token, "a run of it between the two graded master runs around "
                                      "that base is unfinished")
