@@ -97,13 +97,13 @@ pattern (`C_ActiveLodLevel` ← `LOD_UPDATE`; `C_GlobalModifiers`):
   radius, std::vector<SpatialHit>& out)` and `queryAabb(vec3 min, vec3 max,
   std::vector<SpatialHit>& out)` where `SpatialHit { EntityId m_id; vec3
   m_pos; }`. Out-param, caller owns capacity.
-- **Query surface (Lua)** — a binding next to `bindLuaDrivenEcs` that returns a
-  Lua array of `{id, x, y, z}` records from `queryRadius` only. `queryAabb` is
-  intentionally C++-only in v1 (rect-region Lua queries are a future extension
-  — nothing in the #1354 motivation needed them). Returning the position
-  **inline** is what keeps the Lua path footgun-safe *and* sidesteps the
-  C++-component-foreign-read gap (gap 2 above): the caller never needs a
-  foreign `C_WorldTransform` read.
+- **Query surface (Lua)** — `IRSpatial.queryRadius` returns `{id, x, y, z}`
+  records. `IRSpatial.gather(x, y, z, radius, maxHits)` is the allocation-free
+  tick form: it returns a count, then `hitX(k)`, `hitY(k)`, and `hitZ(k)` read
+  a 0-based hit. It returns at most 64 hits; they are neither sorted nor nearest
+  first, include the caller when it is tagged, and last only until the same
+  thread's next `gather`. `queryAabb` stays C++-only. Inline positions keep the
+  Lua path footgun-safe and avoid a foreign `C_WorldTransform` read.
 
 ---
 

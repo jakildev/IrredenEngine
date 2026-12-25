@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
 from compare_perf_runs import parse_report  # noqa: E402
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options  # noqa: E402
 from repeat_profile import t_one_sided_95  # noqa: E402
 
 CANVAS = ["--only", "shadowbox,floor", "--probe-grid", "--probe-floor-mode", "grid",
@@ -99,11 +100,11 @@ def parse_sample(path):
     return out, report.steady_frame_times_ms()
 
 
-def profile(tree, target, demo_args, output, timeout):
+def profile(tree, target, demo_args, output, timeout, quiet_guard=False):
     env = dict(os.environ, IRREDEN_BUILD_DIR=str(tree))
     command = [sys.executable, "scripts/perf/repeat_profile.py", "--target", target,
-               "--output", str(output), "--repeats", "1", "--timeout", str(timeout), "--",
-               *demo_args]
+               "--output", str(output), "--repeats", "1", "--timeout", str(timeout),
+               *quiet_guard_options(quiet_guard), "--", *demo_args]
     subprocess.run(command, cwd=ROOT, env=env, check=True)
     reports = sorted(output.glob("run-*.txt"))
     if not reports:
@@ -184,6 +185,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--baseline", type=Path, required=True, help="base build tree")
     parser.add_argument("--head", type=Path, required=True, help="candidate build tree")
     parser.add_argument("--arm", action="append", metavar="NAME=TREE",
@@ -216,7 +218,7 @@ def main():
             for arm in order:
                 sample, frame_times, command, identity = profile(
                     arms[arm], target, demo_args, output / name / f"pair-{pair}" / arm,
-                    args.timeout)
+                    args.timeout, args.quiet_guard)
                 samples[arm].append(sample)
                 frames[arm].extend(frame_times)
                 commands[arm] = command

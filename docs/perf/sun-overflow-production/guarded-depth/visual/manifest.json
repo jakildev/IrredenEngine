@@ -119,8 +119,8 @@
   },
   "files": {
     "captures.json": {
-      "sha256": "0f2498e90ab0554054f291c13a3a74d05e27af5c272b949a2462ecde179f8797",
-      "bytes": 19595
+      "sha256": "50005c96b5391ff2c186d127bd4501d567f824ac327216371b069ab8c2a4e4e6",
+      "bytes": 18913
     },
     "far-128/config.lua": {
       "sha256": "945b0f31fcbcd27aa1dac051e6cf25541f00812dbb6663ec7487549a764772d6",

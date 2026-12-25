@@ -238,6 +238,9 @@ class Parser {
     int autoProfileFrames() const;
     bool autoProfileBare() const;
     bool autoRecordRealTime() const;
+    /// True when any automated capture or profiling verb was supplied,
+    /// independent of its parsed frame count.
+    bool isScriptedRun() const;
     std::string configPreset() const;
     int workerThreads() const;
     std::string windowMode() const;

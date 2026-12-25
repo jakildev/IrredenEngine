@@ -36,6 +36,7 @@ from fleet_perf_capture import (  # noqa: E402
     missing_report_parts,
     parse_request,
     prune_terminal,
+    read_capture_status,
     redact_report,
     report_parts,
     request_root,
@@ -44,7 +45,9 @@ from fleet_perf_capture import (  # noqa: E402
     utc_now,
     validate_ref_selector,
     validate_tool_args,
+    whole_windows_waited,
     within_window,
+    write_capture_status,
 )
 
 
@@ -102,6 +105,10 @@ def gh(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[st
 
 
 _outside_items_logged: set[tuple[str, int]] = set()
+_busy_candidates: list[Candidate] = []
+_busy_candidates_at: float | None = None
+BUSY_CANDIDATES_SECONDS = 600
+WAIT_REASON_SECONDS = 3600
 
 
 def opened_by_trusted(kind: str, node: dict) -> bool:
@@ -880,6 +887,108 @@ def process_candidate(repo: str, candidate: Candidate, capture_root: Path, state
             active.unlink(missing_ok=True)
 
 
+def waiting_requests(
+    candidates: list[Candidate], capture_root: Path
+) -> list[tuple[Candidate, CaptureRequest | None]]:
+    waiting = []
+    for candidate in candidates:
+        try:
+            request = read_request(candidate)
+        except RequestError:
+            request = None
+        state_path = (
+            request_root(
+                capture_root,
+                candidate.kind,
+                candidate.number,
+                request.request_hash if request else "invalid",
+            )
+            / "state.json"
+        )
+        try:
+            state = json.loads(state_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            state = {}
+        if state.get("label_applied_at") != candidate.label_applied_at:
+            state = {}
+        attempt = int(state.get("resume_attempt") or (int(state.get("attempt", 0)) + 1))
+        if not state.get("terminal") and attempt <= 2:
+            waiting.append((candidate, request))
+    return waiting
+
+
+def report_waiting_reason(
+    state_dir: Path,
+    waiting: list[tuple[Candidate, CaptureRequest | None]],
+    now: datetime,
+    now_seconds: float,
+    window: str,
+    idle_seconds: int,
+    idle_since: float | None,
+    dispatches: list[str],
+    will_attempt: bool = False,
+) -> None:
+    previous = read_capture_status(state_dir)
+    written_at = utc_now()
+    in_window = any(
+        within_window(now, window, request.timeout_seconds if request else 1)
+        for _, request in waiting
+    )
+    if not waiting or will_attempt:
+        reason, value = None, None
+    elif not in_window:
+        reason, value = "outside-window", window
+    elif dispatches:
+        reason, value = "live-dispatches", str(len(dispatches))
+    else:
+        idle = max(0, int(now_seconds - (idle_since if idle_since is not None else now_seconds)))
+        reason, value = "idle-seconds", f"{idle} of {idle_seconds}"
+    held_since = previous.get("reason_since") if previous.get("reason") == reason else written_at
+    last_line_at = float(previous.get("reason_line_at", 0))
+    should_log = (
+        reason is not None
+        and (
+            previous.get("reason") != reason
+            or now_seconds - last_line_at >= WAIT_REASON_SECONDS
+        )
+    )
+    oldest = min((candidate.label_applied_at for candidate, _ in waiting), default=None)
+    whole_windows = 0
+    for candidate, _ in waiting:
+        try:
+            waited = whole_windows_waited(
+                datetime.fromisoformat(candidate.label_applied_at.replace("Z", "+00:00")),
+                now,
+                window,
+            )
+        except (RequestError, ValueError, TypeError):
+            waited = 0
+        whole_windows += int(waited > 0)
+    status = {
+        "written_at": written_at,
+        "waiting_count": len(waiting),
+        "oldest_label_at": oldest,
+        "reason": reason,
+        "reason_value": value,
+        "reason_since": held_since if reason else None,
+        "reason_line_at": now_seconds if should_log else last_line_at,
+        "last_idle_at": previous.get("last_idle_at"),
+        "whole_window_count": whole_windows,
+    }
+    if not dispatches and idle_since is not None and idle_ready(
+        idle_since, now_seconds, idle_seconds
+    ) and in_window:
+        status["last_idle_at"] = written_at
+    write_capture_status(state_dir, status)
+    if should_log:
+        print(
+            f"{written_at} fleet-perf-capture: waiting requests={len(waiting)} "
+            f"reason={reason} value={value}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def tick(args: argparse.Namespace) -> bool:
     if platform.system() != "Darwin" and not os.environ.get("FLEET_CAPTURE_TEST_PLATFORM"):
         return False
@@ -895,28 +1004,75 @@ def tick(args: argparse.Namespace) -> bool:
     finally:
         admission.release()
     idle_stamp = state_dir / "perf-capture-idle-since"
-    if live_dispatches(state_dir / "dispatch"):
+    now_seconds = time.time()
+    dispatches = live_dispatches(state_dir / "dispatch")
+    global _busy_candidates, _busy_candidates_at
+    if dispatches:
         idle_stamp.unlink(missing_ok=True)
+        if (
+            _busy_candidates_at is None
+            or now_seconds - _busy_candidates_at >= BUSY_CANDIDATES_SECONDS
+        ):
+            _busy_candidates = fetch_candidates(args.repo)
+            _busy_candidates_at = now_seconds
+        now = datetime.now().astimezone()
+        window = os.environ.get("FLEET_CAPTURE_WINDOW", "00:00-07:00")
+        idle_seconds = int(os.environ.get("FLEET_CAPTURE_IDLE_SECONDS", "900"))
+        report_waiting_reason(
+            state_dir,
+            waiting_requests(_busy_candidates, capture_root),
+            now,
+            now_seconds,
+            window,
+            idle_seconds,
+            None,
+            dispatches,
+        )
         return False
     candidates = fetch_candidates(args.repo)
-    if not candidates:
-        return False
+    waiting = waiting_requests(candidates, capture_root)
     now = datetime.now().astimezone()
     window = os.environ.get("FLEET_CAPTURE_WINDOW", "00:00-07:00")
     idle_seconds = int(os.environ.get("FLEET_CAPTURE_IDLE_SECONDS", "900"))
-    if not idle_stamp.exists():
+    idle_since = float(idle_stamp.read_text()) if idle_stamp.exists() else None
+    will_attempt = (
+        bool(waiting)
+        and idle_since is not None
+        and idle_ready(idle_since, now_seconds, idle_seconds)
+        and any(
+            within_window(
+                now,
+                window,
+                request.timeout_seconds if request else 1,
+            )
+            for _, request in waiting
+        )
+    )
+    report_waiting_reason(
+        state_dir,
+        waiting,
+        now,
+        now_seconds,
+        window,
+        idle_seconds,
+        idle_since,
+        [],
+        will_attempt,
+    )
+    if not candidates:
+        return False
+    if idle_since is None:
         idle_stamp.parent.mkdir(parents=True, exist_ok=True)
         idle_stamp.write_text(str(time.time()))
         return False
-    if not idle_ready(float(idle_stamp.read_text()), time.time(), idle_seconds):
+    if not idle_ready(idle_since, now_seconds, idle_seconds):
         return False
     for candidate in candidates:
         try:
             request = read_request(candidate)
         except RequestError:
             request = None
-        timeout = request.timeout_seconds if request else 1
-        if within_window(now, window, timeout):
+        if within_window(now, window, request.timeout_seconds if request else 1):
             if process_candidate(args.repo, candidate, capture_root, state_dir):
                 idle_stamp.unlink(missing_ok=True)
                 return True

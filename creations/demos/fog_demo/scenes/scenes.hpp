@@ -3,12 +3,32 @@
 
 #include "../fog_demo_state.hpp"
 
+#include <irreden/ir_entity.hpp>
+#include <irreden/ir_math.hpp>
 #include <irreden/ir_render.hpp>
 
+#include <irreden/voxel/components/component_shape_descriptor.hpp>
+
+#include <span>
 #include <string>
+#include <vector>
+
+// Scene builders the entry file defines and the scene units call.
+IREntity::EntityId createShape(
+    IRMath::vec3 position, IRRender::ShapeType type, IRMath::vec4 params, IRMath::Color color
+);
+IREntity::EntityId createFieldShape(
+    IRMath::vec3 position, IRRender::ShapeType type, IRMath::vec4 params, IRMath::Color color
+);
 
 namespace FogDemo {
 
+constexpr IRMath::Color kFogDebugUnexploredColor{255, 0, 255, 255};
+// The non-cardinal yaw that renders the paint scenes through the per-axis route.
+constexpr float kEdgeZCostCeilingPaintYaw = 0.35f;
+// A texel darker than this before fog contributes no ratio: the divisor is
+// noise there.
+constexpr float kBodyProbeMinLuminance = 8.0f;
 constexpr float kFogRimFadeCells = 8.0f;
 constexpr float kOcclusionRadius = 12.0f;
 constexpr float kOcclusionGroundZ = 4.5f;
@@ -57,11 +77,23 @@ extern const IRVideo::AutoScreenshotShot kOcclusionColumnTopShots[2];
 
 OcclusionScene parseOcclusionScene(const std::string &name);
 IRMath::vec3 occlusionGroundEye();
+// Logs "<tag> FAIL: <message>" and exits non-zero unless @p condition holds.
+void requireFogProbe(const char *tag, bool condition, const char *message);
 void requireSurfaceProbe(bool condition, const char *message);
 bool colorNear(IRMath::Color color, IRMath::vec3 expected, float tolerance);
 bool colorMatches(IRMath::Color color, IRMath::vec3 expected);
 bool colorEquals(IRMath::Color a, IRMath::Color b);
 bool carrierIsEntity(IRMath::uvec2 carrier, IREntity::EntityId entity);
+bool matchesFogDebugColor(IRMath::Color color);
+void tallyEntityTexels(
+    const std::vector<IREntity::EntityId> &ids,
+    const std::vector<IRMath::Color> &colors,
+    std::span<const IREntity::EntityId> entities,
+    int &texels,
+    int &unexplored
+);
+void countEntityTexels(std::span<const IREntity::EntityId> entities, int &texels, int &unexplored);
+float luminanceOf(IRMath::Color color);
 int rasterScale(const IRRender::FrameDataVoxelToCanvas &frameData);
 IRMath::vec3 canvasTexelToWorld(
     IRMath::ivec2 texel, int encoded, const IRRender::FrameDataVoxelToCanvas &frameData
@@ -77,6 +109,11 @@ void probeColumnTop(State &state);
 void initOcclusionScene(State &state);
 
 IREntity::EntityId createEdgeGroundSlab(IRMath::ivec2 footprint = {60, 60});
+
+// Runs at the render front; logs FOG-PAINT-PROBE for the central pillar.
+void probeCeilingPillarPaint(State &demo);
+// Runs at the render front; logs FOG-PERAXIS-PROBE once at the paint yaw.
+void probePerAxisPaint(State &demo);
 
 } // namespace FogDemo
 
