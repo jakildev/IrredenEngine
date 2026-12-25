@@ -20,13 +20,9 @@ that it runs once per frame without pretending to consume a component.
 
 `python3 scripts/lint_creation_pipelines.py` derives the suite-stage set from
 the registry, scans tracked C++ files reported by `git ls-files creations`,
-and ratchets raw suite-stage calls and empty tick lambdas independently per
-file. CI uses `--against` so inherited debt remains visible without failing an
-unrelated change.
+and fails on any raw suite-stage call or empty tick lambda. Every file's budget
+is zero: no baseline entry admits a finding.
 
 ## Live deviations
 
-Existing counts are recorded in
-`scripts/lint_creation_pipelines_baseline.json`. Ordinary changes leave that
-file untouched: the master-side ratchet job uses `--update-baseline` to shrink
-it after debt disappears. A raise requires the owner override label.
+None.
