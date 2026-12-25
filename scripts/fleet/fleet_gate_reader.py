@@ -1033,9 +1033,23 @@ def classify_stranded_repo(slug):
     return rows
 
 
+def shape_repo(slug):
+    """Every open PR with why tier-0 may not rebase it, "" when it may."""
+    prs = _live_prs(slug)
+    return [
+        {
+            "number": pr["number"],
+            "headRefName": pr.get("headRefName"),
+            "headRefOid": pr.get("headRefOid"),
+            "reason": eligible_shape(pr, prs),
+        }
+        for pr in prs
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("classify", "stranded", "skip-regex"))
+    parser.add_argument("command", choices=("classify", "stranded", "shape", "skip-regex"))
     parser.add_argument("--repo")
     parser.add_argument("--eligible-only", action="store_true")
     args = parser.parse_args()
@@ -1044,11 +1058,12 @@ def main():
         return
     if not args.repo:
         parser.error(f"{args.command} requires --repo")
-    rows = (
-        classify_stranded_repo(args.repo)
-        if args.command == "stranded"
-        else classify_repo(args.repo)
-    )
+    readers = {
+        "classify": classify_repo,
+        "stranded": classify_stranded_repo,
+        "shape": shape_repo,
+    }
+    rows = readers[args.command](args.repo)
     if args.eligible_only:
         rows = [
             row for row in rows

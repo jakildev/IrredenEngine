@@ -2317,6 +2317,42 @@ cat >> "$AM_LEDGER" << 'EOF'
 EOF
 out=$(run_lane)
 assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #401" "merge-pending after a refusal says the lane is working again"
+
+# A refusal for want of the `workflows` permission: the fleet's until the lane
+# records that the owner merges it, never GitHub's raw text.
+WORKFLOW_REASON="edits a workflow file; the fleet's app may not merge it"
+cat > "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:00:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"GraphQL: refusing to allow a GitHub App to create or update workflow `.github/workflows/x.yml` without `workflows` permission (mergePullRequest)"}
+{"ts":"2026-10-21T14:01:00Z","event":"merge-failed","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","error":"X Pull request jakildev/IrredenEngine#401 is not mergeable: the base branch policy prohibits the merge."}
+EOF
+out=$(run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "engine PR #401" "a pending workflow update is the fleet's, not the owner's"
+assert_contains "$taking" "the fleet updates this branch, then the auto-merge lane merges it" "the row says what the fleet does next"
+assert_absent "$(section_of "$out" "## Merge queue: ready")" "#401" "a pending workflow update is not in the owner's list"
+assert_absent "$out" "refusing to allow" "GitHub's workflow text is shown nowhere"
+printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
+assert_contains "$(section_of "$(run_lane)" "## Merge queue: auto-merging")" "engine PR #401" "a pending update is the fleet's under a narrower class too"
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:02:00Z","event":"workflow-hold","repo":"jakildev/IrredenEngine","pr":401,"head":"aaaaaaaaa1010000000000000000000000000000","outcome":"owner","reason":"fixture"}
+EOF
+out=$(run_lane)
+ready_section=$(section_of "$out" "## Merge queue: ready")
+row="engine PR #401"
+assert_eq "$(printf '%s\n' "$ready_section" | grep -cF "$row")" "1" "an owner outcome lists the PR once under the owner's merges"
+assert_contains "$ready_section" "$WORKFLOW_REASON; merge this yourself" "the row gives the reason"
+assert_absent "$ready_section" "base branch policy" "the later policy text is attributed to the hold"
+assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#401" "an owner outcome leaves the lane's list"
+
+cat >> "$AM_LEDGER" << 'EOF'
+{"ts":"2026-10-21T14:03:00Z","event":"workflow-hold-released","repo":"jakildev/IrredenEngine","pr":399,"files":[".github/workflows/x.yml"]}
+EOF
+out=$(run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "engine PR #401" "a released head is the lane's again"
+assert_contains "$taking" "note: the auto-merge lane merges this once every check on the head is green" "a released head carries no refusal"
 rm -f "$AM_LEDGER" "$AM_CURSOR"
 
 printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"

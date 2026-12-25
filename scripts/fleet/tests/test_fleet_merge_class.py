@@ -76,6 +76,56 @@ class MergeRefusal(unittest.TestCase):
                 self.assertFalse(mc.is_merge_refusal(error))
 
 
+class WorkflowHolds(unittest.TestCase):
+    WORKFLOW = ("GraphQL: refusing to allow a GitHub App to create or update workflow "
+                "`.github/workflows/x.yml` without `workflows` permission (mergePullRequest)")
+    POLICY = "X Pull request o/r#1 is not mergeable: the base branch policy prohibits the merge."
+    TIMEOUT = ("GraphQL: Unable to determine if workflow can be created or updated due to "
+               "timeout; workflows scope may be required. (mergePullRequest)")
+
+    @staticmethod
+    def failed(error, pr=1, head="a", ts="t1", repo="o/r"):
+        return {"event": "merge-failed", "repo": repo, "pr": pr, "head": head, "ts": ts,
+                "error": error}
+
+    def holds(self, *events):
+        return mc.workflow_holds(events, "o/r")
+
+    def test_the_policy_text_belongs_to_the_hold_only_after_the_workflow_text(self):
+        self.assertEqual(self.holds(self.failed(self.POLICY), self.failed(self.TIMEOUT)), {})
+        self.assertEqual(self.holds(self.failed(self.WORKFLOW, head="b"),
+                                    self.failed(self.POLICY)).keys(), {(1, "b")})
+        hold = self.holds(self.failed(self.POLICY, ts="t0"), self.failed(self.WORKFLOW),
+                          self.failed(self.POLICY, ts="t2"))[(1, "a")]
+        self.assertEqual((hold.held, hold.since, hold.refusals, hold.owner),
+                         (True, "t1", 2, False))
+
+    def test_another_repository_is_not_read(self):
+        self.assertEqual(self.holds(self.failed(self.WORKFLOW, repo="o/other")), {})
+
+    def test_an_outcome_is_for_its_own_head(self):
+        outcome = {"event": "workflow-hold", "repo": "o/r", "pr": 1, "outcome": "owner"}
+        holds = self.holds(self.failed(self.WORKFLOW), {**outcome, "head": "b"})
+        self.assertFalse(holds[(1, "a")].owner)
+        holds = self.holds(self.failed(self.WORKFLOW), {**outcome, "head": "a"})
+        self.assertTrue(holds[(1, "a")].owner)
+
+    def test_a_release_counts_only_later_refusals_and_drops_the_outcome(self):
+        events = [self.failed(self.WORKFLOW),
+                  {"event": "workflow-hold", "repo": "o/r", "pr": 1, "head": "a",
+                   "outcome": "owner"},
+                  {"event": "workflow-hold-released", "repo": "o/r", "pr": 9}]
+        self.assertFalse(self.holds(*events)[(1, "a")].held)
+        for text in (self.WORKFLOW, self.POLICY):
+            hold = self.holds(*events, self.failed(text, ts="t9"))[(1, "a")]
+            self.assertEqual((hold.held, hold.since, hold.refusals, hold.owner),
+                             (True, "t9", 1, False))
+
+    def test_a_merge_ends_the_pull_requests_holds(self):
+        merge = {"event": "merge", "repo": "o/r", "pr": 1, "head": "b"}
+        self.assertEqual(self.holds(self.failed(self.WORKFLOW), merge), {})
+
+
 class ProfileFixture(unittest.TestCase):
     def test_fixture_shape(self):
         fx = load_fixture()

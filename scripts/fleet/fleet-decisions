@@ -92,6 +92,8 @@
 # reads paths, reviews or the hold window: the lane's own partition is
 # `fleet-merge-preview`. It does read the complete auto-merge ledger so a
 # current-head GitHub refusal moves the PR back to the owner's ready queue.
+# A refusal for want of the `workflows` permission stays the lane's while
+# fleet-rebase may still update the branch, and is the owner's after that.
 # A PR opened by any other account, or from a fork, is listed apart whatever
 # its labels: no fleet lane merges it.
 #
@@ -627,12 +629,19 @@ for raw in am_bytes.split(b"\n"):
         ledger_events.append(entry)
 
 
+workflow_holds = {reader.slug: fleet_merge_class.workflow_holds(ledger_events, reader.slug)
+                  for _, _, _, reader in repos}
+
+
 def pr_login(pr):
     author = pr.get("author")
     return str(author.get("login") or "") if isinstance(author, dict) else ""
 
 
 def current_merge_refusal(slug, pr):
+    """GitHub's newest ordinary refusal of the PR's head. A refusal for want
+    of the `workflows` permission is `workflow_holds`' to report."""
+    workflow = (pr.get("number"), pr.get("headRefOid")) in workflow_holds[slug]
     refusal = None
     for entry in ledger_events:
         if (entry.get("repo") != slug or entry.get("pr") != pr.get("number")
@@ -640,6 +649,8 @@ def current_merge_refusal(slug, pr):
             continue
         event = entry.get("event")
         if event == "merge-failed" and fleet_merge_class.is_merge_refusal(entry.get("error")):
+            if fleet_merge_class.is_workflow_refusal(entry.get("error"), seen=workflow):
+                continue
             refusal = " ".join(str(entry.get("error") or "merge refused").split())
         elif event in ("merge-pending", "merge"):
             refusal = None
@@ -652,8 +663,12 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
     stands between the PR and the lane."""
     if not lane.enabled or lane_stopped or repo not in lane.repos:
         return None, False
-    refusal = current_merge_refusal(slug, pr)
+    hold = workflow_holds[slug].get((pr.get("number"), pr.get("headRefOid")))
+    held = hold is not None and hold.held
+    refusal = None if held else current_merge_refusal(slug, pr)
     notes = []
+    if held and hold.owner:
+        notes.append(f"{fleet_merge_class.WORKFLOW_HOLD_REASON}; merge this yourself")
     if refusal:
         notes.append(f"GitHub refused the auto-merge lane: {refusal}; merge this yourself")
     reason = (fleet_merge_class.author_block_reason(
@@ -675,6 +690,8 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
                      "a PR that closes it still merges")
     if notes:
         return "; ".join(notes), False
+    if held:
+        return "the fleet updates this branch, then the auto-merge lane merges it", True
     if fleet_merge_class.ALL_CLASS not in lane.classes:
         return None, False
     return "the auto-merge lane merges this once every check on the head is green", True
@@ -1104,8 +1121,11 @@ if automerges:
                   f"#{entry.get('revert_pr')}  [{entry.get('ts') or '?'}] — hold the lane's "
                   "widening until the cause is understood")
         else:
+            error = str(entry.get("error") or "")[:80]
+            if fleet_merge_class.is_workflow_refusal(entry.get("error")):
+                error = fleet_merge_class.WORKFLOW_HOLD_REASON
             print(f"  {repo} PR #{entry.get('pr')}  merge refused by GitHub  "
-                  f"[{entry.get('ts') or '?'}] {str(entry.get('error') or '')[:80]}")
+                  f"[{entry.get('ts') or '?'}] {error}")
 
 cues = []
 if coding_improvements >= CI_DRAIN_THRESHOLD:
