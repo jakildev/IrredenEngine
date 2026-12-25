@@ -59,9 +59,6 @@ inline V composeFor(
 ) {
     using IRComponents::TransformKind;
 
-    // The steady idle-bob path carries exactly one vec3 ADD record. Keep
-    // that common case out of the generic override/algebra/clamp scans; the
-    // same branch also makes every empty or singleton modifier field cheap.
     const std::size_t totalMods = modsA.size() + modsB.size();
     if (totalMods == 0) {
         return base;

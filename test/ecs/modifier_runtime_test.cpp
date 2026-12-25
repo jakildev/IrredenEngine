@@ -160,6 +160,30 @@ TEST(ModifierCompose, NoModifiersReturnsBase) {
     EXPECT_FLOAT_EQ(composeForField(10.0f, kFieldA, mods), 10.0f);
 }
 
+TEST(ModifierCompose, SingletonKindsMatchExpectedAndGenericPaths) {
+    struct Case {
+        TransformKind kind;
+        float param;
+        float expected;
+    };
+    const std::vector<Case> cases{
+        {TransformKind::ADD, 2.0f, 12.0f},
+        {TransformKind::MULTIPLY, 2.0f, 20.0f},
+        {TransformKind::SET, 7.0f, 7.0f},
+        {TransformKind::OVERRIDE, 8.0f, 8.0f},
+        {TransformKind::CLAMP_MIN, 12.0f, 12.0f},
+        {TransformKind::CLAMP_MAX, 8.0f, 8.0f},
+    };
+
+    for (const auto &testCase : cases) {
+        SCOPED_TRACE(static_cast<int>(testCase.kind));
+        const Modifier target = mk(kFieldA, testCase.kind, testCase.param);
+        const Modifier unrelated = mk(kFieldB, TransformKind::ADD, 1000.0f);
+        EXPECT_FLOAT_EQ(composeForField(10.0f, kFieldA, {target}), testCase.expected);
+        EXPECT_FLOAT_EQ(composeForField(10.0f, kFieldA, {target, unrelated}), testCase.expected);
+    }
+}
+
 TEST(ModifierCompose, AddOnly) {
     std::vector<Modifier> mods{
         mk(kFieldA, TransformKind::ADD, 2.0f),
