@@ -1,0 +1,301 @@
+"""Read the fast tier from a pull request merged onto master's exact tip."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import fleet_master_reading as reading
+
+DEFAULT_DEADLINE_SECONDS = 300
+
+
+class TrialMergeError(RuntimeError):
+    """A trial tree or its collision could not be read."""
+
+
+def _checked(result: subprocess.CompletedProcess, label: str) -> str:
+    try:
+        return reading._checked(result, label)
+    except reading.MasterReadingError as exc:
+        raise TrialMergeError(str(exc)) from exc
+
+
+def _checkout_tree(clone, tree, parents, deadline, env, runner, clock):
+    commit_args = ["git", "commit-tree", tree, "-m", "trial merge"]
+    for parent in parents:
+        commit_args.extend(["-p", parent])
+    synthetic = _checked(
+        runner(commit_args, clone, deadline, env, clock), "trial commit"
+    )
+    _checked(
+        runner(["git", "reset", "--hard", synthetic], clone, deadline, env, clock),
+        "trial checkout",
+    )
+    _checked(
+        runner(["git", "clean", "-ffdx"], clone, deadline, env, clock),
+        "trial clean",
+    )
+
+
+def _read_suites(clone, suites, deadline, env, runner, clock):
+    started = clock()
+    verdict, failed, error = reading.run_suites(
+        clone, suites, deadline, env, runner, clock
+    )
+    result = {
+        "verdict": verdict,
+        "suites": list(suites),
+        "failed_suites": failed,
+        "elapsed_seconds": round(clock() - started, 3),
+    }
+    if error:
+        result["error"] = error
+    return result
+
+
+def _tree_for(clone, head, tip, deadline, env, runner, clock):
+    result = runner(
+        ["git", "merge-tree", "--write-tree", tip, head],
+        clone,
+        deadline,
+        env,
+        runner,
+        clock,
+    )
+    return _checked(result, "merge tree").splitlines()[0].strip()
+
+
+def _prepare(repository, head, tip, origin_url, fleet_root, deadline, env, runner, clock,
+             reference_repo):
+    clone, _records, _commits = reading.reading_paths(fleet_root, repository)
+    reading._prepare_clone(
+        clone,
+        origin_url,
+        tip,
+        deadline,
+        runner,
+        env,
+        clock,
+        reference_repo,
+    )
+    _checked(runner(["git", "fetch", "origin", head], clone, deadline, env, clock),
+             "head fetch")
+    return clone
+
+
+def _trial_index_path(fleet_root, repository, head, tip):
+    key = repository.replace("/", "_")
+    return Path(fleet_root) / "trial-merge" / key / f"{head}.{tip}.json"
+
+
+def read_trial(fleet_root: Path, repository: str, head: str, tip: str) -> dict | None:
+    try:
+        index = json.loads(
+            _trial_index_path(fleet_root, repository, head, tip).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    tree = index.get("tree") if isinstance(index, dict) else None
+    record = reading.read_tree_record(fleet_root, repository, str(tree or ""))
+    if record is None:
+        return None
+    return dict(record, head=head, tip=tip)
+
+
+def _write_trial_index(fleet_root, repository, head, tip, tree):
+    reading._write_atomic(
+        _trial_index_path(fleet_root, repository, head, tip),
+        {"repository": repository, "head": head, "tip": tip, "tree": tree},
+    )
+
+
+def take_trial(
+    repository: str,
+    head: str,
+    tip: str,
+    origin_url: str,
+    fleet_root: Path,
+    *,
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    runner=reading._run_process,
+    clock=time.monotonic,
+    env: dict | None = None,
+    reference_repo: Path | None = None,
+) -> dict:
+    """Take or reuse the full fast-tier reading of one head-on-tip tree."""
+    started = clock()
+    fixture_path = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
+    if fixture_path:
+        try:
+            fixture = json.loads(Path(fixture_path).read_text(encoding="utf-8"))
+            selected = fixture.get(f"{head}:{tip}", fixture.get("default"))
+            if not isinstance(selected, dict):
+                raise ValueError("fixture has no head/tip or default reading")
+            verdict = str(selected["verdict"])
+            if verdict not in {"green", "red", "unread", "not-applicable"}:
+                raise ValueError(f"invalid fixture verdict {verdict!r}")
+            tree = str(selected.get("tree") or f"tree-{head[:8]}-{tip[:8]}")
+            record = {
+                "repository": repository,
+                "commit": head,
+                "tree": tree,
+                "head": head,
+                "tip": tip,
+                "verdict": verdict,
+                "suites": [str(name) for name in selected.get("suites") or []],
+                "failed_suites": [
+                    str(name) for name in selected.get("failed_suites") or []
+                ],
+                "elapsed_seconds": float(selected.get("elapsed_seconds") or 0),
+                "attempted_at": reading._utc_now(),
+                "delivered_issue": None,
+            }
+            if selected.get("error"):
+                record["error"] = str(selected["error"])
+            if selected.get("collision_commit"):
+                record["collision_commit"] = str(selected["collision_commit"])
+            reading.write_tree_record(fleet_root, repository, record)
+            _write_trial_index(fleet_root, repository, head, tip, tree)
+            return record
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            return {
+                "repository": repository,
+                "commit": head,
+                "tree": "",
+                "head": head,
+                "tip": tip,
+                "verdict": "unread",
+                "suites": [],
+                "failed_suites": [],
+                "elapsed_seconds": 0.0,
+                "error": f"fixture: {type(exc).__name__}: {exc}",
+            }
+    deadline = started + deadline_seconds - min(5.0, deadline_seconds * 0.05)
+    child_env = dict(os.environ if env is None else env)
+    child_env.update(
+        {
+            "GIT_AUTHOR_NAME": "fleet trial merge",
+            "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
+            "GIT_COMMITTER_NAME": "fleet trial merge",
+            "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
+        }
+    )
+    tree = ""
+    suites = []
+    try:
+        clone = _prepare(
+            repository, head, tip, origin_url, fleet_root, deadline, child_env, runner, clock,
+            reference_repo,
+        )
+        tree = _tree_for(clone, head, tip, deadline, child_env, runner, clock)
+        manifest = clone / reading.FAST_MANIFEST
+        suites = reading._manifest_suites(manifest) if manifest.is_file() else []
+        prior = reading.read_tree_record(fleet_root, repository, tree)
+        if reading.record_covers(prior, suites):
+            _write_trial_index(fleet_root, repository, head, tip, tree)
+            return dict(prior, head=head, tip=tip, reused=True)
+        _checkout_tree(clone, tree, [tip, head], deadline, child_env, runner, clock)
+        result = _read_suites(clone, suites, deadline, child_env, runner, clock)
+    except (
+        OSError,
+        TimeoutError,
+        subprocess.SubprocessError,
+        reading.MasterReadingError,
+        TrialMergeError,
+    ) as exc:
+        result = {
+            "verdict": "unread",
+            "suites": suites,
+            "failed_suites": [],
+            "elapsed_seconds": round(clock() - started, 3),
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    result["elapsed_seconds"] = round(clock() - started, 3)
+    record = {
+        "repository": repository,
+        "commit": head,
+        "tree": tree or f"unread-{head}-{tip}",
+        "head": head,
+        "tip": tip,
+        "delivered_issue": None,
+        "attempted_at": reading._utc_now(),
+        **result,
+    }
+    if tree:
+        reading.write_tree_record(fleet_root, repository, record)
+        _write_trial_index(fleet_root, repository, head, tip, tree)
+    return record
+
+
+def find_collision(
+    repository: str,
+    head: str,
+    tip: str,
+    failed_suites: list[str],
+    origin_url: str,
+    fleet_root: Path,
+    *,
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    runner=reading._run_process,
+    clock=time.monotonic,
+    env: dict | None = None,
+    reference_repo: Path | None = None,
+) -> str:
+    """Return the first first-parent tip commit that makes the failed suites red."""
+    if not failed_suites:
+        raise TrialMergeError("red trial named no failed suites")
+    started = clock()
+    deadline = started + deadline_seconds - min(5.0, deadline_seconds * 0.05)
+    child_env = dict(os.environ if env is None else env)
+    child_env.update(
+        {
+            "GIT_AUTHOR_NAME": "fleet trial merge",
+            "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
+            "GIT_COMMITTER_NAME": "fleet trial merge",
+            "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
+        }
+    )
+    clone = _prepare(
+        repository, head, tip, origin_url, fleet_root, deadline, child_env, runner, clock,
+        reference_repo,
+    )
+    base = _checked(
+        runner(["git", "merge-base", head, tip], clone, deadline, child_env, clock),
+        "merge base",
+    )
+    commits = _checked(
+        runner(
+            ["git", "rev-list", "--first-parent", "--reverse", f"{base}..{tip}"],
+            clone,
+            deadline,
+            child_env,
+            runner,
+            clock,
+        ),
+        "first-parent history",
+    ).splitlines()
+    if not commits:
+        raise TrialMergeError("master has no first-parent commits after the merge base")
+
+    def fails(candidate):
+        tree = _tree_for(clone, head, candidate, deadline, child_env, runner, clock)
+        _checkout_tree(clone, tree, [candidate, head], deadline, child_env, runner, clock)
+        return any(
+            _read_suites(clone, [suite], deadline, child_env, runner, clock)["verdict"] == "red"
+            for suite in failed_suites
+        )
+
+    low, high = 0, len(commits) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if fails(commits[middle]):
+            high = middle
+        else:
+            low = middle + 1
+    if not fails(commits[low]):
+        raise TrialMergeError("failed suites did not reproduce on master's tip")
+    return commits[low]

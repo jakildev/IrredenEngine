@@ -420,6 +420,7 @@ class Enablement:
     repos: frozenset = frozenset()  # repo keys (engine | game) the lane may merge in
     authors: frozenset = frozenset()  # lower-cased lane accounts; empty = the repo owner
     smoke_waits: bool = False       # the lane leaves a PR alone while smoke is owed
+    trial_enabled: bool = True      # the lane reads the head merged onto master's tip
 
     @property
     def enabled(self):
@@ -471,11 +472,12 @@ def _logins(values, name, problems):
 def read_enablement(conf_path):
     """The lane's configuration from the daemon's conf file alone. A missing,
     unreadable or malformed file enables nothing; a malformed hold, repo list
-    or account list also enables nothing, because the knobs are read as one
+    account list or trial switch also enables nothing, because the knobs are read as one
     contract. `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo
     alone; `FLEET_AUTOMERGE_AUTHORS` unset or empty means each repository's
     owner (`lane_authors`); `FLEET_AUTOMERGE_SMOKE_DEBT` is `merge` (the
-    default: smoke debt never holds a merge) or `wait`."""
+    default: smoke debt never holds a merge) or `wait`.
+    `FLEET_AUTOMERGE_TRIAL` is `on` by default and accepts only `on` or `off`."""
     problems = []
     try:
         with open(conf_path, encoding="utf-8") as f:
@@ -499,7 +501,12 @@ def read_enablement(conf_path):
         hold = int(hold_raw)
     else:
         problems.append(f"FLEET_AUTOMERGE_HOLD_SECS is not a non-negative integer: {hold_raw!r}")
+    trial_raw = values.get("FLEET_AUTOMERGE_TRIAL", "on")
+    if trial_raw is None:
+        problems.append("FLEET_AUTOMERGE_TRIAL is malformed (not one quoted or bare word)")
+    elif trial_raw not in ("on", "off"):
+        problems.append(f"FLEET_AUTOMERGE_TRIAL is not on or off: {trial_raw!r}")
     if problems:
         return Enablement(frozenset(), 0, tuple(problems))
     return Enablement(frozenset(classes), hold, (), frozenset(repos) or DEFAULT_REPOS,
-                      frozenset(authors), smoke_raw == "wait")
+                      frozenset(authors), smoke_raw == "wait", trial_raw != "off")

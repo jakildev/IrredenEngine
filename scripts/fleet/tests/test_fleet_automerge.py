@@ -47,6 +47,7 @@ SLUG = "jakildev/IrredenEngine"
 NOW = "2026-10-20T12:00:00Z"
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
+MASTER_TIP = "f" * 40
 REGISTRY_OID = "c" * 40
 CHECKER_OID = "d" * 40
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
@@ -296,11 +297,35 @@ def main():
         return
     if argv[:2] == ["api", "graphql"]:
         workflow_files(state, argv); return
+    if argv[:3] == ["api", "-X", "POST"] and "/statuses/" in argv[3]:
+        parts = argv[3].split("/")
+        if parts[:3] != ["repos", "jakildev", "IrredenEngine"] or parts[3] != "statuses":
+            die("unmodeled status repo " + argv[3])
+        fields = dict(argv[i + 1].split("=", 1) for i in range(4, len(argv), 2)
+                      if argv[i] == "-f")
+        if set(fields) != {"state", "context", "description"}:
+            die("unmodeled status fields " + str(fields))
+        state.setdefault("statuses", []).append({"head": parts[4], **fields})
+        save(state); print(json.dumps({"state": fields["state"]})); return
     if argv[:1] == ["api"] and "per_page=100&page=" in argv[1]:
         listing(state, argv); return
     if argv[:1] == ["api"]:
         path = argv[1]; jq = opt(argv, "--jq")
         parts = path.split("/")
+        if parts == ["repos", "jakildev", "IrredenEngine", "commits", "master"]:
+            tips = state.get("master_tips")
+            if tips:
+                tip = tips.pop(0) if len(tips) > 1 else tips[0]
+                state["master_tips"] = tips
+                save(state)
+            else:
+                tip = state.get("master_tip", "f" * 40)
+            print(json.dumps({"sha": tip})); return
+        if (len(parts) == 6 and parts[:3] == ["repos", "jakildev", "IrredenEngine"]
+                and parts[3] == "commits" and parts[5] == "pulls"):
+            collision = state.get("collision_pr", 77)
+            print(json.dumps([{"number": collision, "merged_at": "2026-10-19T00:00:00Z"}]))
+            return
         if len(parts) == 6 and parts[3] == "commits" and parts[5] == "status":
             rec = next((row for row in state["pulls"].values()
                         if row["head"] == parts[4]), None) or die("no head " + parts[4], 1)
@@ -443,6 +468,12 @@ class AutomergeCase(unittest.TestCase):
             json.dumps({"default": {"verdict": "green", "suites": []}}),
             encoding="utf-8",
         )
+        self.trial_fixture = self.dir / "trial-merge.json"
+        self.trial_fixture.write_text(
+            json.dumps({"default": {"verdict": "green", "suites": ["test_probe.py"],
+                                     "tree": "7" * 40, "elapsed_seconds": 1.25}}),
+            encoding="utf-8",
+        )
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("FLEET_AUTOMERGE") and k not in ("GH_TOKEN",
                                                                          "GITHUB_TOKEN")}
@@ -452,7 +483,8 @@ class AutomergeCase(unittest.TestCase):
                          "NIT_FAIL_FILE": str(self.dir / "nit-fail"),
                          "FLEET_AUTOMERGE_NOW": NOW, "GH_CONFIG_DIR": str(self.dir / "ghcfg"),
                          "GH_HOST": "github.invalid",
-                         "FLEET_MASTER_READING_FIXTURE": str(self.reading_fixture)})
+                         "FLEET_MASTER_READING_FIXTURE": str(self.reading_fixture),
+                         "FLEET_TRIAL_MERGE_FIXTURE": str(self.trial_fixture)})
         self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\n")
         self.set_state({"10": eligible_pr(10, HEAD_A)})
 
@@ -2004,6 +2036,85 @@ class MasterReadingHold(AutomergeCase):
         recovered = self.run_tool("--auto", "--repo", SLUG)
         self.assertIn("merged=1", recovered.stderr)
         self.assertFalse(alert.exists())
+
+
+class TrialMergeGate(AutomergeCase):
+    def trial(self, verdict, **fields):
+        self.trial_fixture.write_text(
+            json.dumps({"default": {"verdict": verdict, "tree": "7" * 40, **fields}}),
+            encoding="utf-8",
+        )
+
+    def test_green_trial_merges_and_records_tree_and_duration(self):
+        self.trial("green", suites=["test_probe.py"], elapsed_seconds=2.5)
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("merged=1", result.stderr)
+        event = self.events("merge")[0]
+        self.assertEqual(event["trial_tree"], "7" * 40)
+        self.assertEqual(event["trial_duration"], 2.5)
+        self.assertEqual(self.state()["statuses"][-1]["state"], "success")
+
+    def test_red_trial_refuses_names_collision_and_comments_once(self):
+        self.trial(
+            "red",
+            suites=["test_probe.py"],
+            failed_suites=["test_probe.py"],
+            collision_commit="6" * 40,
+        )
+        first = self.run_in_process("--auto", "--repo", SLUG)
+        second = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("trial red: test_probe.py; collision PR #77", first.stderr)
+        self.assertIn("trial red: test_probe.py; collision PR #77", second.stderr)
+        state = self.state()
+        self.assertEqual(state.get("merges", 0), 0)
+        self.assertEqual(len(state["pulls"]["10"]["comments"]), 1)
+        self.assertIn("First colliding pull request: #77", state["pulls"]["10"]["comments"][0])
+        self.assertTrue(all(row["state"] == "failure" for row in state["statuses"]))
+
+    def test_unread_trial_refuses_and_uses_its_own_alert(self):
+        self.trial("unread", error="trial checkout failed")
+        outputs = [self.run_in_process("--auto", "--repo", SLUG).stderr for _ in range(3)]
+        self.assertTrue(all("trial unread: trial checkout failed" in out for out in outputs))
+        alert = self.home / ".fleet" / "alerts" / "trial-merge-unread-jakildev_IrredenEngine"
+        self.assertTrue(alert.is_file())
+        self.assertIn("trial-merge unread", alert.read_text(encoding="utf-8"))
+        master_alert = (
+            self.home / ".fleet" / "alerts" / "fleet-automerge-unread-jakildev_IrredenEngine"
+        )
+        self.assertFalse(master_alert.exists())
+
+    def test_dry_run_takes_no_trial_and_reports_not_taken(self):
+        self.trial("red", failed_suites=["test_probe.py"], collision_commit="6" * 40)
+        before = self.state_file.read_bytes()
+        result = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("trial: not taken", result.stdout)
+        self.assertIn("0 writes", result.stdout)
+        self.assertEqual(self.state_file.read_bytes(), before)
+        self.assertFalse((self.home / ".fleet" / "trial-merge").exists())
+
+    def test_trial_status_is_not_a_rollup_gate(self):
+        rollup = [
+            *GREEN,
+            {"__typename": "StatusContext", "context": "trial-merge", "state": "FAILURE"},
+        ]
+        self.assertIsNone(lane.check_block_reason(rollup))
+
+    def test_switch_off_merges_without_a_trial(self):
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_TRIAL=off\n")
+        self.trial("red", failed_suites=["test_probe.py"], collision_commit="6" * 40)
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("merged=1", result.stderr)
+        self.assertNotIn("statuses", self.state())
+
+    def test_master_moving_during_the_trial_refuses_the_stale_tree(self):
+        state = self.state()
+        state["master_tips"] = [MASTER_TIP, "8" * 40]
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("trial stale: master moved", result.stderr)
+        self.assertEqual(self.state().get("merges", 0), 0)
+        self.assertNotIn("statuses", self.state())
 
 
 class QueueCompleteness(AutomergeCase):
