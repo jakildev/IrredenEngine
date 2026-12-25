@@ -2,6 +2,11 @@
 
 namespace IRVoxelEditor {
 
+using namespace IRComponents;
+using namespace IRMath;
+
+extern EditorState g_editor;
+
 // Hover help (#: editor F-series). The EditorHelpRender system draws the help
 // text of whatever panel/control the cursor is over into the Quick help panel,
 // sized to the longest help text. g_editor.helpEntries_ maps a widget to its

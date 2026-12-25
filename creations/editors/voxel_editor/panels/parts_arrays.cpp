@@ -2,6 +2,11 @@
 
 namespace IRVoxelEditor {
 
+using namespace IRComponents;
+using namespace IRMath;
+
+extern EditorState g_editor;
+
 void enterEntitySceneMode() {
     g_editor.entitySceneMode_ = true;
     g_editor.anim_.playing_ = false;

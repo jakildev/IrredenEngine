@@ -10,8 +10,6 @@
 
 namespace IRVoxelEditor {
 
-extern EditorState g_editor;
-
 inline constexpr float kRotationSensitivity = 0.004f;
 inline constexpr std::size_t kUndoStrokeReserve = 1024;
 

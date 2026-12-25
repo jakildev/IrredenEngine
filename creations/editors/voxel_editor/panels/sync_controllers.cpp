@@ -2,6 +2,9 @@
 
 namespace IRVoxelEditor {
 
+using namespace IRComponents;
+using namespace IRMath;
+
 IRSystem::SystemId createScrubberSystem(EditorState &editor) {
     return IRSystem::createFrameSystem("EditorScrubberSync", [&editor]() {
         if (IRVoxelEditor::authoringInteractionBlocked())

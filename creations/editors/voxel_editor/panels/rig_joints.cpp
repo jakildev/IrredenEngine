@@ -2,6 +2,11 @@
 
 namespace IRVoxelEditor {
 
+using namespace IRComponents;
+using namespace IRMath;
+
+extern EditorState g_editor;
+
 // --- Skeletal joint authoring + FK posing -------------
 //
 // One rig per editor session: a rig-root entity carrying C_Skeleton, with

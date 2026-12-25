@@ -213,7 +213,4 @@
 #include <irreden/render/mask_grid_painter.hpp>
 #include <irreden/render/layout.hpp>
 
-using namespace IRComponents;
-using namespace IRMath;
-
 #endif // EDITOR_PANEL_DEPENDENCIES_H

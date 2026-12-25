@@ -2,6 +2,9 @@
 
 namespace IRVoxelEditor {
 
+using namespace IRComponents;
+using namespace IRMath;
+
 // Per-bone display colors for the bone selector panel.
 // Index 0 = identity / unrigged (neutral gray). Indices 1..7 cycle through
 // distinct hues so painted bone assignments read clearly against each other.
