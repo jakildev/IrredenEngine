@@ -1,6 +1,6 @@
 # Objective: the launcher is how a human builds, runs, and browses creations
 
-**Status:** active
+**Status:** achieved
 
 ## Outcome
 A human on any supported host opens `IRLauncher` and never needs a terminal
@@ -20,8 +20,11 @@ at the voxel entities, prefabs and screenshots the engine has produced.
   macOS, native Windows, and Linux/WSL.
 - [x] A `.vxs` or prefab selected in the asset panel previews live in a
   viewport; a screenshot previews in an image widget.
-- [ ] The hand check (open, build `shape_debug`, run it, close it, see the
-  verdict, open in IDE) is recorded on each of the three hosts.
+- [x] The hand check (open, build `shape_debug`, run it, close it, see the
+  verdict, open in IDE) is recorded on each of the three hosts, or waived by
+  the owner. Waived on 2026-11-05 at the close of epic #4525: the scripted
+  launcher sessions and the `ToolSpawn`, `HandOff` and `CatalogScan` tests
+  stand in.
 - [x] (v2) The launcher catalogs the checkout it was built from plus the
   worktrees configured beside it, shows each creation's root, switches the
   active worktree from a header picker without restarting, and builds and
@@ -38,8 +41,8 @@ demo inside the launcher window; renaming existing targets.
 
 ## Current state
 Design: [`docs/design/engine-launcher.md`](../engine-launcher.md). Checked
-against master `f980aa72e` on 2026-12-23. Rows 1–5 and 7 verify; row 6 is open
-and nothing owns it. `scripts/lint_creation_manifests.py` reads 34 of 34
+against master `f980aa72e` on 2026-12-23. Rows 1–5 and 7 verify; row 6 is
+ticked on the owner's waiver (2026-12-24). `scripts/lint_creation_manifests.py` reads 34 of 34
 manifests clean and runs in `engine-tests.yml`. The catalog
 (`engine/catalog`), the streamed `ir-build` log and the `ir-run --result-file`
 hand-off (`creations/launcher/main.lua`,
@@ -58,7 +61,8 @@ rows 4 and 7 stay verified by test only.
 Row 6: the hand check was never run. Epic #4525 closed on 2026-11-05 with 14
 of 14 children merged; its close-out records the check as not run by hand on
 any of the three hosts and waived by the owner, with the scripted sessions and
-tests standing in. The row stays unticked.
+tests standing in. On 2026-12-24 the owner accepted that waiver as meeting the
+row, so the row is ticked on the waiver and not on a hand run.
 
 Since the epic: the project browser is built from `IRCatalog.inventory` (PRs
 #6071, #6100), targets carry typed launch options from build-time argument
@@ -81,3 +85,4 @@ layout fits at content scale 2 (PR #6107), macOS has a persistent Dock app (PR
 | 2026-11-05 | #4525 | epic closed, 14/14 children merged; the owner closed it without the per-host hand check, which is recorded as not run and waived. Row 6 stays unticked and has no owner. PR #4915 refreshed the `launcher_main` reference |
 | 2026-12-19 | PRs #5930, #6009, #6019, #6071, #6075, #6100, #6106, #6107, #6161 | native text; persistent macOS Dock app; project browser from `IRCatalog.inventory`; typed launch options from build-time argument descriptors; layout fits at content scale 2; Windows update flow |
 | 2026-12-23 | sweep | re-verified against master `f980aa72e`: manifest lint 34/34, eleven session tables (shots paired with assertions, PR #6189); rows 1–5 and 7 stay ticked; row 6 open, waived on the epic and not reworded here |
+| 2026-12-24 | owner decision | row 6 reworded to admit the owner's waiver of 2026-11-05 and ticked; every row is ticked and the status is `achieved` |

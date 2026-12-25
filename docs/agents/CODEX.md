@@ -25,12 +25,22 @@ inside one call is rejected. A dispatched iteration starts with no
 launch, so a plain `Add File` is the normal first write.
 
 The queue classes `fable` / `opus` / `sonnet` describe task complexity;
-`FLEET_ROLE_MODEL` carries the class independently of the model. Design
-work uses Astra at `xhigh`; substantial implementation and final review
-Sol; bounded implementation Terra; Luna only when selected explicitly for
-mechanical tasks; never Ultra implicitly inside a worker. Record the
-actual model and runtime in authorship and review; never imply a Claude
-session did work Codex did.
+`FLEET_ROLE_MODEL` carries the class independently of the model. The
+Codex model for each class is `CODEX_MODELS` in
+`scripts/fleet/fleet_runtime.py`:
+
+| Class | Work | Model | Effort |
+|---|---|---|---|
+| `fable` | design | `gpt-6.3-astra` | `xhigh` |
+| `opus` | substantial implementation, final review | `gpt-6.3-astra` | `medium`; `high` for the final review |
+| `sonnet` | bounded implementation, first review | `gpt-6.2-sol` | `medium` |
+
+Luna runs only when selected explicitly for mechanical tasks, and a worker
+never uses `max` or Ultra implicitly. A model that `codex debug models`
+hides, or that has a newer release in its family, is out of date. The
+owner picks its replacement; the ID then changes in this table and in
+`CODEX_MODELS` together. Record the actual model ID and runtime in
+authorship and review; never imply a Claude session did work Codex did.
 
 Skill names are procedures, not commands: read the named `SKILL.md` and
 execute it with the tools above. The one skill with an executable twin is
@@ -67,6 +77,21 @@ work; prefer the other provider for review. Review the actual head commit,
 form an independent assessment, then reconcile earlier findings. Evidence
 and tests settle disagreements; model agreement is not an acceptance
 check.
+
+## Model catalog decisions
+
+`fleet-decisions` compares each Codex queue class's resolved model with the
+host CLI catalog at most once a day. A hidden, absent, or outranked model is
+one owner decision in the digest and decision round; a failed catalog read is
+only a cue. The check reads `FLEET_CODEX_MODEL_<CLASS>` overrides and never
+changes an assignment.
+
+The decision-round record answers a `codex-model` item with exactly one of
+`model` (the selected ID) or `keep_until` (an ISO date after today, UTC). The
+session recording a model answer applies it by changing `CODEX_MODELS` and its
+sample configuration and documentation, or by changing the owner's override
+when the finding names that source. A keep answer suppresses the same proposal until
+its date; a different best catalog model creates a new decision.
 
 ## Permissions
 
@@ -111,9 +136,14 @@ every hook visible to the session, so the launcher first inspects the working
 root's `.codex/` directory. Only the generated `rules/fleet.rules` is accepted;
 any other entry disables the hook and bypass and is named on stderr. The fleet
 test suite also refuses tracked `.codex/` configuration. The command hook waits
-synchronously for shell and in-process edit tools. Codex CLI 0.156.1 accepted
-`timeoutSec=1500` but did not enforce either `timeoutSec` or `timeout_sec` in
-host probes; the quiet-window record's own maximum ends the park.
+synchronously for shell and in-process edit tools. The limit is the handler key
+`timeout`, in seconds, default 600; Codex CLI 0.166.0 ignores `timeoutSec`. A
+hook that reaches it is killed and **its call runs**, so the registration states
+`timeout=600` and the hook command passes `--park-seconds 540`. A window still
+open at that bound refuses the call with the `PreToolUse` deny document: the
+model reads that the call was not run, and the same call issued again waits
+again. A held call the model cancels never runs. What a window certifies:
+[`engine/tools/README.md`](../../engine/tools/README.md).
 
 ## Command guards
 
@@ -322,7 +352,7 @@ From a dedicated architect worktree at `.claude/worktrees/<architect-name>`,
 outside the transient pool:
 
 ```bash
-fleet-codex --interactive --role opus-architect --model gpt-6-astra --effort xhigh
+fleet-codex --interactive --role opus-architect --model gpt-6.3-astra --effort xhigh
 ```
 
 It starts with the shared architect instructions and render-skill

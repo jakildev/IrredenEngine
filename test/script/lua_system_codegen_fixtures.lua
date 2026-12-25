@@ -112,6 +112,19 @@ IRSystem.registerSystem({
     end,
 })
 
+-- The exclude named as `IRComponent.<name>` for a component this run declares.
+IRSystem.registerSystem({
+    name = 'CodegenAddOneExcludeByKey',
+    components = { 'CodegenSysPos' },
+    excludes = { IRComponent.CodegenSysSkip },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local pos = arch.CodegenSysPos:at(i)
+            arch.CodegenSysPos:setAt(i, CodegenSysPos.new(pos.x + 1.0, pos.y))
+        end
+    end,
+})
+
 -- getField / setField column ops on a Lua-defined component. Field name
 -- must be a string literal — `setField(i, fieldName, ...)` with a variable
 -- name would be a codegen-time error.
@@ -412,6 +425,93 @@ IRSystem.registerSystem({
             local pos = arch.CodegenSysPos:at(i)
             local observed = pos.x
             observed = observed + 1
+        end
+    end,
+})
+
+-- ---- Arithmetic that C++ operators do not match ---------------------------
+
+IRComponent.register('CodegenSysArith', {
+    a = 0,
+    b = 1,
+    halfAbs = { type = 'float', default = 0 },
+    quotient = { type = 'float', default = 0 },
+    remEight = 0,
+    remMinusThree = 0,
+    sum = { type = 'float', default = 0 },
+})
+
+CodegenArithmeticEvalId = IRSystem.registerSystem({
+    name = 'CodegenArithmetic',
+    components = { 'CodegenSysArith' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysArith:at(i)
+            local sum = 0.0
+            for k = 0, 7 do
+                sum = sum + 0.5
+            end
+            arch.CodegenSysArith:setAt(i, CodegenSysArith.new(
+                r.a, r.b, math.abs(r.a) / 2, r.a / r.b, r.a % 8, r.a % -3, sum))
+        end
+    end,
+})
+
+-- Separate because an int32 remainder overflows for the int32 minimum.
+CodegenRemainderMinusOneEvalId = IRSystem.registerSystem({
+    name = 'CodegenRemainderMinusOne',
+    components = { 'CodegenSysArith' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysArith:at(i)
+            arch.CodegenSysArith:setAt(i, CodegenSysArith.new(
+                r.a, r.b, 0.0, 0.0, r.a % -1, 0, 0.0))
+        end
+    end,
+})
+
+IRComponent.register('CodegenSysMixed', {
+    clamped = { type = 'float', default = 0 },
+    f = { type = 'float', default = 0 },
+    halfLow = { type = 'float', default = 0 },
+    high = { type = 'float', default = 0 },
+    low = { type = 'float', default = 0 },
+    n = 0,
+})
+
+CodegenMixedIntrinsicsEvalId = IRSystem.registerSystem({
+    name = 'CodegenMixedIntrinsics',
+    components = { 'CodegenSysMixed' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysMixed:at(i)
+            arch.CodegenSysMixed:setAt(i, CodegenSysMixed.new(
+                IRMath.clamp(r.n, 0, r.f), r.f, math.min(r.n / 2, 3),
+                math.max(r.f, r.n), math.min(r.n, r.f), r.n))
+        end
+    end,
+})
+
+IRComponent.register('CodegenSysInt32', { a = 0, b = 0, sum = 0 })
+
+IRSystem.registerSystem({
+    name = 'CodegenWrappingSum',
+    components = { 'CodegenSysInt32' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysInt32:at(i)
+            arch.CodegenSysInt32:setField(i, 'sum', r.a + r.b)
+        end
+    end,
+})
+
+CodegenInt32LiteralsEvalId = IRSystem.registerSystem({
+    name = 'CodegenInt32Literals',
+    components = { 'CodegenSysInt32' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            arch.CodegenSysInt32:setAt(i,
+                CodegenSysInt32.new(-2147483648, 2147483647, 0))
         end
     end,
 })

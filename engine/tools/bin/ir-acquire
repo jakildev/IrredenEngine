@@ -15,6 +15,8 @@
 #   ir-acquire --quiet-guard benchmark -- <cmd...>
 #                                         # benchmark inside a quiet window
 #   ir-acquire --quiet-status [--json]    # show quiet-window state and guard
+#   ir-acquire --quiet-session TAG PID    # sample the lease TAG for as long as
+#                                         # its holder PID lives (one per dispatch)
 #   ir-acquire --quiet-disable [reason]   # host kill switch: no window at all
 #   ir-acquire --quiet-enable             # remove the switch; benchmarks follow
 #                                         # [quiet] guard and --quiet-guard
@@ -33,6 +35,11 @@
 #                     host.toml → concurrency.toml, default off). The window
 #                     is the call's own record, so it ends with the call. The
 #                     --quiet-disable switch still wins.
+#   --quiet-report FILE
+#                     benchmark only: write the guard verdict to FILE (GUARDED,
+#                     UNGUARDED, REFUSED or BREACH, then a cause a line), as
+#                     env IR_QUIET_REPORT_FILE does. FILE may sit in a
+#                     directory the command creates.
 #
 # Reservation semantics — "acquire-late, release-early":
 #   Hold a lock for the operation that needs it and nothing more. The script
@@ -94,12 +101,33 @@ usage() {
 nonblock=false
 timeout_secs=""
 quiet_guard_flag=false
+quiet_report="${IR_QUIET_REPORT_FILE:-}"
+quiet_report_flag=false
+quiet_unguarded=false
+
+# report_unguarded — writes the UNGUARDED report, or leaves it for the end of
+# the call when the command has yet to create the directory it goes in.
+report_unguarded() {
+    quiet_unguarded=true
+    if [[ -n "$quiet_report" && -d "$(dirname "$quiet_report")" ]]; then
+        printf 'UNGUARDED\n' > "$quiet_report"
+    fi
+}
 
 # Pre-verb flags
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --nonblock) nonblock=true; shift ;;
         --quiet-guard) quiet_guard_flag=true; shift ;;
+        --quiet-report)
+            if [[ -z "${2:-}" ]]; then
+                echo "ir-acquire: --quiet-report needs a file" >&2
+                exit 2
+            fi
+            quiet_report="$2"
+            quiet_report_flag=true
+            shift 2
+            ;;
         --timeout)  timeout_secs="$2"; shift 2 ;;
         --info)
             ir_print_lock_state
@@ -131,8 +159,16 @@ while [[ $# -gt 0 ]]; do
             tag="${1:-${IR_QUIET_OWNER:-}}"
             [[ -n "$tag" ]] || exit 0
             shift || true
-            ir_quiet_park "$tag" "$@"
-            exit 0
+            park_status=0
+            ir_quiet_park "$tag" "$@" || park_status=$?
+            exit "$park_status"
+            ;;
+        --quiet-session)
+            if [[ -z "${2:-}" || ! "${3:-}" =~ ^[0-9]+$ ]]; then
+                echo "ir-acquire --quiet-session: expected <tag> <holder-pid>" >&2
+                exit 2
+            fi
+            ir_quiet_session "$2" "$3"
             ;;
         --quiet-disable)
             shift
@@ -171,6 +207,11 @@ if $quiet_guard_flag && [[ "$verb" != "benchmark" ]]; then
     exit 2
 fi
 
+if $quiet_report_flag && [[ "$verb" != "benchmark" ]]; then
+    echo "ir-acquire: --quiet-report applies only to benchmark, not '$verb'" >&2
+    exit 2
+fi
+
 acquire_args=()
 $nonblock && acquire_args+=(--nonblock)
 [[ -n "$timeout_secs" ]] && acquire_args+=(--timeout "$timeout_secs")
@@ -203,17 +244,21 @@ case "$verb" in
         esac
         if [[ "$quiet_guard" == "off" ]]; then
             echo "ir-acquire: QUIET-UNGUARDED (quiet guard off; --quiet-guard raises the window)" >&2
-            [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && printf 'UNGUARDED\n' > "$IR_QUIET_REPORT_FILE"
+            report_unguarded
         else
+            # A spent budget refuses here (exit 75), before any lock or parker.
             quiet_record="$(python3 "$IR_QUIET_HELPER" record-create \
                 --pid "$$" --owner "${IR_QUIET_OWNER:-}" \
                 --owner-token "$(ir_self_owner_token)" \
                 --linger "$(ir_quiet_linger)" --maximum "$(ir_quiet_max)" \
                 --drain "$(ir_quiet_drain)" --settle-cpu "$(ir_quiet_settle_cpu)" \
-                --settle-sample "$(ir_quiet_settle_sample)")"
+                --settle-sample "$(ir_quiet_settle_sample)" \
+                --settle-quiet "$(ir_quiet_settle_quiet)" \
+                --budget "$(ir_quiet_budget)" --budget-period "$(ir_quiet_budget_period)" \
+                ${quiet_report:+--report "$quiet_report"})"
             if [[ "$quiet_record" == "disabled" ]]; then
                 echo "ir-acquire: QUIET-UNGUARDED (quiet window disabled)" >&2
-                [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && printf 'UNGUARDED\n' > "$IR_QUIET_REPORT_FILE"
+                report_unguarded
             fi
         fi
         # A leased session's benchmark parks its lease while it queues, guarded
@@ -250,7 +295,7 @@ case "$verb" in
             set -e
             if (( barrier_status == 75 )); then
                 refuse_args=("$quiet_record")
-                [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && refuse_args+=(--report "$IR_QUIET_REPORT_FILE")
+                [[ -n "$quiet_report" ]] && refuse_args+=(--report "$quiet_report")
                 python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}"
                 exit 75
             fi
@@ -258,7 +303,7 @@ case "$verb" in
                 python3 "$IR_QUIET_HELPER" refuse "$quiet_record"
                 quiet_record="disabled"
                 echo "ir-acquire: QUIET-UNGUARDED (quiet window disabled while waiting)" >&2
-                [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && printf 'UNGUARDED\n' > "$IR_QUIET_REPORT_FILE"
+                report_unguarded
             fi
         fi
         ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
@@ -306,11 +351,14 @@ set -e
 
 if [[ "$verb" == "benchmark" && -n "$quiet_record" && "$quiet_record" != "disabled" ]]; then
     finish_args=("$quiet_record" "$command_status")
-    [[ -n "${IR_QUIET_REPORT_FILE:-}" ]] && finish_args+=(--report "$IR_QUIET_REPORT_FILE")
+    [[ -n "$quiet_report" ]] && finish_args+=(--report "$quiet_report")
     set +e
     python3 "$IR_QUIET_HELPER" finish "${finish_args[@]}"
     command_status=$?
     set -e
+elif $quiet_unguarded && [[ -n "$quiet_report" && ! -s "$quiet_report" ]]; then
+    mkdir -p "$(dirname "$quiet_report")"
+    printf 'UNGUARDED\n' > "$quiet_report"
 fi
 
 exit "$command_status"

@@ -134,10 +134,10 @@ overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right)
   `setCursorPivotOptions`' resolver; stable crosses need `DEBUG_OVERLAY`.
   [Pivot contract](../../../../docs/design/prefab-render-surface.md#cursor-latched-rotation-pivot)
 ## Help overlay and settings menu
-
-- Adopt: splice the systems where the ordering table says, then `registerToggleCommand()` (F1 / Escape);
-  nothing auto-prepends or probes for its dependency. Content is `CommandManager`'s registry; the overlay
-  names no key. Never default-visible in a reference-gated creation.
+- Adopt standard chrome through `IRPrefab::Presentation`; its `Options` assign Escape and widget
+  ownership. `--help-probe` with `--auto-screenshot` tests it. A standalone overlay calls
+  `registerToggleCommand()`. About/Code use the staged manifest, Mouse the registered camera
+  systems. Never default-visible in a reference-gated creation.
 - The perf HUD (`IRPrefab::PerfHud::`, F3) adopts the same way: an FPS / frame-time / dropped-frame
   readout coloured against `kFrameTimeBudgetMs`, bottom-right by default (`setCorner`). Registering it enables no
   timing collection, unlike `PERF_STATS_OVERLAY` ([design](../../../../docs/design/prefab-render-surface.md#perf-hud)).

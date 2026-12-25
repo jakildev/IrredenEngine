@@ -19,9 +19,10 @@ decision from render visibility.
   ≤ 25 ms on the M4 Max Metal reference host, recorded with
   `scripts/perf/repeat_profile.py` and committed under `docs/perf/` with
   binary, shader and runtime-script fingerprints.
-- [ ] The same population reports zero overflow drops across a 15-pose yaw
-  sweep, and the nine-yaw `IRCanvasStress` capture set stays RGB-identical
-  across every optimization PR (`render-verify`).
+- [x] The same population reports zero overflow drops across a 15-pose yaw
+  sweep, and `scripts/perf/repeat_profile.py` rejects a sweep run that drops.
+- [ ] The nine-yaw `IRCanvasStress` capture set stays RGB-identical across
+  every optimization PR (`render-verify`).
 - [ ] Rotation parity: the 64³ zoom-4 cell's 45°/0° frame-time ratio falls
   from 2.06× (30.3 / 14.7 ms Debug) to ≤ 1.25× at matched projected extent
   (`docs/perf/rotation-controls.md` fixture).
@@ -60,17 +61,19 @@ Release, stage profiling off, frozen wave, zoom 4:
 | 0° / 58.31°, 2026-12-08, overlap arm | 11.52 / 9.76 | `docs/perf/metal-frame-overlap/README.md` |
 | 45° / full-turn sweep, master `f6d489ad6` | 10.97–11.12 / 12.12–12.38 | `docs/perf/million-rotation-attribution/arm-means.json` |
 
-Rows 1 and 2: the row-1 reference is not recorded. No committed table holds
+Rows 1 to 3: the row-1 reference is not recorded. No committed table holds
 the sweep's p99 with binary, shader and runtime-script fingerprints; #4950
 (open) owns it and the rewrite of this section from it. Its thread holds an
 uncommitted reading (2026-11-25): all-frame p99 22.07 ms on the sweep, and a
-24.07 ms mean with every entity moving. All 300 poses of the full-turn sweep
-drop nothing (`docs/perf/continuous-yaw-sweep.md`) and hidden lane faces are
-rejected before the sort (PR #5084: at 45°, 2,364,165 candidates become 51,719
-lane records); the nine-yaw `IRCanvasStress` identity half of row 2 is a
-per-PR practice with no committed check.
+24.07 ms mean with every entity moving. Row 2 is met: all 300 poses of the
+full-turn sweep drop nothing (`docs/perf/continuous-yaw-sweep.md`),
+`repeat_profile.py` fails a run whose overflow list drops an entry
+(`overflow_failure`), and hidden lane faces are rejected before the sort
+(PR #5084: at 45°, 2,364,165 candidates become 51,719 lane records). Row 3,
+the nine-yaw `IRCanvasStress` identity, is a per-PR practice with no committed
+check; the owner split it from row 2 on 2026-12-24.
 
-Rows 3 to 5: neither parity ratio is measured at its fixture on current
+Rows 4 to 6: neither parity ratio is measured at its fixture on current
 master; #6265 adds the matched-extent rotation arms. Rejection is a flat loop
 over 256-slot allocation chunks (`buildChunkVisibilityMask`) and a per-voxel
 GPU test, with no region query and no admitted-against-total report; both yaw
@@ -78,7 +81,7 @@ tests are in `test/ecs/chunk_bounds_eviction_test.cpp`. Epic #6258 (7
 children, #6259–#6265, filed 2026-12-23) measures the chunk gate first, and
 #6263 rules on building the bound hierarchy (#6264).
 
-Rows 6 to 8: static residents stop paying per-update work (PR #5073,
+Rows 7 to 9: static residents stop paying per-update work (PR #5073,
 `docs/design/static-residents.md`), the cadence control is documented
 (`docs/perf/fog-reveal-stagger.md`), and the 2026-12-08 reports read 0.7 and
 0.6 fixed updates per rendered frame at the two static poses; the sweep and
@@ -112,3 +115,4 @@ the live worklist is
 | 2026-12-08 | #5000 / PR #5161 | bounded Metal frame overlap with paced input; Release million control reads 11.52 ms at 0° and 9.76 ms at 58.31°, with 0.7 and 0.6 fixed updates per rendered frame (`docs/perf/metal-frame-overlap/README.md`) |
 | 2026-12-11 | #5236 / PR #5242 | rotation slowdown since `44955ae9f` attributed: #5202 adds 0.50 to 0.73 ms at 45° and 0.99 ms on the sweep, accepted by the owner; `f6d489ad6` reads 10.97–11.12 ms at 45° and 12.12–12.38 ms on the sweep |
 | 2026-12-23 | sweep; #6258 | re-checked against master `f980aa72e` from committed records; no row ticks; the reference task #4950 is still open; epic #6258 filed with 7 children to measure the chunk gate before a bound hierarchy is built |
+| 2026-12-24 | owner decision | row 2 split in two: the overflow-drops half is ticked on `docs/perf/continuous-yaw-sweep.md` and the drop check in `scripts/perf/repeat_profile.py`; the nine-yaw `IRCanvasStress` identity half is its own open row 3, and the rows after it move down by one |

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Delta",
+  "description": "Fixture-tier creation the catalog hides until fixtures show.",
+  "group": "fixture/one",
+  "tier": "fixture",
+  "tags": ["stub"],
+  "kind": "test",
+  "targets": [{"name": "IRDeltaProbe", "display": "Probe", "presets": []}]
+}

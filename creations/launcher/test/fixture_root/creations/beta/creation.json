@@ -5,6 +5,7 @@
   "group": "fixture/two",
   "tags": ["fixture", "hand-off"],
   "kind": "demo",
+  "tier": "example",
   "targets": [
     {
       "name": "IRLuaWidgetsDemo",

@@ -24,6 +24,7 @@
 #include <irreden/audio/components/component_midi_sequence.hpp>
 #include <irreden/common/components/component_auto_spin.hpp>
 #include <irreden/common/components/component_chunk_membership.hpp>
+#include <irreden/common/components/component_creation_identity.hpp>
 #include <irreden/common/components/component_cycle.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/common/components/component_locked.hpp>
@@ -155,7 +156,6 @@
 #include <irreden/update/components/component_lerp_component.hpp>
 #include <irreden/update/components/component_lifetime.hpp>
 #include <irreden/update/components/component_magnitude.hpp>
-#include <irreden/update/components/component_overlap_contact_batch.hpp>
 #include <irreden/update/components/component_periodic_idle.hpp>
 #include <irreden/update/components/component_prefab_parts.hpp>
 #include <irreden/update/components/component_procedural_animation.hpp>
@@ -250,7 +250,6 @@ IR_SAVE_OPT_OUT(IRComponents::C_CameraZoomFrameState)
 // Class C — transient per-frame events / device input
 IR_SAVE_OPT_OUT(IRComponents::C_ContactBuffer)
 IR_SAVE_OPT_OUT(IRComponents::C_ContactEvent)
-IR_SAVE_OPT_OUT(IRComponents::C_OverlapContactBatch)
 IR_SAVE_OPT_OUT(IRComponents::C_MouseScroll)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessage)
 IR_SAVE_OPT_OUT(IRComponents::C_MidiMessageData)
@@ -505,6 +504,9 @@ IR_SAVE_OPT_OUT(IRComponents::C_WindowSizedGui)
 // registry is rebuilt by the creation's init every run; the *values* the
 // setters write are owned (and saved, or not) by whatever they mutate.
 IR_SAVE_OPT_OUT(IRComponents::C_SettingsRegistry)
+// C_CreationIdentity is reloaded from the staged manifest at process startup;
+// a world snapshot cannot move that executable-owned identity to another target.
+IR_SAVE_OPT_OUT(IRComponents::C_CreationIdentity)
 IR_SAVE_OPT_IN(IRComponents::C_Splitter, 1)
 // Version 2 appends viewClearance_; version 1 reads back through
 // SaveMigration<C_GizmoHandle> with a clearance of 0.
@@ -573,7 +575,6 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_CameraZoomFrameState,
     IRComponents::C_ContactBuffer,
     IRComponents::C_ContactEvent,
-    IRComponents::C_OverlapContactBatch,
     IRComponents::C_MouseScroll,
     IRComponents::C_MidiMessage,
     IRComponents::C_MidiMessageData,
@@ -702,6 +703,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_GuiCanvasDisplay,
     IRComponents::C_WindowSizedGui,
     IRComponents::C_SettingsRegistry,
+    IRComponents::C_CreationIdentity,
     IRComponents::C_Splitter,
     IRComponents::C_GizmoHandle,
     IRComponents::C_Persistent,

@@ -6,10 +6,12 @@ hand them only what needs their hands, and file the next work the state
 calls for. The deterministic half is the
 read-only `fleet-survey` tool; the acting half is this flow.
 
-**Cue-only, never auto-run.** Cues: "unblock the fleet", "fleet unblock",
+**Ordinary runs are cue-only.** Cues: "unblock the fleet", "fleet unblock",
 "why is the fleet idle", "is anything really blocked", "what should the
-fleet work on next". An objectives sweep or a triage sweep may follow
-from its findings; this flow does not replace either.
+fleet work on next". The separately bounded
+[`decision-round`](decision-round.md) flow may invoke the four-row timed grant
+below. An objectives or triage sweep may follow a cued run's findings; neither
+is part of a timed round.
 
 Each repo's `.claude/skills/fleet-unblock/SKILL.md` is a thin wrapper that
 points here and answers the delta keys below
@@ -33,11 +35,15 @@ points here and answers the delta keys below
 
 ## Hard rules
 
-- **Act only inside the authority table, and only on a cue.** Everything
-  else is a question for the human in the session (Step 6) or, when it
-  needs the human's hands, a listed command. Label writes for untriaged
-  issues go through `fleet-triage-sweep apply` so the race guard and the
-  audit log still run; the human never edits a staging file.
+- **Act only inside the authority table.** A cued run uses the wrapper's
+  grant. By the owner's decision of 2026-12-24, a timed decision round carries
+  only four rows: factual `fleet:needs-human`; a park whose blocker PR merged
+  while its issue remains open for a check; a park with no parsable
+  `Parked-until:` line; and the ghost row's fallback. It never answers a
+  product or design call, decides because time passed, merges, or acts outside
+  the table. Everything else is asked in-session or listed for human hands.
+  Label writes for untriaged issues still go through `fleet-triage-sweep
+  apply`; a timed round never runs triage.
 - **Every close and every approval cites its evidence** in the comment or
   the staging basis: the merged PR, the plan comment, the umbrella, the
   file read. A verdict without a citation is not executed.
@@ -53,7 +59,9 @@ points here and answers the delta keys below
 | Ghost: a queued issue with no PR in flight and a current worker decline marked `--delivered-by <PR>` | nothing: `fleet-claim reconcile` R13 closes it on the host that recorded the decline, and the close shows once in the **decisions tool**. Only for a ghost reconcile reports as not closed: `gh issue close <N> --comment "Delivered by PR #<M>; <residual owner if any>"` | nothing |
 | Unapproved `fleet:task` that is defect-shaped with verifiable forensics, an epic child under a `human:approved` umbrella, or filed by the human with a structured body | stamps `human:approved` plus the body's model label | nothing |
 | Unapproved `fleet:task` that is direction-shaped: a new capability, a public API addition, a Non-goal crossing, a design choice | asks the human in the session, one-line recommendation first; stamps the labels an approve answer names | answers |
-| Untriaged issue | judges per `triage-protocol.md`, writes the staging file, confirms the granted-class entries itself, asks the human the rest (Step 4), writes the answers into the file, runs `fleet-triage-sweep apply` and closes each confirmed recommend-close entry | answers one question per entry |
+| Ordinary trusted-author untriaged issue | judges per `triage-protocol.md`, stages class `default`, and `apply` stamps `fleet:agent-approved` plus the model; the autonomous lane normally reaches it first | nothing; the stamp shows once in the **decisions tool** |
+| Untriaged `objective-amendment`, `non-goal-crossing`, `engine-api-removal`, `gated-self-config`, or `product-call` | stages one question sentence, two to four options and a recommendation; `apply` posts the question and writes only `fleet:needs-human` | answers one question per entry |
+| Untriaged issue with a non-approval verdict | stages it for the human under the ordinary triage mechanics; recommend-close remains a reported, human-run close | answers or closes |
 | Untriaged issue in the `rebless` class (`triage-protocol.md` § Graduation): a reference re-bless or render-verify refresh with a measured table on the named host and a confinement rule in its criteria | stages it with `class` and `bar`, confirms it, and `apply` stamps `fleet:agent-approved` plus the model label | nothing; the stamp shows once in the **decisions tool** |
 | Untriaged issue in the `docs-capture` class: a doc capturing a posted ruling, with the ruling comment and a grep showing the doc lacks it on master | the same | nothing |
 | Untriaged issue in the `plan-residual` class: a residual an approved `## Plan` comment names, with its decision line | the same | nothing |

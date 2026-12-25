@@ -8,6 +8,7 @@ import ctypes
 import ctypes.wintypes
 import functools
 import json
+import math
 import os
 import platform
 import re
@@ -24,8 +25,25 @@ RECORDS = ROOT / "records"
 LEASES = ROOT / "leases"
 DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
+LEDGER = ROOT / "ledger"
 REQUIRED_RECORD_FIELDS = frozenset(
     {"pid", "phase", "requested_at", "linger_seconds", "max_seconds"}
+)
+# What a ledger entry keeps of its record: the stamps that say when it kept the
+# dispatcher's gate closed. All are on the now() clock.
+LEDGER_FIELDS = (
+    "requested_at",
+    "draining_at",
+    "held_at",
+    "barrier_at",
+    "released_at",
+    "linger_seconds",
+    "max_seconds",
+    "budget_ends_at",
+)
+LEDGER_LAYOUTS = (
+    frozenset({"requested_at", "linger_seconds", "max_seconds"}),
+    frozenset({"disabled_at", "enabled_at"}),
 )
 # A hung table read freezes covered_through, which reads as an uncovered lease.
 MSYS_PS_TIMEOUT_SECONDS = 5.0
@@ -364,6 +382,8 @@ def windows_process_start(pid: int) -> int | None:
 
 def process_start(pid: int, owner_token: str = "") -> int | None:
     """An opaque start stamp, comparable only with another from this host; None if unreadable."""
+    if os.name == "nt":
+        return windows_process_start(windows_native_pid(pid, owner_token))
     system = platform.system()
     if system == "Linux":
         try:
@@ -378,8 +398,6 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
         if size != ctypes.sizeof(info):
             return None
         return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
-    if os.name == "nt":
-        return windows_process_start(windows_native_pid(pid, owner_token))
     return None
 
 
@@ -418,34 +436,110 @@ def descendants(root: int, children: dict[int, list[int]]) -> set[int]:
     return result
 
 
-def tree_snapshot(
-    holder: int, excluded_roots: set[int], runtime_roots: tuple[Path, ...] = ()
-) -> tuple[dict[int, float], dict[int, int]]:
-    parents = process_parents(runtime_roots)
+def child_lists(parents: dict[int, int]) -> dict[int, list[int]]:
     children: dict[int, list[int]] = {}
     for child, parent in parents.items():
         children.setdefault(parent, []).append(child)
-    members = descendants(holder, children)
-    for root in excluded_roots:
-        members.difference_update(descendants(root, children))
+    return children
+
+
+def cpu_times(pids: set[int]) -> dict[int, float]:
     values = {}
-    for pid in members:
+    for pid in pids:
         try:
             values[pid] = cpu_time(pid)
         except (FileNotFoundError, ProcessLookupError, subprocess.SubprocessError):
             continue
+    return values
+
+
+def tree_snapshot(
+    holder: int, excluded_roots: set[int], runtime_roots: tuple[Path, ...] = ()
+) -> tuple[dict[int, float], dict[int, int]]:
+    parents = process_parents(runtime_roots)
+    children = child_lists(parents)
+    members = descendants(holder, children)
+    for root in excluded_roots:
+        members.difference_update(descendants(root, children))
+    values = cpu_times(members)
     if holder not in values:
         raise ProcessLookupError(holder)
     return values, parents
 
 
+def settled_snapshot(
+    holder: int,
+    excluded: set[int],
+    runtime_roots: tuple[Path, ...],
+    parks: dict[int, Path],
+) -> tuple[dict[int, float], dict[int, int]]:
+    """A snapshot in which no park was reaped between the process table and the CPU reads."""
+    while True:
+        values, parents = tree_snapshot(holder, excluded, runtime_roots)
+        if all(pid_alive(root) for root in parks if root in parents):
+            return values, parents
+
+
+def park_cpu(holder: int, parents: dict[int, int], parks: dict[int, Path]) -> dict[int, float]:
+    """The CPU used so far by each park that runs inside the holder's tree."""
+    children = child_lists(parents)
+    members = descendants(holder, children)
+    return {
+        root: sum(cpu_times(descendants(root, children)).values())
+        for root in parks
+        if root in members
+    }
+
+
+def ended_park_cpu(
+    parks: dict[int, Path],
+    seen: dict[int, float],
+    before: dict[int, float],
+    before_parents: dict[int, int],
+    after: dict[int, float],
+    after_parents: dict[int, int],
+) -> float:
+    """The part of a sample's CPU that parks which ended inside it handed to their ancestors.
+
+    An excluded park enters the sum when it is reaped, with all it ever used. A
+    park that ended by itself removed its row first. One that was killed left
+    the row, and was orphaned with its launcher: nothing of it reached the tree,
+    so taking it off would hide real work. The credit is capped by what its
+    nearest surviving ancestor gained.
+    """
+    credit: dict[int, float] = {}
+    for root, used in seen.items():
+        if root in after_parents or parks[root].exists():
+            continue
+        heir = before_parents.get(root, 0)
+        while heir and heir not in after:
+            heir = before_parents.get(heir, 0)
+        credit[heir] = credit.get(heir, 0.0) + used
+    return sum(
+        min(used, max(0.0, after[heir] - before.get(heir, 0.0)))
+        for heir, used in credit.items()
+        if heir
+    )
+
+
 def sample_cores(
-    holder: int, excluded: set[int], duration: float, runtime_roots: tuple[Path, ...] = ()
+    holder: int,
+    excluded: set[int],
+    duration: float,
+    runtime_roots: tuple[Path, ...] = (),
+    parks: dict[int, Path] | None = None,
 ) -> tuple[float, float, float]:
-    before, before_parents = tree_snapshot(holder, excluded, runtime_roots)
+    """Cores the holder's tree used over `duration`, and when the sample began and ended.
+
+    `parks` maps the root pid of each excluded park to its row. A root that is
+    gone by the end of the sample is removed from it.
+    """
+    parks = {} if parks is None else parks
+    before, before_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
+    seen = park_cpu(holder, before_parents, parks)
     started = time.time()
     time.sleep(duration)
-    after, _ = tree_snapshot(holder, excluded, runtime_roots)
+    after, after_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
@@ -457,7 +551,10 @@ def sample_cores(
             for pid, value in before.items()
             if pid not in after and before_parents.get(pid) in after
         )
-        used = max(0.0, used - reaped_seen)
+        parked = ended_park_cpu(parks, seen, before, before_parents, after, after_parents)
+        used = max(0.0, used - reaped_seen - parked)
+    for root in [root for root in parks if root not in after_parents]:
+        del parks[root]
     return used / max(finished - started, 0.001), started, finished
 
 
@@ -485,15 +582,13 @@ def discard_lease(path: Path) -> None:
 
 
 def parker_alive(row: dict) -> bool:
-    """The row's writer is still running: a Windows pid recycled to another process is not."""
+    """The row's writer is still running: a pid recycled to another process is not."""
     pid = int(row.get("pid", 0))
     owner_token = str(row.get("owner_token", ""))
     if not pid_alive(pid, owner_token):
         return False
     start_time = int(row.get("start_time", 0))
-    if os.name != "nt" or not start_time:
-        return True
-    return windows_process_start(windows_native_pid(pid, owner_token)) == start_time
+    return not start_time or process_start(pid, owner_token) == start_time
 
 
 def parker_dir(path: Path, meta: dict) -> Path:
@@ -514,7 +609,41 @@ def live_parkers(path: Path, meta: dict) -> list[dict]:
     return rows
 
 
-def lease_rows() -> list[dict]:
+def settle_quiet(record: dict) -> float:
+    """The quiet time `record` asks of a lease with no held call.
+
+    A record without one never lets such a lease pass. The field is not in
+    REQUIRED_RECORD_FIELDS: a requester on another checkout may not write it,
+    and its live window must not be deleted for that.
+    """
+    return float(record.get("settle_quiet_seconds", math.inf))
+
+
+def measured_quiet(row: dict) -> float:
+    """Seconds of the row's current quiet run that its parker sampled.
+
+    The run ends at the last sample and not now: a parker that stopped sampling
+    gains no quiet time.
+    """
+    return float(row.get("covered_through", 0)) - float(row.get("quiet_since", math.inf))
+
+
+def lease_state(parkers: list[dict], quiet_seconds: float = math.inf) -> str:
+    """`parked` when every live row reads parked and the lease has shown that it waits.
+
+    It shows that with a park that holds one of its calls, or with a session row
+    whose quiet run is at least `quiet_seconds`. A shorter run is no proof: a call
+    in flight that is idle for one sample would pass the barrier and do its work
+    inside the hold.
+    """
+    waits = any(
+        not row.get("session") or measured_quiet(row) >= quiet_seconds for row in parkers
+    )
+    return "parked" if waits and all(row.get("state") == "parked" for row in parkers) else "busy"
+
+
+def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
+    """Every live lease with its rows and its state under `quiet_seconds`."""
     rows = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
         meta = read_json(path / "lease.json")
@@ -526,14 +655,56 @@ def lease_rows() -> list[dict]:
             discard_lease(path)
             continue
         parkers = live_parkers(path, meta)
-        meta["state"] = (
-            "parked"
-            if parkers and all(row.get("state") == "parked" for row in parkers)
-            else "busy"
-        )
+        meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
     return rows
+
+
+def phase_starts(row: dict) -> list[float]:
+    """When each phase the record has reached began, in order; `released` is not one."""
+    held_at = row.get("held_at", row.get("barrier_at"))
+    stamps = (row["requested_at"], row.get("draining_at"), held_at)
+    return [float(stamp) for stamp in stamps if stamp is not None]
+
+
+def gate_intervals(row: dict, stamp: float) -> list[tuple[float, float]]:
+    """The intervals up to `stamp` in which `row` kept the dispatcher's gate closed.
+
+    Each phase closes it for at most `max_seconds` and a release for the
+    linger, none of them past the record's end or its budget's.
+    """
+    limit = min(
+        stamp, float(row.get("ended_at", math.inf)), float(row.get("budget_ends_at", math.inf))
+    )
+    spans = [(start, start + float(row["max_seconds"])) for start in phase_starts(row)]
+    if "released_at" in row:
+        released_at = float(row["released_at"])
+        spans.append((released_at, released_at + float(row["linger_seconds"])))
+    following = [start for start, _ in spans[1:]] + [math.inf]
+    clipped = [
+        (start, min(end, after, limit)) for (start, end), after in zip(spans, following)
+    ]
+    return [(start, end) for start, end in clipped if end > start]
+
+
+def write_ledger(record_id: str, row: dict, ended_at: float | None = None) -> None:
+    """Keep what `row` spent after its record is gone; `ended_at` closes the entry.
+
+    A closed entry is final, so a second reader that finds the same dead holder
+    adds nothing. A write that fails loses that spending but never the caller:
+    every parker and gate read comes through here.
+    """
+    path = LEDGER / f"{record_id}.json"
+    if ended_at is not None and "ended_at" in (read_json(path) or {}):
+        return
+    entry = {field: row[field] for field in LEDGER_FIELDS if field in row}
+    if ended_at is not None:
+        entry["ended_at"] = ended_at
+    try:
+        atomic_json(path, entry)
+    except OSError as error:
+        print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
 
 
 def record_rows(owner: str | None = None) -> list[dict]:
@@ -550,6 +721,7 @@ def record_rows(owner: str | None = None) -> list[dict]:
         phase = row.get("phase")
         alive = pid_alive(int(row.get("pid", 0)), str(row.get("owner_token", "")))
         if phase != "released" and not alive:
+            write_ledger(path.name, row, ended_at=stamp)
             shutil.rmtree(path, ignore_errors=True)
             continue
         phase_started_at = None
@@ -558,14 +730,16 @@ def record_rows(owner: str | None = None) -> list[dict]:
         elif phase == "draining":
             phase_started_at = row.get("draining_at", row["requested_at"])
         elif phase == "held":
-            phase_started_at = row.get("barrier_at", row["requested_at"])
-        if phase_started_at is not None and stamp - float(phase_started_at) >= float(
-            row["max_seconds"]
+            phase_started_at = row.get("held_at", row.get("barrier_at", row["requested_at"]))
+        budget_ended = stamp >= float(row.get("budget_ends_at", math.inf))
+        if phase_started_at is not None and (
+            budget_ended or stamp - float(phase_started_at) >= float(row["max_seconds"])
         ):
             row["state"] = "expired"
         elif phase == "released":
             released = float(row.get("released_at", 0))
-            if stamp - released >= float(row["linger_seconds"]):
+            if budget_ended or stamp - released >= float(row["linger_seconds"]):
+                write_ledger(path.name, row)
                 shutil.rmtree(path, ignore_errors=True)
                 continue
             row["state"] = "linger"
@@ -581,15 +755,134 @@ def disabled_row() -> dict | None:
     return read_json(DISABLED)
 
 
+def seconds_value(text: str) -> float | None:
+    """A configured number of seconds; None when it is not one."""
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def merge_spans(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def subtract_spans(
+    spans: list[tuple[float, float]], holes: list[tuple[float, float]]
+) -> list[tuple[float, float]]:
+    for low, high in holes:
+        parts = [part for start, end in spans
+                 for part in ((start, min(end, low)), (max(start, high), end))]
+        spans = [(start, end) for start, end in parts if end > start]
+    return spans
+
+
+def ledger_entries() -> dict[Path, dict]:
+    """The entries this helper can read; one of another layout is left alone."""
+    readable = {}
+    for path in LEDGER.glob("*.json") if LEDGER.exists() else ():
+        entry = read_json(path) or {}
+        if any(fields.issubset(entry) for fields in LEDGER_LAYOUTS):
+            readable[path] = entry
+    return readable
+
+
+def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
+    """When guarded windows kept the gate closed in the trailing period, merged.
+
+    Entries are read before records: a record writes its entry after itself and
+    its end before it goes, so an entry that is still open on a second read
+    after its record is gone was left by a helper that keeps no ledger. It ends
+    now. Entries that ended before the period are removed.
+    """
+    floor = stamp - period
+    entries = ledger_entries()
+    rows = {Path(row["path"]).name: row for row in record_rows()}
+    spans = [span for row in rows.values() for span in gate_intervals(row, stamp)]
+    holes = []
+    for path, entry in entries.items():
+        if path.stem in rows:
+            continue
+        if "disabled_at" in entry:
+            found = [(float(entry["disabled_at"]), float(entry["enabled_at"]))]
+            holes += found
+        else:
+            if "released_at" not in entry and "ended_at" not in entry:
+                entry = read_json(path) or entry
+            if "released_at" not in entry and "ended_at" not in entry:
+                write_ledger(path.stem, entry, ended_at=stamp)
+            found = gate_intervals(entry, stamp)
+            spans += found
+        if all(end <= floor for _, end in found):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    disabled = disabled_row()
+    if disabled:
+        holes.append((float(disabled["at"]), math.inf))
+    closed = subtract_spans(merge_spans(spans), holes)
+    return [(max(start, floor), end) for start, end in closed if end > floor]
+
+
+def spent_seconds(spans: list[tuple[float, float]]) -> float:
+    return sum(end - start for start, end in spans)
+
+
+def frees_in(
+    spans: list[tuple[float, float]], budget: float, period: float, stamp: float
+) -> int | None:
+    """Whole seconds after which some budget is left if no window closes the gate until then.
+
+    None when none ever is: the budget is zero.
+    """
+    excess = spent_seconds(spans) - budget
+    if excess < 0:
+        return 0
+    for start, end in spans:
+        if end - start > excess:
+            return max(0, math.floor(start + excess + period - stamp)) + 1
+        excess -= end - start
+    return None
+
+
+def print_budget_refusal(
+    spans: list[tuple[float, float]], budget: float, period: float, stamp: float
+) -> None:
+    """One line, which readers of a run log know by its QUIET-BUDGET mark."""
+    wait = frees_in(spans, budget, period, stamp)
+    frees = "no budget frees: it is 0" if wait is None else f"budget frees in {wait}s"
+    print(
+        f"ir-acquire: QUIET-BUDGET guarded windows closed dispatch for"
+        f" {spent_seconds(spans):.0f}s of {budget:g}s in the last {period:g}s; {frees}",
+        file=sys.stderr,
+    )
+
+
+def write_report(path: str, outcome: str, causes: list[str]) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join([outcome, *causes]) + "\n", encoding="utf-8")
+
+
+BUDGET_CAUSE = "- budget"
+
+
 def status_payload(owner: str | None) -> dict:
     disabled = disabled_row()
-    leases = lease_rows()
     if disabled:
-        return {"state": "disabled", "switch": disabled, "leases": leases, "guard": "off"}
+        return {"state": "disabled", "switch": disabled, "leases": lease_rows(), "guard": "off"}
     records = record_rows(owner)
     in_force = [row for row in records if row["state"] not in {"expired"}]
     selected = min(in_force or records, key=lambda row: row["requested_at"], default=None)
     state = selected["state"] if selected else "off"
+    leases = lease_rows() if state in CLOSED_STATES else lease_rows(settle_quiet(selected))
     return {
         "state": state,
         "record": selected,
@@ -634,22 +927,28 @@ def cmd_lease_drop(args: argparse.Namespace) -> int:
     return 0
 
 
-def excluded_roots(path: Path, meta: dict, own_pid: int, measurement_root: int) -> set[int]:
+def excluded_roots(
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path]
+) -> set[int]:
+    """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
+
+    A park already in `parks` stays excluded after its row is gone, until the
+    process that held the call has exited too.
+    """
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
     for row in live_parkers(path, meta):
-        roots.add(int(row["pid"]))
+        pid = int(row["pid"])
+        if pid != own_pid:
+            parks[int(row.get("call_root", 0)) or pid] = parker_dir(path, meta) / f"{pid}.json"
         root = int(row.get("measurement_root", 0))
         if root > 0:
             roots.add(root)
-    return roots
+    return roots | set(parks)
 
 
-def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, ...]) -> int:
-    """The root itself when it is this parker's ancestor, else 0 with a warning."""
-    if measurement_root <= 0:
-        return 0
+def is_ancestor(pid: int, runtime_roots: tuple[Path, ...]) -> bool:
     try:
         parents = process_parents(runtime_roots)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -659,7 +958,14 @@ def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, .
     while cursor > 0 and cursor not in ancestors:
         ancestors.add(cursor)
         cursor = parents.get(cursor, 0)
-    if measurement_root in ancestors:
+    return pid in ancestors
+
+
+def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, ...]) -> int:
+    """The root itself when it is this parker's ancestor, else 0 with a warning."""
+    if measurement_root <= 0:
+        return 0
+    if is_ancestor(measurement_root, runtime_roots):
         return measurement_root
     print(
         f"ir-acquire: ignoring non-ancestor IR_QUIET_MEASURE_ROOT={measurement_root}",
@@ -709,8 +1015,36 @@ PARK_DEADLINE = 3
 # while none is open.
 FOLLOW_CALL_POLL_SECONDS = 0.25
 
+# The same for a `park --session` parker, which every dispatch runs for its
+# whole length.
+SESSION_POLL_SECONDS = 1.0
+
+CLOSED_STATES = frozenset({"off", "expired", "disabled"})
+
+
+def any_record() -> bool:
+    return RECORDS.exists() and any(RECORDS.iterdir())
+
+
+def drop_rows(
+    path: Path, meta: dict, launcher_token: str = "", keep: tuple[Path, ...] = ()
+) -> None:
+    """Remove the lease's rows whose writer is gone, except `keep`, and the launcher's own."""
+    for entry in parker_dir(path, meta).glob("*.json"):
+        row = read_json(entry)
+        if row is None or entry in keep:
+            continue
+        launched = launcher_token and row.get("launcher_token") == launcher_token
+        if launched or not parker_alive(row):
+            entry.unlink(missing_ok=True)
+
 
 def cmd_park(args: argparse.Namespace) -> int:
+    """Hold until the window closes, writing what the lease's process tree does meanwhile.
+
+    `--follow-call` and `--session` outlive a closed window and end with their
+    launcher. A session row belongs to the dispatch, not to a call it holds.
+    """
     path = lease_path(args.tag)
     meta = read_json(path / "lease.json")
     if not meta:
@@ -722,11 +1056,17 @@ def cmd_park(args: argparse.Namespace) -> int:
         named = (owner_token_root(str(meta.get("owner_token", ""))), args.runtime_root)
         runtime_roots = tuple({Path(root) for root in named if root})
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
-    follow_call = getattr(args, "follow_call", False)
+    session = getattr(args, "session", False)
+    follow_call = session or getattr(args, "follow_call", False)
+    call_root = getattr(args, "call_root", 0)
+    # Windows folds no reaped child into its parent, and the caller's pid there
+    # is not a native one.
+    if os.name == "nt" or call_root <= 0 or not is_ancestor(call_root, runtime_roots):
+        call_root = 0
     launcher = None
     if follow_call:
         if args.launcher_pid <= 0:
-            print("ir-acquire: park --follow-call needs --launcher-pid", file=sys.stderr)
+            print("ir-acquire: park --follow-call/--session needs --launcher-pid", file=sys.stderr)
             return 2
         launcher = pin_launcher(args.launcher_pid, args.launcher_owner_token)
         if launcher is None:
@@ -739,33 +1079,40 @@ def cmd_park(args: argparse.Namespace) -> int:
         "covered_through": now(),
         "measurement_root": measurement_root,
         "launcher_token": args.launcher_token,
+        "session": session,
+        "call_root": call_root,
+        "start_time": process_start(os.getpid(), str(os.getpid())) or 0,
     }
-    if os.name == "nt":
-        state["start_time"] = windows_process_start(os.getpid()) or 0
     rows = bind_parker(path, meta)
     if rows is None:
         return 0
     parker_path = rows / f"{os.getpid()}.json"
+    parks: dict[int, Path] = {}
     try:
         write_parker(parker_path, state)
         while True:
-            if args.deadline and time.time() >= args.deadline:
-                return PARK_DEADLINE
             if read_json(path / "lease.json") != meta:
                 return 0
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
             if follow_call and not launcher_alive(launcher):
                 return 0
-            payload = status_payload(args.tag)
-            if follow_call and payload["state"] in {"off", "expired", "disabled"}:
+            # One session parker runs per dispatch, so with no record it skips
+            # the sweep of every lease on the host.
+            payload = (
+                {"state": "off"} if session and not any_record() else status_payload(args.tag)
+            )
+            closed = payload["state"] in CLOSED_STATES
+            if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
+                return PARK_DEADLINE
+            if follow_call and closed:
                 if state["state"] != "busy":
                     state["state"] = "busy"
                     state["quiet_since"] = now()
                     state["covered_through"] = now()
                     write_parker(parker_path, state)
-                time.sleep(FOLLOW_CALL_POLL_SECONDS)
+                time.sleep(SESSION_POLL_SECONDS if session else FOLLOW_CALL_POLL_SECONDS)
                 continue
-            if payload["state"] in {"off", "expired", "disabled"}:
+            if closed:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
                 state["covered_through"] = now()
@@ -781,7 +1128,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                         while not release.exists():
                             time.sleep(0.01)
                 payload = status_payload(args.tag)
-                if payload["state"] in {"off", "expired", "disabled"}:
+                if payload["state"] in CLOSED_STATES:
                     return 0
                 continue
             records = [row for row in payload.get("records", []) if row["state"] != "expired"]
@@ -794,9 +1141,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                     )
                     if os.name == "nt"
                     else int(meta["holder_pid"]),
-                    excluded_roots(path, meta, os.getpid(), measurement_root),
+                    excluded_roots(path, meta, os.getpid(), measurement_root, parks),
                     sample,
                     runtime_roots,
+                    parks=parks,
                 )
             except (OSError, ValueError, subprocess.SubprocessError):
                 cores, started, finished = threshold, time.time(), time.time()
@@ -810,6 +1158,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                 event("busy", args.tag, f"{cores:.3f} {started:.6f}-{finished:.6f}")
             state["covered_through"] = finished
             write_parker(parker_path, state)
+            if session:
+                # A killed park's row is what tells the next sample that it was
+                # killed, so it stays while the park is still being tracked.
+                drop_rows(path, meta, keep=tuple(parks.values()))
     finally:
         try:
             parker_path.unlink()
@@ -825,17 +1177,7 @@ def cmd_park_drop(args: argparse.Namespace) -> int:
     benchmark carries an empty one.
     """
     path = lease_path(args.tag)
-    meta = read_json(path / "lease.json") or {}
-    for entry in parker_dir(path, meta).glob("*.json"):
-        row = read_json(entry)
-        if row is None:
-            continue
-        token = row.get("launcher_token")
-        if (args.launcher_token and token == args.launcher_token) or not parker_alive(row):
-            try:
-                entry.unlink()
-            except FileNotFoundError:
-                pass
+    drop_rows(path, read_json(path / "lease.json") or {}, args.launcher_token)
     return 0
 
 
@@ -843,10 +1185,29 @@ def cmd_status(args: argparse.Namespace) -> int:
     """`guard` is what an unflagged benchmark from the caller's environment gets.
 
     The switch forces it off. The exit code tracks only the window, so a bad
-    configured value is reported, never turned into a status failure.
+    configured value is reported, never turned into a status failure. The budget
+    fields are what guarded windows spent in the trailing period and what is left.
     """
     payload = status_payload(args.owner)
     payload.setdefault("guard", args.guard)
+    budget_text = ""
+    if args.budget is not None:
+        budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
+        spent = left = None
+        if budget is not None and period is not None:
+            spent = spent_seconds(closed_spans(period, now()))
+            left = max(0.0, budget - spent)
+        payload.update(
+            budget_seconds=budget,
+            budget_period_seconds=period,
+            budget_spent_seconds=spent,
+            budget_left_seconds=left,
+        )
+        budget_text = (
+            " budget=invalid"
+            if spent is None
+            else f" budget_spent={math.ceil(spent)}s budget_left={math.floor(left)}s"
+        )
     if args.json:
         print(json.dumps(payload, sort_keys=True))
     else:
@@ -860,7 +1221,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             detail = f" reason={switch.get('reason', '-')} age={int(now() - float(switch['at']))}s"
         busy = payload.get("busy", 0)
         parked = payload.get("parked", 0)
-        print(f"{payload['state']}{detail} busy={busy} parked={parked} guard={payload['guard']}")
+        print(f"{payload['state']}{detail} busy={busy} parked={parked} guard={payload['guard']}"
+              f"{budget_text}")
     return 0 if payload["state"] in {"waiting", "draining", "held", "linger"} else 1
 
 
@@ -871,6 +1233,16 @@ def cmd_disable(args: argparse.Namespace) -> int:
 
 
 def cmd_enable(_: argparse.Namespace) -> int:
+    """The gate was open under the switch, so that time is taken out of what windows spent."""
+    disabled = disabled_row()
+    if disabled and (ledger_entries() or record_rows()):
+        try:
+            atomic_json(
+                LEDGER / f"switch-{uuid.uuid4().hex}.json",
+                {"disabled_at": disabled["at"], "enabled_at": now()},
+            )
+        except OSError as error:
+            print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
     try:
         DISABLED.unlink()
     except FileNotFoundError:
@@ -879,29 +1251,62 @@ def cmd_enable(_: argparse.Namespace) -> int:
 
 
 def cmd_record_create(args: argparse.Namespace) -> int:
+    """Admit a guarded call and raise its window, or refuse it before it raises one.
+
+    Only a requester that holds a lease is held to the budget. Its record
+    carries the time the budget runs out, fixed here: read again during the
+    window, budget that frees would put an expired record back in force after
+    its parkers had left.
+    """
     if disabled_row():
         print("disabled")
         return 0
+    limits = {}
+    settle = {} if args.settle_quiet is None else {"settle_quiet_seconds": args.settle_quiet}
+    if args.budget is not None:
+        budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
+        if budget is None or period is None:
+            print(
+                "ir-acquire: [quiet] budget_seconds and budget_period_seconds must be"
+                f" seconds, got '{args.budget}' and '{args.budget_period}'",
+                file=sys.stderr,
+            )
+            return 2
+        if args.owner and any(row["tag"] == args.owner for row in lease_rows()):
+            stamp = now()
+            spans = closed_spans(period, stamp)
+            left = budget - spent_seconds(spans)
+            if left <= 0:
+                print_budget_refusal(spans, budget, period, stamp)
+                if args.report and Path(args.report).parent.is_dir():
+                    write_report(args.report, "REFUSED", [BUDGET_CAUSE])
+                return 75
+            limits = {
+                "budget_ends_at": stamp + left,
+                "budget_seconds": budget,
+                "budget_period_seconds": period,
+            }
     record_id = f"{os.getpid()}-{time.time_ns()}"
     path = RECORDS / record_id
     path.mkdir(parents=True, exist_ok=False)
     (path / "events").mkdir()
-    atomic_json(
-        path / "record.json",
-        {
-            "id": record_id,
-            "pid": args.pid,
-            "owner_token": args.owner_token,
-            "owner": args.owner,
-            "phase": "waiting",
-            "requested_at": now(),
-            "linger_seconds": args.linger,
-            "max_seconds": args.maximum,
-            "drain_seconds": args.drain,
-            "settle_cpu": args.settle_cpu,
-            "settle_sample_seconds": args.settle_sample,
-        },
-    )
+    record = {
+        "id": record_id,
+        "pid": args.pid,
+        "owner_token": args.owner_token,
+        "owner": args.owner,
+        "phase": "waiting",
+        "requested_at": now(),
+        "linger_seconds": args.linger,
+        "max_seconds": args.maximum,
+        "drain_seconds": args.drain,
+        "settle_cpu": args.settle_cpu,
+        "settle_sample_seconds": args.settle_sample,
+        **settle,
+        **limits,
+    }
+    atomic_json(path / "record.json", record)
+    write_ledger(record_id, record)
     print(record_id)
     return 0
 
@@ -913,30 +1318,48 @@ def update_record(record_id: str, **values: object) -> dict:
         raise FileNotFoundError(record_id)
     record.update(values)
     atomic_json(path, record)
+    write_ledger(record_id, record)
     return record
 
 
+def budget_ended(record: dict) -> bool:
+    return now() >= float(record.get("budget_ends_at", math.inf))
+
+
+def refuse_ended_budget(record: dict) -> int:
+    period, stamp = float(record["budget_period_seconds"]), now()
+    print_budget_refusal(
+        closed_spans(period, stamp), float(record["budget_seconds"]), period, stamp
+    )
+    return 75
+
+
 def cmd_barrier(args: argparse.Namespace) -> int:
+    record = read_json(RECORDS / args.record / "record.json") or {}
+    if budget_ended(record):
+        return refuse_ended_budget(record)
     draining_at = now()
     record = update_record(args.record, phase="draining", draining_at=draining_at)
-    deadline = draining_at + min(
-        float(record["drain_seconds"]), float(record["max_seconds"])
+    deadline = min(
+        draining_at + min(float(record["drain_seconds"]), float(record["max_seconds"])),
+        float(record.get("budget_ends_at", math.inf)),
     )
     while now() < deadline:
         if disabled_row():
             return 77
-        leases = lease_rows()
+        leases = lease_rows(settle_quiet(record))
         if all(row["state"] == "parked" for row in leases):
             barrier_at = time.time()
             update_record(
                 args.record,
                 phase="held",
                 barrier_at=barrier_at,
+                held_at=now(),
                 snapshot=[row["tag"] for row in leases],
             )
             return 0
         time.sleep(0.1)
-    for row in lease_rows():
+    for row in lease_rows(settle_quiet(record)):
         if row["state"] != "parked":
             age = int(now() - float(row["created_at"]))
             detail = f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s"
@@ -944,6 +1367,8 @@ def cmd_barrier(args: argparse.Namespace) -> int:
                 f"ir-acquire: QUIET-REFUSED {detail}",
                 file=sys.stderr,
             )
+    if budget_ended(record):
+        return refuse_ended_budget(record)
     return 75
 
 
@@ -989,11 +1414,12 @@ def cmd_finish(args: argparse.Namespace) -> int:
         return args.command_exit
     record["path"] = str(path)
     released_at = time.time()
+    over_budget = budget_ended(record)
     failures = coverage(record, released_at)
-    state = "BREACH" if failures else "GUARDED"
+    if over_budget:
+        failures.append(BUDGET_CAUSE)
     if args.report:
-        report = state + "\n" + "\n".join(failures) + ("\n" if failures else "")
-        Path(args.report).write_text(report, encoding="utf-8")
+        write_report(args.report, "BREACH" if failures else "GUARDED", failures)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
     update_record(args.record, phase="released", released_at=now())
@@ -1003,8 +1429,18 @@ def cmd_finish(args: argparse.Namespace) -> int:
 
 
 def cmd_refuse(args: argparse.Namespace) -> int:
-    if args.report:
-        Path(args.report).write_text("REFUSED\n", encoding="utf-8")
+    """End a record whose command never ran.
+
+    A refusal creates no directory for its report: the caller's own output
+    directory would then exist before the retry that creates it.
+    """
+    record = read_json(RECORDS / args.record / "record.json")
+    if args.report and Path(args.report).parent.is_dir():
+        write_report(
+            args.report, "REFUSED", [BUDGET_CAUSE] if record and budget_ended(record) else []
+        )
+    if record:
+        write_ledger(args.record, record, ended_at=now())
     shutil.rmtree(RECORDS / args.record, ignore_errors=True)
     return 0
 
@@ -1028,8 +1464,12 @@ def parser() -> argparse.ArgumentParser:
     park.add_argument("--launcher-token", default="")
     park.add_argument("--follow-call", action="store_true",
                       help="outlive a closed window until the launcher's call ends or it dies")
+    park.add_argument("--session", action="store_true",
+                      help="as --follow-call, for the whole dispatch: the row holds no call")
+    park.add_argument("--call-root", type=int, default=0,
+                      help="the ancestor that exits with this park, left out of samples with it")
     park.add_argument("--launcher-pid", type=int, default=0,
-                      help="with --follow-call: the process whose death ends the parker")
+                      help="with --follow-call/--session: the process whose death ends the parker")
     park.add_argument("--launcher-owner-token", default="")
     park.add_argument("--deadline", type=float, default=0.0,
                       help="epoch seconds; exit 3 if the window is still open then")
@@ -1042,6 +1482,8 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--owner")
     status.add_argument("--json", action="store_true")
     status.add_argument("--guard", choices=("on", "off", "invalid"), default="off")
+    status.add_argument("--budget")
+    status.add_argument("--budget-period", default="")
     status.set_defaults(func=cmd_status)
     disable = sub.add_parser("disable")
     disable.add_argument("reason", nargs="?")
@@ -1057,6 +1499,11 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--drain", type=float, required=True)
     create.add_argument("--settle-cpu", type=float, required=True)
     create.add_argument("--settle-sample", type=float, required=True)
+    create.add_argument("--settle-quiet", type=float,
+                        help="seconds of quiet that pass a lease with no held call")
+    create.add_argument("--budget", help="seconds of closed dispatch per --budget-period")
+    create.add_argument("--budget-period", default="")
+    create.add_argument("--report", help="where a budget refusal is written")
     create.set_defaults(func=cmd_record_create)
     barrier = sub.add_parser("barrier")
     barrier.add_argument("record")

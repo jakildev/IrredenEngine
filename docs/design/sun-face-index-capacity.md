@@ -143,6 +143,11 @@ stable. Across frames the pool grows to the measured demand, so a scene whose
 demand fits the ceiling loses records only on the frames before the growth
 lands.
 
+Far past the ceiling, voxel allocation order decides how many tiles stay whole,
+and so how much exact searching the frame pays for: at the million 45° pose
+that is 1.4 ms of `perAxisSurfaceFb`
+([measured](../perf/surface-draw-allocation-order.md)).
+
 ### Frame-latent capacity growth
 
 The bake system copies the frame's requested-record count into a readback

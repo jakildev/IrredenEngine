@@ -362,6 +362,13 @@ std::string sliceFunctionBody(
     int &outBodyStartLine
 );
 
+// The type of a value-returning intrinsic's result.
+enum class IntrinsicResult {
+    FLOAT,
+    INT32,
+    ARGUMENTS,    // int32 when every argument is, else float
+};
+
 // Whitelisted intrinsic registry. Each entry maps a Lua call (namespace.name)
 // to a C++ emission template (e.g. `IRMath::sin`) and an arity.
 struct Intrinsic {
@@ -384,10 +391,9 @@ struct Intrinsic {
     // an always-included core header (ir_math.hpp etc.).
     const char *requiredInclude_ = nullptr;
 
-    // Value-returning intrinsics type their result as float unless this is
-    // set; an integer engine read (`IRRender.getActiveLodTier()`) sets it so
-    // the result compares and stores as int32 without a float round-trip.
-    bool returnsInt32_ = false;
+    // Must agree with the C++ type cppExpression_ returns: the emitter types
+    // locals and picks arithmetic lowerings from it.
+    IntrinsicResult result_ = IntrinsicResult::FLOAT;
 
     // Optional once-per-dispatch setup emitted as the system's beginTick.
     // Intrinsics sharing the same setup expression are deduplicated.

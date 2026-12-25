@@ -10,6 +10,7 @@ from unittest import mock
 
 from collider_controls import (
     MIN_CALLS,
+    RETRIES,
     RULE4_CELLS,
     SUBSETS,
     baseline_verdicts,
@@ -22,6 +23,7 @@ from collider_controls import (
     grid,
     kept_run,
     parse_cell,
+    parse_maintenance,
     read_baseline,
     record_build,
     response_rule3_verdicts,
@@ -80,7 +82,7 @@ class ResponseRule4Test(unittest.TestCase):
         self.assertFalse(verdict["passed"])
 
     def run_session(self, cell_name, readings):
-        def arm(cell, name, build_dir, directory, timeout):
+        def arm(cell, name, build_dir, directory, timeout, quiet_guard):
             return {"min_ms": readings[name], "total_per_call_ms": 0.05,
                     "build_ms": 0.02 if name == "slice" else None,
                     "binary_sha256": str(build_dir), "commit": f"{name}-commit"}
@@ -240,6 +242,7 @@ class GridTest(unittest.TestCase):
                 self.assertIn(f"{cell.base}-w0", {other.name for other in cells})
                 self.assertIn(f"{cell.base}-wauto", {other.name for other in cells})
         self.assertIn("response-n10000-m1000-dynamic-w0", {c.name for c in SUBSETS["table"]})
+        self.assertIn("maintenance", SUBSETS)
 
     def test_the_target_row_finds_the_demo_build(self):
         self.assertEqual(TARGETS["IRCollisionOverlapDemo"], "collision_overlap_demo")
@@ -271,6 +274,27 @@ class LineTest(unittest.TestCase):
 
     def test_a_log_without_the_line_reads_none(self):
         self.assertIsNone(scale_line("ir-run: RESULT=CLEAN exe=IRCollisionOverlapDemo\n"))
+
+    def test_maintenance_lines_require_all_sizes_and_match_slot_capacities(self):
+        log = "\n".join(
+            [
+                "COLLIDER_MAINTENANCE_DESTROY count=400 ms=0.0100 "
+                "compactions=1 records=400 remaining=0",
+                "COLLIDER_MAINTENANCE_DESTROY count=4000 ms=0.1000 "
+                "compactions=1 records=4000 remaining=0",
+                "COLLIDER_MAINTENANCE_DESTROY count=32000 ms=0.7000 "
+                "compactions=1 records=32000 remaining=0",
+                "COLLIDER_MAINTENANCE_CANDIDATES solids=100000 workers=2 slots=3 "
+                "candidate_size=40 aggregate_bytes=7680 capacities=64,64,64",
+            ]
+        )
+        reading = parse_maintenance(log)
+        self.assertEqual(reading["destroy"][32000]["records"], 32000)
+        self.assertEqual(reading["candidates"]["capacities"], [64, 64, 64])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            parse_maintenance(log.replace("count=4000", "count=400"))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            parse_maintenance(log.replace("capacities=64,64,64", "capacities=64,64"))
 
 
 class BuildLineTest(unittest.TestCase):
@@ -762,6 +786,43 @@ class ResumeTest(unittest.TestCase):
 
 
 class RunCellTest(unittest.TestCase):
+    REFUSED = "ir-run: QUIET=refused exe=x\nir-run: RESULT=HOST-NOT-QUIET exe=x exit=75\n"
+    BUDGET = "ir-acquire: QUIET-BUDGET budget frees in 900s\n"
+
+    def attempts(self, launch, log):
+        """How many times a loop launches a run whose log is always `log`, and its error."""
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / "round-1"
+            calls = []
+
+            def fake_run(command):
+                calls.append(command)
+                directory.mkdir()
+                (directory / "run-1.log").write_text(log)
+                return subprocess.CompletedProcess(command, 1)
+
+            with mock.patch("collider_controls.subprocess.run", side_effect=fake_run), \
+                    mock.patch("collider_controls.time.sleep"), \
+                    self.assertRaises(ValueError) as raised:
+                launch(directory)
+        return len(calls), str(raised.exception)
+
+    def test_a_spent_budget_is_not_retried_and_a_busy_host_is(self):
+        cell = parse_cell("events-all-n1000-m1000-dynamic-wauto")
+        loops = {
+            "cell": lambda directory: run_cell(cell, directory, []),
+            "rule4": lambda directory: run_rule4_arm(
+                RULE4_CELLS["response"], "master", Path("m"), directory, 30),
+        }
+        for name, launch in loops.items():
+            with self.subTest(loop=name):
+                count, error = self.attempts(launch, self.BUDGET + self.REFUSED)
+                self.assertEqual(count, 1)
+                self.assertIn("quiet budget is spent", error)
+                count, error = self.attempts(launch, self.REFUSED)
+                self.assertEqual(count, RETRIES + 1)
+                self.assertNotIn("budget", error)
+
     def test_a_contaminated_over_cap_run_is_retried_and_set_aside(self):
         cell = parse_cell("events-all-n100000-m10000-static-wauto")
         logs = [OVER_CAP_LINE + "\nir-run: QUIET=breach\nir-run: RESULT=CONTAMINATED\n",

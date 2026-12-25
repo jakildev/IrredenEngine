@@ -291,11 +291,15 @@ int main(int argc,char** argv){
   applyFrame(mutation);
   if(check(frameData_.sunBasisU_.w==float(coverage&&!stateless&&!gpu),"finite frame flag"))return 1;
  }
- for(float detached:{0.f,1.f})for(float yaw:{0.f,.001f})for(bool winner:{false,true}){
+ for(float detached:{0.f,1.f})for(float yaw:{0.f,.001f})for(bool lattice:{false,true})
+ for(bool winner:{false,true}){
   isDetachedCanvas=detached;residualYaw=yaw;
-  const uvec2 tag=tagVoxel(mutation,uvec2(0x12345678u,3u));
-  if(check(tag.x==0x12345678u&&(tag.y&0x3ffffu)==3u&&
-     decodeEntityIdCardinalVoxel(tag)==(detached==0&&yaw==0),"positive voxel provenance"))return 1;
+  const uvec2 tag=tagVoxel(mutation,uvec2(0x12345678u,3u),lattice);
+  const bool cardinal=detached==0&&yaw==0;
+  if(check(tag.x==0x12345678u&&(tag.y&0x1ffffu)==3u&&
+     decodeEntityIdCardinalVoxel(tag)==cardinal&&
+     decodeEntityIdCardinalVoxelLattice(tag)==(cardinal&&lattice),
+     "positive voxel provenance"))return 1;
   for(bool guarded:{false,true})for(bool elected:{false,true}){
    for(int i=0;i<64;++i){distanceScratch[i]=storedDepth;perAxisWinnerIds[i]=elected?7u:8u;}
    publishedId=uvec2(0);publications=0;
@@ -355,10 +359,18 @@ def routing_harness(backend, shape_receiver):
                     producer, re.DOTALL).group()
     writer = functions(producer, "writeColorTap")
     elected_writer = functions(producer, "writeColorTapCardinalWinner")
-    helpers = re.search(r"(?:const|constant) uint kEntityIdCardinalVoxelMaskInHighWord = [^;]+;",
-                        common).group().replace("constant ", "const ")
+    helpers = "\n".join(
+        re.search(rf"(?:const|constant) uint {name} = [^;]+;", common)
+        .group().replace("constant ", "const ")
+        for name in (
+            "kEntityIdCardinalVoxelMaskInHighWord",
+            "kEntityIdCardinalVoxelLatticeMaskInHighWord",
+        )
+    )
     helpers += "\n" + "\n".join(functions(common, name) for name in (
-        "decodeEntityIdCardinalVoxel", "encodeEntityIdCardinalVoxel", "pos3DtoDistance"))
+        "decodeEntityIdCardinalVoxel", "decodeEntityIdCardinalVoxelLattice",
+        "encodeEntityIdCardinalVoxel", "encodeEntityIdCardinalVoxelLattice",
+        "pos3DtoDistance"))
     systems = ROOT / "engine/prefabs/irreden/render/systems"
     bake = (systems / "system_bake_sun_shadow_map.hpp").read_text()
     policy = re.search(r"frameUsesFiniteCoverage_ =\s*voxelFaceCoverage_.*?;",
@@ -384,11 +396,14 @@ def routing_harness(backend, shape_receiver):
         source = re.sub(r"texture2d<\w+, access::write>", "Texture", source)
         return source
 
+    tag = tag.replace("isIntegerLatticeVoxelPosition(voxelPosition.xyz)", "integerLattice")
     route, tag, writer, elected_writer, helpers = map(
         adapt, (route, tag, writer, elected_writer, helpers))
     definitions = {
         "route": ("void", "", route),
-        "tagVoxel": ("uvec2", "uvec2 packedEntityId", tag + "\nreturn packedEntityId;"),
+        "tagVoxel": (
+            "uvec2", "uvec2 packedEntityId,bool integerLattice", tag + "\nreturn packedEntityId;"
+        ),
         "applyFrame": ("void", "", policy + "\n" + frame),
         "applyBindings": ("void", "", binding),
     }

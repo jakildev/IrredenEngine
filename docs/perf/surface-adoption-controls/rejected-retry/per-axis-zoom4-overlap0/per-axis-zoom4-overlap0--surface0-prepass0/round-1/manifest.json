@@ -1,7 +1,7 @@
 {
   "head": "229a1ae598391fa862ca70054600f98c77f1ab72",
   "changes": " M docs/design/rendering-audit-todo.md\n M scripts/perf/README.md\n M scripts/perf/profile_matrix.py\n M scripts/perf/surface_lighting_controls.py\n M scripts/perf/test_profile_matrix.py\n M scripts/perf/test_surface_lighting_controls.py\n",
-  "source_dir": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render",
+  "source_dir": "<worktree>",
   "host": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "host_power": "Battery Power",
   "host_cpus": 14,

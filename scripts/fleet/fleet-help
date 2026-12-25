@@ -268,6 +268,14 @@ Parallel-agent fleet (tmux + Claude)
                                  merge queue (and what the auto-merge lane
                                  takes), outside pull requests, parked
                                  decisions, backlog cues, unread feedback
+  fleet-decisions --round-check [--json]
+                                 decide whether a timed owner-decision round
+                                 should open; exits 0 open, 3 skip, 2 unreadable
+  fleet-decisions --round-open   persist the last open check as the active round
+  fleet-decisions --round-record --record-file <path>
+                                 append one asked-item record to the ledger;
+                                 a codex-model answer carries exactly one of
+                                 model or keep_until (an ISO date after today, UTC)
   fleet-triage-sweep list --repo …   [--json]
   fleet-triage-sweep apply --repo … <staging-file> [--dry-run]
                                  architect-managed triage sweep: enumerate a
@@ -331,8 +339,10 @@ Parallel-agent fleet (tmux + Claude)
                                  runs one transient-role claude iteration;
                                  records rate-limit exits for fleet-dispatcher's
                                  per-pane cooldown (issue #520)
-  fleet-quiet-wait               park a dispatched session during a guarded
-                                 benchmark window (hook / wrapper helper)
+  fleet-quiet-wait [--park-seconds N]
+                                 park a dispatched session during a guarded
+                                 benchmark window (hook / wrapper helper);
+                                 refuses the call if the window outlasts N
   fleet-reconcile-amendments     boot-time reconciler for fleet:human-amending
                                  PRs vs worktree/reservation state; invoked by
                                  fleet-up at start
@@ -387,7 +397,8 @@ Parallel-agent fleet (tmux + Claude)
                                  the tier-0 -> LLM merger ladder, provider
                                  readiness + unstamped PRs, standing alerts,
                                  render-watch red/failed/build-failed/
-                                 overdue state, iterations in flight,
+                                 overdue state, performance-capture wait
+                                 status, iterations in flight,
                                  worktrees outside the pool layout;
                                  exit 0 OK / 1 WARN
   fleet-worktree-sweep [--json] [--no-size] [--prune [--dirty-too]]
@@ -395,16 +406,39 @@ Parallel-agent fleet (tmux + Claude)
                                  outside .claude/worktrees/ (path, HEAD, dirty
                                  count, on-origin, size); --prune removes the
                                  clean ones, salvaging unpushed HEADs to
-                                 salvage/<path-slug>; exit 0 clean / 1 leaks
+                                 salvage/<path-slug>, and keeps a leak that
+                                 contains a kept one; exit 0 clean / 1 leaks
                                  / 3 a clone's worktrees unlistable
-  fleet-clean [--days N] [--apply] [--wipe-builds] [--root <clone>]
+  fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
+              [--root <clone>]
                                  report (dry run) or reclaim regenerable disk:
-                                 build dirs untouched N days (default 14),
+                                 build / build-* / cmake-build-* dirs untouched
+                                 N days (default 14) in pools, at the engine
+                                 root and in worktrees outside the pool layout
+                                 (which it lists as leaks),
                                  .claude/worktrees/ orphans git does not know,
                                  temp-dir worktrees, old *.prof / save_files
                                  output, tmp_pack_* git garbage; never a busy,
                                  dirty or locked worktree or a tracked file.
-                                 --wipe-builds clears every idle pool's builds
+                                 Under ~/.fleet: stale build dirs of throwaway
+                                 clones (git-ignored) and retired-worktree
+                                 husks (CMakeCache.txt), old platform-catchup
+                                 run logs. --wipe-builds clears every idle
+                                 pool's and leak's builds. --temp-scratch <dir>
+                                 also reclaims that temp dir's top-level
+                                 entries untouched N days, keeping any that
+                                 holds a worktree, unpushed or dirty git work,
+                                 a socket or a locks/ dir; the dir is never
+                                 guessed (name the fleet shell's /tmp). Scratch
+                                 age counts change time, so a tree copied in
+                                 with old timestamps is new. Works on a full
+                                 disk
+  fleet-catchup-state start|record|batch-end|done|show|covered …
+                                 the platform-catchup run record: selects or
+                                 resumes this host's run, holds its owner's
+                                 lease, stores each result, and answers whether
+                                 a merge commit is covered; exits 0 / 1 refused
+                                 or not covered / 2 bad input, record or git
   fleet-claude-stream            format claude stream-json for tmux
   fleet-heartbeat <agent>        bump heartbeat mtime
   fleet-iteration-summary <agent> "<text>"

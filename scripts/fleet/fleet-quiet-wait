@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 # Park a dispatched session while an engine benchmark quiet window is active.
+#
+# Usage: fleet-quiet-wait [--park-seconds N]
+#
+# As a PreToolUse hook it holds one call until the window closes. With
+# --park-seconds, a window still open after N seconds refuses the call: the
+# PreToolUse deny document goes to stdout, so the runtime's own hook timeout,
+# which would run the call, is never reached. Every other outcome is exit 0
+# with an empty stdout, failures included.
 
 set -uo pipefail
 
@@ -10,7 +18,15 @@ shopt -s nullglob
 records=("$IR_LOCK_ROOT"/quiet/records/*/record.json)
 (( ${#records[@]} > 0 )) || exit 0
 
-if command -v ir-acquire >/dev/null 2>&1; then
-    ir-acquire --quiet-park "$IR_QUIET_OWNER" >/dev/null 2>&1 || true
+command -v ir-acquire >/dev/null 2>&1 || exit 0
+
+park_args=(--call-root "$$")
+if [[ "${1:-}" == "--park-seconds" && "${2:-}" =~ ^[0-9]+$ ]]; then
+    park_args+=(--deadline "$(( $(date +%s) + $2 ))")
+fi
+ir-acquire --quiet-park "$IR_QUIET_OWNER" "${park_args[@]}" >/dev/null 2>&1
+# 3 is quiet_window.py's PARK_DEADLINE: the window was still open at the bound.
+if (( $? == 3 )); then
+    printf '%s\n' '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "This call was not run. A benchmark quiet window is open on this host and outlasted the wait for it. Issue the same call again: it will wait for the window to close."}}'
 fi
 exit 0

@@ -8,6 +8,5 @@ set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST
     "C_MidiChannel|Public engine API retained pending an owner removal decision"
     "C_MidiMessageData|Public engine API retained pending an owner removal decision"
     "C_MidiMessageStatus|Public engine API retained pending an owner removal decision"
-    "C_OverlapContactBatch|Deprecated public engine API retained pending an owner removal decision"
     "C_ProceduralAnimation|Public engine API retained pending an owner removal decision"
 )

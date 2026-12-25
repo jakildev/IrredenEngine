@@ -53,12 +53,16 @@ that matter:
     (``<kind>:<repo>:<N>[:<extra>]``) for the dispatcher's claim walk, and
     ``plan_pick`` the class's planning targets in slice order (engine-first,
     oldest-first);
+  - ``overdue_plans`` lists the planning targets plannable longer than the
+    bound, longest wait first, and leaves ``resolve`` and ``pick`` unchanged;
   - an empty/unroutable slice falls through to the lane default (covers
     reservation resumes and missing slices).
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -1967,6 +1971,127 @@ class SweepCooldown(HostSeamCase):
         self.assertEqual(fleet_task_class.sweep_cooldown_deferrals(s),
                          [("feedback:engine:50", 300, self.FIVE_MIN_AGO)])
 
+
+
+class OverduePlans(HostSeamCase):
+    """`overdue_plans` under a pinned clock (1800000000 = 2027-01-15T08:00:00Z)
+    and the default 7200 s bound."""
+
+    AT_BOUND = "2027-01-15T06:00:00Z"
+    PAST_BOUND = "2027-01-15T05:59:59Z"
+    LONG_PAST = "2027-01-15T04:00:00Z"
+    ENV = ("FLEET_TASK_CLASS_NOW", "FLEET_PLAN_WAIT_BOUND_SECONDS",
+           "FLEET_WORKER_HOST_PINNED_ONLY", "FLEET_STATE_DIR")
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state_dir = Path(tmp.name)
+        env = {k: v for k, v in os.environ.items() if k not in self.ENV}
+        env.update(FLEET_TASK_CLASS_NOW="1800000000", FLEET_STATE_DIR=tmp.name,
+                   FLEET_TEST_HOST="linux")
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _plan(number, since, *labels, **fields):
+        return {"number": number, "repo": "engine", "labels": list(labels),
+                "updatedAt": "2027-01-15T07:00:00Z", "plannable_since": since, **fields}
+
+    def _targets(self, *plans, tasks=(), fable_blocked=False):
+        return [row[0] for row in fleet_task_class.overdue_plans(
+            {"needs_plan": list(plans), "tasks_open": list(tasks)}, fable_blocked)]
+
+    def test_longest_wait_first_across_repos_and_classes(self):
+        rows = fleet_task_class.overdue_plans({"needs_plan": [
+            self._plan(70, self.PAST_BOUND, model="sonnet"),
+            self._plan(80, self.LONG_PAST, "fleet:fable"),
+            self._plan(7, "2027-01-15T05:00:00Z", repo="game")]}, False)
+        self.assertEqual(rows, [("plan:engine:80", "fable", "xhigh", 14400),
+                                ("plan:game:7", "opus", "xhigh", 10800),
+                                ("plan:engine:70", "sonnet", "high", 7201)])
+
+    def test_the_bound_is_exclusive_and_follows_the_env(self):
+        self.assertEqual(self._targets(self._plan(70, self.AT_BOUND)), [])
+        for raw, expected in (("7199", ["plan:engine:70"]), ("0", []), ("2h", []), ("-1", [])):
+            with self.subTest(raw=raw):
+                os.environ["FLEET_PLAN_WAIT_BOUND_SECONDS"] = raw
+                self.assertEqual(self._targets(self._plan(70, self.AT_BOUND)), expected)
+
+    def test_a_record_without_a_stamp_is_never_listed(self):
+        unstamped = self._plan(70, None)
+        del unstamped["plannable_since"]
+        self.assertEqual(self._targets(unstamped, self._plan(71, "yesterday")), [])
+
+    def test_held_and_declined_records_are_left_out(self):
+        (self.state_dir / "declined").mkdir()
+        (self.state_dir / "declined" / "plan-engine-71").write_text(
+            "2027-01-15T07:00:00Z\nneeds the owner\nworker\n")
+        self.assertEqual(self._targets(
+            self._plan(70, self.LONG_PAST, "fleet:planning-mac-pool-3"),
+            self._plan(71, self.LONG_PAST), self._plan(72, self.PAST_BOUND)), ["plan:engine:72"])
+
+    def test_pinned_only_host_lists_nothing(self):
+        os.environ["FLEET_WORKER_HOST_PINNED_ONLY"] = "1"
+        self.assertEqual(self._targets(self._plan(70, self.LONG_PAST)), [])
+
+    def test_blocked_fable_plans_at_opus(self):
+        rows = fleet_task_class.overdue_plans(
+            {"needs_plan": [self._plan(70, self.LONG_PAST, "fleet:fable")]}, True)
+        self.assertEqual(rows[0][1:3], ("opus", "xhigh"))
+
+    def test_only_a_claimable_red_master_task_empties_the_list(self):
+        red = dict(_task("#20", "opus"), repo="engine", master_red=True,
+                   updatedAt="2027-01-15T07:00:00Z")
+        plan = self._plan(70, self.LONG_PAST)
+        self.assertEqual(self._targets(plan, tasks=[red]), [])
+        for unclaimable in (dict(red, needs_host="mac"), dict(red, inflight_pr=9),
+                            dict(red, master_red=False)):
+            with self.subTest(task=unclaimable):
+                self.assertEqual(self._targets(plan, tasks=[unclaimable]), ["plan:engine:70"])
+        (self.state_dir / "declined").mkdir()
+        (self.state_dir / "declined" / "task-engine-20").write_text(
+            "2027-01-15T07:00:00Z\nnot reproducible\nworker\n")
+        self.assertEqual(self._targets(plan, tasks=[red]), ["plan:engine:70"])
+
+    def test_election_and_picks_do_not_move_as_the_bound_passes(self):
+        def read(since):
+            s = {"needs_plan": [self._plan(70, since, model="sonnet")],
+                 "tasks_open": [dict(_task("#10", "opus"), repo="engine")]}
+            return (resolve(s, "opus", fable_blocked=False),
+                    [pick(s, cls, False) for cls in ("opus", "sonnet")])
+        self.assertEqual(read(self.AT_BOUND), read(self.LONG_PAST))
+
+    def test_cli_prints_one_lf_line_per_target(self):
+        path = self.state_dir / "worker.json"
+        path.write_text(json.dumps({"needs_plan": [self._plan(70, self.PAST_BOUND)]}))
+        run = subprocess.run(
+            [sys.executable, fleet_task_class.__file__, "--overdue-plans", str(path), "0"],
+            capture_output=True, check=True)
+        self.assertEqual(run.stdout, b"plan:engine:70 opus xhigh 7201\n")
+
+
+class PlanEffortCli(unittest.TestCase):
+    """`--plan-effort`: the dispatcher's read of `PLAN_EFFORT`."""
+
+    def _run(self, *args):
+        return subprocess.run(
+            [sys.executable, fleet_task_class.__file__, "--plan-effort", *args],
+            capture_output=True)
+
+    def test_prints_the_effort_of_each_class(self):
+        for cls, effort in fleet_task_class.PLAN_EFFORT.items():
+            with self.subTest(cls=cls):
+                run = self._run(cls)
+                self.assertEqual((run.returncode, run.stdout), (0, f"{effort}\n".encode()))
+
+    def test_refuses_a_missing_or_unknown_class(self):
+        for args in ((), ("",), ("haiku",)):
+            with self.subTest(args=args):
+                run = self._run(*args)
+                self.assertEqual((run.returncode, run.stdout), (2, b""))
 
 
 class FableWalledFeedback(unittest.TestCase):

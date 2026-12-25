@@ -40,9 +40,11 @@ declares native per-field columns in the C++ `ComponentId` space.
   `setCodegenCoexistence(false)`. `IRComponent.list()` lists the Lua-typed rest.
 - Scalar `int32`/`float`/`bool` fields expose `C.fields.<f>.bindingId` for
   `IRModifier`; others get `kInvalidFieldId`.
-- In a system tick use `deferredCreate`/`deferredDestroy`/`deferredDestroyTree`;
-  wrap builders, rebuilds, and the `setParent`-family verbs in `deferredCall(fn)`,
-  which runs at the next main-thread flush; callback errors are logged, not raised.
+- In a system tick use `deferredCreate`/`deferredDestroy`/`deferredDestroyTree`,
+  `deferredSetComponent`, or `deferredRemoveComponent`; wrap builders, rebuilds,
+  and the `setParent` family in `deferredCall(fn)`, which runs at the next
+  main-thread flush. The binding contract is in
+  [`lua_script.cpp`](src/lua_script.cpp); callback errors are logged, not raised.
 
 ### Packed vector fields
 
@@ -65,7 +67,9 @@ call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 | Hand-written `*_lua.hpp` | `LuaCppColumnView` | raise | via `registerComponentAttachFactory` | ✗ |
 
 `removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three.
-`:setField`/`:*Elem` on codegen'd components need `mode = "codegen"`.
+`:getField`/`:setField`/`:*Elem` on a codegen'd component need
+`mode = "codegen"`; the whitelist is `C_LocalTransform.translation`, read-only
+`C_WorldTransform.translation`, and `C_Velocity3D.velocity`.
 
 ## Lua-defined enums (`IREnum.register`)
 
@@ -89,28 +93,41 @@ A codegen source's `IRSystem.registerSystem` lowers to a per-row lambda. All els
 
 - One top-level `for i = 0, arch.length - 1 do`. Inside, `for k = <int>, <int or math.min(int32 expr, <int>)>` (max 1024 trips) may `break`; no other loop or jump.
 - Lua-defined rows, by handle or literal: `:at`/`:setAt`/`:getField`/`:setField`,
-  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic except `^`, comparisons, boolean ops, `if`, single-target `local`.
+  `:getElem`/`:setElem` (dynamic index asserts), `C.new`, arithmetic (no `^`; int32 `%` literal), comparisons, `if`, single-target `local`.
+- Numbers are int32 or float: an integer literal must fit int32, int32 `+` wraps, mixed
+  `min`/`max`/`clamp` arguments become float. `and`/`or`/`not` operands and conditions must be bool.
 - `kIntrinsicRegistry`: value calls in expressions; `isStatement_` setters as statements.
 - `arch.entityAt(i)` only feeds `IREntity.deferredSetComponent(e, C, { f = expr }?)` and
   `deferredRemoveComponent(e, C)`; this run declares `C`.
-- C++-bound access needs a `kEngineComponentRegistry` row and allows only
-  `:getField`/`:setField`; read-only rows go under `reads`. Upvalues,
+- C++-bound access needs a `kEngineComponentRegistry` row: `:getField`/`:setField`
+  on the whitelist above; read-only rows go under `reads`. Upvalues,
   metatables, `require`, varargs, `nil`, and string operations need EVAL.
 
 ### Per-system mode override + CODEGEN/EVAL coexistence
 
-`mode = "eval"`/`"codegen"` overrides the default; other values raise. Build default: `DEFAULT_MODE`, else `-DIR_LUA_ECS_DEFAULT_MODE` (`CODEGEN`). Runtime
-default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, init in order: `bindLuaDrivenEcs()`, `registerCodegenComponents(lua)`,
-`setEcsDefaultMode(kDefaultEcsMode)`, `registerCodegenSystems()`, then `scriptFile`, or codegen systems register twice.
+`mode = "eval"`/`"codegen"` overrides the default; other values raise. Build default: `DEFAULT_MODE`, else `-DIR_LUA_ECS_DEFAULT_MODE` (`CODEGEN`). Runtime default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, initialize `bindLuaDrivenEcs()`, `registerCodegenComponents(lua)`, `setEcsDefaultMode(kDefaultEcsMode)`, `registerCodegenSystems()`, then `scriptFile`, or systems register twice. `registerSystem` returns the generated id only after that registration; a missing or duplicate name returns 0, which can also be the first host-created system's real id.
+
+### Lua-only creation host and navigation
+
+`irreden_lua_creation(<target> SCRIPTS ...)` hosts a creation with no C++; use
+`IRPipeline` and `IRCapture` as documented in
+[`lua_creation_host.hpp`](include/irreden/script/lua_creation_host.hpp). Setup may
+use `IRNav` and `IRSpatial.setQueryable`; a CODEGEN body may call
+`IRNav.flowX`/`flowY`/`distance`, `IRSpatial.gather`, and `hitX`/`hitY`/`hitZ`.
+The full contracts are [`lua_nav_bindings.hpp`](include/irreden/script/lua_nav_bindings.hpp)
+and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp).
 
 ## Lua-defined systems (`IRSystem.registerSystem`)
 
 `registerSystem({ name, components, reads?, excludes?, tick, concurrency?, mode? })` returns a `SystemId` for any pipeline.
 
-- Name components by handle (`IRComponent.C_LocalTransform`, or the value
-  `IRComponent.register` returned); strings resolve but hide typos. A listed component counts as written unless it is under `reads` (read-only column: `:at` returns a copy, a write raises), and a system that writes a pose component never matches a [static resident](../../docs/design/static-residents.md); registering `C_Static` installs `IRStatic` (`freeze`, `thaw`, `resettle`, `isStatic`, `isSettled`, `stats`).
+- Name components by handle (`IRComponent.<name>`, or what
+  `IRComponent.register` returned) or string. An unknown string raises at registration; an unset `IRComponent.<name>` is `nil` and drops out (codegen errors). A listed one is written unless under `reads` (`:at` copies, writes raise); pose writers never match a [static resident](../../docs/design/static-residents.md); registering `C_Static` installs `IRStatic` (`freeze`, `thaw`, `resettle`, `isStatic`, `isSettled`, `stats`).
 - `tick` runs once per matched archetype over `arch.length`, `arch.entityAt(i)`,
   and the column views.
+- `arch.entityAt(i)` is a number for deferred calls; wrap it with
+  `LuaEntity.new(id)` for `hasLuaComponent`, `getLuaComponent`,
+  `addLuaComponent`, `removeLuaComponent`, `getLuaField`, or `setLuaField`.
 - `concurrency` takes `IRSystem.Concurrency.*`; EVAL runs `PARALLEL_FOR` as
   `MAIN_THREAD`. No begin/end ticks yet.
 - `IRSystem.replaceSystemBody(id, fn)` swaps an EVAL Lua system's tick; other
@@ -118,7 +135,7 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, init in order: `
 
 ## Pipeline composition (`IRSystem.registerPipeline`, `IRSystem.SystemName`)
 
-`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the `SystemManager` registry, so either finds any `createSystem<X>` stage with no mirror call.
+`IRSystem.systemId(IRSystem.SystemName.X)` and `IRSystem.findSystem` both read the `SystemManager` registry, so either finds any `createSystem<X>` stage.
 `systemId` raises on a miss; `findSystem` returns nil on a miss and raises on a typo.
 
 - `registerPipeline` / `registerPipelineGroups` **replace** the event's list; extend one with
@@ -128,56 +145,40 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, init in order: `
 
 ## Engine service bindings
 
-- `bindLuaUndo()` installs opt-in `IRUndo`; its singleton owns the Lua closures and dies before the VM.
-- **`IRRun`** (main thread): `fail` keeps the first reason; `finish` closes cleanly;
-  `expect`/`pass` track checks; `failed` reads it. Unresolved checks fail at loop end. A guard veto consumes the close, so an in-loop failure waits for a later close; pre-loop failures skip the loop.
-- `bindLuaScene()` installs opt-in `IRScene`; `define` fixes each enum state's UPDATE/RENDER lists and hooks,
-  `request` only records a target, and `SCENE_APPLY` in INPUT applies it. Systems are created once: transitions
-  only replace their lists. `apply` never replaces its executing pipeline; direct tick calls raise, and reset
-  transitions preserve singletons plus `C_Persistent` entities. Hook errors are logged and the transition continues;
-  hooks may request the next state but cannot apply it. Full surface: `lua_scene_bindings.hpp`.
-- `bindLuaSettings()`: opt-in `IRSettings`.
-
-### IRAsset and voxel authoring
-
-Registering `C_VoxelSetNew` installs `IRAsset.loadVoxelSet(path[, anchor[, targetCanvas]])` and integer-backed `IRShape`;
-authoring contracts live in [`engine/prefabs/irreden/voxel/CLAUDE.md`](../prefabs/irreden/voxel/CLAUDE.md).
-The loader returns a DENSE component value and defaults its anchor to `CENTER`; voxel mutation is main-thread setup work, never `PARALLEL_FOR` tick work.
-
-### IRFog
-
-`LuaScript::bindLuaFog()` installs the opt-in table, keeping custom keys, apart from `bindLuaDrivenEcs()`.
-
-- `setVision` replaces and `addVision` appends (overflow becomes a masked transient XY disc); `clearVisions` clears both.
-  Defaults: `edge = kFogVisionEdgeDefault`, `observerZ = zCostUp = freeBand = 0`, `zCostDown = -1`.
-- `evalReveal` is the BODY oracle (VISIBLE cell or LOS circle), never hysteretic state; absent fog returns 1.
-  Capture once for many LOS calls. `setEntityGoverned(..., false)` tags FIELD; defer during iteration.
-  `setHiddenPolicy` selects HIDE/GHOST for BODY entities; `getEntityReveal` returns stored reveal, or 1 untagged.
-- `setCell`, `getCell`, `revealRadius(cx,cy,r[,channels])`, `exploreRadius(...)`, `set/getCellChannels`
-  edit/query the grid (`IRFog.State.*`, `IRFog.Channel.DEFAULT`); `clear()` clears only that grid.
-  `setExploredPolicy` is init-only; `setExploredTimeMs` supplies monotonic decay time. Errors leave state unchanged.
-
-The [fog selftest](../../creations/demos/fog_demo/scripts/fog_binding_selftest.lua) and [cap companion](../../creations/demos/fog_demo/scripts/fog_binding_cap_selftest.lua) cover setup/EVAL. `setVisionLineOfSight` needs `FOG_LOS_BUILD`; `setVisionCeiling` caps upward (negative = off); `setRevealSurfaceTreatment` owns partial-cut dissolve and cap tone in [0, 1].
-
-- **`IREngine.handOff{ argv = {...}, resume = true, releaseMidi = false }`:** main thread only; blocks in a child `ir-run` (GPU drained, gpu lease lent), then resumes and returns `{ ok, supported, exitCode?, error?, midiLost }`. The opt-in MIDI bracket preserves logical handles, reports endpoint names that did not reopen, and leaves a stopped clock stopped. Bad `argv`, a non-boolean option, or `resume = false` raises; outside `ir-run` it logs a notice and returns `supported = false`; a benchmark run refuses an `--auto-profile` child ([contract](../../docs/design/engine-hand-off.md)).
-- **`IRFile` / `IRCatalog`:** `bindLuaFiles([root])` exposes root-relative `readText`, `writeText`, `mtime`, and `list` (default: run dir); `bindLuaCatalog(toolRoot)` exposes `scan`, `assets`, and the worktree-root pair `roots` / `scanRoots` (`docs/design/engine-launcher.md` §D7-v2). Both are opt-in, reject escaping paths, and keep `io`/`os` closed. `bindLuaSave(dir)` rebinds `IRSave` to keep its stores in `dir` instead of the per-user data dir.
-- **`IRDialog.open{...}`:** `bindLuaFileDialog()`, opt-in like `IRFog`; the modal native open panel. Its picks and drops (`IRInput.droppedFiles()`) are the only absolute paths `IRFile` and image loaders read ([design](../../docs/design/native-file-dialog.md)).
-- **`IRModifier`:** `add*` writes `C_Modifiers`; resolved values need `registerResolverPipeline()` in UPDATE. Wrong types no-op; cache ids hot.
-- **`IRCollision.onOverlap*`:** raises unless `DISPATCH_LUA_OVERLAP` follows
-  `COLLISION_NOTE_PLATFORM` in UPDATE.
-- **`IRPersist.saveWorld/loadWorld`:** only at a frame boundary, never in a tick
-  or callback; call `IRWorld.resetGameplay()` immediately before loading.
-- **`IRGui.draw*` / `IRDebug.draw*`:** immediate; re-issue in RENDER after `TEXT_TO_TRIXEL` / before `DEBUG_OVERLAY` respectively.
-- **Widgets:** a Lua handler (`makeButton` `onClick`; `makeHitRegion` `onHover` / `onUnhover` / `onClick`) raises unless `WIDGET_LUA_DISPATCH` follows `WIDGET_INPUT` in INPUT ([contract](include/irreden/script/lua_widget_bindings.hpp)). Polled value widgets (`makeSlider`, `makeCheckbox`, `makeDropdown`, `makeList`; dropdown and list indices 1-based; `isDropdownOpen` / `dropdownStrip(id)` -> the open strip's `{ x, y, w, h }` in GUI-canvas trixels, nil while closed) need their `WIDGET_APPLY_*` after `WIDGET_INPUT` and `WIDGET_RENDER_*` in RENDER. `makeTextInput` / `textInputValue` / `setTextInputValue` and `makeNumberField` / `numberFieldValue` / `setNumberFieldValue` need their matching apply and render systems; `WIDGET_INPUT` captures commands while either holds focus; `IRGui.focus(id)` moves keyboard focus from a key command at the next INPUT frame, so that key is never typed. `IRGui.setHotkey`, `clearHotkey`, and `hintsVisible` expose widget shortcuts and their held-modifier overlay. `makeImage` / `setImagePath` (contained in the `bindWidgets` image base, the run directory by default; an escaping path raises) / `imageError` (nil once decoded) need `WIDGET_RENDER_IMAGE` in RENDER. Text-bearing factories take a trailing `IRText.Size` or font spec (`lua_text_bindings.hpp`; a bad one raises before entity creation). `IRGui.layoutReport(w?, h?)` (an explicit canvas size headless) / `IRGui.LayoutKind` / `IRGui.setCoversBelow` expose the GUI layout audit (`gui_layout_audit.hpp`); `IRLayout` builds, validates, and persists dock trees through `lua_layout_bindings.hpp`.
-- **`IRRender.setCameraZoom` / `getCameraZoom` / `setCameraZoomContinuous` / `isCameraZoomContinuous`:** main camera only; a write reads back exactly only under the continuous policy, and a bad argument raises before any write ([design](../../docs/design/continuous-camera-zoom.md)). **`IRRender.setGlitch{...}` / `glitch()`:** a partial update that checks every key before any write; `phase` is an offset on the engine's fixed-step clock, so lock ticks to an event by writing back `glitch().timeSeconds` when it fires ([design](../../docs/design/glitch-pass.md)). **`IRRender.setPostEffects{...}` / `postEffects()`:** the same contract for bloom, blur and grade ([design](../../docs/design/post-effects.md)).
-- **`IRRender.createViewport` family:** `LuaScript::bindLuaViewport()`, opt-in like `IRFog`; every setter takes the id `createViewport` returned ([design](../../docs/design/secondary-viewport.md)).
-- **`IRAudio.setNoteSpacing{...}` / `noteSpacing()`:** the MIDI note spacing policy; every key is checked before any write, and `enabled = true` raises unless `MIDI_NOTE_SPACING` is in UPDATE ([design](../../docs/design/midi-note-spacing.md)).
-- **MIDI:** [audio](../audio/CLAUDE.md).
-- **`IRCanvas`:** `LuaScript::bindLuaCanvasDraw()`, opt-in like `IRFog`. `text`, `voxelText`, `voxelRun` (`measureVoxelRun` / `voxelRunCell` place it; a footprint past `kMaxVoxelRunTexels` raises), `fillRect`, `drawBorder` and `image` queue onto a named canvas at an `IRCanvas.Depth.*`; `createLayer` makes a main-sized layer. Draws show only with `CANVAS_DRAW` in RENDER, so re-issue them every frame anywhere before it. `loadImage` (setup work: decode + upload; `nil, reason` on failure; contained in the image base like `makeImage`, `bindLuaCanvasDraw(imageBase)` to move it) returns a shared, reference-counted handle that `image` draws and `releaseImage` gives back; `framebufferImage` draws it per framebuffer pixel (`framebufferSize()`; needs `IMAGE_TO_FRAMEBUFFER`) ([design](../../docs/design/canvas-draw-layers.md)).
+- [`IRUndo`](include/irreden/script/lua_undo_bindings.hpp) owns its Lua closures;
+  [`IRSettings`](include/irreden/script/lua_settings_bindings.hpp) is also opt-in.
+- **`IRRun`** ([binding](../world/src/run_verdict_lua.cpp), main thread): `fail`
+  keeps the first reason, `finish` closes cleanly, `expect`/`pass` track checks, and
+  unresolved checks fail at loop end. A vetoed close waits; pre-loop failure skips.
+- **`IRScene`** ([binding](include/irreden/script/lua_scene_bindings.hpp)) `define`s
+  already-registered system lists once; `request` records a target and `SCENE_APPLY`
+  applies it in INPUT. Hooks cannot `apply`, which never replaces its executing
+  pipeline; errors log. Reset preserves singletons and `C_Persistent` entities.
+- `IRAsset` voxel loading follows the [voxel authoring contract](../prefabs/irreden/voxel/CLAUDE.md).
+- [`IRFog`](include/irreden/script/lua_fog_bindings.hpp) setup/EVAL calls retain
+  their documented thread, channel, visibility, and pipeline-order contracts.
+- `IREngine.handOff` is main-thread blocking handoff under the
+  [engine hand-off contract](../../docs/design/engine-hand-off.md).
+- [`IRFile`](include/irreden/script/lua_file_bindings.hpp), [`IRCatalog`](include/irreden/script/lua_catalog_bindings.hpp), [`IRSave`](include/irreden/script/lua_persistence_bindings.hpp), and
+  [`IRDialog`](include/irreden/script/lua_file_dialog_bindings.hpp) use contained
+  roots; absolute paths enter only through the [native dialog](../../docs/design/native-file-dialog.md).
+- [`IRModifier`](include/irreden/script/lua_modifier_bindings.hpp) resolved values
+  require `registerResolverPipeline()` in UPDATE; cache binding ids in hot code.
+- [`IRCollision`](include/irreden/script/lua_collision_bindings.hpp) callbacks need
+  `DISPATCH_LUA_OVERLAP` after `COLLISION_NOTE_PLATFORM` in UPDATE.
+- [`IRPersist`](include/irreden/script/lua_world_snapshot_bindings.hpp) saves/loads only
+  at frame boundaries; call `IRWorld.resetGameplay()` immediately before loading.
+- `IRGui.draw*` / [`IRDebug.draw*`](include/irreden/script/lua_debug_overlay_bindings.hpp)
+  are immediate: re-issue after `TEXT_TO_TRIXEL` / before `DEBUG_OVERLAY` in RENDER.
+- [Widgets](include/irreden/script/lua_widget_bindings.hpp) Lua handlers need `WIDGET_LUA_DISPATCH` after `WIDGET_INPUT`;
+  [render](include/irreden/script/lua_render_bindings.hpp),
+  [viewports](../../docs/design/secondary-viewport.md), and [audio](include/irreden/script/lua_audio_bindings.hpp) retain their pipeline ordering.
+- [`IRCanvas`](include/irreden/script/lua_canvas_draw_bindings.hpp) queues draws for
+  `CANVAS_DRAW`; re-issue every frame before it ([layers](../../docs/design/canvas-draw-layers.md)).
 
 ## Commands and input (`IRCommand.*`, `IRInput.*`)
 
-`LuaScript::bindLuaCommands()`; design in [`docs/design/lua-input-commands.md`](../../docs/design/lua-input-commands.md). It binds the action surface too: `IRCommand.registerAction{id, keys, run, ...}`, `invokeAction`, `*ActionKey(s)` mutators returning `ok, IRCommand.BindStatus, conflicts`, `searchActions`; `IRGui.bindAction` badges a control.
+`LuaScript::bindLuaCommands()`; [design](../../docs/design/lua-input-commands.md). It binds the action surface too: `IRCommand.registerAction{id, keys, run, ...}`, `invokeAction`, `*ActionKey(s)` mutators returning `ok, IRCommand.BindStatus, conflicts`, `searchActions`; `IRGui.bindAction` badges a control.
 It also binds the `IRInput.onEntity*` hover/click handlers ([input prefabs](../prefabs/irreden/input/CLAUDE.md)).
 Compose modifiers with `bit.bor`. A `createCommand` body appears in the F1 overlay only with `name`/`description`; `isButtonBound` is modifier-blind. Prefab command Lua keys come from
 `IRCommand::kCommandInfo`; runtime binding and firing come from `IRCommand::PrefabCommands`.
@@ -204,6 +205,6 @@ tab-joined verbatim, ordered with engine/client logs, and flushed (load-bearing 
 - `IRScript::*FromLua` (`ir_script_utils.hpp`) default instead of raising, so
   check the type first; `sol::object::is<sol::table>()` is true for userdata.
 - Batch-create factories must match C++ arity ([`cpp-ecs-smells.md`](../../.claude/rules/cpp-ecs-smells.md)).
-- `LuaScript` lifetime is absolute: its destruction invalidates every Lua handle.
+- Destroying `LuaScript` invalidates every Lua handle.
 - Bind a lambda whose captures need destruction through `detail::statefulLuaFunction`
   (`ir_script_utils.hpp`): sol2 keys `__gc` by type name, and GCC lambda names collide.

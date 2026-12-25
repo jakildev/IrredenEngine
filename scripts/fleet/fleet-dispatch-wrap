@@ -264,7 +264,7 @@ SIDECAR="$SESSIONS_DIR/$worktree_name.session.json"
 # a continuation of finished work.
 _resume_role=0
 case "$ROLE" in
-    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|platform-catchup|smoke-worker) _resume_role=1 ;;
+    worker|sonnet-reviewer|opus-reviewer|merger|epic-steward|design-answerer|feedback-review|platform-catchup|smoke-worker|triage) _resume_role=1 ;;
 esac
 
 # Is there genuine unfinished work in this worktree that a resumed session should
@@ -349,8 +349,9 @@ if (( _resume_role )) && [[ -f "$SIDECAR" ]]; then
         # Resume with the ORIGINAL session's model/effort (stored at launch),
         # never the dispatcher's freshly-resolved class — a thinking session must
         # keep its launch config, and the resumed task's class is fixed.
-        # fleet-dispatcher's reserved_claude_model gates the launch on this
-        # model under the same resume conditions; keep the two in sync.
+        # fleet-dispatcher's resumed_session_field reads the model it gates the
+        # launch on and the effort it logs under the same resume conditions;
+        # keep the two in sync.
         _smodel=$(_read_sidecar model); _seffort=$(_read_sidecar effort)
         [[ -n "$_smodel" ]] && MODEL="$_smodel"
         [[ -n "$_seffort" ]] && EFFORT="$_seffort"
@@ -549,8 +550,11 @@ if [[ -z "${IR_LOCK_ROOT:-}" ]]; then
     fi
 fi
 _quiet_lease_active=0
+_quiet_session_pid=""
 quiet_lease_cleanup() {
     if (( _quiet_lease_active )); then
+        kill "$_quiet_session_pid" 2>/dev/null || true
+        wait "$_quiet_session_pid" 2>/dev/null || true
         ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
         _quiet_lease_active=0
     fi
@@ -559,6 +563,11 @@ trap quiet_lease_cleanup EXIT
 if command -v ir-acquire >/dev/null 2>&1; then
     if ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$$" >/dev/null 2>&1; then
         _quiet_lease_active=1
+        # Samples this dispatch's process tree through every quiet window, so
+        # a window outlives any one held call. It ends with this shell, which
+        # must not poll it: the shell is inside the sampled tree.
+        ir-acquire --quiet-session "$IR_QUIET_OWNER" "$$" </dev/null >/dev/null 2>&1 &
+        _quiet_session_pid=$!
         fleet-quiet-wait
     fi
 fi
@@ -703,7 +712,7 @@ elif { [[ "$FLEET_RUNTIME" == claude && "$rc" == "2" ]] || (( rc != 0 && QUOTA_S
     fi
     touch "$TRIGGERS_DIR/$ROLE"
     echo "fleet-dispatch-wrap: usage limit on $ROLE ($PANE_KEY, rc=$rc); wrote usage-limit cooldown + re-armed $ROLE" >&2
-elif [[ "$FLEET_RUNTIME" == codex && "$ROLE" =~ ^(merger|epic-steward|design-answerer|feedback-review)$ ]] \
+elif [[ "$FLEET_RUNTIME" == codex && "$ROLE" =~ ^(merger|epic-steward|design-answerer|feedback-review|triage)$ ]] \
     && { [[ "$ROLE" == merger && "$rc" != "0" ]] || [[ "$rc" == "2" ]] \
         || ! fleet-runtime ready "$STATE_DIR" >/dev/null 2>&1; }; then
     mkdir -p "$TRIGGERS_DIR"

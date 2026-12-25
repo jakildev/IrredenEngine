@@ -15,7 +15,6 @@
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
-#include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
@@ -247,13 +246,11 @@ class CollisionSweptTest : public testing::Test {
         , m_entity_manager{}
         , m_system_manager{}
         , m_propagate{IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>()}
-        , m_collision_clear{IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>()}
         , m_collision{IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()} {
         m_system_manager.registerPipeline(
             IRTime::Events::UPDATE,
             {IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
              m_propagate,
-             m_collision_clear,
              m_collision}
         );
         m_dt = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
@@ -298,7 +295,6 @@ class CollisionSweptTest : public testing::Test {
     IREntity::EntityManager m_entity_manager;
     IRSystem::SystemManager m_system_manager;
     IRSystem::SystemId m_propagate;
-    IRSystem::SystemId m_collision_clear;
     IRSystem::SystemId m_collision;
     float m_dt = 0.0f;
 };
@@ -443,10 +439,7 @@ TEST_F(CollisionSweptTest, SweepFollowsTheWorldMotionUnderARotatedScaledParent) 
 TEST_F(CollisionSweptTest, ColliderIsNotSweptBeforeTheSystemHasSeenIt) {
     // Nothing integrates the velocity: the block appears past the platform
     // already, and its velocity is no evidence it crossed.
-    m_system_manager.registerPipeline(
-        IRTime::Events::UPDATE,
-        {m_propagate, m_collision_clear, m_collision}
-    );
+    m_system_manager.registerPipeline(IRTime::Events::UPDATE, {m_propagate, m_collision});
     makePlatform();
     const auto block = makeFallingBlock(1.0f + 4.0f + 3.0f, 600.0f);
     tick();

@@ -384,6 +384,21 @@ TEST(IRArgsOptionalIntTest, AbsentTokenLeavesWarmupFramesZero) {
     EXPECT_EQ(p.autoScreenshotWarmupFrames(), 0);
 }
 
+TEST(IRArgsOptionalIntTest, HelpProbeOwnsScreenshotWarmupWhenBothFlagsArePresent) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog", "--auto-screenshot", "17", "--help-probe"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_EQ(p.autoScreenshotWarmupFrames(), 0);
+    EXPECT_EQ(p.helpProbeWarmupFrames(), 17);
+}
+
+TEST(IRArgsOptionalIntTest, HelpProbeWithoutScreenshotHasNoWarmup) {
+    Parser p(nullptr, Common::ENGINE);
+    Argv a({"prog", "--help-probe"});
+    p.parse(a.argc(), a.argv());
+    EXPECT_EQ(p.helpProbeWarmupFrames(), 0);
+}
+
 // --auto-record is the recording twin of --auto-screenshot on the same
 // engine-common parser: bare resolves to kDefaultAutoRecordFrames, a
 // trailing positive int is the capture window, absent reads back as 0.
@@ -432,6 +447,26 @@ TEST(IRArgsAutoRecordTest, BareRecordBeforeRealTimeKeepsDefaultWindow) {
     p.parse(a.argc(), a.argv());
     EXPECT_EQ(p.autoRecordFrames(), kDefaultAutoRecordFrames);
     EXPECT_TRUE(p.autoRecordRealTime());
+}
+
+TEST(IRArgsScriptedRunTest, RecognizesEveryAutomatedVerbIndependentOfFrameCount) {
+    for (const std::vector<std::string> args : {
+             std::vector<std::string>{"prog", "--auto-screenshot"},
+             std::vector<std::string>{"prog", "--auto-record", "12"},
+             std::vector<std::string>{"prog", "--auto-profile"},
+             std::vector<std::string>{"prog", "--auto-profile=7"},
+             std::vector<std::string>{"prog", "--auto-record-realtime"},
+         }) {
+        Parser parser(nullptr, Common::ENGINE);
+        Argv argv(args);
+        parser.parse(argv.argc(), argv.argv());
+        EXPECT_TRUE(parser.isScriptedRun()) << args[1];
+    }
+
+    Parser interactive(nullptr, Common::ENGINE);
+    Argv interactiveArgs({"prog", "--exit-after-frames", "4"});
+    interactive.parse(interactiveArgs.argc(), interactiveArgs.argv());
+    EXPECT_FALSE(interactive.isScriptedRun());
 }
 
 TEST(IRArgsExitAfterFramesTest, SpaceAndInlineFormsReadBack) {

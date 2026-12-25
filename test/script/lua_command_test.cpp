@@ -334,12 +334,24 @@ TEST_F(LuaCommandTest, SuiteEnumIsAnIntegerTable) {
         R"(
         return type(IRCommand.Suite.CAMERA) == 'number'
            and type(IRCommand.Suite.CAPTURE) == 'number'
+           and type(IRCommand.Suite.PRESENTATION) == 'number'
            and IRCommand.Suite.CAMERA ~= IRCommand.Suite.CAPTURE
+           and IRCommand.Suite.CAPTURE ~= IRCommand.Suite.PRESENTATION
         )",
         sol::script_pass_on_error
     );
     ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
     EXPECT_TRUE(result.get<bool>());
+}
+
+TEST_F(LuaCommandTest, SuiteDefaultsPresentationHasFourRows) {
+    auto &lua = m_lua.lua();
+    auto result = lua.safe_script(
+        "return #IRCommand.suiteDefaults(IRCommand.Suite.PRESENTATION)",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    EXPECT_EQ(result.get<int>(), 4);
 }
 
 TEST_F(LuaCommandTest, SuiteDefaultsRowsMatchTheCppManifest) {

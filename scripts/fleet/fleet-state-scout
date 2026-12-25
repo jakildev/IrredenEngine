@@ -1769,6 +1769,31 @@ def fetch_issues_by_label(repo, filter_label, exclude_labels=None,
     return issues
 
 
+def fetch_untriaged(repo):
+    """Trusted open issues carrying no fleet:/human: state label."""
+    raw = _rest_list(repo, "issues", {"state": "open"},
+                     per_page=100, max_pages=10)
+    if raw is None:
+        return None
+    issues = []
+    for issue in _drop_outside_issues(repo, raw):
+        if _is_pull_request(issue):
+            continue
+        labels = sorted(label.get("name", "")
+                        for label in issue.get("labels", []))
+        if any(label.startswith(("fleet:", "human:")) for label in labels):
+            continue
+        issues.append({
+            "number": issue.get("number", 0),
+            "title": issue.get("title", "") or "",
+            "labels": labels,
+            "updatedAt": issue.get("updated_at", "") or "",
+            "createdAt": issue.get("created_at", "") or "",
+        })
+    issues.sort(key=lambda issue: (issue["createdAt"], issue["number"]))
+    return issues
+
+
 def fetch_needs_plan(repo):
     # with_body=True: resolve_needs_plan_blocked_by needs the body to
     # parse a standalone `**Blocked by:**` line; it pops the field after
@@ -2820,6 +2845,8 @@ def refresh_all_details(state):
             jobs.append(("issue", repo_key, issue))
         for issue in repo_state.get("epics", []):
             jobs.append(("issue", repo_key, issue))
+        for issue in repo_state.get("untriaged", []):
+            jobs.append(("issue", repo_key, issue))
 
     pr_refreshed = 0
     diff_refreshed = 0
@@ -2872,7 +2899,8 @@ def refresh_all_details(state):
             i["number"]
             for i in (repo_state.get("needs_plan", [])
                       + repo_state.get("human_approved", [])
-                      + repo_state.get("epics", []))
+                      + repo_state.get("epics", [])
+                      + repo_state.get("untriaged", []))
         }
         gc_issue_caches(repo_key, issue_numbers)
 
@@ -3427,6 +3455,9 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
     per-role slices. Without the blocked flag, a needs-plan issue explicitly
     parked behind an open blocker projects as plannable and fires a planner
     dispatch every tick that finds nothing to do on arrival.
+
+    Also stamps `plannable_since` (see _stamp_plannable_since), which depends
+    on `blocked`.
     """
     per_tick_cache: dict = {} if ref_cache is None else ref_cache
     for repo_key, repo_state in state["repos"].items():
@@ -3438,12 +3469,14 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
         }
 
         for issue in repo_state.get("needs_plan", []):
-            # `model` is `_plan_class`'s fallback when the issue has no class
-            # label. A carried last-known-good record has no body; keep the
-            # model it was stamped with rather than erasing it to None.
-            if "body" in issue:
-                issue["model"] = declared_class(issue["body"] or "")
-            body = issue.pop("body", "") or ""
+            # A carried last-known-good record has no body to read: it keeps
+            # the fields its live tick stamped.
+            if "body" not in issue:
+                issue.setdefault("blocked", False)
+                continue
+            body = issue.pop("body") or ""
+            # `_plan_class`'s fallback when the issue has no class label.
+            issue["model"] = declared_class(body)
             required_host = _body_required_host(body)
             if required_host:
                 issue["needs_host"] = required_host
@@ -3483,6 +3516,32 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
                     continue
                 issue["blocked"] = True
                 break
+
+        _stamp_plannable_since(repo_state.get("needs_plan", []),
+                               state.get("generated_at"))
+
+
+def _stamp_plannable_since(issues, generated_at):
+    """`plannable_since` is the generated_at of the tick that first saw the
+    issue plannable: no open predecessor and no human-gate label. A blocked or
+    gated issue has none, so its wait starts again on re-entry. Reads
+    `blocked`, and expects the previous tick's stamp already on the record
+    (_carry_plannable_since)."""
+    for issue in issues:
+        if issue["blocked"] or set(issue.get("labels", [])) & _HUMAN_GATE_LABELS:
+            issue.pop("plannable_since", None)
+        elif generated_at:
+            issue.setdefault("plannable_since", generated_at)
+
+
+def _carry_plannable_since(issues, prev_issues):
+    """Copy each issue's `plannable_since` from the last snapshot onto its
+    freshly fetched record."""
+    stamps = {prev["number"]: prev["plannable_since"]
+              for prev in prev_issues or [] if prev.get("plannable_since")}
+    for issue in issues:
+        if issue["number"] in stamps:
+            issue["plannable_since"] = stamps[issue["number"]]
 
 
 def resolve_epic_children(state, ref_cache=None):
@@ -5000,6 +5059,20 @@ def project_feedback_review(_state):
     return [{"kind": "weekly", "marker": marker_text or "cold-start"}]
 
 
+TRIAGE_RUN_CAP = 10
+
+
+def project_triage(state):
+    """Project trusted engine issues awaiting their first triage verdict."""
+    if os.environ.get("FLEET_TRIAGE", "0") != "1":
+        return []
+    return [
+        {"kind": "untriaged", "repo": "engine", "issue": issue["number"],
+         "updatedAt": issue.get("updatedAt", "")}
+        for issue in state.get("repos", {}).get("engine", {}).get("untriaged", [])
+    ]
+
+
 PROJECTORS = {
     "worker": project_worker,
     "sonnet-reviewer": project_sonnet_reviewer,
@@ -5011,6 +5084,7 @@ PROJECTORS = {
     "epic-steward": project_epic_steward,
     "design-answerer": project_design_answerer,
     "feedback-review": project_feedback_review,
+    "triage": project_triage,
 }
 
 # Roles whose wake suppression is evaluated PER SUB-LANE instead of over the
@@ -5411,6 +5485,15 @@ def slice_feedback_review(state):
     return {"triggers": project_feedback_review(state)}
 
 
+def slice_triage(state):
+    issues = []
+    if os.environ.get("FLEET_TRIAGE", "0") == "1":
+        issues = [dict(issue) for issue in
+                  state.get("repos", {}).get("engine", {}).get("untriaged", [])
+                  [:TRIAGE_RUN_CAP]]
+    return {"issues": issues, "triggers": project_triage(state)}
+
+
 SLICERS = {
     "worker": slice_worker,
     "sonnet-reviewer": slice_sonnet_reviewer,
@@ -5422,6 +5505,7 @@ SLICERS = {
     "epic-steward": slice_epic_steward,
     "design-answerer": slice_design_answerer,
     "feedback-review": slice_feedback_review,
+    "triage": slice_triage,
 }
 
 
@@ -6138,22 +6222,26 @@ def run_master_ci_lane() -> None:
             run, details = graded
             if run["conclusion"] == "failure":
                 try:
-                    issue = fleet_master_ci.upsert_tracker(
-                        workflow, run, details, "red", ENGINE, logger=log
+                    result = fleet_master_ci.upsert_tracker(
+                        workflow, run, details, "red", ENGINE, logger=log,
+                        return_update=True
                     )
                 except fleet_master_ci.MasterCiError as exc:
                     raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
-                if issue is None:
+                issue = result.issue if hasattr(result, "issue") else result
+                if issue is None or getattr(result, "stale", False):
                     continue
                 _master_ci_mark_red(workflow, run, issue)
             else:
                 try:
-                    fleet_master_ci.upsert_tracker(
-                        workflow, run, details, "green", ENGINE, logger=log
+                    result = fleet_master_ci.upsert_tracker(
+                        workflow, run, details, "green", ENGINE, logger=log,
+                        return_update=True
                     )
                 except fleet_master_ci.MasterCiError as exc:
                     raise _MasterCiMiss("gh-failed", f"{workflow}: {exc}") from exc
-                _master_ci_mark_green(workflow)
+                if not getattr(result, "stale", False):
+                    _master_ci_mark_green(workflow)
     except _MasterCiMiss as miss:
         _spawn_failed("master-ci", miss.kind,
                       f"master-ci: could not read master workflow runs ({miss}) — "
@@ -6579,7 +6667,7 @@ def _slice_is_empty(field, value):
 # edge, so its single-tick genuine-empty contract is kept.
 HOLD_EMPTY_FIELDS = frozenset({
     "needs_plan", "plan_review", "human_approved", "closed_fleet_queued",
-    "recent_merged_prs", "tasks", "epics", "epic_backrefs",
+    "recent_merged_prs", "tasks", "epics", "epic_backrefs", "untriaged",
 })
 
 
@@ -6625,6 +6713,7 @@ def collect_state():
             ("engine", "needs_plan", lambda: fetch_needs_plan("jakildev/IrredenEngine")),
             ("engine", "plan_review", lambda: fetch_plan_review("jakildev/IrredenEngine")),
             ("engine", "human_approved", lambda: fetch_human_approved("jakildev/IrredenEngine")),
+            ("engine", "untriaged", lambda: fetch_untriaged("jakildev/IrredenEngine")),
             ("engine", "closed_fleet_queued",
              lambda: fetch_closed_fleet_queued("jakildev/IrredenEngine")),
             ("engine", "recent_merged_prs",
@@ -6709,6 +6798,8 @@ def collect_state():
                 _degraded.append(key)
                 _held_empty.append(key)
                 continue
+            if field == "needs_plan":
+                _carry_plannable_since(result, prev_value)
             repos[repo_key][field] = result
 
     for repo_key, repo_state in repos.items():

@@ -159,7 +159,7 @@ local function drawTargets(app, d)
     local showState = w - stateW >= L.width("M") * 12
     if not showState then stateW = 0 end
     for slot = 1, d.visible do
-        local index = slot + d.list.offset
+        local index = d.listed[slot + d.list.offset]
         local target = targets[index]
         local y = r.y + (slot-1)*L.details.targetStep
         local selected = index == app.selectedTarget
@@ -236,6 +236,20 @@ local function drawOptions(d)
     end
 end
 
+-- One row per source entry: the path opens in the editor, its note beside it.
+local function drawSources(app, d, creation, sources, block)
+    local x, w = L.details.left, L.details.w - 20
+    local buttonW = math.floor(w * 0.6)
+    for row = 1, block.rows do
+        local entry = sources[row]
+        local y = block.top + (row - 1) * block.step
+        add(d.widgets, WidgetList.mark("source" .. row - 1, IRGui.makeButton(x, y, buttonW, block.h,
+            L.fitTail(entry.path, buttonW - 8),
+            function() app.openInEditor(creation.root, entry.path) end, SMALL)))
+        label(d.widgets, x + buttonW + 6, y + 4, entry.note, w - buttonW - 6, L.muted)
+    end
+end
+
 local function controls(app, d, creation)
     local l, ids, index = L.details, d.widgets, app.selectedTarget
     local x, w, y = l.left, l.w-20, l.buttonsY
@@ -305,26 +319,33 @@ function M.show(app, d, creation)
         IRTest.report("thumbnail", M.thumbnailFor(creation, IRLauncher.preset(), app.assetBrowser.index))
     end
     if not target or not m then return end
-    local total = #creation.targets
-    d.visible = math.min(total, l.targets)
+    local sources = m.targets[app.selectedTarget].source or {}
+    local block = L.sourceRows(#sources)
+    drawSources(app, d, creation, sources, block)
+    d.listed = catalogView.listedTargets(creation, app.settings.showFixtures, app.selectedTarget)
+    local total, position = #d.listed, 1
+    for slot, index in ipairs(d.listed) do
+        if index == app.selectedTarget then position = slot end
+    end
+    d.visible = math.min(total, block.targets)
     local key = settingsModule.presetKey(creation, target.name)
     if d.key ~= key or d.reveal then
         local previous = d.list.offset
-        d.list.offset = math.max(0, math.min(app.selectedTarget-1, total-d.visible))
+        d.list.offset = math.max(0, math.min(position-1, total-d.visible))
         if d.key and d.key ~= key and d.lastDir == creation.dir and not d.reveal then
-            d.list.offset = math.max(app.selectedTarget-d.visible, math.min(previous or 0, app.selectedTarget-1))
+            d.list.offset = math.max(position-d.visible, math.min(previous or 0, position-1))
         end
         d.options.offset, d.global, d.reveal, d.query = 0, false, false, ""
     end
     d.key, d.lastDir = key, creation.dir
-    label(ids, x, l.targetsY, "Targets   " .. app.selectedTarget .. " / " .. total, w, L.section)
-    Scroll.bind(d.list, ids, {x=x, y=l.targetTop, w=w, h=d.visible*l.targetStep}, total, d.visible)
+    label(ids, x, block.targetsY, "Targets   " .. position .. " / " .. total, w, L.section)
+    Scroll.bind(d.list, ids, {x=x, y=block.targetTop, w=w, h=d.visible*l.targetStep}, total, d.visible)
     drawTargets(app, d)
     local presets = m.targets[app.selectedTarget].presets
     local names = {}
     for i, preset in ipairs(presets) do names[i] = preset.name end
     d.preset = app.presetIndex(key, #names)
-    local py = l.targetTop + d.visible*l.targetStep+9
+    local py = block.targetTop + d.visible*l.targetStep+9
     label(ids, x, py+3, total == 1 and "Preset" or target.display, l.preset.x-x-4, L.accent, L.body)
     if #names > 0 then
         d.dropdown = add(ids, WidgetList.mark("preset",

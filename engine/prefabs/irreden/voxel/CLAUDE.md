@@ -115,10 +115,11 @@ ranges forever: a branch answering a cache query owns that cache's pending state
 even when it derives the answer elsewhere.
 
 UPDATE movers run before render rebuilds these caches, so a pending range is admitted
-for one tick. Stored bounds sit where a set was last written; pose writers gate on
-`IRPrefab::Voxel::isVoxelSetCullVisible`, which also admits a set whose transform is
-in view (squash-stretch offsets unmodelled). Validate with `chunk_bounds_eviction_test`,
-`voxel_update_cull_gate_test` and `IRShapeDebug --auto-screenshot --cull-evict-test`.
+for one tick. Stored bounds sit where a set was last written, so the pose writers' gate
+(`set_cull_gate.hpp`) also admits a set whose transform is in view
+(`isVoxelSetDestinationVisible`; squash-stretch offsets unmodelled). Validate with
+`chunk_bounds_eviction_test`, `voxel_update_cull_gate_test` and
+`IRShapeDebug --auto-screenshot --cull-evict-test`.
 
 ## Prefab.spawn voxel_ref → ECS components
 

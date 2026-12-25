@@ -2,8 +2,8 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child, launcher-pin and lease-binding cases run on every host; the
-classes gated on native Windows drive real MSYS processes.
+reaped-child, ended-park, launcher-pin, lease-binding and quiet-time cases run on every
+host; the classes gated on native Windows drive real MSYS processes.
 """
 
 import argparse
@@ -439,6 +439,61 @@ class ReapedChildTest(unittest.TestCase):
         self.assertEqual(self.sample("Windows"), 2.0)
 
 
+class EndedParkTest(unittest.TestCase):
+    """A park that ends inside a sample hands its CPU to an ancestor; that is not work."""
+
+    PARK = 60
+
+    def sample(self, *, row_left, before_parents, after_parents, after, system="Darwin"):
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            row = Path(temp) / "60.json"
+            if row_left:
+                row.write_text("{}")
+            parks = {self.PARK: row}
+            snapshots = iter([({HOLDER: 1.0}, before_parents), (after, after_parents)])
+            with mock.patch.object(helper.platform, "system", return_value=system), \
+                    mock.patch.object(helper, "tree_snapshot",
+                                      side_effect=lambda *args: next(snapshots)), \
+                    mock.patch.object(helper, "pid_alive", return_value=True), \
+                    mock.patch.object(helper, "cpu_time", return_value=2.0), \
+                    mock.patch.object(helper.time, "sleep"), \
+                    mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
+                cores = helper.sample_cores(HOLDER, {self.PARK}, 1.0, parks=parks)[0]
+            return cores, parks
+
+    def test_a_park_that_ended_by_itself_is_not_work(self):
+        cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
+                                   after_parents={}, after={HOLDER: 3.0})
+        self.assertEqual((cores, parks), (0.0, {}))
+
+    def test_work_beside_a_park_that_ended_still_counts(self):
+        cores, _ = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
+                               after_parents={}, after={HOLDER: 4.5})
+        self.assertEqual(cores, 1.5)
+
+    def test_a_killed_park_takes_nothing_off(self):
+        cores, _ = self.sample(row_left=True, before_parents={self.PARK: HOLDER},
+                               after_parents={}, after={HOLDER: 2.5})
+        self.assertEqual(cores, 1.5)
+
+    def test_the_credit_is_capped_by_what_the_ancestor_gained(self):
+        cores, _ = self.sample(row_left=False, before_parents={self.PARK: 50, 50: HOLDER},
+                               after_parents={}, after={HOLDER: 1.5, 70: 1.0})
+        self.assertEqual(cores, 1.0)
+
+    def test_a_park_whose_caller_still_exits_stays_tracked(self):
+        parents = {self.PARK: HOLDER}
+        cores, parks = self.sample(row_left=False, before_parents=parents,
+                                   after_parents=parents, after={HOLDER: 1.5})
+        self.assertEqual((cores, list(parks)), (0.5, [self.PARK]))
+
+    def test_windows_folds_nothing_so_nothing_is_taken_off(self):
+        cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
+                                   after_parents={}, after={HOLDER: 3.0}, system="Windows")
+        self.assertEqual((cores, parks), (2.0, {}))
+
+
 class LauncherPinTest(unittest.TestCase):
     """A follow parker's launcher is pinned to its start stamp, never to its pid alone."""
 
@@ -789,6 +844,77 @@ class WindowsOwnerTokenTest(unittest.TestCase):
                 process.kill()
                 process.wait(timeout=30)
                 process.stdout.close()
+
+
+class QuietTimeTest(unittest.TestCase):
+    """What a lease with a session row and no call park reads as, by the open record."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+        self.path = self.helper.lease_path("pane")
+        self.token = str(os.getpid()) if os.name == "nt" else ""
+        self.meta = {
+            "id": "one", "tag": "pane", "holder_pid": os.getpid(), "owner_token": self.token,
+        }
+        self.helper.atomic_json(self.path / "lease.json", self.meta)
+
+    def write_row(self, name, quiet, ended_ago=0.0, state="parked", session=True):
+        ended = time.time() - ended_ago
+        self.helper.atomic_json(
+            self.helper.parker_dir(self.path, self.meta) / f"{name}.json",
+            {
+                "pid": os.getpid(), "owner_token": self.token, "state": state,
+                "session": session, "quiet_since": ended - quiet, "covered_through": ended,
+            },
+        )
+
+    def open_record(self, *extra):
+        args = self.helper.parser().parse_args([
+            "record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
+            "--linger", "0", "--maximum", "60", "--drain", "5",
+            "--settle-cpu", ".25", "--settle-sample", "1", *extra,
+        ])
+        with mock.patch.object(self.helper.sys, "stdout", io.StringIO()):
+            self.assertEqual(args.func(args), 0)
+
+    def status(self):
+        payload = self.helper.status_payload(None)
+        (lease,) = payload["leases"]
+        self.assertEqual(payload["busy"] + payload["parked"], 1)
+        self.assertEqual(payload[lease["state"]], 1)
+        return lease["state"]
+
+    def test_a_record_without_a_quiet_time_needs_a_held_call(self):
+        self.write_row("session", quiet=1000)
+        self.open_record()
+        self.assertEqual(self.status(), "busy")
+        self.assertEqual([row["state"] for row in self.helper.record_rows()], ["waiting"])
+
+    def test_the_status_reads_leases_by_the_open_records_quiet_time(self):
+        self.write_row("session", quiet=100)
+        self.assertEqual(self.status(), "busy")
+        self.open_record("--settle-quiet", "90")
+        self.assertEqual(self.status(), "parked")
+
+    def test_a_run_shorter_than_the_quiet_time_reads_busy(self):
+        self.write_row("session", quiet=100)
+        self.open_record("--settle-quiet", "110")
+        self.assertEqual(self.status(), "busy")
+
+    def test_a_parker_that_stopped_sampling_gains_no_quiet_time(self):
+        self.write_row("session", quiet=10, ended_ago=1000)
+        self.assertEqual(self.helper.lease_rows(120)[0]["state"], "busy")
+
+    def test_a_busy_row_outweighs_a_quiet_session(self):
+        self.write_row("session", quiet=1000)
+        self.write_row("call", quiet=0, state="busy", session=False)
+        self.assertEqual(self.helper.lease_rows(120)[0]["state"], "busy")
+
+    def test_a_held_call_needs_no_quiet_time(self):
+        self.write_row("call", quiet=1, session=False)
+        self.assertEqual(self.helper.lease_rows(120)[0]["state"], "parked")
 
 
 if __name__ == "__main__":

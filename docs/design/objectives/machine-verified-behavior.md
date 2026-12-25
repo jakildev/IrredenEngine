@@ -48,7 +48,9 @@ interactive creations carry no GUI assertions: `ui_dockspace`
 `HITBOX_MOUSE_TEST_GUI` and the widget input systems) and `z_yaw_rotation`
 (`IRZYawInteractive`: a per-voxel entity pick on click in `main_mouse.cpp`).
 Both predate the 2026-10-27 tick, which counted only creations that register
-widgets, and no issue covers either. The row is unticked.
+widgets. On 2026-12-24 the owner confirmed the untick, and #6516 was filed for
+the assertions; it waits for #6382 and #6388, which rewrite both files. The
+row is unticked.
 
 Row 3: the perf gate (`perf-gate.yml`; a mean-frame regression over 10% fails
 the PR) measures `IRPerfGrid` and `IRLuaPerfGrid` (PR #4776) on GPU-less
@@ -78,3 +80,4 @@ harness scripts' own suites run in `render-harness-tests.yml`.
 | 2026-10-27 | #4769 / PR #4771 | the `gui-verify` skill's participant table lists all seven GuiTest participants (sweep finding) |
 | 2026-10-28 | #4766 | perf-gate second-surface half: `IRLuaPerfGrid` added beside `IRPerfGrid`; OpenGL-host baseline remains #3814 |
 | 2026-12-23 | sweep | re-verified against master `f980aa72e`: render-verify manifests 12 → 20, `macos-debug` 382 PNGs, `windows-debug` 104, `linux-debug` 6; perf-baseline slugs 6 → 7; `test/` 355 → 503 files. Row 2 unticked: `ui_dockspace` and `z_yaw_rotation` ship click and pick behaviour with no GUI assertions. Rows 1 and 3 stay open (#1969, #3544; #3814, #4155) |
+| 2026-12-24 | owner decision; #6516 | the row-2 untick stands; #6516 filed for GUI assertions on `ui_dockspace` and `IRZYawInteractive` |

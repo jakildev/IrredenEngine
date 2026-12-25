@@ -13,6 +13,7 @@ fleet-luajit creations/launcher/test/catalog_scroll.lua
 fleet-luajit creations/launcher/test/text_scale_layout.lua
 fleet-luajit creations/launcher/test/launch_descriptor.lua
 fleet-luajit creations/launcher/test/update_status.lua
+fleet-luajit creations/launcher/test/source_rows.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout-check \
@@ -26,7 +27,9 @@ Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
 `settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`, and
 `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
 `--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
-on PATH first, or an `ir-run` that knows `--result-file`.
+on PATH first, or an `ir-run` that knows `--result-file`. `layout_close` then
+`layout_reopen` prove the panel sizes survive a close: run them back to back,
+since every other scripted run clears the store they share.
 
 `--config-preset test/presets/text_scale_1.lua` (or `_2`) pins the text scale,
 which otherwise follows the display; a layout change passes every session at both.
@@ -50,12 +53,15 @@ which otherwise follows the display; a layout change passes every session at bot
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
-  `test/stub_editors/` — the whole PATH `settings_roundtrip` sees (`code` only);
+  `test/stub_editors/` — the whole PATH `settings_roundtrip` and `catalog_tree`
+  see (`code` only);
   `test/multi_root/` — the base and worktree `multi_root` copies into its run
   directory; `test/stub_bin/ir-run` — the hand-off target it records.
 
 ## Gotchas
 
+- **Fixture-tier creations are hidden, never removed.** A typed filter still
+  finds them and the header's fixtures button lists them.
 - **Only one child at a time.** A Build, an editor launch and a Run share the
   engine's single tool slot; `handOff` raises while a tool run is live, so Run
   on an unbuilt target waits for its Build to exit.
@@ -65,7 +71,10 @@ which otherwise follows the display; a layout change passes every session at bot
 - **Scripted runs reset the settings store.** Any `--auto-screenshot` run
   starts from an empty `save_files/launcher_scripted.irkv`. Interactive settings stay in
   `save_files/launcher.irkv`, so saved favourites never move the rows a session clicks
-  or the captured reference.
+  or the captured reference. `layout_reopen` alone keeps the store it finds.
+- **A close stores the panel layout and nothing else** (`IRLauncher.onClose`).
+  Saving on each drag would turn Revert into a no-op; calling `settings.save`
+  at close would commit edits the Settings panel has not saved.
 - **The update exit code is 86** in both `main_lua.cpp` and `ir-launcher`.
 - **Every creation action re-selects its root first** (`app.confirmRoot`):
   process work follows the active root, while every catalog path stays

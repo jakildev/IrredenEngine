@@ -26,6 +26,13 @@ a stretch of autonomous running:
   * Is the scheduled render watch healthy? The newest control record warns
     while red or older than three enabled intervals; a failed run warns until
     a later status replaces it.
+  * Why is an owed performance capture waiting? The lane's durable status
+    names the owed count, oldest wait, hold reason, last idle time, and whether
+    a request has waited through a complete capture window.
+  * Is planning keeping up? How many plannable issues wait for a plan and the
+    longest wait, from the scout's `plannable_since` stamps; a wait past
+    FLEET_PLAN_WAIT_BOUND_SECONDS (fleet-up.conf) warns. An issue whose plan
+    is being written still counts: its wait ends when the plan posts.
   * Standing alerts, empty-exit streaks / stand-down backoffs, and the
     iterations running right now. A red master workflow (the scout's
     `scout-master-ci-*` alerts) renders with its sha, run age and URL and
@@ -48,7 +55,7 @@ Sources (all read-only; nothing here mutates fleet state):
   ~/.fleet/logs/dispatcher.log, fleet-rebase.log, state-scout.log
   ~/.fleet/state/{dispatcher.pid,scout.pid,dispatch-mode,host-profile,dispatch/,
                   empty-streak/,runtime-cooldown/,runtime-problems/,state.json,
-                  gh-accounting/}
+                  gh-accounting/,perf-capture-status.json}
   ~/.fleet/sessions/*.session.json, ~/.fleet/alerts/, ~/.fleet/fleet-up.conf
   the host's process table (how many fleet-state-scout daemons are alive)
 
@@ -78,7 +85,9 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
+import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_task_class  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -132,11 +141,7 @@ def now_utc():
 def parse_since(text, log_lines):
     """`boot` (default), `<N>[mhd]`, or an ISO-8601 timestamp -> aware datetime."""
     if text in (None, "", "boot"):
-        started = None
-        for ts, source, msg in log_lines:
-            if source == "dispatcher" and RE_STARTED.match(msg):
-                started = ts
-        return started or (now_utc() - dt.timedelta(hours=24))
+        return dispatcher_boot(log_lines) or (now_utc() - dt.timedelta(hours=24))
     m = re.fullmatch(r"(\d+)([mhd])", text)
     if m:
         return now_utc() - dt.timedelta(
@@ -147,6 +152,14 @@ def parse_since(text, log_lines):
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=dt.timezone.utc)
     return ts
+
+
+def dispatcher_boot(log_lines):
+    started = None
+    for ts, source, msg in log_lines:
+        if source == "dispatcher" and RE_STARTED.match(msg):
+            started = ts
+    return started
 
 
 def read_log(path):
@@ -573,6 +586,36 @@ def collect_runtimes(conf, state_dir, alerts_dir, state_json, rows):
     }
 
 
+def collect_plan_wait(state_json, conf):
+    waits = []
+    try:
+        repos = json.loads(Path(state_json).read_text()).get("repos") or {}
+    except (OSError, ValueError):
+        repos = {}
+    for repo, sections in repos.items():
+        for issue in sections.get("needs_plan") or []:
+            since = parse_ts(issue.get("plannable_since") or "")
+            if since is not None:
+                waits.append((since, f"{repo}#{issue['number']}", any(
+                    label.startswith("fleet:planning-") for label in issue.get("labels") or [])))
+    reading = {"count": len(waits), "longest": None, "bound_s": fleet_task_class.plan_wait_bound(
+        conf.get(fleet_task_class.PLAN_WAIT_BOUND_ENV))}
+    if waits:
+        since, issue, claimed = min(waits)
+        reading["longest"] = {"issue": issue, "claimed": claimed,
+                              "wait_s": max(0, int((now_utc() - since).total_seconds()))}
+    return reading
+
+
+def plan_wait_warnings(plan_wait):
+    longest = plan_wait["longest"]
+    if not longest or not 0 < plan_wait["bound_s"] < longest["wait_s"]:
+        return []
+    return [f"planning wait: {longest['issue']} has been plannable for "
+            f"{fmt_age(longest['wait_s'])} (bound {fmt_age(plan_wait['bound_s'])}); "
+            f"{plan_wait['count']} issue(s) wait for a plan"]
+
+
 # --- Misc state ------------------------------------------------------------------
 
 def collect_worktree_leaks():
@@ -643,6 +686,111 @@ def collect_render_watch(state_dir, conf):
         status = None
     return {"enabled": enabled, "interval_s": interval, "preset": preset,
             "newest": newest, "status": status}
+
+
+def collect_decision_rounds(state_dir, conf, now):
+    """Read the local decision-round state without running its GitHub check."""
+    enabled = conf.get("FLEET_DECISION_ROUNDS") == "1"
+    try:
+        profile = (Path(state_dir) / "host-profile").read_text(encoding="utf-8").strip()
+    except OSError:
+        profile = ""
+    check_path = Path(state_dir) / "decision-round-check.json"
+    try:
+        check = json.loads(check_path.read_text(encoding="utf-8"))
+        if not isinstance(check, dict):
+            raise ValueError
+        thresholds = check.get("thresholds")
+        if not isinstance(thresholds, dict):
+            raise ValueError
+        checked_at = parse_ts(str(check.get("checked_at") or ""))
+        if checked_at is None or checked_at.tzinfo is None:
+            raise ValueError
+        if not isinstance(check.get("verdict"), str):
+            raise ValueError
+        for field in ("count", "largest_gate"):
+            if field in check and (not isinstance(check[field], int)
+                                   or isinstance(check[field], bool)):
+                raise ValueError
+        for field in ("oldest", "threshold_met_since"):
+            value = check.get(field)
+            parsed = parse_ts(str(value or ""))
+            if value is not None and (parsed is None or parsed.tzinfo is None):
+                raise ValueError
+        quiet_hours = thresholds.get("quiet_hours_local")
+        if not isinstance(quiet_hours, list) or len(quiet_hours) != 2:
+            raise ValueError
+        if any(not isinstance(value, int) or isinstance(value, bool)
+               or not 0 <= value < 24 for value in quiet_hours):
+            raise ValueError
+        interval = thresholds.get(
+            "check_interval_seconds", int(fleet_decision_round.CHECK_INTERVAL.total_seconds()))
+        if not isinstance(interval, int) or isinstance(interval, bool) or interval <= 0:
+            raise ValueError
+        check_unreadable = False
+    except FileNotFoundError:
+        check = None
+        check_unreadable = False
+    except (OSError, ValueError):
+        check = None
+        check_unreadable = True
+    try:
+        round_state = json.loads((Path(state_dir) / "decision-round.json").read_text(
+            encoding="utf-8"))
+        if not isinstance(round_state, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        round_state = {}
+    interval = int(fleet_decision_round.CHECK_INTERVAL.total_seconds())
+    if check is not None:
+        interval = check["thresholds"].get("check_interval_seconds", interval)
+    oldest = parse_ts(str((check or {}).get("oldest") or ""))
+    opened_at = round_state.get("opened_at")
+    parsed_opened_at = parse_ts(str(opened_at or ""))
+    if parsed_opened_at is None or parsed_opened_at.tzinfo is None:
+        opened_at = None
+    return {
+        "enabled": enabled,
+        "profile": profile or "absent",
+        "active": enabled and profile == "full",
+        "check": check,
+        "check_unreadable": check_unreadable,
+        "last_round": opened_at,
+        "interval_s": interval,
+        "count": (check or {}).get("count", 0),
+        "largest_gate": (check or {}).get("largest_gate", 0),
+        "oldest_age_s": max(0, int((now - oldest).total_seconds())) if oldest else None,
+    }
+
+
+def _quiet_hours(quiet_hours):
+    try:
+        start, end = (int(value) for value in quiet_hours)
+    except (TypeError, ValueError):
+        start, end = fleet_decision_round.QUIET_START, fleet_decision_round.QUIET_END
+    if not 0 <= start < 24 or not 0 <= end < 24:
+        start, end = fleet_decision_round.QUIET_START, fleet_decision_round.QUIET_END
+    return start, end
+
+
+def _in_quiet_hours(now, quiet_hours):
+    start, end = _quiet_hours(quiet_hours)
+    local_now = now.astimezone()
+    if start < end:
+        return start <= local_now.hour < end
+    return local_now.hour >= start or local_now.hour < end
+
+
+def _last_quiet_end(now, quiet_hours):
+    start, end = _quiet_hours(quiet_hours)
+    local_now = now.astimezone()
+    quiet_end = local_now.replace(hour=end, minute=0, second=0, microsecond=0)
+    if start < end:
+        if local_now.hour < start:
+            quiet_end -= dt.timedelta(days=1)
+    elif local_now.hour >= start:
+        quiet_end += dt.timedelta(days=1)
+    return quiet_end
 
 
 def collect_alerts(alerts_dir):
@@ -763,7 +911,8 @@ NO_OP_RATIO = 0.5
 
 
 def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktrees,
-                    automerge=None, render_watch=None):
+                    automerge=None, render_watch=None, perf_capture=None,
+                    decision_rounds=None, now=None, dispatcher_started=None):
     w = []
     if automerge:
         if automerge["rollbacks"]:
@@ -781,6 +930,11 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
         w.append("dispatcher is not running")
     if not daemons["scout"]["alive"]:
         w.append("state-scout is not running")
+    if perf_capture and perf_capture.get("whole_window_count", 0):
+        w.append(
+            "performance capture lane: "
+            f"{perf_capture['whole_window_count']} request(s) waited through a whole window"
+        )
     scouts = daemons["scout"].get("processes")
     if scouts is not None and scouts > 1:
         w.append(f"{scouts} fleet-state-scout daemons are running (expected 1): "
@@ -851,6 +1005,35 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
                 w.append(f"render watch overdue: newest {newest['commit'][:9]} is "
                          f"{fmt_age(newest['age_s'])} old "
                          f"(interval {render_watch['interval_s']}s)")
+    if decision_rounds and decision_rounds["active"]:
+        check = decision_rounds["check"]
+        interval = decision_rounds["interval_s"]
+        now = now or now_utc()
+        if decision_rounds["check_unreadable"]:
+            w.append("decision rounds: last check snapshot is unreadable")
+        elif check is None:
+            if dispatcher_started and (now - dispatcher_started).total_seconds() > 2 * interval:
+                w.append("decision rounds: no check has run for more than two intervals")
+        else:
+            checked_at = parse_ts(str(check.get("checked_at") or ""))
+            quiet_hours = check["thresholds"]["quiet_hours_local"]
+            check_warning_since = max(checked_at, _last_quiet_end(now, quiet_hours))
+            if (now - check_warning_since).total_seconds() > 2 * interval:
+                age = fmt_age(int((now - checked_at).total_seconds()))
+                w.append(f"decision rounds: last check ran {age} "
+                         "ago (more than two intervals)")
+            if check.get("verdict") in ("open", "error") and not _in_quiet_hours(
+                    now, quiet_hours):
+                threshold_since = parse_ts(str(check.get("threshold_met_since") or ""))
+                last_round = parse_ts(str(decision_rounds["last_round"] or ""))
+                if threshold_since is not None:
+                    warning_since = max(
+                        value for value in (threshold_since, last_round,
+                                            _last_quiet_end(now, quiet_hours))
+                        if value is not None)
+                    if (now - warning_since).total_seconds() > 2 * interval:
+                        w.append("decision rounds: threshold has been met for more than two "
+                                 "intervals without a round")
     return w
 
 
@@ -883,6 +1066,15 @@ def render_text(report):
         o.append(line)
     o.append(f"  mode        {d['mode']}")
     o.append(f"  profile     {d.get('profile', 'full')}")
+    capture = report.get("perf_capture")
+    if capture:
+        reason = capture["reason"] or "none"
+        reason_value = capture["reason_value"] or "none"
+        o.append(
+            f"  capture     owed={capture['waiting_count']} oldest={capture['oldest_wait']} "
+            f"reason={reason} reason-value={reason_value} last-idle={capture['last_idle']} "
+            f"record-age={capture['age']}"
+        )
     terms = report["public_text_terms"]
     o.append(f"  public text terms {'configured' if terms['configured'] else 'not configured'} "
              f"({terms['path']})")
@@ -937,6 +1129,24 @@ def render_text(report):
     for m in a["merged_prs"]:
         where = "" if m["repo"] == "engine" else f" in {m['repo']}"
         o.append(f"    merged PR #{m['pr']} ({m['class']}){where} at {m['ts']}")
+    decision_rounds = report["decision_rounds"]
+    o.append("")
+    o.append("## Owner decision rounds")
+    if not decision_rounds["enabled"]:
+        o.append("  (disabled)")
+    elif decision_rounds["profile"] != "full":
+        o.append(f"  (not running on {decision_rounds['profile']} profile)")
+    elif decision_rounds["check_unreadable"]:
+        o.append("  last check: unreadable")
+    elif decision_rounds["check"] is None:
+        o.append("  last check: no check has run yet")
+    else:
+        check = decision_rounds["check"]
+        oldest = fmt_age(decision_rounds["oldest_age_s"])
+        o.append(f"  waiting={decision_rounds['count']} oldest={oldest} "
+                 f"largest-gate={decision_rounds['largest_gate']} "
+                 f"last-round={decision_rounds['last_round'] or '-'} "
+                 f"last-check={check.get('checked_at') or '-'}")
     u = report["runtimes"]
     o.append("")
     o.append("## Runtimes")
@@ -969,6 +1179,15 @@ def render_text(report):
             row = g["rows"][actor]
             o.append(f"  {actor:16s}" + "".join(f"{row[key]:10d}" for key, _ in cols))
         o.append(f"  {'(all)':16s}" + "".join(f"{g['totals'][key]:10d}" for key, _ in cols))
+    pw = report["plan_wait"]
+    longest = pw["longest"]
+    o.append("")
+    o.append("## Planning wait")
+    line = f"  plannable issues={pw['count']}"
+    if longest:
+        line += (f" longest={fmt_age(longest['wait_s'])} {longest['issue']}"
+                 f"{' (planning claim held)' if longest['claimed'] else ''}")
+    o.append(f"{line} bound={fmt_age(pw['bound_s']) if pw['bound_s'] else 'off'}")
     live = report["live"]
     o.append("")
     o.append("## Running now")
@@ -1036,6 +1255,7 @@ def build_report(args):
         log_lines.extend(read_log(logs_dir / name))
     log_lines.sort(key=lambda x: x[0])
 
+    dispatcher_started = dispatcher_boot(log_lines)
     since = parse_since(args.since, log_lines)
     rows = collect_dispatches(log_lines, since, sessions_dir, dispatch_dir)
     roles = summarize_roles(rows)
@@ -1060,12 +1280,42 @@ def build_report(args):
                "perf_capture": {"pid": cpid, "alive": calive,
                                 "active": (state_dir / "perf-capture-active.json").exists()},
                "mode": mode, "profile": profile}
+    try:
+        capture_status = json.loads((state_dir / "perf-capture-status.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        capture_status = {}
+    now = now_utc()
+    if capture_status:
+        try:
+            written = dt.datetime.fromisoformat(capture_status["written_at"].replace("Z", "+00:00"))
+            oldest_value = capture_status.get("oldest_label_at")
+            oldest = (
+                dt.datetime.fromisoformat(oldest_value.replace("Z", "+00:00"))
+                if oldest_value
+                else None
+            )
+            perf_capture = {
+                **capture_status,
+                "age": fmt_age(max(0, int((now - written).total_seconds()))),
+                "oldest_wait": (
+                    fmt_age(max(0, int((now - oldest).total_seconds())))
+                    if oldest
+                    else "none"
+                ),
+                "last_idle": capture_status.get("last_idle_at") or "none",
+            }
+        except (KeyError, TypeError, ValueError):
+            perf_capture = {}
+    else:
+        perf_capture = {}
     alerts = collect_alerts(alerts_dir)
     worktrees = collect_worktree_leaks()
     watch_worktree = (fleet_dir / "render-watch" / "worktree").resolve()
     worktrees["leaks"] = [row for row in worktrees["leaks"]
                           if Path(row["path"]).resolve() != watch_worktree]
     render_watch = collect_render_watch(state_dir, conf)
+    report_now = now_utc()
+    decision_rounds = collect_decision_rounds(state_dir, conf, report_now)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
         "daemons": daemons,
@@ -1080,19 +1330,23 @@ def build_report(args):
         "rebase": rebase,
         "automerge": automerge,
         "runtimes": runtimes,
+        "plan_wait": collect_plan_wait(state_dir / "state.json", conf),
         "live": collect_live(dispatch_dir, sessions_dir),
         "streaks": collect_streaks(state_dir),
         "alerts": alerts,
         "worktree_leaks": worktrees,
         "render_watch": render_watch,
+        "decision_rounds": decision_rounds,
         "github": collect_github(state_dir / "gh-accounting", since, now_utc()),
         "public_text_terms": {
             "path": str(terms_path),
             "configured": terms_path.is_file(),
         },
+        "perf_capture": perf_capture,
     }
-    report["warnings"] = derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts,
-                                     worktrees, automerge, render_watch)
+    report["warnings"] = derive_warnings(
+        roles, triggers, rebase, runtimes, daemons, alerts, worktrees, automerge,
+        render_watch, perf_capture, decision_rounds, report_now, dispatcher_started)
     return report
 
 
@@ -1116,6 +1370,7 @@ def main(argv=None):
     except ValueError as e:
         print(f"fleet-health: {e}", file=sys.stderr)
         return 2
+    report["warnings"] += plan_wait_warnings(report["plan_wait"])
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

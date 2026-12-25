@@ -1,12 +1,12 @@
-ir-run: running debug tree C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/build
-ir-run: /c/Users/evinj/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/build/IrredenEngineTest.exe --gtest_filter=Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting* (timeout: 1200s) (window mode: background)
+ir-run: running debug tree <worktree>/build
+ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- <worktree>/build/IrredenEngineTest.exe --gtest_filter=Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting* (timeout: 1200s) (window mode: background)
 ir-run: queued on the gpu lock for 1s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: queued on the gpu lock for 16s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: queued on the gpu lock for 31s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: queued on the gpu lock for 46s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: queued on the gpu lock for 61s; the 1200s run clock has not started (queue bound IR_QUEUE_TIMEOUT=600s)
 ir-run: gpu lock granted after 62s; run clock started
-Running main() from C:\Users\evinj\src\IrredenEngine\.claude\worktrees\pool-2\build\_deps\googletest-src\googletest\src\gtest_main.cc
+Running main() from <worktree>/build\_deps\googletest-src\googletest\src\gtest_main.cc
 Note: Google Test filter = Fog*:SurfaceFogRoute.*:PerAxisSurfaceLighting*
 [==========] Running 245 tests from 32 test suites.
 [----------] Global test environment set-up.
@@ -50,7 +50,7 @@ FOG-COLD-GATHER edge=4096 fill=dense regions=81 probes=81 loads=81 chunks=16384 
 [ RUN      ] FogWorldFieldTest.RegionTouchOffTheMainThreadAssertsBeforeProbing
 [2026-11-18 20:18:35.592] [EngineLog] [info] JobManager: started with 1 worker threads
 [2026-11-18 20:18:35.592] [GLAPILog] [critical] ASSERTION: ::IRJob::isMainThread()
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/fog_world_field.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/fog_world_field.hpp
 	FUNCTION: touchRegion(...)
 	LINE: 916
 	ERROR: IR_ASSERT_MAIN_THREAD: called from worker thread (workerId=0); this API mutates a non-thread-safe singleton and must run on the main thread.
@@ -118,7 +118,7 @@ FOG-COLD-GATHER edge=4096 fill=dense regions=81 probes=81 loads=81 chunks=16384 
 [ RUN      ] FogWorldFieldDecayTest.ClockAdvanceOffTheMainThreadAssertsBeforeExpiring
 [2026-11-18 20:18:35.703] [EngineLog] [info] JobManager: started with 1 worker threads
 [2026-11-18 20:18:35.703] [GLAPILog] [critical] ASSERTION: ::IRJob::isMainThread()
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/fog_world_field.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/fog_world_field.hpp
 	FUNCTION: setExploredTimeMs(...)
 	LINE: 210
 	ERROR: IR_ASSERT_MAIN_THREAD: called from worker thread (workerId=0); this API mutates a non-thread-safe singleton and must run on the main thread.
@@ -707,7 +707,7 @@ FOG-DECAY-TICK edge=4096 fill=decay-masked expired=16777216 ms=76.39
 [2026-11-18 20:18:37.945] [EngineLog] [info] Regestered component type=N12IRComponents13C_VoxelSetNewE, sizeof=200 with id=266
 [2026-11-18 20:18:37.945] [EngineLog] [info] Regestered component type=N12IRComponents14C_EntityCanvasE, sizeof=32 with id=267
 [2026-11-18 20:18:37.945] [GLAPILog] [critical] ASSERTION: activeCanvas == IREntity::kNullEntity || shapeCanvas == activeCanvas
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/fog_of_war.hpp
 	FUNCTION: setSubjectClass(...)
 	LINE: 1937
 	ERROR: fog subject classes currently support only the active grid canvas
@@ -1206,7 +1206,7 @@ FOG-DECAY-TICK edge=4096 fill=decay-masked expired=16777216 ms=76.39
 [       OK ] FogRevealEvalTest.ColumnTopNeedsAPublishedFieldAVerticalFaceAndATopAbove (0 ms)
 [ RUN      ] FogRevealEvalTest.CardinalColumnPointLandsInsideTheDrawnCell
 [2026-11-18 20:18:37.975] [GLAPILog] [critical] ASSERTION: !frame.rotating_
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/fog_line_of_sight.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/fog_line_of_sight.hpp
 	FUNCTION: losColumnPoint(...)
 	LINE: 85
 	ERROR: the cardinal column point needs a cardinal raster frame
@@ -1219,17 +1219,17 @@ FOG-DECAY-TICK edge=4096 fill=decay-masked expired=16777216 ms=76.39
 [       OK ] FogRevealEvalTest.CeilingAndTreatmentLanesAppendAfterTheChannelMasks (0 ms)
 [ RUN      ] FogRevealEvalTest.CeilingSlotsResetWithTheSourceAndRefuseUnregisteredSlots
 [2026-11-18 20:18:37.976] [GLAPILog] [critical] ASSERTION: registered
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 927
 	ERROR: setVisionCircleCeiling: source 2 is not a registered vision circle (count 2)
 [2026-11-18 20:18:37.976] [GLAPILog] [critical] ASSERTION: registered
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 927
 	ERROR: setVisionCircleCeiling: source -1 is not a registered vision circle (count 2)
 [2026-11-18 20:18:37.976] [GLAPILog] [critical] ASSERTION: registered
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 927
 	ERROR: visionCircleCeiling: source 2 is not a registered vision circle (count 2)
@@ -1626,12 +1626,12 @@ FOG-DECAY-TICK edge=4096 fill=decay-masked expired=16777216 ms=76.39
 [       OK ] FogVisionSlotTest.SlotsStartUngatedAndClearDropsGates (0 ms)
 [ RUN      ] FogVisionSlotTest.GatingAnUnregisteredSlotIsRejected
 [2026-11-18 20:18:38.442] [GLAPILog] [critical] ASSERTION: registered
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 927
 	ERROR: setVisionCircleLineOfSight: source 1 is not a registered vision circle (count 1)
 [2026-11-18 20:18:38.442] [GLAPILog] [critical] ASSERTION: registered
-	FILE: C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
+	FILE: <worktree>/engine/prefabs/irreden/render/components/component_canvas_fog_of_war.hpp
 	FUNCTION: registeredSource(...)
 	LINE: 927
 	ERROR: setVisionCircleLineOfSight: source -1 is not a registered vision circle (count 1)

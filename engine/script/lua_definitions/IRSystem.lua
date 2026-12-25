@@ -74,9 +74,6 @@ IRSystem.SystemName.CANVAS_DRAW = nil
 IRSystem.SystemName.CANVAS_RESIDENCY = nil
 
 ---@type integer
-IRSystem.SystemName.COLLISION_EVENT_CLEAR = nil
-
----@type integer
 IRSystem.SystemName.COLLISION_NOTE_PLATFORM = nil
 
 ---@type integer

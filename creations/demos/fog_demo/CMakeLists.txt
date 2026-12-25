@@ -2,6 +2,9 @@ set(IR_FOG_DEMO_RUNTIME_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IR_FOG_DEMO_RUNTIME_DIR})
 add_executable(IRFogDemo
     main.cpp
+    scenes/ceiling.cpp
+    scenes/ceiling_shadow.cpp
+    scenes/explored.cpp
     scenes/occlusion.cpp
     scenes/occlusion_scene.cpp
     scenes/scene_support.cpp

@@ -11,6 +11,7 @@ with --tree first.
 """
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, write_cases, write_gpu_summary
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import (
     cmake_build_type,
     overflow_failure,
@@ -354,13 +356,32 @@ def verify_cases(output: Path) -> None:
             )
 
 
+def same_culled_counts(pose: str, first, second) -> bool:
+    """Whether two reports' mean culled counts can come from one scene.
+
+    A fixed pose repeats one count, so the means must be equal. A sweep culls a
+    different count each frame, so each sample the shorter report lacks can move
+    its mean by at most the fuller report's peak over the fuller sample count.
+    The shorter report's own peak is no bound: a subset cannot peak higher.
+    """
+    short, full = sorted((first, second), key=lambda cull: cull.samples)
+    lacking = full.samples - short.samples if pose == "sweep" else 0
+    return all(
+        abs(mean - other) <= lacking * peak / full.samples
+        for mean, other, peak in (
+            (full.avg_visible, short.avg_visible, full.max_visible),
+            (full.avg_axis_entries, short.avg_axis_entries, full.max_axis_entries),
+        )
+    )
+
+
 def verify_poses(output: Path) -> None:
     """Every build's stage-profiling-on case at one pose must cull to the same counts.
 
     With the wave frozen the visible and per-axis counts are a fingerprint of the
     scene at a pose, so two trees that disagree were not built from one source.
     """
-    fingerprints: dict[str, set] = {}
+    fingerprints: dict[str, list] = {}
     for report_path in output.glob("*-profiling-on-yaw*/round-*/run-1.txt"):
         name = report_path.parts[-3]
         if moving_case(name):
@@ -368,15 +389,18 @@ def verify_poses(output: Path) -> None:
         pose = pose_for(name)
         cull = parse_report(report_path, pose).cull
         if cull.samples:
-            fingerprints.setdefault(pose, set()).add((cull.avg_visible, cull.avg_axis_entries))
+            fingerprints.setdefault(pose, []).append(cull)
     for pose, found in fingerprints.items():
-        if len(found) > 1:
-            raise ValueError(f"yaw{pose}: builds disagree on the culled counts {sorted(found)}")
+        pairs = itertools.combinations(found, 2)
+        if not all(same_culled_counts(pose, first, second) for first, second in pairs):
+            counts = sorted({(cull.avg_visible, cull.avg_axis_entries) for cull in found})
+            raise ValueError(f"yaw{pose}: builds disagree on the culled counts {counts}")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument(
         "--tree",
         action="append",
@@ -472,7 +496,7 @@ def main() -> int:
         args.rounds,
         after_round,
         environments,
-        ["--timeout", str(args.timeout)],
+        ["--timeout", str(args.timeout), *quiet_guard_options(args.quiet_guard)],
     )
     print(output / "summary.md")
     return 0

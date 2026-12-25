@@ -295,6 +295,45 @@ def blocker_impacts(open_issues, ghosts):
     return impacts
 
 
+def dependent_impacts(open_issues, open_prs, repo_key):
+    """Direct open issue/PR dependents keyed by the item that gates them."""
+    impacts = {f"issue:{number}": [] for number in open_issues}
+    impacts.update({f"pr:{number}": [] for number in open_prs})
+
+    def add(key, kind, number):
+        if key not in impacts or key == f"{kind}:{number}":
+            return
+        row = {"kind": kind, "number": number}
+        if row not in impacts[key]:
+            impacts[key].append(row)
+
+    for number, issue in open_issues.items():
+        for slug, ref in fleet_blocked_by.blocker_refs(
+                issue.get("body") or "", REPO_SLUGS[repo_key], number):
+            if slug == REPO_SLUGS[repo_key]:
+                add(f"issue:{int(ref)}", "issue", number)
+        for parent in fleet_epic_membership.canonical_epic_refs(issue.get("body") or ""):
+            add(f"issue:{parent}", "issue", number)
+
+    branch_owners = {pr.get("headRefName"): number for number, pr in open_prs.items()
+                     if pr.get("headRefName")}
+    for number, pr in open_prs.items():
+        for ref_slug, ref in fleet_branch_match.parked_until_refs(
+                pr.get("body") or "", REPO_SLUGS[repo_key]):
+            if ref_slug == REPO_SLUGS[repo_key]:
+                add(f"issue:{ref}", "pr", number)
+                add(f"pr:{ref}", "pr", number)
+        parent = branch_owners.get(pr.get("baseRefName"))
+        if parent:
+            add(f"pr:{parent}", "pr", number)
+    for number, pr in open_prs.items():
+        for issue in fleet_branch_match.split_closed_issue_refs(
+                pr.get("body") or "", repo_key)[0]:
+            for dependent in impacts.get(f"issue:{issue}", []):
+                add(f"pr:{number}", dependent["kind"], dependent["number"])
+    return impacts
+
+
 def stranded_section(prs, cached_prs=()):
     """Unowned `fleet:wip` PRs from the live listing, then reviewed-but-
     unverdicted PRs from the scout cache — the live listing carries no
@@ -419,6 +458,7 @@ def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
             "approval_gap": approval_section(open_issues),
             "epics": epics_section(open_issues, ghosts, prs_by_issue),
             "untriaged": untriaged_section(open_issues),
+            "dependents": dependent_impacts(open_issues, open_prs, key),
         }
     return report
 
@@ -532,6 +572,7 @@ def main(argv=None):
     parser.add_argument("--allow-stale", action="store_true",
                         help="survey a scout cache older than the staleness bound anyway")
     parser.add_argument("--require-fresh", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--now", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     fleet_home = Path(os.environ.get("FLEET_HOME", Path.home() / ".fleet"))
@@ -540,9 +581,11 @@ def main(argv=None):
         print("fleet-survey: scout cache missing — run fleet-up", file=sys.stderr)
         return 2
     state = json.loads(state_path.read_text(encoding="utf-8"))
+    now = (datetime.fromisoformat(args.now.replace("Z", "+00:00"))
+           if args.now else datetime.now(timezone.utc))
     hermetic = bool(args.issues)
     if (not hermetic or args.require_fresh) and not args.allow_stale and (
-            cache_age_seconds(state, datetime.now(timezone.utc)) > STALE_CACHE_S):
+            cache_age_seconds(state, now) > STALE_CACHE_S):
         print("fleet-survey: scout cache stale or missing — run fleet-up", file=sys.stderr)
         return 2
     issues = load_pairs(args.issues)
@@ -570,7 +613,7 @@ def main(argv=None):
     report = survey(state, issues, prs, args.host or fleet_task_class._current_host(),
                     args.usage_dir or fleet_home / "state" / "usage", log_path,
                     args.alerts_dir or os.environ.get("FLEET_ALERTS_DIR") or fleet_home / "alerts",
-                    runtime_env=runtime_env)
+                    now=now, runtime_env=runtime_env)
     print(json.dumps(report, indent=2) if args.json else render(report))
     return 0
 

@@ -30,6 +30,11 @@
 #include <string>
 #include <vector>
 
+namespace IRWorld::detail {
+struct PlacementRun;
+class WindowPlacement;
+} // namespace IRWorld::detail
+
 namespace IREngine {
 
 [[deprecated("pass your own config path, e.g. \"data/configs/default.irconf\"")]]
@@ -45,7 +50,9 @@ class World {
     World(
         const char *configFileName,
         const char *configPresetFile = "",
-        const WorldConfigOverrides &overrides = {}
+        const WorldConfigOverrides &overrides = {},
+        const std::filesystem::path &creationManifestPath = {},
+        std::string_view executableStem = {}
     );
     virtual ~World();
     int gameLoop(std::uint32_t exitAfterRenderFrames = 0);
@@ -82,13 +89,15 @@ class World {
     // void setPlayer(const IREntity::EntityId& player);
     // void setCameraPosition3D(const vec3& position);
   private:
-    struct WindowPlacement;
-    std::unique_ptr<WindowPlacement> prepareWindow(bool showLoadingScreen);
+    /// Null when @p run keeps no window placement.
+    std::unique_ptr<IRWorld::detail::WindowPlacement>
+    installWindowPlacement(const IRWorld::detail::PlacementRun &run);
+    std::unique_ptr<IRWorld::detail::WindowPlacement> prepareWindow(bool exitAfterFrames);
 
     IRRender::detail::Startup m_startup;
     WorldConfig m_worldConfig;
     IRWindow::IRGLFWWindow m_IRGLFWWindow;
-    std::unique_ptr<WindowPlacement> m_windowPlacement;
+    std::unique_ptr<IRWorld::detail::WindowPlacement> m_windowPlacement;
     // m_lua must lead the manager block: EntityManager's archetype columns
     // can hold sol::object refs. Members
     // destruct in reverse declaration order, so sol::state has to outlive

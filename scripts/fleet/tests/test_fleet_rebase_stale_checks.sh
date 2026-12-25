@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end stale-check refresh and once-per-master memo coverage.
+# End-to-end stale-check refresh, once-per-master memo and outstanding-bound
+# coverage.
 
 set -euo pipefail
 
@@ -20,6 +21,9 @@ export HOME="$TMPROOT"
 export FLEET_ENGINE_ROOT="$TMPROOT/src/IrredenEngine"
 export FLEET_STATE_DIR="$TMPROOT/.fleet/state"
 export FLEET_REBASE_SCRATCH="$TMPROOT/.fleet/rebase-scratch"
+export FLEET_ALERTS_DIR="$TMPROOT/.fleet/alerts"
+unset FLEET_REBASE_STALE_REFRESH_MAX FLEET_REBASE_HUNG_LOCK_ESCALATE_N FLEET_REBASE_NOW
+export TEST_STRAY_QUEUE_READS="$TMPROOT/stray-queue-reads"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 mkdir -p "$FLEET_STATE_DIR/projections" "$TMPROOT/bin"
@@ -63,7 +67,8 @@ head_extra=''
 child=''
 child_census=''
 merge_parents='[{}]'
-queued=0
+extra_prs=''
+extra_census=''
 if [[ "$test_case" == "suites" ]]; then
     pr=8
     branch=feature-suites
@@ -82,6 +87,12 @@ elif [[ "$test_case" == "late_reviewing" || "$test_case" == "late_pending" ]]; t
 elif [[ "$test_case" == "head_moved" ]]; then
     pr=14
     branch=feature-head-moved
+elif [[ "$test_case" == bound ]]; then
+    pr=15
+    branch=feature-bound-a
+    second=$(git --git-dir="$TEST_REMOTE" rev-parse refs/heads/feature-bound-b)
+    extra_prs=',{"number":16,"createdAt":"2026-01-01T02:00:00Z","headRefName":"feature-bound-b","headRefOid":"'"$second"'","baseRefName":"master","mergeable":"MERGEABLE","labels":[{"name":"fleet:approved"}]}'
+    extra_census=',{"number":16}'
 elif [[ "$test_case" == leave_* ]]; then
     pr=9
     branch=feature-leave
@@ -102,7 +113,6 @@ elif [[ "$test_case" == leave_* ]]; then
         leave_resolving) labels='[{"name":"fleet:approved"},{"name":"fleet:resolving-owner"}]' ;;
         leave_reviewing) labels='[{"name":"fleet:approved"},{"name":"fleet:reviewing-owner"}]' ;;
         leave_merge) merge_parents='[{},{}]' ;;
-        leave_queued_repo) queued=1 ;;
         leave_inflight)
             head_extra=',{"id":101,"path":".github/workflows/engine-tests.yml","status":"in_progress","conclusion":null,"created_at":"2026-01-01T01:00:00Z"}'
             ;;
@@ -124,7 +134,7 @@ if [[ "$1" == "pr" && "$2" == "list" ]]; then
     if [[ "$test_case" == head_moved ]]; then
         head="$TEST_CLASSIFIED_HEAD"
     fi
-    printf '[{"number":%s,"createdAt":"2026-01-01T00:00:00Z","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeable":"MERGEABLE","labels":%s}%s]\n' "$pr" "$branch" "$head" "$base" "$labels" "$child"
+    printf '[{"number":%s,"createdAt":"2026-01-01T00:00:00Z","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeable":"MERGEABLE","labels":%s}%s%s]\n' "$pr" "$branch" "$head" "$base" "$labels" "$child" "$extra_prs"
     exit 0
 fi
 [[ "$1" == "api" ]] || exit 2
@@ -138,10 +148,12 @@ case "$path" in
         if [[ "$test_case" == late_pending ]]; then cat "$TEST_PENDING_REVIEW"; else echo '[]'; fi
         ;;
     repos/jakildev/IrredenEngine/pulls\?state=open\&per_page=100*)
-        printf '[{"number":%s}%s]\n' "$pr" "$child_census"
+        printf '[{"number":%s}%s%s]\n' "$pr" "$child_census" "$extra_census"
         ;;
-    repos/jakildev/IrredenEngine/actions/runs\?status=queued*)
-        printf '%s\n' "$queued"
+    repos/jakildev/*/actions/runs\?status=queued*)
+        echo "$path" >> "$TEST_STRAY_QUEUE_READS"
+        [[ -n "${TEST_QUEUED:-}" ]] || exit 2
+        printf '%s\n' "$TEST_QUEUED"
         ;;
     repos/jakildev/IrredenEngine/commits/master)
         git --git-dir="$TEST_REMOTE" rev-parse refs/heads/master
@@ -158,7 +170,20 @@ case "$path" in
     repos/jakildev/IrredenEngine/compare/master...*)
         printf '{"status":"ahead","commits":[{"parents":%s}]}\n' "$merge_parents"
         ;;
-    repos/jakildev/IrredenEngine/actions/runs\?head_sha=*\&per_page=100*)
+    repos/jakildev/*/actions/runs\?head_sha=*\&per_page=100*)
+        sha=${path#*head_sha=}
+        sha=${sha%%&*}
+        if [[ " ${TEST_UNREADABLE_SHAS:-} " == *" $sha "* ]]; then
+            exit 1
+        fi
+        if [[ " ${TEST_NO_RUN_SHAS:-} " == *" $sha "* ]]; then
+            printf '%s\n' '{"workflow_runs":[]}'
+            exit 0
+        fi
+        if [[ " ${TEST_UNFINISHED_SHAS:-} " == *" $sha "* ]]; then
+            printf '%s\n' '{"workflow_runs":[{"id":103,"path":".github/workflows/engine-tests.yml","status":"in_progress","conclusion":null,"created_at":"2026-01-01T02:00:00Z"}]}'
+            exit 0
+        fi
         printf '{"workflow_runs":[{"id":100,"path":".github/workflows/engine-tests.yml","status":"completed","conclusion":"%s","created_at":"2026-01-01T00:00:00Z"}%s]}\n' "$head_conclusion" "$head_extra"
         ;;
     repos/jakildev/IrredenEngine/actions/workflows/engine-tests.yml/runs\?branch=master*)
@@ -361,11 +386,175 @@ leave_before=$(git --git-dir="$REMOTE" rev-parse refs/heads/feature-leave)
 for test_case in \
     leave_green leave_red_unitemized leave_identical leave_different_identity leave_older \
     leave_native_child leave_open_child leave_skip leave_claim leave_amending \
-    leave_resolving leave_reviewing leave_merge leave_queued_repo leave_inflight; do
+    leave_resolving leave_reviewing leave_merge leave_inflight; do
     export TEST_CASE="$test_case"
     $REBASE --auto >/dev/null 2>&1
     leave_after=$(git --git-dir="$REMOTE" rev-parse refs/heads/feature-leave)
     assert_eq "$leave_after" "$leave_before" "$test_case leaves the head untouched"
 done
+
+# --- the outstanding-refresh bound ------------------------------------------
+
+memo_dir="$FLEET_STATE_DIR/stale-check-refresh"
+bound_alert="$FLEET_ALERTS_DIR/fleet-rebase-stale-refresh-bound"
+sha_one=$(printf 'a%.0s' {1..40})
+sha_two=$(printf 'b%.0s' {1..40})
+
+git -C "$AUTHOR" checkout -q master
+for name in feature-bound-a feature-bound-b; do
+    git -C "$AUTHOR" checkout -q -b "$name" master
+    echo "$name" > "$AUTHOR/$name.txt"
+    git -C "$AUTHOR" add "$name.txt"
+    git -C "$AUTHOR" commit -q -m "$name"
+    git -C "$AUTHOR" push -q origin "$name"
+done
+git -C "$AUTHOR" checkout -q master
+
+remote_head() { git --git-dir="$REMOTE" rev-parse "refs/heads/$1"; }
+
+# A clean slate on a newer master, so both bound candidates are behind it.
+fresh_pass_state() {
+    rm -f "$memo_dir"/* "$bound_alert" "$FLEET_STATE_DIR"/.fleet-rebase-stale-refresh-bound-skip \
+        "$TEST_STRAY_QUEUE_READS"
+    unset TEST_UNFINISHED_SHAS TEST_UNREADABLE_SHAS TEST_NO_RUN_SHAS TEST_QUEUED \
+        FLEET_REBASE_STALE_REFRESH_MAX FLEET_REBASE_NOW
+    echo master-bound >> "$AUTHOR/base.txt"
+    git -C "$AUTHOR" commit -q -am master-bound
+    git -C "$AUTHOR" push -q origin master
+}
+
+seed_memo() {  # $1 = <repo>-<N>, $2 = pushed head, or nothing for a one-line memo
+    mkdir -p "$memo_dir"
+    printf '%s\n' old-master > "$memo_dir/$1"
+    if [[ -n "${2:-}" ]]; then
+        printf '%s %s\n' "$2" 1000 >> "$memo_dir/$1"
+    fi
+}
+
+export TEST_CASE=bound
+
+assert_eq "$(wc -l < "$memo_dir/engine-13" | tr -d ' ')" 1 \
+    "an attempt that pushes nothing records no pushed head"
+
+fresh_pass_state
+export TEST_QUEUED=7
+before_a=$(remote_head feature-bound-a)
+before_b=$(remote_head feature-bound-b)
+queued_pass=$($REBASE --auto 2>&1)
+assert_contains "$queued_pass" "engine#15: stale-check refresh admitted" \
+    "queued runs with nothing outstanding admit the oldest candidate"
+assert_eq "$(remote_head feature-bound-b)" "$before_b" "one head per pass"
+assert_eq "$(cat "$TEST_STRAY_QUEUE_READS" 2>/dev/null || true)" "" \
+    "the repository queue is not read"
+assert_eq "$(sed -n '2s/ .*//p' "$memo_dir/engine-15")" "$(remote_head feature-bound-a)" \
+    "a pushed refresh records its head in the memo"
+
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+seed_memo engine-91 "$sha_two"
+export TEST_UNFINISHED_SHAS="$sha_one $sha_two"
+before_a=$(remote_head feature-bound-a)
+at_bound=$($REBASE --auto 2>&1)
+assert_eq "$(remote_head feature-bound-a)" "$before_a" "two outstanding refreshes admit nothing"
+assert_contains "$at_bound" "engine#90@aaaaaaaaa engine#91@bbbbbbbbb" \
+    "the skip logs the outstanding heads"
+[[ ! -e "$memo_dir/engine-15" ]] \
+    && ok "a pass at the bound consumes no candidate memo" \
+    || bad "the withheld candidate was memoed"
+
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+seed_memo engine-91 "$sha_two"
+export TEST_UNFINISHED_SHAS="$sha_one"
+below_bound=$($REBASE --auto 2>&1)
+assert_contains "$below_bound" "engine#15: stale-check refresh admitted" \
+    "one outstanding refresh is below the default bound"
+assert_eq "$(cat "$memo_dir/engine-91")" old-master "a finished head leaves the memo"
+
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+export TEST_UNFINISHED_SHAS="$sha_one" FLEET_REBASE_STALE_REFRESH_MAX=1
+before_a=$(remote_head feature-bound-a)
+$REBASE --auto >/dev/null 2>&1
+assert_eq "$(remote_head feature-bound-a)" "$before_a" "a bound of 1 admits nothing beside one outstanding"
+
+fresh_pass_state
+seed_memo engine-90
+seed_memo engine-91
+legacy=$($REBASE --auto 2>&1)
+assert_contains "$legacy" "engine#15: stale-check refresh admitted" \
+    "one-line memos count as nothing outstanding"
+
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+seed_memo game-91 "$sha_two"
+export TEST_UNREADABLE_SHAS="$sha_one" TEST_UNFINISHED_SHAS="$sha_two"
+before_a=$(remote_head feature-bound-a)
+mixed=$($REBASE --auto 2>&1)
+assert_eq "$(remote_head feature-bound-a)" "$before_a" \
+    "an unreadable run list and a game refresh both count"
+assert_contains "$mixed" "engine#90@aaaaaaaaa game#91@bbbbbbbbb" \
+    "the bound spans both repositories"
+
+# The rate: a second candidate waits for the first head's runs.
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+export TEST_UNFINISHED_SHAS="$sha_one"
+rate_first=$($REBASE --auto 2>&1)
+assert_contains "$rate_first" "engine#15: stale-check refresh admitted" "the first candidate is admitted"
+export TEST_UNFINISHED_SHAS="$sha_one $(remote_head feature-bound-a)"
+before_b=$(remote_head feature-bound-b)
+$REBASE --auto >/dev/null 2>&1
+assert_eq "$(remote_head feature-bound-b)" "$before_b" \
+    "no second head while the first head's runs are unfinished"
+export TEST_UNFINISHED_SHAS="$sha_one"
+rate_third=$($REBASE --auto 2>&1)
+assert_contains "$rate_third" "engine#16: stale-check refresh admitted" \
+    "the second head is admitted once the first head's runs finish"
+
+# The push that lists no run yet, then the same head past the delivery window.
+fresh_pass_state
+export FLEET_REBASE_NOW=5000 FLEET_REBASE_STALE_REFRESH_MAX=1
+$REBASE --auto >/dev/null 2>&1
+export TEST_NO_RUN_SHAS
+TEST_NO_RUN_SHAS=$(remote_head feature-bound-a)
+before_b=$(remote_head feature-bound-b)
+export FLEET_REBASE_NOW=5299
+$REBASE --auto >/dev/null 2>&1
+assert_eq "$(remote_head feature-bound-b)" "$before_b" \
+    "a head with no run yet counts inside the delivery window"
+export FLEET_REBASE_NOW=5300
+window_closed=$($REBASE --auto 2>&1)
+assert_contains "$window_closed" "engine#16: stale-check refresh admitted" \
+    "a head with no run past the window no longer counts"
+
+# Escalate, then quiet, then clear.
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+export TEST_UNFINISHED_SHAS="$sha_one" FLEET_REBASE_STALE_REFRESH_MAX=1
+loud=$($REBASE --auto 2>&1)
+assert_contains "$loud" "stale-check refresh skipped" "the first skip at the bound is logged"
+assert_contains "$(cat "$bound_alert" 2>/dev/null || true)" "heads=engine#90@aaaaaaaaa count=1" \
+    "the skip writes the alert at the threshold"
+quiet=$($REBASE --auto 2>&1)
+assert_absent "$quiet" "stale-check refresh" "a repeated skip is silent"
+assert_contains "$(cat "$bound_alert" 2>/dev/null || true)" "count=2" "the alert is rewritten"
+unset TEST_UNFINISHED_SHAS
+$REBASE --auto >/dev/null 2>&1
+[[ ! -e "$bound_alert" ]] && ok "an admitting pass clears the alert" || bad "alert survived an admit"
+
+fresh_pass_state
+seed_memo engine-90 "$sha_one"
+export TEST_UNFINISHED_SHAS="$sha_one" FLEET_REBASE_STALE_REFRESH_MAX=1
+$REBASE --auto >/dev/null 2>&1
+[[ -e "$bound_alert" ]] && ok "the next streak escalates again" || bad "no alert for a new streak"
+TEST_CASE=leave_green $REBASE --auto >/dev/null 2>&1
+[[ ! -e "$bound_alert" ]] \
+    && ok "a pass with no candidate clears the alert" \
+    || bad "alert survived a pass with no candidate"
+
+header=$($REBASE --help)
+assert_absent "$header" "queued Actions work is used" "the header drops the queue gate"
+assert_contains "$header" "FLEET_REBASE_STALE_REFRESH_MAX" "the header names the bound's variable"
 
 summarize "fleet-rebase stale-check refresh tests"

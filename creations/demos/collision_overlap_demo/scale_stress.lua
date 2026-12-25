@@ -38,7 +38,6 @@ else
         IRSystem.systemId(SystemName.VELOCITY_3D),
         IRSystem.systemId(SystemName.PROPAGATE_TRANSFORM),
         IRSystem.systemId(SystemName.BUILD_COLLIDER_INDEX),
-        IRSystem.systemId(SystemName.COLLISION_EVENT_CLEAR),
         IRSystem.systemId(SystemName.COLLISION_NOTE_PLATFORM),
         IRSystem.systemId(SystemName.DISPATCH_LUA_OVERLAP),
     })

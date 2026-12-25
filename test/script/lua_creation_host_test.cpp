@@ -17,6 +17,7 @@
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/pipeline_suite_create.hpp>
 #include <irreden/render/rendering_rm.hpp>
+#include <irreden/render/shader.hpp>
 #include <irreden/script/lua_creation_host.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
@@ -372,6 +373,33 @@ TEST_F(LuaCreationHostGpuTest, UnlitWorldCreatesTheVoxelStageAndLeavesTheCanvasU
     EXPECT_FALSE(IREntity::getComponentOptional<C_CanvasLightVolume>(canvas).has_value());
 }
 
+TEST_F(LuaCreationHostGpuTest, SystemCreatesCanvasTextStages) {
+    if (IsSkipped()) {
+        return;
+    }
+    sol::protected_function_result result = m_host->lua_.lua().safe_script(
+        R"lua(
+            local S = IRSystem.SystemName
+            assert(IRPipeline.system(S.TEXT_TO_TRIXEL) == IRSystem.findSystem(S.TEXT_TO_TRIXEL))
+            assert(IRPipeline.system(S.CANVAS_DRAW) == IRSystem.findSystem(S.CANVAS_DRAW))
+        )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_NE(
+        IRRender::getNamedResourceOrNull<IRRender::ShaderProgram>("TextToTrixelProgram"),
+        nullptr
+    );
+    EXPECT_NE(
+        IRRender::getNamedResourceOrNull<IRRender::Buffer>("GlyphDrawCommandBuffer"),
+        nullptr
+    );
+    EXPECT_NE(
+        IRRender::getNamedResourceOrNull<IRRender::ShaderProgram>("CanvasImageToTrixelProgram"),
+        nullptr
+    );
+}
+
 // ---- IRCapture.setShots ----------------------------------------------------
 
 TEST_F(LuaCreationHostTest, ShotTableDefaultsToOneShot) {
@@ -472,6 +500,14 @@ TEST_F(LuaCreationHostBindingsTest, CodegenRunsComponentsThenModeThenSystems) {
 TEST_F(LuaCreationHostBindingsTest, WithoutCodegenTheDefaultModeIsEval) {
     IRScript::registerLuaCreationBindings(m_lua, m_shots);
     EXPECT_EQ(m_lua.ecsDefaultMode(), IRScript::EcsMode::EVAL);
+}
+
+TEST_F(LuaCreationHostBindingsTest, BindsCanvasText) {
+    IRScript::registerLuaCreationBindings(m_lua, m_shots);
+    run(R"lua(
+        assert(type(IRCanvas) == "table")
+        assert(type(IRCanvas.text) == "function")
+    )lua");
 }
 
 TEST_F(LuaCreationHostBindingsTest, StandardComponentsAttachFromLua) {

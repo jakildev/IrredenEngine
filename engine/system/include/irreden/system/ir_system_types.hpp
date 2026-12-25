@@ -93,7 +93,6 @@ enum SystemEvent {
     X(PERIODIC_IDLE)                                                                               \
     X(PERIODIC_IDLE_POSITION_OFFSET)                                                               \
     X(PERIODIC_IDLE_MIDI_TRIGGER)                                                                  \
-    X(COLLISION_EVENT_CLEAR)                                                                       \
     X(COLLISION_NOTE_PLATFORM)                                                                     \
     X(DISPATCH_LUA_OVERLAP)                                                                        \
     X(COLLISION_RESPONSE)                                                                          \

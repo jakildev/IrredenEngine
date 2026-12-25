@@ -38,8 +38,9 @@
 #   - PR carries fleet:approved and none of the skip labels below.
 #   - Stacked PRs (base != master): native-stack children stay on their current
 #     base. The narrow exception is an unlinked child whose parent merged in
-#     the claim→open window; tier-0 replays its own commits onto master, retargets,
-#     then pushes. A stacked PR whose base branch is gone goes to the LLM.
+#     the claim→open window or through the auto-merge lane; tier-0 replays its
+#     own commits onto master, retargets, then pushes. A stacked PR whose base
+#     branch is gone goes to the LLM.
 #   - Conflicting PRs on master: attempt the rebase anyway — it's free;
 #     an actual conflict aborts cleanly and goes to the LLM pass. The one
 #     conflict tier-0 resolves itself is a modify/delete on a retired path
@@ -50,7 +51,15 @@
 #     rebase drops merge-only content.
 #   - An approved, mergeable, master-based PR whose failed checks are all
 #     stale is refreshed after live eligibility checks. At most one branch is
-#     refreshed per pass, and no repository with queued Actions work is used.
+#     refreshed per pass, and none while FLEET_REBASE_STALE_REFRESH_MAX
+#     (default 2) heads refreshed earlier still have an unfinished run.
+#   - A PR whose merge GitHub refused because the fleet's App lacks the
+#     `workflows` permission (the hold record fleet-automerge writes) is
+#     rebased when master changed one of its workflow files since it branched:
+#     the app may merge only workflow files some branch already holds, and the
+#     rebased head holds the merge result. At most one a repository a pass,
+#     outside the refresh bound above. Where no rebase can cure it, or three
+#     failed, the answer file tells fleet-automerge the owner merges it.
 #   - A mergeable, master-based PR whose push predates its base change and has
 #     required workflows with no run is closed and immediately reopened. The
 #     repair preserves the head and review state and is crash-recoverable.
@@ -93,6 +102,11 @@ SCRATCH_ROOT="${FLEET_REBASE_SCRATCH:-$HOME/.fleet/rebase-scratch}"
 STRANDED_REPAIR_DIR="$STATE_DIR/stranded-pr-repair"
 STRANDED_MIN_AGE_SECONDS=300
 STRANDED_RETRY_SECONDS=60
+
+STALE_REFRESH_DIR="$STATE_DIR/stale-check-refresh"
+STALE_REFRESH_MAX="${FLEET_REBASE_STALE_REFRESH_MAX:-2}"
+[[ "$STALE_REFRESH_MAX" =~ ^[0-9]+$ ]] || STALE_REFRESH_MAX=2
+STALE_REFRESH_MAX=$((10#$STALE_REFRESH_MAX))
 
 # Network-call timeout guard. Sourcing fleet-net.sh installs git()/gh()
 # shadow wrappers that bound every network op with a timeout, so a black-holed
@@ -252,6 +266,8 @@ HUNG_LOCK_ALERT="$ALERTS_DIR/fleet-rebase-hung-lock"
 # lock, not inside it — the EXIT trap rm -rf's LOCK_DIR, which would erase the
 # streak every release.
 HUNG_LOCK_COUNTER="$STATE_DIR/.fleet-rebase-hung-lock-skip"
+STALE_BOUND_ALERT="$ALERTS_DIR/fleet-rebase-stale-refresh-bound"
+STALE_BOUND_COUNTER="$STATE_DIR/.fleet-rebase-stale-refresh-bound-skip"
 
 # The lock records our pid and acquisition time (fleet_pid_lock_acquire). The
 # `started` stamp powers the hung-lock escalation below; the EXIT trap removes
@@ -297,12 +313,10 @@ hung_lock_escalate_n() {
 # same line on every trigger until then. Keyed streak on the holder pid: a
 # *different* wedged holder is news again and re-escalates. N is 1 because the
 # ceiling above is the rate limit — reaching this point already means half an
-# hour of wedge, with no transient phase left to wait out. Past N the loud line
-# stops but the alert keeps being rewritten, so a triaged-away inbox re-arms
-# and `count=` stays honest. `hung_lock_all_clear` (the healthy pass, i.e. we
-# got the lock) clears both.
+# hour of wedge, with no transient phase left to wait out. `hung_lock_all_clear`
+# (the healthy pass, i.e. we got the lock) clears the streak and the alert.
 escalate_if_hung_lock() {
-    local started now age holder key n count first prev_key
+    local started now age holder n
     started=$(cat "$LOCK_DIR/started" 2>/dev/null || true)
     # Missing/garbage stamp → skip the age check rather than guess an age.
     [[ "$started" =~ ^[0-9]+$ ]] || return 0
@@ -314,14 +328,25 @@ escalate_if_hung_lock() {
     # key but leaves the log and alert lines below printing an empty holder.
     holder=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
     holder="${holder:-unknown}"
-    key="hung-lock|$holder"
     n="$(hung_lock_escalate_n)"
+    note_repeated_skip "$HUNG_LOCK_COUNTER" "$HUNG_LOCK_ALERT" "hung-lock|$holder" "$n" \
+        "HUNG-LOCK: $LOCK_DIR held ${age}s by pid $holder (> ${FLEET_REBASE_LOCK_HUNG_SECS}s ceiling) — a wedged holder is starving tier-0 conflict rebasing; investigate (see #2362). Not auto-breaking an alive holder." \
+        "HUNG-LOCK: escalated after $n consecutive contended run(s) on holder pid $holder; wrote $HUNG_LOCK_ALERT and suppressing further identical lines until the lock clears (see #2795)." \
+        "fleet-rebase hung lock: host=$(hostname 2>/dev/null || echo '?') holder_pid=$holder age_secs=$age"
+}
 
+# Count consecutive skips under one key: log <line> for the first <n>, log
+# <escalated-line> at the nth, then stay quiet. Past n the alert keeps being
+# rewritten, so a triaged-away inbox re-arms and `count=` stays honest.
+note_repeated_skip() {
+    local counter="$1" alert="$2" key="$3" n="$4" line="$5" escalated="$6" summary="$7"
+    local now count first prev_key
+    now=$(date +%s)
     count=0
     first="$now"
     prev_key=""
-    if [[ -f "$HUNG_LOCK_COUNTER" ]]; then
-        read -r count first prev_key < "$HUNG_LOCK_COUNTER" 2>/dev/null || true
+    if [[ -f "$counter" ]]; then
+        read -r count first prev_key < "$counter" 2>/dev/null || true
     fi
     [[ "${count:-}" =~ ^[0-9]+$ ]] || count=0
     [[ "${first:-}" =~ ^[0-9]+$ ]] || first="$now"
@@ -330,36 +355,37 @@ escalate_if_hung_lock() {
         first="$now"
     fi
     count=$(( count + 1 ))
-    # Best-effort throughout: a read-only $HOME must never break the defer path.
-    mkdir -p "$(dirname "$HUNG_LOCK_COUNTER")" 2>/dev/null || true
-    printf '%s %s %s\n' "$count" "$first" "$key" > "$HUNG_LOCK_COUNTER" 2>/dev/null || true
+    # Best-effort throughout: a read-only $HOME must never break the skip path.
+    mkdir -p "$(dirname "$counter")" 2>/dev/null || true
+    printf '%s %s %s\n' "$count" "$first" "$key" > "$counter" 2>/dev/null || true
 
     if (( count <= n )); then
-        log "HUNG-LOCK: $LOCK_DIR held ${age}s by pid $holder (> ${FLEET_REBASE_LOCK_HUNG_SECS}s ceiling) — a wedged holder is starving tier-0 conflict rebasing; investigate (see #2362). Not auto-breaking an alive holder."
+        log "$line"
     fi
     if (( count == n )); then
-        log "HUNG-LOCK: escalated after $count consecutive contended run(s) on holder pid $holder; wrote $HUNG_LOCK_ALERT and suppressing further identical lines until the lock clears (see #2795)."
+        log "$escalated"
     fi
     # count= and escalating_since_epoch= are what make a refreshed alert
-    # distinguishable from one frozen at the escalation instant; age_secs= and
-    # at= already carry the human-readable clock, so `first` ships as a raw
-    # epoch rather than pulling in a third copy of clone-freshness's BSD/GNU
-    # date shim.
-    mkdir -p "$ALERTS_DIR" 2>/dev/null || true
-    printf 'fleet-rebase hung lock: host=%s holder_pid=%s age_secs=%s count=%s escalating_since_epoch=%s at=%s\n' \
-        "$(hostname 2>/dev/null || echo '?')" "$holder" "$age" "$count" "$first" \
-        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-        > "$HUNG_LOCK_ALERT" 2>/dev/null || true
+    # distinguishable from one frozen at the escalation instant; at= already
+    # carries the human-readable clock, so `first` ships as a raw epoch rather
+    # than pulling in a third copy of clone-freshness's BSD/GNU date shim.
+    mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+    printf '%s count=%s escalating_since_epoch=%s at=%s\n' \
+        "$summary" "$count" "$first" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+        > "$alert" 2>/dev/null || true
     return 0
 }
 
-# The condition cleared — we hold the lock, so no holder is wedged. Drop the
-# streak counter and any standing alert so the next wedge escalates from
-# scratch. Without this the alert outlives the outage it reported and the
-# counter never re-arms the loud line.
-hung_lock_all_clear() {
-    rm -f "$HUNG_LOCK_COUNTER" "$HUNG_LOCK_ALERT" 2>/dev/null || true
+# The condition cleared: drop the streak counter and any standing alert so the
+# next one escalates from scratch. Without this the alert outlives what it
+# reported and the counter never re-arms the loud line.
+clear_repeated_skip() {
+    rm -f "$1" "$2" 2>/dev/null || true
     return 0
+}
+
+hung_lock_all_clear() {
+    clear_repeated_skip "$HUNG_LOCK_COUNTER" "$HUNG_LOCK_ALERT"
 }
 
 if ! acquire_lock; then
@@ -733,6 +759,36 @@ park_orphaned_base() {
     return 2
 }
 
+derive_net_child_patch() {
+    local wt="$1" parent="$2" head="$3"
+    local marked line marker commit first_child="" child_started=0
+
+    marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
+        --cherry-mark "$parent...$head" 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        marker=${line:0:1}
+        commit=${line:1}
+        case "$marker" in
+            '=')
+                (( child_started == 0 )) || return 1
+                ;;
+            '+')
+                if (( child_started == 0 )); then
+                    first_child="$commit"
+                    child_started=1
+                fi
+                ;;
+            *) return 1 ;;
+        esac
+    done <<< "$marked"
+    [[ -n "$first_child" ]] || return 2
+
+    NET_CHILD_BOUNDARY=$(git -C "$wt" rev-parse "${first_child}^" 2>/dev/null) || return 1
+    NET_CHILD_FILES=$(git -C "$wt" diff --name-only \
+        "$NET_CHILD_BOUNDARY..$head" | sort) || return 1
+}
+
 attempt_orphaned_base() {
     local repo_key="$1" repo_slug="$2" wt="$3" pr="$4" head="$5" base="$6"
     local head_sha="$7" parent_number="$8" parent_head_sha="$9" parent_merge_sha="${10}"
@@ -757,16 +813,25 @@ attempt_orphaned_base() {
         return $?
     fi
 
-    local boundary="$parent_head_sha" fork_point=""
-    if ! git -C "$wt" merge-base --is-ancestor "$parent_head_sha" "$head_sha" 2>/dev/null; then
-        fork_point=$(git -C "$wt" merge-base "$head_sha" "$parent_head_sha" 2>/dev/null || true)
-        if [[ -z "$fork_point" ]] || git -C "$wt" merge-base --is-ancestor \
-                "$fork_point" origin/master 2>/dev/null; then
-            park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
-                "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
-            return $?
-        fi
-        boundary="$fork_point"
+    local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
+    derive_net_child_patch "$wt" "$parent_head_sha" "$head_sha" || derive_rc=$?
+    if (( derive_rc == 2 )); then
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+            "Orphaned from merged PR #${parent_number}, but every child commit is already present in the rewritten parent. Nothing remains to replay or push; close or re-scope the PR."
+        return $?
+    fi
+    if (( derive_rc != 0 )); then
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+            "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe child boundary. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
+        return $?
+    fi
+    if ! git -C "$wt" merge-base --is-ancestor \
+            "$parent_head_sha" "$head_sha" 2>/dev/null \
+            && git -C "$wt" merge-base --is-ancestor \
+            "$NET_CHILD_BOUNDARY" origin/master 2>/dev/null; then
+        park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
+            "Orphaned from merged PR #${parent_number}, but its rewritten history has no safe boundary off master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
+        return $?
     fi
 
     if (( DRY_RUN )); then
@@ -775,9 +840,9 @@ attempt_orphaned_base() {
     fi
 
     local pre_files post_files
-    pre_files=$(git -C "$wt" diff --name-only "$boundary..$head_sha" | sort)
+    pre_files="$NET_CHILD_FILES"
     git -C "$wt" checkout --detach "$head_sha" >/dev/null 2>&1 || return 3
-    if ! git -C "$wt" rebase --onto origin/master "$boundary" >/dev/null 2>&1; then
+    if ! git -C "$wt" rebase --onto origin/master "$NET_CHILD_BOUNDARY" >/dev/null 2>&1; then
         git -C "$wt" rebase --abort >/dev/null 2>&1 || true
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}; the child conflicts while replaying onto master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
@@ -993,6 +1058,7 @@ attempt_pr() {
     local repo_key="$1" pr="$2" head="$3" base="$4" claim_scope="${5:-shared}"
     local expected_head_sha="${6:-}"
     local repo_slug wt
+    PUSHED_HEAD=""
     repo_slug=$(repo_slug_for "$repo_key")
 
     # Hard safety: never operate on the default branch itself.
@@ -1101,7 +1167,21 @@ attempt_pr() {
     # compiled inputs but cannot protect documentation-only content. The
     # merge-range precondition excludes the second.
     local pre_files post_files dropped=""
-    pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
+    if [[ "$target" == "master" ]]; then
+        pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
+    else
+        local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
+        derive_net_child_patch "$wt" "origin/$target" "$head_sha" || derive_rc=$?
+        if (( derive_rc == 2 )); then
+            log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
+            return 2
+        fi
+        if (( derive_rc != 0 )); then
+            log "$repo_key#$pr: cannot establish a patch-equivalent parent prefix; leaving for LLM"
+            return 1
+        fi
+        pre_files="$NET_CHILD_FILES"
+    fi
 
     if ! git -C "$wt" rebase "origin/$target" >/dev/null 2>&1; then
         if ! dropped=$(take_retired_path_deletions "$wt" "$target"); then
@@ -1139,6 +1219,7 @@ attempt_pr() {
 
     if git -C "$wt" push origin "HEAD:refs/heads/$head" \
             --force-with-lease="refs/heads/$head:$head_sha" >/dev/null 2>&1; then
+        PUSHED_HEAD=$(git -C "$wt" rev-parse HEAD)
         log "$repo_key#$pr: rebased onto origin/$target and pushed (zero tokens)"
         return 0
     fi
@@ -1146,43 +1227,85 @@ attempt_pr() {
     return 1
 }
 
-record_stale_refresh_attempt() {
-    local repo_key="$1" pr="$2" master_sha="$3" memo_dir memo tmp
+# A memo is the master SHA of the last attempt. A push adds a second line,
+# `<pushed head> <epoch>`, which stays until that head's runs have finished.
+record_stale_refresh() {
+    local repo_key="$1" pr="$2" master_sha="$3" pushed_head="${4:-}" tmp
     (( DRY_RUN )) && return 0
-    memo_dir="$STATE_DIR/stale-check-refresh"
-    memo="$memo_dir/$repo_key-$pr"
-    mkdir -p "$memo_dir"
-    tmp=$(mktemp "$memo_dir/.attempt.XXXXXX")
+    mkdir -p "$STALE_REFRESH_DIR"
+    tmp=$(mktemp "$STALE_REFRESH_DIR/.attempt.XXXXXX")
     printf '%s\n' "$master_sha" > "$tmp"
-    mv "$tmp" "$memo"
+    if [[ -n "$pushed_head" ]]; then
+        printf '%s %s\n' "$pushed_head" "${FLEET_REBASE_NOW:-$(date +%s)}" >> "$tmp"
+    fi
+    mv "$tmp" "$STALE_REFRESH_DIR/$repo_key-$pr"
+}
+
+# Fill OUTSTANDING with a `<repo>#<N>@<sha>` for each pushed refresh still
+# running. An unreadable run list counts as running. So does a head with no run
+# at all inside the delivery window: the push that lists none can arm the next
+# pass before GitHub has created them.
+list_outstanding_refreshes() {
+    local memo name repo_key pr master_sha head pushed_at state now
+    OUTSTANDING=()
+    now="${FLEET_REBASE_NOW:-$(date +%s)}"
+    for memo in "$STALE_REFRESH_DIR"/engine-* "$STALE_REFRESH_DIR"/game-*; do
+        [[ -f "$memo" ]] || continue
+        master_sha="" head="" pushed_at=""
+        { IFS= read -r master_sha; read -r head pushed_at; } < "$memo" || true
+        [[ -n "$head" ]] || continue
+        name="${memo##*/}"
+        repo_key="${name%%-*}"
+        pr="${name#*-}"
+        state=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" run-state \
+            --repo "$(repo_slug_for "$repo_key")" --sha "$head" 2>/dev/null </dev/null \
+            | tr -d '\r') || state=unreadable
+        [[ "$pushed_at" =~ ^[0-9]+$ ]] || pushed_at=0
+        if [[ "$state" == "finished" ]] \
+                || { [[ "$state" == "none" ]] && (( now - pushed_at >= STRANDED_MIN_AGE_SECONDS )); }; then
+            record_stale_refresh "$repo_key" "$pr" "$master_sha"
+        else
+            OUTSTANDING+=("$repo_key#$pr@${head:0:9}")
+        fi
+    done
+}
+
+note_stale_bound_skip() {
+    local repo_key="$1" heads n line
+    heads="${OUTSTANDING[*]:-none}"
+    line="$repo_key: stale-check refresh skipped; ${#OUTSTANDING[@]} refreshed head(s) still running (bound $STALE_REFRESH_MAX): $heads"
+    if (( DRY_RUN )); then
+        log "$line"
+        return 0
+    fi
+    n="$(hung_lock_escalate_n)"
+    note_repeated_skip "$STALE_BOUND_COUNTER" "$STALE_BOUND_ALERT" "stale-bound|${heads// /,}" "$n" \
+        "$line" \
+        "stale-check refresh bound held for $n consecutive pass(es); wrote $STALE_BOUND_ALERT and suppressing further identical lines until a pass admits or finds no candidate" \
+        "fleet-rebase stale-check refresh at bound: host=$(hostname 2>/dev/null || echo '?') bound=$STALE_REFRESH_MAX heads=${heads// /,}"
+}
+
+stale_bound_all_clear() {
+    (( DRY_RUN )) && return 0
+    clear_repeated_skip "$STALE_BOUND_COUNTER" "$STALE_BOUND_ALERT"
 }
 
 refresh_one_stale_head() {
-    local repo_key repo_slug repo_path queued rows row pr head head_sha master_sha memo result
+    local repo_key repo_slug repo_path rows row pr head head_sha master_sha memo memo_master result
+    local unread=0
     for repo_key in engine game; do
         repo_slug=$(repo_slug_for "$repo_key")
         repo_path=$(repo_path_for "$repo_key")
         [[ -e "$repo_path/.git" ]] || continue
-        if ! queued=$(gh api "repos/$repo_slug/actions/runs?status=queued&per_page=1" \
-                --jq '.total_count' 2>/dev/null); then
-            log "$repo_key: stale-check refresh queue reading unreadable; skipping"
-            continue
-        fi
-        if ! [[ "$queued" =~ ^[0-9]+$ ]]; then
-            log "$repo_key: stale-check refresh queue reading malformed; skipping"
-            continue
-        fi
-        if (( queued > 0 )); then
-            log "$repo_key: stale-check refresh skipped; repository has $queued queued run(s)"
-            continue
-        fi
         if ! rows=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" classify \
                 --repo "$repo_slug" --eligible-only 2>/dev/null); then
             log "$repo_key: stale-check classifier unreadable; skipping"
+            unread=1
             continue
         fi
         if ! master_sha=$(gh api "repos/$repo_slug/commits/master" --jq '.sha' 2>/dev/null); then
             log "$repo_key: stale-check master head unreadable; skipping"
+            unread=1
             continue
         fi
         while IFS= read -r row; do
@@ -1190,14 +1313,27 @@ refresh_one_stale_head() {
             pr=$(jq -r '.number' <<< "$row")
             head=$(jq -r '.headRefName' <<< "$row")
             head_sha=$(jq -r '.headRefOid' <<< "$row")
-            memo="$STATE_DIR/stale-check-refresh/$repo_key-$pr"
-            if [[ "$(cat "$memo" 2>/dev/null || true)" == "$master_sha" ]]; then
+            memo="$STALE_REFRESH_DIR/$repo_key-$pr"
+            memo_master=""
+            if [[ -f "$memo" ]]; then
+                IFS= read -r memo_master < "$memo" || true
+            fi
+            if [[ "$memo_master" == "$master_sha" ]]; then
                 log "$repo_key#$pr: stale-check refresh already attempted on master $master_sha"
                 continue
             fi
-            record_stale_refresh_attempt "$repo_key" "$pr" "$master_sha"
+            list_outstanding_refreshes
+            if (( ${#OUTSTANDING[@]} >= STALE_REFRESH_MAX )); then
+                note_stale_bound_skip "$repo_key"
+                return 0
+            fi
+            stale_bound_all_clear
+            record_stale_refresh "$repo_key" "$pr" "$master_sha"
             result=0
             attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || result=$?
+            if [[ -n "$PUSHED_HEAD" ]]; then
+                record_stale_refresh "$repo_key" "$pr" "$master_sha" "$PUSHED_HEAD"
+            fi
             if (( result == 0 )); then
                 log "$repo_key#$pr: stale-check refresh admitted on master $master_sha"
             else
@@ -1207,10 +1343,138 @@ refresh_one_stale_head() {
         done < <(jq -c '.[]' <<< "$rows")
         log "$repo_key: no stale-check refresh candidate admitted"
     done
+    if (( ! unread )); then
+        stale_bound_all_clear
+    fi
+}
+
+# The request is fleet-automerge's hold record; the answer is this script's own
+# file, naming the hold by head and start so it cannot outlive it.
+WORKFLOW_UPDATE_ATTEMPTS=3
+WORKFLOW_UPDATE_RETRY_SECONDS=300
+WORKFLOW_ANSWER_SECONDS=60
+
+write_workflow_answer() {  # $1 file, $2 head, $3 since, $4 attempts, $5 answer, $6 reason
+    local tmp
+    (( DRY_RUN )) && return 0
+    mkdir -p "$(dirname "$1")"
+    tmp=$(mktemp "$(dirname "$1")/.answer.XXXXXX")
+    jq -cn --arg head "$2" --arg since "$3" --argjson attempts "$4" \
+        --arg answer "$5" --arg reason "$6" \
+        '{head:$head,since:$since,attempts:$attempts,answer:$answer,reason:$reason}' > "$tmp"
+    mv "$tmp" "$1"
+}
+
+# Why no rebase of head $2 can cure the refusal, on stdout; nothing when one
+# can. Returns 1 when git cannot answer.
+workflow_update_excluded() {
+    local wt="$1" head_sha="$2" fork merges ours theirs
+    fork=$(git -C "$wt" merge-base origin/master "$head_sha" 2>/dev/null) || return 1
+    merges=$(git -C "$wt" rev-list --merges --max-count=1 "origin/master..$head_sha" \
+        2>/dev/null) || return 1
+    if [[ -n "$merges" ]]; then
+        echo "the branch has a merge commit"
+        return 0
+    fi
+    ours=$(git -C "$wt" diff --name-only --no-renames "$fork" "$head_sha" -- .github/workflows \
+        2>/dev/null) || return 1
+    theirs=$(git -C "$wt" diff --name-only --no-renames "$fork" origin/master -- .github/workflows \
+        2>/dev/null) || return 1
+    if [[ -z "$(comm -12 <(sort <<< "$ours") <(sort <<< "$theirs") | sed '/^$/d')" ]]; then
+        echo "master has not changed its workflow files since it branched"
+    fi
+}
+
+update_workflow_holds() {
+    local repo_key slug repo_path prefix record rows row pr head_sha since head reason
+    local answer attempts attempted result wt excluded
+    for repo_key in engine game; do
+        slug=$(repo_slug_for "$repo_key")
+        repo_path=$(repo_path_for "$repo_key")
+        prefix="${slug//\//_}"
+        for answer in "$STATE_DIR/workflow-update/$prefix."*.json; do
+            [[ -e "$answer" && ! -e "$STATE_DIR/automerge-latch/${answer##*/}" ]] || continue
+            (( DRY_RUN )) || rm -f "$answer"
+        done
+        rows=""
+        attempted=0
+        for record in "$STATE_DIR/automerge-latch/$prefix."*.json; do
+            [[ -e "$record" && -e "$repo_path/.git" ]] || continue
+            IFS=$'\t' read -r pr head_sha since < <(jq -r \
+                'select(.workflow_hold == true) | [.pr, .head, .since] | @tsv' \
+                "$record" 2>/dev/null | tr -d '\r') || continue
+            answer="$STATE_DIR/workflow-update/${record##*/}"
+            attempts=0
+            row=$(jq -r --arg head "$head_sha" --arg since "$since" \
+                'select(.head == $head and .since == $since) | "\(.attempts) \(.answer)"' \
+                "$answer" 2>/dev/null | tr -d '\r') || row=""
+            [[ -n "$row" ]] && attempts="${row%% *}"
+            [[ "${row#* }" == "owner" ]] && continue
+            if [[ -z "$rows" ]] && ! rows=$(python3 "$FLEET_LIB_DIR/fleet_gate_reader.py" shape \
+                    --repo "$slug" 2>/dev/null); then
+                log "$repo_key: open PRs unreadable; workflow updates wait"
+                defer_tier0 "$WORKFLOW_UPDATE_RETRY_SECONDS"
+                break
+            fi
+            IFS=$'\t' read -r head reason < <(jq -r --argjson pr "$pr" --arg head "$head_sha" \
+                '.[] | select(.number == $pr and .headRefOid == $head)
+                 | [.headRefName, .reason] | @tsv' <<< "$rows" | tr -d '\r') || true
+            if [[ -z "$head" ]]; then
+                log "$repo_key#$pr: head moved or closed since the workflow refusal; nothing to update"
+                continue
+            fi
+            if [[ -n "$reason" && "$reason" != "open child" ]]; then
+                log "$repo_key#$pr: workflow update deferred ($reason)"
+                continue
+            fi
+            excluded=""
+            result=0
+            if [[ "$reason" == "open child" ]]; then
+                excluded="another pull request is stacked on its branch"
+            elif (( attempted )); then
+                log "$repo_key#$pr: workflow update waits; one a pass"
+                continue
+            elif ! wt=$(ensure_scratch "$repo_key") \
+                    || ! git -C "$wt" fetch origin "+refs/heads/master:refs/remotes/origin/master" \
+                        "+refs/heads/$head:refs/remotes/origin/$head" 2>/dev/null \
+                    || ! excluded=$(workflow_update_excluded "$wt" "$head_sha"); then
+                attempted=1
+                result=1
+            elif [[ -z "$excluded" ]]; then
+                attempted=1
+                attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || result=$?
+                (( DRY_RUN )) && continue
+                if (( result == 3 )); then
+                    continue
+                fi
+                if (( result == 0 )) && [[ "$(git -C "$wt" rev-parse \
+                        "refs/remotes/origin/$head" 2>/dev/null)" != "$head_sha" ]]; then
+                    log "$repo_key#$pr: workflow update pushed; the approval and checks settle before the next merge"
+                    rm -f "$answer"
+                    continue
+                fi
+                result=1
+            fi
+            if (( result )); then
+                attempts=$((attempts + 1))
+                log "$repo_key#$pr: workflow update attempt $attempts of $WORKFLOW_UPDATE_ATTEMPTS failed"
+                if (( attempts < WORKFLOW_UPDATE_ATTEMPTS )); then
+                    write_workflow_answer "$answer" "$head_sha" "$since" "$attempts" "" ""
+                    defer_tier0 "$WORKFLOW_UPDATE_RETRY_SECONDS"
+                    continue
+                fi
+                excluded="$attempts branch updates failed"
+            fi
+            log "$repo_key#$pr: no branch update cures the workflow refusal ($excluded); the owner merges it"
+            write_workflow_answer "$answer" "$head_sha" "$since" "$attempts" owner "$excluded"
+            defer_tier0 "$WORKFLOW_ANSWER_SECONDS"
+        done
+    done
 }
 
 settle_stranded_repairs
 repair_stranded_heads
+update_workflow_holds
 
 if [[ ! -f "$SLICE" ]]; then
     log "no merger slice at $SLICE; nothing to do"

@@ -5,7 +5,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:38:47.105] [ClientLog] [info] FOG-SURFACE-PROBE column=centre texels=160 top=8/8 aboveCut=0 capFaces=32 core=48 hollow=0",
       "[2026-10-13 16:38:47.106] [ClientLog] [info] FOG-SURFACE-PROBE column=rim texels=160 top=8/8 aboveCut=0 capFaces=32 core=48 hollow=0",
       "[2026-10-13 16:38:47.106] [ClientLog] [info] FOG-SURFACE-PROBE roi=band phase=0 changed=0 outsideBand=0",
@@ -22,7 +22,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --occlusion=column-top --fog-debug-color --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --occlusion=column-top --fog-debug-color --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:39:57.446] [ClientLog] [info] FOG-SURFACE-PROBE scene=occlusion_column_top controlCap=72 controlCore=48 controlHollow=0",
       "[2026-10-13 16:39:57.446] [ClientLog] [info] FOG-SURFACE-PROBE scene=occlusion_column_top canvas=642x722 bandTexels=108 bandOwnHidden=108 bandOracleHidden=0 bandPainted=0 bandLit=108 controlTexels=0 controlOracleHidden=0 controlPainted=0",
       "[2026-10-13 16:39:57.447] [ClientLog] [info] FOG-LOS-PROBE near=1 far=0",
@@ -36,7 +36,7 @@
     "exit": 1,
     "clean": false,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-grid-placeholder-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --ceiling-shadow-grid --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-grid-placeholder-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --ceiling-shadow-grid --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:42:40.856] [ClientLog] [info] FOG-SHADOW-PROBE cap witnesses centre=0/10 rim=0/8 control=0/8",
       "[2026-10-13 16:42:40.856] [ClientLog] [info] FOG-SHADOW-PROBE casters=voxel centre=110:19.690 rim=110:19.690 control=108:19.690 body=twin 118:20.996 sunTexel=0.463",
       "[2026-10-13 16:42:40.856] [ClientLog] [info] FOG-SHADOW-PROBE retained-oracle centre=19.690/31.765 rim=19.690/19.690",
@@ -52,7 +52,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --ceiling-hard --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --ceiling-hard --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:38:50.908] [ClientLog] [info] FOG-SURFACE-PROBE column=centre texels=112 top=5/5 aboveCut=0 capFaces=32 core=48 hollow=0",
       "[2026-10-13 16:38:50.908] [ClientLog] [info] FOG-SURFACE-PROBE column=rim texels=112 top=5/5 aboveCut=0 capFaces=32 core=48 hollow=0",
       "[2026-10-13 16:38:50.908] [ClientLog] [info] FOG-SURFACE-PROBE roi=band phase=0 changed=0 outsideBand=0",
@@ -69,7 +69,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --lua-fog-selftest --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --lua-fog-selftest --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:41:13.681] [ScriptLog] [info] LUA-FOG-CAP requested=9 fieldTier=1 PASS",
       "[2026-10-13 16:41:13.699] [ScriptLog] [info] LUA-FOG-SETUP sources=2 centers=-10,0;10,0 ceiling=2.5,1.5 treatment=0.25 PASS",
       "[2026-10-13 16:41:13.824] [ClientLog] [info] LUA-FOG-PROBE sources=2 centers=-10,0;10,0 observerZ=3 zCostUp=0.5 zCostDown=0.5 freeBand=1 ceiling=2.5,1.5 treatment=true,0.25,0.85 PASS",
@@ -83,7 +83,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-phase-less-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --ceiling-phase=0 --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-phase-less-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --ceiling-phase=0 --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:42:31.579] [ClientLog] [info] FOG-SURFACE-PROBE column=centre texels=157 top=8/8 aboveCut=0 capFaces=37 core=16 hollow=0",
       "[2026-10-13 16:42:31.579] [ClientLog] [info] FOG-SURFACE-PROBE column=rim texels=150 top=8/8 aboveCut=0 capFaces=50 core=16 hollow=0",
       "[2026-10-13 16:42:31.580] [ClientLog] [info] FOG-SURFACE-PROBE roi=band phase=0 changed=0 outsideBand=0",
@@ -100,7 +100,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --ceiling-phase=0.37 --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --ceiling-phase=0.37 --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:38:55.040] [ClientLog] [info] FOG-SURFACE-PROBE column=centre texels=142 top=8/8 aboveCut=0 capFaces=36 core=16 hollow=0",
       "[2026-10-13 16:38:55.041] [ClientLog] [info] FOG-SURFACE-PROBE column=rim texels=136 top=8/8 aboveCut=0 capFaces=42 core=16 hollow=0",
       "[2026-10-13 16:38:55.041] [ClientLog] [info] FOG-SURFACE-PROBE roi=band phase=0.37 changed=76 outsideBand=0",
@@ -117,7 +117,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --ceiling-phase=0 --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --ceiling-phase=0 --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:38:52.689] [ClientLog] [info] FOG-SURFACE-PROBE column=centre texels=157 top=8/8 aboveCut=0 capFaces=37 core=16 hollow=0",
       "[2026-10-13 16:38:52.689] [ClientLog] [info] FOG-SURFACE-PROBE column=rim texels=150 top=8/8 aboveCut=0 capFaces=50 core=16 hollow=0",
       "[2026-10-13 16:38:52.690] [ClientLog] [info] FOG-SURFACE-PROBE roi=band phase=0 changed=0 outsideBand=0",
@@ -134,7 +134,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:39:59.707] [ClientLog] [info] FOG-SHADOW-PROBE cap witnesses centre=0/10 rim=0/8 control=0/8",
       "[2026-10-13 16:39:59.707] [ClientLog] [info] FOG-SHADOW-PROBE casters=voxel centre=110:19.690 rim=110:19.690 control=108:19.690 body=twin 118:20.996 sunTexel=0.463",
       "ir-run: IRFogDemo exited cleanly after 1s",
@@ -147,7 +147,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow-curved --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow-curved --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:40:07.728] [ClientLog] [info] FOG-SHADOW-PROBE cap witnesses centre=0/10 rim=0/8 control=0/8",
       "[2026-10-13 16:40:07.729] [ClientLog] [info] FOG-SHADOW-PROBE casters=cylinder centre=100:20.996 rim=110:19.690 control=108:19.690 body=twin 108:22.845 sunTexel=0.463",
       "[2026-10-13 16:40:07.729] [ClientLog] [info] FOG-SHADOW-PROBE curved gap=1.849 min=1.149 receiver=39.000/30.841",
@@ -161,7 +161,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --ceiling-shadow-grid --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --ceiling-shadow-grid --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:40:03.311] [ClientLog] [info] FOG-SHADOW-PROBE cap witnesses centre=0/10 rim=0/8 control=0/8",
       "[2026-10-13 16:40:03.311] [ClientLog] [info] FOG-SHADOW-PROBE casters=voxel centre=182:31.765 rim=110:19.690 control=108:19.690 body=twin 118:20.996 sunTexel=0.463",
       "[2026-10-13 16:40:03.311] [ClientLog] [info] FOG-SHADOW-PROBE retained-oracle centre=31.765/31.765 rim=19.690/19.690",
@@ -175,7 +175,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --reveal-treatment --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-shadow --reveal-treatment --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:40:01.461] [ClientLog] [info] FOG-SHADOW-PROBE cap witnesses centre=0/10 rim=0/8 control=0/8",
       "[2026-10-13 16:40:01.461] [ClientLog] [info] FOG-SHADOW-PROBE casters=voxel centre=110:19.690 rim=106:19.690 control=106:19.690 body=twin 118:20.996 sunTexel=0.463",
       "[2026-10-13 16:40:01.461] [ClientLog] [info] FOG-SHADOW-PROBE retained-oracle centre=19.690/19.690 rim=19.690/19.309",
@@ -189,7 +189,7 @@
     "exit": 0,
     "clean": true,
     "probes": [
-      "ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
+      "ir-run: <worktree>/engine/tools/bin/ir-acquire gpu -- /tmp/pool-1-4381/fog-fixed-build/creations/demos/fog_demo/IRFogDemo --ceiling-treatment --reveal-treatment --auto-screenshot 10 (timeout: 60s) (window mode: offscreen)",
       "[2026-10-13 16:38:49.013] [ClientLog] [info] FOG-SURFACE-PROBE column=centre texels=157 top=8/8 aboveCut=0 capFaces=37 core=16 hollow=0",
       "[2026-10-13 16:38:49.014] [ClientLog] [info] FOG-SURFACE-PROBE column=rim texels=150 top=8/8 aboveCut=0 capFaces=50 core=16 hollow=0",
       "[2026-10-13 16:38:49.014] [ClientLog] [info] FOG-SURFACE-PROBE roi=band phase=0 changed=0 outsideBand=0",

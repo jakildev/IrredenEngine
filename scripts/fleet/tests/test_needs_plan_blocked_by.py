@@ -186,6 +186,67 @@ class ResolveNeedsPlanModel(_ResolverCase):
         self.assertEqual([i.get("model") for i in out["needs_plan"]], ["fable"])
 
 
+class PlannableSince(_ResolverCase):
+    """The wait clock: stamped on the tick that first sees an issue plannable,
+    carried while it stays so, dropped while it is blocked or human-gated."""
+
+    FIRST, SECOND, THIRD = (f"2026-12-24T0{hour}:00:00Z" for hour in (6, 7, 8))
+    OPEN_PREDECESSOR = "**Blocked by:** #2280"
+
+    def _tick(self, at, issues, prev=None):
+        """One authoritative tick at `at`: carry from `prev`, then resolve."""
+        _mod._carry_plannable_since(issues, prev)
+        state = dict(_state(needs_plan=issues), generated_at=at)
+        resolve_needs_plan_blocked_by(state)
+        return state
+
+    @staticmethod
+    def _issue(number=2258, *, body="", labels=()):
+        return {"number": number, "labels": ["fleet:needs-plan", *labels], "body": body}
+
+    def _stamp(self, state):
+        return state["repos"]["engine"]["needs_plan"][0].get("plannable_since")
+
+    def test_stamp_is_the_first_plannable_tick_and_is_carried(self):
+        first = self._tick(self.FIRST, [self._issue()])
+        self.assertEqual(self._stamp(first), self.FIRST)
+        second = self._tick(self.SECOND, [self._issue()],
+                            first["repos"]["engine"]["needs_plan"])
+        self.assertEqual(self._stamp(second), self.FIRST)
+        self.assertEqual(slice_worker(second)["needs_plan"][0]["plannable_since"], self.FIRST)
+
+    def test_blocked_or_gated_issue_has_no_stamp_and_no_slice_row(self):
+        old = [dict(self._issue(), plannable_since=self.FIRST)]
+        for issue in (self._issue(body=self.OPEN_PREDECESSOR),
+                      *(self._issue(labels=[gate]) for gate in sorted(_mod._HUMAN_GATE_LABELS))):
+            with self.subTest(issue=issue):
+                state = self._tick(self.SECOND, [issue], old)
+                self.assertIsNone(self._stamp(state))
+                self.assertEqual(slice_worker(state)["needs_plan"], [])
+
+    def test_the_wait_starts_again_on_re_entry(self):
+        gated = self._tick(self.SECOND, [self._issue(labels=["fleet:needs-human"])],
+                           [dict(self._issue(), plannable_since=self.FIRST)])
+        back = self._tick(self.THIRD, [self._issue()], gated["repos"]["engine"]["needs_plan"])
+        self.assertEqual(self._stamp(back), self.THIRD)
+
+    def test_a_bodyless_carried_record_keeps_its_blocked_state_and_stamp(self):
+        state = self._tick(self.FIRST, [self._issue(1, body=self.OPEN_PREDECESSOR),
+                                        self._issue(2)])
+        state["generated_at"] = self.SECOND
+        resolve_needs_plan_blocked_by(state)
+        blocked, plannable = state["repos"]["engine"]["needs_plan"]
+        self.assertTrue(blocked["blocked"])
+        self.assertNotIn("plannable_since", blocked)
+        self.assertEqual(plannable["plannable_since"], self.FIRST)
+        self.assertEqual([row["number"] for row in slice_worker(state)["needs_plan"]], [2])
+
+    def test_the_stamp_stays_out_of_the_wake_projection(self):
+        first, second = (self._tick(at, [self._issue()]) for at in (self.FIRST, self.SECOND))
+        self.assertNotEqual(self._stamp(first), self._stamp(second))
+        self.assertEqual(project_worker(first), project_worker(second))
+
+
 class ProjectAndSliceWorkerHonorNeedsPlanBlocked(unittest.TestCase):
     """The dispatch consequence: a needs-plan issue already annotated
     `blocked: True` by resolve_needs_plan_blocked_by must not surface in

@@ -46,6 +46,20 @@ struct LightOcclusionDomain {
     }
 };
 
+inline void
+includeOcclusionWindow(LightOcclusionDomain &domain, IRMath::ivec3 origin, int halfExtent) {
+    const IRMath::ivec3 windowMin = origin - IRMath::ivec3(halfExtent);
+    const IRMath::ivec3 windowMax = origin + IRMath::ivec3(halfExtent - 1);
+    if (!domain.populated_) {
+        domain.min_ = windowMin;
+        domain.max_ = windowMax;
+        domain.populated_ = true;
+        return;
+    }
+    domain.min_ = IRMath::min(domain.min_, windowMin);
+    domain.max_ = IRMath::max(domain.max_, windowMax);
+}
+
 inline int effectiveLightRadius(const IRComponents::C_LightSource &light) {
     const int radius = static_cast<int>(light.radius_);
     return radius > 0 ? IRMath::min(radius, IRRender::kLightVolumePropagateIterations)

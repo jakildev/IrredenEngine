@@ -22,6 +22,9 @@
 # merges on its old checks. Nothing fleet-side can block a merge, so the hold
 # line is the reading the human merges against. An unreadable coverage answer
 # prints its own hold; it is never a clean one.
+# A gate whose run on the head is queued or running reads as waiting, with
+# nothing to trigger; the Update-branch remedy is for a gate with no unfinished
+# run there.
 # When an approved, mergeable head was pushed before its latest base change and
 # a gate has no run of any status, the remedy is close and reopen, not Update
 # branch: the base edit did not emit a pull_request event for the final head.
@@ -89,11 +92,15 @@
 # reads paths, reviews or the hold window: the lane's own partition is
 # `fleet-merge-preview`. It does read the complete auto-merge ledger so a
 # current-head GitHub refusal moves the PR back to the owner's ready queue.
+# A refusal for want of the `workflows` permission stays the lane's while
+# fleet-rebase may still update the branch, and is the owner's after that.
 # A PR opened by any other account, or from a fork, is listed apart whatever
 # its labels: no fleet lane merges it.
 #
-# Read-only on GitHub: changes no labels. The only state it writes is its own
-# seen markers, so each line of a host-local log renders in exactly one digest:
+# Read-only on GitHub: changes no labels. It writes two kinds of host-local
+# state. ~/.fleet/state/codex-models.json is the Codex catalog reading, taken at
+# most once a day by a run outside a dispatch (fleet_codex_models.py). Its own
+# seen markers make each line of a host-local log render in exactly one digest:
 # ~/.fleet/triage/.decisions-seen for the fleet:agent-approved stamps in
 # ~/.fleet/triage/log.jsonl, and ~/.fleet/reconcile/.decisions-seen for the
 # issues reconcile closed as delivered
@@ -103,6 +110,9 @@
 #   fleet-decisions                  # engine + game
 #   fleet-decisions --repo engine    # one repo only
 #   fleet-decisions --repo game
+#   fleet-decisions --round-check [--json]
+#   fleet-decisions --round-open
+#   fleet-decisions --round-record --record-file <path>
 #
 # Source of truth: scripts/fleet/fleet-decisions in the engine repo.
 # Installed to ~/bin/fleet-decisions by scripts/fleet/install.sh.
@@ -119,6 +129,12 @@ unset _fleet_decisions_self
 FLEET_HOME="${FLEET_HOME:-$HOME/.fleet}"
 export FLEET_HOME
 REPOS=("jakildev/IrredenEngine" "jakildev/irreden")
+
+case "${1:-}" in
+    --round-check|--round-open|--round-record)
+        exec python3 "$FLEET_LIB_DIR/fleet_decision_round.py" "$@"
+        ;;
+esac
 
 resolve_repo() {
     case "$1" in
@@ -141,7 +157,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         *)
-            echo "Usage: fleet-decisions [--repo engine|game|<owner/name>]" >&2
+            echo "Usage: fleet-decisions [--repo engine|game|<owner/name>] | --round-check [--json] | --round-open | --round-record --record-file <path>" >&2
             exit 1
             ;;
     esac
@@ -227,18 +243,22 @@ PYTHONIOENCODING=utf-8 python3 - "$manifest" "$workdir" "$feedback_f" "$marker_a
     "$FLEET_HOME/logs/automerge-audit.log" "$FLEET_HOME/digest/automerge-cursor" "${FLEET_AUTOMERGE_LEDGER_END:-}" \
     "$FLEET_HOME/reconcile" << 'PYEOF'
 import base64
+import datetime
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_checks_red  # noqa: E402
 import fleet_baseline_status  # noqa: E402
+import fleet_codex_models  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_master_ci  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -275,9 +295,6 @@ OWNER_VERDICT_LABELS = {
     "human:needs-fix", "human:blocker", "fleet:needs-fix", "fleet:has-nits",
     "fleet:semantic-conflict",
 }
-MASTER_RED_RUN_RE = re.compile(
-    r"<!-- fleet-master-ci run=(\d+) conclusion=(red|green) -->"
-)
 
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
@@ -575,6 +592,11 @@ with open(sys.argv[1], encoding="utf-8") as manifest_file:
                 json.load(f), slug, fleet_github.rest_reader(slug))
         repos.append((SHORT.get(slug, slug), prs, issues, GateReader(slug)))
 
+in_scope = {repo for repo, _, _, _ in repos}
+model_check = (fleet_codex_models.check(os.environ["FLEET_HOME"])
+               if "engine" in in_scope else {"findings": [], "cue": None})
+codex_model_findings = model_check["findings"]
+
 with open(sys.argv[3], encoding="utf-8") as f:
     unread_roles = [line.strip() for line in f if line.strip()]
 
@@ -615,12 +637,19 @@ for raw in am_bytes.split(b"\n"):
         ledger_events.append(entry)
 
 
+workflow_holds = {reader.slug: fleet_merge_class.workflow_holds(ledger_events, reader.slug)
+                  for _, _, _, reader in repos}
+
+
 def pr_login(pr):
     author = pr.get("author")
     return str(author.get("login") or "") if isinstance(author, dict) else ""
 
 
 def current_merge_refusal(slug, pr):
+    """GitHub's newest ordinary refusal of the PR's head. A refusal for want
+    of the `workflows` permission is `workflow_holds`' to report."""
+    workflow = (pr.get("number"), pr.get("headRefOid")) in workflow_holds[slug]
     refusal = None
     for entry in ledger_events:
         if (entry.get("repo") != slug or entry.get("pr") != pr.get("number")
@@ -628,6 +657,8 @@ def current_merge_refusal(slug, pr):
             continue
         event = entry.get("event")
         if event == "merge-failed" and fleet_merge_class.is_merge_refusal(entry.get("error")):
+            if fleet_merge_class.is_workflow_refusal(entry.get("error"), seen=workflow):
+                continue
             refusal = " ".join(str(entry.get("error") or "merge refused").split())
         elif event in ("merge-pending", "merge"):
             refusal = None
@@ -640,8 +671,12 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
     stands between the PR and the lane."""
     if not lane.enabled or lane_stopped or repo not in lane.repos:
         return None, False
-    refusal = current_merge_refusal(slug, pr)
+    hold = workflow_holds[slug].get((pr.get("number"), pr.get("headRefOid")))
+    held = hold is not None and hold.held
+    refusal = None if held else current_merge_refusal(slug, pr)
     notes = []
+    if held and hold.owner:
+        notes.append(f"{fleet_merge_class.WORKFLOW_HOLD_REASON}; merge this yourself")
     if refusal:
         notes.append(f"GitHub refused the auto-merge lane: {refusal}; merge this yourself")
     reason = (fleet_merge_class.author_block_reason(
@@ -663,6 +698,8 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
                      "a PR that closes it still merges")
     if notes:
         return "; ".join(notes), False
+    if held:
+        return "the fleet updates this branch, then the auto-merge lane merges it", True
     if fleet_merge_class.ALL_CLASS not in lane.classes:
         return None, False
     return "the auto-merge lane merges this once every check on the head is green", True
@@ -681,7 +718,7 @@ def capture_state(kind, number):
     try:
         paths = [os.path.join(root, child, "state.json") for child in os.listdir(root)]
     except OSError:
-        return "waiting-hours"
+        paths = []
     for path in paths:
         try:
             with open(path, encoding="utf-8") as state_file:
@@ -689,7 +726,19 @@ def capture_state(kind, number):
             states.append((os.path.getmtime(path), state.get("status") or "waiting-idle"))
         except (OSError, ValueError):
             continue
-    return max(states, default=(0, "waiting-idle"))[1]
+    if states:
+        return max(states)[1]
+    status_path = os.path.join(os.environ["FLEET_HOME"], "state", "perf-capture-status.json")
+    try:
+        with open(status_path, encoding="utf-8") as status_file:
+            capture_status = json.load(status_file)
+        written_at = str(capture_status["written_at"]).replace("Z", "+00:00")
+        captured_at = datetime.datetime.fromisoformat(written_at).timestamp()
+        if time.time() - captured_at <= 600:
+            return str(capture_status.get("reason") or "waiting-hours")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "waiting-hours"
 
 
 def capture_age(reader, kind, item):
@@ -785,11 +834,7 @@ for repo, prs, issues, reader in repos:
                 comments = gh_api_list(
                     f"repos/{reader.slug}/issues/{issue['number']}/comments"
                 )
-                events = MASTER_RED_RUN_RE.findall(str(issue.get("body") or ""))
-                for comment in filter(fleet_trust.from_fleet, comments):
-                    events.extend(MASTER_RED_RUN_RE.findall(str(comment.get("body") or "")))
-                event = (f"{events[-1][1]} run {events[-1][0]}" if events
-                         else "unreadable: no lane event marker")
+                event = fleet_master_ci.describe_latest_event(issue, comments)
             except Unreadable as exc:
                 event = f"unreadable: {exc}"
             master_red.append((repo, issue, event))
@@ -825,7 +870,6 @@ for repo, report in (survey_report.get("repos") or {}).items():
 # being appended has no newline yet and waits for the next digest. An offset
 # past the end of the file, or off a line boundary, means the log was replaced:
 # that repo reads it from the start.
-in_scope = {repo for repo, _, _, _ in repos}
 
 
 def read_unseen(log_path, marker_path):
@@ -883,8 +927,8 @@ def mark_seen(marker_path, advanced, rendered):
             print(f"      warn: could not advance the seen marker ({e}); these render again")
 
 
-# Graduated triage stamps (triage-protocol.md § Graduation). A line without a
-# timestamp predates the graduation writer and never renders.
+# Agent-approved triage stamps. A line without a timestamp predates the audit
+# writer and never renders.
 stamps_marker = os.path.join(triage_dir, ".decisions-seen")
 stamp_rows, stamps_advanced = read_unseen(os.path.join(triage_dir, "log.jsonl"), stamps_marker)
 stamps = [(entry["ts"], repo, entry) for repo, entry in stamp_rows
@@ -947,7 +991,8 @@ for raw in am_bytes[am_start:am_end].split(b"\n"):
     if repo in in_scope and entry.get("event") in ("merge", "rollback", "merge-failed"):
         automerges.append((repo, entry))
 
-total = len(merge_queue) + len(decisions) + len(closeouts) + len(master_red) + len(perf_captures)
+total = (len(merge_queue) + len(decisions) + len(codex_model_findings)
+         + len(closeouts) + len(master_red) + len(perf_captures))
 scope = "+".join(repo for repo, _, _, _ in repos)
 ready = [row for row in merge_queue if not row[3]]
 held = [row for row in merge_queue if row[3]]
@@ -1002,10 +1047,17 @@ if outside_prs:
         print(f"  {repo} PR #{pr['number']}  {pr['title']}  [opened by {login}, {origin}]")
         print("      no fleet lane merges it: review and merge it yourself, or close it")
 
-if decisions:
-    print(f"\n## Decisions ({len(decisions)})")
+if decisions or codex_model_findings:
+    print(f"\n## Decisions ({len(decisions) + len(codex_model_findings)})")
     for repo, kind, item, tags in decisions:
         print(f"  {repo} {kind} #{item['number']}  {item['title']}  [{'; '.join(tags)}]")
+    for finding in codex_model_findings:
+        replacement = finding["best_model"] or "no listed replacement"
+        print(f"  host codex-model {finding['identity']}  {finding['class']} uses "
+              f"{finding['model']} ({finding['reason']}); best listed model is "
+              f"{replacement}  [source {finding['source']}; {finding['host']} "
+              f"{finding['version']}; first seen {finding['first_seen'][:10]}; "
+              f"age {finding['age_days']}d]")
 
 if perf_captures:
     print(f"\n## Owed performance captures ({len(perf_captures)})")
@@ -1037,7 +1089,8 @@ if stamps:
         number = entry.get("issue")
         title = titles.get((repo, number), "(not open)")
         print(f"  {repo} issue #{number}  {title}  "
-              f"[{entry.get('class') or '?'} via {entry.get('mode') or 'apply'}, {ts}]")
+              f"[{entry.get('verdict') or '?'} · {entry.get('class') or '?'} "
+              f"via {entry.get('mode') or 'apply'}, {ts}]")
 mark_seen(stamps_marker, stamps_advanced, stamps)
 
 if auto_closed:
@@ -1084,10 +1137,15 @@ if automerges:
                   f"#{entry.get('revert_pr')}  [{entry.get('ts') or '?'}] — hold the lane's "
                   "widening until the cause is understood")
         else:
+            error = str(entry.get("error") or "")[:80]
+            if fleet_merge_class.is_workflow_refusal(entry.get("error")):
+                error = fleet_merge_class.WORKFLOW_HOLD_REASON
             print(f"  {repo} PR #{entry.get('pr')}  merge refused by GitHub  "
-                  f"[{entry.get('ts') or '?'}] {str(entry.get('error') or '')[:80]}")
+                  f"[{entry.get('ts') or '?'}] {error}")
 
 cues = []
+if model_check.get("cue"):
+    cues.append(model_check["cue"])
 if coding_improvements >= CI_DRAIN_THRESHOLD:
     cues.append(
         f"fleet:coding-improvement: {coding_improvements} open — OVERDUE "

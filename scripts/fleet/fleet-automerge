@@ -16,15 +16,17 @@
 # ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
-# does not close, and the hold window since the approval label.
+# does not close, the hold window since the approval label, and a green fast-tier
+# reading of the head merged onto master's exact current tip.
 #
 # Enablement comes from the human-owned daemon configuration alone:
 # `FLEET_AUTOMERGE_CLASSES` in ~/.fleet/fleet-up.conf (default empty = lane
 # off; `all` admits any path), `FLEET_AUTOMERGE_REPOS` (the repo keys the lane
 # may merge in; default `engine`), `FLEET_AUTOMERGE_AUTHORS` (the lane
 # accounts; default the repository's owner), `FLEET_AUTOMERGE_SMOKE_DEBT`
-# (`merge`, the default, or `wait`) and `FLEET_AUTOMERGE_HOLD_SECS`
-# (default 0). There is no CLI flag and no environment variable that enables
+# (`merge`, the default, or `wait`), `FLEET_AUTOMERGE_HOLD_SECS`
+# (default 0), and `FLEET_AUTOMERGE_TRIAL` (`on`, the default, or `off`).
+# There is no CLI flag and no environment variable that enables
 # a class or a repo; a malformed conf enables nothing. `~/.fleet/automerge.off`
 # stops the lane on this host without a restart; `human:hold` on a PR stops it
 # for that PR and is never removed by an agent.
@@ -34,9 +36,13 @@
 # member of a GitHub stack is refused by that call and goes through the
 # asynchronous merge endpoint instead, with the same head, subject and body;
 # one still in flight when the run ends is a `merge-pending` event the next
-# run settles before it merges anything else. On success the lane appends one
-# `merge` event to ~/.fleet/logs/automerge-audit.log
-# BEFORE any audit step, then stamps `fleet:auto-merged`, posts one audit
+# run settles before it merges anything else. A synchronous merge records its
+# head branch, then deletes that branch only when no open pull request uses it
+# as a base and its tip is still the classified head. The ledger keeps an
+# unsettled branch owed across runs. On success the lane appends one `merge`
+# event to ~/.fleet/logs/automerge-audit.log BEFORE any audit step, settles the
+# branch, reads that exact engine tree's fast fleet tier under
+# one 300-second deadline, then stamps `fleet:auto-merged`, posts one audit
 # comment, and runs fleet-nit-close-for-pr; an audit step that fails appends
 # an `audit-error` event and the next run completes the missing steps
 # idempotently (bounded by MAX_AUDIT_ATTEMPTS failed passes) without ever
@@ -47,8 +53,10 @@
 # fleet-decisions and fleet-health read the ledger.
 #
 # A GitHub refusal is counted per PR head. The third refusal holds that head;
-# permission refusals hold immediately. One alert file per repo names only the
-# heads currently held. See docs/design/auto-merge-lane.md.
+# permission refusals hold immediately. A refusal for want of the `workflows`
+# permission holds at once too, and its record asks fleet-rebase for a branch
+# update; where no update cures it the owner merges the PR. One alert file per
+# repo names only the heads held for the owner. See docs/design/auto-merge-lane.md.
 #
 # Usage:
 #   fleet-automerge --auto      [--repo engine|game|owner/name]   at most one merge
@@ -73,6 +81,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -80,8 +89,11 @@ sys.path.insert(0, str(HERE))
 import fleet_baseline_status  # noqa: E402
 import fleet_checks_aggregate as checks_aggregate  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_master_ci  # noqa: E402
+import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_review_replay  # noqa: E402
+import fleet_trial_merge  # noqa: E402
 import fleet_trust  # noqa: E402
 
 sys.path.insert(0, str(HERE.parent))
@@ -114,7 +126,8 @@ REVERT_TITLE_PREFIX = 'Revert "'
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
 GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
-VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,mergeable,headRefOid,labels,"
+VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,headRefName,mergeable,headRefOid,"
+               "labels,"
                "reviews,statusCheckRollup,changedFiles,url,author,isCrossRepository,"
                "closingIssuesReferences")
 # Master's commit and its workflow files in one answer, so the always-run set is
@@ -144,6 +157,12 @@ class GhError(Exception):
     pass
 
 
+class ReadingHold:
+    def __init__(self, reason, quiet=False):
+        self.reason = reason
+        self.quiet = quiet
+
+
 def log(msg):
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"[{ts} {PROG}] {msg}", file=sys.stderr, flush=True)
@@ -169,6 +188,9 @@ class Paths:
     def __init__(self):
         home = Path(os.environ.get("HOME") or Path.home())
         self.fleet = home / ".fleet"
+        self.engine_root = Path(
+            os.environ.get("FLEET_ENGINE_ROOT") or home / "src" / "IrredenEngine"
+        )
         self.conf = self.fleet / "fleet-up.conf"
         self.kill_switch = self.fleet / "automerge.off"
         self.ledger = self.fleet / "logs" / "automerge-audit.log"
@@ -178,16 +200,23 @@ class Paths:
         self.kill_marker = self.state / ".automerge-killswitch-logged"
         self.repos = self.state / "repos.json"
         self.latch_dir = self.state / "automerge-latch"
+        self.update_dir = self.state / "workflow-update"  # fleet-rebase's answers
         self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
 
     def latch_path(self, slug, number):
         return self.latch_dir / f"{repo_key(slug)}.{number}.json"
+
+    def update_path(self, slug, number):
+        return self.update_dir / f"{repo_key(slug)}.{number}.json"
 
     def alert_path(self, slug):
         return self.alerts / f"fleet-automerge-refused-{repo_key(slug)}"
 
     def repo_off_marker(self, slug):
         return self.state / f".automerge-repo-off-logged.{slug.replace('/', '_')}"
+
+    def branch_error_marker(self, slug):
+        return self.state / f".automerge-branch-error-logged.{slug.replace('/', '_')}"
 
 
 def repo_key(slug):
@@ -280,7 +309,7 @@ def append_event(path, **fields):
 
 class Assessment:
     def __init__(self, number, title, kind, reason, eligible, head=None, body="",
-                 provenance=None, touched=None, computed=None):
+                 provenance=None, touched=None, computed=None, trial=None, branch=None):
         self.number = number
         self.title = title
         self.kind = kind
@@ -291,6 +320,8 @@ class Assessment:
         self.provenance = provenance or {}
         self.touched = touched or {}
         self.computed = computed
+        self.trial = trial or {}
+        self.branch = branch
 
     @property
     def class_name(self):
@@ -325,6 +356,8 @@ def check_block_reason(rollup):
             continue
         kind = item.get("__typename")
         name = item.get("name") or item.get("context") or "?"
+        if kind == "StatusContext" and item.get("context") == "trial-merge":
+            continue
         if kind == "CheckRun":
             if item.get("status") != "COMPLETED" or item.get("conclusion") not in GREEN_CONCLUSIONS:
                 return (f"check {name} is {item.get('status') or '?'}/"
@@ -424,6 +457,176 @@ def baseline_block_reason(slug, view, labels):
     return None if reading.state == "green" else reading.reason
 
 
+def master_tip(slug):
+    row = gh_json(["api", f"repos/{slug}/commits/master"])
+    tip = row.get("sha") if isinstance(row, dict) else None
+    if not tip:
+        raise GhError("master tip response has no sha")
+    return str(tip)
+
+
+def collision_pull_request(slug, commit):
+    rows = gh_json(["api", f"repos/{slug}/commits/{commit}/pulls"])
+    if not isinstance(rows, list):
+        raise GhError(f"pull requests for collision commit {commit[:9]} are unreadable")
+    merged = [row for row in rows if isinstance(row, dict) and row.get("merged_at")]
+    candidates = merged or [row for row in rows if isinstance(row, dict)]
+    number = candidates[0].get("number") if candidates else None
+    if not number:
+        raise GhError(f"collision commit {commit[:9]} names no pull request")
+    return int(number)
+
+
+def _post_trial_status(slug, head, state, description):
+    rc, _, err = gh([
+        "api", "-X", "POST", f"repos/{slug}/statuses/{head}",
+        "-f", f"state={state}", "-f", "context=trial-merge",
+        "-f", f"description={description[:140]}",
+    ])
+    if rc != 0:
+        raise GhError(f"trial-merge status write failed: {err.strip()[:200]}")
+
+
+def _trial_comment_marker(paths, slug, head, tip):
+    return paths.state / "trial-merge-comments" / repo_key(slug) / f"{head}.{tip}"
+
+
+def _post_trial_comment(paths, slug, number, head, tip, failed, collision,
+                        collision_error=None):
+    marker = _trial_comment_marker(paths, slug, head, tip)
+    if marker.exists():
+        return
+    suites = ", ".join(f"`{name}`" for name in failed)
+    collision_text = (
+        f"First colliding pull request: #{collision}."
+        if collision else
+        "No colliding pull request was identified"
+        + (f": {collision_error}." if collision_error else ".")
+    )
+    text = (
+        f"Trial merge of `{head[:9]}` onto master `{tip[:9]}` is red. "
+        f"Failed suite(s): {suites}. {collision_text} "
+        "The lane refused this head. — fleet automerge\n"
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
+        f.write(text)
+        body_path = f.name
+    try:
+        rc, _, err = gh(["pr", "comment", str(number), "--repo", slug,
+                         "--body-file", body_path])
+    finally:
+        os.unlink(body_path)
+    if rc != 0:
+        raise GhError(f"trial-merge comment write failed: {err.strip()[:200]}")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(f"head={head}\ntip={tip}\n", encoding="utf-8")
+
+
+def trial_gate(paths, slug, number, head, tip, *, take):
+    if slug != fleet_master_reading.ENGINE_REPO:
+        return None, "trial: not applicable (repository has no fleet fast tier)", True
+    result = None
+    if not take:
+        result = fleet_trial_merge.read_trial(paths.fleet, slug, head, tip)
+        if result is None:
+            return None, "trial: not taken", True
+    else:
+        try:
+            fixture = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
+            source = "" if fixture else fleet_master_reading.origin_url(paths.engine_root)
+            reference = None if fixture else fleet_master_reading.reference_repository(
+                paths.engine_root
+            )
+            result = fleet_trial_merge.take_trial(
+                slug, head, tip, source, paths.fleet, reference_repo=reference
+            )
+        except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
+                fleet_trial_merge.TrialMergeError) as exc:
+            result = {
+                "repository": slug,
+                "commit": head,
+                "tree": "",
+                "head": head,
+                "tip": tip,
+                "verdict": "unread",
+                "suites": [],
+                "failed_suites": [],
+                "elapsed_seconds": 0.0,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        live_tip = master_tip(slug)
+        if live_tip != tip:
+            return result, (
+                f"trial stale: master moved from {tip[:9]} to {live_tip[:9]}"
+            ), False
+    verdict = result.get("verdict")
+    unread = verdict not in {"green", "red", "not-applicable"}
+    count = fleet_master_reading.update_unread_streak(
+        paths.state, paths.alerts, slug, "trial-merge", unread, logger=log,
+        channel="trial-merge",
+    ) if take else 0
+    result["unread_count"] = count
+    if verdict in {"green", "not-applicable"}:
+        if take:
+            _post_trial_status(
+                slug, head, "success",
+                f"trial tree {str(result.get('tree') or '?')[:9]} passed",
+            )
+        return result, (
+            f"trial: {verdict} tree={str(result.get('tree') or '?')[:9]} "
+            f"duration={float(result.get('elapsed_seconds') or 0):.3f}s"
+        ), True
+    if verdict == "red":
+        failed = [str(name) for name in result.get("failed_suites") or []]
+        collision_commit = result.get("collision_commit")
+        collision_error = None
+        if take and not collision_commit:
+            elapsed = float(result.get("elapsed_seconds") or 0)
+            try:
+                source = fleet_master_reading.origin_url(paths.engine_root)
+                reference = fleet_master_reading.reference_repository(paths.engine_root)
+                collision_commit = fleet_trial_merge.find_collision(
+                    slug, head, tip, failed, source, paths.fleet,
+                    deadline_seconds=max(
+                        1, fleet_trial_merge.DEFAULT_DEADLINE_SECONDS - elapsed
+                    ),
+                    reference_repo=reference,
+                )
+                if collision_commit is None:
+                    collision_error = "the head fails on its merge base"
+            except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
+                    fleet_trial_merge.TrialMergeError) as exc:
+                collision_error = f"{type(exc).__name__}: {exc}"
+        collision = result.get("collision_pr")
+        if take and not collision and collision_commit:
+            try:
+                collision = collision_pull_request(slug, str(collision_commit))
+            except GhError as exc:
+                collision_error = str(exc)
+        if take:
+            if collision_commit:
+                result["collision_commit"] = collision_commit
+            if collision:
+                result["collision_pr"] = collision
+            if collision_error:
+                result["collision_error"] = collision_error
+            fleet_master_reading.write_tree_record(paths.fleet, slug, result)
+        if take:
+            _post_trial_status(
+                slug, head, "failure",
+                f"trial merge failed: {', '.join(failed)}"
+                + (f"; collision PR #{collision}" if collision else "; collision unknown"),
+            )
+            _post_trial_comment(
+                paths, slug, number, head, tip, failed, collision, collision_error
+            )
+        collision_text = f"; collision PR #{collision}" if collision else ""
+        if collision_error and not collision:
+            collision_text = f"; collision unavailable: {collision_error}"
+        return result, f"trial red: {', '.join(failed)}{collision_text}", False
+    return result, f"trial unread: {result.get('error') or 'no usable reading'}", False
+
+
 def ratchet_content_block_reason(slug, head, files):
     if slug != "jakildev/IrredenEngine":
         return "ratchet class is engine-only"
@@ -509,9 +712,11 @@ def once(read):
     return cached
 
 
-def assess(slug, number, enablement, now, master_red, always_run, repo_on=True):
+def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, *,
+           paths=None, take_trial=False, tip_reader=None):
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", VIEW_FIELDS])
-    missing = [f for f in ("state", "isDraft", "baseRefName", "mergeable", "headRefOid", "labels",
+    missing = [f for f in ("state", "isDraft", "baseRefName", "headRefName", "mergeable",
+                           "headRefOid", "labels",
                            "statusCheckRollup", "changedFiles", "title", "author",
                            "isCrossRepository")
                if view.get(f) is None or view.get(f) == ""]
@@ -582,12 +787,26 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True):
         passed, computed = computed_all_checks(slug, number, head, always_run)
         if not passed:
             return refuse(computed)
+    trial = None
+    trial_summary = ""
+    if enablement.trial_enabled:
+        if paths is None:
+            return refuse("trial merge paths are unavailable")
+        tip = ((tip_reader or (lambda: master_tip(slug)))()
+               if slug == fleet_master_reading.ENGINE_REPO else "")
+        trial, trial_summary, trial_passed = trial_gate(
+            paths, slug, number, head, tip, take=take_trial
+        )
+        if not trial_passed:
+            return Assessment(number, title, kind, trial_summary, False, head, body,
+                              trial=trial)
     summary = (f"would merge: approved by {provenance.get('review_author') or '?'} on "
                f"{str(provenance.get('review_sha') or '?')[:9]}"
                + (", auto-rereview kept fleet:approved" if provenance.get("rereview_run") else "")
-               + ", checks green" + (f", {computed}" if computed else ""))
+               + ", checks green" + (f", {computed}" if computed else "")
+               + (f", {trial_summary}" if trial_summary else ""))
     return Assessment(number, title, kind, summary, True, head, body, provenance,
-                      mc.summarize_paths(files), computed)
+                      mc.summarize_paths(files), computed, trial, view["headRefName"])
 
 
 def candidates(slug):
@@ -751,25 +970,89 @@ def refusal_held(record):
         record.get("permission_hold"))
 
 
+def read_workflow_holds(paths, slug):
+    """The workflow-permission holds standing in `slug`."""
+    holds = mc.workflow_holds(read_ledger(paths.ledger), slug)
+    return {key: hold for key, hold in holds.items() if hold.held}
+
+
 def sync_alert(paths, slug):
-    """Rewrite the repo alert from held records; remove it when none stand."""
-    latches = {number: rec for number, rec in read_latches(paths, slug).items()
-               if refusal_held(rec)}
+    """Rewrite the repo alert from held records; remove it when none stand. A
+    workflow hold still waiting for its branch update is not the owner's."""
+    holds = read_workflow_holds(paths, slug)
+    held = {}
+    for number, rec in read_latches(paths, slug).items():
+        hold = holds.get((number, rec["head"]))
+        if hold and hold.owner:
+            held[number] = (hold.since, f"PR #{number} head={rec['head']} "
+                                        f"{mc.WORKFLOW_HOLD_REASON}: merge it yourself")
+        elif not hold and refusal_held(rec):
+            held[number] = (rec["since"], f"PR #{number} head={rec['head']} "
+                                          f"refusals={rec['count']} error={rec['error']}")
     alert = paths.alert_path(slug)
-    if not latches:
+    if not held:
         alert.unlink(missing_ok=True)
         return
-    since = min(rec["since"] for rec in latches.values())
-    lines = [f"repo={slug} reason=merge-refusal since={since} count={len(latches)}"]
-    for number, rec in sorted(latches.items()):
-        lines.append(f"PR #{number} head={rec['head']} refusals={rec['count']} "
-                     f"error={rec['error']}")
+    since = min(since for since, _ in held.values())
+    lines = [f"repo={slug} reason=merge-refusal since={since} count={len(held)}"]
+    lines += [line for _, (_, line) in sorted(held.items())]
     write_atomic(alert, "\n".join(lines) + "\n")
+
+
+def write_latch(paths, slug, rec):
+    write_atomic(paths.latch_path(slug, rec["pr"]), json.dumps(rec, sort_keys=True) + "\n")
+
+
+def ordinary_count(rec, hold):
+    """The refusals of a record that count toward MAX_MERGE_REFUSALS. A record
+    without `workflow_hold` may have counted the hold's own."""
+    count = int(rec.get("count") or 0)
+    return count if rec.get("workflow_hold") else max(0, count - hold.refusals)
+
+
+def request_update(paths, slug, number, head, rec, hold, error=None):
+    """Mark the head's record as a workflow hold: the request fleet-rebase
+    answers. Writes nothing when the record already says so. `error` is a
+    refusal just received, which the record has not counted."""
+    rec = rec or {}
+    count = int(rec.get("count") or 0) if error else ordinary_count(rec, hold)
+    wanted = {**rec, "repo": slug, "pr": number, "head": head, "since": hold.since,
+              "count": count, "workflow_hold": True,
+              "permission_hold": bool(rec.get("permission_hold")),
+              "error": error or rec.get("error") or mc.WORKFLOW_HOLD_REASON}
+    if wanted != rec:
+        write_latch(paths, slug, wanted)
+
+
+def publish_owner_outcome(paths, slug, number, head, hold):
+    """Record, once per hold, fleet-rebase's answer that no branch update
+    cures it. The answer names the hold it is for by head and start."""
+    if hold.owner:
+        return
+    try:
+        answer = json.loads(paths.update_path(slug, number).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(answer, dict) or answer.get("answer") != mc.OWNER_OUTCOME \
+            or (answer.get("head"), answer.get("since")) != (head, hold.since):
+        return
+    reason = str(answer.get("reason") or "")
+    append_event(paths.ledger, event=mc.WORKFLOW_OUTCOME_EVENT, repo=slug, pr=number, head=head,
+                 outcome=mc.OWNER_OUTCOME, reason=reason)
+    log(f"PR #{number}: {mc.WORKFLOW_HOLD_REASON}; the owner merges it ({reason})")
 
 
 def record_refusal_count(paths, slug, assessment, error):
     prior = read_latches(paths, slug).get(assessment.number, {})
     same_head = prior.get("head") == assessment.head
+    hold = read_workflow_holds(paths, slug).get((assessment.number, assessment.head))
+    if hold:
+        request_update(paths, slug, assessment.number, assessment.head,
+                       prior if same_head else None, hold, error)
+        log(f"PR #{assessment.number}: {mc.WORKFLOW_HOLD_REASON}; holding head "
+            f"{assessment.head[:9]} until the head changes, the PR closes or merges, or the "
+            "app gains the permission; fleet-rebase updates the branch if that cures it")
+        return
     count = int(prior.get("count") or 0) + 1 if same_head else 1
     permission_hold = bool(same_head and prior.get("permission_hold"))
     permission_hold = permission_hold or PERMISSION_REFUSAL in error
@@ -777,7 +1060,7 @@ def record_refusal_count(paths, slug, assessment, error):
            "error": error, "count": count, "permission_hold": permission_hold,
            "since": (prior.get("since") if same_head else None)
                     or now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")}
-    write_atomic(paths.latch_path(slug, assessment.number), json.dumps(rec, sort_keys=True) + "\n")
+    write_latch(paths, slug, rec)
     if refusal_held(rec) and not refusal_held(prior):
         reason = "permission refusal" if permission_hold and count < MAX_MERGE_REFUSALS else (
             f"{count} refusals")
@@ -799,9 +1082,51 @@ def release_permission_holds(paths, slug, merged_number):
         if not rec.get("permission_hold") or int(rec.get("count") or 0) >= MAX_MERGE_REFUSALS:
             continue
         rec["permission_hold"] = False
-        write_atomic(paths.latch_path(slug, number), json.dumps(rec, sort_keys=True) + "\n")
+        write_latch(paths, slug, rec)
         log(f"PR #{number}: permission hold released after another merge; "
             f"refusal count remains {rec.get('count')}")
+
+
+def new_workflow_files(slug, head, merge_sha):
+    """The workflow files the squash commit wrote with content the PR's head
+    does not hold. Only the files that commit changes count: its tree holds
+    master's other workflow files too, and those differ from any older head."""
+    blobs = '[.filename, .sha] | @tsv'
+    written = gh_lines(["api", f"repos/{slug}/commits/{merge_sha}", "--paginate", "--jq",
+                        f'.files[] | select(.filename | startswith("{mc.WORKFLOW_PREFIX}")) '
+                        f'| select(.status != "removed") | {blobs}'])
+    if not written:
+        return []
+    on_head = set(gh_lines(["api", f"repos/{slug}/contents/{mc.WORKFLOW_PREFIX.rstrip('/')}"
+                            f"?ref={head}", "--jq", ".[] | [.path, .sha] | @tsv"]))
+    return sorted(row.split("\t")[0] for row in written if row not in on_head)
+
+
+def release_workflow_holds(paths, slug, merged_number, head, merge_sha):
+    """End every workflow hold in the repository once a merge shows the app
+    may write a workflow file no branch held. Refusals the holds account for
+    leave the count, so a released head is attempted again."""
+    holds = read_workflow_holds(paths, slug)
+    if not holds or not merge_sha:
+        return
+    try:
+        files = new_workflow_files(slug, head, merge_sha)
+    except GhError as exc:
+        log(f"PR #{merged_number}: workflow holds kept; the merge's files are unread: {exc}")
+        return
+    if not files:
+        return
+    append_event(paths.ledger, event=mc.WORKFLOW_RELEASE_EVENT, repo=slug, pr=merged_number,
+                 merge_sha=merge_sha, files=files)
+    for number, rec in read_latches(paths, slug).items():
+        hold = holds.get((number, rec["head"]))
+        if not hold:
+            continue
+        rec["count"] = ordinary_count(rec, hold)
+        rec["workflow_hold"] = False
+        write_latch(paths, slug, rec)
+        log(f"PR #{number}: workflow hold released; PR #{merged_number} merged with new content "
+            f"in {', '.join(files)}")
 
 
 # --- merge -------------------------------------------------------------------------------
@@ -926,13 +1251,110 @@ def merge_async(slug, assessment):
 
 def merge_fields(assessment, hold_secs):
     """The fields a `merge` and a `merge-pending` event share."""
-    return {"class": assessment.class_name, "head": assessment.head, "title": assessment.title,
-            "provenance": assessment.provenance, "hold_secs": hold_secs,
-            **{k: assessment.touched[k] for k in ("files", "areas", "flags")
-               if k in assessment.touched}}
+    fields = {"class": assessment.class_name, "head": assessment.head,
+              "title": assessment.title, "provenance": assessment.provenance,
+              "hold_secs": hold_secs,
+              **{k: assessment.touched[k] for k in ("files", "areas", "flags")
+                 if k in assessment.touched}}
+    if assessment.trial:
+        fields["trial_tree"] = assessment.trial.get("tree")
+        fields["trial_duration"] = assessment.trial.get("elapsed_seconds")
+    return fields
 
 
-def record_merge(paths, slug, assessment, hold_secs, merge_sha=None):
+BRANCH_SETTLED_EVENT = "branch-settled"
+
+
+def owed_branches(events, slug):
+    """Merge events whose synchronous branch cleanup has not settled."""
+    owed = {}
+    for event in events:
+        if event.get("repo") != slug:
+            continue
+        key = (event.get("pr"), event.get("head"), event.get("branch"))
+        if event.get("event") == "merge" and event.get("branch"):
+            owed[key] = event
+        elif event.get("event") == BRANCH_SETTLED_EVENT:
+            owed.pop(key, None)
+    return owed
+
+
+def branch_ref_path(slug, branch, *, plural=False):
+    encoded = urllib.parse.quote(branch, safe="")
+    noun = "refs" if plural else "ref"
+    return f"repos/{slug}/git/{noun}/heads/{encoded}"
+
+
+def open_children(slug, branch):
+    encoded = urllib.parse.quote(branch, safe="")
+    lines = gh_lines(["api", f"repos/{slug}/pulls?state=open&base={encoded}&per_page=100",
+                      "--paginate", "--jq", ".[].number"])
+    try:
+        return sorted({int(line) for line in lines})
+    except ValueError as exc:
+        raise GhError(f"open child list returned a non-number: {exc}") from exc
+
+
+def settle_branch(paths, slug, merge, own_run=False):
+    """Delete a merged branch, let it go, or keep it owed: "settled", "held"
+    or "error". The merge's own run always says why it kept the branch; later
+    runs are quiet about a held one and log a standing failure once."""
+    pr, head, branch = merge["pr"], merge["head"], merge["branch"]
+
+    def failed(what):
+        marker = paths.branch_error_marker(slug)
+        if own_run:
+            log_once(marker, False, "")
+        log_once(marker, True, f"PR #{pr}: branch '{branch}' kept; {what}")
+        return "error"
+
+    if branch == "master":
+        append_event(paths.ledger, event=BRANCH_SETTLED_EVENT, repo=slug, pr=pr,
+                     head=head, branch=branch, reason="protected-default-branch")
+        return "settled"
+    try:
+        children = open_children(slug, branch)
+    except GhError as exc:
+        return failed(f"open-child read failed: {exc}")
+    if children:
+        if own_run:
+            joined = ", ".join(f"#{number}" for number in children)
+            log(f"PR #{pr}: branch '{branch}' kept for open child pull request(s) {joined}")
+        return "held"
+
+    ref = branch_ref_path(slug, branch)
+    rc, out, err = gh(["api", ref, "--jq", ".object.sha"])
+    if rc != 0:
+        if "HTTP 404" in err:
+            append_event(paths.ledger, event=BRANCH_SETTLED_EVENT, repo=slug, pr=pr,
+                         head=head, branch=branch, reason="already-gone")
+            return "settled"
+        return failed(f"tip read failed: {err.strip()[:200]}")
+    tip = out.strip()
+    if not tip:
+        return failed("tip read returned no SHA")
+    if tip != head:
+        append_event(paths.ledger, event=BRANCH_SETTLED_EVENT, repo=slug, pr=pr,
+                     head=head, branch=branch, reason="tip-moved", tip=tip)
+        return "settled"
+
+    rc, _, err = gh(["api", "-X", "DELETE", branch_ref_path(slug, branch, plural=True)])
+    if rc != 0:
+        return failed(f"delete failed: {err.strip()[:200]}")
+    append_event(paths.ledger, event=BRANCH_SETTLED_EVENT, repo=slug, pr=pr,
+                 head=head, branch=branch, reason="deleted")
+    return "settled"
+
+
+def settle_owed_branches(paths, slug):
+    had_error = False
+    for merge in owed_branches(read_ledger(paths.ledger), slug).values():
+        had_error |= settle_branch(paths, slug, merge) == "error"
+    if not had_error:
+        log_once(paths.branch_error_marker(slug), False, "")
+
+
+def record_merge(paths, slug, assessment, hold_secs, merge_sha=None, branch=None):
     if merge_sha is None:
         try:
             post = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
@@ -940,11 +1362,19 @@ def record_merge(paths, slug, assessment, hold_secs, merge_sha=None):
             merge_sha = (post.get("mergeCommit") or {}).get("oid")
         except GhError as exc:
             log(f"PR #{assessment.number}: merged, but the merge commit could not be read: {exc}")
-    append_event(paths.ledger, event="merge", repo=slug, pr=assessment.number,
-                 merge_sha=merge_sha, **merge_fields(assessment, hold_secs))
+    fields = merge_fields(assessment, hold_secs)
+    if branch:
+        fields["branch"] = branch
+    merge = append_event(paths.ledger, event="merge", repo=slug, pr=assessment.number,
+                         merge_sha=merge_sha, **fields)
     log(f"PR #{assessment.number}: merged ({assessment.kind}) head={assessment.head[:9]} "
         f"merge={str(merge_sha)[:9]}")
+    if branch:
+        settle_branch(paths, slug, merge, own_run=True)
+    if merge_sha:
+        take_master_reading(paths, slug, str(merge_sha))
     release_permission_holds(paths, slug, assessment.number)
+    release_workflow_holds(paths, slug, assessment.number, assessment.head, merge_sha)
     sync_alert(paths, slug)
     run_audit(paths, slug, assessment.number, audit_comment(assessment, hold_secs), set(), 1)
 
@@ -967,12 +1397,14 @@ def merge_one(paths, slug, assessment, hold_secs):
         body_path = f.name
     try:
         rc, _, err = gh(["pr", "merge", str(assessment.number), "--repo", slug, "--squash",
-                         "--delete-branch", "--match-head-commit", assessment.head,
+                         "--match-head-commit", assessment.head,
                          "--subject", squash_subject(assessment), "--body-file", body_path])
     finally:
         os.unlink(body_path)
     merge_sha = None
+    synchronous = True
     if rc != 0 and STACK_REFUSAL in err:
+        synchronous = False
         log(f"PR #{assessment.number}: a stack member; merging through the asynchronous endpoint")
         status, detail = merge_async(slug, assessment)
         if status == "pending":
@@ -988,7 +1420,8 @@ def merge_one(paths, slug, assessment, hold_secs):
     if rc != 0:
         record_refusal(paths, slug, assessment, err)
         return "failed"
-    record_merge(paths, slug, assessment, hold_secs, merge_sha)
+    record_merge(paths, slug, assessment, hold_secs, merge_sha,
+                 assessment.branch if synchronous else None)
     return "merged"
 
 
@@ -1015,7 +1448,9 @@ def settle_pending(paths, slug, now):
     for pr, req in sorted(pending_merges(read_ledger(paths.ledger), slug).items()):
         stub = Assessment(pr, req.get("title") or "", f"auto:{req.get('class')}", "", True,
                           req.get("head") or "", "", req.get("provenance") or {},
-                          {k: req[k] for k in ("files", "areas", "flags") if k in req})
+                          {k: req[k] for k in ("files", "areas", "flags") if k in req},
+                          trial={"tree": req.get("trial_tree"),
+                                 "elapsed_seconds": req.get("trial_duration")})
         outcome, detail = async_outcome(slug, pr, stub.head, req.get("uuid"))
         if outcome == "merged":
             record_merge(paths, slug, stub, req.get("hold_secs", 0), detail)
@@ -1035,6 +1470,157 @@ def settle_pending(paths, slug, now):
         else:
             in_flight.add(pr)
     return in_flight
+
+
+def latest_merge(events, slug):
+    rows = [
+        event
+        for event in events
+        if event.get("repo") == slug and event.get("event") == "merge"
+    ]
+    return rows[-1] if rows else None
+
+
+def _resolve_merge_sha(slug, event):
+    merge_sha = event.get("merge_sha")
+    if merge_sha:
+        return str(merge_sha)
+    try:
+        detail = gh_json(
+            ["pr", "view", str(event["pr"]), "--repo", slug, "--json", "state,mergeCommit"]
+        )
+    except (GhError, KeyError):
+        return None
+    return str((detail.get("mergeCommit") or {}).get("oid") or "") or None
+
+
+def take_master_reading(paths, slug, commit):
+    if slug != fleet_master_reading.ENGINE_REPO:
+        return None
+    try:
+        existing = fleet_master_reading.read_commit_record(paths.fleet, slug, commit)
+        host_alert = fleet_master_ci.alert_path(paths.alerts, "fleet-tests.yml")
+        if (
+            existing
+            and existing.get("verdict") in {"green", "not-applicable"}
+            and not host_alert.exists()
+        ):
+            return existing
+        if existing and existing.get("verdict") == "red" and existing.get("delivered_issue"):
+            return existing
+        fixture = os.environ.get("FLEET_MASTER_READING_FIXTURE")
+        if fixture:
+            reading = fleet_master_reading.fixture_reading(
+                Path(fixture), paths.fleet, slug, commit
+            )
+        else:
+            source = fleet_master_reading.origin_url(paths.engine_root)
+            reference = fleet_master_reading.reference_repository(paths.engine_root)
+            reading = fleet_master_reading.take_reading(
+                slug,
+                commit,
+                source,
+                paths.fleet,
+                reference_repo=reference,
+            )
+        verdict = reading.get("verdict")
+        if verdict == "red" and not reading.get("delivered_issue"):
+            update = fleet_master_ci.apply_host_reading(
+                "fleet-tests.yml",
+                reading,
+                paths.engine_root,
+                paths.alerts,
+                logger=log,
+                state_dir=paths.state,
+            )
+            if update.issue is not None:
+                reading = fleet_master_reading.mark_delivered(
+                    paths.fleet, slug, commit, update.issue
+                )
+        elif verdict == "green":
+            if host_alert.exists():
+                fleet_master_ci.apply_host_reading(
+                    "fleet-tests.yml",
+                    reading,
+                    paths.engine_root,
+                    paths.alerts,
+                    logger=log,
+                    state_dir=paths.state,
+                )
+        unread = verdict == "unread" or (
+            verdict == "red" and not reading.get("delivered_issue")
+        )
+        unread_count = fleet_master_reading.update_unread_streak(
+            paths.state,
+            paths.alerts,
+            slug,
+            commit,
+            unread,
+            logger=log,
+        )
+        reading["unread_count"] = unread_count
+        return reading
+    except (
+        OSError,
+        TimeoutError,
+        fleet_master_ci.MasterCiError,
+        fleet_master_reading.MasterReadingError,
+    ) as exc:
+        unread_count = fleet_master_reading.update_unread_streak(
+            paths.state, paths.alerts, slug, commit, True, logger=log
+        )
+        return {
+            "repository": slug,
+            "commit": commit,
+            "verdict": "unread",
+            "error": str(exc),
+            "unread_count": unread_count,
+        }
+
+
+def master_reading_hold(paths, slug, in_flight, *, take=True):
+    if slug != fleet_master_reading.ENGINE_REPO:
+        return None
+    event = latest_merge(read_ledger(paths.ledger), slug)
+    if not in_flight and event is None:
+        return None
+    if in_flight:
+        try:
+            incidents = open_master_red(slug)
+        except GhError as exc:
+            return ReadingHold(f"master-red incident list unreadable: {exc}")
+        if incidents:
+            return None
+        number = min(in_flight)
+        return ReadingHold(
+            f"PR #{number}: refused: asynchronous merge in flight without a master reading"
+        )
+    commit = _resolve_merge_sha(slug, event)
+    if not commit:
+        return ReadingHold(f"merge PR #{event.get('pr')} has no readable merge commit")
+    existing = fleet_master_reading.read_commit_record(paths.fleet, slug, commit)
+    if existing and (
+        existing.get("verdict") in {"green", "not-applicable"}
+        or (existing.get("verdict") == "red" and existing.get("delivered_issue"))
+    ):
+        return None
+    try:
+        incidents = open_master_red(slug)
+    except GhError as exc:
+        return ReadingHold(f"master-red incident list unreadable: {exc}")
+    if incidents:
+        return None
+    reading = take_master_reading(paths, slug, commit) if take else existing
+    if reading is None:
+        reason = f"merge {commit[:9]} has no master reading"
+    elif reading.get("verdict") == "unread":
+        reason = f"merge {commit[:9]} has an unread master reading"
+    elif reading.get("verdict") == "red" and not reading.get("delivered_issue"):
+        reason = f"merge {commit[:9]} has undelivered red master evidence"
+    else:
+        return None
+    count = int((reading or {}).get("unread_count") or 0)
+    return ReadingHold(reason, quiet=count >= fleet_master_reading.UNREAD_THRESHOLD)
 
 
 # --- rollback reconciliation ---------------------------------------------------------------
@@ -1142,18 +1728,29 @@ def mode_dry_run(paths, slug):
         return 1
     rows = []
     latches = read_latches(paths, slug)
+    holds = read_workflow_holds(paths, slug)
     in_flight = pending_merges(read_ledger(paths.ledger), slug)
+    reading_hold = master_reading_hold(paths, slug, in_flight, take=False)
+    if reading_hold:
+        print(f"  master-reading hold: {reading_hold.reason}")
     master_red = once(lambda: open_master_red(slug))
     always_run = once(lambda: master_always_run(slug))
+    tip_reader = once(lambda: master_tip(slug))
     for number in numbers:
         try:
-            a = assess(slug, number, en, now, master_red, always_run, repo_on)
+            a = assess(slug, number, en, now, master_red, always_run, repo_on,
+                       paths=paths, take_trial=False, tip_reader=tip_reader)
         except GhError as exc:
             rows.append(Assessment(number, f"#{number}", "human", f"unreadable: {exc}", False))
             continue
         held = latches.get(number)
         flying = in_flight.get(number)
-        if a.eligible and held and held.get("head") == a.head and refusal_held(held):
+        hold = holds.get((number, a.head))
+        if a.eligible and hold:
+            move = "merge it yourself" if hold.owner else "a branch update by fleet-rebase is due"
+            why = f"{mc.WORKFLOW_HOLD_REASON}; held since {hold.since}: {move}"
+            a = Assessment(number, a.title, a.kind, why, False, a.head, a.body)
+        elif a.eligible and held and held.get("head") == a.head and refusal_held(held):
             why = (f"merge refusal held after {held.get('count')} attempt(s) since "
                    f"{held.get('since')}: {held.get('error')}")
             a = Assessment(number, a.title, a.kind, why, False, a.head, a.body)
@@ -1163,7 +1760,7 @@ def mode_dry_run(paths, slug):
         rows.append(a)
     for a in rows:
         print("  " + a.line())
-    would = sum(1 for a in rows if a.eligible and not kill)
+    would = sum(1 for a in rows if a.eligible and not kill and not reading_hold)
     print(f"dry-run: {len(rows)} candidate(s), {would} would merge, 0 writes")
     return 0
 
@@ -1198,12 +1795,19 @@ def mode_auto(paths, slug):
                  "merging nothing there (logged once)")
         if not repo_on:
             return 0
+        settle_owed_branches(paths, slug)
+        reading_hold = master_reading_hold(paths, slug, in_flight)
+        if reading_hold:
+            if not reading_hold.quiet:
+                log(f"merging nothing: {reading_hold.reason}")
+            return 0
         try:
             numbers = candidates(slug)
         except GhError as exc:
             log(f"candidate list unreadable: {exc}")
             return 1
         latches = read_latches(paths, slug)
+        holds = read_workflow_holds(paths, slug)
         for number in sorted(set(latches) - set(numbers)):
             clear_latch(paths, slug, number, "no longer an open approved PR")
             del latches[number]
@@ -1215,19 +1819,42 @@ def mode_auto(paths, slug):
                 log(f"PR #{number}: refused: asynchronous merge in flight")
                 continue
             try:
-                a = assess(slug, number, en, now, master_red, always_run)
+                a = assess(slug, number, en, now, master_red, always_run,
+                           paths=paths, take_trial=True)
             except GhError as exc:
                 log(f"PR #{number}: refused: unreadable: {exc}")
                 continue
             held = latches.get(number)
             if held and held.get("head") != a.head:
                 clear_latch(paths, slug, number, "the head changed")
+                held = None
+            hold = holds.get((number, a.head))
+            if hold:
+                request_update(paths, slug, number, a.head, held, hold)
+                if a.eligible:
+                    publish_owner_outcome(paths, slug, number, a.head, hold)
+                    continue
             elif held and a.eligible and refusal_held(held):
                 continue
             if not a.eligible:
                 log(f"PR #{number}: refused: {a.reason}" + (f" (class={a.kind})"
                                                             if a.kind != "human" else ""))
                 continue
+            if a.trial:
+                if paths.kill_switch.exists():
+                    log(f"PR #{number}: refused: kill switch set during the trial")
+                    break
+                try:
+                    again = assess(
+                        slug, number, en, now, lambda: open_master_red(slug), always_run,
+                        paths=paths, tip_reader=lambda: a.trial["tip"],
+                    )
+                except GhError as exc:
+                    log(f"PR #{number}: refused: unreadable after the trial: {exc}")
+                    continue
+                if not again.eligible or again.head != a.head:
+                    log(f"PR #{number}: refused after the trial: {again.reason}")
+                    continue
             if a.computed:
                 log(f"PR #{number}: {a.computed}")
             outcome = merge_one(paths, slug, a, en.hold_secs)

@@ -73,6 +73,12 @@ inline constexpr StageRow kPresent[] = {
     {IRSystem::SCREEN_TEXT, false},
 };
 
+/// RENDER: standard player-facing chrome, after text and before compositing.
+inline constexpr StageRow kPresentation[] = {
+    {IRSystem::PERF_HUD, true},
+    {IRSystem::HELP_OVERLAY, true},
+};
+
 /// A consumer whose `create()` looks up a named resource its provider's
 /// `create()` makes. `getNamedResource` asserts on a miss in a debug build and
 /// is undefined in release, so the provider must be created first.
@@ -93,6 +99,7 @@ inline constexpr CreateEdge kCreateEdges[] = {
     {IRSystem::VOXEL_TO_TRIXEL_STAGE_1, IRSystem::LIGHTING_TO_TRIXEL},
     {IRSystem::VOXEL_TO_TRIXEL_STAGE_1, IRSystem::FOG_TO_TRIXEL},
     // LightOcclusionGridBuffer.
+    {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_VOXEL_AO},
     {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_LIGHT_VOLUME},
     // ComputeSunShadowFrameData.
     {IRSystem::COMPUTE_SUN_SHADOW, IRSystem::LIGHTING_TO_TRIXEL},

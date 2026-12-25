@@ -1,5 +1,4 @@
 #include <irreden/ir_profile.hpp>
-#include <irreden/asset/key_value_store.hpp>
 #include <irreden/ir_platform.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
@@ -21,11 +20,13 @@
 #include <irreden/audio/components/component_midi_lua_handlers.hpp>
 #include <irreden/common/static_audit.hpp>
 #include <irreden/common/static_residents.hpp>
+#include <irreden/common/identity.hpp>
 
 #include <irreden/world.hpp>
 #include <irreden/world/live_resize_frame_hook.hpp>
 #include <irreden/world/main_loop_frame.hpp>
 #include <irreden/world/run_verdict_lua.hpp>
+#include <irreden/world/detail/window_placement.hpp>
 
 #include <array>
 #include <chrono>
@@ -37,74 +38,19 @@
 
 namespace IREngine {
 
-// Persist logical client dimensions separately from the user's explicit
-// Settings save. Maximizing should preserve the previous restored size.
-struct World::WindowPlacement {
-    static constexpr const char *kPath = "save_files/desktop_window.irkv";
-    IRMath::ivec2 normal_{};
-    bool maximized_ = false;
-
-    void observe(GLFWwindow *window) {
-        if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
-            return;
-        }
-        maximized_ = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
-        if (!maximized_) {
-            IRWindow::getWindowSize(normal_);
-        }
-    }
-
-    void install(GLFWwindow *window, WorldConfig &config) {
-        const int widthFloor = config["desktop_min_width"].get_integer();
-        const int heightFloor = config["desktop_min_height"].get_integer();
-        const int minWidth =
-            widthFloor > 0 ? widthFloor : config["init_window_width"].get_integer();
-        const int minHeight =
-            heightFloor > 0 ? heightFloor : config["init_window_height"].get_integer();
-        glfwSetWindowSizeLimits(window, minWidth, minHeight, GLFW_DONT_CARE, GLFW_DONT_CARE);
-        IRWindow::getWindowSize(normal_);
-        const auto saved = IRAsset::loadKeyValueStore(kPath);
-        if (saved.ok()) {
-            int x, y, width, height;
-            glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &width, &height);
-            int left, top, right, bottom;
-            glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
-            const auto extent = [&](const char *key, int minimum, int available) {
-                const double value = saved.value_.getNumber(key, minimum);
-                return value >= minimum && value <= 32768
-                           ? IRMath::min(static_cast<int>(value), IRMath::max(minimum, available))
-                           : minimum;
-            };
-            normal_ = {
-                extent("width", minWidth, width - left - right),
-                extent("height", minHeight, height - top - bottom)
-            };
-            IRWindow::setWindowSize(normal_);
-            glfwSetWindowPos(
-                window,
-                x + (width - normal_.x) / 2,
-                y + top + (height - top - bottom - normal_.y) / 2
-            );
-            if (saved.value_.getBool("maximized", false)) {
-                glfwMaximizeWindow(window);
-            }
-        }
-        observe(window);
-    }
-
-    void save(GLFWwindow *window) {
-        observe(window);
-        IRAsset::KeyValueStore store;
-        store.set("width", static_cast<double>(normal_.x));
-        store.set("height", static_cast<double>(normal_.y));
-        store.set("maximized", maximized_);
-        if (!IRAsset::saveKeyValueStore(kPath, store).ok()) {
-            IRE_LOG_WARN("Could not save desktop window size");
-        }
-    }
-};
-
 namespace {
+constexpr const char *kWindowPlacementPath = "save_files/desktop_window.irkv";
+
+// The initial client size stands in for a floor the creation does not set.
+IRMath::ivec2 desktopMinimumSize(WorldConfig &config) {
+    const int width = config["desktop_min_width"].get_integer();
+    const int height = config["desktop_min_height"].get_integer();
+    return {
+        width > 0 ? width : config["init_window_width"].get_integer(),
+        height > 0 ? height : config["init_window_height"].get_integer()
+    };
+}
+
 IRAudio::AudioManager openAudio(IRRender::detail::Startup &startup) {
     startup.phase(15, "Opening audio and MIDI devices");
     return IRAudio::AudioManager{};
@@ -235,13 +181,27 @@ void applyGuiTextScaleConfig(int scale) {
 
 } // namespace
 
-std::unique_ptr<World::WindowPlacement> World::prepareWindow(bool showLoadingScreen) {
-    std::unique_ptr<WindowPlacement> placement;
-    auto *window = m_IRGLFWWindow.getRawWindow();
-    if (showLoadingScreen && m_worldConfig["desktop_window"].get_boolean() &&
-        !glfwGetWindowMonitor(window)) {
-        placement = std::make_unique<WindowPlacement>();
-        placement->install(window, m_worldConfig);
+std::unique_ptr<IRWorld::detail::WindowPlacement>
+World::installWindowPlacement(const IRWorld::detail::PlacementRun &run) {
+    auto placement = std::make_unique<IRWorld::detail::WindowPlacement>(kWindowPlacementPath);
+    IRWorld::detail::GlfwPlacementWindow window{m_IRGLFWWindow};
+    if (!placement->install(window, desktopMinimumSize(m_worldConfig), run)) {
+        return nullptr;
+    }
+    return placement;
+}
+
+std::unique_ptr<IRWorld::detail::WindowPlacement> World::prepareWindow(bool exitAfterFrames) {
+    const bool showLoadingScreen = m_worldConfig.showLoadingScreen();
+    std::unique_ptr<IRWorld::detail::WindowPlacement> placement;
+    if (showLoadingScreen) {
+        // `capture_` stays false: capture runs suppress the loading screen.
+        placement = installWindowPlacement({
+            .desktopWindow_ = m_worldConfig["desktop_window"].get_boolean(),
+            .exitAfterFrames_ = exitAfterFrames,
+            .windowMode_ = m_IRGLFWWindow.getWindowMode(),
+            .fullscreen_ = glfwGetWindowMonitor(m_IRGLFWWindow.getRawWindow()) != nullptr,
+        });
     }
     m_startup.open(showLoadingScreen);
     return placement;
@@ -250,7 +210,9 @@ std::unique_ptr<World::WindowPlacement> World::prepareWindow(bool showLoadingScr
 World::World(
     const char *configFileName,
     const char *configPresetFile,
-    const WorldConfigOverrides &overrides
+    const WorldConfigOverrides &overrides,
+    const std::filesystem::path &creationManifestPath,
+    std::string_view executableStem
 )
     : m_worldConfig{configFileName, configPresetFile, overrides}
     , m_IRGLFWWindow{
@@ -265,7 +227,7 @@ World::World(
           m_worldConfig.showLoadingScreen() ||
               (IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean())
       }
-    , m_windowPlacement{prepareWindow(m_worldConfig.showLoadingScreen())}
+    , m_windowPlacement{prepareWindow(overrides.exitAfterFrames_)}
     , m_lua{}
     , m_entityManager{}
     , m_commandManager{}
@@ -382,6 +344,12 @@ World::World(
     // name -> dead-id entry that asserts on the next getEntityByName.
     IREntity::singleton<IRComponents::C_EntityEventHandlers>();
     IREntity::singleton<IRComponents::C_MidiLuaHandlers>();
+    if (!creationManifestPath.empty()) {
+        IRPrefab::Identity::load(creationManifestPath, executableStem);
+        if (IRPrefab::Identity::loaded()) {
+            IRWindow::setWindowTitle(IRPrefab::Identity::title());
+        }
+    }
     m_fileDialogPanel = [this](const IRWindow::FileDialogRequest &request) {
         return IRWindow::platformOpenFileDialog(m_IRGLFWWindow.getRawWindow(), request);
     };
@@ -693,12 +661,16 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
         m_startup.finish();
         start();
         const bool failedBeforeFirstFrame = m_runVerdict.failed();
-        auto *window = m_IRGLFWWindow.getRawWindow();
-        const bool desktop = m_worldConfig["desktop_window"].get_boolean() &&
-                             !failedBeforeFirstFrame && !m_captureRunRequested &&
-                             !IRVideo::isAutoCaptureActive() && exitAfterRenderFrames == 0 &&
-                             m_IRGLFWWindow.getWindowMode() == IRWindow::WindowMode::NORMAL &&
-                             window && !glfwGetWindowMonitor(window);
+        const IRWorld::detail::PlacementRun placementRun{
+            .desktopWindow_ = m_worldConfig["desktop_window"].get_boolean(),
+            .failedBeforeFirstFrame_ = failedBeforeFirstFrame,
+            .capture_ = m_captureRunRequested || IRVideo::isAutoCaptureActive(),
+            .exitAfterFrames_ = exitAfterRenderFrames != 0,
+            .windowMode_ = m_IRGLFWWindow.getWindowMode(),
+            .fullscreen_ = glfwGetWindowMonitor(m_IRGLFWWindow.getRawWindow()) != nullptr,
+        };
+        const bool desktop = placementRun.interactiveDesktop();
+        const IRWorld::detail::GlfwPlacementWindow placementWindow{m_IRGLFWWindow};
         if (desktop) {
             const auto gui = IRRender::getCanvas("gui");
             const auto options =
@@ -709,8 +681,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
                 IREntity::setComponent(gui, IRComponents::C_WindowSizedGui{.liveResize_ = true});
             }
             if (!m_windowPlacement) {
-                m_windowPlacement = std::make_unique<WindowPlacement>();
-                m_windowPlacement->install(window, m_worldConfig);
+                m_windowPlacement = installWindowPlacement(placementRun);
             }
         }
         if (!failedBeforeFirstFrame && IRVideo::isAutoCaptureActive()) {
@@ -753,7 +724,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
         const bool paceFrames = m_worldConfig[pacingSetting].get_boolean();
         while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
             if (desktop) {
-                m_windowPlacement->observe(window);
+                m_windowPlacement->observe(placementWindow);
             }
             const auto iterationStart = Clock::now();
             IRRender::device()->prepareCpuFrame(paceFrames);
@@ -808,8 +779,12 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             }
         }
         // Save only after the creation's close guard accepts shutdown.
-        if (desktop && !m_handOffLeaseLost && !m_runVerdict.failed()) {
-            m_windowPlacement->save(window);
+        if (m_windowPlacement) {
+            m_windowPlacement->saveAtExit(
+                placementWindow,
+                placementRun,
+                {.leaseLost_ = m_handOffLeaseLost, .verdictFailed_ = m_runVerdict.failed()}
+            );
         }
     } catch (...) {
         IRE_LOG_ERROR("Unhandled exception in game loop, running cleanup");

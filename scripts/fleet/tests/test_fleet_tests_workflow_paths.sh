@@ -193,6 +193,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/shader_parity_audit.py'
     'scripts/package-smoke.py'
     'scripts/perf/README.md'
+    'scripts/perf/chunk_gate_controls.py'
     'scripts/perf/ci_gate.py'
     'scripts/perf/collider_controls.py'
     'scripts/perf/cross_axis_contact_ao_timing.py'
@@ -284,7 +285,7 @@ replacement_setup_errors() {
     fi
     printf '%s\n' "$suite_block" | grep -q '^      group: fleet-tests-suite-' \
         || echo "suite-group"
-    printf '%s\n' "$suite_block" | grep -q '^      cancel-in-progress: true$' \
+    printf '%s\n' "$suite_block" | grep -qF "      cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
         || echo "suite-cancellation"
 }
 

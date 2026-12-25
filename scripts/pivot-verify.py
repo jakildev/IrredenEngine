@@ -8,7 +8,7 @@ are NO committed reference images — the assertion is pure temporal
 invariance, scored by ``tools/jitter_probe --stationary`` over the sweep
 captured by ``IRShapeDebug --pivot-verify <block>``.
 
-Blocks (see ``g_pivotVerifyBlock`` in ``creations/demos/shape_debug/main.cpp``):
+Blocks (see ``creations/demos/shape_debug/shape_debug_verification.hpp``):
 
 - ``focus-ctr`` / ``focus-off`` — explicit ``setRotationPivotFocus`` on the
   probe center, probe at / off screen center.
@@ -296,7 +296,7 @@ def _score_focus_asserts(output: str, block: str) -> tuple[str, str]:
                 f"{len(moved_view)}/{len(matches)} shots moved the camera pan/zoom "
                 "mid-sweep — a sweep block must hold the view fixed. Fix the "
                 "block's shot table, not the gate; see logPivotFocusAssert in "
-                "creations/demos/shape_debug/main.cpp")
+                "creations/demos/shape_debug/shape_debug_verification.cpp")
     failed = [f"{i} ({float(m['delta']):.3f} > {float(m['tolerance']):g})"
               for i, m in enumerate(matches) if m["result"] == "FAIL"]
     gestures = [m for m in matches if m["gesture"] == "1"]
