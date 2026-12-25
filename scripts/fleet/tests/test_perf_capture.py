@@ -508,7 +508,7 @@ class StateAndReportTests(unittest.TestCase):
                 "FLEET_CAPTURE_TEST_PLATFORM": "1",
             }
             output = io.StringIO()
-            pinned = datetime.fromisoformat("2026-12-19T01:00:00-08:00")
+            pinned = datetime.fromisoformat("2026-12-19T01:00:00")
             with mock.patch.dict(os.environ, environment, clear=False), \
                     mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
                     mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
@@ -578,14 +578,14 @@ class StateAndReportTests(unittest.TestCase):
         cases = (
             (
                 "outside window",
-                datetime.fromisoformat("2026-12-19T12:00:00-08:00"),
+                datetime.fromisoformat("2026-12-19T12:00:00"),
                 None,
                 100,
                 "reason=outside-window value=00:00-07:00",
             ),
             (
                 "idle interval",
-                datetime.fromisoformat("2026-12-19T01:00:00-08:00"),
+                datetime.fromisoformat("2026-12-19T01:00:00"),
                 0,
                 300,
                 "reason=idle-seconds value=300 of 900",
@@ -642,7 +642,7 @@ class StateAndReportTests(unittest.TestCase):
                 "FLEET_CAPTURE_TEST_PLATFORM": "1",
             }
             output = io.StringIO()
-            pinned = datetime.fromisoformat("2026-12-19T01:00:00-08:00")
+            pinned = datetime.fromisoformat("2026-12-19T01:00:00")
             with mock.patch.dict(os.environ, environment, clear=False), \
                     mock.patch.object(RUNNER, "AdmissionLock") as lock_type, \
                     mock.patch.object(RUNNER, "clear_stale_active", return_value=True), \
