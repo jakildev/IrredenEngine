@@ -257,9 +257,9 @@ fi
 
 # --- containment computation survives mixed Windows path spellings ----------
 # `git rev-parse --show-toplevel` yields REPO_ROOT in the Windows drive form
-# (C:/Users/x) while `cd ... && pwd` yields TEST_ABS in the MSYS2 POSIX drive
-# form (/c/Users/x) on the same native-Windows host. A raw prefix-strip of one
-# off the other is a no-op, so every test file would read as "outside the
+# (C:/Users/<account>) while `cd ... && pwd` yields TEST_ABS in the MSYS2 POSIX
+# drive form (/c/Users/<account>) on the same native-Windows host. A raw
+# prefix-strip of one off the other is a no-op, so every test file would read as "outside the
 # repo". Mirrors the wrapper's own REPO_ROOT/TEST_ABS/TEST_REL derivation
 # (fleet-positive-control) against literal path strings — hermetic, with no
 # live git spelling dependence.
@@ -277,19 +277,19 @@ test_rel() {
 }
 
 echo "--- the containment computation matches across mixed root/suite spellings ---"
-assert_eq "$(test_rel 'C:/Users/evinj/src/IrredenEngine' \
-                       '/c/Users/evinj/src/IrredenEngine/scripts/fleet/tests' \
+assert_eq "$(test_rel 'C:/Users/<account>/src/IrredenEngine' \
+                       '/c/Users/<account>/src/IrredenEngine/scripts/fleet/tests' \
                        'test_derive_host.sh')" \
           "scripts/fleet/tests/test_derive_host.sh" \
           "Windows-form root + MSYS-form suite dir -> relative path (was OUTSIDE)"
 # reverse spelling (defensive symmetry): MSYS-form root + Windows-form suite dir
-assert_eq "$(test_rel '/c/Users/evinj/src/IrredenEngine' \
-                       'C:/Users/evinj/src/IrredenEngine/scripts/fleet/tests' \
+assert_eq "$(test_rel '/c/Users/<account>/src/IrredenEngine' \
+                       'C:/Users/<account>/src/IrredenEngine/scripts/fleet/tests' \
                        'test_derive_host.sh')" \
           "scripts/fleet/tests/test_derive_host.sh" \
           "MSYS-form root + Windows-form suite dir -> relative path"
 # a genuinely outside suite still reports OUTSIDE, same-spelling or not
-assert_eq "$(test_rel 'C:/Users/evinj/src/IrredenEngine' '/c/somewhere/else' 'test_x.sh')" \
+assert_eq "$(test_rel 'C:/Users/<account>/src/IrredenEngine' '/c/somewhere/else' 'test_x.sh')" \
           "OUTSIDE" "an unrelated suite dir still reads as outside the repo"
 
 # --- the wrapper: fleet-positive-control ------------------------------------

@@ -1,4 +1,4 @@
-ir-run: /Users/evinjkill/src/IrredenEngine/engine/tools/bin/ir-acquire benchmark -- /private/tmp/pool3-4381-base/build/creations/demos/perf_grid/IRPerfGrid --auto-profile 300 --grid-size 64 --yaw 0 --fog-reveal (timeout: 120s) (window mode: offscreen)
+ir-run: <worktree>/engine/tools/bin/ir-acquire benchmark -- /private/tmp/pool3-4381-base/build/creations/demos/perf_grid/IRPerfGrid --auto-profile 300 --grid-size 64 --yaw 0 --fog-reveal (timeout: 120s) (window mode: offscreen)
 [2026-10-14 00:42:12.767] [ClientLog] [info] Registering lua type LuaEntity
 [2026-10-14 00:42:12.767] [EngineLog] [info] Lua script loaded successfully: /private/tmp/pool3-4381-base/build/creations/demos/perf_grid/scripts/config.lua
 [2026-10-14 00:42:12.767] [ClientLog] [info] Registering lua type LuaEntity

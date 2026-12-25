@@ -14,6 +14,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, summarize, verify_artifacts, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 
 
 def projected_lattice_area(edge: int, yaw: float) -> float:
@@ -240,6 +241,7 @@ def cases(suite: str, frames: int = 300) -> dict[str, list[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument(
         "--suite",
         choices=("all", "motion", "parity", "density", "zoom", "extent", "culling"),
@@ -281,7 +283,10 @@ def main() -> int:
         common,
         args.rounds,
         after_round,
-        runner_options=["--release"] if args.release else [],
+        runner_options=[
+            *(["--release"] if args.release else []),
+            *quiet_guard_options(args.quiet_guard),
+        ],
     )
     return 0
 

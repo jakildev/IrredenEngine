@@ -1,4 +1,4 @@
-ir-run: /c/Users/evinj/src/IrredenEngine/engine/tools/bin/ir-acquire benchmark -- C:/msys64/tmp/r3753/bwt/build/creations/demos/perf_grid/IRPerfGrid.exe --auto-profile 300 --grid-size 64 --yaw 0.35 --fog-reveal (timeout: 180s) (window mode: offscreen)
+ir-run: <worktree>/engine/tools/bin/ir-acquire benchmark -- C:/msys64/tmp/r3753/bwt/build/creations/demos/perf_grid/IRPerfGrid.exe --auto-profile 300 --grid-size 64 --yaw 0.35 --fog-reveal (timeout: 180s) (window mode: offscreen)
 [2026-10-13 19:20:03.607] [ClientLog] [info] Registering lua type LuaEntity
 [2026-10-13 19:20:03.608] [EngineLog] [info] Lua script loaded successfully: C:\msys64\tmp\r3753\bwt\build\creations\demos\perf_grid\scripts\config.lua
 [2026-10-13 19:20:03.608] [ClientLog] [info] Registering lua type LuaEntity

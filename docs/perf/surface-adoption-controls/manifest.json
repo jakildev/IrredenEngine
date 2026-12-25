@@ -22,8 +22,8 @@
       "bytes": 7647
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass0/round-1/manifest.json": {
-      "sha256": "2baa80f3ce490806efc407587468bd5577e7e2ce9f7a43b3988140abfd65147d",
-      "bytes": 2592
+      "sha256": "7c94b879c3d21d6b60acca776b9faa801342bc22c4edf62fe9a9723b6681f926",
+      "bytes": 2530
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass0/round-1/run-1.log.gz": {
       "sha256": "67639db90cd66b55418ac009ae01aac4455eb7f09162e4e263bda6908503f84d",
@@ -38,8 +38,8 @@
       "bytes": 2286
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass0/round-2/manifest.json": {
-      "sha256": "6d4ed9cebf474e29fb929f4699848bf601f14d175f1885c84445a8fe3f7911dc",
-      "bytes": 2633
+      "sha256": "d1d699a1aa6c6617b69aa9874f81e659c0402873f7f6a798c3b64494f4ed1a30",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass0/round-2/run-1.log.gz": {
       "sha256": "798d1e6352a45f8bf553c2844174eec00b83b08bb431af5b1179bb3ab6cfcfab",
@@ -54,8 +54,8 @@
       "bytes": 2275
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass1/round-1/manifest.json": {
-      "sha256": "f6b7f3cd5f7a7682c80518222ebc5ceba2faa6592294ce2bfeccda79d1089a7a",
-      "bytes": 2633
+      "sha256": "1da2a51d96a1a8d7814ee7c9a3d342b6fcb7f41c26a9fe3c0162954b2644ce32",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass1/round-1/run-1.log.gz": {
       "sha256": "e667e48c18dd0b808e5bd5bc1d53e23043681dc0787fb6ed3b63d7c4c204099a",
@@ -70,8 +70,8 @@
       "bytes": 2286
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass1/round-2/manifest.json": {
-      "sha256": "394209a58a518a28d35bc4b2797b0b232073e498a73b42f6236b1975990d15dd",
-      "bytes": 2633
+      "sha256": "5cf7be4af8deba043813c909c5789ca9fd5844fb2cf50a9dde9da54d5e644fc5",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface0-prepass1/round-2/run-1.log.gz": {
       "sha256": "957278979e6f848e7a2c4316fe96b4d2df6ff986e3c15719ff66b5d38acc9a56",
@@ -86,8 +86,8 @@
       "bytes": 2279
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass0/round-1/manifest.json": {
-      "sha256": "f89076ce40f855b39b099d91dd472ab593f12a8c8893f8a71593fa5981543088",
-      "bytes": 2633
+      "sha256": "9294e8435a2cc039f668dcbc8d9d1bb189cd0ae7b6935c551331d1c378ac44cc",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass0/round-1/run-1.log.gz": {
       "sha256": "71aa19c26c7be88e4fdc84f68cc38d913353ab2ed9620f62fa2232080257a6b1",
@@ -102,8 +102,8 @@
       "bytes": 2186
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass0/round-2/manifest.json": {
-      "sha256": "59556f9438ab444f16a308a1be35f44f636985c4bad186adad438e9564f3d277",
-      "bytes": 2633
+      "sha256": "1f328fc8d0239f2802d1a1a0a275cc66b08dfe7574b3786196aa50ae6e386b3e",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass0/round-2/run-1.log.gz": {
       "sha256": "3c43dee24dccc85707fc5e6bcecb5b2f5bc61f21c7718d1887c14c598113e3f7",
@@ -118,8 +118,8 @@
       "bytes": 2172
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass1/round-1/manifest.json": {
-      "sha256": "f2d10bc929145a140238d77456a6bcdaf8a386325fc7bb5706d88bc42b0bab0d",
-      "bytes": 2633
+      "sha256": "6dd85484327535bdeb6ead27d3d556d1bba1936dfc4af8313f19e5e1aab1f935",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass1/round-1/run-1.log.gz": {
       "sha256": "eabedeaad44daa1a223946fb8069df2f014225e6e7ccdd21f08f9ed2cff32d8f",
@@ -134,8 +134,8 @@
       "bytes": 2179
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass1/round-2/manifest.json": {
-      "sha256": "a81176c35314c51e681c3689f6e23ff149b96d6fe847e674b92c5ace9bddf762",
-      "bytes": 2633
+      "sha256": "b0615f36e44090bed35442ab100688122253051761d61bfdeb289381327705f9",
+      "bytes": 2571
     },
     "rejected-retry/per-axis-zoom4-overlap0/per-axis-zoom4-overlap0--surface1-prepass1/round-2/run-1.log.gz": {
       "sha256": "651ad814ccce8a18c05c6897bee71cce5a663c2f97911c57af2791ad4738e6a9",
@@ -162,8 +162,8 @@
       "bytes": 820
     },
     "rejected-window/diagnostic-surface0-prepass1/manifest.json": {
-      "sha256": "40a817f85a75928d33e495683b04e375dfa7a05ff0247aeaa38fb6edbeb905ea",
-      "bytes": 2730
+      "sha256": "cbec956df0ba3d0fe5110994849c78dbff7fa6c20933aba7377dc26e179834c4",
+      "bytes": 2668
     },
     "rejected-window/diagnostic-surface0-prepass1/run-1.log.gz": {
       "sha256": "7fab32222a754ba70c6a612fd1eb9dc559aa70e1af3b7e35f0c99993f882065e",
@@ -178,8 +178,8 @@
       "bytes": 2293
     },
     "rejected-window/diagnostic-surface1-prepass0/manifest.json": {
-      "sha256": "1843ecff0dd2a5e8ed1c6e8837d403170b5c73c7863241c215fffd13afb23e48",
-      "bytes": 2730
+      "sha256": "70d92578113c1b1ed45fbdaf02eb3b2774ff9e609f13a2046f3cde6c1ee9144f",
+      "bytes": 2668
     },
     "rejected-window/diagnostic-surface1-prepass0/run-1.log.gz": {
       "sha256": "c905a23c38474b5e01282878dbbfd8f8c1cf1fc024a4a0c7391505ef08e50edc",
@@ -194,8 +194,8 @@
       "bytes": 2186
     },
     "rejected-window/diagnostic-surface1-prepass1/manifest.json": {
-      "sha256": "1af40ae21f4d3c36a3d1d6fba9f8073357845fb9de48195749146019e4866edc",
-      "bytes": 2705
+      "sha256": "727322f3ed3315e362d0c49378166d0998eb8c4833e60d369a4e1e06caa60e6a",
+      "bytes": 2643
     },
     "rejected-window/diagnostic-surface1-prepass1/run-1.log.gz": {
       "sha256": "15e25276b22326c26f825b873be03c6516b82c99c063c6180ee5e18ca09875d9",
@@ -230,8 +230,8 @@
       "bytes": 1317
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass0/round-1/manifest.json": {
-      "sha256": "6fbd7d36a6bb0b63108e26df90112814d097a3b1f6cdfe01784a2cf6b9b2d3d4",
-      "bytes": 2696
+      "sha256": "a218cf7cafd8042915756ef712e42c51236fe941390fb579d86225c1eaa25101",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass0/round-1/run-1.log.gz": {
       "sha256": "dcbeb1103f87cd1d94674e5c94abedd4b9b8a44c50a5fd5b2ead99d315a1313e",
@@ -246,8 +246,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass0/round-2/manifest.json": {
-      "sha256": "b1bbf791f8a3875fa36683855d819bddd64403c047ad787b1824f02254fd3fb9",
-      "bytes": 2696
+      "sha256": "36930f8a2c447c10322c221c60e0de7ab8d849c331713621233f29e024d8ec56",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass0/round-2/run-1.log.gz": {
       "sha256": "d9d5551b7ba07b56de465c29616b46071facf3f1d7b8e967664be4b67bf1a00c",
@@ -262,8 +262,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass1/round-1/manifest.json": {
-      "sha256": "5695c64ab4c16c3fe7641bb76cb5f39d50ab77feb1a4218a595db79549e41dcb",
-      "bytes": 2696
+      "sha256": "06e0c801e945efb719e7cdbd360404f5b8bf3833824947cf92cc99fe78568431",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass1/round-1/run-1.log.gz": {
       "sha256": "d270f584be601f66e22438039f64f2d75e5bfff11769e5002d70bd331709d350",
@@ -278,8 +278,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass1/round-2/manifest.json": {
-      "sha256": "d2da98eab073b36cffdf98c1a8ea16e743b8325e7d11a93d26af9ecbff662db6",
-      "bytes": 2696
+      "sha256": "0dd9e83d217b1315d4fec156b19ed6a2810ed5fb0f7975639d2faf4dc0007609",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface0-prepass1/round-2/run-1.log.gz": {
       "sha256": "e2014c84997d5df90cb1ef3f783fecf8e334c1d33dedc4cc23cb9b14c69281e1",
@@ -294,8 +294,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass0/round-1/manifest.json": {
-      "sha256": "d8612a01febb9874d3b3acdadb34ac4d434d540c4ef088322e0b9db1eef6bb1c",
-      "bytes": 2696
+      "sha256": "4c1c35e0b8378b3d159258a4161ab975e2ba1bb62f8b4afb53863dd7e8008878",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass0/round-1/run-1.log.gz": {
       "sha256": "0a1917e7b1497caa2e0d0e77343267683c58d8958d2ea6bd99a34e60220cb391",
@@ -310,8 +310,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass0/round-2/manifest.json": {
-      "sha256": "a8942fe4a7fed28d03128416d8a54c4028046eff57620758af7e0128942a6ef8",
-      "bytes": 2696
+      "sha256": "58f2977d8188ef8ad18fd6bb79edf6361390d4f206c928fdd3a3e51a14320011",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass0/round-2/run-1.log.gz": {
       "sha256": "8c660c43073f090cb1b1be75d0c749736c9d340313d22b14a6bd062a3c37957a",
@@ -326,8 +326,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass1/round-1/manifest.json": {
-      "sha256": "071265abc8a96ca01bb151c067c39b3fa6c2889eb02c7ce264a63fd0466cde71",
-      "bytes": 2696
+      "sha256": "de15db3b4ad1e8d8cc5e9da47da80f4dd62e52a8abcefc48fa76024cdcacbca3",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass1/round-1/run-1.log.gz": {
       "sha256": "ae5e7b28981453a8d5929e943b2b1d20861c3490ac123323251cbed428f33288",
@@ -342,8 +342,8 @@
       "bytes": 1886
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass1/round-2/manifest.json": {
-      "sha256": "cde8a041d3bf05d10045a817463140f2b22460fdca44c6e916212ea3c7878800",
-      "bytes": 2696
+      "sha256": "e20d28c92092b777aa76e2f337b19d2b9161eee89b35f97d5603537ec5cb49de",
+      "bytes": 2634
     },
     "rejected-window/timing/cardinal-zoom4-overlap16--surface1-prepass1/round-2/run-1.log.gz": {
       "sha256": "75a243aff18441ad1a9276692e950f49374398f96344e7894900a86e74023e9b",
@@ -366,8 +366,8 @@
       "bytes": 20585
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass0/round-1/manifest.json": {
-      "sha256": "82d9af1227613b4044b4c61d7ec7bcb1edbdc1271e98360edef2133021c93278",
-      "bytes": 2576
+      "sha256": "052fe9065c058f53896bfc561e28df091c77e9ac9bf23132a4344f3fd2aa0734",
+      "bytes": 2514
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass0/round-1/run-1.log.gz": {
       "sha256": "251dcd8857fcb8ba0095715f4e9c22c624dba509a65216ce8daf9b4c430bb318",
@@ -382,8 +382,8 @@
       "bytes": 2275
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass0/round-2/manifest.json": {
-      "sha256": "62f14a1126e4c74232071910a50902a2f327be1c7a816f228f550d5265fe2b5e",
-      "bytes": 2552
+      "sha256": "fd45b337c59111f18d64f357a5b68b25c34c98b96319432589f295e9ae58cab8",
+      "bytes": 2490
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass0/round-2/run-1.log.gz": {
       "sha256": "02295edcff0ca70919c576cd181de55a95ad33dc717e791ae39842adb8627870",
@@ -398,8 +398,8 @@
       "bytes": 2274
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass1/round-1/manifest.json": {
-      "sha256": "60f17060d387e008e0c09cd032cb873ec3a261bb49f000afd527b648ad95d4bc",
-      "bytes": 2575
+      "sha256": "0052ee1c4d86c1ae2c1fd133eff2003bad999872690200c875b559c7b460bf43",
+      "bytes": 2513
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass1/round-1/run-1.log.gz": {
       "sha256": "0543636ca5c2c9f2deaf26e409dba64209eafbc4ae3f081feb9cfaf208bed280",
@@ -414,8 +414,8 @@
       "bytes": 2275
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass1/round-2/manifest.json": {
-      "sha256": "3024b8312cc3c52d950abb498e4f293a8425dc1c5ebd21a0cf30568e0b566fb7",
-      "bytes": 2552
+      "sha256": "3106aea25ca119afe9ee0d5b33f8df2d33c278725428cfba1bd4207649d164b5",
+      "bytes": 2490
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface0-prepass1/round-2/run-1.log.gz": {
       "sha256": "1235bbd943ed1f8870b58d736a0c0cacb7c03ad5df8d47567e48af8e4bb2b22c",
@@ -430,8 +430,8 @@
       "bytes": 2274
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass0/round-1/manifest.json": {
-      "sha256": "b7ff25a633ef10f6a55cd50076e5ca97b74eba6fdf5f3b0503e50025b747a4d9",
-      "bytes": 2576
+      "sha256": "373169bb56782491d724a8f761b5fa81c0d7ba4434ee1491ccdf2519d1cb1ffd",
+      "bytes": 2514
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass0/round-1/run-1.log.gz": {
       "sha256": "fe1c7db440e87917eb84aacc4cd181f42ba5ce972034613046b6766d94d32f65",
@@ -446,8 +446,8 @@
       "bytes": 2168
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass0/round-2/manifest.json": {
-      "sha256": "8785196517b9aab743f0b26332c85aee52e48622a6c88f71a589d59b9cc17464",
-      "bytes": 2552
+      "sha256": "8c72354b80e51522a73e6d65cf4b5adbe790fba1fb81d528a58cc126539b7dd0",
+      "bytes": 2490
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass0/round-2/run-1.log.gz": {
       "sha256": "1bef873deafd51096f5a0f5dca91a4f4a5c8c299efbf8966c929f5229d021201",
@@ -462,8 +462,8 @@
       "bytes": 2168
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass1/round-1/manifest.json": {
-      "sha256": "9e879c63fa4a22c7fb6ae96422870e945da4cfafe5559bfbd34ca4180adcd1fc",
-      "bytes": 2576
+      "sha256": "722081248f61dd20d7ce99ca6ba0cae46b9378250faad443ff0daf2f10fc5cf0",
+      "bytes": 2514
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass1/round-1/run-1.log.gz": {
       "sha256": "8a7e6f5ef02b38c001be089709757ff05eb38c47ee24653741d76e3e0d4202f3",
@@ -478,8 +478,8 @@
       "bytes": 2168
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass1/round-2/manifest.json": {
-      "sha256": "257a2e46c7560a99114730ab22a40713b6fee18928d80910dbafdc497f191fb0",
-      "bytes": 2552
+      "sha256": "ac066697aa1f05fff298dfb136e7b3c66595053b13e0e033c9581f24b89714df",
+      "bytes": 2490
     },
     "rejected-window/timing/per-axis-zoom4-overlap0--surface1-prepass1/round-2/run-1.log.gz": {
       "sha256": "e81ae1bcb03abf6865d313907de127910129610d674f9b47038669a935f77ab8",
@@ -494,8 +494,8 @@
       "bytes": 2168
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass0/round-1/manifest.json": {
-      "sha256": "e3d52c42ff54550e1083058c2913e7351bea60dc30532b03e80cf32dc605a45e",
-      "bytes": 2730
+      "sha256": "27b970972841f1c26b64314ee277ced916da006d0bcb673992b303f2d1b59591",
+      "bytes": 2668
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass0/round-1/run-1.log.gz": {
       "sha256": "0ee6f03d580e512ca8f8f1d041a7546f8d8a5a441c89e51624f7c5dfa6a09a9f",
@@ -510,8 +510,8 @@
       "bytes": 2293
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass0/round-2/manifest.json": {
-      "sha256": "5bed40617feaee6b65a83ff237713cc80fc2cc04c30281eda1bcc7c305b4a805",
-      "bytes": 2706
+      "sha256": "9d54634817b730402a4c0f4692348eb04fb380ed19c0f59f71ac99347bc45ee0",
+      "bytes": 2644
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass0/round-2/run-1.log.gz": {
       "sha256": "a2a896bead729f0e970e582aee364bbe2ca6d37e89af279edf66e89726343a3b",
@@ -526,8 +526,8 @@
       "bytes": 2293
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass1/round-1/manifest.json": {
-      "sha256": "6f04e7d4a785bcc1dfc0209b3758eb0f6f0392defc6dbe58f37481069aba3de6",
-      "bytes": 2730
+      "sha256": "0cf37f8e06985341ce3d82d724b008b743972aacc2ed5c4f950320c7276a21c4",
+      "bytes": 2668
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass1/round-1/run-1.log.gz": {
       "sha256": "c5e49d55114cf826cac805a4cb5dff698303ca143cd390ace35ea03a4c18c88b",
@@ -542,8 +542,8 @@
       "bytes": 2293
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass1/round-2/manifest.json": {
-      "sha256": "7506d5475a15ac8b40415be528f3cbc545fb6dbbe0429d0f48026be7b35fb646",
-      "bytes": 2706
+      "sha256": "b1138d20df3cbbae477cee69e9f314bf2e977138a236bcaa294d84961f18bf5d",
+      "bytes": 2644
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface0-prepass1/round-2/run-1.log.gz": {
       "sha256": "da5442ff5f1922562ebe16bbe4c699335c5ce244d57910478a617e0c75ede321",
@@ -558,8 +558,8 @@
       "bytes": 2293
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass0/round-1/manifest.json": {
-      "sha256": "6bdb80833b6af09088414a98edbd05cf6ac82879d27318a534dbcc7760db428b",
-      "bytes": 2730
+      "sha256": "d18c5cd6061cc02e7f0456d06ef6d68edc722b889fed7cf3e80430f146d28966",
+      "bytes": 2668
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass0/round-1/run-1.log.gz": {
       "sha256": "4a98bbcb5ef19756d44c9182ac1b293c41b13bd1d00a815a678d7bb4a485a660",
@@ -574,8 +574,8 @@
       "bytes": 2186
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass0/round-2/manifest.json": {
-      "sha256": "7f93773ecbe258c2f9533428f5b0d2d6b965b24739381f02350c20a1525c67da",
-      "bytes": 2706
+      "sha256": "c1e7e5f04a5468c6d60d7b8b6c942421738f90e740a667c3f2a7b8299fe52f25",
+      "bytes": 2644
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass0/round-2/run-1.log.gz": {
       "sha256": "2e8a3599c4c5da240a0725257a93887c23db87705afb70c17000ba96fcaa5bbe",
@@ -590,8 +590,8 @@
       "bytes": 2186
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass1/round-1/manifest.json": {
-      "sha256": "42866b81acb17a2d3851b7eaffb9e5682a5ec15d4483a7f7c3c584f867855ee4",
-      "bytes": 2730
+      "sha256": "f85d937fc6ebf94f541f537ea9489366a9359c6532f37f2ad538f29baf25f2b6",
+      "bytes": 2668
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass1/round-1/run-1.log.gz": {
       "sha256": "cb6c2bffb9d68d7a10422542f2113da3707c42371d96a12657ec1bfb649c095e",
@@ -606,8 +606,8 @@
       "bytes": 2186
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass1/round-2/manifest.json": {
-      "sha256": "d1d90e0f191d313231fb29149dc248436daeb00b709f2dcb83f5245888050eb6",
-      "bytes": 2705
+      "sha256": "19733d1101f27f5cff2f3cca872dca7d11465f1a2105dccaed2664b6bd1acd3e",
+      "bytes": 2643
     },
     "rejected-window/timing/per-axis-zoom4-overlap16--surface1-prepass1/round-2/run-1.log.gz": {
       "sha256": "fc803f5656cafc23e6770e55e2349c8d021f6b6992b61500265714e64f5b813c",

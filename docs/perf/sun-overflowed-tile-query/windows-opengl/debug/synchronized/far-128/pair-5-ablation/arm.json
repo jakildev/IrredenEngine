@@ -47,7 +47,7 @@
       "0",
       "-60",
       "--config-preset",
-      "C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-3/docs/perf/sun-overflowed-tile-query/windows-opengl/debug/synchronized.lua"
+      "<worktree>/docs/perf/sun-overflowed-tile-query/windows-opengl/debug/synchronized.lua"
     ]
   },
   "metrics": {
