@@ -262,6 +262,8 @@ remote_sha() { git -C "$AUTH" fetch -q origin && git -C "$AUTH" rev-parse "origi
 echo "T1: orphan clean repair retargets before push and starts runs"
 export MODE=orphan
 slice_for 101 child-clean
+PATCH_BEFORE=$(git -C "$AUTH" diff parent..child-clean \
+    | git patch-id --stable | awk '{print $1}')
 T1=$("$REBASE" --auto --rearm-trigger 2>&1)
 assert_contains "$T1" "repaired orphaned base" "clean orphan repaired"
 assert_eq "$(sed -n '1p' "$EVENT_LOG")" retarget "retarget is the first remote mutation"
@@ -272,6 +274,11 @@ assert_absent "$(cat "$EVENT_LOG")" "no-runs:" \
     "replayed head is never pushed against the conflicting old base"
 assert_eq "$(git -C "$AUTH" diff --name-only origin/master "$(remote_sha child-clean)")" \
     "child-clean.txt" "repaired head contains only the child change"
+PATCH_AFTER=$(git -C "$AUTH" diff origin/master.."$(remote_sha child-clean)" \
+    | git patch-id --stable | awk '{print $1}')
+assert_eq "$PATCH_AFTER" "$PATCH_BEFORE" "repair preserves the child's patch"
+assert_eq "$(cat "$PR_BASE_DIR/child-clean")" master "repaired child targets master"
+assert_eq "$(remote_sha parent)" "$PARENT_HEAD" "parent branch remains at the merged head"
 
 echo "T1b: a repaired child still listed on the parent branch is left alone"
 export LIVE_BASE=master
