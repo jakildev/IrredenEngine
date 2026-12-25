@@ -6,10 +6,12 @@ hand them only what needs their hands, and file the next work the state
 calls for. The deterministic half is the
 read-only `fleet-survey` tool; the acting half is this flow.
 
-**Cue-only, never auto-run.** Cues: "unblock the fleet", "fleet unblock",
+**Ordinary runs are cue-only.** Cues: "unblock the fleet", "fleet unblock",
 "why is the fleet idle", "is anything really blocked", "what should the
-fleet work on next". An objectives sweep or a triage sweep may follow
-from its findings; this flow does not replace either.
+fleet work on next". The separately bounded
+[`decision-round`](decision-round.md) flow may invoke the four-row timed grant
+below. An objectives or triage sweep may follow a cued run's findings; neither
+is part of a timed round.
 
 Each repo's `.claude/skills/fleet-unblock/SKILL.md` is a thin wrapper that
 points here and answers the delta keys below
@@ -33,11 +35,15 @@ points here and answers the delta keys below
 
 ## Hard rules
 
-- **Act only inside the authority table, and only on a cue.** Everything
-  else is a question for the human in the session (Step 6) or, when it
-  needs the human's hands, a listed command. Label writes for untriaged
-  issues go through `fleet-triage-sweep apply` so the race guard and the
-  audit log still run; the human never edits a staging file.
+- **Act only inside the authority table.** A cued run uses the wrapper's
+  grant. By the owner's decision of 2026-12-24, a timed decision round carries
+  only four rows: factual `fleet:needs-human`; a park whose blocker PR merged
+  while its issue remains open for a check; a park with no parsable
+  `Parked-until:` line; and the ghost row's fallback. It never answers a
+  product or design call, decides because time passed, merges, or acts outside
+  the table. Everything else is asked in-session or listed for human hands.
+  Label writes for untriaged issues still go through `fleet-triage-sweep
+  apply`; a timed round never runs triage.
 - **Every close and every approval cites its evidence** in the comment or
   the staging basis: the merged PR, the plan comment, the umbrella, the
   file read. A verdict without a citation is not executed.
