@@ -107,8 +107,8 @@ default: `LuaScript::setEcsDefaultMode` (`EVAL`). With codegen, init in order: `
 
 `registerSystem({ name, components, reads?, excludes?, tick, concurrency?, mode? })` returns a `SystemId` for any pipeline.
 
-- Name components by handle (`IRComponent.C_LocalTransform`, or the value
-  `IRComponent.register` returned); strings resolve but hide typos. A listed component counts as written unless it is under `reads` (read-only column: `:at` returns a copy, a write raises), and a system that writes a pose component never matches a [static resident](../../docs/design/static-residents.md); registering `C_Static` installs `IRStatic` (`freeze`, `thaw`, `resettle`, `isStatic`, `isSettled`, `stats`).
+- Name components by handle (`IRComponent.<name>`, or what
+  `IRComponent.register` returned) or string. An unknown string raises at registration; an unset `IRComponent.<name>` is `nil` and drops out (codegen errors). A listed one is written unless under `reads` (`:at` copies, writes raise); pose writers never match a [static resident](../../docs/design/static-residents.md); registering `C_Static` installs `IRStatic` (`freeze`, `thaw`, `resettle`, `isStatic`, `isSettled`, `stats`).
 - `tick` runs once per matched archetype over `arch.length`, `arch.entityAt(i)`,
   and the column views.
 - `concurrency` takes `IRSystem.Concurrency.*`; EVAL runs `PARALLEL_FOR` as

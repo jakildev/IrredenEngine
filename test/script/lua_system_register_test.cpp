@@ -551,8 +551,12 @@ TEST_F(LuaSystemRegisterTest, ReplaceSystemBodyOnUnknownIdRaisesLuaError) {
 
 // ---- excludes filter --------------------------------------------------------
 
-TEST_F(LuaSystemRegisterTest, ExcludesFilterDropsTaggedArchetype) {
-    auto &lua = m_lua.lua();
+void expectExcludesSkipsTagged(
+    IRScript::LuaScript &script,
+    IRSystem::SystemManager &systemManager,
+    const std::string &excludesEntry
+) {
+    auto &lua = script.lua();
     ASSERT_TRUE(lua.safe_script("Skip = IRComponent.register('Skip', { dummy = 0 })").valid());
 
     auto entityKeep = IREntity::createEntity(TestPos{1.0f, 0.0f, 0.0f}, TestVel{1.0f, 0.0f, 0.0f});
@@ -563,11 +567,11 @@ TEST_F(LuaSystemRegisterTest, ExcludesFilterDropsTaggedArchetype) {
     ASSERT_TRUE(setup.valid());
 
     auto regResult = lua.safe_script(
-        R"(
+        "local excluded = " + excludesEntry + R"(
         sysId = IRSystem.registerSystem({
             name = 'KeepOnly',
             components = { 'TestPos', 'TestVel' },
-            excludes = { 'Skip' },
+            excludes = { excluded },
             tick = function(arch)
                 for i = 0, arch.length - 1 do
                     local pos = arch.TestPos:at(i)
@@ -582,11 +586,19 @@ TEST_F(LuaSystemRegisterTest, ExcludesFilterDropsTaggedArchetype) {
     ASSERT_TRUE(regResult.valid()) << sol::error{regResult}.what();
     const IRSystem::SystemId sysId = regResult.get<lua_Integer>();
 
-    m_system_manager.registerPipeline(IRTime::Events::UPDATE, {sysId});
-    m_system_manager.executePipeline(IRTime::Events::UPDATE);
+    systemManager.registerPipeline(IRTime::Events::UPDATE, {sysId});
+    systemManager.executePipeline(IRTime::Events::UPDATE);
 
     EXPECT_FLOAT_EQ(IREntity::getComponent<TestPos>(entityKeep).x, 101.0f);
     EXPECT_FLOAT_EQ(IREntity::getComponent<TestPos>(entitySkip).x, 1.0f);
+}
+
+TEST_F(LuaSystemRegisterTest, ExcludesFilterDropsTaggedArchetype) {
+    expectExcludesSkipsTagged(m_lua, m_system_manager, "'Skip'");
+}
+
+TEST_F(LuaSystemRegisterTest, ExcludeNamedByComponentKeyDropsTaggedArchetype) {
+    expectExcludesSkipsTagged(m_lua, m_system_manager, "IRComponent.Skip");
 }
 
 // ---- T-223: Concurrency field ----------------------------------------------
