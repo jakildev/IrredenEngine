@@ -284,10 +284,11 @@ state holds no work of anyone's:
   included.
 
 Moving `HEAD` and the index to that commit is then the same act as a healthy
-tick's advance, and the repair writes no working-tree file. It re-reads `HEAD`
-first and gives up if it moved, so it never moves `master` backwards. A
-failing git command means no match, and the tree is left alone with the usual
-warning.
+tick's advance, and the repair writes no working-tree file. Just before the
+reset it checks the branch, the staged state and `HEAD` again, and gives up if
+any of them changed during the match, so it does not move a session's branch,
+drop its staging or take `master` backwards. A failing git command means no
+match, and the tree is left alone with the usual warning.
 
 A fast-forward that stopped partway through its file writes is not repaired.
 Finishing or undoing it means overwriting files, and a session that copied

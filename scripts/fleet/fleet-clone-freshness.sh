@@ -362,7 +362,11 @@ _heal_half_applied_ff() {
     local root="$1" head target err
     head="$(git -C "$root" rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
     target="$(_half_applied_target "$root" "$head")" || return 1
-    # A concurrent git op may have moved master since; never move it backwards.
+    # Matching the tree takes seconds, long enough for a session to switch
+    # branches, stage or commit. The reset would move that branch, drop that
+    # staging or take master backwards.
+    [[ "$(git -C "$root" symbolic-ref --quiet HEAD 2>/dev/null)" == refs/heads/master ]] || return 1
+    git -C "$root" diff-index --cached --quiet "$head" 2>/dev/null || return 1
     [[ "$(git -C "$root" rev-parse --verify --quiet HEAD 2>/dev/null)" == "$head" ]] || return 1
     if ! err="$(LC_ALL=C git -C "$root" reset --mixed --quiet "$target" 2>&1 >/dev/null)"; then
         printf '%s\n' "$err" | _git_error_line

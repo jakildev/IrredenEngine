@@ -791,12 +791,24 @@ done
 reset_skip_counter
 
 # --- T33: the repair itself backs off ----------------------------------------
-echo "T33: a moved HEAD or a refused reset leaves the clone alone"
+echo "T33: a change under the match or a refused reset leaves the clone alone"
 fresh_half_applied
 target_fn=$(declare -f _half_applied_target || true)
 _half_applied_target() { git_q "$CLONE4" update-ref refs/heads/master "$C4"; echo "$A4"; }
 _heal_half_applied_ff "$CLONE4" 2>/dev/null && fail "healed over a HEAD that moved" || ok "gives up when HEAD moved"
 [[ "$(git -C "$CLONE4" rev-parse HEAD)" == "$C4" ]] && ok "master not moved backwards" || fail "master moved backwards"
+
+fresh_half_applied
+_half_applied_target() { git_q "$CLONE4" checkout -b claude/session-branch; echo "$C4"; }
+_heal_half_applied_ff "$CLONE4" 2>/dev/null && fail "healed over a branch switch" || ok "gives up when the branch switched"
+[[ "$(git -C "$CLONE4" rev-parse claude/session-branch)" == "$A4" ]] \
+    && ok "session branch not moved" || fail "session branch moved"
+
+fresh_half_applied
+_half_applied_target() { git_q "$CLONE4" add edited; echo "$C4"; }
+_heal_half_applied_ff "$CLONE4" 2>/dev/null && fail "healed over a new staged entry" || ok "gives up when something was staged"
+[[ "$(git -C "$CLONE4" diff --cached --name-only)" == edited ]] \
+    && ok "staged entry kept" || fail "staged entry dropped"
 eval "$target_fn"
 
 export FLEET_FRESHNESS_SKIP_ESCALATE_N=1
