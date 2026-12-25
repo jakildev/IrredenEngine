@@ -93,3 +93,63 @@ whose effect-off twins had none.
   lighting route while an overlay is on, so the overlay grades another route
   than the frame renders: four rows whose frames were pixel-identical between
   parent and head differed on 13,520 to 75,472 overlay pixels.
+
+## Coverage re-bless clause
+
+The pixel criterion a plan writes for a re-bless whose only intended change is
+coverage: a stage draws raster samples it previously dropped or stops drawing
+samples it wrongly drew. Every sample present in both images keeps its place and
+colour. That premise comes from the change's source or its own coverage oracle,
+not from the captures. A coverage change on an SDF silhouette takes this clause,
+not the broader confinement rule in
+[`sdf-receiver-geometry.md`](../design/sdf-receiver-geometry.md).
+
+- **Sample width.** The plan states `w`, the width in screen pixels of one
+  raster sample of the changed stage. A candidate capture must confirm it:
+  every horizontal run of changed pixels is exactly `w` pixels wide. A run of
+  another width is a finding, reported with its row and position; the window is
+  not fitted to the furthest changed pixel.
+- **Clause.** On every moved row, every pixel that differs between same-session
+  parent and head captures has its new RGB colour present in the parent within
+  a square `(2·w+1)²` screen-pixel window centred on that pixel. The compare is
+  exact, with no tolerance. Ignore a `2·scale`-pixel frame border, matching the
+  sub-pixel clause. A miss is a finding reported with its row and position; the
+  window is never widened and no tolerance is added.
+- **Parent.** The base branch's code built and captured in the same session as
+  the head, at the same pose and presentation settings. A committed reference
+  is never the parent for this class: an exact compare would also grade drift
+  from another session.
+- **What it proves.** The new pixels reuse a nearby colour at the changed
+  stage's sample scale. It does not prove which samples were filled or removed,
+  that none is still missing, or placement; the change's coverage oracle carries
+  those claims. It does not prove a colour that vanished: record the reverse
+  direction, old in new, but never grade it as this clause's gate.
+- **Limit.** Exact colour locality assumes the surface colour is constant across
+  neighbouring samples. A shaded gradient can miss on a correct coverage fix.
+  Removal, output scales other than 2, OpenGL, and stages whose samples are not
+  axis-aligned screen blocks have not been measured.
+
+The clause was measured over seven `IRShapeDebug` reference rows on Metal at
+2560×1440 and output scale 2. The cardinal canvas sample is 2 framebuffer
+pixels wide, so `w` is 4 screen pixels and the clause's window is 9×9. All
+548 horizontal changed runs were 4 pixels wide. The 9×9 forward compare found
+all 2,192 changed pixels; the sub-pixel class's 5×5 window found 1,932, so it
+is half a sample here and rejects a correct fill. A narrower 9×5 window also
+found all 2,192 pixels, but was not measured across the full capture scope and
+is not the clause. The confinement rule's edge check found 240 of 256 pixels
+on one row; its colour-range check found all pixels but permits blended colours
+that exact comparison rejects.
+
+| Row | Changed | 5×5 | 7×7 | 9×9 | Reverse 9×9 |
+|---|---:|---:|---:|---:|---:|
+| `zoom4_yaw90` | 320 | 280 | 310 | 320 | 320 |
+| `zoom4_yaw180` | 328 | 280 | 314 | 328 | 320 |
+| `zoom4_yaw270` | 256 | 240 | 256 | 256 | 248 |
+| `zoom8_yaw180` | 608 | 544 | 608 | 608 | 584 |
+| `zoom4_pan16_yaw90_pivot` | 320 | 280 | 310 | 320 | 320 |
+| `zoom4_pan16_yaw180_pivot` | 328 | 280 | 314 | 328 | 320 |
+| `lod_scene_return_yaw180` | 32 | 28 | 31 | 32 | 32 |
+| **Total** | **2,192** | **1,932** | **2,143** | **2,192** | **2,144** |
+
+The reverse direction failed on four rows (2,144 of 2,192 pixels), so it
+cannot be a gate for a correct fill.

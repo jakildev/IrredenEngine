@@ -555,6 +555,10 @@ per channel, within P's 11x11 neighbourhood range at that pixel, plus or
 minus 2 levels. At most 1% of changed pixels may fall outside that local range,
 and no outlier cluster may contain 4 or more adjacent pixels.
 
+A change whose only intended effect is filling or removing raster samples uses
+the [coverage re-bless clause](../agents/VALIDATION-RENDER-FEATURES.md#coverage-re-bless-clause)
+instead; the confinement edge rule can reject a correct coverage change.
+
 "New colour equals the adjacent lit face" is not what the recovery renders.
 The recovered ring carries the face's lit shade at that point, including
 sun-shadow, point-light and sky terms, so a soft lighting edge can produce
