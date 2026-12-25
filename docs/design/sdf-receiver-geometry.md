@@ -26,6 +26,14 @@ this scalar test. There is no new image tolerance.
 
 Positive controls reverse yaw polarity or a normal, round the continuous entry
 depth or fragment coordinates, or accept an out-of-bounds parallel slab. Each altered shader fails the oracle.
+
+A second test executes the box route of `findSurfaceDepth` at the four exact
+cardinals, for solid and hollow boxes, against an oracle in integers. There a
+silhouette ray enters and leaves a scaled box at the same depth, so the solver
+must keep a tie: the divisions in `boxSurfaceIntervalYaw` round some ties to a
+miss, and the exact cardinals therefore use `boxDepthIntersect`, with X and Y
+extents exchanged on the odd quarter turns.
+
 The suite is discovered by the render-harness CI runner. Shader-only edits
 trigger that workflow, which requires a C++ compiler and an unskipped SDF
 suite. This validates the intersection helpers, not production shadow or
