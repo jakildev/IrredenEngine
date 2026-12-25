@@ -37,6 +37,9 @@ extract_fence "$STACKABLE" "2. Base and claim→open repair:" "$TMPROOT/stackabl
 extract_fence "$STACKABLE" "## Open (or reconcile)" "$TMPROOT/open.sh"
 extract_fence "$NATIVE" "Idempotent:" "$TMPROOT/native.sh"
 extract_fence "$REVIEW" "## Merged-parent gate" "$TMPROOT/review.sh"
+assert_contains "$(cat "$TMPROOT/native.sh")" \
+    "--json number,state,headRefOid,baseRefName" \
+    "native link reads the parent's base branch"
 sed -i.bak 's/"<N>"/"42"/g' "$TMPROOT/stackable.sh"
 sed -i.bak 's/^base=<the PR.*/base="parent"/; s/^child_pr=.*/child_pr=200/' "$TMPROOT/native.sh"
 sed -i.bak 's/^base=<the child.*/base="parent"/; s/^child_pr=.*/child_pr=200/' "$TMPROOT/review.sh"
@@ -83,14 +86,20 @@ def event(value):
 
 if args[:2] == ["pr", "list"]:
     if "--head" in args and args[args.index("--head") + 1] == "parent":
-        merged = {"number": 90, "state": "MERGED", "headRefOid": "abc123"}
-        opened = {"number": 91, "state": "OPEN", "headRefOid": "def456"}
+        merged = {"number": 90, "state": "MERGED", "headRefOid": "abc123",
+                  "baseRefName": "master"}
+        opened = {"number": 91, "state": "OPEN", "headRefOid": "def456",
+                  "baseRefName": "middle" if mode == "chain" else "master"}
         rows = []
         if mode in {"merged", "both", "rebase-fail"}:
             rows.append(merged)
-        if mode in {"open", "both", "page2"}:
+        if mode in {"open", "both", "page2", "chain"}:
             rows.append(opened)
         print(json.dumps(rows))
+    elif "--head" in args and args[args.index("--head") + 1] == "middle":
+        print(json.dumps([{"number": 80, "baseRefName": "bottom"}]))
+    elif "--head" in args and args[args.index("--head") + 1] == "bottom":
+        print(json.dumps([{"number": 70, "baseRefName": "master"}]))
     elif "--head" in args and args[args.index("--head") + 1] == "child":
         if mode == "merged-existing":
             print("https://example.test/pr/200")
@@ -167,6 +176,9 @@ run_native() {
 echo "T3: native link state table"
 run_native open
 assert_eq "$(cat "$EVENT_LOG")" "link:91:200" "open parent creates a stack"
+run_native chain
+assert_eq "$(cat "$EVENT_LOG")" "link:70:80:91:200" \
+    "unstacked ancestors are linked bottom-first without retargeting"
 run_native merged
 assert_eq "$(cat "$EVENT_LOG")" $'rebase\nretarget:master\npush' \
     "merged parent retargets before push"

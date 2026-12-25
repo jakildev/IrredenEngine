@@ -15,7 +15,7 @@ remote). Idempotent:
 base=<the PR's base branch>            # already resolved by the stack mode
 child_pr=<the just-opened PR number>
 parent_rows=$(gh pr list --head "$base" --state all \
-    --json number,state,headRefOid)
+    --json number,state,headRefOid,baseRefName)
 parent_pr=$(jq -r '[.[] | select(.state == "OPEN")][0].number // empty' \
     <<< "$parent_rows")
 merged_parent=$(jq -r '[.[] | select(.state == "MERGED")][0].number // empty' \
@@ -27,7 +27,25 @@ if [[ -n "$parent_pr" ]]; then
     if [[ -n "$stack" && "$stack" != "null" ]]; then
         gh stack link "$stack" "$child_pr"      # append to the parent's existing stack
     else
-        gh stack link "$parent_pr" "$child_pr"  # create a new two-PR stack
+        parent_chain=("$parent_pr")
+        ancestor_base=$(jq -r ".[] | select(.number == ${parent_pr}) | .baseRefName" \
+            <<< "$parent_rows")
+        while [[ "$ancestor_base" != "master" ]]; do
+            ancestor_rows=$(gh pr list --head "$ancestor_base" --state open \
+                --json number,baseRefName)
+            ancestor_pr=$(jq -r '.[0].number // empty' <<< "$ancestor_rows")
+            if [[ -z "$ancestor_pr" ]]; then
+                echo "native-stack-link: no open ancestor for base $ancestor_base" >&2
+                exit 1
+            fi
+            parent_chain+=("$ancestor_pr")
+            ancestor_base=$(jq -r ".[0].baseRefName" <<< "$ancestor_rows")
+        done
+        link_chain=()
+        for ((index = ${#parent_chain[@]} - 1; index >= 0; --index)); do
+            link_chain+=("${parent_chain[index]}")
+        done
+        gh stack link "${link_chain[@]}" "$child_pr"
     fi
 elif [[ -n "$merged_parent" ]]; then
     parent_sha=$(jq -r ".[] | select(.number == ${merged_parent}) | .headRefOid" \
