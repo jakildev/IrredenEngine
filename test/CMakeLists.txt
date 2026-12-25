@@ -412,6 +412,7 @@ add_executable(IrredenEngineTest
   world/world_config_metal_overlap_test.cpp
   world/world_config_audio_monitor_test.cpp
   world/world_config_gui_pixelated_test.cpp
+  world/window_placement_test.cpp
   world/world_config_window_mode_test.cpp
   world/world_config_subdivision_test.cpp
   world/save_serializers_test.cpp

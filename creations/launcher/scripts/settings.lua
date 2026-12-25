@@ -146,6 +146,18 @@ function M.saveShowFixtures(settings)
     return IRSave.save(settings.store)
 end
 
+local function writeLayout(settings)
+    settings.layout = IRLayout.serialize()
+    IRSave.set(settings.store, "layout", settings.layout)
+end
+
+-- Stores the dock tree's sizes and nothing else, so edits the Settings panel
+-- has not saved stay unsaved.
+function M.saveLayout(settings)
+    writeLayout(settings)
+    return IRSave.save(settings.store)
+end
+
 function M.save(settings)
     local store = settings.store
     IRSave.set(store, "editor", settings.editor)
@@ -155,8 +167,7 @@ function M.save(settings)
     writePresets(settings)
     IRSave.set(store, "roots", sortedKeys(settings.roots))
     IRSave.set(store, "active_root", settings.activeRoot)
-    settings.layout = IRLayout.serialize()
-    IRSave.set(store, "layout", settings.layout)
+    writeLayout(settings)
     return IRSave.save(store)
 end
 
