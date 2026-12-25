@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ class Finding:
     label: str
     verdict: str
     accepted: bool
+    identity: tuple[object, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,9 +67,31 @@ def _covering_marker(
 
 def _set_aside(path: PurePosixPath, root: PurePosixPath) -> str:
     for directory in _ancestors(path, root):
-        if directory.name == ".contaminated" or directory.name.startswith(".rejected-"):
+        if re.search(r"(\.contaminated|\.rejected-\d+)$", directory.name):
             return f"set aside by {directory.name}"
     return ""
+
+
+def _run_identity(run: dict, index: int) -> tuple[object, ...]:
+    launched = run.get("launched_utc")
+    finished = run.get("finished_utc")
+    if launched is not None or finished is not None:
+        return ("time", launched, finished, run.get("index", index))
+
+    def without_paths(value):
+        if isinstance(value, dict):
+            return {
+                key: without_paths(item)
+                for key, item in value.items()
+                if key != "quiet"
+            }
+        if isinstance(value, list):
+            return [without_paths(item) for item in value]
+        if isinstance(value, str) and ("/" in value or "\\" in value):
+            return "<path>"
+        return value
+
+    return ("data", json.dumps(without_paths(run), sort_keys=True))
 
 
 def _evaluate(path: PurePosixPath, root: PurePosixPath, read: Reader) -> Record | None:
@@ -99,7 +123,10 @@ def _evaluate(path: PurePosixPath, root: PurePosixPath, read: Reader) -> Record 
                 accepted = verdict == "guarded" or (
                     verdict == "unknown" and hold == "GUARDED"
                 )
-                findings.append(Finding(f"run {index}", verdict, accepted))
+                identity = ()
+                if isinstance(run, dict):
+                    identity = _run_identity(run, index)
+                findings.append(Finding(f"run {index}", verdict, accepted, identity))
             return Record(path, tuple(findings))
         if isinstance(document.get("cells"), list):
             verdict = hold or "missing"
@@ -148,7 +175,16 @@ def _record_paths(root: Path, relative_root: PurePosixPath) -> list[PurePosixPat
 
 def _diff(repo: Path, ref: str, roots: list[PurePosixPath]):
     result = subprocess.run(
-        ["git", "diff", "--name-status", "-M", ref, "HEAD", "--", *map(str, roots)],
+        [
+            "git",
+            "diff",
+            "--name-status",
+            "-M100%",
+            ref,
+            "HEAD",
+            "--",
+            *map(str, roots),
+        ],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -186,27 +222,42 @@ def _print_record(prefix: str, record: Record) -> None:
         print(f"{prefix} {record.path} {finding.label}: {state} ({finding.verdict})")
 
 
+def _refusal_keys(record: Record) -> set[tuple[str, str, tuple[object, ...]]]:
+    return {
+        (finding.label, finding.verdict, finding.identity)
+        for finding in record.findings
+        if not finding.accepted
+    }
+
+
 def check(repo: Path, roots: list[PurePosixPath], against: str | None) -> int:
     worktree = _worktree_reader(repo)
-    paths = [path for root in roots for path in _record_paths(repo, root)]
     records = []
-    for path in paths:
-        root = next(root for root in roots if _under(path, root))
-        record = _evaluate(path, root, worktree)
-        if record is not None:
-            records.append((root, record))
+    for root in roots:
+        for path in _record_paths(repo, root):
+            record = _evaluate(path, root, worktree)
+            if record is not None:
+                records.append((root, record))
 
     if against is None:
         counted = [record for _, record in records if record.findings]
         for _, record in records:
             _print_record("CAPTURE", record)
-        capture_records = [
-            record
-            for _, record in records
-            if record.findings or record.skipped != "not a capture manifest"
+        missing_roots = [
+            root
+            for root in roots
+            if not any(
+                record.findings or record.skipped != "not a capture manifest"
+                for record_root, record in records
+                if record_root == root
+            )
         ]
-        if not capture_records:
-            print("capture-evidence: no capture record found", file=sys.stderr)
+        if missing_roots:
+            for root in missing_roots:
+                print(
+                    f"capture-evidence: no capture record found under {root}",
+                    file=sys.stderr,
+                )
             return 2
         return 1 if any(record.refused for record in counted) else 0
 
@@ -230,7 +281,11 @@ def check(repo: Path, roots: list[PurePosixPath], against: str | None) -> int:
             (candidate for candidate in roots if _under(old_path, candidate)), root
         )
         inherited = _evaluate(old_path, old_root, base)
-        if not forced and inherited is not None and inherited.refused:
+        if (
+            not forced
+            and inherited is not None
+            and _refusal_keys(record) <= _refusal_keys(inherited)
+        ):
             _print_record("INHERITED", record)
             continue
         _print_record("REFUSED", record)
@@ -245,10 +300,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--against", metavar="REF")
     parser.add_argument("directories", nargs="+")
     args = parser.parse_args(argv)
-    repo = Path.cwd().resolve()
+    invocation_dir = Path.cwd().resolve()
+    repo = invocation_dir
+    if args.against:
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=invocation_dir,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            parser.error("--against requires a Git checkout")
+        repo = Path(result.stdout.strip()).resolve()
     roots = []
     for value in args.directories:
-        path = (repo / value).resolve()
+        path = (invocation_dir / value).resolve()
         if not path.is_dir() or repo not in (path, *path.parents):
             parser.error(f"not a directory in this checkout: {value}")
         roots.append(PurePosixPath(path.relative_to(repo).as_posix()))
