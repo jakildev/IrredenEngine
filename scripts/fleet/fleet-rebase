@@ -38,8 +38,9 @@
 #   - PR carries fleet:approved and none of the skip labels below.
 #   - Stacked PRs (base != master): native-stack children stay on their current
 #     base. The narrow exception is an unlinked child whose parent merged in
-#     the claim→open window; tier-0 replays its own commits onto master, retargets,
-#     then pushes. A stacked PR whose base branch is gone goes to the LLM.
+#     the claim→open window or through the auto-merge lane; tier-0 replays its
+#     own commits onto master, retargets, then pushes. A stacked PR whose base
+#     branch is gone goes to the LLM.
 #   - Conflicting PRs on master: attempt the rebase anyway — it's free;
 #     an actual conflict aborts cleanly and goes to the LLM pass. The one
 #     conflict tier-0 resolves itself is a modify/delete on a retired path
