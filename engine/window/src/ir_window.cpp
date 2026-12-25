@@ -36,6 +36,10 @@ void setWindowSize(IRMath::ivec2 sizePoints) {
     getWindow().setWindowSize(sizePoints);
 }
 
+void setWindowTitle(std::string_view title) {
+    getWindow().setWindowTitle(title);
+}
+
 void getCursorPosition(IRMath::dvec2 &pos) {
     getWindow().getCursorPosition(pos.x, pos.y);
 }

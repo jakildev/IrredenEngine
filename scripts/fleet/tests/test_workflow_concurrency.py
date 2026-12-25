@@ -35,6 +35,7 @@ POLICY = {
     "format-check.yml": PR_REPLACE,
     "glsl-front-end.yml": BRANCH_REPLACE,
     "header-checks.yml": PR_REPLACE,
+    "home-paths.yml": PR_REPLACE,
     "include-layering.yml": PR_REPLACE,
     "instruction-refs.yml": PR_REPLACE,
     "instruction-size.yml": PR_REPLACE,

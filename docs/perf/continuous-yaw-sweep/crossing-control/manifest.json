@@ -4,7 +4,7 @@
   "host": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "host_power": "Battery Power",
   "host_cpus": 14,
-  "build_dir": "../../../../../../../private/tmp/claude-501/-Users-evinjkill-src-IrredenEngine--claude-worktrees-campaign-million-entity-render/79b8e422-a925-4d64-8d64-9b0f8ee71a64/scratchpad/base-release",
+  "build_dir": "../../../../../../../private/tmp/claude-501/-Users-<account>-src-IrredenEngine--claude-worktrees-campaign-million-entity-render/79b8e422-a925-4d64-8d64-9b0f8ee71a64/scratchpad/base-release",
   "build_type": "Release",
   "binary_sha256": "2d01e5b1d8d846729e53bd134e77f0ece243dea26a142b331d5db2f7ceb0834a",
   "shader_sha256": "6a13afcaf26f7615a140427a3ff67efe4daa47344cf59db38c0af523f4e01661",

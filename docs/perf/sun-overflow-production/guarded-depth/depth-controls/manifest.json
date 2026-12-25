@@ -6,8 +6,8 @@
   "capture_files": {
     "captures.json": {
       "archived_path": "captures.json",
-      "original_sha256": "43b5b9ebbfd9363e1bfea88f44ec44b0d9345f6d84d995ad2f3d989a6ae4aa0b",
-      "archived_sha256": "43b5b9ebbfd9363e1bfea88f44ec44b0d9345f6d84d995ad2f3d989a6ae4aa0b",
+      "original_sha256": "cde8647d0f5e18187a74d53fae43d9d70588b1322fabfe85f4195a3ab0d00f6a",
+      "archived_sha256": "cde8647d0f5e18187a74d53fae43d9d70588b1322fabfe85f4195a3ab0d00f6a",
       "encoding": "identity"
     },
     "floor-intersect-yaw0/forced-fallback/config.lua": {

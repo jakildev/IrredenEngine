@@ -43,6 +43,8 @@ jobs:
             lint: scripts/lint_instruction_refs.py
           - ratchet: comment-refs
             lint: scripts/lint_comment_refs.py
+          - ratchet: home-paths
+            lint: scripts/lint_home_paths.py
           - ratchet: cpp-portability
             lint: scripts/lint_cpp_portability.py
           - ratchet: creation-size

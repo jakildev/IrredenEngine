@@ -416,6 +416,47 @@ IRSystem.registerSystem({
     end,
 })
 
+-- ---- Arithmetic that C++ operators do not match ---------------------------
+
+IRComponent.register('CodegenSysArith', {
+    a = 0,
+    b = 1,
+    halfAbs = { type = 'float', default = 0 },
+    quotient = { type = 'float', default = 0 },
+    remEight = 0,
+    remMinusThree = 0,
+    sum = { type = 'float', default = 0 },
+})
+
+CodegenArithmeticEvalId = IRSystem.registerSystem({
+    name = 'CodegenArithmetic',
+    components = { 'CodegenSysArith' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysArith:at(i)
+            local sum = 0.0
+            for k = 0, 7 do
+                sum = sum + 0.5
+            end
+            arch.CodegenSysArith:setAt(i, CodegenSysArith.new(
+                r.a, r.b, math.abs(r.a) / 2, r.a / r.b, r.a % 8, r.a % -3, sum))
+        end
+    end,
+})
+
+-- Separate because an int32 remainder overflows for the int32 minimum.
+CodegenRemainderMinusOneEvalId = IRSystem.registerSystem({
+    name = 'CodegenRemainderMinusOne',
+    components = { 'CodegenSysArith' },
+    tick = function(arch)
+        for i = 0, arch.length - 1 do
+            local r = arch.CodegenSysArith:at(i)
+            arch.CodegenSysArith:setAt(i, CodegenSysArith.new(
+                r.a, r.b, 0.0, 0.0, r.a % -1, 0, 0.0))
+        end
+    end,
+})
+
 -- ---- Row entity + deferred component statements ---------------------------
 
 local CodegenSysStamp = IRComponent.register('CodegenSysStamp', {

@@ -81,8 +81,8 @@ is gitignored).
 
 > **Stage assets with `irreden_bundle_assets(<target> SCRIPTS ...)` — never a
 > hand-rolled `add_custom_target(*Assets ...)` / `add_custom_command(...
-> copy_directory ...)` block.** The helper (`cmake/ir_functions.cmake`) wires
-> the exe-relative `data/`/`shaders/`/`scripts/` layout + Windows DLLs;
+> copy_directory ...)` block.** The helper (`cmake/ir_functions.cmake`) stages
+> the exe-relative asset layout, `creation.json`, and Windows DLLs;
 > `irreden_package_target(<target>)` adds the one-command distributable bundle;
 > a target that calls it sets `"package": true` in `creation.json`, which the
 > manifest lint checks against the configured `<target>Package`.
