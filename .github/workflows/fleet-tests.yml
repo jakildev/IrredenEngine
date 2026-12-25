@@ -171,6 +171,7 @@ jobs:
               - 'scripts/shader_parity_audit.py'
               - 'scripts/package-smoke.py'
               - 'scripts/perf/README.md'
+              - 'scripts/perf/chunk_gate_controls.py'
               - 'scripts/perf/ci_gate.py'
               - 'scripts/perf/collider_controls.py'
               - 'scripts/perf/cross_axis_contact_ao_timing.py'

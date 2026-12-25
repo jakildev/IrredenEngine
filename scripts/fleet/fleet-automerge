@@ -36,7 +36,8 @@
 # one still in flight when the run ends is a `merge-pending` event the next
 # run settles before it merges anything else. On success the lane appends one
 # `merge` event to ~/.fleet/logs/automerge-audit.log
-# BEFORE any audit step, then stamps `fleet:auto-merged`, posts one audit
+# BEFORE any audit step, reads that exact engine tree's fast fleet tier under
+# one 300-second deadline, then stamps `fleet:auto-merged`, posts one audit
 # comment, and runs fleet-nit-close-for-pr; an audit step that fails appends
 # an `audit-error` event and the next run completes the missing steps
 # idempotently (bounded by MAX_AUDIT_ATTEMPTS failed passes) without ever
@@ -80,6 +81,8 @@ sys.path.insert(0, str(HERE))
 import fleet_baseline_status  # noqa: E402
 import fleet_checks_aggregate as checks_aggregate  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_master_ci  # noqa: E402
+import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -144,6 +147,12 @@ class GhError(Exception):
     pass
 
 
+class ReadingHold:
+    def __init__(self, reason, quiet=False):
+        self.reason = reason
+        self.quiet = quiet
+
+
 def log(msg):
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"[{ts} {PROG}] {msg}", file=sys.stderr, flush=True)
@@ -169,6 +178,9 @@ class Paths:
     def __init__(self):
         home = Path(os.environ.get("HOME") or Path.home())
         self.fleet = home / ".fleet"
+        self.engine_root = Path(
+            os.environ.get("FLEET_ENGINE_ROOT") or home / "src" / "IrredenEngine"
+        )
         self.conf = self.fleet / "fleet-up.conf"
         self.kill_switch = self.fleet / "automerge.off"
         self.ledger = self.fleet / "logs" / "automerge-audit.log"
@@ -944,6 +956,8 @@ def record_merge(paths, slug, assessment, hold_secs, merge_sha=None):
                  merge_sha=merge_sha, **merge_fields(assessment, hold_secs))
     log(f"PR #{assessment.number}: merged ({assessment.kind}) head={assessment.head[:9]} "
         f"merge={str(merge_sha)[:9]}")
+    if merge_sha:
+        take_master_reading(paths, slug, str(merge_sha))
     release_permission_holds(paths, slug, assessment.number)
     sync_alert(paths, slug)
     run_audit(paths, slug, assessment.number, audit_comment(assessment, hold_secs), set(), 1)
@@ -1035,6 +1049,157 @@ def settle_pending(paths, slug, now):
         else:
             in_flight.add(pr)
     return in_flight
+
+
+def latest_merge(events, slug):
+    rows = [
+        event
+        for event in events
+        if event.get("repo") == slug and event.get("event") == "merge"
+    ]
+    return rows[-1] if rows else None
+
+
+def _resolve_merge_sha(slug, event):
+    merge_sha = event.get("merge_sha")
+    if merge_sha:
+        return str(merge_sha)
+    try:
+        detail = gh_json(
+            ["pr", "view", str(event["pr"]), "--repo", slug, "--json", "state,mergeCommit"]
+        )
+    except (GhError, KeyError):
+        return None
+    return str((detail.get("mergeCommit") or {}).get("oid") or "") or None
+
+
+def take_master_reading(paths, slug, commit):
+    if slug != fleet_master_reading.ENGINE_REPO:
+        return None
+    try:
+        existing = fleet_master_reading.read_commit_record(paths.fleet, slug, commit)
+        host_alert = fleet_master_ci.alert_path(paths.alerts, "fleet-tests.yml")
+        if (
+            existing
+            and existing.get("verdict") in {"green", "not-applicable"}
+            and not host_alert.exists()
+        ):
+            return existing
+        if existing and existing.get("verdict") == "red" and existing.get("delivered_issue"):
+            return existing
+        fixture = os.environ.get("FLEET_MASTER_READING_FIXTURE")
+        if fixture:
+            reading = fleet_master_reading.fixture_reading(
+                Path(fixture), paths.fleet, slug, commit
+            )
+        else:
+            source = fleet_master_reading.origin_url(paths.engine_root)
+            reference = fleet_master_reading.reference_repository(paths.engine_root)
+            reading = fleet_master_reading.take_reading(
+                slug,
+                commit,
+                source,
+                paths.fleet,
+                reference_repo=reference,
+            )
+        verdict = reading.get("verdict")
+        if verdict == "red" and not reading.get("delivered_issue"):
+            update = fleet_master_ci.apply_host_reading(
+                "fleet-tests.yml",
+                reading,
+                paths.engine_root,
+                paths.alerts,
+                logger=log,
+                state_dir=paths.state,
+            )
+            if update.issue is not None:
+                reading = fleet_master_reading.mark_delivered(
+                    paths.fleet, slug, commit, update.issue
+                )
+        elif verdict == "green":
+            if host_alert.exists():
+                fleet_master_ci.apply_host_reading(
+                    "fleet-tests.yml",
+                    reading,
+                    paths.engine_root,
+                    paths.alerts,
+                    logger=log,
+                    state_dir=paths.state,
+                )
+        unread = verdict == "unread" or (
+            verdict == "red" and not reading.get("delivered_issue")
+        )
+        unread_count = fleet_master_reading.update_unread_streak(
+            paths.state,
+            paths.alerts,
+            slug,
+            commit,
+            unread,
+            logger=log,
+        )
+        reading["unread_count"] = unread_count
+        return reading
+    except (
+        OSError,
+        TimeoutError,
+        fleet_master_ci.MasterCiError,
+        fleet_master_reading.MasterReadingError,
+    ) as exc:
+        unread_count = fleet_master_reading.update_unread_streak(
+            paths.state, paths.alerts, slug, commit, True, logger=log
+        )
+        return {
+            "repository": slug,
+            "commit": commit,
+            "verdict": "unread",
+            "error": str(exc),
+            "unread_count": unread_count,
+        }
+
+
+def master_reading_hold(paths, slug, in_flight, *, take=True):
+    if slug != fleet_master_reading.ENGINE_REPO:
+        return None
+    event = latest_merge(read_ledger(paths.ledger), slug)
+    if not in_flight and event is None:
+        return None
+    if in_flight:
+        try:
+            incidents = open_master_red(slug)
+        except GhError as exc:
+            return ReadingHold(f"master-red incident list unreadable: {exc}")
+        if incidents:
+            return None
+        number = min(in_flight)
+        return ReadingHold(
+            f"PR #{number}: refused: asynchronous merge in flight without a master reading"
+        )
+    commit = _resolve_merge_sha(slug, event)
+    if not commit:
+        return ReadingHold(f"merge PR #{event.get('pr')} has no readable merge commit")
+    existing = fleet_master_reading.read_commit_record(paths.fleet, slug, commit)
+    if existing and (
+        existing.get("verdict") in {"green", "not-applicable"}
+        or (existing.get("verdict") == "red" and existing.get("delivered_issue"))
+    ):
+        return None
+    try:
+        incidents = open_master_red(slug)
+    except GhError as exc:
+        return ReadingHold(f"master-red incident list unreadable: {exc}")
+    if incidents:
+        return None
+    reading = take_master_reading(paths, slug, commit) if take else existing
+    if reading is None:
+        reason = f"merge {commit[:9]} has no master reading"
+    elif reading.get("verdict") == "unread":
+        reason = f"merge {commit[:9]} has an unread master reading"
+    elif reading.get("verdict") == "red" and not reading.get("delivered_issue"):
+        reason = f"merge {commit[:9]} has undelivered red master evidence"
+    else:
+        return None
+    count = int((reading or {}).get("unread_count") or 0)
+    return ReadingHold(reason, quiet=count >= fleet_master_reading.UNREAD_THRESHOLD)
 
 
 # --- rollback reconciliation ---------------------------------------------------------------
@@ -1143,6 +1308,9 @@ def mode_dry_run(paths, slug):
     rows = []
     latches = read_latches(paths, slug)
     in_flight = pending_merges(read_ledger(paths.ledger), slug)
+    reading_hold = master_reading_hold(paths, slug, in_flight, take=False)
+    if reading_hold:
+        print(f"  master-reading hold: {reading_hold.reason}")
     master_red = once(lambda: open_master_red(slug))
     always_run = once(lambda: master_always_run(slug))
     for number in numbers:
@@ -1163,7 +1331,7 @@ def mode_dry_run(paths, slug):
         rows.append(a)
     for a in rows:
         print("  " + a.line())
-    would = sum(1 for a in rows if a.eligible and not kill)
+    would = sum(1 for a in rows if a.eligible and not kill and not reading_hold)
     print(f"dry-run: {len(rows)} candidate(s), {would} would merge, 0 writes")
     return 0
 
@@ -1197,6 +1365,11 @@ def mode_auto(paths, slug):
                  f"{slug} is not in FLEET_AUTOMERGE_REPOS ({','.join(sorted(en.repos))}); "
                  "merging nothing there (logged once)")
         if not repo_on:
+            return 0
+        reading_hold = master_reading_hold(paths, slug, in_flight)
+        if reading_hold:
+            if not reading_hold.quiet:
+                log(f"merging nothing: {reading_hold.reason}")
             return 0
         try:
             numbers = candidates(slug)

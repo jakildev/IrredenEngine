@@ -236,18 +236,21 @@ PYTHONIOENCODING=utf-8 python3 - "$manifest" "$workdir" "$feedback_f" "$marker_a
     "$FLEET_HOME/logs/automerge-audit.log" "$FLEET_HOME/digest/automerge-cursor" "${FLEET_AUTOMERGE_LEDGER_END:-}" \
     "$FLEET_HOME/reconcile" << 'PYEOF'
 import base64
+import datetime
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_checks_red  # noqa: E402
 import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_master_ci  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -284,9 +287,6 @@ OWNER_VERDICT_LABELS = {
     "human:needs-fix", "human:blocker", "fleet:needs-fix", "fleet:has-nits",
     "fleet:semantic-conflict",
 }
-MASTER_RED_RUN_RE = re.compile(
-    r"<!-- fleet-master-ci run=(\d+) conclusion=(red|green) -->"
-)
 
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
@@ -690,7 +690,7 @@ def capture_state(kind, number):
     try:
         paths = [os.path.join(root, child, "state.json") for child in os.listdir(root)]
     except OSError:
-        return "waiting-hours"
+        paths = []
     for path in paths:
         try:
             with open(path, encoding="utf-8") as state_file:
@@ -698,7 +698,19 @@ def capture_state(kind, number):
             states.append((os.path.getmtime(path), state.get("status") or "waiting-idle"))
         except (OSError, ValueError):
             continue
-    return max(states, default=(0, "waiting-idle"))[1]
+    if states:
+        return max(states)[1]
+    status_path = os.path.join(os.environ["FLEET_HOME"], "state", "perf-capture-status.json")
+    try:
+        with open(status_path, encoding="utf-8") as status_file:
+            capture_status = json.load(status_file)
+        written_at = str(capture_status["written_at"]).replace("Z", "+00:00")
+        captured_at = datetime.datetime.fromisoformat(written_at).timestamp()
+        if time.time() - captured_at <= 600:
+            return str(capture_status.get("reason") or "waiting-hours")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "waiting-hours"
 
 
 def capture_age(reader, kind, item):
@@ -794,11 +806,7 @@ for repo, prs, issues, reader in repos:
                 comments = gh_api_list(
                     f"repos/{reader.slug}/issues/{issue['number']}/comments"
                 )
-                events = MASTER_RED_RUN_RE.findall(str(issue.get("body") or ""))
-                for comment in filter(fleet_trust.from_fleet, comments):
-                    events.extend(MASTER_RED_RUN_RE.findall(str(comment.get("body") or "")))
-                event = (f"{events[-1][1]} run {events[-1][0]}" if events
-                         else "unreadable: no lane event marker")
+                event = fleet_master_ci.describe_latest_event(issue, comments)
             except Unreadable as exc:
                 event = f"unreadable: {exc}"
             master_red.append((repo, issue, event))

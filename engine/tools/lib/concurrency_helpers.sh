@@ -339,6 +339,14 @@ ir_quiet_drain() {
     _ir_config quiet drain_seconds IR_QUIET_DRAIN
 }
 
+ir_quiet_budget() {
+    _ir_config quiet budget_seconds IR_QUIET_BUDGET
+}
+
+ir_quiet_budget_period() {
+    _ir_config quiet budget_period_seconds IR_QUIET_BUDGET_PERIOD
+}
+
 ir_quiet_settle_cpu() {
     _ir_config quiet settle_cpu IR_QUIET_SETTLE_CPU
 }
@@ -363,7 +371,8 @@ ir_quiet_status() {
         on|off) ;;
         *) guard=invalid ;;
     esac
-    python3 "$IR_QUIET_HELPER" status --guard "$guard" "$@"
+    python3 "$IR_QUIET_HELPER" status --guard "$guard" \
+        --budget "$(ir_quiet_budget)" --budget-period "$(ir_quiet_budget_period)" "$@"
 }
 
 ir_quiet_lease_create() {

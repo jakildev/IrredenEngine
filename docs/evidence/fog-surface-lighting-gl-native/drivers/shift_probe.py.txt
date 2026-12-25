@@ -5,7 +5,7 @@ A shifted grade that reaches 0/0/0 says the frame is the analytic one displaced 
 """
 import glob, json, sys
 from pathlib import Path
-WT = Path(r"C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2")
+WT = Path(r"<worktree>")
 sys.path.insert(0, r"C:/msys64/tmp/p4852-pool2/pylib")
 sys.path.insert(0, str(WT / "scripts"))
 import render_receiver_shadow_polygon as oracle
