@@ -68,7 +68,7 @@ class Transport(unittest.TestCase):
                     self.assertEqual(
                         codex.main(["--role", "worker", "--print-launch", *extra]), 0)
                 return (json.loads(out.getvalue())[-1],
-                        codex.prompt("worker", "live", target, "gpt-6-astra", "xhigh",
+                        codex.prompt("worker", "live", target, "gpt-6.3-astra", "xhigh",
                                      worktree))
 
         text = json.dumps({"repos": {"engine": {"merged_refs": rows}}})
