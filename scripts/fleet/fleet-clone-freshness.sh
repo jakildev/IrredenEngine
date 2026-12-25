@@ -297,7 +297,7 @@ _half_applied_target() (
 
     # `add -u` into a scratch index yields the worktree's blob ids and modes the
     # way git itself would record them (line endings, symlinks, core.fileMode).
-    mkdir "$tmp/objects" && cp "$git_dir/index" "$tmp/index" 2>/dev/null || return 1
+    mkdir -p "$tmp/objects" && cp "$git_dir/index" "$tmp/index" 2>/dev/null || return 1
     (
         export GIT_INDEX_FILE="$tmp/index" GIT_OBJECT_DIRECTORY="$tmp/objects" \
             GIT_ALTERNATE_OBJECT_DIRECTORIES="$git_dir/objects"
