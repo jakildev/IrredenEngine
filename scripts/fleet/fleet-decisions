@@ -690,9 +690,10 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
     if reason:
         notes.append(f"the auto-merge lane leaves this to you: {reason}")
         return "; ".join(notes), False
-    master_red_reason = fleet_merge_class.master_red_block_reason(
-        red_trackers, fleet_merge_class.closing_numbers(pr, slug))
-    if master_red_reason:
+    closes = fleet_merge_class.closing_numbers(pr, slug)
+    through = repo == "engine" and fleet_merge_class.incidents_merged_through(
+        red_trackers, closes, lane)
+    if not through and fleet_merge_class.master_red_block_reason(red_trackers, closes):
         numbers = ", ".join(f"#{n}" for n in sorted(red_trackers))
         notes.append(f"the auto-merge lane is paused while master is red ({numbers}); "
                      "a PR that closes it still merges")
@@ -702,7 +703,11 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
         return "the fleet updates this branch, then the auto-merge lane merges it", True
     if fleet_merge_class.ALL_CLASS not in lane.classes:
         return None, False
-    return "the auto-merge lane merges this once every check on the head is green", True
+    takes = "the auto-merge lane merges this once every check on the head is green"
+    if through:
+        takes += (" and its trial adds no failure to red master "
+                  f"({', '.join(f'#{n}' for n in through)})")
+    return takes, True
 decisions = []     # (repo, kind, item, tags)
 not_starting = []  # (repo, first created_at, annotation)
 coding_improvements = 0
@@ -755,7 +760,8 @@ def capture_age(reader, kind, item):
 for repo, prs, issues, reader in repos:
     queued = needs_plan = 0
     approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip, takes)
-    red_trackers = [issue["number"] for issue in issues if "fleet:master-red" in names(issue)]
+    red_trackers = {issue["number"]: fleet_master_ci.incident_workflow(issue)
+                    for issue in issues if "fleet:master-red" in names(issue)}
     # The repository's owner is never an outside account, whatever the lane's
     # account list says.
     known_accounts = (fleet_merge_class.lane_authors(lane, reader.slug)

@@ -145,6 +145,54 @@ def listing(state, argv):
         rec["was"], rec["head"] = rec["head"], rec.pop("moves_to")
         save(state)
 
+def suite_run_read(state, path):
+    """GateReader's reads of the suite workflow, over `state["suite_runs"]`:
+    rows of id, sha, base (the commit its checkout merged into), conclusion and
+    failed (its annotation's text, None for no annotation). One job per run."""
+    route, _, query = path.partition("?")
+    parts = route.split("/")[3:]
+    params = dict(kv.split("=", 1) for kv in query.split("&")) if query else {}
+    params.pop("per_page", None)
+    runs = state.get("suite_runs", [])
+
+    def run_of(job_id):
+        return next((r for r in runs if r["id"] * 10 == int(job_id)), None) \
+            or die("no job " + job_id, 1)
+
+    def row(r):
+        done = r["conclusion"] is not None
+        return {"id": r["id"], "head_sha": r["sha"], "conclusion": r["conclusion"],
+                "status": "completed" if done else "in_progress",
+                "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
+                "path": ".github/workflows/fleet-tests.yml"}
+    if not parts: return {"default_branch": "master"}
+    if parts == ["actions", "runs"] and set(params) == {"head_sha"}:
+        return {"workflow_runs": [row(r) for r in runs if r["sha"] == params["head_sha"]]}
+    if parts == ["actions", "workflows", "fleet-tests.yml", "runs"] \
+            and params.pop("branch", None) == "master":
+        if set(params) == {"head_sha"}:
+            return {"workflow_runs": [row(r) for r in runs if r["sha"] == params["head_sha"]
+                                      and not r.get("base")]}
+        if params == {"status": "completed"}:
+            return {"workflow_runs": [row(r) for r in runs if r["conclusion"]
+                                      and not r.get("base")]}
+    if parts[:2] == ["actions", "runs"] and parts[3:] == ["jobs"] and not params:
+        r = next((r for r in runs if r["id"] == int(parts[2])), None) or die("no run", 1)
+        return {"jobs": [{"id": r["id"] * 10, "name": "fleet-tests", "steps": [{"number": 1}],
+                          "conclusion": r["conclusion"]}]}
+    if parts[:1] == ["check-runs"] and parts[2:] == ["annotations"]:
+        failed = run_of(parts[1]).get("failed")
+        return [] if failed is None else [{"title": "fleet-tests failed suites",
+                                           "annotation_level": "failure", "message": failed}]
+    if parts[:2] == ["actions", "jobs"] and parts[3:] == ["logs"]:
+        r = run_of(parts[2])
+        return "HEAD is now at 1234567 Merge %s into %s\n" % (r["sha"], r["base"])
+    if parts[:1] == ["compare"] and parts[1].endswith("...master"):
+        later = state.get("later_commits", [])
+        return {"status": "ahead", "total_commits": len(later),
+                "commits": [{"sha": sha} for sha in later]}
+    die("unmodeled suite read " + path)
+
 def workflow_files(state, argv):
     fields = dict(argv[i + 1].split("=", 1) for i in range(2, len(argv), 2) if argv[i] == "-f")
     if len(fields) != (len(argv) - 2) / 2 or set(fields) != {"query", "owner", "name"} \
@@ -246,10 +294,16 @@ def main():
         if (path.split("/")[3:] != ["issues"] or params.get("state") != "open"
                 or params.get("labels") != "fleet:master-red" or "--paginate" not in argv):
             die("unmodeled api " + argv[1])
-        if opt(argv, "--jq") != '.[] | select(has("pull_request") | not) | .number':
-            die("unmodeled jq " + str(opt(argv, "--jq")))
+        select = '.[] | select(has("pull_request") | not) | '
+        shapes = {
+            select + ".number": str,
+            select + "{number, body, user} | tojson": lambda n: json.dumps({
+                "number": n, "body": state.get("tracker_bodies", {}).get(str(n), ""),
+                "user": {"login": state.get("tracker_author", "jakildev"), "type": "User"}}),
+        }
+        shape = shapes.get(opt(argv, "--jq")) or die("unmodeled jq " + str(opt(argv, "--jq")))
         if state.get("trackers_fail"): die("tracker list refused by fixture", 1)
-        print("\n".join(str(n) for n in state.get("master_red", []))); return
+        print("\n".join(shape(n) for n in state.get("master_red", []))); return
     if argv[:3] == ["api", "-X", "PUT"]:
         # PUT .../pulls/N/merge-async: 202 with a request uuid, or an HTTP error
         # whose body gh prints on stdout and whose message goes to stderr.
@@ -333,6 +387,11 @@ def main():
         save(state); print(json.dumps({"state": fields["state"]})); return
     if argv[:1] == ["api"] and "per_page=100&page=" in argv[1]:
         listing(state, argv); return
+    if argv[:1] == ["api"] and len(argv) == 2 and (
+            argv[1] == "repos/" + state["repo"] or "/actions/" in argv[1]
+            or "/check-runs/" in argv[1] or "/compare/" in argv[1]):
+        answer = suite_run_read(state, argv[1])
+        print(answer if isinstance(answer, str) else json.dumps(answer)); return
     if argv[:1] == ["api"]:
         path = argv[1]; jq = opt(argv, "--jq")
         parts = path.split("/")
@@ -2628,6 +2687,328 @@ class TrialMergeGate(AutomergeCase):
                     f"First colliding pull request: #{index}",
                     state["pulls"]["10"]["comments"][0],
                 )
+
+
+SUITE_RUN = 700
+TESTED_BASE = "1" * 40
+LATER_COMMIT = "2" * 40
+SUITE_A = "test_fixture_a.py"
+SUITE_B = "test_fixture_b.sh"
+SLOW_SUITE = "test_fixture_slow.py"
+SUITE_INCIDENT = "<!-- fleet-master-ci workflow=fleet-tests.yml -->\n\nred"
+BUILD_INCIDENT = "<!-- fleet-master-ci workflow=engine-tests.yml -->\n\nred"
+
+
+class SuiteCase(AutomergeCase):
+    """Fixtures for heads and trials that name failed suites."""
+
+    TIER = [SUITE_A, SUITE_B, "test_fixture_c.py"]
+
+    def trial(self, failed=(), suites=None, **readings):
+        """The tier fails `failed` on every trial tree. `suites` maps a commit,
+        or `head:tip`, to the host's one-suite readings there."""
+        self.trial_fixture.write_text(json.dumps({
+            "default": {"verdict": "red" if failed else "green", "tree": "7" * 40,
+                        "suites": self.TIER, "failed_suites": sorted(failed),
+                        "elapsed_seconds": 2, **readings},
+            "suites": suites or {}}), encoding="utf-8")
+
+    def red_head(self, number=10, head=HEAD_A, checks=(), **over):
+        """An approved head whose one failed workflow run is the suite run."""
+        url = f"https://github.com/{SLUG}/actions/runs/{SUITE_RUN}/job/"
+        rollup = [{"__typename": "CheckRun", "name": name, "workflowName": "Fleet Tests",
+                   "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": url + str(job)}
+                  for job, name in enumerate(("fleet-tests", "gate"), 1)]
+        status = {"__typename": "StatusContext", "context": "all-checks", "state": "FAILURE"}
+        fields = {
+            "rollup": [dict(x) for x in GREEN] + rollup + [status],
+            "statuses": [BASELINE_ROW, {**STALE, "state": "failure"}],
+            "check_runs": [check_run(1, "closes-lint"),
+                           check_run(2, "fleet-tests", "failure", suite=7),
+                           check_run(3, "gate", "failure", suite=7), *checks],
+            "workflow_runs": [workflow_run(10, "fixture-lint"),
+                              workflow_run(SUITE_RUN, "fleet-tests", "failure", suite=7)],
+        }
+        fields.update(over)
+        return eligible_pr(number, head, **fields)
+
+    def head_run(self, failed=f"{SUITE_A}@11 {SUITE_B}@22", **over):
+        return {"id": SUITE_RUN, "sha": HEAD_A, "base": TESTED_BASE, "conclusion": "failure",
+                "failed": failed, **over}
+
+    def master_run(self, sha=TESTED_BASE, conclusion="failure",
+                   failed=f"{SUITE_A}@33 {SUITE_B}@44", id_=600):
+        return {"id": id_, "sha": sha, "conclusion": conclusion, "failed": failed}
+
+    def set_heads(self, pulls, *suite_runs, **extra):
+        self.gh_log.write_text("")
+        self.set_state(pulls, **{"workflow_files": ComputedAllChecks.FILES,
+                                 "suite_runs": list(suite_runs), **extra})
+
+    def auto(self):
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stderr
+
+    def trials_taken(self):
+        """The head-on-tip trials recorded, one index file per tried pair."""
+        return sorted(path.name for path in
+                      (self.home / ".fleet" / "trial-merge").glob("*/*.json"))
+
+    def refused(self, *fragments):
+        err = self.auto()
+        for fragment in fragments:
+            self.assertIn(fragment, err)
+        self.assertEqual(self.events("merge"), [])
+        self.assertEqual(self.gh_calls("pr merge"), [])
+        return err
+
+
+class SupersededSuiteRun(SuiteCase):
+    """A failed suite run is no refusal when its base explains every failure
+    and the trial tree has none of them."""
+
+    TODAY = "PR #10: refused: check fleet-tests is COMPLETED/FAILURE"
+
+    def test_a_stack_bottom_red_from_its_base_merges_with_seven_open_children(self):
+        children = {str(n): eligible_pr(n, f"{n:040d}", base="stack-parent")
+                    for n in range(11, 18)}
+        self.trial()
+        self.set_heads({"10": self.red_head(stack=True), **children},
+                       self.head_run(), self.master_run())
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
+        self.assertEqual(merge["superseded_run"], {
+            "run": SUITE_RUN, "suites": [SUITE_A, SUITE_B], "base": TESTED_BASE,
+            "base_reading": "hosted run 600"})
+        self.assertEqual(merge["trial_tree"], "7" * 40)
+        self.assertNotIn("merged_through", merge)
+        (comment,) = self.state()["pulls"]["10"]["comments"]
+        self.assertIn(f"checks green but for suite run {SUITE_RUN}, superseded: its base "
+                      f"111111111 fails {SUITE_A}, {SUITE_B} too (hosted run 600), "
+                      "trial tree 777777777 passes, hold 0s", comment)
+        self.assertEqual({n: rec["state"] for n, rec in self.state()["pulls"].items()
+                          if n != "10"}, dict.fromkeys(children, "OPEN"))
+
+    def cancelled_base(self, readings, **extra):
+        """The base's own master run was cancelled and a later one is red."""
+        self.trial(suites={TESTED_BASE: readings})
+        self.set_heads({"10": self.red_head()}, self.head_run(),
+                       self.master_run(conclusion="cancelled", failed=None),
+                       self.master_run(sha=LATER_COMMIT, id_=601),
+                       later_commits=[LATER_COMMIT], **extra)
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(fleet_github, "run", run_stub):
+            state, run = lane.fleet_gate_reader.GateReader(SLUG).base_reading(
+                lane.SUITE_WORKFLOW_PATH, TESTED_BASE)
+        self.assertEqual((state, run["id"]), ("read", 601))
+
+    def test_a_base_with_no_hosted_reading_is_read_on_the_host(self):
+        self.cancelled_base({SUITE_A: "fail", SUITE_B: "fail"})
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["superseded_run"]["base_reading"], "host reading")
+        self.assertEqual(merge["superseded_run"]["base"], TESTED_BASE)
+
+    def test_a_suite_the_base_passes_is_the_heads_own_and_takes_no_trial(self):
+        self.trial()
+        for name, master in (("a red base without it", self.master_run(failed=f"{SUITE_B}@44")),
+                             ("a green base", self.master_run(conclusion="success", failed=None))):
+            with self.subTest(name):
+                self.set_heads({"10": self.red_head()}, self.head_run(), master)
+                self.refused(self.TODAY, "its base 111111111 does not fail " + SUITE_A,
+                             "(hosted run 600)")
+                self.assertEqual(self.trials_taken(), [])
+
+    def test_a_red_run_after_the_base_does_not_vouch_for_the_base(self):
+        self.cancelled_base({SUITE_A: "pass", SUITE_B: "fail"})
+        self.refused(self.TODAY, f"does not fail {SUITE_A} (host reading)")
+        self.assertEqual(self.trials_taken(), [])
+
+    def test_an_unread_or_missing_suite_at_the_base_refuses(self):
+        self.cancelled_base({SUITE_A: "fail"})
+        self.refused(f"host suite reading: no usable reading of {SUITE_B}")
+        self.cancelled_base({SUITE_A: "fail", SUITE_B: "absent"})
+        self.refused(self.TODAY, f"does not fail {SUITE_B}")
+        self.assertEqual(self.trials_taken(), [])
+
+    def test_any_other_check_short_of_green_refuses(self):
+        others = {
+            "a second failure": {**GREEN[0], "conclusion": "FAILURE"},
+            "a running check": {**GREEN[0], "status": "IN_PROGRESS", "conclusion": None},
+            "a red status": {"__typename": "StatusContext", "context": "x", "state": "FAILURE"},
+            "another job of the run": {**GREEN[0], "name": "changes", "conclusion": "FAILURE",
+                                       "detailsUrl": f"https://x/actions/runs/{SUITE_RUN}/job/3"},
+            "an older failed suite run": {**GREEN[0], "name": "gate", "conclusion": "FAILURE",
+                                          "detailsUrl": "https://x/actions/runs/699/job/3"},
+        }
+        self.trial()
+        for name, entry in others.items():
+            with self.subTest(name):
+                pr = self.red_head()
+                pr["rollup"].append(entry)
+                self.set_heads({"10": pr}, self.head_run(), self.master_run())
+                self.refused("PR #10: refused: ")
+                self.assertEqual(self.trials_taken(), [])
+
+    def test_a_run_whose_suite_list_cannot_be_trusted_refuses(self):
+        cases = {
+            "no annotation": (self.head_run(failed=None), "no well-formed list"),
+            "malformed": (self.head_run(failed=f"{SUITE_A}@11 <b>"), "no well-formed list"),
+            "cut short": (self.head_run(failed=f"{SUITE_A}@host-worktree-mutation"),
+                          "stopped before it read every suite"),
+        }
+        self.trial()
+        for name, (run, why) in cases.items():
+            with self.subTest(name):
+                self.set_heads({"10": self.red_head()}, run, self.master_run())
+                self.refused(self.TODAY, why)
+        newer = self.head_run(id=701, conclusion=None, created_at="2026-10-20T10:00:00Z")
+        self.set_heads({"10": self.red_head()}, self.head_run(), newer, self.master_run())
+        self.refused(self.TODAY, "is not the head's newest fleet-tests.yml run")
+        self.set_heads({"10": self.red_head()}, self.head_run(),
+                       self.master_run(failed=None))
+        self.refused(self.TODAY, "hosted run 600 at the base has no well-formed list")
+        self.assertEqual(self.trials_taken(), [])
+
+    def test_a_trial_that_still_fails_a_named_suite_refuses(self):
+        self.trial(failed=[SUITE_A], suites={MASTER_TIP: {SUITE_A: "pass"}})
+        self.set_heads({"10": self.red_head()}, self.head_run(), self.master_run())
+        self.refused(f"trial red: {SUITE_A}")
+
+    def test_a_named_suite_outside_the_tier_is_added_to_the_trial(self):
+        pair = f"{HEAD_A}:{MASTER_TIP}"
+        for value, fragment in (("fail", f"trial red: {SLOW_SUITE}"),
+                                ("absent", f"trial unread: {SLOW_SUITE} is not in the trial tree"),
+                                (None, "trial unread: host suite reading"),
+                                ("pass", "")):
+            with self.subTest(value=value):
+                self.trial(suites={pair: {SLOW_SUITE: value}})
+                self.set_heads({"10": self.red_head()}, self.head_run(failed=f"{SLOW_SUITE}@1"),
+                               self.master_run(failed=f"{SLOW_SUITE}@2"))
+                if fragment:
+                    self.refused(fragment)
+                    for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                        record.unlink()
+                else:
+                    self.auto()
+                    self.assertEqual(len(self.events("merge")), 1)
+
+    def test_an_all_checks_verdict_short_of_success_refuses(self):
+        self.trial()
+        self.set_heads({"10": self.red_head(checks=[check_run(9, "perf-gate", "failure")])},
+                       self.head_run(), self.master_run())
+        self.refused("all-checks verdict computed as failure: failed: perf-gate")
+        self.assertEqual(self.trials_taken(), [])
+
+    def test_the_trial_switched_off_leaves_nothing_to_supersede_with(self):
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_TRIAL=off\n")
+        self.set_heads({"10": self.red_head()}, self.head_run(), self.master_run())
+        self.refused(self.TODAY)
+
+    def test_a_dry_run_reads_nothing_on_the_host(self):
+        self.cancelled_base({SUITE_A: "fail", SUITE_B: "fail"})
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("(host reading not taken)", dry.stdout)
+        self.assertIn("trial: not taken", dry.stdout)
+        self.assertFalse((self.home / ".fleet" / "trial-merge").exists())
+        self.assert_no_writes()
+
+    def test_the_workflow_has_no_job_the_lane_does_not_know(self):
+        text = (ROOT.parents[1] / lane.SUITE_WORKFLOW_PATH).read_text(encoding="utf-8")
+        jobs = set(lane.checks_aggregate._mapping(
+            text.split("\njobs:\n", 1)[1].splitlines()))
+        self.assertEqual(jobs - {"changes"}, lane.SUITE_JOBS)
+
+
+class MergeThroughIncident(SuiteCase):
+    """An open incident for the suite workflow holds only a PR that adds a
+    failure to the ones master's tip already has."""
+
+    HELD = "PR #10: refused: master is red (#900): only a PR that closes it merges"
+
+    def incident(self, *failed, pr=None, bodies=None, **extra):
+        self.trial(failed=failed, suites={MASTER_TIP: {SUITE_A: "fail", SUITE_B: "pass"}})
+        bodies = bodies or {"900": SUITE_INCIDENT}
+        self.set_heads({"10": pr or eligible_pr(10, HEAD_A)},
+                       master_red=sorted(int(n) for n in bodies), tracker_bodies=bodies, **extra)
+
+    def test_a_trial_failing_only_what_the_tip_fails_merges(self):
+        self.incident(SUITE_A)
+        err = self.auto()
+        self.assertNotIn("refused", err)
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SUITE_A]})
+        self.assertEqual([row["state"] for row in self.state()["statuses"]], ["success"])
+        (comment,) = self.state()["pulls"]["10"]["comments"]
+        self.assertIn(f"trial tree 777777777 fails only {SUITE_A}, as master's tip does, "
+                      "merged through suite incident #900", comment)
+
+    def test_a_trial_failing_one_suite_more_is_refused_by_that_suite(self):
+        self.incident(SUITE_A, SUITE_B)
+        self.refused(f"trial red: {SUITE_B} (master's tip passes)")
+        self.assertEqual([row["state"] for row in self.state()["statuses"]], ["failure"])
+
+    def test_a_red_trial_that_names_no_suite_refuses(self):
+        self.incident()
+        self.trial(verdict="red")
+        self.refused("trial unread: the red trial names no failed suite")
+
+    def test_a_tip_that_cannot_be_read_refuses(self):
+        self.incident(SUITE_A, "test_fixture_c.py")
+        self.refused("trial unread: host suite reading: no usable reading of test_fixture_c.py")
+
+    def test_the_fix_merges_as_before_on_a_green_trial_alone(self):
+        self.incident(pr=eligible_pr(10, HEAD_A, closes=[900]))
+        self.auto()
+        self.assertNotIn("merged_through", self.events("merge")[0])
+
+    def test_the_fix_with_a_red_trial_is_refused(self):
+        self.incident(SUITE_A, pr=eligible_pr(10, HEAD_A, closes=[900]))
+        self.refused(f"trial red: {SUITE_A}")
+
+    def test_an_incident_for_any_other_workflow_holds_every_pr(self):
+        for name, bodies, extra in (
+                ("a second incident", {"900": SUITE_INCIDENT, "905": BUILD_INCIDENT}, {}),
+                ("no marker", {"900": "red"}, {}),
+                ("two markers", {"900": SUITE_INCIDENT + BUILD_INCIDENT}, {}),
+                ("another account's marker", {"900": SUITE_INCIDENT},
+                 {"tracker_author": "stranger"})):
+            with self.subTest(name):
+                self.incident(SUITE_A, bodies=bodies, **extra)
+                self.refused("PR #10: refused: master is red (")
+                self.assertEqual(self.trials_taken(), [])
+
+    def test_a_superseded_run_may_name_a_suite_the_tip_still_fails(self):
+        self.incident(SUITE_A, pr=self.red_head(),
+                      suite_runs=[self.head_run(), self.master_run()])
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["superseded_run"]["run"], SUITE_RUN)
+        self.assertEqual(merge["merged_through"]["suites"], [SUITE_A])
+
+    def test_hold_keeps_every_pr_but_the_fix_out(self):
+        for policy in ("MASTER_RED=hold", "TRIAL=off"):
+            self.write_conf(f"FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_{policy}\n")
+            for failed in ((), (SUITE_A,), (SUITE_A, SUITE_B)):
+                with self.subTest(policy=policy, failed=failed):
+                    self.incident(*failed)
+                    self.refused(self.HELD)
+                    self.assertEqual(self.trials_taken(), [])
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_MASTER_RED=hold\n")
+        self.incident(pr=eligible_pr(10, HEAD_A, closes=[900]))
+        self.auto()
+        self.assertEqual(len(self.events("merge")), 1)
+
+    def test_a_merge_left_in_flight_keeps_its_readings(self):
+        self.incident(SUITE_A, pr=eligible_pr(10, HEAD_A, stack=True, **{"async": "pending"}))
+        self.env["FLEET_AUTOMERGE_ASYNC_WAIT_SECS"] = "0"
+        self.auto()
+        (pending,) = self.events("merge-pending")
+        self.assertEqual(pending["merged_through"]["incidents"], [900])
+        stub = lane.recorded_assessment(pending)
+        self.assertIn("merged through suite incident #900", lane.audit_comment(stub, 0))
 
 
 class QueueCompleteness(AutomergeCase):

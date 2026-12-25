@@ -632,6 +632,11 @@
 # `on` (default) runs the fast fleet tier on the exact head-on-master trial
 # tree before merging. `off` is the owner's fail-open switch for this gate.
 # FLEET_AUTOMERGE_TRIAL="on"
+# `through` (default): while every open fleet:master-red incident is for the
+# suite workflow, a PR still merges when its trial fails no suite that master's
+# tip passes. `hold`: only a PR that closes the incident merges. An incident
+# for any other workflow, or a lane with the trial off, always holds.
+# FLEET_AUTOMERGE_MASTER_RED="through"
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------
 # These settings are read/exported by fleet-dispatcher. Restart the dispatcher

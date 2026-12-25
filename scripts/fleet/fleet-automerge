@@ -12,12 +12,15 @@
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
 # status is replaced by the verdict fleet_checks_aggregate computes from the
-# head's live checks, as the last gate), a changed-file set in an
+# head's live checks, as the last gate; one failed suite run is superseded when
+# every suite it names also fails at the base it tested and passes on the trial
+# tree), a changed-file set in an
 # ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
-# does not close, the hold window since the approval label, and a green fast-tier
-# reading of the head merged onto master's exact current tip.
+# does not close (a tracker for the suite workflow holds only a PR whose trial
+# adds a failure to master's), the hold window since the approval label, and a
+# green fast-tier reading of the head merged onto master's exact current tip.
 #
 # Enablement comes from the human-owned daemon configuration alone:
 # `FLEET_AUTOMERGE_CLASSES` in ~/.fleet/fleet-up.conf (default empty = lane
@@ -25,7 +28,8 @@
 # may merge in; default `engine`), `FLEET_AUTOMERGE_AUTHORS` (the lane
 # accounts; default the repository's owner), `FLEET_AUTOMERGE_SMOKE_DEBT`
 # (`merge`, the default, or `wait`), `FLEET_AUTOMERGE_HOLD_SECS`
-# (default 0), and `FLEET_AUTOMERGE_TRIAL` (`on`, the default, or `off`).
+# (default 0), `FLEET_AUTOMERGE_TRIAL` (`on`, the default, or `off`), and
+# `FLEET_AUTOMERGE_MASTER_RED` (`through`, the default, or `hold`).
 # There is no CLI flag and no environment variable that enables
 # a class or a repo; a malformed conf enables nothing. `~/.fleet/automerge.off`
 # stops the lane on this host without a restart; `human:hold` on a PR stops it
@@ -84,6 +88,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fleet_baseline_status  # noqa: E402
 import fleet_checks_aggregate as checks_aggregate  # noqa: E402
+import fleet_checks_red  # noqa: E402
+import fleet_gate_reader  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_master_reading  # noqa: E402
@@ -122,6 +128,13 @@ REVERT_TITLE_PREFIX = 'Revert "'
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
 GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
+SUITE_WORKFLOW_PATH = f"{fleet_gate_reader.WORKFLOW_DIR}/{mc.SUITE_WORKFLOW}"
+# The jobs a failed suite turns red. A failure of any other job in the workflow
+# is not itemized by suite, so nothing on this host can supersede it.
+SUITE_JOBS = frozenset({"fleet-tests", "gate"})
+# run_all.sh's identity for a suite that changed the checkout. The runner stops
+# there, so its list says nothing about the suites after it.
+SUITE_LIST_CUT_SHORT = "host-worktree-mutation"
 VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,mergeable,headRefOid,labels,"
                "reviews,statusCheckRollup,changedFiles,url,author,isCrossRepository,"
                "closingIssuesReferences")
@@ -301,7 +314,8 @@ def append_event(path, **fields):
 
 class Assessment:
     def __init__(self, number, title, kind, reason, eligible, head=None, body="",
-                 provenance=None, touched=None, computed=None, trial=None):
+                 provenance=None, touched=None, computed=None, trial=None, superseded=None,
+                 through=None):
         self.number = number
         self.title = title
         self.kind = kind
@@ -313,6 +327,10 @@ class Assessment:
         self.touched = touched or {}
         self.computed = computed
         self.trial = trial or {}
+        # The failed suite run the trial supersedes, and the red-master
+        # incidents the PR merges through, as the ledger records them.
+        self.superseded = superseded
+        self.through = through
 
     @property
     def class_name(self):
@@ -361,6 +379,89 @@ def check_block_reason(rollup):
     return None
 
 
+def failed_suite_run(rollup):
+    """The id of the one workflow run that holds every failed check, when those
+    checks are suite jobs and everything else on the head is green, the
+    `all-checks` status aside; else None."""
+    entries = mc.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS)
+    failed = [item for item in entries if isinstance(item, dict)
+              and item.get("__typename") == "CheckRun" and item.get("name") in SUITE_JOBS
+              and item.get("status") == "COMPLETED" and item.get("conclusion") == "FAILURE"]
+    runs = {fleet_checks_red.run_id_of(item.get("detailsUrl")) for item in failed}
+    rest = [item for item in entries if item not in failed
+            and not (isinstance(item, dict) and item.get("__typename") == "StatusContext"
+                     and item.get("context") == checks_aggregate.CONTEXT)]
+    if len(runs) != 1 or "" in runs or check_block_reason(rest):
+        return None
+    return int(runs.pop())
+
+
+def host_suites(paths, slug, commit, suites, *, take, head=None):
+    """`{suite: pass | fail | absent}` on `commit`, or on `head` merged onto
+    it, read on this host. Without `take`, only what a record already answers.
+    GhError when a suite has no usable reading."""
+    if not take:
+        return fleet_trial_merge.known_suites(paths.fleet, slug, commit, suites, head=head)
+    try:
+        fixture = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
+        source = "" if fixture else fleet_master_reading.origin_url(paths.engine_root)
+        reference = None if fixture else fleet_master_reading.reference_repository(
+            paths.engine_root)
+        return fleet_trial_merge.read_suites(slug, commit, suites, source, paths.fleet,
+                                             head=head, reference_repo=reference)
+    except (fleet_master_reading.MasterReadingError, fleet_trial_merge.TrialMergeError,
+            OSError, TimeoutError, subprocess.SubprocessError, ValueError) as exc:
+        raise GhError(f"host suite reading: {exc}") from exc
+
+
+def superseded_suite_run(paths, slug, head, run_id, *, take):
+    """`(evidence, "")` when `run_id` is the newest suite run on `head` and
+    each suite it names also fails at the base it tested; `(None, why)`
+    otherwise. The trial still has to pass those suites."""
+    if slug != fleet_master_reading.ENGINE_REPO:
+        return None, "no trial can supersede it in this repository"
+    reader = fleet_gate_reader.GateReader(slug)
+    try:
+        runs = [run for run in reader.all_runs(head)
+                if str(run.get("path") or "").split("@", 1)[0] == SUITE_WORKFLOW_PATH]
+        newest = max(runs, key=lambda run: (run["created_at"], run["id"]), default=None)
+        if (newest is None or newest["id"] != run_id or newest["status"] != "completed"
+                or newest["conclusion"] != "failure"):
+            return None, f"run {run_id} is not the head's newest {mc.SUITE_WORKFLOW} run"
+        named = reader.failed_suites(run_id)
+        if not named or run_id in reader.malformed_suites:
+            return None, f"run {run_id} has no well-formed list of failed suites"
+        if any(identity == SUITE_LIST_CUT_SHORT for _suite, identity in named):
+            return None, f"run {run_id} stopped before it read every suite"
+        suites = sorted({suite for suite, _identity in named})
+        base = reader.run_base(newest)
+        if not base:
+            return None, f"run {run_id} names no base it tested"
+        hosted = reader.reading_at(SUITE_WORKFLOW_PATH, base)
+        if hosted is not None:
+            source = f"hosted run {hosted['id']}"
+            failing = set()
+            if hosted["conclusion"] != "success":
+                listed = reader.failed_suites(hosted["id"])
+                if not listed or hosted["id"] in reader.malformed_suites:
+                    return None, f"{source} at the base has no well-formed list of failed suites"
+                failing = {suite for suite, _identity in listed}
+        else:
+            source = "host reading"
+            readings = host_suites(paths, slug, base, suites, take=take)
+            if len(readings) < len(suites):
+                source = "host reading not taken"
+            failing = {suite for suite in suites
+                       if readings.get(suite, fleet_trial_merge.FAIL) == fleet_trial_merge.FAIL}
+    except (fleet_gate_reader.Unreadable, LookupError, TypeError, ValueError,
+            AttributeError) as exc:
+        raise GhError(f"suite run {run_id} not judged: {type(exc).__name__}: {exc}") from exc
+    own = [suite for suite in suites if suite not in failing]
+    if own:
+        return None, f"its base {base[:9]} does not fail {', '.join(own)} ({source})"
+    return {"run": run_id, "suites": suites, "base": base, "base_reading": source}, ""
+
+
 def master_always_run(slug):
     """`(commit, {workflow path: name})`: the workflows that run on every pull
     request head, by the workflow files of master at `commit`. Read from the
@@ -392,11 +493,24 @@ def master_always_run(slug):
     return target["oid"], always_run
 
 
-def computed_all_checks(slug, number, head, always_run):
-    """`(passed, text)` for a head whose `all-checks` status is pending: the
-    verdict fleet_checks_aggregate gives the head's checks read now. `text`
-    states the verdict, or why there is none. Every unreadable input raises
-    GhError."""
+def count_run_as_passed(run_id, check_runs, workflow_runs):
+    """The head's runs as they would read had workflow run `run_id` passed.
+    Only its failures change; a rerun in progress still reads pending."""
+    suites = {run.get("check_suite_id") for run in workflow_runs if run.get("id") == run_id}
+
+    def passed(row):
+        return {**row, "conclusion": "success"} if row.get("conclusion") == "failure" else row
+    return ([passed(check) if (check.get("check_suite") or {}).get("id") in suites else check
+             for check in check_runs],
+            [passed(run) if run.get("id") == run_id else run for run in workflow_runs])
+
+
+def computed_all_checks(slug, number, head, always_run, superseded_run=None):
+    """`(passed, text)` for a head whose `all-checks` status is pending, or
+    whose failed suite run is superseded: the verdict fleet_checks_aggregate
+    gives the head's checks read now, with `superseded_run` counted as passed.
+    `text` states the verdict, or why there is none. Every unreadable input
+    raises GhError."""
     context = checks_aggregate.CONTEXT
     api = checks_aggregate.GhApi()
     try:
@@ -412,8 +526,13 @@ def computed_all_checks(slug, number, head, always_run):
         posted = next((row for row in statuses if row.get("context") == context), None)
         if posted is None:
             return False, f"status {context} is gone from the head"
-        if posted.get("state") not in ("pending", "success"):
+        # The superseded run is what turned the posted status red.
+        usable = ("pending", "success") + (("failure",) if superseded_run else ())
+        if posted.get("state") not in usable:
             return False, f"status {context} is {str(posted.get('state') or '?').upper()}"
+        if superseded_run:
+            check_runs, workflow_runs = count_run_as_passed(superseded_run, check_runs,
+                                                            workflow_runs)
         state, description = checks_aggregate.verdict(check_runs, workflow_runs, workflows,
                                                       statuses)
         return state == "success", (
@@ -513,7 +632,38 @@ def _post_trial_comment(paths, slug, number, head, tip, failed, collision,
     marker.write_text(f"head={head}\ntip={tip}\n", encoding="utf-8")
 
 
-def trial_gate(paths, slug, number, head, tip, *, take):
+def compare_trial(paths, slug, head, tip, result, named, through, *, take):
+    """`(added, shared, missing)` for a usable trial `result`: the suites the
+    trial fails and must not, the ones master's tip fails too, and the ones no
+    record answers when `take` is off. `named` joins the trial's suites; only a
+    PR merging `through` an incident is compared with the tip."""
+    failed = {str(name) for name in result.get("failed_suites") or []}
+    if result["verdict"] == "red" and not failed:
+        raise GhError("the red trial names no failed suite")
+    extra = [name for name in named if name not in (result.get("suites") or [])]
+    if extra:
+        readings = host_suites(paths, slug, tip, extra, take=take, head=head)
+        absent = [name for name in extra
+                  if readings.get(name) == fleet_trial_merge.ABSENT]
+        if absent:
+            raise GhError(f"{', '.join(absent)} is not in the trial tree")
+        failed |= {name for name, value in readings.items() if value == fleet_trial_merge.FAIL}
+        missing = [name for name in extra if name not in readings]
+    else:
+        missing = []
+    if not (failed and through):
+        return sorted(failed), [], missing
+    at_tip = host_suites(paths, slug, tip, sorted(failed), take=take)
+    shared = sorted(name for name in failed if at_tip.get(name) == fleet_trial_merge.FAIL)
+    missing += sorted(failed - set(at_tip))
+    return sorted(set(at_tip) - set(shared)), shared, missing
+
+
+def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=()):
+    """`(reading, reason, passed)` of `head` merged onto `tip`. `named` are the
+    suites of a superseded run, which the trial must pass whether or not they
+    are in the fast tier; `through` are the suite incidents the PR would merge
+    through, under which a suite that master's tip fails too is no refusal."""
     if slug != fleet_master_reading.ENGINE_REPO:
         return None, "trial: not applicable (repository has no fleet fast tier)", True
     result = None
@@ -545,6 +695,15 @@ def trial_gate(paths, slug, number, head, tip, *, take):
                 "elapsed_seconds": 0.0,
                 "error": f"{type(exc).__name__}: {exc}",
             }
+    added, shared, missing = [], [], []
+    if result.get("verdict") in {"green", "red"}:
+        try:
+            added, shared, missing = compare_trial(
+                paths, slug, head, tip, result, named, through, take=take
+            )
+        except GhError as exc:
+            result = dict(result, verdict="unread", error=str(exc))
+    if take:
         live_tip = master_tip(slug)
         if live_tip != tip:
             return result, (
@@ -557,19 +716,29 @@ def trial_gate(paths, slug, number, head, tip, *, take):
         channel="trial-merge",
     ) if take else 0
     result["unread_count"] = count
-    if verdict in {"green", "not-applicable"}:
+    if verdict == "not-applicable" and (named or through):
+        return result, "trial: the merged tree has no fast tier to vouch for this head", False
+    if missing:
+        return result, f"trial: no reading yet of {', '.join(missing)}", not added
+    if verdict == "not-applicable" or (verdict in {"green", "red"} and not added):
+        tree = str(result.get("tree") or "?")[:9]
+        result["shared_suites"] = shared
+        also = f"; master {tip[:9]} fails {', '.join(shared)} too" if shared else ""
         if take:
             _post_trial_status(
                 slug, head, "success",
-                f"trial tree {str(result.get('tree') or '?')[:9]} passed",
+                f"trial tree {tree} adds no failure to master{also}" if shared
+                else f"trial tree {tree} passed",
             )
         return result, (
-            f"trial: {verdict} tree={str(result.get('tree') or '?')[:9]} "
-            f"duration={float(result.get('elapsed_seconds') or 0):.3f}s"
+            f"trial: {verdict} tree={tree} "
+            f"duration={float(result.get('elapsed_seconds') or 0):.3f}s{also}"
         ), True
-    if verdict == "red":
-        failed = [str(name) for name in result.get("failed_suites") or []]
-        collision_commit = result.get("collision_commit")
+    if verdict in {"green", "red"}:
+        failed = added
+        # A search names the first commit that breaks one set of suites.
+        searched = result.get("collision_suites") or result.get("failed_suites")
+        collision_commit = result.get("collision_commit") if searched == failed else None
         collision_error = None
         if take and not collision_commit:
             elapsed = float(result.get("elapsed_seconds") or 0)
@@ -588,7 +757,7 @@ def trial_gate(paths, slug, number, head, tip, *, take):
             except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
                     fleet_trial_merge.TrialMergeError) as exc:
                 collision_error = f"{type(exc).__name__}: {exc}"
-        collision = result.get("collision_pr")
+        collision = result.get("collision_pr") if collision_commit else None
         if take and not collision and collision_commit:
             try:
                 collision = collision_pull_request(slug, str(collision_commit))
@@ -601,6 +770,7 @@ def trial_gate(paths, slug, number, head, tip, *, take):
                 result["collision_pr"] = collision
             if collision_error:
                 result["collision_error"] = collision_error
+            result["collision_suites"] = failed
             fleet_master_reading.write_tree_record(paths.fleet, slug, result)
         if take:
             _post_trial_status(
@@ -614,7 +784,8 @@ def trial_gate(paths, slug, number, head, tip, *, take):
         collision_text = f"; collision PR #{collision}" if collision else ""
         if collision_error and not collision:
             collision_text = f"; collision unavailable: {collision_error}"
-        return result, f"trial red: {', '.join(failed)}{collision_text}", False
+        only_here = " (master's tip passes)" if through else ""
+        return result, f"trial red: {', '.join(failed)}{only_here}{collision_text}", False
     return result, f"trial unread: {result.get('error') or 'no usable reading'}", False
 
 
@@ -682,13 +853,19 @@ def approved_label_age(slug, number, now):
 
 
 def open_master_red(slug):
-    lines = gh_lines(["api", f"repos/{slug}/issues?state=open&labels={mc.MASTER_RED_LABEL}"
-                      "&per_page=100", "--paginate",
-                      "--jq", '.[] | select(has("pull_request") | not) | .number'])
+    """`{number: workflow}` of the open red-master incidents. The workflow is
+    None unless the fleet opened the incident and its body carries exactly one
+    workflow marker."""
+    rows = gh_lines(["api", f"repos/{slug}/issues?state=open&labels={mc.MASTER_RED_LABEL}"
+                     "&per_page=100", "--paginate", "--jq",
+                     '.[] | select(has("pull_request") | not) | {number, body, user} | tojson'])
     try:
-        return sorted({int(line) for line in lines})
-    except ValueError as exc:
-        raise GhError(f"red-master tracker list returned a non-number: {exc}") from exc
+        issues = [json.loads(row) for row in rows]
+        return {int(issue["number"]): (fleet_master_ci.incident_workflow(issue)
+                                       if fleet_trust.opened_by_fleet(issue) else None)
+                for issue in issues}
+    except (LookupError, TypeError, ValueError) as exc:
+        raise GhError(f"red-master tracker list is unreadable: {exc}") from exc
 
 
 def once(read):
@@ -744,9 +921,11 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, 
     reason = mc.label_block_reason(labels, enablement.smoke_waits)
     if reason:
         return refuse(reason)
-    reason = check_block_reason(view["statusCheckRollup"])
-    if reason:
-        return refuse(reason)
+    checks_reason = check_block_reason(view["statusCheckRollup"])
+    suite_run = failed_suite_run(view["statusCheckRollup"]) if (
+        checks_reason and enablement.trial_enabled) else None
+    if checks_reason and suite_run is None:
+        return refuse(checks_reason)
     reason = baseline_block_reason(slug, view, labels)
     if reason:
         return refuse(reason)
@@ -763,7 +942,10 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, 
     if provenance is None:
         return refuse("no review on the current head by a lane account, and no auto-rereview "
                       "run that kept the label")
-    reason = mc.master_red_block_reason(master_red(), mc.closing_numbers(view, slug))
+    closes = mc.closing_numbers(view, slug)
+    through = (mc.incidents_merged_through(master_red(), closes, enablement)
+               if slug == fleet_master_reading.ENGINE_REPO else ())
+    reason = None if through else mc.master_red_block_reason(master_red(), closes)
     if reason:
         return refuse(reason)
     if enablement.hold_secs > 0:
@@ -772,9 +954,14 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, 
             return refuse("no fleet:approved label event in the PR history")
         if age < enablement.hold_secs:
             return refuse(f"hold window: {int(enablement.hold_secs - age)}s left")
+    superseded = None
+    if suite_run:
+        superseded, why = superseded_suite_run(paths, slug, head, suite_run, take=take_trial)
+        if superseded is None:
+            return refuse(f"{checks_reason}; {why}")
     computed = None
-    if any(is_pending_all_checks(item) for item in view["statusCheckRollup"]):
-        passed, computed = computed_all_checks(slug, number, head, always_run)
+    if superseded or any(is_pending_all_checks(item) for item in view["statusCheckRollup"]):
+        passed, computed = computed_all_checks(slug, number, head, always_run, suite_run)
         if not passed:
             return refuse(computed)
     trial = None
@@ -785,7 +972,8 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, 
         tip = ((tip_reader or (lambda: master_tip(slug)))()
                if slug == fleet_master_reading.ENGINE_REPO else "")
         trial, trial_summary, trial_passed = trial_gate(
-            paths, slug, number, head, tip, take=take_trial
+            paths, slug, number, head, tip, take=take_trial,
+            named=superseded["suites"] if superseded else (), through=through,
         )
         if not trial_passed:
             return Assessment(number, title, kind, trial_summary, False, head, body,
@@ -793,10 +981,12 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, 
     summary = (f"would merge: approved by {provenance.get('review_author') or '?'} on "
                f"{str(provenance.get('review_sha') or '?')[:9]}"
                + (", auto-rereview kept fleet:approved" if provenance.get("rereview_run") else "")
-               + ", checks green" + (f", {computed}" if computed else "")
+               + ", " + checks_text(superseded) + (f", {computed}" if computed else "")
                + (f", {trial_summary}" if trial_summary else ""))
+    merged_through = {"incidents": list(through),
+                      "suites": (trial or {}).get("shared_suites") or []} if through else None
     return Assessment(number, title, kind, summary, True, head, body, provenance,
-                      mc.summarize_paths(files), computed, trial)
+                      mc.summarize_paths(files), computed, trial, superseded, merged_through)
 
 
 def candidates(slug):
@@ -814,13 +1004,31 @@ def candidates(slug):
 
 # --- audit -----------------------------------------------------------------------------
 
+def checks_text(superseded):
+    if not superseded:
+        return "checks green"
+    return (f"checks green but for suite run {superseded['run']}, superseded: "
+            f"its base {superseded['base'][:9]} fails {', '.join(superseded['suites'])} too "
+            f"({superseded['base_reading']})")
+
+
 def audit_comment(assessment, hold_secs):
     p = assessment.provenance
+    readings = ""
+    if assessment.superseded or assessment.through:
+        shared = (assessment.through or {}).get("suites") or []
+        readings = (f", trial tree {str(assessment.trial.get('tree') or '?')[:9]} "
+                    + (f"fails only {', '.join(shared)}, as master's tip does" if shared
+                       else "passes"))
+    if assessment.through:
+        numbers = ", ".join(f"#{n}" for n in assessment.through["incidents"])
+        readings += f", merged through suite incident {numbers}"
     via = (f", auto-rereview kept fleet:approved on {str(assessment.head)[:9]}"
            if p.get("rereview_run") else "")
     return (f"{AUDIT_COMMENT_PREFIX}{assessment.class_name}): approved by "
             f"{p.get('review_author') or '?'} on {str(p.get('review_sha') or '?')[:9]}{via}, "
-            f"checks green, hold {hold_secs}s elapsed. — fleet automerge")
+            f"{checks_text(assessment.superseded)}{readings}, hold {hold_secs}s elapsed. "
+            "— fleet automerge")
 
 
 def label_present(slug, number):
@@ -894,6 +1102,17 @@ def run_audit(paths, slug, number, comment_text, done, attempt):
     return errors == 0
 
 
+def recorded_assessment(event):
+    """The Assessment a `merge` or `merge-pending` event was written from."""
+    return Assessment(event["pr"], event.get("title") or "", f"auto:{event.get('class')}", "",
+                      True, event.get("head") or "", "", event.get("provenance") or {},
+                      {k: event[k] for k in ("files", "areas", "flags") if k in event},
+                      trial={"tree": event.get("trial_tree"),
+                             "elapsed_seconds": event.get("trial_duration")},
+                      superseded=event.get("superseded_run"),
+                      through=event.get("merged_through"))
+
+
 def recover_partial_audits(paths, slug):
     events = read_ledger(paths.ledger)
     merges = {e["pr"]: e for e in events if e.get("event") == "merge" and e.get("repo") == slug}
@@ -914,8 +1133,7 @@ def recover_partial_audits(paths, slug):
                 "a human finishes it")
             continue
         log(f"PR #{pr}: completing the audit left behind by an earlier run")
-        stub = Assessment(pr, merge.get("title") or "", f"auto:{merge.get('class')}",
-                          "", True, merge.get("head"), "", merge.get("provenance") or {})
+        stub = recorded_assessment(merge)
         # The comment states the hold the merge ran under, not today's conf.
         run_audit(paths, slug, pr, audit_comment(stub, merge.get("hold_secs", "?")), set(),
                   attempts + 1)
@@ -1249,6 +1467,10 @@ def merge_fields(assessment, hold_secs):
     if assessment.trial:
         fields["trial_tree"] = assessment.trial.get("tree")
         fields["trial_duration"] = assessment.trial.get("elapsed_seconds")
+    if assessment.superseded:
+        fields["superseded_run"] = assessment.superseded
+    if assessment.through:
+        fields["merged_through"] = assessment.through
     return fields
 
 
@@ -1336,11 +1558,7 @@ def settle_pending(paths, slug, now):
     flight. Returns the PRs still in flight, which this run must not merge."""
     in_flight = set()
     for pr, req in sorted(pending_merges(read_ledger(paths.ledger), slug).items()):
-        stub = Assessment(pr, req.get("title") or "", f"auto:{req.get('class')}", "", True,
-                          req.get("head") or "", "", req.get("provenance") or {},
-                          {k: req[k] for k in ("files", "areas", "flags") if k in req},
-                          trial={"tree": req.get("trial_tree"),
-                                 "elapsed_seconds": req.get("trial_duration")})
+        stub = recorded_assessment(req)
         outcome, detail = async_outcome(slug, pr, stub.head, req.get("uuid"))
         if outcome == "merged":
             record_merge(paths, slug, stub, req.get("hold_secs", 0), detail)
@@ -1606,7 +1824,8 @@ def mode_dry_run(paths, slug):
     print(f"{PROG} --dry-run  repo={slug}  enabled={','.join(sorted(en.classes)) or 'off'}  "
           f"repos={','.join(sorted(en.repos)) or 'none'}  "
           f"authors={','.join(sorted(mc.lane_authors(en, slug)))}  "
-          f"smoke-debt={'wait' if en.smoke_waits else 'merge'}  hold={en.hold_secs}s  "
+          f"smoke-debt={'wait' if en.smoke_waits else 'merge'}  "
+          f"master-red={'through' if en.master_red_through else 'hold'}  hold={en.hold_secs}s  "
           f"kill-switch={'present' if kill else 'absent'}")
     for problem in en.problems:
         print(f"  conf: {problem}")

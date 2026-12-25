@@ -1,9 +1,16 @@
-"""Read the fast tier from a pull request merged onto master's exact tip."""
+"""Read fleet suites from a pull request merged onto master's exact tip.
+
+`take_trial` reads the whole fast tier of the merged tree. `read_suites` reads
+named suites, inside the tier or not, on a commit or on a merged tree. The two
+keep separate records, so a few suites never pass for a tree's full reading.
+"""
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -11,6 +18,10 @@ from pathlib import Path
 import fleet_master_reading as reading
 
 DEFAULT_DEADLINE_SECONDS = 300
+PASS = "pass"
+FAIL = "fail"
+ABSENT = "absent"
+SUITE_READINGS = (PASS, FAIL, ABSENT)
 
 
 class TrialMergeError(RuntimeError):
@@ -22,6 +33,21 @@ def _checked(result: subprocess.CompletedProcess, label: str) -> str:
         return reading._checked(result, label)
     except reading.MasterReadingError as exc:
         raise TrialMergeError(str(exc)) from exc
+
+
+def _child_env(env):
+    child_env = dict(os.environ if env is None else env)
+    child_env.update(
+        {
+            "GIT_AUTHOR_NAME": "fleet trial merge",
+            "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
+            "GIT_COMMITTER_NAME": "fleet trial merge",
+            "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
+        }
+    )
+    child_env.pop("GH_TOKEN", None)
+    child_env.pop("GITHUB_TOKEN", None)
+    return child_env
 
 
 def _checkout_tree(clone, tree, parents, deadline, env, runner, clock):
@@ -81,8 +107,9 @@ def _prepare(repository, head, tip, origin_url, fleet_root, deadline, env, runne
         clock,
         reference_repo,
     )
-    _checked(runner(["git", "fetch", "origin", head], clone, deadline, env, clock),
-             "head fetch")
+    if head:
+        _checked(runner(["git", "fetch", "origin", head], clone, deadline, env, clock),
+                 "head fetch")
     return clone
 
 
@@ -174,17 +201,7 @@ def take_trial(
                 "error": f"fixture: {type(exc).__name__}: {exc}",
             }
     deadline = started + deadline_seconds - min(5.0, deadline_seconds * 0.05)
-    child_env = dict(os.environ if env is None else env)
-    child_env.update(
-        {
-            "GIT_AUTHOR_NAME": "fleet trial merge",
-            "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
-            "GIT_COMMITTER_NAME": "fleet trial merge",
-            "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
-        }
-    )
-    child_env.pop("GH_TOKEN", None)
-    child_env.pop("GITHUB_TOKEN", None)
+    child_env = _child_env(env)
     tree = ""
     suites = []
     try:
@@ -251,17 +268,7 @@ def find_collision(
         raise TrialMergeError("red trial named no failed suites")
     started = clock()
     deadline = started + deadline_seconds - min(5.0, deadline_seconds * 0.05)
-    child_env = dict(os.environ if env is None else env)
-    child_env.update(
-        {
-            "GIT_AUTHOR_NAME": "fleet trial merge",
-            "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
-            "GIT_COMMITTER_NAME": "fleet trial merge",
-            "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
-        }
-    )
-    child_env.pop("GH_TOKEN", None)
-    child_env.pop("GITHUB_TOKEN", None)
+    child_env = _child_env(env)
     clone = _prepare(
         repository, head, tip, origin_url, fleet_root, deadline, child_env, runner, clock,
         reference_repo,
@@ -312,3 +319,124 @@ def find_collision(
     if not fails(commits[low]):
         raise TrialMergeError("failed suites did not reproduce on master's tip")
     return commits[low]
+
+
+def _read_suite(clone, suite, deadline, env, runner, clock):
+    """`pass`, `fail` or `absent` for one suite of a prepared checkout, else
+    what went wrong. A failure counts only when a second run repeats it. The
+    whole deadline is the suite's timeout: a suite outside the fast tier may
+    need minutes."""
+    if not (clone / reading.RUNNER.parent / suite).is_file():
+        return ABSENT
+    for attempt in range(2):
+        timeout = max(1, math.ceil(reading._remaining(deadline, clock)))
+        result = runner(
+            [shutil.which("bash") or "bash", str(reading.RUNNER), "--only", suite,
+             "--timeout", str(timeout)],
+            clone, deadline, env, clock,
+        )
+        if result.returncode == 0:
+            return PASS if attempt == 0 else "it failed once and passed once"
+        failures = reading._failures(result)
+        if (result.returncode != 1 or [name for name, _kind in failures] != [suite]
+                or not failures[0][1].startswith("exit ")):
+            return f"the runner exited {result.returncode} without one plain failure"
+    return FAIL
+
+
+def _suite_record_path(fleet_root, repository, commit, head):
+    key = repository.replace("/", "_")
+    name = f"{head}.{commit}" if head else commit
+    return Path(fleet_root) / "trial-merge" / key / "suites" / f"{name}.json"
+
+
+def known_suites(
+    fleet_root: Path, repository: str, commit: str, suites: list[str], *,
+    head: str | None = None,
+) -> dict[str, str]:
+    """`{suite: pass | fail | absent}` for each of `suites` that a record
+    already answers on `commit`, or on `head` merged onto it."""
+    try:
+        record = json.loads(
+            _suite_record_path(fleet_root, repository, commit, head).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        record = {}
+    recorded = record.get("readings") if isinstance(record, dict) else None
+    known = {
+        name: value
+        for name, value in (recorded if isinstance(recorded, dict) else {}).items()
+        if value in SUITE_READINGS
+    }
+    tier = (
+        read_trial(fleet_root, repository, head, commit)
+        if head
+        else reading.read_commit_record(fleet_root, repository, commit)
+    )
+    if reading.record_covers(tier, []):
+        failed = set(tier.get("failed_suites") or [])
+        for name in tier.get("suites") or []:
+            known[name] = FAIL if name in failed else PASS
+    return {name: known[name] for name in suites if name in known}
+
+
+def read_suites(
+    repository: str,
+    commit: str,
+    suites: list[str],
+    origin_url: str,
+    fleet_root: Path,
+    *,
+    head: str | None = None,
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    runner=reading._run_process,
+    clock=time.monotonic,
+    env: dict | None = None,
+    reference_repo: Path | None = None,
+) -> dict[str, str]:
+    """`{suite: pass | fail | absent}` for every one of `suites` on `commit`,
+    or on `head` merged onto it. Raises TrialMergeError when any of them has no
+    usable reading; the ones read before it are kept for the next call."""
+    known = known_suites(fleet_root, repository, commit, suites, head=head)
+    missing = [name for name in suites if name not in known]
+    if not missing:
+        return known
+    where = f"{head[:9]} on {commit[:9]}" if head else commit[:9]
+    fixture_path = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
+    if fixture_path:
+        fixture = json.loads(Path(fixture_path).read_text(encoding="utf-8"))
+        rows = (fixture.get("suites") or {}).get(f"{head}:{commit}" if head else commit) or {}
+
+        def read(suite):
+            return str(rows.get(suite))
+    else:
+        deadline = clock() + deadline_seconds
+        child_env = _child_env(env)
+        clone = _prepare(
+            repository, head, commit, origin_url, fleet_root, deadline, child_env,
+            runner, clock, reference_repo,
+        )
+        if head:
+            tree = _tree_for(clone, head, commit, deadline, child_env, runner, clock)
+            _checkout_tree(clone, tree, [commit, head], deadline, child_env, runner, clock)
+
+        def read(suite):
+            return _read_suite(clone, suite, deadline, child_env, runner, clock)
+    try:
+        for suite in missing:
+            value = read(suite)
+            if value not in SUITE_READINGS:
+                raise TrialMergeError(f"no usable reading of {suite} on {where}: {value}")
+            known[suite] = value
+    finally:
+        reading._write_atomic(
+            _suite_record_path(fleet_root, repository, commit, head),
+            {
+                "repository": repository,
+                "commit": commit,
+                "head": head,
+                "readings": known,
+                "attempted_at": reading._utc_now(),
+            },
+        )
+    return known

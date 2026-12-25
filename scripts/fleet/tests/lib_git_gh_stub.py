@@ -257,8 +257,9 @@ def routing_events(events):
 # The programs the consumers send, each as the values gh would print.
 JQ = {
     '.[] | select(any(.labels[]; .name == "fleet:approved")) | .number': approved_numbers,
-    '.[] | select(has("pull_request") | not) | .number':
-        lambda rows: [row["number"] for row in rows if "pull_request" not in row],
+    '.[] | select(has("pull_request") | not) | {number, body, user} | tojson':
+        lambda rows: [json.dumps({key: row.get(key) for key in ("number", "body", "user")})
+                      for row in rows if "pull_request" not in row],
     ".[].filename": lambda rows: [row["filename"] for row in rows],
     '.[] | select(.event == "base_ref_changed" or .label.name == "fleet:checks-red" '
     'or .label.name == "fleet:approved") | {event, created_at, label}': routing_events,

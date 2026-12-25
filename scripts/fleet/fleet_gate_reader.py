@@ -424,22 +424,33 @@ class GateReader:
             return False
         return not any(_selected_by_paths(name, filtering[1]) for name in names)
 
-    def base_reading(self, path, base):
-        """Return (`read`, run), (`none`, None), or (`unread`, None) for `base`."""
+    def reading_at(self, path, base):
+        """The graded run on `base`, or on the ancestor whose reading carries
+        forward to it unchanged; None when neither exists."""
         self.load_branch()
         sha = base
         for _step in range(MASTER_WALK_LIMIT):
             run = self.master_run_at(path, sha)
             grade = self.run_grade(run)
             if grade in {"green", "red"}:
-                return "read", run
+                return run
             if grade != "skipped" and not (
                 run is None and self.commit_skips_workflow(path, sha)
             ):
-                break
+                return None
             sha = self.first_parent(sha)
             if not sha:
-                break
+                return None
+        return None
+
+    def base_reading(self, path, base):
+        """Return (`read`, run), (`none`, None), or (`unread`, None) for `base`.
+
+        The run may be the first graded one on a later commit, and then it is
+        red. `reading_at` answers for `base` alone."""
+        run = self.reading_at(path, base)
+        if run is not None:
+            return "read", run
 
         if not self.completed_master_runs(path):
             return "none", None

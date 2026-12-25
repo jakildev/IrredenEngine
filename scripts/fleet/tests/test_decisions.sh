@@ -2438,6 +2438,15 @@ printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "
 out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 assert_absent "$out" "auto-merging" "a red master pauses the lane"
 assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
+printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "<!-- fleet-master-ci workflow=fleet-tests.yml -->", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-suite-red-issues.json"
+lane_conf_before=$(<"$LANE_CONF")
+out=$(LANE_ISSUES="$TMP/lane-suite-red-issues.json" run_lane)
+assert_contains "$out" "and its trial adds no failure to red master (#490)" "a suite incident leaves the PR to the lane"
+assert_absent "$out" "the auto-merge lane is paused" "a suite incident does not pause the lane"
+printf 'FLEET_AUTOMERGE_MASTER_RED=hold\n' >> "$LANE_CONF"
+out=$(LANE_ISSUES="$TMP/lane-suite-red-issues.json" run_lane)
+assert_contains "$out" "the auto-merge lane is paused while master is red (#490)" "hold pauses the lane on a suite incident"
+printf '%s\n' "$lane_conf_before" > "$LANE_CONF"
 
 # An outside account's issue keeps its row and loses its text. The gh stub
 # ignores --json, so the field request is pinned on the source as well.

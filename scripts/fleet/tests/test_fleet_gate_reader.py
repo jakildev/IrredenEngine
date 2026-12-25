@@ -241,6 +241,7 @@ class BaseReading(unittest.TestCase):
                     mock.patch.object(reader, "completed_master_runs", return_value=[red]), \
                     mock.patch.object(subject, "gh_api", return_value=comparison):
                 self.assertEqual(reader.base_reading("workflow.yml", "base"), expected)
+                self.assertIsNone(reader.reading_at("workflow.yml", "base"))
 
     def test_a_failed_run_github_never_started_has_no_grade(self):
         reader = subject.GateReader("owner/repo")
