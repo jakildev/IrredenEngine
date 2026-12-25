@@ -35,6 +35,7 @@ from compare_perf_runs import (  # noqa: E402
 )
 from portable_paths import neutralize_value  # noqa: E402
 from quiet_guard import GUARD_ENV, add_quiet_guard_argument  # noqa: E402
+from tree_digest import directory_digest  # noqa: E402
 from verify_common import platform_launch_argv  # noqa: E402
 
 TARGETS = {
@@ -292,18 +293,6 @@ def window_label(reports: list[CellReport]) -> str:
     if any(report.gpu_stage_format == GPU_STAGE_FORMAT_WINDOW for report in reports):
         return " (window)"
     return ""
-
-
-def directory_digest(directory: Path) -> str:
-    if not directory.is_dir():
-        raise FileNotFoundError(directory)
-    digest = hashlib.sha256()
-    for path in sorted(p for p in directory.rglob("*") if p.is_file()):
-        name = path.relative_to(directory).as_posix().encode()
-        digest.update(len(name).to_bytes(8, "little"))
-        digest.update(name)
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
 
 
 def requested_radians(demo_args: list[str], flag: str) -> float | None:
