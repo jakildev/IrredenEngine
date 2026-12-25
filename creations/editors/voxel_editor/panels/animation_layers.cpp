@@ -1,4 +1,5 @@
 #include "panel_dependencies.hpp"
+#include "../tools/tools.hpp"
 
 namespace IRVoxelEditor {
 
@@ -119,7 +120,7 @@ void applyLayerVisibility(std::uint8_t layerId, bool visible) {
 // runs before initEntities, so command callbacks may fire before the
 // editable set exists — guard rather than crash).
 void snapshotLiveToFrame(int idx) {
-    finishSculptStroke();
+    finishSculptStroke(g_editor);
     if (g_editor.entitySceneMode_ || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
         return;
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);

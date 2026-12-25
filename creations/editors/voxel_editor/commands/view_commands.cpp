@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
 
@@ -20,15 +21,15 @@ void registerHistoryCommands(EditorState &editor) {
     IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRPrefab::Undo::materialize();
     const auto historyCommand =
-        [](IRInput::KeyMouseButtons key, unsigned required, unsigned excluded, bool redo) {
+        [&editor](IRInput::KeyMouseButtons key, unsigned required, unsigned excluded, bool redo) {
             IRCommand::createCommand(
                 IRInput::KEY_MOUSE,
                 IRInput::PRESSED,
                 key,
-                [redo]() {
+                [redo, &editor]() {
                     if (cancelPartEdits())
                         return;
-                    finishSculptStroke();
+                    finishSculptStroke(editor);
                     if (redo)
                         replayDocumentUndo(true);
                     else

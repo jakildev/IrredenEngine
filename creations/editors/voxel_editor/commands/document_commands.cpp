@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "../tools/tools.hpp"
 
 #include "../editor_operations.hpp"
 #include "../rig_scene_io.hpp"
@@ -143,7 +144,7 @@ void registerDocumentCommands(EditorState &editor) {
                 beginDocumentSave(false);
                 return;
             }
-            finishSculptStroke();
+            finishSculptStroke(editor);
             finishPartEdits();
             if (editor.entitySceneMode_) {
                 const auto result = editor.entityScene_.save(
@@ -234,7 +235,7 @@ void registerDocumentCommands(EditorState &editor) {
                 return;
             }
             if (editor.entitySceneMode_) {
-                cancelSculptStroke();
+                cancelSculptStroke(editor);
                 closeLocalPartEdit();
                 cancelPartEdits();
                 const auto loaded = editor.entityScene_.load(

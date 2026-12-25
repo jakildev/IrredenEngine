@@ -1,4 +1,5 @@
 #include "panels/panel_dependencies.hpp"
+#include "tools/tools.hpp"
 
 namespace IRVoxelEditor {
 
@@ -277,7 +278,7 @@ void reseatEditorMirrorAxes() {
 
 void clearUndoHistory() {
     cancelPartEdits();
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     IRPrefab::Undo::clear();
     g_editor.pendingStroke_.clear();
     g_editor.pendingStroke_.reserve(kUndoStrokeReserve);

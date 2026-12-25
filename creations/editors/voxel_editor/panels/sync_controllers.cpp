@@ -1,4 +1,5 @@
 #include "panel_dependencies.hpp"
+#include "../tools/tools.hpp"
 
 namespace IRVoxelEditor {
 
@@ -292,11 +293,11 @@ IRSystem::SystemId createBakeSystem(EditorState &editor) {
                 true,
                 [&](ivec3 local, std::size_t flat, bool place, Color color) {
                     if (flat < set.voxels_.size()) {
-                        applyEdit(editor.editableVoxelSet_, set, local, flat, place, color);
+                        applyEdit(editor, editor.editableVoxelSet_, set, local, flat, place, color);
                     }
                 }
             );
-            commitStroke(true);
+            commitStroke(editor, true);
             IR_LOG_INFO("Bake: shape {} P1={:.1f} P2={:.1f}", idx, p1, p2);
         }
     );

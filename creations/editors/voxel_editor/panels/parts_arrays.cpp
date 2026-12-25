@@ -1,4 +1,5 @@
 #include "panel_dependencies.hpp"
+#include "../tools/tools.hpp"
 
 namespace IRVoxelEditor {
 
@@ -23,7 +24,7 @@ bool canEditAnimationFrames() {
 
 void selectEditorPart(int index, bool createGizmos) {
     finishPartEdits();
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     closeLocalPartEdit();
     const IREntity::EntityId selected = g_editor.entityScene_.select(index, createGizmos);
     if (g_editor.entityScene_.previewSourceEntity() != IREntity::kNullEntity &&
@@ -70,7 +71,7 @@ void selectEditorPart(int index, bool createGizmos) {
 void closeLocalPartEdit() {
     if (!g_editor.localEdit_.active())
         return;
-    finishSculptStroke();
+    finishSculptStroke(g_editor);
     const auto source = g_editor.localEdit_.source(g_editor.entityScene_);
     g_editor.localEdit_.close();
     g_editor.localEditView_.restore();
@@ -107,7 +108,7 @@ void toggleLocalPartEdit() {
         g_editor.documentStatus_ = "Select a voxel part to edit its local canvas.";
         return;
     }
-    finishSculptStroke();
+    finishSculptStroke(g_editor);
     finishPartEdits();
     setTransformMode(false);
     const std::string partId = part->id_;
@@ -171,7 +172,7 @@ bool ensureEntitySceneForPartCreation() {
             "NEW PART refused: the current voxel asset could not be adopted.";
         return false;
     }
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     enterEntitySceneMode();
     clearUndoHistory();
     if (!g_editor.entityScene_.active())
@@ -199,7 +200,7 @@ void addEditorVoxelPart() {
     const ivec3 size = nextPartSize();
     if (!checkEditorPartCapacity(size) || !ensureEntitySceneForPartCreation())
         return;
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     const IREntity::EntityId part =
         g_editor.entityScene_.addVoxelPart(size, derivePartPivot(size), EntityAnchor::CENTER);
     auto &set = IREntity::getComponent<C_VoxelSetNew>(part);
@@ -218,7 +219,7 @@ bool spawnEditorShape(PrimitiveShape shape, ivec3 size, std::optional<vec3> plac
     }
     if (!checkEditorPartCapacity(size) || !ensureEntitySceneForPartCreation())
         return false;
-    finishSculptStroke();
+    finishSculptStroke(g_editor);
     closeLocalPartEdit();
     const Color color = g_editor.palette_.color(g_editor.activeSwatchIdx_);
     const auto part = g_editor.entityScene_.addVoxelPart(
@@ -246,7 +247,7 @@ bool spawnEditorShape(PrimitiveShape shape, ivec3 size, std::optional<vec3> plac
 }
 
 void clearEntitySceneForLoad() {
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     closeLocalPartEdit();
     clearUndoHistory();
     g_editor.entityScene_.clear();
@@ -301,7 +302,7 @@ IRPrefab::Prefab::PrefabShapeDescription selectedShapeDescription() {
 void addEditorShapePart() {
     if (!ensureEntitySceneForPartCreation())
         return;
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     const auto part = g_editor.entityScene_.addShapePart(
         selectedShapeDescription(),
         IRComponents::C_LocalTransform{g_editor.editableSceneOrigin_}
@@ -320,7 +321,7 @@ std::optional<RemovedEditorPart> snapshotEditorPartById(const std::string &partI
 
 void removeSelectedPart() {
     finishPartEdits();
-    cancelSculptStroke();
+    cancelSculptStroke(g_editor);
     closeLocalPartEdit();
     if (!g_editor.entitySceneMode_ || g_editor.entityScene_.selectedPart() == nullptr) {
         return;
