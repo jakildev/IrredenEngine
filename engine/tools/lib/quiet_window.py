@@ -364,6 +364,8 @@ def windows_process_start(pid: int) -> int | None:
 
 def process_start(pid: int, owner_token: str = "") -> int | None:
     """An opaque start stamp, comparable only with another from this host; None if unreadable."""
+    if os.name == "nt":
+        return windows_process_start(windows_native_pid(pid, owner_token))
     system = platform.system()
     if system == "Linux":
         try:
@@ -378,8 +380,6 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
         if size != ctypes.sizeof(info):
             return None
         return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
-    if os.name == "nt":
-        return windows_process_start(windows_native_pid(pid, owner_token))
     return None
 
 
@@ -418,34 +418,110 @@ def descendants(root: int, children: dict[int, list[int]]) -> set[int]:
     return result
 
 
-def tree_snapshot(
-    holder: int, excluded_roots: set[int], runtime_roots: tuple[Path, ...] = ()
-) -> tuple[dict[int, float], dict[int, int]]:
-    parents = process_parents(runtime_roots)
+def child_lists(parents: dict[int, int]) -> dict[int, list[int]]:
     children: dict[int, list[int]] = {}
     for child, parent in parents.items():
         children.setdefault(parent, []).append(child)
-    members = descendants(holder, children)
-    for root in excluded_roots:
-        members.difference_update(descendants(root, children))
+    return children
+
+
+def cpu_times(pids: set[int]) -> dict[int, float]:
     values = {}
-    for pid in members:
+    for pid in pids:
         try:
             values[pid] = cpu_time(pid)
         except (FileNotFoundError, ProcessLookupError, subprocess.SubprocessError):
             continue
+    return values
+
+
+def tree_snapshot(
+    holder: int, excluded_roots: set[int], runtime_roots: tuple[Path, ...] = ()
+) -> tuple[dict[int, float], dict[int, int]]:
+    parents = process_parents(runtime_roots)
+    children = child_lists(parents)
+    members = descendants(holder, children)
+    for root in excluded_roots:
+        members.difference_update(descendants(root, children))
+    values = cpu_times(members)
     if holder not in values:
         raise ProcessLookupError(holder)
     return values, parents
 
 
+def settled_snapshot(
+    holder: int,
+    excluded: set[int],
+    runtime_roots: tuple[Path, ...],
+    parks: dict[int, Path],
+) -> tuple[dict[int, float], dict[int, int]]:
+    """A snapshot in which no park was reaped between the process table and the CPU reads."""
+    while True:
+        values, parents = tree_snapshot(holder, excluded, runtime_roots)
+        if all(pid_alive(root) for root in parks if root in parents):
+            return values, parents
+
+
+def park_cpu(holder: int, parents: dict[int, int], parks: dict[int, Path]) -> dict[int, float]:
+    """The CPU used so far by each park that runs inside the holder's tree."""
+    children = child_lists(parents)
+    members = descendants(holder, children)
+    return {
+        root: sum(cpu_times(descendants(root, children)).values())
+        for root in parks
+        if root in members
+    }
+
+
+def ended_park_cpu(
+    parks: dict[int, Path],
+    seen: dict[int, float],
+    before: dict[int, float],
+    before_parents: dict[int, int],
+    after: dict[int, float],
+    after_parents: dict[int, int],
+) -> float:
+    """The part of a sample's CPU that parks which ended inside it handed to their ancestors.
+
+    An excluded park enters the sum when it is reaped, with all it ever used. A
+    park that ended by itself removed its row first. One that was killed left
+    the row, and was orphaned with its launcher: nothing of it reached the tree,
+    so taking it off would hide real work. The credit is capped by what its
+    nearest surviving ancestor gained.
+    """
+    credit: dict[int, float] = {}
+    for root, used in seen.items():
+        if root in after_parents or parks[root].exists():
+            continue
+        heir = before_parents.get(root, 0)
+        while heir and heir not in after:
+            heir = before_parents.get(heir, 0)
+        credit[heir] = credit.get(heir, 0.0) + used
+    return sum(
+        min(used, max(0.0, after[heir] - before.get(heir, 0.0)))
+        for heir, used in credit.items()
+        if heir
+    )
+
+
 def sample_cores(
-    holder: int, excluded: set[int], duration: float, runtime_roots: tuple[Path, ...] = ()
+    holder: int,
+    excluded: set[int],
+    duration: float,
+    runtime_roots: tuple[Path, ...] = (),
+    parks: dict[int, Path] | None = None,
 ) -> tuple[float, float, float]:
-    before, before_parents = tree_snapshot(holder, excluded, runtime_roots)
+    """Cores the holder's tree used over `duration`, and when the sample began and ended.
+
+    `parks` maps the root pid of each excluded park to its row. A root that is
+    gone by the end of the sample is removed from it.
+    """
+    parks = {} if parks is None else parks
+    before, before_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
+    seen = park_cpu(holder, before_parents, parks)
     started = time.time()
     time.sleep(duration)
-    after, _ = tree_snapshot(holder, excluded, runtime_roots)
+    after, after_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
@@ -457,7 +533,10 @@ def sample_cores(
             for pid, value in before.items()
             if pid not in after and before_parents.get(pid) in after
         )
-        used = max(0.0, used - reaped_seen)
+        parked = ended_park_cpu(parks, seen, before, before_parents, after, after_parents)
+        used = max(0.0, used - reaped_seen - parked)
+    for root in [root for root in parks if root not in after_parents]:
+        del parks[root]
     return used / max(finished - started, 0.001), started, finished
 
 
@@ -485,15 +564,13 @@ def discard_lease(path: Path) -> None:
 
 
 def parker_alive(row: dict) -> bool:
-    """The row's writer is still running: a Windows pid recycled to another process is not."""
+    """The row's writer is still running: a pid recycled to another process is not."""
     pid = int(row.get("pid", 0))
     owner_token = str(row.get("owner_token", ""))
     if not pid_alive(pid, owner_token):
         return False
     start_time = int(row.get("start_time", 0))
-    if os.name != "nt" or not start_time:
-        return True
-    return windows_process_start(windows_native_pid(pid, owner_token)) == start_time
+    return not start_time or process_start(pid, owner_token) == start_time
 
 
 def parker_dir(path: Path, meta: dict) -> Path:
@@ -514,6 +591,16 @@ def live_parkers(path: Path, meta: dict) -> list[dict]:
     return rows
 
 
+def lease_state(parkers: list[dict]) -> str:
+    """`parked` when a park holds one of the lease's calls and every live row reads parked.
+
+    A session row alone is no acknowledgement: a call in flight that is idle for
+    one sample would pass the barrier and do its work inside the hold.
+    """
+    held = any(not row.get("session") for row in parkers)
+    return "parked" if held and all(row.get("state") == "parked" for row in parkers) else "busy"
+
+
 def lease_rows() -> list[dict]:
     rows = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
@@ -526,11 +613,7 @@ def lease_rows() -> list[dict]:
             discard_lease(path)
             continue
         parkers = live_parkers(path, meta)
-        meta["state"] = (
-            "parked"
-            if parkers and all(row.get("state") == "parked" for row in parkers)
-            else "busy"
-        )
+        meta["state"] = lease_state(parkers)
         meta["parkers"] = parkers
         rows.append(meta)
     return rows
@@ -634,22 +717,28 @@ def cmd_lease_drop(args: argparse.Namespace) -> int:
     return 0
 
 
-def excluded_roots(path: Path, meta: dict, own_pid: int, measurement_root: int) -> set[int]:
+def excluded_roots(
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path]
+) -> set[int]:
+    """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
+
+    A park already in `parks` stays excluded after its row is gone, until the
+    process that held the call has exited too.
+    """
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
     for row in live_parkers(path, meta):
-        roots.add(int(row["pid"]))
+        pid = int(row["pid"])
+        if pid != own_pid:
+            parks[int(row.get("call_root", 0)) or pid] = parker_dir(path, meta) / f"{pid}.json"
         root = int(row.get("measurement_root", 0))
         if root > 0:
             roots.add(root)
-    return roots
+    return roots | set(parks)
 
 
-def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, ...]) -> int:
-    """The root itself when it is this parker's ancestor, else 0 with a warning."""
-    if measurement_root <= 0:
-        return 0
+def is_ancestor(pid: int, runtime_roots: tuple[Path, ...]) -> bool:
     try:
         parents = process_parents(runtime_roots)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -659,7 +748,14 @@ def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, .
     while cursor > 0 and cursor not in ancestors:
         ancestors.add(cursor)
         cursor = parents.get(cursor, 0)
-    if measurement_root in ancestors:
+    return pid in ancestors
+
+
+def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, ...]) -> int:
+    """The root itself when it is this parker's ancestor, else 0 with a warning."""
+    if measurement_root <= 0:
+        return 0
+    if is_ancestor(measurement_root, runtime_roots):
         return measurement_root
     print(
         f"ir-acquire: ignoring non-ancestor IR_QUIET_MEASURE_ROOT={measurement_root}",
@@ -709,8 +805,36 @@ PARK_DEADLINE = 3
 # while none is open.
 FOLLOW_CALL_POLL_SECONDS = 0.25
 
+# The same for a `park --session` parker, which every dispatch runs for its
+# whole length.
+SESSION_POLL_SECONDS = 1.0
+
+CLOSED_STATES = frozenset({"off", "expired", "disabled"})
+
+
+def any_record() -> bool:
+    return RECORDS.exists() and any(RECORDS.iterdir())
+
+
+def drop_rows(
+    path: Path, meta: dict, launcher_token: str = "", keep: tuple[Path, ...] = ()
+) -> None:
+    """Remove the lease's rows whose writer is gone, except `keep`, and the launcher's own."""
+    for entry in parker_dir(path, meta).glob("*.json"):
+        row = read_json(entry)
+        if row is None or entry in keep:
+            continue
+        launched = launcher_token and row.get("launcher_token") == launcher_token
+        if launched or not parker_alive(row):
+            entry.unlink(missing_ok=True)
+
 
 def cmd_park(args: argparse.Namespace) -> int:
+    """Hold until the window closes, writing what the lease's process tree does meanwhile.
+
+    `--follow-call` and `--session` outlive a closed window and end with their
+    launcher. A session row belongs to the dispatch, not to a call it holds.
+    """
     path = lease_path(args.tag)
     meta = read_json(path / "lease.json")
     if not meta:
@@ -722,11 +846,17 @@ def cmd_park(args: argparse.Namespace) -> int:
         named = (owner_token_root(str(meta.get("owner_token", ""))), args.runtime_root)
         runtime_roots = tuple({Path(root) for root in named if root})
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
-    follow_call = getattr(args, "follow_call", False)
+    session = getattr(args, "session", False)
+    follow_call = session or getattr(args, "follow_call", False)
+    call_root = getattr(args, "call_root", 0)
+    # Windows folds no reaped child into its parent, and the caller's pid there
+    # is not a native one.
+    if os.name == "nt" or call_root <= 0 or not is_ancestor(call_root, runtime_roots):
+        call_root = 0
     launcher = None
     if follow_call:
         if args.launcher_pid <= 0:
-            print("ir-acquire: park --follow-call needs --launcher-pid", file=sys.stderr)
+            print("ir-acquire: park --follow-call/--session needs --launcher-pid", file=sys.stderr)
             return 2
         launcher = pin_launcher(args.launcher_pid, args.launcher_owner_token)
         if launcher is None:
@@ -739,33 +869,40 @@ def cmd_park(args: argparse.Namespace) -> int:
         "covered_through": now(),
         "measurement_root": measurement_root,
         "launcher_token": args.launcher_token,
+        "session": session,
+        "call_root": call_root,
+        "start_time": process_start(os.getpid(), str(os.getpid())) or 0,
     }
-    if os.name == "nt":
-        state["start_time"] = windows_process_start(os.getpid()) or 0
     rows = bind_parker(path, meta)
     if rows is None:
         return 0
     parker_path = rows / f"{os.getpid()}.json"
+    parks: dict[int, Path] = {}
     try:
         write_parker(parker_path, state)
         while True:
-            if args.deadline and time.time() >= args.deadline:
-                return PARK_DEADLINE
             if read_json(path / "lease.json") != meta:
                 return 0
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
             if follow_call and not launcher_alive(launcher):
                 return 0
-            payload = status_payload(args.tag)
-            if follow_call and payload["state"] in {"off", "expired", "disabled"}:
+            # One session parker runs per dispatch, so with no record it skips
+            # the sweep of every lease on the host.
+            payload = (
+                {"state": "off"} if session and not any_record() else status_payload(args.tag)
+            )
+            closed = payload["state"] in CLOSED_STATES
+            if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
+                return PARK_DEADLINE
+            if follow_call and closed:
                 if state["state"] != "busy":
                     state["state"] = "busy"
                     state["quiet_since"] = now()
                     state["covered_through"] = now()
                     write_parker(parker_path, state)
-                time.sleep(FOLLOW_CALL_POLL_SECONDS)
+                time.sleep(SESSION_POLL_SECONDS if session else FOLLOW_CALL_POLL_SECONDS)
                 continue
-            if payload["state"] in {"off", "expired", "disabled"}:
+            if closed:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
                 state["covered_through"] = now()
@@ -781,7 +918,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                         while not release.exists():
                             time.sleep(0.01)
                 payload = status_payload(args.tag)
-                if payload["state"] in {"off", "expired", "disabled"}:
+                if payload["state"] in CLOSED_STATES:
                     return 0
                 continue
             records = [row for row in payload.get("records", []) if row["state"] != "expired"]
@@ -794,9 +931,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                     )
                     if os.name == "nt"
                     else int(meta["holder_pid"]),
-                    excluded_roots(path, meta, os.getpid(), measurement_root),
+                    excluded_roots(path, meta, os.getpid(), measurement_root, parks),
                     sample,
                     runtime_roots,
+                    parks=parks,
                 )
             except (OSError, ValueError, subprocess.SubprocessError):
                 cores, started, finished = threshold, time.time(), time.time()
@@ -810,6 +948,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                 event("busy", args.tag, f"{cores:.3f} {started:.6f}-{finished:.6f}")
             state["covered_through"] = finished
             write_parker(parker_path, state)
+            if session:
+                # A killed park's row is what tells the next sample that it was
+                # killed, so it stays while the park is still being tracked.
+                drop_rows(path, meta, keep=tuple(parks.values()))
     finally:
         try:
             parker_path.unlink()
@@ -825,17 +967,7 @@ def cmd_park_drop(args: argparse.Namespace) -> int:
     benchmark carries an empty one.
     """
     path = lease_path(args.tag)
-    meta = read_json(path / "lease.json") or {}
-    for entry in parker_dir(path, meta).glob("*.json"):
-        row = read_json(entry)
-        if row is None:
-            continue
-        token = row.get("launcher_token")
-        if (args.launcher_token and token == args.launcher_token) or not parker_alive(row):
-            try:
-                entry.unlink()
-            except FileNotFoundError:
-                pass
+    drop_rows(path, read_json(path / "lease.json") or {}, args.launcher_token)
     return 0
 
 
@@ -1028,8 +1160,12 @@ def parser() -> argparse.ArgumentParser:
     park.add_argument("--launcher-token", default="")
     park.add_argument("--follow-call", action="store_true",
                       help="outlive a closed window until the launcher's call ends or it dies")
+    park.add_argument("--session", action="store_true",
+                      help="as --follow-call, for the whole dispatch: the row holds no call")
+    park.add_argument("--call-root", type=int, default=0,
+                      help="the ancestor that exits with this park, left out of samples with it")
     park.add_argument("--launcher-pid", type=int, default=0,
-                      help="with --follow-call: the process whose death ends the parker")
+                      help="with --follow-call/--session: the process whose death ends the parker")
     park.add_argument("--launcher-owner-token", default="")
     park.add_argument("--deadline", type=float, default=0.0,
                       help="epoch seconds; exit 3 if the window is still open then")

@@ -652,7 +652,10 @@ class Transport(unittest.TestCase):
             self.assertNotIn("matcher", group)
             hook = group["hooks"][0]
             self.assertEqual(hook["type"], "command")
-            self.assertEqual(hook["timeoutSec"], 1500)
+            self.assertEqual(hook["timeout"], 600)
+            self.assertNotIn("timeoutSec", hook)
+            bound = int(hook["command"].split(" --park-seconds ")[1])
+            self.assertLessEqual(bound, hook["timeout"] - 60)
             self.assertIn("IR_QUIET_OWNER='pool 1'", hook["command"])
             self.assertIn("IR_LOCK_ROOT='/locks with spaces'", hook["command"])
             expected_path = f"{codex.ROOT / 'engine/tools/bin'}:{codex.ROOT / 'scripts/fleet'}"

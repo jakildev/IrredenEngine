@@ -1502,9 +1502,11 @@ bash_guard_path = f"{engine_root}/scripts/fleet/fleet-guard-bash"
 bash_guard_cmd = (
     f'[ -x "{bash_guard_path}" ] && "{bash_guard_path}" || true'
 )
+# The bound stays at least 60 s below the timeout registered with the hook: a
+# hook that reaches its timeout is killed and its call runs.
 quiet_wait_cmd = (
     "command -v fleet-quiet-wait >/dev/null 2>&1"
-    " && fleet-quiet-wait || true"
+    " && fleet-quiet-wait --park-seconds 900 || true"
 )
 
 # Hand-added hooks survive regeneration the same way user-granted allow

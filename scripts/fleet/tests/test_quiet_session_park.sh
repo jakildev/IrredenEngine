@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# A dispatched session's quiet window evidence when its held calls come and go.
+#
+# Every case owns a lock root and runs beside the others. Its lease holder is a
+# stand-in runtime that launches the real hook once per call, each in its own
+# process group, and runs the call only when the hook does not refuse it.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+source "$SCRIPT_DIR/lib_assert.sh"
+
+TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/quiet-session-park.XXXXXX")
+cleanup() {
+    local pids
+    pids=$(jobs -p)
+    [[ -z "$pids" ]] || kill $pids 2>/dev/null
+    wait 2>/dev/null
+    rm -rf "$TMP_ROOT"
+}
+trap cleanup EXIT
+
+unset IR_QUIET_OWNER IR_QUIET_REPORT_FILE IR_QUIET_NOW IR_QUIET_MEASURE_ROOT
+export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
+export IR_QUIET_LINGER=0 IR_QUIET_MAX=120 IR_QUIET_DRAIN=45
+# A burst of work must read busy on a loaded host, and a hook start must not.
+export IR_QUIET_SETTLE_CPU=.3 IR_QUIET_SETTLE_SAMPLE=1
+export PATH="$REPO_ROOT/engine/tools/bin:$REPO_ROOT/scripts/fleet:$PATH"
+
+# A parker that must carry CPU of its own burns it at interpreter start.
+mkdir -p "$TMP_ROOT/heavy"
+cat > "$TMP_ROOT/heavy/sitecustomize.py" <<'PY'
+import time
+
+while time.process_time() < 1.5:
+    pass
+PY
+
+cat > "$TMP_ROOT/runtime.py" <<'PY'
+"""The stand-in runtime: one command per stdin line, ends with its input."""
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+root = pathlib.Path(sys.argv[1])
+heavy = sys.argv[2]
+hooks = {}
+
+
+def burn(seconds):
+    end = time.process_time() + seconds
+    while time.process_time() < end:
+        pass
+
+
+def call(name, bound, weight="light"):
+    """Hold one call in the hook; run it, by writing <name>.ran, unless refused."""
+    env = dict(os.environ)
+    if weight == "heavy":
+        env["PYTHONPATH"] = heavy
+    hook = subprocess.Popen(
+        ["fleet-quiet-wait", "--park-seconds", bound],
+        env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    )
+
+    def finish():
+        out = hook.communicate()[0]
+        (root / f"{name}.out").write_text(out)
+        if hook.returncode == 0 and '"deny"' not in out:
+            (root / f"{name}.ran").write_text("ran\n")
+        (root / f"{name}.done").write_text(f"{hook.returncode}\n")
+
+    waiter = threading.Thread(target=finish, daemon=True)
+    waiter.start()
+    hooks[name] = (hook, waiter)
+
+
+for line in sys.stdin:
+    verb, *args = line.split()
+    if verb == "call":
+        call(*args)
+    elif verb == "kill":
+        hook, waiter = hooks[args[0]]
+        os.killpg(hook.pid, signal.SIGKILL)
+        waiter.join()
+    elif verb == "join":
+        hooks[args[0]][1].join()
+    elif verb == "burn":
+        burn(float(args[0]))
+    elif verb == "worker":
+        # A process of the tree that works once <root>/work appears.
+        worker = subprocess.Popen(
+            [sys.executable, "-c",
+             "import pathlib, sys, time\n"
+             "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(.05)\n"
+             "end = time.process_time() + 1.5\n"
+             "while time.process_time() < end: pass\n"
+             "time.sleep(60)", str(root / "work")],
+        )
+        (root / "worker.pid").write_text(f"{worker.pid}\n")
+    (root / "last").write_text(line)
+for hook, _ in hooks.values():
+    try:
+        os.killpg(hook.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+PY
+
+# wait_until <seconds> <command...>
+wait_until() {
+    local deadline=$(( SECONDS + $1 ))
+    shift
+    until "$@"; do
+        (( SECONDS < deadline )) || return 1
+        sleep 0.05
+    done
+}
+
+told() { [[ "$(cat "$CASE/last" 2>/dev/null)" == "$1" ]]; }
+tell() {
+    echo "$1" >&3
+    wait_until 60 told "$1"
+}
+
+# rows <expression> — evaluates over the lease's rows on disk, `alive(row)` included.
+rows() {
+    python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" "$1" <<'PY' | tr -d '\r'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("quiet_window", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+path = helper.lease_path("pane")
+meta = helper.read_json(path / "lease.json") or {}
+found = [helper.read_json(entry) for entry in helper.parker_dir(path, meta).glob("*.json")]
+rows = [row for row in found if row]
+print(eval(sys.argv[2], {"rows": rows, "alive": helper.parker_alive, "sum": sum}))
+PY
+}
+rows_say() { [[ "$(rows "$1")" == "True" ]]; }
+
+# open_case <name> — a lease, its holder and its session parker on their own lock root.
+open_case() {
+    CASE="$TMP_ROOT/$1"
+    mkdir -p "$CASE/locks/quiet"
+    export IR_LOCK_ROOT="$CASE/locks"
+    mkfifo "$CASE/commands"
+    IR_QUIET_OWNER=pane python3 "$TMP_ROOT/runtime.py" "$CASE" "$TMP_ROOT/heavy" <"$CASE/commands" &
+    HOLDER_PID=$!
+    exec 3>"$CASE/commands"
+    ir-acquire --quiet-lease pane create "$HOLDER_PID"
+    ir-acquire --quiet-session pane "$HOLDER_PID" >/dev/null 2>&1 3>&- &
+}
+
+record_open() { compgen -G "$IR_LOCK_ROOT/quiet/records/*/record.json" >/dev/null; }
+
+request_hold() {
+    IR_QUIET_REPORT_FILE="$CASE/report" ir-acquire --quiet-guard benchmark -- \
+        sh -c "touch '$CASE/held'; until [ -f '$CASE/release' ]; do sleep .05; done" \
+        >"$CASE/bench.out" 2>&1 3>&- &
+    BENCH_PID=$!
+    wait_until 30 record_open
+}
+
+close_case() {
+    touch "$CASE/release"
+    wait "$BENCH_PID"
+    echo "$?" > "$CASE/rc"
+    exec 3>&-
+    wait "$HOLDER_PID" 2>/dev/null
+}
+
+case_reentered() {
+    open_case reentered
+    request_hold
+    tell "call first 100"
+    wait_until 60 test -f "$CASE/held"
+    tell "kill first"
+    tell "call second 100"
+    sleep 1.5
+    tell "kill second"
+    tell "call third 2"
+    wait_until 12 test -f "$CASE/third.done"
+    [[ -f "$CASE/third.done" ]] && echo yes > "$CASE/third.ended-inside"
+    [[ -f "$CASE/third.ran" ]] && echo yes > "$CASE/third.ran-inside"
+    sleep 1.5
+    tell "call reissued 100"
+    sleep 1
+    [[ -f "$CASE/reissued.done" ]] || echo yes > "$CASE/reissued.held"
+    touch "$CASE/release"
+    wait_until 30 test -f "$CASE/reissued.done"
+    close_case
+}
+
+case_heavy_bound() {
+    open_case heavy-bound
+    request_hold
+    tell "call heavy 10 heavy"
+    tell "call spanning 100"
+    wait_until 60 test -f "$CASE/held"
+    [[ -f "$CASE/heavy.done" ]] || echo yes > "$CASE/heavy.live-at-barrier"
+    wait_until 20 test -f "$CASE/heavy.done"
+    [[ -f "$CASE/heavy.done" ]] && echo yes > "$CASE/heavy.ended-inside"
+    sleep 2.5
+    close_case
+}
+
+case_killed_then_work() {
+    open_case killed-then-work
+    request_hold
+    tell "call first 100"
+    wait_until 60 test -f "$CASE/held"
+    tell "kill first"
+    sleep 3.5
+    rows "sum(not alive(row) for row in rows)" > "$CASE/dead-rows"
+    tell "call second 100"
+    tell "burn 1.5"
+    sleep 1.5
+    close_case
+}
+
+# case_work_beside_end <bound|kill> — the work shares a sample with a park's end.
+case_work_beside_end() {
+    open_case "work-beside-$1"
+    request_hold
+    if [[ "$1" == bound ]]; then
+        tell "call heavy 10 heavy"
+    else
+        tell "call heavy 100 heavy"
+    fi
+    tell "call spanning 100"
+    wait_until 60 test -f "$CASE/held"
+    if [[ "$1" == bound ]]; then
+        printf 'join heavy\nburn 1.5\n' >&3
+    else
+        printf 'kill heavy\nburn 1.5\n' >&3
+    fi
+    wait_until 30 told "burn 1.5" || true
+    sleep 1.5
+    close_case
+}
+
+case_session_row_only() {
+    export IR_QUIET_DRAIN=5
+    open_case session-row-only
+    request_hold
+    wait_until 5 rows_say "[row['state'] for row in rows] == ['parked']" \
+        && echo yes > "$CASE/session-parked"
+    close_case
+}
+
+case_recycled_row() {
+    open_case recycled-row
+    tell "worker"
+    request_hold
+    tell "call spanning 100"
+    wait_until 60 test -f "$CASE/held"
+    python3 - "$IR_LOCK_ROOT/quiet/leases/pane" "$(cat "$CASE/worker.pid")" <<'PY'
+import json
+import pathlib
+import sys
+
+lease, pid = pathlib.Path(sys.argv[1]), int(sys.argv[2])
+rows = lease / "parkers" / json.loads((lease / "lease.json").read_text())["id"]
+row = {"pid": pid, "owner_token": str(pid), "start_time": 1, "state": "parked",
+       "quiet_since": 0, "covered_through": 9999999999, "measurement_root": 0}
+(rows / f"{pid}.json").write_text(json.dumps(row))
+PY
+    # The next sample is the first to start with the leftover row in place.
+    sleep 1.5
+    touch "$CASE/work"
+    sleep 4
+    close_case
+}
+
+CASE_PIDS=()
+for spec in reentered heavy_bound killed_then_work "work_beside_end bound" \
+        "work_beside_end kill" session_row_only recycled_row; do
+    # shellcheck disable=SC2086
+    case_$spec &
+    CASE_PIDS+=("$!")
+done
+wait "${CASE_PIDS[@]}"
+
+read_case() { cat "$TMP_ROOT/$1" 2>/dev/null; }
+
+echo "A session whose calls are killed, refused and reissued, with nothing run"
+assert_eq "$(read_case reentered/rc)" "0" "the hold exits 0"
+assert_eq "$(read_case reentered/report)" "GUARDED" "the hold reads GUARDED with no cause line"
+assert_eq "$(read_case reentered/third.ended-inside)" "yes" "the third call left the hook inside the hold"
+
+echo "A call whose park reaches its bound"
+assert_eq "$(read_case reentered/third.done)" "0" "the hook exits 0"
+assert_eq "$(python3 - "$TMP_ROOT/reentered/third.out" <<'PY' | tr -d '\r'
+import json
+import pathlib
+import sys
+
+try:
+    output = json.loads(pathlib.Path(sys.argv[1]).read_text())["hookSpecificOutput"]
+    print(output["hookEventName"], output["permissionDecision"],
+          "benchmark quiet window" in output["permissionDecisionReason"])
+except (ValueError, KeyError):
+    print("no deny document")
+PY
+)" "PreToolUse deny True" "one deny document names the quiet window"
+assert_eq "$(read_case reentered/third.ran-inside)" "" "the refused call never runs"
+assert_eq "$(read_case reentered/reissued.held)" "yes" "the reissued call waits again"
+assert_eq "$(read_case reentered/reissued.out)" "" "a call released by the window gets no document"
+assert_eq "$(read_case reentered/reissued.ran)" "ran" "a call released by the window runs"
+
+echo "A park that ends with CPU of its own above the sample threshold"
+assert_eq "$(read_case heavy-bound/heavy.live-at-barrier)" "yes" "the park was live at the barrier"
+assert_eq "$(read_case heavy-bound/heavy.ended-inside)" "yes" "the park ended inside the hold"
+assert_eq "$(read_case heavy-bound/rc)" "0" "the hold exits 0"
+assert_eq "$(read_case heavy-bound/report)" "GUARDED" "the park's own CPU is not read as work"
+
+echo "Work after a killed park"
+assert_eq "$(read_case killed-then-work/rc)" "76" "the hold exits 76"
+assert_contains "$(read_case killed-then-work/report)" "BREACH" "the hold reads BREACH"
+assert_contains "$(read_case killed-then-work/report)" "pane uncovered" "the lease is named uncovered"
+assert_contains "$(read_case killed-then-work/report)" "pane busy" "the work is named"
+assert_eq "$(read_case killed-then-work/dead-rows)" "0" "the killed park's row is gone within three samples"
+
+for end in bound kill; do
+    echo "Work in the sample in which a park ends ($end)"
+    assert_eq "$(read_case "work-beside-$end/rc")" "76" "the hold exits 76"
+    assert_contains "$(read_case "work-beside-$end/report")" "pane busy" "the work is named"
+done
+
+echo "A session row with no held call"
+assert_eq "$(read_case session-row-only/session-parked)" "yes" "the session row alone reads parked"
+assert_eq "$(read_case session-row-only/rc)" "75" "the barrier refuses"
+assert_contains "$(read_case session-row-only/bench.out)" "QUIET-REFUSED pane" "the refusal names the lease"
+if [[ -f "$TMP_ROOT/session-row-only/held" ]]; then
+    bad "the command never runs"
+else
+    ok "the command never runs"
+fi
+
+echo "A leftover row whose pid names another live process"
+assert_eq "$(read_case recycled-row/rc)" "76" "the hold exits 76"
+assert_contains "$(read_case recycled-row/report)" "pane busy" "work under that process is sampled"
+
+if (( FAIL > 0 )); then
+    for dir in "$TMP_ROOT"/*/; do
+        [[ -f "$dir/rc" ]] || continue
+        echo "--- $(basename "$dir"): rc=$(cat "$dir/rc")"
+        cat "$dir/report" "$dir/bench.out" 2>/dev/null
+    done
+fi
+summarize "quiet session park tests"

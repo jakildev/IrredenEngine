@@ -549,8 +549,11 @@ if [[ -z "${IR_LOCK_ROOT:-}" ]]; then
     fi
 fi
 _quiet_lease_active=0
+_quiet_session_pid=""
 quiet_lease_cleanup() {
     if (( _quiet_lease_active )); then
+        kill "$_quiet_session_pid" 2>/dev/null || true
+        wait "$_quiet_session_pid" 2>/dev/null || true
         ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
         _quiet_lease_active=0
     fi
@@ -559,6 +562,11 @@ trap quiet_lease_cleanup EXIT
 if command -v ir-acquire >/dev/null 2>&1; then
     if ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$$" >/dev/null 2>&1; then
         _quiet_lease_active=1
+        # Samples this dispatch's process tree through every quiet window, so
+        # a window outlives any one held call. It ends with this shell, which
+        # must not poll it: the shell is inside the sampled tree.
+        ir-acquire --quiet-session "$IR_QUIET_OWNER" "$$" </dev/null >/dev/null 2>&1 &
+        _quiet_session_pid=$!
         fleet-quiet-wait
     fi
 fi

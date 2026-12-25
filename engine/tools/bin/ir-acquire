@@ -15,6 +15,8 @@
 #   ir-acquire --quiet-guard benchmark -- <cmd...>
 #                                         # benchmark inside a quiet window
 #   ir-acquire --quiet-status [--json]    # show quiet-window state and guard
+#   ir-acquire --quiet-session TAG PID    # sample the lease TAG for as long as
+#                                         # its holder PID lives (one per dispatch)
 #   ir-acquire --quiet-disable [reason]   # host kill switch: no window at all
 #   ir-acquire --quiet-enable             # remove the switch; benchmarks follow
 #                                         # [quiet] guard and --quiet-guard
@@ -131,8 +133,16 @@ while [[ $# -gt 0 ]]; do
             tag="${1:-${IR_QUIET_OWNER:-}}"
             [[ -n "$tag" ]] || exit 0
             shift || true
-            ir_quiet_park "$tag" "$@"
-            exit 0
+            park_status=0
+            ir_quiet_park "$tag" "$@" || park_status=$?
+            exit "$park_status"
+            ;;
+        --quiet-session)
+            if [[ -z "${2:-}" || ! "${3:-}" =~ ^[0-9]+$ ]]; then
+                echo "ir-acquire --quiet-session: expected <tag> <holder-pid>" >&2
+                exit 2
+            fi
+            ir_quiet_session "$2" "$3"
             ;;
         --quiet-disable)
             shift
