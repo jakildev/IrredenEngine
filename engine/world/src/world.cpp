@@ -21,6 +21,7 @@
 #include <irreden/audio/components/component_midi_lua_handlers.hpp>
 #include <irreden/common/static_audit.hpp>
 #include <irreden/common/static_residents.hpp>
+#include <irreden/common/identity.hpp>
 
 #include <irreden/world.hpp>
 #include <irreden/world/live_resize_frame_hook.hpp>
@@ -250,7 +251,9 @@ std::unique_ptr<World::WindowPlacement> World::prepareWindow(bool showLoadingScr
 World::World(
     const char *configFileName,
     const char *configPresetFile,
-    const WorldConfigOverrides &overrides
+    const WorldConfigOverrides &overrides,
+    const std::filesystem::path &creationManifestPath,
+    std::string_view executableStem
 )
     : m_worldConfig{configFileName, configPresetFile, overrides}
     , m_IRGLFWWindow{
@@ -382,6 +385,12 @@ World::World(
     // name -> dead-id entry that asserts on the next getEntityByName.
     IREntity::singleton<IRComponents::C_EntityEventHandlers>();
     IREntity::singleton<IRComponents::C_MidiLuaHandlers>();
+    if (!creationManifestPath.empty()) {
+        IRPrefab::Identity::load(creationManifestPath, executableStem);
+        if (IRPrefab::Identity::loaded()) {
+            IRWindow::setWindowTitle(IRPrefab::Identity::title());
+        }
+    }
     m_fileDialogPanel = [this](const IRWindow::FileDialogRequest &request) {
         return IRWindow::platformOpenFileDialog(m_IRGLFWWindow.getRawWindow(), request);
     };

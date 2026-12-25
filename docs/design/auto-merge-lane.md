@@ -218,6 +218,41 @@ the `hold_secs` recorded on the `merge` event, not the current conf. Three
 failed passes, however many steps each failed, leave the audit to a human. A
 refusal by GitHub appends `merge-failed` and is not retried that run.
 
+### Exact-tree master reading
+
+After an engine `merge` event, the lane runs that tree's own
+`scripts/fleet/tests/run_all.sh --tier fast` in a full clone owned under the
+fleet root. The clone has its own object store and is reset and cleaned to the
+merge commit, so neither shared clone nor a pane worktree supplies or receives
+state. The clone, fetch, checkout, full tier, failed-suite confirmation and
+atomic record share one 300-second deadline. A tree predating the fast-tier
+manifest is `not-applicable` and counts as read.
+
+A full pass records `green`. Ordinary suite failures record `red` only when
+the same suite names fail alone on a second run. A member timeout, checkout
+mutation, runner/tool error, expired deadline or failed clone operation records
+`unread`; the next lane tick retries it. Records are keyed by repository and
+tree, with a commit index, so another commit with the same tree reuses the
+reading.
+
+Before candidate assessment, the engine lane settles an asynchronous merge
+and requires its newest merge to have a usable reading. An unsettled
+`merge-pending`, missing or unread reading, or red reading not yet delivered
+to an incident merges nothing. Once any `fleet:master-red` incident is open,
+gate 8 alone applies so its fixing PR can merge. `--dry-run` reports this hold
+without taking a reading or writing state. Three consecutive identical unread
+ticks emit one escalation and create
+`fleet-automerge-unread-<repository>` under the alerts directory; later ticks
+refresh it silently, and a usable reading clears the counter and alert.
+
+Red and covered green host readings use the same `fleet:master-red` incident
+and `scout-master-ci-fleet-tests.yml` alert as hosted workflow runs. A
+per-workflow mutation lock serializes the two sources from tracker lookup
+through create or comment; a dead holder is reclaimed only after the new
+holder re-reads GitHub. Evidence is ordered by commit. A host green clears the
+alert only when its tier covered every suite in the incident's newest red
+evidence, and never closes the incident; only a fixing PR does that.
+
 The lane counts GitHub refusals per PR head in one record per PR at
 `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
 holds the head, so GitHub's timeout wording receives two more attempts but an

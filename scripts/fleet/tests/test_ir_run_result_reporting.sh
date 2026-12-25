@@ -229,6 +229,22 @@ assert_contains "$OUT" "RESULT=HOST-NOT-QUIET exe=clean-exit exit=75" \
 "$IR_ACQUIRE" --quiet-lease busy-session drop
 release_holder
 
+echo "benchmark refused on a spent dispatch budget:"
+sleep 30 &
+HOLDER_PID=$!
+"$IR_ACQUIRE" --quiet-lease spent-session create "$HOLDER_PID"
+export IR_QUIET_OWNER=spent-session IR_QUIET_BUDGET=0
+run_ir clean-exit --auto-profile 1
+unset IR_QUIET_OWNER IR_QUIET_BUDGET
+assert_eq "$RC" "75" "a budget refusal exits 75"
+assert_contains "$OUT" "QUIET=refused exe=clean-exit" "it reads refused, never unguarded"
+assert_contains "$OUT" "RESULT=HOST-NOT-QUIET exe=clean-exit exit=75" \
+    "it has the refusal's result class"
+assert_contains "$OUT" "QUIET-BUDGET" "the run log carries the budget's mark"
+assert_absent "$OUT" "RESULT=CLEAN" "no run is reported"
+"$IR_ACQUIRE" --quiet-lease spent-session drop
+release_holder
+
 echo "plain non-zero exit:"
 run_ir --timeout 10 plain-fail
 assert_eq "$RC" "1" "crash exits 1 in timeout mode"

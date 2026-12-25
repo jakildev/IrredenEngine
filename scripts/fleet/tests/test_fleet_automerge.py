@@ -469,6 +469,11 @@ class AutomergeCase(unittest.TestCase):
         self.ledger = self.home / ".fleet" / "logs" / "automerge-audit.log"
         self.state_dir = self.dir / "state"
         self.state_dir.mkdir()
+        self.reading_fixture = self.dir / "master-reading.json"
+        self.reading_fixture.write_text(
+            json.dumps({"default": {"verdict": "green", "suites": []}}),
+            encoding="utf-8",
+        )
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("FLEET_AUTOMERGE") and k not in ("GH_TOKEN",
                                                                          "GITHUB_TOKEN")}
@@ -477,7 +482,8 @@ class AutomergeCase(unittest.TestCase):
                          "GH_STUB_STATE": str(self.state_file), "GH_STUB_LOG": str(self.gh_log),
                          "NIT_FAIL_FILE": str(self.dir / "nit-fail"),
                          "FLEET_AUTOMERGE_NOW": NOW, "GH_CONFIG_DIR": str(self.dir / "ghcfg"),
-                         "GH_HOST": "github.invalid"})
+                         "GH_HOST": "github.invalid",
+                         "FLEET_MASTER_READING_FIXTURE": str(self.reading_fixture)})
         self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\n")
         self.set_state({"10": eligible_pr(10, HEAD_A)})
 
@@ -1528,7 +1534,7 @@ class StackMember(AutomergeCase):
                                                                       **self.later(60)})
         self.assertIn("PR #10: refused: asynchronous merge in flight", second.stderr)
         self.assertEqual(self.gh_calls(ASYNC_PUT), [])
-        self.assertEqual([m.split()[2] for m in self.gh_calls("pr merge")], ["11"])
+        self.assertEqual(self.gh_calls("pr merge"), [])
 
         state = self.state()
         state["pulls"]["10"].update(state="MERGED", merge_sha="f" * 40, **{"async": "merged"})
@@ -1538,7 +1544,7 @@ class StackMember(AutomergeCase):
                                                                      **self.later(120)})
         self.assertIn("PR #10: merged (auto:rebless)", third.stderr)
         self.assertEqual(self.gh_calls(ASYNC_PUT), [])
-        self.assertEqual(self.gh_calls("pr merge"), [])
+        self.assertEqual([m.split()[2] for m in self.gh_calls("pr merge")], ["11"])
         merges = {e["pr"]: e for e in self.events("merge")}
         self.assertEqual(merges[10]["merge_sha"], "f" * 40)
         self.assertEqual(merges[10]["provenance"]["review_author"], "jakildev")
@@ -2132,6 +2138,134 @@ class RatchetContent(AutomergeCase):
         self.assertIn(f"repo={SLUG}", result.stdout)
         bad = self.run_tool("--dry-run", "--repo", "nope")
         self.assertEqual(bad.returncode, 2)
+
+
+class MasterReadingHold(AutomergeCase):
+    COMMIT = "9" * 40
+
+    def prior_merge(self):
+        rows = [
+            {
+                "ts": NOW,
+                "event": "merge",
+                "repo": SLUG,
+                "pr": 9,
+                "merge_sha": self.COMMIT,
+                "head": HEAD_B,
+            },
+            {
+                "ts": NOW,
+                "event": "audit-complete",
+                "repo": SLUG,
+                "pr": 9,
+                "steps": ["label", "comment", "nit-close"],
+            },
+        ]
+        self.ledger.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows),
+            encoding="utf-8",
+        )
+
+    def fixture(self, verdict, **fields):
+        self.reading_fixture.write_text(
+            json.dumps({"default": {"verdict": verdict, **fields}}), encoding="utf-8"
+        )
+
+    def test_unread_previous_merge_refuses_before_candidate_assessment(self):
+        self.prior_merge()
+        self.fixture("unread", error="checkout failed")
+        result = self.run_tool("--auto", "--repo", SLUG)
+        self.assertIn("has an unread master reading", result.stderr)
+        self.assertEqual(self.gh_calls(CANDIDATE_READ), [])
+        self.assertEqual(self.state().get("merges", 0), 0)
+
+    def test_green_previous_merge_admits_the_next_candidate(self):
+        self.prior_merge()
+        self.fixture("green", suites=["test_probe.py"])
+        result = self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("merged=1", result.stderr)
+
+    def test_delivered_red_delegates_to_gate_eight_and_the_fix_can_merge(self):
+        self.prior_merge()
+        self.fixture("red", failed_suites=["test_probe.py"], suites=["test_probe.py"])
+        lane.fleet_master_reading.fixture_reading(
+            self.reading_fixture, self.home / ".fleet", SLUG, self.COMMIT
+        )
+        lane.fleet_master_reading.mark_delivered(
+            self.home / ".fleet", SLUG, self.COMMIT, 900
+        )
+        state = self.state()
+        state["master_red"] = [900]
+        state["pulls"]["10"]["closes"] = [900]
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("merged=1", result.stderr)
+
+    def test_undelivered_red_creates_incident_and_gate_eight_refuses(self):
+        self.prior_merge()
+        self.fixture("red", failed_suites=["test_probe.py"], suites=["test_probe.py"])
+        created = []
+
+        def trackers(_workflow):
+            return []
+
+        def create(_workflow, _reading, _git_root):
+            created.append(900)
+            state = self.state()
+            state["master_red"] = [900]
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+            return 900
+
+        with mock.patch.object(lane.fleet_master_ci, "_trackers", trackers), \
+                mock.patch.object(lane.fleet_master_ci, "_create_host_tracker", create):
+            result = self.run_in_process("--auto", "--repo", SLUG)
+        record = lane.fleet_master_reading.read_commit_record(
+            self.home / ".fleet", SLUG, self.COMMIT
+        )
+        self.assertEqual(created, [900])
+        self.assertEqual(record["delivered_issue"], 900)
+        self.assertIn("master is red (#900)", result.stderr)
+        self.assertEqual(self.state().get("merges", 0), 0)
+
+    def test_open_incident_lets_its_fix_merge_even_when_the_reading_is_unread(self):
+        self.prior_merge()
+        self.fixture("unread", error="runner unavailable")
+        state = self.state()
+        state["master_red"] = [900]
+        state["pulls"]["10"]["closes"] = [900]
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        result = self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("merged=1", result.stderr)
+
+    def test_dry_run_reports_the_hold_without_writing(self):
+        self.prior_merge()
+        self.fixture("unread", error="deadline")
+        lane.fleet_master_reading.fixture_reading(
+            self.reading_fixture, self.home / ".fleet", SLUG, self.COMMIT
+        )
+        before = self.state_file.read_bytes()
+        result = self.run_tool("--dry-run", "--repo", SLUG)
+        self.assertIn("master-reading hold", result.stdout)
+        self.assertIn("0 writes", result.stdout)
+        self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_three_unread_ticks_escalate_once_and_the_fourth_is_quiet(self):
+        self.prior_merge()
+        self.fixture("unread", error="deadline")
+        outputs = [self.run_tool("--auto", "--repo", SLUG).stderr for _ in range(4)]
+        self.assertIn("has an unread master reading", outputs[0])
+        self.assertIn("has an unread master reading", outputs[1])
+        self.assertIn("still unread after 3 attempts", outputs[2])
+        self.assertEqual(outputs[3], "")
+        alert = self.home / ".fleet" / "alerts" / "fleet-automerge-unread-jakildev_IrredenEngine"
+        self.assertIn("count=4", alert.read_text())
+        self.fixture("green", suites=["test_probe.py"])
+        recovered = self.run_tool("--auto", "--repo", SLUG)
+        self.assertIn("merged=1", recovered.stderr)
+        self.assertFalse(alert.exists())
 
 
 class QueueCompleteness(AutomergeCase):

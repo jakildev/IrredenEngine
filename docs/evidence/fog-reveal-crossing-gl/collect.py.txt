@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-WT = Path("C:/Users/evinj/src/IrredenEngine/.claude/worktrees/pool-2")
+WT = Path("<worktree>")
 SCRIPT = WT / "scripts/render-yaw-crossing-metric.py"
 OUT = Path("C:/msys64/tmp/p5209/out")
 ARMS = ["head-fog-1x", "parent-fog-1x", "head-nofog-1x",
