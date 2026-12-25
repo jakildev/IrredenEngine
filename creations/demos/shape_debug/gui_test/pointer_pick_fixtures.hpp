@@ -10,56 +10,6 @@
 
 namespace IRShapeDebug {
 
-// F1 is shape_debug's toggle (IRPrefab::HelpOverlay::kDefaultToggleButton).
-// Injected during RENDER, so the binding fires on the following frame's INPUT
-// phase; the 3-frame settle window covers that latency.
-constexpr IRVideo::GuiInputEvent kHelpOpenEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::PRESS, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-    {1, IRVideo::GuiInputEvent::Type::RELEASE, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-};
-
-// A second press on the next shot toggles it back off.
-constexpr IRVideo::GuiInputEvent kHelpCloseEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::PRESS, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-    {1, IRVideo::GuiInputEvent::Type::RELEASE, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-};
-
-// F3 toggles the perf HUD (IRPrefab::PerfHud::kDefaultToggleButton); the same
-// press-then-release pair, with the same one-frame INPUT latency, opens it on
-// one shot and closes it on the next.
-constexpr IRVideo::GuiInputEvent kPerfHudToggleEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::PRESS, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF3},
-    {1, IRVideo::GuiInputEvent::Type::RELEASE, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF3},
-};
-
-// Escape toggles the settings menu in this demo — the camera suite is
-// registered with `{.omit_ = {CLOSE_WINDOW}}`, so it does not quit.
-constexpr IRVideo::GuiInputEvent kMenuOpenEvents[] = {
-    {0,
-     IRVideo::GuiInputEvent::Type::PRESS,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-    {1,
-     IRVideo::GuiInputEvent::Type::RELEASE,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-};
-
-constexpr IRVideo::GuiInputEvent kMenuCloseEvents[] = {
-    {0,
-     IRVideo::GuiInputEvent::Type::PRESS,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-    {1,
-     IRVideo::GuiInputEvent::Type::RELEASE,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-};
-
 // Indices into registerDemoSettings()'s registration order.
 constexpr int kRotationPivotSettingIndex = 0;
 constexpr int kDebugOverlaySettingIndex = 1;
