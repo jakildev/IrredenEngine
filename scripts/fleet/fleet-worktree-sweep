@@ -21,7 +21,10 @@ from any `origin/` ref, and size on disk.
 not on origin gets a `salvage/<path-slug>` branch at that HEAD first, so
 removal never drops a commit. A leak with dirty files, or whose status cannot
 be read, is never touched unless `--dirty-too` is given; a locked worktree is
-never touched.
+never touched. Leaks are pruned deepest path first, and a leak that contains a
+kept one is kept too: an engine worktree's status does not see the game
+worktree nested at its `creations/game`, so removing the outer one would take
+the inner one's files with it.
 
 A clone whose `git worktree list` fails is reported under `errors` (stderr in
 text mode) rather than skipped, so a broken clone never reads as a clean one.
@@ -43,14 +46,17 @@ import sys
 from pathlib import Path
 
 GIT_TIMEOUT_S = 60
+# `git worktree remove` deletes the tree, and a leak can carry a full build:
+# a timeout sized for a query kills it partway and leaves half a worktree.
+GIT_REMOVE_TIMEOUT_S = 3600
 
 
-def git(repo, *args):
+def git(repo, *args, timeout=GIT_TIMEOUT_S):
     """Run git in `repo`; (returncode, stdout). A git failure is a value, not a raise."""
     try:
         res = subprocess.run(
             ["git", "-C", str(repo), *args],
-            capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
+            capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""
     return res.returncode, res.stdout.replace("\r", "")
@@ -157,10 +163,17 @@ def salvage(leak):
     return branch if rc == 0 else None
 
 
-def prune_one(leak, dirty_too):
-    """(action, detail) for one leak; the action is `removed` or `kept`."""
+def prune_one(leak, dirty_too, kept_paths):
+    """(action, detail) for one leak; the action is `removed` or `kept`.
+
+    `kept_paths` are the leaks already kept in this run; callers prune deepest
+    path first so a nested leak is decided before the one that contains it.
+    """
     if leak["locked"]:
         return "kept", "locked"
+    for kept in kept_paths:
+        if is_under(kept, leak["path"]):
+            return "kept", f"contains kept worktree {os.path.basename(kept)}"
     if not dirty_too and leak["dirty"] != 0:
         return "kept", ("status unreadable" if leak["dirty"] is None
                         else f"{leak['dirty']} dirty file(s)")
@@ -172,8 +185,10 @@ def prune_one(leak, dirty_too):
         if branch is None:
             return "kept", "salvage branch failed"
         detail = f"salvaged to {branch}"
-    if not leak["missing"]:
-        rc, _ = git(leak["clone"], "worktree", "remove", "--force", leak["path"])
+    # Re-read the directory: removing an outer leak takes a nested one's with it.
+    if Path(leak["path"]).is_dir():
+        rc, _ = git(leak["clone"], "worktree", "remove", "--force", leak["path"],
+                    timeout=GIT_REMOVE_TIMEOUT_S)
         if rc != 0:
             return "kept", "git worktree remove failed"
     git(leak["clone"], "worktree", "prune")
@@ -223,9 +238,14 @@ def main(argv=None):
     leaks, errors = collect(with_size=not args.no_size)
     results = []
     if args.prune:
-        for leak in leaks:
-            action, detail = prune_one(leak, args.dirty_too)
-            results.append({"path": leak["path"], "action": action, "detail": detail})
+        kept_paths = []
+        outcome = {}
+        for leak in sorted(leaks, key=lambda lk: canon(lk["path"]).count(os.sep), reverse=True):
+            action, detail = prune_one(leak, args.dirty_too, kept_paths)
+            if action == "kept":
+                kept_paths.append(leak["path"])
+            outcome[leak["path"]] = {"path": leak["path"], "action": action, "detail": detail}
+        results = [outcome[lk["path"]] for lk in leaks]
         remaining = [lk for lk, r in zip(leaks, results) if r["action"] == "kept"]
     else:
         remaining = leaks

@@ -153,7 +153,9 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
         g_world = std::make_unique<World>(
             resolveScriptPath(configFileName).c_str(),
             configPreset.c_str(),
-            overrides
+            overrides,
+            exeDir / "creation.json",
+            exePath.stem().string()
         );
     } catch (const std::exception &error) {
         IRE_LOG_ERROR("World initialization failed: {}", error.what());

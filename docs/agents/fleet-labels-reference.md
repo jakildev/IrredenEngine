@@ -67,10 +67,10 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   (`human:no-plan`, `fleet:no-plan`, a `[no-plan]` tag, "investigation
   spike"). Ingest stamps every approved, non-skip task up front, with its
   model label and `fleet:blocked` where a predecessor is open.
-- `fleet:master-red` — **master-CI scout lane**, on the single open incident for
-  an engine workflow. Red and green transitions are comments; only a fixing PR
-  closes it. It is approved, no-plan work elected before ordinary tasks but
-  after conflict and feedback work.
+- `fleet:master-red` — **master-CI scout and auto-merge host reader**, on the
+  single open incident for an engine workflow. Either source comments red and
+  green evidence; only a fixing PR closes it. It is approved, no-plan work
+  elected before ordinary tasks but after conflict and feedback work.
 - `fleet:fable` / `fleet:opus` / `fleet:sonnet` — **ingest**, from the
   `**Model:**` field (opus when absent). The dispatcher launches each iteration
   with its task's class and `fleet-claim` exact-matches it. A reviewer may add
@@ -243,9 +243,9 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
 - `human:baseline-raise` — **repository owner**: permits baseline growth; agents never apply or remove it, and Fleet holds until `baseline-edits` is current.
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
-- `fleet:checks-red` — **reconcile R12** handed an approved master-based engine PR's own red head to
-  `fleet:needs-fix` (first) or `fleet:needs-human` (later); its comment names the runs. Not for one
-  whose failed suites all fail on master, never started, or stale (tier-0). A stack child keeps `fleet:approved`.
+- `fleet:checks-red` — **reconcile R12** compared an approved master-based engine PR's red head with the
+  master base that run tested, then handed an own failure to `fleet:needs-fix` (first) or `fleet:needs-human`
+  (later); inherited, unread, never-started and stale failures do not route. A stack child keeps `fleet:approved`.
 - `fleet:merger-cooldown` — **merger** touched the PR; skip until the next
   iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's
