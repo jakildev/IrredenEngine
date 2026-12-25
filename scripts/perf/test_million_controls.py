@@ -570,6 +570,18 @@ class FingerprintTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "yawsweep: builds disagree"):
                     self.verify_rounds("sweep", full, outside)
 
+    def test_the_shorter_sweeps_higher_peak_does_not_widen_the_bound(self):
+        full = self.FULL_SWEEP
+        for count in ("visible", "axis"):
+            peak = full[f"{count}_peak"]
+            # Past the fuller report's weight, inside the shorter report's.
+            moved = full[count] - 1.5 * peak / full["samples"]
+            short = {**self.SHORT_SWEEP, count: moved, f"{count}_peak": 2 * peak}
+            for first, second in ((full, short), (short, full)):
+                with self.subTest(count=count, shorter_first=first is short):
+                    with self.assertRaisesRegex(ValueError, "yawsweep: builds disagree"):
+                        self.verify_rounds("sweep", first, second)
+
     def test_sweeps_with_equal_sample_counts_must_agree_exactly(self):
         moved = {**self.FULL_SWEEP, "visible": 798068.6}
         with self.assertRaisesRegex(ValueError, "yawsweep: builds disagree"):

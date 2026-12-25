@@ -359,21 +359,17 @@ def same_culled_counts(pose: str, first, second) -> bool:
     """Whether two reports' mean culled counts can come from one scene.
 
     A fixed pose repeats one count, so the means must be equal. A sweep culls a
-    different count each frame, so each sample one report lacks can move its
-    mean by at most the peak count over the larger sample count.
+    different count each frame, so each sample the shorter report lacks can move
+    its mean by at most the fuller report's peak over the fuller sample count.
+    The shorter report's own peak is no bound: a subset cannot peak higher.
     """
-    lacking = abs(first.samples - second.samples) if pose == "sweep" else 0
-    samples = max(first.samples, second.samples)
+    short, full = sorted((first, second), key=lambda cull: cull.samples)
+    lacking = full.samples - short.samples if pose == "sweep" else 0
     return all(
-        abs(mean - other) <= lacking * max(peak, other_peak) / samples
-        for mean, peak, other, other_peak in (
-            (first.avg_visible, first.max_visible, second.avg_visible, second.max_visible),
-            (
-                first.avg_axis_entries,
-                first.max_axis_entries,
-                second.avg_axis_entries,
-                second.max_axis_entries,
-            ),
+        abs(mean - other) <= lacking * peak / full.samples
+        for mean, other, peak in (
+            (full.avg_visible, short.avg_visible, full.max_visible),
+            (full.avg_axis_entries, short.avg_axis_entries, full.max_axis_entries),
         )
     )
 
