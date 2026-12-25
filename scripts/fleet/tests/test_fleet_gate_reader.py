@@ -429,6 +429,50 @@ class StrandedHead(unittest.TestCase):
         self.assertEqual(result["state"], "repairable")
         self.assertEqual(result["missing"], [self.gates[1]])
 
+    def history_api(self, include_new):
+        commit = "b" * 40
+
+        def api(path):
+            if "/commits?sha=master&until=" in path:
+                return [{"sha": commit}]
+            if "check-runs?check_name=restack-carry" in path:
+                return {"check_runs": []}
+            if path.endswith(f"contents/.github/workflows?ref={commit}"):
+                paths = [self.gates[0]] + ([self.gates[1]] if include_new else [])
+                return [{"type": "file", "path": item} for item in paths]
+            if path.endswith(f"contents/{self.gates[1]}?ref={commit}"):
+                content = base64.b64encode(b"name: B\non: pull_request\n").decode()
+                return {"encoding": "base64", "content": content}
+            raise AssertionError(f"unmodelled read: {path}")
+
+        return api
+
+    @mock.patch.object(subject, "gh_api_list")
+    def test_workflow_added_after_first_run_is_neither_held_nor_repaired(self, api_list):
+        api_list.return_value = self.events
+        first = {**run(1, self.gates[0], "success", "2026-01-01T00:00:00Z"),
+                 "event": "pull_request"}
+        reader = FakeReader([first], gates=self.gates)
+        with mock.patch.object(subject, "gh_api", side_effect=self.history_api(False)):
+            holds = reader.holds(self.sha)
+            result = subject.stranded_state(reader, self.pr)
+        self.assertEqual(holds[2], [])
+        self.assertEqual(result["state"], "no")
+        self.assertEqual(result["reason"], "every gate has a run")
+
+    @mock.patch.object(subject, "gh_api_list")
+    def test_workflow_present_at_first_run_remains_held_and_repairable(self, api_list):
+        api_list.return_value = self.events
+        first = {**run(1, self.gates[0], "success", "2026-01-01T00:00:00Z"),
+                 "event": "pull_request"}
+        reader = FakeReader([first], gates=self.gates)
+        with mock.patch.object(subject, "gh_api", side_effect=self.history_api(True)):
+            holds = reader.holds(self.sha)
+            result = subject.stranded_state(reader, self.pr)
+        self.assertIn(self.gates[1], holds[2][0])
+        self.assertEqual(result["state"], "repairable")
+        self.assertEqual(result["missing"], [self.gates[1]])
+
     @mock.patch.object(subject, "gh_api_list")
     def test_reopen_is_completion_memory(self, api_list):
         api_list.return_value = self.events + [

@@ -93,7 +93,11 @@ narrower classes are the ways to keep one for a human click.
    head's statuses, check runs and workflow runs read at that moment. The
    always-run set comes from master's workflow files, read through the API
    with the commit they belong to, once a run: never from a pull request's
-   tree, never from a local checkout, which may lag. A computed `success`
+   tree, never from a local checkout, which may lag. When one of those
+   workflows has no run on the head, it is owed only if it was already
+   always-run on master at the head's earliest `pull_request` run. The lane
+   reads that historical master commit and workflow through the API; missing
+   or unreadable history fails closed. A computed `success`
    merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own
