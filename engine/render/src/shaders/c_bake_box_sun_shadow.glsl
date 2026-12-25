@@ -120,3 +120,4 @@ void main() {
 }
 // Trigger probe.
 // Probe: a native stack member, second head.
+// Probe: a native stack member with the job condition.
