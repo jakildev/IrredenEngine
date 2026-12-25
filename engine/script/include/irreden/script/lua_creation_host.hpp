@@ -29,6 +29,10 @@
 //       in `lua_creation_host.cpp`). Any `MODIFIER_*` resolver name installs
 //       the whole resolver pipeline, so ask for one before the first
 //       `IRModifier` call that needs it.
+//   IRCanvas.text(name, text, x, y, opts?)
+//       Queues text on a canvas. In RENDER, create TEXT_TO_TRIXEL first,
+//       then the world suite and other canvas producers, then CANVAS_DRAW,
+//       then the `present()` stages.
 //   IRCapture.setShots({ { zoom =, x =, y =, yaw = 0, label = }, ... })
 //       Declares the `--auto-screenshot` shot table: camera zoom, iso offset
 //       and Z-yaw in radians. The last call wins. Raises once the entry script
@@ -119,8 +123,9 @@ void bindLuaCapture(LuaScript &script, LuaCaptureShots &shots);
 /// so one that draws lists both.
 void registerLuaCreationComponentPack(LuaScript &script);
 
-/// Every binding a hosted script sees, then @p codegen's components, default
-/// mode and systems, in the order `engine/script/CLAUDE.md` requires.
+/// Every binding a hosted script sees, including IRCanvas, then @p codegen's
+/// components, default mode and systems, in the order `engine/script/CLAUDE.md`
+/// requires.
 void registerLuaCreationBindings(
     LuaScript &script, LuaCaptureShots &shots, const LuaCreationCodegen &codegen = {}
 );

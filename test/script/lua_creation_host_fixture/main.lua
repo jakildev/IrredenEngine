@@ -6,6 +6,7 @@ local kRenderedFrames = 30
 
 IRRun.expect("codegen-component")
 IRRun.expect("lit-frames")
+IRRun.expect("canvas-text")
 
 local Counter = IRComponent.HostFixtureCounter
 assert(Counter, "the generated registry did not bind HostFixtureCounter")
@@ -41,9 +42,7 @@ IRSystem.registerPipeline(IRTime.UPDATE, update)
 
 local render = IRPipeline.worldRender()
 assert(#render == 7, "worldRender created " .. #render .. " stages, expected 7")
-for _, id in ipairs(IRPipeline.present()) do
-    table.insert(render, id)
-end
+table.insert(render, 1, IRPipeline.system(IRSystem.SystemName.TEXT_TO_TRIXEL))
 
 local frames = 0
 table.insert(render, IRSystem.registerSystem({
@@ -51,11 +50,19 @@ table.insert(render, IRSystem.registerSystem({
     mode = "eval",
     components = { Counter },
     tick = function()
+        IRCanvas.text("gui", "host canvas text", 12, 12)
         frames = frames + 1
+        if frames == 1 then
+            IRRun.pass("canvas-text")
+        end
         if frames == kRenderedFrames then
             IRRun.pass("lit-frames")
             IRRun.finish()
         end
     end,
 }))
+table.insert(render, IRPipeline.system(IRSystem.SystemName.CANVAS_DRAW))
+for _, id in ipairs(IRPipeline.present()) do
+    table.insert(render, id)
+end
 IRSystem.registerPipeline(IRTime.RENDER, render)

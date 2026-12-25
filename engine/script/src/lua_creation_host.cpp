@@ -16,6 +16,7 @@
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/systems/system_build_distance_hiz.hpp>
+#include <irreden/render/systems/system_canvas_draw.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
 #include <irreden/render/systems/system_fog_los_build.hpp>
@@ -27,6 +28,7 @@
 #include <irreden/render/systems/system_screen_text_to_framebuffer.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
 #include <irreden/spatial/systems/system_build_spatial_index.hpp>
@@ -90,6 +92,7 @@ template <IRSystem::SystemName N> Stage resolverStage() {
 
 // Every row of the suite tables, then the systems outside a suite.
 const Stage kStages[] = {
+    stage<IRSystem::TEXT_TO_TRIXEL>(),
     stage<IRSystem::LOD_UPDATE>(),
     stage<IRSystem::GATE_VOXEL_SETS_BY_LOD>(),
     stage<IRSystem::PROPAGATE_TRANSFORM>(),
@@ -121,6 +124,7 @@ const Stage kStages[] = {
     stage<IRSystem::SPRITE_TO_SCREEN>(),
     stage<IRSystem::GUI_CANVAS_TO_SCREEN>(),
     stage<IRSystem::SCREEN_TEXT>(),
+    stage<IRSystem::CANVAS_DRAW>(),
 
     stage<IRSystem::LIFETIME>(),
     stage<IRSystem::VELOCITY_3D>(),
@@ -490,6 +494,7 @@ void registerLuaCreationBindings(
     script.bindLuaDrivenEcs();
     registerStandardBindings(script);
     registerLuaCreationComponentPack(script);
+    script.bindLuaCanvasDraw();
     bindLuaPipelineSuites(script);
     bindLuaCapture(script, shots);
 
