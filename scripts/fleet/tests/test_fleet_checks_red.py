@@ -401,12 +401,14 @@ class SuiteReadings(unittest.TestCase):
 class Confirmation(unittest.TestCase):
     """The apply arm's re-read includes the suite split that authorized it."""
 
-    def apply(self, verb, labels, read_for_sig, read_at_write):
+    def apply(self, verb, labels, read_for_sig, read_at_write, pending=mock.DEFAULT):
         context = (set(ALERTS), BY_NAME, ALERTS)
         with mock.patch.object(subject, "master_context", return_value=context), \
                 mock.patch.object(subject, "read_comments", return_value=[]), \
                 mock.patch.object(subject, "live_read",
                                   side_effect=lambda *_: live_pr(labels)), \
+                mock.patch.object(subject.fleet_review_transaction, "live_pending",
+                                  return_value=None, side_effect=[pending]), \
                 mock.patch.object(subject.fleet_master_ci, "post_public_comment") as post:
             with mock.patch("fleet_gate_reader.gh_api", read_for_sig):
                 sig = subject.signature(subject.attach_suite_readings(
@@ -424,6 +426,14 @@ class Confirmation(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.apply(subject.confirm, [subject.APPROVED], own, later)[0],
                                  code)
+
+    def test_a_route_is_refused_over_an_interrupted_or_unread_review(self):
+        own = FakeGitHub("A@1 B@1", "A@1")
+        stop = subject.fleet_review_transaction.Stop(1, "HTTP 502")
+        for name, pending in (("interrupted", {"head": H1}), ("unread", stop)):
+            with self.subTest(name):
+                self.assertEqual(self.apply(subject.confirm, [subject.APPROVED], own, own,
+                                            pending)[0], 1)
 
     def test_the_inherited_report_lists_the_suites(self):
         inherited = FakeGitHub("A@1", "A@2 C@1")
