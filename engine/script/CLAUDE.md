@@ -43,7 +43,8 @@ declares native per-field columns in the C++ `ComponentId` space.
 - In a system tick use `deferredCreate`/`deferredDestroy`/`deferredDestroyTree`,
   `deferredSetComponent`, or `deferredRemoveComponent`; wrap builders, rebuilds,
   and the `setParent` family in `deferredCall(fn)`, which runs at the next
-  main-thread flush. Callback errors are logged, not raised.
+  main-thread flush. The binding contract is in
+  [`lua_script.cpp`](src/lua_script.cpp); callback errors are logged, not raised.
 
 ### Packed vector fields
 
@@ -66,8 +67,8 @@ call `getLuaField(e, C, idx)` / `setLuaField(e, C, idx, v)`.
 | Hand-written `*_lua.hpp` | `LuaCppColumnView` | raise | via `registerComponentAttachFactory` | ✗ |
 
 `removeLuaComponent`, `hasLuaComponent`, `IREntity.singleton` work for all three.
-`:getField`/`:setField` on a codegen'd component need `mode = "codegen"`; the
-whitelist is `C_LocalTransform.translation`, read-only
+`:getField`/`:setField`/`:*Elem` on a codegen'd component need
+`mode = "codegen"`; the whitelist is `C_LocalTransform.translation`, read-only
 `C_WorldTransform.translation`, and `C_Velocity3D.velocity`.
 
 ## Lua-defined enums (`IREnum.register`)
@@ -144,12 +145,36 @@ and [`lua_spatial_bindings.hpp`](include/irreden/script/lua_spatial_bindings.hpp
 
 ## Engine service bindings
 
-Opt-in services keep their contracts beside the bindings: `IRUndo`, `IRRun`,
-`IRScene`, and `IRSettings` in `engine/script/include/irreden/script/`; voxel
-authoring in [`engine/prefabs/irreden/voxel/CLAUDE.md`](../prefabs/irreden/voxel/CLAUDE.md);
-and fog, files, dialogs, widgets, render, audio, and canvas in their matching
-`lua_*_bindings.hpp` header or linked design document. Setup calls may allocate;
-tick code must retain each binding's thread and pipeline-order contract.
+- [`IRUndo`](include/irreden/script/lua_undo_bindings.hpp) owns its Lua closures;
+  [`IRSettings`](include/irreden/script/lua_settings_bindings.hpp) is also opt-in.
+- **`IRRun`** ([binding](../world/src/run_verdict_lua.cpp), main thread): `fail`
+  keeps the first reason, `finish` closes cleanly, `expect`/`pass` track checks, and
+  unresolved checks fail at loop end. A vetoed close waits; pre-loop failure skips.
+- **`IRScene`** ([binding](include/irreden/script/lua_scene_bindings.hpp)) creates
+  systems once; `request` records a target and `SCENE_APPLY` applies it in INPUT;
+  hooks cannot `apply` and errors log. Reset preserves singletons and `C_Persistent`
+  entities without replacing its executing pipeline.
+- `IRAsset` voxel loading follows the [voxel authoring contract](../prefabs/irreden/voxel/CLAUDE.md).
+- [`IRFog`](include/irreden/script/lua_fog_bindings.hpp) setup/EVAL calls retain
+  their documented thread, channel, visibility, and pipeline-order contracts.
+- `IREngine.handOff` is main-thread blocking handoff under the
+  [engine hand-off contract](../../docs/design/engine-hand-off.md).
+- [`IRFile`](include/irreden/script/lua_file_bindings.hpp),
+  [`IRCatalog`](include/irreden/script/lua_catalog_bindings.hpp), `IRSave`, and
+  [`IRDialog`](include/irreden/script/lua_file_dialog_bindings.hpp) use contained
+  roots; absolute paths enter only through the [native dialog](../../docs/design/native-file-dialog.md).
+- [`IRModifier`](include/irreden/script/lua_modifier_bindings.hpp) resolved values
+  require `registerResolverPipeline()` in UPDATE; cache binding ids in hot code.
+- [`IRCollision`](include/irreden/script/lua_collision_bindings.hpp) callbacks need
+  `DISPATCH_LUA_OVERLAP` after `COLLISION_NOTE_PLATFORM` in UPDATE.
+- [`IRPersist`](include/irreden/script/lua_persistence_bindings.hpp) saves/loads only
+  at frame boundaries; call `IRWorld.resetGameplay()` immediately before loading.
+- `IRGui.draw*` / [`IRDebug.draw*`](include/irreden/script/lua_debug_overlay_bindings.hpp)
+  are immediate: re-issue after `TEXT_TO_TRIXEL` / before `DEBUG_OVERLAY` in RENDER.
+- [Widgets](include/irreden/script/lua_widget_bindings.hpp), [render](include/irreden/script/lua_render_bindings.hpp),
+  [viewports](../../docs/design/secondary-viewport.md), and [audio](include/irreden/script/lua_audio_bindings.hpp) retain their pipeline ordering.
+- [`IRCanvas`](include/irreden/script/lua_canvas_draw_bindings.hpp) queues draws for
+  `CANVAS_DRAW`; re-issue every frame before it ([layers](../../docs/design/canvas-draw-layers.md)).
 
 ## Commands and input (`IRCommand.*`, `IRInput.*`)
 

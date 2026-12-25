@@ -30,11 +30,11 @@ hot-reload (explicitly deferred). Codegen'ing the binding files
 themselves (rejected in `lua-binding-automation.md`).
 
 ## Current state
-Epic #6309's 15 children close rows 1, 2, and 4. The two-path architecture
+Epic #6309's shipped children close rows 1, 2, and 4. The two-path architecture
 holds: CODEGEN (`cmake/lua_codegen/`) emits typed C++ from `.lua` schemas at
 build time, while EVAL (LuaJIT + sol2) keeps hot reload through
 `IRSystem.replaceSystemBody`. For row 1, the accepted hosted EPYC 9V45 baseline
-at `perf-baseline` `8b5925855` records `LuaWaveTick` at 16³ as 0.030 ms CODEGEN
+at `perf-baseline` (cells captured at `5b78726f2`) records `LuaWaveTick` at 16³ as 0.030 ms CODEGEN
 and 8.211 ms EVAL, and at 64³ as 0.882 ms CODEGEN and 518.922 ms EVAL; the
 ratio includes CODEGEN's worker-thread execution.
 

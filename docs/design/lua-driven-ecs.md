@@ -719,9 +719,8 @@ Two honest paths cover the real need:
    variable-length Lua field uses the existing EVAL `table` type and pays the
    `sol::table` cost on purpose (Q1's opaque-table opt-in).
 
-- **Actionable as (engine task):** a bounded inline-array field type
-  (`float` or `int32` with `count = K`), CODEGEN-lowerable to a flat struct.
-  Unbounded ragged columns stay out of scope.
+- **Status (#6320):** bounded `float` and `int32` inline arrays ship in EVAL
+  and CODEGEN; unbounded ragged columns remain out of scope.
 - **EVAL shape.** `count` is a whole number in 1..64 (`count = 1` is a plain
   scalar field) and `default` is one number for every element. The column holds
   `rows x K` contiguous elements. A tick reads and writes one element with
@@ -739,9 +738,7 @@ Two honest paths cover the real need:
   `C.new(...)` takes only the scalar fields, so `:setAt` and
   `IREntity.deferredSetComponent` reset the arrays to their default. Attach from
   Lua takes the same sequence as EVAL.
-- **Status (#6320): fixed-size arrays ship in EVAL and CODEGEN; variable-length
-  arrays remain ruled out.**
-  #1368's second concrete shape — a per-entity A* waypoint list
+Issue #1368's second concrete shape — a per-entity A* waypoint list
   (`std::vector<IRMath::ivec3>`) — is the unbounded ragged case above and stays
   out of scope per this ruling: an A* path is the output of the G3 pathfinder
   primitive, engine-owned, not re-stored as a per-entity Lua column. An author
@@ -768,15 +765,12 @@ grid, crowd-score grid) once per frame — is **deferred in favour of
 engine-owned shared structures**, for the same reason as G3: a Lua `beginTick`
 that mutates shared cross-archetype state is C++-only state that cannot lower
 to CODEGEN, and it re-opens the cross-entity-ownership question the spatial
-index answers cleanly. The spatial index is the first such primitive; a shared
-**field-grid** primitive is its sibling, to be filed when a flow-field consumer
-actually exists rather than speculatively.
+index answers cleanly. The spatial index is the first such primitive; the
+engine-owned flow field is its shared field-grid sibling.
 
-- **Actionable as (engine task):** the spatial-index *implementation* task
-  already blocked on #1354's doc (see its "Migration status"). A `C_FieldGrid`
-  / `propagateField` primitive is a separate task filed when flow-fields land.
-  Lua `beginTick`/`endTick` remains out of scope (consistent with
-  `engine/script/CLAUDE.md` §"Lua-defined systems" → "No begin/end ticks yet").
+- **Status (#6321):** `IRSpatial.gather` supplies the shared neighbour index and
+  `IRNav` supplies flow fields. Lua `beginTick`/`endTick` remains out of scope
+  (consistent with `engine/script/CLAUDE.md` §"Lua-defined systems").
 
 ### G3 — CODEGEN control-flow for iterative kernels → engine-primitive (solvers stay C++)
 
