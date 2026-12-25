@@ -24,6 +24,7 @@ profiler, no per-cell stopwatch.
 | `scripts/perf/tests/test_baseline_writer.sh` | Executed control for the `perf-baseline` branch writer and the PR-path reader, driving the shipped workflow step bodies against a local bare origin. Same CI step. |
 | `scripts/perf/check_regression.py`    | CI gate — fingerprint-aware regression check. Same fingerprint → gates; different fingerprint or no baseline → informational. `--baseline-history` gates against the class-matched capture instead of the tip. |
 | `scripts/perf/lua_cpp_parity.py`      | Lua-vs-C++ overhead table from a `--target both` run                               |
+| `scripts/perf/slow_block_census.py`  | Counts the launches whose frame series carries a block of slower frames, over run directories or the whole `perf-baseline` history (`--history`). Cause: [`hosted-launch-block.md`](hosted-launch-block.md) |
 | `scripts/perf/million_controls.py`    | The million control as one interleaved matrix: build tree × stage profiling and present mode × pose, through `repeat_profile.py` |
 
 All Python scripts are stdlib-only and run from anywhere in the repo. The
