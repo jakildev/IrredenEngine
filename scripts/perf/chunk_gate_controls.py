@@ -21,6 +21,9 @@ PRESETS = {
 COMMON = ["--no-overlay", "--pivot-origin", "--yaw", "0.785398163"]
 EXPECTED_YAW_DEGREES = 45.0
 ROUND_RE = re.compile(r"round-(\d+)")
+# kSourceFaceHierarchyLeafSize and kSourceFaceCapacityDispatchLimit in sun_face_query_layout.hpp.
+SUN_RECORD_CAPACITY_MIN = 8
+SUN_RECORD_CAPACITY_MAX = 16_777_216
 
 
 def cases(builds: list[str], profiling: str = "both") -> dict[str, list[str]]:
@@ -35,6 +38,25 @@ def cases(builds: list[str], profiling: str = "both") -> dict[str, list[str]]:
                         "--config-preset", presets[profile], "--zoom", str(zoom), *freeze
                     ]
     return selected
+
+
+def sun_record_capacity(text: str) -> int:
+    """A pool size the demo accepts; a Release demo runs at its default size on any other."""
+    capacity = int(text)
+    in_range = SUN_RECORD_CAPACITY_MIN <= capacity <= SUN_RECORD_CAPACITY_MAX
+    if not in_range or capacity & (capacity - 1):
+        raise argparse.ArgumentTypeError(
+            f"{text} is not a power of two from {SUN_RECORD_CAPACITY_MIN} "
+            f"to {SUN_RECORD_CAPACITY_MAX}"
+        )
+    return capacity
+
+
+def sun_record_flags(capacity: int | None) -> list[str]:
+    """Demo flags that hold the sun record pool at one size, with no growth."""
+    if capacity is None:
+        return []
+    return ["--sun-record-capacity", str(capacity), "--sun-record-ceiling", str(capacity)]
 
 
 def case_prefix(name: str) -> tuple[str, str]:
@@ -185,6 +207,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profiling", choices=("on", "off", "both"), default="both")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--frames", type=int, default=60)
+    parser.add_argument(
+        "--sun-record-capacity", type=sun_record_capacity, metavar="N",
+        help="hold the sun shadow record pool at N records in every case (default: the demo's)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     return parser
 
@@ -199,7 +225,9 @@ def main() -> int:
     except ValueError as error:
         parser.error(str(error))
     selected = cases(list(trees), args.profiling)
-    common = [*COMMON, "--auto-profile", str(args.frames)]
+    common = [
+        *COMMON, "--auto-profile", str(args.frames), *sun_record_flags(args.sun_record_capacity)
+    ]
     if args.dry_run:
         print(json.dumps({name: common + flags for name, flags in selected.items()}, indent=2))
         return 0
