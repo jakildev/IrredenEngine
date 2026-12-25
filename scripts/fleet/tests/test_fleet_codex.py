@@ -295,6 +295,7 @@ class Transport(unittest.TestCase):
             root = Path(temp).resolve()
             text = policy.rules(root, "sonnet-reviewer")
             for pattern in (["python3", "scripts/render-verify.py"],
+                            ["python3", "scripts/perf/chunk_gate_controls.py"],
                             ["python3", str(root / "scripts/perf/repeat_profile.py")],
                             ["python3", "scripts/perf/sdf_controls.py"],
                             ["python3", str(root / "scripts/perf/sdf_controls.py")],
@@ -500,6 +501,7 @@ class Transport(unittest.TestCase):
                 drivers.add(rel)
         self.assertTrue(drivers)
         # This matrix reaches fleet-run through profile_matrix.run_rounds.
+        drivers.add("scripts/perf/chunk_gate_controls.py")
         drivers.add("scripts/perf/sdf_controls.py")
         drivers.add("scripts/perf/sun_depth_slab_timing.py")
         drivers.add("scripts/perf/cross_axis_contact_ao_timing.py")
