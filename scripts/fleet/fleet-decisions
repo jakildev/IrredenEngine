@@ -248,6 +248,7 @@ sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_checks_red  # noqa: E402
 import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_master_ci  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_not_started  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -284,9 +285,6 @@ OWNER_VERDICT_LABELS = {
     "human:needs-fix", "human:blocker", "fleet:needs-fix", "fleet:has-nits",
     "fleet:semantic-conflict",
 }
-MASTER_RED_RUN_RE = re.compile(
-    r"<!-- fleet-master-ci run=(\d+) conclusion=(red|green) -->"
-)
 
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
@@ -794,11 +792,7 @@ for repo, prs, issues, reader in repos:
                 comments = gh_api_list(
                     f"repos/{reader.slug}/issues/{issue['number']}/comments"
                 )
-                events = MASTER_RED_RUN_RE.findall(str(issue.get("body") or ""))
-                for comment in filter(fleet_trust.from_fleet, comments):
-                    events.extend(MASTER_RED_RUN_RE.findall(str(comment.get("body") or "")))
-                event = (f"{events[-1][1]} run {events[-1][0]}" if events
-                         else "unreadable: no lane event marker")
+                event = fleet_master_ci.describe_latest_event(issue, comments)
             except Unreadable as exc:
                 event = f"unreadable: {exc}"
             master_red.append((repo, issue, event))

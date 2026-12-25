@@ -2,11 +2,13 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,6 +57,7 @@ class FakeGitHub:
         self.calls = []
         self.sent = []
         self.fail_lookup = False
+        self.compare_status = None
 
     def __call__(self, args, **_kwargs):
         self.calls.append(list(args))
@@ -81,9 +84,14 @@ class FakeGitHub:
                         "message": "test_one.py@123 test_two.sh@456",
                     }]
                 return _done(json.dumps([annotations]))
+        if args[:1] == ["api"] and "/compare/" in args[1]:
+            base, head = args[1].rsplit("/", 1)[1].split("...", 1)
+            status = self.compare_status or ("identical" if base == head else "ahead")
+            return _done(json.dumps({"status": status}))
         if args[:2] == ["issue", "create"]:
             body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
             self.sent.append(("create", body, list(args)))
+            self.issues.append(issue(body=body))
             return _done("https://github.com/jakildev/IrredenEngine/issues/900\n")
         if args[:2] == ["issue", "comment"]:
             number = int(args[2])
@@ -112,7 +120,19 @@ class TrackerCase(unittest.TestCase):
     def call(self, fake, run=RUN, conclusion="red"):
         with patch.object(tracker.fleet_github, "run", fake):
             return tracker.upsert_tracker(
-                "fleet-tests.yml", run, DETAILS, conclusion, ROOT.parent
+                "fleet-tests.yml", run, DETAILS, conclusion, ROOT.parent,
+                state_dir=self.root
+            )
+
+    def call_host(self, fake, reading, alerts=None):
+        alerts = alerts or self.root / "alerts"
+        with patch.object(tracker.fleet_github, "run", fake):
+            return tracker.apply_host_reading(
+                "fleet-tests.yml",
+                reading,
+                ROOT.parent,
+                alerts,
+                state_dir=self.root,
             )
 
     def test_first_red_creates_one_approved_no_plan_tracker_with_evidence(self):
@@ -170,6 +190,151 @@ class TrackerCase(unittest.TestCase):
         fake = FakeGitHub()
         with patch.object(tracker.fleet_github, "run", fake):
             self.assertEqual(tracker.failed_run_details(700), DETAILS)
+
+    def test_host_red_is_idempotent_and_uses_the_shared_alert(self):
+        fake = FakeGitHub()
+        reading = {
+            "commit": "a" * 40,
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+            "attempted_at": "2026-12-24T12:00:00Z",
+        }
+        first = self.call_host(fake, reading)
+        second = self.call_host(fake, reading)
+        self.assertEqual(first.issue, 900)
+        self.assertTrue(first.applied)
+        self.assertFalse(second.applied)
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
+        body = fake.sent[0][1]
+        self.assertIn(tracker._host_marker(reading["commit"], "red"), body)
+        alert = tracker.parse_alert(
+            tracker.alert_path(self.root / "alerts", "fleet-tests.yml").read_text()
+        )
+        self.assertEqual(alert["issue"], 900)
+        self.assertEqual(alert["sha"], reading["commit"])
+
+    def test_host_and_hosted_source_orders_share_one_incident(self):
+        reading = {
+            "commit": RUN["headSha"],
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+        }
+        for order in ("host-first", "hosted-first"):
+            with self.subTest(order=order):
+                fake = FakeGitHub()
+                if order == "host-first":
+                    self.call_host(fake, reading)
+                    self.call(fake)
+                else:
+                    self.call(fake)
+                    self.call_host(fake, reading)
+                self.assertEqual(
+                    [kind for kind, _body, _args in fake.sent].count("create"), 1
+                )
+                self.assertEqual(len(fake.issues), 1)
+
+    def test_hosted_evidence_behind_the_newest_host_reading_is_ignored(self):
+        fake = FakeGitHub()
+        reading = {
+            "commit": "b" * 40,
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+        }
+        self.call_host(fake, reading)
+        fake.compare_status = "behind"
+        older = dict(RUN, headSha="a" * 40)
+        self.assertEqual(self.call(fake, older), 900)
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
+
+    def test_newer_hosted_green_advances_a_host_red_incident(self):
+        fake = FakeGitHub()
+        red = {
+            "commit": "a" * 40,
+            "verdict": "red",
+            "failed_suites": ["test_one.py"],
+            "suites": ["test_one.py"],
+        }
+        self.call_host(fake, red)
+        green = dict(RUN, databaseId=701, headSha="b" * 40)
+        with patch.object(tracker.fleet_github, "run", fake):
+            update = tracker.upsert_tracker_result(
+                "fleet-tests.yml",
+                green,
+                DETAILS,
+                "green",
+                ROOT.parent,
+                state_dir=self.root,
+            )
+        self.assertTrue(update.applied)
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
+
+    def test_two_empty_read_contenders_create_exactly_one_incident(self):
+        fake = FakeGitHub()
+
+        def contend():
+            return tracker.upsert_tracker(
+                "fleet-tests.yml",
+                RUN,
+                DETAILS,
+                "red",
+                ROOT.parent,
+                state_dir=self.root,
+            )
+
+        with patch.object(tracker.fleet_github, "run", fake), ThreadPoolExecutor(
+            max_workers=2
+        ) as executor:
+            results = list(executor.map(lambda _index: contend(), range(2)))
+        self.assertEqual(results, [900, 900])
+        self.assertEqual(
+            [kind for kind, _body, _args in fake.sent].count("create"), 1
+        )
+
+    def test_green_host_reading_needs_failed_suite_coverage(self):
+        red = {
+            "commit": "a" * 40,
+            "verdict": "red",
+            "failed_suites": ["test_one.py", "test_two.sh"],
+            "suites": ["test_one.py", "test_two.sh"],
+        }
+        fake = FakeGitHub()
+        self.call_host(fake, red)
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        incomplete = {
+            "commit": "b" * 40,
+            "verdict": "green",
+            "failed_suites": [],
+            "suites": ["test_one.py"],
+        }
+        self.assertFalse(self.call_host(fake, incomplete).applied)
+        self.assertTrue(alert.exists())
+        complete = dict(incomplete, commit="c" * 40, suites=["test_one.py", "test_two.sh"])
+        self.assertTrue(self.call_host(fake, complete).applied)
+        self.assertFalse(alert.exists())
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
+
+    def test_dead_incident_lock_is_reclaimed_but_live_lock_fails_closed(self):
+        lock = tracker._TrackerLock("fleet-tests.yml", self.root, 0).path
+        lock.mkdir(parents=True)
+        (lock / "owner.json").write_text(json.dumps({"pid": 99999999}))
+        self.assertEqual(self.call(FakeGitHub()), 900)
+        lock.mkdir(parents=True)
+        (lock / "owner.json").write_text(json.dumps({"pid": os.getpid()}))
+        with patch.object(tracker.fleet_github, "run", FakeGitHub()), self.assertRaises(
+            tracker.MasterCiError
+        ):
+            tracker.upsert_tracker(
+                "fleet-tests.yml",
+                RUN,
+                DETAILS,
+                "red",
+                ROOT.parent,
+                state_dir=self.root,
+                lock_wait_seconds=0,
+            )
 
     def test_inherited_evidence_lists_shared_and_head_only_suites(self):
         reader = fleet_gate_reader.GateReader(tracker.ENGINE_REPO)
