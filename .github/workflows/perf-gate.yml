@@ -2,7 +2,7 @@ name: Perf Gate
 
 # Runs on push to master (updates the committed baseline), on PRs (compares
 # PR head against the last committed baseline and fails on a >10% regression
-# that measuring the PR's base and head again on the same runner confirms),
+# that two base-and-head pairs measured on the same runner both show),
 # and on manual dispatch (seeds a baseline, or compares a diagnostic ref).
 # Only fires when the changed paths include engine/render, engine/system,
 # engine/math, Lua codegen/the Lua perf target, the C++ perf target, or the

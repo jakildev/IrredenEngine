@@ -599,23 +599,33 @@ derives the Python import closure and fails when a member is not listed; a
 helper that a shell script starts to use is added to `SHELL_INPUTS` by hand.
 
 **What turns the check red.** A comparison with the stored capture is a reading
-against another machine, so one over the threshold is measured again. On the
-same runner, `ci_pair.py --confirm` builds and measures the merge's first
-parent, then the head a second time, on all eight cells.
-`check_regression.py` grades that base against that second head, with the same
-thresholds and load rules, and its verdict decides. The first head matrix is not
-the one compared, because it alone pays the cold shader cache; an unrecorded
-launch of each target precedes both deciding matrices.
+against another machine, so three steps lead to a red. `check_regression.py`
+grades each one with the same thresholds and load rules, on the frame mean.
 
-- Confirmed: the check is red. The comment carries both tables.
-- Not confirmed: the check is green, the comment carries both tables and says
-  so, and the head earns no `perf:improved`.
-- Not measurable (no first parent, a failed base build, a missing cell, two head
-  builds that differ): the step fails as an infrastructure error and posts no
-  comment.
+1. The head against the stored capture. No cell over the threshold: green, and
+   nothing more is measured.
+2. On the same runner, `ci_pair.py --confirm` builds and measures the merge's
+   first parent, then the head a second time, on all eight cells. No cell of
+   that pair over the threshold: **not confirmed**, green.
+3. `ci_pair.py --reproduce` measures base and head once more. The regression is
+   **confirmed** for a cell over the threshold in both pairs, and one such cell
+   turns the check red. Otherwise it was **not reproduced**, green.
 
-The comment's repeat spread shows how far the two head measurements sit apart.
-The full reports are in the run's `perf-run-<run-id>` artifact under `paired/`.
+Step 3 exists because two measurements of one program on one runner can differ
+by more than the threshold: some runs of a cell hold a stretch of slower frames,
+and it can fall on one side of a pair only. The first head matrix is in neither
+pair, because it alone pays the cold shader cache; an unrecorded launch of each
+target precedes every matrix of a pair.
+
+The comment carries the table of each comparison made and names the outcome. A
+head whose stored comparison was red earns no `perf:improved`. A pair that
+cannot be measured (no first parent, a failed build, a missing cell, two builds
+of one commit that differ) fails the step as an infrastructure error and posts
+no comment.
+
+Each pair's repeat spread shows how far its head measurement sits from the one
+before it. The full reports are in the run's `perf-run-<run-id>` artifact, under
+`paired/` and `paired-again/`.
 
 **Compiler cache.** Pull-request and diagnostic builds restore the
 `ccache-prefab-header-compile` entry `engine-tests.yml` saves on `master`, and

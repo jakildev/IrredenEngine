@@ -36,6 +36,7 @@ class PairTest(unittest.TestCase):
         self.wrong_ref = False
         self.drop_base_cell = False
         self.unstable_build = False
+        self.build_nonce = ""
         self.builds = 0
         self.real_checked = ci_pair.checked
         self.environment = patch.dict(os.environ, {"GITHUB_ACTIONS": "true",
@@ -63,7 +64,7 @@ class PairTest(unittest.TestCase):
         source = (self.root / "source").read_text()
         is_head = self.git("rev-parse", "HEAD") == self.head
         self.builds += 1
-        nonce = str(self.builds) if self.unstable_build else ""
+        nonce = str(self.builds) if self.unstable_build else self.build_nonce
         for target, relative in ci_gate.GATE_TARGET_BINARIES.items():
             binary = self.root / relative
             binary.parent.mkdir(parents=True, exist_ok=True)
@@ -192,6 +193,61 @@ class PairTest(unittest.TestCase):
         self.assertEqual(steps, [
             "build", *warm, "pair-base", "pair-base-eval",
             "build", *warm, "pair-head-return", "pair-head-return-eval"])
+
+    def reproduce(self):
+        first_pair = json.loads(
+            (self.root / "save_files/perf/paired/provenance.json").read_text())
+        ci_pair.run_pair(self.root, self.base, self.root / first_pair[2]["directory"],
+                         ci_pair.REPRODUCTION)
+
+    def test_a_second_pair_measures_the_same_cells_and_leaves_the_first_alone(self):
+        self.confirm()
+        output = self.root / "save_files/perf/paired"
+        first_pair = (output / "provenance.json").read_text()
+        self.calls.clear()
+        self.reproduce()
+        self.assertEqual((output / "provenance.json").read_text(), first_pair)
+        records = json.loads(
+            (self.root / "save_files/perf/paired-again/provenance.json").read_text())
+        self.assertEqual(records[0], json.loads(first_pair)[2])
+        self.assertEqual([r["sha"] for r in records], [self.head, self.base, self.head])
+        self.assertEqual(len({r["directory"] for r in records + json.loads(first_pair)}), 5)
+        for record in records:
+            manifest = json.loads(
+                (self.root / record["directory"] / "manifest.json").read_text())
+            self.assertEqual(len({cell["id"] for cell in manifest["cells"]}), 8)
+        self.assertEqual(sum(c == ci_gate.GATE_BUILD_COMMAND for c in self.calls), 2)
+        self.assertEqual(sum(c[0] == "fleet-run" for c in self.calls),
+                         2 * len(ci_gate.GATE_TARGET_BINARIES))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_a_second_pair_whose_base_build_fails_is_an_error(self):
+        self.confirm()
+        self.fail_base = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.reproduce()
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_a_second_pair_missing_a_cell_is_an_error(self):
+        self.confirm()
+        self.drop_base_cell = True
+        with self.assertRaisesRegex(ValueError, "identical cells"):
+            self.reproduce()
+
+    def test_a_second_head_build_that_differs_is_an_error(self):
+        self.confirm()
+        self.build_nonce = "other"
+        with self.assertRaisesRegex(ValueError, "head builds differ in binary_sha256"):
+            self.reproduce()
+
+    def test_a_second_base_build_that_differs_is_an_error(self):
+        self.confirm()
+        provenance = self.root / "save_files/perf/paired/provenance.json"
+        records = json.loads(provenance.read_text())
+        records[1]["binary_sha256"]["IRPerfGrid"] = "another build"
+        provenance.write_text(json.dumps(records))
+        with self.assertRaisesRegex(ValueError, "base builds differ in binary_sha256"):
+            self.reproduce()
 
     def test_a_base_matrix_missing_a_cell_is_an_error(self):
         self.drop_base_cell = True

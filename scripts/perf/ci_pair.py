@@ -11,8 +11,11 @@ With no argument this is the manual dispatch's diagnostic: the four cells that
 refs older than the EVAL target can build, compared here, overriding nothing.
 
 --confirm is the pull-request path's second reading of a red stored comparison:
-the gate's own eight cells. It measures only; ci_compare_step.sh grades the pair
-and owns the verdict. Any failure to measure is a non-zero exit.
+the gate's own eight cells. --reproduce is its third, when that pair is over the
+threshold too: the same measurement with the first pair's second head run as
+PAIR_HEAD_DIR, left in save_files/perf/paired-again. Both measure only;
+ci_compare_step.sh grades the pairs and owns the verdict. Any failure to measure
+is a non-zero exit.
 """
 
 import argparse
@@ -21,7 +24,7 @@ import json
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ci_gate import (
@@ -48,10 +51,14 @@ class Measurement:
     binaries: dict[str, Path]
     build_command: list[str]
     include_eval: bool
+    output: str = "paired"
+    labels: tuple[str, str] = ("pair-base", "pair-head-return")
 
 
 DIAGNOSTIC = Measurement(TARGET_BINARIES, BUILD_COMMAND, include_eval=False)
 CONFIRMATION = Measurement(GATE_TARGET_BINARIES, GATE_BUILD_COMMAND, include_eval=True)
+REPRODUCTION = replace(CONFIRMATION, output="paired-again",
+                       labels=("pair-again-base", "pair-again-head-return"))
 
 
 def checked(command, root, *, capture=False):
@@ -105,14 +112,20 @@ def compare(output, base_dir, head_dir, name):
 
 def write_repeat_spread(output, first_dir, second_dir):
     """How far two measurements of one head program sit apart, on the graded
-    frame average. The first pays the cold shader cache."""
+    frame average."""
     first, second = load_run(first_dir), load_run(second_dir)
-    report = "| Cell | First head ms | Second head ms | Spread |\n|---|---:|---:|---:|\n"
+    report = "| Cell | Earlier head ms | Later head ms | Spread |\n|---|---:|---:|---:|\n"
     for cell in first:
         before, after = first[cell].frame.avg, second[cell].frame.avg
         report += (f"| `{cell}` | {before:.2f} | {after:.2f} | "
                    f"{pct_delta(before, after):+.1f}% |\n")
     (output / "head-repeat-spread.md").write_text(report)
+
+
+def require_same_program(side, earlier, later):
+    for digests in ("binary_sha256", "shader_sha256"):
+        if earlier[digests] != later[digests]:
+            raise ValueError(f"the two {side} builds differ in {digests}")
 
 
 def clear_binaries_and_assets(root, target_binaries):
@@ -150,7 +163,7 @@ def run_matrix(root, label, include_eval):
 
 def run_pair(root, base_ref, first_head_dir, measurement=DIAGNOSTIC):
     """Measure base, then head again. The pair's run directories are records 1
-    and 2 of paired/provenance.json; record 0 is `first_head_dir`."""
+    and 2 of <measurement.output>/provenance.json; record 0 is `first_head_dir`."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get(
         "RUNNER_ENVIRONMENT"
     ) != "github-hosted":
@@ -161,13 +174,13 @@ def run_pair(root, base_ref, first_head_dir, measurement=DIAGNOSTIC):
     head_sha, base_sha = resolve_commit(root, "HEAD"), resolve_commit(root, base_ref)
     if head_sha == base_sha:
         raise ValueError("the base must differ from head")
-    output = root / "save_files/perf/paired"
+    output = root / "save_files/perf" / measurement.output
     output.mkdir(parents=True, exist_ok=False)
     binaries = measurement.binaries
     records = [record_run(root, first_head_dir, head_sha, binaries)]
     run_dirs = []
     try:
-        for sha, label in ((base_sha, "pair-base"), (head_sha, "pair-head-return")):
+        for sha, label in zip((base_sha, head_sha), measurement.labels):
             checked(["git", "switch", "--detach", sha], root)
             checked(["cmake", "--preset", "linux-debug"], root)
             # Historical refs can use POST_BUILD asset copies, so force a
@@ -189,16 +202,23 @@ def run_pair(root, base_ref, first_head_dir, measurement=DIAGNOSTIC):
     first_cells = load_run(first_head_dir).keys()
     if any(load_run(run_dir).keys() != first_cells for run_dir in run_dirs):
         raise ValueError("paired matrices must measure identical cells")
-    for digests in ("binary_sha256", "shader_sha256"):
-        if records[0][digests] != records[2][digests]:
-            raise ValueError(f"the two head builds differ in {digests}")
+    require_same_program("head", records[0], records[2])
+    if measurement is REPRODUCTION:
+        first_pair = root / "save_files/perf" / CONFIRMATION.output / "provenance.json"
+        _, first_base, first_return = json.loads(first_pair.read_text())
+        require_same_program("base", first_base, records[1])
+        require_same_program("head", first_return, records[2])
     write_repeat_spread(output, first_head_dir, run_dirs[1])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--confirm", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--confirm", dest="measurement", action="store_const",
+                      const=CONFIRMATION, default=DIAGNOSTIC)
+    mode.add_argument("--reproduce", dest="measurement", action="store_const",
+                      const=REPRODUCTION)
     run_pair(Path.cwd().resolve(), os.environ["PAIR_BASE_REF"],
              Path(os.environ["PAIR_HEAD_DIR"]).resolve(),
-             CONFIRMATION if parser.parse_args().confirm else DIAGNOSTIC)
+             parser.parse_args().measurement)

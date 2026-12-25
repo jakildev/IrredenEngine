@@ -55,6 +55,9 @@ class FiresTest(unittest.TestCase):
         regressed = comment(["| `z` | 100.00 → 60.00 (-40.0%) |"],
                             extra=":warning: **Regression detected** — at least one cell")
         self.assertFalse(fires(parse_comment(regressed), 5.0))
+        unconfirmed = comment(["| `z` | 100.00 → 60.00 (-40.0%) |"],
+                              extra="## Same-runner confirmation")
+        self.assertFalse(fires(parse_comment(unconfirmed), 5.0))
         flagged = comment(["| `z` (load-flagged) | 100.00 → 60.00 (-40.0%) |"])
         self.assertFalse(fires(parse_comment(flagged), 5.0))
 

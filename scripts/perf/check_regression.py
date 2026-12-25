@@ -111,9 +111,15 @@ def _regressed_cells(base, head, regress_pct: float, *,
     return out
 
 
-def _write_improved_cells(path: str | None, cells: list[str]) -> None:
+def _write_cells(path: str | None, cells: Sequence[str]) -> None:
     if path is not None:
         Path(path).write_text("".join(f"{cell_id}\n" for cell_id in cells))
+
+
+def _write_graded_cells(args: argparse.Namespace, *, improved: Sequence[str] = (),
+                        regressed: Sequence[str] = ()) -> None:
+    _write_cells(args.improved_cells_out, improved)
+    _write_cells(args.regressed_cells_out, regressed)
 
 
 def _no_class_match_body(slug: str, head_ref_ms: float, match: ClassMatch) -> str:
@@ -161,6 +167,8 @@ def main() -> int:
                    help="<= negative this %% marks improvement in the table (default 5)")
     p.add_argument("--improved-cells-out",
                    help="write graded frame-average improvement cell ids")
+    p.add_argument("--regressed-cells-out",
+                   help="write the cell ids that make this comparison exit 1")
     p.add_argument("--strict-load", action="store_true",
                    help="exit 2 when any cell is load-flagged, "
                         "instead of reporting it as informational")
@@ -228,7 +236,7 @@ def main() -> int:
             f"path for slug {head_slug_str})",
             file=sys.stderr,
         )
-        _write_improved_cells(args.improved_cells_out, [])
+        _write_graded_cells(args)
         return 0
 
     capture = None
@@ -245,7 +253,7 @@ def main() -> int:
                 f"{head_ref_ms:.2f}, {len(match.captures)} capture(s) considered)",
                 file=sys.stderr,
             )
-            _write_improved_cells(args.improved_cells_out, [])
+            _write_graded_cells(args)
             return 0
         capture = match.selected
         capture_is_tip = capture.manifest == load_manifest(base_dir)
@@ -299,7 +307,7 @@ def main() -> int:
             f"head slug '{head_slug_str}')"
         )
         print(f"check_regression: {reason}; no gate fired.", file=sys.stderr)
-        _write_improved_cells(args.improved_cells_out, [])
+        _write_graded_cells(args)
         return 0
 
     attribution = None
@@ -399,7 +407,7 @@ def main() -> int:
             f"{', '.join(regressed)}",
             file=sys.stderr,
         )
-        _write_improved_cells(args.improved_cells_out, improved)
+        _write_graded_cells(args, improved=improved, regressed=regressed)
         return 1
 
     weighting = (
@@ -412,7 +420,7 @@ def main() -> int:
         f"load_factor {lf:.2f}×).",
         file=sys.stderr,
     )
-    _write_improved_cells(args.improved_cells_out, improved)
+    _write_graded_cells(args, improved=improved)
     return 0
 
 
