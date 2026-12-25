@@ -1,6 +1,6 @@
--- Launcher settings: the editor entry, favourites, collapsed groups, the
--- last preset per creation target, and the configured and active worktree
--- roots, persisted through IRSave in the run directory's
+-- Launcher settings: the editor entry, favourites, collapsed groups, whether
+-- fixtures show, the last preset per creation target, and the configured and
+-- active worktree roots, persisted through IRSave in the run directory's
 -- save_files/<store>.irkv. The editor is an entry name from the engine's
 -- fixed table, never a command; a stored name that is not found on PATH
 -- falls back to the first entry that is. Stored roots are only a wish list:
@@ -57,6 +57,7 @@ function M.new(store)
         editor = "",
         favourites = {},
         collapsed = {},
+        showFixtures = false,
         presets = {},
         legacyPresets = {},
         roots = { [BASE_ROOT] = true },
@@ -74,6 +75,7 @@ function M.load(settings, discovered)
     IRSave.load(store)
     settings.editor = IRSave.get(store, "editor", "")
     settings.favourites = listToSet(IRSave.get(store, "favourites"))
+    settings.showFixtures = IRSave.get(store, "show_fixtures", false) == true
     settings.collapsed = {}
     for key in pairs(listToSet(IRSave.get(store, "collapsed"))) do
         settings.collapsed[qualifiedCollapseKey(key)] = true
@@ -139,11 +141,17 @@ function M.savePresets(settings)
     return IRSave.save(settings.store)
 end
 
+function M.saveShowFixtures(settings)
+    IRSave.set(settings.store, "show_fixtures", settings.showFixtures)
+    return IRSave.save(settings.store)
+end
+
 function M.save(settings)
     local store = settings.store
     IRSave.set(store, "editor", settings.editor)
     IRSave.set(store, "favourites", sortedKeys(settings.favourites))
     IRSave.set(store, "collapsed", sortedKeys(settings.collapsed))
+    IRSave.set(store, "show_fixtures", settings.showFixtures)
     writePresets(settings)
     IRSave.set(store, "roots", sortedKeys(settings.roots))
     IRSave.set(store, "active_root", settings.activeRoot)

@@ -41,6 +41,7 @@ APPROVED = "fleet:approved"
 EVENTS_JQ = ('.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
              'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED))
 SLUG = "repos/jakildev/IrredenEngine"
+BASE = "b" * 40
 
 def load(name, default):
     try:
@@ -123,9 +124,25 @@ def api(path):
     if match:
         return {"workflow_runs": head_runs(match.group(1))}
     match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
+                     r"&head_sha=(\w+)&per_page=100$", path)
+    if match:
+        history = load("master-history.json", {}).get(match.group(1))
+        if history is not None:
+            return {"workflow_runs": [run for run in history
+                                      if run.get("head_sha") == match.group(2)]}
+        run = {"id": 9001, "head_sha": BASE, "status": "completed",
+               "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
+        run.update(load("master.json", {}).get(match.group(1), {}))
+        return {"workflow_runs": [run] if match.group(2) == BASE else []}
+    match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?branch=master"
                      r"&status=completed&per_page=20$", path)
     if match:
-        run = {"id": 9001, "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
+        history = load("master-history.json", {}).get(match.group(1))
+        if history is not None:
+            return {"workflow_runs": [run for run in history
+                                      if run.get("status") == "completed"]}
+        run = {"id": 9001, "head_sha": BASE, "status": "completed",
+               "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
         run.update(load("master.json", {}).get(match.group(1), {}))
         return {"workflow_runs": [run]}
     if path == SLUG + "/contents/scripts/ratchet_registry.py?ref=master":
@@ -150,7 +167,12 @@ def api(path):
         return {"object": {"sha": "9" * 40}}
     match = re.match(SLUG + r"/actions/runs/(\d+)/jobs\?per_page=100$", path)
     if match:
-        conclusion = "success" if match.group(1) == "9001" else "failure"
+        run_id = int(match.group(1))
+        history_runs = [run for runs in load("master-history.json", {}).values()
+                        for run in runs]
+        history = next((run for run in history_runs if run.get("id") == run_id), None)
+        conclusion = ((history or {}).get("conclusion") or
+                      ("success" if match.group(1) == "9001" else "failure"))
         job = {"id": int(match.group(1)) * 10, "conclusion": conclusion, "steps": [{"number": 1}]}
         if match.group(1) in load("never-started.json", []):
             job["steps"] = []
@@ -162,6 +184,14 @@ def api(path):
             return [{"annotation_level": "failure", "message": "spending limit"}]
         suites = load("suites.json", {}).get(run)
         return [{"title": "fleet-tests failed suites", "message": suites}] if suites else []
+    match = re.match(SLUG + r"/compare/(\w+)\.\.\.master$", path)
+    if match:
+        history_runs = [run for runs in load("master-history.json", {}).values()
+                        for run in runs]
+        base_index = next((i for i, run in enumerate(history_runs)
+                           if run.get("head_sha") == match.group(1)), -1)
+        commits = [{"sha": run["head_sha"]} for run in history_runs[base_index + 1:]]
+        return {"status": "ahead", "total_commits": len(commits), "commits": commits}
     if path.startswith(SLUG + "/compare/master..."):
         return {"status": "ahead", "total_commits": 1, "commits": [{"parents": [{}]}]}
     return None
@@ -219,6 +249,9 @@ elif argv[:1] == ["repo"]:
     sys.exit(1)
 elif argv[:1] == ["api"] and len(argv) == 2 and api(argv[1]) is not None:
     print(json.dumps(api(argv[1])))
+elif argv[:1] == ["api"] and len(argv) == 2 and re.match(
+        SLUG + r"/actions/jobs/\d+/logs$", argv[1]):
+    print("Merge %s into %s" % ("a" * 40, BASE))
 else:
     print("gh stub: unmodelled call: %s" % " ".join(argv), file=sys.stderr)
     with open(os.path.join(data, "unmodelled.log"), "a") as fh:
@@ -369,6 +402,7 @@ data.setdefault("5101", []).append({
     "performed_via_github_app": {"owner": {"login": app_owner}} if app_owner else None,
     "body": subject.evidence_body({
     "route": route, "head": head, "prior": None,
+    "comparisons": {"701": {"base": "b" * 40, "master_run": 9001}},
     "runs": [["linux-build", "https://x.invalid/actions/runs/701/job/1"]]})})
 json.dump(data, open(path, "w"))
 PY

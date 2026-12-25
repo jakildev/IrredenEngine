@@ -808,6 +808,11 @@ bool Parser::autoRecordRealTime() const {
     return getFlag("--auto-record-realtime");
 }
 
+bool Parser::isScriptedRun() const {
+    return wasProvided("--auto-screenshot") || wasProvided("--auto-record") ||
+           wasProvided("--auto-profile") || wasProvided("--auto-record-realtime");
+}
+
 std::string Parser::configPreset() const {
     return getString("--config-preset");
 }

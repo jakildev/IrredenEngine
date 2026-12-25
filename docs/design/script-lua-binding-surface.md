@@ -34,8 +34,8 @@ impl is undefined behavior, so the accessors check and raise with a message
 naming the supported path instead.
 
 The two column views differ for the same reason: `LuaTypedColumnView` offers
-`:getField`/`:setField` over named native columns, while `LuaCppColumnView`
-hands back a reference to the C++ row. A tick body written with `:setField` —
+`:getField`/`:setField` and `:getElem`/`:setElem` over named native columns,
+while `LuaCppColumnView` hands back a reference to the C++ row. A tick body written with `:setField` —
 the shape the codegen DSL lowers — therefore runs under CODEGEN but not when
 dispatched through LuaJIT against a codegen'd struct. Unifying the two views
 would restore "the same body runs under both modes" for such systems; it is a
@@ -115,8 +115,8 @@ bridge. Each entry names its header, emitted only when a body uses it.
 name through `IRSystem::createSystem<...>` rather than a generated `SystemName`
 partial; the id lives in the same space and works with pipelines. The emitted
 `kEvalSystemNames[]` is a prepared hook for a startup check that every declared
-EVAL system actually registered; nothing reads it yet. `vec4` emission, `vec2`,
-string formatting, and enum-member folding in tick bodies are open DSL gaps.
+EVAL system actually registered; nothing reads it yet. `vec2`, string formatting,
+and enum-member folding in tick bodies are open DSL gaps.
 
 ## EVAL concurrency
 

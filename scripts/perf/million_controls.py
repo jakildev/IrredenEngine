@@ -21,6 +21,7 @@ from pathlib import Path
 
 from compare_perf_runs import parse_report
 from profile_matrix import run_rounds, write_cases, write_gpu_summary
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import (
     cmake_build_type,
     overflow_failure,
@@ -399,6 +400,7 @@ def verify_poses(output: Path) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument(
         "--tree",
         action="append",
@@ -494,7 +496,7 @@ def main() -> int:
         args.rounds,
         after_round,
         environments,
-        ["--timeout", str(args.timeout)],
+        ["--timeout", str(args.timeout), *quiet_guard_options(args.quiet_guard)],
     )
     print(output / "summary.md")
     return 0
