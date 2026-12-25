@@ -378,6 +378,10 @@ Parallel-agent fleet (tmux + Claude)
                                  owner); --reconcile records revert PRs in
                                  the audit ledger (docs/agents/FLEET.md
                                  "Who merges")
+  fleet-master-red --auto [--repo engine|game|owner/name]
+                                 daemon-only, after fleet-automerge: names the
+                                 merge that broke master in one comment on
+                                 each open fleet:master-red incident
   fleet-ratchet-tighten          daemon-only master ratchet pass; while the
                                  ratchet class is enabled, runs every registered
                                  check and opens one lowers-only baseline PR

@@ -91,6 +91,7 @@ import fleet_checks_aggregate as checks_aggregate  # noqa: E402
 import fleet_checks_red  # noqa: E402
 import fleet_gate_reader  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_lane_lock  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
@@ -1774,47 +1775,6 @@ def reconcile(paths, slug):
     return found
 
 
-# --- lock --------------------------------------------------------------------------------
-
-def pid_alive(pid):
-    try:
-        os.kill(int(pid), 0)
-    except (OSError, ValueError):
-        return False
-    return True
-
-
-class Lock:
-    def __init__(self, path):
-        self.path = path
-        self.held = False
-
-    def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self.path.mkdir()
-        except FileExistsError:
-            holder = ""
-            try:
-                holder = (self.path / "pid").read_text().strip()
-            except OSError:
-                pass
-            if holder and pid_alive(holder):
-                return self
-            shutil.rmtree(self.path, ignore_errors=True)
-            try:
-                self.path.mkdir()
-            except FileExistsError:
-                return self
-        (self.path / "pid").write_text(f"{os.getpid()}\n")
-        self.held = True
-        return self
-
-    def __exit__(self, *exc):
-        if self.held:
-            shutil.rmtree(self.path, ignore_errors=True)
-
-
 # --- modes -------------------------------------------------------------------------------
 
 def mode_dry_run(paths, slug):
@@ -1875,7 +1835,7 @@ def mode_dry_run(paths, slug):
 
 
 def mode_auto(paths, slug):
-    with Lock(paths.lock) as lock:
+    with fleet_lane_lock.LaneLock(paths.lock) as lock:
         if not lock.held:
             log("another fleet-automerge holds the lock; standing down")
             return 0

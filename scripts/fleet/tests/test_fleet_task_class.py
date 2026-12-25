@@ -5,10 +5,10 @@ work it's serving (a claude process can't change model/effort after
 launch), so this resolution IS the per-task model routing. The invariants
 that matter:
 
-  - dispatch priority puts conflicts first: semantic-conflict PRs, then
-    feedback PRs, then unblocked open tasks (oldest first — slices arrive
-    sorted), then stackable `blocked` tasks, then needs_plan. This is the
-    dispatch order, not the role doc's step numbering — a worker handed a
+  - dispatch priority puts an open master-red incident first, then
+    semantic-conflict PRs, then feedback PRs, then unblocked open tasks (oldest
+    first — slices arrive sorted), then stackable `blocked` tasks, then
+    needs_plan. This is the dispatch order, not the role doc's step numbering — a worker handed a
     target works it and skips the scans, so role-worker.md running step 1c
     after step 1 does not make feedback outrank conflicts here;
   - a semantic-conflict PR is one opus claimable item (role-worker step 1c is
@@ -152,14 +152,25 @@ class TaskResolution(unittest.TestCase):
         self.assertEqual(pick({"tasks_open": tasks}, "opus", False),
                          ["task:engine:99", "task:engine:10"])
 
-    def test_feedback_still_precedes_a_master_red_task(self):
+    def test_master_red_task_precedes_conflict_and_feedback_prs(self):
         slice_data = {
+            "semantic_conflict_prs": [{"number": 40, "repo": "engine", "labels": []}],
             "feedback_prs": [{"number": 50, "repo": "engine",
                               "labels": ["fleet:needs-fix"]}],
-            "tasks_open": [_task("#99", "opus", master_red=True)],
+            "tasks_open": [_task("#10", "opus"), _task("#99", "opus", master_red=True)],
         }
         self.assertEqual(pick(slice_data, "opus", False),
-                         ["feedback:engine:50", "task:engine:99"])
+                         ["task:engine:99", "conflict:engine:40", "feedback:engine:50",
+                          "task:engine:10"])
+
+    def test_blocked_master_red_task_stays_behind_conflicts(self):
+        slice_data = {
+            "semantic_conflict_prs": [{"number": 40, "repo": "engine", "labels": []}],
+            "tasks_open": [_task("#99", "opus", master_red=True, blocked=True,
+                                 stackable_blocker_pr={"number": 7})],
+        }
+        self.assertEqual(pick(slice_data, "opus", False),
+                         ["conflict:engine:40", "stack:engine:99:7"])
 
     def test_oldest_claimable_task_wins(self):
         out = resolve({"tasks_open": [_task("#10", "sonnet"),

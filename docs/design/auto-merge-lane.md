@@ -149,8 +149,8 @@ quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
 (`engine`, `game`); unset or empty means `engine` alone. The class list is one
 list for every enabled repo, so a repo the human merges by hand stays out of
 `FLEET_AUTOMERGE_REPOS`. The dispatcher runs `fleet-ratchet-tighten`, then
-spawns `fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
-`fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
+spawns `fleet-automerge --auto --repo <key>` for `engine` then `game`, then
+[`fleet-master-red`](master-red-recovery.md), ahead of `fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
 disabled lane or repo outside the opt-in still hands the tick to tier-0's
 rebase pass; a state-dir lock serializes runs. A disabled lane logs once
 (`.automerge-disabled-logged`) until a class is enabled; a repo outside the
@@ -259,7 +259,9 @@ per-workflow mutation lock serializes the two sources from tracker lookup
 through create or comment; a dead holder is reclaimed only after the new
 holder re-reads GitHub. Evidence is ordered by commit. A host green clears the
 alert only when its tier covered every suite in the incident's newest red
-evidence, and never closes the incident; only a fixing PR does that.
+evidence, and never closes the incident; only a fixing PR does that. Repeated
+evidence, the culprit section and the incident's place in the election are in
+[`master-red-recovery.md`](master-red-recovery.md).
 
 ### Trial merge gate
 

@@ -168,7 +168,7 @@ READS = {
     "fleet_guard_bash.py": (
         2, "no fetch: the endpoint patterns its thread-read rule refuses"),
     "fleet_master_ci.py": (
-        2, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
+        3, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
     "fleet_pr_stamp.py": (
         1, "_pr_fields takes its field list as an argument; its callers ask for a pull "
            "request's labels, draft state and head only"),

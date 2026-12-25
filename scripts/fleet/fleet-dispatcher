@@ -4311,6 +4311,7 @@ dispatch_role() {
             # alone; the dispatcher passes no class and no environment. It
             # runs once per repo: FLEET_AUTOMERGE_REPOS in that conf decides
             # which of them it may merge in (default engine only).
+            # fleet-master-red follows it: both use the lane's reading clone.
             if command -v fleet-automerge >/dev/null 2>&1; then
                 nohup bash -c 'if command -v fleet-ratchet-tighten >/dev/null 2>&1; then \
                         fleet-ratchet-tighten \
@@ -4320,6 +4321,10 @@ dispatch_role() {
                         fleet-automerge --auto --repo "$repo" \
                             >>"$HOME/.fleet/logs/fleet-automerge.log" 2>&1; \
                     done; \
+                    if command -v fleet-master-red >/dev/null 2>&1; then \
+                        fleet-master-red --auto --repo engine \
+                            >>"$HOME/.fleet/logs/fleet-master-red.log" 2>&1; \
+                    fi; \
                     exec fleet-rebase --auto --rearm-trigger' \
                     >>"$HOME/.fleet/logs/fleet-rebase.log" 2>&1 &
                 log "merger: tier-0 ratchet tightening and auto-merge run before fleet-rebase"
