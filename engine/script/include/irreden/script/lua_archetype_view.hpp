@@ -57,6 +57,10 @@ struct LuaColumnField {
     std::function<void *(IREntity::IComponentData *, int)> address_;
     // The field by value, so a usertype it holds never aliases the row.
     LuaColumnRowReader copy_;
+    // Whether a Lua value converts to the field's type without loss. sol2's own
+    // check on a member write is compiled out in a source file that includes
+    // sol2 before `SOL_ALL_SAFETIES_ON` is defined.
+    std::function<bool(const sol::object &)> holds_;
 };
 
 struct LuaColumnStorage {
@@ -145,8 +149,8 @@ class LuaCppColumnView {
     readField(const sol::object &row, const sol::object &name, sol::this_state ts) const;
 
     // The checked half of `setField`: also raises on a `reads` column and on a
-    // value a float, int32 or bool field cannot hold. False leaves the write
-    // to the caller, through the property.
+    // value a field bound as a member pointer cannot hold. False leaves the
+    // write to the caller, through the property.
     bool writeField(
         const sol::object &row,
         const sol::object &name,

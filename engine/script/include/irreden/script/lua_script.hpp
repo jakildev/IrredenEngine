@@ -21,6 +21,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -606,9 +607,24 @@ class LuaScript {
         }
     }
 
+    template <typename Member> static bool columnFieldHolds(const sol::object &value) {
+        if constexpr (std::is_integral_v<Member> && !std::is_same_v<Member, bool>) {
+            if (value.get_type() != sol::type::number) {
+                return false;
+            }
+            const double number = value.as<double>();
+            return number >= static_cast<double>(std::numeric_limits<Member>::min()) &&
+                   number < static_cast<double>(std::numeric_limits<Member>::max()) + 1.0 &&
+                   number == IRMath::floor(number);
+        } else {
+            return value.is<Member>();
+        }
+    }
+
     template <typename T, typename Member>
     static LuaColumnField makeColumnField(Member T::*member) {
         LuaColumnField field{.scalar_ = columnScalarOf<Member>()};
+        field.holds_ = &columnFieldHolds<std::remove_cv_t<Member>>;
         if constexpr (columnScalarOf<Member>() != LuaColumnScalar::NONE) {
             field.address_ = [member](IREntity::IComponentData *data, int row) -> void * {
                 auto *typed = IREntity::castComponentDataPointer<T>(data);

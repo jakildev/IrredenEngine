@@ -39,9 +39,12 @@ them, the shape the codegen DSL lowers, runs under CODEGEN and under EVAL.
 the row layout from the member pointers `registerType` receives and loads or
 stores a `float`, `int32` or `bool` field through a LuaJIT FFI view of the
 column; any other field goes through its usertype property and is read as a
-copy. The array element accessors remain on the Lua-typed view only: a
-codegen'd array field has no property, so a body that uses `:getElem` or
-`:setElem` on it runs under CODEGEN alone.
+copy. `:setField` checks the value itself, against the member type or against
+the Lua type the property reads as, because a `*FromLua` setter would store a
+default for a wrong type; a property write through `:at(i)` keeps that default.
+The array element accessors remain on the Lua-typed view only: a codegen'd
+array field has no property, so a body that uses `:getElem` or `:setElem` on it
+runs under CODEGEN alone.
 
 Attaching a C++-typed component from Lua needs a factory because the entity
 core will not append a default row for one (some engine components delete

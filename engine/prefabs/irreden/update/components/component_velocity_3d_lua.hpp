@@ -26,7 +26,9 @@ template <> inline void bindLuaType<IRComponents::C_Velocity3D>(LuaScript &luaSc
                 obj.velocity_.z
             );
         },
-        [](C_Velocity3D &obj, sol::object value) { obj.velocity_ = IRScript::vec3FromLua(value); }
+        [](C_Velocity3D &obj, sol::object value) {
+            obj.velocity_ = IRScript::requireVec3(value, "C_Velocity3D.velocity");
+        }
     );
 }
 } // namespace IRScript
