@@ -91,6 +91,8 @@
 #include <irreden/render/components/component_gui_hover_state.hpp>
 #include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_help_overlay.hpp>
+#include <irreden/render/components/component_hover_help.hpp>
+#include <irreden/render/components/component_hover_help_state.hpp>
 #include <irreden/render/components/component_layout_leaf.hpp>
 #include <irreden/render/components/component_layout_state.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
@@ -448,6 +450,10 @@ IR_SAVE_OPT_OUT(IRComponents::C_WidgetFocusRequest)
 // authored state. Restoring a snapshot with the overlay open would paste a
 // developer's momentary view onto someone else's session.
 IR_SAVE_OPT_OUT(IRComponents::C_HelpOverlayState)
+// Hover help is rebuilt by creation setup; the table, pointer hover and shown
+// line are transient presentation state.
+IR_SAVE_OPT_OUT(IRComponents::C_HoverHelp)
+IR_SAVE_OPT_OUT(IRComponents::C_HoverHelpState)
 // C_SettingsMenuState: OPT-OUT — same reasoning as the help overlay above. A
 // menu left open is a momentary view, not authored state.
 IR_SAVE_OPT_OUT(IRComponents::C_SettingsMenuState)
@@ -686,6 +692,8 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_WidgetTheme,
     IRComponents::C_WidgetFocusRequest,
     IRComponents::C_HelpOverlayState,
+    IRComponents::C_HoverHelp,
+    IRComponents::C_HoverHelpState,
     IRComponents::C_SettingsMenuState,
     IRComponents::C_ActionsWindowState,
     IRComponents::C_WidgetAction,

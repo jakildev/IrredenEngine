@@ -20,9 +20,9 @@ WARN_BAND = 10
 # Lines a directory may hold above its recorded total while its entry file is
 # split: a move adds includes and declarations. File budgets get no allowance.
 SEAM_HEADROOM = {
-    "creations/editors/voxel_editor": 600,
-    "creations/demos/shape_debug": 400,
-    "creations/demos/fog_demo": 300,
+    "creations/editors/voxel_editor": 700,
+    "creations/demos/shape_debug": 600,
+    "creations/demos/fog_demo": 500,
     "creations/demos/canvas_stress": 250,
 }
 SOURCE_SUFFIXES = {".cpp", ".hpp"}

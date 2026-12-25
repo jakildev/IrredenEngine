@@ -1017,6 +1017,10 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
         else:
             checked_at = parse_ts(str(check.get("checked_at") or ""))
             quiet_hours = check["thresholds"]["quiet_hours_local"]
+            if check["verdict"] == "error":
+                reason = " ".join(str(check.get("reason") or "").split())
+                w.append("decision rounds: last check failed: "
+                         f"{reason.removeprefix('could not read: ') or 'no reason recorded'}")
             check_warning_since = max(checked_at, _last_quiet_end(now, quiet_hours))
             if (now - check_warning_since).total_seconds() > 2 * interval:
                 age = fmt_age(int((now - checked_at).total_seconds()))
@@ -1146,7 +1150,8 @@ def render_text(report):
         o.append(f"  waiting={decision_rounds['count']} oldest={oldest} "
                  f"largest-gate={decision_rounds['largest_gate']} "
                  f"last-round={decision_rounds['last_round'] or '-'} "
-                 f"last-check={check.get('checked_at') or '-'}")
+                 f"last-check={check.get('checked_at') or '-'} "
+                 f"verdict={check['verdict']} counted={check.get('counted_at') or '-'}")
     u = report["runtimes"]
     o.append("")
     o.append("## Runtimes")

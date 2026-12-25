@@ -8,6 +8,7 @@
 
 #include <irreden/render/command_suite_presentation.hpp>
 #include <irreden/render/help_overlay.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/pipeline_suite_create.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/presentation_probe.hpp>

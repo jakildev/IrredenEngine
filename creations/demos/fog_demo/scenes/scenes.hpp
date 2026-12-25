@@ -148,6 +148,188 @@ void probeEntityRevealBodies(State &demo);
 // Runs at the render front; logs FOG-ID-PROBE once after warmup.
 void probeEntityRevealIds(State &demo);
 
+// The visible reveal radius (Euclidean) and the explored memory band sit just
+// outside it. `revealRadius` reveals a circle of `kRevealRadius`; the band
+// occupies the next `kBandWidth` Euclidean rings so the desaturate+darken
+// explored shading appears as a ring immediately bordering the bright circle.
+constexpr int kRevealRadius = 18;
+constexpr int kBandWidth = 8;
+
+// --player-walk: a "detached player" — an SDF pillar marker —
+// walks in a straight line at a SUB-VOXEL per-frame step while its analytic
+// vision circle (radius kWalkVisionRadius) tracks its float position. The camera
+// is fixed (origin), so across the captured sequence the disc + marker slide
+// smoothly to the side, the disc edge advances by fractional-voxel amounts, the
+// floor reveals (and re-hides behind the trailing edge), and the flat floor
+// tiles in its path resolve as crisp partial CRESCENTS that never snap to the
+// cell grid — the property a single still can't show and the voxel-grid
+// `revealRadius` path cannot produce.
+constexpr float kWalkVisionRadius = 8.0f;
+constexpr float kWalkStepPerFrame = 0.22f; // sub-voxel per-render-frame advance (< 1 cell)
+constexpr float kWalkStartX = -3.0f;
+constexpr float kWalkY = 0.0f;
+constexpr float kWalkGroundZ = 0.0f;
+
+// --edge-zoom (filled cross-section): a STATIC analytic vision
+// circle at the origin with VOXEL objects straddling its boundary, zoomed in so
+// the cut edge fills the frame. Validates the cut-face cross-section: a
+// boundary-cut voxel object caps with a FILLED interior wall (not a see-through
+// hole or black wedge). Two mechanisms compose in VOXEL_TO_TRIXEL_STAGE_1/2:
+// columns fully outside the disc are dropped (own-column clip — the hidden
+// half), and a revealed boundary voxel emits the interior VERTICAL face toward a
+// fog-hidden neighbor column (cut face — caps the revealed half). Cut faces
+// show only on CAMERA-VISIBLE cut surfaces, so at cardinal yaw 0 the -X-facing
+// cut (the green slab) shows its filled wall while the +X/+Y-facing cuts (the
+// pillars) cut on back faces and read as a clean object end. The grid stays
+// all-unexplored, so only the disc reveals — the cleanest read of the cut wall
+// against the floor edge.
+constexpr float kEdgeVisionRadius = 9.0f;
+
+// --edge-sdf-blocker: the SAME --edge-zoom scene (hard-disc vision
+// circle + boundary VOXEL objects) PLUS one SDF BOX carrying
+// C_LightBlocker{blocksLOS_=true}, standing on the floor and straddling the -Y
+// disc arc (an arc the voxel objects leave clear). The fog cut is the
+// geometric cap: it is content-independent —
+// any surface that rasterizes caps at the disc boundary, so the box's fog-hidden
+// -Y half fills with the toned cut wall exactly like the voxel green slab on -X,
+// with no light-occlusion-bitfield read. This scene is the permanent enabled-path
+// regression gate that a blocksLOS_ SDF straddling the disc still caps (the
+// geometric cap does not special-case or exclude blockers). -Y is camera-visible
+// at cardinal yaw 0, so the cut face shows directly. The committed zoom5 + zoom9
+// refs are the gate.
+// The blocker BOX: centered on the -Y disc arc (y == -kEdgeVisionRadius at x=0)
+// and standing up off the floor (iso +Z is downward; base ≈ floor top z=5, top
+// up-screen). Its near (+Y) half falls inside the disc and renders; its far
+// (-Y) half is fog-hidden and is where the cut wall must fill.
+constexpr IRMath::vec3 kSdfBlockerCenter{0.0f, -kEdgeVisionRadius, -1.0f};
+constexpr IRMath::vec4 kSdfBlockerHalfExtents{4.0f, 5.0f, 6.0f, 0.0f};
+constexpr IRMath::Color kSdfBlockerColor{200, 120, 220, 255};
+
+constexpr float kDetachedVisionRadius = 9.0f;
+constexpr IRMath::ivec2 kDetachedCanvasSize{200, 200};
+constexpr IRMath::ivec3 kDetachedPoolSize{24, 24, 24};
+constexpr IRMath::ivec3 kDetachedSolidSize{16, 8, 4};
+
+// --edge-smooth (Mode B): the SAME boundary-straddling voxel scene as
+// --edge-zoom, but the vision circle carries a wide edge softness so the reveal
+// has a SMOOTH analytic band, not a hard column-quantized edge. A per-voxel
+// own-column drop that culls any column with reveal < 0.5 pins the
+// object silhouette to the binary radius while the floor fades past it on the
+// soft band; the cull drops only FULLY-hidden columns (reveal <= 0) so the
+// partially-revealed boundary columns rasterize and FOG_TO_TRIXEL fades the
+// object's silhouette + cut wall on the same curve as the floor. Same geometry
+// + camera as --edge-zoom so a side-by-side reads the smooth silhouette
+// directly.
+constexpr float kEdgeSmoothEdge = 3.0f; // world-unit soft-band half-width (≫ the 1-cell lattice)
+
+// --edge-zcost: the vision disc as an XY radius with a Z-COST HEIGHT
+// PENALTY. The observer sits at floor level (kEdgeZCostObserverZ); a central
+// TALL voxel pillar at the observer's XY has its base at the floor (revealed —
+// |z - observerZ| small) and its top far above (penalized past the disc radius
+// → faded then dropped), while a LOW cube a few cells over stays fully revealed
+// at the same XY band. The pure height readout: matter far from the observer's
+// height reveals less even at equal XY distance. The effective reveal distance
+// is dist_xy + zCost * |z - observerZ|, evaluated per pixel in FOG_TO_TRIXEL and
+// (own-column drop) per voxel in VOXEL_TO_TRIXEL_STAGE_1. Static, straight-down
+// sun, all-unexplored grid (only the disc reveals) → deterministic refs. zCost 0
+// would render byte-identical to --edge-zoom; the point of this scene is zCost>0.
+constexpr float kEdgeZCostRadius = 14.0f;
+constexpr float kEdgeZCostFactor = 1.0f; // extra reach per world unit of |z - observerZ|
+
+// --edge-zcost-asym: the same XY-radius vision disc as --edge-zcost,
+// generalized to ASYMMETRIC up/down height costs (freeBand 0). A pillar
+// standing UP from the observer (top at z ≈ -24, same geometry as the
+// --edge-zcost pillar) fades fast under kEdgeZCostAsymUpCost. A SHORT block
+// standing DOWN from the observer at a separate X offset stays mostly
+// revealed under the much smaller kEdgeZCostAsymDownCost — the asymmetry
+// readout, each against its own achievable reach.
+//
+// The down side is deliberately SHORT, not a mirror of the up pillar's
+// length: at this camera pose the render cull's usable reach is NOT
+// symmetric in Z — content extending "up" (toward smaller Z / the camera)
+// gets generous headroom, but content extending "down" (toward larger Z /
+// away from the camera) is culled past roughly 4 world units. Reaching for
+// the same ~20-unit magnitude the up pillar uses would silently render as an
+// inert stub.
+//
+// The mechanism is NOT known, and the shadow-feeder sweep is NOT it. That
+// inference is tempting — the sweep really does widen the cull only toward
+// the sun, which for this scene's straight-up sun is the up side — but it is
+// ruled out twice over. (a) Measured: disabling sun shadows zeroes
+// `sweepDistance_` (`frameShadowFeederParams`), which returns
+// `shadowFeederIsoBounds` to the un-widened viewport and changes nothing else
+// about the cull — an isolating variant for the sweep alone — and the up
+// pillar still rendered in full. (b) By construction: the sweep widens cull
+// ADMISSION, not visibility; stage 2 returns before the colour +
+// entity-id taps for any voxel in the widened region (`isShadowFeederIso`,
+// c_voxel_to_trixel_stage_2_body.glsl, on this scene's yaw-0 path), so a
+// feeder is never displayed and the widening cannot lengthen on-screen
+// geometry. The open question is unresolved — treat it as unanswered.
+//
+// `kEdgeZCostAsymDownXOffset` sits close enough to the disc
+// radius that the small achievable |Δz| still produces a measurable reveal
+// delta between the shipped low cost and a mirrored (zCostUp-equal) cost.
+constexpr float kEdgeZCostAsymUpCost = 1.0f;
+constexpr float kEdgeZCostAsymDownCost = 0.25f;
+constexpr float kEdgeZCostAsymFreeBand = 0.0f;
+// X offset for the up pillar (mirrored to -this) — comfortably inside the
+// radius-14 disc, matching --edge-zcost's own pillar distance budget.
+constexpr float kEdgeZCostAsymUpXOffset = 6.0f;
+// X offset for the down block — deliberately closer to the radius than the
+// up pillar's offset (see the scene comment above): the achievable |Δz| on
+// the down side is small, so distXY needs to already consume most of the
+// radius budget for a modest cost difference to cross the reveal boundary.
+constexpr float kEdgeZCostAsymDownXOffset = 12.0f;
+
+// --edge-zcost-ceiling: the same XY-radius vision disc and pillar
+// geometry as --edge-zcost, but with a penalty-free BAND around the observer's
+// height (freeBand) and a near-radius zCostUp so the reveal collapses within
+// ~1 unit past the band — a hard ceiling instead of a linear fade. Matter
+// within freeBand units above the observer reads fully revealed; past it, the
+// pillar cuts off sharply.
+// >= radius per unit so the reveal collapses within ~1 unit past the band —
+// the "hard ceiling" readout rather than a linear fade.
+constexpr float kEdgeZCostCeilingUpCost = kEdgeZCostRadius;
+
+extern const IRVideo::AutoScreenshotShot kWalkShots[6];
+extern const IRVideo::AutoScreenshotShot kEdgeShots[3];
+extern const IRVideo::AutoScreenshotShot kEdgeSdfBlockerShots[2];
+extern const IRVideo::AutoScreenshotShot kDetachedEdgeShots[3];
+extern const IRVideo::AutoScreenshotShot kDetachedBodyShots[1];
+extern const IRVideo::AutoScreenshotShot kDetachedBodySoftShots[1];
+extern const IRVideo::AutoScreenshotShot kDetachedBodyHiddenShots[1];
+extern const IRVideo::AutoScreenshotShot kDetachedBodyNoSolidShots[1];
+extern const IRVideo::AutoScreenshotShot kDetachedExemptShots[1];
+extern const IRVideo::AutoScreenshotShot kDetachedFieldHiddenShots[1];
+extern const IRVideo::AutoScreenshotShot kEdgeSmoothShots[3];
+extern const IRVideo::AutoScreenshotShot kEdgeZCostShots[2];
+extern const IRVideo::AutoScreenshotShot kEdgeZCostAsymShots[2];
+extern const IRVideo::AutoScreenshotShot kEdgeZCostCeilingShots[2];
+extern const IRVideo::AutoScreenshotShot kEdgeZCostCeilingPaintShots[3];
+extern const IRVideo::AutoScreenshotShot kPerAxisOverflowShots[1];
+extern const IRVideo::AutoScreenshotShot kLightingDensityShots[3];
+extern const IRVideo::AutoScreenshotShot kWorldPanShots[4];
+extern const IRVideo::AutoScreenshotShot kDepthSlabShots[2];
+extern const IRVideo::AutoScreenshotShot kManySourcesShots[1];
+extern const IRVideo::AutoScreenshotShot kChannelProbeShots[1];
+
+void driveMovingObserver(State &demo);
+void drivePlayerWalk(State &demo);
+void probeDetachedCanvas(const State &demo);
+void probeLuaFogUpload(State &demo);
+void probeLightingDensity(const State &demo, int shotIndex);
+void initWorldPanScene(State &demo);
+void probeWorldPan(const State &demo, int shotIndex);
+void initDepthSlabScene(State &demo);
+void driveDepthSlab(State &demo);
+void probeDepthSlab(const State &demo, int shotIndex);
+void initManySourcesScene(State &demo);
+void probeManySources(const State &demo);
+void initChannelProbeScene(State &demo);
+void probeChannel(const State &demo);
+double losBenchMicros();
+void runLosQueryBench(State &demo);
+
 } // namespace FogDemo
 
 #endif /* FOG_DEMO_SCENES_SCENES_H */

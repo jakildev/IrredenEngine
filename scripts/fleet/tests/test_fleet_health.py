@@ -1020,8 +1020,9 @@ class DecisionRoundHealth(Env):
             'FLEET_RUNTIMES="claude"\nFLEET_DECISION_ROUNDS=1\n')
         (self.root / "state" / "host-profile").write_text("full\n")
 
-    def snapshot(self, checked_at, verdict="open", threshold_since=None):
+    def snapshot(self, checked_at, verdict="open", threshold_since=None, **fields):
         value = {
+            **fields,
             "checked_at": checked_at,
             "verdict": verdict,
             "count": 4,
@@ -1136,6 +1137,17 @@ class DecisionRoundHealth(Env):
             "decision rounds: threshold has been met for more than two intervals without a round",
             report["warnings"],
         )
+
+    def test_failed_check_warns_and_shows_the_last_full_count(self):
+        self.enable()
+        self.snapshot("2026-09-09T12:00:00Z", verdict="error",
+                      reason="could not read: scout cache stale\nor missing",
+                      counted_at="2026-09-09T10:00:00Z")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertIn("decision rounds: last check failed: scout cache stale or missing",
+                      report["warnings"])
+        self.assertIn("last-check=2026-09-09T12:00:00Z verdict=error "
+                      "counted=2026-09-09T10:00:00Z", fleet_health.render_text(report))
 
     def test_failed_read_without_threshold_does_not_warn(self):
         self.enable()
