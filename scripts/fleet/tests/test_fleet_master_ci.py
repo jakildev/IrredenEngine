@@ -98,7 +98,10 @@ class FakeGitHub:
         if args[:2] == ["issue", "create"]:
             body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
             self.sent.append(("create", body, list(args)))
-            self.issues.append(issue(body=body))
+            self.issues.append(issue(
+                body=body,
+                title=args[args.index("--title") + 1],
+            ))
             return _done("https://github.com/jakildev/IrredenEngine/issues/900\n")
         if args[:2] == ["issue", "comment"]:
             number = int(args[2])
@@ -109,11 +112,12 @@ class FakeGitHub:
         raise AssertionError(f"unexpected call: {args}")
 
 
-def issue(number=900, state="open", body=None):
+def issue(number=900, state="open", body=None, title="master red: fleet-tests.yml"):
     return {
         "number": number,
         "state": state,
         "body": body or tracker._workflow_marker("fleet-tests.yml"),
+        "title": title,
         **OPENED_BY_APP,
     }
 
