@@ -29,6 +29,7 @@
 #include "lod_scene.hpp"
 #include "lod_zoom_profile_scene.hpp"
 #include "sdf_voxel_scene.hpp"
+#include "gui_test/pointer_pick_fixtures.hpp"
 #include "shape_debug_args.hpp"
 #include "shape_debug_state.hpp"
 #include "shape_debug_verification.hpp"
@@ -134,12 +135,6 @@
 #include <irreden/render/commands/command_toggle_culling_freeze.hpp>
 #include <irreden/render/commands/command_toggle_culling_minimap.hpp>
 
-void IRShapeDebug::ClickTriple::aimAt(IRMath::ivec2 screenPx) {
-    for (IRVideo::GuiInputEvent &event : events_) {
-        event.screenPx_ = screenPx;
-    }
-}
-
 bool IRShapeDebug::ScreenProbe::contains(IRMath::ivec2 px) const {
     return valid_ && px.x >= 0 && px.y >= 0 && px.x < size_.x && px.y < size_.y;
 }
@@ -156,8 +151,6 @@ namespace {
 using namespace IRShapeDebug;
 
 ShapeDebugState g_state;
-
-
 
 // The zoom-calibration cube, alone or under a zoom sweep.
 bool zoomCalibrationScene() {
@@ -176,7 +169,6 @@ bool framebufferImageScene() {
     return g_state.scene_ == Scene::FRAMEBUFFER_IMAGE_SAMPLE ||
            g_state.scene_ == Scene::IMAGE_ROTATION_SAMPLE;
 }
-
 
 // ROI crop tables are framebuffer-pixel coords; values below assume the
 // 1280x720 default game resolution (`kGameResolution`). On HiDPI hosts the
@@ -306,10 +298,6 @@ constexpr IRVideo::AutoScreenshotShot kMovingCasterShots[] = {
 // perpendicular face; its voxel-set twin culls those faces. The fractional
 // origin keeps both off the integer lattice. Inter-cardinal yaws route the
 // pair through the per-axis scatter; the yaw-0 shot is the cardinal control.
-constexpr int kVoxelEntityCubeSize = 6;
-constexpr vec3 kVoxelEntityCubeOrigin{-2.8125f, -2.8125f, -6.0625f};
-constexpr vec3 kVoxelEntityCubeTwinOffset{9.0f, -9.0f, 0.0f};
-constexpr Color kVoxelEntityCubeColor{200, 170, 180, 255};
 constexpr IRVideo::AutoScreenshotShot kVoxelEntityCubeShots[] = {
     {2.0f, vec2(0.0f), 0.35f, "voxel_entity_cube_zoom2_yaw20"},
     {4.0f, vec2(0.0f), 0.35f, "voxel_entity_cube_zoom4_yaw20"},
@@ -439,25 +427,6 @@ const char *pivotVerifyBlockName() {
 }
 // --capture-pose-write-frame: the GUI-test cyclers also capture the frame each
 // shot's pose is written on (IRVideo::GuiTestConfig::capturePoseWriteFrame_).
-// --late-camera-write-test: the overflow rejection's recovery from a camera
-// write between VOXEL_TO_TRIXEL_STAGE_1 and the composite; the fixture is
-// writeLateCamera / probeLateCamera.
-namespace LateCameraWrite {
-constexpr int kFirstWriteFrame = 40;
-// From kFirstWriteFrame: a write on a rejecting frame, one inside its
-// stand-down window, and one after the refilled window has expired.
-constexpr std::array<int, 3> kWriteOffsets = {0, 4, 16};
-constexpr int kStandDown = IRComponents::C_PerAxisTrixelCanvases::kRejectionStandDownFrames;
-static_assert(kWriteOffsets[1] > kWriteOffsets[0] && kWriteOffsets[1] < kStandDown);
-static_assert(kWriteOffsets[2] > kWriteOffsets[1] + kStandDown);
-constexpr int kCheckFromFrame = kFirstWriteFrame - 8;
-constexpr int kLastFrame = kFirstWriteFrame + kWriteOffsets[2] + kStandDown + 2;
-constexpr float kBaseYaw = 0.5f;
-constexpr float kYawStep = 0.05f;
-
-} // namespace LateCameraWrite
-
-bool lateCameraWritePassed();
 
 // --lod-zoom-profile: see lod_zoom_profile_scene.hpp.
 
@@ -597,8 +566,6 @@ constexpr IRVideo::AutoScreenshotShot kImageRotationSampleShots[] = {
 // spawned at the origin, so each shot shows the parts its LOD bands select at
 // that zoom. Empty = not requested. The manifest is evaluated in the World's
 // Lua state, which the binding registration in main() hands over at init.
-void bindEventCursorPickProbe(IRScript::LuaScript &lua);
-
 // --pivot-verify cursor-latch state: the focus the cursor latched, resolved
 // once from the real castVoxelRay path and held for the rest of the sweep (the
 // mouse-DOWN latch policy — a pivot that re-follows the live cursor would feed
@@ -899,7 +866,7 @@ int main(int argc, char **argv) {
         lua.bindLuaSettings();
         g_state.settingsLua_ = &lua;
         if (g_state.scene_ == Scene::GUI_TEST) {
-            bindEventCursorPickProbe(lua);
+            bindEventCursorPickProbe(g_state, lua);
         }
         if (g_state.scene_ == Scene::LOAD_PREFAB || g_state.scene_ == Scene::LOD_SCENE) {
             lua.bindLuaDrivenEcs();
@@ -1001,7 +968,7 @@ int main(int argc, char **argv) {
         );
     }
     if (g_state.lateCameraWriteTest_ && !g_state.initialYawSet_) {
-        IRPrefab::Camera::setYaw(LateCameraWrite::kBaseYaw);
+        IRPrefab::Camera::setYaw(kLateCameraBaseYaw);
     }
     IREngine::gameLoop();
     if (g_state.recorderFrameProbe_) {
@@ -1011,7 +978,7 @@ int main(int argc, char **argv) {
         return g_state.recorderFrame_.passed() ? 0 : 2;
     }
     if (g_state.lateCameraWriteTest_)
-        return lateCameraWritePassed() ? 0 : 2;
+        return lateCameraWritePassed(g_state) ? 0 : 2;
     if (g_state.rotationPickMode_ != RotationPickMode::OFF &&
         g_state.rotationPickMode_ != RotationPickMode::GUI)
         return g_state.rotationPickPassed_ ? 0 : 2;
@@ -1043,1072 +1010,6 @@ int main(int argc, char **argv) {
 // Flag-gated: the standing kShots table and every render-verify reference are
 // untouched by this run.
 namespace {
-
-// F1 is shape_debug's toggle (IRPrefab::HelpOverlay::kDefaultToggleButton).
-// Injected during RENDER, so the binding fires on the following frame's INPUT
-// phase; the 3-frame settle window covers that latency.
-constexpr IRVideo::GuiInputEvent kHelpOpenEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::PRESS, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-    {1, IRVideo::GuiInputEvent::Type::RELEASE, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-};
-
-// A second press on the next shot toggles it back off.
-constexpr IRVideo::GuiInputEvent kHelpCloseEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::PRESS, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-    {1, IRVideo::GuiInputEvent::Type::RELEASE, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF1},
-};
-
-// F3 toggles the perf HUD (IRPrefab::PerfHud::kDefaultToggleButton); the same
-// press-then-release pair, with the same one-frame INPUT latency, opens it on
-// one shot and closes it on the next.
-constexpr IRVideo::GuiInputEvent kPerfHudToggleEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::PRESS, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF3},
-    {1, IRVideo::GuiInputEvent::Type::RELEASE, IRMath::ivec2(0), vec2(0.0f), IRInput::kKeyButtonF3},
-};
-
-// Escape toggles the settings menu in this demo — the camera suite is
-// registered with `{.omit_ = {CLOSE_WINDOW}}`, so it does not quit.
-constexpr IRVideo::GuiInputEvent kMenuOpenEvents[] = {
-    {0,
-     IRVideo::GuiInputEvent::Type::PRESS,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-    {1,
-     IRVideo::GuiInputEvent::Type::RELEASE,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-};
-
-constexpr IRVideo::GuiInputEvent kMenuCloseEvents[] = {
-    {0,
-     IRVideo::GuiInputEvent::Type::PRESS,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-    {1,
-     IRVideo::GuiInputEvent::Type::RELEASE,
-     IRMath::ivec2(0),
-     vec2(0.0f),
-     IRInput::kKeyButtonEscape},
-};
-
-// Indices into registerDemoSettings()'s registration order.
-constexpr int kRotationPivotSettingIndex = 0;
-constexpr int kDebugOverlaySettingIndex = 1;
-constexpr int kCheckerboardSettingIndex = 3;
-constexpr int kPauseSettingIndex = 4;
-constexpr int kLuaSettingIndex = 5;
-
-// Enum-row values the two dropdown shots drive to. Both start at the engine
-// default and move off it, so each assertion is a positive fire rather than a
-// tautology over a value that was already there.
-constexpr int kPivotCameraCenter = static_cast<int>(IRRender::RotationPivotMode::CAMERA_CENTER);
-constexpr int kPivotOrigin = static_cast<int>(IRRender::RotationPivotMode::ORIGIN);
-constexpr int kOverlayNone = static_cast<int>(IRRender::DebugOverlayMode::NONE);
-constexpr int kOverlayAo = static_cast<int>(IRRender::DebugOverlayMode::AO);
-
-// One left-click, aimed at a screen pixel that is not known until run time: the
-// menu centers itself on the GUI canvas and a dropdown's item strip only exists
-// while expanded, so `fillClickTargets()` fills every target from the live panel
-// each frame (the runtime-filled-events pattern voxel_editor's probe-map shots
-// use). The MOVE establishes hover; PRESS/RELEASE carry the same position so the
-// widget state machine sees a click that begins and ends inside one hitbox.
-// The CHECKERBOARD shot's capture is visible-effect evidence: the tint reaches
-// the scene behind the open menu, so the frame pairs against settings_menu_open
-// at identical framing.
-// An ENUM row takes two clicks — one on the header to expand, one on the item.
-
-// Cursor-to-pixel oracle. A click that lands is a round trip — GUI trixel →
-// cursor → GUI trixel — and a forward and inverse mapping that are wrong by the
-// same factor pass it. This pair ties the cursor to drawn pixels instead: the
-// PAUSE checkbox box repaints in its hover colour only while the cursor's GUI
-// trixel is inside the row, and the assertion reads the screen target at the
-// cursor's own pixel, so it passes only when the row is drawn where the cursor
-// is. `_idle` parks the cursor in the canvas corner and samples the box at the
-// pixel the next shot's cursor will occupy; `_row` moves there and requires
-// that pixel to have changed.
-
-// Native widget text fixture. Its widgets exist for the whole run but are
-// shown, and the theme names the built-in font, only during the native shots,
-// so every other shot draws exactly what it drew before. The open strip of
-// `dropdown_` lies over `coveredLabels_`; `hiddenLabel_` is hidden for the
-// hidden-widget shot alone.
-constexpr int kNativeWidgetSizePx = 12;
-constexpr Color kNativeCoveredLabelColor{20, 255, 80, 255};
-constexpr const char *kNativeHiddenLabelText = "HIDDEN WIDGET";
-
-void initNativeWidgetFixture() {
-    IRPrefab::Text::builtinFont();
-    auto &fixture = g_state.nativeWidgets_;
-    fixture.dropdown_ = IRPrefab::Widget::makeDropdown(
-        ivec2(24, 40),
-        ivec2(120, 20),
-        std::vector<std::string>{"ALPHA", "BETA", "GAMMA"},
-        0,
-        18
-    );
-    fixture.coveredLabels_[0] =
-        IRPrefab::Widget::makeLabel(ivec2(28, 64), "COVERED ONE", kNativeCoveredLabelColor);
-    fixture.coveredLabels_[1] =
-        IRPrefab::Widget::makeLabel(ivec2(28, 82), "COVERED TWO", kNativeCoveredLabelColor);
-    fixture.hiddenLabel_ = IRPrefab::Widget::makeLabel(ivec2(180, 40), kNativeHiddenLabelText);
-    fixture.textInput_ = IRPrefab::Widget::makeTextInput(ivec2(180, 70), ivec2(160, 22), "", 16);
-    for (const EntityId widget :
-         {fixture.dropdown_,
-          fixture.coveredLabels_[0],
-          fixture.coveredLabels_[1],
-          fixture.hiddenLabel_,
-          fixture.textInput_}) {
-        IRPrefab::Widget::setVisible(widget, false);
-    }
-}
-
-void setNativeWidgetFixtureActive(bool active) {
-    auto &fixture = g_state.nativeWidgets_;
-    if (fixture.active_ == active) {
-        return;
-    }
-    fixture.active_ = active;
-    auto &theme = IRPrefab::Widget::defaultTheme();
-    theme.font_ = active ? IRPrefab::Text::builtinFont() : IRRender::kInvalidFontId;
-    theme.sizePx_ = kNativeWidgetSizePx;
-    for (const EntityId widget :
-         {fixture.dropdown_,
-          fixture.coveredLabels_[0],
-          fixture.coveredLabels_[1],
-          fixture.hiddenLabel_,
-          fixture.textInput_}) {
-        IRPrefab::Widget::setVisible(widget, active);
-    }
-}
-
-IRMath::ivec2 widgetCenterScreenPx(EntityId widget) {
-    const ivec2 pos = IREntity::getComponent<C_GuiPosition>(widget).pos_;
-    const ivec2 size = IREntity::getComponent<C_Widget>(widget).size_;
-    return IRRender::guiTrixelToScreenPx(vec2(pos) + vec2(size) * 0.5f);
-}
-
-void aimNativeWidgetFixture() {
-    auto &fixture = g_state.nativeWidgets_;
-    const IRMath::ivec2 header = widgetCenterScreenPx(fixture.dropdown_);
-    fixture.openClick_.aimAt(header);
-    fixture.closeClick_.aimAt(header);
-    const IRMath::ivec2 input = widgetCenterScreenPx(fixture.textInput_);
-    for (int i = 0; i < 3; ++i) {
-        fixture.typeEvents_[i].screenPx_ = input;
-    }
-}
-
-void fillClickTargets() {
-    const IRMath::ivec2 pausePx = IRPrefab::SettingsMenu::rowWidgetScreenPx(kPauseSettingIndex);
-    if (pausePx == IRMath::ivec2(0)) {
-        return; // menu not open yet this frame; the next one fills it
-    }
-    // The center of the checkbox's box, not of the row: the box is the only
-    // part of an unchecked checkbox row whose fill follows the hover state.
-    const EntityId pauseWidget = IRPrefab::SettingsMenu::rowWidget(kPauseSettingIndex);
-    const IRMath::ivec2 pausePos = IREntity::getComponent<C_GuiPosition>(pauseWidget).pos_;
-    const IRMath::ivec2 pauseSize = IREntity::getComponent<C_Widget>(pauseWidget).size_;
-    const float boxHalf =
-        static_cast<float>(IRPrefab::Widget::defaultTheme().checkboxBoxSize_) * 0.5f;
-    g_state.hoverPixel_.hoverEvents_[0].screenPx_ = IRRender::guiTrixelToScreenPx(vec2(
-        static_cast<float>(pausePos.x) + boxHalf,
-        static_cast<float>(pausePos.y) + static_cast<float>(pauseSize.y) * 0.5f
-    ));
-    g_state.pauseOnClick_.aimAt(pausePx);
-    g_state.pauseOffClick_.aimAt(pausePx);
-    g_state.checkerboardOnClick_.aimAt(
-        IRPrefab::SettingsMenu::rowWidgetScreenPx(kCheckerboardSettingIndex)
-    );
-    g_state.luaSettingOnClick_.aimAt(IRPrefab::SettingsMenu::rowWidgetScreenPx(kLuaSettingIndex));
-    g_state.pivotExpandClick_.aimAt(
-        IRPrefab::SettingsMenu::rowWidgetScreenPx(kRotationPivotSettingIndex)
-    );
-    g_state.overlayExpandClick_.aimAt(
-        IRPrefab::SettingsMenu::rowWidgetScreenPx(kDebugOverlaySettingIndex)
-    );
-    g_state.quitClick_.aimAt(IRPrefab::SettingsMenu::quitButtonScreenPx());
-
-    // Item rows exist only between the two clicks, so these resolve during the
-    // expand shot rather than at first open. `enumItemScreenPx` reads ivec2(0)
-    // while collapsed — keep the last good aim instead of zeroing the target,
-    // which would send the following shot's click to the screen corner.
-    const IRMath::ivec2 pivotItemPx =
-        IRPrefab::SettingsMenu::enumItemScreenPx(kRotationPivotSettingIndex, kPivotOrigin);
-    if (pivotItemPx != IRMath::ivec2(0)) {
-        g_state.pivotItemClick_.aimAt(pivotItemPx);
-    }
-    const IRMath::ivec2 overlayItemPx =
-        IRPrefab::SettingsMenu::enumItemScreenPx(kDebugOverlaySettingIndex, kOverlayAo);
-    if (overlayItemPx != IRMath::ivec2(0)) {
-        g_state.overlayItemClick_.aimAt(overlayItemPx);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// GPU hover entity-id parity fixture (--gui-test)
-// ---------------------------------------------------------------------------
-// Hover identity follows display identity: the trixel→framebuffer gather
-// hover-gates on the cursor's RAW canvas texel (`floor(displayOrigin)` vs the
-// CPU `mouseCanvasTexelWorld()`) and reads the entity id at that same texel,
-// so every hovered fragment reports the id of what it displays. The triangle
-// lattice (`trixelFramebufferSamplePosition`, `mouseTrixelPositionWorld()`)
-// is not in the hover path at all — its cell straddles two raw texel rows, so
-// a hover compare in that space selects fragments displaying two different
-// texels. Nothing else in the harness can see either defect: `picksVoxel` is a
-// CPU ray cast, and the widget assertions route hover over targets many
-// trixels wide.
-//
-// Single voxels alone in an empty region of the fixture scene, each framed by
-// itself with render subdivisions off so a canvas texel is a 2·zoom × zoom
-// game-px rectangle and a quarter-texel aim clears the cell diagonal by several
-// pixels (the diagonal is where a lattice-space compare would start selecting
-// the row above). The cursor rests in the voxel's top-right (Z-face) texel:
-//   `_above_diagonal` — texel fract (0.5, 0.25), row above empty canvas. A
-//     lattice-shifted id read reports nothing; the raw read reports the voxel.
-//   `_below_diagonal` — texel fract (0.5, 0.75), same voxel: the lattice
-//     shift would not fire here, so every contract reports the voxel. The
-//     control that proves the aim lands on the voxel.
-//   `_row_above_occupied` — the `_above_diagonal` aim on a second voxel whose
-//     row above holds a nearer neighbour voxel, evaluated on each of the last
-//     three live frames. Under the raw compare every frame names the voxel;
-//     a lattice-space compare with a raw read flips between the voxel and
-//     its neighbour from frame to frame (two writers, two texels, one
-//     non-atomic SSBO slot), and a lattice-space read names the neighbour
-//     every frame.
-// 16 canvas rows below the isolated voxel (same column): far enough that
-// neither site is within a row of the other's cursor texel.
-// One canvas row up (`iso.y = -x - y + 2z` → -1, `iso.x = x - y` unchanged)
-// and one iso-depth unit nearer, so it is the texel a lattice shift lands on
-// and it wins a depth arbitration against the voxel under the cursor.
-// `worldPos3DToMouseScreenPx` aims at canvas iso `iso(P) + 0.5`, and the
-// gather samples that at the centre of raw texel `base + (1, 1)` — the CPU
-// iso frame sits one texel up-left of the raw canvas index, the `+ (1, 1)`
-// in `mouseCanvasTexelWorld()`. Rows are `iso.y = -x - y + 2z`, so a
-// world-z offset dz moves the aim 2·dz rows while the column stays at
-// `base.x + 1`, fract 0.5: -0.625 lands on row 0 at fract 0.25, -0.375 on
-// row 0 at fract 0.75.
-// Trailing live frames the stacked shot must agree on. The harness settles
-// three frames after the MOVE before its capture frame, and the readback lags
-// the draw by one, so three is every settled readback the shot has.
-
-// One fixture shot: the voxel site it frames, the aim (a world-z offset from
-// the site, resolved to screen px at runtime because it depends on the live
-// camera the shot applies), and the assertion naming the entity created at
-// init. MOVE at offset 1 so the hook has re-aimed under the shot's camera
-// before the event fires.
-
-constexpr int kPresentedPickCurrentShotIndex = kNumHoverParityShots;
-constexpr int kPresentedPickStaleShotIndex = kPresentedPickCurrentShotIndex + 1;
-constexpr int kEventCursorRotatedShotIndex = kPresentedPickStaleShotIndex + 1;
-constexpr int kEventCursorFrontSdfShotIndex = kEventCursorRotatedShotIndex + 1;
-constexpr int kEventCursorBackgroundShotIndex = kEventCursorFrontSdfShotIndex + 1;
-constexpr int kEventCursorDelayedPressShotIndex = kEventCursorBackgroundShotIndex + 1;
-constexpr int kPresentedPickAfterRotationShotIndex = kEventCursorDelayedPressShotIndex + 1;
-constexpr int kHelpDragPanShotIndex = kPresentedPickAfterRotationShotIndex + 1;
-constexpr int kPresentedPickDestroyedShotIndex = kHelpDragPanShotIndex + 1;
-
-constexpr vec3 kEventCursorTargetWorld = kHoverParityVoxelWorld + vec3(4.0f, 0.0f, 0.0f);
-constexpr vec3 kEventCursorOccluderWorld = kEventCursorTargetWorld + vec3(0.5f, 0.5f, -0.25f);
-
-constexpr float kEventCursorYaw = 0.35f;
-constexpr vec3 kCoveredVoxelWorld = kHoverParityVoxelWorld - vec3(8.0f, 0.0f, 0.0f);
-constexpr vec3 kCoveredVoxelAim = kCoveredVoxelWorld + vec3(0.0f, 0.0f, -0.375f);
-
-bool eventCursorPickPredicate(const void *, std::string &actual) {
-    const auto expected = g_state.presentedPick_.activeShot_ == kEventCursorFrontSdfShotIndex
-                              ? g_state.presentedPick_.frontSdf_
-                              : g_state.presentedPick_.target_;
-    actual = fmt::format(
-        "clicked={} hover-at-click={} expected={} frame={} stale={} source-verified={}",
-        g_state.presentedPick_.clicked_,
-        g_state.presentedPick_.hoveredAtClick_,
-        expected,
-        g_state.presentedPick_.clickFrame_,
-        g_state.presentedPick_.staleAtClick_,
-        g_state.presentedPick_.sourceVerified_
-    );
-    if (g_state.presentedPick_.activeShot_ == kEventCursorFrontSdfShotIndex) {
-        actual += fmt::format(
-            " verified-pixel=({}, {}) click-pixel=({}, {})",
-            g_state.presentedPick_.verifiedPixel_.x,
-            g_state.presentedPick_.verifiedPixel_.y,
-            g_state.presentedPick_.clickedPixel_.x,
-            g_state.presentedPick_.clickedPixel_.y
-        );
-        if (g_state.presentedPick_.clickedPixel_ != g_state.presentedPick_.verifiedPixel_)
-            return false;
-    }
-    return g_state.presentedPick_.sourceVerified_ && g_state.presentedPick_.clicked_ == expected &&
-           g_state.presentedPick_.hoveredAtClick_ == expected &&
-           g_state.presentedPick_.clickFrame_ != 0 && !g_state.presentedPick_.staleAtClick_;
-}
-
-bool eventCursorStaleTicksPredicate(const void *, std::string &actual) {
-    const auto count = IRRender::getRenderManager().staleMouseTrixelPickInputTicks() -
-                       g_state.presentedPick_.staleTicksAtStart_;
-    actual = fmt::format("stale-input-ticks={}", count);
-    return count == 0;
-}
-
-void bindEventCursorPickProbe(IRScript::LuaScript &lua) {
-    lua.lua().set_function("eventCursorHovered", [](IREntity::EntityId entity) {
-        g_state.presentedPick_.hovered_ = entity;
-    });
-    lua.lua().set_function("eventCursorClicked", [](IREntity::EntityId entity, int button) {
-        if (button != static_cast<int>(IRComponents::EntityClickButton::LEFT))
-            return;
-        g_state.presentedPick_.clicked_ = entity;
-        g_state.presentedPick_.clickedPixel_ = IRRender::mouseMainFramebufferPixel();
-        g_state.presentedPick_.hoveredAtClick_ = g_state.presentedPick_.hovered_;
-        const auto pick = IRRender::getMouseTrixelPick();
-        g_state.presentedPick_.clickFrame_ = pick.frameId_;
-        g_state.presentedPick_.staleAtClick_ = pick.stale_;
-    });
-    auto &handlers = IRSystem::getEntityEventHandlers();
-    handlers.addOnHovered(lua.lua()["eventCursorHovered"]);
-    handlers.addOnClicked(lua.lua()["eventCursorClicked"]);
-}
-
-// ---------------------------------------------------------------------------
-// Drag-pan tracking fixture (--gui-test)
-// ---------------------------------------------------------------------------
-// A middle-drag pan is a grab: the content under the cursor at the press stays
-// under it for the whole drag. The cursor delta arrives in window points and
-// the pan divides it by a step size in viewport pixels, so on a display whose
-// framebuffer is denser than its window the two only agree through the
-// point-to-pixel conversion — without it the content travels a fraction of the
-// cursor's distance and slides out from under it.
-//
-// The shot hovers the isolated hover-parity voxel, presses, drags further than
-// the voxel is wide on screen at any content scale the fixture runs at, and
-// releases; the GPU hover readback must still name the voxel at the cursor's
-// new position. The voxel sits alone in an empty region, so a pan that falls
-// short reads no entity at all.
-constexpr IRMath::ivec2 kDragPanCursorDelta{160, 96};
-constexpr int kDragPanStableFrames = 2;
-
-constexpr int kContinuousDragPanShotIndex = kNumHoverParityShots;
-
-// Aimed once, on the shot's first live frame: the drag moves the camera, so a
-// re-aim on a later frame would chase the voxel instead of holding the cursor
-// path fixed.
-void onDragPanAssertFrame(int shotIndex, int dragPanShotIndex) {
-    if (shotIndex != dragPanShotIndex || g_state.dragPan_.aimed_) {
-        return;
-    }
-    g_state.dragPan_.aimed_ = true;
-    const IRMath::ivec2 start = IRRender::worldPos3DToMouseScreenPx(
-        kHoverParityVoxelWorld + vec3(0.0f, 0.0f, kHoverParityBelowDiagonalZ)
-    );
-    g_state.dragPan_.events_[0].screenPx_ = start;
-    g_state.dragPan_.events_[1].screenPx_ = start;
-    g_state.dragPan_.events_[2].screenPx_ = start + kDragPanCursorDelta;
-    g_state.dragPan_.events_[3].screenPx_ = start + kDragPanCursorDelta;
-}
-
-IREntity::EntityId createCornerVoxel(vec3 world, Color color) {
-    return IREntity::createEntity(
-        C_LocalTransform{world},
-        C_VoxelSetNew{ivec3(1), color, IRComponents::EntityAnchor::CORNER}
-    );
-}
-
-void initHoverParityFixture() {
-    g_state.hoverParity_.voxelEntity_ =
-        createCornerVoxel(kHoverParityVoxelWorld, kHoverParityColor);
-    g_state.hoverParity_.stackedVoxelEntity_ =
-        createCornerVoxel(kHoverParityStackedVoxelWorld, kHoverParityColor);
-    g_state.hoverParity_.neighbourEntity_ = createCornerVoxel(
-        kHoverParityStackedVoxelWorld + kHoverParityNeighbourOffset,
-        kHoverParityNeighbourColor
-    );
-    if (g_state.scene_ == Scene::GUI_TEST) {
-        // The empty background can draw before scatter. Its own hover highlight would
-        // write zero depth and reject the voxel before the SDF gather gets to cover it.
-        C_TrixelCanvasRenderBehavior backgroundBehavior{};
-        backgroundBehavior.mouseHoverEnabled_ = false;
-        IREntity::setComponent(IRRender::getCanvas("background"), backgroundBehavior);
-
-        g_state.presentedPick_.target_ =
-            createCornerVoxel(kEventCursorTargetWorld, kHoverParityNeighbourColor);
-        IREntity::createEntity(
-            C_LocalTransform{kEventCursorOccluderWorld},
-            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(1.0f), Color{220, 110, 80, 255}}
-        );
-        // The yawed scatter must back the whole highlighted gather texel, including its corners.
-        g_state.presentedPick_.coveredVoxel_ = IREntity::createEntity(
-            C_LocalTransform{kCoveredVoxelWorld},
-            C_VoxelSetNew{ivec3(5, 5, 1), kHoverParityColor, IRComponents::EntityAnchor::CENTER}
-        );
-        const vec3 towardsCamera = IRMath::isoPixelToPos3DYawed(vec2(0), -6.0f, kEventCursorYaw);
-        g_state.presentedPick_.frontSdf_ = IREntity::createEntity(
-            C_LocalTransform{kCoveredVoxelAim + towardsCamera},
-            C_ShapeDescriptor{IRRender::ShapeType::BOX, vec4(3.0f), Color{220, 110, 80, 255}}
-        );
-    }
-    g_state.hoverParity_.shots_[0].assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
-        g_state.hoverParity_.voxelEntity_,
-        "hover_id_above_diagonal_is_raw_texel"
-    );
-    g_state.hoverParity_.shots_[1].assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
-        g_state.hoverParity_.voxelEntity_,
-        "hover_id_below_diagonal_is_voxel"
-    );
-    g_state.hoverParity_.shots_[2].assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
-        g_state.hoverParity_.stackedVoxelEntity_,
-        "hover_id_row_above_occupied_is_stable",
-        kHoverParityStableFrames
-    );
-    g_state.dragPan_.assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
-        g_state.hoverParity_.voxelEntity_,
-        "hover_id_follows_drag_pan",
-        kDragPanStableFrames
-    );
-    g_state.presentedPick_.currentAssertions_[0] =
-        IRPrefab::GuiTest::pickFrameCurrent(30, "newest_completed_pick_frame");
-    g_state.presentedPick_.currentAssertions_[1] =
-        IRPrefab::GuiTest::pickStaleClear(30, "settled_cursor_is_current");
-    g_state.presentedPick_.staleAssertions_[0] =
-        IRPrefab::GuiTest::pickStaleClear(3, "same_batch_move_press_is_current");
-    g_state.presentedPick_.staleAssertions_[1] = IRPrefab::GuiTest::predicate(
-        &eventCursorPickPredicate,
-        nullptr,
-        "same_batch_click_and_hover_target_b"
-    );
-    g_state.presentedPick_.staleAssertions_[2] = IRPrefab::GuiTest::predicate(
-        &eventCursorStaleTicksPredicate,
-        nullptr,
-        "event_cursor_stale_input_ticks"
-    );
-    g_state.presentedPick_.delayedPressAssertions_[0] =
-        IRPrefab::GuiTest::pickStaleClear(3, "delayed_press_pick_is_current");
-    g_state.presentedPick_.delayedPressAssertions_[1] = IRPrefab::GuiTest::predicate(
-        &eventCursorPickPredicate,
-        nullptr,
-        "delayed_press_click_and_hover_target_b"
-    );
-    g_state.presentedPick_.delayedPressAssertions_[2] = IRPrefab::GuiTest::predicate(
-        &eventCursorStaleTicksPredicate,
-        nullptr,
-        "delayed_press_stale_input_ticks"
-    );
-    g_state.presentedPick_.destroyedAssertions_[0] =
-        IRPrefab::GuiTest::pickEntityEmpty("destroyed_entity_is_filtered");
-    IR_LOG_INFO(
-        "--- hover-parity fixture: entity {} at ({},{},{}); stacked entity {} at ({},{},{}), "
-        "neighbour {} one row above ---",
-        g_state.hoverParity_.voxelEntity_,
-        kHoverParityVoxelWorld.x,
-        kHoverParityVoxelWorld.y,
-        kHoverParityVoxelWorld.z,
-        g_state.hoverParity_.stackedVoxelEntity_,
-        kHoverParityStackedVoxelWorld.x,
-        kHoverParityStackedVoxelWorld.y,
-        kHoverParityStackedVoxelWorld.z,
-        g_state.hoverParity_.neighbourEntity_
-    );
-}
-
-// Select a different event pixel whose presented depth was overwritten by the highlight
-// and whose retained scatter owner is the voxel behind the SDF.
-bool aimHighlightedOcclusionClick() {
-    const auto &framebuffer = IREntity::getComponent<C_TrixelCanvasFramebuffer>("mainFramebuffer");
-    const ivec2 size = framebuffer.getResolutionPlusBuffer();
-    const ivec2 origin = IRRender::mouseMainFramebufferPixel();
-    g_state.presentedPick_.verifiedPixel_ = ivec2(-1);
-    const ivec2 radius(static_cast<int>(2 * kHoverParityZoom));
-    const ivec2 lo = IRMath::max(origin - radius, ivec2(0));
-    const ivec2 hi = IRMath::min(origin + radius + ivec2(1), size);
-    const ivec2 extent = hi - lo;
-    if (extent.x <= 0 || extent.y <= 0)
-        return false;
-    const int firstRow = IRRender::compositeDepthTextureRow(hi.y - 1, size.y);
-    std::vector<float> depths(extent.x * extent.y);
-    std::vector<uvec2> owners(depths.size());
-    IRRender::device()->finish();
-    framebuffer.getTextureDepth().getSubImage2D(
-        lo.x,
-        firstRow,
-        extent.x,
-        extent.y,
-        IRRender::PixelDataFormat::DEPTH_COMPONENT,
-        IRRender::PixelDataType::FLOAT32,
-        depths.data()
-    );
-    framebuffer.framebuffer_.second->getTextureEntityIds().getSubImage2D(
-        lo.x,
-        firstRow,
-        extent.x,
-        extent.y,
-        IRRender::PixelDataFormat::RG_INTEGER,
-        IRRender::PixelDataType::UINT32,
-        owners.data()
-    );
-    int highlighted = 0;
-    IREntity::EntityId firstHighlightedOwner = IREntity::kNullEntity;
-    int covered = 0;
-    int overlapping = 0;
-    int nearestDistance = extent.x * extent.x + extent.y * extent.y;
-    ivec2 clickAim{};
-    for (int y = lo.y; y < hi.y; ++y) {
-        const int row = IRRender::compositeDepthTextureRow(y, size.y) - firstRow;
-        for (int x = lo.x; x < hi.x; ++x) {
-            const int index = row * extent.x + (x - lo.x);
-            const auto owner = IRRender::decodeCarrierEntityId(owners[index]);
-            const bool voxel = owner == g_state.presentedPick_.coveredVoxel_;
-            if (depths[index] == 0.0f) {
-                if (highlighted == 0)
-                    firstHighlightedOwner = owner;
-                ++highlighted;
-            }
-            covered += voxel;
-            const ivec2 pixel(x, y);
-            if (depths[index] != 0.0f || !voxel)
-                continue;
-            ++overlapping;
-            const ivec2 delta = pixel - origin;
-            const int distance = delta.x * delta.x + delta.y * delta.y;
-            if (distance == 0 || distance >= nearestDistance)
-                continue;
-            const vec2 lower = IRRender::mainFramebufferPixelToWindowPoints(vec2(pixel));
-            const vec2 upper = IRRender::mainFramebufferPixelToWindowPoints(vec2(pixel + ivec2(1)));
-            const ivec2 aim(IRMath::ceil(lower));
-            if (float(aim.x) >= upper.x || float(aim.y) >= upper.y)
-                continue;
-            nearestDistance = distance;
-            g_state.presentedPick_.verifiedPixel_ = pixel;
-            clickAim = aim;
-        }
-    }
-    IR_LOG_INFO(
-        "PICK-OCCLUSION origin=({}, {}) highlighted={} covered={} overlap={} target=({}, {}) "
-        "owner={} first-highlighted-owner={}",
-        origin.x,
-        origin.y,
-        highlighted,
-        covered,
-        overlapping,
-        g_state.presentedPick_.verifiedPixel_.x,
-        g_state.presentedPick_.verifiedPixel_.y,
-        g_state.presentedPick_.coveredVoxel_,
-        firstHighlightedOwner
-    );
-    if (g_state.presentedPick_.verifiedPixel_.x < 0)
-        return false;
-    for (int i = 1; i < 4; ++i)
-        g_state.presentedPick_.staleEvents_[i].screenPx_ = clickAim;
-    return true;
-}
-
-void onPresentedPickAssertFrame(int shotIndex) {
-    const ivec2 target = IRRender::worldPos3DToMouseScreenPx(
-        kHoverParityVoxelWorld + vec3(0.0f, 0.0f, kHoverParityBelowDiagonalZ)
-    );
-    if ((shotIndex >= kPresentedPickStaleShotIndex &&
-         shotIndex <= kEventCursorDelayedPressShotIndex) &&
-        shotIndex != g_state.presentedPick_.activeShot_) {
-        if (g_state.presentedPick_.activeShot_ == kEventCursorFrontSdfShotIndex) {
-            IRRender::setHoveredTrixelVisible(g_state.presentedPick_.restoreHighlight_);
-            IRRender::setSubdivisionMode(g_state.presentedPick_.restoreSubdivision_);
-        }
-        if (shotIndex == kEventCursorFrontSdfShotIndex) {
-            g_state.presentedPick_.restoreHighlight_ = IRRender::isHoveredTrixelVisible();
-            g_state.presentedPick_.restoreSubdivision_ = IRRender::getSubdivisionMode();
-            IRRender::setHoveredTrixelVisible(true);
-            IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
-        }
-        g_state.presentedPick_.activeShot_ = shotIndex;
-        g_state.presentedPick_.shotFrame_ = 0;
-        g_state.presentedPick_.sourceVerified_ = shotIndex != kEventCursorFrontSdfShotIndex &&
-                                                 shotIndex != kEventCursorBackgroundShotIndex;
-        g_state.presentedPick_.clicked_ = IREntity::kNullEntity;
-        g_state.presentedPick_.hoveredAtClick_ = IREntity::kNullEntity;
-        g_state.presentedPick_.clickFrame_ = 0;
-        g_state.presentedPick_.staleTicksAtStart_ =
-            IRRender::getRenderManager().staleMouseTrixelPickInputTicks();
-        vec3 start = kHoverParityVoxelWorld + vec3(0.0f, 0.0f, -0.5f);
-        if (shotIndex == kEventCursorFrontSdfShotIndex)
-            start = kCoveredVoxelAim;
-        if (shotIndex == kEventCursorBackgroundShotIndex)
-            start = kHoverParityVoxelWorld + vec3(0.0f, 5.0f, 0.0f);
-        const ivec2 first = IRRender::worldPos3DToMouseScreenPx(start);
-        const ivec2 second = shotIndex == kEventCursorFrontSdfShotIndex
-                                 ? first
-                                 : IRRender::worldPos3DToMouseScreenPx(kEventCursorOccluderWorld);
-        g_state.presentedPick_.staleEvents_[0].screenPx_ = first;
-        for (int i = 1; i < 4; ++i) {
-            g_state.presentedPick_.staleEvents_[i].screenPx_ = second;
-        }
-        g_state.presentedPick_.delayedPressEvents_[0].screenPx_ = first;
-        for (int i = 1; i < 4; ++i) {
-            g_state.presentedPick_.delayedPressEvents_[i].screenPx_ = second;
-        }
-    }
-    if (shotIndex == g_state.presentedPick_.activeShot_ &&
-        g_state.presentedPick_.shotFrame_++ ==
-            g_state.presentedPick_.staleEvents_[1].frameOffset_) {
-        if (shotIndex == kEventCursorBackgroundShotIndex) {
-            const auto old = IRRender::getMouseTrixelPick();
-            g_state.presentedPick_.sourceVerified_ =
-                old.frameId_ != 0 && !old.stale_ && old.entity_ == IREntity::kNullEntity &&
-                IRMath::roundVec(IRInput::getMousePosition()) ==
-                    g_state.presentedPick_.staleEvents_[0].screenPx_;
-        } else if (shotIndex == kEventCursorFrontSdfShotIndex) {
-            g_state.presentedPick_.sourceVerified_ = aimHighlightedOcclusionClick();
-        }
-    }
-    if (shotIndex == kPresentedPickDestroyedShotIndex && !g_state.presentedPick_.destroyAimed_) {
-        g_state.presentedPick_.destroyAimed_ = true;
-        g_state.presentedPick_.destroyedEvents_[0].screenPx_ = target;
-    }
-    if (shotIndex == kPresentedPickDestroyedShotIndex && !g_state.presentedPick_.destroyIssued_ &&
-        IRRender::getMouseTrixelPick().entity_ == g_state.hoverParity_.voxelEntity_) {
-        g_state.presentedPick_.destroyArmed_ = true;
-    }
-}
-
-void destroyPresentedPickFixtureOnUpdate() {
-    if (!g_state.presentedPick_.destroyArmed_ || g_state.presentedPick_.destroyIssued_) {
-        return;
-    }
-    IREntity::destroyEntity(g_state.hoverParity_.voxelEntity_);
-    g_state.presentedPick_.destroyIssued_ = true;
-}
-
-void aimHoverParity(HoverParityShot &shot) {
-    const IRMath::ivec2 px = IRRender::worldPos3DToMouseScreenPx(
-        shot.voxelWorld_ + vec3(0.0f, 0.0f, shot.worldZOffset_)
-    );
-    for (IRVideo::GuiInputEvent &event : shot.events_) {
-        event.screenPx_ = px;
-    }
-}
-
-// Subdivisions off for exactly the fixture shots: under FULL a texel is a 2×1
-// game-px rectangle at every zoom and the diagonal is sub-pixel, so the aim
-// could not resolve which side of it the cursor sits on. Restored on the first
-// frame of the shot after the block so the rest of the run renders as before.
-void onHoverParityAssertFrame(int shotIndex) {
-    if (shotIndex != g_state.hoverParity_.lastShot_) {
-        g_state.hoverParity_.lastShot_ = shotIndex;
-        if (shotIndex == 0) {
-            g_state.hoverParity_.restoreSubdivisionMode_ = IRRender::getSubdivisionMode();
-            IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
-        } else if (shotIndex == kNumHoverParityShots) {
-            IRRender::setSubdivisionMode(g_state.hoverParity_.restoreSubdivisionMode_);
-        }
-    }
-    if (shotIndex >= kNumHoverParityShots) {
-        return;
-    }
-    aimHoverParity(g_state.hoverParity_.shots_[shotIndex]);
-}
-
-constexpr vec3 kRotationPickAim = kHoverParityVoxelWorld + vec3(0.0f, 0.0f, -0.5f);
-// Renders a sample may wait for its own pick record before it counts as a
-// miss. A run where no record ever arrives must still FAIL inside fleet-run's
-// 180 s timeout: 288 cube samples x this budget renders.
-constexpr int kRotationPickWaitBudget = 16;
-
-// The voxel raster is centered on its authored cell; +Z points down.
-// Continuous-yaw probes use an independent forward projection, so this
-// oracle also runs against the renderer without its yaw-aware cursor helper.
-ivec2 rotationPickScreenPixel(vec3 world) {
-    const float yaw = IRPrefab::Camera::getYaw();
-    if (IRPrefab::Camera::computeYawSplit(yaw).second == 0.0f) {
-        return IRRender::worldPos3DToMouseScreenPx(
-            kHoverParityVoxelWorld + vec3(0.0f, 0.0f, -0.375f)
-        );
-    }
-    const vec2 iso = IRMath::pos3DtoPos2DIsoYawed(world, yaw);
-    const vec2 screen =
-        iso + IRRender::getEffectiveCameraIso() +
-        IRRender::getMainCanvasSizeTrixels() / IRRender::getCameraZoom() / vec2(2.0f);
-    return IRMath::roundVec(
-        IRInput::getMousePosition() +
-        IRRender::framebufferPxToWindowPoints(
-            screen * IRRender::getTriangleStepSizeScreen() - IRRender::getMousePositionOutputView()
-        )
-    );
-}
-
-void initRotationPickFixture() {
-    IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
-    IRRender::setCameraZoom(kHoverParityZoom);
-    IRRender::setCameraPosition2DIso(-IRMath::pos3DtoPos2DIso(kRotationPickAim));
-    IRRender::setRotationPivotFocus(kRotationPickAim);
-    auto &cubeTargets = g_state.rotationPick_.cubeTargets_;
-    if (g_state.rotationPickMode_ == RotationPickMode::CUBE) {
-        IRRender::setCameraZoom(8.0f);
-        const vec3 focus = kVoxelEntityCubeOrigin + vec3(3.0f) + kVoxelEntityCubeTwinOffset * 0.5f;
-        IRRender::setCameraPosition2DIso(-IRMath::pos3DtoPos2DIso(focus));
-        IRRender::setRotationPivotFocus(focus);
-        for (int z = 0; z < kVoxelEntityCubeSize; ++z) {
-            for (int y = 0; y < kVoxelEntityCubeSize; ++y) {
-                for (int x = 0; x < kVoxelEntityCubeSize; ++x) {
-                    const vec3 origin = kVoxelEntityCubeOrigin + vec3(x, y, z);
-                    const auto entity = createCornerVoxel(origin, kVoxelEntityCubeColor);
-                    if (z == 0)
-                        cubeTargets.emplace_back(origin + vec3(0.0f, 0.0f, -0.5f), entity);
-                }
-            }
-        }
-        const auto twin = IREntity::createEntity(
-            C_LocalTransform{kVoxelEntityCubeOrigin + kVoxelEntityCubeTwinOffset},
-            C_VoxelSetNew{ivec3(kVoxelEntityCubeSize), kVoxelEntityCubeColor, EntityAnchor::CORNER}
-        );
-        for (int y = 0; y < kVoxelEntityCubeSize; ++y) {
-            for (int x = 0; x < kVoxelEntityCubeSize; ++x) {
-                cubeTargets.emplace_back(
-                    kVoxelEntityCubeOrigin + kVoxelEntityCubeTwinOffset + vec3(x, y, -0.5f),
-                    twin
-                );
-            }
-        }
-    } else {
-        if (g_state.rotationPickMode_ == RotationPickMode::TIE) {
-            for (int group = 0; group < 4; ++group) {
-                const float yaw =
-                    IRMath::radians(static_cast<float>(kRotationPickDegrees[group * 2]));
-                const auto cardinal =
-                    IRMath::rasterYawCardinalIndex(IRPrefab::Camera::computeYawSplit(yaw).first);
-                const ivec3 offset = IRMath::rotateCardinalZInvI(ivec3(-1), cardinal);
-                IR_ASSERT(
-                    IRMath::pos3DtoPos2DIso(IRMath::rotateCardinalZ(offset, cardinal)) == ivec2(0),
-                    "tie fixture nearer voxel must share the farther voxel's cardinal store cell"
-                );
-                g_state.rotationPick_.tiePositions_[group] = kHoverParityVoxelWorld + vec3(offset);
-            }
-            g_state.rotationPick_.nearer_ =
-                createCornerVoxel(g_state.rotationPick_.tiePositions_[0], kHoverParityColor);
-        }
-        g_state.rotationPick_.entity_ =
-            createCornerVoxel(kHoverParityVoxelWorld, kHoverParityColor);
-        if (g_state.rotationPickMode_ == RotationPickMode::TIE) {
-            const auto other = createCornerVoxel(kHoverParityVoxelWorld, kHoverParityColor);
-            if (IREntity::getComponent<C_VoxelSetNew>(other).voxelStartIdx_ <
-                IREntity::getComponent<C_VoxelSetNew>(g_state.rotationPick_.entity_)
-                    .voxelStartIdx_) {
-                g_state.rotationPick_.entity_ = other;
-            }
-            // A later private-pool upload must not replace main-pool overflow owners.
-            auto privateCanvas = IRPrefab::EntityCanvas::createWithVoxelPool(
-                "rotationPickPrivate",
-                ivec2(16),
-                ivec3(4),
-                true
-            );
-            privateCanvas.visible_ = false;
-            IREntity::createEntity(
-                privateCanvas,
-                C_VoxelSetNew{
-                    ivec3(4),
-                    kHoverParityColor,
-                    EntityAnchor::CORNER,
-                    privateCanvas.canvasEntity_
-                }
-            );
-        }
-    }
-    g_state.rotationPick_.assertion_[0] =
-        IRPrefab::GuiTest::hoveredEntityId(g_state.rotationPick_.entity_, "rotation_pick_owner", 3);
-    IRPrefab::Camera::setYaw(0.0f);
-}
-
-void buildRotationPickSamples() {
-    const auto &cubeTargets = g_state.rotationPick_.cubeTargets_;
-    if (g_state.rotationPickMode_ == RotationPickMode::TIE ||
-        g_state.rotationPickMode_ == RotationPickMode::CUBE) {
-        for (int group = 0; group < 4; ++group) {
-            const int degrees = kRotationPickDegrees[group * 2];
-            IRPrefab::Camera::setYaw(IRMath::radians(static_cast<float>(degrees)));
-            if (g_state.rotationPickMode_ == RotationPickMode::CUBE) {
-                for (const auto &[world, entity] : cubeTargets) {
-                    g_state.rotationPick_.samples_.push_back(
-                        {degrees, rotationPickScreenPixel(world), entity, group}
-                    );
-                }
-                continue;
-            }
-            ivec2 low(1000000), high(-1000000);
-            for (int corner = 0; corner < 8; ++corner) {
-                const auto pixel = rotationPickScreenPixel(
-                    kHoverParityVoxelWorld +
-                    vec3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1) - vec3(0.5f)
-                );
-                low = IRMath::min(low, pixel);
-                high = IRMath::max(high, pixel);
-            }
-            for (int y = low.y; y <= high.y; ++y) {
-                for (int x = low.x; x <= high.x; ++x) {
-                    g_state.rotationPick_.samples_.push_back(
-                        {degrees, ivec2(x, y), g_state.rotationPick_.entity_, group}
-                    );
-                }
-            }
-        }
-    }
-    IRPrefab::Camera::setYaw(0.0f);
-}
-
-// ---------------------------------------------------------------------------
-// Late camera write recovery (--late-camera-write-test)
-// ---------------------------------------------------------------------------
-// The ordering contract puts every camera write ahead of
-// VOXEL_TO_TRIXEL_STAGE_1. This fixture breaks it on purpose: a system spliced
-// ahead of TRIXEL_TO_FRAMEBUFFER moves the yaw on scheduled frames, and a probe
-// after the composite checks the overflow rejection's recovery every frame. A
-// frame that rejected is drawn at the placement its faces were tested at, the
-// next kRejectionStandDownFrames frames keep the full lane, a write inside that
-// window refills it, and a write after it expires latches again. Images are
-// not graded.
-void writeLateCamera() {
-    using namespace LateCameraWrite;
-    LateCameraWriteState &s = g_state.lateCameraWrite_;
-    ++s.frame_;
-    const int offset = s.frame_ - kFirstWriteFrame;
-    s.wroteThisFrame_ =
-        std::find(kWriteOffsets.begin(), kWriteOffsets.end(), offset) != kWriteOffsets.end();
-    if (s.wroteThisFrame_) {
-        ++s.writes_;
-        IRPrefab::Camera::setYaw(kBaseYaw + kYawStep * static_cast<float>(s.writes_));
-    }
-}
-
-void probeLateCamera() {
-    using namespace LateCameraWrite;
-    LateCameraWriteState &s = g_state.lateCameraWrite_;
-    if (s.frame_ < kCheckFromFrame) {
-        return;
-    }
-    auto perAxis = IREntity::getComponentOptional<IRComponents::C_PerAxisTrixelCanvases>(
-        IRRender::getCanvas("main")
-    );
-    if (!perAxis.has_value() || !(*perAxis.value()).isAllocated()) {
-        IR_LOG_ERROR("LateCameraWrite frame {}: the per-axis set is not live", s.frame_);
-        ++s.failures_;
-        IRWindow::closeWindow();
-        return;
-    }
-    const IRComponents::C_PerAxisTrixelCanvases &axes = *perAxis.value();
-    // Stage 1 either rejected or spent one stand-down frame; the composite
-    // then refilled the window if this frame's pose was written after stage 1.
-    const bool expectTested = s.expectedStandDown_ == 0;
-    if (!expectTested) {
-        --s.expectedStandDown_;
-    }
-    if (s.wroteThisFrame_) {
-        s.expectedStandDown_ = kStandDown;
-        if (!expectTested) {
-            s.refilled_ = true;
-        } else if (s.writes_ == 1) {
-            s.latched_ = true;
-        } else {
-            s.relatched_ = true;
-        }
-    }
-    const bool ok = axes.scatterPlacementTested_ == expectTested &&
-                    axes.rejectionStandDownFrames_ == s.expectedStandDown_;
-    IR_LOG_INFO(
-        "LateCameraWrite frame {}: write={} drawnAtTestedPlacement={} standDown={} "
-        "(expected {} / {}) {}",
-        s.frame_,
-        s.wroteThisFrame_,
-        axes.scatterPlacementTested_,
-        axes.rejectionStandDownFrames_,
-        expectTested,
-        s.expectedStandDown_,
-        ok ? "ok" : "MISMATCH"
-    );
-    if (!ok) {
-        ++s.failures_;
-    }
-    if (s.frame_ >= kLastFrame) {
-        IR_LOG_INFO(
-            "LateCameraWrite: failures={} latched={} refilled={} relatched={} writes={}",
-            s.failures_,
-            s.latched_,
-            s.refilled_,
-            s.relatched_,
-            s.writes_
-        );
-        IRWindow::closeWindow();
-    }
-}
-
-bool lateCameraWritePassed() {
-    const LateCameraWriteState &s = g_state.lateCameraWrite_;
-    return s.failures_ == 0 && s.latched_ && s.refilled_ && s.relatched_ &&
-           s.frame_ >= LateCameraWrite::kLastFrame;
-}
-
-// The GUI-test cyclers spliced ahead of TRIXEL_TO_FRAMEBUFFER write each shot's
-// pose between VOXEL_TO_TRIXEL_STAGE_1 and the composite, outside the camera
-// ordering contract, so those modes keep the full overflow lane for the whole
-// run. The voxel system must exist already: the setter changes nothing before.
-void keepFullOverflowLaneForGuiCycler() {
-    [[maybe_unused]] const bool applied =
-        IRPrefab::PerAxisCanvas::setOverflowRejectionEnabled(false);
-    IR_ASSERT(applied, "VOXEL_TO_TRIXEL_STAGE_1 must be created before the GUI-test opt-out");
-}
-
-void onRotationPickGuiFrame(int index, bool capture) {
-    IRInput::injectMouseMove(rotationPickScreenPixel(kRotationPickAim));
-    IRPrefab::GuiTest::onFrame(
-        g_state.rotationPick_.latch_,
-        index,
-        capture,
-        g_state.rotationPick_.shots_[index].render_.label_,
-        g_state.rotationPick_.assertion_,
-        1
-    );
-}
-
-void tickRotationPickSweep() {
-    if (g_state.rotationPick_.frame_ < 0) {
-        IRPrefab::Camera::setYaw(0.0f);
-        IRInput::injectMouseMove(rotationPickScreenPixel(kRotationPickAim));
-        ++g_state.rotationPick_.frame_;
-        return;
-    }
-    if (g_state.rotationPick_.frame_ == 0 && g_state.rotationPick_.samples_.empty())
-        buildRotationPickSamples();
-    const bool sweep = g_state.rotationPickMode_ == RotationPickMode::SWEEP;
-    const bool tie = g_state.rotationPickMode_ == RotationPickMode::TIE;
-    const int count = sweep ? 360 : static_cast<int>(g_state.rotationPick_.samples_.size());
-    if (g_state.rotationPick_.samplePending_) {
-        // One read serves both the completion test and the grade: each read
-        // drains the readback ring, so a second read may see a newer record.
-        const IRRender::MouseTrixelPick pick = IRRender::getMouseTrixelPick();
-        const bool completed = pick.frameId_ >= g_state.rotationPick_.sampleFrameId_;
-        // The pose is held while waiting: every frame from the sample's own
-        // frame on renders it, so any record at or after that frame grades it.
-        if (!completed && g_state.rotationPick_.sampleWait_ < kRotationPickWaitBudget) {
-            ++g_state.rotationPick_.sampleWait_;
-            return;
-        }
-        g_state.rotationPick_.samplePending_ = false;
-        g_state.rotationPick_.maxWait_ =
-            IRMath::max(g_state.rotationPick_.maxWait_, g_state.rotationPick_.sampleWait_);
-        g_state.rotationPick_.totalWait_ += g_state.rotationPick_.sampleWait_;
-        g_state.rotationPick_.sampleWait_ = 0;
-        const int previous = g_state.rotationPick_.frame_ - 1;
-        const auto actual = pick.entity_;
-        const auto expected = sweep ? g_state.rotationPick_.entity_
-                                    : g_state.rotationPick_.samples_[previous].expected_;
-        const bool graded = completed && !pick.stale_;
-        bool hit = graded && actual == expected;
-        if (tie && graded) {
-            const int group = g_state.rotationPick_.samples_[previous].group_;
-            if (actual == g_state.rotationPick_.nearer_)
-                ++g_state.rotationPick_.nearerHits_[group];
-            if (actual == g_state.rotationPick_.entity_)
-                ++g_state.rotationPick_.fartherHits_[group];
-            if (actual == IREntity::kNullEntity)
-                ++g_state.rotationPick_.backgroundHits_[group];
-            hit = actual == IREntity::kNullEntity || actual == g_state.rotationPick_.nearer_ || hit;
-        }
-        if (!completed)
-            ++g_state.rotationPick_.timeouts_;
-        if (hit) {
-            ++g_state.rotationPick_.hits_;
-        } else {
-            if (g_state.rotationPick_.misses_ < 12) {
-                if (!completed) {
-                    IR_LOG_ERROR(
-                        "ROTATION-PICK timeout sample={} expected={} sample_frame={} "
-                        "newest_frame={}",
-                        previous,
-                        expected,
-                        g_state.rotationPick_.sampleFrameId_,
-                        pick.frameId_
-                    );
-                } else if (pick.stale_) {
-                    IR_LOG_ERROR(
-                        "ROTATION-PICK stale sample={} expected={} actual={} frame={}",
-                        previous,
-                        expected,
-                        actual,
-                        pick.frameId_
-                    );
-                } else {
-                    IR_LOG_ERROR(
-                        "ROTATION-PICK miss sample={} expected={} actual={}",
-                        previous,
-                        expected,
-                        actual
-                    );
-                }
-            }
-            ++g_state.rotationPick_.misses_;
-        }
-    }
-    if (g_state.rotationPick_.frame_ == count) {
-        g_state.rotationPickPassed_ = g_state.rotationPick_.hits_ == count;
-        if (tie) {
-            for (int group = 0; group < 4; ++group) {
-                IR_LOG_INFO(
-                    "ROTATION-PICK tie yaw={} nearer={} farther={} background={}",
-                    kRotationPickDegrees[group * 2],
-                    g_state.rotationPick_.nearerHits_[group],
-                    g_state.rotationPick_.fartherHits_[group],
-                    g_state.rotationPick_.backgroundHits_[group]
-                );
-                g_state.rotationPickPassed_ = g_state.rotationPickPassed_ &&
-                                              g_state.rotationPick_.nearerHits_[group] > 0 &&
-                                              g_state.rotationPick_.fartherHits_[group] > 0;
-            }
-        }
-        IR_LOG_INFO(
-            "ROTATION-PICK waits max={} total={} timeouts={}",
-            g_state.rotationPick_.maxWait_,
-            g_state.rotationPick_.totalWait_,
-            g_state.rotationPick_.timeouts_
-        );
-        IR_LOG_INFO(
-            "ROTATION-PICK {} frames={} hits={} misses={} result={}",
-            sweep ? "sweep"
-            : tie ? "tie"
-                  : "cube",
-            count,
-            g_state.rotationPick_.hits_,
-            g_state.rotationPick_.misses_,
-            g_state.rotationPickPassed_ ? "PASS" : "FAIL"
-        );
-        IRWindow::closeWindow();
-        return;
-    }
-    const int index = IRMath::max(g_state.rotationPick_.frame_, 0);
-    const int degree = sweep ? index : g_state.rotationPick_.samples_[index].yawDegrees_;
-    const float yaw = IRMath::radians(static_cast<float>(degree));
-    IRPrefab::Camera::setYaw(yaw);
-    if (tie) {
-        const int group = g_state.rotationPick_.samples_[index].group_;
-        const vec3 position = g_state.rotationPick_.tiePositions_[group];
-        if (g_state.rotationPick_.tieGroup_ != group) {
-            IREntity::getComponent<C_LocalTransform>(g_state.rotationPick_.nearer_).translation_ =
-                position;
-            g_state.rotationPick_.tieGroup_ = group;
-        }
-        // UPDATE must propagate the new pose before this render can grade a sample.
-        if (IREntity::getComponent<C_WorldTransform>(g_state.rotationPick_.nearer_).translation_ !=
-            position)
-            return;
-    }
-    IRInput::injectMouseMove(
-        sweep ? rotationPickScreenPixel(kRotationPickAim)
-              : g_state.rotationPick_.samples_[index].cursor_
-    );
-    // Samples advance per render, independently of the fixed INPUT cadence.
-    IRInput::getInputManager().tick();
-    IRInput::getInputManager().advanceInputState(IRTime::Events::RENDER);
-    g_state.rotationPick_.sampleFrameId_ = IRRender::device()->presentingFrameId();
-    g_state.rotationPick_.samplePending_ = true;
-    ++g_state.rotationPick_.frame_;
-}
 
 // The pivot trio runs panned off-origin at a non-cardinal yaw: ORIGIN and
 // CAMERA_CENTER only differ once the camera is away from the world origin AND
@@ -3599,14 +2500,14 @@ void initCullEvictScene() {
 }
 
 void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
-    onHoverParityAssertFrame(shotIndex);
-    onPresentedPickAssertFrame(shotIndex);
-    onDragPanAssertFrame(shotIndex, kHelpDragPanShotIndex);
+    onHoverParityAssertFrame(g_state, shotIndex);
+    onPresentedPickAssertFrame(g_state, shotIndex);
+    onDragPanAssertFrame(g_state, shotIndex, kHelpDragPanShotIndex);
     const bool nativeShot = shotIndex >= kNativeWidgetFirstShotIndex &&
                             shotIndex < kNativeWidgetFirstShotIndex + kNativeWidgetShotCount;
     const bool nativeOverlayShot =
         shotIndex >= kHelpOpenShotIndex && shotIndex <= kPerfHudClosedShotIndex;
-    setNativeWidgetFixtureActive(nativeShot);
+    setNativeWidgetFixtureActive(g_state, nativeShot);
     if (nativeOverlayShot) {
         auto &theme = IRPrefab::Widget::defaultTheme();
         theme.font_ = IRPrefab::Text::builtinFont();
@@ -3626,13 +2527,13 @@ void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
             g_state.nativeWidgets_.hiddenLabel_,
             shotIndex != kNativeHiddenShotIndex
         );
-        aimNativeWidgetFixture();
+        aimNativeWidgetFixture(g_state);
     }
     // Every live frame from the first menu shot on: the panel centers itself and
     // a dropdown's item strip exists only while expanded, so the targets have to
     // be resolved continuously rather than once at first open.
     if (shotIndex >= kMenuOpenShotIndex) {
-        fillClickTargets();
+        fillClickTargets(g_state);
     }
     const ShotAssertions &shot = kShotAssertions[shotIndex];
     g_state.screenProbe_.wanted_ = shot.readsScreen_;
@@ -3658,8 +2559,8 @@ void onHelpOverlayAssertFrame(int shotIndex, bool isCaptureFrame) {
 }
 
 void onContinuousZoomGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
-    onHoverParityAssertFrame(shotIndex);
-    onDragPanAssertFrame(shotIndex, kContinuousDragPanShotIndex);
+    onHoverParityAssertFrame(g_state, shotIndex);
+    onDragPanAssertFrame(g_state, shotIndex, kContinuousDragPanShotIndex);
     if (shotIndex == kContinuousOffCentreShotIndex) {
         // Re-aimed every live frame through the picking chain's own inverse:
         // the cursor lands on the voxel only if that inverse and the composite
@@ -4371,12 +3272,9 @@ void initSystems() {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::PROPAGATE_CANVAS_ROTATION>());
     }
     if (g_state.scene_ == Scene::GUI_TEST) {
-        updatePipeline.push_front(
-            IRSystem::createFrameSystem(
-                "PresentedPickDestroyFixture",
-                &destroyPresentedPickFixtureOnUpdate
-            )
-        );
+        updatePipeline.push_front(IRSystem::createFrameSystem("PresentedPickDestroyFixture", [] {
+            destroyPresentedPickFixtureOnUpdate(g_state);
+        }));
     }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
     // Settings menu rides the INPUT pipeline: polling the widgets in INPUT
@@ -4634,9 +3532,9 @@ void initSystems() {
         g_state.rotationPickMode_ == RotationPickMode::TIE ||
         g_state.rotationPickMode_ == RotationPickMode::CUBE) {
         IRInput::beginSyntheticInput();
-        renderPipeline.push_front(
-            IRSystem::createFrameSystem("RotationPickSweep", &tickRotationPickSweep)
-        );
+        renderPipeline.push_front(IRSystem::createFrameSystem("RotationPickSweep", [] {
+            tickRotationPickSweep(g_state);
+        }));
     }
     if (g_state.rotationPickMode_ == RotationPickMode::GUI) {
         constexpr const char *labels[] = {
@@ -4664,7 +3562,9 @@ void initSystems() {
         cfg.settleFrames_ = 5;
         cfg.shots_ = g_state.rotationPick_.shots_.data();
         cfg.numShots_ = static_cast<int>(g_state.rotationPick_.shots_.size());
-        cfg.onAssertFrame_ = &onRotationPickGuiFrame;
+        cfg.onAssertFrame_ = [](int index, bool capture) {
+            onRotationPickGuiFrame(g_state, index, capture);
+        };
         cfg.capturePoseWriteFrame_ = g_state.capturePoseWriteFrame_;
         IRSystem::insertBefore(
             renderPipeline,
@@ -4740,12 +3640,12 @@ void initSystems() {
         IRSystem::insertBefore(
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createFrameSystem("LateCameraWrite", &writeLateCamera)
+            IRSystem::createFrameSystem("LateCameraWrite", [] { writeLateCamera(g_state); })
         );
         IRSystem::insertAfter(
             renderPipeline,
             IRSystem::TRIXEL_TO_FRAMEBUFFER,
-            IRSystem::createFrameSystem("LateCameraWriteProbe", &probeLateCamera)
+            IRSystem::createFrameSystem("LateCameraWriteProbe", [] { probeLateCamera(g_state); })
         );
     }
 
@@ -5866,7 +4766,7 @@ void initGatherFilterFixture() {
 void initEntities() {
     switch (g_state.scene_) {
     case Scene::ROTATION_PICK:
-        initRotationPickFixture();
+        initRotationPickFixture(g_state);
         return;
     case Scene::SDF_VOXEL:
         g_state.sdfVoxelMemory_ = IRShapeDebug::SdfVoxelScene::initialize(
@@ -6326,10 +5226,10 @@ void initEntities() {
     IREntity::setComponent(floorEntity, C_LightBlocker{false, false, 0.0f});
 
     if (g_state.scene_ == Scene::GUI_TEST || g_state.scene_ == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
-        initHoverParityFixture();
+        initHoverParityFixture(g_state);
     }
     if (g_state.scene_ == Scene::GUI_TEST) {
-        initNativeWidgetFixture();
+        initNativeWidgetFixture(g_state);
     }
     if (g_state.scene_ == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
         initContinuousZoomGuiFixture();
