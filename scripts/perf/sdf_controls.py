@@ -7,6 +7,7 @@ import statistics
 from pathlib import Path
 
 from profile_matrix import run_rounds, summarize, verify_artifacts, write_cases
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 
 GPU_SUMMARY_NOTE = (
     "GPU stage rows are sampled timeline intervals, not additive exclusive costs. "
@@ -156,6 +157,7 @@ def runner_options(release: bool, allow_unsupported_gpu_frame: bool = False) -> 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--frames", type=int, default=300)
     parser.add_argument("--zoom", type=int, choices=(1, 2, 4, 8, 16), default=4)
@@ -195,7 +197,10 @@ def main() -> int:
         summarize_memory(output, selected)
 
     run_rounds(output, selected, common, args.rounds, after_round,
-               runner_options=runner_options(args.release, args.allow_unsupported_gpu_frame))
+               runner_options=(
+                   *runner_options(args.release, args.allow_unsupported_gpu_frame),
+                   *quiet_guard_options(args.quiet_guard),
+               ))
     return 0
 
 

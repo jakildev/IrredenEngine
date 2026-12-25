@@ -42,6 +42,30 @@ class IrredenBundleAssetsTest(unittest.TestCase):
             self.assertTrue((staged_shaders / "live.metal").is_file())
             self.assertFalse(stale_shader.exists())
 
+    def test_creation_manifest_is_staged_beside_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            fixture = Path(temporary_directory)
+            (fixture / "engine" / "render" / "src" / "shaders").mkdir(parents=True)
+            (fixture / "engine" / "render" / "data").mkdir(parents=True)
+            (fixture / "engine" / "data").mkdir(parents=True)
+            (fixture / "probe.c").write_text("int main(void) { return 0; }\n")
+            manifest = '{"version":1,"name":"Probe","targets":[]}\n'
+            (fixture / "creation.json").write_text(manifest)
+            (fixture / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(irreden_bundle_assets_probe C)\n"
+                "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY \"${CMAKE_BINARY_DIR}/bin\")\n"
+                f"include(\"{IR_FUNCTIONS.as_posix()}\")\n"
+                "add_executable(asset_probe probe.c)\n"
+                "irreden_bundle_assets(asset_probe)\n"
+            )
+
+            build = fixture / "build"
+            self.run_cmake("-S", str(fixture), "-B", str(build))
+            self.run_cmake("--build", str(build), "--target", "asset_probeAssets")
+
+            self.assertEqual((build / "bin" / "creation.json").read_text(), manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

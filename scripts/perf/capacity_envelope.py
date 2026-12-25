@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from compare_perf_runs import parse_report
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import frame_measurement_failure
 
 SPEC_PATH = Path(__file__).with_name("capacity_envelope.json")
@@ -117,7 +118,9 @@ def verify_resolution_configs(root: Path, spec: dict) -> dict[str, str]:
     return fingerprints
 
 
-def suite_command(root: Path, output: Path, suite: dict, spec: dict) -> list[str]:
+def suite_command(
+    root: Path, output: Path, suite: dict, spec: dict, quiet_guard: bool = False
+) -> list[str]:
     command = [sys.executable, str(root / "scripts/perf" / suite["driver"])]
     command.extend(suite["argv"])
     if suite["driver"] == "million_controls.py":
@@ -129,6 +132,7 @@ def suite_command(root: Path, output: Path, suite: dict, spec: dict) -> list[str
     else:
         command.extend(["--rounds", str(spec["rounds"]), "--frames", str(spec["frames"])])
     command.extend(["--output", str(output / suite["id"])])
+    command.extend(quiet_guard_options(quiet_guard))
     if "demo_argv" in suite:
         command.extend([
             "--", *suite["demo_argv"], "--auto-profile", "--profile-frames", str(spec["frames"]),
@@ -198,6 +202,7 @@ def verify_output(output: Path, spec: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--platform", required=True, help="platform result id, e.g. macos-metal")
     parser.add_argument("--backend", required=True)
     parser.add_argument("--hardware", required=True)
@@ -210,7 +215,9 @@ def main() -> int:
     root = Path(__file__).resolve().parents[2]
     output = args.output.resolve()
     resolution_configs = verify_resolution_configs(root, spec)
-    commands = [suite_command(root, output, suite, spec) for suite in spec["suites"]]
+    commands = [
+        suite_command(root, output, suite, spec, args.quiet_guard) for suite in spec["suites"]
+    ]
     if args.dry_run:
         print(json.dumps(commands, indent=2))
         return 0

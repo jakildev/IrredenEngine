@@ -1,7 +1,7 @@
 """One IRCanvasStress shadowbox,floor capture: cap.py <out-dir> <yaw> <fog> <surface> [extra args...]."""
 from pathlib import Path
 import hashlib, json, os, subprocess, sys
-root = Path('/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-1')
+root = Path('<worktree>')
 sys.path.insert(0, str(root / 'scripts'))
 from verify_common import collect_full_frames, platform_launch_argv, run_result
 folder = Path(sys.argv[1]).resolve(); folder.mkdir(parents=True, exist_ok=True)

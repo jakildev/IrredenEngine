@@ -10,7 +10,7 @@ sys.path.insert(0, str(TESTS_DIR.parents[1]))
 
 import macos_dock_smoke as smoke  # noqa: E402
 
-EXECUTABLE = "/Users/fleet/IrredenEngine/build/creations/demos/shape_debug/IRShapeDebug"
+EXECUTABLE = "/Users/<account>/IrredenEngine/build/creations/demos/shape_debug/IRShapeDebug"
 
 
 CLEAN_RUN = (
@@ -84,7 +84,7 @@ class Grade(unittest.TestCase):
 class LaunchLine(unittest.TestCase):
     def test_path_comes_from_the_launch_line(self):
         output = (
-            "ir-run: running debug tree /Users/fleet/IrredenEngine/build\n"
+            "ir-run: running debug tree /Users/<account>/IrredenEngine/build\n"
             f"ir-run: {EXECUTABLE} --window-mode hidden --exit-after-frames 200 (timeout: 120s)\n"
         )
         self.assertEqual(smoke.launched_executable(output, "IRShapeDebug"), EXECUTABLE)

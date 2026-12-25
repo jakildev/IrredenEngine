@@ -1,5 +1,5 @@
 {
-  "capture": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/docs/pr-screenshots/codex/sun-geometry-capture/lower/index.csv.gz",
+  "capture": "<worktree>/docs/pr-screenshots/codex/sun-geometry-capture/lower/index.csv.gz",
   "capture_sha256": "79f70394e60738d13d60722aabf748ebd8fcd79e44d9d5d8d72dc756b0c35795",
   "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "cases": {
@@ -1255,7 +1255,7 @@
   "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)\nTarget: arm64-apple-darwin25.5.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
   "command": [
     "scripts/perf/sun_hierarchy_probe.py",
-    "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/codex-shadow-render/docs/pr-screenshots/codex/sun-geometry-capture/lower/index.csv.gz",
+    "<worktree>/docs/pr-screenshots/codex/sun-geometry-capture/lower/index.csv.gz",
     "--output",
     "/tmp/sun-hierarchy-publish/lower"
   ],

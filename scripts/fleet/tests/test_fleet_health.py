@@ -29,6 +29,12 @@ fleet_health = importlib.util.module_from_spec(spec)
 fleet_health.__file__ = str(SUBJECT)
 exec(compile(SUBJECT.read_text(), str(SUBJECT), "exec"), fleet_health.__dict__)  # noqa: S102
 fleet_github = fleet_health.fleet_github
+sys.path.insert(0, str(SUBJECT.parent))
+try:
+    from fleet_perf_capture import write_capture_status  # noqa: E402
+except ImportError:
+    def write_capture_status(state_dir, value):
+        (state_dir / "perf-capture-status.json").write_text(json.dumps(value))
 
 
 def _line(ts, source, msg):
@@ -244,6 +250,55 @@ class Env(unittest.TestCase):
 
         self.assertTrue(report["public_text_terms"]["configured"])
         self.assertEqual(report["public_text_terms"]["path"], str(override))
+
+    def test_performance_capture_status_renders_and_warns_for_a_whole_window(self):
+        status = {
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 2,
+            "oldest_label_at": "2026-09-09T03:00:00Z",
+            "reason": "live-dispatches",
+            "reason_value": "3",
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 1,
+        }
+        write_capture_status(self.root / "state", status)
+        rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        capture = report["perf_capture"]
+        self.assertEqual(rc, 1)
+        self.assertEqual(capture["waiting_count"], 2)
+        self.assertEqual(capture["oldest_wait"], "3h")
+        self.assertEqual(capture["age"], "60m")
+        self.assertEqual(capture["last_idle"], "2026-09-09T04:00:00Z")
+        text = fleet_health.render_text(report)
+        self.assertIn("capture     owed=2 oldest=3h", text)
+        self.assertIn("reason=live-dispatches reason-value=3", text)
+        self.assertTrue(any("waited through a whole window" in item
+                            for item in report["warnings"]))
+
+        status["whole_window_count"] = 0
+        write_capture_status(self.root / "state", status)
+        _rc, later = self.run_report_at("2026-09-09T07:00:00Z")
+        self.assertEqual(later["perf_capture"]["oldest_wait"], "4h")
+        self.assertEqual(later["perf_capture"]["age"], "2h")
+        self.assertFalse(any("performance capture lane" in item
+                             for item in later["warnings"]))
+
+    def test_performance_capture_zero_status_clears_warning(self):
+        status_path = self.root / "state" / "perf-capture-status.json"
+        status_path.write_text(json.dumps({
+            "written_at": "2026-09-09T05:00:00Z",
+            "waiting_count": 0,
+            "oldest_label_at": None,
+            "reason": None,
+            "reason_value": None,
+            "last_idle_at": "2026-09-09T04:00:00Z",
+            "whole_window_count": 0,
+        }))
+        _rc, report = self.run_report_at("2026-09-09T06:00:00Z")
+        self.assertEqual(report["perf_capture"]["oldest_wait"], "none")
+        self.assertIn("reason=none reason-value=none", fleet_health.render_text(report))
+        self.assertFalse(any("performance capture lane" in item
+                             for item in report["warnings"]))
 
 
 class Dispatches(Env):
@@ -772,7 +827,7 @@ class DaemonsAndWindow(Env):
         m = fleet_health.is_scout_daemon_argv
         for argv in (
             r"C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout",
-            "/usr/bin/python3 /home/x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /home/<account>/scripts/fleet/fleet-state-scout",
             "python3 fleet-state-scout",
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"

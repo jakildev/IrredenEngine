@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
 
 from compare_perf_runs import parse_report  # noqa: E402
+from quiet_guard import add_quiet_guard_argument, quiet_guard_options  # noqa: E402
 from repeat_profile import t_one_sided_95  # noqa: E402
 
 STAGES = ("computeVoxelAoPerAxis", "lightingOverflow")
@@ -53,7 +54,7 @@ def sample(report_path: Path) -> dict[str, float]:
     return values
 
 
-def profile(tree: Path, output: Path, frames: int, timeout: int):
+def profile(tree: Path, output: Path, frames: int, timeout: int, quiet_guard: bool = False):
     command = [
         sys.executable,
         "scripts/perf/repeat_profile.py",
@@ -67,6 +68,7 @@ def profile(tree: Path, output: Path, frames: int, timeout: int):
         "1",
         "--timeout",
         str(timeout),
+        *quiet_guard_options(quiet_guard),
         "--",
         "--config-preset",
         "configs/perf/million.lua",
@@ -109,6 +111,7 @@ def paired(base: list[float], head: list[float]) -> dict[str, float | int | list
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
+    add_quiet_guard_argument(parser)
     parser.add_argument("--parent-build", required=True, type=Path)
     parser.add_argument("--head-build", required=True, type=Path)
     parser.add_argument("--parent-commit", required=True)
@@ -145,7 +148,7 @@ def main() -> int:
                 command = manifest["command"]
             else:
                 values, manifest, command = profile(
-                    trees[side], run_output, args.frames, args.timeout
+                    trees[side], run_output, args.frames, args.timeout, args.quiet_guard
                 )
             samples[side].append(values)
             identities[side].add(
