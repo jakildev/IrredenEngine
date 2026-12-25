@@ -3,7 +3,8 @@
 
 // Rebuilds the camera-anchored 3D light-occlusion bitfield and uploads
 // it to the SSBO at `kBufferIndex_LightOcclusionGrid` for the
-// light-volume propagation compute shader (`COMPUTE_LIGHT_VOLUME`).
+// light-volume propagation (`COMPUTE_LIGHT_VOLUME`) and voxel AO
+// (`COMPUTE_VOXEL_AO`) compute shaders.
 //
 // Must run at the **start of RENDER**, before `VOXEL_TO_TRIXEL_STAGE_1`,
 // so light-volume propagation sees the current frame's voxel state.
@@ -14,8 +15,8 @@
 // (consumed only by `c_propagate_light_volume`). The blocker bitfield
 // rasterizes SDFs of `C_ShapeDescriptor + C_LightBlocker(blocksLOS_=true)`
 // entities so they occlude point/spot light propagation, restoring the
-// SDF line-of-sight blocking. AO does not read either
-// bitfield because it uses screen-space neighbour sampling.
+// SDF line-of-sight blocking. AO reads only the voxel bitfield; the
+// light-blocker bitfield remains exclusive to light propagation.
 //
 // The system selects the main rendering canvas via
 // `<C_VoxelPool, C_TrixelCanvasRenderBehavior>` and the
@@ -33,6 +34,7 @@
 
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/components/component_canvas_camera.hpp>
+#include <irreden/render/components/component_detached_canvas.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
 #include <irreden/render/camera.hpp>
@@ -59,8 +61,8 @@ constexpr int kMaxLightOcclusionGridSideVoxels = 256;
 
 /// SSBO layout: a 16-byte header carrying the camera-
 /// anchored `worldOriginVoxel` followed by two parallel bitfields — the
-/// voxel-existence grid (consumed by `c_propagate_light_volume`)
-/// followed by the light-blocker grid (also consumed only by
+/// voxel-existence grid (consumed by `c_propagate_light_volume` and
+/// `c_compute_voxel_ao`) followed by the light-blocker grid (consumed only by
 /// `c_propagate_light_volume`, populated from `C_ShapeDescriptor +
 /// C_LightBlocker` entities). Both bitfields share the same camera-
 /// anchored layout so a single world→local index translation works for
@@ -375,7 +377,15 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
         auto &phaseTiming = IRRender::buildLightOcclusionGridTiming();
         const detail::LightOcclusionDomain domain =
             detail::lightOcclusionDomain(canvasEntity, origin_);
-        if (!domain.populated_) {
+        detail::LightOcclusionDomain requiredDomain = domain;
+        if (IRRender::getAOEnabled()) {
+            detail::includeOcclusionWindow(
+                requiredDomain,
+                origin_,
+                kMaxLightOcclusionGridSideVoxels / 2
+            );
+        }
+        if (!requiredDomain.populated_) {
             phaseTiming.recordChunks(0, static_cast<std::uint32_t>(pool.getChunkCount()));
             return;
         }
@@ -392,7 +402,7 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
                 IRRender::isSpatialViewEnabled() || IRPrefab::Camera::getYawSplit().second != 0.0f;
             chunkResult = detail::populateLightOcclusionGrid(
                 pool,
-                domain,
+                requiredDomain,
                 origin_,
                 detail::kLightOcclusionWorldBoundsRefreshBudget,
                 refreshAllWorldBounds,
@@ -479,13 +489,13 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
             kBufferIndex_LightOcclusionGrid
         );
 
-        // A canvas with its own camera holds a private model-space pool, never
-        // world occluders.
+        // Camera-owned and detached canvases hold private model-space pools,
+        // never world occluders.
         SystemId systemId = registerSystem<
             BUILD_LIGHT_OCCLUSION_GRID,
             C_VoxelPool,
             C_TrixelCanvasRenderBehavior,
-            Exclude<C_CanvasCamera>>("BuildLightOcclusionGrid");
+            Exclude<C_CanvasCamera, C_DetachedCanvas>>("BuildLightOcclusionGrid");
         auto *p = getSystemParams<System<BUILD_LIGHT_OCCLUSION_GRID>>(systemId);
         p->ssbo_ = IRRender::getNamedResource<Buffer>("LightOcclusionGridBuffer");
         p->voxelBitfield_.assign(kLightOcclusionBitfieldUintCount, 0u);

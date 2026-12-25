@@ -436,6 +436,9 @@ kernel void IR_STAGE2_KERNEL_NAME(
 
     if (frameData.isDetachedCanvas <= 0.5 && frameData.residualYaw == 0.0) {
         packedEntityId = encodeEntityIdCardinalVoxel(packedEntityId);
+        if (isIntegerLatticeVoxelPosition(voxelPosition.xyz)) {
+            packedEntityId = encodeEntityIdCardinalVoxelLattice(packedEntityId);
+        }
     }
 
     // Depth-only shadow-feeder path — mirror of c_voxel_to_trixel_stage_2_body.glsl.
