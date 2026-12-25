@@ -282,6 +282,29 @@ class _CollectHarness(unittest.TestCase):
             return collect_state()
 
 
+class TestPlannableSinceCarry(_CollectHarness):
+    """A fresh needs_plan fetch takes each issue's wait stamp from the last
+    snapshot; a failed one keeps the snapshot's records, stamps included."""
+
+    STAMP = "2026-09-16T09:00:00Z"
+
+    def _rows(self, fetched):
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = self._prev_state(tmp, needs_plan=[
+                dict(_SAMPLE_ISSUE, blocked=False, plannable_since=self.STAMP)])
+            state = self._collect(prev, logs=[], fetch_needs_plan=fetched)
+        return {row["number"]: row.get("plannable_since")
+                for row in state["repos"]["engine"]["needs_plan"]}
+
+    def test_fresh_fetch_carries_the_stamp_by_issue_number(self):
+        self.assertEqual(self._rows([dict(_SAMPLE_ISSUE, body=""),
+                                     dict(_SAMPLE_ISSUE, number=9, body="")]),
+                         {8: self.STAMP, 9: None})
+
+    def test_failed_fetch_keeps_the_stamp(self):
+        self.assertEqual(self._rows(None), {8: self.STAMP})
+
+
 class TestTransientEmptyHold(_CollectHarness):
     """A `200 []` over a populated slice is held for one tick.
 

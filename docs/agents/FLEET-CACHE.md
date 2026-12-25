@@ -48,7 +48,7 @@ condition holds; check it after adding a field.
 
 Under `repos.<engine|game>`, every section `emit_state` writes, with its
 field set and cap. Re-check this table against the size alert whenever a
-section grows a field — that is the omission this table exists to close.
+section grows a field — that is the omission this table exists to close. A `needs_plan` record also carries `plannable_since`, the `generated_at` of the tick that first saw it with no open predecessor and no human-gate label; it is absent while the record has either.
 
 | Section | Fields | Cap |
 |---|---|---|
