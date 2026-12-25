@@ -49,7 +49,9 @@ class World {
     World(
         const char *configFileName,
         const char *configPresetFile = "",
-        const WorldConfigOverrides &overrides = {}
+        const WorldConfigOverrides &overrides = {},
+        const std::filesystem::path &creationManifestPath = {},
+        std::string_view executableStem = {}
     );
     virtual ~World();
     int gameLoop(std::uint32_t exitAfterRenderFrames = 0);

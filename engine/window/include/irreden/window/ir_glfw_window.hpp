@@ -145,6 +145,9 @@ class IRGLFWWindow {
     /// the new size on return. A raw `glfwSetWindowSize` on @ref getRawWindow
     /// does not resize an OFFSCREEN surface.
     void setWindowSize(ivec2 sizePoints);
+    /// Changes the native title in presented modes. OFFSCREEN has no presented
+    /// OS surface, so the call is intentionally inert there.
+    void setWindowTitle(std::string_view title);
     /// Cursor position in window points: GLFW's live sample, except in
     /// OFFSCREEN, which reports @ref kOffscreenCursorPoints without reading
     /// the host cursor (see @ref cursorPositionForMode).

@@ -6,6 +6,7 @@ whole reconcile pass. These call `decide` and `post_evidence` with in-memory
 readers, so a full combination table costs no subprocess.
 """
 
+import base64
 import json
 import sys
 import unittest
@@ -20,6 +21,7 @@ from fleet_gate_reader import SUITES_ANNOTATION_TITLE, GateReader, Unreadable  #
 
 H1 = "1" * 40
 H2 = "2" * 40
+BASE = "b" * 40
 OWNER = "jakildev"
 T_ENTRY = "2026-11-10T07:00:00Z"
 T_LABELED = "2026-11-10T07:00:01Z"
@@ -68,15 +70,34 @@ BY_NAME = {"Engine Tests": "engine-tests.yml", "Fleet Tests": "fleet-tests.yml"}
 ALERTS = {"engine-tests.yml": 900, "fleet-tests.yml": 901}
 
 
-def reading(shared=(), head_only=(), master_red=True):
-    return {"master_red": master_red, "shared": list(shared), "head_only": list(head_only)}
+def reading(shared=(), head_only=(), master_red=True, base=BASE, master_run=9001):
+    return {"master_red": master_red, "shared": list(shared), "head_only": list(head_only),
+            "base": base, "master_run": master_run}
 
 
 INHERITED = reading(["test_a.sh@1"])
 
 
-def ledger_entry(author, head=H1, route="author"):
-    evidence = {"route": route, "head": head, "prior": None, "runs": [BUILD_RUN]}
+def ledger_entry(author, head=H1, route="author", compared=True):
+    evidence = {"route": route, "head": head, "prior": None, "runs": [BUILD_RUN],
+                "comparisons": ({"701": {"base": BASE, "master_run": 9001}}
+                                if compared else {})}
+    body = subject.evidence_body(evidence)
+    if not compared:
+        marker = json.loads(subject._ROUTE_RE.match(body).group(1))
+        marker.pop("comparisons", None)
+        body = subject._ROUTE_RE.sub(
+            "<!-- fleet-checks-red %s -->" % json.dumps(marker, sort_keys=True), body
+        )
+    return {"created_at": T_ENTRY, "body": body, **author}
+
+
+def empty_comparison_entry(author, head=H1):
+    evidence = {
+        "route": "author", "head": head, "prior": None,
+        "runs": [["baseline-edits", "https://x.invalid/baseline"]],
+        "comparisons": {},
+    }
     return {"created_at": T_ENTRY, "body": subject.evidence_body(evidence), **author}
 
 
@@ -92,7 +113,7 @@ def unread():
 
 
 def decide(labels, rollup=None, head=H1, base="master", mergeable="MERGEABLE", comments=unread,
-           events=unread, inherited=False, readings=None, never_started=False):
+           events=unread, inherited=False, readings=None, never_started=False, gates=None):
     """`decide` for a head the scout's cache and the live read agree on. Under
     `inherited`, Engine Tests and Fleet Tests have a master-CI alert, and unless
     `readings` says otherwise run 701 fails only a suite master fails too."""
@@ -107,7 +128,9 @@ def decide(labels, rollup=None, head=H1, base="master", mergeable="MERGEABLE", c
         record, live,
         events if callable(events) else lambda: events,
         comments if callable(comments) else lambda: comments,
-        lambda own: ("route", "", [[name, url] for name, _workflow, _at, url in own]),
+        gates or (lambda own: ("route", "", [
+            [name, url] for name, _workflow, _at, url in own
+        ])),
         set(ALERTS) if inherited else set(), BY_NAME, ALERTS if inherited else {})
     return op, why, evidence
 
@@ -133,8 +156,23 @@ class Provenance(unittest.TestCase):
                                              comments=[ledger_entry(author)])
                     self.assertEqual((op, evidence["route"]), ("route", route))
 
+    def test_a_legacy_entry_does_not_send_a_later_head_to_a_human(self):
+        op, _, evidence = decide(
+            [subject.APPROVED], head=H2, events=SENT_BACK,
+            comments=[ledger_entry(FLEET_AUTHORS["the owner"], compared=False)],
+        )
+        self.assertEqual((op, evidence["route"]), ("route", "author"))
+
+    def test_a_new_entry_without_suite_comparisons_still_counts(self):
+        entry = empty_comparison_entry(FLEET_AUTHORS["the owner"])
+        op, _, evidence = decide(
+            [subject.APPROVED], head=H2, events=SENT_BACK, comments=[entry]
+        )
+        self.assertEqual((op, evidence["route"]), ("route", "human"))
+
     def test_a_copied_evidence_comment_does_not_replace_the_fleets(self):
-        evidence = {"route": "author", "head": H1, "prior": None, "runs": [BUILD_RUN]}
+        evidence = {"route": "author", "head": H1, "prior": None, "runs": [BUILD_RUN],
+                    "comparisons": {"701": {"base": BASE, "master_run": 9001}}}
         for authors, posts in ((FLEET_AUTHORS, 0), (OTHER_AUTHORS, 1)):
             for name, author in authors.items():
                 copy = ledger_entry(author)
@@ -300,19 +338,97 @@ class SuiteComparison(unittest.TestCase):
         self.assertIn("never started", why)
 
 
+class IncidentReplays(unittest.TestCase):
+    def test_0728_prior_route_with_no_base_reading_writes_nothing(self):
+        actual = read(FakeGitHub(
+            "test_a.sh@1 test_b.sh@1", "test_a.sh@1 test_b.sh@1",
+            base_conclusion="cancelled", after=[("in_progress", None)],
+            parent_conclusion="success",
+        ))
+        self.assertIsNone(actual)
+        op, _, _ = decide(
+            [subject.APPROVED], readings={"701": actual}, events=SENT_BACK,
+            comments=[ledger_entry(FLEET_AUTHORS["the owner"])],
+        )
+        self.assertIsNone(op)
+
+    def test_0657_first_red_head_with_no_base_reading_writes_nothing(self):
+        actual = read(FakeGitHub(
+            "test_a.sh@1 test_b.sh@1", "test_a.sh@1 test_b.sh@1",
+            base_conclusion="cancelled", after=[("in_progress", None)],
+            parent_conclusion="success",
+        ))
+        self.assertIsNone(actual)
+        op, _, _ = decide(
+            [subject.APPROVED], readings={"701": actual}, events=SENT_BACK, comments=[]
+        )
+        self.assertIsNone(op)
+
+    def test_1053_inherited_base_reading_does_not_depend_on_open_children(self):
+        actual = read(FakeGitHub(
+            "test_a.sh@head test_b.sh@head",
+            "test_a.sh@master test_b.sh@master",
+            after=["success"],
+        ))
+        self.assertEqual(actual["master_red"], True)
+        self.assertEqual(actual["head_only"], [])
+        marker = subject.inherited_marker({
+            "head": H1,
+            "inherited": [["linux-build", "engine-tests.yml", 900, T_FAIL, "701"]],
+            "suites": {"701": {"shared": actual["shared"], "head_only": []}},
+        })
+        comments = [{"body": marker, **FLEET_AUTHORS["the owner"]}]
+        for child_count in (0, 7):
+            open_prs = [
+                {"number": number + 2, "headRefName": f"child-{number}",
+                 "baseRefName": "feature"}
+                for number in range(child_count)
+            ]
+
+            def gates(_own):
+                return subject.gate_reading(
+                    GateReader(subject.ENGINE_SLUG), live_pr(), open_prs, _own
+                )
+
+            with self.subTest(child_count=child_count):
+                op, _, _ = decide(
+                    [subject.APPROVED], inherited=True, readings={"701": actual},
+                    comments=comments, gates=gates
+                )
+                self.assertIsNone(op)
+
+
 PATH = ".github/workflows/engine-tests.yml"
 
 
 class FakeGitHub:
-    """`gh api` for one failed head run (701) and master's newest run (9001) of
-    the same workflow. A run's suites are its annotation's message, None for no
-    annotation, or an exception its annotation read raises. `master_runs` is
-    master's conclusions, newest first; every non-cancelled one is run 9001."""
+    """REST fixture for a failed head run and the master base it tested."""
 
-    def __init__(self, head, master, master_runs=("failure",), newer_head_run=False):
-        self.suites = {701: head, 9001: master}
-        self.master_runs = master_runs
+    def __init__(self, head, master, base_conclusion="failure", after=(),
+                 newer_head_run=False, checkout=True, parent_conclusion=None):
+        self.suites = {701: head, 9001: master, 9002: master}
+        self.suites.update({9002 + index: master for index, _ in enumerate(after)})
+        if parent_conclusion is not None:
+            self.suites[8999] = master
+        self.base_conclusion = base_conclusion
+        self.after = after
         self.newer_head_run = newer_head_run
+        self.checkout = checkout
+        self.parent_conclusion = parent_conclusion
+
+    def after_run(self, index):
+        item = self.after[index]
+        status, conclusion = item if isinstance(item, tuple) else ("completed", item)
+        return {
+            "id": 9002 + index, "head_sha": str(index + 1) * 40,
+            "status": status, "conclusion": conclusion,
+            "created_at": f"2026-11-10T10:0{index + 1}:00Z",
+        }
+
+    def text(self, path):
+        if path.endswith("/actions/jobs/701/logs"):
+            return f"Merge {'a' * 40} into {BASE}\n" if self.checkout else "checkout\n"
+        raise AssertionError(f"unmodelled text read: {path}")
 
     def __call__(self, path):
         runs = [{"id": 701, "path": PATH, "status": "completed", "conclusion": "failure",
@@ -321,13 +437,54 @@ class FakeGitHub:
             runs.append({**runs[0], "id": 790, "conclusion": "success",
                          "created_at": "2026-11-10T11:45:00Z"})
         if "head_sha=" in path:
+            if "branch=master" in path:
+                sha = path.split("head_sha=")[1].split("&", 1)[0]
+                for run in [self.after_run(index) for index in range(len(self.after))]:
+                    if run["head_sha"] == sha:
+                        return {"workflow_runs": [run]}
+                if sha == "p" * 40 and self.parent_conclusion is not None:
+                    return {"workflow_runs": [{
+                        "id": 8999, "head_sha": sha, "status": "completed",
+                        "conclusion": self.parent_conclusion,
+                        "created_at": "2026-11-10T08:00:00Z",
+                    }]}
+                if self.base_conclusion is None:
+                    return {"workflow_runs": []}
+                return {"workflow_runs": [{
+                    "id": 9001, "head_sha": BASE, "status": "completed",
+                    "conclusion": self.base_conclusion,
+                    "created_at": "2026-11-10T09:00:00Z",
+                }]}
             return {"workflow_runs": runs}
         if "/actions/workflows/engine-tests.yml/runs" in path:
-            return {"workflow_runs": [{"id": 9002 if name == "cancelled" else 9001,
-                                       "conclusion": name} for name in self.master_runs]}
+            listing = [
+                self.after_run(index) for index in range(len(self.after))
+                if self.after_run(index)["status"] == "completed"
+            ]
+            if self.base_conclusion is not None:
+                listing.append({
+                    "id": 9001, "head_sha": BASE, "status": "completed",
+                    "conclusion": self.base_conclusion,
+                    "created_at": "2026-11-10T09:00:00Z",
+                })
+            if self.parent_conclusion is not None:
+                listing.append({
+                    "id": 8999, "head_sha": "p" * 40, "status": "completed",
+                    "conclusion": self.parent_conclusion,
+                    "created_at": "2026-11-10T08:00:00Z",
+                })
+            return {"workflow_runs": listing}
         if "/jobs" in path:
-            return {"jobs": [{"id": int(path.split("/runs/")[1].split("/")[0]),
-                              "conclusion": "failure", "steps": [{"number": 1}]}]}
+            run_id = int(path.split("/runs/")[1].split("/")[0])
+            conclusion = "failure" if run_id == 701 else (
+                self.base_conclusion
+                if run_id == 9001
+                else self.parent_conclusion
+                if run_id == 8999
+                else self.after_run(run_id - 9002)["conclusion"]
+            )
+            return {"jobs": [{"id": run_id, "conclusion": conclusion,
+                              "steps": [{"number": 1}]}]}
         if "/annotations" in path:
             message = self.suites[int(path.split("/check-runs/")[1].split("/")[0])]
             if isinstance(message, Exception):
@@ -336,6 +493,15 @@ class FakeGitHub:
                                                 "message": message}]
         if path == "repos/" + subject.ENGINE_SLUG:
             return {"default_branch": "master"}
+        if "/contents/" + PATH in path:
+            workflow = "on:\n  push:\n  pull_request:\n"
+            return {"content": base64.b64encode(workflow.encode()).decode()}
+        if path.startswith(f"repos/{subject.ENGINE_SLUG}/commits/{BASE}?"):
+            return {"parents": [{"sha": "p" * 40}], "files": [{"filename": "scripts/x.py"}]}
+        if "/compare/" in path:
+            commits = [{"sha": self.after_run(index)["head_sha"]}
+                       for index in range(len(self.after))]
+            return {"status": "ahead", "total_commits": len(commits), "commits": commits}
         raise AssertionError(f"unmodelled read: {path}")
 
 
@@ -346,7 +512,8 @@ def live_pr(labels=()):
 
 
 def read(github):
-    with mock.patch("fleet_gate_reader.gh_api", github):
+    with mock.patch("fleet_gate_reader.gh_api", github), \
+            mock.patch("fleet_gate_reader.gh_api_text", github.text, create=True):
         live = subject.attach_suite_readings(GateReader(subject.ENGINE_SLUG), live_pr())
     return live["suiteReadings"]["701"]
 
@@ -375,20 +542,41 @@ class SuiteReadings(unittest.TestCase):
 
     def test_a_compile_job_is_unread_only_while_master_is_red(self):
         self.assertIsNone(read(FakeGitHub(None, None)))
-        self.assertEqual(read(FakeGitHub(None, None, master_runs=["success"])),
+        self.assertEqual(read(FakeGitHub(None, None, base_conclusion="success")),
                          reading(master_red=False))
 
-    def test_a_cancelled_master_run_is_stepped_over(self):
-        for runs, expected in ((["cancelled", "failure"], reading(["A@1"])),
-                               (["cancelled", "success", "failure"], reading(master_red=False)),
-                               (["cancelled"], reading(master_red=None)),
-                               ([], reading(master_red=None))):
-            with self.subTest(runs=runs):
-                self.assertEqual(read(FakeGitHub("A@1", "A@1", master_runs=runs)), expected)
+    def test_a_cancelled_base_uses_only_the_first_graded_run_after_it_when_red(self):
+        self.assertEqual(
+            read(FakeGitHub("A@1", "A@1", base_conclusion="cancelled", after=["failure"])),
+            reading(["A@1"], master_run=9002),
+        )
+        self.assertEqual(
+            read(FakeGitHub("A@1", "A@1", base_conclusion="cancelled",
+                            after=["cancelled", "failure"])),
+            reading(["A@1"], master_run=9003),
+        )
+        self.assertIsNone(
+            read(FakeGitHub("A@1", "A@1", base_conclusion="cancelled", after=["success"]))
+        )
+
+    def test_a_red_base_is_inherited_even_when_a_newer_master_run_is_green(self):
+        self.assertEqual(
+            read(FakeGitHub("A@head", "A@master", after=["success"])),
+            reading(["A@head"]),
+        )
+
+    def test_a_green_base_is_own_even_when_a_newer_master_run_is_red(self):
+        self.assertEqual(
+            read(FakeGitHub(None, None, base_conclusion="success", after=["failure"])),
+            reading(master_red=False),
+        )
+
+    def test_an_unreadable_checkout_line_is_unread(self):
+        self.assertIsNone(read(FakeGitHub("A@1", "A@1", checkout=False)))
 
     def test_a_replaced_run_is_not_compared(self):
         self.assertEqual(read(FakeGitHub("A@1", "A@1", newer_head_run=True)),
-                         reading(master_red=False))
+                         {"master_red": False, "shared": [], "head_only": []})
 
 
 class Confirmation(unittest.TestCase):
@@ -401,10 +589,12 @@ class Confirmation(unittest.TestCase):
                 mock.patch.object(subject, "live_read",
                                   side_effect=lambda *_: live_pr(labels)), \
                 mock.patch.object(subject.fleet_master_ci, "post_public_comment") as post:
-            with mock.patch("fleet_gate_reader.gh_api", read_for_sig):
+            with mock.patch("fleet_gate_reader.gh_api", read_for_sig), \
+                    mock.patch("fleet_gate_reader.gh_api_text", read_for_sig.text, create=True):
                 sig = subject.signature(subject.attach_suite_readings(
                     GateReader(subject.ENGINE_SLUG), live_pr(labels)), *context)
-            with mock.patch("fleet_gate_reader.gh_api", read_at_write):
+            with mock.patch("fleet_gate_reader.gh_api", read_at_write), \
+                    mock.patch("fleet_gate_reader.gh_api_text", read_at_write.text, create=True):
                 code = verb(subject.ENGINE_SLUG, 5101, json.dumps(sig))
         return code, [call.args[1] for call in post.call_args_list]
 
@@ -437,7 +627,8 @@ class Confirmation(unittest.TestCase):
 
     def test_a_retry_with_another_split_posts_new_evidence(self):
         evidence = {"route": "author", "head": H1, "prior": None, "runs": [BUILD_RUN],
-                    "suites": {"701": {"shared": ["A@1"], "head_only": ["B@1"]}}}
+                    "suites": {"701": {"shared": ["A@1"], "head_only": ["B@1"]}},
+                    "comparisons": {"701": {"base": BASE, "master_run": 9001}}}
         other = {**evidence, "suites": {"701": {"shared": [], "head_only": ["B@1"]}}}
         for name, previous, posts in (("same", evidence, 0), ("other", other, 1)):
             row = {"created_at": T_ENTRY, "body": subject.evidence_body(previous),

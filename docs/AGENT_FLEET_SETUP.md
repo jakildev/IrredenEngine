@@ -47,7 +47,7 @@ Why tmux-on-unix either way:
   skill at `.claude/skills/backend-parity/SKILL.md`.
 
 The existing Windows-native clone at
-`C:/Users/evinj/VSCODE_PROJECTS/repos/IrredenEngine` stays — you'll
+`C:/Users/<account>/VSCODE_PROJECTS/repos/IrredenEngine` stays — you'll
 keep using it for VSCode-native work, validating Windows builds, and
 anything that needs the MSYS2 mingw64 toolchain directly. The WSL
 clone and the macOS clone are **separate** checkouts with **separate**
@@ -167,7 +167,7 @@ cd IrredenEngine
 rest of this document. If you pick a different path, substitute it
 everywhere below.
 
-**Do not** clone into `/mnt/c/Users/evinj/...`. The `/mnt/c` reflector
+**Do not** clone into `/mnt/c/Users/<account>/...`. The `/mnt/c` reflector
 is slow enough for CMake configure + git status that the fleet will be
 bottlenecked on filesystem I/O. Keep fleet state on the WSL-native
 ext4 volume.

@@ -8,7 +8,13 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 import fleet_github
 import fleet_public_text
@@ -20,13 +26,84 @@ ALERT_PREFIX = "scout-master-ci-"
 RUN_MARKER_RE = re.compile(
     r"<!-- fleet-master-ci run=(\d+) conclusion=(red|green) -->"
 )
+HOST_MARKER_RE = re.compile(
+    r"<!-- fleet-master-ci host=([0-9a-fA-F]{7,64}) conclusion=(red|green) -->"
+)
 WORKFLOW_MARKER_RE = re.compile(r"<!-- fleet-master-ci workflow=([^ ]+) -->")
+COMMIT_RE = re.compile(r"commit `([0-9a-fA-F]{7,64})`")
+FAILED_SUITES_RE = re.compile(r"^Failed suites: (.+)$", re.MULTILINE)
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 GH_TIMEOUT = 30
+LOCK_WAIT_SECONDS = 10
 
 
 class MasterCiError(RuntimeError):
     """A read or write miss that must leave the master-CI lane due."""
+
+
+class TrackerUpdate:
+    __slots__ = ("issue", "applied", "stale")
+
+    def __init__(self, issue: int | None, applied: bool, stale: bool = False):
+        self.issue = issue
+        self.applied = applied
+        self.stale = stale
+
+
+def _state_dir() -> Path:
+    home = Path(os.environ.get("HOME") or Path.home())
+    return Path(os.environ.get("FLEET_STATE_DIR") or home / ".fleet" / "state")
+
+
+def _try_advisory_lock(handle) -> bool:
+    try:
+        if os.name == "nt":
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock_advisory(handle) -> None:
+    if os.name == "nt":
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+class _TrackerLock:
+    def __init__(self, workflow: str, state_dir: Path, wait_seconds: float):
+        key = re.sub(r"[^A-Za-z0-9_.-]", "_", workflow)
+        self.path = Path(state_dir) / "master-ci-locks" / f"{key}.lock"
+        self.wait_seconds = wait_seconds
+        self.handle = None
+
+    def __enter__(self):
+        deadline = time.monotonic() + self.wait_seconds
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = self.path.open("a+b", buffering=0)
+        if self.path.stat().st_size == 0:
+            self.handle.write(b"\0")
+        while True:
+            if _try_advisory_lock(self.handle):
+                return self
+            if time.monotonic() >= deadline:
+                self.handle.close()
+                self.handle = None
+                raise MasterCiError(
+                    f"master-ci tracker lock for {self.path.stem} is held"
+                )
+            time.sleep(0.05)
+
+    def __exit__(self, *_args):
+        if self.handle is not None:
+            _unlock_advisory(self.handle)
+            self.handle.close()
+            self.handle = None
 
 
 def alert_path(alerts_dir: Path, workflow: str) -> Path:
@@ -69,6 +146,22 @@ def parse_alert(text: str) -> dict:
     else:
         fields["issue"] = None
     return fields
+
+
+def _write_alert(path: Path, payload: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    )
+    try:
+        with handle:
+            handle.write(payload)
+        os.replace(handle.name, path)
+    finally:
+        try:
+            os.unlink(handle.name)
+        except OSError:
+            pass
 
 
 def read_alerts(alerts_dir: Path) -> dict[str, dict]:
@@ -177,6 +270,10 @@ def _run_marker(run: dict, conclusion: str) -> str:
     return f"<!-- fleet-master-ci run={int(run['databaseId'])} conclusion={conclusion} -->"
 
 
+def _host_marker(commit: str, conclusion: str) -> str:
+    return f"<!-- fleet-master-ci host={commit} conclusion={conclusion} -->"
+
+
 def _evidence(workflow: str, run: dict, details: dict, conclusion: str) -> str:
     sha = str(run.get("headSha") or "unknown")
     url = str(run.get("url") or "unknown")
@@ -199,6 +296,24 @@ def _evidence(workflow: str, run: dict, details: dict, conclusion: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _host_evidence(workflow: str, reading: dict, conclusion: str) -> str:
+    commit = str(reading["commit"])
+    marker = _host_marker(commit, conclusion)
+    if conclusion == "green":
+        return (
+            f"{marker}\n\nMaster is green at commit `{commit}` from a fleet-host reading.\n"
+        )
+    suites = [str(name) for name in reading.get("failed_suites") or []]
+    return "\n".join(
+        [
+            marker,
+            "",
+            f"`{workflow}` is red on master at commit `{commit}` from a fleet-host reading.",
+            f"Failed suites: {', '.join(f'`{name}`' for name in suites) or '(none reported)'}",
+        ]
+    ) + "\n"
+
+
 def suite_split_lines(shared: list[str], head_only: list[str]) -> list[str]:
     """Nested list items naming a head run's failed suites by whether master
     fails them too."""
@@ -217,6 +332,23 @@ def _tracker_body(workflow: str, run: dict, details: dict) -> str:
         "",
         "Fix the named failure in a pull request carrying `Closes #<this issue>`.",
         "A later green run is evidence, not resolution; only that pull request "
+        "closes this incident.",
+        "",
+        "**Area:** master workflow " + workflow,
+        "**Model:** opus",
+        "",
+    ])
+
+
+def _host_tracker_body(workflow: str, reading: dict) -> str:
+    return "\n".join([
+        _workflow_marker(workflow),
+        _host_evidence(workflow, reading, "red").rstrip(),
+        "",
+        "## Resolution",
+        "",
+        "Fix the named failure in a pull request carrying `Closes #<this issue>`.",
+        "A later green reading is evidence, not resolution; only that pull request "
         "closes this incident.",
         "",
         "**Area:** master workflow " + workflow,
@@ -282,6 +414,40 @@ def _events(issue: dict, comments: list[dict]) -> list[tuple[int, str]]:
     return events
 
 
+def _event_rows(issue: dict, comments: list[dict]) -> list[dict]:
+    rows = []
+    texts = [str(issue.get("body") or "")]
+    texts.extend(
+        str(comment.get("body") or "")
+        for comment in comments
+        if fleet_trust.from_fleet(comment)
+    )
+    for text in texts:
+        commit_match = COMMIT_RE.search(text)
+        commit = commit_match.group(1) if commit_match else None
+        suites_match = FAILED_SUITES_RE.search(text)
+        suites = re.findall(r"`([^`]+)`", suites_match.group(1)) if suites_match else []
+        rows.extend(
+            {"source": "run", "id": int(run_id), "conclusion": conclusion,
+             "commit": commit, "failed_suites": suites}
+            for run_id, conclusion in RUN_MARKER_RE.findall(text)
+        )
+        rows.extend(
+            {"source": "host", "id": host, "conclusion": conclusion,
+             "commit": host, "failed_suites": suites}
+            for host, conclusion in HOST_MARKER_RE.findall(text)
+        )
+    return rows
+
+
+def describe_latest_event(issue: dict, comments: list[dict]) -> str:
+    rows = _event_rows(issue, comments)
+    if not rows:
+        return "unreadable: no lane event marker"
+    event = rows[-1]
+    return f"{event['conclusion']} {event['source']} {event['id']}"
+
+
 def _create_tracker(workflow: str, run: dict, details: dict, git_root: Path) -> int:
     result = _send_body([
         "issue", "create", "--repo", ENGINE_REPO,
@@ -290,6 +456,21 @@ def _create_tracker(workflow: str, run: dict, details: dict, git_root: Path) -> 
         "--label", "fleet:agent-approved",
         "--label", "fleet:no-plan",
     ], _tracker_body(workflow, run, details), git_root)
+    url = (result.stdout or "").strip().rstrip("/")
+    try:
+        return int(url.rsplit("/", 1)[1])
+    except (IndexError, ValueError) as exc:
+        raise MasterCiError(f"issue create returned no issue number: {url!r}") from exc
+
+
+def _create_host_tracker(workflow: str, reading: dict, git_root: Path) -> int:
+    result = _send_body([
+        "issue", "create", "--repo", ENGINE_REPO,
+        "--title", f"master red: {workflow}",
+        "--label", TRACKER_LABEL,
+        "--label", "fleet:agent-approved",
+        "--label", "fleet:no-plan",
+    ], _host_tracker_body(workflow, reading), git_root)
     url = (result.stdout or "").strip().rstrip("/")
     try:
         return int(url.rsplit("/", 1)[1])
@@ -308,19 +489,31 @@ def post_public_comment(number: int, body: str, git_root: Path) -> None:
     _comment(number, body, git_root)
 
 
-def upsert_tracker(
+def _compare_status(base: str, head: str) -> str:
+    payload = _json(["api", f"repos/{ENGINE_REPO}/compare/{base}...{head}"])
+    status = payload.get("status") if isinstance(payload, dict) else None
+    if status not in {"ahead", "behind", "diverged", "identical"}:
+        raise MasterCiError(f"commit comparison returned invalid status: {status!r}")
+    return status
+
+
+def _suite_name(value: str) -> str:
+    return value.rsplit("@", 1)[0]
+
+
+def _upsert_tracker_unlocked(
     workflow: str,
     run: dict,
     details: dict,
     conclusion: str,
     git_root: Path,
     logger=None,
-) -> int | None:
-    """Create or advance the workflow tracker and return its open issue number."""
+) -> TrackerUpdate:
     trackers = _trackers(workflow)
     open_trackers = [issue for issue in trackers if issue.get("state") == "open"]
     closed_trackers = [issue for issue in trackers if issue.get("state") == "closed"]
     open_events = []
+    open_rows = []
     open_tracker = open_trackers[0] if open_trackers else None
     if len(open_trackers) > 1 and logger:
         logger(
@@ -328,24 +521,180 @@ def upsert_tracker(
             f"using oldest #{open_tracker['number']}"
         )
     if open_tracker:
-        open_events = _events(open_tracker, _comments(int(open_tracker["number"])))
+        comments = _comments(int(open_tracker["number"]))
+        open_events = _events(open_tracker, comments)
+        open_rows = _event_rows(open_tracker, comments)
     closed_events = []
+    closed_rows = []
     for issue in closed_trackers:
-        closed_events.extend(_events(issue, _comments(int(issue["number"]))))
+        comments = _comments(int(issue["number"]))
+        closed_events.extend(_events(issue, comments))
+        closed_rows.extend(_event_rows(issue, comments))
 
     run_id = int(run["databaseId"])
     if run_id in {event[0] for event in closed_events}:
-        return int(open_tracker["number"]) if open_tracker else None
+        return TrackerUpdate(int(open_tracker["number"]) if open_tracker else None, False)
+    host_rows = [row for row in [*closed_rows, *open_rows] if row["source"] == "host"]
+    if host_rows:
+        newest_host = host_rows[-1]
+        host_commit = str(newest_host["commit"])
+        run_commit = str(run.get("headSha") or "")
+        status = _compare_status(host_commit, run_commit) if run_commit else None
+        if status == "behind" or (
+            status == "identical"
+            and conclusion == "green"
+            and newest_host["conclusion"] == "red"
+        ):
+            return TrackerUpdate(
+                int(open_tracker["number"]) if open_tracker else None,
+                False,
+                stale=True,
+            )
     if conclusion == "red":
         if open_tracker is None:
-            return _create_tracker(workflow, run, details, git_root)
+            return TrackerUpdate(_create_tracker(workflow, run, details, git_root), True)
         number = int(open_tracker["number"])
         if run_id not in {event[0] for event in open_events}:
             _comment(number, _evidence(workflow, run, details, "red"), git_root)
-        return number
-    if conclusion == "green" and open_tracker and open_events:
+            return TrackerUpdate(number, True)
+        return TrackerUpdate(number, False)
+    if conclusion == "green" and open_tracker and open_rows:
         number = int(open_tracker["number"])
-        if open_events[-1][1] == "red":
+        if open_rows[-1]["conclusion"] == "red":
             _comment(number, _evidence(workflow, run, details, "green"), git_root)
-        return number
-    return int(open_tracker["number"]) if open_tracker else None
+            return TrackerUpdate(number, True)
+        return TrackerUpdate(number, False)
+    return TrackerUpdate(int(open_tracker["number"]) if open_tracker else None, False)
+
+
+def upsert_tracker_result(
+    workflow: str,
+    run: dict,
+    details: dict,
+    conclusion: str,
+    git_root: Path,
+    logger=None,
+    *,
+    state_dir: Path | None = None,
+    lock_wait_seconds: float = LOCK_WAIT_SECONDS,
+) -> TrackerUpdate:
+    """Create or advance a hosted-run tracker under the shared mutation lock."""
+    with _TrackerLock(workflow, state_dir or _state_dir(), lock_wait_seconds):
+        return _upsert_tracker_unlocked(
+            workflow, run, details, conclusion, git_root, logger=logger
+        )
+
+
+def upsert_tracker(
+    workflow: str,
+    run: dict,
+    details: dict,
+    conclusion: str,
+    git_root: Path,
+    logger=None,
+    *,
+    state_dir: Path | None = None,
+    lock_wait_seconds: float = LOCK_WAIT_SECONDS,
+    return_update: bool = False,
+) -> int | None | TrackerUpdate:
+    """Create or advance the workflow tracker and return its open issue number."""
+    update = upsert_tracker_result(
+        workflow,
+        run,
+        details,
+        conclusion,
+        git_root,
+        logger,
+        state_dir=state_dir,
+        lock_wait_seconds=lock_wait_seconds,
+    )
+    return update if return_update else update.issue
+
+
+def _upsert_host_unlocked(
+    workflow: str,
+    reading: dict,
+    git_root: Path,
+    logger=None,
+) -> TrackerUpdate:
+    trackers = _trackers(workflow)
+    open_trackers = [issue for issue in trackers if issue.get("state") == "open"]
+    open_tracker = open_trackers[0] if open_trackers else None
+    if len(open_trackers) > 1 and logger:
+        logger(
+            f"master-ci: {workflow} has {len(open_trackers)} open trackers; "
+            f"using oldest #{open_tracker['number']}"
+        )
+    all_rows = []
+    open_rows = []
+    for issue in trackers:
+        comments = _comments(int(issue["number"]))
+        rows = _event_rows(issue, comments)
+        all_rows.extend(rows)
+        if issue.get("state") == "open" and open_tracker is issue:
+            open_rows = rows
+    commit = str(reading["commit"])
+    if any(row["source"] == "host" and row["id"] == commit for row in all_rows):
+        return TrackerUpdate(
+            int(open_tracker["number"]) if open_tracker else None,
+            False,
+            stale=True,
+        )
+    verdict = str(reading["verdict"])
+    if verdict == "red":
+        if open_tracker is None:
+            return TrackerUpdate(_create_host_tracker(workflow, reading, git_root), True)
+        number = int(open_tracker["number"])
+        _comment(number, _host_evidence(workflow, reading, "red"), git_root)
+        return TrackerUpdate(number, True)
+    if verdict != "green" or open_tracker is None:
+        return TrackerUpdate(int(open_tracker["number"]) if open_tracker else None, False)
+    red_rows = [row for row in open_rows if row["conclusion"] == "red"]
+    if not red_rows:
+        return TrackerUpdate(int(open_tracker["number"]), False)
+    latest_red = red_rows[-1]
+    if latest_red.get("commit"):
+        status = _compare_status(str(latest_red["commit"]), commit)
+        if status not in {"ahead", "identical"}:
+            return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
+    required = {
+        _suite_name(str(name)) for name in latest_red.get("failed_suites") or []
+    }
+    covered = {_suite_name(str(name)) for name in reading.get("suites") or []}
+    if not required or not required.issubset(covered):
+        return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
+    if open_rows and open_rows[-1]["conclusion"] == "green":
+        return TrackerUpdate(int(open_tracker["number"]), False)
+    number = int(open_tracker["number"])
+    _comment(number, _host_evidence(workflow, reading, "green"), git_root)
+    return TrackerUpdate(number, True)
+
+
+def apply_host_reading(
+    workflow: str,
+    reading: dict,
+    git_root: Path,
+    alerts_dir: Path,
+    logger=None,
+    *,
+    state_dir: Path | None = None,
+    lock_wait_seconds: float = LOCK_WAIT_SECONDS,
+) -> TrackerUpdate:
+    """Apply a host reading and keep the shared master-red alert in step."""
+    with _TrackerLock(workflow, state_dir or _state_dir(), lock_wait_seconds):
+        update = _upsert_host_unlocked(workflow, reading, git_root, logger=logger)
+        path = alert_path(alerts_dir, workflow)
+        if reading.get("verdict") == "red" and update.issue is not None:
+            run = {
+                "databaseId": f"host:{reading['commit']}",
+                "headSha": reading["commit"],
+                "createdAt": reading.get("attempted_at"),
+                "url": f"https://github.com/{ENGINE_REPO}/commit/{reading['commit']}",
+            }
+            _write_alert(path, render_alert(workflow, run, update.issue))
+        elif reading.get("verdict") == "green" and not update.stale:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        return update
