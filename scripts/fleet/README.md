@@ -127,9 +127,25 @@ fleet workflow.
   dir; old `*.prof` / `save_files/` output; and `tmp_pack_*` git garbage. A
   worktree outside the pool layout is listed as a `leak` with its size, and
   its tree is left to `fleet-worktree-sweep --prune`. `--wipe-builds` also
-  clears every idle pool's and leak's builds. Never touches a busy, dirty or
-  locked worktree, a build dir git does not ignore, or a tracked file, and
-  re-runs those checks immediately before each `--apply` deletion. It writes
+  clears every idle pool's and leak's builds. Agent scratch outside the clones
+  is covered too. Under `~/.fleet`, a build dir untouched for `--days` goes as
+  `scratch-build` when it sits in a throwaway clone that ignores it and tracks
+  nothing in it, or in a retired-worktree husk and holds a `CMakeCache.txt`
+  (the clone or husk itself stays), and a `platform-catchup/logs/<host>/` run
+  dir or loose log goes as `old-log`. `--temp-scratch <dir>` (repeatable) opts
+  a temp dir in: each top-level entry untouched for `--days` goes whole as
+  `temp-scratch`, unless it holds a registered worktree, a checkout that is
+  dirty or has a commit on no remote-tracking ref, a linked checkout or bare
+  repository, a socket or pipe, or a `locks/` dir, or is a busy pane's
+  `fleet-<pane>` scratch; an entry that stays still gives up its stale build
+  dirs. For `scratch-build` and `temp-scratch`, age is the later of
+  modification and change time, so a tree unpacked or copied with its old
+  timestamps is as old as its arrival. The temp dir is never guessed, because
+  the calling shell's `/tmp` need not be the agents' (MSYS2 and Git Bash
+  disagree on one host): name the dir the fleet's shell calls `/tmp`. Never
+  touches a busy, dirty or locked worktree, a build dir git does not ignore,
+  or a tracked file, and re-runs each item's checks immediately before its
+  `--apply` deletion. It writes
   nothing while finding items and deletes whole directories first, so it runs
   on a full disk; `fleet-clean --help` lists every rule.
 - **`fleet-edit`** — exact string replacement CLI (Python3). Takes a
