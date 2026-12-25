@@ -92,11 +92,9 @@ References:
 
 The benchmark quiet window is off by default (`[quiet] guard` in
 `engine/tools/concurrency.toml`); an unflagged `ir-acquire benchmark` raises
-none and reports `QUIET=unguarded`. Only a capture run at the owner's cue, by
-the human or the architect session running it, guards its one command with
-`ir-acquire --quiet-guard benchmark` or an `IR_QUIET_GUARD=on` prefix, never
-exported into a session; a dispatched session never turns it on by its own
-judgment. `ir-acquire --quiet-disable [reason]` is the host kill switch over
+none and reports `QUIET=unguarded`. Capture ownership and the guarded-evidence
+contract live in [`VALIDATION-PERF.md` § Timing captures](VALIDATION-PERF.md#timing-captures).
+`ir-acquire --quiet-disable [reason]` is the host kill switch over
 both. The hook below parks a session only while such a window is open.
 
 Non-interactive launches with `IR_QUIET_OWNER` set add a matcher-less

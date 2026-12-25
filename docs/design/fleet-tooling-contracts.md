@@ -486,6 +486,22 @@ not path-skipped.
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.
 
+## Timing captures are guarded and budgeted
+
+The quiet guard is opt-in because it closes one host's dispatch while a
+benchmark drains and runs. On 2026-12-18, after repeated windows closed the
+macOS host for hours, timing captures were removed from ordinary worker work.
+The owner's 2026-12-24 decision replaces that ruling on every host: a worker
+may run the capture an accepted plan names, with the guard enabled for its one
+command, and only a guarded record is evidence. The host-wide rolling budget
+bounds both one long window and a series of retries without making unguarded
+timings acceptable.
+
+The native-Windows cells of #6014 on PR #6246 were allowed once on the same
+day. Under the replacement rule they are no longer an exception: they are an
+ordinary plan-named guarded capture. The operational rule and plan fields live
+in [`VALIDATION-PERF.md` § Timing captures](../agents/VALIDATION-PERF.md#timing-captures).
+
 ## Pull requests from forks
 
 The repository is public, so anyone can open a pull request from a fork.

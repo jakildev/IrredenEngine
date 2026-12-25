@@ -260,8 +260,8 @@ never across simplify, commit, drafting, or feedback. This applies to every call
 because a second live GL context stalls shader links for minutes ([`BUILD.md`](BUILD.md) §"`ir-build` / `ir-run`").
 The `benchmark` quiet window is **off by default** (`[quiet] guard` in `engine/tools/concurrency.toml`): a benchmark
 takes its locks and reports `QUIET=unguarded`. A guarded window prevents launches and
-parks every leased dispatch until quiet (exit 0 `QUIET=guarded` = covered, 75 = undrained, 76 = contaminated; hooks:
-[`CODEX.md`](CODEX.md) §"Quiet-window hook"). Human sessions, daemons, non-fleet processes, double-forks, the
+parks every leased dispatch until quiet (exit 0 `QUIET=guarded` = covered, 75 = undrained, 76 = contaminated; capture ownership:
+[`VALIDATION-PERF.md`](VALIDATION-PERF.md#timing-captures); hooks: [`CODEX.md`](CODEX.md) §"Quiet-window hook"). Human sessions, daemons, non-fleet processes, double-forks, the
 measurement subtree and sub-sample Windows children stay outside it. The host kill switch over every guard is
 `ir-acquire --quiet-disable [reason]`; tuning: [`engine/tools/README.md`](../../engine/tools/README.md).
 

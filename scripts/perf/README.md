@@ -15,9 +15,9 @@ The benchmark quiet guard is off by default (`[quiet] guard`,
 [`engine/tools/README.md`](../../engine/tools/README.md)), so a bare
 `ir-acquire benchmark` or `ir-run --auto-profile` reports `QUIET=unguarded`.
 `capacity_envelope.py` and `repeat_profile.py`'s shape scenes accept only
-`QUIET=guarded` runs: a capture that needs them, run at the owner's cue,
-prefixes the one command with `IR_QUIET_GUARD=on`, and a hand-wrapped command
-uses `ir-acquire --quiet-guard benchmark -- …`.
+`QUIET=guarded` runs. Capture ownership and evidence rules are in
+[`VALIDATION-PERF.md` § Timing captures](../../docs/agents/VALIDATION-PERF.md#timing-captures).
+A hand-wrapped command uses `ir-acquire --quiet-guard benchmark -- …`.
 `--quiet-guard` on `repeat_profile.py`, `stage_capture.py`, `ir-perf-grid` or any
 driver here that launches `repeat_profile.py` does the same without a prefix, for
 the launches that tool makes and nothing else; a run or hold that then reads
@@ -312,8 +312,8 @@ and `profile_matrix.py` label older-format stage rows `(window)`.
 
 ## Interleaved stage capture
 
-A PR's speed reading is one capture, run by the architect session at the
-owner's cue and posted on the PR; a worker never runs it to prove a criterion.
+A PR's speed reading is one capture under the ownership and evidence contract
+in [`VALIDATION-PERF.md` § Timing captures](../../docs/agents/VALIDATION-PERF.md#timing-captures).
 A plan's speed criterion names the configurations that dispatch the changed
 code. `stage_capture.py` runs a base and a head checkout over those
 configurations, interleaved, inside one `ir-acquire benchmark` hold, and reads
