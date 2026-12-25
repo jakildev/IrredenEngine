@@ -4,9 +4,11 @@ add_executable(IRFogDemo
     main.cpp
     scenes/ceiling.cpp
     scenes/ceiling_shadow.cpp
+    scenes/edge.cpp
     scenes/explored.cpp
     scenes/occlusion.cpp
     scenes/occlusion_scene.cpp
+    scenes/probes.cpp
     scenes/scene_support.cpp
 )
 target_link_libraries(IRFogDemo PUBLIC IrredenEngine)
