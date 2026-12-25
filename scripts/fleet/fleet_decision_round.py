@@ -7,10 +7,11 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_codex_models  # noqa: E402
 import fleet_completion  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
@@ -70,7 +71,7 @@ def label_names(item):
 
 
 def item_key(item):
-    identity = item.get("number", item.get("proposal_id"))
+    identity = item.get("number", item.get("proposal_id", item.get("identity")))
     return f"{item['repo']}:{item['kind']}:{identity}"
 
 
@@ -297,6 +298,23 @@ def collect_items(listings, survey, conf, fleet_home, event_reader):
                       "title": proposal.get("proposal") or proposal.get("signature") or "",
                       "labels": ["feedback-proposal"], "waiting_since": iso_time(when),
                       "label_event_at": iso_time(when), "dependents": [], "gate_count": 0})
+    if "engine" in listings:
+        model_check = fleet_codex_models.check(fleet_home)
+        for finding in model_check["findings"]:
+            replacement = finding["best_model"] or "no listed replacement"
+            items.append({
+                "repo": "host",
+                "kind": "codex-model",
+                "identity": finding["identity"],
+                "title": (f"{finding['class']} uses {finding['model']}; "
+                          f"best listed family model is {replacement}"),
+                "labels": ["codex-model"],
+                "waiting_since": finding["first_seen"],
+                "label_event_at": finding["first_seen"],
+                "dependents": [],
+                "gate_count": 0,
+                **finding,
+            })
     unique = {}
     for item in items:
         key = item_key(item)
@@ -484,6 +502,30 @@ def record_round(args):
             "answered", "unanswered", "skipped"}:
         print("fleet-decisions: record file is missing required fields", file=sys.stderr)
         return 2
+    item = record.get("item") or {}
+    if item.get("kind") == "codex-model":
+        if not item.get("identity"):
+            print("fleet-decisions: codex-model record requires item identity", file=sys.stderr)
+            return 2
+        if record.get("outcome") == "answered":
+            has_model = isinstance(record.get("model"), str) and bool(record["model"])
+            has_keep = isinstance(record.get("keep_until"), str) and bool(record["keep_until"])
+            if has_model == has_keep:
+                print("fleet-decisions: codex-model answer requires exactly one of model "
+                      "or keep_until", file=sys.stderr)
+                return 2
+            if has_keep:
+                try:
+                    keep_until = date.fromisoformat(record["keep_until"])
+                except ValueError:
+                    print("fleet-decisions: keep_until must be an ISO date after today",
+                          file=sys.stderr)
+                    return 2
+                today = (parse_time(args.now) if args.now else datetime.now().astimezone()).date()
+                if keep_until <= today:
+                    print("fleet-decisions: keep_until must be an ISO date after today",
+                          file=sys.stderr)
+                    return 2
     ledger = home / "decisions" / "ledger.jsonl"
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8") as stream:

@@ -472,6 +472,99 @@ raise SystemExit(64)
         self.assertEqual(rounds.read_json(
             self.home / "state" / "decision-round.json", {})["carried_items"], [])
 
+    def test_codex_model_identities_do_not_merge_and_one_answer_leaves_the_other(self):
+        findings = [{
+            "class": cls, "model": f"gpt-old-{cls}", "source": "CODEX_MODELS",
+            "best_model": f"gpt-new-{cls}", "reason": "outranked",
+            "identity": f"{cls}:gpt-new-{cls}", "first_seen": "2026-12-24T10:00:00Z",
+            "host": "mac", "version": "codex-cli 1",
+        } for cls in ("opus", "sonnet")]
+        listings = {"engine": {"issues": [], "prs": []}}
+        survey = {"repos": {"engine": {"dependents": {}}}}
+        with mock.patch.object(rounds.fleet_codex_models, "check",
+                               return_value={"findings": findings, "cue": None}):
+            items, _ = rounds.collect_items(
+                listings, survey, {}, self.home, lambda _repo, _number: [])
+        self.assertEqual({rounds.item_key(item) for item in items}, {
+            "host:codex-model:opus:gpt-new-opus",
+            "host:codex-model:sonnet:gpt-new-sonnet",
+        })
+
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text(json.dumps({
+            "outcome": "answered", "model": "gpt-new-opus",
+            "item": {**items[0], "label_event_at": "2026-12-24T10:00:00Z"},
+        }) + "\n", encoding="utf-8")
+        with mock.patch.object(rounds.fleet_codex_models, "check",
+                               return_value={"findings": findings, "cue": None}):
+            remaining, _ = rounds.collect_items(
+                listings, survey, {}, self.home, lambda _repo, _number: [])
+        self.assertEqual([item["class"] for item in remaining], ["sonnet"])
+
+    def test_old_codex_model_finding_opens_a_round_by_itself(self):
+        finding = {
+            "class": "opus", "model": "gpt-old-sol", "source": "CODEX_MODELS",
+            "best_model": "gpt-new-sol", "reason": "outranked",
+            "identity": "opus:gpt-new-sol", "first_seen": "2026-12-24T10:00:00Z",
+            "host": "mac", "version": "codex-cli 1",
+        }
+        with mock.patch.object(rounds.fleet_codex_models, "check",
+                               return_value={"findings": [finding], "cue": None}):
+            status, output = self.invoke("--json")
+        self.assertEqual(status, 0, output)
+        snapshot = json.loads(output)
+        self.assertEqual((snapshot["verdict"], snapshot["count"]), ("open", 1))
+        self.assertEqual(snapshot["items"][0]["identity"], "opus:gpt-new-sol")
+
+    def test_codex_model_record_requires_identity_and_one_valid_answer_field(self):
+        base = {
+            "asked_at": "2026-12-24T20:00:00Z",
+            "item": {"repo": "host", "kind": "codex-model",
+                     "identity": "opus:gpt-new-sol"},
+            "options": ["change", "keep"], "recommendation": "change",
+            "outcome": "answered", "answer": "change", "seconds_to_answer": 5,
+            "write": "PR",
+        }
+        invalid = [
+            {**base},
+            {**base, "model": "gpt-new-sol", "keep_until": "2026-12-30"},
+            {**base, "keep_until": "2026-12-24"},
+            {**base, "item": {"repo": "host", "kind": "codex-model"},
+             "model": "gpt-new-sol"},
+        ]
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        for index, record in enumerate(invalid):
+            path = Path(self.temp.name) / f"invalid-{index}.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            args = rounds.parser().parse_args([
+                "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+                "--record-file", str(path),
+            ])
+            self.assertEqual(rounds.record_round(args), 2)
+            self.assertFalse(ledger.exists())
+
+        valid = {**base, "model": "gpt-new-sol"}
+        path = Path(self.temp.name) / "valid.json"
+        path.write_text(json.dumps(valid), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+            "--record-file", str(path),
+        ])
+        self.assertEqual(rounds.record_round(args), 0)
+        self.assertEqual(json.loads(ledger.read_text())["model"], "gpt-new-sol")
+
+        valid_keep = {**base, "keep_until": "2026-12-30"}
+        path = Path(self.temp.name) / "valid-keep.json"
+        path.write_text(json.dumps(valid_keep), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+            "--record-file", str(path),
+        ])
+        self.assertEqual(rounds.record_round(args), 0)
+        records = [json.loads(line) for line in ledger.read_text().splitlines()]
+        self.assertEqual(records[-1]["keep_until"], "2026-12-30")
+
 
 if __name__ == "__main__":
     unittest.main()
