@@ -483,8 +483,10 @@
 # FLEET_CATCHUP_ON_BOOT=0 keeps the satellite profile but leaves the batch
 # smoke cohort manual. A full-profile host can set it to 1 to arm one run at
 # boot. Live mode writes the trigger only when any mapped repo's marker is
-# absent, unreadable, or behind origin/master; dry-run and review-only never
-# arm it. The owner-installed role doc must also be present.
+# absent, unreadable, or behind origin/master, or when the marker of a repo
+# that builds on the engine records an engine commit other than the engine's
+# origin/master; dry-run and review-only never arm it. The owner-installed
+# role doc must also be present.
 #
 # The flag leaves every concurrency cap at its env/conf/default value
 # (worker=4 out of the box; the boot `config:` line shows the caps in
