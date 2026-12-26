@@ -210,6 +210,20 @@ jobs:
               raise SystemExit("GPU probe was skipped instead of executed")
           PYTEST
 
+      - name: Exercise the sun record pool on OpenGL
+        run: |
+          xvfb-run --auto-servernum build/IrredenEngineTest \
+            --gtest_filter='SunRecordPoolPublicationTest.*' \
+            --gtest_output=json:build/sun-record-pool-gpu.json
+          python3 - <<'PYTEST'
+          import json
+          with open("build/sun-record-pool-gpu.json") as report:
+              result = json.load(report)
+          cases = [case for suite in result["testsuites"] for case in suite["testsuite"]]
+          if not cases or any(case.get("result") != "COMPLETED" for case in cases):
+              raise SystemExit("Sun record pool test was skipped instead of executed")
+          PYTEST
+
       # The unit tests call the engine's own world suites through `IRPipeline`;
       # the fixture is a hosted creation with CODEGEN_SOURCES and exits non-zero
       # when one of its checks fails or never runs.

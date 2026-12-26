@@ -1,7 +1,8 @@
 // The bake system's frame opening on a headless context: a completed demand
-// sample grows the record pool, and the clear that follows addresses the grown
-// storage through the word count the same opening publishes. OpenGL only: the
-// Metal kernels read the capacity from the pool's own header word.
+// sample grows the record pool or empties it, and the clear that follows
+// addresses the new storage through the word count the same opening publishes.
+// OpenGL only: the Metal kernels read the capacity from the pool's own header
+// word.
 
 #include <gtest/gtest.h>
 
@@ -130,6 +131,66 @@ TEST_F(SunRecordPoolPublicationTest, GrowthBetweenFramesReplacesThePublishedWord
     EXPECT_EQ(rig.bake_.recordCapacityChanges_, 1u);
     EXPECT_EQ(rig.publishedWords(), grown.bufferWords());
     IRTest::expectSunPoolCleared(rig.poolWords(), grown);
+}
+
+TEST_F(SunRecordPoolPublicationTest, DemandFarPastTheCeilingEmptiesThePoolUntilItStaysLow) {
+    RecordPoolRig rig;
+    const std::uint32_t ceiling = rig.bake_.recordCapacityCeiling_;
+    rig.completeFrameRequesting(Shadow::kExactStandDownEnterCeilings * ceiling);
+
+    rig.openFrame();
+
+    constexpr Shadow::SourceFaceLayout kStoodDown{Shadow::kExactStandDownCapacity};
+    ASSERT_EQ(rig.bake_.recordLayout_.capacity_, kStoodDown.capacity_);
+    EXPECT_EQ(rig.publishedWords(), kStoodDown.bufferWords());
+    IRTest::expectSunPoolCleared(rig.poolWords(), kStoodDown);
+
+    for (std::uint32_t calm = 1; calm < Shadow::kExactStandDownCalmSamples; ++calm) {
+        rig.completeFrameRequesting(1u);
+        rig.openFrame();
+        ASSERT_EQ(rig.bake_.recordLayout_.capacity_, kStoodDown.capacity_) << calm;
+    }
+    rig.completeFrameRequesting(1u);
+    rig.openFrame();
+
+    // The entering sample asked growth for the ceiling, so leaving returns there.
+    const Shadow::SourceFaceLayout grown{ceiling};
+    ASSERT_EQ(rig.bake_.recordLayout_.capacity_, grown.capacity_);
+    EXPECT_EQ(rig.publishedWords(), grown.bufferWords());
+    IRTest::expectSunPoolCleared(rig.poolWords(), grown);
+}
+
+TEST_F(SunRecordPoolPublicationTest, StoodDownFrameSamplesDemandWithoutAHierarchyBuild) {
+    RecordPoolRig rig;
+    rig.completeFrameRequesting(
+        Shadow::kExactStandDownEnterCeilings * rig.bake_.recordCapacityCeiling_
+    );
+    rig.openFrame();
+    ASSERT_TRUE(rig.bake_.exactStandDown_.active_);
+    const std::uint64_t sampled = rig.bake_.recordDemandRing_.frames();
+
+    // The rig has no hierarchy program, so a build would dereference null.
+    ASSERT_EQ(rig.bake_.hierarchyProgram_, nullptr);
+    rig.bake_.frameUsesFiniteCoverage_ = true;
+    rig.bake_.endTick();
+
+    EXPECT_EQ(rig.bake_.recordDemandRing_.frames(), sampled + 1u);
+}
+
+TEST_F(SunRecordPoolPublicationTest, RestartingThePoolEndsAStandDown) {
+    RecordPoolRig rig;
+    const std::uint32_t ceiling = rig.bake_.recordCapacityCeiling_;
+    rig.completeFrameRequesting(Shadow::kExactStandDownEnterCeilings * ceiling);
+    rig.openFrame();
+    ASSERT_TRUE(rig.bake_.exactStandDown_.active_);
+
+    rig.bake_.restartRecordPool(RecordPoolRig::kInitial.capacity_, ceiling);
+    rig.openFrame();
+
+    EXPECT_FALSE(rig.bake_.exactStandDown_.active_);
+    ASSERT_EQ(rig.bake_.recordLayout_.capacity_, RecordPoolRig::kInitial.capacity_);
+    EXPECT_EQ(rig.publishedWords(), RecordPoolRig::kInitial.bufferWords());
+    IRTest::expectSunPoolCleared(rig.poolWords(), RecordPoolRig::kInitial);
 }
 
 } // namespace

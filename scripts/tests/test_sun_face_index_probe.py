@@ -124,6 +124,21 @@ class SourceFaceIndexProbeTest(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "tile row"):
                 self.evaluate(rows)
 
+    def test_stood_down_capture_has_a_zero_pool(self):
+        columns = "cascade,x,y,count,complete,records_lost"
+        rows = "0,0,0,0,1,0\n0,1,0,0,0,1\n0,0,1,0,0,1\n0,1,1,0,1,0\n"
+        metadata = {"face_record_capacity": "0", "exact_stand_down": "1"}
+        result = self.evaluate(rows, metadata=metadata, columns=columns)
+        self.assertTrue(result["exact_stand_down"])
+        self.assertEqual(result["face_records_requested"], 70000)
+        self.assertEqual(result["face_record_capacity"], 0)
+        self.assertEqual(result["cascades"][0]["record_lost_tiles"], 2)
+        for corrupt, message in (({"exact_stand_down": "0"}, "dimensions"),
+                                 ({"face_record_capacity": "65536"}, "dimensions"),
+                                 ({"exact_stand_down": "yes"}, "stand-down")):
+            with self.subTest(corrupt=corrupt), self.assertRaisesRegex(ValueError, message):
+                self.evaluate(rows, metadata={**metadata, **corrupt}, columns=columns)
+
     def test_missing_and_duplicate_metadata_or_columns(self):
         cases = (("# active=1\n", "missing capture metadata"),
                  ("# active=1\n# active=1\n", "duplicate capture metadata"),

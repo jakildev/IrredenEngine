@@ -15,8 +15,9 @@ namespace IRPrefab::SunShadow {
 // Diagnostic sizing of the sun face record pool, applied to the registered
 // BAKE_SUN_SHADOW_MAP system. @p capacity reallocates the pool at that size
 // now; @p ceiling bounds later frame-latent growth. A ceiling equal to the
-// capacity freezes the pool, which reproduces a fixed-capacity build. Both
-// must be powers of two in [kSourceFaceHierarchyLeafSize, lost-record bit).
+// capacity holds the pool at that size until demand stands the exact searches
+// down, whose lines scale with the ceiling; the call itself ends a stand-down.
+// Both must be powers of two in [kSourceFaceHierarchyLeafSize, lost-record bit).
 inline bool configureRecordPool(std::uint32_t capacity, std::uint32_t ceiling) {
     const auto system = IRSystem::findSystem(IRSystem::BAKE_SUN_SHADOW_MAP);
     if (system == IRSystem::kNullSystemId || !sourceFaceCapacityValid(capacity) ||
@@ -24,10 +25,7 @@ inline bool configureRecordPool(std::uint32_t capacity, std::uint32_t ceiling) {
         return false;
     }
     auto *bake = IRSystem::getSystemParams<IRSystem::System<IRSystem::BAKE_SUN_SHADOW_MAP>>(system);
-    bake->recordCapacityCeiling_ = ceiling;
-    if (capacity != bake->recordLayout_.capacity_) {
-        bake->resizeRecordPool(capacity);
-    }
+    bake->restartRecordPool(capacity, ceiling);
     return true;
 }
 

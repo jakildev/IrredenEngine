@@ -6,7 +6,9 @@ The record pool is sized by a capacity the allocator writes beside the header
 controls allocate the emulated buffer at a small pool, at one grown step above
 the default and at a pool whose hierarchy needs three cooperative passes, then
 exhaust each by one record and check the retained prefix, the lost-record bit,
-the hierarchy over the retained records and the receiver's answers. They prove
+the hierarchy over the retained records and the receiver's answers. A pool of
+zero records, which a frame that stands its exact searches down runs on, must
+still count demand and answer from the sampled layers. They prove
 the shader arithmetic for the layout; GPU resize lifetime and readback
 completion are native controls (`MetalGpuComputeDispatchTest.SunRecordDemand*`,
 `SunRecordPoolPublicationTest.*`).
@@ -82,12 +84,13 @@ struct BakeFrame {
     SunFrameBlock frameData_;
     SunFrameBuffer frameBuffer;
     SunFrameBuffer* sunShadowFrameDataBuf_=&frameBuffer;
+    bool demanded=false;
     uint demandedCapacity=0;
     // Undefined storage after a resize: every word the shaders read must come from the clear.
     void applyRecordDemand(){
-        if(demandedCapacity==0)return;
+        if(!demanded)return;
         recordLayout_.capacity_=demandedCapacity;
-        demandedCapacity=0;
+        demanded=false;
         sunDepthBuf.words.assign(recordLayout_.bufferWords(),0xdeadbeefu);
         sunDepthBuf.words[kSourceFaceCapacityOffset]=recordLayout_.capacity_;
     }
@@ -100,6 +103,7 @@ BakeFrame bakeFrame;
 // The next frame opening replaces the pool at @p capacity, as a completed
 // demand sample does.
 void demandPool(uint capacity){
+    bakeFrame.demanded=true;
     bakeFrame.demandedCapacity=capacity;
     sunDepthBuf.recordOffset=kSourceFaceRecordOffset;
     sunDepthBuf.recordEnd=sourceFaceSpillCounterIndex(capacity);
@@ -262,6 +266,62 @@ int main(){
         }
     }
     std::cout<<checks<<" grown-capacity producer/clear/build/receiver controls passed\n";
+}
+"""
+
+# A frame whose exact searches stand down opens on a pool of zero records. The
+# same faces indexed into a pool that holds them all name the overlapped tiles
+# and the exact answers the stood-down frame gives up.
+STAND_DOWN_MAIN = r"""
+int main(){
+    const Face hit{{2.8f,3,2},{.2f,0,0},{0,1,0}};
+    const Face miss{{2,3,2},{.25f,0,0},{0,1,0}};
+    const uint requests=300;
+    const uint empty=0xffffffffu;
+    for(uint receiverCase=0;receiverCase<2;++receiverCase){
+        auto indexAll=[&]{
+            for(uint i=0;i<257;++i)indexFace(receiverCase==0?hit:miss);
+            for(uint k=257;k<requests;++k)indexFace(spread(k));
+        };
+        auto answer=[&]{return sample({2.9f,3.5f},10,0,true,{0,0,1},64);};
+        demandPool(1024u);
+        openFrame(1024u);
+        indexAll();
+        buildAll(1024u);
+        std::vector<bool> overlapped(kSourceFaceTileCount);
+        uint overlappedTiles=0;
+        for(uint tile=0;tile<kSourceFaceTileCount;++tile){
+            overlapped[tile]=sunDepthBuf.words[sourceFaceTileBase(tile)]!=0;
+            overlappedTiles+=overlapped[tile];
+        }
+        require(overlappedTiles>1 && overlappedTiles<kSourceFaceTileCount,
+                "the faces overlap some tiles and leave others empty");
+        if(receiverCase==1)fallback(0,empty,depth(2));
+        require(answer()==(receiverCase==0?1.0f:0.0f),"a sufficient pool answers exactly");
+
+        demandPool(0u);
+        openFrame(0u);
+        const std::vector<uint> cleared=sunDepthBuf.words;
+        indexAll();
+        require(sunDepthBuf.words[kSourceFaceHeaderOffset]==requests,
+                "a stood-down frame still counts its demand");
+        for(uint tile=0;tile<kSourceFaceTileCount;++tile)
+            require(sunDepthBuf.words[sourceFaceTileBase(tile)]==
+                        (overlapped[tile]?kSourceFaceTileRecordLost:0u),
+                    "exactly the overlapped tiles lose their records");
+        uint changed=0;
+        for(std::size_t i=0;i<cleared.size();++i)changed+=sunDepthBuf.words[i]!=cleared[i];
+        require(changed==overlappedTiles+2u &&
+                sunDepthBuf.words[sourceFaceHierarchyNeededIndex(0u)]==1,
+                "only tile counters, the demand and the hierarchy request change");
+        require(sunDepthBuf.words[sourceFaceHierarchyReadyIndex(0u)]==0,
+                "the unbuilt hierarchy stays unready");
+        fallback(0,empty,empty);
+        require(answer()==0.0f,"no exact search finds the blocker");
+        fallback(0,empty,depth(2));
+        require(answer()==1.0f,"the sampled layer answers");
+    }
+    std::cout<<"stood-down producer/clear/receiver controls passed\n";
 }
 """
 
@@ -441,6 +501,22 @@ class SunRecordCapacityTest(unittest.TestCase):
                     suffix, directory, ("litReceivers(capacity,order)",
                                         "litReceivers(sufficient,order)"), main=PRIORITY_MAIN))
                 self.assertNotEqual(run.returncode, 0, "the witness passed without exhaustion")
+
+    def test_a_stood_down_pool_answers_from_the_sampled_layers(self):
+        harness = receiver.SourceFaceOverflowTest()
+        for suffix, directory in (("glsl", ""), ("metal", "metal/")):
+            with self.subTest(backend=suffix):
+                run = harness.compile_and_run(source(suffix, directory, main=STAND_DOWN_MAIN))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                print(f"{suffix}: {run.stdout}", end="")
+            with self.subTest(backend=suffix, mutation="zero_pool_keeps_records"):
+                run = harness.compile_and_run(source(
+                    suffix, directory, ("if (faceIndex >= capacity) {",
+                                        "if (capacity != 0u && faceIndex >= capacity) {"),
+                    main=STAND_DOWN_MAIN))
+                self.assertNotEqual(run.returncode, 0,
+                                    "a zero pool that keeps records escaped the control")
+                self.assertIn("overlapped tiles lose their records", run.stderr)
 
     def test_mutations(self):
         harness = receiver.SourceFaceOverflowTest()

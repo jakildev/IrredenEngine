@@ -40,7 +40,13 @@ def summarize(path, world_point=None):
     cascades = int(metadata["cascade_count"])
     requested = int(metadata["face_records_requested"])
     record_capacity = int(metadata["face_record_capacity"])
-    if min(capacity, dimension, cascades, record_capacity) <= 0 or requested < 0:
+    stand_down = metadata.get("exact_stand_down", "0")
+    if stand_down not in ("0", "1"):
+        raise ValueError("invalid stand-down flag")
+    # A frame that stood its exact searches down runs on a pool of zero records.
+    # Any other zero, or a stood-down frame with a pool, is a corrupt capture.
+    if (min(capacity, dimension, cascades) <= 0 or min(record_capacity, requested) < 0
+            or (record_capacity == 0) != (stand_down == "1")):
         raise ValueError("invalid index dimensions")
     spill_keys = {"spill_nodes_requested", "spill_node_capacity", "tile_inline_capacity",
                   "buffer_bytes"}
@@ -123,6 +129,7 @@ def summarize(path, world_point=None):
         raise ValueError("missing tile rows")
     summary = {"face_records_requested": requested,
                "face_record_capacity": record_capacity,
+               "exact_stand_down": stand_down == "1",
                "tile_capacity": capacity, "cascades": result}
     summary.update(spill)
     for key in ("hierarchy_needed", "hierarchy_ready_leaves"):
