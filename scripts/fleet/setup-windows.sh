@@ -12,7 +12,8 @@
 #   1. Checks prerequisites (git, tmux, jq, claude, python3, MSYS2 mingw64
 #      toolchain, and the git a Git Bash pane runs — see below). `--check`
 #      stops here, before anything is installed or written. A full run then
-#      installs the soft dependencies (ruff, clang-format) best-effort.
+#      installs the soft dependencies best-effort: ruff here, and the pinned
+#      clang-format and ruff into ~/.venvs/irreden-dev once the clone exists.
 #   2. Clones the engine to a DEDICATED fleet clone (default $HOME/src/
 #      IrredenEngine — kept separate from any interactive dev clone so fleet
 #      branch-resets / worktrees don't churn the clone you edit in), or fetches
@@ -108,20 +109,55 @@ fi
 # detected here; the install runs after every hard check passes and after the
 # `--check` exit, so neither a rejected host nor `--check` is ever mutated.
 # ruff lints the fleet Python surface (scripts/fleet/); clang-format backs
-# `fleet-build --target format-changed` (commit-and-push step 3).
+# `fleet-build --target format-changed` (commit-and-push step 3), which
+# refuses any version but the one requirements-dev.txt pins. PyPI ships that
+# one as a wheel for the python.org interpreter (`py`) and not for the MSYS2
+# one, and the MSYS2 clang-format package is whatever MSYS2 ships.
 install_ruff=0
-install_clang_format=0
+PINNED_VENV="$HOME/.venvs/irreden-dev"
+PIN_CHECKER="$FLEET_CLONE/cmake/ir_clang_format_pin.cmake"
+
+# Grades the environment's formatter the way a format run from the clone would:
+# the clone's own checker finds it, runs it, and matches its version to the
+# clone's pin. A launcher can exist and not start, so existence proves nothing.
+# Returns 0 when the checker accepts it and 1 when the checker refuses it, which
+# it says by printing the command that replaces the environment. Any other
+# outcome is no verdict: returns 2 and sets UNGRADED_WHY. Writes nothing,
+# bytecode included, because `--check` calls it.
+UNGRADED_WHY=""
+grade_pinned_formatter() {
+    local verdict
+    if [[ ! -f "$PIN_CHECKER" ]]; then
+        UNGRADED_WHY="the pin is read from the clone, which has no $PIN_CHECKER"
+        return 2
+    fi
+    if ! cmake --version >/dev/null 2>&1; then
+        UNGRADED_WHY="cmake, which runs the pin checker, does not run; install with: pacman -S mingw-w64-x86_64-cmake"
+        return 2
+    fi
+    verdict="$(CLANG_FORMAT_BIN="" PYTHONDONTWRITEBYTECODE=1 cmake -P "$PIN_CHECKER" 2>&1)" && return 0
+    [[ "$verdict" == *"py -3 -m venv --clear"* ]] && return 1
+    UNGRADED_WHY="the pin checker failed before it judged a formatter; to see why: cmake -P $PIN_CHECKER"
+    return 2
+}
+
 if command -v ruff >/dev/null 2>&1; then
     echo "  ok: ruff ($(command -v ruff))"
 else
     echo "  missing (soft): ruff — setup installs it: pacman -S mingw-w64-x86_64-ruff, else pipx" >&2
     install_ruff=1
 fi
-if command -v clang-format >/dev/null 2>&1; then
-    echo "  ok: clang-format ($(command -v clang-format))"
+pinned_grade=0
+grade_pinned_formatter || pinned_grade=$?
+if (( pinned_grade == 2 )); then
+    echo "  not checked (soft): pinned clang-format — $UNGRADED_WHY" >&2
+elif (( pinned_grade == 0 )); then
+    echo "  ok: pinned clang-format ($PINNED_VENV)"
+elif command -v py >/dev/null 2>&1; then
+    echo "  missing or unusable (soft): pinned clang-format — setup installs it into $PINNED_VENV" >&2
 else
-    echo "  missing (soft): clang-format — setup installs it: pacman -S mingw-w64-x86_64-clang-tools-extra" >&2
-    install_clang_format=1
+    echo "  missing or unusable (soft): pinned clang-format — needs the python.org interpreter (py);" >&2
+    echo "        install Python from python.org and re-run" >&2
 fi
 case "$(uname -s)" in
     MINGW*|MSYS*) : ;;
@@ -187,7 +223,7 @@ if (( CHECK_ONLY )); then
 fi
 
 # --- 1b. Soft dependencies (best-effort) -----------------------------------
-if (( install_ruff || install_clang_format )); then
+if (( install_ruff )); then
     say "Installing soft dependencies"
 fi
 if (( install_ruff )); then
@@ -200,14 +236,6 @@ if (( install_ruff )); then
         echo "        Python lint) won't run locally. Try: pacman -S mingw-w64-x86_64-ruff" >&2
     fi
 fi
-if (( install_clang_format )); then
-    if pacman -S --needed --noconfirm mingw-w64-x86_64-clang-tools-extra >/dev/null 2>&1; then
-        echo "  ok: installed clang-format via pacman (mingw-w64-x86_64-clang-tools-extra)"
-    else
-        echo "  WARN: clang-format not installed — 'fleet-build --target format-changed'" >&2
-        echo "        fails with 'clang-format not found'. Try: pacman -S mingw-w64-x86_64-clang-tools-extra" >&2
-    fi
-fi
 
 # --- 2. Dedicated fleet clone ----------------------------------------------
 say "Fleet clone at $FLEET_CLONE"
@@ -218,6 +246,32 @@ else
     echo "  cloning $REPO_URL"
     mkdir -p "$(dirname "$FLEET_CLONE")"
     git clone "$REPO_URL" "$FLEET_CLONE"
+fi
+
+# --- 2b. Pinned development tools (best-effort) -----------------------------
+# After the clone: the pin and its checker live in it. --clear replaces an
+# environment whose formatter is absent, at another version, or cannot start.
+# It empties the environment before pip runs, so one that could not be graded
+# is left alone: its tools may work, and a failed install would lose them.
+say "Pinned development tools in $PINNED_VENV"
+pinned_grade=0
+grade_pinned_formatter || pinned_grade=$?
+if (( pinned_grade == 0 )); then
+    echo "  ok: the formatter matches the clone's pin"
+elif (( pinned_grade == 2 )) && [[ -e "$PINNED_VENV" ]]; then
+    echo "  WARN: left as it is, not checked — $UNGRADED_WHY" >&2
+elif [[ ! -f "$FLEET_CLONE/requirements-dev.txt" ]]; then
+    echo "  WARN: $FLEET_CLONE/requirements-dev.txt not found — pinned tools not installed" >&2
+elif ! command -v py >/dev/null 2>&1; then
+    echo "  WARN: pinned tools not installed — they need the python.org interpreter (py);" >&2
+    echo "        install Python from python.org and re-run" >&2
+elif py -3 -m venv --clear "$PINNED_VENV" >/dev/null 2>&1 \
+        && "$PINNED_VENV/Scripts/python.exe" -m pip install --quiet \
+            -r "$FLEET_CLONE/requirements-dev.txt" >/dev/null 2>&1; then
+    echo "  ok: installed the pinned clang-format and ruff"
+else
+    echo "  WARN: pinned tools not installed — 'fleet-build --target format-changed'" >&2
+    echo "        prints the command to run by hand" >&2
 fi
 
 # --- 3. Config files --------------------------------------------------------

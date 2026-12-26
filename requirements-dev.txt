@@ -9,6 +9,17 @@
 #
 #   python3 -m venv ~/.venvs/irreden-dev
 #   ~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
+#
+# On native Windows use the python.org interpreter (`py`), not the MSYS2
+# `python3`: PyPI has no wheel of these tools for the MSYS2 one, and its
+# source build of them fails. --clear replaces an environment the MSYS2
+# interpreter made at the same path. A host without `py` installs Python from
+# python.org first, or points CLANG_FORMAT_BIN at the pinned formatter. The
+# pinned ruff is then ~/.venvs/irreden-dev/Scripts/ruff.exe; the MSYS2 ruff
+# and clang-format packages are other versions.
+#
+#   py -3 -m venv --clear ~/.venvs/irreden-dev
+#   ~/.venvs/irreden-dev/Scripts/python.exe -m pip install -r requirements-dev.txt
 clang-format==22.1.3
 ruff==0.15.20
 pillow==12.2.0

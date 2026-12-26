@@ -28,9 +28,17 @@
 #     virtual environment under $HOME, outrank the -D path in both directions;
 #     a formatter other than CI's disagrees with the gate while looking green
 #
+#   - the developer virtual environment's formatter is found under each of
+#     its three layouts on a Windows host, and only under bin/clang-format on
+#     any other; and the remedy a host prints is one it can run: a Windows
+#     environment holds clang-format.exe, under Scripts/ when the python.org
+#     interpreter made it
+#
 # The version arms drive stub binaries against a fixture-local pin, so they
-# need only CMake and Git and run on every host. The arms that check real
-# formatting skip, named, unless the selected clang-format matches the pin.
+# need only CMake and Git. CMake cannot launch a bash stub on native Windows,
+# where the remedy arm and a copy of the real formatter stand in. The arms
+# that check real formatting skip, named, unless the selected clang-format
+# matches the pin.
 #
 # Fixture-based like test_header_checks_standalone.sh, so the suite stays
 # hermetic and never formats anything in engine/.
@@ -118,12 +126,12 @@ make_stub() {
     chmod +x "$path"
 }
 
-# run_stub_shim <root> <env CLANG_FORMAT_BIN> <-DCLANG_FORMAT_BIN>. An empty
-# environment value is no override as far as the checker is concerned.
+# run_stub_shim <root> <env CLANG_FORMAT_BIN> <-DCLANG_FORMAT_BIN> [-D args...].
+# An empty environment value is no override as far as the checker is concerned.
 run_stub_shim() {
-    local root="$1" env_bin="$2" d_bin="$3"
+    local root="$1" env_bin="$2" d_bin="$3"; shift 3
     CLANG_FORMAT_BIN="$env_bin" cmake -DPROJECT_ROOT="$root" \
-          -DCLANG_FORMAT_BIN="$d_bin" \
+          -DCLANG_FORMAT_BIN="$d_bin" "$@" \
           -P "$root/cmake/run_clang_format_changed_standalone.cmake" 2>&1
 }
 
@@ -159,6 +167,25 @@ case "$(uname -s)" in
         # CMake launches the formatter through CreateProcess, which cannot run
         # an extensionless bash stub.
         echo "SKIP: T0 version arms — CMake cannot launch a bash stub on native Windows" >&2
+
+        echo " T0w: no formatter anywhere names the install a Windows host can run"
+        REPO="$TMPROOT/t0w"; mkdir -p "$REPO"
+        make_fixture "$REPO" "clang-format==$FIXTURE_PIN_VERSION"
+        edit_plain "$REPO"
+        OUT=$(run_stub_shim "$REPO" "" "clang-format-NOTFOUND")
+        assert_failed "$?" "exits non-zero"
+        assert_contains "$OUT" "clang-format not found" "says what is missing"
+        INSTALL=$(printf '%s\n' "$OUT" | grep -F -- '-m venv')
+        assert_contains "$INSTALL" \
+            'py -3 -m venv --clear "$HOME/.venvs/irreden-dev" && "$HOME/.venvs/irreden-dev/Scripts/python.exe" -m pip install -r "' \
+            "one line rebuilds the environment with the python.org interpreter and installs into it"
+        assert_contains "$INSTALL" 'requirements-dev.txt"' "from the pin file"
+        assert_absent "$OUT" "python3 -m venv" "the MSYS2 interpreter is not offered"
+        assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" \
+            "without it, install Python from python.org first" \
+            "a host with no launcher is told what to install"
+        assert_eq "$(git -C "$REPO" status --porcelain)" \
+            " M engine/include/irreden/plain.hpp" "the tree is left as it was"
         ;;
     *)
         STUBS="$TMPROOT/stubs"; mkdir -p "$STUBS"
@@ -210,10 +237,11 @@ case "$(uname -s)" in
         assert_never_ran "$WRONG_LOG" "the refused override never formats"
 
         VENV_LOG="$STUBS/venv.log"
-        # install_venv_stub <home> <version>
+        # install_venv_stub <home> <version> [<layout>]
         install_venv_stub() {
-            mkdir -p "$1/.venvs/irreden-dev/bin"
-            make_stub "$1/.venvs/irreden-dev/bin/clang-format" "$2" "$VENV_LOG"
+            local stub="$1/.venvs/irreden-dev/${3:-bin/clang-format}"
+            mkdir -p "$(dirname "$stub")"
+            make_stub "$stub" "$2" "$VENV_LOG"
         }
         GOOD_HOME="$TMPROOT/home good"
         install_venv_stub "$GOOD_HOME" "$FIXTURE_PIN_VERSION"
@@ -258,6 +286,74 @@ case "$(uname -s)" in
             "CLANG_FORMAT_BIN is set and outranks that install; unset it." \
             "the remedy says the override has to go"
         assert_never_ran "$VENV_LOG" "the virtual environment's formatter never formats"
+
+        # CMake defines this variable on a Windows host and leaves it unset
+        # elsewhere, so passing it runs the Windows arm against the stubs.
+        AS_WINDOWS=-DCMAKE_HOST_WIN32=1
+
+        echo " T0j: a Windows host finds the virtual environment's formatter under each layout"
+        for layout in bin/clang-format bin/clang-format.exe Scripts/clang-format.exe; do
+            LAYOUT_HOME="$TMPROOT/home ${layout//\//-}"
+            install_venv_stub "$LAYOUT_HOME" "$FIXTURE_PIN_VERSION" "$layout"
+            REPO="$TMPROOT/t0j-${layout//\//-}"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+            edit_plain "$REPO"
+            rm -f "$WRONG_LOG" "$VENV_LOG"
+            OUT=$(HOME="$LAYOUT_HOME" run_stub_shim "$REPO" "" "$WRONG" "$AS_WINDOWS")
+            assert_eq "$?" "0" "$layout: passes with no override and a mismatching -D path"
+            assert_contains "$OUT" \
+                "$LAYOUT_HOME/.venvs/irreden-dev/$layout (developer virtual environment)" \
+                "$layout: named as the virtual environment's formatter"
+            assert_contains "$(cat "$VENV_LOG" 2>/dev/null)" "plain.hpp" \
+                "$layout: it is the one that formats"
+            assert_never_ran "$WRONG_LOG" "$layout: the -D formatter is not used"
+        done
+
+        echo " T0k: the first layout present is the only one considered"
+        BOTH_HOME="$TMPROOT/home both"
+        install_venv_stub "$BOTH_HOME" "$WRONG_VERSION" bin/clang-format
+        install_venv_stub "$BOTH_HOME" "$FIXTURE_PIN_VERSION" Scripts/clang-format.exe
+        REPO="$TMPROOT/t0k"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$VENV_LOG"
+        OUT=$(HOME="$BOTH_HOME" run_stub_shim "$REPO" "" "$RIGHT" "$AS_WINDOWS")
+        assert_failed "$?" "a stale bin/clang-format fails over a matching Scripts/clang-format.exe"
+        assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" \
+            "$BOTH_HOME/.venvs/irreden-dev/bin/clang-format (developer virtual environment)" \
+            "the diagnostic names the first layout"
+        assert_never_ran "$VENV_LOG" "neither environment formatter formats"
+
+        echo " T0l: a home path that contains a colon is one path, not a list"
+        COLON_HOME="$TMPROOT/home:colon"
+        install_venv_stub "$COLON_HOME" "$FIXTURE_PIN_VERSION"
+        REPO="$TMPROOT/t0l"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$WRONG_LOG" "$VENV_LOG"
+        OUT=$(HOME="$COLON_HOME" run_stub_shim "$REPO" "" "$WRONG")
+        assert_eq "$?" "0" "passes with no override and a mismatching -D path"
+        assert_contains "$(cat "$VENV_LOG" 2>/dev/null)" "plain.hpp" \
+            "the virtual environment's formatter is the one that formats"
+        assert_never_ran "$WRONG_LOG" "the -D formatter is not used"
+
+        echo " T0m: any other host passes over the Windows layouts"
+        SHARED_HOME="$TMPROOT/home shared"
+        install_venv_stub "$SHARED_HOME" "$WRONG_VERSION" bin/clang-format.exe
+        install_venv_stub "$SHARED_HOME" "$WRONG_VERSION" Scripts/clang-format.exe
+        REPO="$TMPROOT/t0m"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$RIGHT_LOG" "$VENV_LOG"
+        OUT=$(HOME="$SHARED_HOME" run_stub_shim "$REPO" "" "$RIGHT")
+        assert_eq "$?" "0" "a matching -D path passes beside stale Windows launchers"
+        assert_contains "$(cat "$RIGHT_LOG" 2>/dev/null)" "plain.hpp" \
+            "the -D formatter is the one that formats"
+        assert_never_ran "$VENV_LOG" "the Windows launchers are never asked to format"
+        OUT=$(HOME="$SHARED_HOME" run_stub_shim "$REPO" "" "$RIGHT" "$AS_WINDOWS")
+        assert_failed "$?" "control: a Windows host refuses the same home"
+        ln -s "$RIGHT" "$STUBS/clang-format"
+        OUT=$(HOME="$SHARED_HOME" CLANG_FORMAT_BIN="" PATH="$STUBS:$PATH"
+            resolve_pinned_clang_format "$REPO"
+            printf '%s\n' "${CF_BIN:-none}")
+        assert_eq "$OUT" "$STUBS/clang-format" \
+            "the suites' own resolver passes over them too, to the formatter on PATH"
 
         echo " T0h: with no virtual environment the -D path is used"
         REPO="$TMPROOT/t0h"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
@@ -395,5 +491,23 @@ else
     bad "exited 0 on an unresolvable base — the gate would go green having looked at nothing"
 fi
 assert_contains "$(cat "$TARGET")" "$BAD_B" "and formats nothing on the way out"
+
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        echo ""
+        echo "T5: a Windows virtual environment's formatter is found by its .exe name"
+        for layout in bin/clang-format.exe Scripts/clang-format.exe; do
+            WIN_HOME="$TMPROOT/home ${layout//\//-}"
+            mkdir -p "$(dirname "$WIN_HOME/.venvs/irreden-dev/$layout")"
+            cp "$CF_BIN" "$WIN_HOME/.venvs/irreden-dev/$layout"
+            OUT=$(HOME="$WIN_HOME" CLANG_FORMAT_BIN="" \
+                cmake -P "$SCRIPT_DIR/cmake/ir_clang_format_pin.cmake" 2>&1)
+            assert_eq "$?" "0" "$layout: the checker passes with no override"
+            assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" \
+                "/.venvs/irreden-dev/$layout (developer virtual environment) matches the pin" \
+                "$layout: named as the virtual environment's formatter"
+        done
+        ;;
+esac
 
 summarize "changed-lines clang-format standalone entry point"

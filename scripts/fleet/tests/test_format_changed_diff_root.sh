@@ -61,7 +61,7 @@ fi
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup EXIT
-TMPROOT=$(mktemp -d)
+TMPROOT=$(cmake_path "$(mktemp -d)")
 
 ENGINE="$TMPROOT/engine"
 CREATION="$TMPROOT/creation"
