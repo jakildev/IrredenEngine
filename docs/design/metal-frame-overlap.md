@@ -81,7 +81,7 @@ either: the predictor's clock starts in `prepareCpuFrame` and samples before
 `present()` joins the preceding submission, while the profile frame starts in
 `World::gameLoop` and ends at the submission event, after that join.
 
-With frame timing on, the device also records each frame's overlap
+With frame timing on, each device also records its frames' overlap
 scheduling, and the report prints it per frame under `--- Frame overlap
 records ---` (`scripts/perf/frame_overlap_records.py` reads it). A record
 carries the start mode (joined, unpaced, short or long lead), the estimates
@@ -93,7 +93,21 @@ started and presented on. Frame time, update ticks, staged bytes, frames in
 flight, the drawable wait and the latency endpoints join by frame index; an
 absent field prints `-`. The index join holds because a profile window opens
 at the top of a loop frame, so every series starts on the same frame; a report
-with fewer latency records than timed frames writes no rows. The measurement-only
+with fewer latency records than timed frames writes no rows.
+
+OpenGL fills the same record from `FrameStartPacing`, in the paced, unpaced
+and serialized arms alike, and leaves the on-CPU time and core fields absent.
+Its admission join follows the commit, so `submit_join_ms` is the wait for the
+preceding frame after this one was submitted. The last three columns compare
+a frame with its predecessor on the GPU: `submit_to_end_ms`,
+`submit_after_prior_end_ms` (positive when the GPU had nothing submitted,
+negative when the frame queued) and `begin_after_prior_end_ms`, from a
+timestamp query issued as the frame's first command while timing is on. Metal
+leaves the last one absent. The driver can flush that query well before the
+rest of the frame, so a begin close to the predecessor's end does not show
+that the GPU stayed busy; only a late begin is evidence, of a deferred start.
+
+The measurement-only
 `WorldConfig::metal_overlap_start_spin_only` (default false, set only by perf
 presets) replaces the pacing sleep before a frame's CPU start with an active
 wait, so an experimental arm can hold the schedule while changing how the

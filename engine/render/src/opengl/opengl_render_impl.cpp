@@ -91,8 +91,15 @@ class OpenGLRenderDevice final : public RenderDevice {
 
     void prepareCpuFrame(bool pacing) override {
         m_pacingEnabled = pacing && m_maxFramesInFlight == 1;
+        const bool probed = m_frameCompletions.enabled();
         IRProfile::FrameStartPacingSample sample;
+        IRProfile::FrameOverlapRecord record;
         if (m_pacingEnabled) {
+            if (probed && m_submissions.inFlight() > 0) {
+                record.cpuEstimateMs_ = toMs(m_pacing.cpuEstimateSeconds());
+                record.gpuEstimateMs_ = toMs(m_pacing.gpuEstimateSeconds());
+                record.hasEstimates_ = record.cpuEstimateMs_ > 0.0f && record.gpuEstimateMs_ > 0.0f;
+            }
             const auto delay = m_pacing.prepareCpuFrame(
                 m_lastSubmitSeconds,
                 steadyClockSeconds,
@@ -100,25 +107,39 @@ class OpenGLRenderDevice final : public RenderDevice {
                 [this] { return previousFrameCompleted(); }
             );
             sample.active_ = delay.has_value();
-            sample.delayMs_ = static_cast<float>(delay.value_or(0.0) * 1000.0);
+            sample.delayMs_ = toMs(delay.value_or(0.0));
+            if (delay) {
+                record.start_ = m_pacing.longLead() ? IRProfile::FrameOverlapStart::LONG_LEAD
+                                                    : IRProfile::FrameOverlapStart::SHORT_LEAD;
+                record.leadMs_ = toMs(m_pacing.leadSeconds());
+                record.startWaitMs_ = sample.delayMs_;
+                record.startWaitEndedByCompletion_ = m_submissions.inFlight() == 0;
+            }
         }
-        if (m_frameCompletions.enabled()) {
+        if (probed) {
             completedSubmissionSerial();
             m_frameStartPacingSample = sample;
+            if (!sample.active_ && m_submissions.inFlight() > 0) {
+                record.start_ = IRProfile::FrameOverlapStart::UNPACED;
+            }
+            m_pendingOverlapRecord = record;
+            markFrameBegin();
         }
         m_inputHoldSeconds = 0.0;
-        m_cpuStartSeconds = m_pacingEnabled ? steadyClockSeconds() : 0.0;
+        m_cpuStartSeconds = m_pacingEnabled || probed ? steadyClockSeconds() : 0.0;
     }
 
     void prepareInput() override {
         if (m_pacingEnabled && m_submissions.inFlight() > 0) {
-            m_inputHoldSeconds +=
+            const double hold =
                 m_pacing.prepareInput(m_lastSubmitSeconds, steadyClockSeconds, [this] {
                     return previousFrameCompleted();
                 });
+            m_inputHoldSeconds += hold;
             if (m_frameCompletions.enabled() && m_frameStartPacingSample) {
-                m_frameStartPacingSample->inputHoldMs_ =
-                    static_cast<float>(m_inputHoldSeconds * 1000.0);
+                m_frameStartPacingSample->inputHoldMs_ = toMs(m_inputHoldSeconds);
+                m_pendingOverlapRecord.inputWaitMs_ = toMs(m_inputHoldSeconds);
+                m_pendingOverlapRecord.inputWaits_ += hold > 0.0;
             }
         }
     }
@@ -126,8 +147,11 @@ class OpenGLRenderDevice final : public RenderDevice {
     void beginFrame() override {}
 
     void present() override {
+        const bool probed = m_frameCompletions.enabled();
+        const double cpuSeconds =
+            m_pacingEnabled || probed ? steadyClockSeconds() - m_cpuStartSeconds : 0.0;
         if (m_pacingEnabled) {
-            m_pacing.recordCpuTime(steadyClockSeconds() - m_cpuStartSeconds, m_inputHoldSeconds);
+            m_pacing.recordCpuTime(cpuSeconds, m_inputHoldSeconds);
         }
         endSubmission();
         if (isOffscreen()) {
@@ -137,8 +161,13 @@ class OpenGLRenderDevice final : public RenderDevice {
         } else {
             IRWindow::getWindow().swapBuffers();
         }
+        const double joinStartSeconds = probed ? steadyClockSeconds() : 0.0;
         m_submissions
             .throttle(m_maxFramesInFlight, isFenceAvailable, waitForFence, frameEndReporter());
+        m_frameOverlapRecord.reset();
+        if (probed) {
+            recordPresent(cpuSeconds, steadyClockSeconds() - joinStartSeconds);
+        }
     }
 
     // OFFSCREEN window mode: an engine-owned framebuffer stands in for the
@@ -581,6 +610,26 @@ class OpenGLRenderDevice final : public RenderDevice {
     }
 
   private:
+    static float toMs(double seconds) {
+        return static_cast<float>(seconds * 1000.0);
+    }
+
+    // The present-side half of the frame's overlap record. The join is on this
+    // frame's own submission when admission serializes and on the preceding one
+    // otherwise.
+    void recordPresent(double cpuSeconds, double joinSeconds) {
+        IRProfile::FrameOverlapRecord &record = m_pendingOverlapRecord;
+        record.presented_ = m_cpuStartSeconds > 0.0;
+        record.cpuSampleMs_ = toMs(cpuSeconds);
+        record.cpuEstimateAfterMs_ = toMs(m_pacing.cpuEstimateSeconds());
+        (m_maxFramesInFlight == 0 ? record.serializeJoinMs_ : record.submitJoinMs_) =
+            toMs(joinSeconds);
+        const double gpuEstimate = m_pacing.gpuEstimateSeconds();
+        record.cpuBound_ = gpuEstimate > 0.0 && m_pacing.cpuEstimateSeconds() >= gpuEstimate;
+        record.leftInFlight_ = m_submissions.inFlight() > 0;
+        m_frameOverlapRecord = record;
+    }
+
     void sleepForFrame(double seconds) {
         using namespace std::chrono;
         const auto deadline = steady_clock::now() + duration<double>(seconds);
@@ -617,8 +666,30 @@ class OpenGLRenderDevice final : public RenderDevice {
 
     struct SubmissionFence {
         GLuint query_ = 0;
+        GLuint beginQuery_ = 0;
+        bool hasBegin_ = false;
         double submitSeconds_ = 0.0;
     };
+
+    SubmissionFence takeFence() {
+        SubmissionFence fence = m_submissions.takeRetiredFence().value_or(SubmissionFence{});
+        fence.hasBegin_ = false;
+        return fence;
+    }
+
+    // Times the GPU's arrival at the frame's first command. The query rides on
+    // the fence that will end this frame, so its result is complete whenever
+    // that fence has retired.
+    void markFrameBegin() {
+        if (!m_recordingFence) {
+            m_recordingFence = takeFence();
+        }
+        if (m_recordingFence->beginQuery_ == 0) {
+            ENG_API->glGenQueries(1, &m_recordingFence->beginQuery_);
+        }
+        ENG_API->glQueryCounter(m_recordingFence->beginQuery_, GL_TIMESTAMP);
+        m_recordingFence->hasBegin_ = true;
+    }
 
     bool previousFrameCompleted() {
         completedSubmissionSerial();
@@ -631,7 +702,8 @@ class OpenGLRenderDevice final : public RenderDevice {
     // reader asks for the completed serial.
     void endSubmission() {
         completedSubmissionSerial();
-        SubmissionFence fence = m_submissions.takeRetiredFence().value_or(SubmissionFence{});
+        SubmissionFence fence = m_recordingFence ? *m_recordingFence : takeFence();
+        m_recordingFence.reset();
         if (fence.query_ == 0) {
             ENG_API->glGenQueries(1, &fence.query_);
         }
@@ -659,8 +731,19 @@ class OpenGLRenderDevice final : public RenderDevice {
             m_pacing.recordGpuTime(endSeconds - fence.submitSeconds_);
         }
         if (probed) {
-            m_frameCompletions
-                .finished(endSeconds, offset.steadyNowSeconds_, offset.errorSeconds_, endNs != 0);
+            std::optional<double> beginSeconds;
+            if (fence.hasBegin_) {
+                GLuint64 beginNs = 0;
+                ENG_API->glGetQueryObjectui64v(fence.beginQuery_, GL_QUERY_RESULT, &beginNs);
+                beginSeconds = static_cast<double>(beginNs) * 1e-9 + offset.glToSteadySeconds_;
+            }
+            m_frameCompletions.finished(
+                endSeconds,
+                offset.steadyNowSeconds_,
+                offset.errorSeconds_,
+                endNs != 0,
+                beginSeconds
+            );
         }
     }
 
@@ -715,6 +798,9 @@ class OpenGLRenderDevice final : public RenderDevice {
     std::optional<std::unique_ptr<void, CloseFrameTimer>> m_frameSleepTimer;
 #endif
     detail::GpuSubmissionFences<SubmissionFence> m_submissions;
+    // Holds the fence of the frame being recorded once its begin is marked.
+    std::optional<SubmissionFence> m_recordingFence;
+    IRProfile::FrameOverlapRecord m_pendingOverlapRecord;
     detail::FrameStartPacing m_pacing{detail::kOpenGLFrameStartPacing};
     double m_inputHoldSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;

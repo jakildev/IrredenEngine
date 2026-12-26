@@ -40,6 +40,23 @@ class FrameStartPacing {
         updateEstimate(m_submitToEndSeconds, seconds);
     }
 
+    double cpuEstimateSeconds() const {
+        return m_cpuSeconds;
+    }
+
+    double gpuEstimateSeconds() const {
+        return m_submitToEndSeconds;
+    }
+
+    // The mode and lead of the last start that had a frame to pace.
+    bool longLead() const {
+        return m_longLead;
+    }
+
+    double leadSeconds() const {
+        return m_leadSeconds;
+    }
+
     // A disengaged result means the policy had no frame to pace. A zero delay
     // means its deadline had already passed when the CPU was ready.
     template <typename Clock, typename Sleep, typename Completed>
@@ -51,9 +68,9 @@ class FrameStartPacing {
         const double ratio = m_cpuSeconds / m_submitToEndSeconds;
         m_longLead =
             ratio >= (m_longLead ? m_parameters.longExitRatio_ : m_parameters.longEnterRatio_);
-        const double lead = m_longLead ? kLongFraction * m_cpuSeconds
-                                       : kShortFraction * m_cpuSeconds + m_shortLeadAdjustment;
-        const double deadline = submittedAt + m_submitToEndSeconds - lead;
+        m_leadSeconds = m_longLead ? kLongFraction * m_cpuSeconds
+                                   : kShortFraction * m_cpuSeconds + m_shortLeadAdjustment;
+        const double deadline = submittedAt + m_submitToEndSeconds - m_leadSeconds;
         const double start = now();
         const double delay = deadline - start;
         double current = start;
@@ -111,6 +128,7 @@ class FrameStartPacing {
     double m_cpuSeconds = 0.0;
     double m_submitToEndSeconds = 0.0;
     double m_shortLeadAdjustment = 0.0;
+    double m_leadSeconds = 0.0;
     bool m_longLead = false;
 };
 
