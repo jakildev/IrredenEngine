@@ -107,3 +107,5 @@ three, against 20 of 26 stored captures.
 
 The launches add 153 to 175 s to a matrix that settles three binaries and 87 to
 109 s to one that settles two.
+A pull request over the threshold against its stored capture measures two or four
+more matrices, each of which settles three binaries again.
