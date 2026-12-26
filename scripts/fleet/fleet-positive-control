@@ -61,7 +61,7 @@
 #
 # Each run starts with USERPROFILE on an empty directory of its own: a
 # native-Windows program takes `~` from it and ignores the HOME a suite pins.
-# A run that leaves anything there is named in a note under its output; the
+# A run that leaves a file there is named in a note under its output; the
 # tally and the exit status stay as they are, because a fix for such a write
 # leaves them at <ref>.
 #
@@ -485,11 +485,13 @@ run_suite() {
     RC_NOTE=" $where (exit $RC)"
 }
 
-# note_profile_writes <out> <where> — names each path the run left in its
+# note_profile_writes <out> <where> — names each file the run left in its
 # profile directory. Not a verdict: a fix for such a write leaves them at the ref.
+# Directories alone are not a write: a native-Windows program can create
+# AppData under a profile directory it has not seen before.
 note_profile_writes() {
     local profile="${1%.out}.profile" where="$2" written
-    written=$(cd "$profile" && find . -mindepth 1 | LC_ALL=C sort | sed -n '1,20p')
+    written=$(cd "$profile" && find . ! -type d | LC_ALL=C sort | sed -n '1,20p')
     [[ -n "$written" ]] || return 0
     echo "  note: the suite wrote into its profile directory $where:"
     sed 's#^\./#      #' <<< "$written"

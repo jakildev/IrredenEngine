@@ -929,11 +929,13 @@ PROFILE_LOG="$TMPROOT/profile.log"
 PROFILE_COUNTS="$TMPROOT/profile.counts"
 : > "$PROFILE_LOG"
 : > "$PROFILE_COUNTS"
-# Only the ref's run writes there, as a suite does ahead of the fix for such a write.
+# Only the ref's run writes a file there, as a suite does ahead of the fix for
+# such a write. Both runs leave an empty directory tree, as a native tool can.
 PROFILE_SUITE=$(new_suite test_zz_profile.sh <<FIXTURE
 $FIXTURE_HEAD
 echo "\$USERPROFILE" >> "$PROFILE_LOG"
 find "\$USERPROFILE" -mindepth 1 | wc -l | tr -d ' ' >> "$PROFILE_COUNTS"
+mkdir -p "\$USERPROFILE/AppData/Roaming"
 [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]] || echo row > "\$USERPROFILE/ledger.jsonl"
 planted "the fix is present"
 summarize
@@ -950,8 +952,9 @@ assert_eq "$(sort -u "$PROFILE_LOG" | wc -l | tr -d ' ')" "2" "each run has a pr
 assert_absent "$(cat "$PROFILE_LOG")" "$CALLER_PROFILE" "neither run saw the caller's profile directory"
 assert_eq "$(find "$CALLER_PROFILE" -mindepth 1 | wc -l | tr -d ' ')" "0" "the caller's profile directory gains nothing"
 assert_contains "$OUT" "note: the suite wrote into its profile directory at HEAD" "the run that wrote is named"
-assert_contains "$OUT" "      ledger.jsonl" "... with the path it wrote"
-assert_absent "$OUT" "its profile directory on the working tree" "a run that wrote nothing gets no note"
+assert_contains "$OUT" "      ledger.jsonl" "... with the file it wrote"
+assert_absent "$OUT" "AppData" "a directory is not listed as a write"
+assert_absent "$OUT" "its profile directory on the working tree" "a run that left only directories gets no note"
 assert_eq "$(while IFS= read -r dir; do [[ ! -e "$dir" ]] || echo "$dir"; done < "$PROFILE_LOG")" "" "both profile directories are removed"
 
 echo "--- the working-tree stage carries uncommitted state ---"
