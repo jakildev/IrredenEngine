@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,12 +34,61 @@ class Routing(unittest.TestCase):
                                                claude_gate="closed", codex_gate="closed"),
                          "codex")
 
-    def test_closed_codex_gate_keeps_cross_provider_review_fixed(self):
+    def test_closed_codex_gate_sends_a_claude_authored_review_to_claude(self):
         env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced",
                "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        claude, codex = ["fleet:author-claude"], ["fleet:author-codex"]
+        cases = (
+            ("codex closed", claude, env, "open", "closed", "claude"),
+            ("codex open", claude, env, "open", "open", "codex"),
+            ("pinned to codex", [*claude, "fleet:runtime-codex"], env,
+             "open", "closed", "codex"),
+            ("both closed", claude, env, "closed", "closed", "codex"),
+            ("codex author, codex closed", codex, env, "open", "closed", "claude"),
+            ("codex author, claude closed", codex, env, "closed", "open", "claude"),
+            ("knob off", claude, {**env, "FLEET_CROSS_PROVIDER_REVIEW": "0",
+                                  "FLEET_WORKER_RUNTIME": "claude"},
+             "open", "closed", "claude"),
+        )
+        for name, labels, case_env, claude_gate, codex_gate, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(runtime.choose_runtime(
+                    "review", {"labels": labels}, "review:engine:2", case_env,
+                    claude_gate, codex_gate=codex_gate), expected)
+
+    def test_closed_codex_gate_holds_a_task_pinned_to_codex(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced"}
+        self.assertEqual(runtime.choose_runtime(
+            "task", {"labels": ["fleet:runtime-codex"]}, "task:engine:1", env,
+            codex_gate="closed"), "codex")
+
+    def test_review_fallback_never_overrides_a_sandbox_decline(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_CROSS_PROVIDER_REVIEW": "1"}
         record = {"labels": ["fleet:author-claude"]}
-        self.assertEqual(runtime.choose_runtime("review", record, "review:engine:2", env,
-                                               codex_gate="closed"), "codex")
+        self.assertEqual(runtime.choose_runtime(
+            "review", record, "review:engine:2", env, declined_runtime="claude",
+            codex_gate="closed"), "codex")
+        with self.assertRaises(runtime.DeclinedRuntimeWithheld):
+            runtime.choose_runtime("review", record, "review:engine:2", env,
+                                   declined_runtime="codex", codex_gate="closed")
+
+    def test_explain_reports_the_review_fallback_as_its_last_field(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_CROSS_PROVIDER_REVIEW": "1",
+               "FLEET_MODEL_OPUS": "opus"}
+        record = {"number": 2, "labels": ["fleet:author-claude"], "review_class": "opus"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "slice.json"
+            path.write_text(json.dumps({"candidate_prs": [record]}))
+            args = ["route", str(path), "review:engine:2", "sonnet-reviewer", "", "sonnet",
+                    "high", "open"]
+            for gate, tail in (("closed", ["opus", "codex-gate-closed"]),
+                               ("open", ["opus"])):
+                with self.subTest(gate=gate), \
+                        patch.dict(runtime.os.environ, {
+                            **env, "FLEET_STATE_DIR": temp, "FLEET_ALERTS_DIR": temp}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(runtime.main([*args, gate, "--explain"]), 0)
+                    self.assertEqual(output.getvalue().split()[4:], tail)
 
     def test_targetless_role_routing(self):
         cases = (

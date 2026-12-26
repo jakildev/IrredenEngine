@@ -3518,6 +3518,17 @@ park_target() {
     fi
 }
 
+# Record on the PR that a launched review runs on its author's provider. Best
+# effort: the review is already running, so a failed write only logs.
+mark_same_provider_review() {  # $1 = review target
+    fleet_parse_target "$1" || return 0
+    local slug
+    slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
+    gh api "repos/$slug/issues/$FLEET_TARGET_NUM/labels" --method POST \
+        -f 'labels[]=fleet:same-provider-review' >/dev/null 2>&1 \
+        || log "could not add fleet:same-provider-review for $1; the review continues"
+}
+
 # Take the planning-claim for one needs-plan issue under <agent>. Exit 0 =
 # granted. $1 = repo, $2 = issue number, $3 = agent.
 # Take the lane claim for one dispatch target under <agent>. Exit 0 =
@@ -3756,7 +3767,7 @@ assign_for_pane() {
     reset_claim_walk_refusals
     ASSIGNMENT=""
     ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
-    ASSIGN_REVIEW_STAMP="" ASSIGN_TARGET_EFFORT=""
+    ASSIGN_REVIEW_STAMP="" ASSIGN_REVIEW_FALLBACK="" ASSIGN_TARGET_EFFORT=""
     ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
     [[ "$DISPATCH_MODE" == "live" ]] || return 1
     [[ -n "${ROLE_TARGET_BOUND[$role]+x}" ]] || return 1
@@ -3877,7 +3888,7 @@ walk_claim_candidates() {
             fi
             route="${route//$'\r'/}"
             read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT \
-                ASSIGN_REVIEW_STAMP <<< "$route"
+                ASSIGN_REVIEW_STAMP ASSIGN_REVIEW_FALLBACK <<< "$route"
             if [[ "$ASSIGN_RUNTIME" == claude ]]; then
                 (( auth_route_open )) || {
                     ASSIGN_BLOCK_REASON="claude-auth-fault"; runtime_blocked=1; continue;
@@ -4851,6 +4862,9 @@ dispatch_role() {
         if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_STAMP" ]]; then
             launch_note="${launch_note:+$launch_note }stamp=$ASSIGN_REVIEW_STAMP class=$ASSIGN_CLASS"
         fi
+        if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_FALLBACK" ]]; then
+            launch_note="${launch_note:+$launch_note }review-fallback=$ASSIGN_REVIEW_FALLBACK"
+        fi
         if [[ -n "$target_arg" ]]; then
             launch_note="${launch_note:+$launch_note }target=$target_arg"
         fi
@@ -4926,6 +4940,9 @@ dispatch_role() {
             release_unlaunched_assignment "$target_arg" "$pane_basename" \
                 "pinned resume failed to launch" "" "$pane_key"
             continue
+        fi
+        if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_FALLBACK" ]]; then
+            mark_same_provider_review "$target_arg"
         fi
         LAST_DISPATCH_EPOCH=$now_epoch
         cap_release_forget "$role"

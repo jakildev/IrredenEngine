@@ -21,7 +21,8 @@ tell "worked it" from "read the body and walked away":
              productive; the dispatcher releases the claim and a
              `verdict-replay` finishes it
   noop       the claim was released, but the target's timeline contains no
-             progress since dispatch beyond claim-label churn
+             progress since dispatch beyond claim-label churn and the
+             dispatcher's own audit label
   finished   the target shows progress, or a task's PR is open
   unknown    the claim was released but its timeline could not be read
 
@@ -68,6 +69,8 @@ _TIMELINE_UNREADABLE = object()
 CLAIM_LABEL_RE = re.compile(
     r"^fleet:(?:claim|reviewing|amending|resolving|planning|stewarding)-"
 )
+# The dispatcher writes this label itself, right after it launches the review.
+DISPATCHER_AUDIT_LABEL = "fleet:same-provider-review"
 
 # `declined:` at the start of a line (optionally bold), then who, then the
 # `@<host>-<agent>` the claim was taken under, then free text. Anchored to a
@@ -168,7 +171,8 @@ def _bystander_event(event, home):
 def timeline_progress_since(timeline, since_epoch, home=None):
     """Return the first progress event since dispatch, or None. Claim-label
     add/remove events from every lane and host are coordination churn, not
-    progress on the target, and neither is an event only a bystander made.
+    progress on the target, and neither is the dispatcher's own audit label or
+    an event only a bystander made.
     `home` is the target's REST `repository_url`."""
     if not isinstance(timeline, list):
         return _TIMELINE_UNREADABLE
@@ -182,7 +186,8 @@ def timeline_progress_since(timeline, since_epoch, home=None):
             continue
         kind = event.get("event") or "unknown"
         label = (event.get("label") or {}).get("name") or ""
-        if kind in {"labeled", "unlabeled"} and CLAIM_LABEL_RE.match(label):
+        if kind in {"labeled", "unlabeled"} and (
+                CLAIM_LABEL_RE.match(label) or label == DISPATCHER_AUDIT_LABEL):
             continue
         if _bystander_event(event, home):
             continue

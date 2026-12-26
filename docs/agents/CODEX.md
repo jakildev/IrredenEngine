@@ -308,6 +308,14 @@ Every host must enable cross-provider review; a Claude-only host declares
 `FLEET_RUNTIMES="claude"` and waits when the required reviewer is Codex. A
 PR last amended by Codex goes to Claude and vice versa.
 
+One direction falls back. While the Codex gate is closed and the Claude gate
+is open, the review of a Claude-authored PR goes to Claude; the launch line
+says `review-fallback=codex-gate-closed` and the dispatcher adds
+`fleet:same-provider-review` to the PR. Once the gate reopens, the next review
+goes to Codex. The review waits instead when the PR carries
+`fleet:runtime-codex`, when both gates are closed, and when the author is
+Codex and the Claude gate is closed.
+
 The target-less `epic-steward`, `design-answerer`, and `feedback-review` stay on Claude while the
 Claude usage gate is open and fall back to Codex when it closes. `platform-catchup` is also
 target-less, but remains on Claude and waits while its gate is closed: its marker and run logs live
@@ -335,9 +343,9 @@ class; no target-bearing projection means no fresh live worker. GitHub
 quota gates both providers, Claude usage gates only Claude, Codex
 usage is polled from the model-free `account/rateLimits/read` app-server
 method every five minutes by the dispatcher. At 95 percent, or when ordinary
-usage is refused, Codex routing closes; unfixed choices fall over to Claude,
-while runtime pins and cross-provider reviews wait. A below-threshold probe
-reopens routing without restarting `fleet-up`. Codex quota/rate deaths are
+usage is refused, Codex routing closes; unfixed choices and reviews of
+Claude-authored PRs fall over to Claude, while Codex pins wait. A
+below-threshold probe reopens routing without restarting `fleet-up`. Codex quota/rate deaths are
 provider events: they do not consume a target dispatch grant or create an
 abandon handoff, and a mid-task session remains resumable. Ambiguous 429s
 also receive the provider-event fold but keep the 15-minute transient
