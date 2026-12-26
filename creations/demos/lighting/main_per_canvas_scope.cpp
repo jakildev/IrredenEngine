@@ -4,8 +4,8 @@
 // One rendered canvas (the main one) plus a sentinel "canvas B" entity
 // that owns its own C_CanvasLightVolume but is not in the rendering
 // chain — its volume is computed and ignored, present only as a scope
-// target for one of the lights below. Three lights at the same world
-// origin demonstrate the scoping rules:
+// target for one of the lights below. Three lights at separate
+// positions around the scene demonstrate the scoping rules:
 //
 //   - Light A (red emissive, parented to main canvas):
 //     contributes only to main → red component on the rendered scene.

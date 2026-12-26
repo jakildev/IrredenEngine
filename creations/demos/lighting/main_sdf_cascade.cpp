@@ -37,28 +37,30 @@ void buildSdfCascadeGeometry() {
         vec3(gridCenter.x, gridCenter.y, kFloorCenterZ),
         IRRender::ShapeType::BOX,
         floorParams,
-        Color{160, 160, 170, 255}
+        Color{160, 160, 170, 255},
+        "Floor. It receives the shadows of every shape above it."
     );
     IREntity::setComponent(floor, C_LightBlocker{false, false, 0.0f});
 
     struct Cell {
+        const char *name_;
         IRRender::ShapeType type_;
         vec4 params_;
         Color color_;
     };
     const Cell cells[] = {
-        {IRRender::ShapeType::BOX, vec4(7, 7, 7, 0), Color{100, 200, 220, 255}},
-        {IRRender::ShapeType::SPHERE, vec4(4, 4, 4, 0), Color{220, 180, 100, 255}},
-        {IRRender::ShapeType::CYLINDER, vec4(3, 3, 7, 0), Color{180, 220, 120, 255}},
-        {IRRender::ShapeType::CONE, vec4(4, 4, 8, 0), Color{220, 140, 100, 255}},
-        {IRRender::ShapeType::TORUS, vec4(4, 2, 0, 0), Color{180, 130, 220, 255}},
+        {"Box", IRRender::ShapeType::BOX, vec4(7, 7, 7, 0), Color{100, 200, 220, 255}},
+        {"Sphere", IRRender::ShapeType::SPHERE, vec4(4, 4, 4, 0), Color{220, 180, 100, 255}},
+        {"Cylinder", IRRender::ShapeType::CYLINDER, vec4(3, 3, 7, 0), Color{180, 220, 120, 255}},
+        {"Cone", IRRender::ShapeType::CONE, vec4(4, 4, 8, 0), Color{220, 140, 100, 255}},
+        {"Ring", IRRender::ShapeType::TORUS, vec4(4, 2, 0, 0), Color{180, 130, 220, 255}},
     };
 
     for (int y = 0; y < kGridSize; ++y) {
         for (int x = 0; x < kGridSize; ++x) {
             const Cell &cell = cells[(x + y) % 5];
             const float zOffset = LD::sdfBottomZOffset(cell.type_, cell.params_);
-            LD::createSdfShape(
+            const IREntity::EntityId shape = LD::createSdfShape(
                 vec3(
                     static_cast<float>(x) * kCellSpacing,
                     static_cast<float>(y) * kCellSpacing,
@@ -66,8 +68,12 @@ void buildSdfCascadeGeometry() {
                 ),
                 cell.type_,
                 cell.params_,
-                cell.color_
+                cell.color_,
+                LD::sdfShapeHelp(cell.name_)
             );
+            if (x == 0 && y == 0) {
+                IRPrefab::HoverHelp::setProbeTarget(shape);
+            }
         }
     }
 
@@ -83,7 +89,8 @@ void buildSdfCascadeGeometry() {
             vec3(-kCellSpacing, static_cast<float>(y) * kCellSpacing, floorTopZ - pillarZOffset),
             IRRender::ShapeType::BOX,
             pillarParams,
-            Color{200, 90, 110, 255}
+            Color{200, 90, 110, 255},
+            "Tall pillar. It casts a long shadow across the grid."
         );
     }
 }
@@ -93,6 +100,7 @@ void buildSdfCascadeGeometry() {
 IR_LIGHTING_DEMO_MAIN(
     IRLightingDemo::DemoConfig{
         .name_ = "lighting_sdf_cascade",
+        .defaultViewCenter_ = IRMath::vec3(28.0f, 28.0f, 0.0f),
         .geometryFn_ = buildSdfCascadeGeometry,
     }
 )

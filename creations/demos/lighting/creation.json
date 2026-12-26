@@ -13,7 +13,17 @@
     {
       "name": "IRLightingAO",
       "display": "Lighting: ambient occlusion",
-      "description": "Visualizes ambient-occlusion computation on the lighting reference scene.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. The view shows ambient occlusion on its own: creases and contact edges read dark, open faces read bright. Set Debug view to Off in the settings to see it in the finished picture.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_ao.cpp",
+          "note": "Opens the shared scene in the ambient-occlusion view"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -31,7 +41,17 @@
     {
       "name": "IRLightingSunShadow",
       "display": "Lighting: sun shadow",
-      "description": "Renders directional sun shadows and their receiver geometry.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. A high sun lights them and every shape casts a shadow on the floor and its neighbours. Switch Sun shadows off in the settings to see what they add.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_sun_shadow.cpp",
+          "note": "Opens the shared scene with only the sun"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -49,7 +69,17 @@
     {
       "name": "IRLightingEmissive",
       "display": "Lighting: emissive",
-      "description": "Shows emissive geometry contributing to the lit scene.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. A blue glow at the middle of the floor lights the shapes around it and fades with distance. Switch Emissive light off in the settings to compare.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_emissive.cpp",
+          "note": "Adds the emissive light to the shared scene"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -67,7 +97,17 @@
     {
       "name": "IRLightingCombined",
       "display": "Lighting: combined",
-      "description": "Combines ambient occlusion, sun shadows, and colored light volumes.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. Sun shadows, ambient occlusion, a blue glow and an orange point light work together, inside a fog of war that hides the floor's corners. A purple spot light hides under the blue glow: switch Emissive light off in the settings to uncover it.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_combined.cpp",
+          "note": "Adds all four light kinds and fog to the shared scene"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -104,7 +144,17 @@
     {
       "name": "IRLightingPoint",
       "display": "Lighting: point",
-      "description": "Demonstrates local point-light volume shading.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. An orange point light at the front edge shines in every direction and fades with distance. Switch Point light off in the settings to compare.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_point.cpp",
+          "note": "Adds the point light to the shared scene"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -122,7 +172,17 @@
     {
       "name": "IRLightingSpot",
       "display": "Lighting: spot",
-      "description": "Demonstrates cone-limited spot-light volume shading.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. The sun is dimmed so that a purple spot light aimed straight down leaves a round pool on the floor. Orbit the camera: the pool stays where it is in the world.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_spot.cpp",
+          "note": "Adds the spot light and dims the sun"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -140,7 +200,17 @@
     {
       "name": "IRLightingDirectional",
       "display": "Lighting: directional",
-      "description": "Demonstrates directional-light volume shading.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. A directional light entity swings the sun low to one side, and the view shows the shadow term on its own. Set Debug view to Off in the settings to see the lit scene.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_directional.cpp",
+          "note": "Adds a directional light that replaces the global sun"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -177,7 +247,17 @@
     {
       "name": "IRLightingSdfCascade",
       "display": "Lighting: SDF cascade",
-      "description": "Exercises cascaded SDF shadowing for the sun-light path.",
+      "description": "A grid of 25 boxes, spheres, cylinders, cones and rings, with three tall pillars at one side, all drawn as signed-distance shapes. Each one casts a sun shadow on the floor and on its neighbours. Zoom in on a pillar to follow its shadow across the grid.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_sdf_cascade.cpp",
+          "note": "Builds the grid of signed-distance shapes"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -214,7 +294,17 @@
     {
       "name": "IRLightingSunOrbit",
       "display": "Lighting: sun orbit",
-      "description": "Animates the sun direction around the scene.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. The sun circles the scene every eight seconds at a fixed height, so every shadow sweeps around its shape. Switch Sun shadows off in the settings to watch the face shading alone.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_sun_orbit.cpp",
+          "note": "Turns the sun around the scene each frame"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -232,7 +322,17 @@
     {
       "name": "IRLightingSunElevationOrbit",
       "display": "Lighting: sun elevation orbit",
-      "description": "Varies sun elevation while orbiting the lighting scene.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. The sun rises from the horizon to overhead and sinks again every eight seconds, so shadows shrink and stretch and the top faces brighten and dim. Set Debug view to Sun shadow to see the shadow term alone.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_sun_elevation_orbit.cpp",
+          "note": "Raises and lowers the sun each frame"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -269,7 +369,17 @@
     {
       "name": "IRLightingHDR",
       "display": "Lighting: HDR",
-      "description": "Tests high-dynamic-range lighting and tone response.",
+      "description": "Boxes, spheres, cones and rings stand on a floor in two rows, one carved from voxels and one drawn as signed-distance shapes. Several lights and a pale sky glow add up to more than the screen can show, and tone mapping keeps the bright spots colored. Drag Exposure in the settings to darken or brighten the scene.",
+      "source": [
+        {
+          "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+          "note": "The shared scene, lights and settings rows"
+        },
+        {
+          "path": "creations/demos/lighting/main_hdr.cpp",
+          "note": "Turns on tone mapping, exposure and the sky glow"
+        }
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -323,5 +433,11 @@
       "tier": "fixture"
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/lighting/common/lighting_demo_scene.hpp",
+      "note": "The shared scene, lights and settings rows"
+    }
+  ]
 }
