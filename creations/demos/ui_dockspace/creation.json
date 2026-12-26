@@ -11,7 +11,7 @@
     {
       "name": "IRUIDockspace",
       "display": "UI dockspace",
-      "description": "This four-zone editor dockspace uses the layout API. Drag a splitter to resize panels or drag a title bar onto another panel to swap them. Reset Layout restores the startup layout from its serialized form.",
+      "description": "This four-zone editor dockspace uses the layout API. Drag a splitter to resize panels or drag a title bar to the center of another panel to swap them. Reset Layout restores the startup layout from its serialized form.",
       "presets": [
         {
           "name": "Interactive",

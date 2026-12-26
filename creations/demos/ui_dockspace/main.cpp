@@ -5,6 +5,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_video.hpp>
+#include <irreden/ir_window.hpp>
 #include <irreden/ir_math.hpp>
 
 // Systems — input
@@ -30,6 +31,7 @@
 #include <irreden/render/systems/system_widget_render_dock_preview.hpp>
 
 // Layout + widgets
+#include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/layout.hpp>
 #include <irreden/render/presentation.hpp>
 #include <irreden/render/widgets.hpp>
@@ -40,6 +42,7 @@
 
 #include <array>
 #include <list>
+#include <string>
 #include <utility>
 
 namespace IRDockspaceDemo {
@@ -58,6 +61,74 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {1.0f, IRMath::vec2(0.0f, 0.0f), 0.0f, "default_view"},
 };
 int g_autoWarmupFrames = 0;
+
+IRSystem::SystemId splitterResetProbe() {
+    return IRSystem::createFrameSystem(
+        "SplitterResetProbe",
+        [step = -IRMath::max(2, g_autoWarmupFrames), startup = std::string{}]() mutable {
+            using namespace IRPrefab::Layout;
+            namespace GuiTest = IRPrefab::GuiTest;
+            const auto move = [](int offset) {
+                IRInput::injectMouseMove(
+                    IRRender::guiTrixelToScreenPx(
+                        {kLeftW + kSplitterThickness / 2.0f + offset, 100.0f}
+                    )
+                );
+            };
+            const auto check = [&](const char *name, bool resized) {
+                const bool pass =
+                    (serialize() != startup) == resized && isDraggingSplitter() == resized;
+                const auto assertion = GuiTest::predicate(
+                    [](const void *context, std::string &actual) {
+                        actual = serialize();
+                        return *static_cast<const bool *>(context);
+                    },
+                    &pass,
+                    name
+                );
+                GuiTest::evaluate({}, step, "splitter_reset", &assertion, 1);
+            };
+            switch (++step) {
+            case 0:
+                startup = serialize();
+                move(0);
+                IRInput::injectButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
+                break;
+            case 1:
+            case 7:
+                move(-24);
+                break;
+            case 2:
+                check("initial_drag", true);
+                IRInput::injectButton(IRInput::kKeyButtonR, IRInput::PRESSED);
+                IRInput::injectButton(IRInput::kKeyButtonR, IRInput::RELEASED);
+                break;
+            case 3:
+                check("reset_held", false);
+                move(40);
+                break;
+            case 4:
+                check("move_held", false);
+                move(16);
+                break;
+            case 5:
+                check("continued_move", false);
+                IRInput::injectButton(IRInput::kMouseButtonLeft, IRInput::RELEASED);
+                break;
+            case 6:
+                check("release", false);
+                move(0);
+                IRInput::injectButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
+                break;
+            case 8:
+                check("fresh_drag", true);
+                IRInput::injectButton(IRInput::kMouseButtonLeft, IRInput::RELEASED);
+                IRWindow::closeWindow();
+                break;
+            }
+        }
+    );
+}
 } // namespace
 
 } // namespace IRDockspaceDemo
@@ -68,6 +139,7 @@ void initEntities();
 
 int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: ui_dockspace");
+    IREngine::args().flag("--splitter-reset-probe", "Check layout reset during a splitter drag");
     IREngine::init(argc, argv);
     IRDockspaceDemo::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     initSystems();
@@ -143,12 +215,18 @@ void initSystems() {
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
     );
 
-    IRVideo::appendAutoScreenshotIfRequested(
-        renderPipeline,
-        IRDockspaceDemo::g_autoWarmupFrames,
-        IRDockspaceDemo::kShots
-    );
-    Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
+    if (IREngine::args().getFlag("--splitter-reset-probe")) {
+        IRVideo::declareAutoCaptureHandler(IRVideo::AutoCaptureVerb::SCREENSHOT);
+        IRVideo::armDeterministicAutoCapture();
+        renderPipeline.push_back(IRDockspaceDemo::splitterResetProbe());
+    } else {
+        IRVideo::appendAutoScreenshotIfRequested(
+            renderPipeline,
+            IRDockspaceDemo::g_autoWarmupFrames,
+            IRDockspaceDemo::kShots
+        );
+        Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
+    }
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -252,11 +330,12 @@ void initEntities() {
         IREntity::setComponent(binding.second, IRComponents::C_HitBox2DGui{});
         IRPrefab::HoverHelp::set(
             binding.second,
-            "Dock panel. Drag its title bar onto another panel to swap the two."
+            "Dock panel. Drag its title bar to the center of another panel to swap them."
         );
     }
     IRPrefab::HoverHelp::setProbeTarget(centerPanel);
-    if (g_autoWarmupFrames > 0 || IREngine::args().helpProbeWarmupFrames() > 0) {
+    if (IREngine::args().getFlag("--splitter-reset-probe") || g_autoWarmupFrames > 0 ||
+        IREngine::args().helpProbeWarmupFrames() > 0) {
         if (!IRInput::isSyntheticInputActive()) {
             IRInput::beginSyntheticInput();
         }
@@ -276,9 +355,15 @@ void initEntities() {
                 return;
             }
             cancelPanelDrag();
-            endSplitterDrag();
-            // The serialized layout holds split sizes; panel swaps change leaf bindings.
             auto &layout = getLayout();
+            if (isDraggingSplitter()) {
+                // WidgetInput drops capture when the pressed state clears.
+                const auto &parent = layout.nodes_[layout.dragSplitterParent_];
+                const auto splitter = parent.splitterEntities_[layout.dragSplitterChildIdx_];
+                IREntity::getComponent<IRComponents::C_WidgetState>(splitter).pressed_ = false;
+                endSplitterDrag();
+            }
+            // The serialized layout holds split sizes; panel swaps change leaf bindings.
             for (const auto &[leaf, panel] : panelBindings) {
                 layout.nodes_[leaf].widgetEntity_ = panel;
                 IREntity::setComponent(panel, IRComponents::C_LayoutLeaf{leaf});
