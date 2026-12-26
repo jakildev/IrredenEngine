@@ -1,10 +1,3 @@
-// Trixel-rendered editor dockspace demo (T-148, F-0.2).
-//
-// Composes a fixed 4-zone editor dockspace (left + center + right +
-// bottom) using the layout API. Splitters are draggable; panels can be
-// dragged by their title bars to swap positions. Demonstrates the
-// serialize/deserialize round-trip in-memory at startup.
-
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_entity.hpp>
@@ -15,6 +8,7 @@
 #include <irreden/ir_math.hpp>
 
 // Systems — input
+#include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -29,6 +23,7 @@
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/systems/system_layout_compute.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_widget_render_panel.hpp>
 #include <irreden/render/systems/system_widget_render_label.hpp>
 #include <irreden/render/systems/system_widget_render_splitter.hpp>
@@ -36,14 +31,16 @@
 
 // Layout + widgets
 #include <irreden/render/layout.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/widget_theme.hpp>
 
 // Commands
 #include <irreden/common/command_suite_capture.hpp>
 
+#include <array>
 #include <list>
-#include <string>
+#include <utility>
 
 namespace IRDockspaceDemo {
 
@@ -53,8 +50,12 @@ constexpr int kRightW = 240;
 constexpr int kBottomH = 160;
 
 namespace {
+namespace Presentation = IRPrefab::Presentation;
+constexpr Presentation::Options kPresentationOptions{
+    .widgets_ = Presentation::WidgetOwner::CREATION
+};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {1.0f, IRMath::vec2(0.0f, 0.0f), 0.0f, "dockspace_idle"},
+    {1.0f, IRMath::vec2(0.0f, 0.0f), 0.0f, "default_view"},
 };
 int g_autoWarmupFrames = 0;
 } // namespace
@@ -72,18 +73,26 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
+    IRPrefab::Presentation::applyDefaultView(IRDockspaceDemo::kShots[0]);
     IREngine::gameLoop();
     return 0;
 }
 
 void initSystems() {
+    using IRComponents::C_HitBox2DGui;
+    using IRComponents::C_LayoutLeaf;
+    using IRComponents::C_Widget;
+    using IRComponents::WidgetKind;
+    using IRDockspaceDemo::kPresentationOptions;
+    namespace Presentation = IRPrefab::Presentation;
+
     std::list<IRSystem::SystemId> inputPipeline = {
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };
     inputPipeline.splice(
         inputPipeline.end(),
         IRPrefab::Widget::inputSystems(
-            {IRComponents::WidgetKind::SLIDER, IRComponents::WidgetKind::CHECKBOX}
+            {WidgetKind::SLIDER, WidgetKind::CHECKBOX, WidgetKind::DROPDOWN, WidgetKind::BUTTON}
         )
     );
     inputPipeline.insert(
@@ -91,6 +100,7 @@ void initSystems() {
         {IRSystem::System<IRSystem::WIDGET_INPUT_SPLITTER>::create(),
          IRSystem::System<IRSystem::WIDGET_INPUT_PANEL_DRAG>::create()}
     );
+    inputPipeline.splice(inputPipeline.end(), Presentation::inputSystems(kPresentationOptions));
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
@@ -102,11 +112,24 @@ void initSystems() {
     );
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
-        {IRComponents::WidgetKind::PANEL, IRComponents::WidgetKind::LABEL}
+        {WidgetKind::PANEL,
+         WidgetKind::LABEL,
+         WidgetKind::BUTTON,
+         WidgetKind::CHECKBOX,
+         WidgetKind::SLIDER,
+         WidgetKind::DROPDOWN}
     );
+    const auto layoutCompute = IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>();
+    const auto panelHitboxes =
+        IRSystem::createSystem<const C_LayoutLeaf, const C_Widget, C_HitBox2DGui>(
+            "DockPanelHitboxes",
+            [](const C_LayoutLeaf &, const C_Widget &widget, C_HitBox2DGui &hitbox) {
+                hitbox.size_ = widget.size_;
+            }
+        );
     widgetRenderSystems.insert(
         std::next(widgetRenderSystems.begin()),
-        IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>()
+        {layoutCompute, panelHitboxes}
     );
     widgetRenderSystems.insert(
         widgetRenderSystems.end(),
@@ -114,20 +137,26 @@ void initSystems() {
          IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create()}
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems(kPresentationOptions));
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
+    );
 
     IRVideo::appendAutoScreenshotIfRequested(
         renderPipeline,
         IRDockspaceDemo::g_autoWarmupFrames,
         IRDockspaceDemo::kShots
     );
+    Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
 void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands(IRDockspaceDemo::kPresentationOptions);
 }
 
 void initEntities() {
@@ -157,7 +186,12 @@ void initEntities() {
     // Left panel
     IREntity::EntityId leftPanel =
         IRPrefab::Widget::makePanel(ivec2(0, 0), ivec2(kLeftW, canvasSize.y), "SCENE");
-    makeLeaf(rootRow, {SizeMode::FIXED_PX, static_cast<float>(kLeftW), 80, 480}, leftPanel, "left");
+    const int leftLeaf = makeLeaf(
+        rootRow,
+        {SizeMode::FIXED_PX, static_cast<float>(kLeftW), 80, 480},
+        leftPanel,
+        "left"
+    );
 
     // Center + right column
     int centerRightCol = makeColumn(rootRow, {SizeMode::FRACTION, 1.0f, 246}, "center_right_col");
@@ -174,14 +208,15 @@ void initEntities() {
         ivec2(canvasSize.x - kLeftW - kRightW, canvasSize.y - kBottomH),
         "VIEWPORT"
     );
-    makeLeaf(topRow, {SizeMode::FRACTION, 1.0f, 160, 32767}, centerPanel, "center");
+    const int centerLeaf =
+        makeLeaf(topRow, {SizeMode::FRACTION, 1.0f, 160, 32767}, centerPanel, "center");
 
     IREntity::EntityId rightPanel = IRPrefab::Widget::makePanel(
         ivec2(0, 0),
         ivec2(kRightW, canvasSize.y - kBottomH),
         "PROPERTIES"
     );
-    makeLeaf(
+    const int rightLeaf = makeLeaf(
         topRow,
         {SizeMode::FIXED_PX, static_cast<float>(kRightW), 80, 480},
         rightPanel,
@@ -191,27 +226,69 @@ void initEntities() {
     // Bottom panel
     IREntity::EntityId bottomPanel =
         IRPrefab::Widget::makePanel(ivec2(0, 0), ivec2(canvasSize.x - kLeftW, kBottomH), "CONSOLE");
-    makeLeaf(
+    const int bottomLeaf = makeLeaf(
         centerRightCol,
         {SizeMode::FIXED_PX, static_cast<float>(kBottomH), 80, 400},
         bottomPanel,
         "bottom"
     );
 
-    // Wire splitter entities.
     buildSplitters();
-
-    // Set root bounds — the layout compute system reads these each frame.
-    setCanvasRoot(rootRow);
-
-    // Verify serialize/deserialize round-trip in-memory.
-    compute();
-    const std::string json = serialize();
-    const bool ok = deserialize(json);
-    compute();
-    if (!ok || serialize() != json) {
-        IR_LOG_WARN("ui_dockspace: layout serialize/deserialize round-trip FAILED");
-    } else {
-        IR_LOG_INFO("ui_dockspace: layout serialize/deserialize round-trip OK");
+    for (const auto &node : getLayout().nodes_) {
+        for (const auto splitter : node.splitterEntities_) {
+            IRPrefab::HoverHelp::set(
+                splitter,
+                "Splitter. Drag it to resize the panels on each side."
+            );
+        }
     }
+    const std::array panelBindings{
+        std::pair{leftLeaf, leftPanel},
+        std::pair{centerLeaf, centerPanel},
+        std::pair{rightLeaf, rightPanel},
+        std::pair{bottomLeaf, bottomPanel},
+    };
+    for (const auto &binding : panelBindings) {
+        IREntity::setComponent(binding.second, IRComponents::C_HitBox2DGui{});
+        IRPrefab::HoverHelp::set(
+            binding.second,
+            "Dock panel. Drag its title bar onto another panel to swap the two."
+        );
+    }
+    IRPrefab::HoverHelp::setProbeTarget(centerPanel);
+    if (g_autoWarmupFrames > 0 || IREngine::args().helpProbeWarmupFrames() > 0) {
+        if (!IRInput::isSyntheticInputActive()) {
+            IRInput::beginSyntheticInput();
+        }
+        // Start beyond the framebuffer's extra pixel border to exercise idle help.
+        IRInput::injectMouseMove({-100, -100});
+    }
+
+    setCanvasRoot(rootRow);
+    compute();
+    IRCommand::createCommand(
+        IRInput::KEY_MOUSE,
+        IRInput::PRESSED,
+        IRInput::kKeyButtonR,
+        [savedLayout = serialize(), panelBindings]() {
+            if (!deserialize(savedLayout)) {
+                IR_LOG_WARN("Could not restore the dockspace startup layout");
+                return;
+            }
+            cancelPanelDrag();
+            endSplitterDrag();
+            // The serialized layout holds split sizes; panel swaps change leaf bindings.
+            auto &layout = getLayout();
+            for (const auto &[leaf, panel] : panelBindings) {
+                layout.nodes_[leaf].widgetEntity_ = panel;
+                IREntity::setComponent(panel, IRComponents::C_LayoutLeaf{leaf});
+            }
+            ++layout.revision_;
+            compute();
+        },
+        IRInput::kModifierNone,
+        IRInput::kModifierNone,
+        "RESET LAYOUT",
+        "Restore the panel layout saved at startup"
+    );
 }
