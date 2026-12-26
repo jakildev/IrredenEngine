@@ -5,7 +5,6 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_video.hpp>
-#include <irreden/ir_window.hpp>
 #include <irreden/ir_math.hpp>
 
 // Systems — input
@@ -62,10 +61,14 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
 };
 int g_autoWarmupFrames = 0;
 
+constexpr int kFirstDragFrame = 2;
+constexpr int kFreshDragStep = 8;
+constexpr int kSplitterProbeFrames = kFirstDragFrame + kFreshDragStep;
+
 IRSystem::SystemId splitterResetProbe() {
     return IRSystem::createFrameSystem(
         "SplitterResetProbe",
-        [step = -IRMath::max(2, g_autoWarmupFrames), startup = std::string{}]() mutable {
+        [step = -kFirstDragFrame, startup = std::string{}]() mutable {
             using namespace IRPrefab::Layout;
             namespace GuiTest = IRPrefab::GuiTest;
             const auto move = [](int offset) {
@@ -120,10 +123,12 @@ IRSystem::SystemId splitterResetProbe() {
                 move(0);
                 IRInput::injectButton(IRInput::kMouseButtonLeft, IRInput::PRESSED);
                 break;
-            case 8:
+            case kFreshDragStep:
                 check("fresh_drag", true);
                 IRInput::injectButton(IRInput::kMouseButtonLeft, IRInput::RELEASED);
-                IRWindow::closeWindow();
+                IRInput::injectButton(IRInput::kKeyButtonR, IRInput::PRESSED);
+                IRInput::injectButton(IRInput::kKeyButtonR, IRInput::RELEASED);
+                IRInput::injectMouseMove({-100, -100});
                 break;
             }
         }
@@ -139,7 +144,6 @@ void initEntities();
 
 int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: ui_dockspace");
-    IREngine::args().flag("--splitter-reset-probe", "Check layout reset during a splitter drag");
     IREngine::init(argc, argv);
     IRDockspaceDemo::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     initSystems();
@@ -215,18 +219,16 @@ void initSystems() {
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
     );
 
-    if (IREngine::args().getFlag("--splitter-reset-probe")) {
-        IRVideo::declareAutoCaptureHandler(IRVideo::AutoCaptureVerb::SCREENSHOT);
-        IRVideo::armDeterministicAutoCapture();
+    IRVideo::appendAutoScreenshotIfRequested(
+        renderPipeline,
+        IRDockspaceDemo::g_autoWarmupFrames,
+        IRDockspaceDemo::kShots
+    );
+    // Finish the drag and restore idle input before the presentation probe takes the pointer.
+    if (IREngine::args().helpProbeWarmupFrames() >= IRDockspaceDemo::kSplitterProbeFrames) {
         renderPipeline.push_back(IRDockspaceDemo::splitterResetProbe());
-    } else {
-        IRVideo::appendAutoScreenshotIfRequested(
-            renderPipeline,
-            IRDockspaceDemo::g_autoWarmupFrames,
-            IRDockspaceDemo::kShots
-        );
-        Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
     }
+    Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -334,8 +336,7 @@ void initEntities() {
         );
     }
     IRPrefab::HoverHelp::setProbeTarget(centerPanel);
-    if (IREngine::args().getFlag("--splitter-reset-probe") || g_autoWarmupFrames > 0 ||
-        IREngine::args().helpProbeWarmupFrames() > 0) {
+    if (g_autoWarmupFrames > 0 || IREngine::args().helpProbeWarmupFrames() > 0) {
         if (!IRInput::isSyntheticInputActive()) {
             IRInput::beginSyntheticInput();
         }
