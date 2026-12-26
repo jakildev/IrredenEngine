@@ -503,4 +503,4 @@ platform-catchup: <repo> on <host-tag>
 2. `git status` — a detached HEAD at a run's `master` is that run's
    checkout; one left by walk-back is restored with `git checkout master`.
 3. Read the marker: `last_run_at` is the last write; `held_prs` was not swept.
-   Step 2 short-circuits if HEAD is unchanged and no PRs are in scope.
+   Step 2 exits if no PRs are in scope and neither HEAD nor the engine moved.
