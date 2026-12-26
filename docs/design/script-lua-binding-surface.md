@@ -42,6 +42,7 @@ column; any other field goes through its usertype property and is read as a
 copy. `:setField` checks the value itself, against the member type or against
 the Lua type the property reads as, because a `*FromLua` setter would store a
 default for a wrong type; a property write through `:at(i)` keeps that default.
+Only a property that then reads as `nil`, such as `C_TextStyle.font`, takes `nil`.
 The array element accessors remain on the Lua-typed view only: a codegen'd
 array field has no property, so a body that uses `:getElem` or `:setElem` on it
 runs under CODEGEN alone.

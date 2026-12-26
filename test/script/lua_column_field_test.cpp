@@ -6,8 +6,10 @@
 #include <irreden/common/components/component_local_transform_lua.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
+#include <irreden/render/components/component_text_style_lua.hpp>
 #include <irreden/script/lua_bindings_default.hpp>
 #include <irreden/script/lua_script.hpp>
+#include <irreden/update/components/component_collision_response_lua.hpp>
 #include <irreden/update/components/component_velocity_3d_lua.hpp>
 
 #include <cstdint>
@@ -66,6 +68,18 @@ template <> inline void bindLuaType<ColumnProbe>(LuaScript &script) {
         [](const ColumnProbe &probe) { return probe.speed_ * 0.5f; },
         [](ColumnProbe &probe, float value) { probe.speed_ = value * 2.0f; }
     );
+    // Optional: reads nil while the trail is empty, and nil clears it.
+    type["first"] = sol::property(
+        [](const ColumnProbe &probe) {
+            return probe.trail_.empty() ? sol::optional<int>{} : probe.trail_.front();
+        },
+        [](ColumnProbe &probe, sol::object value) {
+            probe.trail_.clear();
+            if (value.get_type() != sol::type::lua_nil) {
+                probe.trail_.push_back(value.as<int>());
+            }
+        }
+    );
     type["span"] = sol::property(
         [](ColumnProbe &probe, sol::this_state ts) {
             return sol::state_view{ts}.create_table_with("low", probe.speed_, "high", probe.wide_);
@@ -88,6 +102,8 @@ class LuaColumnFieldTest : public testing::Test {
         m_lua.registerTypeFromTraits<ColumnProbe>();
         m_lua.registerTypeFromTraits<IRComponents::C_Velocity3D>();
         m_lua.registerTypeFromTraits<IRComponents::C_LocalTransform>();
+        m_lua.registerTypeFromTraits<IRComponents::C_TextStyle>();
+        m_lua.registerTypeFromTraits<IRComponents::C_CollisionResponse>();
         m_lua.lua()["spawnProbes"] = [](int count) {
             for (int i = 0; i < count; ++i) {
                 IREntity::createEntity(ColumnProbe{});
@@ -232,6 +248,8 @@ TEST_F(LuaColumnFieldTest, BadAccessRaisesAndLeavesTheRowUnchanged) {
         {"C:setField(0, 'tint', nil)", "'tint' takes a userdata, got a nil"},
         {"C:setField(0, 'tint', 3)", "'tint' takes a userdata, got a number"},
         {"C:setField(0, 'half', 'x')", "'half' takes a number, got a string"},
+        {"C:setField(0, 'half', nil)", "'half' takes a number, got a nil"},
+        {"C:setField(0, 'half')", "'half' takes a number, got a nil"},
         {"C:setField(0, 'span', nil)", "'span' takes a table, got a nil"},
         {"C:setField(0, 'span', 3)", "'span' takes a table, got a number"},
         {"C:setField(0, 'doubled', 3)", "is a method, not a field"},
@@ -487,6 +505,45 @@ TEST_F(LuaColumnFieldTest, AVectorPropertyRefusesAValueThatIsNotAVector) {
     EXPECT_EQ(after.translation_, IRMath::vec3(7.0f, 8.0f, 9.0f));
     EXPECT_EQ(after.scale_, IRMath::vec3(3.0f, 4.0f, 5.0f));
     EXPECT_EQ(after.rotation_, IRMath::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+}
+
+TEST_F(LuaColumnFieldTest, OnlyAnOptionalPropertyTakesNil) {
+    const auto entity = IREntity::createEntity(ColumnProbe{});
+    // Unset, set, then cleared after the view has seen it hold a number.
+    EXPECT_EQ(tickError("C:setField(0, 'first', nil)"), "");
+    EXPECT_EQ(tickError("C:setField(0, 'first', 7) got = C:getField(0, 'first')"), "");
+    EXPECT_EQ(m_lua.lua()["got"].get<int>(), 7);
+    EXPECT_EQ(probe(entity).trail_, std::vector<int>{7});
+    EXPECT_EQ(tickError("C:setField(0, 'first', nil) got = C:getField(0, 'first')"), "");
+    EXPECT_FALSE(m_lua.lua()["got"].valid());
+    EXPECT_TRUE(probe(entity).trail_.empty());
+}
+
+TEST_F(LuaColumnFieldTest, AnEngineNumberPropertyRefusesAValueItCannotHold) {
+    using IRComponents::C_CollisionResponse;
+    using IRComponents::C_TextStyle;
+    C_TextStyle style;
+    style.voxel_.voxelSize_ = 3;
+    style.voxel_.depth_ = 2;
+    C_CollisionResponse response;
+    response.restSpeed_ = 1.5f;
+    const auto entity = IREntity::createEntity(style, response);
+
+    const std::vector<std::pair<std::string, std::string>> writes{
+        {"C_TextStyle", "C:setField(0, 'voxelSize', nil)"},
+        {"C_TextStyle", "C:setField(0, 'voxelSize', 1.5)"},
+        {"C_TextStyle", "C:setField(0, 'voxelDepth', nil)"},
+        {"C_TextStyle", "C:setField(0, 'voxelDepth', 1.5)"},
+        {"C_CollisionResponse", "C:setField(0, 'restSpeed', nil)"},
+    };
+    for (const auto &[component, body] : writes) {
+        SCOPED_TRACE(component + " " + body);
+        EXPECT_NE(tickError(body, "components", component), "");
+        const auto &voxel = IREntity::getComponent<C_TextStyle>(entity).voxel_;
+        EXPECT_EQ(voxel.voxelSize_, 3);
+        EXPECT_EQ(voxel.depth_, 2);
+        EXPECT_FLOAT_EQ(IREntity::getComponent<C_CollisionResponse>(entity).restSpeed_, 1.5f);
+    }
 }
 
 TEST_F(LuaColumnFieldTest, APropertyWriteThroughARowKeepsItsDefault) {

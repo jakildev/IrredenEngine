@@ -684,8 +684,8 @@ class LuaScript {
                 auto *typed = IREntity::castComponentDataPointer<T>(data);
                 return sol::make_object(lua, T{typed->dataVector[row]});
             } else {
-                throw sol::error{"the component cannot be copied, so neither 'at' on a 'reads' "
-                                 "column nor 'getField' can return a value that owns its data"};
+                throw sol::error{"the component cannot be copied, which 'at' on a 'reads' column, "
+                                 "'getField' of an object and 'setField' to nil need"};
             }
         };
         accessor.replacer_ =

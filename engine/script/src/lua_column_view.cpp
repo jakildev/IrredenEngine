@@ -79,8 +79,8 @@ end
 
 -- sol2 ignores an assignment to a name bound as a method, and a property's
 -- setter may turn a value of the wrong type into a default, so both are refused
--- before the write. A property that reads as a number, string or boolean can be
--- optional, so its setter decides about nil.
+-- before the write. Only an optional property holds nil, and one that is set
+-- reads like any other, so nil is tried on a copy of the row first.
 local function requireAssignable(state, row, name, value)
     local shape = shapeOf(state, row, name)
     if shape == 'function' then
@@ -94,7 +94,12 @@ local function requireAssignable(state, row, name, value)
     if shape == 'table' or shape == 'userdata' then
         fits = given == 'table' or given == 'userdata'
     else
-        fits = given == shape or shape == 'nil' or given == 'nil'
+        fits = given == shape or shape == 'nil'
+        if given == 'nil' then
+            local copy = column.copyRow(state.column, row)
+            copy[name] = nil
+            fits = copy[name] == nil
+        end
     end
     if not fits then
         error("setField: field '" .. name .. "' takes a " .. shape .. ", got a " .. given, 3)
