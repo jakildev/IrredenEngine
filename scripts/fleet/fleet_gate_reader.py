@@ -624,17 +624,20 @@ class GateReader:
         return latest
 
     def readings(self, sha):
-        """`latest_runs`, less each deferred workflow's run that is no reading
-        of the head: any run on a head with no build of it, and a skipped run
-        under a newer one."""
+        """`latest_runs`, with each deferred workflow read from its build
+        alone: the newest pull_request run, and no reading when that run was
+        skipped, was cancelled or has not completed. A dispatched run of a
+        deferred workflow may do other work than the pull request's."""
         latest = self.latest_runs(sha)
         deferred = self.deferred_workflows()
         if not deferred:
             return latest
-        built = owed_workflows.builds(self.all_runs(sha))
-        return {path: run for path, run in latest.items()
-                if path not in deferred
-                or (path in built and run.get("conclusion") != "skipped")}
+        readings = {path: run for path, run in latest.items() if path not in deferred}
+        for path, run in owed_workflows.builds(self.all_runs(sha)).items():
+            if (path in deferred and run.get("status") == "completed"
+                    and run.get("conclusion") != "cancelled"):
+                readings[path] = run
+        return readings
 
     def carry_source(self, sha):
         """The head a trusted restack-carry check on `sha` names, or None.

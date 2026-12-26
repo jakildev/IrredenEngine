@@ -757,9 +757,9 @@ class DeferredReadings(unittest.TestCase):
         def carry_source(self, sha):
             return self.carry.get(sha)
 
-    def long(self, id_, conclusion="success", status="completed"):
+    def long(self, id_, conclusion="success", status="completed", event="pull_request"):
         return UnbuiltHead.pr_run(id_, self.LONG, f"2026-01-01T00:00:{id_:02d}Z",
-                                  conclusion, status)
+                                  conclusion, status, event)
 
     def reading(self, *runs):
         return self.Reader({self.HEAD: list(runs)}, {}).readings(self.HEAD).get(self.LONG)
@@ -776,6 +776,24 @@ class DeferredReadings(unittest.TestCase):
             with self.subTest(runs=runs):
                 reading = self.reading(*runs)
                 self.assertEqual(reading and reading["id"], expected)
+
+    def test_only_the_newest_pull_request_run_is_a_reading(self):
+        dispatched = self.long(2, event="workflow_dispatch")
+        for runs, expected in (
+                ([self.long(1, "failure"), dispatched], 1),
+                ([dispatched], None),
+                ([self.long(1), self.long(2, "cancelled")], None),
+                ([self.long(1), self.long(2, None, "in_progress")], None)):
+            with self.subTest(runs=runs):
+                reading = self.reading(*runs)
+                self.assertEqual(reading and reading["id"], expected)
+
+    def test_another_workflow_keeps_its_newest_completed_run_of_any_event(self):
+        failed = UnbuiltHead.pr_run(1, self.OTHER, "2026-01-01T00:00:01Z", "failure")
+        dispatched = UnbuiltHead.pr_run(2, self.OTHER, "2026-01-01T00:00:02Z",
+                                        event="workflow_dispatch")
+        reader = self.Reader({self.HEAD: [failed, dispatched]}, {})
+        self.assertEqual(reader.readings(self.HEAD), {self.OTHER: dispatched})
 
     def test_a_skipped_run_of_another_workflow_is_a_reading(self):
         skipped = UnbuiltHead.pr_run(1, self.OTHER, "2026-01-01T00:00:00Z", "skipped")
@@ -799,6 +817,15 @@ class DeferredReadings(unittest.TestCase):
         self.assertEqual(self.carried(self.long(1), self.long(2, "skipped")), no_run)
         self.assertEqual(self.carried(self.long(1))[1],
                          {self.OTHER: self.REPLACED, self.LONG: self.REPLACED})
+
+    def test_a_dispatched_pass_on_the_replaced_head_does_not_hide_its_failed_run(self):
+        lines, carried = self.carried(
+            self.long(1, "failure"), self.long(2, event="workflow_dispatch"))
+        self.assertEqual(carried[self.LONG], self.REPLACED)
+        self.assertEqual(
+            [line for line in lines[0] if self.LONG in line],
+            [f"{self.LONG} failed on head aaaaaaaaa (carried from bbbbbbbbb) "
+             "(master: none)"])
 
 
 if __name__ == "__main__":

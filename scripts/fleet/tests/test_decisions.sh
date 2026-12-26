@@ -1013,6 +1013,8 @@ linted = [run(lint, ago(90))]
 built = run(long_build, ago(85), id=2)
 # A native stack member's run: started, and its one job skipped.
 skipped = run(long_build, ago(80), id=3, conclusion="skipped")
+linting = run(lint, ago(70), id=4, status="in_progress", conclusion=None)
+building = run(long_build, ago(70), id=5, status="in_progress", conclusion=None)
 retarget = [{"event": "base_ref_changed", "created_at": ago(60)}]
 rows = {  # number: (base, extra labels, changed files, runs on the head, events)
     6201: ("master", [], ["engine/a.cpp"], linted, retarget),
@@ -1033,9 +1035,16 @@ rows = {  # number: (base, extra labels, changed files, runs on the head, events
     6214: ("claude/1-parent", [], ["engine/a.cpp"], linted + [built], []),
     6215: ("claude/1-parent", [], ["engine/a.cpp"], linted + [skipped], []),
     6216: ("claude/1-parent", [], ["engine/a.cpp"], linted + [built, skipped], []),
+    6217: ("claude/1-parent", [], ["engine/a.cpp"], [linting, skipped], []),
+    6218: ("master", [], ["engine/a.cpp"], [linting, skipped], retarget),
+    6219: ("master", [], ["engine/a.cpp"], linted + [building], retarget),
     6221: ("master", [], ["engine/a.cpp"], linted, retarget),
 }
 heads = {number: f"{number}" * 10 for number in rows}
+# Replaced heads a restack-carry check names: one that built the long workflow,
+# and one whose pull request run of it failed under a later dispatched pass.
+BUILT, DISPATCHED = "b" * 40, "d" * 40
+carries = {6217: BUILT, 6218: BUILT, 6219: DISPATCHED}
 spec = {
     "workflows": {
         "lint.yml": "on:\n  pull_request:\n",
@@ -1043,7 +1052,14 @@ spec = {
                      "    paths:\n      - 'engine/**'\njobs:\n  build:\n"
                      "    if: github.event_name != 'pull_request' || "
                      "github.event.pull_request.base.ref == 'master'\n")},
-    "runs": {**{heads[number]: row[3] for number, row in rows.items()}, "6222" * 10: linted},
+    "runs": {**{heads[number]: row[3] for number, row in rows.items()}, "6222" * 10: linted,
+             BUILT: linted + [built],
+             DISPATCHED: linted + [run(long_build, ago(85), id=6, conclusion="failure"),
+                                   run(long_build, ago(80), id=7, event="workflow_dispatch")]},
+    "carry_checks": {heads[number]: [{
+        "id": number, "name": "restack-carry", "app": {"id": 15368}, "status": "completed",
+        "conclusion": "success", "external_id": f"restack-carry:{source}"}]
+        for number, source in carries.items()},
     "files": {str(number): row[2] for number, row in rows.items()},
     "changed_files": {"6208": 2, "6213": 2},
     "statuses": {heads[number]: {
@@ -1097,7 +1113,7 @@ assert_eq "$(owed_holds 6209)" "$(owed_line 620962096 "tier-0 will close and reo
     "a head whose newest run was skipped is held as one with no run"
 assert_eq "$(owed_holds 6210)" "$(owed_line 621062106 "tier-0 will close and reopen the PR")" \
     "an older passing run under a skipped one is no build"
-for number in 6201 6202 6203 6204 6205 6208 6209 6210 6211 6213 6215 6216 6221; do
+for number in 6201 6202 6203 6204 6205 6208 6209 6210 6211 6213 6215 6216 6217 6219 6221; do
     assert_contains "$(section_of "$number")" "Merge queue: held" "PR $number is listed as held"
 done
 for number in 6206 6207 6212 6214; do
@@ -1111,6 +1127,13 @@ for number in 6215 6216; do
     assert_eq "$(owed_holds "$number")" "$(owed_holds 6211)" \
         "PR $number: a stacked head whose newest run was skipped waits for its replay"
 done
+assert_contains "$(owed_holds 6217)" "$(owed_holds 6211)" \
+    "a build carried from a replaced head does not stand in for the replay of a stacked head"
+assert_absent "$(owed_holds 6218)" "never ran on head" \
+    "a head aimed at master with a carried build of the workflow is not held for it"
+assert_contains "$(owed_holds 6219)" \
+    "hold: .github/workflows/long.yml failed on head 621962196 (carried from ddddddddd)" \
+    "a dispatched pass on a replaced head does not stand in for its failed pull request run"
 for number in 6208 6213; do
     assert_eq "$(owed_holds "$number")" \
         "hold: owed workflows unreadable (changed-file count 2 != listed 1)" \

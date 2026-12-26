@@ -35,7 +35,9 @@
 # master is held for each such workflow its changed files admit that has no
 # build on its head, with tier-0's repair or a person's as the remedy. An
 # approved stacked PR is held the same way until its replay onto master; one
-# whose head has a build of each is not.
+# whose head has a build of each is not, and a build carried from a replaced
+# head does not count for it. Such a workflow is read from its newest
+# pull_request run alone, on a carried head too.
 #
 # A red that master already carries is told apart from the PR's own. When the
 # head and master both failed a workflow whose jobs annotate their failed
@@ -413,15 +415,17 @@ def stranded_remedy(reader, pr, prs, repo):
 
 def owed_workflow_holds(reader, pr, carried, remedy):
     """The holds for the workflows that build only for a pull request aimed at
-    master, each on a head with no build of it and no carried reading. `remedy`
-    is called when that head is aimed at master."""
+    master, each on a head with no build of it. A carried reading stands in
+    for the build only on a head aimed at master, where `remedy` is called: a
+    stacked head is replayed whatever a replaced head built."""
+    stacked = fleet_checks_red.stack_base(pr)
     try:
         absent = {path: row for path, row in reader.deferred_unbuilt(pr["headRefOid"]).items()
-                  if path not in carried}
+                  if stacked or path not in carried}
         owed = reader.admitted(pr, absent)
     except (Unreadable, KeyError, TypeError, ValueError) as e:
         return [f"owed workflows unreadable ({e})"]
-    if owed and fleet_checks_red.stack_base(pr):
+    if owed and stacked:
         return [f"long workflows ({', '.join(sorted(owed.values()))}) run when this PR is "
                 "replayed onto master — nothing to trigger, and a merge from the stack "
                 "would land it unbuilt"]

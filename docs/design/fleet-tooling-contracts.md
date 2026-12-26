@@ -524,7 +524,9 @@ full sha. The walk is bounded at 16 markers, because the child at position p is
 restacked p−1 times before its turn. A stacked head built no long workflow and
 its skipped run is not carried, so it has none to give: a child's first build is
 the one on `master`, and the merge lane counts no carried reading toward what a
-head owes. Failures carry as failures, and every
+head owes. A long workflow carries from the replaced head's newest
+`pull_request` run alone, so a dispatched pass there never hides a failed build.
+Failures carry as failures, and every
 carried reading names its source head. The carry saves the wait on the gates
 GitHub does not require. `fleet-tests` alone runs about 20 minutes when it is
 not path-skipped.
@@ -540,6 +542,9 @@ not path-skipped.
   for by the carry note, and `CLEAN` passes as it would anyway.
 - It never lets the carry note cover a workflow nothing has read. One still
   running on the head that no head in the chain finished is a hold of its own.
+- It never lets a carried build stand in for the replay of a stacked head. The
+  replay hold reads the stacked head's own build, so it does not come and go
+  with whether a gate still running there started the walk.
 - It never makes a carried failure a stale-refresh candidate. Tier-0's
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.
