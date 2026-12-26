@@ -13,8 +13,8 @@ WORKFLOW_ROOT = ROOT / ".github" / "workflows"
 NO_GROUP = "no-group"
 PR_REPLACE = "pr-replace"
 BRANCH_REPLACE = "branch-replace"
+PUSH_FINISHES = "push-finishes"
 ALL_CHECKS = "all-checks"
-FLEET_TESTS = "fleet-tests"
 SERIAL = "serial"
 SERIAL_JOB = "serial-job"
 
@@ -31,7 +31,7 @@ POLICY = {
     "dependency-pins.yml": BRANCH_REPLACE,
     "duplicate-functions.yml": PR_REPLACE,
     "engine-tests.yml": BRANCH_REPLACE,
-    "fleet-tests.yml": FLEET_TESTS,
+    "fleet-tests.yml": PUSH_FINISHES,
     "format-check.yml": PR_REPLACE,
     "glsl-front-end.yml": BRANCH_REPLACE,
     "header-checks.yml": PR_REPLACE,
@@ -58,16 +58,7 @@ _TOP_CONCURRENCY_RE = re.compile(
     r"  cancel-in-progress: (?P<cancel>.+)$",
     re.MULTILINE,
 )
-_FLEET_JOB_RE = re.compile(
-    r"^  fleet-tests:\n"
-    r"    needs: changes\n"
-    r"    if: needs\.changes\.outputs\.covered == 'true'\n"
-    r"    concurrency:\n"
-    r"      group: (?P<group>.+)\n"
-    r"      cancel-in-progress: (?P<cancel>.+)$",
-    re.MULTILINE,
-)
-_FLEET_JOB_COMMENT_RE = re.compile(r"(?P<comment>(?:^  #.*\n)+)^  fleet-tests:$", re.MULTILINE)
+_TOP_COMMENT_RE = re.compile(r"(?P<comment>(?:^#.*\n)+)^concurrency:$", re.MULTILINE)
 _SERIAL_JOB_RE = re.compile(
     r"^  grade:\n"
     r"    if: .+\n"
@@ -154,6 +145,16 @@ def _contexts() -> dict[str, Context]:
     }
 
 
+def _suite_cancel_errors(cancel: str, contexts: dict[str, Context]) -> list[str]:
+    cancels = {label: evaluate_flag(cancel, context) for label, context in contexts.items()}
+    errors = []
+    if not all(cancels[label] for label in ("pr_a1", "pr_a2", "pr_b")):
+        errors.append("a pull request head does not cancel its running suite")
+    if any(cancels[label] for label in ("push_a1", "push_a2", "push_b")):
+        errors.append("a push cancels a running suite")
+    return errors
+
+
 def policy_errors(name: str, text: str) -> list[str]:
     errors: list[str] = []
     mode = POLICY[name]
@@ -178,10 +179,12 @@ def policy_errors(name: str, text: str) -> list[str]:
         if group != "baseline-edits-grader" or cancel != "false":
             errors.append("serial grader must share one non-cancelling group")
         return errors
-    if cancel != "true":
+    contexts = _contexts()
+    if mode == PUSH_FINISHES:
+        errors.extend(_suite_cancel_errors(cancel, contexts))
+    elif cancel != "true":
         errors.append("top-level replacement is not cancel-in-progress")
 
-    contexts = _contexts()
     keys = {label: evaluate_group(group, context) for label, context in contexts.items()}
     if mode == ALL_CHECKS:
         same_a = evaluate_group(group, Context("workflow_run", 1, workflow_run_sha="a" * 40))
@@ -195,14 +198,14 @@ def policy_errors(name: str, text: str) -> list[str]:
     if not group.startswith(f"{slug}-${{{{ github.event_name }}}}-"):
         errors.append("group does not isolate workflow and event identity")
 
-    if mode in (PR_REPLACE, BRANCH_REPLACE):
+    if mode in (PR_REPLACE, BRANCH_REPLACE, PUSH_FINISHES):
         if keys["pr_a1"] != keys["pr_a2"] or keys["pr_a1"] == keys["pr_b"]:
             errors.append("successive heads of one PR must replace only each other")
     else:
         if keys["pr_a1"] == keys["pr_a2"]:
             errors.append("retained PR events share a group")
 
-    if mode == BRANCH_REPLACE:
+    if mode in (BRANCH_REPLACE, PUSH_FINISHES):
         if keys["push_a1"] != keys["push_a2"] or keys["push_a1"] == keys["push_b"]:
             errors.append("successive pushes to one ref must replace only each other")
     elif keys["push_a1"] == keys["push_a2"]:
@@ -218,35 +221,12 @@ def policy_errors(name: str, text: str) -> list[str]:
     if len({keys["pr_a1"], keys["push_a1"], keys["manual_1"]}) != 3:
         errors.append("different event classes collide")
 
-    if mode == FLEET_TESTS:
-        match = _FLEET_JOB_RE.search(text)
-        if not match:
-            errors.append("Fleet Tests suite replacement bypasses detector admission")
-        else:
-            suite_group = match.group("group")
-            cancels = {
-                label: evaluate_flag(match.group("cancel"), context)
-                for label, context in contexts.items()
-            }
-            if not all(cancels[label] for label in ("pr_a1", "pr_a2", "pr_b")):
-                errors.append("a pull request head does not cancel its running suite")
-            if any(cancels[label] for label in ("push_a1", "push_a2", "push_b")):
-                errors.append("a push cancels a running suite")
-            suite_keys = {
-                label: evaluate_group(suite_group, context)
-                for label, context in contexts.items()
-            }
-            if suite_keys["pr_a1"] != suite_keys["pr_a2"]:
-                errors.append("covered heads of one PR do not share a suite group")
-            if suite_keys["push_a1"] != suite_keys["push_a2"]:
-                errors.append("covered pushes to master do not share a suite group")
-            if suite_keys["manual_1"] == suite_keys["manual_2"]:
-                errors.append("manual Fleet Tests suite jobs share a group")
-        comment = _FLEET_JOB_COMMENT_RE.search(text)
+    if mode == PUSH_FINISHES:
+        comment = _TOP_COMMENT_RE.search(text)
         if not comment:
-            errors.append("Fleet Tests suite cancel rule is not explained in a comment")
+            errors.append("the cancel rule is not explained in a comment")
         elif re.search(r"#\d+", comment.group("comment")):
-            errors.append("Fleet Tests suite comment names an issue or pull request")
+            errors.append("the cancel rule's comment names an issue or pull request")
     return errors
 
 
@@ -310,12 +290,6 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
         )
         self.assertIn("same target SHA", "\n".join(policy_errors("all-checks.yml", all_checks)))
 
-        fleet_tests = self.workflow("fleet-tests.yml").replace("    concurrency:\n", "", 1)
-        self.assertIn(
-            "bypasses detector admission",
-            "\n".join(policy_errors("fleet-tests.yml", fleet_tests)),
-        )
-
         auto_rereview = self.workflow("auto-rereview.yml").replace(
             "permissions:\n",
             "concurrency:\n  group: auto-rereview-${{ github.run_id }}\n"
@@ -336,26 +310,30 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "\n".join(policy_errors("baseline-edits-label.yml", label_grader)),
         )
 
-    def test_fleet_suite_cancel_arm_mutations_fail(self):
-        text = self.workflow("fleet-tests.yml")
-        match = _FLEET_JOB_RE.search(text)
-        self.assertIsNotNone(match)
-        start, end = match.span("cancel")
-        for literal, finding in (
-            ("true", "a push cancels a running suite"),
-            ("false", "a pull request head does not cancel its running suite"),
+    def test_suite_cancel_arm_mutations_fail(self):
+        for name, block in (
+            ("fleet-tests.yml", _TOP_CONCURRENCY_RE),
         ):
-            mutated = text[:start] + literal + text[end:]
-            self.assertEqual(policy_errors("fleet-tests.yml", mutated), [finding])
+            text = self.workflow(name)
+            match = block.search(text)
+            self.assertIsNotNone(match)
+            start, end = match.span("cancel")
+            for literal, finding in (
+                ("true", "a push cancels a running suite"),
+                ("false", "a pull request head does not cancel its running suite"),
+            ):
+                with self.subTest(workflow=name, literal=literal):
+                    mutated = text[:start] + literal + text[end:]
+                    self.assertEqual(policy_errors(name, mutated), [finding])
 
-    def test_fleet_suite_comment_mutations_fail(self):
+    def test_cancel_comment_mutations_fail(self):
         text = self.workflow("fleet-tests.yml")
-        comment = _FLEET_JOB_COMMENT_RE.search(text)
+        comment = _TOP_COMMENT_RE.search(text)
         self.assertIsNotNone(comment)
         start, end = comment.span("comment")
         for replacement, finding in (
             ("", "not explained in a comment"),
-            ("  # See #1234.\n", "names an issue or pull request"),
+            ("# See #1234.\n", "names an issue or pull request"),
         ):
             mutated = text[:start] + replacement + text[end:]
             self.assertIn(finding, "\n".join(policy_errors("fleet-tests.yml", mutated)))

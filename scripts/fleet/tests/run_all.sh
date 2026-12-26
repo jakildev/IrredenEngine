@@ -32,13 +32,30 @@
 # event into the fleet's real event root. Accounting suites opt back in with a
 # temp root.
 #
+# With `--jobs` above one, each worker runs its suites in its own clone of the
+# commit under test, so a suite that changes its checkout is named exactly and
+# cannot reach a suite beside it. The clones hold committed files only, so a
+# dirty checkout is refused. The suites in serial_suites.txt run one at a time
+# after the others. A suite that changes its checkout stops the run: no further
+# suite starts, and the ones already running finish and report.
+#
 # Usage:
-#   run_all.sh [--only <substring>] [--tier <name>] [--list] [--timeout <seconds>]
+#   run_all.sh [--only <substring>] [--tier <name>] [--suites <file>] [--list]
+#              [--jobs <count>] [--check-reads] [--timeout <seconds>]
 #
 # Options:
 #   --only <substring>  Run only suites whose filename contains <substring>.
 #   --tier <name>       Run the suites in tier_<name>.txt. The fast tier uses
 #                       a 30s timeout (90s on native Windows).
+#   --suites <file>     Run the suites <file> names, one filename per line. A
+#                       name that is not a discovered suite is an error.
+#   --jobs <count>      Run up to <count> suites at once (default 1). Above one,
+#                       the log also gives the core and worker counts, each
+#                       suite's wall time and the total, and every default
+#                       timeout is doubled.
+#   --check-reads       Fail a suite that opens a file fleet_test_selection.py
+#                       would not have picked that suite for. Needs --jobs
+#                       above one, and a filesystem that records access times.
 #   --list              Print the discovered suite list; run nothing.
 #   --timeout <secs>    Per-suite timeout (default 120; 360 on native
 #                       Windows). 0 disables. An explicit value is literal
@@ -58,6 +75,7 @@
 #   0  every selected suite passed or was skipped (or --list / --help)
 #   1  at least one suite failed, timed out, or none matched --only
 #   2  usage error
+#   129, 130, 143  a --jobs run stopped by HUP, INT or TERM, its suites included
 #
 # Source of truth: scripts/fleet/tests/run_all.sh in the engine repo.
 set -uo pipefail
@@ -67,7 +85,10 @@ TESTS_DIR=$(cd "$(dirname "$0")" && pwd)
 
 only=""
 tier=""
+suites_file=""
 list_only=0
+jobs=1
+check_reads=0
 per_timeout=""
 
 # `env -u` arguments naming the clone roots and every FLEET_* variable the
@@ -91,7 +112,7 @@ fi
 
 die_usage() {
     echo "$PROG: $1" >&2
-    echo "usage: $PROG [--only <substring>] [--tier <name>] [--list] [--timeout <seconds>]" >&2
+    echo "usage: $PROG [--only <substring>] [--tier <name>] [--suites <file>] [--list] [--jobs <count>] [--check-reads] [--timeout <seconds>]" >&2
     exit 2
 }
 
@@ -101,6 +122,11 @@ while [[ $# -gt 0 ]]; do
         --only=*)   only="${1#--only=}"; [[ -n "$only" ]] || die_usage "--only needs a value"; shift ;;
         --tier)     [[ $# -ge 2 && -n "$2" ]] || die_usage "--tier needs a value"; tier="$2"; shift 2 ;;
         --tier=*)   tier="${1#--tier=}"; [[ -n "$tier" ]] || die_usage "--tier needs a value"; shift ;;
+        --suites)   [[ $# -ge 2 && -n "$2" ]] || die_usage "--suites needs a value"; suites_file="$2"; shift 2 ;;
+        --suites=*) suites_file="${1#--suites=}"; [[ -n "$suites_file" ]] || die_usage "--suites needs a value"; shift ;;
+        --jobs)     [[ $# -ge 2 && -n "$2" ]] || die_usage "--jobs needs a value"; jobs="$2"; shift 2 ;;
+        --jobs=*)   jobs="${1#--jobs=}"; [[ -n "$jobs" ]] || die_usage "--jobs needs a value"; shift ;;
+        --check-reads) check_reads=1; shift ;;
         --timeout)  [[ $# -ge 2 && -n "$2" ]] || die_usage "--timeout needs a value"; per_timeout="$2"; shift 2 ;;
         --timeout=*) per_timeout="${1#--timeout=}"; [[ -n "$per_timeout" ]] || die_usage "--timeout needs a value"; shift ;;
         --list)     list_only=1; shift ;;
@@ -112,6 +138,9 @@ while [[ $# -gt 0 ]]; do
         *)          die_usage "unknown argument '$1'" ;;
     esac
 done
+
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die_usage "--jobs takes a whole number above zero"
+[[ "$check_reads" -eq 0 || "$jobs" -gt 1 ]] || die_usage "--check-reads needs --jobs above one"
 
 if [[ -z "$per_timeout" ]]; then
     # Native Windows (MSYS2 / Git-for-Windows) spends over half of a suite's
@@ -128,6 +157,10 @@ if [[ -z "$per_timeout" ]]; then
             per_timeout=360; timeout_source="windows host default" ;;
         *) per_timeout=120; timeout_source="default" ;;
     esac
+    # Suites running beside others get less of the host each.
+    if [[ "$jobs" -gt 1 ]]; then
+        per_timeout=$((per_timeout * 2)); timeout_source="$timeout_source, doubled for --jobs"
+    fi
 else
     timeout_source="--timeout"
 fi
@@ -139,43 +172,78 @@ for f in "$TESTS_DIR"/test_*.sh "$TESTS_DIR"/test_*.py; do
     discovered_suites+=("$f")
 done
 
+is_discovered() {  # $1 = suite filename
+    local discovered
+    for discovered in ${discovered_suites[@]+"${discovered_suites[@]}"}; do
+        [[ "${discovered##*/}" != "$1" ]] || return 0
+    done
+    return 1
+}
+
+# Reads the suite names in file $2 into manifest_entries. $1 names the file in
+# errors. `#` starts a comment.
+manifest_entries=()
+read_manifest() {
+    local entry seen_entry
+    manifest_entries=()
+    while IFS= read -r entry || [[ -n "$entry" ]]; do
+        entry="${entry%%#*}"
+        entry=$(printf '%s' "$entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
+        [[ -n "$entry" ]] || continue
+        for seen_entry in ${manifest_entries[@]+"${manifest_entries[@]}"}; do
+            [[ "$seen_entry" != "$entry" ]] || die_usage "$1 contains duplicate suite '$entry'"
+        done
+        is_discovered "$entry" || die_usage "$1 names undiscovered suite '$entry'"
+        manifest_entries+=("$entry")
+    done < "$2"
+    [[ ${#manifest_entries[@]} -gt 0 ]] || die_usage "$1 manifest is empty"
+}
+
 tier_entries=()
 if [[ -n "$tier" ]]; then
     tier_manifest="$TESTS_DIR/tier_${tier}.txt"
     [[ -f "$tier_manifest" ]] || die_usage "unknown tier '$tier': $tier_manifest is missing"
-    while IFS= read -r tier_entry || [[ -n "$tier_entry" ]]; do
-        tier_entry="${tier_entry%%#*}"
-        tier_entry=$(printf '%s' "$tier_entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
-        [[ -n "$tier_entry" ]] || continue
-        for seen_entry in ${tier_entries[@]+"${tier_entries[@]}"}; do
-            [[ "$seen_entry" != "$tier_entry" ]] || die_usage \
-                "tier '$tier' contains duplicate suite '$tier_entry'"
-        done
-        found_entry=0
-        for discovered in "${discovered_suites[@]}"; do
-            if [[ "$(basename "$discovered")" == "$tier_entry" ]]; then
-                found_entry=1
-                break
-            fi
-        done
-        [[ "$found_entry" -eq 1 ]] || die_usage \
-            "tier '$tier' names undiscovered suite '$tier_entry'"
-        tier_entries+=("$tier_entry")
-    done < "$tier_manifest"
-    [[ ${#tier_entries[@]} -gt 0 ]] || die_usage "tier '$tier' manifest is empty"
+    read_manifest "tier '$tier'" "$tier_manifest"
+    tier_entries=(${manifest_entries[@]+"${manifest_entries[@]}"})
 fi
 
+named_entries=()
+if [[ -n "$suites_file" ]]; then
+    [[ -f "$suites_file" ]] || die_usage "--suites file '$suites_file' is missing"
+    read_manifest "--suites file '$suites_file'" "$suites_file"
+    named_entries=(${manifest_entries[@]+"${manifest_entries[@]}"})
+fi
+
+# serial_suites.txt: a suite filename, then the reason it cannot run beside
+# others, one per line.
+serial_entries=()
+serial_manifest="$TESTS_DIR/serial_suites.txt"
+if [[ "$jobs" -gt 1 && -f "$serial_manifest" ]]; then
+    while read -r serial_entry serial_reason || [[ -n "$serial_entry" ]]; do
+        [[ -n "$serial_entry" && "$serial_entry" != \#* ]] || continue
+        is_discovered "$serial_entry" || die_usage \
+            "serial_suites.txt names undiscovered suite '$serial_entry'"
+        [[ -n "$serial_reason" ]] || die_usage \
+            "serial_suites.txt gives no reason for '$serial_entry'"
+        serial_entries+=("$serial_entry")
+    done < "$serial_manifest"
+fi
+
+is_listed() {  # $1 = suite filename, rest = list
+    local wanted="$1" entry
+    shift
+    for entry in "$@"; do
+        [[ "$entry" != "$wanted" ]] || return 0
+    done
+    return 1
+}
+
 suites=()
-for f in "${discovered_suites[@]}"; do
+for f in ${discovered_suites[@]+"${discovered_suites[@]}"}; do
     name=$(basename "$f")
     [[ -n "$only" && "$name" != *"$only"* ]] && continue
-    if [[ -n "$tier" ]]; then
-        in_tier=0
-        for tier_entry in ${tier_entries[@]+"${tier_entries[@]}"}; do
-            [[ "$name" != "$tier_entry" ]] || in_tier=1
-        done
-        [[ "$in_tier" -eq 1 ]] || continue
-    fi
+    [[ -z "$tier" ]] || is_listed "$name" "${tier_entries[@]}" || continue
+    [[ -z "$suites_file" ]] || is_listed "$name" "${named_entries[@]}" || continue
     suites+=("$f")
 done
 
@@ -228,7 +296,12 @@ run_with_timeout() {
     local cmd_pid=$!
     (
         sleep "$secs"
-        kill -TERM -- "-$cmd_pid" 2>/dev/null && : > "$marker"
+        # Marker first: the signal can end the suite, and the caller then stops
+        # this watcher, before another command here runs.
+        if kill -0 -- "-$cmd_pid" 2>/dev/null; then
+            : > "$marker"
+            kill -TERM -- "-$cmd_pid" 2>/dev/null
+        fi
         sleep 5
         kill -KILL -- "-$cmd_pid" 2>/dev/null
     ) >/dev/null 2>&1 </dev/null &
@@ -257,30 +330,41 @@ else
     echo "$PROG: per-suite timeout ${per_timeout}s ($timeout_source)"
 fi
 
+if [[ "$jobs" -gt 1 ]]; then
+    checkout_dirt=$(git -C "$TESTS_DIR" status --porcelain 2>/dev/null) || die_usage \
+        "--jobs above one needs a git checkout to clone"
+    [[ -z "$checkout_dirt" ]] || die_usage \
+        "--jobs above one tests the commit, and this checkout has uncommitted changes"
+fi
+SELECTION_TOOL="$TESTS_DIR/../fleet_test_selection.py"
+UNDECLARED_STATUS=4
+
 cd "$TESTS_DIR" || exit 1
 
 passed=0
 failed_names=()
 failed_ids=()
 skipped_names=()
-tier_started=$SECONDS
+run_started=$SECONDS
+show_wall=0
+[[ -z "$tier" && "$jobs" -eq 1 ]] || show_wall=1
+
+# What a suite must leave as it found it: the commit, the branch and the status.
+checkout_state() {  # $1 = checkout
+    git -C "$1" rev-parse HEAD || return 1
+    printf 'ref %s\n' "$(git -C "$1" symbolic-ref -q HEAD)"
+    git -C "$1" status --porcelain
+}
 
 host_repo=$(git -C "$TESTS_DIR" rev-parse --show-toplevel 2>/dev/null || true)
-host_head=""
-host_ref=""
-host_status=""
+host_state=""
 if [[ -n "$host_repo" ]]; then
-    host_head=$(git -C "$host_repo" rev-parse HEAD) || exit 1
-    host_ref=$(git -C "$host_repo" symbolic-ref -q HEAD || true)
-    host_status=$(git -C "$host_repo" status --porcelain) || exit 1
+    host_state=$(checkout_state "$host_repo") || exit 1
 fi
 
-host_worktree_changed() {
-    [[ -n "$host_repo" ]] || return 1
-    [[ "$(git -C "$host_repo" rev-parse HEAD)" == "$host_head" ]] || return 0
-    [[ "$(git -C "$host_repo" symbolic-ref -q HEAD || true)" == "$host_ref" ]] || return 0
-    [[ "$(git -C "$host_repo" status --porcelain)" == "$host_status" ]] || return 0
-    return 1
+checkout_changed() {  # $1 = checkout, or empty for none; $2 = its state at start
+    [[ -n "$1" ]] || return 1
+    [[ "$(checkout_state "$1" 2>/dev/null)" != "$2" ]]
 }
 
 # Skip status: a suite whose subject under test is missing exits with this
@@ -326,61 +410,263 @@ failure_identity() {  # $1 = exit status, $2 = suite output
     printf '%s\n%s\n' "$1" "$lines" | cksum | awk '{print $1}'
 }
 
-for f in "${suites[@]}"; do
-    name=$(basename "$f")
+# Runs suite $1 (an index into suites) from tests directory $2, inside checkout
+# $3 whose state at start is $4 (both empty outside a checkout). Prints its
+# result block. Sets suite_result to pass, skip, fail or mutated, and suite_id
+# to a failure's identity.
+run_suite() {
+    local name f out rc wall="" started=$SECONDS undeclared="" reads_rc=0
+    local -a interp suite_env
+    name=$(basename "${suites[$1]}")
+    f="$2/$name"
+    suite_id=""
     case "$name" in
         *.py) interp=(python3) ;;
         *)    interp=(bash) ;;
     esac
+    suite_env=(env ${scrub_args[@]+"${scrub_args[@]}"})
+    # Cached bytecode would let a second suite import a module without opening
+    # its source.
+    [[ "$check_reads" -eq 0 ]] || suite_env+=(PYTHONDONTWRITEBYTECODE=1)
 
-    printf 'RUN   %s\n' "$name"
-    suite_started=$SECONDS
     if [[ -n "$timeout_cmd" ]]; then
-        out=$(env ${scrub_args[@]+"${scrub_args[@]}"} $timeout_cmd "${interp[@]}" "$f" 2>&1)
+        out=$("${suite_env[@]}" $timeout_cmd "${interp[@]}" "$f" 2>&1)
         rc=$?
     elif [[ "$per_timeout" -gt 0 ]]; then
-        out=$(run_with_timeout "$per_timeout" env ${scrub_args[@]+"${scrub_args[@]}"} "${interp[@]}" "$f" 2>&1)
+        out=$(run_with_timeout "$per_timeout" "${suite_env[@]}" "${interp[@]}" "$f" 2>&1)
         rc=$?
     else
-        out=$(env ${scrub_args[@]+"${scrub_args[@]}"} "${interp[@]}" "$f" 2>&1)
+        out=$("${suite_env[@]}" "${interp[@]}" "$f" 2>&1)
         rc=$?
     fi
-    timing_suffix=""
-    if [[ -n "$tier" ]]; then
-        timing_suffix=" (wall $((SECONDS - suite_started))s)"
+    [[ "$show_wall" -eq 0 ]] || wall=" (wall $((SECONDS - started))s)"
+    # A clone's path differs by worker and by run; reported as the checkout's
+    # own, a failure reads the same wherever its suite ran.
+    if [[ -n "$3" && "$3" != "$host_repo" ]]; then
+        out=$(printf '%s\n' "$out" | sed -e "s|$(sed_literal "$2")|$(sed_literal "$TESTS_DIR")|g" \
+                                        -e "s|$(sed_literal "$3")|$(sed_literal "$host_repo")|g")
     fi
-    if host_worktree_changed; then
-        failed_names+=("$name")
-        failed_ids+=("$name@host-worktree-mutation")
-        printf 'FAIL  %s (mutated host worktree)%s\n' "$name" "$timing_suffix"
+
+    if checkout_changed "$3" "$4"; then
+        suite_result=mutated
+        suite_id="host-worktree-mutation"
+        printf 'FAIL  %s (mutated host worktree)%s\n' "$name" "$wall"
         printf '      | host HEAD, symbolic ref, or status changed while this suite ran\n'
         printf '%s\n' "$out" | sed 's/^/      | /'
-        break
-    elif [[ "$rc" -eq 0 ]]; then
-        passed=$((passed + 1))
-        printf 'PASS  %s%s\n' "$name" "$timing_suffix"
-        grep '^EVIDENCE: ' <<<"$out" | sed 's/^/      | /' || true
-    elif [[ "$rc" -eq "$SKIP_STATUS" ]]; then
-        skipped_names+=("$name")
-        printf 'SKIP  %s%s\n' "$name" "$timing_suffix"
-        printf '%s\n' "$out" | sed 's/^/      | /'
-    else
-        failed_names+=("$name")
-        failed_ids+=("$name@$(failure_identity "$rc" "$out")")
+        return
+    fi
+    if [[ "$check_reads" -eq 1 ]]; then
+        undeclared=$(python3 -B "$SELECTION_TOOL" reads --root "$3" --state "$3.reads" --suite "$name" 2>&1)
+        reads_rc=$?
+    fi
+
+    if [[ "$rc" -ne 0 && "$rc" -ne "$SKIP_STATUS" ]]; then
+        suite_result=fail
+        suite_id=$(failure_identity "$rc" "$out")
         # 124 is coreutils timeout's "killed on deadline" status.
         if [[ "$rc" -eq 124 ]]; then
-            printf 'FAIL  %s (timed out after %ss)%s\n' "$name" "$per_timeout" "$timing_suffix"
+            printf 'FAIL  %s (timed out after %ss)%s\n' "$name" "$per_timeout" "$wall"
         else
-            printf 'FAIL  %s (exit %s)%s\n' "$name" "$rc" "$timing_suffix"
+            printf 'FAIL  %s (exit %s)%s\n' "$name" "$rc" "$wall"
         fi
         printf '%s\n' "$out" | sed 's/^/      | /'
+    elif [[ "$reads_rc" -eq "$UNDECLARED_STATUS" ]]; then
+        suite_result=fail
+        suite_id="undeclared-read-$(printf '%s\n' "$undeclared" | cksum | awk '{print $1}')"
+        printf 'FAIL  %s (undeclared read)%s\n' "$name" "$wall"
+    elif [[ "$reads_rc" -ne 0 ]]; then
+        suite_result=fail
+        suite_id="?"
+        printf 'FAIL  %s (read check could not run)%s\n' "$name" "$wall"
+    elif [[ "$rc" -eq 0 ]]; then
+        suite_result=pass
+        printf 'PASS  %s%s\n' "$name" "$wall"
+        grep '^EVIDENCE: ' <<<"$out" | sed 's/^/      | /' || true
+    else
+        suite_result=skip
+        printf 'SKIP  %s%s\n' "$name" "$wall"
+        printf '%s\n' "$out" | sed 's/^/      | /'
     fi
-done
+    if [[ "$reads_rc" -eq "$UNDECLARED_STATUS" ]]; then
+        printf '      | opened files it is not declared to read; add to scripts/fleet/tests/suite_reads.txt:\n'
+        printf '%s\n' "$undeclared" | sed "s/\$/  $name/; s/^/      |   /"
+    elif [[ "$reads_rc" -ne 0 ]]; then
+        printf '%s\n' "$undeclared" | sed 's/^/      | /'
+    fi
+}
+
+sed_literal() {  # escapes $1 for either side of a `|`-delimited sed s command
+    printf '%s' "$1" | sed 's/[][\.*^$&|]/\\&/g'
+}
+
+record_result() {  # $1 = suite filename, $2 = result, $3 = identity
+    case "$2" in
+        pass) passed=$((passed + 1)) ;;
+        skip) skipped_names+=("$1") ;;
+        *)    failed_names+=("$1"); failed_ids+=("$1@$3") ;;
+    esac
+}
+
+run_one_at_a_time() {
+    local i name
+    for i in "${!suites[@]}"; do
+        name=$(basename "${suites[$i]}")
+        printf 'RUN   %s\n' "$name"
+        run_suite "$i" "$TESTS_DIR" "$host_repo" "$host_state"
+        record_result "$name" "$suite_result" "$suite_id"
+        [[ "$suite_result" != mutated ]] || break
+    done
+}
+
+# Creates file $1, and succeeds for one caller only. `mkdir` is no substitute:
+# some hosts' coreutils report success to two callers racing for one path.
+take() { (set -C; : > "$1") 2>/dev/null; }
+
+# Prints stdin whole, with no other worker's lines inside it.
+print_block() {
+    until take "$work/printing"; do sleep 0.05; done
+    cat
+    rm -f "$work/printing"
+}
+
+make_clone() {  # $1 = destination
+    git clone --quiet "$host_repo" "$1" || return 1
+    if [[ "$(git -C "$1" rev-parse HEAD)" != "$host_head" ]]; then
+        echo "$PROG: clone $1 is not at $host_head" >&2
+        return 1
+    fi
+    [[ "$check_reads" -eq 0 ]] || python3 -B "$SELECTION_TOOL" arm --root "$1" --state "$1.reads"
+}
+
+# Runs the suites whose indices follow clone $1, skipping any another worker
+# has claimed, until none is left or a suite has changed its checkout.
+run_worker() {
+    local clone="$1" i name state
+    shift
+    cd "$clone$tests_rel" || return 1
+    state=$(checkout_state "$clone") || return 1
+    for i in "$@"; do
+        [[ ! -e "$work/stopped" ]] || return 0
+        [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || continue
+        name=$(basename "${suites[$i]}")
+        printf 'RUN   %s\n' "$name" | print_block
+        run_suite "$i" "$clone$tests_rel" "$clone" "$state" > "$work/$i.block"
+        [[ "$suite_result" != mutated ]] || : > "$work/stopped"
+        print_block < "$work/$i.block"
+        printf '%s %s\n' "$suite_result" "$suite_id" > "$work/$i.result"
+    done
+}
+
+# Without job control bash starts a background job with SIGINT ignored, and a
+# suite cannot trap a signal that was ignored when it started.
+start_worker() {
+    set -m
+    run_worker "$@" </dev/null &
+    set +m
+}
+
+# Fails the run when the checkout the clones came from has changed. No one
+# suite can be blamed, so the runner names itself.
+check_host_checkout() {
+    [[ ! -e "$work/host-changed" ]] || return 0
+    checkout_changed "$host_repo" "$host_state" || return 0
+    : > "$work/stopped"
+    : > "$work/host-changed"
+    printf 'FAIL  %s (mutated host worktree)\n' "$PROG"
+    printf '      | %s changed while suites ran in clones of it\n' "$host_repo"
+}
+
+# Workers and `timeout` lead process groups of their own, so the running suites
+# are found by parentage.
+stop_run() {  # $1 = exit status
+    local pids tries=0
+    trap '' HUP INT TERM
+    pids=$(ps -axo pid=,ppid= 2>/dev/null | awk -v root=$$ '
+        { parent[$1] = $2 }
+        END { for (p in parent) for (q = parent[p]; q in parent; q = parent[q])
+                  if (q == root) { print p; break } }')
+    [[ -n "$pids" ]] || pids=$(jobs -p)
+    kill -TERM $pids 2>/dev/null
+    while [[ $tries -lt 20 && -n "$(jobs -pr)" ]]; do
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+    kill -KILL $pids 2>/dev/null
+    exit "$1"
+}
+
+run_in_clones() {
+    local i name result id cores workers w setup_failed=0
+    local -a setup_pids=() parallel=() serial=()
+    for i in "${!suites[@]}"; do
+        if is_listed "$(basename "${suites[$i]}")" ${serial_entries[@]+"${serial_entries[@]}"}; then
+            serial+=("$i")
+        else
+            parallel+=("$i")
+        fi
+    done
+    workers=$jobs
+    [[ "$workers" -le "${#parallel[@]}" ]] || workers=${#parallel[@]}
+    [[ "$workers" -ge 1 ]] || workers=1
+    cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
+    echo "$PROG: nproc ${cores:-unknown}, $workers worker(s), ${#serial[@]} serial suite(s) after them"
+
+    work=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX") || exit 1
+    trap 'rm -rf "$work"' EXIT
+    trap 'stop_run 129' HUP
+    trap 'stop_run 130' INT
+    trap 'stop_run 143' TERM
+    work=$(cd "$work" && pwd -P)
+    host_head=$(git -C "$host_repo" rev-parse HEAD)
+    tests_rel=/$(git -C "$TESTS_DIR" rev-parse --show-prefix)
+    tests_rel=${tests_rel%/}
+    for ((w = 0; w < workers; w++)); do
+        make_clone "$work/clone$w" &
+        setup_pids+=($!)
+    done
+    for w in "${setup_pids[@]}"; do
+        wait "$w" || setup_failed=1
+    done
+    if [[ "$setup_failed" -eq 1 ]]; then
+        echo "$PROG: could not prepare a clone of $host_repo" >&2
+        exit 1
+    fi
+    echo "$PROG: clones ready (wall $((SECONDS - run_started))s)"
+
+    for ((w = 0; w < workers; w++)); do
+        start_worker "$work/clone$w" ${parallel[@]+"${parallel[@]}"}
+    done
+    wait
+    check_host_checkout
+    if [[ ${#serial[@]} -gt 0 && ! -e "$work/stopped" ]]; then
+        start_worker "$work/clone0" "${serial[@]}"
+        wait
+        check_host_checkout
+    fi
+
+    for i in "${!suites[@]}"; do
+        name=$(basename "${suites[$i]}")
+        if [[ -s "$work/$i.result" ]]; then
+            read -r result id < "$work/$i.result"
+            record_result "$name" "$result" "$id"
+        elif [[ -e "$work/$i.claim" || ! -e "$work/stopped" ]]; then
+            printf 'FAIL  %s (no result)\n' "$name"
+            record_result "$name" fail "?"
+        fi
+    done
+    [[ ! -e "$work/host-changed" ]] || record_result "$PROG" mutated host-worktree-mutation
+}
+
+if [[ "$jobs" -eq 1 ]]; then
+    run_one_at_a_time
+else
+    run_in_clones
+fi
 
 echo
 summary_suffix=""
-if [[ -n "$tier" ]]; then
-    summary_suffix=" — wall $((SECONDS - tier_started))s"
+if [[ "$show_wall" -eq 1 ]]; then
+    summary_suffix=" — wall $((SECONDS - run_started))s"
 fi
 echo "$PROG: ${#suites[@]} suite(s) — $passed passed, ${#failed_names[@]} failed, ${#skipped_names[@]} skipped$summary_suffix"
 if [[ ${#skipped_names[@]} -gt 0 ]]; then

@@ -1,5 +1,9 @@
 name: Fleet Tests
 
+# One job. A push or a manual run executes every suite. A pull request executes
+# none when the detector covers no changed file, and otherwise the suites
+# fleet_test_selection.py picks for its diff, which can be all of them.
+#
 # The detector list is the runtime source for suite coverage and the T5/T6
 # path ratchets. `scripts/**` is intentionally broad because the Python
 # registry suite scans that whole tree; the remaining entries are subjects
@@ -11,26 +15,33 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A pull request's new head cancels the run still going on its old head. A
+# master push never cancels a run in progress, because the fleet grades master
+# on completed runs. A newer push replaces only a master run that is still
+# waiting for the group, and its own run executes every suite.
 concurrency:
-  group: fleet-tests-${{ github.event_name }}-${{ github.run_id }}
-  cancel-in-progress: true
+  group: fleet-tests-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  changes:
+  # The merge lane finds this workflow's suite result by the job's name.
+  fleet-tests:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
-    outputs:
-      covered: ${{ steps.filter.outputs.covered }}
     steps:
+      # Depth 2 holds both parents of a pull request's merge commit.
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           filters: |
             covered:
@@ -186,40 +197,44 @@ jobs:
               - 'scripts/render-verify.py'
               - 'test/catalog/fixtures/root/docs/design/x.md'
 
-  # A pull request's new head cancels the suite still running on its old head.
-  # A master push never cancels a running suite, because the fleet grades master
-  # on completed runs. A newer push replaces only a master suite that is still
-  # waiting for the group.
-  fleet-tests:
-    needs: changes
-    if: needs.changes.outputs.covered == 'true'
-    concurrency:
-      group: fleet-tests-suite-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      # The changed paths are read from the merge commit inside the tool. A fork
+      # chooses their names, so they never reach this script's text.
+      - name: Choose the suites
+        id: suites
+        env:
+          EVENT: ${{ github.event_name }}
+          COVERED: ${{ steps.filter.outputs.covered }}
+          CHOSEN: ${{ runner.temp }}/suites.txt
+        run: |
+          mode=all
+          if [[ "$EVENT" == pull_request ]]; then
+            if [[ "$COVERED" != true ]]; then
+              mode=none
+            else
+              python3 scripts/fleet/fleet_test_selection.py select --merge HEAD > "$CHOSEN"
+              cat "$CHOSEN"
+              grep -q '^ALL: ' "$CHOSEN" || mode=named
+            fi
+          fi
+          echo "suites to run: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       # The format suites run their real-formatting arms only with the
       # clang-format requirements-dev.txt pins, and skip them otherwise.
       - name: Install pinned clang-format
+        if: steps.suites.outputs.mode != 'none'
         run: |
           python3 -m venv "$RUNNER_TEMP/dev"
           "$RUNNER_TEMP/dev/bin/pip" install --quiet -r requirements-dev.txt
           echo "CLANG_FORMAT_BIN=$RUNNER_TEMP/dev/bin/clang-format" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/dev/bin/clang-format" --version
-      - name: Run fleet tool tests
-        run: bash scripts/fleet/tests/run_all.sh
 
-  gate:
-    if: always()
-    needs: [changes, fleet-tests]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require a successful detector and suite result
+      - name: Run fleet tool tests
+        if: steps.suites.outputs.mode != 'none'
         env:
-          DETECTOR_RESULT: ${{ needs.changes.result }}
-          SUITE_RESULT: ${{ needs.fleet-tests.result }}
+          MODE: ${{ steps.suites.outputs.mode }}
+          CHOSEN: ${{ runner.temp }}/suites.txt
         run: |
-          test "$DETECTOR_RESULT" = success
-          test "$SUITE_RESULT" = success || test "$SUITE_RESULT" = skipped
+          args=(--jobs "$(nproc)" --check-reads)
+          if [[ "$MODE" == named ]]; then args+=(--suites "$CHOSEN"); fi
+          bash scripts/fleet/tests/run_all.sh "${args[@]}"
