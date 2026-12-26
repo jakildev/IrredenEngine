@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import datetime
 import fnmatch
 import json
 import os
@@ -21,6 +22,14 @@ SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
 SUITE_TOKEN_RE = re.compile(r"[A-Za-z0-9][\w.-]*(?:@[\w?.-]*)?")
 MASTER_WALK_LIMIT = 20
+# Master commits searched on each side of a base for its graded neighbours: one
+# full page of a commit listing.
+NEIGHBOUR_COMMITS = 100
+# GitHub serves at most 1000 rows of a run listing filtered by date.
+RUN_LISTING_PAGES = 10
+# How long after a commit lands on master a run that belongs to it, or a
+# pull-request run that still merged into its parent, can be created.
+RUN_LAG_SECONDS = 3600
 # The provenance check fleet_restack_carry.py writes on a patch-equal restacked
 # head. Its external id is CARRY_PREFIX + the old head's full sha.
 CARRY_CHECK = "restack-carry"
@@ -50,6 +59,10 @@ class Unreadable(Exception):
     pass
 
 
+class Gone(Unreadable):
+    """GitHub answered that it no longer has the data; asking again cannot help."""
+
+
 def gh_api(path):
     """Return JSON from a REST path; a 404 is None."""
     try:
@@ -70,7 +83,7 @@ def gh_api(path):
 
 
 def gh_api_text(path):
-    """Return text from a REST path."""
+    """Return text from a REST path; Gone when GitHub no longer has it."""
     try:
         run = fleet_github.run(
             ["api", path], capture_output=True, text=True, timeout=60
@@ -79,7 +92,8 @@ def gh_api_text(path):
         raise Unreadable(f"gh api {path.split('?')[0]}: {exc}") from exc
     if run.returncode != 0:
         last = run.stderr.strip().splitlines()[-1:] or [f"exit {run.returncode}"]
-        raise Unreadable(f"gh api {path.split('?')[0]}: {last[0]}")
+        gone = re.search(r"HTTP (?:404|410)\b", run.stderr)
+        raise (Gone if gone else Unreadable)(f"gh api {path.split('?')[0]}: {last[0]}")
     return run.stdout
 
 
@@ -97,6 +111,17 @@ def gh_api_list(path, key=None, per_page=100, max_pages=3):
         if len(page_items) < per_page:
             return items
     raise Unreadable(f"gh api {path}: more than {per_page * max_pages} items")
+
+
+def _run_order(run):
+    return run.get("created_at") or "", run.get("id") or 0
+
+
+def _with_lag(stamp):
+    """A GitHub timestamp moved RUN_LAG_SECONDS later."""
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    moved = datetime.datetime.strptime(stamp, form) + datetime.timedelta(seconds=RUN_LAG_SECONDS)
+    return moved.strftime(form)
 
 
 def _flow_items(value):
@@ -244,13 +269,18 @@ class GateReader:
         self.master = {}
         self.master_listings = {}
         self.master_by_sha = {}
+        self.jobs = {}
         self.run_bases = {}
+        self.run_pulls = {}
+        self.around = {}
+        self.created_listings = {}
         self.parents = {}
         self.commits = {}
         self.push_filters = {}
         self.suites = {}
         self.malformed_suites = set()
         self.started = {}
+        self.unread_starts = set()
         self.not_started = {}
 
     def load(self):
@@ -297,6 +327,13 @@ class GateReader:
             )[:MASTER_WALK_LIMIT]
         return self.master_listings[path]
 
+    def run_jobs(self, run_id):
+        if run_id not in self.jobs:
+            self.jobs[run_id] = gh_api_list(
+                f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"
+            )
+        return self.jobs[run_id]
+
     def master_run(self, path, skip_cancelled=False):
         """Master's newest completed run that did its work, or None. A
         cancelled run is returned as it is unless `skip_cancelled`."""
@@ -309,9 +346,7 @@ class GateReader:
                 if run.get("conclusion") != "success":
                     graded = run
                     break
-                jobs = gh_api_list(
-                    f"repos/{self.slug}/actions/runs/{run['id']}/jobs", key="jobs"
-                )
+                jobs = self.run_jobs(run["id"])
                 if not any(job.get("conclusion") == "skipped" for job in jobs):
                     graded = run
                     break
@@ -319,26 +354,34 @@ class GateReader:
         return self.master[key]
 
     def run_base(self, run):
-        """The master commit a pull-request run's checkout merged into."""
+        """The master commit a pull-request run's checkout merged into, or None
+        when no log still names it. Unreadable when a log that could name it was
+        not served."""
         run_id = run["id"]
         if run_id not in self.run_bases:
-            base = None
-            jobs = gh_api_list(
-                f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"
-            )
+            base = unserved = None
+            jobs = self.run_jobs(run_id)
             for job in jobs:
                 try:
                     text = gh_api_text(
                         f"repos/{self.slug}/actions/jobs/{job['id']}/logs"
                     )
-                except Unreadable:
+                except Gone:
                     continue
+                except Unreadable as exc:
+                    unserved = exc
+                    continue
+                pull = re.search(r"\brefs/(?:remotes/)?pull/(\d+)/merge\b", text)
+                if pull:
+                    self.run_pulls[run_id] = int(pull.group(1))
                 match = re.search(
                     r"\bMerge [0-9a-f]{7,40} into ([0-9a-f]{40})\b", text
                 )
                 if match:
                     base = match.group(1)
                     break
+            if base is None and unserved is not None:
+                raise unserved
             self.run_bases[run_id] = base
         return self.run_bases[run_id]
 
@@ -352,11 +395,7 @@ class GateReader:
                 f"?branch={self.branch}&head_sha={sha}&per_page=100"
             )
             runs = (body or {}).get("workflow_runs") or []
-            self.master_by_sha[key] = max(
-                runs,
-                key=lambda row: (row.get("created_at") or "", row.get("id") or 0),
-                default=None,
-            )
+            self.master_by_sha[key] = max(runs, key=_run_order, default=None)
         return self.master_by_sha[key]
 
     def run_grade(self, run):
@@ -365,14 +404,10 @@ class GateReader:
             return None
         conclusion = run.get("conclusion")
         if conclusion in FAILED:
-            if self.never_started(run):
-                return None
-            return "red"
+            return "red" if self.known_started(run) else None
         if conclusion != "success":
             return None
-        jobs = gh_api_list(
-            f"repos/{self.slug}/actions/runs/{run['id']}/jobs", key="jobs"
-        )
+        jobs = self.run_jobs(run["id"])
         if any(job.get("conclusion") == "skipped" for job in jobs):
             return "skipped"
         return "green"
@@ -424,22 +459,33 @@ class GateReader:
             return False
         return not any(_selected_by_paths(name, filtering[1]) for name in names)
 
-    def base_reading(self, path, base):
-        """Return (`read`, run), (`none`, None), or (`unread`, None) for `base`."""
+    def reading_at(self, path, base):
+        """The graded run on `base`, or on the ancestor whose reading carries
+        forward to it unchanged; None when neither exists."""
         self.load_branch()
         sha = base
         for _step in range(MASTER_WALK_LIMIT):
             run = self.master_run_at(path, sha)
             grade = self.run_grade(run)
             if grade in {"green", "red"}:
-                return "read", run
+                return run
             if grade != "skipped" and not (
                 run is None and self.commit_skips_workflow(path, sha)
             ):
-                break
+                return None
             sha = self.first_parent(sha)
             if not sha:
-                break
+                return None
+        return None
+
+    def base_reading(self, path, base):
+        """Return (`read`, run), (`none`, None), or (`unread`, None) for `base`.
+
+        The run may be the first graded one on a later commit, and then it is
+        red. `reading_at` answers for `base` alone."""
+        run = self.reading_at(path, base)
+        if run is not None:
+            return "read", run
 
         if not self.completed_master_runs(path):
             return "none", None
@@ -462,6 +508,96 @@ class GateReader:
             return "unread", None
         return "unread", None
 
+    def runs_created(self, path, query, start, end):
+        """The runs of `path` matching `query` created from `start` to `end`."""
+        key = (path, query, start, end)
+        if key not in self.created_listings:
+            name = path.rsplit("/", 1)[-1]
+            self.created_listings[key] = gh_api_list(
+                f"repos/{self.slug}/actions/workflows/{name}/runs"
+                f"?{query}&created={start}..{end}",
+                key="workflow_runs",
+                max_pages=RUN_LISTING_PAGES,
+            )
+        return self.created_listings[key]
+
+    def master_around(self, path, base):
+        """`(before, after)`: up to NEIGHBOUR_COMMITS master commits on each side
+        of `base`, nearest first, as `{"sha", "at", "run"}` with the newest run of
+        `path` on that commit or None. None when `base` is not on master."""
+        key = (path, base)
+        if key not in self.around:
+            self.load_branch()
+            page = f"per_page={NEIGHBOUR_COMMITS}"
+            ahead = gh_api(f"repos/{self.slug}/compare/{base}...{self.branch}?{page}")
+            if not ahead or ahead.get("status") not in {"ahead", "identical"}:
+                self.around[key] = None
+                return None
+            later = ahead.get("commits") or []
+            upto = gh_api(f"repos/{self.slug}/commits?sha={base}&{page}") or []
+            sides = [
+                [{"sha": row["sha"], "at": row["commit"]["committer"]["date"]} for row in side]
+                for side in (upto[1:], later)
+            ]
+            rows = sides[0] + sides[1]
+            newest = {}
+            if rows:
+                cut = ahead.get("total_commits", len(later)) > len(later)
+                stamps = [row["at"] for row in rows]
+                for run in self.runs_created(
+                    path,
+                    f"branch={self.branch}",
+                    min(stamps),
+                    _with_lag(max(stamps)) if cut else "*",
+                ):
+                    sha = run.get("head_sha")
+                    if sha not in newest or _run_order(run) > _run_order(newest[sha]):
+                        newest[sha] = run
+            for row in rows:
+                row["run"] = newest.get(row["sha"])
+            self.around[key] = tuple(sides)
+        return self.around[key]
+
+    def nearest_graded(self, commits):
+        """`(index, grade)` of the first of `commits` whose run is green or red,
+        or None."""
+        for index, row in enumerate(commits):
+            grade = row["run"] and self.run_grade(row["run"])
+            if grade in {"green", "red"}:
+                return index, grade
+        return None
+
+    def other_runs(self, path, run, start, end):
+        """`(failed, unfinished)`: the runs of `path` other pull requests had
+        while master moved from the commit of `start` to the commit of `end`.
+        A branch's own runs and those of a child stacked on it are left out,
+        and so is a failure GitHub never started. `failed` reaches past `end`
+        by the lag of a merge commit; its bases are for the caller to check."""
+        branch = run.get("head_branch")
+        failed, unfinished = [], []
+        for other in self.runs_created(
+            path, "event=pull_request", start, _with_lag(end)
+        ):
+            bases = {
+                (pull.get("base") or {}).get("ref")
+                for pull in other.get("pull_requests") or []
+            }
+            if other.get("head_branch") == branch or branch in bases:
+                continue
+            if other.get("status") != "completed":
+                on_master = not bases or self.branch in bases
+                if on_master and (other.get("created_at") or "") <= end:
+                    unfinished.append(other)
+            elif other.get("conclusion") in FAILED and self.known_started(other):
+                failed.append(other)
+        return failed, unfinished
+
+    def pull_name(self, run):
+        """`#<number>` of the pull request a run tested, else its branch."""
+        numbers = [pull["number"] for pull in run.get("pull_requests") or []]
+        number = numbers[0] if numbers else self.run_pulls.get(run["id"])
+        return f"#{number}" if number else f"`{run.get('head_branch') or run['id']}`"
+
     def master_conclusion(self, path):
         run = self.master_run(path)
         if run and self.never_started(run):
@@ -469,12 +605,7 @@ class GateReader:
         return run["conclusion"] if run else "none"
 
     def job_annotations(self, job_id):
-        try:
-            return gh_api_list(
-                f"repos/{self.slug}/check-runs/{job_id}/annotations"
-            )
-        except Unreadable:
-            return None
+        return gh_api_list(f"repos/{self.slug}/check-runs/{job_id}/annotations")
 
     def never_started(self, run):
         if run["conclusion"] != "failure":
@@ -482,18 +613,24 @@ class GateReader:
         run_id = run["id"]
         if run_id not in self.started:
             try:
-                jobs = gh_api_list(
-                    f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"
-                )
-                text = fleet_not_started.run_not_started_text(
-                    jobs, self.job_annotations
-                )
+                jobs = self.run_jobs(run_id)
+                text = fleet_not_started.run_not_started_text(jobs, self.job_annotations)
             except Unreadable:
                 text = None
+                self.unread_starts.add(run_id)
             self.started[run_id] = text
             if text is not None:
                 self.not_started[run_id] = (run.get("created_at") or "", text)
         return self.started[run_id] is not None
+
+    def known_started(self, run):
+        """Whether a failed run started. `never_started` reads a request that
+        failed as a started run; here it is Unreadable."""
+        if self.never_started(run):
+            return False
+        if run["id"] in self.unread_starts:
+            raise Unreadable(f"whether run {run['id']} started could not be read")
+        return True
 
     def not_starting_since(self):
         if not self.not_started:
@@ -505,9 +642,7 @@ class GateReader:
         if run_id in self.suites:
             return self.suites[run_id]
         found = None
-        jobs = gh_api_list(
-            f"repos/{self.slug}/actions/runs/{run_id}/jobs", key="jobs"
-        )
+        jobs = self.run_jobs(run_id)
         for job in jobs:
             annotations = gh_api_list(
                 f"repos/{self.slug}/check-runs/{job['id']}/annotations"
@@ -536,14 +671,19 @@ class GateReader:
             if identity == UNITEMIZED or (suite, identity) not in master
         }
 
+    def listed_suites(self, run_id):
+        """The run's failed suites as `(name, identity)` pairs, or None without
+        a well-formed list, which is never evidence that no suite failed."""
+        found = self.failed_suites(run_id)
+        return found if found and run_id not in self.malformed_suites else None
+
     def suite_split(self, head_run, master_run):
         """`(shared, head_only)`: the head run's failed suites as sorted
         `<suite>@<identity>` tokens, split by whether master's run fails a suite
-        of the same name. None when either run lacks a well-formed list, which
-        is never evidence that no suite failed."""
-        head = self.failed_suites(head_run["id"])
-        master = self.failed_suites(master_run["id"])
-        if not head or not master or self.malformed_suites & {head_run["id"], master_run["id"]}:
+        of the same name. None when either run has no `listed_suites`."""
+        head = self.listed_suites(head_run["id"])
+        master = self.listed_suites(master_run["id"])
+        if head is None or master is None:
             return None
         master_names = {suite for suite, _ in master}
         shared, head_only = [], []

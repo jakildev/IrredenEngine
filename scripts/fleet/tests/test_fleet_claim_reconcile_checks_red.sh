@@ -16,7 +16,8 @@
 #                     nothing
 #
 # Fixtures: lib_checks_red.sh. When R12 hands nothing off:
-# test_fleet_claim_reconcile_checks_red_holds.sh.
+# test_fleet_claim_reconcile_checks_red_holds.sh. A base master never graded:
+# test_fleet_claim_reconcile_checks_red_ungraded.sh.
 
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)

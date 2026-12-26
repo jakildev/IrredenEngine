@@ -1,13 +1,15 @@
-# Fixtures for the two suites that run reconcile R12 (fleet:checks-red) end to
-# end: test_fleet_claim_reconcile_checks_red.sh (the handoff) and
-# test_fleet_claim_reconcile_checks_red_holds.sh (when it does not happen).
+# Fixtures for the three suites that run reconcile R12 (fleet:checks-red) end to
+# end: test_fleet_claim_reconcile_checks_red.sh (the handoff),
+# test_fleet_claim_reconcile_checks_red_holds.sh (when it does not happen) and
+# test_fleet_claim_reconcile_checks_red_ungraded.sh (a base master never graded).
 # Sourced, never executed, after lib_assert.sh and hermetic_poison_gh_env, with
 # SCRIPT_DIR, FLEET_CLAIM and TMPROOT set.
 #
 # gh is a fail-closed PATH stub answering from canned JSON and logging every
 # call. Label edits take effect on every later read. A head's workflow runs are
 # derived from its rollup. state.json, the master-CI marker and the alert files
-# are real files under a sandboxed HOME.
+# are real files under a sandboxed HOME. R12's clock is pinned one hour after the
+# failed checks, inside the bound on an unread failure.
 #
 # A reconcile pass is most of a case's cost and the runner gives a suite 120
 # seconds, so these suites run one case of each kind. A combination that differs
@@ -27,6 +29,8 @@ export FLEET_ALERTS_DIR="$TMPROOT/alerts"
 export FLEET_TEST_HOST="mac"
 export FLEET_CLAIM_NO_SLEEP=1
 export FLEET_SKIP_CLONE_FRESHNESS=1
+BOUND=1794326806  # four hours after T_FAIL
+export FLEET_CHECKS_RED_NOW=$((BOUND - 3 * 3600))
 
 export STUB_DATA="$TMPROOT/data"
 mkdir -p "$STUB_DATA"
@@ -149,6 +153,14 @@ def api(path):
                "conclusion": "success", "created_at": "2026-11-10T09:00:00Z"}
         run.update(load("master.json", {}).get(match.group(1), {}))
         return {"workflow_runs": [run]}
+    match = re.match(SLUG + r"/actions/workflows/([\w.-]+)/runs\?(branch=master|event=pull_request)"
+                     r"&created=([\w:-]+)\.\.([\w:-]+|\*)&per_page=100$", path)
+    if match:
+        workflow, query, start, end = match.groups()
+        rows = load("master-history.json" if query == "branch=master" else "pr-runs.json", {})
+        return {"workflow_runs": [run for run in rows.get(workflow, [])
+                                  if start <= run["created_at"]
+                                  and (end == "*" or run["created_at"] <= end)]}
     if path == SLUG + "/contents/scripts/ratchet_registry.py?ref=master":
         return {"sha": "1" * 40}
     if path == SLUG + "/contents/scripts/check_ratchet_baseline_edits.py?ref=master":
@@ -172,10 +184,10 @@ def api(path):
     match = re.match(SLUG + r"/actions/runs/(\d+)/jobs\?per_page=100$", path)
     if match:
         run_id = int(match.group(1))
-        history_runs = [run for runs in load("master-history.json", {}).values()
-                        for run in runs]
-        history = next((run for run in history_runs if run.get("id") == run_id), None)
-        conclusion = ((history or {}).get("conclusion") or
+        known = [run for name in ("master-history.json", "pr-runs.json")
+                 for runs in load(name, {}).values() for run in runs]
+        history = next((run for run in known if run.get("id") == run_id), None) or {}
+        conclusion = (history.get("job") or history.get("conclusion") or
                       ("success" if match.group(1) == "9001" else "failure"))
         job = {"id": int(match.group(1)) * 10, "conclusion": conclusion, "steps": [{"number": 1}]}
         if match.group(1) in load("never-started.json", []):
@@ -188,14 +200,16 @@ def api(path):
             return [{"annotation_level": "failure", "message": "spending limit"}]
         suites = load("suites.json", {}).get(run)
         return [{"title": "fleet-tests failed suites", "message": suites}] if suites else []
-    match = re.match(SLUG + r"/compare/(\w+)\.\.\.master$", path)
+    match = (re.match(SLUG + r"/compare/(\w+)\.\.\.master\?per_page=100$", path)
+             or re.match(SLUG + r"/commits\?sha=(\w+)&per_page=100$", path))
     if match:
-        history_runs = [run for runs in load("master-history.json", {}).values()
-                        for run in runs]
-        base_index = next((i for i, run in enumerate(history_runs)
-                           if run.get("head_sha") == match.group(1)), -1)
-        commits = [{"sha": run["head_sha"]} for run in history_runs[base_index + 1:]]
-        return {"status": "ahead", "total_commits": len(commits), "commits": commits}
+        commits = [{"sha": run["head_sha"], "commit": {"committer": {"date": run["created_at"]}}}
+                   for runs in load("master-history.json", {}).values() for run in runs]
+        at = next((i for i, row in enumerate(commits) if row["sha"] == match.group(1)), -1)
+        if "/commits?" in path:
+            return commits[at::-1]
+        return {"status": "ahead", "total_commits": len(commits) - at - 1,
+                "commits": commits[at + 1:]}
     if path.startswith(SLUG + "/compare/master..."):
         return {"status": "ahead", "total_commits": 1, "commits": [{"parents": [{}]}]}
     return None
@@ -260,7 +274,10 @@ elif argv[:1] == ["api"] and len(argv) == 2 and api(argv[1]) is not None:
     print(json.dumps(api(argv[1])))
 elif argv[:1] == ["api"] and len(argv) == 2 and re.match(
         SLUG + r"/actions/jobs/\d+/logs$", argv[1]):
-    print("Merge %s into %s" % ("a" * 40, BASE))
+    run = int(argv[1].split("/jobs/")[1].split("/")[0]) // 10
+    tested = next((row["tested"] for rows in load("pr-runs.json", {}).values()
+                   for row in rows if row["id"] == run), BASE)
+    print("Merge %s into %s" % ("a" * 40, tested))
 else:
     print("gh stub: unmodelled call: %s" % " ".join(argv), file=sys.stderr)
     with open(os.path.join(data, "unmodelled.log"), "a") as fh:
@@ -447,6 +464,24 @@ data = json.load(open(path)) if os.path.exists(path) else {}
 data[run] = message
 json.dump(data, open(path, "w"))
 PY
+}
+# Master's Engine Tests runs around the base the head tested, whose own run was
+# cancelled: a green graded run on each side, a skipped-job one nearer than it.
+ungraded_base() {
+    python3 - "$STUB_DATA/master-history.json" <<'PY'
+import json, sys
+rows = ((8001, "c", "08:00", "success", "success"), (8002, "d", "08:30", "success", "skipped"),
+        (9001, "b", "09:00", "cancelled", "cancelled"),
+        (9002, "e", "10:00", "success", "skipped"), (9003, "f", "10:30", "success", "success"))
+json.dump({"engine-tests.yml": [
+    {"id": run, "head_sha": sha * 40, "status": "completed", "conclusion": conclusion,
+     "job": job, "created_at": "2026-11-10T%s:00Z" % at}
+    for run, sha, at, conclusion, job in rows]}, open(sys.argv[1], "w"))
+PY
+}
+# Another pull request's failed Engine Tests run on that base, run id 9500.
+other_failure() {
+    printf '%s\n' '{"engine-tests.yml":[{"id":9500,"head_branch":"claude/other","status":"completed","conclusion":"failure","created_at":"2026-11-10T09:10:00Z","tested":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","pull_requests":[{"number":5300,"base":{"ref":"master"}}]}]}' > "$STUB_DATA/pr-runs.json"
 }
 reconcile() { "$FLEET_CLAIM" reconcile "$@" --repo "${RECONCILE_SLUG:-$SLUG}" 2>&1 || true; }
 writes() { grep -cE '^(issue|pr) (edit|comment)|^api .*-X' "$CALLS" || true; }

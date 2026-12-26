@@ -4501,8 +4501,9 @@ cmd_check_stale() {
 # permitted class to dispatch; R10 removes this host's fleet:amending-* label
 # whose owner is provably gone or unvouched past the TTL; R11 flags a queued
 # task whose same-repo Blocked-by ref 404s; R12 takes fleet:approved off a
-# master-based PR whose head failed a check of its own, to the author lane the
-# first time and to a human on a later head; R13 closes a queued issue a merged PR delivered
+# master-based PR whose head failed a check of its own, or one it could not
+# compare with master for four hours, to the author lane the first time and to a
+# human on a later head; R13 closes a queued issue a merged PR delivered
 # and a worker declined as delivered by that PR; R14 removes a PR's host pin when a
 # feedback tier was applied after it, so any host can take the review; R15
 # marks a fleet PR ready when it is a GitHub draft without a WIP label, and
@@ -5330,7 +5331,8 @@ if (isinstance(snapshot, dict) and snapshot.get("repos")
             if evidence:
                 verb += " to the author lane" if evidence["route"] == "author" else " to a human"
             add("R12", repo, n, "pr", ["label", "pr"], "%s: %s" % (verb, why),
-                "approved=%s, own failed checks=%d" % (sig["approved"], len(sig["own"])),
+                "approved=%s, own failed checks=%d, unread past the bound=%d"
+                % (sig["approved"], len(sig["own"]), len(sig["overdue"])),
                 apply={"type": "checks_red", "op": op, "repo": repo, "pr": n,
                        "route": (evidence or {}).get("route", ""),
                        "evidence": json.dumps(evidence, sort_keys=True),
@@ -5647,7 +5649,7 @@ PYEOF
                         fi
                     elif ! python3 "$FLEET_LIB_DIR/fleet_checks_red.py" confirm \
                             "$k_repo" "$k_pr" "$k_sig" >/dev/null 2>&1; then
-                        echo "  reconcile --apply: R12 left $k_repo PR#$k_pr alone (its labels, head or checks moved since the read)"
+                        echo "  reconcile --apply: R12 left $k_repo PR#$k_pr alone (its labels, head, checks or master comparison moved since the read)"
                     else
                         k_route=$(reconcile_apply_field "$line" route)
                         k_evidence=$(reconcile_apply_field "$line" evidence)
@@ -5664,7 +5666,7 @@ PYEOF
                             echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone because its evidence comment failed (retries next pass): ${k_err//$'\n'/ }"
                         elif ! python3 "$FLEET_LIB_DIR/fleet_checks_red.py" confirm \
                                 "$k_repo" "$k_pr" "$k_sig" >/dev/null 2>&1; then
-                            echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone (its labels, head or checks moved while the evidence was posted)"
+                            echo "  reconcile --apply: R12 left the verdict on $k_repo PR#$k_pr alone (its labels, head, checks or master comparison moved while the evidence was posted)"
                         elif ! k_err=$("$FLEET_LIB_DIR/fleet-transition" "$k_edge" "$k_pr" --repo "$k_repo" 2>&1); then
                             echo "  reconcile --apply: R12 could not apply $k_edge on $k_repo PR#$k_pr (retries next pass; a missing label is created by fleet-labels): ${k_err//$'\n'/ }"
                         else
@@ -7735,7 +7737,9 @@ commands:
                                         stack child) whose head has a failed
                                         check of its own (not red on master,
                                         not a job GitHub never started, not
-                                        stale runs tier-0 refreshes) → swap
+                                        stale runs tier-0 refreshes), or one
+                                        that could not be compared with
+                                        master for 4 h → swap
                                         fleet:approved for fleet:needs-fix,
                                         or for fleet:needs-human when an
                                         earlier head was already sent back,

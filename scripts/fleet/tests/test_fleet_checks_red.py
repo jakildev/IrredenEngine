@@ -8,6 +8,7 @@ readers, so a full combination table costs no subprocess.
 
 import base64
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -17,6 +18,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 import fleet_checks_red as subject  # noqa: E402
+import fleet_gate_reader  # noqa: E402
 from fleet_gate_reader import SUITES_ANNOTATION_TITLE, GateReader, Unreadable  # noqa: E402
 
 H1 = "1" * 40
@@ -27,6 +29,7 @@ T_ENTRY = "2026-11-10T07:00:00Z"
 T_LABELED = "2026-11-10T07:00:01Z"
 T_APPROVED = "2026-11-10T08:00:00Z"
 T_FAIL = "2026-11-10T12:06:46Z"
+BOUND = 1794326806  # four hours after T_FAIL
 BUILD_RUN = ["linux-build", "https://x.invalid/actions/runs/701/job/1"]
 NEVER_HANDED_OFF = "was never handed off"
 
@@ -112,26 +115,33 @@ def unread():
     raise AssertionError("the decision read more than it needs")
 
 
+def clock_at(now):
+    return mock.patch.dict(os.environ, {"FLEET_CHECKS_RED_NOW": str(now)})
+
+
 def decide(labels, rollup=None, head=H1, base="master", mergeable="MERGEABLE", comments=unread,
-           events=unread, inherited=False, readings=None, never_started=False, gates=None):
+           events=unread, inherited=False, readings=None, never_started=False, gates=None,
+           now=BOUND - 1, gaps=None):
     """`decide` for a head the scout's cache and the live read agree on. Under
     `inherited`, Engine Tests and Fleet Tests have a master-CI alert, and unless
-    `readings` says otherwise run 701 fails only a suite master fails too."""
+    `readings` says otherwise run 701 fails only a suite master fails too. `now`
+    is one second inside the unread bound."""
     if inherited and readings is None:
         readings = {"701": INHERITED}
     live = {"state": "OPEN", "headRefOid": head, "baseRefName": base, "mergeable": mergeable,
             "labels": [{"name": label} for label in labels],
             "statusCheckRollup": RED if rollup is None else rollup,
-            "suiteReadings": readings or {}}
+            "suiteReadings": readings or {}, "suiteGaps": gaps or {}}
     record = {"headRefOid": head, "baseRefName": base, "not_started": never_started}
-    op, why, _sig, evidence = subject.decide(
-        record, live,
-        events if callable(events) else lambda: events,
-        comments if callable(comments) else lambda: comments,
-        gates or (lambda own: ("route", "", [
-            [name, url] for name, _workflow, _at, url in own
-        ])),
-        set(ALERTS) if inherited else set(), BY_NAME, ALERTS if inherited else {})
+    with clock_at(now):
+        op, why, _sig, evidence = subject.decide(
+            record, live,
+            events if callable(events) else lambda: events,
+            comments if callable(comments) else lambda: comments,
+            gates or (lambda own: ("route", "", [
+                [name, url] for name, _workflow, _at, url in own
+            ])),
+            set(ALERTS) if inherited else set(), BY_NAME, ALERTS if inherited else {})
     return op, why, evidence
 
 
@@ -428,91 +438,89 @@ PATH = ".github/workflows/engine-tests.yml"
 
 
 class FakeGitHub:
-    """REST fixture for a failed head run and the master base it tested."""
+    """REST fixture for a failed head run and the master base it tested.
+
+    `before` and `after` are master's runs on the commits around the base,
+    nearest first: a conclusion, `skipped` for a green run whose suite job was
+    skipped, or a `(status, conclusion)` pair. Every master run fails the suites
+    in `master`; `suites_at` overrides that by run id. `others` are other
+    branches' pull-request runs (`other_run`). A read whose path contains a
+    `broken` text fails the way a 502 does, and one in `gone` as a 404 does."""
 
     def __init__(self, head, master, base_conclusion="failure", after=(),
-                 newer_head_run=False, checkout=True, parent_conclusion=None):
-        self.suites = {701: head, 9001: master, 9002: master}
-        self.suites.update({9002 + index: master for index, _ in enumerate(after)})
-        if parent_conclusion is not None:
-            self.suites[8999] = master
-        self.base_conclusion = base_conclusion
-        self.after = after
+                 newer_head_run=False, checkout=True, parent_conclusion=None,
+                 before=(), suites_at=None, others=(), broken=(), gone=()):
+        before = [parent_conclusion] if parent_conclusion is not None else list(before)
+        self.before = [self.master_run(8999 - index, "cdef"[index] * 40,
+                                       f"2026-11-10T08:{50 - index}:00Z", item)
+                       for index, item in enumerate(before)]
+        self.after = [self.master_run(9002 + index, str(index + 1) * 40,
+                                      f"2026-11-10T10:0{index + 1}:00Z", item)
+                      for index, item in enumerate(after)]
+        self.base = ([] if base_conclusion is None else [self.master_run(
+            9001, BASE, "2026-11-10T09:00:00Z", base_conclusion)])
+        self.others = list(others)
+        self.suites = {701: head, **{run["id"]: master for run in self.master_runs()},
+                       **{run["id"]: run["suites"] for run in self.others}, **(suites_at or {})}
         self.newer_head_run = newer_head_run
         self.checkout = checkout
-        self.parent_conclusion = parent_conclusion
+        self.broken, self.gone = broken, gone
 
-    def after_run(self, index):
-        item = self.after[index]
+    @staticmethod
+    def master_run(run_id, sha, at, item):
         status, conclusion = item if isinstance(item, tuple) else ("completed", item)
-        return {
-            "id": 9002 + index, "head_sha": str(index + 1) * 40,
-            "status": status, "conclusion": conclusion,
-            "created_at": f"2026-11-10T10:0{index + 1}:00Z",
-        }
+        return {"id": run_id, "head_sha": sha, "status": status, "created_at": at,
+                "job": conclusion,
+                "conclusion": "success" if conclusion == "skipped" else conclusion}
+
+    def master_runs(self):
+        return [*reversed(self.after), *self.base, *self.before]
+
+    def refuse(self, path):
+        if any(text in path for text in self.broken):
+            raise Unreadable("HTTP 502")
 
     def text(self, path):
-        if path.endswith("/actions/jobs/701/logs"):
+        self.refuse(path)
+        if any(text in path for text in self.gone):
+            raise fleet_gate_reader.Gone("HTTP 410")
+        job = int(path.split("/actions/jobs/")[1].split("/")[0])
+        if job == 701:
             return f"Merge {'a' * 40} into {BASE}\n" if self.checkout else "checkout\n"
-        raise AssertionError(f"unmodelled text read: {path}")
+        other = next(run for run in self.others if run["id"] == job)
+        return (f"[new ref] {'a' * 40} -> refs/remotes/pull/{other['id'] + 5000}/merge\n"
+                f"Merge {'a' * 40} into {other['tested']}\n")
 
     def __call__(self, path):
+        self.refuse(path)
         runs = [{"id": 701, "path": PATH, "status": "completed", "conclusion": "failure",
-                 "created_at": "2026-11-10T11:30:00Z"}]
+                 "head_branch": "feature", "created_at": "2026-11-10T11:30:00Z"}]
         if self.newer_head_run:
             runs.append({**runs[0], "id": 790, "conclusion": "success",
                          "created_at": "2026-11-10T11:45:00Z"})
+        master = self.master_runs()
         if "head_sha=" in path:
-            if "branch=master" in path:
-                sha = path.split("head_sha=")[1].split("&", 1)[0]
-                for run in [self.after_run(index) for index in range(len(self.after))]:
-                    if run["head_sha"] == sha:
-                        return {"workflow_runs": [run]}
-                if sha == "p" * 40 and self.parent_conclusion is not None:
-                    return {"workflow_runs": [{
-                        "id": 8999, "head_sha": sha, "status": "completed",
-                        "conclusion": self.parent_conclusion,
-                        "created_at": "2026-11-10T08:00:00Z",
-                    }]}
-                if self.base_conclusion is None:
-                    return {"workflow_runs": []}
-                return {"workflow_runs": [{
-                    "id": 9001, "head_sha": BASE, "status": "completed",
-                    "conclusion": self.base_conclusion,
-                    "created_at": "2026-11-10T09:00:00Z",
-                }]}
-            return {"workflow_runs": runs}
+            if "branch=master" not in path:
+                return {"workflow_runs": runs}
+            sha = path.split("head_sha=")[1].split("&", 1)[0]
+            return {"workflow_runs": [run for run in master if run["head_sha"] == sha]}
         if "/actions/workflows/engine-tests.yml/runs" in path:
-            listing = [
-                self.after_run(index) for index in range(len(self.after))
-                if self.after_run(index)["status"] == "completed"
-            ]
-            if self.base_conclusion is not None:
-                listing.append({
-                    "id": 9001, "head_sha": BASE, "status": "completed",
-                    "conclusion": self.base_conclusion,
-                    "created_at": "2026-11-10T09:00:00Z",
-                })
-            if self.parent_conclusion is not None:
-                listing.append({
-                    "id": 8999, "head_sha": "p" * 40, "status": "completed",
-                    "conclusion": self.parent_conclusion,
-                    "created_at": "2026-11-10T08:00:00Z",
-                })
-            return {"workflow_runs": listing}
+            if "event=pull_request" in path:
+                start, end = path.split("created=")[1].split("&")[0].split("..")
+                return {"workflow_runs": [run for run in self.others
+                                          if start <= run["created_at"] <= end]}
+            return {"workflow_runs": [run for run in master if "created=" in path
+                                      or run["status"] == "completed"]}
         if "/jobs" in path:
             run_id = int(path.split("/runs/")[1].split("/")[0])
-            conclusion = "failure" if run_id == 701 else (
-                self.base_conclusion
-                if run_id == 9001
-                else self.parent_conclusion
-                if run_id == 8999
-                else self.after_run(run_id - 9002)["conclusion"]
-            )
-            return {"jobs": [{"id": run_id, "conclusion": conclusion,
-                              "steps": [{"number": 1}]}]}
+            row = next(run for run in [*runs, *master, *self.others] if run["id"] == run_id)
+            return {"jobs": [{"id": run_id, "conclusion": row.get("job", row["conclusion"]),
+                              "steps": [{"number": 1}] if row.get("started", True) else []}]}
         if "/annotations" in path:
-            message = self.suites[int(path.split("/check-runs/")[1].split("/")[0])]
+            run_id = int(path.split("/check-runs/")[1].split("/")[0])
+            if any(run["id"] == run_id and not run["started"] for run in self.others):
+                return [{"annotation_level": "failure", "message": "spending limit"}]
+            message = self.suites[run_id]
             if isinstance(message, Exception):
                 raise message
             return [] if message is None else [{"title": SUITES_ANNOTATION_TITLE,
@@ -523,12 +531,28 @@ class FakeGitHub:
             workflow = "on:\n  push:\n  pull_request:\n"
             return {"content": base64.b64encode(workflow.encode()).decode()}
         if path.startswith(f"repos/{subject.ENGINE_SLUG}/commits/{BASE}?"):
-            return {"parents": [{"sha": "p" * 40}], "files": [{"filename": "scripts/x.py"}]}
-        if "/compare/" in path:
-            commits = [{"sha": self.after_run(index)["head_sha"]}
-                       for index in range(len(self.after))]
+            return {"parents": [{"sha": "c" * 40}], "files": [{"filename": "scripts/x.py"}]}
+        if path.startswith(f"repos/{subject.ENGINE_SLUG}/commits?sha={BASE}&"):
+            return [self.commit(BASE, "2026-11-10T09:00:00Z"),
+                    *(self.commit(run["head_sha"], run["created_at"]) for run in self.before)]
+        if f"/compare/{BASE}...master" in path:
+            commits = [self.commit(run["head_sha"], run["created_at"]) for run in self.after]
             return {"status": "ahead", "total_commits": len(commits), "commits": commits}
         raise AssertionError(f"unmodelled read: {path}")
+
+    @staticmethod
+    def commit(sha, at):
+        return {"sha": sha, "commit": {"committer": {"date": at}}}
+
+
+def other_run(run_id=801, suites="A@9", tested=BASE, branch="other", bases=("master",),
+              conclusion="failure", status="completed", started=True,
+              created_at="2026-11-10T09:30:00Z"):
+    """Another pull request's run of the workflow, on the master commit `tested`."""
+    return {"id": run_id, "suites": suites, "tested": tested, "head_branch": branch,
+            "status": status, "conclusion": conclusion, "started": started,
+            "created_at": created_at,
+            "pull_requests": [{"number": run_id + 5000, "base": {"ref": base}} for base in bases]}
 
 
 def live_pr(labels=()):
@@ -537,11 +561,14 @@ def live_pr(labels=()):
             "statusCheckRollup": RED}
 
 
-def read(github):
+def attached(github):
     with mock.patch("fleet_gate_reader.gh_api", github), \
             mock.patch("fleet_gate_reader.gh_api_text", github.text, create=True):
-        live = subject.attach_suite_readings(GateReader(subject.ENGINE_SLUG), live_pr())
-    return live["suiteReadings"]["701"]
+        return subject.attach_suite_readings(GateReader(subject.ENGINE_SLUG), live_pr())
+
+
+def read(github):
+    return attached(github)["suiteReadings"]["701"]
 
 
 class SuiteReadings(unittest.TestCase):
@@ -603,6 +630,208 @@ class SuiteReadings(unittest.TestCase):
     def test_a_replaced_run_is_not_compared(self):
         self.assertEqual(read(FakeGitHub("A@1", "A@1", newer_head_run=True)),
                          {"master_red": False, "shared": [], "head_only": []})
+
+
+def replay(github, comments=(), head=H1, **options):
+    """`decide` for an approved head over what `github` answers."""
+    live = attached(github)
+    return decide([subject.APPROVED], head=head, comments=list(comments), events=SENT_BACK,
+                  readings=live["suiteReadings"], gaps=live.get("suiteGaps", {}), **options)
+
+
+def ungraded(head="A@1", master="A@1", **options):
+    """A head whose base run was cancelled, between two green graded runs with
+    a skipped one nearer on each side."""
+    return FakeGitHub(head, master, **{
+        "base_conclusion": "cancelled", "before": ["skipped", "success"],
+        "after": ["skipped", "success"], **options})
+
+
+class NoReadingAtTheBase(unittest.TestCase):
+    """The base has no graded run, so the runs around it decide."""
+
+    def test_a_failure_neither_neighbour_has_is_the_prs_own(self):
+        op, why, evidence = replay(ungraded())
+        self.assertEqual((op, evidence["route"]), ("route", "author"))
+        self.assertIn("not red on master: A", why)
+        body = subject.evidence_body(evidence)
+        self.assertIn("`linux-build`: https://x.invalid/actions/runs/701/job/1", body)
+        for run in (8998, 9003):
+            self.assertIn(f"https://github.com/{subject.ENGINE_SLUG}/actions/runs/{run}", body)
+        self.assertIn("Red only on this head: `A@1`", body)
+
+    def assert_left_alone(self, github):
+        op, why, evidence = replay(github)
+        self.assertEqual((op, evidence), (None, None))
+        return why
+
+    def test_a_failure_master_can_account_for_is_not_the_authors(self):
+        for name, github in (
+                ("both neighbours fail it", ungraded(before=["failure"], after=["failure"])),
+                ("only the later one", ungraded(after=["failure"])),
+                ("only the earlier one", ungraded(before=["failure"])),
+                ("another pull request failed it in between",
+                 ungraded(others=[other_run()])),
+                ("that run is unfinished", ungraded(others=[
+                    other_run(status="in_progress", conclusion=None)])),
+                ("a master run in between is unfinished",
+                 ungraded(after=[("in_progress", None), "success"])),
+                ("master's run on the base is in progress",
+                 ungraded(base_conclusion=("in_progress", None))),
+                ("master's run on the base is queued",
+                 ungraded(base_conclusion=("queued", None)))):
+            with self.subTest(name):
+                self.assert_left_alone(github)
+
+    def test_a_break_fixed_in_between_names_the_pull_requests_that_show_it(self):
+        for name, other in (("on the base", other_run()),
+                            ("on another commit in between", other_run(tested="1" * 40)),
+                            ("without a suite list", other_run(suites=None)),
+                            ("a closed pull request", other_run(bases=())),
+                            ("no log to name its base", other_run(tested="gone"))):
+            with self.subTest(name):
+                gap = attached(ungraded(others=[other]))["suiteGaps"]["701"]
+                self.assertEqual((gap["base"], gap["others"]), (BASE, ["#5801"]))
+
+    def test_what_says_nothing_about_master_does_not_hold_the_head(self):
+        for name, other in (
+                ("its own stacked child", other_run(bases=["feature"])),
+                ("another branch's stacked child", other_run(bases=["other-parent"],
+                                                             tested="7" * 40)),
+                ("its own earlier head", other_run(branch="feature")),
+                ("its own unfinished run", other_run(branch="feature", status="queued",
+                                                     conclusion=None)),
+                ("the commit of the earlier neighbour", other_run(tested="d" * 40)),
+                ("the commit of the later neighbour", other_run(tested="2" * 40)),
+                ("another suite", other_run(suites="B@1")),
+                ("a run that passed", other_run(conclusion="success")),
+                ("a run GitHub never started", other_run(suites=None, started=False))):
+            with self.subTest(name):
+                self.assertEqual(replay(ungraded(others=[other]))[0], "route")
+
+    def test_each_suite_is_placed_by_itself(self):
+        github = ungraded("A@1 B@1 C@1", suites_at={9003: "A@2", 8998: "C@3"},
+                          before=["skipped", "failure"], after=["skipped", "failure"])
+        self.assertEqual(read(github), {
+            **reading(["A@1"], ["B@1"], master_run=9003), "neighbours": [8998, 9003],
+            "unplaced": ["C@1"]})
+        body = subject.evidence_body(replay(github)[2])
+        self.assertIn("Also red on master: `A@1`", body)
+        self.assertIn("Red only on this head: `B@1`", body)
+        self.assertIn("Could not be compared: `C@1`", body)
+        github = ungraded("A@1 C@1", suites_at={9002: "A@2", 8999: "C@3"},
+                          before=["failure"], after=["failure"])
+        self.assert_left_alone(github)
+
+    def test_a_run_without_a_suite_list_is_one_unnamed_suite(self):
+        self.assertEqual(replay(ungraded(None))[0], "route")
+        for name, github in (
+                ("any failed run in between", ungraded(None, others=[other_run(suites="B@1")])),
+                ("a red later run", ungraded(None, after=["failure"])),
+                ("a red earlier run", ungraded(None, before=["failure"]))):
+            with self.subTest(name):
+                self.assert_left_alone(github)
+
+
+class UnreadBound(unittest.TestCase):
+    """An unread failure is handed on after four hours, once per head."""
+
+    BROKEN_IN_BETWEEN = {"others": [other_run()]}
+
+    def test_an_unread_head_goes_to_the_author_at_the_bound(self):
+        github = ungraded(**self.BROKEN_IN_BETWEEN)
+        self.assertIsNone(replay(github, now=BOUND - 1)[0])
+        op, why, evidence = replay(github, now=BOUND)
+        self.assertEqual((op, evidence["route"]), ("route", "author"))
+        self.assertIn("not compared with master after 4 h", why)
+        body = subject.evidence_body(evidence)
+        for text in ("`linux-build`: https://x.invalid/actions/runs/701/job/1",
+                     f"Tested on the base `{BASE[:9]}`",
+                     "other pull requests tested between them failed it",
+                     "Other pull requests that failed it: #5801",
+                     "Run each failed suite on that base first"):
+            self.assertIn(text, body)
+
+    def test_every_answered_gap_is_bounded(self):
+        for name, github in (
+                ("no checkout line", FakeGitHub("A@1", "A@1", checkout=False)),
+                ("an expired log", FakeGitHub("A@1", "A@1", gone=["/logs"])),
+                ("no suite list", FakeGitHub(None, "A@1")),
+                ("no later neighbour", ungraded(after=["skipped"])),
+                ("no earlier neighbour", ungraded(before=[]))):
+            with self.subTest(name):
+                self.assertIsNone(replay(github, now=BOUND - 1)[0])
+                self.assertEqual(replay(github, now=BOUND)[0], "route")
+
+    def test_a_failed_request_is_never_bounded(self):
+        for text in ("/logs", "head_sha=" + BASE, "/compare/", "/commits?sha=", "created=",
+                     "/runs/9003/jobs", "/check-runs/801/", "event=pull_request"):
+            with self.subTest(text):
+                github = ungraded(others=[other_run()], broken=[text])
+                op, why, _ = replay(github, now=BOUND * 2)
+                self.assertIsNone(op)
+                self.assertIn("a request to GitHub failed", why)
+        self.assertEqual(replay(ungraded(), now=BOUND * 2)[0], "route")
+
+    def test_a_failure_whose_start_is_unread_is_not_a_failure(self):
+        other = other_run(suites=None, started=False)
+        github = ungraded(others=[other], broken=["/check-runs/801/"])
+        op, why, _ = replay(github, now=BOUND)
+        self.assertIsNone(op)
+        self.assertIn("a request to GitHub failed", why)
+
+    def test_the_newest_unread_check_starts_the_bound(self):
+        late = {**check("fleet-tests", "Fleet Tests", "FAILURE", 703),
+                "completedAt": "2026-11-10T13:06:46Z"}
+        gap = {"base": BASE, "why": "x", "others": []}
+        for now, expected in ((BOUND, None), (BOUND + 3600, "route")):
+            op, _, _ = decide([subject.APPROVED], [*RED, late], comments=[], events=SENT_BACK,
+                              readings={"701": None, "703": None},
+                              gaps={"701": gap, "703": gap}, now=now)
+            self.assertEqual(op, expected)
+
+    def entry(self, github, head=H1):
+        """The ledger entry an unread handoff of `head` leaves."""
+        _, _, evidence = replay(github, now=BOUND, head=head)
+        return {"created_at": T_ENTRY, "body": subject.evidence_body(evidence),
+                **FLEET_AUTHORS["the owner"]}
+
+    def test_a_routed_unread_head_is_not_routed_again(self):
+        entry = self.entry(ungraded(**self.BROKEN_IN_BETWEEN))
+        for name, github in (("still unread", ungraded(**self.BROKEN_IN_BETWEEN)),
+                             ("own by now", ungraded())):
+            with self.subTest(name):
+                op, why, _ = replay(github, [entry], now=BOUND)
+                self.assertIsNone(op)
+                self.assertIn("already routed once", why)
+
+    def test_a_later_unread_head_goes_to_a_human(self):
+        unread_entry = self.entry(ungraded(**self.BROKEN_IN_BETWEEN))
+        own_entry = ledger_entry(FLEET_AUTHORS["the owner"])
+        for name, entry in (("after unread", unread_entry), ("after own", own_entry)):
+            with self.subTest(name):
+                op, _, evidence = replay(ungraded(**self.BROKEN_IN_BETWEEN), [entry], head=H2,
+                                         now=BOUND)
+                self.assertEqual((op, evidence["route"]), ("route", "human"))
+                self.assertIn(f"The earlier head `{H1[:9]}` failed",
+                              subject.evidence_body(evidence))
+
+    def test_an_unread_round_does_not_count_against_an_own_failure(self):
+        entry = self.entry(ungraded(**self.BROKEN_IN_BETWEEN))
+        op, _, evidence = replay(ungraded(), [entry], head=H2)
+        self.assertEqual((op, evidence["route"]), ("route", "author"))
+
+    def test_a_reworded_reason_posts_no_second_comment(self):
+        _, _, evidence = replay(ungraded(**self.BROKEN_IN_BETWEEN), now=BOUND)
+        _, _, reworded = replay(ungraded(after=[]), now=BOUND)
+        self.assertNotEqual(evidence["gaps"], reworded["gaps"])
+        self.assertEqual(subject.ledger_key(evidence), subject.ledger_key(reworded))
+
+    def test_a_stack_child_and_a_head_tier_0_refreshes_are_never_handed_on(self):
+        github = ungraded(**self.BROKEN_IN_BETWEEN)
+        self.assertIsNone(replay(github, now=BOUND * 2, base="claude/parent")[0])
+        self.assertIsNone(replay(github, now=BOUND * 2,
+                                 gates=lambda _own: ("refresh", "stale", []))[0])
 
 
 class Confirmation(unittest.TestCase):
@@ -675,6 +904,18 @@ class Confirmation(unittest.TestCase):
                 self.assertEqual(subject.post_evidence(
                     subject.ENGINE_SLUG, 5101, json.dumps(evidence)), 0)
                 self.assertEqual(post.call_count, posts)
+
+    def test_an_unread_route_is_confirmed_only_past_its_bound(self):
+        github = ungraded(others=[other_run()])
+        for name, then, later, code in (
+                ("same", BOUND, github, 0),
+                ("bound not passed at the write", BOUND - 1, github, 1),
+                ("a request fails", BOUND, ungraded(broken=["/compare/"]), 1),
+                ("own by now", BOUND, ungraded(), 1)):
+            with self.subTest(name), \
+                    mock.patch.object(subject, "clock", side_effect=[BOUND, then]):
+                self.assertEqual(self.apply(subject.confirm, [subject.APPROVED], github, later)[0],
+                                 code)
 
 
 if __name__ == "__main__":
