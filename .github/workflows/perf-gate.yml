@@ -31,7 +31,10 @@ on:
       - 'scripts/tests/run_all.sh'
       - '!**/*.md'
       - 'scripts/perf/README.md'
+  # A stacked pull request does not start this workflow; it runs once the pull
+  # request is replayed onto master, and the merge lane waits for it there.
   pull_request:
+    branches: [master]
     paths:
       - 'engine/render/**'
       - 'engine/prefabs/irreden/render/**'
@@ -69,6 +72,9 @@ env:
 
 jobs:
   perf-gate:
+    # Skips a native stack member, which GitHub starts as if aimed at master.
+    # fleet_owed_workflows.py requires this exact line on every job here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'master'
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
 

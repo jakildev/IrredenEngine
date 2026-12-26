@@ -68,6 +68,10 @@
 #   - master's reading steps over a skipped-job green: the hold line and the
 #     inherited note read the run behind it, and a jobs miss mid-walk is an
 #     unreadable hold, never a stepped-over run
+#   - a workflow that starts only for a PR aimed at master: an approved PR on
+#     master that owes it and never ran it is held with tier-0's remedy or a
+#     person's, a stacked one is held until its replay, one whose changed files
+#     do not admit it is listed as before, and an unreadable answer is a hold
 #   - restack carry: a trusted restack-carry check on a head with no runs
 #     reads the old head's runs (green and red), names its source, follows a
 #     chain longer than three markers (a cycle ends it), and accounts for
@@ -222,6 +226,11 @@ for job_id, annotations in spec.get("annotations", {}).items():
 for sha, checks in spec.get("carry_checks", {}).items():
     put(f"repos/{slug}/commits/{sha}/check-runs?check_name=restack-carry&filter=all&per_page=100",
         {"total_count": len(checks), "check_runs": checks})
+for number, files in spec.get("files", {}).items():
+    put(f"repos/{slug}/pulls/{number}",
+        {"changed_files": spec.get("changed_files", {}).get(number, len(files))})
+    put_list(f"repos/{slug}/pulls/{number}/files?per_page=100",
+             [{"filename": name} for name in files])
 for issue, events in spec.get("events", {}).items():
     put_list(f"repos/{slug}/issues/{issue}/events?per_page=100", events)
 PYEOF
@@ -978,6 +987,142 @@ assert_absent "$(retarget_block 6103)" "Update branch" \
     "a queued gate does not advise Update branch"
 assert_contains "$out" "9 decision(s) waiting (0 ready to merge, 5 held)" \
     "a waiting gate is still held, not ready"
+
+# --- a workflow that starts only for a pull request aimed at master ----------
+
+python3 - "$TMP/api-owed.json" "$TMP/engine-prs-owed.json" <<'PYEOF'
+import datetime
+import json
+import sys
+
+lint = ".github/workflows/lint.yml"
+long_build = ".github/workflows/long.yml"
+now = datetime.datetime.now(datetime.timezone.utc)
+
+
+def ago(minutes):
+    return (now - datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run(path, created, **over):
+    return {"id": 1, "path": path, "status": "completed", "conclusion": "success",
+            "event": "pull_request", "created_at": created, **over}
+
+
+linted = [run(lint, ago(90))]
+built = run(long_build, ago(85), id=2)
+# A native stack member's run: started, and its one job skipped.
+skipped = run(long_build, ago(80), id=3, conclusion="skipped")
+retarget = [{"event": "base_ref_changed", "created_at": ago(60)}]
+rows = {  # number: (base, extra labels, changed files, runs on the head, events)
+    6201: ("master", [], ["engine/a.cpp"], linted, retarget),
+    6202: ("master", ["fleet:claim-host"], ["engine/a.cpp"], linted, retarget),
+    6203: ("master", [], ["engine/a.cpp"], linted, []),
+    6204: ("master", [], ["engine/a.cpp"], linted,
+           retarget + [{"event": "reopened", "created_at": ago(1)}]),
+    6205: ("master", [], ["engine/a.cpp"], linted,
+           retarget + [{"event": "reopened", "created_at": ago(30)}]),
+    6206: ("master", [], ["docs/a.md"], linted, retarget),
+    6207: ("master", [], ["engine/a.cpp"], linted + [run(long_build, ago(80), id=2)], retarget),
+    6208: ("master", [], ["engine/a.cpp"], linted, retarget),
+    6209: ("master", [], ["engine/a.cpp"], linted + [skipped], retarget),
+    6210: ("master", [], ["engine/a.cpp"], linted + [built, skipped], retarget),
+    6211: ("claude/1-parent", [], ["engine/a.cpp"], linted, []),
+    6212: ("claude/1-parent", [], ["docs/a.md"], linted, []),
+    6213: ("claude/1-parent", [], ["engine/a.cpp"], linted, []),
+    6214: ("claude/1-parent", [], ["engine/a.cpp"], linted + [built], []),
+    6215: ("claude/1-parent", [], ["engine/a.cpp"], linted + [skipped], []),
+    6216: ("claude/1-parent", [], ["engine/a.cpp"], linted + [built, skipped], []),
+    6221: ("master", [], ["engine/a.cpp"], linted, retarget),
+}
+heads = {number: f"{number}" * 10 for number in rows}
+spec = {
+    "workflows": {
+        "lint.yml": "on:\n  pull_request:\n",
+        "long.yml": ("name: Long Build\non:\n  pull_request:\n    branches: [master]\n"
+                     "    paths:\n      - 'engine/**'\njobs:\n  build:\n"
+                     "    if: github.event_name != 'pull_request' || "
+                     "github.event.pull_request.base.ref == 'master'\n")},
+    "runs": {**{heads[number]: row[3] for number, row in rows.items()}, "6222" * 10: linted},
+    "files": {str(number): row[2] for number, row in rows.items()},
+    "changed_files": {"6208": 2, "6213": 2},
+    "statuses": {heads[number]: {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:{'9' * 40};l:0;r:{'1' * 40};c:{'2' * 40}"}
+        for number, row in rows.items() if row[0] != "master"},
+    "events": {str(number): row[4] for number, row in rows.items()},
+}
+prs = [{"number": number, "title": f"engine: owed control {number}", "url": "u",
+        "headRefOid": heads[number], "headRefName": f"feature-{number}",
+        "baseRefName": row[0], "mergeable": "MERGEABLE",
+        "labels": [{"name": name} for name in ["fleet:approved", *row[1]]]}
+       for number, row in rows.items()]
+# An open child on 6221 keeps tier-0 off it.
+prs.append({"number": 6222, "title": "engine: child of 6221", "url": "u", "labels": [],
+            "headRefOid": "6222" * 10, "headRefName": "feature-6222",
+            "baseRefName": "feature-6221", "mergeable": "MERGEABLE"})
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(spec, f)
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(prs, f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-owed" "$TMP/api-owed.json"
+owed_digest() {
+    status=$(GH_STUB_ENGINE_PRS="$TMP/engine-prs-owed.json" GH_STUB_API="$TMP/api-owed" \
+        run_decisions --repo=engine)
+}
+owed_holds() { retarget_block "$1" | grep -E '^ +hold:' | sed 's/^ *//'; }
+section_of() {  # the merge-queue section PR $1 is listed under
+    awk -v head="engine PR #$1 " '/^## /{section = $0} index($0, head){print section; exit}' \
+        "$TMP/out.txt"
+}
+owed_line() {
+    echo "hold: Long Build (.github/workflows/long.yml) never ran on head $1, which owes it before master — $2"
+}
+by_hand="close and reopen the PR to trigger it"
+owed_digest
+assert_eq "$status" "0" "the owed-workflow digest exits 0"
+assert_eq "$(owed_holds 6201)" "$(owed_line 620162016 "tier-0 will close and reopen the PR")" \
+    "a head retargeted to master names the workflow, the head and tier-0's repair, once"
+assert_eq "$(owed_holds 6202)" "$(owed_line 620262026 "$by_hand")" "a claimed PR is a person's"
+assert_eq "$(owed_holds 6203)" "$(owed_line 620362036 "$by_hand")" \
+    "with no base change on record it is a person's"
+assert_eq "$(owed_holds 6204)" \
+    "$(owed_line 620462046 "tier-0 reopened the PR; waiting for workflow delivery")" \
+    "a reopen inside the delivery window is waited for"
+assert_eq "$(owed_holds 6205)" "$(owed_line 620562056 "$by_hand")" \
+    "a reopen that started nothing becomes a person's"
+assert_eq "$(owed_holds 6221)" "$(owed_line 622162216 "$by_hand")" "an open child is a person's"
+assert_eq "$(owed_holds 6209)" "$(owed_line 620962096 "tier-0 will close and reopen the PR")" \
+    "a head whose newest run was skipped is held as one with no run"
+assert_eq "$(owed_holds 6210)" "$(owed_line 621062106 "tier-0 will close and reopen the PR")" \
+    "an older passing run under a skipped one is no build"
+for number in 6201 6202 6203 6204 6205 6208 6209 6210 6211 6213 6215 6216 6221; do
+    assert_contains "$(section_of "$number")" "Merge queue: held" "PR $number is listed as held"
+done
+for number in 6206 6207 6212 6214; do
+    assert_contains "$(section_of "$number")" "Merge queue: ready" "PR $number is listed as ready"
+    assert_eq "$(owed_holds "$number")" "" "PR $number has no hold"
+done
+assert_eq "$(owed_holds 6211)" \
+    "hold: long workflows (Long Build) run when this PR is replayed onto master — nothing to trigger, and a merge from the stack would land it unbuilt" \
+    "a stacked PR waits for its replay and asks nobody to trigger a run"
+for number in 6215 6216; do
+    assert_eq "$(owed_holds "$number")" "$(owed_holds 6211)" \
+        "PR $number: a stacked head whose newest run was skipped waits for its replay"
+done
+for number in 6208 6213; do
+    assert_eq "$(owed_holds "$number")" \
+        "hold: owed workflows unreadable (changed-file count 2 != listed 1)" \
+        "PR $number: an owed set that cannot be computed is one hold"
+done
+assert_absent "$(cat "$TMP/out.txt")" "Update branch to trigger it" "nobody is told to Update branch"
+mkdir -p "$TMP/fleet-home/state/stranded-pr-repair"
+printf '{"repo":"engine","slug":"jakildev/IrredenEngine","pr":6201,"head":"%s","status":"failed","commented":true}\n' \
+    "$(printf '6201%.0s' {1..10})" > "$TMP/fleet-home/state/stranded-pr-repair/engine-6201.json"
+owed_digest
+assert_eq "$(owed_holds 6201)" "$(owed_line 620162016 "$by_hand")" "a failed repair is a person's"
+rm -f "$TMP/fleet-home/state/stranded-pr-repair/engine-6201.json"
 
 # --- merge queue split: ready apart from held --------------------------------
 #

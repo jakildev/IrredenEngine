@@ -91,7 +91,10 @@ on:
       - 'docs/evidence/authored-lod-scene/finite-face-proof/*.png'
       - 'requirements-dev.txt'
       - '.github/workflows/render-harness-tests.yml'
+  # A stacked pull request does not start this workflow; it runs once the pull
+  # request is replayed onto master, and the merge lane waits for it there.
   pull_request:
+    branches: [master]
     paths:
       - 'scripts/*.py'
       - 'creations/editors/voxel_editor/sessions.hpp'
@@ -155,6 +158,9 @@ permissions:
 
 jobs:
   render-harness-tests:
+    # Skips a native stack member, which GitHub starts as if aimed at master.
+    # fleet_owed_workflows.py requires this exact line on every job here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'master'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

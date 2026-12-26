@@ -29,6 +29,14 @@
 # a gate has no run of any status, the remedy is close and reopen, not Update
 # branch: the base edit did not emit a pull_request event for the final head.
 #
+# A workflow whose pull_request trigger is limited to master builds nothing for
+# a stacked PR: it does not start, or in a native stack its run concludes
+# skipped, which reads as no run (fleet_owed_workflows.py). An approved PR on
+# master is held for each such workflow its changed files admit that has no
+# build on its head, with tier-0's repair or a person's as the remedy. An
+# approved stacked PR is held the same way until its replay onto master; one
+# whose head has a build of each is not.
+#
 # A red that master already carries is told apart from the PR's own. When the
 # head and master both failed a workflow whose jobs annotate their failed
 # suites (run_all.sh's `fleet-tests failed suites` annotation, one
@@ -374,6 +382,53 @@ def closed_repair_records(repo, slug):
     return found
 
 
+CLOSE_AND_REOPEN = "close and reopen the PR to trigger it"
+
+
+def stranded_remedy(reader, pr, prs, repo):
+    """`(missing, remedy)`: the workflows tier-0's classifier found missing
+    after a base change, and what starts them. With no such finding `missing`
+    is empty and the remedy is a person's."""
+    if pr.get("mergeable") != "MERGEABLE":
+        return [], CLOSE_AND_REOPEN
+    try:
+        stranded = stranded_state(reader, pr)
+    except (Unreadable, KeyError, TypeError, ValueError):
+        return [], CLOSE_AND_REOPEN
+    if stranded["state"] not in {"repairable", "reopened"}:
+        return [], CLOSE_AND_REOPEN
+    record = repair_record(repo, pr["number"])
+    owner_action = bool(record and record.get("status") == "failed")
+    if stranded["state"] == "reopened":
+        age = _seconds_since(stranded.get("reopened_at"))
+        owner_action = owner_action or (age is not None and age >= 300)
+    if owner_action or stranded_eligible_shape(pr, prs):
+        remedy = CLOSE_AND_REOPEN
+    elif stranded["state"] == "reopened":
+        remedy = "tier-0 reopened the PR; waiting for workflow delivery"
+    else:
+        remedy = "tier-0 will close and reopen the PR"
+    return stranded["missing"], remedy
+
+
+def owed_workflow_holds(reader, pr, carried, remedy):
+    """The holds for the workflows that build only for a pull request aimed at
+    master, each on a head with no build of it and no carried reading. `remedy`
+    is called when that head is aimed at master."""
+    try:
+        absent = {path: row for path, row in reader.deferred_unbuilt(pr["headRefOid"]).items()
+                  if path not in carried}
+        owed = reader.admitted(pr, absent)
+    except (Unreadable, KeyError, TypeError, ValueError) as e:
+        return [f"owed workflows unreadable ({e})"]
+    if owed and fleet_checks_red.stack_base(pr):
+        return [f"long workflows ({', '.join(sorted(owed.values()))}) run when this PR is "
+                "replayed onto master — nothing to trigger, and a merge from the stack "
+                "would land it unbuilt"]
+    return [f"{name} ({path}) never ran on head {pr['headRefOid'][:9]}, which owes it before "
+            f"master — {remedy()}" for path, name in sorted(owed.items())]
+
+
 def gate_holds(reader, pr, prs, repo):
     """`(holds, notes, awaiting, head_not_started, carried)` for `pr`; an
     unreadable answer is a hold of its own."""
@@ -381,39 +436,22 @@ def gate_holds(reader, pr, prs, repo):
     if not sha:
         return ["gate coverage unreadable (no head sha)"], [], [], False, {}
     try:
-        reading = reader.holds(sha)
-        if pr.get("mergeable") != "MERGEABLE" or not reading[2]:
-            return reading
-        try:
-            stranded = stranded_state(reader, pr)
-        except (Unreadable, KeyError, TypeError, ValueError):
-            return reading
-        if stranded["state"] not in {"repairable", "reopened"}:
-            return reading
-        missing_paths = stranded["missing"]
+        holds, notes, awaiting, head_not_started, carried = reader.holds(sha)
+    except (Unreadable, KeyError, TypeError, ValueError) as e:
+        return [f"gate coverage unreadable ({e})"], [], [], False, {}
+    if awaiting:
+        missing, remedy = stranded_remedy(reader, pr, prs, repo)
         short = sha[:9]
-        record = repair_record(repo, pr["number"])
-        owner_action = bool(record and record.get("status") == "failed")
-        if stranded["state"] == "reopened":
-            age = _seconds_since(stranded.get("reopened_at"))
-            owner_action = owner_action or (age is not None and age >= 300)
-        excluded = stranded_eligible_shape(pr, prs)
-        if owner_action or excluded:
-            remedy = "close and reopen the PR to trigger it"
-        elif stranded["state"] == "reopened":
-            remedy = "tier-0 reopened the PR; waiting for workflow delivery"
-        else:
-            remedy = "tier-0 will close and reopen the PR"
         replacements = {
             f"{path} has no completed run on head {short} — Update branch to trigger it":
             f"{path} has no workflow run on head {short} after its base changed — "
             f"{remedy}"
-            for path in missing_paths
+            for path in missing
         }
-        awaiting = [replacements.get(line, line) for line in reading[2]]
-        return reading[0], reading[1], awaiting, reading[3], reading[4]
-    except (Unreadable, KeyError, TypeError, ValueError) as e:
-        return [f"gate coverage unreadable ({e})"], [], [], False, {}
+        awaiting = [replacements.get(line, line) for line in awaiting]
+    holds = holds + owed_workflow_holds(
+        reader, pr, carried, lambda: stranded_remedy(reader, pr, prs, repo)[1])
+    return holds, notes, awaiting, head_not_started, carried
 
 
 def rereview_hold_reasons(reader, pr):

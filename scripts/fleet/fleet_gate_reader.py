@@ -13,11 +13,12 @@ import subprocess
 import fleet_github
 import fleet_merge_class
 import fleet_not_started
+import fleet_owed_workflows as owed_workflows
 
 FAILED = {"failure", "timed_out", "startup_failure"}
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
-DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
-WORKFLOW_DIR = ".github/workflows"
+DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
+WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
 SUITE_TOKEN_RE = re.compile(r"[A-Za-z0-9][\w.-]*(?:@[\w?.-]*)?")
@@ -39,6 +40,9 @@ ACTIONS_APP_ID = 15368
 # its turn, and the long gates rarely finish on the heads in between. Two reads
 # per hop, taken only while a gate still lacks a reading.
 CARRY_HOPS = 16
+# How GitHub records a base change: an edit, and its own retarget of a native
+# stack's child.
+BASE_CHANGE_EVENTS = {"base_ref_changed", "automatic_base_change_succeeded"}
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 CLAIM_PREFIXES = (
     "fleet:claim-",
@@ -265,6 +269,8 @@ class GateReader:
         self.slug = slug
         self.branch = None
         self.gates = None
+        self.workflow_texts = {}
+        self.deferred = None
         self.head_runs = {}
         self.master = {}
         self.master_listings = {}
@@ -302,6 +308,7 @@ class GateReader:
             if blob is None:
                 raise Unreadable(f"{entry['path']} vanished mid-read")
             text = base64.b64decode(blob["content"]).decode("utf-8", "replace")
+            self.workflow_texts[entry["path"]] = text
             if pr_gate(text):
                 gates.append(entry["path"])
         self.gates = sorted(gates)
@@ -702,6 +709,47 @@ class GateReader:
         return any(run.get("status") in {"queued", "in_progress"}
                    for run in self.all_runs(sha))
 
+    def changed_files(self, number):
+        """`(files, GitHub's count of them)`."""
+        pull = gh_api(f"repos/{self.slug}/pulls/{number}")
+        rows = gh_api_list(f"repos/{self.slug}/pulls/{number}/files",
+                           max_pages=owed_workflows.MAX_FILE_PAGES)
+        return [row["filename"] for row in rows], (pull or {}).get("changed_files")
+
+    def deferred_workflows(self):
+        """OwedError when a workflow file cannot be read for the answer."""
+        self.load()
+        if self.deferred is None:
+            self.deferred = owed_workflows.deferred_workflows(self.workflow_texts)
+        return self.deferred
+
+    def deferred_unbuilt(self, sha):
+        """The deferred workflows with no build on `sha`: no pull_request run,
+        or a newest one that concluded skipped."""
+        deferred = self.deferred_workflows()
+        built = owed_workflows.builds(self.all_runs(sha)) if deferred else {}
+        return {path: row for path, row in deferred.items() if path not in built}
+
+    def admitted(self, pr, deferred):
+        """`{path: name}`: which of `deferred` the PR's changed files admit,
+        whatever its base. OwedError when GitHub's file list is incomplete."""
+        if not deferred:
+            return {}
+        files, count = self.changed_files(pr["number"])
+        return owed_workflows.owed(deferred, owed_workflows.TRUNK, files, count)
+
+    def lints_last_started(self, sha):
+        """When the newest pull_request run of an always-run workflow started on
+        `sha`, "" with none. Only a workflow on GitHub's default event types
+        counts: one that lists `edited` is started by the base change itself."""
+        newest = owed_workflows.newest_pull_request_runs(self.all_runs(sha))
+        return max(
+            (newest[path].get("created_at") or "" for path in self.gates
+             if path in newest
+             and owed_workflows.pull_request_types(self.workflow_texts[path]) == DEFAULT_PR_TYPES),
+            default="",
+        )
+
     def latest_runs(self, sha):
         latest = {}
         for run in self.all_runs(sha):
@@ -714,6 +762,19 @@ class GateReader:
             ):
                 latest[path] = run
         return latest
+
+    def readings(self, sha):
+        """`latest_runs`, less each deferred workflow's run that is no reading
+        of the head: any run on a head with no build of it, and a skipped run
+        under a newer one."""
+        latest = self.latest_runs(sha)
+        deferred = self.deferred_workflows()
+        if not deferred:
+            return latest
+        built = owed_workflows.builds(self.all_runs(sha))
+        return {path: run for path, run in latest.items()
+                if path not in deferred
+                or (path in built and run.get("conclusion") != "skipped")}
 
     def carry_source(self, sha):
         """The head a trusted restack-carry check on `sha` names, or None.
@@ -775,7 +836,7 @@ class GateReader:
             if source is None or source in seen:
                 break
             seen.add(source)
-            for path, run in self.latest_runs(source).items():
+            for path, run in self.readings(source).items():
                 if path not in latest:
                     latest[path] = run
                     carried[path] = source
@@ -818,7 +879,7 @@ class GateReader:
         a failed head run was one of those; `carried` is `{path: source sha}`
         for each reading a restack-carry chain filled."""
         self.load()
-        latest = self.latest_runs(sha)
+        latest = self.readings(sha)
         short = sha[:9]
         carried = self.carry_missing(sha, latest)
         awaiting = [
@@ -989,7 +1050,8 @@ def stranded_eligible_shape(pr, open_prs):
 
 
 def stranded_state(reader, pr):
-    """Classify a head whose retarget may have missed pull_request workflows.
+    """Classify a head whose retarget may have missed pull_request workflows:
+    every workflow that runs on each push, or the deferred ones it owes.
 
     The result's ``state`` is ``repairable`` only before the first reopen for
     the newest base change. ``reopened`` preserves the same evidence for the
@@ -1006,7 +1068,7 @@ def stranded_state(reader, pr):
     }
     missing = [path for path in reader.gates if path not in run_paths]
     if not missing:
-        return {"state": "no", "reason": "every gate has a run", "missing": []}
+        return unbuilt_state(reader, pr)
     if any(run.get("status") != "completed" for run in runs):
         return {"state": "no", "reason": "head has an in-flight run", "missing": missing}
     if any(run.get("conclusion") in FAILED for run in runs):
@@ -1048,6 +1110,59 @@ def stranded_state(reader, pr):
         "base_changed_at": base_changed_at,
         "pushed_at": pushed_at,
         "reopened_at": max(reopened) if reopened else "",
+    }
+
+
+def unbuilt_state(reader, pr):
+    """``stranded_state`` for a head on which every always-run workflow ran:
+    whether it was pushed while the PR was stacked and still owes a deferred
+    workflow. The changed files are read last, for a head the cheaper answers
+    leave open."""
+    sha = pr["headRefOid"]
+
+    def no(reason, missing=()):
+        return {"state": "no", "reason": reason, "missing": sorted(missing)}
+
+    if pr.get("baseRefName") != owed_workflows.TRUNK:
+        return no("every gate has a run")
+    try:
+        absent = reader.deferred_unbuilt(sha)
+        if not absent:
+            return no("every gate has a run")
+        runs = reader.all_runs(sha)
+        if any(run.get("conclusion") in FAILED for run in runs):
+            return no("head has a failed run")
+        rollup = pr.get("statusCheckRollup") or []
+        if any(_check_failed(check) for check in rollup):
+            return no("head has a failed check")
+        events = gh_api_list(f"repos/{reader.slug}/issues/{pr['number']}/events", max_pages=10)
+        base_changed_at = max((event.get("created_at") or "" for event in events
+                               if event.get("event") in BASE_CHANGE_EVENTS), default="")
+        if not base_changed_at:
+            return no("no base change on record")
+        reopened_at = max((event.get("created_at") or "" for event in events
+                           if event.get("event") == "reopened"), default="")
+        reopened = reopened_at > base_changed_at
+        started_at = reader.lints_last_started(sha)
+        if not reopened and not "" < started_at < base_changed_at:
+            return no("base change is not newer than the head's lints")
+        owed = reader.admitted(pr, absent)
+    except owed_workflows.OwedError as exc:
+        return no(f"owed workflows not computed: {exc}")
+    if not owed:
+        return no("every owed workflow has a run")
+    if not reopened:
+        if any(run.get("status") != "completed" for run in runs):
+            return no("head has an in-flight run", owed)
+        if any(check_run_unfinished(check) for check in rollup):
+            return no("head has an in-flight check run", owed)
+    return {
+        "state": "reopened" if reopened else "repairable",
+        "reason": "reopened after base change" if reopened else "",
+        "missing": sorted(owed),
+        "base_changed_at": base_changed_at,
+        "pushed_at": started_at,
+        "reopened_at": reopened_at if reopened else "",
     }
 
 

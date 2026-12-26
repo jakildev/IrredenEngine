@@ -600,6 +600,8 @@ class AutomergeCase(unittest.TestCase):
         state = {"repo": SLUG, "pulls": pulls, "branches": branches,
                  "rule_oids": {"scripts/ratchet_registry.py": REGISTRY_OID,
                                 "scripts/check_ratchet_baseline_edits.py": CHECKER_OID},
+                 "workflow_files": [workflow_file("fixture-lint.yml",
+                                                  ALWAYS_YML.format("Fixture Lint"))],
                  **extra}
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
@@ -704,6 +706,7 @@ class Enablement(AutomergeCase):
         self.assert_no_writes()
 
     def test_repo_opt_in_merges_there(self):
+        self.set_state({"10": eligible_pr(10, HEAD_A)}, repo=REPO_SLUGS["game"])
         self.write_conf('FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_REPOS="engine game"\n')
         result = self.run_tool("--auto", "--repo", "game")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -992,6 +995,14 @@ STALE = {"context": "all-checks", "state": "pending", "updated_at": "2026-10-20T
 BASELINE_ROW = {"context": "baseline-edits", "state": "success", "description": "current"}
 ALWAYS_YML = "name: {}\non:\n  pull_request:\n"
 FILTERED_YML = "name: Filtered\non:\n  pull_request:\n    paths:\n      - 'engine/**'\n"
+DEFERRED_JOBS = ("jobs:\n  build:\n    if: github.event_name != 'pull_request' || "
+                 "github.event.pull_request.base.ref == 'master'\n")
+
+
+def deferred_yml(name, directory, trigger="", jobs=DEFERRED_JOBS):
+    """A workflow that builds only for a pull request aimed at master."""
+    return (f"name: {name}\non:\n  pull_request:\n    branches: [master]\n    paths:\n"
+            f"      - '{directory}/**'\n{trigger}{jobs}")
 
 
 def workflow_file(name, text, truncated=False):
@@ -1003,9 +1014,10 @@ def check_run(id_, name, conclusion="success", status="completed", suite=1):
             "check_suite": {"id": suite}}
 
 
-def workflow_run(id_, stem, conclusion="success", status="completed", suite=1):
+def workflow_run(id_, stem, conclusion="success", status="completed", suite=1,
+                 event="pull_request"):
     return {"id": id_, "name": stem.title(), "status": status, "conclusion": conclusion,
-            "check_suite_id": suite, "path": f".github/workflows/{stem}.yml"}
+            "check_suite_id": suite, "path": f".github/workflows/{stem}.yml", "event": event}
 
 
 class ComputedAllChecks(AutomergeCase):
@@ -1122,6 +1134,7 @@ class ComputedAllChecks(AutomergeCase):
         for call in verdict.call_args_list:
             self.assertEqual(call.args, (self.CHECKS, self.RUNS, self.ALWAYS,
                                          [BASELINE_ROW, STALE]))
+            self.assertEqual(call.kwargs, {"owed": {}})
 
     def test_every_other_entry_is_judged_first_and_costs_no_read(self):
         """The set-aside covers `all-checks` in state PENDING alone."""
@@ -1187,8 +1200,8 @@ class ComputedAllChecks(AutomergeCase):
                 self.refused(fragment)
 
     def test_a_malformed_graphql_answer_refuses_its_own_head_only(self):
-        """Each answer is an HTTP 200. The next PR needs no workflow file and
-        still merges, so the run was not ended."""
+        """Each answer is an HTTP 200. What a head owes is read from the same
+        files, so both PRs are refused; the run still reaches the second."""
         def ref(value):
             return {"data": {"repository": {"ref": value}}}
 
@@ -1210,11 +1223,11 @@ class ComputedAllChecks(AutomergeCase):
                 self.set_state({"10": self.stale_pr(), "11": eligible_pr(11, HEAD_B)},
                                graphql_answer=answer)
                 dry = self.run_in_process("--dry-run", "--repo", SLUG)
-                self.assertIn("1 would merge", dry.stdout)
+                self.assertIn("2 candidate(s), 0 would merge", dry.stdout)
                 auto = self.run_in_process("--auto", "--repo", SLUG)
                 self.assertIn("PR #10: refused: unreadable: ", auto.stderr)
-                self.assertEqual([e["pr"] for e in self.events("merge")], [11])
-                self.ledger.unlink()
+                self.assertIn("PR #11: refused: unreadable: ", auto.stderr)
+                self.assert_no_writes()
 
     def test_an_empty_workflow_listing_refuses(self):
         self.head(files=[])
@@ -1257,6 +1270,131 @@ class ComputedAllChecks(AutomergeCase):
         again = self.run_in_process("--auto", "--repo", SLUG)
         self.assertEqual(len(self.gh_calls("pr merge")), 1)
         self.assertNotIn("PR #10", again.stderr)
+
+
+class OwedWorkflows(AutomergeCase):
+    """A head is merged only with a passing pull_request run of every workflow
+    that skips stacked pull requests and that its changed files admit."""
+
+    LONG = "Long Build (.github/workflows/long-build.yml)"
+    FILES = [workflow_file("fixture-lint.yml", ALWAYS_YML.format("Fixture Lint")),
+             workflow_file("long-build.yml", deferred_yml("Long Build", "engine")),
+             workflow_file("long-perf.yml", deferred_yml("Long Perf", "engine/perf"))]
+    LINT = workflow_run(10, "fixture-lint")
+    BUILD = workflow_run(11, "long-build", suite=2)
+    CHECKS = [check_run(1, "closes-lint"), check_run(2, "linux-build", suite=2)]
+    PASSED = {"__typename": "StatusContext", "context": "all-checks", "state": "SUCCESS"}
+
+    def setUp(self):
+        super().setUp()
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
+
+    def head(self, runs, posted=None, workflow_files=None, **over):
+        self.gh_log.write_text("")
+        rollup = GREEN + ([posted] if posted else [])
+        fields = {"files": [CODE_FILE], "rollup": rollup, "check_runs": self.CHECKS,
+                  "statuses": [BASELINE_ROW, STALE], "workflow_runs": runs, **over}
+        self.set_state({"10": eligible_pr(10, HEAD_A, **fields)},
+                       workflow_files=workflow_files or self.FILES)
+
+    def refused(self, *fragments):
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        auto = self.run_in_process("--auto", "--repo", SLUG)
+        for fragment in fragments:
+            self.assertIn(fragment, dry.stdout)
+            self.assertIn(fragment, auto.stderr)
+        self.assertIn("1 candidate(s), 0 would merge, 0 writes", dry.stdout)
+        self.assert_no_writes()
+        self.assertEqual(self.gh_calls(ASYNC_PUT), [])
+
+    def merged(self):
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("merged=1", result.stderr)
+        self.assertEqual([(e["pr"], e["head"]) for e in self.events("merge")], [(10, HEAD_A)])
+
+    def test_a_green_head_with_no_run_of_an_owed_workflow_refuses(self):
+        for name, posted in (("success", self.PASSED), ("pending", PENDING_STATUS),
+                             ("missing", None)):
+            with self.subTest(all_checks=name):
+                self.head([self.LINT], posted)
+                self.refused(f"head {HEAD_A[:9]} owes a passing pull_request run of {self.LONG}: "
+                             "no pull_request run")
+
+    def test_a_run_on_an_earlier_head_does_not_pay(self):
+        """The earlier head is another commit's listing; the run is only there."""
+        for posted in (self.PASSED, PENDING_STATUS, None):
+            with self.subTest(posted=posted):
+                self.head([self.LINT], posted)
+                state = self.state()
+                state["pulls"]["9"] = eligible_pr(9, HEAD_B, labels=[], state="CLOSED",
+                                                  workflow_runs=[self.LINT, self.BUILD])
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                self.refused(f"head {HEAD_A[:9]} owes", self.LONG)
+
+    def test_a_run_that_has_not_passed_does_not_pay(self):
+        def build(*args, **kwargs):
+            return workflow_run(12, "long-build", *args, **kwargs)
+
+        for runs, reading in (
+                ([build(None, "queued")], "queued/?"),
+                ([build(None, "in_progress")], "in_progress/?"),
+                ([build("failure")], "completed/failure"),
+                ([self.BUILD, build("cancelled")], "completed/cancelled"),
+                ([build("skipped")], "newest pull_request run was skipped"),
+                ([self.BUILD, build("skipped")], "newest pull_request run was skipped"),
+                ([build("neutral")], "completed/neutral"),
+                ([build(event="workflow_dispatch")], "no pull_request run")):
+            with self.subTest(reading=reading):
+                self.head([self.LINT, *runs])
+                self.refused(f"{self.LONG}: {reading}")
+
+    def test_every_owed_workflow_paid_merges_that_head(self):
+        self.head([self.LINT, self.BUILD])
+        self.merged()
+        self.assertIn(f"--match-head-commit {HEAD_A}", self.gh_calls("pr merge")[0])
+
+    def test_two_owed_workflows_are_both_required(self):
+        files = ["engine/perf/fixture.cpp"]
+        self.head([self.LINT, self.BUILD], files=files)
+        self.refused("run of Long Perf (.github/workflows/long-perf.yml): no pull_request run")
+        self.head([self.LINT, self.BUILD, workflow_run(12, "long-perf")], files=files)
+        self.merged()
+
+    def test_a_stack_member_that_paid_merges_through_the_asynchronous_endpoint(self):
+        self.head([self.LINT, self.BUILD], stack=True)
+        self.merged()
+        self.assertEqual(self.state()["pulls"]["10"]["async_requests"][0]["sha"], HEAD_A)
+
+    def test_a_paid_head_under_a_pending_status_merges(self):
+        self.head([self.LINT, self.BUILD], PENDING_STATUS)
+        self.merged()
+
+    def test_a_change_no_deferred_workflow_admits_owes_nothing(self):
+        self.head([self.LINT], files=[DOCS_FILE])
+        self.merged()
+
+    def test_a_repository_that_defers_nothing_reads_no_runs(self):
+        self.head([self.LINT], workflow_files=self.FILES[:1])
+        self.merged()
+        self.assertEqual(self.gh_calls(f"api repos/{SLUG}/actions/runs"), [])
+
+    def test_a_repository_with_no_always_run_workflow_still_merges(self):
+        self.head([self.BUILD], workflow_files=self.FILES[1:])
+        self.merged()
+
+    def test_an_owed_set_that_cannot_be_computed_refuses(self):
+        for bad in (deferred_yml("Long Build", "engine", "    types: [opened]\n"),
+                    deferred_yml("Long Build", "engine", "      - 'a?b'\n"),
+                    deferred_yml("Long Build", "engine", jobs="jobs:\n  build:\n    runs-on: x\n")):
+            with self.subTest(text=bad):
+                self.head([self.LINT, self.BUILD],
+                          workflow_files=[self.FILES[0], workflow_file("long-build.yml", bad)])
+                self.refused("owed workflows not computed: OwedError")
+        self.head([self.LINT, self.BUILD])
+        state = self.state()
+        self.state_file.write_text(json.dumps({**state, "fail_read": "workflow_runs"}),
+                                   encoding="utf-8")
+        self.refused("owed workflows not computed: ApiError", "HTTP 502")
 
 
 class AllClass(AutomergeCase):

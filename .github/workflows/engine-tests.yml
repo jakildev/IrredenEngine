@@ -25,7 +25,10 @@ on:
       - '!**/*.md'
       - 'creations/editors/font_maker/README.md'
       - 'test/catalog/fixtures/root/docs/design/x.md'
+  # A stacked pull request does not start this workflow; it runs once the pull
+  # request is replayed onto master, and the merge lane waits for it there.
   pull_request:
+    branches: [master]
     paths:
       - 'engine/**'
       - 'creations/**'
@@ -55,6 +58,9 @@ permissions:
 
 jobs:
   prefab-header-compile:
+    # Skips a native stack member, which GitHub starts as if aimed at master.
+    # fleet_owed_workflows.py requires this exact line on every job here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'master'
     # Keep this expensive ratchet parallel to linux-build.
     runs-on: ubuntu-24.04
     env:
@@ -115,6 +121,9 @@ jobs:
           key: ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
 
   linux-build:
+    # Skips a native stack member, which GitHub starts as if aimed at master.
+    # fleet_owed_workflows.py requires this exact line on every job here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'master'
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
     env:
