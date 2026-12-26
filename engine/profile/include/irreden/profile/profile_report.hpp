@@ -243,9 +243,10 @@ struct FrameStartPacingSample {
 
 /// How an overlapping backend started a frame's CPU work against the
 /// submission before it. JOINED: nothing was executing (overlap off, or the
-/// preceding frame was waited for). UNPACED: a frame was executing but the
-/// predictor set no deadline (no estimate yet, or the CPU estimate reached the
-/// GPU estimate). SHORT_LEAD / LONG_LEAD: the predictor's two lead modes.
+/// preceding frame was waited for). UNPACED: a submitted frame was uncollected
+/// but the predictor set no deadline (no estimate yet, the CPU estimate reached
+/// the GPU estimate, or the frame had already finished). SHORT_LEAD /
+/// LONG_LEAD: the predictor's two lead modes.
 enum class FrameOverlapStart : uint8_t {
     JOINED,
     UNPACED,
@@ -274,6 +275,7 @@ struct FrameOverlapRecord {
     bool startWaitEndedByCompletion_ = false;
     /// Sum over the frame's input polls of the hold before each poll.
     float inputWaitMs_ = 0.0f;
+    /// The polls among them that were held.
     uint32_t inputWaits_ = 0;
     bool presented_ = false;
     float cpuSampleMs_ = 0.0f;

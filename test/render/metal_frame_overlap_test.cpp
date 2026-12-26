@@ -659,6 +659,40 @@ TEST_F(MetalFrameOverlapTest, AShortLatestSampleKeepsShortLeadUnderALongEstimate
     device_->setGpuFrameTimingEnabled(false);
 }
 
+// Admission: with no GPU estimate the first overlapped frame stays in flight.
+// Once the estimate exists, a frame whose CPU interval covers it joins in
+// present() unless the measurement switch overlaps CPU-bound frames.
+TEST_F(MetalFrameOverlapTest, CpuBoundAdmissionWaitsForAGpuEstimate) {
+    using namespace IRRender;
+    device_->setGpuFrameTimingEnabled(true);
+    device_->setOverlapCpuBoundFrames(false);
+    const std::array<std::uint32_t, 4> bytes{11, 22, 33, 44};
+    Buffer source(bytes.data(), sizeof(bytes), BUFFER_STORAGE_DYNAMIC);
+    Buffer snapshot(nullptr, sizeof(bytes), BUFFER_STORAGE_DYNAMIC);
+    const auto cpuBoundFrame = [&](int frame) {
+        device_->prepareCpuFrame(true);
+        device_->copyBufferSubData(&source, 0, &snapshot, 0, sizeof(bytes));
+        // Far longer than a four-word copy takes on the GPU.
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        device_->setPresentingFrame(frame);
+        device_->present();
+    };
+
+    cpuBoundFrame(1);
+    EXPECT_EQ(device_->framesInFlight(), 1u);
+    cpuBoundFrame(2);
+    EXPECT_EQ(device_->framesInFlight(), 0u);
+
+    device_->setOverlapCpuBoundFrames(true);
+    cpuBoundFrame(3);
+    EXPECT_EQ(device_->framesInFlight(), 1u);
+
+    device_->setOverlapCpuBoundFrames(false);
+    device_->finish();
+    EXPECT_EQ(device_->framesInFlight(), 0u);
+    device_->setGpuFrameTimingEnabled(false);
+}
+
 } // namespace
 
 #endif // IR_GRAPHICS_METAL
