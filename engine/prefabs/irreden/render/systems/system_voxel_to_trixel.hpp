@@ -467,6 +467,7 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
         bool isInverse
     ) {
         constexpr int kLocalSize = 64;
+        IRRender::GpuSubStageScope gpuScope("revoxelizeDetached");
 
         if (!isInverse) {
             revoxelizeParams_.canvasRotation_ = canvasRotation.rotation_;
@@ -2471,11 +2472,14 @@ template <> struct System<VOXEL_TO_TRIXEL_STAGE_1> {
                 triangleCanvasTextures.getTextureDistances()
                     ->bindAsImage(1, TextureAccess::READ_ONLY, TextureFormat::R32I);
                 constexpr int kWinnerCountGroupSize = 16;
-                IRRender::device()->dispatchCompute(
-                    IRMath::divCeil(triangleCanvasTextures.size_.x, kWinnerCountGroupSize),
-                    IRMath::divCeil(triangleCanvasTextures.size_.y, kWinnerCountGroupSize),
-                    1
-                );
+                {
+                    IRRender::GpuSubStageScope gpuScope("voxelWinnerCount");
+                    IRRender::device()->dispatchCompute(
+                        IRMath::divCeil(triangleCanvasTextures.size_.x, kWinnerCountGroupSize),
+                        IRMath::divCeil(triangleCanvasTextures.size_.y, kWinnerCountGroupSize),
+                        1
+                    );
+                }
                 IRRender::device()->memoryBarrier(BarrierType::BUFFER_UPDATE);
                 constexpr auto countOffset =
                     offsetof(VoxelIndirectDispatchParams, winningVoxelCount);

@@ -947,11 +947,7 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
             EXPECT_NE(source.find(literal), std::string::npos) << twin << " tint " << tint;
         }
     }
-    for (const char *kernel :
-         {"c_trixel_glitch.glsl",
-          "metal/c_trixel_glitch.metal",
-          "c_trixel_glitch_per_axis.glsl",
-          "metal/c_trixel_glitch_per_axis.metal"}) {
+    for (const char *kernel : {"c_trixel_glitch.glsl", "c_trixel_glitch_per_axis.glsl"}) {
         const std::string source = IRTest::readRenderShader(kernel);
         EXPECT_NE(
             source.find(
@@ -985,16 +981,12 @@ TEST(TrixelGlitchMathTest, ShaderTwinsCarryTheCpuConstants) {
              "c_trixel_glitch_per_axis_mark.glsl",
              "c_trixel_glitch_per_axis.glsl",
              "c_trixel_glitch_per_axis_writeback.glsl",
-             "metal/c_trixel_glitch_per_axis_mark.metal",
-             "metal/c_trixel_glitch_per_axis.metal",
-             "metal/c_trixel_glitch_per_axis_writeback.metal",
          }) {
         const std::string source = IRTest::readRenderShader(kernel);
         EXPECT_NE(source.find("16"), std::string::npos) << kernel << " lacks the tile size";
     }
     for (const char *kernel : {
              "c_trixel_glitch_per_axis.glsl",
-             "metal/c_trixel_glitch_per_axis.metal",
          }) {
         const std::string source = IRTest::readRenderShader(kernel);
         EXPECT_NE(source.find("TileHalo = 10"), std::string::npos)

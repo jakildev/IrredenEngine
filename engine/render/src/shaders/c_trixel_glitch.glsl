@@ -1,7 +1,7 @@
 #version 450 core
 
 // Canvas-space subject glitch (TRIXEL_GLITCH). Twin of
-// metal/c_trixel_glitch.metal; per-texel CPU twin and contract in
+// generated Metal counterpart; per-texel CPU twin and contract in
 // engine/prefabs/irreden/render/trixel_glitch_math.hpp. Reads the live
 // colour, distance and entity-id planes plus the tick-start history and
 // writes every texel of the scratch colour plane, which the CPU swaps in as

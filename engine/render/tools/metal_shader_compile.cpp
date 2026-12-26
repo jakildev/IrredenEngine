@@ -46,11 +46,12 @@ struct Program {
     std::filesystem::path path_;
 };
 
-bool isBodyFragment(const std::filesystem::path &path) {
+bool isIncludeFragment(const std::filesystem::path &path) {
     const std::string stem = path.stem().string();
     constexpr std::string_view suffix = "_body";
-    return stem.size() >= suffix.size() &&
-           stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0;
+    return stem.starts_with("ir_") ||
+           (stem.size() >= suffix.size() &&
+            stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0);
 }
 
 // Every program the engine can load from `shaderDir`: the hand-written files
@@ -85,9 +86,8 @@ std::vector<Program> selectPrograms(const std::filesystem::path &shaderDir, std:
 
     std::set<std::string> names;
     for (const std::filesystem::path &path : files) {
-        // A *_body.metal file is an include fragment by contract even when
-        // its last hand-written wrapper has migrated to generated MSL.
-        if (!isBodyFragment(path) && !included.contains(canonicalPath(path))) {
+        // Include-fragment names remain fragments after their last wrapper migrates.
+        if (!isIncludeFragment(path) && !included.contains(canonicalPath(path))) {
             names.insert(path.filename().string());
         }
     }

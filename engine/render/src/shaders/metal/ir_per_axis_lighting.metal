@@ -34,7 +34,7 @@ inline float3 perAxisCellToWorld3D(int2 cell, int rawDepth, int faceId, int4 sto
 // signed world-unit fractions along the face's own (e_u, e_v, n) basis —
 // mirrors ir_per_axis_lighting.glsl. Single definition of the centring
 // convention: perAxisCellToWorld3DSubCell composes it in the WORLD frame, the
-// per-axis sun-shadow CAST bridge (c_resolve_per_axis_screen_depth.metal)
+// per-axis sun-shadow CAST bridge (generated from c_resolve_per_axis_screen_depth.glsl)
 // composes it against the same basis already rotated into the cardinal VIEW
 // frame, and rotation is linear, so both reach the same surface.
 inline float3 perAxisSubCellFrac(int encoded) {

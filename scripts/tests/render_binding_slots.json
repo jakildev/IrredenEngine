@@ -1195,24 +1195,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
-    "name": "fogObservers",
-    "constant": "kBufferIndex_FogObservers"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
-    "name": "frameData",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_fog_overflow_faces.metal",
-    "name": "overflowScratch",
-    "constant": "kBufferIndex_OverflowLightingScratch"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_fog_to_trixel_body.metal",
     "name": "cellDrawArgs",
     "constant": "kBufferIndex_PerAxisCellIndirect"
@@ -1369,36 +1351,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_cell_finalize.metal",
-    "name": "drawArgs",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_cell_finalize.metal",
-    "name": "overflowControl",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
-    "name": "frameData",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
-    "name": "scratch",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_per_axis_overflow_sort.metal",
-    "name": "sortArgs",
-    "constant": "kBufferIndex_IndirectDispatchParams"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_peraxis_hover_resolve.metal",
     "name": "frame",
     "constant": "kBufferIndex_FrameDataUniformIsoTriangles"
@@ -1408,18 +1360,6 @@
     "path": "engine/render/src/shaders/metal/c_peraxis_hover_resolve.metal",
     "name": "pick",
     "constant": "kBufferIndex_HoveredEntityId"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_propagate_light_volume.metal",
-    "name": "occlusion",
-    "constant": "kBufferIndex_LightOcclusionGrid"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_propagate_light_volume.metal",
-    "name": "params",
-    "constant": "kBufferIndex_LightVolumeParams"
   },
   {
     "backend": "metal",
@@ -1459,78 +1399,6 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
-    "name": "cellDrawArgs",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
-    "name": "compactedCells",
-    "constant": "kBufferIndex_PerAxisCellCompacted"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
-    "name": "frameData",
-    "constant": "kBufferIndex_FrameDataVoxelToCanvas"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_resolve_per_axis_screen_depth.metal",
-    "name": "resolveScratch",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
-    "name": "activeMask",
-    "constant": "kBufferIndex_VoxelActiveMask"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
-    "name": "destColors",
-    "constant": "kBufferIndex_SingleVoxelColors"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
-    "name": "globalPositions",
-    "constant": "kBufferIndex_SingleVoxelPositions"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
-    "name": "params",
-    "constant": "kBufferIndex_RevoxelizeDetachedParams"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
-    "name": "residentLocals",
-    "constant": "kBufferIndex_LocalVoxelPositions"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_revoxelize_detached.metal",
-    "name": "sourceGrid",
-    "constant": "kBufferIndex_RevoxelizeSourceGrid"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_seed_light_volume.metal",
-    "name": "lights",
-    "constant": "kBufferIndex_LightSourceBuffer"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_seed_light_volume.metal",
-    "name": "params",
-    "constant": "kBufferIndex_LightVolumeParams"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_shapes_to_trixel_body.metal",
     "name": "distanceScratch",
     "constant": "kBufferIndex_RevoxelizeDetachedParams"
@@ -1567,111 +1435,9 @@
   },
   {
     "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_text_to_trixel.metal",
-    "name": "commands",
-    "constant": "kBufferIndex_GlyphDrawCommands"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_text_to_trixel.metal",
-    "name": "fontRows",
-    "constant": "kBufferIndex_FontData"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch.metal",
-    "name": "subjectWords",
-    "constant": "kBufferIndex_TrixelGlitchSubjects"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis.metal",
-    "name": "subjectWords",
-    "constant": "kBufferIndex_TrixelGlitchSubjects"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis.metal",
-    "name": "tileList",
-    "constant": "kBufferIndex_TrixelGlitchTileList"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
-    "name": "cellDrawArgs",
-    "constant": "kBufferIndex_PerAxisCellIndirect"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
-    "name": "compactedCells",
-    "constant": "kBufferIndex_PerAxisCellCompacted"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
-    "name": "subjectWords",
-    "constant": "kBufferIndex_TrixelGlitchSubjects"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
-    "name": "tileArgs",
-    "constant": "kBufferIndex_TrixelGlitchTileArgs"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
-    "name": "tileFlags",
-    "constant": "kBufferIndex_TrixelGlitchTileFlags"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_mark.metal",
-    "name": "tileList",
-    "constant": "kBufferIndex_TrixelGlitchTileList"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_writeback.metal",
-    "name": "tileFlags",
-    "constant": "kBufferIndex_TrixelGlitchTileFlags"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_trixel_glitch_per_axis_writeback.metal",
-    "name": "tileList",
-    "constant": "kBufferIndex_TrixelGlitchTileList"
-  },
-  {
-    "backend": "metal",
     "path": "engine/render/src/shaders/metal/c_trixel_to_trixel.metal",
     "name": "frameData",
     "constant": "kBufferIndex_FrameDataTrixelToTrixel"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
-    "name": "globalPositions",
-    "constant": "kBufferIndex_SingleVoxelPositions"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
-    "name": "localPositions",
-    "constant": "kBufferIndex_LocalVoxelPositions"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
-    "name": "params",
-    "constant": "kBufferIndex_UpdateParams"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_update_voxel_positions.metal",
-    "name": "transforms",
-    "constant": "kBufferIndex_EntityTransforms"
   },
   {
     "backend": "metal",
@@ -1840,24 +1606,6 @@
     "path": "engine/render/src/shaders/metal/c_voxel_visibility_compact_body.metal",
     "name": "voxels",
     "constant": "kBufferIndex_SingleVoxelColors"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_voxel_winner_count.metal",
-    "name": "counts",
-    "constant": "kBufferIndex_IndirectDispatchParams"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_voxel_winner_count.metal",
-    "name": "seenWords",
-    "constant": "kBufferIndex_VoxelWinnerSeen"
-  },
-  {
-    "backend": "metal",
-    "path": "engine/render/src/shaders/metal/c_voxel_winner_count.metal",
-    "name": "winnerIds",
-    "constant": "kBufferIndex_PerAxisResolveScratch"
   },
   {
     "backend": "metal",
