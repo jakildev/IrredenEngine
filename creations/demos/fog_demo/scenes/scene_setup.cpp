@@ -16,6 +16,7 @@
 #include <irreden/render/entity_canvas.hpp>
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/hover_help.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
@@ -50,6 +51,15 @@ createFieldShape(vec3 position, IRRender::ShapeType type, vec4 params, Color col
 }
 
 namespace FogDemo {
+
+// Three shots straddling the fog boundary at increasing magnification. All at
+// the origin so the visible→explored→unexplored rings stay centered; the
+// climbing zoom samples the per-state transitions at multiple pixel scales.
+const IRVideo::AutoScreenshotShot kShots[] = {
+    {2.0f, IRMath::vec2(0, 0), 0.0f, "fog_zoom2_origin"},
+    {4.0f, IRMath::vec2(0, 0), 0.0f, "fog_zoom4_origin"},
+    {8.0f, IRMath::vec2(0, 0), 0.0f, "fog_zoom8_origin"},
+};
 
 // The cross-section scenes' shared VOXEL ground slab. centerAroundOrigin
 // places the default 60×60×3 cells at [-29,30]²×[4,6], so the radius-9 vision disc is
@@ -105,6 +115,11 @@ void initSceneEntities(State &demo) {
         !demo.edge_.zoom_ && !demo.edge_.smooth_ && !demo.edge_.sdfBlocker_ &&
         !demo.detached_.edge_ && !demo.edge_.zCost_ && !demo.edge_.zCostAsym_ &&
         !demo.edge_.zCostCeiling_) {
+        // Only the default scene opens on this pose. A rotated shot pivots on the
+        // surface drawn at screen centre before it, so a starting zoom applied to a
+        // fixture scene would shift that scene's first rotated capture.
+        IRPrefab::Presentation::applyDefaultView(kShots[0]);
+
         // A few simple SDF primitives sitting on the floor inside the visible
         // circle, so the bright (visible) region has recognizable content.
         const IREntity::EntityId block = createShape(

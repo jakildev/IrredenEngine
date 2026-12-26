@@ -98,15 +98,6 @@ using namespace FogDemo;
 
 namespace {
 
-// Three shots straddling the fog boundary at increasing magnification. All at
-// the origin so the visible→explored→unexplored rings stay centered; the
-// climbing zoom samples the per-state transitions at multiple pixel scales.
-constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {2.0f, vec2(0, 0), 0.0f, "fog_zoom2_origin"},
-    {4.0f, vec2(0, 0), 0.0f, "fog_zoom4_origin"},
-    {8.0f, vec2(0, 0), 0.0f, "fog_zoom8_origin"},
-};
-
 // The demo's one mutable object; its types live in fog_demo_state.hpp.
 State g_fogDemo;
 
@@ -692,7 +683,6 @@ int main(int argc, char **argv) {
     }
     initCommands();
     initEntities();
-    IRPrefab::Presentation::applyDefaultView(kShots[0]);
     IREngine::gameLoop();
     return 0;
 }

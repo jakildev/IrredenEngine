@@ -297,6 +297,7 @@ constexpr float kEdgeZCostAsymDownXOffset = 12.0f;
 // the "hard ceiling" readout rather than a linear fade.
 constexpr float kEdgeZCostCeilingUpCost = kEdgeZCostRadius;
 
+extern const IRVideo::AutoScreenshotShot kShots[3];
 extern const IRVideo::AutoScreenshotShot kWalkShots[6];
 extern const IRVideo::AutoScreenshotShot kEdgeShots[3];
 extern const IRVideo::AutoScreenshotShot kEdgeSdfBlockerShots[2];
