@@ -3870,8 +3870,9 @@ walk_claim_candidates() {
             local route_codex_gate="open"
             python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || route_codex_gate="closed"
             # A review's class follows the PR, so its Claude model can sit in
-            # another family than the lane's; the fallback needs that gate.
-            local target_claude_gate="$route_claude_gate" review_model=""
+            # another family than the lane's. The router reads that gate for the
+            # same-provider fallback only; every other choice keeps the lane's.
+            local review_model="" review_gate_args=()
             if [[ "$line" == review:* && "$route_codex_gate" == closed ]] && (( auth_route_open )); then
                 review_model=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
                     python3 "$FLEET_LIB_DIR/fleet_runtime.py" claude-model "$slice" "$line" \
@@ -3883,14 +3884,14 @@ walk_claim_candidates() {
                     claude_gate=$(usage_gate_status claude "$review_model")
                     claude_gate_model="$review_model"
                 fi
-                target_claude_gate="open"
-                usage_gate_route_open "$claude_gate" || target_claude_gate="closed"
+                review_gate_args=(--review-claude-gate open)
+                usage_gate_route_open "$claude_gate" || review_gate_args[1]="closed"
             fi
             route=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
                 python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
-                "${target_effort:-${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}}" "$target_claude_gate" \
-                "$route_codex_gate" --explain) || route_rc=$?
+                "${target_effort:-${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}}" "$route_claude_gate" \
+                "$route_codex_gate" --explain ${review_gate_args[@]+"${review_gate_args[@]}"}) || route_rc=$?
             if (( route_rc != 0 )); then
                     (( route_rc == 3 )) && continue
                     if [[ "$role" == "merger" ]]; then

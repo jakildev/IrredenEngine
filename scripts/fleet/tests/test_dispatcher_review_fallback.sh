@@ -165,4 +165,13 @@ assert_absent "$out" "dispatching " "an opus review waits while the opus window 
 assert_contains "$out" "codex-cooldown" "the hold names the Codex gate"
 assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label write"
 
+echo "T8: a review outside the fallback keeps the lane's gate"
+close_family sonnet
+out=$(tick engine 501 '[]')
+assert_absent "$out" "dispatching " "an unstamped review waits while the lane's window is spent"
+assert_contains "$out" "codex-cooldown" "the unstamped hold names the Codex gate"
+out=$(tick engine 501 "$CLAUDE" FLEET_CROSS_PROVIDER_REVIEW=0)
+assert_absent "$out" "dispatching " "with the knob at 0 the review waits as well"
+assert_contains "$out" "codex-cooldown" "the knob-off hold names the Codex gate"
+
 summarize "review fallback dispatcher tests"

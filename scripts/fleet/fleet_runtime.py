@@ -183,9 +183,12 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
                            codex_gate)[0]
 
 
-def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, codex_gate):
+def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, codex_gate,
+                    review_claude_gate=None):
     """The runtime for one target, and REVIEW_FALLBACK when a closed Codex gate
-    sends a Claude-authored review back to Claude (else "")."""
+    sends a Claude-authored review back to Claude (else ""). `claude_gate` is the
+    lane model's; `review_claude_gate`, the gate of the model this review runs
+    at, decides only that fallback (default: `claude_gate`)."""
     available = sorted({x.strip() for x in env.get("FLEET_RUNTIMES", "claude").split(",")})
     if not available or any(x not in RUNTIMES for x in available):
         raise ValueError("FLEET_RUNTIMES must contain claude and/or codex")
@@ -193,6 +196,8 @@ def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, co
         raise ValueError("Claude gate must be open or closed")
     if codex_gate not in ("open", "closed"):
         raise ValueError("Codex gate must be open or closed")
+    if review_claude_gate not in (None, "open", "closed"):
+        raise ValueError("review Claude gate must be open or closed")
     labels = {x["name"] if isinstance(x, dict) else x for x in record.get("labels") or []}
     authors = [x for x in RUNTIMES if f"fleet:author-{x}" in labels]
     if len(authors) > 1:
@@ -252,8 +257,9 @@ def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, co
             and not gate_fixed and declined_runtime != "codex":
         chosen = "codex"
     review_fallback = ""
+    fallback_gate = (review_claude_gate or claude_gate) if review_may_fall_back else claude_gate
     if chosen == "codex" and codex_gate == "closed" and "claude" in available \
-            and claude_gate == "open" and declined_runtime != "claude" \
+            and fallback_gate == "open" and declined_runtime != "claude" \
             and (review_may_fall_back or not gate_fixed):
         chosen = "claude"
         if review_may_fall_back:
@@ -312,7 +318,7 @@ def route(data, target, role, cls, model, effort, env, claude_gate="open", codex
 
 
 def route_explained(data, target, role, cls, model, effort, env, claude_gate="open",
-                    codex_gate="open"):
+                    codex_gate="open", review_claude_gate=None):
     """`route`'s assignment, and the review fallback behind it ("" when none)."""
     kind, record = target_record(data, target)
     parts = target.split(":")
@@ -321,7 +327,8 @@ def route_explained(data, target, role, cls, model, effort, env, claude_gate="op
     declined_runtime = decline.get("runtime") if decline and decline.get("class") == "sandbox" \
         else None
     runtime, review_fallback = _select_runtime(kind, record, target, env, claude_gate,
-                                               declined_runtime, codex_gate)
+                                               declined_runtime, codex_gate,
+                                               review_claude_gate)
     cls, claude_model = claude_assignment(kind, record, role, cls, model, env)
     if runtime == "claude":
         if kind == "review" and not claude_model:
@@ -446,6 +453,8 @@ def main(argv=None):
     p.add_argument("claude_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("codex_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("--explain", action="store_true")
+    p.add_argument("--review-claude-gate", choices=("open", "closed"),
+                   help="gate of the Claude model this review runs at (default: claude_gate)")
     p = subs.add_parser("claude-model", help="print the model a target runs at on Claude")
     for name in ("slice", "target", "role", "cls", "model"):
         p.add_argument(name)
@@ -501,7 +510,7 @@ def main(argv=None):
             kind, record = target_record(data, args.target)
             result, review_fallback = route_explained(
                 data, args.target, args.role, args.cls, args.model, args.effort,
-                os.environ, args.claude_gate, args.codex_gate)
+                os.environ, args.claude_gate, args.codex_gate, args.review_claude_gate)
             if state:
                 routing_problem(state, key)
             explanation = []

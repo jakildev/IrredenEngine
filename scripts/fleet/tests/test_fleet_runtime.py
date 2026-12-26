@@ -56,6 +56,37 @@ class Routing(unittest.TestCase):
                     "review", {"labels": labels}, "review:engine:2", case_env,
                     claude_gate, codex_gate=codex_gate), expected)
 
+    def test_the_review_models_gate_decides_only_the_fallback(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced",
+               "FLEET_CROSS_PROVIDER_REVIEW": "1", "FLEET_MODEL_OPUS": "opus"}
+        off = {**env, "FLEET_CROSS_PROVIDER_REVIEW": "0"}
+        claude = ["fleet:author-claude"]
+        # (name, labels, env, lane gate, review-model gate, runtime, fallback)
+        cases = (
+            ("fallback, lane spent", claude, env, "closed", "open", "claude", True),
+            ("fallback, review model spent", claude, env, "open", "closed", "codex", False),
+            ("unstamped, lane spent", [], env, "closed", "open", "codex", False),
+            ("unstamped, review model spent", [], env, "open", "closed", "claude", False),
+            ("knob off, lane spent", claude, off, "closed", "open", "codex", False),
+            ("knob off, review model spent", claude, off, "open", "closed", "claude", False),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "slice.json"
+            for name, labels, case_env, lane, review, expected, fallback in cases:
+                path.write_text(json.dumps({"candidate_prs": [
+                    {"number": 2, "labels": labels, "review_class": "opus"}]}))
+                with self.subTest(name), \
+                        patch.dict(runtime.os.environ, {
+                            **case_env, "FLEET_STATE_DIR": temp, "FLEET_ALERTS_DIR": temp}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(runtime.main(
+                        ["route", str(path), "review:engine:2", "sonnet-reviewer", "",
+                         "sonnet", "high", lane, "closed", "--explain",
+                         "--review-claude-gate", review]), 0)
+                    fields = output.getvalue().split()
+                    self.assertEqual(fields[0], expected)
+                    self.assertEqual("codex-gate-closed" in fields, fallback)
+
     def test_claude_only_host_never_falls_back(self):
         env = {"FLEET_RUNTIMES": "claude", "FLEET_CROSS_PROVIDER_REVIEW": "1"}
         for gate in ("open", "closed"):
