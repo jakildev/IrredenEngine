@@ -28,7 +28,7 @@ Read it first, then apply the deltas below.
 | **triage staging dir** | `~/.fleet/triage/` — files named `<owner>-<repo>-sweep-<date>.json` |
 | **decisions tool** | `fleet-decisions` (`--repo jakildev/irreden` for the game half) |
 | **filing lane** | [`docs/agents/TASK-FILING.md`](../../../docs/agents/TASK-FILING.md) § Agent-approved follow-up lane; an architect session files approved under § Single issue's standing approval; `--repo jakildev/irreden` for game-side issues |
-| **granted classes** | every row of the authority table, granted by the repo owner to the architect pane's cued runs; revoke by editing this row |
+| **granted classes** | every row of the authority table, granted by the repo owner to the architect pane's cued runs; a timed decision round carries only the four rows D10 of #6411 names, by the owner's decision of 2026-12-24; it never answers a product or design call, decides because time passed, merges, or acts outside the table; revoke by editing this row |
 | **feedback file** | `~/.fleet/feedback/<role>.md` (`opus-architect.md` from the architect pane) |
 
 ## Engine notes
