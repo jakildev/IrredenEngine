@@ -2123,14 +2123,21 @@ if (game / ".git").exists():
 
 behind = not tag
 marker_dir = fleet_home() / "platform-catchup"
+engine_head = origin_master(repos[0])
 for repo in repos:
-    head = origin_master(repo)
+    head = engine_head if repo is repos[0] else origin_master(repo)
     marker = marker_dir / f"{marker_name(repo)}-{tag}.json"
     try:
-        verified = json.loads(marker.read_text()).get("last_verified_commit", "")
+        record = json.loads(marker.read_text())
+        verified = record.get("last_verified_commit", "")
+        built_on = record.get("engine_commit", "")
     except (OSError, ValueError, AttributeError):
-        verified = ""
+        verified = built_on = ""
     if not head or verified != head:
+        behind = True
+    # Every repo after the engine builds on the engine tree, so its marker is
+    # current only for the engine commit it records.
+    if repo is not repos[0] and built_on != engine_head:
         behind = True
 
 if behind:

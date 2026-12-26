@@ -1,5 +1,5 @@
-"""fleet-catchup-state: run selection, the owner lease, record validation,
-atomic writes, and merge-commit coverage.
+"""fleet-catchup-state: run selection, the owner lease, the engine commit a
+run is built on, record validation, atomic writes, and merge-commit coverage.
 
 Hermetic: every case has its own temporary HOME, the clock is passed with
 --now, and coverage runs against a repository the case builds.
@@ -21,6 +21,7 @@ from unittest import mock
 SUBJECT = Path(__file__).resolve().parents[1] / "fleet-catchup-state"
 REPO, HOST = "EngineFixture", "windows-x86_64"
 OLD, NEW = "a" * 40, "b" * 40
+ENGINE_OLD, ENGINE_NEW = "e" * 40, "f" * 40
 T0 = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
 ITEMS = ("DemoOne", "DemoTwo", "parity:DemoOne")
 
@@ -54,28 +55,32 @@ class Case(unittest.TestCase):
         self.assertNotIn("\r", out)
         return out if code == 0 else err
 
-    def start(self, master=OLD, owner="pane-a", now=None, items=ITEMS, code=0):
+    def start(self, master=OLD, owner="pane-a", now=None, items=ITEMS, engine=None, code=0):
         out = self.run_tool("start", "--repo", REPO, "--host-tag", HOST, "--master", master,
                             "--owner", owner, "--now", now or at(),
+                            *(("--engine", engine) if engine else ()),
                             *[part for item in items for part in ("--item", item)], code=code)
         return dict(line.split("=", 1) for line in out.splitlines()) if code == 0 else out
 
-    def write(self, verb, *args, owner="pane-a", now=None, master=OLD, code=0):
-        return self.run_tool(verb, "--state", self.path(master), "--owner", owner,
+    def write(self, verb, *args, owner="pane-a", now=None, master=OLD, engine=None, code=0):
+        return self.run_tool(verb, "--state", self.path(master, engine), "--owner", owner,
                              "--now", now or at(minutes=1), *args, code=code)
 
-    def path(self, master=OLD):
-        return self.runs / f"{REPO}-{HOST}-{master[:12]}.json"
+    def path(self, master=OLD, engine=None):
+        pair = f"-{engine[:12]}" if engine else ""
+        return self.runs / f"{REPO}-{HOST}-{master[:12]}{pair}.json"
 
-    def state(self, master=OLD):
-        return json.loads(self.path(master).read_text(encoding="utf-8"))
+    def state(self, master=OLD, engine=None):
+        return json.loads(self.path(master, engine).read_text(encoding="utf-8"))
 
-    def plant(self, master=OLD, **changes):
+    def plant(self, master=OLD, engine=None, **changes):
         state = {"master": master, "phase": "run", "owner": "pane-a", "updated_at": at(),
                  "batches": 0, "results": {}, "remaining": list(ITEMS), **changes}
+        if engine:
+            state.setdefault("engine", engine)
         self.runs.mkdir(parents=True, exist_ok=True)
-        self.path(master).write_text(json.dumps(state), encoding="utf-8")
-        return self.path(master).read_bytes()
+        self.path(master, engine).write_text(json.dumps(state), encoding="utf-8")
+        return self.path(master, engine).read_bytes()
 
 
 class Start(Case):
@@ -212,6 +217,107 @@ class Start(Case):
             with self.subTest(option=option):
                 pairs = {**good, option: value}.items()
                 self.run_tool("start", *[part for pair in pairs for part in pair], code=2)
+        self.assertEqual(list(self.runs.glob("*.json")), [])
+
+
+class EnginePair(Case):
+    """A repo that builds on the engine: a run is its own commit and the engine's."""
+
+    def test_a_run_on_an_engine_commit_is_named_and_reported_for_the_pair(self):
+        report = self.start(engine=ENGINE_OLD)
+        pair = self.path(OLD, ENGINE_OLD)
+        self.assertEqual(pair.name, f"{REPO}-{HOST}-{'a' * 12}-{'e' * 12}.json")
+        self.assertEqual(report, {"result": "created", "master": OLD, "engine": ENGINE_OLD,
+                                  "state": pair.as_posix()})
+        self.assertEqual(self.state(OLD, ENGINE_OLD)["engine"], ENGINE_OLD)
+        self.assertFalse(self.path().exists())
+
+    def test_a_finished_run_answers_only_for_its_own_engine_commit(self):
+        before = self.plant(engine=ENGINE_OLD, phase="done", remaining=[])
+        report = self.start(engine=ENGINE_NEW, now=at(minutes=1))
+        self.assertEqual(report["result"], "created")
+        self.assertEqual(report["engine"], ENGINE_NEW)
+        self.assertEqual(self.state(OLD, ENGINE_NEW)["phase"], "build")
+        self.assertEqual(self.path(OLD, ENGINE_OLD).read_bytes(), before)
+        again = self.start(engine=ENGINE_OLD, now=at(minutes=2), items=())
+        self.assertEqual(again, {"result": "done", "master": OLD, "engine": ENGINE_OLD,
+                                 "state": self.path(OLD, ENGINE_OLD).as_posix()})
+        self.assertEqual(self.state(OLD, ENGINE_NEW)["phase"], "abandoned")
+
+    def test_a_run_with_no_engine_commit_and_one_with_it_do_not_answer_for_each_other(self):
+        self.plant(engine=ENGINE_OLD, phase="done", remaining=[])
+        self.assertEqual(self.start(now=at(minutes=1)),
+                         {"result": "created", "master": OLD, "state": self.path().as_posix()})
+        self.write("record", "DemoOne", "run", "pass", now=at(minutes=2))
+        self.assertNotIn("engine", self.state())
+        self.plant(NEW, phase="done", remaining=[])
+        self.assertEqual(self.start(NEW, engine=ENGINE_OLD, now=at(minutes=3))["result"],
+                         "created")
+        self.assertEqual(self.state()["phase"], "abandoned")
+
+    def test_an_unfinished_run_on_another_engine_commit_is_abandoned_past_the_lease(self):
+        self.start(engine=ENGINE_OLD)
+        before = self.path(OLD, ENGINE_OLD).read_bytes()
+        error = self.start(owner="pane-b", engine=ENGINE_NEW,
+                           now=at(minutes=14, seconds=59), code=1)
+        self.assertIn("pane-a", error)
+        self.assertEqual(self.path(OLD, ENGINE_OLD).read_bytes(), before)
+        self.assertFalse(self.path(OLD, ENGINE_NEW).exists())
+        report = self.start(owner="pane-b", engine=ENGINE_NEW, now=at(minutes=15))
+        self.assertEqual(report["result"], "created")
+        self.assertEqual(self.state(OLD, ENGINE_OLD)["phase"], "abandoned")
+        self.assertEqual(self.state(OLD, ENGINE_OLD)["remaining"], list(ITEMS))
+        self.assertEqual(self.state(OLD, ENGINE_NEW)["owner"], "pane-b")
+
+    def test_a_renewal_that_names_another_engine_commit_abandons_the_owners_run(self):
+        self.start(engine=ENGINE_OLD)
+        self.assertIn("--item", self.start(engine=ENGINE_NEW, now=at(minutes=1),
+                                           items=(), code=2))
+        self.assertEqual(self.state(OLD, ENGINE_OLD)["phase"], "build")
+        self.assertEqual(self.start(engine=ENGINE_NEW, now=at(minutes=2))["result"], "created")
+        self.assertEqual(self.state(OLD, ENGINE_OLD)["phase"], "abandoned")
+
+    def test_an_older_repo_commit_on_the_same_engine_commit_still_wins(self):
+        self.start(engine=ENGINE_OLD)
+        report = self.start(NEW, engine=ENGINE_OLD, now=at(hours=72))
+        self.assertEqual(report, {"result": "resumed", "master": OLD, "engine": ENGINE_OLD,
+                                  "state": self.path(OLD, ENGINE_OLD).as_posix()})
+        self.assertFalse(self.path(NEW, ENGINE_OLD).exists())
+
+    def test_a_record_that_disagrees_with_its_name_or_engine_fails_closed(self):
+        self.plant(engine=ENGINE_OLD)
+        os.replace(self.path(OLD, ENGINE_OLD), self.path(OLD, ENGINE_NEW))
+        self.assertIn("does not match the file name", self.start(engine=ENGINE_NEW, code=2))
+        os.replace(self.path(OLD, ENGINE_NEW), self.path())
+        self.assertIn("does not match the file name", self.start(code=2))
+        self.path().unlink()
+        pair = self.path(OLD, ENGINE_OLD)
+        for engine in ("e" * 12, 7, None):
+            with self.subTest(engine=engine):
+                self.plant(engine=ENGINE_OLD)
+                pair.write_text(json.dumps({**self.state(OLD, ENGINE_OLD), "engine": engine}),
+                                encoding="utf-8")
+                before = pair.read_bytes()
+                self.assertIn("engine is not a full commit id",
+                              self.start(engine=ENGINE_OLD, code=2))
+                self.assertEqual(pair.read_bytes(), before)
+
+    def test_the_writers_and_show_work_on_a_run_with_an_engine_commit(self):
+        state = self.start(engine=ENGINE_OLD, items=("DemoOne",))["state"]
+        self.write("record", "DemoOne", "run", "pass", engine=ENGINE_OLD)
+        self.assertIn("phase=sweep", self.write("batch-end", engine=ENGINE_OLD))
+        listed = self.run_tool("show", "--repo", REPO, "--host-tag", HOST).splitlines()
+        self.assertEqual(len(listed), 1)
+        self.assertIn(f"master={OLD} engine={ENGINE_OLD} ", listed[0])
+        self.assertIn("phase=done", self.write("done", engine=ENGINE_OLD))
+        shown = json.loads(self.run_tool("show", "--state", state))
+        self.assertEqual(list(shown)[:2], ["master", "engine"])
+        self.assertEqual(shown["engine"], ENGINE_OLD)
+
+    def test_a_malformed_engine_argument_is_a_usage_error(self):
+        for engine in ("e" * 12, "HEAD"):
+            with self.subTest(engine=engine):
+                self.start(engine=engine, code=2)
         self.assertEqual(list(self.runs.glob("*.json")), [])
 
 
