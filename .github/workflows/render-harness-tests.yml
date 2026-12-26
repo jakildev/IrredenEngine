@@ -18,8 +18,10 @@ name: Render Harness Tests
 # `scripts/*` does not match across `/`, so scripts/fleet/** is excluded —
 # that tree has its own workflow. scripts/perf/compare_perf_runs.py is named
 # individually: test_occlusion_fire_verify.py feeds synthetic reports through
-# its `parse_report`, so a change to that parser is a change to a subject here. The two path lists are duplicated because
-# GitHub Actions does not support YAML anchors — keep them in sync;
+# its `parse_report`, so a change to that parser is a change to a subject here.
+# scripts/dev/shape-rotate-jitter-sweep is named for the same reason: its gates
+# are tested by test_shape_rotate_jitter_sweep.py. The two path lists are
+# duplicated because GitHub Actions does not support YAML anchors — keep them in sync;
 # scripts/fleet/tests/test_workflow_paths_sync.sh (#2929) ratchets that they do,
 # for this workflow as for every other path-filtered one.
 # The shader-contract suites extract and compile the shader helpers, so shader
@@ -43,6 +45,7 @@ on:
       - 'scripts/*.py'
       - 'creations/editors/voxel_editor/sessions.hpp'
       - 'creations/editors/voxel_editor/test/session_matrix.json'
+      - 'scripts/dev/shape-rotate-jitter-sweep'
       - 'scripts/perf/compare_perf_runs.py'
       - 'scripts/perf/sun_query_probe.py'
       - 'scripts/perf/sun_depth_slab_capture.py'
@@ -96,6 +99,7 @@ on:
       - 'scripts/*.py'
       - 'creations/editors/voxel_editor/sessions.hpp'
       - 'creations/editors/voxel_editor/test/session_matrix.json'
+      - 'scripts/dev/shape-rotate-jitter-sweep'
       - 'scripts/perf/compare_perf_runs.py'
       - 'scripts/perf/sun_query_probe.py'
       - 'scripts/perf/sun_depth_slab_capture.py'
