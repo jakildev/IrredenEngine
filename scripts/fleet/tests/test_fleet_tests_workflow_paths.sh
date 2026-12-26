@@ -195,6 +195,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/perf/README.md'
     'scripts/perf/chunk_gate_controls.py'
     'scripts/perf/ci_gate.py'
+    'scripts/perf/ci_pair.py'
     'scripts/perf/collider_controls.py'
     'scripts/perf/cross_axis_contact_ao_timing.py'
     'scripts/perf/million_controls.py'
