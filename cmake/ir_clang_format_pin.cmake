@@ -74,7 +74,12 @@ function(_irreden_clang_format_venv_bin out_var)
     if("$ENV{HOME}" STREQUAL "")
         return()
     endif()
-    file(TO_CMAKE_PATH "$ENV{HOME}" _home)
+    set(_home "$ENV{HOME}")
+    # Not file(TO_CMAKE_PATH): it splits its input as a search path, and a
+    # POSIX home may contain a colon or a backslash.
+    if(CMAKE_HOST_WIN32)
+        string(REPLACE "\\" "/" _home "${_home}")
+    endif()
     foreach(_layout IN ITEMS
             bin/clang-format bin/clang-format.exe Scripts/clang-format.exe)
         if(EXISTS "${_home}/.venvs/irreden-dev/${_layout}")

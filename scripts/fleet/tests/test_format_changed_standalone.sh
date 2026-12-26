@@ -317,6 +317,18 @@ case "$(uname -s)" in
             "the diagnostic names the first layout"
         assert_never_ran "$VENV_LOG" "neither environment formatter formats"
 
+        echo " T0l: a home path that contains a colon is one path, not a list"
+        COLON_HOME="$TMPROOT/home:colon"
+        install_venv_stub "$COLON_HOME" "$FIXTURE_PIN_VERSION"
+        REPO="$TMPROOT/t0l"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
+        edit_plain "$REPO"
+        rm -f "$WRONG_LOG" "$VENV_LOG"
+        OUT=$(HOME="$COLON_HOME" run_stub_shim "$REPO" "" "$WRONG")
+        assert_eq "$?" "0" "passes with no override and a mismatching -D path"
+        assert_contains "$(cat "$VENV_LOG" 2>/dev/null)" "plain.hpp" \
+            "the virtual environment's formatter is the one that formats"
+        assert_never_ran "$WRONG_LOG" "the -D formatter is not used"
+
         echo " T0h: with no virtual environment the -D path is used"
         REPO="$TMPROOT/t0h"; mkdir -p "$REPO"; make_fixture "$REPO" "$PIN"
         edit_plain "$REPO"

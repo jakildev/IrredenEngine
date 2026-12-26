@@ -114,21 +114,33 @@ fi
 # one as a wheel for the python.org interpreter (`py`) and not for the MSYS2
 # one, and the MSYS2 clang-format package is whatever MSYS2 ships.
 install_ruff=0
-install_pinned_tools=0
 PINNED_VENV="$HOME/.venvs/irreden-dev"
+PIN_CHECKER="$FLEET_CLONE/cmake/ir_clang_format_pin.cmake"
+
+# True when a format run from the clone would accept the environment's
+# formatter: the clone's own checker finds it, runs it, and matches its version
+# to the clone's pin. A launcher can exist and not start, so existence proves
+# nothing. Writes nothing, bytecode included, because `--check` calls it. A host
+# with no cmake cannot run the checker and reads as not ready.
+pinned_formatter_ready() {
+    CLANG_FORMAT_BIN="" PYTHONDONTWRITEBYTECODE=1 \
+        cmake -P "$PIN_CHECKER" >/dev/null 2>&1
+}
+
 if command -v ruff >/dev/null 2>&1; then
     echo "  ok: ruff ($(command -v ruff))"
 else
     echo "  missing (soft): ruff — setup installs it: pacman -S mingw-w64-x86_64-ruff, else pipx" >&2
     install_ruff=1
 fi
-if [[ -e "$PINNED_VENV/Scripts/clang-format.exe" ]]; then
-    echo "  ok: pinned clang-format ($PINNED_VENV/Scripts/clang-format.exe)"
+if [[ ! -f "$PIN_CHECKER" ]]; then
+    echo "  not checked (soft): pinned clang-format — the pin is read from the clone, once it exists" >&2
+elif pinned_formatter_ready; then
+    echo "  ok: pinned clang-format ($PINNED_VENV)"
 elif command -v py >/dev/null 2>&1; then
-    echo "  missing (soft): pinned clang-format — setup installs it into $PINNED_VENV" >&2
-    install_pinned_tools=1
+    echo "  missing or unusable (soft): pinned clang-format — setup installs it into $PINNED_VENV" >&2
 else
-    echo "  missing (soft): pinned clang-format — needs the python.org interpreter (py);" >&2
+    echo "  missing or unusable (soft): pinned clang-format — needs the python.org interpreter (py);" >&2
     echo "        install Python from python.org and re-run" >&2
 fi
 case "$(uname -s)" in
@@ -221,20 +233,23 @@ else
 fi
 
 # --- 2b. Pinned development tools (best-effort) -----------------------------
-# After the clone: the pin file lives in it. --clear replaces an environment
-# the MSYS2 interpreter made at the same path, which holds no formatter.
-if (( install_pinned_tools )); then
-    say "Installing the pinned development tools into $PINNED_VENV"
-    if [[ ! -f "$FLEET_CLONE/requirements-dev.txt" ]]; then
-        echo "  WARN: $FLEET_CLONE/requirements-dev.txt not found — pinned tools not installed" >&2
-    elif py -3 -m venv --clear "$PINNED_VENV" >/dev/null 2>&1 \
-            && "$PINNED_VENV/Scripts/python.exe" -m pip install --quiet \
-                -r "$FLEET_CLONE/requirements-dev.txt" >/dev/null 2>&1; then
-        echo "  ok: installed the pinned clang-format and ruff"
-    else
-        echo "  WARN: pinned tools not installed — 'fleet-build --target format-changed'" >&2
-        echo "        prints the command to run by hand" >&2
-    fi
+# After the clone: the pin and its checker live in it. --clear replaces an
+# environment whose formatter is absent, at another version, or cannot start.
+say "Pinned development tools in $PINNED_VENV"
+if pinned_formatter_ready; then
+    echo "  ok: the formatter matches the clone's pin"
+elif [[ ! -f "$FLEET_CLONE/requirements-dev.txt" ]]; then
+    echo "  WARN: $FLEET_CLONE/requirements-dev.txt not found — pinned tools not installed" >&2
+elif ! command -v py >/dev/null 2>&1; then
+    echo "  WARN: pinned tools not installed — they need the python.org interpreter (py);" >&2
+    echo "        install Python from python.org and re-run" >&2
+elif py -3 -m venv --clear "$PINNED_VENV" >/dev/null 2>&1 \
+        && "$PINNED_VENV/Scripts/python.exe" -m pip install --quiet \
+            -r "$FLEET_CLONE/requirements-dev.txt" >/dev/null 2>&1; then
+    echo "  ok: installed the pinned clang-format and ruff"
+else
+    echo "  WARN: pinned tools not installed — 'fleet-build --target format-changed'" >&2
+    echo "        prints the command to run by hand" >&2
 fi
 
 # --- 3. Config files --------------------------------------------------------
