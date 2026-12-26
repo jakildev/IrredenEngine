@@ -36,6 +36,11 @@ unset FLEET_DISPATCH_ID FLEET_ROLE_MODEL FLEET_DISPATCH_TARGET FLEET_DISPATCH_KI
     FLEET_CLAIM_STALE_SECS FLEET_AMEND_SNAPSHOTS_DIR FLEET_HOME \
     FLEET_PUBLIC_TEXT_REPO_MAP FLEET_PUBLIC_TEXT_TERM_FILE
 export HOME="$TMPROOT/home"
+# A native-Windows Python expands "~" from USERPROFILE and ignores HOME. Pinned
+# on an empty directory, a subject that finds the fleet home that way cannot
+# reach a live one, and anything it writes there fails the suite.
+export USERPROFILE="$TMPROOT/profile"
+mkdir -p "$USERPROFILE"
 export FLEET_ENGINE_ROOT="$TMPROOT/engine"
 export FLEET_CLAIMS_DIR="$TMPROOT/claims"
 export FLEET_RESERVATIONS_DIR="$TMPROOT/reservations"
@@ -379,5 +384,8 @@ echo "=== 9. stub fidelity ==="
 arm
 assert_eq "$(gh issue close 6100 --repo "$SLUG" --reason delivered >/dev/null 2>&1; echo $?)" 1 "the stub rejects a close reason gh rejects"
 assert_eq "$(gh issue close 6100 --repo "$SLUG" --body x >/dev/null 2>&1; echo $?)" 64 "the stub rejects a flag gh issue close does not take"
+
+echo "=== 10. the fleet home is never taken from the profile directory ==="
+assert_eq "$(find "$USERPROFILE" -mindepth 1 | wc -l | tr -d ' ')" 0 "the profile directory stays empty"
 
 summarize "reconcile R13 close delivered"

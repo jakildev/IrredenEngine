@@ -46,7 +46,7 @@ def term_file_path(term_file=None):
     override = os.environ.get("FLEET_PUBLIC_TEXT_TERM_FILE")
     if override:
         return Path(override)
-    return Path.home() / ".fleet" / "public-text-terms"
+    return Path(os.environ.get("HOME") or Path.home()) / ".fleet" / "public-text-terms"
 
 
 def _ignored_creation_paths(lines, git_root):
