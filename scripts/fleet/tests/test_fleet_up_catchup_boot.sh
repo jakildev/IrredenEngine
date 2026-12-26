@@ -147,6 +147,7 @@ src=$(<"$BLOCK")
 skill=$(<"$SKILL")
 assert_contains "$src" 'last_verified_commit' "predicate reads the canonical marker field"
 assert_contains "$src" 'engine_commit' "predicate reads the engine commit a marker records"
+assert_contains "$skill" 'engine_commit' "skill retains the engine-commit field mirrored by the predicate"
 assert_contains "$skill" 'last_verified_commit' "skill retains the marker field mirrored by the predicate"
 assert_contains "$src" 'def host_tag():' "host-tag mapping remains in the tested predicate"
 assert_contains "$src" 'def origin_master(repo):' "Git-ref read remains in the tested predicate"
