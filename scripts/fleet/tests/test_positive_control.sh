@@ -922,6 +922,38 @@ assert_eq "$(fix_git status --porcelain; fix_git worktree list)" "$before" "the 
 assert_eq "$(while IFS= read -r dir; do [[ ! -e "$dir" ]] || echo "$dir"; done < "$WHERE_LOG")" "" "both stages are removed"
 fix_git checkout -q HEAD -- .
 
+echo "--- each run gets an empty profile directory, never the caller's ---"
+CALLER_PROFILE="$TMPROOT/caller-profile"
+mkdir -p "$CALLER_PROFILE"
+PROFILE_LOG="$TMPROOT/profile.log"
+PROFILE_COUNTS="$TMPROOT/profile.counts"
+: > "$PROFILE_LOG"
+: > "$PROFILE_COUNTS"
+# Only the ref's run writes there, as a suite does ahead of the fix for such a write.
+PROFILE_SUITE=$(new_suite test_zz_profile.sh <<FIXTURE
+$FIXTURE_HEAD
+echo "\$USERPROFILE" >> "$PROFILE_LOG"
+find "\$USERPROFILE" -mindepth 1 | wc -l | tr -d ' ' >> "$PROFILE_COUNTS"
+[[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]] || echo row > "\$USERPROFILE/ledger.jsonl"
+planted "the fix is present"
+summarize
+FIXTURE
+)
+set +e
+OUT=$(cd "$FIX" && USERPROFILE="$CALLER_PROFILE" "$WRAPPER" "$PROFILE_SUITE" HEAD 2>&1)
+RC=$?
+set -e
+assert_eq "$RC" "0" "a write into the profile directory leaves the exit status alone"
+assert_contains "$OUT" "MEANINGFUL: 1 of 1 cases fail only at HEAD" "... and the tally"
+assert_eq "$(sort -u "$PROFILE_COUNTS")" "0" "both runs start with an empty profile directory"
+assert_eq "$(sort -u "$PROFILE_LOG" | wc -l | tr -d ' ')" "2" "each run has a profile directory of its own"
+assert_absent "$(cat "$PROFILE_LOG")" "$CALLER_PROFILE" "neither run saw the caller's profile directory"
+assert_eq "$(find "$CALLER_PROFILE" -mindepth 1 | wc -l | tr -d ' ')" "0" "the caller's profile directory gains nothing"
+assert_contains "$OUT" "note: the suite wrote into its profile directory at HEAD" "the run that wrote is named"
+assert_contains "$OUT" "      ledger.jsonl" "... with the path it wrote"
+assert_absent "$OUT" "its profile directory on the working tree" "a run that wrote nothing gets no note"
+assert_eq "$(while IFS= read -r dir; do [[ ! -e "$dir" ]] || echo "$dir"; done < "$PROFILE_LOG")" "" "both profile directories are removed"
+
 echo "--- the working-tree stage carries uncommitted state ---"
 STATE_SUITE=$(new_suite test_zz_state.sh <<FIXTURE
 $FIXTURE_HEAD
