@@ -94,7 +94,7 @@ inline std::vector<IRComponents::C_Voxel> toVoxels(const IRAsset::DenseVoxelSet 
 /// Build a runtime `C_VoxelSetNew` from an asset `IRAsset::DenseVoxelSet`.
 /// When a render canvas is active the component allocates from its
 /// pool and seeds positions / voxels in one pass; without a canvas the
-/// data is staged in `pendingVoxels_` for a future seed step (see
+/// data is staged in `pendingVoxels()` for a future seed step (see
 /// `component_voxel_set.hpp` and `engine/prefabs/irreden/voxel/CLAUDE.md`).
 ///
 /// Because the returned component owns a pool span the moment a canvas

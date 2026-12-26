@@ -1173,6 +1173,13 @@ def resolve_class_matched_baseline(history_root: Path, head_manifest: Dict) -> C
 # 0.01); scripts/perf/README.md names the corpus.
 LOCKSTEP_THRESHOLD = 1.05
 
+# The tools that take a measurement, as repo-relative paths. A head that changes
+# one of them can change every cell without touching the engine.
+MEASUREMENT_INPUTS: Tuple[str, ...] = (
+    ".github/workflows/perf-gate.yml", "scripts/perf/perf_grid_matrix.sh",
+    "scripts/perf/ci_gate.py", "engine/tools/bin/ir-perf-grid",
+)
+
 # What the listed systems and the run itself are built from, as repo-relative
 # paths; a trailing slash covers a directory. A head that changes any of these
 # can slow the systems by itself, so its lockstep reading proves nothing about
@@ -1182,8 +1189,7 @@ _LOCKSTEP_SHARED_PATHS: Tuple[str, ...] = (
     "engine/profile/", "engine/system/", "engine/time/", "engine/world/",
     "engine/prefabs/irreden/common/", "engine/prefabs/irreden/update/",
     "cmake/", "CMakeLists.txt", "engine/CMakeLists.txt", "CMakePresets.json",
-    ".github/workflows/perf-gate.yml", "scripts/perf/perf_grid_matrix.sh",
-    "scripts/perf/ci_gate.py", "engine/tools/bin/ir-perf-grid",
+    *MEASUREMENT_INPUTS,
 )
 
 
@@ -1252,6 +1258,12 @@ def lockstep_ratios(base: CellReport, head: CellReport, systems: Sequence[str],
             return None
         ratios.append((name, head_ms * head_scale / base_ms))
     return ratios
+
+
+def merge_first_parent() -> Optional[str]:
+    """HEAD's first parent when HEAD is a two-parent merge, else None."""
+    parents = _git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()[1:]
+    return parents[0] if len(parents) == 2 else None
 
 
 def pull_request_paths(merge_base: Optional[str]) -> Optional[List[str]]:

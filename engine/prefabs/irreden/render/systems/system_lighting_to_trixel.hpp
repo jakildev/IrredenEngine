@@ -189,6 +189,8 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     // never reads it. Whenever LIGHTING_TO_TRIXEL runs the main canvas carries
     // C_CanvasSunShadow (asserted below), so BAKE ran and the map exists.
     Buffer *sunShadowDepthMap_ = nullptr;
+    // World occupancy grid, created by BUILD_LIGHT_OCCLUSION_GRID.
+    Buffer *occlusionGridBuf_ = nullptr;
     Buffer *shapeReceiverFallbackBuf_ = nullptr;
     Buffer *animationParamsBuf_ = nullptr;
     Buffer *shapeProducerFrameBuf_ = nullptr;
@@ -562,9 +564,10 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
     // the same kernel writes only the packed AO carrier and leaves albedo intact.
     // Reuses every resource the cell pass bound —
     // sun-depth map (28), light volume (5), light list (4), and the four UBOs —
-    // adding only the overflow scratch at kBufferIndex_OverflowLightingScratch (a
-    // buffer slot dead during lighting; slot 28 holds the sun-depth map). Runs
-    // only while rotating (per-axis canvases allocated), so yaw-0 is byte-identical.
+    // adding the overflow scratch at kBufferIndex_OverflowLightingScratch and the
+    // world occupancy grid at kBufferIndex_OverflowOcclusionGrid (both slots are
+    // dead during lighting; slot 28 holds the sun-depth map). Runs only while
+    // rotating (per-axis canvases allocated), so yaw-0 is byte-identical.
     void dispatchOverflowLighting(C_PerAxisTrixelCanvases &axes, bool aoOnly) {
         if (overflowLightingDisabled_ || axes.overflowCap_ <= 0 ||
             axes.winnerIds_.second == nullptr) {
@@ -598,6 +601,10 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
         axes.winnerIds_.second->bindBase(
             BufferTarget::SHADER_STORAGE,
             kBufferIndex_OverflowLightingScratch
+        );
+        occlusionGridBuf_->bindBase(
+            BufferTarget::SHADER_STORAGE,
+            kBufferIndex_OverflowOcclusionGrid
         );
         for (int axis = 0; axis < C_PerAxisTrixelCanvases::kAxisCount; ++axis) {
             const int imageSlot = IRPlatform::kIsOpenGL ? 4 + axis : 10 + axis;
@@ -894,6 +901,7 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
         // LightSourceBuffer is also created by COMPUTE_LIGHT_VOLUME (registered
         // ahead of LIGHTING_TO_TRIXEL); safe to resolve here.
         p->lightSourceBuf_ = IRRender::getNamedResource<Buffer>("LightSourceBuffer");
+        p->occlusionGridBuf_ = IRRender::getNamedResource<Buffer>("LightOcclusionGridBuffer");
         p->paletteLUT_ = IRRender::getNamedResource<Texture2D>("PaletteLUT_Nearest");
         p->fogSurfaceObserversBuf_ = IRRender::createNamedResource<Buffer>(
                                          "FogSurfaceObservers",

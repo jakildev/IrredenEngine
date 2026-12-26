@@ -91,7 +91,8 @@ With a BDF strike picked:
 | SCALE 1 / SCALE 2, Ctrl+= / Ctrl+- | Set `gui_scale` |
 | SCREEN / PIXEL | Toggle the screen and pixelated (framebuffer) GUI composites (lattice sets only) |
 | Text input | Sample text |
-| `` ` `` | Command help overlay |
+| F1 / `` ` `` | Command help overlay |
+| F3 | Performance HUD |
 | F8 / F7 / F9 | Screenshot / canvas screenshot / record toggle |
 | Esc | Quit |
 

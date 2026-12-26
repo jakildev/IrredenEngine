@@ -355,6 +355,10 @@ ir_quiet_settle_sample() {
     _ir_config quiet settle_sample_seconds IR_QUIET_SETTLE_SAMPLE
 }
 
+ir_quiet_settle_quiet() {
+    _ir_config quiet settle_quiet_seconds IR_QUIET_SETTLE_QUIET
+}
+
 # The configured guard for an unflagged `ir-acquire benchmark`: the raw
 # `[quiet] guard` value, `off` when no layer sets it. Only `on` and `off` are
 # valid; the benchmark path refuses anything else.

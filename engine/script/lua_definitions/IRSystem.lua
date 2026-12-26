@@ -74,9 +74,6 @@ IRSystem.SystemName.CANVAS_DRAW = nil
 IRSystem.SystemName.CANVAS_RESIDENCY = nil
 
 ---@type integer
-IRSystem.SystemName.COLLISION_EVENT_CLEAR = nil
-
----@type integer
 IRSystem.SystemName.COLLISION_NOTE_PLATFORM = nil
 
 ---@type integer
@@ -201,6 +198,9 @@ IRSystem.SystemName.HITBOX_MOUSE_TEST = nil
 
 ---@type integer
 IRSystem.SystemName.HITBOX_MOUSE_TEST_GUI = nil
+
+---@type integer
+IRSystem.SystemName.HOVER_HELP = nil
 
 ---@type integer
 IRSystem.SystemName.IMAGE_TO_FRAMEBUFFER = nil

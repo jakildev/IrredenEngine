@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -165,6 +166,21 @@ TEST_F(LuaSystemCodegenTest, ExcludesFilterDropsTaggedArchetype) {
     const IRSystem::SystemId sys = IRScript::CodegenRegistry::createSystem_CodegenAddOne();
     m_system_manager.registerPipeline(IRTime::Events::UPDATE, {sys});
     m_system_manager.executePipeline(IRTime::Events::UPDATE);
+
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eKeep).x_, 1.0f);
+    EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eSkip).x_, 0.0f);
+}
+
+TEST_F(LuaSystemCodegenTest, ExcludeNamedByComponentKeyDropsTaggedArchetype) {
+    using IRComponents::C_CodegenSysPos;
+    using IRComponents::C_CodegenSysSkip;
+
+    const auto eKeep = IREntity::createEntity(C_CodegenSysPos(0.0f, 0.0f));
+    const auto eSkip = IREntity::createEntity(C_CodegenSysPos(0.0f, 0.0f), C_CodegenSysSkip{});
+
+    m_system_manager.executeSystem(
+        IRScript::CodegenRegistry::createSystem_CodegenAddOneExcludeByKey()
+    );
 
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eKeep).x_, 1.0f);
     EXPECT_FLOAT_EQ(IREntity::getComponent<C_CodegenSysPos>(eSkip).x_, 0.0f);
@@ -621,7 +637,8 @@ TEST_F(LuaSystemCodegenTest, BoundedLoopBodiesMatchUnderEval) {
 void expectRowBodyRejected(const std::string &rowBody, int line, const std::string &message) {
     const IRTest::CodegenRunResult result = IRTest::runCodegenSource(
         "loop_reject",
-        "IRComponent.register('LoopReject', { n = 0, x = { type = 'float', default = 0 }, "
+        "IRComponent.register('LoopReject', { n = 0, f = false, x = { type = 'float', default = 0 "
+        "}, "
         "xs = { type = 'float', count = 8, default = 0 } })\n"
         "IRSystem.registerSystem({\n"
         "    name = 'LoopReject', components = { 'LoopReject' },\n"
@@ -724,9 +741,27 @@ TEST(LuaSystemCodegenLoopError, UnboundedLoopsPointAtTheBoundedFor) {
 void expectSourceRejected(const std::string &source, const std::string &message) {
     const IRTest::CodegenRunResult result = IRTest::runCodegenSource("source_reject", source);
     EXPECT_NE(result.status_, 0) << result.output_;
-    EXPECT_NE(result.output_.find("source_reject.lua:"), std::string::npos) << result.output_;
+    EXPECT_TRUE(std::regex_search(result.output_, std::regex{"source_reject\\.lua:[0-9]+:"}))
+        << result.output_;
     EXPECT_NE(result.output_.find(message), std::string::npos) << result.output_;
     EXPECT_FALSE(std::filesystem::exists(result.outputPath_));
+}
+
+TEST(LuaSystemCodegenComponentKeyError, UndeclaredExcludeIsRejected) {
+    expectSourceRejected(
+        "local Agent = IRComponent.register('KeyAgent', { goal = 0 })\n"
+        "IRSystem.registerSystem({ name = 'Steer',\n"
+        "  components = { Agent }, excludes = { IRComponent.Arived }, tick = function() end })\n",
+        "system `Steer` excludes component `Arived` which is not declared"
+    );
+}
+
+TEST(LuaSystemCodegenComponentKeyError, UndeclaredComponentIsRejected) {
+    expectSourceRejected(
+        "IRSystem.registerSystem({ name = 'Steer',\n"
+        "  components = { IRComponent.Agnet }, tick = function() end })\n",
+        "system `Steer` references component `Agnet` which is not declared"
+    );
 }
 
 TEST(LuaSystemCodegenEngineComponentError, ReadOnlyComponentMustBeUnderReads) {
@@ -996,7 +1031,11 @@ TEST(LuaSystemCodegenDeferredError, EntityIsOpaque) {
     expectRowBodyRejected(held + "local x = -e", 8, message);
     expectRowBodyRejected(held + "if e == 3 then\nend", 8, message);
     expectRowBodyRejected(held + "arch.LoopReject:setField(i, 'n', e)", 8, message);
-    expectRowBodyRejected(held + "arch.LoopReject:setAt(i, LoopReject.new(e, 0.0))", 8, message);
+    expectRowBodyRejected(
+        held + "arch.LoopReject:setAt(i, LoopReject.new(false, e, 0.0))",
+        8,
+        message
+    );
     expectRowBodyRejected(
         held + "IREntity.deferredSetComponent(e, LoopReject, { n = e })",
         8,
@@ -1425,9 +1464,9 @@ TEST(LuaSystemCodegenElementError, WholeArrayUsedAsAScalar) {
         message
     );
     expectRowBodyRejected(
-        "arch.LoopReject:setAt(i, LoopReject.new(1, 2.0, 3.0))",
+        "arch.LoopReject:setAt(i, LoopReject.new(false, 1, 2.0, 3.0))",
         7,
-        "expects 2 argument(s) (array fields take their default), got 3"
+        "expects 3 argument(s) (array fields take their default), got 4"
     );
 }
 
@@ -1597,6 +1636,103 @@ TEST(LuaSystemCodegenNumberError, NumberAsACondition) {
         8,
         "an `elseif` condition must be a boolean"
     );
+}
+
+TEST(LuaSystemCodegenNumberError, NumberAssignedToABooleanLocal) {
+    const std::string message = "the value assigned to the boolean local `b` must be a boolean";
+    expectRowBodyRejected("local b = false\nb = s.n\nif b then\nend", 8, message);
+    expectRowBodyRejected("local b = s.n > 3\nb = s.x", 8, message);
+    expectRowBodyRejected("local b = true\nfor k = 0, 3 do\nb = k + 1\nend", 9, message);
+}
+
+TEST(LuaSystemCodegenNumberError, BooleanAssignedToANumberLocal) {
+    const std::string message = "assignment of a boolean to the number local `v`";
+    expectRowBodyRejected("local v = s.n\nv = true", 8, message);
+    expectRowBodyRejected("local v = s.x\nv = s.n > 3", 8, message);
+    expectRowBodyRejected("local v = 0.5\nif s.n > 3 then\nv = not (s.n == 5)\nend", 9, message);
+}
+
+TEST(LuaSystemCodegenNumberError, FieldWriteOfTheOtherKind) {
+    const auto message = [](const std::string &field, const std::string &type) {
+        return "the value of `:setField` on `LoopReject." + field +
+               "` does not match the field's type (" + type + ")";
+    };
+    const std::string write = "arch.LoopReject:setField(i, ";
+    expectRowBodyRejected(write + "'f', s.n)", 7, message("f", "bool"));
+    expectRowBodyRejected(write + "'n', s.f)", 7, message("n", "std::int32_t"));
+    expectRowBodyRejected("local v = s.x\n" + write + "'x', v > 0.5)", 8, message("x", "float"));
+}
+
+TEST(LuaSystemCodegenNumberError, ConstructorArgumentOfTheOtherKind) {
+    const std::string argument = "the `LoopReject.new` argument for `LoopReject.";
+    const std::string write = "arch.LoopReject:setAt(i, LoopReject.new(";
+    expectRowBodyRejected(write + "s.n, 0, 0))", 7, argument + "f` does not match");
+    expectRowBodyRejected(write + "s.f,\ns.f,\n0))", 8, argument + "n` does not match");
+    expectRowBodyRejected(
+        "local v = vec3.new(0, s.f, 0)",
+        7,
+        "each argument of `vec3.new` must not be a boolean"
+    );
+}
+
+TEST(LuaSystemCodegenNumberError, BooleanComparedWithANumber) {
+    const std::string message = "a boolean cannot be compared with a number";
+    expectRowBodyRejected("local v = s.n == s.f", 7, message);
+    expectRowBodyRejected("local v = 1\nif s.f ~= v then\nend", 8, message);
+    expectRowBodyRejected("local v = s.f == 0.5", 7, message);
+    expectRowBodyRejected("local v = s.n < s.f", 7, "each operand of `<` must not be a boolean");
+    expectRowBodyRejected("local v = s.f >= s.f", 7, "each operand of `>=` must not be a boolean");
+}
+
+TEST(LuaSystemCodegenNumberError, BooleanAsAnArithmeticOperand) {
+    const auto rejects = [](const std::string &expr, const std::string &op) {
+        expectRowBodyRejected(
+            "local v = " + expr,
+            7,
+            "each operand of `" + op + "` must not be a boolean"
+        );
+    };
+    rejects("s.n + s.f", "+");
+    rejects("true + 1", "+");
+    rejects("s.n - s.f", "-");
+    rejects("s.f * 2", "*");
+    rejects("s.x / s.f", "/");
+    rejects("(s.n > 3) / 2", "/");
+    expectRowBodyRejected("local v = -s.f", 7, "the operand of unary `-` must not be a boolean");
+}
+
+TEST(LuaSystemCodegenNumberError, BooleanAsAnIntrinsicArgument) {
+    const std::string message = "` must not be a boolean";
+    expectRowBodyRejected(
+        "local v = math.min(s.n, s.f)",
+        7,
+        "each argument of `math.min" + message
+    );
+    expectRowBodyRejected(
+        "IRRender.setExposure(s.f)",
+        7,
+        "each argument of `IRRender.setExposure" + message
+    );
+}
+
+TEST(LuaSystemCodegenNumbers, FieldsAndOperatorsAcceptAValueOfTheirOwnKind) {
+    const std::string header = emitElementBody(
+        "local big = s.n > 3\nlocal same = big == (s.n == 5)\n"
+        "arch.ElemRow:setField(i, 'n', 2.5)\narch.ElemRow:setAt(i, ElemRow.new(0.5))"
+    );
+    EXPECT_NE(header.find("auto same = (big == (s.n_ == "), std::string::npos) << header;
+    EXPECT_NE(header.find(".n_ = static_cast<std::int32_t>(2.5f);"), std::string::npos) << header;
+    EXPECT_NE(header.find("C_ElemRow(static_cast<std::int32_t>(0.5f))"), std::string::npos)
+        << header;
+}
+
+TEST(LuaSystemCodegenNumbers, LocalsAcceptAValueOfTheirOwnKind) {
+    const std::string header = emitElementBody(
+        "local big = false\nbig = s.n > 3\nlocal v = 0.5\nv = s.n\nlocal n = 0\nn = s.n"
+    );
+    EXPECT_NE(header.find("big = (s.n_ > "), std::string::npos) << header;
+    EXPECT_NE(header.find("v = s.n_;"), std::string::npos) << header;
+    EXPECT_NE(header.find("n = s.n_;"), std::string::npos) << header;
 }
 
 TEST(LuaSystemCodegenNumbers, BooleanOperandsKeepTheCppOperators) {

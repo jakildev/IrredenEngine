@@ -14,13 +14,35 @@
 #include <irreden/render/settings_menu_state.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/settings_menu_layout.hpp>
+#include <irreden/render/hover_help_state.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/widget_draw.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/widgets.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace IRPrefab::SettingsMenu::detail {
+
+struct RowLabelEntities {
+    IREntity::EntityId label_ = IREntity::kNullEntity;
+    IREntity::EntityId helpRegion_ = IREntity::kNullEntity;
+};
+
+inline RowLabelEntities
+makeRowLabel(const RowLayout &layout, std::string_view name, std::string_view description) {
+    RowLabelEntities entities;
+    entities.label_ = Widget::makeLabel(layout.labelOrigin_, std::string{name});
+    if (!description.empty()) {
+        entities.helpRegion_ = Widget::makeHitRegion(layout.label_.pos_, layout.label_.size_);
+        HoverHelp::set(entities.helpRegion_, description);
+    }
+    return entities;
+}
+
+} // namespace IRPrefab::SettingsMenu::detail
 
 namespace IRSystem {
 
@@ -68,6 +90,7 @@ template <> struct System<SETTINGS_MENU> {
         IRComponents::SettingEntry::Kind kind_ = IRComponents::SettingEntry::Kind::BOOL;
         IREntity::EntityId control_ = IREntity::kNullEntity;
         IREntity::EntityId label_ = IREntity::kNullEntity;
+        IREntity::EntityId labelHelpRegion_ = IREntity::kNullEntity;
         // Last value seen agreeing on both sides. Distinguishes "the user moved
         // the widget" from "something else moved the setting" without either
         // edit chasing the other.
@@ -118,6 +141,7 @@ template <> struct System<SETTINGS_MENU> {
         // archetype this system iterates, so the tick fires from frame 1.
         IRPrefab::SettingsMenu::ensureStateSingleton();
         IRPrefab::Settings::ensureRegistrySingleton();
+        IRPrefab::HoverHelp::ensureStateSingleton();
         IRPrefab::Widget::ensureThemeSingleton();
         const SystemId systemId =
             registerSystem<SETTINGS_MENU, IRComponents::C_SettingsMenuState, MainThread>(
@@ -144,6 +168,58 @@ template <> struct System<SETTINGS_MENU> {
             params->forgetBuiltState();
         });
         return systemId;
+    }
+
+    static Row buildRow(
+        const IRComponents::SettingEntry &setting,
+        int settingIndex,
+        const IRPrefab::SettingsMenu::RowLayout &layout
+    ) {
+        Row row;
+        row.settingIndex_ = settingIndex;
+        row.kind_ = setting.kind_;
+        row.lastValue_ = IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex));
+
+        switch (setting.kind_) {
+        case IRComponents::SettingEntry::Kind::BOOL:
+            row.control_ = IRPrefab::Widget::makeCheckbox(
+                layout.control_.pos_,
+                layout.control_.size_,
+                setting.name_,
+                row.lastValue_ != 0.0f
+            );
+            break;
+        case IRComponents::SettingEntry::Kind::ENUM: {
+            const auto label = IRPrefab::SettingsMenu::detail::makeRowLabel(
+                layout,
+                setting.name_,
+                setting.description_
+            );
+            row.label_ = label.label_;
+            row.labelHelpRegion_ = label.helpRegion_;
+            row.control_ = IRPrefab::Widget::makeDropdown(
+                layout.control_.pos_,
+                layout.control_.size_,
+                setting.enumLabels_,
+                static_cast<int>(row.lastValue_)
+            );
+            break;
+        }
+        case IRComponents::SettingEntry::Kind::FLOAT:
+            row.control_ = IRPrefab::Widget::makeSlider(
+                layout.control_.pos_,
+                layout.control_.size_,
+                setting.name_,
+                setting.min_,
+                setting.max_,
+                row.lastValue_
+            );
+            break;
+        }
+        if (!setting.description_.empty()) {
+            IRPrefab::HoverHelp::set(row.control_, setting.description_);
+        }
+        return row;
     }
 
   private:
@@ -207,6 +283,7 @@ template <> struct System<SETTINGS_MENU> {
         }
 
         quitButton_ = IRPrefab::Widget::makeButton(layout.quit_.pos_, layout.quit_.size_, "QUIT");
+        IRPrefab::HoverHelp::set(quitButton_, "Close this window.");
 
         if (params_.pauseSimWhileOpen_) {
             savedTimeScale_ = IRSim::timeScale();
@@ -215,53 +292,11 @@ template <> struct System<SETTINGS_MENU> {
         built_ = true;
     }
 
-    Row buildRow(
-        const IRComponents::SettingEntry &setting,
-        int settingIndex,
-        const IRPrefab::SettingsMenu::RowLayout &layout
-    ) {
-        Row row;
-        row.settingIndex_ = settingIndex;
-        row.kind_ = setting.kind_;
-        row.lastValue_ = IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex));
-
-        switch (setting.kind_) {
-        case IRComponents::SettingEntry::Kind::BOOL:
-            row.control_ = IRPrefab::Widget::makeCheckbox(
-                layout.control_.pos_,
-                layout.control_.size_,
-                setting.name_,
-                row.lastValue_ != 0.0f
-            );
-            break;
-        case IRComponents::SettingEntry::Kind::ENUM: {
-            row.label_ = IRPrefab::Widget::makeLabel(layout.labelOrigin_, setting.name_);
-            row.control_ = IRPrefab::Widget::makeDropdown(
-                layout.control_.pos_,
-                layout.control_.size_,
-                setting.enumLabels_,
-                static_cast<int>(row.lastValue_)
-            );
-            break;
-        }
-        case IRComponents::SettingEntry::Kind::FLOAT:
-            row.control_ = IRPrefab::Widget::makeSlider(
-                layout.control_.pos_,
-                layout.control_.size_,
-                setting.name_,
-                setting.min_,
-                setting.max_,
-                row.lastValue_
-            );
-            break;
-        }
-        return row;
-    }
-
     void destroyMenu() {
         for (Row &row : rows_) {
             destroyIfLive(row.control_);
             destroyIfLive(row.label_);
+            destroyIfLive(row.labelHelpRegion_);
         }
         destroyIfLive(panel_);
         destroyIfLive(controlsLabel_);

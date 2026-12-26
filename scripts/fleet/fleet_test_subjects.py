@@ -196,10 +196,13 @@ def discover_literal_subjects(root, tracked):
     """{repo-relative path -> sorted suite filenames referencing it} for tracked
     files outside `scripts/fleet/`."""
     found = {}
-    registry_suite = Path(root) / _REGISTRY_SUITE
+    # By name, not by path: suite_sources yields only direct children of the
+    # suite directory, and an iterdir() child does not compare equal to the
+    # same path built with "/" on a Windows Python whose os.sep is "/".
+    registry_name = Path(_REGISTRY_SUITE).name
     for source in suite_sources(root):
         text = source.read_text(encoding="utf-8", errors="replace")
-        if source == registry_suite:
+        if source.name == registry_name:
             stripped = strip_subject_array(text)
             if stripped == text:
                 raise SetupError(

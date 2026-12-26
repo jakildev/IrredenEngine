@@ -143,7 +143,8 @@ overpaint overlay text: keep widgets clear of the perf-stats overlay (top-right)
   timing collection, unlike `PERF_STATS_OVERLAY` ([design](../../../../docs/design/prefab-render-surface.md#perf-hud)).
 - Escape opens the menu, so an adopting demo drops `IRCommand::CLOSE_WINDOW` via
   `registerStandardKeyboardCommands({.omit_ = {...}})` and gets a QUIT button. Register settings
-  (`IRPrefab::Settings::register{Bool,Enum,Float}`) during init; the menu snapshots them at open.
+  (`IRPrefab::Settings::register{Bool,Enum,Float}`) during init, each with a
+  one-sentence description, shown as the row's hover help.
 - A QUIT assertion evaluates when close is observed, not on the capture frame.
   System lookup sentinels follow [`engine/system/CLAUDE.md`](../../../system/CLAUDE.md#hot-reload-and-lookup).
 

@@ -17,8 +17,7 @@ IRComponent.register("SpeedHistory", {
     wraps = 0,
 })
 
--- Present while an agent rests at its goal. `excludes` takes this handle:
--- IRComponent.Arrived reads nil inside the codegen tool, which drops the filter.
+-- Present while an agent rests at its goal.
 local Arrived = IRComponent.register("Arrived", { rest = 0 })
 
 SteeringSteerSysId = IRSystem.registerSystem({

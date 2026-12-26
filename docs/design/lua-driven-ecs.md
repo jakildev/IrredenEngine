@@ -494,7 +494,7 @@ corrective decision instead of the testbed PR being merged.
 
 T-105 swapped the engine's Lua runtime to LuaJIT 2.1, exercised the
 existing `lua_perf_grid` testbed under EVAL mode. Hosted Linux readings on an
-EPYC 9V45 (captured at `perf-baseline` `5b78726f2`, first-party code at `-O3`) show that
+EPYC 9V45 (`perf-baseline` branch cells captured at `5b78726f2`, first-party code at `-O3`) show that
 the dev-iteration path is much slower: `LuaWaveTick` averages 8.211 ms versus
 0.030 ms CODEGEN at 16³, and 518.922 ms versus 0.882 ms at 64³. EVAL runs on
 the main thread while CODEGEN uses worker threads, so these ratios include that

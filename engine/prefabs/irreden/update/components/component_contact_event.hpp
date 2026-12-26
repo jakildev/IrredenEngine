@@ -23,10 +23,6 @@ struct C_ContactEvent {
     std::size_t count_;
     std::uint64_t tick_;
     float time_;
-    // DEPRECATED — nothing reads either field; C_ColliderMover holds the sweep
-    // start.
-    vec3 previousTranslation_;
-    bool hasPreviousTranslation_;
 
     // A collider built inside another never enters it: born touching, its
     // first overlap is a stay, so nothing keyed on `entered_` (a landing, a
@@ -42,9 +38,7 @@ struct C_ContactEvent {
         , first_{0}
         , count_{0}
         , tick_{0}
-        , time_{0.0f}
-        , previousTranslation_{vec3(0.0f)}
-        , hasPreviousTranslation_{false} {}
+        , time_{0.0f} {}
 
     C_ContactEvent()
         : entered_{false}
@@ -57,9 +51,7 @@ struct C_ContactEvent {
         , first_{0}
         , count_{0}
         , tick_{0}
-        , time_{0.0f}
-        , previousTranslation_{vec3(0.0f)}
-        , hasPreviousTranslation_{false} {}
+        , time_{0.0f} {}
 };
 
 } // namespace IRComponents

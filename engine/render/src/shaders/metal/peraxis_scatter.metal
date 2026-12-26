@@ -6,7 +6,9 @@
 #include <metal_stdlib>
 using namespace metal;
 
+#include "ir_glsl_dialect.metal"
 #include "ir_scatter_depth.metal"
+#include "../ir_voxel_contact_ao.glsl"
 
 struct VertexIn {
     float2 position [[attribute(0)]];  // unit quad corner in [-0.5, 0.5]^2

@@ -80,6 +80,14 @@ void atomic_store_explicit(uint* slot,uint value,int) { *slot=value; }
 
 CHECKS = r"""
 int main() {
+    // The count decodes to the store lane's exact level and its 8-bit value.
+    const int levels[]={255,231,206,182,157};
+    for(uint contacts=0;contacts<5;++contacts) {
+        const uint word=packOverflowVoxelContacts(0xF0000011u,contacts);
+        if(overflowVoxelIndex(word)!=17u ||
+           overflowAO(word)!=1.f-float(contacts)*49.f/512.f ||
+           int(overflowAO(word)*255.f+.5f)!=levels[contacts]) return 13;
+    }
     distances[8*16+8]=100;
     const ivec2 base{8,8};
     const ivec3 face{0,0,0};
@@ -169,12 +177,14 @@ def adapter(source, metal):
     common = (folder / ("ir_iso_common.metal" if metal else "ir_iso_common.glsl")).read_text()
     constants = "\n".join(re.search(
         r"(?:const|constant) uint " + name + r" = [^;]+;", common).group()
-        for name in ("kFaceSortRecordWords", "kOverflowCutFaceBit",
-                     "kOverflowVoxelIndexMask"))
+        for name in ("kFaceSortRecordWords", "kOverflowCutFaceBit"))
     constants = constants.replace("constant", "const")
     key = "\n".join(functions(common, name) for name in (
-        "packOverflowEntryCell", "overflowEntryCell", "overflowEntryIsCutFace",
-        "packOverflowVoxelAO", "overflowVoxelIndex", "overflowAO"))
+        "packOverflowEntryCell", "overflowEntryCell", "overflowEntryIsCutFace"))
+    contact = (ROOT / "engine/render/src/shaders/ir_voxel_contact_ao.glsl").read_text()
+    key += "\n" + "\n".join(functions(contact, name) for name in (
+        "voxelContactOcclusion", "voxelContactAO", "packOverflowVoxelContacts",
+        "overflowVoxelIndex", "overflowAO"))
     key = re.sub(r"\bint2\b", "ivec2", key)
     return (HOST + constants + key + "\n" + ("#define METAL_ADAPTER\n" if metal else "")
             + counter + "\n" + function + CHECKS)

@@ -11,6 +11,7 @@
 
 #include "ir_iso_common.glsl"
 #include "ir_scatter_depth.glsl"
+#include "ir_voxel_contact_ao.glsl"
 
 // Unit quad corner in [-0.5, 0.5]^2 from the shared QuadVAO. (aPos + 0.5)
 // gives the {0,1}^2 corner selector for the two in-plane face axes.

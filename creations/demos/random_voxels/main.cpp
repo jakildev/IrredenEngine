@@ -233,6 +233,7 @@ void initCommands() {
 // and they stay white while the rest of the field reshuffles.
 void initEntities() {
     const float half = (kGridN - 1) * 0.5f;
+    IREntity::EntityId probeTarget = IREntity::kNullEntity;
     // Two-axis gradient so the initial field reads as intentional and the
     // recolor is an obvious shuffle away from it.
     const auto channel = [](int v) { return static_cast<uint8_t>(40 + (200 * v) / (kGridN - 1)); };
@@ -242,11 +243,15 @@ void initEntities() {
 
             const bool corner = (i == 0 || i == kGridN - 1) && (j == 0 || j == kGridN - 1);
             if (corner) {
-                IREntity::createEntity(
+                const IREntity::EntityId pillar = IREntity::createEntity(
                     C_LocalTransform{pos},
                     C_VoxelSetNew{kPillarDims, kLockedColor, true},
                     C_Locked{}
                 );
+                IRPrefab::HoverHelp::set(pillar, "Locked pillar. Recolor commands skip it.");
+                if (probeTarget == IREntity::kNullEntity) {
+                    probeTarget = pillar;
+                }
                 continue;
             }
 
@@ -254,4 +259,5 @@ void initEntities() {
             IREntity::createEntity(C_LocalTransform{pos}, C_VoxelSetNew{kCubeDims, color, true});
         }
     }
+    IRPrefab::HoverHelp::setProbeTarget(probeTarget);
 }

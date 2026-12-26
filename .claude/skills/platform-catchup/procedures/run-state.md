@@ -13,6 +13,11 @@ contract; `fleet-catchup-state --help` lists the arguments.
 A run verifies **one master commit**: the `origin/master` that step 4
 fetched, recorded as `master`. Every path the run writes is keyed on it.
 
+A run of a repo that builds on the engine verifies a **pair**: that repo's
+commit and the engine commit it was built on, recorded as `engine`. A
+finished run answers only for its own pair, so an unmoved repo commit is
+verified again once the engine has moved.
+
 - A merged PR is **covered** when that commit contains its merge commit and
   its diff touches no held path. One green cohort repays every covered PR;
   no PR gets a run of its own. From a checkout of the repo:
@@ -29,15 +34,18 @@ fetched, recorded as `master`. Every path the run writes is keyed on it.
 
 ## Run state
 
-- State: `~/.fleet/platform-catchup/runs/<repo-basename>-<host-tag>-<sha12>.json`
-- Logs: `~/.fleet/platform-catchup/logs/<host-tag>/<sha12>/`
+- State: `~/.fleet/platform-catchup/runs/<repo-basename>-<host-tag>-<run-id>.json`
+- Logs: `~/.fleet/platform-catchup/logs/<host-tag>/<run-id>/`
 
-`<sha12>` is the first 12 characters of `master`. A log outside that
-directory belongs to another commit and is never read as a result.
+`<run-id>` is `<sha12>`, the first 12 characters of `master`. For a run with
+an engine commit it is `<sha12>-<engine12>`, ending in the first 12
+characters of `engine`. A log outside that directory belongs to another run
+and is never read as a result.
 
 ```json
 {
   "master": "<full oid>",
+  "engine": "<full oid>",
   "phase": "build" | "run" | "sweep" | "done" | "abandoned",
   "owner": "<pane or session name>",
   "updated_at": "<ISO8601>",
@@ -54,6 +62,7 @@ directory belongs to another commit and is never read as a result.
   `no-verdict` or `skipped`. A key is absent until that leg has a result.
 - `remaining` is the ordered work list: every step 6 target, then one
   `parity:<target>` item per step 6b demo.
+- `engine` is present only on a run started with `--engine`.
 - `updated_at` carries a UTC offset. An unknown key or value makes the whole
   record invalid.
 
@@ -93,28 +102,39 @@ fleet-catchup-state start --repo <repo-basename> --host-tag <host-tag> \
   --item <target> ... --item parity:<target> ...
 ```
 
-It prints `result=`, `master=` and `state=`. Verify **that** `master`, which
-may be older than the fetched one, and pass `state` to every later call.
+For a repo that builds on the engine, add `--engine <oid>`: the commit of the
+engine tree the build uses.
+
+It prints `result=`, `master=` and `state=`, and `engine=` for a run that has
+one. Verify **that** `master`, which may be older than the fetched one, and
+pass `state` to every later call.
 
 | `result` | Meaning |
 |---|---|
 | `created` | a new run at the fetched commit, `phase: "build"`, with the `--item` list as `remaining` |
 | `resumed` | your own unfinished run |
 | `took-over` | an unfinished run whose owner went quiet; you own it now |
-| `done` | the fetched commit is already verified; the record is unchanged and its results decide the sweep |
+| `done` | the fetched commit is already verified, on the given engine commit when there is one; the record is unchanged and its results decide the sweep |
 
 - **An unfinished run at an older commit wins.** `git checkout --detach
   <master>`, rebuild (step 5 is incremental), and continue its `remaining`.
   Master moves several times a day, so restarting at each new commit would
   never finish. One not updated for more than 72 hours is marked `abandoned`
   and a new run starts. A run at the fetched commit resumes at any age.
+- **A run on another engine commit is never resumed.** Once the lease allows
+  it, `start` marks an unfinished run whose `engine` differs from `--engine`
+  `abandoned` and creates the run at the requested pair. A run with no
+  `engine` and a request with one differ in the same way. The build under
+  such a repo is the engine tree the session has checked out, so results
+  from two engine trees never share a record.
 - **The lease is 15 minutes.** `start` on a run another owner updated under
   15 minutes ago exits 1 and names that owner. Stop and report: two catch-ups
   on one host only queue on the `gpu` lock and repeat each other's work.
 - **Renew it while you wait.** Every write renews the lease, but an aggregate
   build or a queued batch writes nothing for longer than that. Repeat `start`
-  with the run's own `master` at least every 10 minutes until it returns. If
-  the renewal exits 1, another owner has the run: launch nothing more.
+  with the run's own `master`, and its own `--engine` when it has one, at
+  least every 10 minutes until it returns. If the renewal exits 1, another
+  owner has the run: launch nothing more.
 - **Exit 2 names each file it cannot trust:** a malformed record, one dated in
   the future, or two unfinished runs of any age. Read them, then move the bad
   file, or the one of the two to drop, out of `runs/` and start again. Until

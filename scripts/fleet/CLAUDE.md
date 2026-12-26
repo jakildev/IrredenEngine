@@ -108,11 +108,11 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
   count and enumeration in the same change, operator-facing siblings included
   (`fleet-up.conf.sample`, `fleet-help`'s index, printed column labels), both
   ways: retired name gone, replacement present.
-- **`git merge --ff-only` is not a dirty-tree guard.** Every path that
-  advances or restores a shared clone's branch gates on `git status
-  --porcelain` (tracked-dirty) before the fetch/merge, on every branch arm. An
-  unattended mutation of shared state gates on liveness, not recoverability:
-  one fail-closed predicate on every mutating path.
+- **`git merge --ff-only` is not a dirty-tree guard.** Every path that moves a
+  shared clone's branch gates on `git status --porcelain` (tracked-dirty), on
+  every arm: liveness, not recoverability. One exception: files equal to one
+  upstream commit under an old `HEAD` and index are an interrupted merge, so
+  `_heal_half_applied_ff` moves `HEAD` and the index and writes no file.
 - **Path-containment checks normalize before the literal match.** Collapse
   `.`/`..`/repeated slashes (`normalize_path` in `fleet-guard-worktree-edit`)
   and canonicalize platform spellings (`canonicalize_path_spelling` in

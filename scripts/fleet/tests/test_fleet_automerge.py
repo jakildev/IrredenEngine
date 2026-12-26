@@ -241,6 +241,15 @@ def main():
             rows = [(n, rec) for n, rec in rows if "fleet:approved" in rec.get("labels", [])]
         print("\n".join(str(n) for n, _rec in rows))
         return
+    pull = argv[1].split("/") if argv[:1] == ["api"] and len(argv) > 1 else []
+    if len(pull) in (5, 6) and pull[3] == "pulls" and pull[4].isdigit() \
+            and pull[5:] in ([], ["reviews?per_page=100"]):
+        # fleet-rebase's pre-push pending-review read: the live head, then reviews.
+        rec = state["pulls"].get(pull[4]) or die("no PR " + pull[4], 1)
+        print(json.dumps([] if pull[5:] else {
+            "head": {"sha": rec["head"]},
+            "labels": [{"name": n} for n in rec.get("labels", [])]}))
+        return
     if argv[:2] == ["pr", "view"]:
         num = argv[2]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         obj = view_obj(rec, int(num)); fields = (opt(argv, "--json") or "").split(",")

@@ -178,14 +178,10 @@ opus or fable class — `FLEET_ROLE_MODEL` — reviews these itself and is final
 
 ## Verdict-label swap commands (shared-flow step 5b)
 
-Your very next bash call after `gh pr review`. Fleet reviewers pass
-`--agent <your-worktree-name>`; an interactive human omits it.
-
-```bash
-fleet-review-verdict verdict-approve <N> --agent <your-worktree-name>        # approve, no nits
-fleet-review-verdict verdict-approve-nits <N> --agent <your-worktree-name>   # approve with a non-empty Nits section
-fleet-review-verdict verdict-needs-fix <N> --agent <your-worktree-name>      # every send-back, Blockers included; nits roll into the fix work
-```
+The commands are in the shared flow's steps 5 and 5b and in
+`docs/agents/REVIEWER-PROTOCOL.md` § "Verdict label-swap commands". A
+dispatched reviewer publishes the body and the label together with
+`fleet-review-verdict --submit`.
 
 The dispatcher routes the fix iteration from your labels: nits-only on
 sonnet, `fleet:needs-fix` on the opus class. If the approach itself is

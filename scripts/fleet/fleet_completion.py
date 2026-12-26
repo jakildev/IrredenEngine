@@ -15,6 +15,11 @@ tell "worked it" from "read the body and walked away":
              repo's open PRs (the kinds whose label legitimately rides a PR's
              review/merge lifecycle), an open PR referencing the item means
              the label is riding it, not abandoned
+  handoff    a review pane ended with its transaction unfinished: the PR's
+             head carries this host+agent's own pending review journal
+             (fleet_review_transaction.py). The work is on the PR, so this is
+             productive; the dispatcher releases the claim and a
+             `verdict-replay` finishes it
   noop       the claim was released, but the target's timeline contains no
              progress since dispatch beyond claim-label churn
   finished   the target shows progress, or a task's PR is open
@@ -54,6 +59,7 @@ from fleet_scope_shipped import strip_code_spans  # noqa: E402
 VERDICT_FINISHED = "finished"
 VERDICT_DECLINED = "declined"
 VERDICT_ABANDONED = "abandoned"
+VERDICT_HANDOFF = "handoff"
 VERDICT_NOOP = "noop"
 VERDICT_UNKNOWN = "unknown"
 
@@ -219,17 +225,22 @@ def assess_merge(labels, comments, host_agent, since_epoch, updated_at="",
 
 def assess(claim_label, labels, comments, host_agent, since_epoch,
            open_prs=None, number=None, repo="engine", timeline=_TIMELINE_UNSET,
-           home=None):
+           home=None, pending_review=None):
     """(verdict, detail) for one target at exit. `claim_label` is the lane
     claim the dispatcher took for this pane (`<prefix><host>-<agent>`),
     `labels` the target's current label names, `comments` its comments since
     dispatch, `open_prs` the repo's open PRs when the label may ride one
     (None skips the coverage test). A parked PR still counts as coverage: the
     iteration produced a PR, so the work is on it, not in a worktree to
-    salvage."""
+    salvage. `pending_review` is the summary of the journal standing on the
+    PR's head, or None."""
     reason = declined_since(comments, host_agent, since_epoch)
     if reason is not None:
         return VERDICT_DECLINED, f"declined this iteration: {reason}"
+    if pending_review and (f"{pending_review.get('host')}-{pending_review.get('agent')}"
+                           == host_agent):
+        return VERDICT_HANDOFF, (f"unpublished review on the head, {pending_review.get('edge')} "
+                                 f"{pending_review.get('phase')}")
     if open_prs is not None and issue_pr_state(open_prs, str(number), repo) != "none":
         return VERDICT_FINISHED, f"an open PR references #{number}; {claim_label} rides it"
     if claim_label in (labels or []):
@@ -279,6 +290,8 @@ def main(argv):
     a.add_argument("--prs-json", default=None,
                    help="open PRs as {number, headRefName, body, labels}; "
                         "for the kinds whose label rides a PR")
+    a.add_argument("--pending-review-json", default=None,
+                   help="`fleet_review_transaction.py pending` output for a `review` target")
     a.add_argument("--number", default=None)
     a.add_argument("--repo", default="engine")
     a.add_argument("--kind", default=None,
@@ -309,7 +322,8 @@ def main(argv):
         verdict, detail = assess(
             args.claim_label, label_names(labels), _load(args.comments_json) or [],
             args.host_agent, args.since, open_prs=_load(args.prs_json),
-            number=args.number, repo=args.repo, timeline=timeline, home=home)
+            number=args.number, repo=args.repo, timeline=timeline, home=home,
+            pending_review=_load(args.pending_review_json))
     print(f"{verdict}\t{updated}\t{detail}")
     return 0
 

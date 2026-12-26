@@ -1,3 +1,4 @@
+#include <irreden/render/sun_exact_stand_down.hpp>
 #include <irreden/render/sun_face_query_layout.hpp>
 
 #include <gtest/gtest.h>
@@ -119,6 +120,65 @@ TEST(SunRecordPoolGrowthTest, CeilingBoundsGrowthAndNeverShrinks) {
     // through the unchanged capacity instead of reallocating.
     EXPECT_EQ(grownSourceFaceCapacity(71470u, 65536u, 65536u), 65536u);
     EXPECT_EQ(grownSourceFaceCapacity(10u, 131072u, 1048576u), 131072u);
+}
+
+constexpr std::uint32_t kEnterLine = kExactStandDownEnterCeilings * kSourceFaceCapacityCeiling;
+constexpr std::uint32_t kLeaveLine = kExactStandDownLeaveCeilings * kSourceFaceCapacityCeiling;
+
+// State changes over 600 samples alternating between two demands.
+int standDownChanges(ExactStandDown state, std::uint32_t first, std::uint32_t second) {
+    int changes = 0;
+    for (int i = 0; i < 600; ++i) {
+        const auto next =
+            nextExactStandDown(state, i % 2 == 0 ? first : second, kSourceFaceCapacityCeiling);
+        changes += next.active_ != state.active_;
+        state = next;
+    }
+    return changes;
+}
+
+TEST(SunRecordPoolStandDownTest, DemandAlternatingAcrossOneLineChangesTheStateAtMostOnce) {
+    constexpr ExactStandDown exact{};
+    constexpr ExactStandDown stoodDown{true, 0u};
+    EXPECT_EQ(standDownChanges(exact, kEnterLine - 1u, kEnterLine), 1);
+    EXPECT_EQ(standDownChanges(stoodDown, kEnterLine - 1u, kEnterLine), 0);
+    EXPECT_EQ(standDownChanges(exact, kLeaveLine - 1u, kLeaveLine), 0);
+    EXPECT_EQ(standDownChanges(stoodDown, kLeaveLine - 1u, kLeaveLine), 0);
+}
+
+TEST(SunRecordPoolStandDownTest, DemandSwingingAcrossBothLinesChangesTheStateOnce) {
+    EXPECT_EQ(
+        standDownChanges({}, kSourceFaceCapacityCeiling / 2u, 20u * kSourceFaceCapacityCeiling),
+        1
+    );
+}
+
+TEST(SunRecordPoolStandDownTest, LeavesOnTheThirtiethConsecutiveCalmSample) {
+    ExactStandDown state = nextExactStandDown({}, kEnterLine, kSourceFaceCapacityCeiling);
+    ASSERT_TRUE(state.active_);
+    const auto stepCalm = [&] {
+        state = nextExactStandDown(state, kLeaveLine - 1u, kSourceFaceCapacityCeiling);
+    };
+    for (int calm = 1; calm < 30; ++calm) {
+        stepCalm();
+        ASSERT_TRUE(state.active_) << calm;
+    }
+    // One sample on the leave line restarts the count.
+    state = nextExactStandDown(state, kLeaveLine, kSourceFaceCapacityCeiling);
+    for (int calm = 1; calm < 30; ++calm) {
+        stepCalm();
+        ASSERT_TRUE(state.active_) << "after the restart, " << calm;
+    }
+    stepCalm();
+    EXPECT_FALSE(state.active_);
+}
+
+TEST(SunRecordPoolStandDownTest, LinesFollowTheCeiling) {
+    EXPECT_FALSE(nextExactStandDown({}, 63u, 8u).active_);
+    EXPECT_TRUE(nextExactStandDown({}, 64u, 8u).active_);
+    constexpr std::uint32_t largest = kSourceFaceCapacityDispatchLimit;
+    EXPECT_FALSE(nextExactStandDown({}, 8u * largest - 1u, largest).active_);
+    EXPECT_TRUE(nextExactStandDown({}, 8u * largest, largest).active_);
 }
 
 } // namespace

@@ -185,9 +185,5 @@ in the `UPDATE` pipeline unless explicitly noted.
 
 ## Deprecated
 
-- `COLLISION_EVENT_CLEAR` (a no-op) and `C_ContactEvent`'s
-  `previousTranslation_` / `hasPreviousTranslation_` (unread).
 - `System<GRAVITY_3D>::gravity()` — use the `C_Gravity3D` singleton;
   owner-approved removal is tracked by issue #5289.
-- `C_OverlapContactBatch` and `ContactPair` — use `C_ContactBuffer`; removal
-  remains owner-gated and is tracked by issue #6440.

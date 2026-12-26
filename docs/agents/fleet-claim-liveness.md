@@ -3,12 +3,24 @@
 The detail behind the liveness summary in [`FLEET.md` § Claims](FLEET.md#claims).
 
 Liveness is heartbeat- and dispatch-derived, and it is judged only on the host
-that owns the claim. Every sweep that removes a `fleet:amending-*` or
-`fleet:claim-*` label past its TTL asks one predicate first
-(`scripts/fleet/fleet_claim_liveness.py`): `cleanup --gh`'s PR-label and
-issue-claim passes, the claim-time force-sweep, and `reconcile` R1. The owner
-is live when a dispatch record in `~/.fleet/state/dispatch/` names it on this
-item, or when its `~/.fleet/heartbeats/<agent>` is younger than the sweep's
+that owns the claim. Every sweep that removes a claim label asks one
+predicate first (`scripts/fleet/fleet_claim_liveness.py`), before any orphan
+or TTL rule: `cleanup --gh`'s PR-label, issue-claim, planning and steward
+passes, the claim-time force-sweep, and `reconcile` R1. A live owner keeps its
+label at any age. What vouches for an owner depends on the lane:
+
+| Claim | Live while |
+|---|---|
+| `fleet:amending-*`, `fleet:claim-*` | a dispatch record in `~/.fleet/state/dispatch/` names the owner on this item, or the heartbeat arm below holds |
+| `fleet:reviewing-*` | a `review`, `smoke`, `planreview` or `verdict-replay` record names the owner on this item |
+| `fleet:resolving-*` | a `conflict` record names the owner on this item |
+| `fleet:planning-*` | a `plan` record names the owner on this item |
+| `fleet:stewarding-*` | the dispatch that stamped the claim (`$CLAIMS_DIR/_steward-<ns>-<N>-<agent>.json`) is the pane's current one, and its record shows an epic-steward or design-answerer |
+
+A record exists only while its pane is occupied, so a dead dispatch stops
+vouching at once and the label ages out on its TTL.
+
+The heartbeat arm: `~/.fleet/heartbeats/<agent>` is younger than the sweep's
 own TTL and the claim's stamped dispatch id is the pane's current one (or
 either id is absent, or the pane's reservation names the item). A heartbeat
 never vouches alone, since every role refreshes it. The branch name is the

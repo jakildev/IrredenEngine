@@ -122,11 +122,11 @@ from the pool each render tick for free.
 The one gameplay-owned GPU state that must be rebuilt is `C_VoxelSetNew`'s
 pool span. Its serializer persists only the authored
 `{size, boundsMin, per-voxel records}` and reconstructs the set in staged
-mode (`pendingVoxels_` populated, no pool span), which is what makes it safe
+mode (`pendingVoxels()` populated, no pool span), which is what makes it safe
 inside the loader's mutation-free validate pass. The authored records are not
 always the live span: a GRID-mode set saved mid-rotation carries a
 dest-lattice resample, so the serializer reads
-`C_VoxelSetNew::rotationSourceVoxels_` when it is present — a save that lands
+`C_VoxelSetNew::rotationSourceVoxels()` when it is present — a save that lands
 mid-spin round-trips the source arrangement, not the frame's resample.
 
 `engine/world` must not depend on the voxel or render prefabs, so the seed

@@ -258,6 +258,17 @@ TEST_F(LuaComponentTest, DuplicateRegistrationFails) {
     EXPECT_NE(msg.find("Dup"), std::string::npos);
 }
 
+TEST_F(LuaComponentTest, ComponentNamedListLeavesListCallable) {
+    auto &lua = m_lua.lua();
+    auto result = lua.safe_script(
+        "IRComponent.register('list', { x = 0 })\n"
+        "return IRComponent.list()[1].name",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+    EXPECT_EQ(result.get<std::string>(), "list");
+}
+
 // `IRComponent.C_ZoomLevel` normally holds the table handle
 // `recordComponentLuaName` populated when the C++ type registered.
 // Simulate that slot being clobbered with a C_ZoomLevel USERDATA instance —

@@ -1183,8 +1183,6 @@ int main(int argc, char **argv) {
     irComponentMetatable.set_function(
         "__index",
         [](sol::this_state ts, const sol::table &, const std::string &name) -> sol::object {
-            if (!name.starts_with("C_")) return sol::make_object(ts, sol::nil);
-
             sol::state_view state(ts);
             sol::table handle = state.create_table();
             handle["typeName"] = name;

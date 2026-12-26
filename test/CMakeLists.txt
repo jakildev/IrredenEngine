@@ -94,6 +94,7 @@ add_executable(IrredenEngineTest
   ecs/voxel_pool_teardown_test.cpp
   ecs/voxel_position_queue_test.cpp
   ecs/voxel_set_anchor_test.cpp
+  ecs/voxel_set_cold_block_test.cpp
   ecs/voxel_set_edit_api_test.cpp
   ecs/sdf_bake_test.cpp
   ecs/voxel_set_target_canvas_test.cpp
@@ -180,6 +181,7 @@ add_executable(IrredenEngineTest
   render/input_latency_test.cpp
   render/offscreen_frame_pacer_test.cpp
   render/gpu_encoder_intervals_test.cpp
+  render/hover_help_test.cpp
   render/gpu_timestamp_poll_test.cpp
   render/gpu_stage_registry_test.cpp
   render/glyph_atlas_test.cpp
@@ -293,6 +295,7 @@ add_executable(IrredenEngineTest
   script/lua_entity_anchor_test.cpp
   script/lua_entity_events_test.cpp
   script/lua_widget_hit_region_test.cpp
+  script/lua_hover_help_test.cpp
   script/lua_widget_values_test.cpp
   script/lua_layout_bindings_test.cpp
   script/lua_widget_image_test.cpp
@@ -375,8 +378,10 @@ add_executable(IrredenEngineTest
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
   update/gravity_test.cpp
+  update/periodic_idle_test.cpp
   update/velocity_drag_test.cpp
   update/rhythmic_launch_rest_test.cpp
+  update/periodic_idle_reverse_loop_test.cpp
   video/auto_screenshot_helpers_test.cpp
   video/auto_record_pacing_test.cpp
   video/audio_capture_rate_test.cpp

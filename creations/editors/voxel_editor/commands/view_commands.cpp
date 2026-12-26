@@ -82,7 +82,13 @@ void registerHistoryCommands(EditorState &editor) {
             kModifierControl | kModifierAlt,
             true
         );
-        macShortcut(kKeyButton0, false, &resetEditorView, "RESET CAMERA", "RESET VIEW");
+        macShortcut(
+            kKeyButton0,
+            false,
+            [&editor] { resetEditorView(editor); },
+            "RESET CAMERA",
+            "RESET VIEW"
+        );
         if (editor.documentsEnabled_) {
             macShortcut(
                 kKeyButtonS,
@@ -193,7 +199,7 @@ void registerViewCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonHome,
-        &resetEditorView,
+        [&editor] { resetEditorView(editor); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "RESET CAMERA",

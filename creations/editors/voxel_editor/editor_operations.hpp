@@ -3,6 +3,7 @@
 
 #include "document_lifecycle.hpp"
 #include "entity_scene.hpp"
+#include "viewport.hpp"
 
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
@@ -21,29 +22,6 @@ bool authoringInteractionBlocked();
 void setTransformMode(bool on);
 void selectEditorPart(int index, bool createGizmos = true);
 IRMath::ivec3 nextPartSize();
-void resetEditorView();
-bool cursorOverEditorUi();
-IRMath::ivec3 voxelSetCellOrigin(
-    const IRComponents::C_VoxelSetNew &set, const IRComponents::C_WorldTransform &worldTransform
-);
-IRMath::vec3 voxelSetLocalToWorld(
-    const IRComponents::C_VoxelSetNew &set,
-    const IRComponents::C_WorldTransform &worldTransform,
-    IRMath::vec3 local
-);
-std::optional<IRMath::vec3> voxelSetWorldToLocal(
-    const IRComponents::C_VoxelSetNew &set,
-    const IRComponents::C_WorldTransform &worldTransform,
-    IRMath::vec3 world
-);
-bool worldVoxelToLocal(
-    const IRComponents::C_VoxelSetNew &set,
-    const IRComponents::C_WorldTransform &worldTransform,
-    IRMath::ivec3 worldVoxel,
-    IRMath::ivec3 &outLocal,
-    std::size_t &outFlat
-);
-
 // How a binding change reaches the RECIPES sliders. IF_SHOWN writes them only
 // while they already describe the bound recipe; REPOINT first points the list
 // and the sliders at it.

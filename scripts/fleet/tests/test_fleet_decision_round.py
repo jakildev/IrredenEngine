@@ -449,6 +449,112 @@ raise SystemExit(64)
         self.assertNotEqual({path: path.read_bytes() for path in markers}, before,
                             "the report-path mutation must consume seen markers")
 
+    def record(self, item, outcome="answered"):
+        path = Path(self.temp.name) / "record.json"
+        path.write_text(json.dumps({
+            "asked_at": "2026-12-24T20:00:00Z", "item": item, "options": ["yes", "no"],
+            "recommendation": "yes", "outcome": outcome, "answer": "yes",
+            "seconds_to_answer": 5, "write": "commented", "model": "gpt-new-sol",
+        }), encoding="utf-8")
+        args = rounds.parser().parse_args([
+            "--round-record", "--fleet-home", str(self.home), "--now", NOW,
+            "--record-file", str(path),
+        ])
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return rounds.record_round(args)
+
+    def test_bad_stored_times_do_not_change_the_check(self):
+        self.write_fixture([issue(1, "fleet:needs-human")], [], {
+            1: [event("fleet:needs-human")],
+        }, {})
+        item = {"repo": "engine", "kind": "issue", "number": 1}
+        control = self.invoke()
+        self.assertEqual(control[0], 3, control[1])
+        state_path = self.home / "state" / "decision-round.json"
+        ledger_path = self.home / "decisions" / "ledger.jsonl"
+        fix_log = self.home / "feedback" / ".fix-log.jsonl"
+        cases = {
+            "opened_at": (state_path, {"opened_at": "garbage"}),
+            "carried waiting_since": (state_path, {"carried_items": [
+                {**item, "waiting_since": "garbage"}]}),
+            "carried without waiting_since": (state_path, {"carried_items": [item]}),
+            "ledger label_event_at": (ledger_path, {
+                "outcome": "answered", "item": {**item, "label_event_at": "yesterday"}}),
+            "proposal proposed_at": (fix_log, {
+                "id": "p", "source_pass": "weekly", "outcome": "propose",
+                "status": "proposed", "proposed_at": "yesterday"}),
+        }
+        for name, (path, value) in cases.items():
+            with self.subTest(name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(value) + "\n", encoding="utf-8")
+                try:
+                    self.assertEqual(self.invoke(), control)
+                finally:
+                    path.unlink()
+
+    def test_bad_ledger_time_keeps_an_earlier_answer(self):
+        self.write_fixture([issue(1, "fleet:needs-human")], [], {
+            1: [event("fleet:needs-human")],
+        }, {})
+        item = {"repo": "engine", "kind": "issue", "number": 1}
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text("".join(json.dumps(
+            {"outcome": "answered", "item": {**item, "label_event_at": when}}) + "\n"
+            for when in ("2026-12-24T18:00:00Z", "yesterday")), encoding="utf-8")
+        status, output = self.invoke("--json")
+        self.assertEqual(status, 3, output)
+        self.assertEqual(json.loads(output)["count"], 0)
+
+    def test_record_checks_the_item_before_writing(self):
+        good = {"repo": "engine", "kind": "issue", "number": 1,
+                "label_event_at": "2026-12-24T18:00:00Z"}
+        refused = {
+            "empty": {},
+            "not an object": "engine:issue:1",
+            "no identity": {key: value for key, value in good.items() if key != "number"},
+            "no label_event_at": {key: value for key, value in good.items()
+                                  if key != "label_event_at"},
+            "bad label_event_at": {**good, "label_event_at": "yesterday"},
+        }
+        ledger = self.home / "decisions" / "ledger.jsonl"
+        for name, item in refused.items():
+            with self.subTest(name):
+                self.assertEqual(self.record(item), 2)
+                self.assertFalse(ledger.exists())
+        self.assertEqual(self.record(good), 0)
+        self.assertEqual(len(ledger.read_text().splitlines()), 1)
+        self.assertEqual(self.record({"repo": "host", "kind": "codex-model",
+                                      "identity": "opus:gpt-new-sol"}), 0)
+        self.assertEqual(len(ledger.read_text().splitlines()), 2)
+
+    def test_unanswered_item_keeps_its_waiting_time(self):
+        item = {"repo": "engine", "kind": "issue", "number": 1,
+                "waiting_since": "2026-09-30T00:00:00Z",
+                "label_event_at": "2026-09-30T00:00:00Z"}
+        rounds.write_atomic(self.home / "state" / "decision-round.json",
+                            {"opened_at": "2026-12-24T10:00:00Z", "carried_items": [item]})
+        self.assertEqual(self.record(item, "unanswered"), 0)
+        self.write_fixture([issue(1, "fleet:needs-human")], [], {
+            1: [event("fleet:needs-human")],
+        }, {})
+        _, output = self.invoke("--json")
+        self.assertEqual(json.loads(output)["items"][0]["waiting_since"],
+                         "2026-09-30T00:00:00Z")
+
+    def test_counted_at_keeps_the_last_full_count(self):
+        self.invoke()
+        path = self.home / "state" / "decision-round-check.json"
+        self.assertEqual(rounds.read_json(path, {})["counted_at"], "2026-12-24T20:00:00Z")
+        (self.home / "fleet-up.conf").write_text("FLEET_DECISION_ROUNDS=0\n",
+                                                 encoding="utf-8")
+        self.invoke("--now", "2026-12-24T14:00:00-08:00")
+        snapshot = rounds.read_json(path, {})
+        self.assertEqual((snapshot["checked_at"], snapshot["counted_at"]),
+                         ("2026-12-24T22:00:00Z", "2026-12-24T20:00:00Z"))
+
     def test_round_state_missing_or_damaged_means_no_previous_round(self):
         state_path = self.home / "state" / "decision-round.json"
         self.assertEqual(rounds.read_json(state_path, {}), {})

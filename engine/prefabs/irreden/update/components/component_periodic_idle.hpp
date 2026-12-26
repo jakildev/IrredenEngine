@@ -219,12 +219,15 @@ struct C_PeriodicIdle {
             stages_.back().endAngle_ <= IRMath::kPi,
             "Cannot make reverse loop with end angle greater than PI"
         );
-        for (auto &stage : stages_) {
+        const std::size_t sourceStageCount = stages_.size();
+        for (std::size_t i = 0; i < sourceStageCount; ++i) {
+            // A copy, because emplace_back can reallocate stages_.
+            const PeriodStage stage = stages_[i];
             IREasingFunctions easingFunction = stage.easingFunction_;
             if (easingFunction == IREasingFunctions::kBackEaseOut) {
                 easingFunction = IREasingFunctions::kCubicEaseOut;
             }
-            addStagePeriodRange(
+            stages_.emplace_back(
                 IRMath::kTwoPi - stage.endAngle_,
                 IRMath::kTwoPi - stage.startAngle_,
                 stage.startTValue_,
@@ -233,6 +236,8 @@ struct C_PeriodicIdle {
                 true
             );
         }
+        // Sorting inside the loop could move an unread source stage.
+        sortSequence();
     }
 
   private:

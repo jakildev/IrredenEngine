@@ -747,8 +747,9 @@ class CloneFreshnessAlerts(Env):
         suffix = f" detail='{detail}'" if detail else ""
         (self.root / "alerts" / "clone-freshness-IrredenEngine").write_text(
             f"clone-freshness skip: host=mac root={root} branch=master reason=dirty "
-            f"count=2014 since={self.ALERT_TIME} remedy='git -C {root} checkout master "
-            f"&& git -C {root} merge --ff-only origin/master  (or rerun fleet-up)'{suffix}\n")
+            f"count=2014 since={self.ALERT_TIME} remedy='inspect git -C {root} status, "
+            "then ship the changes on a branch or discard them, along with any untracked "
+            f"file that origin/master adds; the advance then resumes by itself'{suffix}\n")
         return root
 
     def test_alert_warns_with_full_fields_and_since_age(self):
@@ -759,13 +760,14 @@ class CloneFreshnessAlerts(Env):
             "main clone advance skipped:"))
         self.assertEqual(rc, 1)
         for expected in (f"root={root}", "reason=dirty", "count=2014",
-                         f"since={self.ALERT_TIME}", "(or rerun fleet-up)"):
+                         f"since={self.ALERT_TIME}", "the advance then resumes by itself"):
             self.assertIn(expected, warning)
         alert = next(a for a in rep["alerts"] if a["name"].startswith("clone-freshness-"))
         self.assertEqual(fleet_health.fmt_age(alert["age_s"]), "35h")
         self.assertEqual(alert["clone_freshness"]["remedy"],
-                         f"git -C {root} checkout master && git -C {root} merge --ff-only "
-                         "origin/master  (or rerun fleet-up)")
+                         f"inspect git -C {root} status, then ship the changes on a "
+                         "branch or discard them, along with any untracked file that "
+                         "origin/master adds; the advance then resumes by itself")
 
     def test_multiple_quoted_fields_parse_and_detail_warns(self):
         self.make_clean()
@@ -775,7 +777,7 @@ class CloneFreshnessAlerts(Env):
             "main clone advance skipped:"))
         self.assertEqual(rc, 1)
         self.assertIn("detail=engine/foo.hpp", warning)
-        self.assertIn("(or rerun fleet-up)", warning)
+        self.assertIn("the advance then resumes by itself", warning)
 
     def test_no_alert_stays_clean(self):
         self.make_clean()
@@ -1020,8 +1022,9 @@ class DecisionRoundHealth(Env):
             'FLEET_RUNTIMES="claude"\nFLEET_DECISION_ROUNDS=1\n')
         (self.root / "state" / "host-profile").write_text("full\n")
 
-    def snapshot(self, checked_at, verdict="open", threshold_since=None):
+    def snapshot(self, checked_at, verdict="open", threshold_since=None, **fields):
         value = {
+            **fields,
             "checked_at": checked_at,
             "verdict": verdict,
             "count": 4,
@@ -1136,6 +1139,17 @@ class DecisionRoundHealth(Env):
             "decision rounds: threshold has been met for more than two intervals without a round",
             report["warnings"],
         )
+
+    def test_failed_check_warns_and_shows_the_last_full_count(self):
+        self.enable()
+        self.snapshot("2026-09-09T12:00:00Z", verdict="error",
+                      reason="could not read: scout cache stale\nor missing",
+                      counted_at="2026-09-09T10:00:00Z")
+        _, report = self.run_report_at("2026-09-09T12:01:00Z")
+        self.assertIn("decision rounds: last check failed: scout cache stale or missing",
+                      report["warnings"])
+        self.assertIn("last-check=2026-09-09T12:00:00Z verdict=error "
+                      "counted=2026-09-09T10:00:00Z", fleet_health.render_text(report))
 
     def test_failed_read_without_threshold_does_not_warn(self):
         self.enable()

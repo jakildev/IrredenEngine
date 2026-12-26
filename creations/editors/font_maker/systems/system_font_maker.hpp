@@ -102,6 +102,7 @@ struct Widgets {
     IREntity::EntityId sampleText_ = IREntity::kNullEntity;
     IREntity::EntityId info_[4]{};
     IREntity::EntityId status_ = IREntity::kNullEntity;
+    IREntity::EntityId tableHelp_ = IREntity::kNullEntity, gridHelp_ = IREntity::kNullEntity;
 };
 
 // What the RENDER system drew last frame, for hit testing and assertions.
@@ -936,12 +937,20 @@ inline IRSystem::SystemId createInputSystem(App &app) {
     });
 }
 
+inline void placeHelpRegion(IREntity::EntityId id, ivec2 pos, ivec2 size) {
+    IREntity::getComponent<IRComponents::C_GuiPosition>(id).pos_ = pos;
+    IREntity::getComponent<IRComponents::C_Widget>(id).size_ = size;
+    IREntity::getComponent<IRComponents::C_HitBox2DGui>(id).size_ = size;
+}
 inline IRSystem::SystemId createRenderSystem(App &app) {
     return IRSystem::createFrameSystem("FontMakerRender", nullptr, [&app]() {
         IRComponents::C_TriangleCanvasTextures &canvas = guiCanvas();
         app.layout_ = computeLayout(app.editor_, canvas.size_);
         rasterTable(app);
         rasterGrid(app);
+        const Widgets &w = app.widgets_;
+        placeHelpRegion(w.tableHelp_, app.frame_.table_.origin_, app.frame_.table_.size_);
+        placeHelpRegion(w.gridHelp_, app.layout_.gridRegion_, app.layout_.gridRegionSize_);
         const std::string &text = IRPrefab::Widget::textInputValue(app.widgets_.sampleText_);
         rasterSample(app, text);
         for (const LatticeImage *image :
@@ -987,8 +996,8 @@ inline void createWidgets(App &app) {
     for (int i = 0; i < 4; ++i) {
         w.info_[i] = Widget::makeLabel(ivec2(172, 44 + 12 * i), "", Color{0, 0, 0, 0}, kSmall);
     }
-    w.sampleText_ = Widget::makeTextInput(ivec2(4, 320), ivec2(200, 16), "HELLO, WORLD 2468?", 40);
-    w.status_ = Widget::makeLabel(ivec2(4, 342), "", Color{0, 0, 0, 0}, kSmall);
+    w.sampleText_ = Widget::makeTextInput(ivec2(4, 320), ivec2(112, 16), "HELLO, WORLD 2468?", 40);
+    w.status_ = Widget::makeLabel(ivec2(120, 322), "", Color{0, 0, 0, 0}, kSmall);
 }
 
 } // namespace FontMaker

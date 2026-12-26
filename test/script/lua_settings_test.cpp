@@ -45,11 +45,11 @@ TEST_F(LuaSettingsTest, RegistersListsAndRoundTripsEveryKind) {
         enumValue = 1
         floatValue = 0.25
         IRSettings.registerBool('LUA BOOL', function() return boolValue end,
-            function(value) boolValue = value end)
+            function(value) boolValue = value end, 'Lua bool setting.')
         IRSettings.registerEnum('LUA ENUM', {'ZERO', 'ONE', 'TWO'},
-            function() return enumValue end, function(value) enumValue = value end)
+            function() return enumValue end, function(value) enumValue = value end, 'Lua enum setting.')
         IRSettings.registerFloat('LUA FLOAT', -1, 1,
-            function() return floatValue end, function(value) floatValue = value end)
+            function() return floatValue end, function(value) floatValue = value end, 'Lua float setting.')
     )lua");
     ASSERT_TRUE(registered.valid()) << sol::error{registered}.what();
 
@@ -57,7 +57,8 @@ TEST_F(LuaSettingsTest, RegistersListsAndRoundTripsEveryKind) {
     IRPrefab::Settings::registerBool(
         "CPP BOOL",
         [&cppValue] { return cppValue; },
-        [&cppValue](bool value) { cppValue = value; }
+        [&cppValue](bool value) { cppValue = value; },
+        "C++ bool setting."
     );
 
     auto listed = run(R"lua(
@@ -85,6 +86,10 @@ TEST_F(LuaSettingsTest, RegistersListsAndRoundTripsEveryKind) {
     EXPECT_FALSE(cppValue);
 
     auto &registry = IRPrefab::Settings::registry();
+    EXPECT_EQ(registry.find("LUA BOOL")->description_, "Lua bool setting.");
+    EXPECT_EQ(registry.find("LUA ENUM")->description_, "Lua enum setting.");
+    EXPECT_EQ(registry.find("LUA FLOAT")->description_, "Lua float setting.");
+    EXPECT_EQ(registry.find("CPP BOOL")->description_, "C++ bool setting.");
     registry.set("LUA BOOL", 0.0f);
     registry.set("LUA ENUM", 0.0f);
     registry.set("LUA FLOAT", -0.5f);
@@ -113,6 +118,10 @@ TEST_F(LuaSettingsTest, RejectsUnknownNamesAndInvalidTypedValues) {
     EXPECT_TRUE(raisesWith(
         "IRSettings.registerFloat('HUGE', -1e300, 1e300, function() return 0 end, function() end)",
         "fit in float"
+    ));
+    EXPECT_TRUE(raisesWith(
+        "IRSettings.registerBool('DESCRIPTION', function() return false end, function() end, 1)",
+        "description must be a string"
     ));
 
     auto registered = run(R"lua(

@@ -44,6 +44,14 @@ def parse_time(value):
     return parsed
 
 
+def stored_time(value):
+    """A time read back from a fleet file; None when absent or unreadable."""
+    try:
+        return parse_time(value)
+    except ValueError:
+        return None
+
+
 def iso_time(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -176,7 +184,9 @@ def _answered_keys(ledger_path):
             continue
         item = row.get("item") or {}
         if row.get("outcome") == "answered" and item.get("repo") and item.get("kind"):
-            answered[item_key(item)] = parse_time(item.get("label_event_at"))
+            when = stored_time(item.get("label_event_at"))
+            if when:
+                answered[item_key(item)] = when
     return answered
 
 
@@ -291,7 +301,7 @@ def collect_items(listings, survey, conf, fleet_home, event_reader):
                                       for d in item["dependents"]})
             items.append(item)
     for proposal in _feedback_proposals(fleet_home):
-        when = parse_time(proposal.get("proposed_at"))
+        when = stored_time(proposal.get("proposed_at"))
         if not when:
             continue
         items.append({"repo": "host", "kind": "proposal",
@@ -346,7 +356,8 @@ def merge_carried(items, round_state):
                if isinstance(item, dict) and item.get("repo") and item.get("kind")}
     for item in items:
         old = carried.get(item_key(item))
-        if old and parse_time(old.get("waiting_since")) < parse_time(item["waiting_since"]):
+        since = stored_time(old.get("waiting_since")) if old else None
+        if since and since < parse_time(item["waiting_since"]):
             item["waiting_since"] = old["waiting_since"]
     return items
 
@@ -375,7 +386,7 @@ def _early_verdict(conf, profile_path, round_state, now):
         return "skip", f"host profile is {profile or 'absent'}, not full"
     if now.hour >= QUIET_START or now.hour < QUIET_END:
         return "skip", f"quiet hours {QUIET_START:02d}:00-{QUIET_END:02d}:00 local"
-    opened = parse_time(round_state.get("opened_at"))
+    opened = stored_time(round_state.get("opened_at"))
     if opened and now - opened < ROUND_INTERVAL:
         return "skip", f"next round may open at {iso_time(opened + ROUND_INTERVAL)}"
     return None
@@ -403,6 +414,7 @@ def _write_check_snapshot(path, now, verdict, reason, items=None, excluded=None,
         prior_since = previous.get("threshold_met_since")
         snapshot.update({
             "count": len(items),
+            "counted_at": iso_time(now),
             "oldest": iso_time(oldest) if oldest else None,
             "largest_gate": largest or 0,
             "items": items,
@@ -495,6 +507,16 @@ def open_round(args):
     return 0
 
 
+def _is_check_item(item):
+    """Whether a record's item carries what a later check reads back from the ledger."""
+    if not isinstance(item, dict) or not item.get("repo") or not item.get("kind"):
+        return False
+    if item["kind"] == "codex-model":
+        return bool(item.get("identity"))
+    return (not item_key(item).endswith(":None")
+            and stored_time(item.get("label_event_at")) is not None)
+
+
 def record_round(args):
     home = Path(args.fleet_home)
     record = read_json(args.record_file, {})
@@ -504,11 +526,12 @@ def record_round(args):
             "answered", "unanswered", "skipped"}:
         print("fleet-decisions: record file is missing required fields", file=sys.stderr)
         return 2
-    item = record.get("item") or {}
-    if item.get("kind") == "codex-model":
-        if not item.get("identity"):
-            print("fleet-decisions: codex-model record requires item identity", file=sys.stderr)
-            return 2
+    item = record.get("item")
+    if not _is_check_item(item):
+        print("fleet-decisions: record item must be copied unchanged from a check "
+              "(repo, kind, identity and a readable label_event_at)", file=sys.stderr)
+        return 2
+    if item["kind"] == "codex-model":
         if record.get("outcome") == "answered":
             has_model = isinstance(record.get("model"), str) and bool(record["model"])
             has_keep = isinstance(record.get("keep_until"), str) and bool(record["keep_until"])
@@ -534,9 +557,10 @@ def record_round(args):
         stream.write(json.dumps(record, sort_keys=True) + "\n")
     state_path = home / "state" / "decision-round.json"
     state = read_json(state_path, {})
-    key = item_key(record["item"])
-    state["carried_items"] = [item for item in state.get("carried_items", [])
-                              if item_key(item) != key]
+    key = item_key(item)
+    if record["outcome"] != "unanswered":
+        state["carried_items"] = [carried for carried in state.get("carried_items", [])
+                                  if item_key(carried) != key]
     write_atomic(state_path, state)
     print(f"round recorded: {key} {record['outcome']}")
     return 0

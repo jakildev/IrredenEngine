@@ -31,8 +31,9 @@
 #include <vector>
 
 namespace IRWorld::detail {
+struct PlacementRun;
 class WindowPlacement;
-}
+} // namespace IRWorld::detail
 
 namespace IREngine {
 
@@ -88,8 +89,10 @@ class World {
     // void setPlayer(const IREntity::EntityId& player);
     // void setCameraPosition3D(const vec3& position);
   private:
-    std::unique_ptr<IRWorld::detail::WindowPlacement> installWindowPlacement();
-    std::unique_ptr<IRWorld::detail::WindowPlacement> prepareWindow(bool showLoadingScreen);
+    /// Null when @p run keeps no window placement.
+    std::unique_ptr<IRWorld::detail::WindowPlacement>
+    installWindowPlacement(const IRWorld::detail::PlacementRun &run);
+    std::unique_ptr<IRWorld::detail::WindowPlacement> prepareWindow(bool exitAfterFrames);
 
     IRRender::detail::Startup m_startup;
     WorldConfig m_worldConfig;

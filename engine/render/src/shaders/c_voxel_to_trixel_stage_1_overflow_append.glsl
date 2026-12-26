@@ -15,6 +15,7 @@
 #include "ir_voxel_dispatch.glsl"
 #include "ir_voxel_face_select.glsl"
 #include "ir_per_axis_face_footprint.glsl"
+#include "ir_voxel_contact_ao.glsl"
 layout(binding = 2) uniform isampler2D occluderDepth;
 #include "ir_per_axis_occlusion.glsl"
 #include "c_voxel_to_trixel_stage_1_body.glsl"

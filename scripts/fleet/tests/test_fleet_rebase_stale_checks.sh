@@ -7,6 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/lib_preflight.sh"
 source "$(dirname "$0")/lib_assert.sh"
+source "$(dirname "$0")/lib_pending_review.sh"
 REBASE="$SCRIPT_DIR/fleet-rebase"
 
 if [[ ! -x "$REBASE" ]]; then
@@ -48,7 +49,7 @@ git -C "$AUTHOR" commit -q -am master-one
 git -C "$AUTHOR" push -q origin master
 git clone -q "$REMOTE" "$ENGINE"
 git -C "$ENGINE" config commit.gpgsign false
-export TEST_REMOTE="$REMOTE"
+export TEST_REMOTE="$REMOTE" TEST_PENDING_REVIEW="$TMPROOT/pending-review.json"
 
 printf '%s\n' '{"prs":[{"repo":"engine","number":7,"headRefName":"feature","baseRefName":"master","mergeable":"MERGEABLE","labels":["fleet:approved"]}]}' \
     > "$FLEET_STATE_DIR/projections/merger.json"
@@ -80,7 +81,7 @@ elif [[ "$test_case" == "stale_inherited" ]]; then
     pr=12
     branch=feature-stale-inherited
     head_extra=',{"id":102,"path":".github/workflows/inherited.yml","status":"completed","conclusion":"failure","created_at":"2026-01-01T00:00:00Z"}'
-elif [[ "$test_case" == "late_reviewing" ]]; then
+elif [[ "$test_case" == "late_reviewing" || "$test_case" == "late_pending" ]]; then
     pr=13
     branch=feature-late-reviewing
 elif [[ "$test_case" == "head_moved" ]]; then
@@ -139,6 +140,19 @@ fi
 [[ "$1" == "api" ]] || exit 2
 path="$2"
 case "$path" in
+    repos/jakildev/IrredenEngine/pulls/"$pr")
+        printf '{"head":{"sha":"%s"},"labels":[]}\n' \
+            "$(git --git-dir="$TEST_REMOTE" rev-parse "refs/heads/$branch")"
+        ;;
+    repos/jakildev/IrredenEngine/pulls/"$pr"/reviews\?per_page=100)
+        if [[ "$test_case" == late_pending ]]; then cat "$TEST_PENDING_REVIEW"; else echo '[]'; fi
+        ;;
+    repos/jakildev/IrredenEngine/pulls/16)
+        printf '{"head":{"sha":"%s"},"labels":[]}\n' "$second"
+        ;;
+    repos/jakildev/IrredenEngine/pulls/16/reviews\?per_page=100)
+        echo '[]'
+        ;;
     repos/jakildev/IrredenEngine/pulls\?state=open\&per_page=100*)
         printf '[{"number":%s}%s%s]\n' "$pr" "$child_census" "$extra_census"
         ;;
@@ -335,6 +349,14 @@ assert_eq "$late_after" "$late_before" \
     "a reviewing claim added after classification blocks the refresh push"
 assert_contains "$late_refresh" "pre-push re-verify failed" \
     "the refresh-only full-claim guard runs immediately before push"
+rm -f "$FLEET_STATE_DIR/stale-check-refresh/engine-13"
+export TEST_CASE=late_pending
+pending_review_json "$late_before" > "$TEST_PENDING_REVIEW"
+pending_refresh=$($REBASE --auto 2>&1)
+assert_eq "$(git --git-dir="$REMOTE" rev-parse refs/heads/feature-late-reviewing)" "$late_before" \
+    "an interrupted review pinned to the head blocks the refresh push"
+assert_contains "$pending_refresh" "engine#13: pre-push re-verify failed" \
+    "and the refusal is the live one before the push"
 
 git -C "$AUTHOR" checkout -q master
 git -C "$AUTHOR" checkout -q -b feature-head-moved

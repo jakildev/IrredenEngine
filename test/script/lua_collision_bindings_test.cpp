@@ -23,7 +23,6 @@
 #include <irreden/update/components/component_spring_platform_lua.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_acceleration.hpp>
-#include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_collision_response.hpp>
 #include <irreden/update/systems/system_dispatch_lua_overlap.hpp>
@@ -70,7 +69,6 @@ class LuaCollisionBindingsTest : public testing::Test {
         // COLLISION_NOTE_PLATFORM creates the shared contact buffer; the
         // dispatch system makes its params reachable from IRCollision.
         m_lua.registerPrefabSystems<
-            IRSystem::COLLISION_EVENT_CLEAR,
             IRSystem::COLLISION_NOTE_PLATFORM,
             IRSystem::DISPATCH_LUA_OVERLAP>();
 
@@ -93,7 +91,6 @@ class LuaCollisionBindingsTest : public testing::Test {
     void buildPipeline() {
         m_lua.lua().script(R"lua(
             IRSystem.registerPipeline(IRTime.UPDATE, {
-                IRSystem.systemId(IRSystem.SystemName.COLLISION_EVENT_CLEAR),
                 IRSystem.systemId(IRSystem.SystemName.COLLISION_NOTE_PLATFORM),
                 IRSystem.systemId(IRSystem.SystemName.DISPATCH_LUA_OVERLAP),
             })

@@ -603,7 +603,7 @@ stores + view mask ×3 (mode 0)  →  overflow append ×3 (mode 3)
    sun-shadow map and 128³ light volume are still bound, recovers each
    overflow entry's world position + face normal from the same four-word entry
    the scatter reads (`perAxisCellToWorld3D` + `faceOutwardNormal6`) and
-   relights it in place (sun cascade + light volume + Lambert, `AO = 1.0`,
+   relights it in place (sun cascade + light volume + Lambert + contact AO,
    mirroring `c_lighting_to_trixel`'s own world sample) before the scatter
    draws it — so the rotating frame shows lit slivers, not flat albedo.
 5. **Fog (#3710, `c_fog_overflow_faces.{glsl,metal}`)** — a bounded compute
@@ -688,9 +688,10 @@ metric change remains a candidate for reducing demand, but does not by itself
 prove complete storage for all contributing faces. Capacity handling and
 early rejection require fresh validation against the saturated workload.
 
-**Accepted drift.** Overflow-lit slivers carry no screen-space AO — they own
-no per-axis canvas cell, and AO is a canvas-cell-resident quantity. No other
-drift from the cell-path lighting model.
+**Accepted drift.** An overflow face counts its four edge contacts in the same
+world occupancy grid as a store-lane face, so it keeps its AO level when it
+changes lane. It has no canvas cell, so it does not get the store lane's extra
+same-axis neighbour term. No other drift from the cell-path lighting model.
 
 ### Picking follows the depth-tested owner
 
@@ -1659,16 +1660,18 @@ the full rotation, which is the part #1396 did not do).
     — built clean and hardware-verified on macOS/Metal — and handed the detached
     lighting integration to #1375/#1376 rather than duplicating it here.
 
-  - **Cross-axis AO.** Each rotating receiver projects its four signed tangent
-    contacts into the existing perpendicular face stores. The candidate face
-    polarity must point back toward the receiver; the decoded face id and
-    recovered sub-cell origin must both match before the ordinary mutual-facing
-    and radius terms contribute. This adds exactly four distance reads per
-    active AO cell, with no neighbourhood scan and no new GPU resource.
-    Surviving overflow records run the same four reads once during overflow
-    relight. Their existing fourth word packs a 28-bit voxel-pool index and a
-    4-bit AO factor; the scatter masks the index and carries the factor into
-    surface lighting. Cardinal frames never execute or bind this path.
+  - **Cross-axis AO.** Each rotating receiver tests its four signed tangent
+    contacts in the world occupancy grid: a contact is an occupied voxel one
+    step beyond the receiver normal and the tangent. When the grid window does
+    not cover all four cells, the receiver projects them into the perpendicular
+    face stores instead; the decoded face id and recovered sub-cell origin must
+    both match. Either way this is four reads per active AO cell, with no
+    neighbourhood scan. Surviving overflow records run the same test once during
+    overflow relight. Their fourth word packs a 28-bit voxel-pool index and a
+    4-bit contact count, which decodes to exactly the store lane's AO level; the
+    scatter masks the index and carries the level into surface lighting. The
+    shared arithmetic is `ir_voxel_contact_ao.glsl`. Cardinal frames never
+    execute or bind this path.
 - **Memory / allocation policy.** Three worst-case textures during rotation;
   gate allocation on `residualYaw != 0` so static scenes pay nothing. Define
   the allocate/free churn behavior at rotation start/stop.

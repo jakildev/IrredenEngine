@@ -1,0 +1,6 @@
+# grid
+VISIBILITY-PROBE fragments=6378421 retained=822602 rejected=5555819 pixels=927048
+SUN-QUERY-PROBE cascades=345185 indexed=67606 candidates=4049601 face_misses=3766145 shape_candidates=0 blocked=40154 first_blocker_visits=1231481 exhausted=27452 incomplete=277579 outside=0 valid=1
+# scattered
+VISIBILITY-PROBE fragments=6378421 retained=822602 rejected=5555819 pixels=927048
+SUN-QUERY-PROBE cascades=345185 indexed=0 candidates=0 face_misses=0 shape_candidates=0 blocked=0 first_blocker_visits=0 exhausted=0 incomplete=345185 outside=0 valid=1

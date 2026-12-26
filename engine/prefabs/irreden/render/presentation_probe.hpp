@@ -9,10 +9,12 @@
 #include <irreden/ir_window.hpp>
 
 #include <irreden/common/identity.hpp>
+#include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/help_overlay.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/settings_menu.hpp>
 
@@ -25,6 +27,7 @@ struct ProbeState {
     int frame_ = 0;
     int warmupFrames_ = 0;
     bool settingsExpected_ = true;
+    std::string expectedHoverText_;
 };
 
 struct ProbeAssertionContext {
@@ -49,9 +52,68 @@ inline bool rectInsideCanvas(const GuiRect &rect) {
     return contains({IRMath::ivec2(0), GuiCanvas::size()}, rect);
 }
 
+inline bool everySettingsRowDescribed(const std::vector<IRComponents::SettingEntry> &settings) {
+    if (settings.empty()) {
+        return false;
+    }
+    for (const IRComponents::SettingEntry &setting : settings) {
+        if (setting.description_.empty()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline void pressAndRelease(IRInput::KeyMouseButtons button) {
     IRInput::injectButton(button, IRInput::PRESSED);
     IRInput::injectButton(button, IRInput::RELEASED);
+}
+
+inline bool idleLineHasHelpKey(std::string_view idle) {
+    const std::string helpName = IRCommand::commandNameToString(IRCommand::TOGGLE_HELP_OVERLAY);
+    for (const auto &registration : IRCommand::getCommandManager().getCommandRegistrations()) {
+        if (registration.name != helpName) {
+            continue;
+        }
+        const std::string expected = std::string{Identity::title()} + " · " +
+                                     IRCommand::keyButtonToString(registration.button) + " help";
+        return idle.rfind(expected, 0) == 0;
+    }
+    return false;
+}
+
+inline bool aimHoverProbe(ProbeState &state) {
+    IREntity::EntityId target = HoverHelp::probeTarget();
+    if (target == IREntity::kNullEntity) {
+        IREntity::forEachComponent<IRComponents::C_HoverHelp>(
+            [&target](IREntity::EntityId &entity, IRComponents::C_HoverHelp &) {
+                if (target == IREntity::kNullEntity) {
+                    target = entity;
+                }
+            }
+        );
+    }
+    if (target != IREntity::kNullEntity) {
+        const auto help = IREntity::getComponentOptional<IRComponents::C_HoverHelp>(target);
+        const auto transform =
+            IREntity::getComponentOptional<IRComponents::C_WorldTransform>(target);
+        if (help && transform) {
+            state.expectedHoverText_ = HoverHelp::text((*help)->textId_);
+            IRInput::injectMouseMove(
+                IRRender::worldPos3DToMouseScreenPx((*transform)->translation_)
+            );
+            return true;
+        }
+    }
+    if (!HoverHelp::state().sceneDefault_.empty()) {
+        int width = 0;
+        int height = 0;
+        IRWindow::getWindow().getWindowSize(width, height);
+        state.expectedHoverText_ = HoverHelp::state().sceneDefault_;
+        IRInput::injectMouseMove(IRMath::ivec2(width / 2, height / 2));
+        return true;
+    }
+    return false;
 }
 
 inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpected) {
@@ -66,11 +128,23 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
         const int step = state->frame_ - state->warmupFrames_ - 1;
         if (step == 0) {
             report(
+                "strip.starts_hidden",
+                HoverHelp::stripRect() == IRMath::ivec4(0),
+                std::string{HoverHelp::currentText()}
+            );
+            HoverHelp::showStrip(true);
+            report(
                 "help.starts_hidden",
                 !HelpOverlay::isVisible(),
                 "visible=" + std::to_string(HelpOverlay::isVisible())
             );
             pressAndRelease(IRInput::kKeyButtonF1);
+            return;
+        }
+        if (step == 1) {
+            const std::string idle{HoverHelp::currentText()};
+            report("strip.idle_is_title", idleLineHasHelpKey(idle), idle);
+            aimHoverProbe(*state);
             return;
         }
         if (step == 2) {
@@ -125,6 +199,12 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 !HelpOverlay::isVisible(),
                 "visible=" + std::to_string(HelpOverlay::isVisible())
             );
+            report(
+                "strip.hover_shows_help",
+                !state->expectedHoverText_.empty() &&
+                    HoverHelp::currentText() == state->expectedHoverText_,
+                std::string{HoverHelp::currentText()}
+            );
             pressAndRelease(IRInput::kKeyButtonF3);
             return;
         }
@@ -155,6 +235,23 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                     "settings.quit_button_present",
                     SettingsMenu::quitButton() != IREntity::kNullEntity,
                     "quit=" + std::to_string(SettingsMenu::quitButton())
+                );
+                IRInput::injectMouseMove(SettingsMenu::rowWidgetScreenPx(0));
+            }
+            return;
+        }
+        if (step == 10) {
+            if (state->settingsExpected_) {
+                const auto &settings = Settings::registry().settings_;
+                report(
+                    "settings.every_row_described",
+                    everySettingsRowDescribed(settings),
+                    "rows=" + std::to_string(settings.size())
+                );
+                report(
+                    "settings.row_help_in_strip",
+                    !settings.empty() && HoverHelp::currentText() == settings.front().description_,
+                    std::string{HoverHelp::currentText()}
                 );
             }
             IRWindow::closeWindow();

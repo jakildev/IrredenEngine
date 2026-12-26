@@ -37,6 +37,7 @@
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/per_axis_canvas.hpp>
 #include <irreden/render/sun_shadow_constants.hpp>
+#include <irreden/render/sun_exact_stand_down.hpp>
 #include <irreden/render/sun_face_query_layout.hpp>
 #include <irreden/render/sun_record_demand.hpp>
 
@@ -153,12 +154,16 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     // Count, scan and scatter passes of the leaf order, in dispatch order.
     std::array<Buffer *, 3> hierarchyOrderFrames_{};
 
-    // Record pool sizing. The pool starts at the default layout and grows
-    // between frames to the smallest power of two holding a completed demand
-    // sample, never past recordCapacityCeiling_ and never back down. A frame
-    // whose demand first exceeds the pool loses records as before; the next
-    // frame after the sample completes runs at the grown capacity.
+    // Record pool sizing. recordGrownCapacity_ starts at the default layout and
+    // grows between frames to the smallest power of two holding a completed
+    // demand sample, never past recordCapacityCeiling_ and never back down. A
+    // frame whose demand first exceeds the pool loses records; the next frame
+    // after the sample completes runs at the grown capacity. recordLayout_ is
+    // the live pool: the grown capacity, or no records while the exact searches
+    // stand down.
     IRPrefab::SunShadow::SourceFaceLayout recordLayout_{};
+    std::uint32_t recordGrownCapacity_ = IRPrefab::SunShadow::kSourceFaceCapacity;
+    IRPrefab::SunShadow::ExactStandDown exactStandDown_{};
     std::uint32_t recordCapacityCeiling_ = IRPrefab::SunShadow::kSourceFaceCapacityCeiling;
     IRPrefab::SunShadow::SourceFaceDemandRing recordDemandRing_{};
     std::uint64_t recordDemandSampledFrame_ = 0;
@@ -803,7 +808,11 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
 
     void endTick() {
         if (frameUsesFiniteCoverage_ && frameData_.shadowsEnabled_ != 0) {
-            buildOverflowHierarchy();
+            // Every overlapped tile of a stood-down frame lost its records, so
+            // no receiver could query a hierarchy.
+            if (!exactStandDown_.active_) {
+                buildOverflowHierarchy();
+            }
             sampleRecordDemand();
         }
         coverageFrameOpen_ = false;
@@ -825,7 +834,8 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     // the old storage; the next clear initializes the new one.
     void resizeRecordPool(std::uint32_t capacity) {
         IR_ASSERT(
-            IRPrefab::SunShadow::sourceFaceCapacityValid(capacity),
+            capacity == IRPrefab::SunShadow::kExactStandDownCapacity ||
+                IRPrefab::SunShadow::sourceFaceCapacityValid(capacity),
             "Sun record capacity must be a power of two up to the dispatch limit"
         );
         recordLayout_.capacity_ = capacity;
@@ -833,13 +843,27 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         writeRecordCapacityWord();
     }
 
+    // Restarts pool sizing at @p capacity records under @p ceiling, ending a
+    // stand-down in progress. Both must be valid capacities, capacity at most
+    // the ceiling.
+    void restartRecordPool(std::uint32_t capacity, std::uint32_t ceiling) {
+        recordCapacityCeiling_ = ceiling;
+        recordGrownCapacity_ = capacity;
+        exactStandDown_ = {};
+        if (capacity != recordLayout_.capacity_) {
+            resizeRecordPool(capacity);
+        }
+    }
+
     void sampleRecordDemand() {
         IRRender::device()->memoryBarrier(BarrierType::BUFFER_UPDATE);
         recordDemandRing_.sample(sunShadowDepthMap_, recordLayout_.capacity_);
     }
 
-    // Drains completed demand samples and grows the pool before the frame's
-    // clear, so a resize never races the frame that measured the demand.
+    // Drains completed demand samples, then grows the pool, stands the exact
+    // searches down or brings them back before the frame's clear, so a resize
+    // never races the frame that measured the demand. The stand-down counts
+    // samples, so it steps once per sample; growth takes the largest.
     void applyRecordDemand() {
         using namespace IRPrefab::SunShadow;
         std::uint32_t demand = 0;
@@ -853,6 +877,8 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
                 recordDemandPeak_ = IRMath::max(recordDemandPeak_, sample.requested_);
                 recordDemandSampledFrame_ = IRMath::max(recordDemandSampledFrame_, sample.frame_);
                 demand = IRMath::max(demand, sample.requested_);
+                exactStandDown_ =
+                    nextExactStandDown(exactStandDown_, sample.requested_, recordCapacityCeiling_);
                 sampled = true;
             }
         );
@@ -860,35 +886,55 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
             return;
         }
         const std::uint32_t grown =
-            grownSourceFaceCapacity(demand, recordLayout_.capacity_, recordCapacityCeiling_);
-        if (grown != recordLayout_.capacity_) {
-            const std::uint32_t previous = recordLayout_.capacity_;
-            const auto resizeStart = IRProfile::SteadyClock::now();
-            resizeRecordPool(grown);
-            const auto resizeMicroseconds = std::chrono::duration_cast<std::chrono::microseconds>(
-                                                IRProfile::SteadyClock::now() - resizeStart
-            )
-                                                .count();
-            ++recordCapacityChanges_;
+            grownSourceFaceCapacity(demand, recordGrownCapacity_, recordCapacityCeiling_);
+        const bool grew = grown != recordGrownCapacity_;
+        recordGrownCapacity_ = grown;
+        if (!grew && demand > grown && !recordCeilingWarned_) {
+            recordCeilingWarned_ = true;
+            IR_LOG_WARN(
+                "SUN-RECORD-POOL exhausted at ceiling {} records: requested={} sampled_frame={}; "
+                "receivers overlapped by the lost records answer from the sampled layers",
+                grown,
+                demand,
+                recordDemandSampledFrame_
+            );
+        }
+        const std::uint32_t capacity = exactStandDown_.active_ ? kExactStandDownCapacity : grown;
+        if (capacity == recordLayout_.capacity_) {
+            return;
+        }
+        const std::uint32_t previous = recordLayout_.capacity_;
+        const auto resizeStart = IRProfile::SteadyClock::now();
+        resizeRecordPool(capacity);
+        const auto resizeMicroseconds = std::chrono::duration_cast<std::chrono::microseconds>(
+                                            IRProfile::SteadyClock::now() - resizeStart
+        )
+                                            .count();
+        ++recordCapacityChanges_;
+        if (exactStandDown_.active_ || previous == kExactStandDownCapacity) {
+            IR_LOG_INFO(
+                "SUN-RECORD-POOL exact searches {}: requested={} ceiling={} capacity {} -> {} "
+                "sampled_frame={} applied_frame={} resize_us={}",
+                exactStandDown_.active_ ? "stand down" : "resume",
+                demand,
+                recordCapacityCeiling_,
+                previous,
+                capacity,
+                recordDemandSampledFrame_,
+                recordDemandRing_.frames() + 1,
+                resizeMicroseconds
+            );
+        } else {
             IR_LOG_INFO(
                 "SUN-RECORD-POOL grown {} -> {} records ({} bytes) requested={} sampled_frame={} "
                 "applied_frame={} resize_us={}",
                 previous,
-                grown,
+                capacity,
                 recordLayout_.bufferBytes(),
                 demand,
                 recordDemandSampledFrame_,
                 recordDemandRing_.frames() + 1,
                 resizeMicroseconds
-            );
-        } else if (demand > recordLayout_.capacity_ && !recordCeilingWarned_) {
-            recordCeilingWarned_ = true;
-            IR_LOG_WARN(
-                "SUN-RECORD-POOL exhausted at ceiling {} records: requested={} sampled_frame={}; "
-                "receivers overlapped by the lost records answer from the sampled layers",
-                recordLayout_.capacity_,
-                demand,
-                recordDemandSampledFrame_
             );
         }
     }

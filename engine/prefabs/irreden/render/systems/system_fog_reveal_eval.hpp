@@ -321,73 +321,26 @@ template <> struct System<FOG_REVEAL_EVAL> : IRPrefab::Fog::RevealFrameSnapshot 
         const IRComponents::C_WorldTransform &worldTransform,
         IRComponents::C_VoxelSetNew &voxelSet
     ) {
-        const bool windowed = settings_.windowPeriod_ > 1u;
-        if (windowed && !gate_.nodeSettling_ &&
-            revealed.override_ == IRComponents::FogOverride::NONE &&
-            ((static_cast<std::uint64_t>(entity) >> kFogRevealWindowEntityShift) + frameCounter_) %
-                    settings_.windowPeriod_ !=
-                0u) {
-            return;
-        }
-        if (!IRPrefab::Fog::isOnFogCanvas(voxelSet, activeCanvas_)) {
-            const auto slot = static_cast<std::size_t>(IRJob::workerId());
-            if (slot < evaluatedByWorker_.size()) {
-                ++evaluatedByWorker_[slot];
-            }
-            if (!voxelSet.visible_ || voxelSet.ghostHeld_) {
-                pending_.push(PendingTransition{&voxelSet, nullptr, true, false});
-            }
-            return;
-        }
-        const bool fogGatesAgree = voxelSet.visible_ == revealed.shown_ && !voxelSet.ghostHeld_;
-        if (!windowed && revealed.override_ == IRComponents::FogOverride::NONE && fogGatesAgree &&
-            !gate_.nodeSettling_ && (entity + frameCounter_) % settings_.staggerPeriod_ != 0u) {
-            return;
-        }
-        const auto evaluatedSlot = static_cast<std::size_t>(IRJob::workerId());
-        if (evaluatedSlot < evaluatedByWorker_.size()) {
-            ++evaluatedByWorker_[evaluatedSlot];
-        }
+        countEvaluated(evaluateRow(entity, revealed, worldTransform, voxelSet) ? 1u : 0u);
+    }
 
-        bool shown = revealed.shown_;
-        if (revealed.override_ == IRComponents::FogOverride::FORCE_REVEALED) {
-            revealed.revealFactor_ = 1.0f;
-            shown = true;
-        } else if (revealed.override_ == IRComponents::FogOverride::FORCE_HIDDEN) {
-            revealed.revealFactor_ = 0.0f;
-            shown = false;
-        } else {
-            revealed.revealFactor_ = verdict(worldTransform.translation_, revealed.channels_);
-            if (!shown && revealed.revealFactor_ >= settings_.showThreshold_) {
-                shown = true;
-            } else if (shown && revealed.revealFactor_ <= settings_.hideThreshold_) {
-                shown = false;
-            }
+    /// `tick` over rows `[rowBegin, rowEnd)`, the chunk form `walkNode` calls.
+    /// Adds to the worker's count once per chunk: the workers' slots share a
+    /// cache line, so a write per row would bounce it between them.
+    void tickRows(
+        int rowBegin,
+        int rowEnd,
+        std::vector<IREntity::EntityId> &entities,
+        std::vector<IRComponents::C_FogRevealed> &revealed,
+        std::vector<IRComponents::C_WorldTransform> &worldTransforms,
+        std::vector<IRComponents::C_VoxelSetNew> &voxelSets
+    ) {
+        std::uint32_t evaluated = 0;
+        for (int i = rowBegin; i < rowEnd; ++i) {
+            evaluated +=
+                evaluateRow(entities[i], revealed[i], worldTransforms[i], voxelSets[i]) ? 1u : 0u;
         }
-        if (shown && activePool_ != nullptr) {
-            const std::uint8_t factor = IRPrefab::Fog::quantizeRevealFactor(revealed.revealFactor_);
-            const std::uint32_t stamped = IRPrefab::Fog::bodyCarrierBits(*activePool_, voxelSet) >>
-                                          IRComponents::VoxelReserved::kFogBodyFactorShift;
-            if (stamped != factor) {
-                stamped_.push(
-                    IRPrefab::Fog::stampBodyCarrierStaged(*activePool_, voxelSet, true, factor)
-                );
-                const auto slot = static_cast<std::size_t>(IRJob::workerId());
-                if (slot < restampedByWorker_.size()) {
-                    restampedByWorker_[slot] += static_cast<std::uint32_t>(voxelSet.numVoxels_);
-                }
-            }
-        }
-        if (shown == revealed.shown_ && fogGatesAgree) {
-            return;
-        }
-        // Commit the verdict only when endTick can apply the matching mask and
-        // visibility transition; otherwise the next frame must retry it.
-        if (activePool_ == nullptr) {
-            return;
-        }
-        revealed.shown_ = shown;
-        pending_.push(PendingTransition{&voxelSet, activePool_, shown, false});
+        countEvaluated(evaluated);
     }
 
     void endTick() {
@@ -429,6 +382,84 @@ template <> struct System<FOG_REVEAL_EVAL> : IRPrefab::Fog::RevealFrameSnapshot 
             Exclude<IRComponents::C_FogGhost>,
             GatesSettled,
             MainThread>("FogRevealEval");
+    }
+
+  private:
+    void countEvaluated(std::uint32_t rows) {
+        const auto slot = static_cast<std::size_t>(IRJob::workerId());
+        if (slot < evaluatedByWorker_.size()) {
+            evaluatedByWorker_[slot] += rows;
+        }
+    }
+
+    /// One subject's verdict and gate transition. False when the cadence
+    /// skips the row this update.
+    bool evaluateRow(
+        IREntity::EntityId entity,
+        IRComponents::C_FogRevealed &revealed,
+        const IRComponents::C_WorldTransform &worldTransform,
+        IRComponents::C_VoxelSetNew &voxelSet
+    ) {
+        const bool windowed = settings_.windowPeriod_ > 1u;
+        if (windowed && !gate_.nodeSettling_ &&
+            revealed.override_ == IRComponents::FogOverride::NONE &&
+            ((static_cast<std::uint64_t>(entity) >> kFogRevealWindowEntityShift) + frameCounter_) %
+                    settings_.windowPeriod_ !=
+                0u) {
+            return false;
+        }
+        if (!IRPrefab::Fog::isOnFogCanvas(voxelSet, activeCanvas_)) {
+            if (!voxelSet.visible_ || voxelSet.ghostHeld_) {
+                pending_.push(PendingTransition{&voxelSet, nullptr, true, false});
+            }
+            return true;
+        }
+        const bool fogGatesAgree = voxelSet.visible_ == revealed.shown_ && !voxelSet.ghostHeld_;
+        if (!windowed && revealed.override_ == IRComponents::FogOverride::NONE && fogGatesAgree &&
+            !gate_.nodeSettling_ && (entity + frameCounter_) % settings_.staggerPeriod_ != 0u) {
+            return false;
+        }
+
+        bool shown = revealed.shown_;
+        if (revealed.override_ == IRComponents::FogOverride::FORCE_REVEALED) {
+            revealed.revealFactor_ = 1.0f;
+            shown = true;
+        } else if (revealed.override_ == IRComponents::FogOverride::FORCE_HIDDEN) {
+            revealed.revealFactor_ = 0.0f;
+            shown = false;
+        } else {
+            revealed.revealFactor_ = verdict(worldTransform.translation_, revealed.channels_);
+            if (!shown && revealed.revealFactor_ >= settings_.showThreshold_) {
+                shown = true;
+            } else if (shown && revealed.revealFactor_ <= settings_.hideThreshold_) {
+                shown = false;
+            }
+        }
+        if (shown && activePool_ != nullptr) {
+            const std::uint8_t factor = IRPrefab::Fog::quantizeRevealFactor(revealed.revealFactor_);
+            const std::uint32_t stamped = IRPrefab::Fog::bodyCarrierBits(*activePool_, voxelSet) >>
+                                          IRComponents::VoxelReserved::kFogBodyFactorShift;
+            if (stamped != factor) {
+                stamped_.push(
+                    IRPrefab::Fog::stampBodyCarrierStaged(*activePool_, voxelSet, true, factor)
+                );
+                const auto slot = static_cast<std::size_t>(IRJob::workerId());
+                if (slot < restampedByWorker_.size()) {
+                    restampedByWorker_[slot] += static_cast<std::uint32_t>(voxelSet.numVoxels_);
+                }
+            }
+        }
+        if (shown == revealed.shown_ && fogGatesAgree) {
+            return true;
+        }
+        // Commit the verdict only when endTick can apply the matching mask and
+        // visibility transition; otherwise the next frame must retry it.
+        if (activePool_ == nullptr) {
+            return true;
+        }
+        revealed.shown_ = shown;
+        pending_.push(PendingTransition{&voxelSet, activePool_, shown, false});
+        return true;
     }
 };
 

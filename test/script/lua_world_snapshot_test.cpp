@@ -821,7 +821,7 @@ TEST_F(LuaWorldSnapshotTest, RoundTripThroughLua) {
 // explicit SaveSerialize<C> rather than the default
 // byte-copy path. Round-trips a headless, pool-free set (StagedInit — no
 // VoxelPool/canvas needed) through the Lua binding; reload always
-// reconstructs in staged mode (numVoxels_ == 0, pendingVoxels_ populated) —
+// reconstructs in staged mode (numVoxels_ == 0, pendingVoxels() populated) —
 // attaching it to a live pool is a separate step the caller's UPDATE
 // pipeline performs via SEED_STAGED_VOXELS (lua_world_snapshot_bindings.hpp).
 // A static resident saves as its tag alone. The settle stamp names a round
@@ -878,14 +878,14 @@ TEST_F(LuaWorldSnapshotTest, RoundTripsVoxelSetNew) {
     EXPECT_EQ(reloaded.size_.x, size.x);
     EXPECT_EQ(reloaded.size_.y, size.y);
     EXPECT_EQ(reloaded.size_.z, size.z);
-    EXPECT_EQ(reloaded.pendingBoundsMin_.x, boundsMin.x);
-    EXPECT_EQ(reloaded.pendingBoundsMin_.y, boundsMin.y);
-    EXPECT_EQ(reloaded.pendingBoundsMin_.z, boundsMin.z);
+    EXPECT_EQ(reloaded.pendingBoundsMin().x, boundsMin.x);
+    EXPECT_EQ(reloaded.pendingBoundsMin().y, boundsMin.y);
+    EXPECT_EQ(reloaded.pendingBoundsMin().z, boundsMin.z);
     EXPECT_EQ(reloaded.canvasEntity_, canvas);
     EXPECT_EQ(reloaded.numVoxels_, 0) << "reload must stay staged — never touches a pool";
-    ASSERT_EQ(reloaded.pendingVoxels_.size(), voxels.size());
+    ASSERT_EQ(reloaded.pendingVoxels().size(), voxels.size());
     for (std::size_t i = 0; i < voxels.size(); ++i) {
-        EXPECT_EQ(0, std::memcmp(&reloaded.pendingVoxels_[i], &voxels[i], sizeof(C_Voxel)))
+        EXPECT_EQ(0, std::memcmp(&reloaded.pendingVoxels()[i], &voxels[i], sizeof(C_Voxel)))
             << "voxel record " << i << " differs after round-trip";
     }
 }

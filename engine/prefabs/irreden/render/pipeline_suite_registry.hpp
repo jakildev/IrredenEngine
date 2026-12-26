@@ -77,6 +77,7 @@ inline constexpr StageRow kPresent[] = {
 inline constexpr StageRow kPresentation[] = {
     {IRSystem::PERF_HUD, true},
     {IRSystem::HELP_OVERLAY, true},
+    {IRSystem::HOVER_HELP, true},
 };
 
 /// A consumer whose `create()` looks up a named resource its provider's
@@ -101,6 +102,7 @@ inline constexpr CreateEdge kCreateEdges[] = {
     // LightOcclusionGridBuffer.
     {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_VOXEL_AO},
     {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::COMPUTE_LIGHT_VOLUME},
+    {IRSystem::BUILD_LIGHT_OCCLUSION_GRID, IRSystem::LIGHTING_TO_TRIXEL},
     // ComputeSunShadowFrameData.
     {IRSystem::COMPUTE_SUN_SHADOW, IRSystem::LIGHTING_TO_TRIXEL},
     // LightVolumeParamsBuffer, LightSourceBuffer.

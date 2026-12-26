@@ -82,7 +82,7 @@ void onSessionAssertFrame(EditorState &editor, int shotIndex, bool isCaptureFram
             if (press.sampled_ || press.sampleFrame_ != editor.sessionAssertFrame_)
                 continue;
             press.sampled_ = true;
-            press.landedOnUi_ = cursorOverEditorUi();
+            press.landedOnUi_ = cursorOverEditorUi(editor);
             press.guiPoint_ = IRPrefab::Layout::mousePositionInGuiTrixels();
         }
     }

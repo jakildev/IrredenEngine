@@ -14,11 +14,15 @@ constexpr const char *kTextScaleSettingName = "TEXT SCALE";
 // config value above 4 reads as the menu's placeholder. A change takes effect
 // at the next frame boundary. Register during init, with the other settings.
 inline void registerTextScaleSetting() {
+    if (IRPrefab::Settings::registry().find(kTextScaleSettingName) != nullptr) {
+        return;
+    }
     IRPrefab::Settings::registerEnum(
         kTextScaleSettingName,
         {"AUTO", "1", "2", "3", "4"},
         [] { return textScaleSetting(); },
-        [](int scale) { setTextScale(scale); }
+        [](int scale) { setTextScale(scale); },
+        "Size of interface text. Auto follows the display."
     );
 }
 

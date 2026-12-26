@@ -1,3 +1,4 @@
+#include "ir_glsl_dialect.metal"
 #include "ir_iso_common.metal"        // decode*, faceOutwardNormal6, unpack/packColor,
                                      // FrameDataVoxelToTrixel (with overflowScratchLayout)
 #include "ir_sun_face_query_layout.metal"
@@ -6,6 +7,7 @@
 #include "ir_world_lighting.metal"
 #include "ir_surface_light_volume.metal"
 #include "ir_surface_material.metal"
+#include "../ir_voxel_contact_ao.glsl"
 
 // Mirrors shaders/c_light_overflow_faces.glsl. Dispatched inside
 // LIGHTING_TO_TRIXEL after the per-axis CELL lighting, and ONLY while rotating
@@ -13,6 +15,87 @@
 // world sample as c_lighting_to_trixel plus bounded cross-axis contact AO, and
 // it rewrites the entry's colorPacked in place. The surface route sets
 // perAxisStoreFrame.w bit 0 to request AO-carrier-only output.
+
+struct OverflowOcclusionGrid {
+    int4 worldOrigin;
+    uint bits[1];
+};
+
+// True when the per-axis stores hold the perpendicular face at this edge.
+inline bool storeHoldsContact(
+    float3 receiverOrigin,
+    int receiverFaceId,
+    int3 tangent,
+    constant FrameDataVoxelToTrixel& voxelFrameData,
+    texture2d<int, access::read> perAxisDistancesX,
+    texture2d<int, access::read> perAxisDistancesY,
+    texture2d<int, access::read> perAxisDistancesZ
+) {
+    const int candidateFaceId = perAxisContactFaceId(tangent);
+    const float3 candidateOrigin =
+        perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
+    const int2 candidateCell =
+        perAxisFaceOriginToStoreCell(candidateOrigin, voxelFrameData.perAxisStoreFrame);
+    const int2 storeSize = int2(
+        int(perAxisDistancesX.get_width()), int(perAxisDistancesX.get_height())
+    );
+    if (!isInsideCanvas(candidateCell, storeSize)) return false;
+    int encoded;
+    const int candidateAxis = candidateFaceId >> 1;
+    if (candidateAxis == 0)
+        encoded = perAxisDistancesX.read(uint2(candidateCell)).x;
+    else if (candidateAxis == 1)
+        encoded = perAxisDistancesY.read(uint2(candidateCell)).x;
+    else
+        encoded = perAxisDistancesZ.read(uint2(candidateCell)).x;
+    if (encoded == 0x7FFFFFFF) return false;
+    const int recoveredFaceId =
+        voxelFrameData.visibleFaceIds[decodeSlot(encoded)] ^ decodeFlipPerAxis(encoded);
+    if (recoveredFaceId != candidateFaceId) return false;
+    const float3 originError = perAxisCellToWorld3DSubCell(
+        candidateCell, encoded, candidateFaceId, voxelFrameData.perAxisStoreFrame
+    ) - candidateOrigin;
+    return dot(originError, originError) <= 0.004f;
+}
+
+inline uint overflowContactCount(
+    float3 receiverOrigin,
+    int receiverFaceId,
+    constant FrameDataVoxelToTrixel& voxelFrameData,
+    device const OverflowOcclusionGrid& occlusionGrid,
+    texture2d<int, access::read> perAxisDistancesX,
+    texture2d<int, access::read> perAxisDistancesY,
+    texture2d<int, access::read> perAxisDistancesZ
+) {
+    float3 tangentU;
+    float3 tangentV;
+    faceInPlaneUnitAxes(receiverFaceId >> 1, tangentU, tangentV);
+    const int3 tangents[4] = {
+        int3(tangentU), -int3(tangentU), int3(tangentV), -int3(tangentV)
+    };
+    const int3 gridOrigin = occlusionGrid.worldOrigin.xyz;
+    uint gridContacts = 0u;
+    bool gridCovers = true;
+    for (int i = 0; i < 4 && gridCovers; ++i) {
+        const int3 ownerCell = roundHalfUp(voxelContactOwnerCell(
+            receiverOrigin, faceOutwardNormal6I(receiverFaceId), tangents[i]
+        ));
+        gridCovers = voxelContactGridCovers(ownerCell, gridOrigin);
+        if (gridCovers) {
+            const uint bit = voxelContactGridBit(ownerCell, gridOrigin);
+            gridContacts += (occlusionGrid.bits[bit >> 5u] >> (bit & 31u)) & 1u;
+        }
+    }
+    if (gridCovers) return gridContacts;
+    uint storeContacts = 0u;
+    for (int i = 0; i < 4; ++i) {
+        storeContacts += storeHoldsContact(
+            receiverOrigin, receiverFaceId, tangents[i], voxelFrameData,
+            perAxisDistancesX, perAxisDistancesY, perAxisDistancesZ
+        ) ? 1u : 0u;
+    }
+    return storeContacts;
+}
 
 kernel void c_light_overflow_faces(
     constant FrameDataLightingToTrixel& frameData [[buffer(27)]],
@@ -25,6 +108,8 @@ kernel void c_light_overflow_faces(
     // kBufferIndex_OverflowLightingScratch — a slot dead during lighting; slot 28
     // holds the sun-depth map this pass samples. Read entries + rewrite color.
     device uint* overflowScratch [[buffer(8)]],
+    // World-occupancy grid at kBufferIndex_OverflowOcclusionGrid.
+    device const OverflowOcclusionGrid& occlusionGrid [[buffer(21)]],
     texture2d<float, access::sample> paletteLUT [[texture(3)]],
     texture3d<float, access::sample> lightVolume [[texture(5)]],
     texture3d<float, access::read> lightVolumeId [[texture(7)]],
@@ -55,7 +140,7 @@ kernel void c_light_overflow_faces(
     const uint packedCell = overflowEntryCell(overflowScratch[entryBase + 0u]);
     const uint colorPacked = overflowScratch[entryBase + 1u];
     const int  rawDist = int(overflowScratch[entryBase + 2u]);
-    const uint voxelAO = overflowScratch[entryBase + 3u];
+    const uint voxelContacts = overflowScratch[entryBase + 3u];
 
     const float4 albedo = unpackColor(colorPacked);
 
@@ -76,56 +161,15 @@ kernel void c_light_overflow_faces(
         cell, rawDist, faceId, voxelFrameData.perAxisStoreFrame
     );
 
-    float3 tangentU;
-    float3 tangentV;
-    faceInPlaneUnitAxes(faceId >> 1, tangentU, tangentV);
-    const int3 tangents[4] = {
-        int3(tangentU), -int3(tangentU), int3(tangentV), -int3(tangentV)
-    };
-    float occlusion = 0.0f;
-    const float3 receiverCenter = perAxisFaceCenter(pos3D, faceId);
-    const int2 storeSize = int2(
-        int(perAxisDistancesX.get_width()), int(perAxisDistancesX.get_height())
-    );
-    for (int contact = 0; contact < 4; ++contact) {
-        const int3 tangent = tangents[contact];
-        const int candidateFaceId = perAxisContactFaceId(tangent);
-        const float3 candidateOrigin =
-            perAxisContactCandidateOrigin(pos3D, faceId, tangent);
-        const int2 candidateCell = perAxisFaceOriginToStoreCell(
-            candidateOrigin, voxelFrameData.perAxisStoreFrame
-        );
-        if (!isInsideCanvas(candidateCell, storeSize)) continue;
-        int candidateEncoded;
-        const int candidateAxis = candidateFaceId >> 1;
-        if (candidateAxis == 0)
-            candidateEncoded = perAxisDistancesX.read(uint2(candidateCell)).x;
-        else if (candidateAxis == 1)
-            candidateEncoded = perAxisDistancesY.read(uint2(candidateCell)).x;
-        else
-            candidateEncoded = perAxisDistancesZ.read(uint2(candidateCell)).x;
-        if (candidateEncoded == 0x7FFFFFFF) continue;
-        const int recoveredFaceId = voxelFrameData.visibleFaceIds[decodeSlot(candidateEncoded)] ^
-            decodeFlipPerAxis(candidateEncoded);
-        if (recoveredFaceId != candidateFaceId) continue;
-        const float3 recoveredOrigin = perAxisCellToWorld3DSubCell(
-            candidateCell, candidateEncoded, recoveredFaceId, voxelFrameData.perAxisStoreFrame
-        );
-        const float3 originError = recoveredOrigin - candidateOrigin;
-        if (dot(originError, originError) > 0.004f) continue;
-        const float3 separation = perAxisFaceCenter(recoveredOrigin, recoveredFaceId) -
-                                  receiverCenter;
-        const float distanceSquared = dot(separation, separation);
-        if (distanceSquared <= 1.0e-6f || distanceSquared >= 4.0f) continue;
-        const float facing = max(
-            dot(separation, float3(faceOutwardNormal6I(faceId))), 0.0f
-        ) * max(dot(-separation, float3(faceOutwardNormal6I(recoveredFaceId))), 0.0f);
-        if (facing <= 0.0f) continue;
-        const float rangeWeight = 1.0f - distanceSquared / 4.0f;
-        occlusion += facing / distanceSquared * rangeWeight * rangeWeight;
-    }
-    const float ao = 1.0f - occlusion * 0.25f;
-    overflowScratch[entryBase + 3u] = packOverflowVoxelAO(overflowVoxelIndex(voxelAO), ao);
+    const uint contacts = sunFrameData.aoEnabled != 0
+        ? overflowContactCount(
+              pos3D, faceId, voxelFrameData, occlusionGrid,
+              perAxisDistancesX, perAxisDistancesY, perAxisDistancesZ
+          )
+        : 0u;
+    const float ao = voxelContactAO(contacts);
+    overflowScratch[entryBase + 3u] =
+        packOverflowVoxelContacts(overflowVoxelIndex(voxelContacts), contacts);
     if (frameData.debugOverlayMode == 1) {
         overflowScratch[entryBase + 1u] = packColor(float4(float3(ao), albedo.a));
         return;

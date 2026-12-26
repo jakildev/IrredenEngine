@@ -56,3 +56,6 @@ budget_period_seconds = 7200
 drain_seconds = 600
 settle_cpu = 0.25
 settle_sample_seconds = 2
+# How long a leased session with no held call must have stayed below settle_cpu
+# before the barrier counts it as waiting.
+settle_quiet_seconds = 120

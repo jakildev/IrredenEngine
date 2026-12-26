@@ -106,6 +106,8 @@ function IRGui.setDropdownOpen(...) end
 
 function IRGui.setDropdownSelected(...) end
 
+function IRGui.setHelp(...) end
+
 function IRGui.setHotkey(...) end
 
 function IRGui.setImagePath(...) end
@@ -117,6 +119,8 @@ function IRGui.setListItems(...) end
 function IRGui.setListSelected(...) end
 
 function IRGui.setNumberFieldValue(...) end
+
+function IRGui.setSceneHelp(...) end
 
 function IRGui.setSliderValue(...) end
 

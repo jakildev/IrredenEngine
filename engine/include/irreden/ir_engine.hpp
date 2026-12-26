@@ -119,6 +119,7 @@ inline void init(const char *argv0, const char *configFileName = "config.lua") {
                                   args().wasProvided("--auto-record") ||
                                   args().autoRecordRealTime();
     overrides.suppressLoadingScreen_ = captureRequested || args().autoProfileFrames() > 0;
+    overrides.exitAfterFrames_ = args().exitAfterFrames() > 0;
     if (!requestedWindowMode.empty()) {
         overrides.windowMode_ = IRWindow::parseWindowMode(requestedWindowMode);
         if (!overrides.windowMode_.has_value()) {

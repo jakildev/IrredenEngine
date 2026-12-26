@@ -887,24 +887,24 @@ TEST_F(PrefabApi, SpawnAttachesDenseVoxelSetHeadless) {
 
     // Record count matches `dense.voxelCount`. The test runs headless (no
     // canvas), so the data lives in
-    // `pendingVoxels_` and `numVoxels_` is 0 — `recordCount()` unifies
+    // `pendingVoxels()` and `numVoxels_` is 0 — `recordCount()` unifies
     // the two paths.
     const auto &voxelSet = IREntity::getComponent<IRComponents::C_VoxelSetNew>(r.entity_);
     EXPECT_EQ(voxelSet.recordCount(), 8u);
     EXPECT_EQ(voxelSet.numVoxels_, 0); // headless → staged, not pool-allocated
     EXPECT_EQ(voxelSet.canvasEntity_, IREntity::kNullEntity);
-    EXPECT_EQ(voxelSet.pendingBoundsMin_.x, 1);
-    EXPECT_EQ(voxelSet.pendingBoundsMin_.y, 2);
-    EXPECT_EQ(voxelSet.pendingBoundsMin_.z, 3);
+    EXPECT_EQ(voxelSet.pendingBoundsMin().x, 1);
+    EXPECT_EQ(voxelSet.pendingBoundsMin().y, 2);
+    EXPECT_EQ(voxelSet.pendingBoundsMin().z, 3);
 
     // The bounds → size derivation must agree with `voxelCount()`.
-    ASSERT_EQ(voxelSet.pendingVoxels_.size(), 8u);
+    ASSERT_EQ(voxelSet.pendingVoxels().size(), 8u);
     // Spot-check a couple of records — the per-voxel signature emitted by
     // the fixture carries through unmodified.
-    EXPECT_EQ(voxelSet.pendingVoxels_[0].color_.red_, 10);
-    EXPECT_EQ(voxelSet.pendingVoxels_[7].color_.red_, 17);
-    EXPECT_EQ(voxelSet.pendingVoxels_[3].material_id_, 3);
-    EXPECT_EQ(voxelSet.pendingVoxels_[3].bone_id_, 6);
+    EXPECT_EQ(voxelSet.pendingVoxels()[0].color_.red_, 10);
+    EXPECT_EQ(voxelSet.pendingVoxels()[7].color_.red_, 17);
+    EXPECT_EQ(voxelSet.pendingVoxels()[3].material_id_, 3);
+    EXPECT_EQ(voxelSet.pendingVoxels()[3].bone_id_, 6);
 }
 
 TEST_F(PrefabApi, SpawnAttachesHybridShapesAndDenseOnSameEntity) {
@@ -924,8 +924,8 @@ TEST_F(PrefabApi, SpawnAttachesHybridShapesAndDenseOnSameEntity) {
     // equals the dense voxel volume.
     const auto &voxelSet = IREntity::getComponent<IRComponents::C_VoxelSetNew>(r.entity_);
     EXPECT_EQ(voxelSet.recordCount(), 4u);
-    EXPECT_EQ(voxelSet.pendingVoxels_.size(), 4u);
-    EXPECT_EQ(voxelSet.pendingVoxels_[1].color_.green_, 31);
+    EXPECT_EQ(voxelSet.pendingVoxels().size(), 4u);
+    EXPECT_EQ(voxelSet.pendingVoxels()[1].color_.green_, 31);
 }
 
 // ---- declarative components table ----------------------------------
@@ -2143,8 +2143,8 @@ TEST_F(PrefabWriter, EntitySceneAdoptsExistingVoxelAssetWithoutReplacingIt) {
         }
     );
     auto &set = IREntity::getComponent<IRComponents::C_VoxelSetNew>(source);
-    set.pendingVoxels_[5].color_ = IRMath::Color{21, 42, 63, 255};
-    set.pendingVoxels_[5].bone_id_ = 7;
+    set.pendingVoxels()[5].color_ = IRMath::Color{21, 42, 63, 255};
+    set.pendingVoxels()[5].bone_id_ = 7;
     set.lodMax_ = IRRender::LodLevel::LOD_1;
     set.lodMin_ = IRRender::LodLevel::LOD_3;
     IRVoxelEditor::EntityScene scene;
@@ -2159,11 +2159,11 @@ TEST_F(PrefabWriter, EntitySceneAdoptsExistingVoxelAssetWithoutReplacingIt) {
     );
     const auto &adopted = IREntity::getComponent<IRComponents::C_VoxelSetNew>(source);
     EXPECT_EQ(adopted.anchor_, IRComponents::EntityAnchor::CORNER);
-    EXPECT_EQ(adopted.pendingVoxels_[5].bone_id_, 7u);
-    EXPECT_EQ(adopted.pendingVoxels_[5].color_.red_, 21);
-    EXPECT_EQ(adopted.pendingVoxels_[5].color_.green_, 42);
-    EXPECT_EQ(adopted.pendingVoxels_[5].color_.blue_, 63);
-    EXPECT_EQ(adopted.pendingVoxels_[5].color_.alpha_, 255);
+    EXPECT_EQ(adopted.pendingVoxels()[5].bone_id_, 7u);
+    EXPECT_EQ(adopted.pendingVoxels()[5].color_.red_, 21);
+    EXPECT_EQ(adopted.pendingVoxels()[5].color_.green_, 42);
+    EXPECT_EQ(adopted.pendingVoxels()[5].color_.blue_, 63);
+    EXPECT_EQ(adopted.pendingVoxels()[5].color_.alpha_, 255);
     EXPECT_EQ(scene.adoptVoxelPart(source), IREntity::kNullEntity);
     scene.addShapePart({}, IRComponents::C_LocalTransform{vec3(0.0f)});
     EXPECT_EQ(scene.parts().size(), 2u);
@@ -2175,11 +2175,11 @@ TEST_F(PrefabWriter, EntitySceneAdoptsExistingVoxelAssetWithoutReplacingIt) {
         IREntity::getComponent<IRComponents::C_VoxelSetNew>(loaded.parts()[0].entity_);
     EXPECT_EQ(restored.size_, IRMath::ivec3(3, 2, 4));
     EXPECT_EQ(restored.anchor_, IRComponents::EntityAnchor::CORNER);
-    EXPECT_EQ(restored.pendingVoxels_[5].bone_id_, 7u);
-    EXPECT_EQ(restored.pendingVoxels_[5].color_.red_, 21);
-    EXPECT_EQ(restored.pendingVoxels_[5].color_.green_, 42);
-    EXPECT_EQ(restored.pendingVoxels_[5].color_.blue_, 63);
-    EXPECT_EQ(restored.pendingVoxels_[5].color_.alpha_, 255);
+    EXPECT_EQ(restored.pendingVoxels()[5].bone_id_, 7u);
+    EXPECT_EQ(restored.pendingVoxels()[5].color_.red_, 21);
+    EXPECT_EQ(restored.pendingVoxels()[5].color_.green_, 42);
+    EXPECT_EQ(restored.pendingVoxels()[5].color_.blue_, 63);
+    EXPECT_EQ(restored.pendingVoxels()[5].color_.alpha_, 255);
     loaded.clear();
     scene.clear();
 }

@@ -116,6 +116,16 @@ inline std::vector<std::string> settingLabelsFromLua(const sol::table &labels) {
     return result;
 }
 
+inline std::string settingDescriptionFromLua(const sol::object &description) {
+    if (!description.valid() || description.get_type() == sol::type::lua_nil) {
+        return {};
+    }
+    if (description.get_type() != sol::type::string) {
+        throw std::invalid_argument("IRSettings description must be a string");
+    }
+    return description.as<std::string>();
+}
+
 inline void bindSettings(LuaScript &script) {
     IRPrefab::Settings::ensureRegistrySingleton();
 
@@ -134,26 +144,30 @@ inline void bindSettings(LuaScript &script) {
     kind["FLOAT"] = static_cast<lua_Integer>(IRComponents::SettingEntry::Kind::FLOAT);
     settings["Kind"] = kind;
 
-    settings["registerBool"] =
-        [](std::string name, sol::protected_function get, sol::protected_function set) {
-            IRComponents::SettingEntry shape;
-            shape.kind_ = IRComponents::SettingEntry::Kind::BOOL;
-            auto lastValue = std::make_shared<float>(0.0f);
+    settings["registerBool"] = [](std::string name,
+                                  sol::protected_function get,
+                                  sol::protected_function set,
+                                  sol::object description) {
+        IRComponents::SettingEntry shape;
+        shape.kind_ = IRComponents::SettingEntry::Kind::BOOL;
+        auto lastValue = std::make_shared<float>(0.0f);
 
-            IRPrefab::Settings::registerBool(
-                name,
-                [name, shape, get = std::move(get), lastValue]() mutable {
-                    return protectedSettingGet(name, shape, get, lastValue) != 0.0f;
-                },
-                [name, shape, set = std::move(set), lastValue](bool value) mutable {
-                    protectedSettingSet(name, shape, set, lastValue, value ? 1.0f : 0.0f);
-                }
-            );
-        };
+        IRPrefab::Settings::registerBool(
+            name,
+            [name, shape, get = std::move(get), lastValue]() mutable {
+                return protectedSettingGet(name, shape, get, lastValue) != 0.0f;
+            },
+            [name, shape, set = std::move(set), lastValue](bool value) mutable {
+                protectedSettingSet(name, shape, set, lastValue, value ? 1.0f : 0.0f);
+            },
+            settingDescriptionFromLua(description)
+        );
+    };
     settings["registerEnum"] = [](std::string name,
                                   sol::table labels,
                                   sol::protected_function get,
-                                  sol::protected_function set) {
+                                  sol::protected_function set,
+                                  sol::object description) {
         IRComponents::SettingEntry shape;
         shape.kind_ = IRComponents::SettingEntry::Kind::ENUM;
         shape.enumLabels_ = settingLabelsFromLua(labels);
@@ -167,14 +181,16 @@ inline void bindSettings(LuaScript &script) {
             },
             [name, shape, set = std::move(set), lastValue](int value) mutable {
                 protectedSettingSet(name, shape, set, lastValue, static_cast<float>(value));
-            }
+            },
+            settingDescriptionFromLua(description)
         );
     };
     settings["registerFloat"] = [](std::string name,
                                    double min,
                                    double max,
                                    sol::protected_function get,
-                                   sol::protected_function set) {
+                                   sol::protected_function set,
+                                   sol::object description) {
         if (!IRMath::isFinite(min) || !IRMath::isFinite(max) || !(min < max)) {
             throw std::invalid_argument("IRSettings.registerFloat requires finite min < max");
         }
@@ -196,7 +212,8 @@ inline void bindSettings(LuaScript &script) {
             },
             [name, shape, set = std::move(set), lastValue](float value) mutable {
                 protectedSettingSet(name, shape, set, lastValue, value);
-            }
+            },
+            settingDescriptionFromLua(description)
         );
     };
     settings["list"] = [](sol::this_state state) {

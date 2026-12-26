@@ -241,8 +241,9 @@ class FleetSurveyFixture(unittest.TestCase):
         (self.alerts / f"clone-freshness-{name}").write_text(
             f"clone-freshness skip: host=mac root={root} branch=master reason=dirty "
             "count=2014 since=2026-10-19T05:38:34Z "
-            f"remedy='git -C {root} checkout master && git -C {root} merge --ff-only "
-            "origin/master  (or rerun fleet-up)'\n")
+            f"remedy='inspect git -C {root} status, then ship the changes on a branch or "
+            "discard them, along with any untracked file that origin/master adds; the "
+            "advance then resumes by itself'\n")
 
 
 class Dispatch(FleetSurveyFixture):
@@ -336,7 +337,10 @@ class Dispatch(FleetSurveyFixture):
         root = Path(self.tmp.name) / "IrredenEngine"
         (self.alerts / "clone-freshness-IrredenEngine").write_text(
             f"clone-freshness skip: host=mac root={root} branch=master reason=dirty "
-            "count=2014 since=2026-10-19T05:38:34Z remedy='rerun fleet-up'\n")
+            "count=2014 since=2026-10-19T05:38:34Z "
+            f"remedy='inspect git -C {root} status, then ship the changes on a branch or "
+            "discard them, along with any untracked file that origin/master adds; the "
+            "advance then resumes by itself'\n")
         report = self.run_survey(state=self.stale_state(fresh=True), with_game=True)
         self.assertIsNone(report["dispatch"]["claim_gate"])
         self.assertNotIn("gated", report["repos"]["engine"]["queue"])

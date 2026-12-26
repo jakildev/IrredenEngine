@@ -50,7 +50,7 @@ namespace IRScript::detail {
 // error via sol coercion — the same I/O-fails->bool / misuse->error split the
 // sibling IRSave persistence bindings use.
 //
-// A reloaded C_VoxelSetNew lands in staged mode (pendingVoxels_ populated,
+// A reloaded C_VoxelSetNew lands in staged mode (pendingVoxels() populated,
 // numVoxels_ == 0) — this binding does not attach it to a live pool. The
 // caller's UPDATE pipeline must run SEED_STAGED_VOXELS (see
 // system_seed_staged_voxels.hpp / engine/prefabs/irreden/voxel/CLAUDE.md

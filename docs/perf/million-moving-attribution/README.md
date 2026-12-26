@@ -178,6 +178,27 @@ time, so a slower frame runs more of them. `FogRevealEval` is the largest
 system, at 3.54 and 3.04 ms a frame. `PeriodicIdle` and
 `PeriodicIdlePositionOffset` are the fixture's own wave.
 
+**What bounds an update.** Mostly memory traffic. Each of the four systems reads
+or writes about 130 to 220 bytes per entity, spread over component rows and the
+heap records they own. A control that touches the same number of bytes per row
+and does no other work gives the floor for each. Both columns ran headless on
+the same M4 Max with 10 workers, one million rows, on a busy host:
+
+| ms per update | Bytes only | System tick |
+|---|---:|---:|
+| `FogRevealEval` | 1.0 | 1.26 |
+| `PropagateTransform` | 0.95 | 1.01 |
+| `PeriodicIdlePositionOffset` | 0.97 | 0.97 |
+| `PeriodicIdle` | 0.7 | 1.05 |
+
+Cheaper arithmetic therefore changes little: a direct path for the single
+translation offset takes `PropagateTransform` from 3.3 to 2.3 ms on one thread
+and changes nothing on ten. What is left to gain is smaller rows, first of all
+the 200-byte `C_VoxelSetNew` that `FogRevealEval` walks (#6583). The
+`FogRevealEval` tick above counts its evaluated rows once per chunk. Counting
+them per row, as in the runs of this document, reads 1.70 ms, because the
+workers' counters share a cache line.
+
 **Chunk bounds.** Every frame rebuilds the bounds of the whole pool, about one
 million slots. At yaw 0 that work is inside `vs1_chunk_gate`. On a rotated frame
 the light-occlusion grid gets there first, so it moves to

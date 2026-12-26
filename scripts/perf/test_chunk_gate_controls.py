@@ -7,7 +7,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from chunk_gate_controls import COMMON, cases, load_reports, main, verify_reports
+from chunk_gate_controls import (
+    COMMON,
+    SUN_RECORD_CAPACITY_MAX,
+    SUN_RECORD_CAPACITY_MIN,
+    cases,
+    load_reports,
+    main,
+    verify_reports,
+)
 
 
 def report(name, admitted=None, total=100, visible=7.0, bytes_=60):
@@ -56,18 +64,62 @@ class ChunkGateControlsTest(unittest.TestCase):
         self.assertEqual(COMMON[-2:], ["--yaw", "0.785398163"])
         self.assertEqual(len(cases(["release"], "on")), 6)
 
-    def test_dry_run_names_the_configured_tree_and_selected_profile(self):
+    def dry_run(self, *options):
         argv = [
             "controls", "--output", "unused", "--tree", "build-release",
-            "--profiling", "on", "--dry-run",
+            "--profiling", "on", "--dry-run", *options,
         ]
         with patch("sys.argv", argv), \
                 patch("chunk_gate_controls.cmake_build_type", return_value="Release"), \
                 contextlib.redirect_stdout(io.StringIO()) as stdout:
             self.assertEqual(main(), 0)
-        printed = json.loads(stdout.getvalue())
+        return json.loads(stdout.getvalue())
+
+    def test_dry_run_names_the_configured_tree_and_selected_profile(self):
+        printed = self.dry_run()
         self.assertEqual(len(printed), 6)
         self.assertTrue(all(name.startswith("release-profiling-on-") for name in printed))
+
+    def test_sun_record_capacity_reaches_every_case_and_is_absent_by_default(self):
+        default = self.dry_run()
+        self.assertEqual(
+            default,
+            {
+                name: [*COMMON, "--auto-profile", "60", *flags]
+                for name, flags in cases(["release"], "on").items()
+            },
+        )
+        frozen = self.dry_run("--sun-record-capacity", "8")
+        self.assertEqual(frozen.keys(), default.keys())
+        pool = ["--sun-record-capacity", "8", "--sun-record-ceiling", "8"]
+        for name, argv in frozen.items():
+            with self.subTest(name=name):
+                start = argv.index(pool[0])
+                self.assertEqual(argv[start:start + len(pool)], pool)
+                self.assertEqual(argv[:start] + argv[start + len(pool):], default[name])
+
+    def test_sun_record_capacity_rejects_sizes_the_demo_would_ignore(self):
+        for size in ("0", "-8", "4", "12", "33554432", "eight"):
+            with self.subTest(size=size), \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                    self.assertRaises(SystemExit):
+                self.dry_run(f"--sun-record-capacity={size}")
+            self.assertIn("--sun-record-capacity", stderr.getvalue())
+        for size in (8, 16_777_216):
+            self.assertIn(
+                str(size),
+                self.dry_run("--sun-record-capacity", str(size))[
+                    "release-profiling-on-grid-zoom4-frozen"
+                ],
+            )
+
+    def test_sun_record_capacity_bounds_are_the_engines(self):
+        layout = (
+            Path(__file__).resolve().parents[2]
+            / "engine/prefabs/irreden/render/sun_face_query_layout.hpp"
+        ).read_text()
+        self.assertIn(f"kSourceFaceHierarchyLeafSize = {SUN_RECORD_CAPACITY_MIN}u;", layout)
+        self.assertIn(f"kSourceFaceCapacityDispatchLimit = {SUN_RECORD_CAPACITY_MAX}u;", layout)
 
     def test_verifier_accepts_full_and_profiling_on_matrices(self):
         verify_reports(valid_reports())

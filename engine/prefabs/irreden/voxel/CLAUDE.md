@@ -30,8 +30,8 @@ API contracts; this file owns cross-header and pipeline constraints.
   mask writers read `masksActive()` so held ghosts retain alpha; closing both clears the mask.
   BODY carrier bits 3/11:4 and the silhouette-riser survive the rotation-source snapshot.
 - Color mutations made while GRID rotation is active must also reach
-  `rotationSourceVoxels_`; the identity frame restores that source span and
-  clears the snapshot. Direct raw-span writes are safe only before the first
+  `rotationSourceVoxels()`; the identity frame restores that source span and
+  frees the snapshot. Direct raw-span writes are safe only before the first
   rotated frame unless they use the encapsulated edit API.
 - An owner-private detached pool may carry a uniform fog-carrier policy.
   Allocation, `seedIntoPool`, and GRID rebuild writes apply it; records
@@ -102,6 +102,9 @@ Call it after any in-place alpha or position rewrite of an owned span.
 Invalidation is per voxel chunk; overlapping ranges coalesce and a zero count
 is a no-op. The world cache also feeds light-occlusion chunk admission; independent
 pending bits let either cache consumer run without consuming the other's work.
+A large batch rebuilds on the job workers and joins before the cache is read; a small
+one, or one reached off the main thread or inside a dispatch body, runs in place. The
+per-chunk reducers stay free of shared writes; the caller owns bits, queues and counters.
 
 Allocation, deallocation, queued-position uploads, active-mask mutations, and
 the voxel-set mutators already invalidate. A set-level alpha mutator must

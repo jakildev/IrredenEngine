@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace IRMath;
@@ -48,6 +50,63 @@ inline int updateVoxelSetChildPositions(
     }
     return safeCount;
 }
+
+struct VoxelSetColdData {
+    // Headless / pre-canvas staging. Populated by the dense-data ctor
+    // when no render canvas is active at construction time (tests,
+    // asset-only tooling, prefab spawn before a canvas exists). When
+    // present, `numVoxels_` is 0 and the pool spans are empty —
+    // the canonical data lives here and `recordCount()` reflects it.
+    // `attachToCanvas` moves these into the pool span.
+    std::vector<C_Voxel> pendingVoxels_;
+
+    // Origin of `pendingVoxels_` data in voxel-grid space, i.e. the
+    // value of `IRAsset::DenseVoxelSet::boundsMin_`. The staged
+    // entry at flat index i corresponds to grid position
+    // `pendingBoundsMin_ + index1DtoIndex3D(i, size_)`. Outlives the records
+    // when a seed fails, so the set still saves the origin it was staged with.
+    ivec3 pendingBoundsMin_ = ivec3(0);
+
+    // Authored-source snapshot for the GRID inverse re-voxelize —
+    // the CPU analog of the detached path's `C_DetachedRevoxelizeBuffer::
+    // sourceGrid_`. While a GRID-mode set rotates, REBUILD_GRID_VOXELS
+    // re-arranges the pool span per frame (slot i becomes "dest cell i", and
+    // colors are duplicated across slots wherever one source voxel covers
+    // several dest cells), so the pool colors stop being the authored truth.
+    // This vector holds that truth: captured by the rebuild system on the
+    // first non-identity frame (a copy of the span's colors), consumed every
+    // rotating frame, and cleared again on the next identity frame after the
+    // system restores the span — so its non-emptiness IS the "span is in a
+    // re-voxelized arrangement" state, with no separate flag to drift.
+    // The color mutators mirror writes into it while it exists so a
+    // mutation during a spin survives the per-frame re-derivation. Raw
+    // `voxels_` span writes (the SDF-carve pattern) bypass the mirror — they
+    // are only valid on a set that has not begun GRID rotation (carve at
+    // creation time, before the first rotated frame), same window in which
+    // `syncActiveMask()` is honest.
+    std::vector<C_Voxel> rotationSourceVoxels_;
+
+    bool holdsNothing() const {
+        return pendingVoxels_.empty() && rotationSourceVoxels_.empty() &&
+               pendingBoundsMin_ == ivec3(0);
+    }
+};
+
+// Owning pointer with value semantics: a copy owns its own block, so two sets
+// never share records. A move transfers the block and keeps record addresses.
+struct VoxelSetColdBlock {
+    std::unique_ptr<VoxelSetColdData> data_;
+
+    VoxelSetColdBlock() = default;
+    VoxelSetColdBlock(const VoxelSetColdBlock &other)
+        : data_{other.data_ ? std::make_unique<VoxelSetColdData>(*other.data_) : nullptr} {}
+    VoxelSetColdBlock(VoxelSetColdBlock &&) noexcept = default;
+    VoxelSetColdBlock &operator=(const VoxelSetColdBlock &other) {
+        return *this = VoxelSetColdBlock{other};
+    }
+    VoxelSetColdBlock &operator=(VoxelSetColdBlock &&) noexcept = default;
+    ~VoxelSetColdBlock() = default;
+};
 } // namespace detail
 
 // Allocates a contiguous span of voxels in the canvas VoxelPool.
@@ -160,41 +219,6 @@ struct C_VoxelSetNew {
     std::span<IRRender::VoxelGpuPosition> globalPositions_;
 
     std::span<C_Voxel> voxels_;
-
-    // Headless / pre-canvas staging. Populated by the dense-data ctor
-    // when no render canvas is active at construction time (tests,
-    // asset-only tooling, prefab spawn before a canvas exists). When
-    // present, `numVoxels_` is 0 and the pool spans are empty —
-    // the canonical data lives here and `recordCount()` reflects it.
-    // `attachToCanvas` moves these into the pool span and clears the
-    // staging vector.
-    std::vector<C_Voxel> pendingVoxels_;
-
-    // Origin of `pendingVoxels_` data in voxel-grid space, i.e. the
-    // value of `IRAsset::DenseVoxelSet::boundsMin_`. The staged
-    // entry at flat index i corresponds to grid position
-    // `pendingBoundsMin_ + index1DtoIndex3D(i, size_)`. Only
-    // meaningful when `pendingVoxels_` is non-empty.
-    ivec3 pendingBoundsMin_ = ivec3(0);
-
-    // Authored-source snapshot for the GRID inverse re-voxelize —
-    // the CPU analog of the detached path's `C_DetachedRevoxelizeBuffer::
-    // sourceGrid_`. While a GRID-mode set rotates, REBUILD_GRID_VOXELS
-    // re-arranges the pool span per frame (slot i becomes "dest cell i", and
-    // colors are duplicated across slots wherever one source voxel covers
-    // several dest cells), so the pool colors stop being the authored truth.
-    // This vector holds that truth: built lazily by the rebuild system on the
-    // first non-identity frame (a copy of the span's colors), consumed every
-    // rotating frame, and cleared again on the next identity frame after the
-    // system restores the span — so its non-emptiness IS the "span is in a
-    // re-voxelized arrangement" state, with no separate flag to drift.
-    // The color mutators mirror writes into it while it exists so a
-    // mutation during a spin survives the per-frame re-derivation. Raw
-    // `voxels_` span writes (the SDF-carve pattern) bypass the mirror — they
-    // are only valid on a set that has not begun GRID rotation (carve at
-    // creation time, before the first rotated frame), same window in which
-    // `syncActiveMask()` is honest.
-    std::vector<C_Voxel> rotationSourceVoxels_;
 
     // `targetCanvas` selects which canvas's voxel pool this set allocates
     // from. `kNullEntity` (the default) selects the currently-active canvas,
@@ -336,12 +360,12 @@ struct C_VoxelSetNew {
         : numVoxels_{0}
         , size_{size}
         , anchor_{anchor}
-        , canvasEntity_{canvasEntity}
-        , pendingVoxels_{std::move(voxels)}
-        , pendingBoundsMin_{boundsMin} {}
+        , canvasEntity_{canvasEntity} {
+        stage(boundsMin, std::move(voxels));
+    }
 
     // Dense-data ctor for Prefab.spawn — headless-safe: stages in
-    // `pendingVoxels_` without a canvas, allocates from the pool with one.
+    // `pendingVoxels()` without a canvas, allocates from the pool with one.
     // Bounds + ordering semantics live in `voxel/CLAUDE.md` "C_VoxelSetNew
     // headless / staged mode" and `voxel/dense_bridge.hpp`.
     C_VoxelSetNew(
@@ -377,8 +401,7 @@ struct C_VoxelSetNew {
 
         if (canvasEntity_ == IREntity::kNullEntity) {
             // Headless / pre-canvas staging path.
-            pendingVoxels_.assign(voxels.begin(), voxels.end());
-            pendingBoundsMin_ = boundsMin;
+            stage(boundsMin, std::vector<C_Voxel>(voxels.begin(), voxels.end()));
             return;
         }
 
@@ -390,9 +413,68 @@ struct C_VoxelSetNew {
         IRE_LOG_DEBUG("Allocated {} dense voxel(s) from voxel_ref", numVoxels_);
     }
 
+    // Records of a staged set, empty once it is pool-resident. The span edits
+    // records in place; it cannot grow a set that has none.
+    std::span<C_Voxel> pendingVoxels() {
+        return m_cold.data_ ? std::span<C_Voxel>{m_cold.data_->pendingVoxels_}
+                            : std::span<C_Voxel>{};
+    }
+
+    std::span<const C_Voxel> pendingVoxels() const {
+        return m_cold.data_ ? std::span<const C_Voxel>{m_cold.data_->pendingVoxels_}
+                            : std::span<const C_Voxel>{};
+    }
+
+    // Grid-space origin the set was staged with, zero for a set built into a
+    // pool. `localOriginMin()` is the origin of a set in either state.
+    ivec3 pendingBoundsMin() const {
+        return m_cold.data_ ? m_cold.data_->pendingBoundsMin_ : ivec3(0);
+    }
+
+    // Authored records of a set whose span REBUILD_GRID_VOXELS has rearranged;
+    // empty while the span itself is authored. Take the span once before a
+    // per-voxel loop.
+    std::span<C_Voxel> rotationSourceVoxels() {
+        return m_cold.data_ ? std::span<C_Voxel>{m_cold.data_->rotationSourceVoxels_}
+                            : std::span<C_Voxel>{};
+    }
+
+    std::span<const C_Voxel> rotationSourceVoxels() const {
+        return m_cold.data_ ? std::span<const C_Voxel>{m_cold.data_->rotationSourceVoxels_}
+                            : std::span<const C_Voxel>{};
+    }
+
+    // Snapshot @p records as the authored source of a GRID rotation. An empty
+    // @p records clears the snapshot.
+    void captureRotationSource(std::span<const C_Voxel> records) {
+        if (records.empty()) {
+            clearRotationSource();
+            return;
+        }
+        std::vector<C_Voxel> snapshot(records.begin(), records.end());
+        if (!m_cold.data_) {
+            m_cold.data_ = std::make_unique<detail::VoxelSetColdData>();
+        }
+        m_cold.data_->rotationSourceVoxels_ = std::move(snapshot);
+    }
+
+    void clearRotationSource() {
+        if (!m_cold.data_) {
+            return;
+        }
+        m_cold.data_->rotationSourceVoxels_ = {};
+        releaseColdBlockIfUnused();
+    }
+
+    // Diagnostic for tests of the block's lifetime, which the accessors above
+    // cannot tell from an emptied one. Never branch on it.
+    bool ownsColdBlock() const {
+        return m_cold.data_ != nullptr;
+    }
+
     std::size_t recordCount() const {
-        return pendingVoxels_.empty() ? static_cast<std::size_t>(numVoxels_)
-                                      : pendingVoxels_.size();
+        const std::size_t staged = pendingVoxels().size();
+        return staged == 0 ? static_cast<std::size_t>(numVoxels_) : staged;
     }
 
     void onDestroy() {
@@ -425,7 +507,7 @@ struct C_VoxelSetNew {
     // its own pool. Transactional: the replacement is allocated and fully
     // seeded before the old span is freed, and nothing changes when the pool
     // cannot admit the request (returns false). The first `numVoxels_` slots
-    // take the authored records — `rotationSourceVoxels_` while a GRID pose
+    // take the authored records — `rotationSourceVoxels()` while a GRID pose
     // is active, never the derived destination arrangement — with their
     // local positions, offsets, globals, and per-voxel transform indices; the
     // tail starts inactive. Owner id, GPU transform slot, fog carrier policy,
@@ -452,12 +534,13 @@ struct C_VoxelSetNew {
         std::vector<vec3> &offsets = pool.getPositionOffsets();
         std::vector<IRRender::VoxelGpuPosition> &globals = pool.getPositionGlobals();
         std::vector<C_Voxel> &colors = pool.getColors();
-        const bool rotated = rotationSourceVoxels_.size() == authored;
+        const std::span<const C_Voxel> rotationSource = rotationSourceVoxels();
+        const bool rotated = rotationSource.size() == authored;
         for (std::size_t i = 0; i < authored; ++i) {
             positions[newStart + i] = positions[oldStart + i];
             offsets[newStart + i] = offsets[oldStart + i];
             globals[newStart + i] = globals[oldStart + i];
-            colors[newStart + i] = rotated ? rotationSourceVoxels_[i] : colors[oldStart + i];
+            colors[newStart + i] = rotated ? rotationSource[i] : colors[oldStart + i];
         }
         for (std::size_t i = authored; i < count; ++i) {
             positions[newStart + i] = IRRender::VoxelGpuPosition{vec3(0.0f), 0.0f};
@@ -576,8 +659,9 @@ struct C_VoxelSetNew {
     // exists, so a mutation made during a GRID spin survives the per-frame
     // re-voxelize.
     void mirrorToRotationSource(int idx) {
-        if (static_cast<std::size_t>(idx) < rotationSourceVoxels_.size()) {
-            rotationSourceVoxels_[idx] = voxels_[idx];
+        const std::span<C_Voxel> rotationSource = rotationSourceVoxels();
+        if (static_cast<std::size_t>(idx) < rotationSource.size()) {
+            rotationSource[idx] = voxels_[idx];
         }
     }
 
@@ -846,7 +930,7 @@ struct C_VoxelSetNew {
     // Canvas-attach / post-load seed pass. Moves a
     // *staged* set (headless-constructed, or freshly deserialized by
     // SaveSerialize<C_VoxelSetNew>) into a live pool span so it renders.
-    // No-op unless the set is staged (`pendingVoxels_` non-empty and
+    // No-op unless the set is staged (`pendingVoxels()` non-empty and
     // `numVoxels_ == 0`) — that honest state, not a dirty flag, gates the
     // one-shot: a seeded set fails the gate, so a per-frame driver that
     // calls this is self-terminating.
@@ -860,7 +944,7 @@ struct C_VoxelSetNew {
     // now pool-resident, which is the driver's cue for the per-entity
     // follow-up (`SEED_STAGED_VOXELS` re-stamps a rigged set's bone slots).
     bool attachToCanvas(IREntity::EntityId canvas = IREntity::kNullEntity) {
-        if (numVoxels_ > 0 || pendingVoxels_.empty()) {
+        if (numVoxels_ > 0 || pendingVoxels().empty()) {
             return false;
         }
         IREntity::EntityId target = canvas != IREntity::kNullEntity ? canvas : canvasEntity_;
@@ -870,11 +954,10 @@ struct C_VoxelSetNew {
         if (!IRPrefab::VoxelPool::hasPool(target)) {
             return false; // no live pool to seed into — leave the set staged
         }
-        // Move the staged records out and seed from the local copy, clearing
-        // pendingVoxels_ up front so the "is this set staged" gate stays honest
-        // (a moved-from vector's state is unspecified). Do NOT try to keep an
-        // exhausted seed retryable by leaving pendingVoxels_ in place: on a
-        // pool-allocation mismatch seedIntoPool zeroes *both* numVoxels_ and
+        // Move the records out before seeding, so the "is this set staged" gate
+        // stays honest. Do NOT try to keep an exhausted seed retryable by
+        // leaving the records in place: on a pool-allocation mismatch
+        // seedIntoPool zeroes *both* numVoxels_ and
         // size_, so a later-frame retry would read extent == (0,0,0), seed zero
         // voxels into a correctly-sized allocation, and leave the set resident
         // over uninitialized slots — a silent render of garbage. A mismatch here
@@ -882,13 +965,15 @@ struct C_VoxelSetNew {
         // load frees no pool space between frames, so the retry never recovers
         // anyway — it only churns SEED_STAGED_VOXELS every frame. Drop the set
         // to a clean non-resident no-render instead; a clean no-render beats a
-        // corrupt render.
-        std::vector<C_Voxel> staged = std::move(pendingVoxels_);
-        pendingVoxels_.clear();
+        // corrupt render. Only the staged origin survives a failed seed, because
+        // `localOriginMin()` still reports it to a save.
+        const std::vector<C_Voxel> staged = std::exchange(m_cold.data_->pendingVoxels_, {});
         seedIntoPool(stagedOrigin(), staged, target);
         if (numVoxels_ <= 0) {
+            releaseColdBlockIfUnused();
             return false;
         }
+        m_cold.data_.reset();
         IRPrefab::VoxelPool::queuePositionRange(
             voxelStartIdx_,
             static_cast<std::size_t>(numVoxels_),
@@ -898,19 +983,19 @@ struct C_VoxelSetNew {
     }
 
     // Local origin a staged set seeds at. CORNER keeps the authored integer
-    // `pendingBoundsMin_`; any other anchor derives its origin from the mode,
-    // because that origin is half-integer and `pendingBoundsMin_` is an
+    // `pendingBoundsMin()`; any other anchor derives its origin from the mode,
+    // because that origin is half-integer and `pendingBoundsMin()` is an
     // `ivec3` that cannot carry it. Deriving is also strictly more
     // robust than trusting a recovered origin: the anchor fixes the local
     // layout by construction, so it survives a save taken while
     // REBUILD_GRID_VOXELS has the span in a re-voxelized arrangement.
     vec3 stagedOrigin() const {
-        return anchor_ == EntityAnchor::CORNER ? vec3(pendingBoundsMin_)
+        return anchor_ == EntityAnchor::CORNER ? vec3(pendingBoundsMin())
                                                : anchorOffset(anchor_, size_);
     }
 
     // Local origin of voxel index (0,0,0), in the pool-independent form staged
-    // mode carries. A staged set keeps it verbatim in `pendingBoundsMin_`; a
+    // mode carries. A staged set keeps it verbatim in `pendingBoundsMin()`; a
     // pool-resident set recovers it from its seeded local position — both
     // seeding paths write `positions_[0] == origin` for a dense box, and
     // REBUILD_GRID_VOXELS rewrites only pool *colors* during a spin, so
@@ -920,27 +1005,29 @@ struct C_VoxelSetNew {
     // `stagedOrigin()` re-derives that case from `anchor_` instead of reading
     // this back.
     ivec3 localOriginMin() const {
-        if (!pendingVoxels_.empty() || numVoxels_ <= 0) {
-            return pendingBoundsMin_;
+        if (!pendingVoxels().empty() || numVoxels_ <= 0) {
+            return pendingBoundsMin();
         }
         return IRMath::roundVec3HalfUp(positions_[0].pos_);
     }
 
     // The set's authored, pool-independent per-voxel records — dense-box-index
     // ordered, `recordCount()` of them. Three sources in priority order: the
-    // staging vector when staged; `rotationSourceVoxels_` when a GRID spin has
+    // staging vector when staged; `rotationSourceVoxels()` when a GRID spin has
     // left the span in a re-voxelized arrangement (its non-emptiness IS that
     // state), so the authored snapshot rather than the frame's resampled
     // colors is what a save or a re-stage carries; otherwise the span. The
     // span is the fallback when the two sizes diverge (a rare span-clamp)
     // rather than risking a short read.
     std::span<const C_Voxel> authoredRecords() const {
-        if (!pendingVoxels_.empty()) {
-            return std::span<const C_Voxel>{pendingVoxels_.data(), pendingVoxels_.size()};
+        const std::span<const C_Voxel> staged = pendingVoxels();
+        if (!staged.empty()) {
+            return staged;
         }
         const std::size_t count = numVoxels_ > 0 ? static_cast<std::size_t>(numVoxels_) : 0u;
-        if (rotationSourceVoxels_.size() == count) {
-            return std::span<const C_Voxel>{rotationSourceVoxels_.data(), count};
+        const std::span<const C_Voxel> rotationSource = rotationSourceVoxels();
+        if (rotationSource.size() == count) {
+            return rotationSource;
         }
         return std::span<const C_Voxel>{voxels_.data(), count};
     }
@@ -948,21 +1035,23 @@ struct C_VoxelSetNew {
     // Edits are indexed in the authored local canvas, never rotated output slots.
     // Finish each batch with resyncAfterAuthoredEdits().
     std::span<C_Voxel> mutableAuthoredRecords() {
-        if (!pendingVoxels_.empty())
-            return pendingVoxels_;
+        const std::span<C_Voxel> staged = pendingVoxels();
+        if (!staged.empty())
+            return staged;
         const std::size_t count = numVoxels_ > 0 ? static_cast<std::size_t>(numVoxels_) : 0u;
-        if (rotationSourceVoxels_.size() == count)
-            return std::span<C_Voxel>{rotationSourceVoxels_.data(), count};
+        const std::span<C_Voxel> rotationSource = rotationSourceVoxels();
+        if (rotationSource.size() == count)
+            return rotationSource;
         return std::span<C_Voxel>{voxels_.data(), count};
     }
 
     void resyncAfterAuthoredEdits() {
-        if (!pendingVoxels_.empty()) {
-            IRPrefab::Voxel::recomputeFaceOccupancy(pendingVoxels_, size_);
+        if (!pendingVoxels().empty()) {
+            IRPrefab::Voxel::recomputeFaceOccupancy(pendingVoxels(), size_);
         } else if (
-            numVoxels_ > 0 && rotationSourceVoxels_.size() == static_cast<std::size_t>(numVoxels_)
+            numVoxels_ > 0 && rotationSourceVoxels().size() == static_cast<std::size_t>(numVoxels_)
         ) {
-            IRPrefab::Voxel::recomputeFaceOccupancy(rotationSourceVoxels_, size_);
+            IRPrefab::Voxel::recomputeFaceOccupancy(rotationSourceVoxels(), size_);
             // The GRID rebuild consumes this source on the next update. Do not
             // copy its current raster destination back over the edited source.
             markPoolRecordsChanged();
@@ -972,8 +1061,8 @@ struct C_VoxelSetNew {
     }
 
     // Self-side half of the canvas-teardown re-stage: fold the
-    // authored records and local origin back into `pendingVoxels_` /
-    // `pendingBoundsMin_` — exactly the staged state `attachToCanvas` seeds
+    // authored records and local origin back into `pendingVoxels()` /
+    // `pendingBoundsMin()` — exactly the staged state `attachToCanvas` seeds
     // from — and forget the span and the canvas. The canvas that owns a set's
     // pool destroys that pool with itself, so `canvasEntity_`, `voxelStartIdx_`
     // and `numVoxels_` all stop meaning anything at once; re-staging rather
@@ -996,15 +1085,17 @@ struct C_VoxelSetNew {
     // indices are re-stamped from `gpuTransformSlot_`, which is the set's own
     // (the slot allocator is world-scoped, not pool-scoped) and so survives.
     void detachToStaged() {
+        // With the span gone, "the span is in a re-voxelized arrangement" stops
+        // being a state this set can be in, so both arms drop the snapshot.
         if (numVoxels_ > 0) {
-            // Recover the pool-independent form BEFORE the span views go away.
-            // `numVoxels_ > 0` implies `pendingVoxels_` is empty (`attachToCanvas`
-            // moves the staging vector out before seeding, and both ctors'
-            // mismatch paths zero `numVoxels_`), so `authored` never aliases the
-            // destination.
+            // Recover the pool-independent form BEFORE the span views go away,
+            // and copy it before `stage` replaces the block: a rotated set's
+            // authored records live in that block.
             const std::span<const C_Voxel> authored = authoredRecords();
-            pendingBoundsMin_ = localOriginMin();
-            pendingVoxels_.assign(authored.begin(), authored.end());
+            const ivec3 origin = localOriginMin();
+            stage(origin, std::vector<C_Voxel>(authored.begin(), authored.end()));
+        } else {
+            clearRotationSource();
         }
         numVoxels_ = 0;
         allocatedVoxels_ = 0;
@@ -1015,11 +1106,6 @@ struct C_VoxelSetNew {
         positionOffsets_ = {};
         globalPositions_ = {};
         voxels_ = {};
-        // With the span gone, "the span is in a re-voxelized arrangement" stops
-        // being a state this set can be in; the authored records it held are
-        // already in `pendingVoxels_`.
-        rotationSourceVoxels_.clear();
-        rotationSourceVoxels_.shrink_to_fit();
         // A staged or empty set still had no span to release, but a saved
         // `canvasEntity_` naming a dying canvas is a dangling id either way.
         // Dropping it makes `attachToCanvas` resolve against the active canvas
@@ -1029,6 +1115,20 @@ struct C_VoxelSetNew {
     }
 
   private:
+    // Replace the block with one that holds @p voxels staged at @p boundsMin.
+    void stage(ivec3 boundsMin, std::vector<C_Voxel> voxels) {
+        m_cold.data_ = std::make_unique<detail::VoxelSetColdData>();
+        m_cold.data_->pendingVoxels_ = std::move(voxels);
+        m_cold.data_->pendingBoundsMin_ = boundsMin;
+        releaseColdBlockIfUnused();
+    }
+
+    void releaseColdBlockIfUnused() {
+        if (m_cold.data_->holdsNothing()) {
+            m_cold.data_.reset();
+        }
+    }
+
     // The exit of a record mutator that moves no cull bound: queue the
     // record range and tell a static owner. A mutator that changes alpha or
     // position exits through `markPoolRecordsChanged`, which also evicts the
@@ -1178,9 +1278,14 @@ struct C_VoxelSetNew {
         }
         IRPrefab::Voxel::recomputeFaceOccupancy(voxels_, size_);
     }
+
+    // Staging and GRID-rotation data, owned only while the set has some: a
+    // set built into a pool and never rotated keeps this null, so the row the
+    // per-set systems walk stays small.
+    detail::VoxelSetColdBlock m_cold;
 };
 
-static_assert(sizeof(C_VoxelSetNew) == 200);
+static_assert(sizeof(C_VoxelSetNew) == 144);
 
 } // namespace IRComponents
 

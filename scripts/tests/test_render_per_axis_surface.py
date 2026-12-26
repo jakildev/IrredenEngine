@@ -91,7 +91,7 @@ int main(int argc,char** argv) {
         const FaceFields overflow=scatterFace(true,cell,encoded,canvasSize,
                                               storeFrame,visibleFaceIds);
         if(overflow.overflowEntityId.x!=123 || overflow.overflowEntityId.y!=456 ||
-           overflow.overflowAO!=11.f/15.f || regular.overflowAO!=1.f) return 12;
+           overflow.overflowAO!=1.f-3*49.f/512.f || regular.overflowAO!=1.f) return 12;
         if(regular.faceId!=faceId || overflow.faceId!=faceId) {
             std::fprintf(stderr,"signed face identity\n");return 1;
         }
@@ -178,7 +178,7 @@ FaceFields scatterFace(bool overflowMode,ivec2 cell,int encoded,ivec2 canvasSize
     const uint linear=uint(cell.y*canvasSize.x+cell.x);
     const uint packed=uint(cell.x)|(uint(cell.y)<<16u);
     const uint regularCells[]={0u,linear,0u};
-    const uint overflowCells[]={0u,0u,0u,0u,packed,0u,uint(encoded),0xB0000001u};
+    const uint overflowCells[]={0u,0u,0u,0u,packed,0u,uint(encoded),0x30000001u};
     const ivec2 entityIds[]={ivec2(0),ivec2(123,456)};
     FaceFields out;
     const uint* compactedCells=overflowMode?overflowCells:regularCells;
@@ -283,12 +283,13 @@ struct vec4 {
 };
 """)
     helpers = "\n".join(functions(common, name) for name in (
-        "faceOutwardNormal6", "decodeSlot", "decodeFlipPerAxis", "overflowEntryCell",
-        "overflowVoxelIndex", "overflowAO"))
+        "faceOutwardNormal6", "decodeSlot", "decodeFlipPerAxis", "overflowEntryCell"))
+    contact = (ROOT / "engine/render/src/shaders/ir_voxel_contact_ao.glsl").read_text()
+    helpers += "\n" + "\n".join(functions(contact, name) for name in (
+        "voxelContactOcclusion", "voxelContactAO", "overflowVoxelIndex", "overflowAO"))
     constants = "\n".join(re.search(
         r"(?:const|constant) uint " + name + r" = [^;]+;", common).group()
-        for name in ("kFaceSortRecordWords", "kOverflowCutFaceBit",
-                     "kOverflowVoxelIndexMask"))
+        for name in ("kFaceSortRecordWords", "kOverflowCutFaceBit"))
     helpers = constants.replace("constant", "const") + "\n" + helpers
     entry = host(functions(sampler, "worldSurfaceSunShadowFactor"))
     controls = surface_controls(host(functions(surface, "perAxisFaceSurfacePoint")))

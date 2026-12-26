@@ -72,6 +72,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/script/ir_script_utils.hpp>
+#include <irreden/script/lua_hover_help_bindings.hpp>
 #include <irreden/script/lua_script.hpp>
 #include <irreden/script/lua_text_bindings.hpp>
 #include <irreden/utility/path_utils.hpp>
@@ -259,6 +260,7 @@ inline void bindWidgets(
         lua["IRGui"] = lua.create_table();
     }
     sol::table gui = lua["IRGui"];
+    bindHoverHelp(script);
 
     gui["makePanel"] = [](int x,
                           int y,

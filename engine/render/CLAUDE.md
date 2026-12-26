@@ -38,7 +38,7 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 - `cmake/run_glsl_reserved_word_check.cmake` rejects GLSL reserved words as
   `.glsl` identifiers (NVIDIA GL fails); rename the `.metal` twin.
 - Derive large SSBO word indices at runtime; constant ones cost NVIDIA minutes per cold link.
-- The sun record pool (slot 28) is capacity-parametric: GLSL derives the capacity from `FrameDataSun.sunRecordBufferWords` (the bake system publishes the pool's word count with each frame upload; a kernel that addresses the pool binds slot 29 with it), Metal reads the header word at `kSourceFaceCapacityOffset`, and every word from the spill counter on is addressed through the `sourceFace*Index` helpers. The `kSourceFace*Offset` constants describe the default allocation only; a CPU reader takes the bake system's `recordLayout_` ([capacity design](../../docs/design/sun-face-index-capacity.md#record-pool-exhaustion)).
+- The sun record pool (slot 28) is capacity-parametric: GLSL derives the capacity from `FrameDataSun.sunRecordBufferWords` (the bake system publishes the pool's word count with each frame upload; a kernel that addresses the pool binds slot 29 with it), Metal reads the header word at `kSourceFaceCapacityOffset`, and every word from the spill counter on is addressed through the `sourceFace*Index` helpers. A live capacity of 0 is valid (the exact stand-down). The `kSourceFace*Offset` constants describe the default allocation only; a CPU reader takes the bake system's `recordLayout_` ([capacity design](../../docs/design/sun-face-index-capacity.md#record-pool-exhaustion)).
 - NVIDIA GL defers a self-fed indirect dispatch; what releases it: `detail::forEachOverflowSortStep`.
 - NVIDIA GL blocks the CPU until the GPU drains on a `subData` into a buffer a queued shader wrote, on an indirect dispatch or draw from a buffer a shader wrote this frame, and on a readback of the newest GPU counters. Each goes through a GPU-timeline copy: `IRRender::resetBufferFromSeed` from a constant buffer (`HoveredEntityIdReset`, `overflowCtrlSeed_`, `cellIndirectReset_`), `IRRender::publishIndirectArgs` into an args copy no program binds (`indirectArgsBuf_`, `perAxisIndirectArgsBuf_`, `cellIndirectArgs_`, `overflowSortArgsCopyBuf_`, `overflowDrawArgs_`), and for readbacks a `detail::GpuReadbackRing` slot handed over only once `completedSubmissionSerial()` reaches the serial that encoded its copy (`cullStatsRing_`, `overflowCtrlRing_`); never gate a readback on "N writes ago", since on Metal a frame's writes share one uncommitted command buffer and `getSubData` reads shared storage without waiting.
 
@@ -84,9 +84,9 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
   interpolated varying; producers place through `placeGatherQuad` ([contract](../../docs/design/trixel-gather-sampling.md)).
 - CPU frame-data structs and shader blocks must agree on field order, `std140`
   padding, and binding index; every hard-coded binding has a `kBufferIndex_*` twin.
-- Metal buffer indices 0–30 except 21 are occupied. A pass needing another
-  buffer must use slot 21 or bind an occupied slot transiently and restore the
-  prior binding itself.
+- Metal buffer indices 0–30 are occupied, 21 only as transient scratch that no
+  pass owns past its dispatch. A pass needing another buffer binds slot 21, or
+  binds an occupied slot transiently and restores the prior binding itself.
 
 ## GPU resource contracts
 

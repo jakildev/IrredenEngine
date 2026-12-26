@@ -88,6 +88,7 @@ _POPULATION_FILES = (
     "scripts/perf/sun_hierarchy_probe.py",
     "scripts/perf/sun_query_probe.py",
     "scripts/perf/sun_record_loss_stability.py",
+    "scripts/perf/tree_digest.py",
 )
 _MANIFEST_GLOB = "creations/demos/*/test/references/manifest.json"
 

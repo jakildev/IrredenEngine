@@ -8,10 +8,12 @@
 
 #include <irreden/render/command_suite_presentation.hpp>
 #include <irreden/render/help_overlay.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/pipeline_suite_create.hpp>
 #include <irreden/render/perf_hud.hpp>
 #include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/settings_menu.hpp>
+#include <irreden/render/text_scale_setting.hpp>
 
 #include <list>
 
@@ -102,6 +104,9 @@ inline std::list<IRSystem::SystemId> renderSystems(const Options &options = {}) 
 }
 
 inline void registerCommands(const Options &options = {}) {
+    if (options.escape_ == EscapeKey::SETTINGS) {
+        Text::registerTextScaleSetting();
+    }
     if (options.escape_ != EscapeKey::UNBOUND) {
         IR_ASSERT(
             !IRCommand::isButtonBound(

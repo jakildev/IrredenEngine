@@ -33,6 +33,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/fleet/tests/lib_assert.sh
 source "$(dirname "$0")/lib_assert.sh"
+source "$(dirname "$0")/lib_pending_review.sh"
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 TMPROOT=$(mktemp -d)
@@ -62,6 +63,11 @@ case "$*" in
     *"/timeline?per_page=100"*)
         [[ -z "${STUB_TIMELINE_DOWN:-}" ]] || exit 1
         cat "$FIX/timeline.json"
+        ;;
+    "api --paginate graphql"*|"api graphql"*) exit 64 ;;
+    *"/pulls/"*"/reviews?per_page=100 --paginate")
+        [[ -z "${STUB_REVIEWS_DOWN:-}" ]] || exit 1
+        cat "$FIX/reviews.json" 2>/dev/null || echo '[]'
         ;;
     *"/comments -f since="*) cat "$FIX/comments.json" ;;
     "api repos/"*"/issues/"*) cat "$FIX/issue.json" ;;
@@ -433,6 +439,37 @@ assert_contains "$out" "outcome=yes, target=task:engine:42, verdict=finished" "l
 [[ ! -f "$COUNTS_DIR/task-engine-42" && ! -f "$FLEET_STATE_DIR/abandoned/task-engine-42" ]] \
     && ok "dispatch counter and abandonment counter cleared" || bad "a ledger survived the finish"
 [[ ! -f "$FLEET_STATE_DIR/dispatch/pane-1.json" ]] && ok "record consumed" || bad "record left"
+
+echo "T7b: a review pane's own unpublished review is handed to a verdict-replay"
+HEAD40=$(printf 'a%.0s' {1..40})
+journal() { pending_review_json "$2" "$1" > "$FIX/reviews.json"; }  # journal <agent> <head>
+REVIEWING='{"name":"fleet:reviewing-mac-pool-3"}'
+pull "{\"head\":{\"sha\":\"$HEAD40\"},\"labels\":[]}"
+issue "$REVIEWING"; journal pool-3 "$HEAD40"
+assert_eq "$(assess review:engine:60 pool-3 "$DISPATCHED")" "handoff" "own current-head journal -> handoff"
+assert_eq "$(assess verdict-replay:engine:60 pool-3 "$DISPATCHED")" "abandoned" \
+    "a replay that left it standing is judged as any other exit"
+assert_eq "$(STUB_REVIEWS_DOWN=1 assess review:engine:60 pool-3 "$DISPATCHED")" "abandoned" \
+    "unreadable reviews -> the ordinary verdict"
+journal pool-4 "$HEAD40"
+assert_eq "$(assess review:engine:60 pool-3 "$DISPATCHED")" "abandoned" "another pane's journal is not ours"
+journal pool-3 "$(printf 'b%.0s' {1..40})"
+assert_eq "$(assess review:engine:60 pool-3 "$DISPATCHED")" "abandoned" "an old head's journal hands nothing off"
+journal pool-3 "$HEAD40"
+for key in review-engine-60 verdict-replay-engine-60 review-engine-61; do printf 2 > "$COUNTS_DIR/$key"; done
+rm -f "$FLEET_STATE_DIR/triggers/sonnet-reviewer"; : > "$CLAIM_LOG"
+echo '{}' > "$FLEET_SESSIONS_DIR/pool-3.session.json"
+record 1 review:engine:60
+out=$(complete)
+assert_contains "$out" "outcome=yes, target=review:engine:60, verdict=handoff" "logged outcome=yes verdict=handoff"
+assert_contains "$(cat "$CLAIM_LOG")" "review-release 60 pool-3" "the claim is released"
+assert_absent "$(cat "$CLAIM_LOG")" "--require-verdict" "with the plain release"
+[[ -f "$FLEET_STATE_DIR/triggers/sonnet-reviewer" ]] && ok "the replay lane is re-armed" || bad "no re-arm"
+[[ ! -f "$COUNTS_DIR/review-engine-60" ]] && ok "the review target's ledger is cleared" || bad "ledger kept"
+assert_eq "$(cat "$COUNTS_DIR/verdict-replay-engine-60")/$(cat "$COUNTS_DIR/review-engine-61")" "2/2" \
+    "no other target's ledger is touched"
+[[ ! -e "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "the session is not resumed" || bad "session kept"
+rm -f "$FIX/reviews.json" "$FIX/pull.json" "$COUNTS_DIR"/*-engine-6*; issue ''
 
 echo "T8: declined is an empty exit that writes the decline memory; the dispatch counter stands"
 printf '3' > "$COUNTS_DIR/task-engine-42"

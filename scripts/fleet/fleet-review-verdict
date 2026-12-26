@@ -3,7 +3,10 @@
 # only if this agent actually holds the reviewing claim on that PR and a
 # submitted review body exists for the PR's current head.
 #
-# This is a thin guard in FRONT of fleet-transition. fleet-transition is
+# --submit publishes a fleet review and its verdict as one transaction
+# (fleet_review_transaction.py): claim, pending review, edge, proof, submit.
+# The label-only form is a thin guard in FRONT of fleet-transition, for smoke
+# verdicts and for a human reviewing interactively. fleet-transition is
 # the sole state-machine mechanism (it computes the effective label delta
 # and applies it idempotently); this wrapper adds two preconditions to the
 # reviewer-verdict lane: refuse to stamp a verdict onto a PR the agent
@@ -26,21 +29,27 @@
 # Usage:
 #   fleet-review-verdict <verdict-transition> <pr-number> \
 #       [--agent <name>] [--repo engine|game|<owner/name>] [--no-review-check] [--dry-run]
+#   fleet-review-verdict --submit <verdict-transition> <pr-number> --head <oid> \
+#       --body-file <file> --agent <name> [--repo engine|game|<owner/name>] [--dry-run]
 #   fleet-review-verdict --replay <pr-number> --agent <name> [--repo engine|game|<owner/name>] [--dry-run]
 #
-# Replay (`verdict-replay` dispatch targets): the PR's newest submitted review
-#   on the current head is a fleet review whose edge never landed. The edge is
+# Submit: --head is the commit the review read, and the body carries a
+#   **Verdict:** line naming the same edge, a `Reviewed by` footer, and
+#   `<!-- fleet-review dispatch=<FLEET_DISPATCH_ID> agent=<name> -->`. The
+#   claim is taken first and is a no-op while held; refused, nothing is
+#   written. Run the same command again after exit 1: it resumes the pending
+#   review instead of writing a second one.
+#
+# Replay (`verdict-replay` dispatch targets): an interrupted --submit is
+#   published when its journal proves the edge landed and no later verdict
+#   event stands, and withdrawn otherwise; no label is written either way. With
+#   no journal, the PR's newest submitted review on the current head is a fleet
+#   review posted without one, whose edge never landed. That edge is
 #   read from that body (fleet_review_replay.verdict_edge: `**Verdict:**
 #   needs-fix` -> verdict-needs-fix; `approve` -> verdict-needs-opus-recheck
 #   when a line starts `Opus recheck required:`, else verdict-approve-nits
 #   with a substantive `### Nits`, else verdict-approve), the head is re-read
 #   just before the swap, and nothing is ever posted. The claim is required.
-#
-# Swept claim: with --agent and no claim label, the wrapper re-takes the claim
-#   once instead of refusing, but only when no other reviewing claim stands
-#   and the head review is this login's own fleet review carrying the
-#   `<!-- fleet-review dispatch=<FLEET_DISPATCH_ID> agent=<name> -->`
-#   provenance of this very dispatch. Anything else is the misroute refusal.
 #
 # Options:
 #   --agent <name>  The reviewing agent (worktree basename passed to
@@ -61,10 +70,13 @@
 #                   Skip the current-head review-body check. Reserved for the
 #                   label-fixup lane fenced by REVIEWER-PROTOCOL.md; ordinary
 #                   reviewer verdicts must never pass this flag.
+#   --submit        Submit mode (above).
+#   --head <oid>    The reviewed commit, 40 hex digits. --submit only.
+#   --body-file <f> The review body. --submit only.
 #   --replay        Replay mode (above): takes <pr-number> and no transition.
 #   --dry-run       Print what would happen; make no changes. Passed through
-#                   to fleet-transition. The claim check still runs; a claim
-#                   re-take is reported, not written.
+#                   to fleet-transition. --submit takes no claim and expects
+#                   one to be held.
 #   -h, --help      Show this help.
 #
 # Exit status:
@@ -73,12 +85,16 @@
 #   2  usage / validation error (unknown/non-verdict transition, bad number,
 #      missing --agent value) — no writes performed
 #   4  MISROUTE GUARD: --agent given but this agent does not hold the
-#      reviewing claim on the PR — no writes performed
+#      reviewing claim on the PR, or --submit could not take it — no writes
 #   5  REVIEW-BODY GUARD: no submitted review pins the PR's current head —
 #      no writes performed. With --agent only a review from a
 #      FLEET_REVIEW_ACTORS login counts; without it, a trusted account's.
 #   6  REPLAY GUARD: --replay found no fleet review on the current head, its
-#      body names no unambiguous verdict, or the head moved — no writes
+#      body names no unambiguous verdict, or the head moved. With --submit:
+#      the head moved and any edge it had applied is off again — review the
+#      new head
+#   7  another pending review stands on the PR, or a label-only call followed
+#      this dispatch's own transaction — no writes performed
 #
 # Source of truth: scripts/fleet/fleet-review-verdict in the engine repo.
 # Installed to ~/bin/ by scripts/fleet/install.sh.
@@ -113,6 +129,9 @@ repo_slug=""
 dry_run=0
 review_check=1
 replay=0
+submit=0
+head_arg=""
+body_file=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -147,6 +166,19 @@ while [[ $# -gt 0 ]]; do
             shift ;;
         --no-review-check) review_check=0; shift ;;
         --replay) replay=1; shift ;;
+        --submit) submit=1; shift ;;
+        --head|--body-file)
+            if [[ -z "${2:-}" || "${2:-}" == --* ]]; then
+                echo "$PROG: $1 requires a value" >&2; exit 2
+            fi
+            if [[ "$1" == --head ]]; then head_arg="$2"; else body_file="$2"; fi
+            shift 2 ;;
+        --head=*|--body-file=*)
+            if [[ -z "${1#*=}" ]]; then
+                echo "$PROG: ${1%%=*} requires a value" >&2; exit 2
+            fi
+            if [[ "$1" == --head=* ]]; then head_arg="${1#*=}"; else body_file="${1#*=}"; fi
+            shift ;;
         --dry-run) dry_run=1; shift ;;
         -h|--help)
             awk 'NR==1 {next} /^#/ {print; next} {exit}' "$0" | sed 's/^# \{0,1\}//'
@@ -163,6 +195,23 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ "$submit" -eq 1 ]]; then
+    if [[ "$replay" -eq 1 || "$review_check" -eq 0 || -z "$agent" || -z "$body_file" ]]; then
+        echo "$PROG: --submit takes --agent, --head and --body-file, and neither --replay nor --no-review-check" >&2
+        exit 2
+    fi
+    if ! [[ "$head_arg" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "$PROG: --submit needs --head <the 40-hex commit that was reviewed>, got '$head_arg'" >&2; exit 2
+    fi
+    if [[ ! -r "$body_file" ]]; then
+        echo "$PROG: cannot read the review body '$body_file'" >&2; exit 2
+    fi
+    if [[ -z "${FLEET_DISPATCH_ID:-}" || "${FLEET_DISPATCH_ID:-}" == preclaim ]]; then
+        echo "$PROG: --submit needs the FLEET_DISPATCH_ID of a dispatched review" >&2; exit 2
+    fi
+elif [[ -n "$head_arg$body_file" ]]; then
+    echo "$PROG: --head and --body-file belong to --submit" >&2; exit 2
+fi
 if [[ "$replay" -eq 1 ]]; then
     # The edge comes from the review body; the one positional is the PR.
     if [[ -n "$number" ]]; then
@@ -175,6 +224,7 @@ if [[ "$replay" -eq 1 ]]; then
 fi
 if [[ ( -z "$transition" && "$replay" -eq 0 ) || -z "$number" ]]; then
     echo "$PROG: usage: $PROG <verdict-transition> <pr-number> [--agent <name>] [--repo <slug>] [--no-review-check] [--dry-run]" >&2
+    echo "$PROG:        $PROG --submit <verdict-transition> <pr-number> --head <oid> --body-file <file> --agent <name> [--repo <slug>] [--dry-run]" >&2
     echo "$PROG:        $PROG --replay <pr-number> --agent <name> [--repo <slug>] [--dry-run]" >&2
     exit 2
 fi
@@ -250,39 +300,31 @@ read_head_review() {
     return 0
 }
 
-# retake_swept_claim — the claim this dispatch took was swept while its review
-# was being written. Re-take it only for the review this dispatch posted:
-# a different reviewer's body, a different dispatch or agent, or a claim
-# another reviewer now holds is the misroute the guard exists to refuse.
-retake_swept_claim() {
-    local dispatch="${FLEET_DISPATCH_ID:-}" login slug
-    local -a claim_ns=()
-    [[ -n "$dispatch" && "$dispatch" != preclaim ]] || return 1
-    if printf '%s\n' "$live_labels" | grep -q '^fleet:reviewing-'; then
-        echo "$PROG: another reviewing claim stands on #$number; not re-taking." >&2
-        return 1
-    fi
-    read_head_review || return 1
-    if [[ "$HR_FLEET" != 1 || "$HR_DISPATCH" != "$dispatch" || "$HR_AGENT" != "$agent" ]]; then
-        echo "$PROG: the current-head review on #$number is not this dispatch's own; not re-taking." >&2
-        return 1
-    fi
-    login="$(gh api user --jq '.login' 2>/dev/null | tr -d '\r')" || return 1
-    if [[ -z "$login" || "$HR_AUTHOR" != "$login" ]]; then
-        echo "$PROG: the current-head review on #$number is by '$HR_AUTHOR', not '$login'; not re-taking." >&2
-        return 1
-    fi
-    slug="$repo_slug"
+# transaction <submit|recover|state> [args] — fleet_review_transaction.py on
+# this PR. It reads under the user identity, so it needs the slug spelled out.
+transaction() {
+    local command="$1" slug="$repo_slug"; shift
     if [[ -z "$slug" ]]; then
-        slug="$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null | tr -d '\r')" || return 1
+        slug="$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null | tr -d '\r')" || slug=""
+        if [[ -z "$slug" ]]; then
+            echo "$PROG: could not read this clone's repository; pass --repo." >&2
+            return 1
+        fi
     fi
-    case "$slug" in game|jakildev/irreden) claim_ns=(--repo game) ;; esac
-    if [[ "$dry_run" -eq 1 ]]; then
-        echo "$PROG: (dry-run) would re-take '$claim_label' on #$number." >&2
-        return 0
+    python3 "$runtime_dir/fleet_review_transaction.py" "$command" \
+        --repo "$slug" --pr "$number" "$@"
+}
+
+# Records the verdict for `fleet-claim review-release --require-verdict`. The
+# next review-claim clears it, so an old verdict cannot satisfy a new claim.
+record_verdict() {
+    local claims_dir="${FLEET_CLAIMS_DIR:-$HOME/.fleet/claims}"
+    [[ -n "$agent" && "$dry_run" -eq 0 ]] || return 0
+    mkdir -p "$claims_dir"
+    if ! printf '%s\n' "$number" >"$claims_dir/_review-verdict-${agent}"; then
+        echo "$PROG: verdict applied, but could not record the guarded release marker." >&2
+        return 1
     fi
-    fleet-claim ${claim_ns[@]+"${claim_ns[@]}"} review-claim "$number" "$agent" >/dev/null || return 1
-    echo "$PROG: re-took the swept '$claim_label' on #$number for this dispatch's own review." >&2
 }
 
 # ----------------------------------------------------------------------
@@ -315,16 +357,74 @@ if [[ -n "$agent" ]]; then
     fi
     claim_label="fleet:reviewing-${host}-${agent}"
 
+    # The claim comes before anything is written, so a review whose claim was
+    # swept while it was being composed is published only under a claim that
+    # excludes every other lane. A claim already held is confirmed as it is.
+    if [[ "$submit" -eq 1 && "$dry_run" -eq 0 ]]; then
+        claim_ns=()
+        case "$repo_slug" in
+            "") if [[ "$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null | tr -d '\r')" == jakildev/irreden ]]; then
+                    claim_ns=(--repo game)
+                fi ;;
+            game|jakildev/irreden) claim_ns=(--repo game) ;;
+        esac
+        if ! fleet-claim ${claim_ns[@]+"${claim_ns[@]}"} review-claim "$number" "$agent" >/dev/null; then
+            echo "$PROG: refusing to publish a review of #$number: '$claim_label' was not granted." >&2
+            exit 4
+        fi
+    fi
+
     if ! live_labels="$(gh pr view "$number" ${repo_args[@]+"${repo_args[@]}"} --json labels --jq '.labels[].name' 2>/dev/null)"; then
         echo "$PROG: could not read labels for PR #$number (not found, or gh/auth error)." >&2
         exit 1
     fi
-    if ! printf '%s\n' "$live_labels" | grep -Fxq -- "$claim_label" \
-            && { [[ "$replay" -eq 1 ]] || ! retake_swept_claim; }; then
+    if ! printf '%s\n' "$live_labels" | grep -Fxq -- "$claim_label"; then
         echo "$PROG: refusing verdict '${transition:-replay}' on #$number: this agent does not hold '$claim_label'." >&2
         echo "$PROG: (misroute guard) apply the verdict only to the PR you took the reviewing claim on." >&2
         exit 4
     fi
+fi
+
+if [[ "$submit" -eq 1 ]]; then
+    submit_args=(--edge "$transition" --head "$head_arg" --body-file "$body_file"
+                 --dispatch "$FLEET_DISPATCH_ID" --agent "$agent" --host "$host"
+                 --transition-bin "$(command -v fleet-transition)")
+    [[ "$dry_run" -eq 1 ]] && submit_args+=(--dry-run)
+    transaction submit "${submit_args[@]}"
+    record_verdict
+    exit 0
+fi
+
+# An interrupted transaction is finished before any other replay is
+# considered: its journal says whether the edge landed, so no label is written.
+if [[ "$replay" -eq 1 ]]; then
+    recover_args=()
+    [[ "$dry_run" -eq 1 ]] && recover_args=(--dry-run)
+    recover_rc=0
+    transaction recover ${recover_args[@]+"${recover_args[@]}"} || recover_rc=$?
+    case "$recover_rc" in
+        0) record_verdict; exit 0 ;;
+        3) ;;
+        *) exit "$recover_rc" ;;
+    esac
+fi
+
+# A label-only call from a dispatch that already published through --submit
+# must not stamp the edge a second time, or a different one.
+if [[ "$replay" -eq 0 && -n "$agent" && -n "${FLEET_DISPATCH_ID:-}" ]]; then
+    tx_state="$(transaction state --dispatch "$FLEET_DISPATCH_ID")" || exit 1
+    case "$tx_state" in
+        none) ;;
+        pending)
+            echo "$PROG: refusing '$transition' on #$number: an unpublished review stands on its head; finish it with --submit or --replay." >&2
+            exit 7 ;;
+        "landed $transition")
+            echo "$PROG: '$transition' is already in place on #$number with this dispatch's published review." >&2
+            record_verdict; exit 0 ;;
+        *)
+            echo "$PROG: refusing '$transition' on #$number: this dispatch's published review ${tx_state}." >&2
+            exit 7 ;;
+    esac
 fi
 
 # ----------------------------------------------------------------------
@@ -407,21 +507,11 @@ fi
 
 # ----------------------------------------------------------------------
 # Guard passed (or carved out): delegate to the state-machine mechanism.
-# fleet-transition owns idempotency + verify + the effective delta. A fleet
-# reviewer records the successful stamp for review-release --require-verdict;
-# the next review-claim clears this marker, so stale labels cannot satisfy it.
+# fleet-transition owns idempotency + verify + the effective delta.
 # ----------------------------------------------------------------------
 delegate_args=("$transition" "$number")
 [[ -n "$repo_slug" ]] && delegate_args+=(--repo "$repo_slug")
 [[ "$dry_run" -eq 1 ]] && delegate_args+=(--dry-run)
 
 fleet-transition "${delegate_args[@]}"
-
-if [[ -n "$agent" && "$dry_run" -eq 0 ]]; then
-    claims_dir="${FLEET_CLAIMS_DIR:-$HOME/.fleet/claims}"
-    mkdir -p "$claims_dir"
-    if ! printf '%s\n' "$number" >"$claims_dir/_review-verdict-${agent}"; then
-        echo "$PROG: verdict applied, but could not record the guarded release marker." >&2
-        exit 1
-    fi
-fi
+record_verdict

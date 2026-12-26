@@ -115,6 +115,10 @@ class LuaScript {
     // share the same rows and callbacks used by the C++ settings menu.
     void bindLuaSettings();
 
+    // Bind the contextual hover-help calls onto IRGui without requiring the
+    // rest of the widget surface.
+    void bindLuaHoverHelp();
+
     // Bind the opt-in secondary-viewport service onto IRRender
     // (createViewport, setViewportRect/Camera/Focus/Visible/Subject,
     // getViewportSubject, destroyViewport). Extends an existing IRRender

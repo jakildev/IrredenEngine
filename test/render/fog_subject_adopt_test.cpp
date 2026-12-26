@@ -153,7 +153,7 @@ TEST_F(FogSubjectAdoptTest, UntaggedSetOnAVisibleCellIsAShownBodyAfterOneFrame) 
     const IREntity::EntityId body = createSet(vec3(0.0f, 0.0f, 0.0f));
     auto &set = IREntity::getComponent<C_VoxelSetNew>(body);
     const auto records = IRPrefab::Fog::poolRecords(pool(), set);
-    set.rotationSourceVoxels_.assign(records.begin(), records.end());
+    set.captureRotationSource(records);
     ASSERT_FALSE(hasRevealed(body));
     ASSERT_EQ(carrierOf(body), 0u);
 
@@ -165,7 +165,7 @@ TEST_F(FogSubjectAdoptTest, UntaggedSetOnAVisibleCellIsAShownBodyAfterOneFrame) 
     EXPECT_TRUE(revealed.shown_);
     EXPECT_EQ(carrierOf(body), bodyCarrier(255));
     for (const IRComponents::C_Voxel &voxel :
-         IREntity::getComponent<C_VoxelSetNew>(body).rotationSourceVoxels_) {
+         IREntity::getComponent<C_VoxelSetNew>(body).rotationSourceVoxels()) {
         EXPECT_EQ(voxel.reserved_ & kCarrierMask, bodyCarrier(255)) << "the mirror is stamped too";
     }
     EXPECT_TRUE(IREntity::getComponent<C_VoxelSetNew>(body).visible_);
@@ -243,14 +243,14 @@ TEST_F(FogSubjectAdoptTest, ConstructionTimeExemptMarkerIsRealizedAt255WithoutBo
     const IREntity::EntityId twin = createSet(vec3(40.0f, 40.0f, 0.0f));
     auto &set = IREntity::getComponent<C_VoxelSetNew>(exempt);
     const auto records = IRPrefab::Fog::poolRecords(pool(), set);
-    set.rotationSourceVoxels_.assign(records.begin(), records.end());
+    set.captureRotationSource(records);
 
     runFrame();
 
     EXPECT_FALSE(hasRevealed(exempt));
     EXPECT_EQ(carrierOf(exempt), bodyCarrier(255));
     for (const IRComponents::C_Voxel &voxel :
-         IREntity::getComponent<C_VoxelSetNew>(exempt).rotationSourceVoxels_) {
+         IREntity::getComponent<C_VoxelSetNew>(exempt).rotationSourceVoxels()) {
         EXPECT_EQ(voxel.reserved_ & kCarrierMask, bodyCarrier(255));
     }
     EXPECT_EQ(activeBitsOf(exempt), kSetVoxels) << "an EXEMPT set is never hidden";

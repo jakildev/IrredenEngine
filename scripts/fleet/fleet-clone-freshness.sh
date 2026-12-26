@@ -34,8 +34,10 @@
 #                                     rev-parse only, NEVER fetches.
 #   advance_main_clone  <repo_root>  — guarded, rate-limited fetch + ff-only
 #                                     advance of an on-master clone with no
-#                                     tracked modifications. Never
-#                                     resets --hard; never switches branches
+#                                     tracked modifications, or whose only
+#                                     modifications are a half-applied
+#                                     fast-forward (_heal_half_applied_ff).
+#                                     Never resets --hard; never switches branches
 #                                     except one self-heal case: a clean tree
 #                                     parked on the fleet's scratch namespace
 #                                     (claude/*-scratch) with no unique commits
@@ -52,7 +54,8 @@
 #                                     cursor session, reviewer scratch leftover,
 #                                     detached HEAD) to master when no tracked
 #                                     WIP is at risk, then ff-advances. Never
-#                                     touches a tree with tracked modifications.
+#                                     touches a tree with tracked modifications,
+#                                     a half-applied fast-forward excepted.
 #
 # Env:
 #   FLEET_SKIP_CLONE_FRESHNESS=1  — disable the assert_clone_fresh claim gate
@@ -161,7 +164,8 @@ _freshness_iso8601() {
 # last tick → increment; a different key → restart the count, since a changed
 # condition is news again. A non-empty <detail> (kept out of the key, so a
 # changing detail does not restart the count) rides on the alert line as
-# detail='…'.
+# detail='…', minus any single quote: fleet_alerts.parse_fields ends the field
+# at the first one.
 _freshness_warn() {
     local root="$1" key="$2" msg="$3" detail="${4:-}"
     local counter n now count first prev_key
@@ -193,12 +197,16 @@ _freshness_warn() {
     fi
 
     local alert reason branch since remedy detail_field=""
-    [[ -n "$detail" ]] && detail_field=" detail='$detail'"
+    [[ -n "$detail" ]] && detail_field=" detail='${detail//\'/}'"
     alert="$(_freshness_alert_path "$root")"
     reason="${key%%|*}"
     branch="${key#*|}"
     since="$(_freshness_iso8601 "$first")"
-    remedy="git -C $root checkout master && git -C $root merge --ff-only origin/master  (or rerun fleet-up)"
+    if [[ "$reason" == dirty ]]; then
+        remedy="inspect git -C $root status, then ship the changes on a branch or discard them, along with any untracked file that origin/master adds; the advance then resumes by itself"
+    else
+        remedy="git -C $root checkout master && git -C $root merge --ff-only origin/master  (or rerun fleet-up)"
+    fi
     # stderr goes quiet after the one loud escalation, so the alert is the only
     # standing signal — hence rewritten every tick past N, not stamped once at
     # it. Write-once would freeze count= at the escalation instant, and would
@@ -241,12 +249,140 @@ _tracked_dirty_lines() {
     printf '%s\n' "$porcelain" | grep -v '^??' || true
 }
 
+# _git_error_line
+# Filter: the first `error:` / `fatal:` line of git's stderr, else its first
+# non-empty line. Callers run git under LC_ALL=C so the prefixes are untranslated.
+_git_error_line() {
+    tr -d '\r' | awk '
+        /^(error|fatal):/ { print; found = 1; exit }
+        NF && first == "" { first = $0 }
+        END { if (!found && first != "") print first }'
+}
+
+# --- half-applied fast-forward -----------------------------------------------
+# `git merge --ff-only` writes the working tree, then the index, then the ref.
+# Interrupted after the files, it leaves HEAD and the index at the old commit
+# under the new commit's files: tracked-dirty to every guard, and refused by a
+# second merge. The tree holds nothing but an upstream commit, so moving HEAD
+# and the index to that commit is the advance a healthy tick would have made.
+
+# _half_applied_target <repo_root> <head>
+# Echo the upstream commit whose files the working tree holds while HEAD and
+# the index are still at <head>; return 1 when there is none. Reads only: the
+# scratch index and objects live in a temp dir. Any git failure means no match.
+#
+# With the index equal to HEAD, the tree equals commit C exactly when the
+# tracked changes are the non-added entries of `diff-tree HEAD C` and every file
+# C adds is present with C's content. One diff-tree process filters every
+# candidate on the first half, because this runs each dispatcher tick for as
+# long as someone has live work in the clone.
+_half_applied_target() (
+    root="$1" head="$2" git_dir="$1/.git"
+    [[ "$(git -C "$root" symbolic-ref --quiet HEAD 2>/dev/null)" == refs/heads/master ]] || return 1
+    [[ ! -e "$git_dir/index.lock" ]] || return 1
+    for op in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-merge rebase-apply; do
+        [[ ! -e "$git_dir/$op" ]] || return 1
+    done
+    git -C "$root" diff-index --cached --quiet "$head" 2>/dev/null || return 1
+
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/fleet-half-applied.XXXXXX" 2>/dev/null)" || return 1
+    trap 'rm -rf "$tmp"' EXIT
+
+    # Newest first: when two candidates both fit, the later one leaves fewer
+    # untracked files for the fast-forward to trip on.
+    git -C "$root" log --no-show-signature --first-parent --format='%H %T' "$head..refs/remotes/origin/master" \
+        2>/dev/null | tr -d '\r' > "$tmp/commits"
+    [[ "${PIPESTATUS[0]}" == 0 && -s "$tmp/commits" ]] || return 1
+    head_tree="$(git -C "$root" rev-parse --verify --quiet "$head^{tree}" 2>/dev/null)" || return 1
+
+    # `add -u` into a scratch index yields the worktree's blob ids and modes the
+    # way git itself would record them (line endings, symlinks, core.fileMode).
+    mkdir -p "$tmp/objects" && cp "$git_dir/index" "$tmp/index" 2>/dev/null || return 1
+    (
+        export GIT_INDEX_FILE="$tmp/index" GIT_OBJECT_DIRECTORY="$tmp/objects" \
+            GIT_ALTERNATE_OBJECT_DIRECTORIES="$git_dir/objects"
+        git -C "$root" add -u 2>/dev/null \
+            && git -C "$root" diff-index --cached --raw --no-renames --no-abbrev "$head" \
+                > "$tmp/dirty" 2>/dev/null
+    ) || return 1
+
+    # core.fileMode=false hides an executable-bit change from the worktree side,
+    # so the commit side has to forget it too.
+    ignore_x=0
+    [[ "$(git -C "$root" config --type=bool --get core.fileMode 2>/dev/null)" == false ]] && ignore_x=1
+    awk -v head="$head_tree" '{ print head, $2 }' "$tmp/commits" \
+        | git -C "$root" diff-tree --stdin -r --raw --no-renames --no-abbrev > "$tmp/diffs" 2>/dev/null
+    [[ "${PIPESTATUS[1]}" == 0 ]] || return 1
+    LC_ALL=C awk -v ignore_x="$ignore_x" '
+        # The raw diff line, or "" for a change this clone cannot see.
+        function visible(line,    modes, f) {
+            if (!ignore_x) return line
+            modes = substr(line, 1, 14)          # ":<old mode> <new mode>"
+            gsub(/100755/, "100644", modes)
+            line = modes substr(line, 15)
+            split(line, f, " ")
+            return (f[1] == ":" f[2] && f[3] == f[4]) ? "" : line
+        }
+        function flush() { if (tree != "" && !extra && seen == wanted) print commit[tree] }
+        { sub(/\r$/, "") }
+        part == "commits" { if (!($2 in commit)) commit[$2] = $1; next }
+        part == "dirty"   { line = visible($0); if (line != "") { want[line]; wanted++ }; next }
+        /^[^:]/           { flush(); tree = $2; seen = extra = 0; next }
+        $5 ~ /^A/         { next }
+        { line = visible($0); if (line == "") next; if (line in want) seen++; else extra = 1 }
+        END { flush() }
+    ' part=commits "$tmp/commits" part=dirty "$tmp/dirty" part=diffs "$tmp/diffs" \
+        > "$tmp/matches" || return 1
+
+    while read -r candidate; do
+        git -C "$root" merge-base --is-ancestor "$head" "$candidate" 2>/dev/null || continue
+        # An index holding only the files the candidate adds: git compares them
+        # with the worktree natively, and a missing one reads as deleted.
+        rm -f "$tmp/added"
+        git -C "$root" diff-tree -r --raw --no-renames --no-abbrev --diff-filter=A "$head" "$candidate" \
+            > "$tmp/adds" 2>/dev/null || continue
+        LC_ALL=C awk '{ mode = $2; blob = $4; sub(/^[^\t]*\t/, ""); print mode " " blob "\t" $0 }' "$tmp/adds" \
+            | GIT_INDEX_FILE="$tmp/added" git -C "$root" update-index --index-info 2>/dev/null || continue
+        GIT_INDEX_FILE="$tmp/added" git -C "$root" update-index -q --refresh >/dev/null 2>&1 || true
+        GIT_INDEX_FILE="$tmp/added" git -C "$root" diff-files --quiet 2>/dev/null || continue
+        echo "$candidate"
+        return 0
+    done < "$tmp/matches"
+    return 1
+)
+
+# _heal_half_applied_ff <repo_root>
+# Finish a half-applied fast-forward by moving HEAD and the index to the commit
+# the files already hold. Writes no working-tree file. Returns 0 after a heal
+# (one stderr line). Returns 1 with nothing changed otherwise, echoing git's
+# reason when it was the reset that refused. A fast-forward that stopped partway
+# through its file writes is not healed: finishing it would overwrite files, and
+# a session that copied one upstream file by hand looks the same.
+_heal_half_applied_ff() {
+    local root="$1" head target err
+    head="$(git -C "$root" rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
+    target="$(_half_applied_target "$root" "$head")" || return 1
+    # Matching the tree takes seconds, long enough for a session to switch
+    # branches, stage or commit. The reset would move that branch, drop that
+    # staging or take master backwards.
+    [[ "$(git -C "$root" symbolic-ref --quiet HEAD 2>/dev/null)" == refs/heads/master ]] || return 1
+    git -C "$root" diff-index --cached --quiet "$head" 2>/dev/null || return 1
+    [[ "$(git -C "$root" rev-parse --verify --quiet HEAD 2>/dev/null)" == "$head" ]] || return 1
+    if ! err="$(LC_ALL=C git -C "$root" reset --mixed --quiet "$target" 2>&1 >/dev/null)"; then
+        printf '%s\n' "$err" | _git_error_line
+        return 1
+    fi
+    echo "fleet-clone-freshness: $root held a half-applied fast-forward (HEAD and index at ${head:0:9}, files already at ${target:0:9}) — self-healed by moving master to ${target:0:9}; no file written." >&2
+    return 0
+}
+
 # advance_main_clone <repo_root>
 # Guarded, rate-limited fast-forward of the main clone's master. Safe on the
 # shared main checkout: advances ONLY when the clone is on branch master, has no
 # tracked modifications, and master is a strict pure-ancestor of origin/master
 # (i.e. a real fast-forward). Any guard miss → skip + warn, never mutate —
-# except the scratch-namespace self-heal in guard 1 (see comment there). Mirrors
+# except the scratch-namespace self-heal in guard 1 (see comment there) and the
+# half-applied fast-forward in guard 2 (_heal_half_applied_ff). Mirrors
 # fleet-up's reset_worktree dirty-guard idiom. Always returns 0 so a `set -e`
 # caller is never aborted by a skipped advance.
 advance_main_clone() {
@@ -326,10 +462,12 @@ advance_main_clone() {
         _freshness_warn "$root" "status-failed|master" "fleet-clone-freshness: 'git status' failed in $root — tracked-WIP state unknown, skipping advance."
         return 0
     fi
-    if [[ -n "$dirty" ]]; then
-        local dirty_path
+    local heal_err
+    if [[ -n "$dirty" ]] && ! heal_err="$(_heal_half_applied_ff "$root")"; then
+        local dirty_path heal_note=""
         dirty_path="$(printf '%s\n' "$dirty" | head -n1 | cut -c4-)"
-        _freshness_warn "$root" "dirty|master" "fleet-clone-freshness: $root has uncommitted changes (first tracked path: $dirty_path) — skipping advance." "$dirty_path"
+        [[ -n "$heal_err" ]] && heal_note=" Repair of a half-applied fast-forward was refused: $heal_err"
+        _freshness_warn "$root" "dirty|master" "fleet-clone-freshness: $root has uncommitted changes (first tracked path: $dirty_path) — skipping advance.$heal_note" "$dirty_path${heal_err:+; repair refused: $heal_err}"
         return 0
     fi
     # Guard 3 + the ff itself live in the shared tail. The second arg opts this
@@ -337,6 +475,17 @@ advance_main_clone() {
     # deliberately does not count.
     _ff_advance_to_origin_master "$root" count
     return 0
+}
+
+# _ff_merge <repo_root>
+# ff-only merge of origin/master. On refusal, echo git's reason and return 1.
+_ff_merge() {
+    local err
+    if err="$(LC_ALL=C git -C "$1" merge --ff-only origin/master --quiet 2>&1 >/dev/null)"; then
+        return 0
+    fi
+    printf '%s\n' "$err" | _git_error_line
+    return 1
 }
 
 # _ff_advance_to_origin_master <repo_root> [count_skips]
@@ -371,7 +520,12 @@ _ff_advance_to_origin_master() {
     fi
     # ff-only refuses on its own rather than clobber a tracked modification
     # that overlaps the incoming commits; a disjoint dirty tree advances fine.
-    if git -C "$root" merge --ff-only origin/master --quiet 2>/dev/null; then
+    # A half-applied fast-forward that only added files has no tracked change
+    # for the callers' dirty gate to see: it surfaces here, as a refusal over
+    # the untracked files.
+    local merge_err
+    if merge_err="$(_ff_merge "$root")" \
+        || { _heal_half_applied_ff "$root" >/dev/null && merge_err="$(_ff_merge "$root")"; }; then
         echo "fleet-clone-freshness: advanced $root master by $behind commit(s) to origin/master." >&2
         if [[ -n "$count_skips" ]]; then
             _freshness_all_clear "$root"
@@ -386,9 +540,10 @@ _ff_advance_to_origin_master() {
         # never gets there) from a wedged clone whose every claim
         # assert_clone_fresh is refusing. Never all-clear here: nothing
         # advanced.
-        local refused_msg="fleet-clone-freshness: ff-only advance of $root refused (overlapping local changes, or a concurrent git op / stale .git/index.lock) — leaving as-is."
+        merge_err="${merge_err:-git gave no reason}"
+        local refused_msg="fleet-clone-freshness: ff-only advance of $root refused — leaving as-is. git: $merge_err"
         if [[ -n "$count_skips" ]]; then
-            _freshness_warn "$root" "ff-refused|master" "$refused_msg"
+            _freshness_warn "$root" "ff-refused|master" "$refused_msg" "$merge_err"
         else
             echo "$refused_msg" >&2
         fi
@@ -409,6 +564,8 @@ _ff_advance_to_origin_master() {
 #     Untracked files don't block: `git checkout` refuses on its own if one
 #     would be overwritten, and stray junk files (0-byte `=`, .review-body.md)
 #     are routine in a fleet clone. A failing `git status` counts as dirty.
+#     One exception: a half-applied fast-forward is finished first, since it
+#     holds no WIP (_heal_half_applied_ff).
 #   - off-master + clean → checkout master.
 #   - then ff-advance master to origin/master (fetch is the caller's job at
 #     fleet-up; a cheap refresh here keeps standalone use correct).
@@ -433,8 +590,9 @@ restore_main_clone_to_master() {
     # a disjoint dirty tree on master would otherwise be advanced silently
     # underneath uncommitted work, contradicting the "never touch, warn loudly"
     # invariant documented above.
-    if [[ -n "$tracked_dirty" ]]; then
-        echo "fleet-clone-freshness: $root has tracked modifications on '$branch' — leaving it alone (live WIP wins). Claims stay blocked until it is clean and on master; commit or ship the WIP, then rerun fleet-up." >&2
+    local heal_err
+    if [[ -n "$tracked_dirty" ]] && ! heal_err="$(_heal_half_applied_ff "$root")"; then
+        echo "fleet-clone-freshness: $root has tracked modifications on '$branch' — leaving it alone (live WIP wins). Claims stay blocked until it is clean and on master; commit or ship the WIP, then rerun fleet-up.${heal_err:+ Repair of a half-applied fast-forward was refused: $heal_err}" >&2
         return 0
     fi
 

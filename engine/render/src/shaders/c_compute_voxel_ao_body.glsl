@@ -10,6 +10,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 #include "ir_cardinal_voxel_receiver.glsl"
 #include "ir_per_axis_lighting.glsl"
 #include "ir_per_axis_cell_dispatch.glsl"
+#include "ir_voxel_contact_ao.glsl"
 #if IR_AO_SHAPE_RECEIVER
 #include "ir_shape_data.glsl"
 #endif
@@ -42,8 +43,6 @@ layout(r32i, binding = 3) readonly uniform iimage2D perAxisDistancesY;
 layout(r32i, binding = 4) readonly uniform iimage2D perAxisDistancesZ;
 layout(rg32ui, binding = 5) readonly uniform uimage2D trixelEntityIds;
 
-const int kLightOcclusionGridSize = 256;
-const int kLightOcclusionGridHalfExtent = 128;
 layout(std430, binding = 28) readonly buffer LightOcclusionGrid {
     ivec4 occlusionWorldOrigin;
     uint occlusionBits[];
@@ -117,70 +116,33 @@ vec3 singleCanvasPixelToWorld3D(ivec2 pixel, int rawDepth, int cardinalIndex) {
 #endif
 }
 
-bool voxelOcclusionCellCovered(ivec3 worldCell) {
-    const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
-    const int halfExtent = kLightOcclusionGridHalfExtent;
-    return !any(lessThan(local, ivec3(-halfExtent))) &&
-           !any(greaterThanEqual(local, ivec3(halfExtent)));
-}
-
-bool voxelOcclusionGetBit(ivec3 worldCell) {
-    if (!voxelOcclusionCellCovered(worldCell)) return false;
-    const ivec3 local = worldCell - occlusionWorldOrigin.xyz;
-    const uvec3 cell = uvec3(local + ivec3(kLightOcclusionGridHalfExtent));
-    const uint flatIndex =
-        (cell.z * uint(kLightOcclusionGridSize) + cell.y) *
-        uint(kLightOcclusionGridSize) + cell.x;
-    const uint bits = occlusionBits[flatIndex >> 5u];
-    return ((bits >> (flatIndex & 31u)) & 1u) != 0u;
-}
-
 int loadPerAxisDistance(int axis, ivec2 pixel) {
     if (axis == 0) return imageLoad(perAxisDistancesX, pixel).x;
     if (axis == 1) return imageLoad(perAxisDistancesY, pixel).x;
     return imageLoad(perAxisDistancesZ, pixel).x;
 }
 
+ivec3 contactOwnerCell(vec3 receiverOrigin, int receiverFaceId, ivec3 tangent) {
+    return roundHalfUp(voxelContactOwnerCell(
+        receiverOrigin, faceOutwardNormal6I(receiverFaceId), tangent
+    ));
+}
+
 bool contactGridCoversFace(vec3 receiverOrigin, int receiverFaceId, ivec3 t1, ivec3 t2) {
     const ivec3 tangents[4] = ivec3[4](t1, -t1, t2, -t2);
     for (int i = 0; i < 4; ++i) {
-        const int candidateFaceId = perAxisContactFaceId(tangents[i]);
-        const vec3 candidateOrigin =
-            perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangents[i]);
-        const vec3 ownerCell = candidateOrigin - float(candidateFaceId & 1) *
-            faceOutOfPlaneUnitAxis(candidateFaceId >> 1);
-        if (!voxelOcclusionCellCovered(roundHalfUp(ownerCell))) return false;
+        const ivec3 cell = contactOwnerCell(receiverOrigin, receiverFaceId, tangents[i]);
+        if (!voxelContactGridCovers(cell, occlusionWorldOrigin.xyz)) return false;
     }
     return true;
 }
 
-float crossAxisContactOcclusion(
-    vec3 receiverOrigin,
-    int receiverFaceId,
-    ivec3 tangent
-) {
-    const int candidateFaceId = perAxisContactFaceId(tangent);
-    const vec3 candidateOrigin =
-        perAxisContactCandidateOrigin(receiverOrigin, receiverFaceId, tangent);
-    const vec3 ownerCell = candidateOrigin - float(candidateFaceId & 1) *
-        faceOutOfPlaneUnitAxis(candidateFaceId >> 1);
-    if (!voxelOcclusionGetBit(roundHalfUp(ownerCell))) return 0.0;
-
-    const vec3 separation = perAxisFaceCenter(candidateOrigin, candidateFaceId) -
-                            perAxisFaceCenter(receiverOrigin, receiverFaceId);
-    const float distanceSquared = dot(separation, separation);
-    if (distanceSquared <= kAOMinDistanceSquared || distanceSquared >= kAORadiusSquared)
-        return 0.0;
-    const float receiverFacing = max(
-        dot(separation, vec3(faceOutwardNormal6I(receiverFaceId))), 0.0
+// Requires contactGridCoversFace.
+uint crossAxisContact(vec3 receiverOrigin, int receiverFaceId, ivec3 tangent) {
+    const uint bit = voxelContactGridBit(
+        contactOwnerCell(receiverOrigin, receiverFaceId, tangent), occlusionWorldOrigin.xyz
     );
-    const float occluderFacing = max(
-        dot(-separation, vec3(faceOutwardNormal6I(candidateFaceId))), 0.0
-    );
-    const float facing = receiverFacing * occluderFacing;
-    if (facing <= 0.0) return 0.0;
-    const float rangeWeight = 1.0 - distanceSquared / kAORadiusSquared;
-    return facing / distanceSquared * rangeWeight * rangeWeight;
+    return (occlusionBits[bit >> 5u] >> (bit & 31u)) & 1u;
 }
 
 float crossAxisContactOcclusionFromStore(
@@ -339,10 +301,12 @@ void main() {
         contactGridCoversFace(contactPos3D, faceId, t1, t2);
     float occlusion = 0.0;
     if (gridCoversContact) {
-        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, t1);
-        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, -t1);
-        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, t2);
-        occlusion += crossAxisContactOcclusion(contactPos3D, faceId, -t2);
+        occlusion = voxelContactOcclusion(
+            crossAxisContact(contactPos3D, faceId, t1) +
+            crossAxisContact(contactPos3D, faceId, -t1) +
+            crossAxisContact(contactPos3D, faceId, t2) +
+            crossAxisContact(contactPos3D, faceId, -t2)
+        );
     } else if (perAxis) {
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t1, size);
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t1, size);

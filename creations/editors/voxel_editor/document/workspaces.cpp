@@ -218,7 +218,7 @@ void updateWorkspaces(EditorState &editor) {
         IRPrefab::Widget::wasClicked(editor.focusButton_))
         IRCommand::invokeAction(kFocusAction.id_);
     if (IRPrefab::Widget::wasClicked(editor.resetViewButton_))
-        resetEditorView();
+        resetEditorView(editor);
     if (IRPrefab::Widget::wasClicked(editor.resetLayoutButton_))
         editor.docks_.reset();
     if (editor.initialFocusDelay_ > 0 && --editor.initialFocusDelay_ == 0) {

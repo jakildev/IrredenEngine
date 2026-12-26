@@ -46,7 +46,9 @@ REF_MS_RE = re.compile(r"ref_ms: head ([\d.]+) vs baseline ([\d.]+)")
 # Both row formats: `(+x%)` and the scaled-host `(+x% raw, +y% scaled)`.
 FRAME_ROW_RE = re.compile(r"^\| `([^`]+)`( \(load-flagged\))? \| ([\d.]+) → ([\d.]+) "
                           r"\(([-+\d.]+)%(?: raw, [-+\d.]+% scaled)?\)")
-REGRESSION_MARK = "Regression detected"
+# A stored comparison over the threshold earns no improvement, whether or not
+# the same runner confirmed it; the second mark heads the section it adds.
+REGRESSION_MARKS = ("Regression detected", "## Same-runner confirmation")
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -85,7 +87,7 @@ def parse_comment(comment: Dict) -> Optional[Dict]:
                 head=head.group(1), slug=baseline.group(1), capture_commit=baseline.group(2),
                 capture_master=capture.group(2),
                 head_ref_ms=float(ref_ms.group(1)), base_ref_ms=float(ref_ms.group(2)),
-                frames=frames, regressed=REGRESSION_MARK in body)
+                frames=frames, regressed=any(mark in body for mark in REGRESSION_MARKS))
 
 
 def fires(row: Dict, improve_pct: float) -> bool:

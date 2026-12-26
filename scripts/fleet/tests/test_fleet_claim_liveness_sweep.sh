@@ -216,6 +216,38 @@ rm -f "$FLEET_STATE_DIR/dispatch/pane-4.json"
 assert_eq "$(removed 810 fleet:amending-mac-pool-2)" 1 "control: without the record the stale-heartbeat amend is removed"
 assert_eq "$(added 810 fleet:sweep-cooldown)" 1 "and the age-only removal stamps fleet:sweep-cooldown"
 
+echo "=== 5b. pass 1 keeps a live review or resolve, marker or not ==="
+fixture '[
+  {"number":814,"labels":[{"name":"fleet:reviewing-mac-pool-2"}]},
+  {"number":815,"labels":[{"name":"fleet:resolving-mac-pool-3"}]},
+  {"number":816,"labels":[{"name":"fleet:reviewing-mac-pool-4"}]},
+  {"number":817,"labels":[{"name":"fleet:reviewing-windows-pool-2"}]},
+  {"number":818,"labels":[{"name":"fleet:resolving-windows-pool-3"}]}
+]' '[]' '{"814|fleet:reviewing-mac-pool-2":5400,"815|fleet:resolving-mac-pool-3":5400,
+          "816|fleet:reviewing-mac-pool-4":600,"817|fleet:reviewing-windows-pool-2":5400,
+          "818|fleet:resolving-windows-pool-3":5400}'
+rm -f "$FLEET_CLAIMS_DIR"/_prlabel-*
+printf '814\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-pool-2"
+printf '815\n' > "$FLEET_CLAIMS_DIR/_prlabel-resolving-pool-3"
+dispatch 5 pool-2 "verdict-replay:engine:814"
+dispatch 6 pool-3 "conflict:engine:815"
+dispatch 7 pool-4 "smoke:engine:816"
+out=$(cleanup_gh)
+assert_eq "$(removed 814 fleet:reviewing-mac-pool-2)" 0 "a 90-min review claim with its live dispatch record is kept"
+assert_eq "$(removed 815 fleet:resolving-mac-pool-3)" 0 "a 90-min resolving claim with its live dispatch record is kept"
+assert_eq "$(added 815 fleet:sweep-cooldown)" 0 "a kept resolving claim stamps no cooldown"
+assert_contains "$out" "owner live: dispatch conflict:engine:815" "the keep names the dispatch"
+assert_eq "$(removed 816 fleet:reviewing-mac-pool-4)" 0 "a live dispatch outranks a missing marker inside the TTL"
+assert_eq "$(removed 817 fleet:reviewing-windows-pool-2)" 1 "another host's review claim still ages out at the TTL"
+assert_eq "$(removed 818 fleet:resolving-windows-pool-3)" 1 "another host's resolving claim still ages out at the TTL"
+dispatch 5 pool-2 "review:engine:999"; rm -f "$FLEET_STATE_DIR/dispatch/pane-6.json" "$FLEET_STATE_DIR/dispatch/pane-7.json"
+beat pool-2 5; beat pool-3 5; beat pool-4 5
+: > "$CALLS"; cleanup_gh >/dev/null
+assert_eq "$(removed 814 fleet:reviewing-mac-pool-2)" 1 "control: a later dispatch of the pane on another PR does not keep it"
+assert_eq "$(removed 815 fleet:resolving-mac-pool-3)" 1 "control: with the record gone the resolving claim is removed"
+assert_eq "$(removed 816 fleet:reviewing-mac-pool-4)" 1 "control: with the record gone the markerless claim is an orphan"
+rm -f "$FLEET_STATE_DIR/dispatch/pane-5.json" "$FLEET_CLAIMS_DIR"/_prlabel-*
+
 echo "=== 6. host scoping: cross-host backstop on the full run, --own-host ==="
 fixture '[{"number":820,"labels":[{"name":"fleet:amending-windows-pool-2"}]},
           {"number":822,"labels":[{"name":"fleet:amending-mac-pool-11"}]}]' \

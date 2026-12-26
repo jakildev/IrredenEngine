@@ -93,7 +93,6 @@ enum SystemEvent {
     X(PERIODIC_IDLE)                                                                               \
     X(PERIODIC_IDLE_POSITION_OFFSET)                                                               \
     X(PERIODIC_IDLE_MIDI_TRIGGER)                                                                  \
-    X(COLLISION_EVENT_CLEAR)                                                                       \
     X(COLLISION_NOTE_PLATFORM)                                                                     \
     X(DISPATCH_LUA_OVERLAP)                                                                        \
     X(COLLISION_RESPONSE)                                                                          \
@@ -250,6 +249,8 @@ enum SystemEvent {
     /* (which clears the GUI canvas and owns the shared text GPU resources) */                     \
     /* and BEFORE TRIXEL_TO_FRAMEBUFFER. */                                                        \
     X(HELP_OVERLAY)                                                                                \
+    /* Bottom-left contextual help strip, after HELP_OVERLAY. */                                   \
+    X(HOVER_HELP)                                                                                  \
     /* Settings menu: spawns one widget row per `C_SettingsRegistry` */                            \
     /* entry while the `C_SettingsMenuState` singleton is open, polls the */                       \
     /* widgets, and pushes edits back through each setting's setter. Register */                   \

@@ -286,7 +286,7 @@ IRSystem::SystemId createPlaceEraseSystem(EditorState &editor) {
                 IRPrefab::Widget::setLabelText(editor.fillModeLabel_, std::move(status));
             }
 
-            bool overWidget = IRVoxelEditor::cursorOverEditorUi();
+            bool overWidget = IRVoxelEditor::cursorOverEditorUi(editor);
 
             // In transform mode a gizmo handle under the cursor owns the click,
             // the same way a widget does: GIZMO_DRAG starts its drag on this

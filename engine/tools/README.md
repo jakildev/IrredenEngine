@@ -163,9 +163,16 @@ depend on any one held call. The calls themselves are held by *call parks*: the
 `PreToolUse` hook's, a deferred `ir-acquire`'s, the wrapper's at launch, and a
 queued benchmark's own.
 
-- The barrier still needs a held call. A lease counts as parked while a call
-  park holds one of its calls and every live row of the lease reads parked; a
-  session row alone never passes it.
+- A lease passes the barrier when every live row it has reads parked and one of
+  two things shows that it waits: a call park holds one of its calls, or its
+  session parker has measured the tree below `settle_cpu` for at least
+  `[quiet] settle_quiet_seconds` (default 120, env `IR_QUIET_SETTLE_QUIET`)
+  without a break. The second is for a session that waits and issues no call, on
+  hosted CI for example. The count starts at the request, because the parker
+  does not sample while no window is open. It can cost a hold: when something
+  that was already running in that session wakes and works, the hold ends exit 76
+  with the lease named. While a window is open, `ir-acquire --quiet-status`
+  reads leases by the same rule.
 - A park that is killed and re-entered with nothing run between leaves the hold
   `GUARDED`. Work in the tree ends it `BREACH` with `<tag> uncovered` and at
   least one `<tag> busy <cores> <from>-<to>` line. A lease with no session

@@ -217,6 +217,7 @@ inline bool writeSourceFaceIndexProbe(const std::string &path, bool includeGeome
     output << "# face_record_capacity=" << layout.capacity_ << "\n";
     output << "# face_record_capacity_word=" << words[1] << "\n";
     output << "# face_record_ceiling=" << bake->recordCapacityCeiling_ << "\n";
+    output << "# exact_stand_down=" << bake->exactStandDown_.active_ << "\n";
     output << "# record_capacity_changes=" << bake->recordCapacityChanges_ << "\n";
     output << "# record_demand_peak=" << bake->recordDemandPeak_ << "\n";
     output << "# record_demand_sampled_frame=" << bake->recordDemandSampledFrame_ << "\n";

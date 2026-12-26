@@ -125,9 +125,10 @@ correction striking it (PLANNING-PROTOCOL.md § "Plans are lightweight").
       `git -C ~/src/IrredenEngine/creations/game show origin/master:<path>` or Read, and the game `CLAUDE.md`.
    e. Focus on what Sonnet could not confirm; say "Sonnet flagged X; on closer read I
       confirm/disagree because Y".
-   f. Post the body (REVIEWER-PROTOCOL.md § "Posting the review body").
-   g. The very next Bash call: `fleet-review-verdict verdict-<verdict> <N> --agent <basename>`
-      (`--repo <game-repo>` for game); on exit 5 post the missing body and retry, never release.
+   f. Write the body (REVIEWER-PROTOCOL.md § "Posting the review body").
+   g. Publish it with its verdict:
+      `fleet-review-verdict --submit verdict-<verdict> <N> --head <headRefOid you reviewed> --body-file .review-body.md --agent <basename>`
+      (`--repo <game-repo>` for game); unless `review-pr` already did.
    h. `fleet-claim review-release <N> <basename> --require-verdict` (no-verdict skip
       paths omit `--require-verdict`).
    i. Engine render PRs: cross-host smoke tagging ([FLEET-CROSS-HOST-SMOKE.md](../../docs/agents/FLEET-CROSS-HOST-SMOKE.md)

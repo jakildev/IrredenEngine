@@ -17,8 +17,11 @@ snapshot: a competitor parked behind an issue whose every open closing PR is
 itself sequenced, or whose `Blocked by:` field reaches a gated issue, lands
 after this branch too. Its row names the chain (`(Parked-until: #<issue> ->
 #<PR> -> #<self issue>)` or `(Parked-until: #<issue> -> blocked by #<self
-issue>)`). A dependency cycle that never reaches a self issue grades by trial
-merge.
+issue>)`). A competitor based on the head branch of a sequenced one lands with
+or after it, so it is sequenced too, up the whole stack; its row names the
+parent (`(stacked on #<PR> -> #<self issue>)`). A cross-repository competitor
+is never read as part of a stack. A dependency cycle that never reaches a self
+issue grades by trial merge.
 
 Exit: 0 clean, 1 overlap or sequenced (informational), 3 block (do not publish),
 2 the tool could not grade (usage, environment, or verdict inputs that moved).
@@ -384,12 +387,32 @@ def parked_issue_numbers(competitors, slug):
     return numbers
 
 
-def sequenced_chains(competitors, self_issues, slug, issue_records):
-    """Map each competitor parked behind this branch to the chain that proves it.
+def stack_parents(competitors, default):
+    """Map each stacked competitor to the competitors whose head branch is its base.
+
+    A head branch name identifies a branch of this repository only on a
+    same-repository row, and native stacks hold no cross-repository row. The
+    default branch is no stack base: a row headed by it would otherwise parent
+    every unstacked competitor.
+    """
+    same_repo = [row for row in competitors if not row["isCrossRepository"]]
+    by_head = {}
+    for row in same_repo:
+        by_head.setdefault(row["headRefName"], set()).add(row["number"])
+    return {
+        row["number"]: by_head[row["baseRefName"]]
+        for row in same_repo
+        if row["baseRefName"] != default and row["baseRefName"] in by_head
+    }
+
+
+def sequenced_chains(competitors, self_issues, slug, issue_records, default):
+    """Map each competitor that lands after this branch to the chain that proves it.
 
     An issue gates on this branch when this branch closes it, declares a gated
     issue in its Blocked by field, or every open competitor closing it is itself
-    sequenced. A parked competitor waiting on a gated issue is sequenced. Each
+    sequenced. A parked competitor waiting on a gated issue is sequenced, and so
+    is one stacked on a branch whose every open competitor is sequenced. Each
     round adds a gate or competitor or stops, so dependency cycles terminate.
     """
     if not self_issues:
@@ -401,8 +424,9 @@ def sequenced_chains(competitors, self_issues, slug, issue_records):
             parked[row["number"]] = inputs["parked_until"]
         for issue in inputs["closing_issues"]:
             closers.setdefault(issue, set()).add(row["number"])
+    parents = stack_parents(competitors, default)
     gates = {issue: f"#{issue}" for issue in self_issues}
-    chains = {}
+    chains, stacked = {}, set()
     while True:
         changed = False
         for issue, record in issue_records.items():
@@ -419,13 +443,22 @@ def sequenced_chains(competitors, self_issues, slug, issue_records):
         if added:
             chains.update(added)
             changed = True
+        for number, bases in parents.items():
+            if number not in chains and bases <= chains.keys():
+                parent = min(bases)
+                chains[number] = f"stacked on #{parent} -> {chains[parent]}"
+                stacked.add(number)
+                changed = True
         for issue, numbers in closers.items():
             if issue not in gates and numbers <= chains.keys():
                 closer = min(numbers)
                 gates[issue] = f"#{issue} -> #{closer} -> {chains[closer]}"
                 changed = True
         if not changed:
-            return chains
+            return {
+                number: chain if number in stacked else f"Parked-until: {chain}"
+                for number, chain in chains.items()
+            }
 
 
 def resolve_self(snapshot, args):
@@ -760,7 +793,7 @@ def grade(args):
     own = set(git("diff", "--name-only", f"{base_tip}...{head_oid}").splitlines())
     reference = carried_base(base_tip, head_oid)
 
-    chains = sequenced_chains(candidates, self_issues, slug, opening_issues)
+    chains = sequenced_chains(candidates, self_issues, slug, opening_issues, default)
     paths_by_number = {}
     fetched = set()
     branch_tips = {default: default_tip, base: base_tip}
@@ -796,8 +829,7 @@ def grade(args):
             # Conflicts are expected until the prerequisite branch lands, so
             # sequenced descendants deliberately bypass the trial merge.
             rows.extend(
-                (number, path, "sequenced", f" (Parked-until: {chains[number]})")
-                for path in shared
+                (number, path, "sequenced", f" ({chains[number]})") for path in shared
             )
             continue
         conflicts = conflict_paths(number, head_oid, other, shared)

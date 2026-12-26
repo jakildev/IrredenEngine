@@ -16,7 +16,6 @@
 #include <irreden/update/components/component_spring_platform.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/update/systems/system_acceleration.hpp>
-#include <irreden/update/systems/system_collision_event_clear.hpp>
 #include <irreden/update/systems/system_collision_note_platform.hpp>
 #include <irreden/update/systems/system_propagate_transform.hpp>
 #include <irreden/update/systems/system_rhythmic_launch.hpp>
@@ -71,8 +70,7 @@ class RhythmicLaunchRestTest : public testing::Test {
         , m_system_manager{} {
         m_system_manager.registerPipeline(
             IRTime::Events::UPDATE,
-            {IRSystem::createSystem<IRSystem::COLLISION_EVENT_CLEAR>(),
-             IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+            {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
              IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
              IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
              IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),

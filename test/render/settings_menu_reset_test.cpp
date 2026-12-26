@@ -4,6 +4,7 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/common/sim_clock.hpp>
 #include <irreden/entity/entity_manager.hpp>
+#include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/systems/system_settings_menu.hpp>
 
 namespace {
@@ -152,6 +153,61 @@ TEST_F(SettingsMenuResetTest, UnrelatedEntityDestructionLeavesPanelIntact) {
         << "the hook must only reset menu state on an exact panel_ match, not "
            "on any destruction";
     EXPECT_TRUE(params->built_);
+}
+
+TEST_F(SettingsMenuResetTest, RowBuilderPublishesHelpOnlyForTheDescribedRow) {
+    IRPrefab::Settings::registerEnum(
+        "DESCRIBED",
+        {"ONE", "TWO"},
+        [] { return 0; },
+        [](int) {},
+        "A described setting."
+    );
+    IRPrefab::Settings::registerBool("UNDESCRIBED", [] { return false; }, [](bool) {});
+
+    const IRPrefab::SettingsMenu::RowLayout layout{
+        {IRMath::ivec2(10, 20), IRMath::ivec2(80, 12)},
+        IRMath::ivec2(10, 20),
+        {IRMath::ivec2(100, 20), IRMath::ivec2(90, 12)}
+    };
+    const auto &settings = IRPrefab::Settings::registry().settings_;
+    const auto described =
+        IRSystem::System<IRSystem::SETTINGS_MENU>::buildRow(settings[0], 0, layout);
+    const auto undescribed =
+        IRSystem::System<IRSystem::SETTINGS_MENU>::buildRow(settings[1], 1, layout);
+
+    ASSERT_NE(described.labelHelpRegion_, IREntity::kNullEntity);
+    EXPECT_EQ(undescribed.labelHelpRegion_, IREntity::kNullEntity);
+    EXPECT_EQ(
+        IREntity::getComponent<IRComponents::C_HitBox2DGui>(described.labelHelpRegion_).size_,
+        layout.label_.size_
+    );
+    EXPECT_FALSE(IREntity::getComponentOptional<IRComponents::C_HoverHelp>(undescribed.control_));
+
+    IRSystem::System<IRSystem::HOVER_HELP> hoverHelp;
+    hoverHelp.help_ = &IRPrefab::HoverHelp::state();
+    for (const auto entity : {described.labelHelpRegion_, described.control_}) {
+        hoverHelp.smallestWidget_ = IREntity::kNullEntity;
+        auto &hitbox = IREntity::getComponent<IRComponents::C_HitBox2DGui>(entity);
+        hitbox.hovered_ = true;
+        hoverHelp.tick(
+            entity,
+            IREntity::getComponent<IRComponents::C_HoverHelp>(entity),
+            hitbox,
+            IREntity::getComponent<IRComponents::C_Widget>(entity)
+        );
+        EXPECT_EQ(hoverHelp.resolveText(), "A described setting.");
+        hitbox.hovered_ = false;
+    }
+}
+
+TEST(SettingsMenuProbeTest, EveryRowDescribedFailsWhenOneDescriptionIsEmpty) {
+    std::vector<IRComponents::SettingEntry> settings(2);
+    settings[0].description_ = "A described setting.";
+    EXPECT_FALSE(IRPrefab::Presentation::detail::everySettingsRowDescribed(settings));
+
+    settings[1].description_ = "Another described setting.";
+    EXPECT_TRUE(IRPrefab::Presentation::detail::everySettingsRowDescribed(settings));
 }
 
 } // namespace
