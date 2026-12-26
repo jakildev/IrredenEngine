@@ -80,7 +80,7 @@ DEMO_NAME = "shape_debug"
 TARGET = "IRShapeDebug"
 SCREENSHOT_SUBDIR = "save_files/screenshots"
 
-# Cull-validate sweep shape — must match the constants in shape_debug/main.cpp.
+# Cull-validate sweep shape — must match shape_debug/shape_debug_capture.cpp.
 # kYawSteps=8, kNumPans=4 → posesPerPhase=12.
 POSES_PER_PHASE = 12
 # Shot layout within the captured sequence (0-indexed):

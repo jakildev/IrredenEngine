@@ -5,6 +5,9 @@ add_executable(IRShapeDebug
     shape_debug_args.cpp
     shape_debug_capture.cpp
     shape_debug_verification.cpp
+    scenes/default_scene.cpp
+    scenes/sample_scenes.cpp
+    scenes/scene_builders.cpp
     gui_test/continuous_zoom_gui_test.cpp
     gui_test/cull_evict_gui_test.cpp
     gui_test/hover_pick_fixtures.cpp

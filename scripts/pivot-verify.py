@@ -220,7 +220,7 @@ CENTROID_BOUND_GAME_PX = {"center-axis": (1.5, 1.0)}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 GAME_RES_WIDTH_RE = re.compile(r"game_resolution_width\s*=\s*(\d+)")
 # Frame indices of the cardinal yaws (0, pi/2, pi, 3pi/2) within the demo's
-# 9-yaw sweep table (`yaws[]` in creations/demos/shape_debug/main.cpp).
+# 9-yaw sweep table (`sweepYaws[]` in creations/demos/shape_debug/shape_debug_capture.cpp).
 CARDINAL_FRAME_INDICES = (0, 3, 5, 7)
 # `[pivot-focus-assert] ... gesture=0|1 latch_moves=N derived=(x,y,z) ...
 # skip=none|grazing|sdf-per-axis world_delta=D tolerance=T view_held=0|1
