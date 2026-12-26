@@ -8,22 +8,10 @@
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
-#include <irreden/render/systems/system_text_to_trixel.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
-#include <irreden/render/systems/system_widget_input.hpp>
-#include <irreden/render/systems/system_widget_apply_dropdown.hpp>
-#include <irreden/render/systems/system_widget_apply_text_input.hpp>
-#include <irreden/render/systems/system_widget_render_panel.hpp>
-#include <irreden/render/systems/system_widget_render_label.hpp>
-#include <irreden/render/systems/system_widget_render_button.hpp>
-#include <irreden/render/systems/system_widget_render_text_input.hpp>
-#include <irreden/render/systems/system_widget_render_dropdown.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
-#include <irreden/render/text_default.hpp>
 #include <irreden/common/command_suite_capture.hpp>
-#include <irreden/input/commands/command_close_window.hpp>
 #include <irreden/render/commands/command_gui_zoom.hpp>
 
 #include "font_editor.hpp"
@@ -38,15 +26,19 @@
 #include <span>
 #include <string>
 #include <vector>
-
 namespace {
 
 namespace fs = std::filesystem;
+namespace Presentation = IRPrefab::Presentation;
 using FontMaker::Editor;
 using FontMaker::GlyphState;
 using IRVideo::GuiInputEvent;
 
 FontMaker::App g_app;
+constexpr Presentation::Options kPresentationOptions{
+    .escape_ = Presentation::EscapeKey::CLOSE,
+    .widgets_ = Presentation::WidgetOwner::CREATION,
+};
 
 // Scripted sessions selected by --font-maker-test. Each drives the editor
 // through injected clicks and direct model mutations and asserts what the
@@ -893,6 +885,30 @@ Session sessionFromName(const std::string &name) {
 
 void initSystems(int warmupFrames);
 void initCommands();
+void setHoverHelp() {
+    FontMaker::Widgets &widgets = g_app.widgets_;
+    IRPrefab::HoverHelp::set(widgets.picker_, "Choose the glyph set or BDF strike to edit.");
+    IRPrefab::HoverHelp::set(widgets.save_, "Save the selected glyph to its source file.");
+    IRPrefab::HoverHelp::set(widgets.revert_, "Discard unsaved changes to the selected glyph.");
+    IRPrefab::HoverHelp::set(widgets.reload_, "Reload the source.");
+    IRPrefab::HoverHelp::set(widgets.scale1_, "Set the GUI scale to 1.");
+    IRPrefab::HoverHelp::set(widgets.scale2_, "Set the GUI scale to 2.");
+    IRPrefab::HoverHelp::set(widgets.composite_, "Toggle the screen and pixelated GUI composites.");
+    IRPrefab::HoverHelp::set(widgets.addText_, "Enter one character to add to the active strike.");
+    IRPrefab::HoverHelp::set(widgets.addGlyph_, "Add the entered character to the active strike.");
+    IRPrefab::HoverHelp::set(widgets.sampleText_, "Change the sample text preview.");
+    IRPrefab::HoverHelp::set(
+        widgets.tableHelp_ = IRPrefab::Widget::makeHitRegion({4, 42}, {160, 64}, -1),
+        "Click to select. Blue: empty, red: missing, orange: malformed, red bar: finding, green: "
+        "unsaved."
+    );
+    widgets.gridHelp_ = IRPrefab::Widget::makeHitRegion({4, 112}, {160, 124}, -1);
+    IRPrefab::HoverHelp::set(
+        widgets.gridHelp_,
+        "Click a texel to toggle it; parity shading shows orientation and red marks findings."
+    );
+    IRPrefab::HoverHelp::setProbeTarget(widgets.gridHelp_);
+}
 
 int main(int argc, char **argv) {
     IREngine::args().string(
@@ -915,9 +931,6 @@ int main(int argc, char **argv) {
         "none"
     );
     IREngine::init(argc, argv);
-    const IRRender::FontId builtin = IRPrefab::Text::builtinFont();
-    IR_ASSERT(builtin != IRRender::kInvalidFontId, "IRFontMaker needs the bundled font");
-    IRPrefab::Text::setDefault(builtin, 12);
     g_session = sessionFromName(IREngine::args().getEnum("--font-maker-test"));
 
     Editor &editor = g_app.editor_;
@@ -937,6 +950,7 @@ int main(int argc, char **argv) {
     }
 
     FontMaker::createWidgets(g_app);
+    setHoverHelp();
     initSystems(IREngine::args().autoScreenshotWarmupFrames());
     initCommands();
     IREngine::gameLoop();
@@ -944,16 +958,11 @@ int main(int argc, char **argv) {
 }
 
 void initSystems(int warmupFrames) {
-    std::list<IRSystem::SystemId> inputPipeline = {
-        IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
-    };
+    using enum IRComponents::WidgetKind;
+    std::list inputPipeline{IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>()};
     inputPipeline.splice(
         inputPipeline.end(),
-        IRPrefab::Widget::inputSystems(
-            {IRComponents::WidgetKind::BUTTON,
-             IRComponents::WidgetKind::DROPDOWN,
-             IRComponents::WidgetKind::TEXT_INPUT}
-        )
+        IRPrefab::Widget::inputSystems({BUTTON, DROPDOWN, TEXT_INPUT, HIT_REGION})
     );
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
     const IRSystem::SystemId inputSystem = FontMaker::createInputSystem(g_app);
@@ -969,20 +978,14 @@ void initSystems(int warmupFrames) {
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Pipeline::unlitWorld();
-    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
-        {IRComponents::WidgetKind::PANEL,
-         IRComponents::WidgetKind::LABEL,
-         IRComponents::WidgetKind::BUTTON,
-         IRComponents::WidgetKind::TEXT_INPUT,
-         IRComponents::WidgetKind::DROPDOWN}
-    );
+    auto widgetRenderSystems =
+        IRPrefab::Widget::renderSystems({PANEL, LABEL, BUTTON, TEXT_INPUT, DROPDOWN});
     widgetRenderSystems.insert(
         std::prev(widgetRenderSystems.end()),
         FontMaker::createRenderSystem(g_app)
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.push_back(IRSystem::System<IRSystem::PERF_HUD>::create());
-    renderPipeline.push_back(IRSystem::System<IRSystem::HELP_OVERLAY>::create());
+    renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems(kPresentationOptions));
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
@@ -997,18 +1000,13 @@ void initSystems(int warmupFrames) {
         config.onAssertFrame_ = &onAssertFrame;
         renderPipeline.push_back(IRVideo::createGuiTestSystem(config));
     }
+    Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
 void initCommands() {
-    IRCommand::createCommand<IRCommand::CLOSE_WINDOW>(
-        InputTypes::KEY_MOUSE,
-        ButtonStatuses::PRESSED,
-        KeyMouseButtons::kKeyButtonEscape
-    );
     IRCommand::registerCaptureCommands();
-    IRPrefab::HelpOverlay::registerToggleCommand(KeyMouseButtons::kKeyButtonGraveAccent);
-    IRPrefab::PerfHud::registerToggleCommand();
+    Presentation::registerCommands(kPresentationOptions);
     IRCommand::createCommand<IRCommand::GUI_ZOOM_IN>(
         InputTypes::KEY_MOUSE,
         ButtonStatuses::PRESSED,
