@@ -545,6 +545,7 @@ class Transport(unittest.TestCase):
         drivers.add("scripts/perf/sdf_controls.py")
         drivers.add("scripts/perf/sun_depth_slab_timing.py")
         drivers.add("scripts/perf/cross_axis_contact_ao_timing.py")
+        drivers.add("scripts/presentation-verify.py")
         self.assertEqual(drivers, set(policy.DISPLAY_VALIDATORS))
 
     def test_run_classifies_only_failed_explicit_limit_events(self):

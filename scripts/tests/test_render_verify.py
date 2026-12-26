@@ -446,12 +446,22 @@ class ParseExtraRuns(unittest.TestCase):
             "name": "x", "demo_args": ["--flag"], "shots": ["s"]}]})
         self.assertEqual(runs[0]["capture_offset"], 0)
 
+    def test_plain_launch_and_per_pass_target_are_preserved(self):
+        (run,) = _parse_extra_runs({"extra_runs": [{
+            "name": "plain", "demo_args": [], "target": "IRSecond", "shots": ["s"],
+        }]})
+        self.assertEqual(run["demo_args"], [])
+        self.assertEqual(run["target"], "IRSecond")
+
+    def test_plain_launch_still_requires_an_explicit_demo_args_key(self):
+        with self.assertRaises(SystemExit):
+            _parse_extra_runs({"extra_runs": [{"name": "plain", "shots": ["s"]}]})
+
     def test_rejects_bad_entries(self):
         bad = [
             {"demo_args": ["--x"], "shots": ["s"]},                    # no name
             {"name": "", "demo_args": ["--x"], "shots": ["s"]},        # empty name
             {"name": "x", "shots": ["s"]},                            # no demo_args
-            {"name": "x", "demo_args": [], "shots": ["s"]},            # empty demo_args
             {"name": "x", "demo_args": "--x", "shots": ["s"]},        # demo_args not list
             {"name": "x", "demo_args": ["--x"]},                      # no shots
             {"name": "x", "demo_args": ["--x"], "shots": []},          # empty shots
@@ -758,6 +768,11 @@ class CommittedManifestsResolve(unittest.TestCase):
                 self.assertEqual(
                     _resolve_demo_dir(REPO_ROOT, target, None),
                     REPO_ROOT / "creations" / creation)
+        for path in self._manifests():
+            with self.subTest(manifest=str(path.relative_to(REPO_ROOT))):
+                manifest = json.loads(path.read_text())
+                _rv._parse_demo_args(manifest)
+                _parse_extra_runs(manifest)
 
     def test_the_tree_still_contains_a_demo_inference_gets_wrong(self):
         # If this ever fails because every demo dir matches its target, the
@@ -1154,8 +1169,9 @@ class ExpectedExitPass(unittest.TestCase):
         return rows[0]
 
     def test_parse_normalizes_an_expected_exit_entry(self):
-        (run,) = _parse_extra_runs({"extra_runs": [self.ENTRY]})
+        (run,) = _parse_extra_runs({"extra_runs": [{**self.ENTRY, "target": "IRSecond"}]})
         self.assertEqual(run, {"name": "conflict", "demo_args": ["--a", "--b"],
+                               "target": "IRSecond",
                                "expected_exit": 2, "expect_output": self.DIAGNOSTIC,
                                "warmup": None})
 
