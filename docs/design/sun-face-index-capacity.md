@@ -137,16 +137,17 @@ between dispatches, and inside a dispatch it is not stable.
 static CanvasStress scene had 100 distinct lost-tile sets in 100
 identical-camera captures. A receiver on the edge of the varying band switched
 between the exact and the sampled answer, and its shadow changed by up to 368
-pixels between frames of one run. A scene far past the ceiling (`IRPerfGrid`
+pixels between frames of one run. A scene at 6 times the ceiling (`IRPerfGrid`
 64³) loses records on every occupied tile but the same 20, so its lost set is
 stable. Across frames the pool grows to the measured demand, so a scene whose
 demand fits the ceiling loses records only on the frames before the growth
 lands.
 
-Far past the ceiling, voxel allocation order decides how many tiles stay whole,
-and so how much exact searching the frame pays for: at the million 45° pose
-that is 1.4 ms of `perAxisSurfaceFb`
-([measured](../perf/surface-draw-allocation-order.md)).
+Past the ceiling, voxel allocation order decides how many tiles stay whole, and
+so how much exact searching the frame pays for: at the million 45° pose that was
+1.4 ms of `perAxisSurfaceFb`
+([measured](../perf/surface-draw-allocation-order.md)). Far past the ceiling the
+[exact stand-down](#exact-stand-down) takes that choice away from the order.
 
 ### Frame-latent capacity growth
 
@@ -183,7 +184,8 @@ and the grown pool serves the frame after that (filler spawned at render
 frame 9, demand sampled at frame 10, applied at frame 11 in the transition
 fixture). At the ceiling the exhaustion is reported once (`SUN-RECORD-POOL
 exhausted at ceiling`) and the probe records the demand peak, the exhausted
-samples and the capacity changes; the lost-tile policy above then holds.
+samples and the capacity changes; the lost-tile policy above then holds up to
+the [exact stand-down](#exact-stand-down).
 
 The ceiling is chosen from measurement, not from a workload that might
 appear. `IRPerfGrid`'s 262,144-voxel grid requests 786,432 records at zoom 1
@@ -202,6 +204,36 @@ IRPerfGrid cost stayed inside the 1.10x frame budget in the
 `IRPrefab::SunShadow::configureRecordPool` sets another capacity or ceiling
 for a creation or a diagnostic (`IRCanvasStress` / `IRPerfGrid`
 `--sun-record-capacity` / `--sun-record-ceiling`).
+
+### Exact stand-down
+
+When a completed sample asks for at least 8 times the ceiling, the bake system
+runs the following frames on a record pool of zero records. Every tile a face
+overlaps then carries the lost-record bit, so no receiver runs the tile search
+or the hierarchy search, and every receiver answers from the sampled layers.
+The frame skips the hierarchy build. Exact answers return once 30 completed
+samples in a row have asked for less than 4 times the ceiling, at the capacity
+growth had reached. The rule and its numbers are `nextExactStandDown`
+(`sun_exact_stand_down.hpp`); both lines scale with the live ceiling.
+
+- **Demand stays measurable.** The header word counts every request whether or
+  not it fits, so a stood-down frame reports its true demand.
+- **It cannot flicker.** Demand must cross both lines, and stay under the lower
+  one for 30 samples, before the state changes twice.
+- **Between the lines, history decides.** A scene asking for 4 to 8 times the
+  ceiling keeps exact answers if it grew into that band and sampled answers if
+  it shrank into it. That is the price of the two lines.
+- **Why 8.** `IRPerfGrid`'s 262,144-voxel grid asks for 6 times the ceiling and
+  its references are compared at zero tolerance. At a line of 4 they change. A
+  voxel asks for at most 3 records, so a voxel scene reaches the line at about
+  350,000 voxels.
+- **Zero is not a capacity a caller can ask for.** `configureRecordPool` still
+  refuses it, and a call that succeeds ends a stand-down.
+
+Entering and leaving each log one `SUN-RECORD-POOL exact searches` line, and
+the index probe writes `exact_stand_down`, which
+`scripts/perf/sun_face_index_probe.py` requires before it accepts a pool of
+zero.
 
 ### Candidates measured
 

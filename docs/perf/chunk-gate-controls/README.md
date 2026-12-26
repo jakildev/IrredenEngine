@@ -295,6 +295,6 @@ from before them:
 | Moving transform propagation, for #6532 | on master as `2cc167845` | The moving arms' UPDATE time |
 | Batched dynamic voxel child updates, for #6534 | on master as `ad26768f3` | The moving arms' `UpdateVoxelSetChildren` |
 | Chunk bound rebuilds on the job workers, #6533 | not on master | `BuildLightOcclusionGrid::Refresh`, the scope Reading 2 uses |
-| No exact sun-shadow search past the record ceiling, #6607 | not on master, no plan yet | `perAxisSurfaceFb` in grid order |
+| No exact sun-shadow search far past the record ceiling, #6607 | not in the measured trees | `perAxisSurfaceFb` in grid order |
 
 None of them edits the frozen chunk gate, so Reading 1 does not depend on them.

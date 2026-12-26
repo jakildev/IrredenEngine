@@ -11,11 +11,11 @@ fragment shader. In scattered order almost no tile keeps all its records, so
 every receiver takes the cheap answer from the sampled shadow map. Scattered
 order is not the better order: it is cheap because it lost its exact answers.
 
-**Grid order can get the lower cost**, by not running exact searches in a frame
-whose record demand is far past the pool's ceiling. That is an engine change
-and is tracked in
-[#6607](https://github.com/jakildev/IrredenEngine/issues/6607). Nothing in the
-engine changed for this page.
+**The engine no longer runs those searches at this pose.** When demand reaches 8
+times the pool's ceiling, every receiver answers from the sampled shadow map
+([exact stand-down](../design/sun-face-index-capacity.md#exact-stand-down)).
+This pose asks for 21.5 times the ceiling, so it stands down in both orders.
+Every reading below predates that change and explains why it was made.
 
 ## The control
 
