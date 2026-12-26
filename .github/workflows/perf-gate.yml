@@ -1,7 +1,8 @@
 name: Perf Gate
 
 # Runs on push to master (updates the committed baseline), on PRs (compares
-# PR head against the last committed baseline and fails on >10% regression),
+# PR head against the last committed baseline and fails on a >10% regression
+# that two base-and-head pairs measured on the same runner both show),
 # and on manual dispatch (seeds a baseline, or compares a diagnostic ref).
 # Only fires when the changed paths include engine/render, engine/system,
 # engine/math, Lua codegen/the Lua perf target, the C++ perf target, or the
@@ -71,6 +72,15 @@ jobs:
   perf-gate:
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
+    env:
+      # Set only for builds that never write a capture; empty turns every cache
+      # step off. The cache is engine-tests.yml's prefab-header-compile entry:
+      # that job compiles the engine library with the same preset, compiler and
+      # checkout path. This workflow never saves, so MAXSIZE bounds one job's
+      # directory, not the repository's storage.
+      CCACHE_DIR: ${{ (github.event_name == 'pull_request' || inputs.diagnostic_base != '') && format('{0}/.ccache', github.workspace) || '' }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
 
     steps:
       - name: Checkout
@@ -78,8 +88,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # An ungraded head runs this step, "Gate controls" and nothing else. Only a
+      # confirmed `false` skips: every later condition reads anything else as
+      # graded.
+      - name: Decide whether this head is graded
+        id: scope
+        run: python3 scripts/perf/ci_scope.py
+
       - name: Clear an inherited perf:improved label (PR)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.scope.outputs.graded != 'false'
         continue-on-error: true
         run: scripts/perf/ci_label_step.sh
         env:
@@ -105,6 +122,7 @@ jobs:
           bash test/tools/normalization_test.sh
 
       - name: Install system dependencies
+        if: steps.scope.outputs.graded != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -113,17 +131,54 @@ jobs:
             libasound2-dev libpulse-dev libjack-jackd2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libavdevice-dev libavfilter-dev \
-            xvfb
+            xvfb ${CCACHE_DIR:+ccache}
+
+      - name: Read compiler package version
+        if: env.CCACHE_DIR != '' && steps.scope.outputs.graded != 'false'
+        id: compiler
+        run: echo "version=$(dpkg-query -W -f='${Version}' g++-13)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache
+        if: env.CCACHE_DIR != '' && steps.scope.outputs.graded != 'false'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          restore-keys: |
+            ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+
+      - name: Initialize compiler cache
+        if: env.CCACHE_DIR != '' && steps.scope.outputs.graded != 'false'
+        run: |
+          ccache --zero-stats
+          ccache --show-config
 
       - name: Configure
-        run: cmake --preset linux-debug
+        if: steps.scope.outputs.graded != 'false'
+        run: >-
+          cmake --preset linux-debug
+          ${CCACHE_DIR:+-DCMAKE_C_COMPILER_LAUNCHER=ccache}
+          ${CCACHE_DIR:+-DCMAKE_CXX_COMPILER_LAUNCHER=ccache}
 
       - name: Build C++, CODEGEN and EVAL perf grids + ir_ref_bench
+        if: steps.scope.outputs.graded != 'false'
         run: python3 scripts/perf/ci_gate.py build
         env:
           DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
 
+      - name: Report compiler cache
+        if: always() && env.CCACHE_DIR != '' && steps.scope.outputs.graded != 'false'
+        run: ccache --show-stats --verbose
+
+      # What ci_scope.py lets a pull request skip rests on its list of build
+      # inputs; a change that makes the build read a file outside it is itself a
+      # graded change, so it fails here.
+      - name: Check the build's inputs against the grading rule (PR)
+        if: github.event_name == 'pull_request' && steps.scope.outputs.graded != 'false'
+        run: python3 scripts/perf/build_input_census.py --output save_files/perf/build-inputs.json
+
       - name: Install fleet-run CI stub + ir-perf-grid on PATH
+        if: steps.scope.outputs.graded != 'false'
         # perf_grid_matrix.sh requires fleet-run on PATH; provide a thin wrapper
         # that finds the built binary by name and runs it under Xvfb.
         # ir-perf-grid (under engine/tools/bin) wraps perf_grid_matrix.sh +
@@ -155,6 +210,7 @@ jobs:
           echo "$GITHUB_WORKSPACE/engine/tools/bin" >> "$GITHUB_PATH"
 
       - name: Run quick perf matrix (head)
+        if: steps.scope.outputs.graded != 'false'
         # The original four-cell matrix keeps IRPerfGrid first so every capture pays the
         # cold Mesa shader-cache cost in the same target. Sixty frames leaves
         # 45 post-warmup samples. On linux-x86_64-epyc-9v45-96-unknown the C++
@@ -167,6 +223,7 @@ jobs:
           DIAGNOSTIC_BASE: ${{ inputs.diagnostic_base }}
 
       - name: Locate head run directory
+        if: steps.scope.outputs.graded != 'false'
         id: head
         run: |
           DIR=$(ls -dt save_files/perf/*-ci 2>/dev/null | head -1)
@@ -189,19 +246,10 @@ jobs:
           PAIR_HEAD_DIR: ${{ steps.head.outputs.dir }}
         run: python3 scripts/perf/ci_pair.py
 
-      - name: Upload perf run diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: perf-run-${{ github.run_id }}
-          path: save_files/perf/
-          if-no-files-found: warn
-          retention-days: 7
-
       # ── Pull-request path ────────────────────────────────────────────────
 
       - name: Materialize baseline from the perf-baseline branch (PR)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.scope.outputs.graded != 'false'
         id: baseline
         run: |
           # The default shell runs without pipefail, so a failing `git archive`
@@ -258,7 +306,7 @@ jobs:
           echo "history=$HISTORY" >> "$GITHUB_OUTPUT"
 
       - name: Compare head against baseline (PR)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.scope.outputs.graded != 'false'
         id: gate
         run: scripts/perf/ci_compare_step.sh
         env:
@@ -272,7 +320,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sync perf:improved to this head's verdict (PR)
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && steps.scope.outputs.graded != 'false'
         run: scripts/perf/ci_label_step.sh
         env:
           LABEL_PHASE: sync
@@ -282,6 +330,16 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # After the comparison, which can add a second pair of runs.
+      - name: Upload perf run diagnostics
+        if: always() && steps.scope.outputs.graded != 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-run-${{ github.run_id }}
+          path: save_files/perf/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Fail check on regression (PR)
         if: github.event_name == 'pull_request' && steps.gate.outputs.status == '1'

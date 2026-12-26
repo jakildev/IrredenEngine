@@ -34,9 +34,14 @@ class PairTest(unittest.TestCase):
         self.calls = []
         self.fail_base = False
         self.wrong_ref = False
+        self.drop_base_cell = False
+        self.unstable_build = False
+        self.build_nonce = ""
+        self.builds = 0
         self.real_checked = ci_pair.checked
         self.environment = patch.dict(os.environ, {"GITHUB_ACTIONS": "true",
-                                                   "RUNNER_ENVIRONMENT": "github-hosted"})
+                                                   "RUNNER_ENVIRONMENT": "github-hosted",
+                                                   "CCACHE_DIR": ""})
         self.environment.start()
         self.addCleanup(self.environment.stop)
         self.command_patch = patch.object(ci_pair, "checked", self.command)
@@ -58,11 +63,13 @@ class PairTest(unittest.TestCase):
     def build(self):
         source = (self.root / "source").read_text()
         is_head = self.git("rev-parse", "HEAD") == self.head
-        for target, relative in ci_pair.TARGET_BINARIES.items():
+        self.builds += 1
+        nonce = str(self.builds) if self.unstable_build else self.build_nonce
+        for target, relative in ci_gate.GATE_TARGET_BINARIES.items():
             binary = self.root / relative
             binary.parent.mkdir(parents=True, exist_ok=True)
-            binary.write_text(target + source)
-            content = binary.read_text()
+            binary.write_text(target + source + nonce)
+            content = Path(relative).parent.name + source
             for name in ("shaders", "configs"):
                 directory = binary.parent / name
                 directory.mkdir(exist_ok=True)
@@ -72,24 +79,28 @@ class PairTest(unittest.TestCase):
                 else:
                     self.assertFalse((directory / "head-only.asset").exists())
 
-    def matrix(self, label):
+    def matrix(self, label, eval_comparison=False):
         sha = self.head if self.wrong_ref else self.git("rev-parse", "HEAD")
         directory = self.root / "save_files/perf" / (sha[:9] + "-" + label)
         directory.mkdir(parents=True)
-        cells = []
-        for target in ci_pair.TARGET_BINARIES:
-            for zoom in (1, 4):
-                cell_id = f"target={target},zoom={zoom},sub_mode=full,sub_base=1"
-                report = cell_id + ".txt"
-                cells.append({"id": cell_id, "status": "ok", "exit_status": 0,
-                              "report": report})
-                (directory / report).write_text(
-                    "Frame time: avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n"
-                    "Steady frame time (first 15 of 60 frames excluded): "
-                    "avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n")
+        if eval_comparison:
+            cell_ids = [f"target={target},zoom=1,sub_mode=full,sub_base=1,grid=16"
+                        for target in ci_gate.GATE_TARGET_BINARIES]
+            cell_ids.append("target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1")
+            if self.drop_base_cell and sha == self.base:
+                cell_ids.pop()
+        else:
+            cell_ids = [f"target={target},zoom={zoom},sub_mode=full,sub_base=1"
+                        for target in ci_pair.TARGET_BINARIES for zoom in (1, 4)]
+        for cell_id in cell_ids:
+            (directory / f"{cell_id}.txt").write_text(
+                "Frame time: avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n"
+                "Steady frame time (first 15 of 60 frames excluded): "
+                "avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n")
         (directory / "manifest.json").write_text(json.dumps({
-            "git_sha": sha[:9], "git_dirty": False, "cells": cells,
-            "finished_at": "fixture"}))
+            "git_sha": sha[:9], "git_dirty": False, "frames": 60, "finished_at": "fixture",
+            "cells": [{"id": cell_id, "status": "ok", "exit_status": 0,
+                       "report": f"{cell_id}.txt"} for cell_id in cell_ids]}))
         return directory
 
     def command(self, command, root, *, capture=False):
@@ -101,7 +112,9 @@ class PairTest(unittest.TestCase):
                 self.build()
             return None
         if command[0] == "ir-perf-grid":
-            self.matrix(command[-1])
+            self.matrix(command[-1], "--eval-comparison" in command)
+            return None
+        if command[0] in ("fleet-run", "ccache"):
             return None
         return self.real_checked(command, root, capture=capture)
 
@@ -149,6 +162,119 @@ class PairTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "clean checkout"):
             ci_pair.run_pair(self.root, self.base, self.first)
         self.assertFalse(any(c[0] == "cmake" for c in self.calls))
+
+    def confirm(self):
+        self.matrix("ci-eval", eval_comparison=True)
+        ci_gate.merge_eval_run(self.root, "ci")
+        ci_pair.run_pair(self.root, self.base, self.first, ci_pair.CONFIRMATION)
+
+    def test_confirmation_measures_the_gates_eight_cells_on_both_refs(self):
+        self.confirm()
+        output = self.root / "save_files/perf/paired"
+        records = json.loads((output / "provenance.json").read_text())
+        self.assertEqual([r["sha"] for r in records], [self.head, self.base, self.head])
+        for record in records:
+            manifest = json.loads(
+                (self.root / record["directory"] / "manifest.json").read_text())
+            self.assertEqual(len({cell["id"] for cell in manifest["cells"]}), 8)
+            self.assertEqual(set(record["binary_sha256"]), set(ci_gate.GATE_TARGET_BINARIES))
+        self.assertIn(ci_gate.GATE_BUILD_COMMAND, self.calls)
+        spread = (output / "head-repeat-spread.md").read_text()
+        self.assertEqual(spread.count("| +0.0% |"), 8)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_a_warm_launch_of_every_target_precedes_each_matrix(self):
+        self.confirm()
+        steps = ["build" if c[:2] == ["cmake", "--build"] else
+                 f"warm {c[3]}" if c[0] == "fleet-run" else c[-1]
+                 for c in self.calls
+                 if c[0] in ("fleet-run", "ir-perf-grid") or c[:2] == ["cmake", "--build"]]
+        warm = [f"warm {target}" for target in ci_gate.GATE_TARGET_BINARIES]
+        self.assertEqual(steps, [
+            "build", *warm, "pair-base", "pair-base-eval",
+            "build", *warm, "pair-head-return", "pair-head-return-eval"])
+
+    def reproduce(self):
+        first_pair = json.loads(
+            (self.root / "save_files/perf/paired/provenance.json").read_text())
+        ci_pair.run_pair(self.root, self.base, self.root / first_pair[2]["directory"],
+                         ci_pair.REPRODUCTION)
+
+    def test_a_second_pair_measures_the_same_cells_and_leaves_the_first_alone(self):
+        self.confirm()
+        output = self.root / "save_files/perf/paired"
+        first_pair = (output / "provenance.json").read_text()
+        self.calls.clear()
+        self.reproduce()
+        self.assertEqual((output / "provenance.json").read_text(), first_pair)
+        records = json.loads(
+            (self.root / "save_files/perf/paired-again/provenance.json").read_text())
+        self.assertEqual(records[0], json.loads(first_pair)[2])
+        self.assertEqual([r["sha"] for r in records], [self.head, self.base, self.head])
+        self.assertEqual(len({r["directory"] for r in records + json.loads(first_pair)}), 5)
+        for record in records:
+            manifest = json.loads(
+                (self.root / record["directory"] / "manifest.json").read_text())
+            self.assertEqual(len({cell["id"] for cell in manifest["cells"]}), 8)
+        self.assertEqual(sum(c == ci_gate.GATE_BUILD_COMMAND for c in self.calls), 2)
+        self.assertEqual(sum(c[0] == "fleet-run" for c in self.calls),
+                         2 * len(ci_gate.GATE_TARGET_BINARIES))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_a_second_pair_whose_base_build_fails_is_an_error(self):
+        self.confirm()
+        self.fail_base = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.reproduce()
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_a_second_pair_missing_a_cell_is_an_error(self):
+        self.confirm()
+        self.drop_base_cell = True
+        with self.assertRaisesRegex(ValueError, "identical cells"):
+            self.reproduce()
+
+    def test_a_second_head_build_that_differs_is_an_error(self):
+        self.confirm()
+        self.build_nonce = "other"
+        with self.assertRaisesRegex(ValueError, "head builds differ in binary_sha256"):
+            self.reproduce()
+
+    def test_a_second_base_build_that_differs_is_an_error(self):
+        self.confirm()
+        provenance = self.root / "save_files/perf/paired/provenance.json"
+        records = json.loads(provenance.read_text())
+        records[1]["binary_sha256"]["IRPerfGrid"] = "another build"
+        provenance.write_text(json.dumps(records))
+        with self.assertRaisesRegex(ValueError, "base builds differ in binary_sha256"):
+            self.reproduce()
+
+    def test_a_base_matrix_missing_a_cell_is_an_error(self):
+        self.drop_base_cell = True
+        with self.assertRaisesRegex(ValueError, "identical cells"):
+            self.confirm()
+
+    def test_head_builds_that_differ_are_an_error(self):
+        self.unstable_build = True
+        with self.assertRaisesRegex(ValueError, "differ in binary_sha256"):
+            self.confirm()
+
+    def test_the_compiler_cache_directory_is_not_dirt(self):
+        (self.root / ".ccache").mkdir()
+        (self.root / ".ccache/entry").write_text("object")
+        self.confirm()
+        (self.root / "stray").write_text("untracked")
+        with self.assertRaisesRegex(ValueError, "clean checkout"):
+            ci_pair.run_pair(self.root, self.base, self.first)
+
+    def test_cache_statistics_cover_one_build_and_survive_its_failure(self):
+        self.fail_base = True
+        self.git("switch", "--detach", self.base)
+        with patch.dict(os.environ, {"CCACHE_DIR": "/cache"}):
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci_pair.build(self.root, ["cmake", "--build", "build"])
+        self.assertEqual([c for c in self.calls if c[0] == "ccache"],
+                         [["ccache", "--zero-stats"], ["ccache", "--show-stats"]])
 
 
 class WorkflowTest(unittest.TestCase):
