@@ -8,7 +8,34 @@ name to this page's line in the index's area table.
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Perf gate | measured frame-time cells against the most recent capture of the head's SKU on the `perf-baseline` branch whose `ref_ms` is within 1.20× of the head's (one slug spans runner classes, #3924), raw except calibration-scaled frame averages for measured classes in `CLASS_MATCH_SCALE_FROM`; report-less cells fail as infrastructure errors; the gate's own resolution / exit-mapping / branch-writer logic | `bash scripts/perf/perf_grid_matrix.sh` then `scripts/perf/compare_perf_runs.py`; `python3 scripts/perf/tests/test_baseline_layouts.py`, `scripts/perf/tests/test_baseline_writer.sh`, `bash test/tools/normalization_test.sh` | perf-gate.yml |
-| Interleaved stage capture | a PR's speed criterion, per GPU stage: base and head run interleaved over the configurations the plan names, inside one benchmark hold; `IRPerfGrid` configurations use its quick matrix, while `--target <demo> --stage <row>` configurations run one demo cell and fail if the named row is absent; a stage reads moved only when every head round lies outside every base round in every cell, in one direction; cue-only, run by the architect session at the owner's cue and posted on the PR, never by a worker | `python3 scripts/perf/stage_capture.py --base <checkout> --head <checkout> --config <name> [--target <exe>] [--stage <row>]... [--demo-arg <v>]... [--render-env NAME=VALUE]...`; procedure in [`scripts/perf/README.md`](../../scripts/perf/README.md) "Interleaved stage capture" | perf-gate.yml "Gate controls" runs the suite `test_stage_capture.py`; the capture itself is owner-cued |
+| Interleaved stage capture | a PR's speed criterion, per GPU stage: base and head run interleaved over the configurations the plan names, inside one benchmark hold; `IRPerfGrid` configurations use its quick matrix, while `--target <demo> --stage <row>` configurations run one demo cell and fail if the named row is absent; a stage reads moved only when every head round lies outside every base round in every cell, in one direction; author and reviewer ownership follows [Timing captures](#timing-captures) | `python3 scripts/perf/stage_capture.py --base <checkout> --head <checkout> --config <name> [--target <exe>] [--stage <row>]... [--demo-arg <v>]... [--render-env NAME=VALUE]...`; procedure in [`scripts/perf/README.md`](../../scripts/perf/README.md) "Interleaved stage capture" | perf-gate.yml "Gate controls" runs the suite `test_stage_capture.py` |
+| Capture evidence | every counted performance record carries a guarded verdict; diagnostics and set-aside records are visible but do not count; ratchet mode grades only new records and changed guard coverage | `python3 scripts/perf/capture_evidence.py <dir>...`; add `--against <ref>` for the ratchet | capture-evidence.yml; perf-gate.yml "Gate controls" runs `test_capture_evidence.py` |
 | Perf gate (Windows ship host) | a head's frame-time cells against the hand-seeded `windows-x86_64-*` baseline on `perf-baseline`; cue-only, human- or architect-run | `ir-perf-grid --label <tag>` then `python3 scripts/perf/check_regression.py <baseline_root> <head_dir>` (`--strict-load` for the seed self-check); refresh and compare procedure in [`scripts/perf/README.md`](../../scripts/perf/README.md) (native Windows, fleet quiet) | none (no Windows runner) |
 | Perf load gate | on the measured host classes only, a cell whose `load_ref_ms.before` (median of three samples) reaches its host class's threshold against the run floor is informational, never graded; `after` is never read; other hosts, macOS included, never grade on brackets. On the same classes, a regressed cell in `LOCKSTEP_CELLS` whose three listed UPDATE systems all slowed ≥ 1.05×, enough to account for the frame, is informational too, unless the pull request's diff touches what those systems are built from. Classes, thresholds, corpora and limits: [`scripts/perf/README.md`](../../scripts/perf/README.md) "Load gate" | `bash test/tools/normalization_test.sh`, `scripts/perf/tests/test_load_bracket_capture.sh` | perf-gate.yml "Gate controls" |
 | Collider scaling | the two collision scans (`COLLISION_NOTE_PLATFORM`, `COLLISION_RESPONSE`) at 1,000 to 300,000 colliders in `IRCollisionOverlapDemo --scale-stress`: per cell, the mean, min, max and one-sided 95% upper bound of each system row's `Avg(ms)`, the scans' `rows=` / `pairs=` counters and the `SCALE_STRESS` line at both worker settings; a cell with no report, no over-cap marker and too few `Calls` is an error. The recorded table is [`docs/perf/collider-scaling.md`](../perf/collider-scaling.md), each row naming its host slug and commit | `python3 scripts/perf/collider_controls.py --release --output <dir> [--subset table\|control] [--cell <name>]`, bare (each run takes its own benchmark lease), on a release tree; suite `test_collider_controls.py` | perf-gate.yml "Gate controls" runs the suite; the measurement is authoring-time |
+
+## Timing captures
+
+The rule: a worker may run a timing capture that its accepted plan names, on
+any host, with the quiet guard enabled for that one command. Only a record
+accepted by **Capture evidence** counts; every other outcome is re-run or
+reported, never substituted into the criterion. These defaults are owner-
+changeable:
+
+- Raise the guard through the capture tool's `--quiet-guard` flag or
+  `ir-acquire --quiet-guard benchmark`, never a session-wide export and never
+  for a capture absent from the plan. Human and owner-directed architect
+  sessions may also run captures; no other dispatched role raises the guard.
+- An unguarded profile is a diagnostic. It needs no plan and is not evidence.
+- Stop when the host budget is spent, the drain is refused, or quiet status is
+  disabled. Do not drop the guard, widen the criterion, or change the switch.
+- A reviewer grades the committed or attached record and does not run it again.
+- The macOS idle lane remains separate: its clean report is evidence under its
+  own host witness, and a `fleet:needs-perf-capture` request belongs to that
+  lane until the owner or an architect moves it into a worker's plan.
+
+A plan naming a capture states the tool and complete guarded command; host,
+build type, and commit for every side; guarded-run count and expected minutes
+of closed dispatch within the budget (or the owner's approval for more); the
+reading that passes; and the record destination. One outer hold covers one
+record directory: `unknown` runs beneath its `quiet.report` take that verdict.

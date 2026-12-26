@@ -31,10 +31,13 @@ from test_scout_degraded_fetch import _mod, _ScoutTickHarness
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 TREE = "ratchet-tree.yml"
-# Its pairing, twin and stale-entry rules fail every run with or without
-# `--against`; the comparison only adds a rule about new twins.
-EXEMPT_WORKFLOW = "shader-parity.yml"
-EXEMPT_LINT = "scripts/shader_parity_audit.py"
+EXEMPTIONS = {
+    # Records already on master are never graded.
+    "capture-evidence.yml": "scripts/perf/capture_evidence.py",
+    # Its pairing, twin and stale-entry rules fail every run with or without
+    # `--against`; the comparison only adds a rule about new twins.
+    "shader-parity.yml": "scripts/shader_parity_audit.py",
+}
 LAYERING = "scripts/lint_include_layering.py"
 BASH = shutil.which("bash") or "bash"
 ENGINE_SLUG = "jakildev/IrredenEngine"
@@ -249,11 +252,11 @@ def ratchets(workflows):
 
 
 def population_errors(workflows):
-    lints = set(ratchets(workflows)) - {EXEMPT_LINT}
+    lints = set(ratchets(workflows)) - set(EXEMPTIONS.values())
     errors, flat = [], set()
     for name, text in workflows.items():
         workflow = parse_workflow(text)
-        if name == EXEMPT_WORKFLOW or not starts_on_master_push(workflow):
+        if name in EXEMPTIONS or not starts_on_master_push(workflow):
             continue
         if "--against" not in text and not any(Path(lint).name in text for lint in lints):
             continue
@@ -282,10 +285,12 @@ class RatchetPopulation(unittest.TestCase):
         lints = ratchets(self.workflows)
         self.assertIn(LAYERING, lints)
         self.assertIn("scripts/fleet/lint_tick_singletons.py", lints)
-        self.assertIn(EXEMPT_LINT, lints)
+        for lint in EXEMPTIONS.values():
+            self.assertIn(lint, lints)
         self.assertEqual(population_errors(self.workflows), [])
-        print(f"EVIDENCE: ratchet_tree: {len(lints) - 1} ratchet(s) read flat on master, "
-              f"1 exempt, across {len(self.workflows)} workflow(s)")
+        print(f"EVIDENCE: ratchet_tree: {len(lints) - len(EXEMPTIONS)} ratchet(s) "
+              f"read flat on master, {len(EXEMPTIONS)} exempt, "
+              f"across {len(self.workflows)} workflow(s)")
 
     def test_tree_workflow_reads_every_push_and_never_cancels_a_sibling(self):
         workflow = parse_workflow(self.workflows[TREE])

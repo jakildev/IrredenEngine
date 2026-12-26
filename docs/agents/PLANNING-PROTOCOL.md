@@ -146,9 +146,9 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      output proves only that OFF is a no-op. Name the fixture
      or scene it fires on, and that fixture exists, or creating it is part of
      this plan, or it is filed as a blocker first. A speed criterion gives the
-     worker no local frame-time or stage threshold; it names the configurations
-     (demo args, render variables) that dispatch the changed code, for the
-     architect session's [capture](VALIDATION-PERF.md) at the owner's cue.
+     worker no local frame-time or stage threshold and follows [Timing captures](VALIDATION-PERF.md#timing-captures):
+     name the guarded command and configurations, host/build/commit, run and
+     closed-dispatch budgets, passing reading, and record destination.
      **Pixel evidence for a placement re-bless** (render-verify and
      light-verify rows). A change that moves content by **whole**
      framebuffer pixels may use a translation check: the old image shifted

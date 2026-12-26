@@ -54,9 +54,9 @@ accepts or how fast a kernel runs is marked **unverified** where it stands.
    dispatch its kernels. `IRPerfGrid` remains the default target. A kernel no
    `IRPerfGrid` run dispatches is read in the creation that dispatches it; one
    no creation dispatches stays hand-written with item 7's `by-design` entry.
-   At the owner's cue before merge, the architect session runs the interleaved
-   stage capture (`scripts/perf/stage_capture.py`) and posts its report on the
-   PR. A kernel whose stage reads moved slower stays hand-written. This gates
+   The interleaved stage capture (`scripts/perf/stage_capture.py`) follows the
+   [timing-capture contract](../agents/VALIDATION-PERF.md#timing-captures).
+   A kernel whose stage reads moved slower stays hand-written. This gates
    each migration; the spike's reading does not stand in for it.
 7. **Any kernel may opt out.** A kernel stays hand-written on Metal wherever
    a backend-specific implementation is wanted. The cost is a `by-design`
@@ -597,7 +597,7 @@ deleted last because generation is whole-program and `ir_iso_common.metal` has
   so their batch changes GLSL text first.
 - **What each batch owes.** The configurations of Recommendation 6: the
   batch names the `perf_grid` configurations that dispatch its kernels, the
-  capture runs at the owner's cue before merge, and a kernel whose stage
+  capture follows the [timing-capture contract](../agents/VALIDATION-PERF.md#timing-captures), and a kernel whose stage
   reads moved slower stays hand-written. The default perf matrix never
   rotates the camera and so never dispatches a per-axis kernel: such a
   kernel's configuration carries `--yaw 0.35` (`scripts/perf/README.md`).
@@ -635,7 +635,7 @@ the one file the tree says moves SDF-edge pixels when it grows.
   compiles with default options; that the default enables fast math, and that
   shared text is byte-stable under it, is **unverified**.
 - **Metal perf gate.** Each kernel migration is read by the stage capture
-  on the configurations its batch names, run at the owner's cue before merge
+  under the [timing-capture contract](../agents/VALIDATION-PERF.md#timing-captures)
   (Recommendation 6). Whether option (c) needs a standing CI gate
   before its first migration is open.
 - **A resource used but not declared.** Four includes declare no resource in
