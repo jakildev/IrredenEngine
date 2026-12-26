@@ -471,7 +471,7 @@ fi
 run_suite() {
     local stage="$1" out="$2" where="$3" profile="${2%.out}.profile"
     RC=0
-    mkdir "$profile"
+    mkdir -p "$profile"
     set -m
     (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" && exec "${INTERP[@]}" "$stage/$TEST_REL") \
         > "$out" 2>&1 < /dev/null &
