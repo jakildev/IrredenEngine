@@ -84,6 +84,9 @@ docs/agents/REVIEWER-PROTOCOL.md                                 test_long_runni
 docs/agents/fleet-state-machine.json                             test_fleet_claim_host_gate.sh
 docs/agents/fleet-state-machine.json                             test_fleet_claim_reconcile_checks_red.sh
 docs/agents/fleet-state-machine.json                             test_fleet_claim_reconcile_checks_red_holds.sh
+docs/agents/fleet-state-machine.json                             test_fleet_claim_reconcile_checks_red_ungraded.sh
+docs/agents/fleet-state-machine.json                             test_fleet_review_transaction.py
+docs/agents/fleet-state-machine.json                             test_fleet_review_verdict.sh
 docs/agents/skills/review-pr.md                                  test_long_running_jobs_docs.py
 docs/perf/**                                                     test_perf_doc_contracts.py
 engine/render/include/irreden/render/gl_wrap/GL.h                test_lint_rules_sweeps.py
