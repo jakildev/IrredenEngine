@@ -24,7 +24,10 @@
 # writes that centred crop; the metric decodes the small crops (a
 # full-framebuffer 100-frame sweep would be minutes of pure-Python PNG decode).
 #
-# Per shape it runs SDF and/or voxel-pool render paths.
+# Per shape it runs SDF and/or voxel-pool render paths, each judged by its own
+# gate. A voxel sphere is a mosaic of hard-edged faces at different brightness, so
+# a perfectly stable one still scores high as its face edges cross each pixel.
+# The voxel gate sits above that motion; smooth SDF surfaces have none of it.
 #
 # Usage:  bash scripts/dev/shape-rotate-jitter-sweep [build_dir] [shapes] [zoom] [steps]
 #   build_dir   CMake build dir                       (default: build)
@@ -37,8 +40,11 @@
 #               reads ~1.2 at 1°/step but ~2.6 at 2°/step), drowning the real
 #               crawl signal. 1°/step is the specified resolution and the regime
 #               where smooth shapes settle to near-zero flicker.
-# Env overrides: SPIN_RATE (deg/sec, default 30), MAX_JITTER (gate, default 4.0),
-#   RENDER (sdf|voxel|both, default sdf).
+# Env overrides:
+#   SPIN_RATE   deg/sec                               (default: 30)
+#   MAX_JITTER  gate on jitter_score for BOTH paths   (default: sdf 4.0, voxel 5.0)
+#   RENDER      sdf|voxel|both                        (default: sdf)
+#   LOG_DIR     existing folder for the per-run logs  (default: /tmp)
 #
 # Repo tooling — cmake + python3 stdlib only. Long enough (build + one run per
 # shape + per-frame scoring) to launch in the background and read on completion.
@@ -53,7 +59,9 @@ SHAPES="${2:-box sphere cylinder ellipsoid cone torus wedge curved_panel}"
 ZOOM="${3:-8}"
 STEPS="${4:-360}"
 RATE="${SPIN_RATE:-30}"
-MAX_JITTER="${MAX_JITTER:-4.0}"
+GATE_SDF="${MAX_JITTER:-4.0}"
+GATE_VOXEL="${MAX_JITTER:-5.0}"
+LOG_DIR="${LOG_DIR:-/tmp}"
 RENDER="${RENDER:-sdf}"
 
 EXE_DIR="$BUILD_DIR/creations/demos/shape_debug"
@@ -73,18 +81,19 @@ worst_rc=0
 # run_one <shape> <voxel-flag-or-empty>
 run_one() {
     local shape="$1" voxel="$2"
-    local path="sdf"; [ -n "$voxel" ] && path="voxel"
+    local path="sdf" gate="$GATE_SDF"
+    [ -n "$voxel" ] && { path="voxel"; gate="$GATE_VOXEL"; }
     mkdir -p "$SS_DIR"
     # Scoped find -delete, never an unguarded rm glob (the dir may be empty,
     # which trips the dangerous-rm guard) — matches perf-grid-rotate-sweep.
     find "$SS_DIR" -maxdepth 1 -type f -name '*.png' -delete
-    local log="/tmp/jitter-sweep-${shape}-${path}.log"
+    local log="$LOG_DIR/jitter-sweep-${shape}-${path}.log"
     "$FLEET_RUN" --build-dir "$BUILD_DIR" IRShapeDebug --spin-shape "$shape" $voxel --pivot-origin \
         --spin-yaw "$RATE" --auto-screenshot "$STEPS" --zoom "$ZOOM" \
         >"$log" 2>&1 \
         || { echo "  $shape/$path: RUN FAILED (see $log)"; tail -3 "$log"; worst_rc=1; return; }
 
-    SS_DIR="$SS_DIR" METRIC="$METRIC" MAX_JITTER="$MAX_JITTER" \
+    SS_DIR="$SS_DIR" METRIC="$METRIC" GATE="$gate" \
         SHAPE="$shape" RPATH="$path" python3 - <<'PY'
 import glob, json, os, struct, subprocess, sys
 ss, metric = os.environ["SS_DIR"], os.environ["METRIC"]
@@ -102,7 +111,7 @@ with open(crops[0], "rb") as fh:
     w, h = struct.unpack(">II", fh.read(24)[16:24])
 roi = f"{w // 4},{h // 4},{w // 2},{h // 2}"
 out = subprocess.run(
-    [sys.executable, metric, *crops, "--roi", roi, "--max-jitter", os.environ["MAX_JITTER"]],
+    [sys.executable, metric, *crops, "--roi", roi, "--max-jitter", os.environ["GATE"]],
     capture_output=True, text=True)
 # The metric prints a JSON object on success and {"error": ...} (exit 2) on an
 # I/O / format / empty-interior failure. Report either gracefully and mark the
@@ -126,7 +135,7 @@ PY
     return 0
 }
 
-echo "[2/3] sweep: shapes=[$SHAPES] zoom=$ZOOM steps=$STEPS rate=${RATE}deg/s render=$RENDER gate=max_jitter=$MAX_JITTER"
+echo "[2/3] sweep: shapes=[$SHAPES] zoom=$ZOOM steps=$STEPS rate=${RATE}deg/s render=$RENDER max_jitter: sdf=$GATE_SDF voxel=$GATE_VOXEL"
 for s in $SHAPES; do
     case "$RENDER" in
         sdf)   run_one "$s" "" ;;
@@ -136,5 +145,5 @@ for s in $SHAPES; do
     esac
 done
 
-echo "[3/3] done. Last shape's crops remain in $SS_DIR; full logs in /tmp/jitter-sweep-*.log"
+echo "[3/3] done. Last shape's crops remain in $SS_DIR; full logs in $LOG_DIR/jitter-sweep-*.log"
 exit "$worst_rc"
