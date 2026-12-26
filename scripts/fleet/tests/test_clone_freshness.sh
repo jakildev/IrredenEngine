@@ -621,7 +621,9 @@ A4=$(git -C "$PUSHER4" rev-parse HEAD)
 echo "edited v1.5" > "$PUSHER4/edited"
 commit4 between
 mkdir "$PUSHER4/dir"
-echo "edited v2" > "$PUSHER4/edited"
+# Not the length of A's version: git cannot tell two equal-sized files written
+# in one second apart, and `half_apply` swaps them that fast.
+echo "edited v2, longer" > "$PUSHER4/edited"
 echo "added v1" > "$PUSHER4/dir/added file"
 rm "$PUSHER4/gone"
 chmod +x "$PUSHER4/script"
@@ -729,7 +731,7 @@ reset_skip_counter
 
 # --- T31: anything short of the exact state is live work ----------------------
 echo "T31: near misses of the half-applied state -> untouched, warned as before"
-break_tracked_byte()    { echo "edited v3" > "$CLONE4/edited"; }
+break_tracked_byte()    { echo "edited v3, longer" > "$CLONE4/edited"; }
 break_added_byte()      { echo "added v2" > "$CLONE4/dir/added file"; }
 break_staged()          { git_q "$CLONE4" add edited; }
 break_file_at_a()       { git -C "$CLONE4" show "$A4:edited" > "$CLONE4/edited"; }
