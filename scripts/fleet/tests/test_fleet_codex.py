@@ -540,6 +540,9 @@ class Transport(unittest.TestCase):
             if all(re.search(pattern, text, re.M) for pattern in launches[path.suffix]):
                 drivers.add(rel)
         self.assertTrue(drivers)
+        # run_pair refuses to start outside a GitHub-hosted runner, so no Codex
+        # worker launches a demo through it.
+        drivers.remove("scripts/perf/ci_pair.py")
         # This matrix reaches fleet-run through profile_matrix.run_rounds.
         drivers.add("scripts/perf/chunk_gate_controls.py")
         drivers.add("scripts/perf/sdf_controls.py")

@@ -10,8 +10,9 @@ a gate that silently passes produce the same check mark — so they get arms:
     B  per-slug baseline (writer's layout) -> resolves to <root>/<slug>/
     C  legacy flat baseline        -> resolves to <root>   (positive control)
     D  checker exits 2             -> ci_compare_step.sh propagates 2, no comment
-    E  checker exits 1             -> ci_compare_step.sh exits 0, comment posted
-                                      (control that D's "no comment" can fail)
+    E  checker exits 1 every time  -> ci_compare_step.sh exits 0, comment
+                                      posted (control that D's "no comment"
+                                      can fail)
     F  head dir missing            -> exit 2, no comment
     G  the retired skip comment is absent from the shipped gate
     H  head cell has no report     -> exit 2, no comment
@@ -54,6 +55,14 @@ a gate that silently passes produce the same check mark — so they get arms:
        workflow hands it the default branch
     AI changed workloads are listed and excluded from regression and
        improvement grading; equal and one-sided workload lines grade normally
+    AJ a stored red is graded again on a pair measured on this runner, and a
+       pair over the threshold on a second one: only a cell over it in both is
+       status 1. The comment carries each pair's table and names the outcome,
+       and nothing is measured past the comparison that decides
+    AK a pair that cannot be made (no first parent, a failed or incomplete
+       measurement, a pair the checker cannot compare or names no cell for),
+       first or second, and a comment over GitHub's limit exit 2 with no
+       comment
 
 Stdlib only, no network, no build. Wired into the perf-gate job so it
 executes rather than drifting.
@@ -76,7 +85,7 @@ _SCRIPTS_PERF = _TESTS_DIR.parent
 _REPO_ROOT = _SCRIPTS_PERF.parent.parent
 
 sys.path.insert(0, str(_SCRIPTS_PERF))
-from check_regression import _write_improved_cells  # noqa: E402
+from check_regression import _write_cells  # noqa: E402
 from compare_perf_runs import (  # noqa: E402
     class_match_head_scale,
     class_match_scale_threshold,
@@ -105,19 +114,23 @@ def check(arm: str, condition: bool, detail: str) -> None:
 
 def write_run(run_dir: Path, *, slug: str, avg_ms: float,
               ref_ms: float = 1.0, ref_target_ms: float = 1.0,
-              workload: str | None = None) -> Path:
-    """Minimal but real perf-run directory: manifest + one parseable cell."""
+              workload: str | None = None,
+              more_cells: dict[str, float] | None = None) -> Path:
+    """Minimal but real perf-run directory: manifest + one parseable cell, or
+    one per entry of `more_cells` besides."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / f"{CELL_ID}.txt").write_text(
-        "=== PROFILE REPORT ===\n"
-        + (f"Workload: {workload}\n" if workload is not None else "")
-        + f"Frame time:  avg={avg_ms:.3f}ms p50={avg_ms:.3f}ms p95={avg_ms:.3f}ms "
-        f"p99={avg_ms:.3f}ms min={avg_ms:.3f}ms max={avg_ms:.3f}ms\n"
-        "Entity count:  1000 (4 archetypes)\n"
-        "=== END REPORT ===\n"
-    )
+    cells = {CELL_ID: avg_ms, **(more_cells or {})}
+    for cell_id, ms in cells.items():
+        (run_dir / f"{cell_id}.txt").write_text(
+            "=== PROFILE REPORT ===\n"
+            + (f"Workload: {workload}\n" if workload is not None else "")
+            + f"Frame time:  avg={ms:.3f}ms p50={ms:.3f}ms p95={ms:.3f}ms "
+            f"p99={ms:.3f}ms min={ms:.3f}ms max={ms:.3f}ms\n"
+            "Entity count:  1000 (4 archetypes)\n"
+            "=== END REPORT ===\n"
+        )
     (run_dir / "manifest.json").write_text(json.dumps({
-        "cells": [{"id": CELL_ID, "report": f"{CELL_ID}.txt"}],
+        "cells": [{"id": cell_id, "report": f"{cell_id}.txt"} for cell_id in cells],
         "calibration": {
             "host_slug": slug,
             "ref_ms": ref_ms,
@@ -411,6 +424,47 @@ def arm_c_legacy_flat(tmp: Path) -> None:
 
 # --- Arms D/E/F: ci_compare_step.sh exit mapping --------------------------
 
+def merge_repo(path: Path, *, merge: bool = True) -> Path:
+    """A checkout whose HEAD is a two-parent merge, as a pull-request run's is."""
+    path.mkdir(parents=True)
+    git(path, "init", "-q")
+    base = commit(path, "base")
+    tip = commit(path, "merge", base, commit(path, "topic", base)) if merge else base
+    git(path, "update-ref", "--no-deref", "HEAD", tip)
+    return path
+
+
+SECOND_CELL = "zoom=4"
+FLAT_PAIR = ((10.0, 10.0), (10.0, 10.0))
+FIRST_CELL_OVER = ((10.0, 12.0), (10.0, 10.0))
+SECOND_CELL_OVER = ((10.0, 10.0), (10.0, 12.0))
+
+
+def pair_env(work: Path, *pairs: tuple[tuple[float, float], tuple[float, float]],
+             slug: str = HEAD_SLUG) -> dict:
+    """The environment of a compare step whose paired measurement is a stub: it
+    logs what it was handed and leaves two real two-cell run directories. Each
+    pair is ((base, head) ms of CELL_ID, (base, head) ms of SECOND_CELL)."""
+    pair_dir = work / "pair"
+    stub = work / "measure_pair.sh"
+    script = ("#!/usr/bin/env bash\n"
+              f"printf '%s\\n' \"$1 $PAIR_BASE_REF $PAIR_HEAD_DIR\" >> {work / 'pair_calls.txt'}\n")
+    for mode, suffix, pair in zip(("--confirm", "--reproduce"), ("", "-again"), pairs):
+        runs = [write_run(work / f"pair{suffix}-{side}", slug=slug, avg_ms=pair[0][index],
+                          more_cells={SECOND_CELL: pair[1][index]})
+                for index, side in enumerate(("base", "return"))]
+        output = f"{pair_dir}{suffix}"
+        script += (f"if [[ $1 == {mode} ]]; then\n"
+                   f"mkdir -p {output}\n"
+                   f"echo '| spread table{suffix} |' > {output}/head-repeat-spread.md\n"
+                   f"cat > {output}/provenance.json <<'JSON'\n"
+                   + json.dumps([{}, *({"directory": str(run)} for run in runs)])
+                   + "\nJSON\nfi\n")
+    stub.write_text(script)
+    stub.chmod(0o755)
+    return {"MEASURE_PAIR": str(stub), "PAIR_DIR": str(pair_dir)}
+
+
 def _stub_env(tmp: Path, name: str, checker_exit: int) -> tuple[dict, Path, Path]:
     """A fake checker with a chosen exit code and a gh stub that records calls."""
     work = tmp / name
@@ -422,6 +476,10 @@ def _stub_env(tmp: Path, name: str, checker_exit: int) -> tuple[dict, Path, Path
         "#!/usr/bin/env bash\n"
         "echo '# fake body'\n"
         "echo 'fake stderr detail' >&2\n"
+        "while [[ $# -gt 0 ]]; do\n"
+        "  if [[ $1 == --regressed-cells-out ]]; then echo fake-cell > \"$2\"; fi\n"
+        "  shift\n"
+        "done\n"
         f"exit {checker_exit}\n"
     )
     checker.chmod(0o755)
@@ -461,8 +519,9 @@ def arm_e_exit1_comments(tmp: Path) -> None:
     """Control for D: the gh stub is reachable, so D's silence is a result."""
     env, work, gh_log = _stub_env(tmp, "e", checker_exit=1)
     env["HEAD_DIR"] = str(write_run(work / "head", slug=HEAD_SLUG, avg_ms=10.0))
+    env.update(pair_env(work, FLAT_PAIR, FLAT_PAIR))
 
-    r = subprocess.run(["bash", str(COMPARE_STEP)], env=env,
+    r = subprocess.run(["bash", str(COMPARE_STEP)], env=env, cwd=merge_repo(work / "repo"),
                        capture_output=True, text=True)
     check("E", r.returncode == 0,
           f"regression verdict leaves the step green for the fail-step to read "
@@ -974,7 +1033,7 @@ def arm_ad_improvement_verdict(tmp: Path) -> None:
           and not frame_avg_improved(100.0, 84.0, 1.20, 5.0),
           "the shared predicate requires both raw and calibrated improvement")
     direct_verdict = tmp / "ad-direct-verdict.txt"
-    _write_improved_cells(str(direct_verdict), ["zoom=1"])
+    _write_cells(str(direct_verdict), ["zoom=1"])
     check("AD", direct_verdict.read_text() == "zoom=1\n",
           "the verdict writer records one cell id per line")
 
@@ -1494,6 +1553,122 @@ def arm_ah_step_wiring(tmp: Path) -> None:
           "the workflow's compare step passes the default branch")
 
 
+# --- Arms AJ/AK: the same-runner pairs -----------------------------------
+
+def run_confirm_case(work: Path, *pairs: tuple, stored_ms: float = 10.0, head_ms: float = 12.0,
+                     merge: bool = True, pair_script: str | None = None,
+                     **env_overrides: str) -> tuple[subprocess.CompletedProcess, dict[str, str],
+                                                    str | None, list[str], Path]:
+    """The shipped checker on a stored baseline and stubbed pairs. Returns the
+    process, the step outputs, the posted comment, the pair calls and the repo."""
+    env, work_dir, _ = _stub_env(work.parent, work.name, checker_exit=0)
+    del env["CHECK_REGRESSION"]
+    env["GH_BIN"] = str(_flaky_gh(work_dir, fail_first=0)[0])
+    write_run(work_dir / "baseline" / HEAD_SLUG, slug=HEAD_SLUG, avg_ms=stored_ms)
+    env["HEAD_DIR"] = str(write_run(work_dir / "head", slug=HEAD_SLUG, avg_ms=head_ms))
+    env["DEFAULT_BRANCH"] = "master"
+    env.update(pair_env(work_dir, *pairs))
+    if pair_script is not None:
+        with open(env["MEASURE_PAIR"], "a", encoding="utf-8") as stream:
+            stream.write(pair_script + "\n")
+    env.update(env_overrides)
+    repo = merge_repo(work_dir / "repo", merge=merge)
+    r = subprocess.run(["bash", str(COMPARE_STEP)], env=env, cwd=repo,
+                       capture_output=True, text=True)
+    posted, calls = work_dir / "posted_body.md", work_dir / "pair_calls.txt"
+    return (r, output_values(Path(env["GITHUB_OUTPUT"])),
+            posted.read_text() if posted.exists() else None,
+            calls.read_text().splitlines() if calls.exists() else [], repo)
+
+
+def arm_aj_same_runner_decides(tmp: Path) -> None:
+    def outcome(name, *pairs, **kwargs):
+        r, out, comment, calls, repo = run_confirm_case(tmp / f"aj-{name}", *pairs, **kwargs)
+        check("AJ", r.returncode == 0 and out.get("improved") == "false",
+              f"{name}: a verdict, never an improvement (rc {r.returncode}, {out}; {r.stderr})")
+        return out.get("status"), comment or "", [c.split()[0] for c in calls], (calls, repo)
+
+    first_green = ((11.9, 12.1), (10.0, 10.0))
+    status, comment, modes, (calls, repo) = outcome("first-green", first_green, FIRST_CELL_OVER)
+    parent = git(repo, "rev-parse", "HEAD^1")
+    first_call = f"--confirm {parent} {tmp / 'aj-first-green' / 'head'}"
+    check("AJ", status == "0" and calls == [first_call],
+          f"a first pair that is green decides, against the merge's first parent, and no "
+          f"second pair is measured (status {status}, {calls})")
+    check("AJ", "10.00 → 12.00" in comment and "11.90 → 12.10" in comment
+          and "| spread table |" in comment and "Second same-runner pair" not in comment,
+          "the comment carries the stored table and the one pair")
+    check("AJ", "**Not confirmed**" in comment and "Regression detected" not in comment,
+          "the comment says the red was not confirmed")
+
+    second_green = ((11.7, 11.8), (10.0, 10.0))
+    status, comment, modes, (calls, _) = outcome("second-green", FIRST_CELL_OVER, second_green)
+    check("AJ", status == "0" and modes == ["--confirm", "--reproduce"],
+          f"over the threshold, then green, is status 0 (status {status}, {modes})")
+    check("AJ", calls[1:] == [f"--reproduce {parent_of(calls[0])} "
+                              f"{tmp / 'aj-second-green' / 'pair-return'}"],
+          f"the second pair starts from the first pair's head run ({calls})")
+    check("AJ", "10.00 → 12.00" in comment and "11.70 → 11.80" in comment
+          and "| spread table |" in comment and "| spread table-again |" in comment,
+          "the comment carries both pairs")
+    check("AJ", f"**Not reproduced** — the first same-runner pair is over 10% on `{CELL_ID}`"
+          in comment and "Regression detected" not in comment,
+          "the comment says the red was not reproduced")
+
+    status, comment, modes, _ = outcome("different-cells", FIRST_CELL_OVER, SECOND_CELL_OVER)
+    check("AJ", status == "0" and len(modes) == 2 and "**Not reproduced**" in comment,
+          f"two pairs over the threshold on different cells is status 0 (status {status})")
+
+    both_over = ((10.0, 12.0), (10.0, 12.0))
+    status, comment, modes, _ = outcome("reproduced", both_over, SECOND_CELL_OVER)
+    check("AJ", status == "1" and len(modes) == 2,
+          f"one cell over the threshold in both pairs is status 1 (status {status})")
+    check("AJ", f"in both same-runner pairs on `{SECOND_CELL}`. Fix" in comment,
+          "the comment names the cell over it in both, and no other")
+    check("AJ", (tmp / "aj-reproduced" / "perf_gate_stderr.txt").read_text().count("FAIL") == 3,
+          "the fail step's text holds all three readings")
+
+    status, *_ = outcome("faster", ((14.0, 12.0), (10.0, 10.0)))
+    check("AJ", status == "0", f"a pair that reads faster is not a red (status {status})")
+
+    status, comment, modes, _ = outcome("stored-green", both_over, both_over, head_ms=10.2)
+    check("AJ", status == "0" and modes == [] and "Same-runner" not in comment,
+          f"a stored green measures nothing more ({modes})")
+
+
+def parent_of(call: str) -> str:
+    return call.split()[1]
+
+
+def arm_ak_pair_errors(tmp: Path) -> None:
+    silent_checker = tmp / "ak-silent-checker.sh"
+    silent_checker.write_text("#!/usr/bin/env bash\necho '# fake body'\nexit 1\n")
+    silent_checker.chmod(0o755)
+    faults = [("no-parent", {"merge": False}, "not a two-parent merge"),
+              ("no-cell-named", {"CHECK_REGRESSION": str(silent_checker)}, "named no cell")]
+    for mode, suffix in (("--confirm", ""), ("--reproduce", "-again")):
+        output = f"$PAIR_DIR{suffix}"
+        for name, script, message in (
+            ("failed", "exit 1", f"the paired measurement failed ({mode})"),
+            ("no-provenance", f"rm {output}/provenance.json", f"no provenance ({mode})"),
+            ("no-spread", f"rm {output}/head-repeat-spread.md", f"no repeat spread ({mode})"),
+            ("no-report", f"rm {tmp}/ak-no-report{suffix}/pair{suffix}-return/*.txt",
+             f"could not compare the pair ({mode}, exit 2)"),
+            ("too-long", f"head -c 70000 /dev/zero | tr '\\0' x >> {output}/head-repeat-spread.md",
+             "over GitHub's 65536"),
+        ):
+            faults.append((name + suffix,
+                           {"pair_script": f"if [[ $1 == {mode} ]]; then {script}; fi"}, message))
+    for name, kwargs, message in faults:
+        r, out, comment, _, _ = run_confirm_case(
+            tmp / f"ak-{name}", FIRST_CELL_OVER, FIRST_CELL_OVER, **kwargs)
+        check("AK", r.returncode == 2 and out == {} and comment is None and message in r.stderr,
+              f"{name}: exit 2, no verdict, no comment (rc {r.returncode}, {out}; {r.stderr})")
+    r, out, comment, _, _ = run_confirm_case(tmp / "ak-control", FIRST_CELL_OVER, FIRST_CELL_OVER)
+    check("AK", r.returncode == 0 and out.get("status") == "1" and comment is not None,
+          "control: the same fixture without a fault posts a verdict")
+
+
 def main() -> int:
     print("perf-gate baseline layout + exit-mapping control")
     with tempfile.TemporaryDirectory(prefix="perfgate.") as td:
@@ -1531,6 +1706,8 @@ def main() -> int:
         arm_ai_workload_identity(tmp)
         arm_ag_attribution(tmp)
         arm_ah_step_wiring(tmp)
+        arm_aj_same_runner_decides(tmp)
+        arm_ak_pair_errors(tmp)
     arm_g_retired_literal()
     if _failures:
         print(f"\n{len(_failures)} assertion(s) failed:")
