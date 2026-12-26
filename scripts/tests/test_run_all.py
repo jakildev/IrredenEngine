@@ -21,6 +21,8 @@ job goes green on any suite failure.
 import os
 import re
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -60,6 +62,51 @@ def _run_runner(directory: Path, *options: str) -> subprocess.CompletedProcess:
 
 def _write(directory: Path, name: str, body: str) -> None:
     (directory / name).write_text(body)
+
+
+def _await_pids(directory: Path, count: int) -> list[int]:
+    """The pids in ``directory``'s ``pid_*`` files, once there are ``count``."""
+    end = time.monotonic() + 30
+    while len(found := list(directory.glob("pid_*"))) < count and time.monotonic() < end:
+        time.sleep(0.02)
+    return [int(p.read_text()) for p in found]
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+# Writes a pid file that is complete as soon as it has its `pid_*` name.
+_RECORD = """
+import os
+from pathlib import Path
+
+
+def record(name, pid):
+    here = Path(__file__).resolve().parent
+    (here / f"tmp_{name}").write_text(str(pid))
+    (here / f"tmp_{name}").rename(here / f"pid_{name}")
+"""
+
+# Ignores TERM and has a child, in a session its suite must stop by hand.
+_STUBBORN_PASS = """
+import signal, subprocess, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen(["sleep", "60"])
+print(child.pid, flush=True)
+time.sleep(60)
+"""
 
 
 class RunAllRunnerTest(unittest.TestCase):
@@ -239,32 +286,154 @@ class RunAllRunnerTest(unittest.TestCase):
             self.assertIn("suites::test_b.py@? test_c.py@?\n", r.stdout)
 
     @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_worker_killed_while_its_suite_prints_loses_no_output(self):
+        """The failed suite's output overfills the pipe, so it is still being
+        printed when its worker dies."""
+        size, lines = 1024, 512
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp)
+                _write(d, "test_a.py", _RECORD +
+                       "record('worker', os.getppid())\n"
+                       f"for i in range({lines}):\n    print('x' * {size})\n"
+                       "raise SystemExit(5)\n")
+                _write(d, "test_b.py",
+                       "import time\nfrom pathlib import Path\n"
+                       "end = time.monotonic() + 20\n"
+                       "while not (Path(__file__).parent / 'killed').exists():\n"
+                       "    if time.monotonic() > end:\n"
+                       "        raise SystemExit('the worker was never killed')\n"
+                       "    time.sleep(0.01)\n" + _TRIVIAL_CASE)
+                runner = subprocess.Popen(
+                    [verify_common.resolve_bash(), str(_RUN_ALL), "--jobs", jobs, str(d)],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    bufsize=0)      # communicate() drops what readline() buffered
+                self.addCleanup(runner.stdout.close)
+                self.addCleanup(runner.terminate)
+                head = [b""]
+                while not head[-1].startswith(b"FAIL  test_a.py"):
+                    head.append(runner.stdout.readline())
+                    self.assertTrue(head[-1], "the runner ended before the FAIL line")
+                _kill(_await_pids(d, 1)[0])
+                (d / "killed").touch()
+                out = (b"".join(head) + runner.communicate(timeout=60)[0]).decode()
+
+                self.assertEqual(runner.returncode, 1, out[-400:])
+                self.assertEqual(out.count(f"      | {'x' * size}\n"), lines)
+                self.assertRegex(out, r"(?m)^TIME  test_a\.py [0-9.]+s$")
+                results = dict((name, verdict) for verdict, name in
+                               re.findall(r"^(PASS|FAIL)  (\S+)", out, re.M))
+                # With one worker, nobody is left to report the second suite.
+                self.assertEqual(results, {"test_a.py": "FAIL",
+                                           "test_b.py": "FAIL" if jobs == "1" else "PASS"})
+                failed = sorted(n for n, verdict in results.items() if verdict == "FAIL")
+                self.assertIn(f"{2 - len(failed)} passed, {len(failed)} failed", out)
+                self.assertIn("suites::" + " ".join(f"{n}@?" for n in failed) + "\n", out)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_result_that_was_not_printed_is_not_a_pass(self):
+        """One suite that passes; its result is lost on the way to the log."""
+        for tool, action, reason in (
+                ("cat", "exit 1", "result not printed"),
+                ("mv", "kill -9 $PPID; exit 1", "no result")):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as tmp:
+                d, shims = Path(tmp) / "suites", Path(tmp) / "bin"
+                d.mkdir()
+                shims.mkdir()
+                _write(d, "test_a.py", _TRIVIAL_CASE)
+                _write(shims, tool,
+                       f'#!/bin/sh\ncase "$*" in *.block) {action} ;; esac\n'
+                       f'exec {shutil.which(tool)} "$@"\n')
+                (shims / tool).chmod(0o755)
+                path = os.pathsep.join((str(shims), os.environ["PATH"]))
+                with mock.patch.dict(os.environ, {"PATH": path}):
+                    r = _run_runner(d)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f"FAIL  test_a.py ({reason})", r.stdout)
+                self.assertIn("0 passed, 1 failed", r.stdout)
+                self.assertIn("suites::test_a.py@?\n", r.stdout)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_stopped_runner_lets_a_suite_stop_its_own_session(self):
+        """A child in its own session is reached only by its suite's cleanup,
+        as in render-verify.py."""
+        # A shell that starts this suite in the background makes it ignore INT,
+        # and bash cannot trap a signal it inherited as ignored.
+        self.addCleanup(signal.signal, signal.SIGINT,
+                        signal.signal(signal.SIGINT, signal.default_int_handler))
+        for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143),
+                          (signal.SIGHUP, 129)):
+            with self.subTest(signal=sig.name), tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp)
+                _write(d, "test_a.py", _RECORD +
+                       "import signal, subprocess, sys\n"
+                       f"child = subprocess.Popen([sys.executable, '-c', {_STUBBORN_PASS!r}],\n"
+                       "                         stdout=subprocess.PIPE, start_new_session=True)\n"
+                       "record('grandchild', int(child.stdout.readline()))\n"
+                       "record('child', child.pid)\n"
+                       "try:\n"
+                       "    child.wait()\n"
+                       "except KeyboardInterrupt:\n"
+                       "    os.killpg(child.pid, signal.SIGTERM)\n"
+                       "    try:\n"
+                       "        child.wait(timeout=1)\n"
+                       "    except subprocess.TimeoutExpired:\n"
+                       "        os.killpg(child.pid, signal.SIGKILL)\n"
+                       "        child.wait()\n")
+                _write(d, "test_b.py", _RECORD + "record('second', os.getpid())\n")
+                runner = subprocess.Popen(
+                    [verify_common.resolve_bash(), str(_RUN_ALL), str(d)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+                self.addCleanup(runner.kill)
+                pids = _await_pids(d, 2)
+                for pid in pids:
+                    self.addCleanup(_kill, pid)
+                self.assertEqual(len(pids), 2)
+                os.killpg(runner.pid, sig)
+                self.assertEqual(runner.wait(timeout=30), code)
+                self.assertEqual([p for p in pids if _alive(p)], [])
+                # The first suite ended without an error; no other may start.
+                self.assertFalse((d / "pid_second").exists())
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_runner_nobody_reads_stops_its_suites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            _write(d, "test_a.py", "import time\ntime.sleep(1)\n" + _TRIVIAL_CASE)
+            _write(d, "test_b.py", _RECORD +
+                   "import time\nrecord('b', os.getpid())\ntime.sleep(60)\n")
+            runner = subprocess.Popen(
+                [verify_common.resolve_bash(), str(_RUN_ALL), "--jobs", "2", str(d)],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.addCleanup(runner.kill)
+            pids = _await_pids(d, 1)
+            self.assertEqual(len(pids), 1)
+            self.addCleanup(_kill, pids[0])
+            runner.stdout.close()
+            self.assertEqual(runner.wait(timeout=30), 141)
+            self.assertFalse(_alive(pids[0]))
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
     def test_a_stopped_runner_leaves_no_suite_running(self):
         """A suite's own child must die too: the compilers are such children."""
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             for name in "ab":
-                _write(d, f"test_{name}.py",
-                       "import subprocess\nfrom pathlib import Path\n"
+                _write(d, f"test_{name}.py", _RECORD +
+                       "import subprocess\n"
                        "child = subprocess.Popen(['sleep', '60'])\n"
-                       "here = Path(__file__).resolve().parent\n"
-                       f"(here / 'tmp_{name}').write_text(str(child.pid))\n"
-                       f"(here / 'tmp_{name}').rename(here / 'pid_{name}')\n"
+                       f"record('{name}', child.pid)\n"
                        "child.wait()\n")
             runner = subprocess.Popen(
                 [verify_common.resolve_bash(), str(_RUN_ALL), "--jobs", "2", str(d)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.addCleanup(runner.kill)
-            end = time.monotonic() + 30
-            while len(list(d.glob("pid_*"))) < 2 and time.monotonic() < end:
-                time.sleep(0.02)
-            pids = [int(p.read_text()) for p in d.glob("pid_*")]
+            pids = _await_pids(d, 2)
             self.assertEqual(len(pids), 2)
             runner.terminate()
             self.assertEqual(runner.wait(timeout=30), 143)
-            for pid in pids:
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(pid, 0)
+            self.assertEqual([p for p in pids if _alive(p)], [])
 
     # ------------------------------------------------------------------
     # The regression lock for per-process isolation.

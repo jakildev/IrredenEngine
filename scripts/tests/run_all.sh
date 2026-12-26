@@ -41,11 +41,12 @@
 #
 # Exit status:
 #   0  every suite passed
-#   1  at least one suite failed (including one that ran no tests), or no suite
-#      was found
+#   1  at least one suite failed (including one that ran no tests, or whose
+#      result was lost or could not be printed), or no suite was found
 #   2  usage error
-#   129, 130, 143  stopped by HUP, INT or TERM; the running suites and the
-#      processes they started are stopped too
+#   129, 130, 141, 143  stopped by HUP, INT, PIPE (nobody reads the output any
+#      more) or TERM. The running suites get an interrupt and time to clean up,
+#      then are killed with the processes they started
 set -uo pipefail
 
 PROG=$(basename "$0")
@@ -103,24 +104,36 @@ fi
 WORK=$(mktemp -d) || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
-# Each worker leads its own process group, so a signal to the group also
-# reaches the suite it is running and the compilers that suite started.
-stop_workers() {
-    trap '' HUP INT TERM
-    local pids pid tries=0 alive=1
-    pids=$(jobs -p)
-    for pid in $pids; do kill -TERM -- "-$pid" 2>/dev/null; done
-    while [[ $alive -eq 1 && $tries -lt 20 ]]; do
+# Wait up to $1 tenths of a second for every process group in `pids` to end.
+groups_ended() {
+    local pid tries alive
+    for ((tries = 0; tries <= $1; tries++)); do
+        [[ $tries -eq 0 ]] || sleep 0.1
         alive=0
         for pid in $pids; do kill -0 -- "-$pid" 2>/dev/null && alive=1; done
-        tries=$((tries + 1))
-        [[ $alive -eq 0 ]] || sleep 0.1
+        [[ $alive -eq 1 ]] || return 0
     done
-    for pid in $pids; do kill -KILL -- "-$pid" 2>/dev/null; done
+    return 1
+}
+
+# Each worker leads its own process group, so a signal to the group also
+# reaches the suite it is running and the compilers that suite started. INT goes
+# first because a suite can have children in a session of their own, which only
+# its own KeyboardInterrupt cleanup reaches: render-verify.py takes up to two
+# five-second graces to stop a pass.
+stop_workers() {
+    trap '' HUP INT PIPE TERM
+    local pids pid step
+    pids=$(jobs -p)
+    for step in INT:150 TERM:20 KILL:10; do
+        for pid in $pids; do kill "-${step%:*}" -- "-$pid" 2>/dev/null; done
+        groups_ended "${step#*:}" && break
+    done
     exit "$1"
 }
 trap 'stop_workers 129' HUP
 trap 'stop_workers 130' INT
+trap 'stop_workers 141' PIPE
 trap 'stop_workers 143' TERM
 
 # Print suite $1's result line, with its output when it failed, and leave a
@@ -159,10 +172,13 @@ take() {
     (set -o noclobber; : > "$1") 2>/dev/null
 }
 
-# Take the next unclaimed suite until none is left, and hold the `printing`
-# file while a block goes to stdout.
+# Take the next unclaimed suite until none is left. A worker prints nothing: it
+# renames a finished block into place, so a block that exists is complete.
 run_worker() {
     local i rc
+    # Without this, a suite that handles the interrupt and exits normally would
+    # leave the worker to start the next one.
+    trap 'exit 130' INT
     # bash 5.3 rounds a time just under a second to `0.:00` with a shorter form.
     local TIMEFORMAT=%6R
     for ((i = 0; i < ${#suites[@]}; i++)); do
@@ -175,10 +191,25 @@ run_worker() {
         {
             report_suite "$i" "$rc"
             printf 'TIME  %s %ss\n' "$(basename "${suites[$i]}")" "$(tail -n 1 "$WORK/$i.time")"
-        } > "$WORK/$i.block"
-        until take "$WORK/printing"; do sleep 0.02; done
-        cat "$WORK/$i.block"
-        rm -f "$WORK/printing"
+        } > "$WORK/$i.partial"
+        mv "$WORK/$i.partial" "$WORK/$i.block"
+    done
+}
+
+# Print each finished block once. A suite passes only when its block says so and
+# the block reached stdout.
+printed=()
+delivered=()
+print_finished() {
+    local i
+    for i in "${!suites[@]}"; do
+        [[ -z "${printed[$i]:-}" && -e "$WORK/$i.block" ]] || continue
+        printed[$i]=1
+        if ! cat "$WORK/$i.block"; then
+            printf 'FAIL  %s (result not printed)\n' "$(basename "${suites[$i]}")"
+        elif [[ -e "$WORK/$i.passed" ]]; then
+            delivered[$i]=1
+        fi
     done
 }
 
@@ -191,6 +222,14 @@ for ((w = 0; w < JOBS; w++)); do
     run_worker &
 done
 set +m
+# Read which workers are alive before printing, so the pass that finds none also
+# prints whatever the last one finished.
+while :; do
+    jobs -rp > "$WORK/alive"
+    print_finished
+    [[ -s "$WORK/alive" ]] || break
+    sleep 0.1
+done
 wait
 elapsed=$SECONDS
 
@@ -199,13 +238,13 @@ passed=0
 failed_names=()
 for i in "${!suites[@]}"; do
     name=$(basename "${suites[$i]}")
-    if [[ -e "$WORK/$i.passed" ]]; then
+    if [[ -n "${delivered[$i]:-}" ]]; then
         passed=$((passed + 1))
         continue
     fi
     failed_names+=("$name")
-    # A worker that was killed never printed its suite's block.
-    [[ -s "$WORK/$i.block" ]] || printf 'FAIL  %s (no result)\n' "$name"
+    # A worker that was killed never finished its suite's block.
+    [[ -n "${printed[$i]:-}" ]] || printf 'FAIL  %s (no result)\n' "$name"
 done
 
 echo
