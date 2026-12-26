@@ -69,26 +69,28 @@ template <> inline void bindLuaType<IRComponents::C_TextStyle>(LuaScript &luaScr
     // Voxel letters: voxelSize > 0 turns them on (0 = flat glyphs).
     type["voxelSize"] = sol::property(
         [](const C_TextStyle &style) { return style.voxel_.voxelSize_; },
-        [](C_TextStyle &style, int size) {
-            if (size < 0 || size > IRRender::kMaxVoxelTextSize) {
+        [](C_TextStyle &style, sol::object value) {
+            const auto size = detail::wholeNumberInRange(value, 0, IRRender::kMaxVoxelTextSize);
+            if (!size) {
                 throw sol::error{
                     "C_TextStyle.voxelSize must be 0.." +
                     std::to_string(IRRender::kMaxVoxelTextSize)
                 };
             }
-            style.voxel_.voxelSize_ = size;
+            style.voxel_.voxelSize_ = static_cast<int>(*size);
         }
     );
     type["voxelDepth"] = sol::property(
         [](const C_TextStyle &style) { return style.voxel_.depth_; },
-        [](C_TextStyle &style, int depth) {
-            if (depth < 1 || depth > IRRender::kMaxVoxelTextDepth) {
+        [](C_TextStyle &style, sol::object value) {
+            const auto depth = detail::wholeNumberInRange(value, 1, IRRender::kMaxVoxelTextDepth);
+            if (!depth) {
                 throw sol::error{
                     "C_TextStyle.voxelDepth must be 1.." +
                     std::to_string(IRRender::kMaxVoxelTextDepth)
                 };
             }
-            style.voxel_.depth_ = depth;
+            style.voxel_.depth_ = static_cast<int>(*depth);
         }
     );
     // An IRText.VoxelFacing value; the setter raises on anything else.

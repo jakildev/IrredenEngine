@@ -29,6 +29,10 @@
 -- `clampedAngle` but then uses the unclamped `angle` for the relative
 -- position — preserved here.
 --
+-- The body reads and writes single fields with `:getField` / `:setField`: in
+-- EVAL those are inline memory accesses, where `:at` and `:setAt` are calls
+-- into C++ and `LuaWaveState.new(...)` rebuilds all 25 fields.
+--
 -- Field order on the codegen-emitted struct + `LuaWaveState.new(...)`
 -- constructor is alphabetical (T-106 invariant).
 
@@ -88,41 +92,25 @@ LuaWaveTickSysId = IRSystem.registerSystem({
     -- (correct for the 2-stage case — the loop body can only fire once).
     tick = function(arch)
         for i = 0, arch.length - 1 do
-            local s = arch.LuaWaveState:at(i)
-
-            if s.paused then
+            if arch.LuaWaveState:getField(i, 'paused') then
                 -- if (paused_) { if (resumeCountdownSec_ > 0) {...} return; }
-                if s.resume_countdown > 0.0 then
-                    local new_countdown = s.resume_countdown - 0.016666667
-                    local new_paused = true
+                local resume_countdown = arch.LuaWaveState:getField(i, 'resume_countdown')
+                if resume_countdown > 0.0 then
+                    local new_countdown = resume_countdown - 0.016666667
                     if new_countdown <= 0.0 then
                         new_countdown = 0.0
-                        new_paused = false
+                        arch.LuaWaveState:setField(i, 'paused', false)
                     end
-                    arch.LuaWaveState:setAt(i, LuaWaveState.new(
-                        s.amp_x, s.amp_y, s.amp_z,
-                        s.angle, s.angle_inc,
-                        s.current_stage, s.cycle_completed,
-                        s.out_x, s.out_y, s.out_z,
-                        s.pause_requested, new_paused,
-                        s.period, new_countdown,
-                        s.s0_end_angle, s.s0_end_t, s.s0_reversed,
-                        s.s0_start_angle, s.s0_start_t,
-                        s.s1_end_angle, s.s1_end_t, s.s1_reversed,
-                        s.s1_start_angle, s.s1_start_t,
-                        s.tick_count
-                    ))
+                    arch.LuaWaveState:setField(i, 'resume_countdown', new_countdown)
                 end
                 -- else: paused with countdown == 0 → no writes, mirrors
                 -- the C++ early `return;` after the inner-if block.
             else
                 -- cycleCompleted_ = false; tickCount_++; angle_ += increment;
                 local cycle_completed = false
-                local tick_count = s.tick_count + 1
-                local angle = s.angle + s.angle_inc
-                local current_stage = s.current_stage
-                local paused = s.paused
-                local pause_requested = s.pause_requested
+                local angle = arch.LuaWaveState:getField(i, 'angle') +
+                              arch.LuaWaveState:getField(i, 'angle_inc')
+                local current_stage = arch.LuaWaveState:getField(i, 'current_stage')
 
                 -- if (angle_ >= 2*pi) { wrap; idx=0; cycleCompleted=true;
                 --                       if (pauseRequested_) {...} }
@@ -130,32 +118,32 @@ LuaWaveTickSysId = IRSystem.registerSystem({
                     angle = angle - 6.2831853
                     current_stage = 0
                     cycle_completed = true
-                    if s.pause_requested then
+                    if arch.LuaWaveState:getField(i, 'pause_requested') then
                         angle = 0.0
-                        paused = true
-                        pause_requested = false
+                        arch.LuaWaveState:setField(i, 'paused', true)
+                        arch.LuaWaveState:setField(i, 'pause_requested', false)
                     end
                 end
 
                 -- C++: while (angle_ >= stages_[idx].endAngle_ && idx < size-1) ++idx;
                 -- For 2 stages (size-1 == 1) this is one bump at most:
-                if current_stage == 0 and angle >= s.s0_end_angle then
+                if current_stage == 0 and angle >= arch.LuaWaveState:getField(i, 's0_end_angle') then
                     current_stage = 1
                 end
 
                 -- updateValue(): pick active stage, mapAngleToStageTValue,
                 -- apply easing, lerp from startT to endT, multiply by amplitude_.
-                local stage_start_angle = s.s0_start_angle
-                local stage_end_angle   = s.s0_end_angle
-                local stage_start_t     = s.s0_start_t
-                local stage_end_t       = s.s0_end_t
-                local stage_reversed    = s.s0_reversed
+                local stage_start_angle = arch.LuaWaveState:getField(i, 's0_start_angle')
+                local stage_end_angle   = arch.LuaWaveState:getField(i, 's0_end_angle')
+                local stage_start_t     = arch.LuaWaveState:getField(i, 's0_start_t')
+                local stage_end_t       = arch.LuaWaveState:getField(i, 's0_end_t')
+                local stage_reversed    = arch.LuaWaveState:getField(i, 's0_reversed')
                 if current_stage == 1 then
-                    stage_start_angle = s.s1_start_angle
-                    stage_end_angle   = s.s1_end_angle
-                    stage_start_t     = s.s1_start_t
-                    stage_end_t       = s.s1_end_t
-                    stage_reversed    = s.s1_reversed
+                    stage_start_angle = arch.LuaWaveState:getField(i, 's1_start_angle')
+                    stage_end_angle   = arch.LuaWaveState:getField(i, 's1_end_angle')
+                    stage_start_t     = arch.LuaWaveState:getField(i, 's1_start_t')
+                    stage_end_t       = arch.LuaWaveState:getField(i, 's1_end_t')
+                    stage_reversed    = arch.LuaWaveState:getField(i, 's1_reversed')
                 end
 
                 -- mapAngleToStageTValue: mirrors the C++ behaviour where
@@ -175,23 +163,18 @@ LuaWaveTickSysId = IRSystem.registerSystem({
                 local mixed = stage_start_t + (stage_end_t - stage_start_t) * eased
 
                 -- amplitude_ * easedValue (vec3 scaled by scalar)
-                local out_x = s.amp_x * mixed
-                local out_y = s.amp_y * mixed
-                local out_z = s.amp_z * mixed
+                local out_x = arch.LuaWaveState:getField(i, 'amp_x') * mixed
+                local out_y = arch.LuaWaveState:getField(i, 'amp_y') * mixed
+                local out_z = arch.LuaWaveState:getField(i, 'amp_z') * mixed
 
-                arch.LuaWaveState:setAt(i, LuaWaveState.new(
-                    s.amp_x, s.amp_y, s.amp_z,
-                    angle, s.angle_inc,
-                    current_stage, cycle_completed,
-                    out_x, out_y, out_z,
-                    pause_requested, paused,
-                    s.period, s.resume_countdown,
-                    s.s0_end_angle, s.s0_end_t, s.s0_reversed,
-                    s.s0_start_angle, s.s0_start_t,
-                    s.s1_end_angle, s.s1_end_t, s.s1_reversed,
-                    s.s1_start_angle, s.s1_start_t,
-                    tick_count
-                ))
+                arch.LuaWaveState:setField(i, 'angle', angle)
+                arch.LuaWaveState:setField(i, 'current_stage', current_stage)
+                arch.LuaWaveState:setField(i, 'cycle_completed', cycle_completed)
+                arch.LuaWaveState:setField(i, 'out_x', out_x)
+                arch.LuaWaveState:setField(i, 'out_y', out_y)
+                arch.LuaWaveState:setField(i, 'out_z', out_z)
+                arch.LuaWaveState:setField(
+                    i, 'tick_count', arch.LuaWaveState:getField(i, 'tick_count') + 1)
             end
         end
     end,

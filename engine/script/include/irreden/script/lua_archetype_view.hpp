@@ -10,8 +10,9 @@
 //
 // `LuaCppColumnView` covers C++ components: it dispatches per-row read
 // and replace through accessors registered alongside the type's Lua
-// binding (see LuaScript::registerType). `LuaTypedColumnView` covers
-// Lua-defined components and goes directly through the schema-aware
+// binding (see LuaScript::registerType). A tick body receives it wrapped
+// by `LuaCppColumnViews`, which adds per-field access. `LuaTypedColumnView`
+// covers Lua-defined components and goes directly through the schema-aware
 // `IComponentDataLuaTyped` API for per-field access.
 
 #define SOL_ALL_SAFETIES_ON 1
@@ -20,8 +21,11 @@
 #include <irreden/entity/i_component_data.hpp>
 #include <irreden/script/lua_component_data.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 
 namespace IRScript {
 
@@ -42,10 +46,40 @@ using LuaColumnRowReader =
 using LuaColumnRowReplacer =
     std::function<void(sol::state_view, IREntity::IComponentData *, int, const sol::object &)>;
 
+// A field type a Lua tick loads and stores through an FFI view of the column.
+// Every other type is NONE and goes through the usertype property.
+enum class LuaColumnScalar : int { NONE = 0, FLOAT, INT32, BOOL };
+
+// One field bound as a member pointer.
+struct LuaColumnField {
+    LuaColumnScalar scalar_ = LuaColumnScalar::NONE;
+    // Address of the field in the given row; empty for NONE.
+    std::function<void *(IREntity::IComponentData *, int)> address_;
+    // The field by value, so a usertype it holds never aliases the row.
+    LuaColumnRowReader copy_;
+    // Whether a Lua value converts to the field's type without loss. sol2's own
+    // check on a member write is compiled out in a source file that includes
+    // sol2 before `SOL_ALL_SAFETIES_ON` is defined.
+    std::function<bool(const sol::object &)> holds_;
+};
+
+struct LuaColumnStorage {
+    // Where the column keeps the pointer to its first row, which moves when
+    // rows are added. Null for an empty column, and for a standard library
+    // whose vector does not start with that pointer.
+    void *firstRowSlot_ = nullptr;
+    void *firstRow_ = nullptr;
+    std::size_t stride_ = 0;
+};
+
 struct LuaCppColumnAccessor {
     LuaColumnRowReader reader_;
     LuaColumnRowReader copyReader_;
     LuaColumnRowReplacer replacer_;
+    std::unordered_map<std::string, LuaColumnField> fields_;
+    std::function<LuaColumnStorage(IREntity::IComponentData *)> storage_;
+    // Whether the usertype binds the name at all, as a property or a method.
+    std::function<bool(lua_State *, const std::string &)> hasMember_;
 };
 
 // View of one C++ component column inside an archetype tick. Holds a
@@ -58,16 +92,19 @@ class LuaCppColumnView {
     LuaCppColumnView() = default;
     /// `readOnly` marks a column the system declared under `reads`: `at`
     /// returns a copy of the row, so a property write on it never reaches
-    /// the column, and `setAt` raises instead of writing.
+    /// the column, and `setAt` raises instead of writing. `liveRows` is the
+    /// archetype's row count, which a tick that moves entities changes; it
+    /// must outlive the view.
     LuaCppColumnView(
         IREntity::IComponentData *data,
         const LuaCppColumnAccessor *accessor,
-        int length,
+        const int *liveRows,
         bool readOnly = false
     )
         : m_data{data}
         , m_accessor{accessor}
-        , m_length{length}
+        , m_liveRows{liveRows}
+        , m_length{*liveRows}
         , m_readOnly{readOnly} {}
 
     sol::object at(int row, sol::this_state ts) const {
@@ -96,7 +133,45 @@ class LuaCppColumnView {
         return m_length;
     }
 
+    const int *liveRows() const {
+        return m_liveRows;
+    }
+
+    bool readOnly() const {
+        return m_readOnly;
+    }
+
+    // The checked half of `getField`: raises on a bad row or an unknown field,
+    // and returns `{true, value}` for a field bound as a member pointer. A
+    // field with another binding returns `{false, nil}`, for the caller to
+    // read as a property.
+    std::tuple<bool, sol::object>
+    readField(const sol::object &row, const sol::object &name, sol::this_state ts) const;
+
+    // The checked half of `setField`: also raises on a `reads` column and on a
+    // value a field bound as a member pointer cannot hold. False leaves the
+    // write to the caller, through the property.
+    bool writeField(
+        const sol::object &row,
+        const sol::object &name,
+        const sol::object &value,
+        sol::this_state ts
+    ) const;
+
+    sol::object copyRow(int row, sol::this_state ts) const;
+
+    void *firstRowSlot() const;
+
+    // `{ stride, fields = { name = { scalar, offset } } }` in bytes, listing
+    // the fields an FFI view can address.
+    sol::table layout(sol::this_state ts) const;
+
   private:
+    int requireRow(const char *method, const sol::object &row) const;
+    // Null when `name` is bound, but not as a member pointer.
+    const LuaColumnField *
+    requireField(const char *method, const sol::object &name, sol::this_state ts) const;
+
     static sol::error elementAccessError(const std::string &method) {
         return sol::error{
             method + " on a C++ column: only a Lua-typed column has array elements in an EVAL "
@@ -106,8 +181,29 @@ class LuaCppColumnView {
 
     IREntity::IComponentData *m_data = nullptr;
     const LuaCppColumnAccessor *m_accessor = nullptr;
+    const int *m_liveRows = nullptr;
     int m_length = 0;
     bool m_readOnly = false;
+};
+
+// Makes the Lua-side view a tick body receives for a C++ column: the methods
+// of `LuaCppColumnView` plus `getField` / `setField`, which read and write a
+// float, int32 or bool field in place through LuaJIT's FFI. A view works from
+// `open` to `close`; every method raises after that.
+class LuaCppColumnViews {
+  public:
+    LuaCppColumnViews() = default;
+    explicit LuaCppColumnViews(sol::state_view lua);
+
+    sol::table open(const LuaCppColumnView &column, IREntity::ComponentId componentId) const;
+    void close(const sol::table &view) const;
+
+    sol::protected_function getField_;
+    sol::protected_function setField_;
+
+  private:
+    sol::protected_function m_open;
+    sol::protected_function m_close;
 };
 
 // View of one Lua-defined component column inside an archetype tick.
