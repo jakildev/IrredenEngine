@@ -16,9 +16,12 @@
 #include <irreden/script/path_grants.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -26,6 +29,7 @@
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace IRWindow {
@@ -383,7 +387,7 @@ class LuaScript {
         // column-row accessors recorded so dynamic systems can resolve
         // them by name and expose their columns to a Lua tick body.
         if constexpr (kHasLuaBinding<T>) {
-            recordComponentLuaName<T>(name);
+            recordComponentLuaName<T>(name, keyValuePairs...);
         }
 
         return usertype;
@@ -477,6 +481,10 @@ class LuaScript {
     // basis; std::unordered_map references are stable across rehash,
     // so this is safe.
     std::unordered_map<IREntity::ComponentId, LuaCppColumnAccessor> m_cppColumnAccessors;
+
+    // Shared by every EVAL system, so all of them run one copy of the compiled
+    // accessors. Holds Lua references: released before `m_lua` closes.
+    LuaCppColumnViews m_cppColumnViews;
 
     // Per-Lua-system shared sol::protected_function reference. The
     // dynamic-system body lambda captures the shared_ptr; replacing the
@@ -591,9 +599,74 @@ class LuaScript {
         return registered;
     }
 
-    // Builds the read/replace accessor pair for C++ component types with
-    // Lua bindings and records it under the type's `ComponentId`.
-    template <typename T> void recordComponentLuaName(const std::string &name) {
+    template <typename Member> static constexpr LuaColumnScalar columnScalarOf() {
+        if constexpr (std::is_same_v<Member, float>) {
+            return LuaColumnScalar::FLOAT;
+        } else if constexpr (std::is_same_v<Member, std::int32_t>) {
+            return LuaColumnScalar::INT32;
+        } else if constexpr (std::is_same_v<Member, bool>) {
+            return LuaColumnScalar::BOOL;
+        } else {
+            return LuaColumnScalar::NONE;
+        }
+    }
+
+    template <typename Member> static bool columnFieldHolds(const sol::object &value) {
+        if constexpr (std::is_integral_v<Member> && !std::is_same_v<Member, bool>) {
+            if (value.get_type() != sol::type::number) {
+                return false;
+            }
+            const double number = value.as<double>();
+            return number >= static_cast<double>(std::numeric_limits<Member>::min()) &&
+                   number < static_cast<double>(std::numeric_limits<Member>::max()) + 1.0 &&
+                   number == IRMath::floor(number);
+        } else {
+            return value.is<Member>();
+        }
+    }
+
+    template <typename T, typename Member>
+    static LuaColumnField makeColumnField(Member T::*member) {
+        LuaColumnField field{.scalar_ = columnScalarOf<Member>()};
+        field.holds_ = &columnFieldHolds<std::remove_cv_t<Member>>;
+        if constexpr (columnScalarOf<Member>() != LuaColumnScalar::NONE) {
+            field.address_ = [member](IREntity::IComponentData *data, int row) -> void * {
+                auto *typed = IREntity::castComponentDataPointer<T>(data);
+                return std::addressof(typed->dataVector[row].*member);
+            };
+        }
+        field.copy_ =
+            [member](sol::state_view lua, IREntity::IComponentData *data, int row) -> sol::object {
+            auto *typed = IREntity::castComponentDataPointer<T>(data);
+            return sol::make_object(lua, std::remove_cv_t<Member>{typed->dataVector[row].*member});
+        };
+        return field;
+    }
+
+    // Walks the (name, binding) pairs of a `registerType` call and records the
+    // member pointers among them. Other bindings are reached as properties.
+    template <typename T, typename Key, typename Binding, typename... Rest>
+    static void recordColumnFields(
+        LuaCppColumnAccessor &accessor, const Key &key, const Binding &binding, const Rest &...rest
+    ) {
+        if constexpr (
+            std::is_member_object_pointer_v<Binding> &&
+            std::is_convertible_v<const Key &, std::string>
+        ) {
+            using Member = std::remove_reference_t<decltype(std::declval<T &>().*binding)>;
+            if constexpr (std::is_copy_constructible_v<Member>) {
+                accessor.fields_[key] = makeColumnField<T, Member>(binding);
+            }
+        }
+        if constexpr (sizeof...(Rest) >= 2) {
+            recordColumnFields<T>(accessor, rest...);
+        }
+    }
+
+    // Builds the row and field accessors for C++ component types with
+    // Lua bindings and records them under the type's `ComponentId`.
+    template <typename T, typename... KeyValuePairs>
+    void recordComponentLuaName(const std::string &name, const KeyValuePairs &...keyValuePairs) {
         auto &em = IREntity::getEntityManager();
         IREntity::ComponentId componentId = em.getComponentType<T>();
         m_componentByLuaName.emplace(name, componentId);
@@ -611,7 +684,8 @@ class LuaScript {
                 auto *typed = IREntity::castComponentDataPointer<T>(data);
                 return sol::make_object(lua, T{typed->dataVector[row]});
             } else {
-                throw sol::error{"at on a 'reads' column of a component that cannot be copied"};
+                throw sol::error{"the component cannot be copied, so neither 'at' on a 'reads' "
+                                 "column nor 'getField' can return a value that owns its data"};
             }
         };
         accessor.replacer_ =
@@ -621,6 +695,31 @@ class LuaScript {
                     typed->dataVector[row] = *opt;
                 }
             };
+        accessor.storage_ = [](IREntity::IComponentData *data) {
+            auto &rows = IREntity::castComponentDataPointer<T>(data)->dataVector;
+            LuaColumnStorage storage{.stride_ = sizeof(T)};
+            if (rows.empty()) {
+                return storage;
+            }
+            storage.firstRow_ = rows.data();
+            void *firstWord = nullptr;
+            static_assert(sizeof(rows) >= sizeof(firstWord));
+            std::memcpy(&firstWord, static_cast<const void *>(&rows), sizeof(firstWord));
+            if (firstWord == storage.firstRow_) {
+                storage.firstRowSlot_ = &rows;
+            }
+            return storage;
+        };
+        accessor.hasMember_ = [](lua_State *state, const std::string &member) {
+            const int top = lua_gettop(state);
+            auto storage = sol::u_detail::maybe_get_usertype_storage<T>(state);
+            const bool found = storage && storage->string_keys.contains(member);
+            lua_settop(state, top);
+            return found;
+        };
+        if constexpr (sizeof...(KeyValuePairs) >= 2) {
+            recordColumnFields<T>(accessor, keyValuePairs...);
+        }
         m_cppColumnAccessors[componentId] = std::move(accessor);
 
         // Only if bindLuaDrivenEcs() ran first — that table is the gate.

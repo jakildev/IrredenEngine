@@ -33,13 +33,18 @@ accessors cast to `IComponentDataLuaTyped`; unchecked, that cast on a C++-typed
 impl is undefined behavior, so the accessors check and raise with a message
 naming the supported path instead.
 
-The two column views differ for the same reason: `LuaTypedColumnView` offers
-`:getField`/`:setField` and `:getElem`/`:setElem` over named native columns,
-while `LuaCppColumnView` hands back a reference to the C++ row. A tick body written with `:setField` —
-the shape the codegen DSL lowers — therefore runs under CODEGEN but not when
-dispatched through LuaJIT against a codegen'd struct. Unifying the two views
-would restore "the same body runs under both modes" for such systems; it is a
-design change, not a fix, and is not scheduled.
+Both column views answer `:getField`/`:setField`, so a tick body written with
+them, the shape the codegen DSL lowers, runs under CODEGEN and under EVAL.
+`LuaTypedColumnView` reads its named native columns. `LuaCppColumnView` takes
+the row layout from the member pointers `registerType` receives and loads or
+stores a `float`, `int32` or `bool` field through a LuaJIT FFI view of the
+column; any other field goes through its usertype property and is read as a
+copy. `:setField` checks the value itself, against the member type or against
+the Lua type the property reads as, because a `*FromLua` setter would store a
+default for a wrong type; a property write through `:at(i)` keeps that default.
+The array element accessors remain on the Lua-typed view only: a codegen'd
+array field has no property, so a body that uses `:getElem` or `:setElem` on it
+runs under CODEGEN alone.
 
 Attaching a C++-typed component from Lua needs a factory because the entity
 core will not append a default row for one (some engine components delete
