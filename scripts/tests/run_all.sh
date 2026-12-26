@@ -121,8 +121,11 @@ groups_ended() {
 # first because a suite can have children in a session of their own, which only
 # its own KeyboardInterrupt cleanup reaches: render-verify.py takes up to two
 # five-second graces to stop a pass.
+writer=
 stop_workers() {
     trap '' HUP INT PIPE TERM
+    exec > /dev/null 2>&1       # bash reports a killed job, which a full pipe would block
+    [[ -z "$writer" ]] || kill -KILL "$writer" 2>/dev/null
     local pids pid step
     pids=$(jobs -p)
     for step in INT:150 TERM:20 KILL:10; do
@@ -197,7 +200,9 @@ run_worker() {
 }
 
 # Print each finished block once. A suite passes only when its block says so and
-# the block reached stdout.
+# the block reached stdout. The write is a background job because bash runs no
+# trap while a foreground command does, and a reader that stalls would hold off a
+# stop.
 printed=()
 delivered=()
 print_finished() {
@@ -205,11 +210,14 @@ print_finished() {
     for i in "${!suites[@]}"; do
         [[ -z "${printed[$i]:-}" && -e "$WORK/$i.block" ]] || continue
         printed[$i]=1
-        if ! cat "$WORK/$i.block"; then
+        cat "$WORK/$i.block" &
+        writer=$!
+        if ! wait "$writer"; then
             printf 'FAIL  %s (result not printed)\n' "$(basename "${suites[$i]}")"
         elif [[ -e "$WORK/$i.passed" ]]; then
             delivered[$i]=1
         fi
+        writer=
     done
 }
 

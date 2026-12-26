@@ -533,9 +533,10 @@ class CheckedInTreeTest(unittest.TestCase):
         _, counts = audit.audit(root, allowlist)
         for name in self.POPULATIONS:
             self.assertGreater(counts[name], 0, name)
-        # The audit reports an unreadable allowlist as a finding.
-        entries, twins, _ = audit.load_allowlist(allowlist)
-        self.assertTrue(entries or twins, f"no allowlist rows read from {allowlist}")
+        # The audit reports an allowlist it cannot read as a finding, and names
+        # the file only then: a finding about a row names the row.
+        problems = audit.load_allowlist(allowlist)[2]
+        self.assertEqual([p for p in problems if str(allowlist) in p], [])
 
     def test_audit_reads_the_checked_in_tree(self):
         self.assert_reads_the_tree(audit.DEFAULT_ROOT, audit.DEFAULT_ALLOWLIST)
@@ -549,6 +550,20 @@ class CheckedInTreeTest(unittest.TestCase):
             self.assert_reads_the_tree(tree.root / "absent", audit.DEFAULT_ALLOWLIST)
         with self.assertRaises(AssertionError):
             self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.root / "absent.json")
+        for text in ("{", "[]", '{"entries": {}}'):
+            with self.subTest(allowlist=text):
+                tree.allowlist.write_text(text)
+                with self.assertRaises(AssertionError):
+                    self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.allowlist)
+
+    def test_allowlist_findings_are_not_graded_here(self):
+        tree = Tree()
+        self.addCleanup(tree.close)
+        for text in ('{"entries": [], "twins": []}', '{"entries": [{}], "twins": [{}]}'):
+            with self.subTest(allowlist=text):
+                tree.allowlist.write_text(text)
+                self.assertNotEqual(audit.audit(audit.DEFAULT_ROOT, tree.allowlist)[0], [])
+                self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.allowlist)
 
 
 if __name__ == "__main__":

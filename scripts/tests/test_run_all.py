@@ -415,6 +415,47 @@ class RunAllRunnerTest(unittest.TestCase):
             self.assertFalse(_alive(pids[0]))
 
     @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_reader_that_stalls_does_not_hold_off_a_stop(self):
+        """The pipe is open and full: first from one suite's block, then from
+        the lines printed after the last worker has ended."""
+        def big_block(d: Path) -> None:
+            _write(d, "test_a.py", f"print('x' * {1 << 21})\nraise SystemExit(5)\n")
+            _write(d, "test_b.py", _RECORD +
+                   "import time\nrecord('b', os.getpid())\ntime.sleep(60)\n")
+
+        def long_summary(d: Path) -> None:
+            _write(d, "test_a.py", _RECORD + "record('a', os.getpid())\n"
+                   "os.kill(os.getppid(), 9)\n")
+            for i in range(1000):
+                _write(d, f"test_{'b' * 180}{i}.py", "")
+
+        for fixture, jobs, first in ((big_block, "2", b"FAIL  test_a.py (exit 5)"),
+                                     (long_summary, "1", b"FAIL  test_a.py (no result)")):
+            with self.subTest(fixture=fixture.__name__), \
+                    tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp)
+                fixture(d)
+                runner = subprocess.Popen(
+                    [verify_common.resolve_bash(), str(_RUN_ALL), "--jobs", jobs, str(d)],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+                self.addCleanup(runner.stdout.close)
+                self.addCleanup(runner.kill)
+                pids = _await_pids(d, 1)
+                self.assertEqual(len(pids), 1)
+                self.addCleanup(_kill, pids[0])
+                line = b""
+                while not line.startswith(first):
+                    line = runner.stdout.readline()
+                    self.assertTrue(line, "the runner ended before the FAIL line")
+                time.sleep(0.5)     # for the writer to fill the pipe
+                self.assertIsNone(runner.poll())
+                runner.terminate()
+                self.assertEqual(runner.wait(timeout=30), 143)
+                self.assertFalse(_alive(pids[0]))
+                # A writer that outlived the runner would now send the rest.
+                self.assertLess(len(runner.stdout.read()), 1 << 20)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
     def test_a_stopped_runner_leaves_no_suite_running(self):
         """A suite's own child must die too: the compilers are such children."""
         with tempfile.TemporaryDirectory() as tmp:
