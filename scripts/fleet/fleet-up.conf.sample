@@ -643,7 +643,8 @@
 # of a Claude-authored PR falls back to Claude and the PR is labelled
 # fleet:same-provider-review; it goes to Codex again once the gate reopens. The
 # review waits instead when the PR carries fleet:runtime-codex, when both gates
-# are closed, and when the author is Codex and the Claude gate is closed.
+# are closed, when the author is Codex and the Claude gate is closed, and on a
+# host whose FLEET_RUNTIMES is only claude.
 # FLEET_CROSS_PROVIDER_REVIEW=1
 # First-pass review class: "auto" runs a PR whose diff touches a core-area
 # path (engine/render, entity, system, world, audio, video, math, a public

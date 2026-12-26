@@ -3869,10 +3869,27 @@ walk_claim_candidates() {
             local route_rc=0
             local route_codex_gate="open"
             python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || route_codex_gate="closed"
+            # A review's class follows the PR, so its Claude model can sit in
+            # another family than the lane's; the fallback needs that gate.
+            local target_claude_gate="$route_claude_gate" review_model=""
+            if [[ "$line" == review:* && "$route_codex_gate" == closed ]] && (( auth_route_open )); then
+                review_model=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
+                    python3 "$FLEET_LIB_DIR/fleet_runtime.py" claude-model "$slice" "$line" \
+                    "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
+                    2>/dev/null | tr -d '\r') || review_model=""
+            fi
+            if [[ -n "$review_model" ]]; then
+                if [[ "$claude_gate_model" != "$review_model" ]]; then
+                    claude_gate=$(usage_gate_status claude "$review_model")
+                    claude_gate_model="$review_model"
+                fi
+                target_claude_gate="open"
+                usage_gate_route_open "$claude_gate" || target_claude_gate="closed"
+            fi
             route=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
                 python3 "$FLEET_LIB_DIR/fleet_runtime.py" route "$slice" "$line" \
                 "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \
-                "${target_effort:-${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}}" "$route_claude_gate" \
+                "${target_effort:-${DISPATCH_EFFORT:-${ROLE_EFFORT[$role]}}}" "$target_claude_gate" \
                 "$route_codex_gate" --explain) || route_rc=$?
             if (( route_rc != 0 )); then
                     (( route_rc == 3 )) && continue

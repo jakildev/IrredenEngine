@@ -210,7 +210,9 @@ def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, co
         gate_fixed = fixed
         # One direction only: a Codex-authored review waits for Claude. A Codex
         # pin does not choose a review's provider, it only holds this fallback.
-        review_may_fall_back = authors == ["claude"] and "fleet:runtime-codex" not in labels
+        # A leftover cooldown can close the gate on a host without Codex; it waits.
+        review_may_fall_back = authors == ["claude"] and "codex" in available \
+            and "fleet:runtime-codex" not in labels
     else:
         pins = [x for x in RUNTIMES if f"fleet:runtime-{x}" in labels]
         if len(pins) > 1:
@@ -294,6 +296,16 @@ def review_class(role, cls, record, env):
     return stamped if stamped in ("sonnet", "opus") else "opus"
 
 
+def claude_assignment(kind, record, role, cls, model, env):
+    """The class one target runs at, and its Claude model. Claude's model is the
+    lane's, so a review routed to another class needs that class's model knob."""
+    cls = cls or ROLE_CLASSES.get(role, "opus")
+    routed = review_class(role, cls, record, env) if kind == "review" else cls
+    if routed != cls:
+        model = env.get(f"FLEET_MODEL_{routed.upper()}", "")
+    return routed, model
+
+
 def route(data, target, role, cls, model, effort, env, claude_gate="open", codex_gate="open"):
     return route_explained(data, target, role, cls, model, effort, env, claude_gate,
                            codex_gate)[0]
@@ -310,19 +322,11 @@ def route_explained(data, target, role, cls, model, effort, env, claude_gate="op
         else None
     runtime, review_fallback = _select_runtime(kind, record, target, env, claude_gate,
                                                declined_runtime, codex_gate)
-    cls = cls or ROLE_CLASSES.get(role, "opus")
-    if kind == "review":
-        routed = review_class(role, cls, record, env)
-        if routed != cls:
-            # Codex resolves its model from the class; Claude's model is the
-            # lane's, so the class's own model knob must name a replacement.
-            class_model = env.get(f"FLEET_MODEL_{routed.upper()}", "")
-            if runtime == "claude" and not class_model:
-                raise ValueError(
-                    f"FLEET_MODEL_{routed.upper()} is required for {routed}-class review")
-            cls = routed
-            if runtime == "claude":
-                model = class_model
+    cls, claude_model = claude_assignment(kind, record, role, cls, model, env)
+    if runtime == "claude":
+        if kind == "review" and not claude_model:
+            raise ValueError(f"FLEET_MODEL_{cls.upper()} is required for {cls}-class review")
+        model = claude_model
     return (resolve_assignment(runtime, role, cls, model, effort, env, record.get("effort")),
             review_fallback)
 
@@ -442,6 +446,9 @@ def main(argv=None):
     p.add_argument("claude_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("codex_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("--explain", action="store_true")
+    p = subs.add_parser("claude-model", help="print the model a target runs at on Claude")
+    for name in ("slice", "target", "role", "cls", "model"):
+        p.add_argument(name)
     p = subs.add_parser("route-role", help="select a provider for a target-less batch role")
     for name in ("role", "cls", "model", "effort", "claude_gate"):
         p.add_argument(name)
@@ -478,7 +485,10 @@ def main(argv=None):
             return 0
         if args.command == "ready":
             return 0 if ready(args.state) else 1
-        if args.command == "stamp":
+        if args.command == "claude-model":
+            kind, record = target_record(json.loads(Path(args.slice).read_text()), args.target)
+            print(claude_assignment(kind, record, args.role, args.cls, args.model, os.environ)[1])
+        elif args.command == "stamp":
             stamp(args.pr, args.repo, args.runtime)
         elif args.command == "route-role":
             result = route_role(args.role, args.cls, args.model, args.effort,

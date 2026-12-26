@@ -313,8 +313,9 @@ is open, the review of a Claude-authored PR goes to Claude; the launch line
 says `review-fallback=codex-gate-closed` and the dispatcher adds
 `fleet:same-provider-review` to the PR. Once the gate reopens, the next review
 goes to Codex. The review waits instead when the PR carries
-`fleet:runtime-codex`, when both gates are closed, and when the author is
-Codex and the Claude gate is closed.
+`fleet:runtime-codex`, when both gates are closed, when the author is
+Codex and the Claude gate is closed, and on a Claude-only host. The Claude
+gate here is the one for the model the review runs at.
 
 The target-less `epic-steward`, `design-answerer`, and `feedback-review` stay on Claude while the
 Claude usage gate is open and fall back to Codex when it closes. `platform-catchup` is also

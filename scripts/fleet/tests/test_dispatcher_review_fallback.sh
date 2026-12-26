@@ -77,6 +77,13 @@ export PATH="$BIN:$PATH"
 COOLDOWN="$FLEET_STATE_DIR/runtime-cooldown/codex.json"
 close_codex() { printf '{"until":%s}\n' "$(( $(date +%s) + 900 ))" > "$COOLDOWN"; }
 open_codex() { rm -f "$COOLDOWN"; }
+# $1 = the model family whose weekly window is spent.
+close_family() {
+    rm -f "$FLEET_STATE_DIR/usage"/*.json
+    printf '{"rateLimitType":"seven_day_%s","utilization":1,"resetsAt":%s,"observed_at":%s,"status":"rejected"}\n' \
+        "$1" "$(( $(date +%s) + 86400 ))" "$(date +%s)" \
+        > "$FLEET_STATE_DIR/usage/seven_day_$1.rejected.json"
+}
 
 # $1 = repo, $2 = number, $3 = JSON label list; the rest are env overrides.
 tick() {
@@ -138,6 +145,24 @@ echo "T5: a Codex-authored review on Claude is not a fallback"
 out=$(tick engine 501 '["fleet:author-codex"]')
 assert_contains "$out" "target=review:engine:501] runtime=claude" "Claude reviews Codex work"
 assert_absent "$out" "review-fallback" "no fallback note"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label write"
+
+echo "T6: a Claude-only host waits, whatever cooldown an earlier config left"
+out=$(tick engine 501 "$CLAUDE" FLEET_RUNTIMES=claude)
+assert_absent "$out" "dispatching " "the review does not launch"
+assert_contains "$out" "codex unavailable on this host" "the hold names the missing runtime"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label write"
+
+echo "T7: the fallback reads the gate of the model the review runs at"
+close_family sonnet
+out=$(tick engine 501 "$CLAUDE")
+assert_contains "$out" "class=opus $NOTE target=review:engine:501] runtime=claude" \
+    "an opus review launches while only the lane's sonnet window is spent"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "1" "one label write"
+close_family opus
+out=$(tick engine 501 "$CLAUDE")
+assert_absent "$out" "dispatching " "an opus review waits while the opus window is spent"
+assert_contains "$out" "codex-cooldown" "the hold names the Codex gate"
 assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label write"
 
 summarize "review fallback dispatcher tests"

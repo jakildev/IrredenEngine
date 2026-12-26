@@ -56,6 +56,36 @@ class Routing(unittest.TestCase):
                     "review", {"labels": labels}, "review:engine:2", case_env,
                     claude_gate, codex_gate=codex_gate), expected)
 
+    def test_claude_only_host_never_falls_back(self):
+        env = {"FLEET_RUNTIMES": "claude", "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        for gate in ("open", "closed"):
+            with self.subTest(gate=gate), \
+                    self.assertRaisesRegex(ValueError, "codex unavailable on this host"):
+                runtime.choose_runtime("review", {"labels": ["fleet:author-claude"]},
+                                       "review:engine:2", env, codex_gate=gate)
+
+    def test_claude_model_names_the_model_a_target_runs_at(self):
+        slice_data = {
+            "candidate_prs": [{"number": 1, "review_class": "opus"},
+                              {"number": 2, "review_class": "sonnet"}],
+            "feedback_prs": [{"number": 3}]}
+        cases = (("review:engine:1", "sonnet-reviewer", "", "sonnet", "opus-knob"),
+                 ("review:engine:2", "sonnet-reviewer", "", "lane-sonnet", "lane-sonnet"),
+                 ("review:engine:1", "opus-reviewer", "", "lane-opus", "lane-opus"),
+                 ("feedback:engine:3", "worker", "opus", "lane-opus", "lane-opus"))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "slice.json"
+            path.write_text(json.dumps(slice_data))
+            for target, role, cls, model, expected in cases:
+                with self.subTest(target=target, role=role), \
+                        patch.dict(runtime.os.environ, {
+                            "FLEET_MODEL_OPUS": "opus-knob",
+                            "FLEET_REVIEW_FIRST_PASS_CLASS": "auto"}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(runtime.main(
+                        ["claude-model", str(path), target, role, cls, model]), 0)
+                    self.assertEqual(output.getvalue(), expected + "\n")
+
     def test_closed_codex_gate_holds_a_task_pinned_to_codex(self):
         env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced"}
         self.assertEqual(runtime.choose_runtime(
