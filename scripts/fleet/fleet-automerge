@@ -12,7 +12,10 @@
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
 # status is replaced by the verdict fleet_checks_aggregate computes from the
-# head's live checks, as the last gate), a changed-file set in an
+# head's live checks, as the last gate), a passing pull_request run on the head
+# of every workflow it owes (fleet_owed_workflows: the long workflows skip a
+# stacked pull request, so a head pushed while stacked may never have been
+# built, whatever its checks say), a changed-file set in an
 # ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
@@ -83,6 +86,7 @@ import tempfile
 import time
 import urllib.parse
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -92,6 +96,7 @@ import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import fleet_owed_workflows as owed_workflows  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_trial_merge  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -130,8 +135,8 @@ VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,headRefName,mergeabl
                "labels,"
                "reviews,statusCheckRollup,changedFiles,url,author,isCrossRepository,"
                "closingIssuesReferences")
-# Master's commit and its workflow files in one answer, so the always-run set is
-# exactly that commit's.
+# Master's commit and its workflow files in one answer, so the always-run and
+# owed sets are exactly that commit's.
 WORKFLOW_FILES_QUERY = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -370,10 +375,16 @@ def check_block_reason(rollup):
     return None
 
 
-def master_always_run(slug):
-    """`(commit, {workflow path: name})`: the workflows that run on every pull
-    request head, by the workflow files of master at `commit`. Read from the
-    API because a local checkout may lag master."""
+class MasterWorkflows(NamedTuple):
+    """What master's workflow files at `commit` say about a pull request head:
+    the workflows that run on every one (`{path: name}`), and each file's text."""
+    commit: str
+    always_run: dict
+    texts: dict
+
+
+def master_workflows(slug):
+    """Read from the API because a local checkout may lag master."""
     owner, name = slug.split("/", 1)
     answer = gh_json(["api", "graphql", "-f", f"query={WORKFLOW_FILES_QUERY}",
                       "-f", f"owner={owner}", "-f", f"name={name}"],
@@ -395,13 +406,34 @@ def master_always_run(slug):
             # "x": two names one filesystem folds together must not hide a file.
             with open(path, "xb") as f:
                 f.write(blob["text"].encode("utf-8"))
-        always_run = checks_aggregate.always_run_workflows(root)
-    if not always_run:
-        raise GhError("master's workflow files name no always-run workflow")
-    return target["oid"], always_run
+        return MasterWorkflows(target["oid"], checks_aggregate.always_run_workflows(root),
+                               checks_aggregate.workflow_texts(root))
 
 
-def computed_all_checks(slug, number, head, always_run):
+def owed_reading(slug, view, files, workflows):
+    """`(owed, reason)`: the `{workflow path: name}` the head owes, and why it
+    has not paid them all, or None. An answer that cannot be computed raises
+    GhError: it is never "owes nothing"."""
+    head = view["headRefOid"]
+    try:
+        master = workflows()
+        owed = owed_workflows.owed(owed_workflows.deferred_workflows(master.texts),
+                                   view["baseRefName"], files, view["changedFiles"])
+        if not owed:
+            return owed, None
+        runs = checks_aggregate.head_workflow_runs(checks_aggregate.GhApi(), slug, head)
+        unpaid = owed_workflows.unpaid(owed, runs)
+    except (checks_aggregate.ApiError, OSError, subprocess.SubprocessError, ValueError,
+            LookupError, TypeError, AttributeError) as exc:
+        raise GhError(f"owed workflows not computed: {type(exc).__name__}: {exc}") from exc
+    if not unpaid:
+        return owed, None
+    readings = "; ".join(f"{owed[path]} ({path}): {reading}"
+                         for path, reading in sorted(unpaid.items()))
+    return owed, f"head {head[:9]} owes a passing pull_request run of {readings}"
+
+
+def computed_all_checks(slug, number, head, workflows, owed):
     """`(passed, text)` for a head whose `all-checks` status is pending: the
     verdict fleet_checks_aggregate gives the head's checks read now. `text`
     states the verdict, or why there is none. Every unreadable input raises
@@ -409,7 +441,9 @@ def computed_all_checks(slug, number, head, always_run):
     context = checks_aggregate.CONTEXT
     api = checks_aggregate.GhApi()
     try:
-        commit, workflows = always_run()
+        commit, always_run, _ = workflows()
+        if not always_run:
+            raise GhError("master's workflow files name no always-run workflow")
         statuses = checks_aggregate.commit_statuses(api, slug, head)
         check_runs, workflow_runs = checks_aggregate.head_runs(api, slug, head)
         # Last, so a push during any read above is seen.
@@ -423,8 +457,8 @@ def computed_all_checks(slug, number, head, always_run):
             return False, f"status {context} is gone from the head"
         if posted.get("state") not in ("pending", "success"):
             return False, f"status {context} is {str(posted.get('state') or '?').upper()}"
-        state, description = checks_aggregate.verdict(check_runs, workflow_runs, workflows,
-                                                      statuses)
+        state, description = checks_aggregate.verdict(check_runs, workflow_runs, always_run,
+                                                      statuses, owed=owed)
         return state == "success", (
             f"{context} verdict computed as {state}: {description} (workflows of master "
             f"{commit[:9]}; the posted status is {posted['state']} since "
@@ -712,7 +746,7 @@ def once(read):
     return cached
 
 
-def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, *,
+def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *,
            paths=None, take_trial=False, tip_reader=None):
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", VIEW_FIELDS])
     missing = [f for f in ("state", "isDraft", "baseRefName", "headRefName", "mergeable",
@@ -782,9 +816,12 @@ def assess(slug, number, enablement, now, master_red, always_run, repo_on=True, 
             return refuse("no fleet:approved label event in the PR history")
         if age < enablement.hold_secs:
             return refuse(f"hold window: {int(enablement.hold_secs - age)}s left")
+    owed, reason = owed_reading(slug, view, files, workflows)
+    if reason:
+        return refuse(reason)
     computed = None
     if any(is_pending_all_checks(item) for item in view["statusCheckRollup"]):
-        passed, computed = computed_all_checks(slug, number, head, always_run)
+        passed, computed = computed_all_checks(slug, number, head, workflows, owed)
         if not passed:
             return refuse(computed)
     trial = None
@@ -1734,11 +1771,11 @@ def mode_dry_run(paths, slug):
     if reading_hold:
         print(f"  master-reading hold: {reading_hold.reason}")
     master_red = once(lambda: open_master_red(slug))
-    always_run = once(lambda: master_always_run(slug))
+    workflows = once(lambda: master_workflows(slug))
     tip_reader = once(lambda: master_tip(slug))
     for number in numbers:
         try:
-            a = assess(slug, number, en, now, master_red, always_run, repo_on,
+            a = assess(slug, number, en, now, master_red, workflows, repo_on,
                        paths=paths, take_trial=False, tip_reader=tip_reader)
         except GhError as exc:
             rows.append(Assessment(number, f"#{number}", "human", f"unreadable: {exc}", False))
@@ -1813,13 +1850,13 @@ def mode_auto(paths, slug):
             del latches[number]
         merged = 0
         master_red = once(lambda: open_master_red(slug))
-        always_run = once(lambda: master_always_run(slug))
+        workflows = once(lambda: master_workflows(slug))
         for number in numbers:
             if number in in_flight:
                 log(f"PR #{number}: refused: asynchronous merge in flight")
                 continue
             try:
-                a = assess(slug, number, en, now, master_red, always_run,
+                a = assess(slug, number, en, now, master_red, workflows,
                            paths=paths, take_trial=True)
             except GhError as exc:
                 log(f"PR #{number}: refused: unreadable: {exc}")
@@ -1846,7 +1883,7 @@ def mode_auto(paths, slug):
                     break
                 try:
                     again = assess(
-                        slug, number, en, now, lambda: open_master_red(slug), always_run,
+                        slug, number, en, now, lambda: open_master_red(slug), workflows,
                         paths=paths, tip_reader=lambda: a.trial["tip"],
                     )
                 except GhError as exc:

@@ -456,6 +456,52 @@ later human close. The digest asks the owner only for such a failed attempt, a
 record still closed, or a reopen after which runs remain absent past the same
 delivery window.
 
+**A head can also run its gates and still never be built.** The long workflows
+(`Engine Tests`, `Perf Gate`, `Render Harness Tests`) build only for a pull
+request aimed at `master`, so a stacked head runs the lints and builds none of
+them. Two things keep it so. A `branches` filter on the trigger names `master`
+alone, and a pull request stacked by its base alone does not start the
+workflow. GitHub starts a workflow on a native stack member as if the member
+were aimed at the stack's base, so the filter passes there. Every job of the
+three therefore carries a condition on the pull request's own base, and the
+member's run concludes `skipped` with no job run and no runner taken.
+
+They build when the pull request is replayed onto `master`: a head pushed while
+the base is `master` starts them with their jobs run, whether GitHub's own
+restack or a fleet replay pushed it. A head left on `master` with no push after
+the base change (a base edit alone, a replay whose push failed) has passing
+lints and no build. So a path-filtered workflow with no build on a head has two
+readings: its filter did not match, or the head was never built.
+
+`fleet_owed_workflows.py` separates the two. It derives the deferred workflows
+from master's workflow files (a `pull_request` trigger whose `branches` filter
+names `master` alone) and what a head owes: for a pull request aimed at
+`master`, each deferred workflow whose `paths:` list admits its changed files.
+Only a `pull_request` run on the head itself pays. A dispatched run may do other
+work, as a dispatched `Perf Gate` does. Four readers use that one answer. The
+merge lane refuses the head, the `all-checks` status is `pending`, the digest
+holds it, and tier-0 closes and reopens it once, on the same head. An owed set
+that cannot be computed counts as owed for the first three and never authorizes
+the fourth.
+
+**A skipped run is no build.** For a deferred workflow, a head's reading is its
+newest `pull_request` run. If that run concluded `skipped`, the head has no
+build of the workflow, exactly as if it had no run. The newest run decides, so
+an older passing or failed run under a skipped one counts for nothing.
+`fleet_owed_workflows.builds` is the one function that answers this, and every
+reader above calls it. A skipped run is never a carried reading either. The
+rule holds only while every job carries the condition, so a deferred workflow
+with a job that lacks it is an error of the module: that job alone could run on
+a stacked head and conclude the run `success`. The suite also fails on a
+workflow that carries the condition without the filter, which no reader would
+know as deferred.
+
+Tier-0 needs proof that the base changed after the head's push. No force-push
+event may name the head, so it compares the newest base change
+(`base_ref_changed`, or `automatic_base_change_succeeded` from GitHub's restack)
+with the newest lint run on the head. A workflow that also starts on `edited`
+is no evidence, because the base edit itself starts it.
+
 ## Restack carry: what a patch-equal restack keeps
 
 When a native stack's parent merges, GitHub retargets the child and rebases it
@@ -533,7 +579,12 @@ that ran it. The second kind matters because the long checks are path-filtered,
 so they are not gates, and they are what keeps the merge box `UNSTABLE` after
 the lints finish. Trusted means: from the Actions app, passing, and naming a
 full sha. The walk is bounded at 16 markers, because the child at position p is
-restacked p−1 times before its turn. Failures carry as failures, and every
+restacked p−1 times before its turn. A stacked head built no long workflow and
+its skipped run is not carried, so it has none to give: a child's first build is
+the one on `master`, and the merge lane counts no carried reading toward what a
+head owes. A long workflow carries from the replaced head's newest
+`pull_request` run alone, so a dispatched pass there never hides a failed build.
+Failures carry as failures, and every
 carried reading names its source head. The carry saves the wait on the gates
 GitHub does not require. `fleet-tests` is the longest of them whenever it runs
 every suite ([below](#which-fleet-suites-a-pull-request-runs)).
@@ -549,6 +600,9 @@ every suite ([below](#which-fleet-suites-a-pull-request-runs)).
   for by the carry note, and `CLEAN` passes as it would anyway.
 - It never lets the carry note cover a workflow nothing has read. One still
   running on the head that no head in the chain finished is a hold of its own.
+- It never lets a carried build stand in for the replay of a stacked head. The
+  replay hold reads the stacked head's own build, so it does not come and go
+  with whether a gate still running there started the walk.
 - It never makes a carried failure a stale-refresh candidate. Tier-0's
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.

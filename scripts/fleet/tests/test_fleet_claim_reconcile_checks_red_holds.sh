@@ -171,6 +171,9 @@ live "fleet:approved" "$H1" "$RED_BUILD"
 event base_ref_changed "2026-11-10T11:00:00Z"
 out=$(reconcile)
 assert_contains "$out" "$R12_AUTHOR" "control: a failure after the retarget is routed"
+reconcile --apply >/dev/null
+assert_contains " $(labels_now) " " fleet:checks-red " "the first red head after the retarget is marked"
+assert_contains " $(labels_now) " " fleet:needs-fix " "and handed to the author lane"
 
 echo "=== 3. not yet: nothing is written while the head cannot be judged ==="
 arm "fleet:approved" red "$H1"

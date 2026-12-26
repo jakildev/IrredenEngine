@@ -169,7 +169,16 @@ are red, compare the failed suites, never the workflow names: each run's
 - A run with no annotation is unread, not inherited: read both run logs, or
   say in the verdict that the red is unread.
 
-A check with no completed run on the head is unread, not green — say so. A
+A check with no completed run on the head is unread, not green — say so. The
+exception is a long workflow (`Engine Tests`, `Perf Gate`, `Render Harness
+Tests`) on a stacked PR: it builds nothing there (no run, or in a native stack
+a run that concluded `skipped`) and builds when the PR is replayed onto
+`<default-branch>`. Say the build is **deferred**, neither unread nor passed;
+it is no finding. A stacked head with a run of one whose jobs ran (its branch's
+workflow files lack the condition) is read as any other run. On a PR aimed at
+`<default-branch>`, one the changed files admit with no build on the head is
+owed, and the merge lane waits
+([`fleet-tooling-contracts.md` § Restarting workflows after a push-before-retarget](../../design/fleet-tooling-contracts.md#restarting-workflows-after-a-push-before-retarget)). A
 verdict written from the diff alone, with a red rollup unmentioned, is the
 gap that let regressions merge under approval.
 
