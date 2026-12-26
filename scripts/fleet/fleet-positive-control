@@ -59,6 +59,12 @@
 # (fleet_control_compare.py): a bash case is the text after `FAIL:`, a python
 # case is the test id, its failing subtests counted once.
 #
+# Each run starts with USERPROFILE on an empty directory of its own: a
+# native-Windows program takes `~` from it and ignores the HOME a suite pins.
+# A run that leaves a file there is named in a note under its output; the
+# tally and the exit status stay as they are, because a fix for such a write
+# leaves them at <ref>.
+#
 # Accepted bash tally forms
 # -------------------------
 # Whitespace is the only generalisation (leading indent, and the run between
@@ -458,11 +464,17 @@ fi
 
 # run_suite <stage> <out> <where> — sets RC. In its own process group, so a
 # signal to this tool can stop the suite and all it started before the stage goes.
+#
+# USERPROFILE is an empty directory beside <out>. With the caller's value a
+# subject that expands `~` under a native-Windows program would read and write
+# the host's real home, whatever HOME the suite pins.
 run_suite() {
-    local stage="$1" out="$2" where="$3"
+    local stage="$1" out="$2" where="$3" profile="${2%.out}.profile"
     RC=0
+    mkdir -p "$profile"
     set -m
-    (cd "$stage/$TEST_DIR_REL" && exec "${INTERP[@]}" "$stage/$TEST_REL") > "$out" 2>&1 < /dev/null &
+    (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" && exec "${INTERP[@]}" "$stage/$TEST_REL") \
+        > "$out" 2>&1 < /dev/null &
     SUITE_PID=$!
     set +m
     wait "$SUITE_PID" || RC=$?
@@ -471,6 +483,18 @@ run_suite() {
     # exited with; in --parse-tally mode both stay empty.
     RAN_AS="${INTERP[*]} <stage>/$TEST_REL"
     RC_NOTE=" $where (exit $RC)"
+}
+
+# note_profile_writes <out> <where> — names each file the run left in its
+# profile directory. Not a verdict: a fix for such a write leaves them at the ref.
+# Directories alone are not a write: a native-Windows program can create
+# AppData under a profile directory it has not seen before.
+note_profile_writes() {
+    local profile="${1%.out}.profile" where="$2" written
+    written=$(cd "$profile" && find . ! -type d | LC_ALL=C sort | sed -n '1,20p')
+    [[ -n "$written" ]] || return 0
+    echo "  note: the suite wrote into its profile directory $where:"
+    sed 's#^\./#      #' <<< "$written"
 }
 
 # Pull `<key>=<n>` out of unittest's OK/FAILED parenthetical; 0 when absent. The
@@ -564,6 +588,7 @@ echo ""
 echo "--- run at $REF_LABEL ---"
 run_suite "$OLD_STAGE" "$WORK/old.out" "at $REF_LABEL"
 cat "$WORK/old.out"
+note_profile_writes "$WORK/old.out" "at $REF_LABEL"
 # Ahead of the tally: an aborted run has none, and the missing path is the more
 # useful diagnosis. Again after it: an own-tally suite can exit 0 with failures.
 [[ "$RC" -eq 0 ]] || refuse_unstaged
@@ -589,6 +614,7 @@ echo "--- run on $TREE_LABEL ---"
 run_suite "$NEW_STAGE" "$WORK/new.out" "on $TREE_LABEL"
 # A green run only repeats what the first one printed.
 if [[ "$RC" -eq 0 ]]; then tail -1 "$WORK/new.out"; else cat "$WORK/new.out"; fi
+note_profile_writes "$WORK/new.out" "on $TREE_LABEL"
 read_tally "$WORK/new.out"
 
 REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
