@@ -47,7 +47,8 @@ REF_RE = re.compile(r"((?:[A-Za-z0-9][\w.-]*/)?[A-Za-z0-9][\w.-]*)?#(\d+)\b")
 
 
 def ledger_path():
-    home = os.environ.get("FLEET_HOME") or os.path.join(os.path.expanduser("~"), ".fleet")
+    home = os.environ.get("FLEET_HOME") or os.path.join(
+        os.environ.get("HOME") or os.path.expanduser("~"), ".fleet")
     return Path(home) / "reconcile" / "closed-delivered.jsonl"
 
 
