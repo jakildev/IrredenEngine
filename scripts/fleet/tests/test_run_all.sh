@@ -704,4 +704,102 @@ else
 fi
 assert_eq "$(ls "$TMPROOT/t30tmp")" "" "T30 no clone is left behind"
 
+left_under() { find "$1" -mindepth 1 | wc -l | tr -d ' '; }
+new_dir() { mkdir -p "$1" && (cd "$1" && pwd -P); }
+
+echo "T31: every suite starts with USERPROFILE on an empty directory of the runner's"
+d=$(new_repo_sandbox t31)
+caller_profile=$(new_dir "$TMPROOT/t31-caller")
+run_tmp=$(new_dir "$TMPROOT/t31-tmp")
+printf '%s\n' '#!/usr/bin/env bash' \
+    'echo "EVIDENCE: profile=$USERPROFILE entries=$(find "$USERPROFILE" -mindepth 1 | wc -l | tr -d " ")"' \
+    '[[ -d "$USERPROFILE" ]]' > "$d/test_probe.sh"
+commit_sandbox "$d"
+# The three launch arms (the external timeout, the pure-bash one, none), then
+# the external one again from a worker's clone.
+for arm in external fallback untimed clone; do
+    case "$arm" in
+        external) out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" 2>&1); rc=$? ;;
+        fallback) out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" RUN_ALL_NO_EXTERNAL_TIMEOUT=1 \
+                        bash "$d/run_all.sh" 2>&1); rc=$? ;;
+        untimed)  out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" --timeout 0 2>&1); rc=$? ;;
+        clone)    out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" --jobs 2 2>&1); rc=$? ;;
+    esac
+    assert_eq "$rc" "0" "T31 $arm: the probe suite passes"
+    assert_contains "$out" "EVIDENCE: profile=$run_tmp/run-all." \
+        "T31 $arm: the directory is the runner's own, under TMPDIR"
+    assert_contains "$out" " entries=0" "T31 $arm: ... and it starts empty"
+    assert_absent "$out" "profile=$caller_profile" "T31 $arm: the caller's USERPROFILE never reaches a suite"
+    assert_eq "$(left_under "$run_tmp")" "0" "T31 $arm: nothing is left under TMPDIR when the runner exits"
+done
+assert_eq "$(left_under "$caller_profile")" "0" "T31 the caller's profile directory gains nothing"
+
+# A native-Windows Python takes `~` from USERPROFILE; every other Python takes
+# it from HOME, which no fixture moves into the runner's directory.
+echo "T32: ~ in a .py suite never lands in the caller's profile directory"
+d=$(new_sandbox t32)
+printf '%s\n' 'import os' \
+    'real = os.path.realpath' \
+    'profile, home = real(os.environ["USERPROFILE"]), real(os.path.expanduser("~"))' \
+    'print("EVIDENCE: tilde_is_callers=%s tilde_is_profile=%s listed=%d" % (' \
+    '    home == real(os.environ["CALLER_PROFILE"]), home == profile, len(os.listdir(profile))))' \
+    > "$d/test_pyprobe.py"
+out=$(USERPROFILE="$caller_profile" CALLER_PROFILE="$caller_profile" bash "$d/run_all.sh" 2>&1); rc=$?
+want=False
+[[ "$(python3 -c 'import sys; print(sys.platform)' | tr -d '\r')" != "win32" ]] || want=True
+assert_eq "$rc" "0" "T32 the python probe passes"
+assert_contains "$out" "EVIDENCE: tilde_is_callers=False tilde_is_profile=$want listed=0" \
+    "T32 ~ is the runner's empty directory where USERPROFILE decides it, and the caller's nowhere"
+
+echo "T33: a suite that leaves a file in its profile directory fails as a profile write"
+d=$(new_repo_sandbox t33)
+caller_profile=$(new_dir "$TMPROOT/t33-caller")
+run_tmp=$(new_dir "$TMPROOT/t33-tmp")
+printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p "$USERPROFILE/.fleet/reconcile"' \
+    'echo row > "$USERPROFILE/.fleet/reconcile/ledger.jsonl"' 'echo "writer output"' 'exit 0' \
+    > "$d/test_a_writer.sh"
+printf '%s\n' '#!/usr/bin/env bash' \
+    'echo "EVIDENCE: entries=$(find "$USERPROFILE" -mindepth 1 | wc -l | tr -d " ")"' 'exit 0' \
+    > "$d/test_b_after.sh"
+printf '%s\n' '#!/usr/bin/env bash' ': > "$USERPROFILE/.hidden"' 'exit 3' > "$d/test_c_skipwriter.sh"
+printf '%s\n' '#!/usr/bin/env bash' ': > "$USERPROFILE/plain"' 'echo "boom"' 'exit 1' > "$d/test_d_failwriter.sh"
+# What a native tool does to a profile directory it has not seen before.
+printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p "$USERPROFILE/AppData/Roaming"' 'exit 0' > "$d/test_e_dirsonly.sh"
+commit_sandbox "$d"
+out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" 2>&1); rc=$?
+assert_eq "$rc" "1" "T33 a profile write fails the run"
+assert_contains "$out" "FAIL  test_a_writer.sh (wrote into the profile directory)" \
+    "T33 a suite that exits 0 fails as a profile write"
+assert_contains "$out" "      | profile directory: .fleet/reconcile/ledger.jsonl" "T33 the written path is named"
+assert_contains "$out" "      | writer output" "T33 the suite's output is echoed for triage"
+after_pass=$(awk '/^PASS  test_b_after\.sh$/ { getline; print; exit }' <<<"$out")
+assert_eq "$after_pass" "      | EVIDENCE: entries=0" "T33 the next suite starts with an empty directory of its own"
+assert_contains "$out" "FAIL  test_c_skipwriter.sh (wrote into the profile directory)" \
+    "T33 the skip status does not excuse a write, and a dotfile counts"
+assert_contains "$out" "FAIL  test_d_failwriter.sh (wrote into the profile directory)" \
+    "T33 a failing suite that wrote is reported as a write"
+assert_eq "$(grep -c '^      | profile directory: \.fleet' <<<"$out")" "1" \
+    "T33 the file is listed, not the directories on the way to it"
+assert_contains "$out" "PASS  test_e_dirsonly.sh" "T33 a suite that left only directories passes"
+assert_contains "$out" "5 suite(s) — 2 passed, 3 failed, 0 skipped" "T33 each write is one failure; the run goes on"
+assert_contains "$out" \
+    "::error title=fleet-tests failed suites::test_a_writer.sh@profile-write test_c_skipwriter.sh@profile-write test_d_failwriter.sh@profile-write" \
+    "T33 a profile write has an identity of its own"
+out_4=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" --jobs 4 2>&1); rc=$?
+assert_eq "$rc" "1" "T33 a profile write fails a run of four workers"
+assert_eq "$(result_lines "$out_4")" "$(result_lines "$out")" "T33 four workers blame the same suites"
+assert_eq "$(annotation_of "$out_4")" "$(annotation_of "$out")" "T33 ... with the same annotation"
+assert_contains "$out_4" "      | EVIDENCE: entries=0" "T33 a suite beside a writer sees an empty directory"
+assert_eq "$(left_under "$caller_profile")" "0" "T33 no write reaches the caller's profile directory"
+assert_eq "$(left_under "$run_tmp")" "0" "T33 the written files go with the runner's directory"
+
+echo "T34: a suite that pins its own USERPROFILE is not a profile write"
+d=$(new_sandbox t34)
+own_profile=$(new_dir "$TMPROOT/t34-own")
+printf '%s\n' '#!/usr/bin/env bash' "export USERPROFILE='$own_profile'" ': > "$USERPROFILE/mine"' 'exit 0' \
+    > "$d/test_pinned.sh"
+out=$(bash "$d/run_all.sh" 2>&1); rc=$?
+assert_eq "$rc" "0" "T34 the run passes"
+assert_eq "$(left_under "$own_profile")" "1" "T34 the write went to the suite's own directory"
+
 summarize "run_all.sh tests"

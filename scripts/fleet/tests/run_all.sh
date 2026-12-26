@@ -32,6 +32,13 @@
 # event into the fleet's real event root. Accounting suites opt back in with a
 # temp root.
 #
+# Every suite also starts with USERPROFILE on an empty directory. A
+# native-Windows program takes `~` from it and ignores the HOME a suite pins,
+# so the caller's value would let a subject read and write the host's real
+# home while its suite passes. A suite that leaves a file in that directory
+# fails as a profile write, whatever it exited with; directories alone do not
+# count. A suite that sets its own USERPROFILE is unaffected.
+#
 # With `--jobs` above one, each worker runs its suites in its own clone of the
 # commit under test, so a suite that changes its checkout is named exactly and
 # cannot reach a suite beside it. The clones hold committed files only, so a
@@ -367,6 +374,29 @@ checkout_changed() {  # $1 = checkout, or empty for none; $2 = its state at star
     [[ "$(checkout_state "$1" 2>/dev/null)" != "$2" ]]
 }
 
+# The run's scratch directory. Each suite's profile directory is a child of
+# profile/, named for the suite: one per suite, not one per run, so a write
+# belongs to its suite however many run at once.
+work=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+work=$(cd "$work" && pwd -P)
+mkdir "$work/profile" || exit 1
+
+# True when the suite left a file under its profile directory. Directories
+# alone are not a write: a native-Windows program can create AppData under a
+# profile directory it has not seen before. Shell globs come first, so a suite
+# that left nothing costs no extra process, and a spawn is the expensive thing
+# on native Windows.
+profile_dir_dirty() {  # $1 = a suite's profile directory
+    local entry
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [[ -e "$entry" || -L "$entry" ]] || continue
+        [[ -n "$(find "$1" ! -type d | sed -n '1p')" ]]
+        return
+    done
+    return 1
+}
+
 # Skip status: a suite whose subject under test is missing exits with this
 # code instead of 0, so a vacuous run is never folded into "passed".
 SKIP_STATUS=3
@@ -415,7 +445,7 @@ failure_identity() {  # $1 = exit status, $2 = suite output
 # result block. Sets suite_result to pass, skip, fail or mutated, and suite_id
 # to a failure's identity.
 run_suite() {
-    local name f out rc wall="" started=$SECONDS undeclared="" reads_rc=0
+    local name f out rc wall="" started=$SECONDS undeclared="" reads_rc=0 profile_dir
     local -a interp suite_env
     name=$(basename "${suites[$1]}")
     f="$2/$name"
@@ -424,7 +454,9 @@ run_suite() {
         *.py) interp=(python3) ;;
         *)    interp=(bash) ;;
     esac
-    suite_env=(env ${scrub_args[@]+"${scrub_args[@]}"})
+    profile_dir="$work/profile/$name"
+    mkdir "$profile_dir" || exit 1
+    suite_env=(env ${scrub_args[@]+"${scrub_args[@]}"} "USERPROFILE=$profile_dir")
     # Cached bytecode would let a second suite import a module without opening
     # its source.
     [[ "$check_reads" -eq 0 ]] || suite_env+=(PYTHONDONTWRITEBYTECODE=1)
@@ -460,7 +492,14 @@ run_suite() {
         reads_rc=$?
     fi
 
-    if [[ "$rc" -ne 0 && "$rc" -ne "$SKIP_STATUS" ]]; then
+    if profile_dir_dirty "$profile_dir"; then
+        suite_result=fail
+        suite_id="profile-write"
+        printf 'FAIL  %s (wrote into the profile directory)%s\n' "$name" "$wall"
+        (cd "$profile_dir" && find . ! -type d | LC_ALL=C sort) \
+            | sed -n '1,20s#^\./#      | profile directory: #p'
+        printf '%s\n' "$out" | sed 's/^/      | /'
+    elif [[ "$rc" -ne 0 && "$rc" -ne "$SKIP_STATUS" ]]; then
         suite_result=fail
         suite_id=$(failure_identity "$rc" "$out")
         # 124 is coreutils timeout's "killed on deadline" status.
@@ -577,12 +616,13 @@ check_host_checkout() {
 }
 
 # Workers and `timeout` lead process groups of their own, so the running suites
-# are found by parentage.
+# are found by parentage. MSYS `ps` has no `-o`: its `-e` rows lead with the
+# pid and the parent pid, after a state letter on some.
 stop_run() {  # $1 = exit status
     local pids tries=0
     trap '' HUP INT TERM
-    pids=$(ps -axo pid=,ppid= 2>/dev/null | awk -v root=$$ '
-        { parent[$1] = $2 }
+    pids=$({ ps -axo pid=,ppid= 2>/dev/null || ps -e 2>/dev/null | sed 's/^[^0-9]*//'; } | awk -v root=$$ '
+        NF { parent[$1] = $2 }
         END { for (p in parent) for (q = parent[p]; q in parent; q = parent[q])
                   if (q == root) { print p; break } }')
     [[ -n "$pids" ]] || pids=$(jobs -p)
@@ -611,12 +651,9 @@ run_in_clones() {
     cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
     echo "$PROG: nproc ${cores:-unknown}, $workers worker(s), ${#serial[@]} serial suite(s) after them"
 
-    work=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX") || exit 1
-    trap 'rm -rf "$work"' EXIT
     trap 'stop_run 129' HUP
     trap 'stop_run 130' INT
     trap 'stop_run 143' TERM
-    work=$(cd "$work" && pwd -P)
     host_head=$(git -C "$host_repo" rev-parse HEAD)
     tests_rel=/$(git -C "$TESTS_DIR" rev-parse --show-prefix)
     tests_rel=${tests_rel%/}
