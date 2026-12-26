@@ -152,7 +152,7 @@ inline std::optional<IRMath::Color> pickSceneVoxelColor() {
                 return;
             const auto world =
                 IREntity::getComponentOptional<IRComponents::C_WorldTransform>(entity);
-            const bool dense = set.rotationSourceVoxels_.empty() && world &&
+            const bool dense = set.rotationSourceVoxels().empty() && world &&
                                (*world)->rotation_ == IRMath::vec4(0, 0, 0, 1) &&
                                (*world)->scale_ == IRMath::vec3(1);
             if (dense) {

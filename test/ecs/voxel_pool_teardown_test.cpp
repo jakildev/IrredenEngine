@@ -153,7 +153,7 @@ TEST_F(VoxelPoolTeardown, DestroyingTheCanvasRestagesItsResidentSets) {
     EXPECT_EQ(set.numVoxels_, 0);
     EXPECT_EQ(set.voxelStartIdx_, 0u);
     EXPECT_EQ(set.canvasEntity_, IREntity::kNullEntity);
-    EXPECT_EQ(set.pendingVoxels_.size(), static_cast<std::size_t>(kSetVoxels));
+    EXPECT_EQ(set.pendingVoxels().size(), static_cast<std::size_t>(kSetVoxels));
     // Staged mode is the state `attachToCanvas` seeds from, so the set stays
     // re-homeable rather than merely being made safe.
     EXPECT_EQ(set.recordCount(), static_cast<std::size_t>(kSetVoxels));
@@ -175,14 +175,14 @@ TEST_F(VoxelPoolTeardown, RestagedRecordsKeepTheAuthoredColors) {
     destroyNow(canvas);
 
     const C_VoxelSetNew &set = setOf(object);
-    ASSERT_EQ(set.pendingVoxels_.size(), static_cast<std::size_t>(kSetVoxels));
+    ASSERT_EQ(set.pendingVoxels().size(), static_cast<std::size_t>(kSetVoxels));
     const int edited = IRMath::index3DtoIndex1D(ivec3(1, 2, 3), kSetSize);
     EXPECT_EQ(
-        set.pendingVoxels_[edited].color_.toPackedRGBA(),
+        set.pendingVoxels()[edited].color_.toPackedRGBA(),
         (Color{11, 22, 33, 255}).toPackedRGBA()
     );
     EXPECT_EQ(
-        set.pendingVoxels_[0].color_.toPackedRGBA(),
+        set.pendingVoxels()[0].color_.toPackedRGBA(),
         (Color{200, 100, 50, 255}).toPackedRGBA()
     );
 }
@@ -227,7 +227,7 @@ TEST_F(VoxelPoolTeardown, SetsOnOtherCanvasesAreUntouched) {
     const C_VoxelSetNew &set = setOf(objectB);
     EXPECT_EQ(set.numVoxels_, kSetVoxels);
     EXPECT_EQ(set.canvasEntity_, canvasB);
-    EXPECT_TRUE(set.pendingVoxels_.empty());
+    EXPECT_TRUE(set.pendingVoxels().empty());
 }
 
 // The hook fires on every destroy, so the non-canvas case is the one that must
@@ -277,7 +277,7 @@ TEST_F(VoxelPoolTeardown, SetModeToGridRestagesTheCanvasResidentSet) {
     const C_VoxelSetNew &set = setOf(object);
     EXPECT_EQ(set.numVoxels_, 0);
     EXPECT_EQ(set.canvasEntity_, IREntity::kNullEntity);
-    EXPECT_EQ(set.pendingVoxels_.size(), static_cast<std::size_t>(kSetVoxels));
+    EXPECT_EQ(set.pendingVoxels().size(), static_cast<std::size_t>(kSetVoxels));
 }
 
 // Priority tiers ride the voxel records, so they survive the re-stage as data;

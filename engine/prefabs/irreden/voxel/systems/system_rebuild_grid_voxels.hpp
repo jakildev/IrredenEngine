@@ -37,7 +37,7 @@
 // While a set rotates, its pool-span colors are a DERIVED arrangement
 // (slot i = "covered dest cell i", colors duplicated wherever one source
 // voxel covers several dest cells). The authored truth lives in
-// `C_VoxelSetNew::rotationSourceVoxels_` — built lazily here on the first
+// `C_VoxelSetNew::rotationSourceVoxels()` — built lazily here on the first
 // non-identity frame, mirrored by the component's color mutators, and
 // cleared by the identity arm after it restores the span (see the component
 // header for the lifecycle contract).
@@ -224,7 +224,7 @@ template <> struct System<REBUILD_GRID_VOXELS> {
             // the authored span. A settling set that is rotated, or still
             // carries a rotated raster to restore, waits until it is shown.
             if (settlingNode_ && (!IRPrefab::GridRotation::isIdentityTransform(worldTransform) ||
-                                  !voxelSet.rotationSourceVoxels_.empty())) {
+                                  !voxelSet.rotationSourceVoxels().empty())) {
                 IRPrefab::Static::noteHeld(voxelSet.ownerEntityId_);
             }
             return;
@@ -316,17 +316,16 @@ template <> struct System<REBUILD_GRID_VOXELS> {
         const std::size_t capacity = static_cast<std::size_t>(voxelSet.allocatedVoxels_);
 
         voxelSet.unadmittedDestinationCells_ = 0;
-        const bool restored = !voxelSet.rotationSourceVoxels_.empty();
+        const std::span<const C_Voxel> source = voxelSet.rotationSourceVoxels();
+        const bool restored = !source.empty();
         if (restored) {
-            const int m =
-                IRMath::min(authoredCount, static_cast<int>(voxelSet.rotationSourceVoxels_.size()));
+            const int m = IRMath::min(authoredCount, static_cast<int>(source.size()));
             for (int i = 0; i < m; ++i) {
-                poolColors[baseIdx + i] = voxelSet.rotationSourceVoxels_[i];
+                poolColors[baseIdx + i] = source[i];
             }
             deactivateTail(voxelSet, poolColors);
             pool.applyFogCarrierPolicy(std::span<C_Voxel>{poolColors.data() + baseIdx, capacity});
-            voxelSet.rotationSourceVoxels_.clear();
-            voxelSet.rotationSourceVoxels_.shrink_to_fit();
+            voxelSet.clearRotationSource();
             pool.queueRecordRange(baseIdx, capacity);
             pool.resyncActiveMaskFromColors(baseIdx, capacity);
         }
@@ -365,12 +364,10 @@ template <> struct System<REBUILD_GRID_VOXELS> {
         const std::size_t capacity = static_cast<std::size_t>(voxelSet.allocatedVoxels_);
 
         voxelSet.unadmittedDestinationCells_ = 0;
-        if (!voxelSet.rotationSourceVoxels_.empty()) {
-            const int m =
-                IRMath::min(authoredCount, static_cast<int>(voxelSet.rotationSourceVoxels_.size()));
-            for (int i = 0; i < m; ++i) {
-                poolColors[baseIdx + i] = voxelSet.rotationSourceVoxels_[i];
-            }
+        const std::span<const C_Voxel> source = voxelSet.rotationSourceVoxels();
+        const int m = IRMath::min(authoredCount, static_cast<int>(source.size()));
+        for (int i = 0; i < m; ++i) {
+            poolColors[baseIdx + i] = source[i];
         }
         deactivateTail(voxelSet, poolColors);
         pool.queueRecordRange(baseIdx, capacity);
@@ -429,7 +426,7 @@ template <> struct System<REBUILD_GRID_VOXELS> {
     // An unadmitted pose renders nothing: the whole allocation goes inactive
     // (the child-position baseline already rewrote the authored slots this
     // frame, so a partially refreshed prior pose must not survive) while the
-    // authored records stay in `rotationSourceVoxels_`.
+    // authored records stay in `rotationSourceVoxels()`.
     void failClosed(
         C_VoxelSetNew &voxelSet, C_VoxelPool &pool, AdmissionFailure reason, std::int64_t required
     ) {
@@ -471,13 +468,13 @@ template <> struct System<REBUILD_GRID_VOXELS> {
 
         // Authored-source snapshot: first rotated frame copies the span
         // (still authored at that moment); the identity arm restores+clears.
-        if (voxelSet.rotationSourceVoxels_.empty()) {
-            voxelSet.rotationSourceVoxels_.assign(
-                poolColors.begin() + static_cast<std::ptrdiff_t>(baseIdx),
-                poolColors.begin() + static_cast<std::ptrdiff_t>(baseIdx) + authoredCount
+        if (voxelSet.rotationSourceVoxels().empty()) {
+            voxelSet.captureRotationSource(
+                std::span<const C_Voxel>{poolColors}
+                    .subspan(baseIdx, static_cast<std::size_t>(authoredCount))
             );
         }
-        const std::vector<C_Voxel> &source = voxelSet.rotationSourceVoxels_;
+        const std::span<const C_Voxel> source = voxelSet.rotationSourceVoxels();
         const int sourceCount = IRMath::min(authoredCount, static_cast<int>(source.size()));
 
         // Source occupancy grid over the authored AABB, keyed by

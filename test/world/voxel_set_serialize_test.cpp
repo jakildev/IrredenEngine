@@ -2,8 +2,8 @@
 //
 // The serializer round-trips a C_VoxelSetNew's canonical, pool-independent
 // content ({size_, boundsMin, authored LOD band, per-voxel C_Voxel records,
-// owning canvas id}) and reconstructs the set in STAGED mode (numVoxels_ == 0, pendingVoxels_
-// populated) with zero pool interaction — the exact contract the loader's
+// owning canvas id}) and reconstructs the set in STAGED mode (numVoxels_ == 0,
+// pendingVoxels() populated) with zero pool interaction — the exact contract the loader's
 // mutation-free validate pass and the post-load attachToCanvas seed pass rely
 // on. These are headless: staged construction and the serializer touch no
 // voxel pool, so no RenderManager / canvas is needed. The pool-seed half
@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -76,16 +77,16 @@ TEST(VoxelSetSerialize, StagedRoundTrip) {
     EXPECT_EQ(out.size_.x, size.x);
     EXPECT_EQ(out.size_.y, size.y);
     EXPECT_EQ(out.size_.z, size.z);
-    EXPECT_EQ(out.pendingBoundsMin_.x, boundsMin.x);
-    EXPECT_EQ(out.pendingBoundsMin_.y, boundsMin.y);
-    EXPECT_EQ(out.pendingBoundsMin_.z, boundsMin.z);
+    EXPECT_EQ(out.pendingBoundsMin().x, boundsMin.x);
+    EXPECT_EQ(out.pendingBoundsMin().y, boundsMin.y);
+    EXPECT_EQ(out.pendingBoundsMin().z, boundsMin.z);
     EXPECT_EQ(out.canvasEntity_, canvas);
     // Reconstructed in staged mode, never pool-resident.
     EXPECT_EQ(out.numVoxels_, 0);
-    ASSERT_EQ(out.pendingVoxels_.size(), 6u);
+    ASSERT_EQ(out.pendingVoxels().size(), 6u);
     ASSERT_EQ(out.recordCount(), 6u);
     for (std::size_t i = 0; i < voxels.size(); ++i) {
-        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels_[i], &voxels[i], sizeof(C_Voxel)))
+        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels()[i], &voxels[i], sizeof(C_Voxel)))
             << "voxel record " << i << " differs after round-trip";
     }
 }
@@ -119,7 +120,7 @@ TEST(VoxelSetSerialize, EmptySetRoundTrip) {
     const C_VoxelSetNew out = serializeThenRead(set, res);
     ASSERT_TRUE(res.ok());
     EXPECT_EQ(out.recordCount(), 0u);
-    EXPECT_TRUE(out.pendingVoxels_.empty());
+    EXPECT_TRUE(out.pendingVoxels().empty());
     EXPECT_EQ(out.numVoxels_, 0);
 }
 
@@ -144,7 +145,7 @@ TEST(VoxelSetSerialize, WriteIsDeterministic) {
 
 // Build a synthetic *non-staged* (pool-resident) set from public fields backed
 // by caller-owned storage — no voxel pool required. `voxels_` / `positions_`
-// point at the passed vectors; `rotationSourceVoxels_` (when non-empty) marks
+// point at the passed vectors; `rotationSourceVoxels()` (when non-empty) marks
 // the set as GRID-rotating. Mirrors the state REBUILD_GRID_VOXELS leaves a set
 // in without needing a render context.
 C_VoxelSetNew makePoolResidentSet(
@@ -153,7 +154,7 @@ C_VoxelSetNew makePoolResidentSet(
     IREntity::EntityId canvas,
     std::vector<C_Voxel> &spanBacking,
     std::vector<IRRender::VoxelGpuPosition> &positionsBacking,
-    std::vector<C_Voxel> rotationSource
+    std::span<const C_Voxel> rotationSource
 ) {
     C_VoxelSetNew set; // pool-free default ctor
     set.numVoxels_ = static_cast<int>(spanBacking.size());
@@ -163,12 +164,12 @@ C_VoxelSetNew makePoolResidentSet(
     // Non-staged boundsMin is recovered from positions_[0].pos_.
     positionsBacking[0].pos_ = IRMath::vec3(boundsMin);
     set.positions_ = std::span<IRRender::VoxelGpuPosition>(positionsBacking);
-    set.rotationSourceVoxels_ = std::move(rotationSource);
+    set.captureRotationSource(rotationSource);
     return set;
 }
 
 // A GRID-mode set captured mid-rotation persists its AUTHORED voxel records
-// (rotationSourceVoxels_), not the derived dest-cell arrangement sitting in
+// (rotationSourceVoxels()), not the derived dest-cell arrangement sitting in
 // the pool span. Reloading a mid-spin save must render the source, not the
 // resampled frame. boundsMin is still recovered from positions_[0].
 TEST(VoxelSetSerialize, GridMidRotationPersistsAuthoredNotDerived) {
@@ -187,27 +188,27 @@ TEST(VoxelSetSerialize, GridMidRotationPersistsAuthoredNotDerived) {
     std::vector<IRRender::VoxelGpuPosition> positions(6);
 
     C_VoxelSetNew set = makePoolResidentSet(size, boundsMin, canvas, derived, positions, authored);
-    ASSERT_TRUE(set.pendingVoxels_.empty()); // non-staged
+    ASSERT_TRUE(set.pendingVoxels().empty()); // non-staged
     ASSERT_EQ(set.recordCount(), 6u);
 
     IRAsset::Result<C_VoxelSetNew> res;
     const C_VoxelSetNew out = serializeThenRead(set, res);
     ASSERT_TRUE(res.ok());
 
-    EXPECT_EQ(out.pendingBoundsMin_.x, boundsMin.x);
-    EXPECT_EQ(out.pendingBoundsMin_.y, boundsMin.y);
-    EXPECT_EQ(out.pendingBoundsMin_.z, boundsMin.z);
+    EXPECT_EQ(out.pendingBoundsMin().x, boundsMin.x);
+    EXPECT_EQ(out.pendingBoundsMin().y, boundsMin.y);
+    EXPECT_EQ(out.pendingBoundsMin().z, boundsMin.z);
     EXPECT_EQ(out.canvasEntity_, canvas);
-    ASSERT_EQ(out.pendingVoxels_.size(), 6u);
+    ASSERT_EQ(out.pendingVoxels().size(), 6u);
     for (std::size_t i = 0; i < authored.size(); ++i) {
-        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels_[i], &authored[i], sizeof(C_Voxel)))
+        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels()[i], &authored[i], sizeof(C_Voxel)))
             << "record " << i << " must match the authored source snapshot";
-        EXPECT_NE(0, std::memcmp(&out.pendingVoxels_[i], &derived[i], sizeof(C_Voxel)))
+        EXPECT_NE(0, std::memcmp(&out.pendingVoxels()[i], &derived[i], sizeof(C_Voxel)))
             << "record " << i << " must NOT persist the derived mid-rotation span";
     }
 }
 
-// A non-rotated pool-resident set (no rotationSourceVoxels_ snapshot) persists
+// A non-rotated pool-resident set (no rotationSourceVoxels() snapshot) persists
 // straight from its `voxels_` span — the fast path the mid-rotation guard falls
 // back to.
 TEST(VoxelSetSerialize, PoolResidentNonRotatedPersistsSpan) {
@@ -220,19 +221,19 @@ TEST(VoxelSetSerialize, PoolResidentNonRotatedPersistsSpan) {
 
     C_VoxelSetNew set =
         makePoolResidentSet(size, boundsMin, canvas, span, positions, /*rotationSource=*/{});
-    ASSERT_TRUE(set.rotationSourceVoxels_.empty());
+    ASSERT_TRUE(set.rotationSourceVoxels().empty());
     ASSERT_EQ(set.recordCount(), 8u);
 
     IRAsset::Result<C_VoxelSetNew> res;
     const C_VoxelSetNew out = serializeThenRead(set, res);
     ASSERT_TRUE(res.ok());
 
-    EXPECT_EQ(out.pendingBoundsMin_.x, boundsMin.x);
-    EXPECT_EQ(out.pendingBoundsMin_.y, boundsMin.y);
-    EXPECT_EQ(out.pendingBoundsMin_.z, boundsMin.z);
-    ASSERT_EQ(out.pendingVoxels_.size(), 8u);
+    EXPECT_EQ(out.pendingBoundsMin().x, boundsMin.x);
+    EXPECT_EQ(out.pendingBoundsMin().y, boundsMin.y);
+    EXPECT_EQ(out.pendingBoundsMin().z, boundsMin.z);
+    ASSERT_EQ(out.pendingVoxels().size(), 8u);
     for (std::size_t i = 0; i < span.size(); ++i) {
-        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels_[i], &span[i], sizeof(C_Voxel)))
+        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels()[i], &span[i], sizeof(C_Voxel)))
             << "record " << i << " must round-trip the pool span";
     }
 }
@@ -289,11 +290,11 @@ bool currentLayoutFaithfullyReads(
     IRAsset::MemoryBinaryReader reader(payload.data(), payload.size(), "retired-at-current");
     IRAsset::Result<C_VoxelSetNew> res = SaveSerialize<C_VoxelSetNew>::read(reader);
 
-    if (!res.ok() || res.value_.pendingVoxels_.size() != voxels.size()) {
+    if (!res.ok() || res.value_.pendingVoxels().size() != voxels.size()) {
         return false;
     }
     for (std::size_t i = 0; i < voxels.size(); ++i) {
-        if (std::memcmp(&res.value_.pendingVoxels_[i], &voxels[i], sizeof(C_Voxel)) != 0) {
+        if (std::memcmp(&res.value_.pendingVoxels()[i], &voxels[i], sizeof(C_Voxel)) != 0) {
             return false;
         }
     }
@@ -392,12 +393,12 @@ TEST(VoxelSetSerialize, V1MigratorReadsPreAnchorLayoutAsCorner) {
     EXPECT_EQ(out.anchor_, EntityAnchor::CORNER);
     EXPECT_EQ(out.lodMin_, IRRender::LodLevel::LOD_4);
     EXPECT_EQ(out.lodMax_, IRRender::LodLevel::LOD_0);
-    EXPECT_EQ(out.pendingBoundsMin_.x, boundsMin.x);
-    EXPECT_EQ(out.pendingBoundsMin_.z, boundsMin.z);
-    ASSERT_EQ(out.pendingVoxels_.size(), voxels.size());
+    EXPECT_EQ(out.pendingBoundsMin().x, boundsMin.x);
+    EXPECT_EQ(out.pendingBoundsMin().z, boundsMin.z);
+    ASSERT_EQ(out.pendingVoxels().size(), voxels.size());
     // Byte-exact records prove the field stream did not shear by one byte.
     for (std::size_t i = 0; i < voxels.size(); ++i) {
-        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels_[i], &voxels[i], sizeof(C_Voxel)))
+        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels()[i], &voxels[i], sizeof(C_Voxel)))
             << "voxel record " << i << " sheared";
     }
 }
@@ -437,9 +438,9 @@ TEST(VoxelSetSerialize, V2MigratorDefaultsLodBandWithoutShearingRecords) {
     EXPECT_EQ(out.anchor_, EntityAnchor::GROUND);
     EXPECT_EQ(out.lodMin_, IRRender::LodLevel::LOD_4);
     EXPECT_EQ(out.lodMax_, IRRender::LodLevel::LOD_0);
-    ASSERT_EQ(out.pendingVoxels_.size(), voxels.size());
+    ASSERT_EQ(out.pendingVoxels().size(), voxels.size());
     for (std::size_t i = 0; i < voxels.size(); ++i) {
-        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels_[i], &voxels[i], sizeof(C_Voxel)))
+        EXPECT_EQ(0, std::memcmp(&out.pendingVoxels()[i], &voxels[i], sizeof(C_Voxel)))
             << "voxel record " << i << " sheared";
     }
 }

@@ -30,8 +30,8 @@ API contracts; this file owns cross-header and pipeline constraints.
   mask writers read `masksActive()` so held ghosts retain alpha; closing both clears the mask.
   BODY carrier bits 3/11:4 and the silhouette-riser survive the rotation-source snapshot.
 - Color mutations made while GRID rotation is active must also reach
-  `rotationSourceVoxels_`; the identity frame restores that source span and
-  clears the snapshot. Direct raw-span writes are safe only before the first
+  `rotationSourceVoxels()`; the identity frame restores that source span and
+  frees the snapshot. Direct raw-span writes are safe only before the first
   rotated frame unless they use the encapsulated edit API.
 - An owner-private detached pool may carry a uniform fog-carrier policy.
   Allocation, `seedIntoPool`, and GRID rebuild writes apply it; records
