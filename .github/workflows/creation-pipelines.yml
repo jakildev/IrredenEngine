@@ -1,9 +1,8 @@
 name: Creation Pipelines
 
 # Tracked C++ creations compose the shared pipeline suites and express
-# once-per-frame hooks with createFrameSystem. The per-file baseline only
-# shrinks; a deliberate hand raise is printed by --against for review. Master is
-# measured flat by ratchet-tree.yml.
+# once-per-frame hooks with createFrameSystem. Every file's budget is zero.
+# Master is measured by ratchet-tree.yml.
 
 on:
   pull_request:
