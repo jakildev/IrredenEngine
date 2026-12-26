@@ -364,8 +364,12 @@ hit `jq: command not found`.
 it clones the engine to `$HOME/src/IrredenEngine` (or fetches if already
 present), writes `~/.fleet/fleet-up.conf` and `~/.config/irreden/host.toml`
 sized for the box, puts the fleet tool dirs on PATH, and creates the
-worktrees off `origin/master`. To get the script itself, clone the repo first
-if you haven't already:
+worktrees off `origin/master`. With the python.org launcher `py` on PATH it
+also installs the pinned `requirements-dev.txt` into `~/.venvs/irreden-dev`,
+where the format targets look; the MSYS2 `python3` cannot, and the MSYS2
+clang-format is not the version the format targets accept
+(`docs/agents/BUILD.md` §"Pinned development tools"). To get the script
+itself, clone the repo first if you haven't already:
 
 ```bash
 git clone https://github.com/jakildev/IrredenEngine.git "$HOME/src/IrredenEngine"

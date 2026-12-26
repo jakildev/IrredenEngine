@@ -46,16 +46,20 @@ exit 0
 EOF
 chmod +x "$STUB"/*
 
-# The soft-dependency fixture: PATH is exactly $BARE, so a host ruff or
-# clang-format can't leak in. It holds the prerequisite stubs minus ruff, a
-# symlink farm of the real tools the script runs, and pacman/pipx stubs that
-# log every call (pacman exits $STUB_PACMAN_RC).
+# The soft-dependency fixture: PATH is exactly $BARE plus $PYBIN, so a host
+# ruff, clang-format or py can't leak in. $BARE holds the prerequisite stubs
+# minus ruff, a symlink farm of the real tools the script runs, and pacman/pipx
+# stubs that log every call (pacman exits $STUB_PACMAN_RC). $PYBIN holds the
+# python.org launcher stub alone, so a case can run without one: it logs its
+# call, exits $STUB_PY_RC, and leaves a logging Scripts/python.exe in the
+# environment it was asked to make.
 BARE="$TMPROOT/bare-bin"
+PYBIN="$TMPROOT/py-bin"
 INSTALL_LOG="$TMPROOT/install.log"
 PYTHON_ABS="$(command -v python3)"
 mkdir -p "$BARE"
 for tool in tmux jq claude pgrep git uname; do cp "$STUB/$tool" "$BARE/$tool"; done
-for tool in cat dirname grep head mkdir sed tr; do ln -s "$(command -v "$tool")" "$BARE/$tool"; done
+for tool in cat chmod dirname grep head mkdir sed tr; do ln -s "$(command -v "$tool")" "$BARE/$tool"; done
 ln -s "$REAL_BASH" "$BARE/bash"
 cat > "$BARE/pacman" <<EOF
 #!$REAL_BASH
@@ -67,7 +71,20 @@ cat > "$BARE/pipx" <<EOF
 printf 'pipx %s\n' "\$*" >> "$INSTALL_LOG"
 exit 0
 EOF
-chmod +x "$BARE/pacman" "$BARE/pipx"
+mkdir -p "$PYBIN"
+cat > "$PYBIN/py" <<STUB
+#!$REAL_BASH
+printf 'py %s\n' "\$*" >> "$INSTALL_LOG"
+[[ "\${STUB_PY_RC:-0}" == 0 ]] || exit "\$STUB_PY_RC"
+venv="\${@: -1}"
+mkdir -p "\$venv/Scripts"
+{
+    echo '#!$REAL_BASH'
+    echo 'printf "venv-python %s\n" "\$*" >> "$INSTALL_LOG"'
+} > "\$venv/Scripts/python.exe"
+chmod +x "\$venv/Scripts/python.exe"
+STUB
+chmod +x "$BARE/pacman" "$BARE/pipx" "$PYBIN/py"
 
 # make_git <dir> <version-output> — a pane-side git that only answers --version.
 make_git() {
@@ -89,14 +106,15 @@ EOF
     chmod +x "$1"
 }
 
-# run_case <name> [--no-overlap] [--floor X.Y] [--bare] [VAR=val...] -- <setup args...>
+# run_case <name> [--no-overlap] [--floor X.Y] [--bare [--no-py]] [VAR=val...] -- <setup args...>
 run_case() {
     local name="$1"; shift
     local sandbox="$TMPROOT/$name" copy_overlap=1 floor="" path="$STUB:$PATH" envs=()
     while [[ $# -gt 0 && "$1" != "--" ]]; do
         case "$1" in
             --no-overlap) copy_overlap=0 ;;
-            --bare) path="$BARE"; envs+=("FLEET_SETUP_PYTHON=$PYTHON_ABS") ;;
+            --bare) path="$BARE:$PYBIN"; envs+=("FLEET_SETUP_PYTHON=$PYTHON_ABS") ;;
+            --no-py) path="$BARE" ;;
             --floor) floor="$2"; shift ;;
             *) envs+=("$1") ;;
         esac
@@ -218,24 +236,44 @@ make_git_bash "$TMPROOT/soft_too_old/git-bash/bin/bash.exe" "$PANE_NEW"
 run_case soft_too_old --bare --
 [[ "$RC" != "0" ]] && ok "missing soft tools + old pane git: non-zero" || bad "old pane git accepted (rc=0)"
 assert_contains "$OUT" "missing (soft): ruff" "missing ruff is reported"
-assert_contains "$OUT" "missing (soft): clang-format" "missing clang-format is reported"
-assert_eq "$(cat "$INSTALL_LOG")" "" "rejected host: neither pacman nor pipx ran"
+assert_contains "$OUT" "missing (soft): pinned clang-format — setup installs it" \
+    "the missing pinned clang-format is reported"
+assert_eq "$(cat "$INSTALL_LOG")" "" "rejected host: no installer ran"
 assert_no_mutation "soft_too_old" "$OLD_RC"
 
 make_git_bash "$TMPROOT/soft_check/git-bash/bin/bash.exe" "$PANE_NEW"
 run_case soft_check --bare -- --check
 assert_eq "$RC" "0" "missing soft tools: --check exits 0"
 assert_contains "$OUT" "nothing written" "--check says it wrote nothing"
-assert_eq "$(cat "$INSTALL_LOG")" "" "--check: neither pacman nor pipx ran"
+assert_eq "$(cat "$INSTALL_LOG")" "" "--check: no installer ran"
 assert_no_mutation "soft_check" ""
 
+# seed_pin_file <case> — the stub git clones nothing, so the pin file the
+# environment installs from is put where the clone would hold it.
+seed_pin_file() {
+    mkdir -p "$TMPROOT/$1/clone"
+    echo "clang-format==99.0.0" > "$TMPROOT/$1/clone/requirements-dev.txt"
+}
+
 make_git_bash "$TMPROOT/soft_install/git-bash/bin/bash.exe" "$PANE_NEW"
+seed_pin_file soft_install
 run_case soft_install --bare FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
 assert_eq "$RC" "0" "full run with missing soft tools exits 0"
 assert_contains "$(cat "$INSTALL_LOG")" "pacman -S --needed --noconfirm mingw-w64-x86_64-ruff" \
     "full run installs ruff via pacman"
-assert_contains "$(cat "$INSTALL_LOG")" "mingw-w64-x86_64-clang-tools-extra" \
-    "full run installs clang-format via pacman"
+assert_absent "$(cat "$INSTALL_LOG")" "clang-tools-extra" \
+    "the MSYS2 clang-format, which the pin refuses, is not installed"
+assert_contains "$(cat "$INSTALL_LOG")" "py -3 -m venv --clear $SANDBOX/home/.venvs/irreden-dev" \
+    "full run rebuilds the environment with the python.org interpreter"
+assert_contains "$(cat "$INSTALL_LOG")" \
+    "venv-python -m pip install --quiet -r $SANDBOX/clone/requirements-dev.txt" \
+    "and installs the clone's pins with the environment's own interpreter"
+assert_contains "$OUT" "ok: installed the pinned clang-format and ruff" "the install is reported"
+clone_line="$(printf '%s\n' "$OUT" | grep -n 'Fleet clone at' | cut -d: -f1)"
+pinned_line="$(printf '%s\n' "$OUT" | grep -n 'installed the pinned clang-format' | cut -d: -f1)"
+[[ -n "$clone_line" && -n "$pinned_line" ]] && (( clone_line < pinned_line )) \
+    && ok "the pinned install follows the clone, which holds the pin file" \
+    || bad "pinned install not after the clone (clone line '$clone_line', install line '$pinned_line')"
 assert_absent "$(cat "$INSTALL_LOG")" "pipx" "pacman success: no pipx fallback"
 gate_line="$(printf '%s\n' "$OUT" | grep -n 'ok: pane git' | cut -d: -f1)"
 install_line="$(printf '%s\n' "$OUT" | grep -n 'installed ruff via pacman' | cut -d: -f1)"
@@ -248,7 +286,35 @@ run_case soft_pipx --bare STUB_PACMAN_RC=1 FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1
 assert_eq "$RC" "0" "pacman failing: full run still exits 0"
 assert_contains "$(cat "$INSTALL_LOG")" "pipx install ruff" "pacman failing: ruff falls back to pipx"
 assert_contains "$OUT" "installed ruff via pipx" "pipx install is reported"
-assert_contains "$OUT" "WARN: clang-format not installed" "clang-format has no fallback: warns"
+
+make_git_bash "$TMPROOT/pinned_present/git-bash/bin/bash.exe" "$PANE_NEW"
+seed_pin_file pinned_present
+mkdir -p "$TMPROOT/pinned_present/home/.venvs/irreden-dev/Scripts"
+: > "$TMPROOT/pinned_present/home/.venvs/irreden-dev/Scripts/clang-format.exe"
+run_case pinned_present --bare FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
+assert_eq "$RC" "0" "an environment that holds the formatter: full run exits 0"
+assert_contains "$OUT" "ok: pinned clang-format" "the environment's formatter is reported present"
+assert_absent "$(cat "$INSTALL_LOG")" "py -3" "and the environment is not rebuilt"
+
+make_git_bash "$TMPROOT/pinned_failed/git-bash/bin/bash.exe" "$PANE_NEW"
+seed_pin_file pinned_failed
+run_case pinned_failed --bare STUB_PY_RC=1 FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
+assert_eq "$RC" "0" "the python.org interpreter failing: full run still exits 0"
+assert_contains "$OUT" "WARN: pinned tools not installed" "a failed install warns"
+assert_absent "$(cat "$INSTALL_LOG")" "venv-python" "and pip is not run in an environment that was not made"
+
+make_git_bash "$TMPROOT/pinned_no_clone/git-bash/bin/bash.exe" "$PANE_NEW"
+run_case pinned_no_clone --bare FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
+assert_eq "$RC" "0" "no pin file in the clone: full run still exits 0"
+assert_contains "$OUT" "requirements-dev.txt not found" "the missing pin file is named"
+assert_absent "$(cat "$INSTALL_LOG")" "py -3" "and no environment is made without it"
+
+make_git_bash "$TMPROOT/pinned_no_py/git-bash/bin/bash.exe" "$PANE_NEW"
+seed_pin_file pinned_no_py
+run_case pinned_no_py --bare --no-py FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
+assert_eq "$RC" "0" "no python.org interpreter: full run still exits 0"
+assert_contains "$OUT" "needs the python.org interpreter (py)" "the host is told what to install"
+assert_absent "$OUT" "Installing the pinned development tools" "and no install is attempted"
 
 echo "6. usage"
 run_case bad_arg -- --bogus

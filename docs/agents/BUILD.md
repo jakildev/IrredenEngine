@@ -180,6 +180,7 @@ selected path and both versions) before touching a file. One-time setup:
 
 ```bash
 python3 -m venv ~/.venvs/irreden-dev && ~/.venvs/irreden-dev/bin/python -m pip install -r requirements-dev.txt
+py -3 -m venv --clear ~/.venvs/irreden-dev && ~/.venvs/irreden-dev/Scripts/python.exe -m pip install -r requirements-dev.txt  # native Windows; no `py`, and which ruff: that file's header
 ```
 
 Each run uses `CLANG_FORMAT_BIN` if set, else that venv's clang-format, else

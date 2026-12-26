@@ -48,7 +48,7 @@ fi
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup EXIT
-TMPROOT=$(mktemp -d)
+TMPROOT=$(cmake_path "$(mktemp -d)")
 
 # A file carrying plenty of pre-existing clang-format drift, plus a
 # comment line that is already format-clean and therefore safe to edit.
