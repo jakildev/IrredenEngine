@@ -30,6 +30,8 @@ ROLE_CLASSES = {"sonnet-reviewer": "sonnet", "opus-reviewer": "opus", "smoke-wor
 # FLEET_REVIEW_FIRST_PASS_CLASS: "auto" (default) honours the stamp, "sonnet"
 # or "opus" forces every first pass to that class. The opus lane is unchanged.
 REVIEW_FIRST_PASS_POLICIES = ("auto", "sonnet", "opus")
+# `route --explain`'s last field when a review runs on its author's provider.
+REVIEW_FALLBACK = "codex-gate-closed"
 TARGET_RECORDS = {
     "task": ("tasks_open",), "stack": ("tasks_open",),
     "plan": ("needs_plan",), "review": ("candidate_prs", "flagged_prs"),
@@ -177,6 +179,16 @@ def _balanced(available, target):
 
 def choose_runtime(kind, record, target, env, claude_gate="open", declined_runtime=None,
                    codex_gate="open"):
+    return _select_runtime(kind, record, target, env, claude_gate, declined_runtime,
+                           codex_gate)[0]
+
+
+def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, codex_gate,
+                    review_claude_gate=None):
+    """The runtime for one target, and REVIEW_FALLBACK when a closed Codex gate
+    sends a Claude-authored review back to Claude (else ""). `claude_gate` is the
+    lane model's; `review_claude_gate`, the gate of the model this review runs
+    at, decides only that fallback (default: `claude_gate`)."""
     available = sorted({x.strip() for x in env.get("FLEET_RUNTIMES", "claude").split(",")})
     if not available or any(x not in RUNTIMES for x in available):
         raise ValueError("FLEET_RUNTIMES must contain claude and/or codex")
@@ -184,6 +196,8 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
         raise ValueError("Claude gate must be open or closed")
     if codex_gate not in ("open", "closed"):
         raise ValueError("Codex gate must be open or closed")
+    if review_claude_gate not in (None, "open", "closed"):
+        raise ValueError("review Claude gate must be open or closed")
     labels = {x["name"] if isinstance(x, dict) else x for x in record.get("labels") or []}
     authors = [x for x in RUNTIMES if f"fleet:author-{x}" in labels]
     if len(authors) > 1:
@@ -192,12 +206,18 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
     # edge an existing review names and judges nothing, so it is never forced
     # onto the provider opposite the author.
     fixed = False
+    review_may_fall_back = False
     if kind == "review" and env.get("FLEET_CROSS_PROVIDER_REVIEW", "1") == "1":
         # The author label is a preference: absent, any available provider reviews.
         chosen = ("claude" if authors == ["codex"] else "codex") if authors \
             else _balanced(available, target)
         fixed = bool(authors)
         gate_fixed = fixed
+        # One direction only: a Codex-authored review waits for Claude. A Codex
+        # pin does not choose a review's provider, it only holds this fallback.
+        # A leftover cooldown can close the gate on a host without Codex; it waits.
+        review_may_fall_back = authors == ["claude"] and "codex" in available \
+            and "fleet:runtime-codex" not in labels
     else:
         pins = [x for x in RUNTIMES if f"fleet:runtime-{x}" in labels]
         if len(pins) > 1:
@@ -236,14 +256,19 @@ def choose_runtime(kind, record, target, env, claude_gate="open", declined_runti
     if chosen == "claude" and claude_gate == "closed" and "codex" in available \
             and not gate_fixed and declined_runtime != "codex":
         chosen = "codex"
+    review_fallback = ""
+    fallback_gate = (review_claude_gate or claude_gate) if review_may_fall_back else claude_gate
     if chosen == "codex" and codex_gate == "closed" and "claude" in available \
-            and claude_gate == "open" and not gate_fixed and declined_runtime != "claude":
+            and fallback_gate == "open" and declined_runtime != "claude" \
+            and (review_may_fall_back or not gate_fixed):
         chosen = "claude"
+        if review_may_fall_back:
+            review_fallback = REVIEW_FALLBACK
     if chosen == declined_runtime:
         raise DeclinedRuntimeWithheld(f"withheld by {declined_runtime} decline memory")
     if chosen not in available:
         raise ValueError(f"required runtime {chosen} unavailable on this host")
-    return chosen
+    return chosen, review_fallback
 
 
 def resolve_assignment(runtime, role, cls, model, effort, env, explicit_effort=None):
@@ -277,28 +302,40 @@ def review_class(role, cls, record, env):
     return stamped if stamped in ("sonnet", "opus") else "opus"
 
 
+def claude_assignment(kind, record, role, cls, model, env):
+    """The class one target runs at, and its Claude model. Claude's model is the
+    lane's, so a review routed to another class needs that class's model knob."""
+    cls = cls or ROLE_CLASSES.get(role, "opus")
+    routed = review_class(role, cls, record, env) if kind == "review" else cls
+    if routed != cls:
+        model = env.get(f"FLEET_MODEL_{routed.upper()}", "")
+    return routed, model
+
+
 def route(data, target, role, cls, model, effort, env, claude_gate="open", codex_gate="open"):
+    return route_explained(data, target, role, cls, model, effort, env, claude_gate,
+                           codex_gate)[0]
+
+
+def route_explained(data, target, role, cls, model, effort, env, claude_gate="open",
+                    codex_gate="open", review_claude_gate=None):
+    """`route`'s assignment, and the review fallback behind it ("" when none)."""
     kind, record = target_record(data, target)
     parts = target.split(":")
     extra = parts[3] if len(parts) == 4 else None
     decline = fleet_decline.metadata(kind, record, role, extra)
     declined_runtime = decline.get("runtime") if decline and decline.get("class") == "sandbox" \
         else None
-    runtime = choose_runtime(kind, record, target, env, claude_gate, declined_runtime, codex_gate)
-    cls = cls or ROLE_CLASSES.get(role, "opus")
-    if kind == "review":
-        routed = review_class(role, cls, record, env)
-        if routed != cls:
-            # Codex resolves its model from the class; Claude's model is the
-            # lane's, so the class's own model knob must name a replacement.
-            class_model = env.get(f"FLEET_MODEL_{routed.upper()}", "")
-            if runtime == "claude" and not class_model:
-                raise ValueError(
-                    f"FLEET_MODEL_{routed.upper()} is required for {routed}-class review")
-            cls = routed
-            if runtime == "claude":
-                model = class_model
-    return resolve_assignment(runtime, role, cls, model, effort, env, record.get("effort"))
+    runtime, review_fallback = _select_runtime(kind, record, target, env, claude_gate,
+                                               declined_runtime, codex_gate,
+                                               review_claude_gate)
+    cls, claude_model = claude_assignment(kind, record, role, cls, model, env)
+    if runtime == "claude":
+        if kind == "review" and not claude_model:
+            raise ValueError(f"FLEET_MODEL_{cls.upper()} is required for {cls}-class review")
+        model = claude_model
+    return (resolve_assignment(runtime, role, cls, model, effort, env, record.get("effort")),
+            review_fallback)
 
 
 def route_role(role, cls, model, effort, claude_gate, env, codex_gate="open"):
@@ -416,6 +453,11 @@ def main(argv=None):
     p.add_argument("claude_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("codex_gate", nargs="?", choices=("open", "closed"), default="open")
     p.add_argument("--explain", action="store_true")
+    p.add_argument("--review-claude-gate", choices=("open", "closed"),
+                   help="gate of the Claude model this review runs at (default: claude_gate)")
+    p = subs.add_parser("claude-model", help="print the model a target runs at on Claude")
+    for name in ("slice", "target", "role", "cls", "model"):
+        p.add_argument(name)
     p = subs.add_parser("route-role", help="select a provider for a target-less batch role")
     for name in ("role", "cls", "model", "effort", "claude_gate"):
         p.add_argument(name)
@@ -452,7 +494,10 @@ def main(argv=None):
             return 0
         if args.command == "ready":
             return 0 if ready(args.state) else 1
-        if args.command == "stamp":
+        if args.command == "claude-model":
+            kind, record = target_record(json.loads(Path(args.slice).read_text()), args.target)
+            print(claude_assignment(kind, record, args.role, args.cls, args.model, os.environ)[1])
+        elif args.command == "stamp":
             stamp(args.pr, args.repo, args.runtime)
         elif args.command == "route-role":
             result = route_role(args.role, args.cls, args.model, args.effort,
@@ -463,15 +508,17 @@ def main(argv=None):
         else:
             data = json.loads(Path(args.slice).read_text())
             kind, record = target_record(data, args.target)
-            result = route(data, args.target, args.role, args.cls,
-                           args.model, args.effort, os.environ, args.claude_gate,
-                           args.codex_gate)
+            result, review_fallback = route_explained(
+                data, args.target, args.role, args.cls, args.model, args.effort,
+                os.environ, args.claude_gate, args.codex_gate, args.review_claude_gate)
             if state:
                 routing_problem(state, key)
             explanation = []
             if args.explain:
                 raw_stamp = record.get("review_class", "missing") if kind == "review" else "na"
                 explanation.append(str(raw_stamp))
+                if review_fallback:
+                    explanation.append(review_fallback)
             print(" ".join((*result, *explanation)))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         if state and args.command in ("route", "route-role", "resume-route"):

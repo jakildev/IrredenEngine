@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,12 +34,122 @@ class Routing(unittest.TestCase):
                                                claude_gate="closed", codex_gate="closed"),
                          "codex")
 
-    def test_closed_codex_gate_keeps_cross_provider_review_fixed(self):
+    def test_closed_codex_gate_sends_a_claude_authored_review_to_claude(self):
         env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced",
                "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        claude, codex = ["fleet:author-claude"], ["fleet:author-codex"]
+        cases = (
+            ("codex closed", claude, env, "open", "closed", "claude"),
+            ("codex open", claude, env, "open", "open", "codex"),
+            ("pinned to codex", [*claude, "fleet:runtime-codex"], env,
+             "open", "closed", "codex"),
+            ("both closed", claude, env, "closed", "closed", "codex"),
+            ("codex author, codex closed", codex, env, "open", "closed", "claude"),
+            ("codex author, claude closed", codex, env, "closed", "open", "claude"),
+            ("knob off", claude, {**env, "FLEET_CROSS_PROVIDER_REVIEW": "0",
+                                  "FLEET_WORKER_RUNTIME": "claude"},
+             "open", "closed", "claude"),
+        )
+        for name, labels, case_env, claude_gate, codex_gate, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(runtime.choose_runtime(
+                    "review", {"labels": labels}, "review:engine:2", case_env,
+                    claude_gate, codex_gate=codex_gate), expected)
+
+    def test_the_review_models_gate_decides_only_the_fallback(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced",
+               "FLEET_CROSS_PROVIDER_REVIEW": "1", "FLEET_MODEL_OPUS": "opus"}
+        off = {**env, "FLEET_CROSS_PROVIDER_REVIEW": "0"}
+        claude = ["fleet:author-claude"]
+        # (name, labels, env, lane gate, review-model gate, runtime, fallback)
+        cases = (
+            ("fallback, lane spent", claude, env, "closed", "open", "claude", True),
+            ("fallback, review model spent", claude, env, "open", "closed", "codex", False),
+            ("unstamped, lane spent", [], env, "closed", "open", "codex", False),
+            ("unstamped, review model spent", [], env, "open", "closed", "claude", False),
+            ("knob off, lane spent", claude, off, "closed", "open", "codex", False),
+            ("knob off, review model spent", claude, off, "open", "closed", "claude", False),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "slice.json"
+            for name, labels, case_env, lane, review, expected, fallback in cases:
+                path.write_text(json.dumps({"candidate_prs": [
+                    {"number": 2, "labels": labels, "review_class": "opus"}]}))
+                with self.subTest(name), \
+                        patch.dict(runtime.os.environ, {
+                            **case_env, "FLEET_STATE_DIR": temp, "FLEET_ALERTS_DIR": temp}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(runtime.main(
+                        ["route", str(path), "review:engine:2", "sonnet-reviewer", "",
+                         "sonnet", "high", lane, "closed", "--explain",
+                         "--review-claude-gate", review]), 0)
+                    fields = output.getvalue().split()
+                    self.assertEqual(fields[0], expected)
+                    self.assertEqual("codex-gate-closed" in fields, fallback)
+
+    def test_claude_only_host_never_falls_back(self):
+        env = {"FLEET_RUNTIMES": "claude", "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        for gate in ("open", "closed"):
+            with self.subTest(gate=gate), \
+                    self.assertRaisesRegex(ValueError, "codex unavailable on this host"):
+                runtime.choose_runtime("review", {"labels": ["fleet:author-claude"]},
+                                       "review:engine:2", env, codex_gate=gate)
+
+    def test_claude_model_names_the_model_a_target_runs_at(self):
+        slice_data = {
+            "candidate_prs": [{"number": 1, "review_class": "opus"},
+                              {"number": 2, "review_class": "sonnet"}],
+            "feedback_prs": [{"number": 3}]}
+        cases = (("review:engine:1", "sonnet-reviewer", "", "sonnet", "opus-knob"),
+                 ("review:engine:2", "sonnet-reviewer", "", "lane-sonnet", "lane-sonnet"),
+                 ("review:engine:1", "opus-reviewer", "", "lane-opus", "lane-opus"),
+                 ("feedback:engine:3", "worker", "opus", "lane-opus", "lane-opus"))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "slice.json"
+            path.write_text(json.dumps(slice_data))
+            for target, role, cls, model, expected in cases:
+                with self.subTest(target=target, role=role), \
+                        patch.dict(runtime.os.environ, {
+                            "FLEET_MODEL_OPUS": "opus-knob",
+                            "FLEET_REVIEW_FIRST_PASS_CLASS": "auto"}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(runtime.main(
+                        ["claude-model", str(path), target, role, cls, model]), 0)
+                    self.assertEqual(output.getvalue(), expected + "\n")
+
+    def test_closed_codex_gate_holds_a_task_pinned_to_codex(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_WORKER_RUNTIME": "balanced"}
+        self.assertEqual(runtime.choose_runtime(
+            "task", {"labels": ["fleet:runtime-codex"]}, "task:engine:1", env,
+            codex_gate="closed"), "codex")
+
+    def test_review_fallback_never_overrides_a_sandbox_decline(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_CROSS_PROVIDER_REVIEW": "1"}
         record = {"labels": ["fleet:author-claude"]}
-        self.assertEqual(runtime.choose_runtime("review", record, "review:engine:2", env,
-                                               codex_gate="closed"), "codex")
+        self.assertEqual(runtime.choose_runtime(
+            "review", record, "review:engine:2", env, declined_runtime="claude",
+            codex_gate="closed"), "codex")
+        with self.assertRaises(runtime.DeclinedRuntimeWithheld):
+            runtime.choose_runtime("review", record, "review:engine:2", env,
+                                   declined_runtime="codex", codex_gate="closed")
+
+    def test_explain_reports_the_review_fallback_as_its_last_field(self):
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_CROSS_PROVIDER_REVIEW": "1",
+               "FLEET_MODEL_OPUS": "opus"}
+        record = {"number": 2, "labels": ["fleet:author-claude"], "review_class": "opus"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "slice.json"
+            path.write_text(json.dumps({"candidate_prs": [record]}))
+            args = ["route", str(path), "review:engine:2", "sonnet-reviewer", "", "sonnet",
+                    "high", "open"]
+            for gate, tail in (("closed", ["opus", "codex-gate-closed"]),
+                               ("open", ["opus"])):
+                with self.subTest(gate=gate), \
+                        patch.dict(runtime.os.environ, {
+                            **env, "FLEET_STATE_DIR": temp, "FLEET_ALERTS_DIR": temp}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(runtime.main([*args, gate, "--explain"]), 0)
+                    self.assertEqual(output.getvalue().split()[4:], tail)
 
     def test_targetless_role_routing(self):
         cases = (

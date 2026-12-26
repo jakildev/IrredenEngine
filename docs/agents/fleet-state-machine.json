@@ -258,7 +258,13 @@
       "name": "fleet:author-claude",
       "scope": "pr",
       "color": "d4c5f9",
-      "description": "Provenance: Claude was the most recent implementation provider on this PR. Counterpart of fleet:author-codex; a PR last amended by Claude is reviewed by Codex when FLEET_CROSS_PROVIDER_REVIEW is on"
+      "description": "Provenance: Claude was the most recent implementation provider on this PR. Counterpart of fleet:author-codex; a PR last amended by Claude is reviewed by Codex when FLEET_CROSS_PROVIDER_REVIEW is on, or by Claude while the Codex usage gate is closed"
+    },
+    {
+      "name": "fleet:same-provider-review",
+      "scope": "pr",
+      "color": "0e8a16",
+      "description": "Audit trail: a review of this PR ran on its author's provider because the Codex usage gate was closed. Set by the dispatcher when it launches that review; nothing removes it and no lane or merge gate reads it. Don't add to issues."
     },
     {
       "name": "fleet:runtime-codex",

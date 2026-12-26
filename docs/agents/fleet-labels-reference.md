@@ -380,18 +380,18 @@ Protocol: [`FLEET-CROSS-HOST-SMOKE.md`](FLEET-CROSS-HOST-SMOKE.md).
   amend by `fleet_runtime.stamp()` (swaps the pair in one edit, refuses under a
   reviewer role), and backfilled from a head's Claude trailer by the scout's
   `fleet-pr-stamp --backfill`, never for Codex ([`CODEX.md`](CODEX.md)). Under
-  `FLEET_CROSS_PROVIDER_REVIEW=1`, `choose_runtime()` routes the review to the
-  other provider when the label is present; absent, any available provider
-  reviews. Two author labels at once is a hard error. Don't add to issues.
+  `FLEET_CROSS_PROVIDER_REVIEW=1` the review goes to the other provider; absent,
+  to any available one. Two author labels is a hard error. Not for issues.
+- `fleet:same-provider-review` — **dispatcher**; audit trail, never removed or
+  read: a review ran on Claude, its author's provider, as Codex was closed.
 - `fleet:runtime-claude` / `fleet:runtime-codex` — human pin of an issue or
   PR to a provider, honoured ahead of every other signal for non-review
-  dispatch; two pins is a hard error. Without a pin, feedback and conflict
-  dispatches follow the PR's `fleet:author-*` stamp, otherwise
+  dispatch (on a review, a Codex pin only blocks the Claude fallback); two pins
+  is a hard error. Unpinned feedback and conflict follow the author stamp, else
   `FLEET_WORKER_RUNTIME` decides (a provider name pins globally; `balanced`
-  hashes the dispatch target with SHA-256, so the split is stable across
-  hosts and restarts and spreads assignments, not subscription use). A host
-  declaring only `FLEET_RUNTIMES="claude"` waits for a Codex-bound item
-  rather than substituting. [`CODEX.md`](CODEX.md).
+  hashes the target, so the split is stable across hosts and restarts and
+  spreads assignments, not subscription use). A `FLEET_RUNTIMES="claude"` host
+  waits for a Codex-bound item rather than substituting. [`CODEX.md`](CODEX.md).
 
 `fleet:nit-of-pr` (REVIEWER-PROTOCOL.md § Nit-tracking issues) is a
 reviewer convention the merger's auto-close reads; it is not in the catalog.
