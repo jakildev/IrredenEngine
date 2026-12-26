@@ -68,20 +68,23 @@ endfunction()
 # Sets <out_var> to the developer virtual environment's clang-format, or to
 # the empty string. A POSIX environment holds bin/clang-format. A Windows one
 # holds bin/clang-format.exe (MSYS2 interpreter) or Scripts/clang-format.exe
-# (python.org interpreter), and EXISTS does not add the suffix.
+# (python.org interpreter), and EXISTS does not add the suffix. Only a Windows
+# host looks for the last two: a home shared with one can hold them where they
+# cannot run.
 function(_irreden_clang_format_venv_bin out_var)
     set(${out_var} "" PARENT_SCOPE)
     if("$ENV{HOME}" STREQUAL "")
         return()
     endif()
     set(_home "$ENV{HOME}")
+    set(_layouts bin/clang-format)
     # Not file(TO_CMAKE_PATH): it splits its input as a search path, and a
     # POSIX home may contain a colon or a backslash.
     if(CMAKE_HOST_WIN32)
         string(REPLACE "\\" "/" _home "${_home}")
+        list(APPEND _layouts bin/clang-format.exe Scripts/clang-format.exe)
     endif()
-    foreach(_layout IN ITEMS
-            bin/clang-format bin/clang-format.exe Scripts/clang-format.exe)
+    foreach(_layout IN LISTS _layouts)
         if(EXISTS "${_home}/.venvs/irreden-dev/${_layout}")
             set(${out_var} "${_home}/.venvs/irreden-dev/${_layout}"
                 PARENT_SCOPE)

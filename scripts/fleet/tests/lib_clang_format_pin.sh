@@ -10,7 +10,8 @@
 #
 # The candidate is $CLANG_FORMAT_BIN when set, else the developer virtual
 # environment's, else `clang-format` on PATH — the checker's own order, and
-# the checker's own three places for the environment's formatter.
+# the checker's own places for the environment's formatter: the .exe ones on a
+# Windows host only.
 # On success CF_BIN holds its absolute path and CLANG_FORMAT_BIN is exported
 # to it, so every executor the suite drives selects that same binary over any
 # configured fallback. On failure CF_SKIP_REASON says why.
@@ -28,9 +29,13 @@ cmake_path() {
 
 resolve_pinned_clang_format() {
     local root="$1" requested="${CLANG_FORMAT_BIN:-}" out layout
+    local layouts=(bin/clang-format)
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) layouts+=(bin/clang-format.exe Scripts/clang-format.exe) ;;
+    esac
     if [[ -z "$requested" ]]; then
         requested=clang-format
-        for layout in bin/clang-format bin/clang-format.exe Scripts/clang-format.exe; do
+        for layout in "${layouts[@]}"; do
             [[ -n "${HOME:-}" && -e "$HOME/.venvs/irreden-dev/$layout" ]] || continue
             requested="$HOME/.venvs/irreden-dev/$layout"
             break

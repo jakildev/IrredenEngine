@@ -47,16 +47,19 @@ exit 0
 EOF
 chmod +x "$STUB"/*
 
-# The soft-dependency fixture: PATH is exactly $BARE plus $PYBIN, so a host
-# ruff, clang-format or py can't leak in. $BARE holds the prerequisite stubs
+# The soft-dependency fixture: PATH is exactly $BARE, $PYBIN and $CMAKEBIN, so a
+# host ruff, clang-format or py can't leak in. $BARE holds the prerequisite stubs
 # minus ruff, a symlink farm of the real tools the script runs, and pacman/pipx
 # stubs that log every call (pacman exits $STUB_PACMAN_RC). $PYBIN holds the
 # python.org launcher stub alone, so a case can run without one: it logs its
 # call, exits $STUB_PY_RC, and leaves a logging Scripts/python.exe in the
-# environment it was asked to make. cmake is the host's own, because setup
-# grades an environment with the clone's pin checker.
+# environment it was asked to make. $CMAKEBIN holds the host's own cmake alone,
+# because setup grades an environment with the clone's pin checker; it is told
+# the host is Windows, as the uname stub tells setup, and exits $STUB_CMAKE_RC
+# when a case sets one.
 BARE="$TMPROOT/bare-bin"
 PYBIN="$TMPROOT/py-bin"
+CMAKEBIN="$TMPROOT/cmake-bin"
 INSTALL_LOG="$TMPROOT/install.log"
 PYTHON_ABS="$(command -v python3)"
 mkdir -p "$BARE"
@@ -87,9 +90,14 @@ mkdir -p "\$venv/Scripts"
 chmod +x "\$venv/Scripts/python.exe"
 STUB
 chmod +x "$BARE/pacman" "$BARE/pipx" "$PYBIN/py"
+mkdir -p "$CMAKEBIN"
 if CMAKE_ABS="$(command -v cmake)"; then
-    printf '#!%s\nexec "%s" "$@"\n' "$REAL_BASH" "$CMAKE_ABS" > "$BARE/cmake"
-    chmod +x "$BARE/cmake"
+    cat > "$CMAKEBIN/cmake" <<EOF
+#!$REAL_BASH
+[[ -z "\${STUB_CMAKE_RC:-}" ]] || exit "\$STUB_CMAKE_RC"
+exec "$CMAKE_ABS" -DCMAKE_HOST_WIN32=1 "\$@"
+EOF
+    chmod +x "$CMAKEBIN/cmake"
 fi
 
 # make_git <dir> <version-output> — a pane-side git that only answers --version.
@@ -112,15 +120,21 @@ EOF
     chmod +x "$1"
 }
 
-# run_case <name> [--no-overlap] [--floor X.Y] [--bare [--no-py]] [VAR=val...] -- <setup args...>
+# run_case <name> [--no-overlap] [--floor X.Y] [--bare [--no-py | --no-cmake] | --over-host]
+#          [VAR=val...] -- <setup args...>
+# --over-host puts the launcher and cmake stubs ahead of the host's PATH, for a
+# case that needs no tool to be missing: native Windows cannot run the symlink
+# farm --bare is made of.
 run_case() {
     local name="$1"; shift
     local sandbox="$TMPROOT/$name" copy_overlap=1 floor="" path="$STUB:$PATH" envs=()
     while [[ $# -gt 0 && "$1" != "--" ]]; do
         case "$1" in
             --no-overlap) copy_overlap=0 ;;
-            --bare) path="$BARE:$PYBIN"; envs+=("FLEET_SETUP_PYTHON=$PYTHON_ABS") ;;
-            --no-py) path="$BARE" ;;
+            --bare) path="$BARE:$PYBIN:$CMAKEBIN"; envs+=("FLEET_SETUP_PYTHON=$PYTHON_ABS") ;;
+            --no-py) path="$BARE:$CMAKEBIN" ;;
+            --no-cmake) path="$BARE:$PYBIN" ;;
+            --over-host) path="$PYBIN:$CMAKEBIN:$STUB:$PATH" ;;
             --floor) floor="$2"; shift ;;
             *) envs+=("$1") ;;
         esac
@@ -317,44 +331,76 @@ if [[ -n "$CMAKE_ABS" ]]; then
     assert_eq "$RC" "0" "a formatter that matches the clone's pin: full run exits 0"
     assert_contains "$OUT" "ok: pinned clang-format" "the environment's formatter is reported ready"
     assert_absent "$(cat "$INSTALL_LOG")" "py -3" "and the environment is not rebuilt"
+
+    # assert_rebuilt <case> <what is wrong> [VAR=val...] — a full run over the
+    # case's seeded environment does not call it ready, and replaces it.
+    assert_rebuilt() {
+        local name="$1" label="$2"; shift 2
+        make_git_bash "$TMPROOT/$name/git-bash/bin/bash.exe" "$PANE_NEW"
+        seed_pin_file "$name"
+        run_case "$name" --bare FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 "$@" --
+        assert_eq "$RC" "0" "$label: full run exits 0"
+        assert_absent "$OUT" "ok: pinned clang-format" "$label: not reported ready"
+        assert_contains "$(cat "$INSTALL_LOG")" \
+            "py -3 -m venv --clear $SANDBOX/home/.venvs/irreden-dev" "$label: the environment is rebuilt"
+    }
+    seed_formatter pinned_broken broken
+    assert_rebuilt pinned_broken "a launcher that cannot start"
+    seed_formatter pinned_stale 98.7.6
+    assert_rebuilt pinned_stale "a formatter at another version"
+    seed_formatter pinned_shadowed 99.0.0
+    seed_formatter pinned_shadowed 98.7.6 bin/clang-format.exe
+    assert_rebuilt pinned_shadowed "a stale formatter in the layout a format run tries first"
+    seed_formatter pinned_override broken
+    seed_formatter pinned_override 99.0.0 elsewhere/clang-format
+    assert_rebuilt pinned_override "a matching CLANG_FORMAT_BIN beside a broken launcher" \
+        "CLANG_FORMAT_BIN=$TMPROOT/pinned_override/home/.venvs/irreden-dev/elsewhere/clang-format"
+
+    make_git_bash "$TMPROOT/pinned_check/git-bash/bin/bash.exe" "$PANE_NEW"
+    seed_pin_file pinned_check
+    seed_formatter pinned_check broken
+    tree_listing() { (cd "$TMPROOT/pinned_check" && find home clone | sort && cat home/.venvs/irreden-dev/Scripts/*); }
+    tree_before="$(tree_listing)"
+    run_case pinned_check --bare -- --check
+    assert_eq "$RC" "0" "a launcher that cannot start: --check exits 0"
+    assert_contains "$OUT" "missing or unusable (soft): pinned clang-format" "--check reports the formatter as unusable"
+    assert_eq "$(cat "$INSTALL_LOG")" "" "--check over a broken launcher: no installer ran"
+    assert_eq "$(tree_listing)" "$tree_before" "--check: home and clone are left as they were"
 else
-    echo "SKIP: the matching-formatter case needs cmake, which runs the pin checker" >&2
+    echo "SKIP: the cases that grade a formatter need cmake, which runs the pin checker" >&2
 fi
 
-# assert_rebuilt <case> <what is wrong> [VAR=val...] — a full run over the
-# case's seeded environment does not call it ready, and replaces it.
-assert_rebuilt() {
-    local name="$1" label="$2"; shift 2
+# assert_kept <case> <why there is no verdict> <run_case args...> — a full run
+# over the case's seeded clone and a usable environment claims nothing about the
+# environment and leaves every file of it in place.
+assert_kept() {
+    local name="$1" label="$2" before; shift 2
     make_git_bash "$TMPROOT/$name/git-bash/bin/bash.exe" "$PANE_NEW"
-    seed_pin_file "$name"
-    run_case "$name" --bare FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 "$@" --
+    seed_formatter "$name" 99.0.0
+    venv_listing() { (cd "$TMPROOT/$name/home/.venvs" && find . | sort && cat irreden-dev/Scripts/*); }
+    before="$(venv_listing)"
+    run_case "$name" "$@" FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
     assert_eq "$RC" "0" "$label: full run exits 0"
+    assert_contains "$OUT" "not checked (soft): pinned clang-format" "$label: reported unchecked"
+    assert_contains "$OUT" "WARN: left as it is" "$label: says the environment was left"
     assert_absent "$OUT" "ok: pinned clang-format" "$label: not reported ready"
-    assert_contains "$(cat "$INSTALL_LOG")" \
-        "py -3 -m venv --clear $SANDBOX/home/.venvs/irreden-dev" "$label: the environment is rebuilt"
+    assert_absent "$(cat "$INSTALL_LOG")" "py -3" "$label: the environment is not rebuilt"
+    assert_eq "$(venv_listing)" "$before" "$label: its files are left as they were"
 }
-seed_formatter pinned_broken broken
-assert_rebuilt pinned_broken "a launcher that cannot start"
-seed_formatter pinned_stale 98.7.6
-assert_rebuilt pinned_stale "a formatter at another version"
-seed_formatter pinned_shadowed 99.0.0
-seed_formatter pinned_shadowed 98.7.6 bin/clang-format.exe
-assert_rebuilt pinned_shadowed "a stale formatter in the layout a format run tries first"
-seed_formatter pinned_override broken
-seed_formatter pinned_override 99.0.0 elsewhere/clang-format
-assert_rebuilt pinned_override "a matching CLANG_FORMAT_BIN beside a broken launcher" \
-    "CLANG_FORMAT_BIN=$TMPROOT/pinned_override/home/.venvs/irreden-dev/elsewhere/clang-format"
+seed_pin_file ungraded_no_cmake
+assert_kept ungraded_no_cmake "no cmake" --bare --no-cmake
+seed_pin_file ungraded_broken_cmake
+assert_kept ungraded_broken_cmake "a cmake that cannot start" --over-host STUB_CMAKE_RC=127
+seed_pin_file ungraded_no_checker
+rm "$TMPROOT/ungraded_no_checker/clone/cmake/ir_clang_format_pin.cmake"
+assert_kept ungraded_no_checker "a clone with no pin checker" --over-host
 
-make_git_bash "$TMPROOT/pinned_check/git-bash/bin/bash.exe" "$PANE_NEW"
-seed_pin_file pinned_check
-seed_formatter pinned_check broken
-tree_listing() { (cd "$TMPROOT/pinned_check" && find home clone | sort && cat home/.venvs/irreden-dev/Scripts/*); }
-tree_before="$(tree_listing)"
-run_case pinned_check --bare -- --check
-assert_eq "$RC" "0" "a launcher that cannot start: --check exits 0"
-assert_contains "$OUT" "missing or unusable (soft): pinned clang-format" "--check reports the formatter as unusable"
-assert_eq "$(cat "$INSTALL_LOG")" "" "--check over a broken launcher: no installer ran"
-assert_eq "$(tree_listing)" "$tree_before" "--check: home and clone are left as they were"
+make_git_bash "$TMPROOT/ungraded_no_env/git-bash/bin/bash.exe" "$PANE_NEW"
+seed_pin_file ungraded_no_env
+run_case ungraded_no_env --bare --no-cmake FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
+assert_eq "$RC" "0" "no cmake and no environment: full run exits 0"
+assert_contains "$OUT" "ok: installed the pinned clang-format and ruff" \
+    "no cmake and no environment: there is nothing to lose, so the tools are installed"
 
 make_git_bash "$TMPROOT/pinned_failed/git-bash/bin/bash.exe" "$PANE_NEW"
 seed_pin_file pinned_failed
@@ -373,7 +419,7 @@ make_git_bash "$TMPROOT/pinned_no_py/git-bash/bin/bash.exe" "$PANE_NEW"
 seed_pin_file pinned_no_py
 run_case pinned_no_py --bare --no-py FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
 assert_eq "$RC" "0" "no python.org interpreter: full run still exits 0"
-assert_contains "$OUT" "needs the python.org interpreter (py)" "the host is told what to install"
+assert_contains "$OUT" "they need the python.org interpreter (py)" "the host is told what to install"
 assert_absent "$OUT" "installed the pinned clang-format" "and no install is claimed"
 
 case "$(uname -s)" in

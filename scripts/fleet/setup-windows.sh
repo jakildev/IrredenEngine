@@ -117,14 +117,17 @@ install_ruff=0
 PINNED_VENV="$HOME/.venvs/irreden-dev"
 PIN_CHECKER="$FLEET_CLONE/cmake/ir_clang_format_pin.cmake"
 
-# True when a format run from the clone would accept the environment's
-# formatter: the clone's own checker finds it, runs it, and matches its version
-# to the clone's pin. A launcher can exist and not start, so existence proves
-# nothing. Writes nothing, bytecode included, because `--check` calls it. A host
-# with no cmake cannot run the checker and reads as not ready.
-pinned_formatter_ready() {
+# Grades the environment's formatter the way a format run from the clone would:
+# the clone's own checker finds it, runs it, and matches its version to the
+# clone's pin. A launcher can exist and not start, so existence proves nothing.
+# Returns 0 when the checker accepts it, 1 when the checker refuses it, and 2
+# when there is no verdict because the checker cannot run: the clone has none,
+# or cmake is absent or does not start. Writes nothing, bytecode included,
+# because `--check` calls it.
+grade_pinned_formatter() {
+    [[ -f "$PIN_CHECKER" ]] && cmake --version >/dev/null 2>&1 || return 2
     CLANG_FORMAT_BIN="" PYTHONDONTWRITEBYTECODE=1 \
-        cmake -P "$PIN_CHECKER" >/dev/null 2>&1
+        cmake -P "$PIN_CHECKER" >/dev/null 2>&1 || return 1
 }
 
 if command -v ruff >/dev/null 2>&1; then
@@ -133,9 +136,14 @@ else
     echo "  missing (soft): ruff — setup installs it: pacman -S mingw-w64-x86_64-ruff, else pipx" >&2
     install_ruff=1
 fi
+pinned_grade=0
+grade_pinned_formatter || pinned_grade=$?
 if [[ ! -f "$PIN_CHECKER" ]]; then
     echo "  not checked (soft): pinned clang-format — the pin is read from the clone, once it exists" >&2
-elif pinned_formatter_ready; then
+elif (( pinned_grade == 2 )); then
+    echo "  not checked (soft): pinned clang-format — cmake, which runs the pin checker, does not run;" >&2
+    echo "        install with: pacman -S mingw-w64-x86_64-cmake" >&2
+elif (( pinned_grade == 0 )); then
     echo "  ok: pinned clang-format ($PINNED_VENV)"
 elif command -v py >/dev/null 2>&1; then
     echo "  missing or unusable (soft): pinned clang-format — setup installs it into $PINNED_VENV" >&2
@@ -235,9 +243,16 @@ fi
 # --- 2b. Pinned development tools (best-effort) -----------------------------
 # After the clone: the pin and its checker live in it. --clear replaces an
 # environment whose formatter is absent, at another version, or cannot start.
+# It empties the environment before pip runs, so one that could not be graded
+# is left alone: its tools may work, and a failed install would lose them.
 say "Pinned development tools in $PINNED_VENV"
-if pinned_formatter_ready; then
+pinned_grade=0
+grade_pinned_formatter || pinned_grade=$?
+if (( pinned_grade == 0 )); then
     echo "  ok: the formatter matches the clone's pin"
+elif (( pinned_grade == 2 )) && [[ -e "$PINNED_VENV" ]]; then
+    echo "  WARN: left as it is — its formatter could not be checked against the clone's pin" >&2
+    echo "        (needs a cmake that runs, and $PIN_CHECKER)" >&2
 elif [[ ! -f "$FLEET_CLONE/requirements-dev.txt" ]]; then
     echo "  WARN: $FLEET_CLONE/requirements-dev.txt not found — pinned tools not installed" >&2
 elif ! command -v py >/dev/null 2>&1; then
