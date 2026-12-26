@@ -145,7 +145,7 @@ TEST_F(FogCarrierPolicyTest, RebuildWritesTheManagedCarrierOnEveryArm) {
             const C_RotationMode grid{RotationMode::GRID};
 
             rebuild.tick(set, rotated, grid);
-            ASSERT_FALSE(set.rotationSourceVoxels_.empty());
+            ASSERT_FALSE(set.rotationSourceVoxels().empty());
             pool.setFogCarrierPolicy(policy, kChangedBodyFactor);
 
             C_WorldTransform next = rotated;

@@ -70,7 +70,7 @@ inline void restageSet(IRComponents::C_VoxelSetNew &set) {
         return;
     }
     if (sourcePolicyManaged) {
-        for (IRComponents::C_Voxel &voxel : set.pendingVoxels_) {
+        for (IRComponents::C_Voxel &voxel : set.pendingVoxels()) {
             IRComponents::VoxelReserved::setFogCarrier(voxel, false, 0);
         }
     }

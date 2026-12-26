@@ -94,7 +94,7 @@ input-equality.
 ### Multi-field honest gates must stay consistent across failure paths
 
 When a state gate is composed of coupled fields (`C_VoxelSetNew`'s staged
-gate: `numVoxels_ == 0` **and** `pendingVoxels_` non-empty), every failure /
+gate: `numVoxels_ == 0` **and** `pendingVoxels()` non-empty), every failure /
 early-return path leaves them mutually consistent — a shared mutator that
 zeroes one on failure zeroes (or preserves) all of them together.
 
