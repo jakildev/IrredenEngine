@@ -216,16 +216,18 @@ OUT_OF_TREE_SUBJECTS=(
 REGISTRY_LINTER="$SCRIPT_DIR/scripts/fleet/lint_python_registry.py"
 
 # missing_subjects <file> — prints one subject missing from the detector's
-# coverage list. Empty output means every subject is covered.
+# coverage list. Empty output means every subject is covered. The list goes to
+# grep as a here-string: under `pipefail`, a `printf` still writing when
+# `grep -q` finds its match and exits turns that match into a miss.
 missing_subjects() {
     local file="$1" entries subject
     entries=$(fleet_coverage_list "$file")
     for subject in "${OUT_OF_TREE_SUBJECTS[@]}"; do
         if [[ "$subject" == .github/workflows/** ]] \
-            && printf '%s\n' "$entries" | grep -qF -- "'.github/workflows/**'"; then
+            && grep -qF -- "'.github/workflows/**'" <<<"$entries"; then
             continue
         fi
-        printf '%s' "$entries" | grep -qF -- "$subject" || echo "$subject"
+        grep -qF -- "$subject" <<<"$entries" || echo "$subject"
     done
 }
 
@@ -234,7 +236,7 @@ missing_subjects() {
 missing_scan_root() {
     local file="$1" root="${2%/}" entries
     entries=$(fleet_coverage_list "$file")
-    printf '%s' "$entries" | grep -qF -- "'${root}/**'" || echo "covered"
+    grep -qF -- "'${root}/**'" <<<"$entries" || echo "covered"
 }
 
 # suite_job_errors <file> — how the workflow departs from one job that checks
