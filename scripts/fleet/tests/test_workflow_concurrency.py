@@ -13,6 +13,7 @@ WORKFLOW_ROOT = ROOT / ".github" / "workflows"
 NO_GROUP = "no-group"
 PR_REPLACE = "pr-replace"
 BRANCH_REPLACE = "branch-replace"
+PUSH_FINISHES = "push-finishes"
 ALL_CHECKS = "all-checks"
 FLEET_TESTS = "fleet-tests"
 SERIAL = "serial"
@@ -45,7 +46,7 @@ POLICY = {
     "pr-closes-lint.yml": PR_REPLACE,
     "python-lint.yml": BRANCH_REPLACE,
     "ratchet-tree.yml": NO_GROUP,
-    "render-harness-tests.yml": BRANCH_REPLACE,
+    "render-harness-tests.yml": PUSH_FINISHES,
     "restack-carry.yml": NO_GROUP,
     "rules-sweep.yml": BRANCH_REPLACE,
     "shader-parity.yml": PR_REPLACE,
@@ -154,6 +155,16 @@ def _contexts() -> dict[str, Context]:
     }
 
 
+def _suite_cancel_errors(cancel: str, contexts: dict[str, Context]) -> list[str]:
+    cancels = {label: evaluate_flag(cancel, context) for label, context in contexts.items()}
+    errors = []
+    if not all(cancels[label] for label in ("pr_a1", "pr_a2", "pr_b")):
+        errors.append("a pull request head does not cancel its running suite")
+    if any(cancels[label] for label in ("push_a1", "push_a2", "push_b")):
+        errors.append("a push cancels a running suite")
+    return errors
+
+
 def policy_errors(name: str, text: str) -> list[str]:
     errors: list[str] = []
     mode = POLICY[name]
@@ -178,10 +189,12 @@ def policy_errors(name: str, text: str) -> list[str]:
         if group != "baseline-edits-grader" or cancel != "false":
             errors.append("serial grader must share one non-cancelling group")
         return errors
-    if cancel != "true":
+    contexts = _contexts()
+    if mode == PUSH_FINISHES:
+        errors.extend(_suite_cancel_errors(cancel, contexts))
+    elif cancel != "true":
         errors.append("top-level replacement is not cancel-in-progress")
 
-    contexts = _contexts()
     keys = {label: evaluate_group(group, context) for label, context in contexts.items()}
     if mode == ALL_CHECKS:
         same_a = evaluate_group(group, Context("workflow_run", 1, workflow_run_sha="a" * 40))
@@ -195,14 +208,14 @@ def policy_errors(name: str, text: str) -> list[str]:
     if not group.startswith(f"{slug}-${{{{ github.event_name }}}}-"):
         errors.append("group does not isolate workflow and event identity")
 
-    if mode in (PR_REPLACE, BRANCH_REPLACE):
+    if mode in (PR_REPLACE, BRANCH_REPLACE, PUSH_FINISHES):
         if keys["pr_a1"] != keys["pr_a2"] or keys["pr_a1"] == keys["pr_b"]:
             errors.append("successive heads of one PR must replace only each other")
     else:
         if keys["pr_a1"] == keys["pr_a2"]:
             errors.append("retained PR events share a group")
 
-    if mode == BRANCH_REPLACE:
+    if mode in (BRANCH_REPLACE, PUSH_FINISHES):
         if keys["push_a1"] != keys["push_a2"] or keys["push_a1"] == keys["push_b"]:
             errors.append("successive pushes to one ref must replace only each other")
     elif keys["push_a1"] == keys["push_a2"]:
@@ -303,6 +316,19 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "not cancel-in-progress",
             "\n".join(policy_errors("dependency-pins.yml", text)),
         )
+
+    def test_push_finishes_cancel_arm_mutations_fail(self):
+        text = self.workflow("render-harness-tests.yml")
+        match = _TOP_CONCURRENCY_RE.search(text)
+        self.assertIsNotNone(match)
+        start, end = match.span("cancel")
+        for literal, finding in (
+            ("true", "a push cancels a running suite"),
+            ("false", "a pull request head does not cancel its running suite"),
+        ):
+            with self.subTest(literal=literal):
+                mutated = text[:start] + literal + text[end:]
+                self.assertEqual(policy_errors("render-harness-tests.yml", mutated), [finding])
 
     def test_exception_mutations_fail(self):
         all_checks = self.workflow("all-checks.yml").replace(
