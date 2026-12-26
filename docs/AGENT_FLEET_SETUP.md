@@ -367,8 +367,8 @@ sized for the box, puts the fleet tool dirs on PATH, and creates the
 worktrees off `origin/master`. With the python.org launcher `py` on PATH it
 also installs the pinned `requirements-dev.txt` into `~/.venvs/irreden-dev`,
 where the format targets look, replacing an environment whose clang-format
-does not run or does not match the pin and leaving one it cannot check for
-want of a working `cmake`; the MSYS2 `python3` cannot install it, and the
+does not run or does not match the pin and leaving one it cannot check (no
+working `cmake`, or no readable pin); the MSYS2 `python3` cannot install it, and the
 MSYS2 clang-format is not the version the format targets accept
 (`docs/agents/BUILD.md` §"Pinned development tools"). To get the script
 itself, clone the repo first if you haven't already:

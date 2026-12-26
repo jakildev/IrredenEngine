@@ -371,12 +371,13 @@ else
 fi
 
 # assert_kept <case> <why there is no verdict> <run_case args...> — a full run
-# over the case's seeded clone and a usable environment claims nothing about the
-# environment and leaves every file of it in place.
+# over the case's seeded clone and environment (a usable formatter, unless the
+# case seeded its own) claims nothing about the environment and leaves every
+# file of it in place.
 assert_kept() {
     local name="$1" label="$2" before; shift 2
     make_git_bash "$TMPROOT/$name/git-bash/bin/bash.exe" "$PANE_NEW"
-    seed_formatter "$name" 99.0.0
+    [[ -d "$TMPROOT/$name/home/.venvs" ]] || seed_formatter "$name" 99.0.0
     venv_listing() { (cd "$TMPROOT/$name/home/.venvs" && find . | sort && cat irreden-dev/Scripts/*); }
     before="$(venv_listing)"
     run_case "$name" "$@" FLEET_CPU_BUDGET=8 FLEET_ROLES=pool-1 --
@@ -394,6 +395,16 @@ assert_kept ungraded_broken_cmake "a cmake that cannot start" --over-host STUB_C
 seed_pin_file ungraded_no_checker
 rm "$TMPROOT/ungraded_no_checker/clone/cmake/ir_clang_format_pin.cmake"
 assert_kept ungraded_no_checker "a clone with no pin checker" --over-host
+seed_pin_file ungraded_bad_pin
+echo "clang-format==" > "$TMPROOT/ungraded_bad_pin/clone/requirements-dev.txt"
+assert_kept ungraded_bad_pin "a pin with no version" --over-host
+seed_pin_file ungraded_only_ruff
+echo "clang-format==" > "$TMPROOT/ungraded_only_ruff/clone/requirements-dev.txt"
+seed_formatter ungraded_only_ruff 99.0.0 Scripts/ruff.exe
+assert_kept ungraded_only_ruff "a pin with no version, and tools but no formatter" --over-host
+seed_pin_file ungraded_bad_checker
+echo 'message(FATAL_ERROR "unrelated")' > "$TMPROOT/ungraded_bad_checker/clone/cmake/ir_clang_format_pin.cmake"
+assert_kept ungraded_bad_checker "a checker that fails on its own account" --over-host
 
 make_git_bash "$TMPROOT/ungraded_no_env/git-bash/bin/bash.exe" "$PANE_NEW"
 seed_pin_file ungraded_no_env

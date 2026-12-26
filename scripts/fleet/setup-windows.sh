@@ -120,14 +120,25 @@ PIN_CHECKER="$FLEET_CLONE/cmake/ir_clang_format_pin.cmake"
 # Grades the environment's formatter the way a format run from the clone would:
 # the clone's own checker finds it, runs it, and matches its version to the
 # clone's pin. A launcher can exist and not start, so existence proves nothing.
-# Returns 0 when the checker accepts it, 1 when the checker refuses it, and 2
-# when there is no verdict because the checker cannot run: the clone has none,
-# or cmake is absent or does not start. Writes nothing, bytecode included,
-# because `--check` calls it.
+# Returns 0 when the checker accepts it and 1 when the checker refuses it, which
+# it says by printing the command that replaces the environment. Any other
+# outcome is no verdict: returns 2 and sets UNGRADED_WHY. Writes nothing,
+# bytecode included, because `--check` calls it.
+UNGRADED_WHY=""
 grade_pinned_formatter() {
-    [[ -f "$PIN_CHECKER" ]] && cmake --version >/dev/null 2>&1 || return 2
-    CLANG_FORMAT_BIN="" PYTHONDONTWRITEBYTECODE=1 \
-        cmake -P "$PIN_CHECKER" >/dev/null 2>&1 || return 1
+    local verdict
+    if [[ ! -f "$PIN_CHECKER" ]]; then
+        UNGRADED_WHY="the pin is read from the clone, which has no $PIN_CHECKER"
+        return 2
+    fi
+    if ! cmake --version >/dev/null 2>&1; then
+        UNGRADED_WHY="cmake, which runs the pin checker, does not run; install with: pacman -S mingw-w64-x86_64-cmake"
+        return 2
+    fi
+    verdict="$(CLANG_FORMAT_BIN="" PYTHONDONTWRITEBYTECODE=1 cmake -P "$PIN_CHECKER" 2>&1)" && return 0
+    [[ "$verdict" == *"py -3 -m venv --clear"* ]] && return 1
+    UNGRADED_WHY="the pin checker failed before it judged a formatter; to see why: cmake -P $PIN_CHECKER"
+    return 2
 }
 
 if command -v ruff >/dev/null 2>&1; then
@@ -138,11 +149,8 @@ else
 fi
 pinned_grade=0
 grade_pinned_formatter || pinned_grade=$?
-if [[ ! -f "$PIN_CHECKER" ]]; then
-    echo "  not checked (soft): pinned clang-format — the pin is read from the clone, once it exists" >&2
-elif (( pinned_grade == 2 )); then
-    echo "  not checked (soft): pinned clang-format — cmake, which runs the pin checker, does not run;" >&2
-    echo "        install with: pacman -S mingw-w64-x86_64-cmake" >&2
+if (( pinned_grade == 2 )); then
+    echo "  not checked (soft): pinned clang-format — $UNGRADED_WHY" >&2
 elif (( pinned_grade == 0 )); then
     echo "  ok: pinned clang-format ($PINNED_VENV)"
 elif command -v py >/dev/null 2>&1; then
@@ -251,8 +259,7 @@ grade_pinned_formatter || pinned_grade=$?
 if (( pinned_grade == 0 )); then
     echo "  ok: the formatter matches the clone's pin"
 elif (( pinned_grade == 2 )) && [[ -e "$PINNED_VENV" ]]; then
-    echo "  WARN: left as it is — its formatter could not be checked against the clone's pin" >&2
-    echo "        (needs a cmake that runs, and $PIN_CHECKER)" >&2
+    echo "  WARN: left as it is, not checked — $UNGRADED_WHY" >&2
 elif [[ ! -f "$FLEET_CLONE/requirements-dev.txt" ]]; then
     echo "  WARN: $FLEET_CLONE/requirements-dev.txt not found — pinned tools not installed" >&2
 elif ! command -v py >/dev/null 2>&1; then

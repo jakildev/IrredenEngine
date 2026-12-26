@@ -21,7 +21,9 @@
 # PyPI ships the pinned tools as wheels for the python.org interpreter on
 # Windows and none for the MSYS2 one, whose source build of them fails. `py` is
 # the python.org launcher, and --clear replaces an environment the MSYS2
-# interpreter made at the same path.
+# interpreter made at the same path. Every refusal of a formatter ends with this
+# text and no other failure prints it: scripts/fleet/setup-windows.sh reads the
+# Windows command as the verdict that the environment may be cleared.
 function(_irreden_clang_format_remedy pin_file out_var)
     string(CONCAT _text
         "Install the pinned tools; format runs pick them up from there "
@@ -120,12 +122,14 @@ function(irreden_select_pinned_clang_format out_var passed_bin pin_file)
         return()
     endif()
 
+    # Before any refusal: the remedy installs from this file, so it is no remedy
+    # while the file has no usable pin.
+    irreden_clang_format_pinned_version("${pin_file}" _expected)
     _irreden_clang_format_remedy("${pin_file}" _remedy)
     if(_bin STREQUAL "" OR _bin MATCHES "-NOTFOUND$")
         message(FATAL_ERROR "clang-format not found.\n${_remedy}")
     endif()
 
-    irreden_clang_format_pinned_version("${pin_file}" _expected)
     execute_process(
         COMMAND "${_bin}" --version
         OUTPUT_VARIABLE _banner
