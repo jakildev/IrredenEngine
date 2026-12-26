@@ -88,63 +88,60 @@ near-zero flicker.
 
 ## Baseline (macOS / Metal, 2560×1440, origin/master renderer)
 
-Measured 2026-10-27 on macOS 26.5.2 (arm64, Metal) at `origin/master`
-`ee85797c0`, with `RENDER=both bash scripts/dev/shape-rotate-jitter-sweep`:
-default zoom 8, 360 steps (1°/step), 30 deg/s, `--pivot-origin`, ROI = centred
-half of the tracking crop. Gate: `MAX_JITTER=4.0`. Replaces the 2026-06-21 table,
-which was measured with the pivot unpinned and is not reproducible.
+Measured 2026-12-26 on macOS 27.2.1 (Apple M4 Max, Metal), on the renderer of
+`origin/master` `e6c539a0e`, with
+`RENDER=both bash scripts/dev/shape-rotate-jitter-sweep`: default zoom 8, 360
+steps (1°/step), 30 deg/s, `--pivot-origin`, ROI = centred half of the tracking
+crop. Gates: SDF 4.0, voxel 5.0. The shapes ran in parallel, each on its own copy
+of one build. Replaces the 2026-10-27 table.
 
 | shape         | path  | interior_px | jitter_score | flicker_p95 | flicker_frac | verdict |
 |---------------|-------|-------------|--------------|-------------|--------------|---------|
 | box           | SDF   | 86384       | 0.69         | 1.51        | 0.000        | PASS    |
 | box           | voxel | 107692      | 0.69         | 1.51        | 0.000        | PASS    |
 | sphere        | SDF   | 94032       | 0.42         | 0.68        | 0.000        | PASS    |
-| sphere        | voxel | 109176      | 3.79         | 6.61        | 0.701        | PASS    |
+| sphere        | voxel | 109176      | 4.72         | 8.55        | 0.823        | PASS    |
 | cylinder      | SDF   | 94480       | 0.31         | 0.65        | 0.000        | PASS    |
-| cylinder      | voxel | 105184      | 2.56         | 5.14        | 0.416        | PASS    |
-| ellipsoid     | SDF   | 43536       | 7.90         | 17.78       | 0.720        | **FAIL** |
-| ellipsoid     | voxel | 61960       | 2.34         | 4.68        | 0.330        | PASS    |
+| cylinder      | voxel | 105184      | 2.83         | 5.20        | 0.572        | PASS    |
+| ellipsoid     | SDF   | 43536       | 7.88         | 17.69       | 0.720        | **FAIL** |
+| ellipsoid     | voxel | 61960       | 2.83         | 5.13        | 0.424        | PASS    |
 | cone          | SDF   | 70912       | 0.11         | 0.32        | 0.000        | PASS    |
-| cone          | voxel | 82188       | 1.97         | 6.03        | 0.343        | PASS    |
+| cone          | voxel | 82188       | 2.54         | 7.95        | 0.447        | PASS    |
 | torus         | SDF   | 114928      | 0.23         | 0.54        | 0.000        | PASS    |
-| torus         | voxel | 125596      | 3.05         | 7.35        | 0.482        | PASS    |
-| wedge         | SDF   | 81136       | 3.73         | 12.08       | 0.410        | PASS    |
-| wedge         | voxel | 104596      | 0.83         | 2.02        | 0.002        | PASS    |
-| curved_panel  | SDF   | 56096       | 14.25        | 22.84       | 0.896        | **FAIL** |
-| curved_panel  | voxel | 76532       | 0.64         | 1.34        | 0.000        | PASS    |
+| torus         | voxel | 125596      | 3.43         | 7.93        | 0.509        | PASS    |
+| wedge         | SDF   | 81136       | 3.56         | 11.57       | 0.410        | PASS    |
+| wedge         | voxel | 104596      | 0.84         | 1.78        | 0.001        | PASS    |
+| curved_panel  | SDF   | 56096       | 14.25        | 22.82       | 0.896        | **FAIL** |
+| curved_panel  | voxel | 76532       | 0.94         | 2.07        | 0.000        | PASS    |
 
 The sweep exits 1: 14 of 16 runs pass.
 
-### Voxel-path run-to-run spread (2026-11-01)
+### Voxel-path run-to-run spread (2026-12-26)
 
-Three consecutive `RENDER=voxel bash scripts/dev/shape-rotate-jitter-sweep build`
-runs on one tree at `origin/master` `8a3840064` (macOS / Metal; zoom 8, 360
-steps, 30 deg/s, `--pivot-origin`, gate `MAX_JITTER=4.0`). Every shape scored
-identically in all three runs (`interior_px`, `jitter_score`, `flicker_p95` and
-`flicker_frac` match to the printed digits), so the max spread is 0 on all eight
-shapes. The scores also match the table above to two decimals.
+Three runs of the eight voxel rows with the build and settings above; the first is
+the voxel half of the table. Every shape scored identically in all three
+(`interior_px`, `jitter_score`, `flicker_p95` and `flicker_frac` match to the
+printed digits), so the max spread is 0 on all eight shapes.
 
-| shape         | run 1  | run 2  | run 3  | max spread | gate headroom (4.0 − score) |
+| shape         | run 1  | run 2  | run 3  | max spread | gate headroom (5.0 − score) |
 |---------------|--------|--------|--------|------------|-----------------------------|
-| box           | 0.6942 | 0.6942 | 0.6942 | 0.0000     | 3.31                        |
-| sphere        | 3.784  | 3.784  | 3.784  | 0.0000     | 0.216                       |
-| cylinder      | 2.5573 | 2.5573 | 2.5573 | 0.0000     | 1.44                        |
-| ellipsoid     | 2.3329 | 2.3329 | 2.3329 | 0.0000     | 1.67                        |
-| cone          | 1.9716 | 1.9716 | 1.9716 | 0.0000     | 2.03                        |
-| torus         | 3.0527 | 3.0527 | 3.0527 | 0.0000     | 0.947                       |
-| wedge         | 0.8317 | 0.8317 | 0.8317 | 0.0000     | 3.17                        |
-| curved_panel  | 0.6351 | 0.6351 | 0.6351 | 0.0000     | 3.36                        |
+| box           | 0.6942 | 0.6942 | 0.6942 | 0.0000     | 4.31                        |
+| sphere        | 4.718  | 4.718  | 4.718  | 0.0000     | 0.28                        |
+| cylinder      | 2.8273 | 2.8273 | 2.8273 | 0.0000     | 2.17                        |
+| ellipsoid     | 2.8266 | 2.8266 | 2.8266 | 0.0000     | 2.17                        |
+| cone          | 2.5351 | 2.5351 | 2.5351 | 0.0000     | 2.46                        |
+| torus         | 3.4293 | 3.4293 | 3.4293 | 0.0000     | 1.57                        |
+| wedge         | 0.841  | 0.841  | 0.841  | 0.0000     | 4.16                        |
+| curved_panel  | 0.9428 | 0.9428 | 0.9428 | 0.0000     | 4.06                        |
 
-**Outcome.** Every spread is under 0.5 and no shape sits within its own spread
-of the gate (tightest: sphere, 0.216 headroom against a 0 spread), so the
-voxel rows are part of the standing gate: under `RENDER=both` (or `voxel`) a
-voxel row over `MAX_JITTER` fails the sweep. No script change was needed —
-`run_one` already sets `worst_rc=1` for any failing row of either path.
+**Outcome.** No shape sits within its own spread of the gate (tightest: sphere,
+0.28 headroom against a 0 spread), so the voxel rows are part of the standing
+gate: under `RENDER=both` (or `voxel`) a voxel row over 5.0 fails the sweep.
 
 Mutation control (sphere and torus, whose SDF rows pass 0.5 at 0.42 and 0.23 but
-whose voxel rows score 3.78 and 3.05, so only a voxel row can fail them):
+whose voxel rows score 4.72 and 3.43, so only a voxel row can fail them):
 `RENDER=both MAX_JITTER=0.5 bash scripts/dev/shape-rotate-jitter-sweep build "sphere torus"`
-exits non-zero; the same command at the default gate exits zero.
+exits non-zero; at the default gates those four rows all pass.
 
 The spread is zero because the pivot-pinned voxel scene is deterministic on one
 host; it says nothing about cross-backend or cross-host differences (the OpenGL
@@ -156,12 +153,12 @@ The shapes that fail the SDF gate are the open work of the objective's jitter ro
 
 - **curved_panel, SDF path** — 14.25, 90% of the interior flickering. The
   concentric depth-band crawl (#1920).
-- **ellipsoid, SDF path** — 7.90, 72% of the interior flickering. The same
+- **ellipsoid, SDF path** — 7.88, 72% of the interior flickering. The same
   curved-SDF family.
 
-Passing but close to the gate, so the first to regress: **wedge SDF** (3.73),
-**sphere voxel** (3.79) and **torus voxel** (3.05). The voxel path runs
-higher than SDF on the smooth shapes (sphere 3.79 vs 0.42) while passing.
+Passing but close to their gates, so the first to regress: **sphere voxel**
+(4.72 against 5.0) and **wedge SDF** (3.56 against 4.0). The voxel path runs
+higher than SDF on the smooth shapes (sphere 4.72 vs 0.42) while passing.
 
 The curved-SDF crawl shows on only two of the SDF shapes (sphere, cylinder, cone
 and torus are at 0.11–0.42 on the same path), so the gate flags the crawl and not
@@ -182,15 +179,15 @@ voxel rows**. Setting `MAX_JITTER` replaces both.
   (ellipsoid and curved_panel). It is a starting threshold for the fix children:
   once the depth-band crawl is fixed, re-run this harness and tighten the gate to
   whatever headroom the fixed renderer leaves.
-- **Voxel, 5.0.** The sphere scores 4.70 without flickering. A ball given one
-  fixed colour per surface point for the whole turn scores 4.78, and halving the
-  yaw step halves the sphere's score to 2.43, which motion does and per-frame
-  flicker does not. The score is the ball's hard-edged faces crossing each pixel,
-  and contact shading raises it by adding contrast between those faces (3.90 with
-  `--no-ao`). A 4.0 gate would fail correct shading; 5.0 still sits well below the
-  crawling SDF ellipsoid (7.88).
+- **Voxel, 5.0.** The sphere scores 4.72 without flickering (4.70 at the commit of
+  the readings below). A ball given one fixed colour per surface point for the whole
+  turn scores 4.78, and halving the yaw step halves the sphere's score to 2.43, which
+  motion does and per-frame flicker does not. The score is the ball's hard-edged
+  faces crossing each pixel, and contact shading raises it by adding contrast between
+  those faces (3.90 with `--no-ao`). A 4.0 gate would fail correct shading; 5.0 still
+  sits well below the crawling SDF ellipsoid (7.88).
 
-The voxel gate has a cost: a new voxel flicker that adds less than about 0.30 to
+The voxel gate has a cost: a new voxel flicker that adds less than about 0.28 to
 the sphere row passes. The measurements behind it are on #6587 (macOS / Metal,
 `2113ac5d8`).
 
