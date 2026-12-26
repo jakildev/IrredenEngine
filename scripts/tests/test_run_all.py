@@ -456,6 +456,45 @@ class RunAllRunnerTest(unittest.TestCase):
                 self.assertLess(len(runner.stdout.read()), 1 << 20)
 
     @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_a_stop_while_the_writer_starts_ends_the_writer(self):
+        """TERM arrives before the first command that follows the writer's
+        launch, and nobody reads the pipe."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d, hook = Path(tmp) / "suites", Path(tmp) / "hook.sh"
+            d.mkdir()
+            _write(d, "test_a.py", f"print('x' * {1 << 21})\nraise SystemExit(5)\n")
+            _write(d, "test_b.py", _RECORD +
+                   "import time\nrecord('b', os.getpid())\ntime.sleep(60)\n")
+            # `set -T` makes the runner's functions inherit the trap.
+            hook.write_text(
+                "stop_at_the_writer() {\n"
+                "    [[ $BASH_SUBSHELL -eq 0 && $(jobs -r) == *.block* ]] || return 0\n"
+                "    trap - DEBUG\n"
+                f"    echo $! > {shlex.quote(str(d / 'writer'))}\n"
+                "    kill -TERM $$\n"
+                "}\n"
+                "set -T\n"
+                "trap stop_at_the_writer DEBUG\n")
+            runner = subprocess.Popen(
+                [verify_common.resolve_bash(), str(_RUN_ALL), "--jobs", "2", str(d)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+                env={**os.environ, "BASH_ENV": str(hook)})
+            self.addCleanup(runner.stdout.close)
+            self.addCleanup(runner.kill)
+            pids = _await_pids(d, 1)
+            self.assertEqual(len(pids), 1)
+            self.addCleanup(_kill, pids[0])
+            self.assertEqual(runner.wait(timeout=60), 143)
+            writer = int((d / "writer").read_text())
+            self.addCleanup(_kill, writer)
+            end = time.monotonic() + 5      # for init to reap it
+            while _alive(writer) and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertFalse(_alive(writer), "the writer outlived the runner")
+            self.assertFalse(_alive(pids[0]))
+            self.assertLess(len(runner.stdout.read()), 1 << 20)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
     def test_a_stopped_runner_leaves_no_suite_running(self):
         """A suite's own child must die too: the compilers are such children."""
         with tempfile.TemporaryDirectory() as tmp:

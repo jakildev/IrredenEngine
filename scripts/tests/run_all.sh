@@ -120,13 +120,17 @@ groups_ended() {
 # reaches the suite it is running and the compilers that suite started. INT goes
 # first because a suite can have children in a session of their own, which only
 # its own KeyboardInterrupt cleanup reaches: render-verify.py takes up to two
-# five-second graces to stop a pass.
-writer=
+# five-second graces to stop a pass. The process that writes a block shares the
+# runner's own group and holds nothing to clean up, so it is killed by its pid.
+# The job table already lists it when a trap runs right after its launch, which a
+# variable set from `$!` would not.
 stop_workers() {
     trap '' HUP INT PIPE TERM
     exec > /dev/null 2>&1       # bash reports a killed job, which a full pipe would block
-    [[ -z "$writer" ]] || kill -KILL "$writer" 2>/dev/null
     local pids pid step
+    for pid in $(jobs -rp); do
+        kill -0 -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+    done
     pids=$(jobs -p)
     for step in INT:150 TERM:20 KILL:10; do
         for pid in $pids; do kill "-${step%:*}" -- "-$pid" 2>/dev/null; done
@@ -211,13 +215,11 @@ print_finished() {
         [[ -z "${printed[$i]:-}" && -e "$WORK/$i.block" ]] || continue
         printed[$i]=1
         cat "$WORK/$i.block" &
-        writer=$!
-        if ! wait "$writer"; then
+        if ! wait "$!"; then
             printf 'FAIL  %s (result not printed)\n' "$(basename "${suites[$i]}")"
         elif [[ -e "$WORK/$i.passed" ]]; then
             delivered[$i]=1
         fi
-        writer=
     done
 }
 
