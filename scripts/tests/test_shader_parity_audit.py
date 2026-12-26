@@ -524,14 +524,46 @@ class CommandLineTest(unittest.TestCase):
 
 
 class CheckedInTreeTest(unittest.TestCase):
-    def test_checked_in_tree_is_clean(self):
-        failures, counts = audit.audit(audit.DEFAULT_ROOT, audit.DEFAULT_ALLOWLIST)
-        self.assertEqual(failures, [])
-        self.assertGreater(counts["glsl"], 0)
-        self.assertGreater(counts["metal"], 0)
-        self.assertGreater(counts["shared"], 0)
-        self.assertGreater(counts["twins"], 0)
-        self.assertGreater(counts["generated"], 0)
+    """The audit reads the checked-in tree. Its findings are graded by the
+    Shader Parity workflow, not here."""
+
+    POPULATIONS = ("glsl", "metal", "shared", "twins", "generated")
+
+    def assert_reads_the_tree(self, root, allowlist):
+        _, counts = audit.audit(root, allowlist)
+        for name in self.POPULATIONS:
+            self.assertGreater(counts[name], 0, name)
+        # The audit reports an allowlist it cannot read as a finding, and names
+        # the file only then: a finding about a row names the row.
+        problems = audit.load_allowlist(allowlist)[2]
+        self.assertEqual([p for p in problems if str(allowlist) in p], [])
+
+    def test_audit_reads_the_checked_in_tree(self):
+        self.assert_reads_the_tree(audit.DEFAULT_ROOT, audit.DEFAULT_ALLOWLIST)
+
+    def test_an_empty_or_unreadable_tree_is_caught(self):
+        tree = Tree()
+        self.addCleanup(tree.close)
+        with self.assertRaises(AssertionError):
+            self.assert_reads_the_tree(tree.root, audit.DEFAULT_ALLOWLIST)
+        with self.assertRaises(FileNotFoundError):
+            self.assert_reads_the_tree(tree.root / "absent", audit.DEFAULT_ALLOWLIST)
+        with self.assertRaises(AssertionError):
+            self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.root / "absent.json")
+        for text in ("{", "[]", '{"entries": {}}'):
+            with self.subTest(allowlist=text):
+                tree.allowlist.write_text(text)
+                with self.assertRaises(AssertionError):
+                    self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.allowlist)
+
+    def test_allowlist_findings_are_not_graded_here(self):
+        tree = Tree()
+        self.addCleanup(tree.close)
+        for text in ('{"entries": [], "twins": []}', '{"entries": [{}], "twins": [{}]}'):
+            with self.subTest(allowlist=text):
+                tree.allowlist.write_text(text)
+                self.assertNotEqual(audit.audit(audit.DEFAULT_ROOT, tree.allowlist)[0], [])
+                self.assert_reads_the_tree(audit.DEFAULT_ROOT, tree.allowlist)
 
 
 if __name__ == "__main__":

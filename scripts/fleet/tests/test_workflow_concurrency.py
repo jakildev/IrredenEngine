@@ -45,7 +45,7 @@ POLICY = {
     "pr-closes-lint.yml": PR_REPLACE,
     "python-lint.yml": BRANCH_REPLACE,
     "ratchet-tree.yml": NO_GROUP,
-    "render-harness-tests.yml": BRANCH_REPLACE,
+    "render-harness-tests.yml": PUSH_FINISHES,
     "restack-carry.yml": NO_GROUP,
     "rules-sweep.yml": BRANCH_REPLACE,
     "shader-parity.yml": PR_REPLACE,
@@ -283,6 +283,19 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "not cancel-in-progress",
             "\n".join(policy_errors("dependency-pins.yml", text)),
         )
+
+    def test_push_finishes_cancel_arm_mutations_fail(self):
+        text = self.workflow("render-harness-tests.yml")
+        match = _TOP_CONCURRENCY_RE.search(text)
+        self.assertIsNotNone(match)
+        start, end = match.span("cancel")
+        for literal, finding in (
+            ("true", "a push cancels a running suite"),
+            ("false", "a pull request head does not cancel its running suite"),
+        ):
+            with self.subTest(literal=literal):
+                mutated = text[:start] + literal + text[end:]
+                self.assertEqual(policy_errors("render-harness-tests.yml", mutated), [finding])
 
     def test_exception_mutations_fail(self):
         all_checks = self.workflow("all-checks.yml").replace(

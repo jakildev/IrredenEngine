@@ -149,12 +149,37 @@ class LintTest(unittest.TestCase):
 
 
 class RepositoryTreeTest(unittest.TestCase):
-    def test_tree_agrees(self):
-        problems = lint.check(lint.REPO)
-        self.assertEqual(problems, [], "\n".join(problems))
-        rows, table = lint.read_registry(lint.REPO)
+    """The lint reads the committed tree. Its findings are graded by the Header
+    Checks workflow, not here."""
+
+    def assert_reads_the_tree(self, root):
+        # Raises when the registry, a table or a stage header is not found.
+        lint.check(root)
+        rows, table = lint.read_registry(root)
         self.assertGreater(len(table), 0)
         self.assertIn("LIGHTING_TO_TRIXEL", rows)
+
+    def test_lint_reads_the_committed_tree(self):
+        self.assert_reads_the_tree(lint.REPO)
+
+    def test_an_empty_or_unreadable_tree_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(lint.LintError):
+                self.assert_reads_the_tree(root)
+            registry = root / lint.REGISTRY
+            registry.parent.mkdir(parents=True)
+            registry.write_text(
+                "StageRow kWorldRender[] = {{IRSystem::LIGHTING_TO_TRIXEL, true}};\n"
+                "CreateEdge kCreateEdges[] = {};\n"
+            )
+            with self.assertRaises(lint.LintError):
+                self.assert_reads_the_tree(root)
+            (registry.parent / "stage.hpp").write_text(
+                "struct System<LIGHTING_TO_TRIXEL> { static SystemId create() {} };\n"
+            )
+            with self.assertRaises(AssertionError):
+                self.assert_reads_the_tree(root)
 
 
 if __name__ == "__main__":

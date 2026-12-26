@@ -606,13 +606,37 @@ class CreationSizeTest(unittest.TestCase):
 
 
 class ProductionTreeTest(unittest.TestCase):
-    def test_committed_tree_fits_its_baseline(self):
+    """The lint measures the committed tree. Its findings are graded by the
+    Creation Size and Ratchet Tree workflows, not here."""
+
+    def assert_measures_the_tree(self):
+        self.assertTrue(lint.BASELINE.is_file(), "baseline absent")
+        output = io.StringIO()
+        # In process, because an uncaught exception in a subprocess also exits 1.
+        with redirect_stdout(output), redirect_stderr(output):
+            result = lint.main([])
+        # Never print the output raw: a finding is an `::error` line, which
+        # would annotate a job whose own check does not report it.
+        self.assertIn(result, (0, 1), output.getvalue())
+        self.assertRegex(output.getvalue(), r"(?m)^flags: creations/")
+        self.assertGreater(len(lint.scan_tree()["files"]), 0)
+
+    def test_lint_measures_the_committed_tree(self):
         self.assertTrue(SUBJECT.is_file(), "lint_creation_size.py subject absent")
-        result = subprocess.run(
-            [sys.executable, str(SUBJECT)], capture_output=True, text=True
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ok:", result.stdout)
+        self.assert_measures_the_tree()
+
+    @unittest.skipIf(lint is None, "lint_creation_size.py subject absent")
+    def test_an_empty_or_unreadable_tree_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(lint, "REPO", Path(tmp)):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.assert_measures_the_tree()
+                subprocess.run(["git", "init", "-q", tmp], check=True)
+                with self.assertRaises(AssertionError):
+                    self.assert_measures_the_tree()
+            with patch.object(lint, "BASELINE", Path(tmp) / "absent.json"):
+                with self.assertRaises(AssertionError):
+                    self.assert_measures_the_tree()
 
 
 if __name__ == "__main__":

@@ -146,9 +146,13 @@ on:
       - '.github/workflows/render-harness-tests.yml'
   workflow_dispatch:
 
+# A pull request's new head cancels the run still going on its old head. A
+# master push never cancels a run in progress, because the fleet grades master
+# on completed runs. A newer push replaces only a master run that is still
+# waiting for the group.
 concurrency:
   group: render-harness-tests-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -190,6 +194,10 @@ jobs:
       - name: Prove Pillow imports
         run: python3 -c "import PIL; print(PIL.__version__)"
 
+      # Hosted runners differ in CPU, and the suite times below follow it.
+      - name: Report the host CPU
+        run: lscpu
+
       # No separate "prove the gate still fires" step: run_all.sh's own
       # negative controls ship as test_run_all.py and run as one of the
       # suites below. It asserts the runner reports a failing suite, exits
@@ -198,6 +206,9 @@ jobs:
       # sibling's sys.path insert FAILS under the runner while passing under a
       # shared-interpreter discover.
       #
+      # One worker per hardware thread: the suites share no state. The log opens
+      # with both counts and gives each suite's time and the total.
+      #
       # The log is captured so the next step can prove the Pillow-dependent
       # suite ran rather than skipped. `shell: bash` is load-bearing: a bare
       # `run:` gets `bash -e {0}`, and only a named `shell: bash` adds
@@ -205,7 +216,7 @@ jobs:
       # test_run_all.py's WorkflowKeepsRunnerStatusTest pins this.
       - name: Run render harness tests
         shell: bash
-        run: bash scripts/tests/run_all.sh | tee run_all.log
+        run: bash scripts/tests/run_all.sh --jobs "$(nproc)" | tee run_all.log
 
       # run_all.sh reports `PASS  <suite> (<N> tests)`, with a `skipped`
       # suffix when any skipped. A suite that exited 0 without running its
