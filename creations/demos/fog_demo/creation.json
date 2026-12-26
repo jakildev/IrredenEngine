@@ -13,7 +13,7 @@
     {
       "name": "IRFogDemo",
       "display": "Fog demo",
-      "description": "Renders fog-of-war transitions and an optional moving observer.",
+      "description": "The three states of fog of war on one map: ground in sight is in full colour, explored ground is dimmed, and unexplored ground is black. An observer walks the map with a vision circle that reveals the ground around it. Try sending the observer across the map and watch the ground behind it dim.",
       "presets": [
         {
           "name": "Interactive",
@@ -29,5 +29,9 @@
       ]
     }
   ],
-  "tier": "example"
+  "tier": "example",
+  "source": [
+    {"path": "creations/demos/fog_demo/scenes/observer.cpp", "note": "an observer that walks to a clicked point with a tracking vision circle"},
+    {"path": "engine/prefabs/irreden/render/fog_of_war.hpp", "note": "cells, vision circles and line of sight"}
+  ]
 }

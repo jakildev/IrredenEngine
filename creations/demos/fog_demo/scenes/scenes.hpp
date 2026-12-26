@@ -157,20 +157,24 @@ void probeEntityRevealIds(State &demo);
 constexpr int kRevealRadius = 18;
 constexpr int kBandWidth = 8;
 
+// The default scene's square floor box, and the plane its top is drawn on.
+constexpr float kFloorSize = 96.0f;
+constexpr float kFloorZ = 5.0f;
+constexpr float kFloorThickness = 2.0f;
+constexpr float kFloorTopZ = kFloorZ - kFloorThickness * 0.5f;
+constexpr float kObserverMarkerZ = 0.0f;
+
 // --player-walk: a "detached player" — an SDF pillar marker —
 // walks in a straight line at a SUB-VOXEL per-frame step while its analytic
-// vision circle (radius kWalkVisionRadius) tracks its float position. The camera
+// vision circle (the observer's radius) tracks its float position. The camera
 // is fixed (origin), so across the captured sequence the disc + marker slide
 // smoothly to the side, the disc edge advances by fractional-voxel amounts, the
 // floor reveals (and re-hides behind the trailing edge), and the flat floor
 // tiles in its path resolve as crisp partial CRESCENTS that never snap to the
 // cell grid — the property a single still can't show and the voxel-grid
 // `revealRadius` path cannot produce.
-constexpr float kWalkVisionRadius = 8.0f;
-constexpr float kWalkStepPerFrame = 0.22f; // sub-voxel per-render-frame advance (< 1 cell)
-constexpr float kWalkStartX = -3.0f;
-constexpr float kWalkY = 0.0f;
-constexpr float kWalkGroundZ = 0.0f;
+constexpr IRMath::vec2 kWalkStart{-3.0f, 0.0f};
+constexpr IRMath::vec2 kWalkTarget{40.0f, 0.0f};
 
 // --edge-zoom (filled cross-section): a STATIC analytic vision
 // circle at the origin with VOXEL objects straddling its boundary, zoomed in so
@@ -315,7 +319,16 @@ extern const IRVideo::AutoScreenshotShot kDepthSlabShots[2];
 extern const IRVideo::AutoScreenshotShot kManySourcesShots[1];
 extern const IRVideo::AutoScreenshotShot kChannelProbeShots[1];
 
-void driveMovingObserver(State &demo);
+// Places the marker at @p position with its target there, so it stands still.
+void spawnObserver(State &demo, IRMath::vec2 position);
+// Moves the marker one step toward its target and its vision circle with it.
+void stepObserver(State &demo);
+// Runs at the render front; steps a sent observer and remembers what it sees.
+void driveObserver(State &demo);
+// Sends the observer to the ground under the pointer. The first call replaces
+// the authored reveal with explored ground and spawns the marker.
+void sendObserver(State &demo);
+void registerObserverControls(State &demo);
 void drivePlayerWalk(State &demo);
 void probeDetachedCanvas(const State &demo);
 void probeLuaFogUpload(State &demo);

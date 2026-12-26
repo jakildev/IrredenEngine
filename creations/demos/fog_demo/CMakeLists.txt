@@ -6,6 +6,7 @@ add_executable(IRFogDemo
     scenes/ceiling_shadow.cpp
     scenes/edge.cpp
     scenes/explored.cpp
+    scenes/observer.cpp
     scenes/occlusion.cpp
     scenes/occlusion_scene.cpp
     scenes/probes.cpp

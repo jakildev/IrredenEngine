@@ -93,15 +93,18 @@ struct LuaFogProbeState {
     IREntity::EntityId probeEntity_ = IREntity::kNullEntity;
 };
 
-struct MovingObserverState {
-    bool enabled_ = false; // --moving-observer: per-frame analytic vision circle
-    int frame_ = 0;        // deterministic frame index for the orbit
+// The driven observer: a marker walking toward target_ with an analytic vision
+// circle around it. marker_ is null until the observer is first sent.
+struct ObserverState {
+    IREntity::EntityId marker_ = IREntity::kNullEntity;
+    IRMath::vec2 position_{0.0f};
+    IRMath::vec2 target_{0.0f};
+    float visionRadius_ = 8.0f;
 };
 
 struct PlayerWalkState {
-    bool enabled_ = false;        // --player-walk: walking detached player + tracking vision circle
-    int frame_ = 0;               // deterministic per-frame index for the walk
-    IREntity::EntityId entity_{}; // the moving marker, repositioned each frame
+    bool enabled_ = false; // --player-walk
+    int frame_ = 0;
 };
 
 struct EdgeState {
@@ -322,7 +325,7 @@ struct LosBenchState {
 struct State {
     AutoCaptureState capture_;
     LuaFogProbeState luaProbe_;
-    MovingObserverState movingObserver_;
+    ObserverState observer_;
     PlayerWalkState playerWalk_;
     EdgeState edge_;
     DetachedState detached_;
