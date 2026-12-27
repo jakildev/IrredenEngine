@@ -19,7 +19,6 @@ import importlib.util
 import io
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -3541,7 +3540,8 @@ class TipBrokenWithNoIncident(SuiteCase):
         self.slow_suite_broken_on_the_tip()
         self.refused("without this head")
         self.open_incident(901)
-        shutil.rmtree(self.home / ".fleet" / "trial-merge")
+        for record in (self.home / ".fleet" / "trial-merge").rglob("*.json"):
+            record.unlink()
         self.assert_the_replacement_is_told(SLOW_SUITE)
 
     def test_a_replacement_incident_is_told_what_the_tier_reading_gave_the_first(self):
