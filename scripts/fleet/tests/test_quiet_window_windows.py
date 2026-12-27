@@ -1240,6 +1240,60 @@ class RecordScanTest(unittest.TestCase):
             self.assertEqual(self.finish(record, report), (76, ["BREACH", "- events-unread"]))
         self.assertEqual(self.phase(record), "released")
 
+    def test_leases_that_cannot_be_listed_end_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.helper.LEASES.mkdir(parents=True, exist_ok=True)
+        with self.failing("iterdir", self.helper.LEASES):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- leases-unread"]))
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+
+    def test_leases_that_list_on_the_next_look_leave_the_hold_quiet(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        looks = [OSError(5, "Input/output error"), []]
+        with mock.patch.object(self.helper, "lease_rows", side_effect=looks) as sweep:
+            self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+        self.assertEqual(sweep.call_count, 2)
+
+    def test_a_record_that_cannot_be_marked_released_ends_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        with mock.patch.object(self.helper, "update_record", side_effect=OSError(28, "full")):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- release-unwritten"]))
+        self.assertEqual(self.phase(record), "held")
+
+    def test_a_report_that_cannot_be_written_ends_the_finish_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        argv = ["finish", record.name, "0", "--report", str(report)]
+        args = self.helper.parser().parse_args(argv)
+        printed = io.StringIO()
+        with mock.patch.object(self.helper.sys, "stderr", printed):
+            with mock.patch.object(self.helper, "write_report", side_effect=OSError(28, "full")):
+                self.assertEqual(args.func(args), 76)
+        self.assertIn("QUIET-BREACH - report-unwritten", printed.getvalue())
+        self.assertEqual(self.phase(record), "released")
+
+    def test_a_stop_that_cannot_be_removed_does_not_keep_the_next_one(self):
+        record = self.open_record()
+        self.hold(record)
+        stops = []
+        for tag in ("first", "second"):
+            stop = self.helper.LEASES / tag / self.helper.RUNTIME_HELD_FILE
+            self.helper.atomic_json(stop, {"pid": 1, "start_time": 1, "tag": tag})
+            stops.append(stop)
+        held = {**self.helper.read_json(record / "record.json"), "path": str(record)}
+        with mock.patch.object(self.helper, "HOLDS_RUNTIMES", True), mock.patch.object(
+            self.helper, "continue_runtime", return_value=self.helper.GONE
+        ), self.failing("unlink", stops[0]):
+            self.assertEqual(self.helper.release_runtimes(held), (["first", "second"], False))
+        self.assertEqual([stop.exists() for stop in stops], [True, False])
+
     def test_absent_is_true_only_for_a_path_known_to_be_gone(self):
         record = self.open_record()
         self.assertFalse(self.helper.absent(record / "record.json"))

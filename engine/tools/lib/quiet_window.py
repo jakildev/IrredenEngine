@@ -117,7 +117,7 @@ def read_json(path: Path) -> dict | None:
         with path.open(encoding="utf-8") as handle:
             value = json.load(handle)
         return value if isinstance(value, dict) else None
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except (OSError, ValueError):
         return None
 
 
@@ -1055,6 +1055,13 @@ RECORD_UNREAD_CAUSE = "- record-unread"
 # loss it could not write.
 EVENTS_UNREAD_CAUSE = "- events-unread"
 STOPS_UNSETTLED_CAUSE = "- stops-unsettled"
+# The report line of a finish whose last sweep of the leases failed before it
+# had seen every held lease covered.
+LEASES_UNREAD_CAUSE = "- leases-unread"
+# The report line of a finish that could not mark its record released, and what
+# one prints when the report itself could not be written.
+RELEASE_UNWRITTEN_CAUSE = "- release-unwritten"
+REPORT_UNWRITTEN_CAUSE = "- report-unwritten"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -1242,11 +1249,12 @@ def settle_stop(stop: Path) -> bool:
     """Continue the runtime of the stop recorded at `stop` outside a window's finish.
 
     The caller has the hold lock. True once the record is gone; False, with the
-    record left where it is, when this process could not reach the runtime or
-    could not write its loss. A runtime that died while it was stopped is
-    written to the window that has not released its hold, whose report then
-    names it. The stop record goes last, so a cleanup that is cut short leaves
-    the finish one of the two to read. With no such window there is no report.
+    record left where it is, when this process could not reach the runtime, or
+    could not write its loss or remove the record. A runtime that died while it
+    was stopped is written to the window that has not released its hold, whose
+    report then names it. The stop record goes last, so a cleanup that is cut
+    short leaves the finish one of the two to read. With no such window there is
+    no report.
     """
     held = read_json(stop)
     outcome = continue_runtime(held)
@@ -1264,7 +1272,10 @@ def settle_stop(stop: Path) -> bool:
                 note_loss(Path(row["path"]), tag)
             except OSError:
                 return False
-    stop.unlink(missing_ok=True)
+    try:
+        stop.unlink(missing_ok=True)
+    except OSError:
+        return False
     return True
 
 
@@ -1297,11 +1308,12 @@ def release_runtimes(record: dict) -> tuple[list[str], bool]:
     and whether every recorded stop was settled. A runtime this process may not
     signal keeps its stop, for the next sweep of a reader that can, and counts
     as settled: it still runs. One whose stop could not be read, or whose loss
-    could not be written to the window, does not: its stop stays for a finish
-    run again. The loss is written before the stop goes, so a finish cut short
-    between the two leaves the next one something to read. A window that never
-    held, or whose hold stops nothing, has no stop to release: each belongs to
-    another window, or to the next sweep.
+    could not be written to the window, does not, and neither does one whose
+    stop could not be removed: that stop stays for a finish run again. The loss
+    is written before the stop goes, so a finish cut short between the two
+    leaves the next one something to read. A window that never held, or whose
+    hold stops nothing, has no stop to release: each belongs to another window,
+    or to the next sweep.
     """
     lost: list[str] = []
     if record.get("phase") != "held" or not stops_runtimes(record):
@@ -1323,7 +1335,10 @@ def release_runtimes(record: dict) -> tuple[list[str], bool]:
             except OSError:
                 settled = False
                 continue
-        stop.unlink(missing_ok=True)
+        try:
+            stop.unlink(missing_ok=True)
+        except OSError:
+            settled = False
     return lost, settled
 
 
@@ -1933,15 +1948,23 @@ def cmd_barrier(args: argparse.Namespace) -> int:
 
 
 def uncovered_leases(record: dict, released_at: float) -> list[str]:
-    """Wait for each held lease's sample past the release; returns the tags that never got one.
+    """Wait for each held lease's sample past the release; returns a report line per lease without one.
 
-    It sweeps leases, so its caller does not have the hold lock.
+    A sweep that fails is tried again until the wait ends, since a later one
+    that reads is the whole evidence. When the last one failed, that is a line
+    too. It sweeps leases, so its caller does not have the hold lock.
     """
     deadline = time.time() + 2 * float(record["settle_sample_seconds"]) + 1
     snapshot = set(record.get("snapshot", []))
+    incomplete, unread = list(snapshot), False
     while time.time() < deadline:
-        by_tag = {row["tag"]: row for row in lease_rows()}
-        incomplete = []
+        try:
+            by_tag = {row["tag"]: row for row in lease_rows()}
+        except OSError:
+            unread = True
+            time.sleep(0.1)
+            continue
+        incomplete, unread = [], False
         for tag in snapshot:
             row = by_tag.get(tag)
             parkers = row.get("parkers", []) if row else []
@@ -1956,7 +1979,7 @@ def uncovered_leases(record: dict, released_at: float) -> list[str]:
         if not incomplete:
             break
         time.sleep(0.1)
-    return incomplete
+    return [f"{tag} uncovered" for tag in incomplete] + [LEASES_UNREAD_CAUSE] * unread
 
 
 def window_events(record: Path) -> tuple[list[str], bool]:
@@ -2005,30 +2028,36 @@ def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
     And whether the hold is closed. It is not where the record could not be
     read inside the lock, or a recorded stop was left unsettled: the record
     then has to stay held, for a finish run again or the sweep after the
-    owner's end to settle what this one could not.
+    owner's end to settle what this one could not. No step that fails escapes:
+    each is a cause, so the finish always has a report to write. A failed sweep
+    of the leases does not keep the runtimes stopped, which the release below
+    settles by its own reads.
     """
-    failures = [f"{tag} uncovered" for tag in uncovered_leases(record, released_at)]
+    failures = uncovered_leases(record, released_at)
     path = Path(record["path"])
     lost: list[str] = []
     closed = False
-    # Another process that lets a runtime go moves the loss from the stop record
-    # to an event, so both are read inside one hold of the lock. The events come
-    # first: a runtime works again as soon as it is released.
-    with hold_lock():
-        lines, complete = window_events(path)
-        failures.extend(dict.fromkeys(lines))
-        if not complete:
-            failures.append(EVENTS_UNREAD_CAUSE)
-        # The wait for coverage ran outside the lock. An owner that ended during
-        # it has had its record swept, with the events written to it, and the
-        # stops recorded now may be a later window's.
-        current, cause = own_record(path)
-        if current is None:
-            failures.append(cause)
-        else:
-            lost, closed = release_runtimes({**current, "path": str(path)})
-            if not closed:
-                failures.append(STOPS_UNSETTLED_CAUSE)
+    try:
+        # Another process that lets a runtime go moves the loss from the stop
+        # record to an event, so both are read inside one hold of the lock. The
+        # events come first: a runtime works again as soon as it is released.
+        with hold_lock():
+            lines, complete = window_events(path)
+            failures.extend(dict.fromkeys(lines))
+            if not complete:
+                failures.append(EVENTS_UNREAD_CAUSE)
+            # The wait for coverage ran outside the lock. An owner that ended
+            # during it has had its record swept, with the events written to it,
+            # and the stops recorded now may be a later window's.
+            current, cause = own_record(path)
+            if current is None:
+                failures.append(cause)
+            else:
+                lost, closed = release_runtimes({**current, "path": str(path)})
+                if not closed:
+                    failures.append(STOPS_UNSETTLED_CAUSE)
+    except OSError:
+        failures.append(STOPS_UNSETTLED_CAUSE)
     gone = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(lost)]
     failures.extend(line for line in gone if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
@@ -2058,13 +2087,20 @@ def cmd_finish(args: argparse.Namespace) -> int:
         failures, closed = close_hold(record, released_at)
         if over_budget:
             failures.append(BUDGET_CAUSE)
+    if closed:
+        try:
+            update_record(args.record, phase="released", released_at=now())
+        except FileNotFoundError:
+            pass
+        except OSError:
+            failures.append(RELEASE_UNWRITTEN_CAUSE)
     if args.report:
-        write_report(args.report, "BREACH" if failures else "GUARDED", failures)
+        try:
+            write_report(args.report, "BREACH" if failures else "GUARDED", failures)
+        except OSError:
+            failures.append(REPORT_UNWRITTEN_CAUSE)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
-    if closed:
-        with contextlib.suppress(FileNotFoundError):
-            update_record(args.record, phase="released", released_at=now())
     if args.command_exit != 0:
         return args.command_exit
     return 76 if failures else 0

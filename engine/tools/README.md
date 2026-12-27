@@ -228,7 +228,11 @@ queued benchmark's own.
   was closed: a finish that left a recorded stop it could not read ends
   `BREACH` with `- stops-unsettled` and leaves the record held too. One that
   could not read every event written to its window ends `BREACH` with
-  `- events-unread`. A finish writes a runtime's loss to its window before it
+  `- events-unread`. One whose sweeps of the leases failed until its wait for
+  coverage ended adds `- leases-unread`, and one that could not mark its record
+  released adds `- release-unwritten`. No read or write that fails keeps a
+  finish from its report; one that cannot write the report itself exits 76 and
+  prints `- report-unwritten`. A finish writes a runtime's loss to its window before it
   removes the stop, so one cut short there still names it when run again. A
   runtime that died while stopped, collected by its parent or not, ends the hold
   `BREACH` with `<tag> runtime-gone`. `[quiet] hold_runtimes = "off"` (env
