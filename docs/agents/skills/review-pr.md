@@ -39,10 +39,9 @@ Never from inside an unrelated working session.
 ## Model expectations
 
 - **Sonnet first pass** catches style, obvious bugs, naming, untested
-  branches, and flags anything subtle (lifetime, concurrency, deep
-  invariants, GPU/CPU handoff) with "I am not confident on this invariant,
-  please Opus-review:". State in the verdict whether Opus escalation is
-  needed.
+  branches. Anything subtle it cannot confirm (lifetime, concurrency, deep
+  invariants, GPU/CPU handoff) ends the body with `Opus recheck required:
+  <reason>` (§ "Escalation footer"), the line the verdict tools read.
 - **Opus second or sole pass** for core invariants, performance, GPU/CPU
   sync, concurrency, or any Sonnet escalation. Read the prior Sonnet review
   first and focus on what it could not confirm. **fleet doc** "Model split".
@@ -288,13 +287,13 @@ blocking by definition.
 
 ### 5b. Set the verdict label
 
-The edges are `verdict-approve`, `verdict-approve-nits` (a non-empty
-`### Nits`), `verdict-needs-fix`, and `verdict-needs-opus-recheck` (sonnet
-class, approve pending an Opus recheck). `--submit` already applied yours;
-do not apply it again. An interactive human runs `fleet-review-verdict <edge>
-<N>` right after `gh pr review`, without `--agent`: the tool verifies a
-review pinned to the current head, then delegates the swap to
-`fleet-transition`. A PR carries exactly one of
+The edges are `verdict-needs-fix`, `verdict-needs-opus-recheck` (sonnet
+class, an approve with `Opus recheck required:`, nits or not),
+`verdict-approve-nits` (a non-empty `### Nits`), and `verdict-approve`.
+`--submit` already applied yours; do not apply it again. An interactive human
+runs `fleet-review-verdict <edge> <N>` right after `gh pr review`, without
+`--agent`: the tool verifies a review pinned to the current head, then
+delegates the swap to `fleet-transition`. A PR carries exactly one of
 `fleet:approved` / `fleet:needs-fix`; `fleet:has-nits`
 rides on top of `fleet:approved` and covers only `### Nits` (amend-worthy)
 — `### Nits (follow-up)` sets no label and rides the author's next PR

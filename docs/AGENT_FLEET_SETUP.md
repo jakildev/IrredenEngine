@@ -1029,8 +1029,8 @@ or Sonnet-escalated ones. In the reviewer-loop pattern that means:
   unreviewed PR at Sonnet cost, and writes a verdict. If the PR
   touches `engine/render/`, `engine/entity/`, `engine/system/`,
   `engine/world/`, `engine/audio/`, `engine/video/`, or
-  `engine/math/`, or the Sonnet verdict ends with an Opus-escalation
-  line, the review body explicitly says "please Opus-recheck."
+  `engine/math/`, or Sonnet is unsure of anything, the review body ends
+  with `Opus recheck required: <reason>`.
 - `opus-reviewer` uses `/loop 30m` and filters for PRs whose latest
   Sonnet review asked for an Opus recheck. It reads the Sonnet review
   first, then focuses on what Sonnet couldn't confirm — concurrency,
