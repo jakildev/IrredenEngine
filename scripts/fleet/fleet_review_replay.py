@@ -37,6 +37,9 @@ Review records arrive in two spellings — the GraphQL list the scout fetches
 
 CLI (fleet-review-verdict is bash; it shells out here rather than re-parsing):
 
+  fleet_review_replay.py skip-swap --pull <pr.json> --reviews <rest-reviews.json> --after <oid>
+      exit 0 if the approval label is gone or a fleet approval covers the
+      pushed or live head. Any other exit requests re-review.
   fleet_review_replay.py inspect --reviews <rest-reviews.json> --head <oid>
       prints one tab-separated line for the head review:
       `<author>\\t<fleet 0|1>\\t<edge|->\\t<reason>\\t<dispatch|->\\t<agent|->`
@@ -321,6 +324,30 @@ def load_review_pages(text):
     return [review for page in pages for review in page]
 
 
+def _cmd_skip_swap(args, reviews):
+    try:
+        with open(args.pull, encoding="utf-8") as handle:
+            pull = json.load(handle)
+        head = pull["head"]["sha"]
+        labels = pull["labels"]
+        if not isinstance(head, str) or not head or not isinstance(labels, list):
+            raise ValueError("invalid head or labels")
+        names = [label["name"] for label in labels]
+        if not all(isinstance(name, str) for name in names):
+            raise ValueError("invalid label name")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"fleet_review_replay: cannot read pull request: {exc}", file=sys.stderr)
+        return 2
+    if "fleet:approved" not in names:
+        return 0
+    fleet = [row for row in reviews if is_fleet_review(row)]
+    for oid in (args.after, head):
+        review = head_review(fleet, oid)
+        if review and verdict_edge(review["body"])[0] in (EDGE_APPROVE, EDGE_APPROVE_NITS):
+            return 0
+    return 1
+
+
 def _cmd_inspect(args, reviews):
     review = head_review(reviews, args.head)
     if review is None:
@@ -355,10 +382,19 @@ def main(argv):
     pinned.add_argument("--fleet", action="store_true",
                         help="count only a review from a FLEET_REVIEW_ACTORS login")
     pinned.set_defaults(run=_cmd_pinned)
+    skip = sub.add_parser("skip-swap", help="whether auto-rereview should leave labels alone")
+    skip.add_argument("--pull", required=True, help="live REST pull request JSON")
+    skip.add_argument("--reviews", required=True, help="REST pulls/<N>/reviews JSON")
+    skip.add_argument("--after", required=True, help="pushed head SHA")
+    skip.set_defaults(run=_cmd_skip_swap)
     args = parser.parse_args(argv[1:])
     try:
         with open(args.reviews, encoding="utf-8") as handle:
-            reviews = load_review_pages(handle.read())
+            text = handle.read()
+            reviews = load_review_pages(text)
+            if args.cmd == "skip-swap" and (not text.strip() or
+                                            any(not isinstance(r, dict) for r in reviews)):
+                raise ValueError("invalid reviews response")
     except (OSError, ValueError) as exc:
         print(f"fleet_review_replay: cannot read reviews: {exc}", file=sys.stderr)
         return 2

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Exercise auto-rereview's classify step as GitHub Actions runs it."""
+"""Exercise auto-rereview's classify and swap steps as GitHub Actions runs it."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -39,21 +40,21 @@ def run(
     )
 
 
-def extract_classify_run(text: str) -> str:
+def extract_run(text: str, marker: str) -> str:
     lines = text.splitlines()
-    classify = next(
-        (index for index, line in enumerate(lines) if line.strip() == "id: classify"),
+    start = next(
+        (index for index, line in enumerate(lines) if line.strip() == marker),
         None,
     )
-    if classify is None:
-        raise ValueError("classify step id is missing")
+    if start is None:
+        raise ValueError(f"{marker} id is missing")
 
     run_line = next(
-        (index for index in range(classify + 1, len(lines)) if lines[index].strip() == "run: |"),
+        (index for index in range(start + 1, len(lines)) if lines[index].strip() == "run: |"),
         None,
     )
     if run_line is None:
-        raise ValueError("classify step run block is missing")
+        raise ValueError(f"{marker} run block is missing")
 
     body: list[str] = []
     for line in lines[run_line + 1 :]:
@@ -61,7 +62,7 @@ def extract_classify_run(text: str) -> str:
             break
         body.append(line)
     if not body:
-        raise ValueError("classify step run block is empty")
+        raise ValueError(f"{marker} run block is empty")
 
     indentation = min(
         len(line) - len(line.lstrip()) for line in body if line.strip()
@@ -111,7 +112,7 @@ def validate_workflow(path: Path) -> str:
     if len(set(expressions)) != 1:
         raise ValueError("SCRIPTS expression differs from sibling workflows")
 
-    run_block = extract_classify_run(text)
+    run_block = extract_run(text, "id: classify")
     script = re.search(r'\$SCRIPTS(/[^"\s]+)', run_block)
     if script is None:
         raise ValueError("classify run block does not invoke a SCRIPTS path")
@@ -205,6 +206,80 @@ class AutoRereviewWorkflowTests(unittest.TestCase):
             result = self.classify(repo, scripts_path, before, after, base)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(expected, result.output)
+
+    def check_swap(self, reviews, expected=True, *, labels=("fleet:approved",), fail=""):
+        workflow = WORKFLOW.read_text()
+        self.assertIn("- name: Swap fleet:approved", workflow)
+        step = extract_run(workflow, "- name: Swap fleet:approved → human:re-review")
+        stub = self.root / "gh"
+        stub.write_text("""#!/usr/bin/env bash
+case "$*" in
+  "api repos/example/project/pulls/7")
+    [[ $FAIL != pull ]] || exit 1
+    echo "$PULL" ;;
+  "api repos/example/project/pulls/7/reviews?per_page=100 --paginate --slurp")
+    [[ $FAIL != reviews ]] || exit 1
+    echo "$REVIEWS" ;;
+  "pr edit 7 --repo example/project --remove-label fleet:approved --add-label human:re-review")
+    echo edit ;;
+  "pr comment 7 --repo example/project --body "*) echo comment ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+""")
+        stub.chmod(0o755)
+        env = os.environ | {
+            "PR": "7", "REPO": "example/project", "AFTER": "pushed",
+            "RUNNER_TEMP": str(self.root), "SCRIPTS": str(SCRIPTS),
+            "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
+            "FLEET_REVIEW_ACTORS": "reviewer",
+            "PULL": json.dumps({"head": {"sha": "live"},
+                                "labels": [{"name": name} for name in labels]}),
+            "REVIEWS": "broken" if fail == "json" else json.dumps([[], reviews]),
+            "FAIL": fail,
+        }
+        result = run(BASH, "-e", "-c", step, cwd=self.root, check=False, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("unexpected gh call", result.stderr)
+        writes = [line for line in result.stdout.splitlines() if line in ("edit", "comment")]
+        self.assertEqual(writes, ["edit", "comment"] if expected else [], result.stderr)
+
+    @staticmethod
+    def review(commit="pushed", verdict="approve", **fields):
+        return {
+            "user": {"login": "reviewer"}, "author_association": "MEMBER",
+            "commit_id": commit, "submitted_at": "2026-01-01T00:00:00Z",
+            "state": "COMMENTED", "body": f"**Verdict:** {verdict}\nReviewed by fleet",
+        } | fields
+
+    def test_pushed_head_approved(self):
+        self.check_swap([self.review()], expected=False)
+
+    def test_live_head_approved_with_nits(self):
+        self.check_swap([self.review("live", "approve\n### Nits\n- typo")], expected=False)
+
+    def test_label_gone(self):
+        self.check_swap([], expected=False, labels=("fleet:needs-fix",))
+
+    def test_no_approval(self):
+        self.check_swap([])
+
+    def test_old_approval(self):
+        self.check_swap([self.review("before")])
+
+    def test_superseded_approval(self):
+        self.check_swap([self.review(), self.review(verdict="needs-fix",
+                                                    submitted_at="2026-01-02T00:00:00Z")])
+
+    def test_untrusted_or_inactive_approval(self):
+        for fields in ({"user": {"login": "someone"}}, {"author_association": "NONE"},
+                       {"state": "DISMISSED"}, {"state": "PENDING"}, {"submitted_at": None}):
+            with self.subTest(fields=fields):
+                self.check_swap([self.review(**fields)])
+
+    def test_unreadable_state(self):
+        for failure in ("pull", "reviews", "json"):
+            with self.subTest(failure=failure):
+                self.check_swap([], labels=(), fail=failure)
 
     def test_checked_in_workflow_runs_under_both_script_layouts(self) -> None:
         self.assert_layout_reads(self.engine_scripts)

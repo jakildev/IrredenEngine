@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Classify a force-push to a fleet:approved PR as a mechanical rebase (net
+# Classify a push to a fleet:approved PR as a mechanical rebase (net
 # content unchanged) vs a real content change, so the auto-rereview workflow
 # only strips fleet:approved when the diff actually changed.
 #
@@ -82,13 +82,14 @@ is_docs_path() {  # $1 = repo-relative path
 # changed set (rename edge cases) is conservative: false.
 docs_only_delta() {
   local f o n all any=false
-  all=$( { git diff --name-only "$OLD_BASE" "$BEFORE"
-           git diff --name-only "$BASE_SHA" "$AFTER"; } | sort -u )
-  if [ -z "$all" ]; then echo false; return; fi
+  all=$( { git diff --no-renames --name-only "$OLD_BASE" "$BEFORE" &&
+           git diff --no-renames --name-only "$NEW_BASE" "$AFTER"; } | sort -u ) || return 1
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    o=$(git diff "$OLD_BASE" "$BEFORE" -- "$f" | git patch-id --stable | awk '{print $1}')
-    n=$(git diff "$BASE_SHA" "$AFTER" -- "$f" | git patch-id --stable | awk '{print $1}')
+    # Git quotes unusual paths. Never treat the quoted form as a pathspec.
+    [[ "$f" != '"'* ]] || return 1
+    o=$(net_patch_id "$OLD_BASE" "$BEFORE" -- "$f") || return 1
+    n=$(net_patch_id "$NEW_BASE" "$AFTER" -- "$f") || return 1
     [ "$o" = "$n" ] && continue
     any=true
     if ! is_docs_path "$f"; then echo false; return; fi
@@ -110,78 +111,46 @@ git cat-file -e "${BEFORE}^{commit}" 2>/dev/null \
 # Net content of a tip against an explicit base, hashed by patch-id (stable
 # across rebase/SHA churn). Empty stdout => "unknown", handled by the caller.
 net_patch_id() {  # $1 = base  $2 = tip
-  git diff "$1" "$2" | git patch-id --stable | awk '{print $1}'
+  git --literal-pathspecs diff "$@" | git patch-id --verbatim | awk '{print $1}'
 }
 
-if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-  echo "before commit $BEFORE unavailable — cannot prove a rebase; re-reviewing." >&2
+rereview() {
+  echo "Cannot establish the PR diff — re-reviewing." >&2
   emit false
   emit_docs false
   exit 0
-fi
+}
 
-# Fast-forward push (BEFORE is an ancestor of AFTER): commits were added on
-# top with the base untouched — the dominant nit-fix / follow-up-commit shape.
-# Not a mechanical rebase by construction, and the delta is exactly
-# BEFORE..AFTER, so the docs-only decision reads it directly instead of going
-# through the BEFORE~N base recovery below (which assumes a count-preserving
-# force-push and mis-anchors when commits were added).
-if git merge-base --is-ancestor "$BEFORE" "$AFTER" 2>/dev/null; then
-  echo "fast-forward push — delta is BEFORE..AFTER." >&2
-  emit false
-  DOCS_ONLY=true
-  ANY_CHANGED=false
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    ANY_CHANGED=true
-    if ! is_docs_path "$f"; then DOCS_ONLY=false; break; fi
-    echo "changed docs path: $f" >&2
-  done <<EOF_FF
-$(git diff --name-only "$BEFORE" "$AFTER")
-EOF_FF
-  [ "$ANY_CHANGED" = true ] || DOCS_ONLY=false
-  if [ "$DOCS_ONLY" = true ]; then
-    echo "Every changed file is non-canon documentation — keeping approval." >&2
-  else
-    echo "Delta reaches code or canon docs — re-reviewing." >&2
-  fi
-  emit_docs "$DOCS_ONLY"
-  exit 0
-fi
+# A fast-forward can include merges of the base. BEFORE..AFTER would
+# attribute upstream changes to the PR.
+git merge-base --is-ancestor "$BEFORE" "$AFTER"
+case $? in
+  0)
+    OLD_BASE=$(git merge-base "$BASE_SHA" "$BEFORE") || rereview
+    NEW_BASE=$(git merge-base "$BASE_SHA" "$AFTER") || rereview
+    ;;
+  1)
+    NEW_BASE=$BASE_SHA
+    N=$(git rev-list --count "$BASE_SHA..$AFTER") || rereview
+    [ "$N" -gt 0 ] || rereview
+    OLD_BASE=$(git rev-parse --verify --quiet "${BEFORE}~${N}^{commit}") || rereview
+    ;;
+  *) rereview ;;
+esac
 
-# The child's own commit count, measured on the side that is cleanly based on
-# the current base (AFTER was just replayed onto BASE_SHA).
-N=$(git rev-list --count "$BASE_SHA..$AFTER" 2>/dev/null) || N=""
-if [ -z "$N" ] || [ "$N" -eq 0 ]; then
-  echo "AFTER has no commits above the current base (N='${N:-<empty>}') — re-reviewing." >&2
-  emit false
-  emit_docs false
-  exit 0
-fi
-
-# BEFORE's own base = the commit just under its top N commits (the pre-retarget
-# parent tip, recovered structurally). If BEFORE has fewer than N ancestors,
-# BEFORE~N does not resolve and we conservatively re-review.
-OLD_BASE=$(git rev-parse --verify --quiet "${BEFORE}~${N}^{commit}") || OLD_BASE=""
-if [ -z "$OLD_BASE" ]; then
-  echo "BEFORE has fewer than N=$N commits — cannot recover pre-retarget base; re-reviewing." >&2
-  emit false
-  emit_docs false
-  exit 0
-fi
-
-OLD_ID=$(net_patch_id "$OLD_BASE" "$BEFORE")
-NEW_ID=$(net_patch_id "$BASE_SHA" "$AFTER")
+OLD_ID=$(net_patch_id "$OLD_BASE" "$BEFORE") || rereview
+NEW_ID=$(net_patch_id "$NEW_BASE" "$AFTER") || rereview
+[ -n "$OLD_ID" ] && [ -n "$NEW_ID" ] || rereview
 echo "old net patch-id: '${OLD_ID:-<empty>}' (base ${OLD_BASE})" >&2
-echo "new net patch-id: '${NEW_ID:-<empty>}' (base ${BASE_SHA})" >&2
+echo "new net patch-id: '${NEW_ID:-<empty>}' (base ${NEW_BASE})" >&2
 
-if [ -n "$OLD_ID" ] && [ "$OLD_ID" = "$NEW_ID" ]; then
+if [ "$OLD_ID" = "$NEW_ID" ]; then
   echo "Net content diff unchanged — mechanical rebase. Skipping re-review." >&2
   emit true
 else
   echo "Net content diff changed — real update." >&2
   emit false
-  DOCS_ONLY=$(docs_only_delta)
+  DOCS_ONLY=$(docs_only_delta) || DOCS_ONLY=false
   if [ "$DOCS_ONLY" = true ]; then
     echo "Every net-changed file is non-canon documentation — keeping approval." >&2
   else
