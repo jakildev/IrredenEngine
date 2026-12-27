@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -113,7 +116,7 @@ class CMakeOwnerRaise(unittest.TestCase):
         self.assertTrue(all("RATCHET_BASELINE_ROOT" not in " ".join(call) for call in calls))
 
 
-class EditFixture(unittest.TestCase):
+class EditRepo(unittest.TestCase):
     BASELINE = "scripts/lint_instruction_size_baseline.json"
 
     def setUp(self):
@@ -149,6 +152,8 @@ class EditFixture(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", message)
 
+
+class EditFixture(EditRepo):
     def grade(self, allow=False):
         return edits.grade(self.root, "HEAD", "base", "base", allow)
 
@@ -263,6 +268,45 @@ class EditFixture(unittest.TestCase):
         subprocess.run(command, cwd=self.root, check=True, capture_output=True, text=True)
         self.commit("restore baseline")
         self.assertTrue(self.grade().ok)
+
+
+class DirtyTreeWarning(EditRepo):
+    WARNING = "uncommitted changes to tracked files are not graded"
+
+    def run_main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["--root", str(self.root), "--base", "base", "--master", "base", *args]
+        with redirect_stdout(out), redirect_stderr(err):
+            result = edits.main(argv)
+        return result, out.getvalue(), err.getvalue()
+
+    def test_unstaged_and_staged_edits_warn_and_keep_the_verdict(self):
+        self.write(self.BASELINE, '{"docs/a.md": 5}\n')
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                if staged:
+                    self.git("add", ".")
+                result, out, err = self.run_main()
+                self.assertEqual(result, 0)
+                self.assertIn("baseline-edits: ok", out)
+                self.assertIn(self.WARNING, err)
+
+    def test_json_stdout_still_parses_on_a_dirty_tree(self):
+        self.write("source.txt", "dirty\n")
+        result, out, err = self.run_main("--json")
+        self.assertEqual(result, 0)
+        self.assertTrue(json.loads(out)["ok"])
+        self.assertIn(self.WARNING, err)
+
+    def test_a_clean_tree_with_an_untracked_file_does_not_warn(self):
+        self.write("new.txt", "untracked\n")
+        self.assertEqual(self.run_main()[2], "")
+
+    def test_a_head_that_is_not_the_checkout_does_not_warn(self):
+        self.write("source.txt", "second\n")
+        self.commit("second")
+        self.write("source.txt", "dirty\n")
+        self.assertEqual(self.run_main("--head", "base")[2], "")
 
 
 class FreshnessPolicy(unittest.TestCase):
