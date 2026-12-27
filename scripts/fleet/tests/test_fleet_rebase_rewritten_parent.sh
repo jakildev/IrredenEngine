@@ -192,6 +192,9 @@ make_top top-undone-once none -undone-once
 make_top top-undone-once-matched undo -undone-once
 make_top top-unreadable none
 make_top top-orphan-unreadable none
+make_top top-two-parents none
+make_top top-orphan-revert revert
+make_top top-orphan-two-parents none
 git -C "$AUTH" checkout -q -b top-empty old-middle
 git -C "$AUTH" push -q origin top-empty
 
@@ -249,27 +252,32 @@ git -C "$FLEET_ENGINE_ROOT" config commit.gpgsign false
 cat > "$TMPROOT/bin/gh" <<'GHSTUB'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_STUB_LOG"
+# The branch's pull requests: the parent (90), one of a fork (70) and, when
+# SECOND_STATE is set, another of this repository (80).
 if [[ "$1 $2" == "pr list" ]]; then
-    if [[ -n "${PARENT_MERGE:-}" ]]; then
-        printf '[{"number":90,"state":"MERGED","headRefName":"%s","headRefOid":"%s","mergeCommit":{"oid":"%s"}}]\n' \
-            "$PARENT_BRANCH" "$PARENT_HEAD" "$PARENT_MERGE"
-    else
-        printf '[{"number":90,"state":"OPEN","headRefName":"%s","headRefOid":"","mergeCommit":null}]\n' \
-            "$PARENT_BRANCH"
-    fi
+    jq -nc --arg branch "$PARENT_BRANCH" --arg head "${PARENT_HEAD:-}" \
+        --arg merge "${PARENT_MERGE:-}" --arg second "${SECOND_STATE:-}" '
+        def pull($number; $state; $fork): {number: $number, state: $state,
+            headRefName: $branch, headRefOid: $head, isCrossRepository: $fork,
+            mergeCommit: (if $merge == "" then null else {oid: $merge} end)};
+        [pull(70; "OPEN"; true),
+         (select($second != "") | pull(80; $second; false)),
+         pull(90; if $merge == "" then "OPEN" else "MERGED" end; false)]'
 elif [[ "$1 $2" == "api graphql" ]]; then
     [[ -z "${HEADS_UNREADABLE:-}" ]] || exit 1
-    branch=""
+    number=""
     for arg in "$@"; do
-        [[ "$arg" != branch=* ]] || branch=${arg#branch=}
+        [[ "$arg" != number=* ]] || number=${arg#number=}
     done
-    jq -nc --arg fork "${FORK_HEAD:-}" --rawfile heads "$FORMER_HEADS_DIR/$branch" '
-        def pull($cross; $oids): {isCrossRepository: $cross,
-            timelineItems: {nodes: [$oids[] | {beforeCommit: {oid: .}}]}};
-        {data: {repository: {pullRequests: {nodes: [
-            pull(true; [$fork]),
-            (pull(false; $heads | split("\n") | map(select(. != "")))
-                | .timelineItems.nodes += [{beforeCommit: null}])]}}}}'
+    case "$number" in
+        90) heads=$(cat "$FORMER_HEADS_DIR/$PARENT_BRANCH") ;;
+        70|80) heads="${OTHER_HEAD:-}" ;;
+        *) exit 1 ;;
+    esac
+    jq -nc --arg heads "$heads" '
+        {data: {repository: {pullRequest: {timelineItems: {nodes:
+            ([$heads | split("\n")[] | select(. != "") | {beforeCommit: {oid: .}}]
+                + [{beforeCommit: null}])}}}}}'
 elif [[ "$1" == api ]]; then
     printf '[[]]\n'
 elif [[ "$1 $2" == "pr view" ]]; then
@@ -362,8 +370,9 @@ for branch in top-edit top-revert top-whitespace top-pair-restore top-undone-mat
     [[ "$branch" != top-on-reverted ]] || parent=middle-reverted
     slice_for "$number" "$branch" "$parent"
     before=$(remote_sha "$branch")
-    # A fork's branch of the same name held the child's head; it is no proof.
-    out=$(FORK_HEAD="$before" "$REBASE" --auto --rearm-trigger 2>&1 || true)
+    # Two other pull requests used the branch name and held the child's head: one
+    # of a fork, one closed here. Neither is the parent, so neither is proof.
+    out=$(SECOND_STATE=CLOSED OTHER_HEAD="$before" "$REBASE" --auto --rearm-trigger 2>&1 || true)
     assert_contains "$out" "cannot prove which commits came from the parent" "$branch is refused"
     assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
     number=$((number + 1))
@@ -371,11 +380,18 @@ done
 
 for branch in top-pair top-undone top-undone-once; do
     slice_for "$number" "$branch" middle
-    out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+    out=$(SECOND_STATE=CLOSED "$REBASE" --auto --rearm-trigger 2>&1 || true)
     assert_contains "$out" "rebased onto origin/middle and pushed" \
         "$branch, the same stack without the child's revert, is pushed"
     number=$((number + 1))
 done
+
+echo "T7b: two open pull requests on the parent branch prove nothing"
+slice_for 715 top-two-parents middle
+before=$(remote_sha top-two-parents)
+T7B=$(SECOND_STATE=OPEN "$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T7B" "cannot prove which commits came from the parent" "an ambiguous parent is refused"
+assert_eq "$(remote_sha top-two-parents)" "$before" "the child of an ambiguous parent is not pushed"
 
 echo "T8: a child holding only inherited commits above a squash is empty"
 slice_for 710 top-empty middle
@@ -387,7 +403,7 @@ echo "T8b: an unreadable head history defers, without a merger target"
 slice_for 713 top-unreadable middle
 before=$(remote_sha top-unreadable)
 T8B=$(HEADS_UNREADABLE=1 "$REBASE" --auto --rearm-trigger 2>&1 || true)
-assert_contains "$T8B" "could not read the parent branch's former heads; deferring" \
+assert_contains "$T8B" "could not read the parent pull request's former heads; deferring" \
     "an unreadable record is deferred"
 assert_eq "$(remote_sha top-unreadable)" "$before" "the deferred child is not pushed"
 
@@ -403,7 +419,7 @@ git -C "$AUTH" commit -q -m later
 git -C "$AUTH" push -q origin master
 export PARENT_HEAD PARENT_MERGE
 slice_for 711 top-orphan middle
-T9=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+T9=$(SECOND_STATE=CLOSED "$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T9" "repaired orphaned base from merged PR #90" "orphan above a squash is repaired"
 assert_eq "$(grep -E '^(pr edit|push)' "$GH_STUB_LOG")" \
     $'pr edit 711 --repo jakildev/IrredenEngine --base master\npush refs/heads/top-orphan' \
@@ -418,8 +434,19 @@ echo "T10: an orphan whose parent's head history is unreadable is deferred, not 
 slice_for 714 top-orphan-unreadable middle
 before=$(remote_sha top-orphan-unreadable)
 T10=$(HEADS_UNREADABLE=1 "$REBASE" --auto --rearm-trigger 2>&1 || true)
-assert_contains "$T10" "orphan repair could not read the parent branch's former heads" "the orphan is deferred"
+assert_contains "$T10" "orphan repair could not read the parent pull request's former heads" "the orphan is deferred"
 assert_eq "$(grep -cE '^(pr edit|pr comment|push)' "$GH_STUB_LOG" || true)" 0 \
     "the deferred orphan is not labelled, retargeted or pushed"
+
+echo "T11: an orphan is parked unless its one merged parent held the matched commit"
+for row in "716 top-orphan-revert CLOSED" "717 top-orphan-two-parents MERGED"; do
+    read -r number branch second <<< "$row"
+    slice_for "$number" "$branch" middle
+    before=$(remote_sha "$branch")
+    out=$(SECOND_STATE="$second" OTHER_HEAD="$before" "$REBASE" --auto --rearm-trigger 2>&1 || true)
+    assert_contains "$out" "parked for human repair" "$branch is parked"
+    assert_contains "$(cat "$GH_STUB_LOG")" "has no safe child boundary" "$branch is told why"
+    assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
+done
 
 summarize

@@ -681,13 +681,17 @@ preflight_pr() {
     return 0
 }
 
-# Print: <state> [<parent-number> <parent-head-sha> <parent-merge-sha>].
+# Print: <state> <proof-parent> [<parent-number> <parent-head-sha> <parent-merge-sha>].
+# <proof-parent> is the pull request whose head history may prove what the child
+# inherited: the only one open on the base branch, or for an orphan the only one
+# merged from it. It is 0 when there is none or more than one, because a reused
+# branch name says nothing about which pull request the child was built on.
 # The stack list is deliberately paged: the default GitHub page is too small
 # to prove that a child has no live native-stack membership.
 classify_orphaned_base() {
     local repo_slug="$1" pr="$2" base="$3" prs_json stack_pages stacks_json
     prs_json=$(gh pr list --repo "$repo_slug" --head "$base" --state all \
-        --limit 100 --json number,state,headRefName,headRefOid,mergeCommit 2>/dev/null) \
+        --limit 100 --json number,state,headRefName,headRefOid,mergeCommit,isCrossRepository 2>/dev/null) \
         || { echo unknown; return 0; }
     stack_pages=$(gh api --paginate --slurp "repos/$repo_slug/stacks" \
         2>/dev/null) \
@@ -705,7 +709,9 @@ sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 from fleet_stack_base import orphaned_merged_base
 
 try:
-    prs = json.loads(os.environ["PRS_JSON"])
+    # A fork's branch of the same name is not the child's base.
+    prs = [pr for pr in json.loads(os.environ["PRS_JSON"])
+           if not pr["isCrossRepository"]]
     stacks = json.loads(os.environ["STACKS_JSON"])
     child = {
         "number": int(os.environ["CHILD_PR"]),
@@ -717,13 +723,18 @@ except (KeyError, TypeError, ValueError, json.JSONDecodeError):
     raise SystemExit(0)
 
 result = orphaned_merged_base(child, prs, stacks)
+parent_state = "MERGED" if result["state"] == "orphan" else "OPEN"
+owners = [pr["number"] for pr in prs
+          if pr["headRefName"] == child["baseRefName"] and pr["state"] == parent_state]
+proof_parent = str(owners[0] if len(owners) == 1 else 0)
 if result["state"] != "orphan":
-    print(result["state"])
+    print("\t".join((result["state"], proof_parent)))
     raise SystemExit(0)
 parent = result["parent"]
 merge = parent.get("mergeCommit") or {}
 print("\t".join((
     "orphan",
+    proof_parent,
     str(parent.get("number", "")),
     str(parent.get("headRefOid", "")),
     str(merge.get("oid", "")),
@@ -763,33 +774,32 @@ park_orphaned_base() {
     return 2
 }
 
-# True when `commit` was once in the history of the parent branch: it is an
-# ancestor of a head that a force-push took off that branch. Everything below it
+# True when `commit` was once in the history of the parent pull request: it is an
+# ancestor of a head that a force-push took off its branch. Everything below it
 # was then the parent's too, and none of it is the child's own. Returns 2 when
 # GitHub or one of those heads cannot be read.
 # Patch equivalence cannot answer this: a child commit that reverts something can
-# match an unrelated revert in the parent's history. Heads past the page limits
-# count as unproven.
-parent_branch_once_held() {
-    local wt="$1" repo_slug="$2" branch="$3" commit="$4"
+# match an unrelated revert in the parent's history. Nor can the branch name: an
+# earlier pull request may have used it. Heads past the page limit count as
+# unproven.
+parent_pr_once_held() {
+    local wt="$1" repo_slug="$2" parent_pr="$3" commit="$4"
     local response heads former fetch_error
+    (( parent_pr > 0 )) || return 1
     # shellcheck disable=SC2016  # GraphQL variables, not shell ones.
     response=$(gh api graphql -f owner="${repo_slug%%/*}" -f name="${repo_slug#*/}" \
-        -f branch="$branch" -f query='
-        query($owner: String!, $name: String!, $branch: String!) {
+        -F number="$parent_pr" -f query='
+        query($owner: String!, $name: String!, $number: Int!) {
           repository(owner: $owner, name: $name) {
-            pullRequests(headRefName: $branch, last: 20) { nodes {
-              isCrossRepository
+            pullRequest(number: $number) {
               timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes {
                 ... on HeadRefForcePushedEvent { beforeCommit { oid } }
               } }
-            } }
+            }
           }
         }' 2>/dev/null) || return 2
-    heads=$(jq -r '[.data.repository.pullRequests.nodes[]
-        | select(.isCrossRepository | not)
-        | .timelineItems.nodes[].beforeCommit.oid // empty] | reverse | .[]' \
-        <<< "$response" 2>/dev/null | tr -d '\r') || return 2
+    heads=$(jq -r '[.data.repository.pullRequest.timelineItems.nodes[].beforeCommit.oid // empty]
+        | reverse | .[]' <<< "$response" 2>/dev/null | tr -d '\r') || return 2
     while IFS= read -r former; do
         [[ -n "$former" ]] || continue
         if ! git -C "$wt" cat-file -e "${former}^{commit}" 2>/dev/null; then
@@ -821,11 +831,11 @@ parent_tree_absorbs() {
 # The last matched commit is only a candidate boundary: a replay from it drops
 # every commit below, so all of them must be inherited. One of the child's own
 # can hide there unmatched, or matched to an unrelated commit with the same
-# patch. In a linear history, the candidate having been on the parent branch
+# patch. In a linear history, the candidate having been in the parent pull request
 # proves the whole prefix. An unmatched commit in it also needs the parent tree
 # to hold what the prefix left, which a parent that reverted the squash does not.
 derive_net_child_patch() {
-    local wt="$1" repo_slug="$2" parent="$3" head="$4" parent_branch="$5"
+    local wt="$1" repo_slug="$2" parent="$3" head="$4" parent_pr="$5"
     local marked line marker commit merge_commits
     local first_child="" last_match="" unmatched_below=0 proof_rc=0
 
@@ -860,7 +870,7 @@ derive_net_child_patch() {
         if (( unmatched_below )); then
             parent_tree_absorbs "$wt" "$parent" "$last_match" || return 1
         fi
-        parent_branch_once_held "$wt" "$repo_slug" "$parent_branch" "$last_match" || proof_rc=$?
+        parent_pr_once_held "$wt" "$repo_slug" "$parent_pr" "$last_match" || proof_rc=$?
         (( proof_rc != 2 )) || return 3
         (( proof_rc == 0 )) || return 1
     fi
@@ -874,6 +884,7 @@ derive_net_child_patch() {
 attempt_orphaned_base() {
     local repo_key="$1" repo_slug="$2" wt="$3" pr="$4" head="$5" base="$6"
     local head_sha="$7" parent_number="$8" parent_head_sha="$9" parent_merge_sha="${10}"
+    local proof_parent="${11}"
 
     git -C "$wt" fetch origin "+refs/heads/master:refs/remotes/origin/master" \
         2>/dev/null || {
@@ -896,10 +907,10 @@ attempt_orphaned_base() {
     fi
 
     local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-    derive_net_child_patch "$wt" "$repo_slug" "$parent_head_sha" "$head_sha" "$base" \
-        || derive_rc=$?
+    derive_net_child_patch "$wt" "$repo_slug" "$parent_head_sha" "$head_sha" \
+        "$proof_parent" || derive_rc=$?
     if (( derive_rc == 3 )); then
-        log "$repo_key#$pr: orphan repair could not read the parent branch's former heads; deferring"
+        log "$repo_key#$pr: orphan repair could not read the parent pull request's former heads; deferring"
         return 3
     fi
     if (( derive_rc == 2 )); then
@@ -1179,15 +1190,16 @@ attempt_pr() {
         return 3
     fi
 
+    local proof_parent=0
     if [[ "$base" != "master" ]]; then
         local orphan_info orphan_state parent_number parent_head_sha parent_merge_sha
         orphan_info=$(classify_orphaned_base "$repo_slug" "$pr" "$base")
-        IFS=$'\t' read -r orphan_state parent_number parent_head_sha parent_merge_sha <<< "$orphan_info"
+        IFS=$'\t' read -r orphan_state proof_parent parent_number parent_head_sha parent_merge_sha <<< "$orphan_info"
         case "$orphan_state" in
             orphan)
                 attempt_orphaned_base "$repo_key" "$repo_slug" "$wt" "$pr" \
                     "$head" "$base" "$head_sha" "$parent_number" \
-                    "$parent_head_sha" "$parent_merge_sha"
+                    "$parent_head_sha" "$parent_merge_sha" "$proof_parent"
                 return $?
                 ;;
             unknown)
@@ -1266,9 +1278,10 @@ attempt_pr() {
             log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
             return 1
         }
-        derive_net_child_patch "$wt" "$repo_slug" "$onto" "$head_sha" "$base" || derive_rc=$?
+        derive_net_child_patch "$wt" "$repo_slug" "$onto" "$head_sha" "$proof_parent" \
+            || derive_rc=$?
         if (( derive_rc == 3 )); then
-            log "$repo_key#$pr: could not read the parent branch's former heads; deferring"
+            log "$repo_key#$pr: could not read the parent pull request's former heads; deferring"
             return 3
         fi
         if (( derive_rc == 2 )); then

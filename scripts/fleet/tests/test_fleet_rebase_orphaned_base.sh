@@ -178,6 +178,7 @@ if args[:2] == ["pr", "list"]:
         "headRefName": os.environ.get("PARENT_BRANCH", "parent"),
         "headRefOid": os.environ["PARENT_HEAD"],
         "mergeCommit": {"oid": os.environ["PARENT_MERGE"]},
+        "isCrossRepository": False,
     }
     rows = [merged]
     if mode in {"open", "both"}:
@@ -188,11 +189,10 @@ if args[:2] == ["pr", "list"]:
     raise SystemExit(0)
 
 if args[:2] == ["api", "graphql"]:
-    print(json.dumps({"data": {"repository": {"pullRequests": {"nodes": [{
-        "isCrossRepository": False,
+    print(json.dumps({"data": {"repository": {"pullRequest": {
         "timelineItems": {"nodes": [
             {"beforeCommit": {"oid": os.environ["FORMER_PARENT_HEAD"]}}]},
-    }]}}}}))
+    }}}}))
     raise SystemExit(0)
 
 if args[:1] == ["api"]:
