@@ -763,70 +763,63 @@ park_orphaned_base() {
     return 2
 }
 
-# True when leaving `prefix` (consecutive commits, oldest first) out of a replay
+# Return 0 when leaving `prefix` (consecutive commits, oldest first) out of a replay
 # onto `target` loses nothing: every place the prefix touched ends, after its last
-# commit, as `target` has it.
+# commit, as `target` has it. Return 1 when it may lose something, 2 when git could
+# not run the check.
 # One merge of the whole prefix cannot show that. Where a commit restored the
 # original content, the prefix has no net change and the merge silently keeps the
 # target's. So the changes from each commit to the end are merged separately, and
 # none may change the target. Renames are off so that a path is compared only with
 # itself. The exit status is read first: a conflicted merge also prints a tree.
+# The merge base is set by a throwaway commit that puts the target's tree on it:
+# `merge-tree --merge-base` needs git 2.40, and the fleet supports 2.38.
 prefix_is_absorbed() {
     local wt="$1" target="$2"
     shift 2
-    local last="${!#}" target_tree commit merged
-    target_tree=$(git -C "$wt" rev-parse "${target}^{tree}" 2>/dev/null) || return 1
+    local last="${!#}" target_tree commit ours merged rc
+    target_tree=$(git -C "$wt" rev-parse "${target}^{tree}" 2>/dev/null) || return 2
     for commit in "$@"; do
-        merged=$(git -C "$wt" -c merge.renames=false merge-tree --write-tree \
-            --merge-base="${commit}^" "$target" "$last" 2>/dev/null) || return 1
-        [[ "$merged" == "$target_tree" ]] || return 1
+        ours=$(git -C "$wt" -c user.name=fleet -c user.email=fleet@localhost \
+            commit-tree "$target_tree" -p "${commit}^" -m probe 2>/dev/null) || return 2
+        rc=0
+        merged=$(git -C "$wt" -c merge.renames=false -c merge.renormalize=false \
+            merge-tree --write-tree "$ours" "$last" 2>/dev/null) || rc=$?
+        (( rc <= 1 )) || return 2
+        [[ "$rc" == 0 && "$merged" == "$target_tree" ]] || return 1
     done
 }
 
-patch_ids() {
-    local wt="$1"
-    shift
-    printf '%s\n' "$@" | git -C "$wt" diff-tree -p --stdin | git patch-id --stable
-}
-
-# Print the parent-side commit with the same patch as the last commit of `prefix`,
-# when the parent holds every patch of the prefix in the same order. Print nothing
-# when it does not, or when that commit is on master: an old change on master can
-# match by coincidence, before the parent's own commits begin.
-parent_copy_of_prefix() {
-    local wt="$1" parent="$2" head="$3"
-    shift 3
-    local shared copy on_master=0
-    local -a parent_side
-    shared=$(git -C "$wt" rev-list --reverse --topo-order --left-only \
-        --cherry-mark "$parent...$head" 2>/dev/null | sed -n 's/^=//p') || return 1
-    read -r -d '' -a parent_side <<< "$shared" || true
-    (( ${#parent_side[@]} > 0 )) || return 0
-    copy=$(awk '
-        NR == FNR { place[$1] = FNR; sha[$1] = $2; next }
-        !($1 in place) || place[$1] < last { copy = ""; exit }
-        { last = place[$1]; copy = sha[$1] }
-        END { print copy }
-    ' <(patch_ids "$wt" "${parent_side[@]}") <(patch_ids "$wt" "$@")) || return 1
-    [[ -n "$copy" ]] || return 0
-    git -C "$wt" merge-base --is-ancestor "$copy" origin/master 2>/dev/null || on_master=$?
-    (( on_master == 1 )) || return 0
-    printf '%s\n' "$copy"
+# Print the first path changed in `range` that git would not merge with its own
+# merge. A driver may drop one side and report success, so neither the check above
+# nor a replay can be trusted on that path.
+custom_merged_path() {
+    local wt="$1" range="$2" default_driver found="" path _attr value
+    default_driver=$(git -C "$wt" config --get merge.default || true)
+    git -C "$wt" log -z --format= --name-only --no-renames "$range" \
+        | git -C "$wt" check-attr -z --stdin merge \
+        | while IFS= read -r -d '' path && IFS= read -r -d '' _attr \
+            && IFS= read -r -d '' value; do
+        [[ "$value" != unspecified ]] || value="${default_driver:-set}"
+        if [[ -z "$found" && "$value" != set && "$value" != unset ]]; then
+            found="$path"
+            printf '%s\n' "$path"
+        fi
+    done
 }
 
 # Set NET_CHILD_BOUNDARY to the commit below the child's own and NET_CHILD_FILES to
 # the net file set of the commits above it. Returns 2 when the child has no commit
-# of its own, 1 when no boundary is safe. Needs a current origin/master.
+# of its own, 1 when no boundary is safe.
 #
 # A replay from the last matched commit leaves out everything below, and which
 # branch wrote those commits cannot be read back: patches match by coincidence, and
 # a parent branch may have held the child's commits for a while. So the test is on
-# content. The parent's tip must have absorbed the prefix, or, when every commit
-# matched, the parent's own copy of the prefix must have; what the parent changed
-# after that copy is its own later work.
+# content, and only the parent's tip counts. A parent that changed the same lines
+# again is refused, even when an older commit of its own had the child's content.
 derive_net_child_patch() {
     local label="$1" wt="$2" parent="$3" head="$4"
-    local marked line copy merge_commits unmatched=0
+    local marked line merge_commits driven absorbed=0 unmatched=0
     local -a prefix=() own=()
 
     marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
@@ -852,11 +845,16 @@ derive_net_child_patch() {
         merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 \
             "$parent..$head" 2>/dev/null) || return 1
         [[ -z "$merge_commits" ]] || return 1
-        if ! prefix_is_absorbed "$wt" "$parent" "${prefix[@]}"; then
-            copy=$(parent_copy_of_prefix "$wt" "$parent" "$head" "${prefix[@]}") || return 1
-            [[ -n "$copy" ]] || return 1
-            prefix_is_absorbed "$wt" "$copy" "${prefix[@]}" || return 1
+        driven=$(custom_merged_path "$wt" "$parent..$head") || return 1
+        if [[ -n "$driven" ]]; then
+            log "$label: '$driven' does not use git's own merge, so no restack can be checked"
+            return 1
         fi
+        prefix_is_absorbed "$wt" "$parent" "${prefix[@]}" || absorbed=$?
+        if (( absorbed == 2 )); then
+            log "$label: the content check could not run ($(git --version))"
+        fi
+        (( absorbed == 0 )) || return 1
         if (( unmatched > 0 )); then
             log "$label: leaving out $unmatched commit(s) the parent holds only as content"
         fi
@@ -1256,10 +1254,6 @@ attempt_pr() {
         local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
         onto=$(git -C "$wt" rev-parse "origin/$target" 2>/dev/null) || {
             log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
-            return 1
-        }
-        git -C "$wt" fetch origin "+refs/heads/master:refs/remotes/origin/master" 2>/dev/null || {
-            log "$repo_key#$pr: master fetch failed; leaving for LLM"
             return 1
         }
         derive_net_child_patch "$repo_key#$pr" "$wt" "$onto" "$head_sha" || derive_rc=$?

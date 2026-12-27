@@ -36,7 +36,7 @@ seq 1 20 | sed 's/^/line /' > "$AUTH/squashed.txt"
 printf 'shared\n' > "$AUTH/shared.txt"
 printf 'a\n' > "$AUTH/pair-a.txt"
 printf 'b\n' > "$AUTH/pair-b.txt"
-for name in undone chance order fixup; do printf 'base\n' > "$AUTH/$name.txt"; done
+for name in undone chance order fixup coincident; do printf 'base\n' > "$AUTH/$name.txt"; done
 git -C "$AUTH" add .
 git -C "$AUTH" commit -q -m base
 git -C "$AUTH" push -q origin master
@@ -182,6 +182,7 @@ make_top() {
 }
 make_top top-clean none
 make_top top-orphan none
+make_top top-old-git none
 make_top top-edit edit
 make_top top-revert revert
 make_top top-whitespace whitespace
@@ -192,6 +193,8 @@ make_top top-undone-matched undo -undone
 make_top top-undone-once none -undone-once
 make_top top-undone-once-matched undo -undone-once
 make_top top-orphan-revert revert
+make_top top-driver whitespace
+make_top top-default-driver whitespace
 git -C "$AUTH" checkout -q -b top-empty old-middle
 git -C "$AUTH" push -q origin top-empty
 
@@ -216,6 +219,14 @@ git -C "$AUTH" checkout -q -b top-fixup
 edit_shared top-1
 git -C "$AUTH" push -q origin top-fixup
 
+# This child's own edit has the same patch as an independent commit its parent
+# holds below the middle. The parent then changes the file again.
+git -C "$AUTH" checkout -q -b top-coincident "$OLD_PARENT~1"
+set_file coincident child top-changes-coincident
+git -C "$AUTH" cherry-pick old-middle >/dev/null
+edit_shared top-1
+git -C "$AUTH" push -q origin top-coincident
+
 git -C "$AUTH" checkout -q master
 git -C "$AUTH" merge -q --squash old-bottom >/dev/null
 git -C "$AUTH" commit -q -m squash-bottom
@@ -228,7 +239,6 @@ set_undone final undone-early
 set_undone base undone-early-reverted
 git -C "$AUTH" merge -q --squash old-undone >/dev/null
 git -C "$AUTH" commit -q -m squash-undone
-MASTER_BEFORE_CHANCE=$(git -C "$AUTH" rev-parse HEAD)
 set_file chance final chance-final
 set_file chance base chance-restored
 set_file chance squashed squash-chance
@@ -257,6 +267,17 @@ git -C "$AUTH" checkout -q -b parent-fixup master
 git -C "$AUTH" cherry-pick old-fixup >/dev/null
 set_file fixup second fixup-second
 git -C "$AUTH" push -q origin parent-fixup
+
+git -C "$AUTH" checkout -q -b parent-coincident master
+set_file coincident child parent-changes-coincident
+git -C "$AUTH" cherry-pick old-middle >/dev/null
+set_file coincident parent parent-changes-coincident-again
+git -C "$AUTH" push -q origin parent-coincident
+
+# The parent of the driver children has its own value on the line they changed.
+git -C "$AUTH" checkout -q -b middle-line-5 middle
+set_line_5 "parent-only value" parent-changes-line-5
+git -C "$AUTH" push -q origin middle-line-5
 
 # The middle's branch once held the commits of `top-revert` below its own, so the
 # child's revert was in a head that a force-push took off the parent branch.
@@ -372,12 +393,11 @@ number=720
 for row in "top-edit middle" "top-revert middle" "top-whitespace middle" \
         "top-pair-restore middle" "top-undone-matched middle" \
         "top-undone-once-matched middle" "top-on-reverted middle-reverted" \
-        "top-chance middle" "top-chance-middle middle" "top-order parent-order"; do
+        "top-chance middle" "top-chance-middle middle" "top-order parent-order" \
+        "top-coincident parent-coincident"; do
     read -r branch parent <<< "$row"
     slice_for "$number" "$branch" "$parent"
     before=$(remote_sha "$branch")
-    # A tracking ref from before master got the matching commits must not decide.
-    git -C "$FLEET_ENGINE_ROOT" update-ref refs/remotes/origin/master "$MASTER_BEFORE_CHANCE"
     out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
     assert_contains "$out" "cannot prove that a restack keeps every child change" "$branch is refused"
     assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
@@ -392,14 +412,58 @@ for branch in top-pair top-undone top-undone-once; do
     number=$((number + 1))
 done
 
-echo "T7b: a parent that changed the inherited lines again after its restack is no obstacle"
-slice_for 715 top-fixup parent-fixup
+echo "T7b: a parent that changed the inherited lines again is a conflict for the merger"
+slice_for 715 top-fixup parent-fixup CONFLICTING
+before=$(remote_sha top-fixup)
 T7B=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
-assert_contains "$T7B" "rebased onto origin/parent-fixup and pushed" "the child is pushed"
-after=$(remote_sha top-fixup)
-assert_eq "$(git -C "$AUTH" log --format=%s origin/parent-fixup.."$after")" top-1 \
-    "only the child's commit is replayed"
-assert_eq "$(git -C "$AUTH" show "$after:fixup.txt")" second "the parent's later change stands"
+assert_contains "$T7B" "cannot prove that a restack keeps every child change" "the child is refused"
+assert_eq "$(remote_sha top-fixup)" "$before" "the child is not pushed"
+assert_eq "$(cat "$FLEET_STATE_DIR/triggers/merger")" "merge:engine:715" \
+    "the child is handed to the merger lane"
+rc=0
+git -C "$AUTH" merge-tree --write-tree origin/parent-fixup origin/top-fixup >/dev/null 2>&1 || rc=$?
+assert_eq "$rc" 1 "the child conflicts with its parent, so the merger accepts it"
+
+echo "T7c: a custom merge driver that keeps the parent's side proves nothing"
+git -C "$FLEET_ENGINE_ROOT" config merge.keep-parent.driver true
+attributes="$FLEET_ENGINE_ROOT/.git/info/attributes"
+mkdir -p "${attributes%/*}"
+for row in "716 top-driver attribute squashed.txt" "717 top-default-driver default shared.txt"; do
+    read -r number branch source path <<< "$row"
+    if [[ "$source" == attribute ]]; then
+        echo 'squashed.txt merge=keep-parent' > "$attributes"
+    else
+        git -C "$FLEET_ENGINE_ROOT" config merge.default keep-parent
+    fi
+    slice_for "$number" "$branch" middle-line-5
+    before=$(remote_sha "$branch")
+    out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+    assert_contains "$out" "'$path' does not use git's own merge" \
+        "a driver set by $source is refused by name"
+    assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
+    rm -f "$attributes"
+done
+git -C "$FLEET_ENGINE_ROOT" config --unset merge.default
+
+echo "T7d: git 2.38, which has no merge-tree --merge-base, can restack"
+mkdir -p "$TMPROOT/old-git"
+cat > "$TMPROOT/old-git/git" <<GITSHIM
+#!/usr/bin/env bash
+if [[ " \$* " == *" merge-tree "* && ( "\$*" == *--merge-base* || -n "\${NO_MERGE_TREE:-}" ) ]]; then
+    echo "error: unknown option" >&2
+    exit 129
+fi
+exec "$(command -v git)" "\$@"
+GITSHIM
+chmod +x "$TMPROOT/old-git/git"
+slice_for 718 top-old-git middle
+before=$(remote_sha top-old-git)
+out=$(NO_MERGE_TREE=1 PATH="$TMPROOT/old-git:$PATH" "$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$out" "the content check could not run (git version" "a git without the check is named"
+assert_eq "$(remote_sha top-old-git)" "$before" "nothing is pushed without the check"
+slice_for 718 top-old-git middle
+out=$(PATH="$TMPROOT/old-git:$PATH" "$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$out" "rebased onto origin/middle and pushed" "the child is pushed"
 
 echo "T8: a child holding only inherited commits above a squash is empty"
 slice_for 710 top-empty middle
@@ -431,7 +495,7 @@ assert_eq "$(git -C "$AUTH" diff origin/master "$after")" "$TOP_DIFF" \
     "the orphan's diff against master is its own"
 
 echo "T10: an orphan with a change of its own below a matched commit is parked"
-slice_for 716 top-orphan-revert middle
+slice_for 719 top-orphan-revert middle
 before=$(remote_sha top-orphan-revert)
 T10=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T10" "parked for human repair" "the orphan is parked"
