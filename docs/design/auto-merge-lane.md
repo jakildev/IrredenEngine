@@ -265,9 +265,14 @@ atomic record share one 300-second deadline. A tree predating the fast-tier
 manifest is `not-applicable` and counts as read.
 
 A full pass records `green`. Ordinary suite failures record `red` only when
-the same suite names fail alone on a second run. A member timeout, checkout
-mutation, runner/tool error, expired deadline or failed clone operation records
-`unread`; the next lane tick retries it. Records are keyed by repository and
+the same suite names fail alone on a second run, and only when they are all the
+runner's closing list names. Any failure that is not a plain exit status (a
+timeout, a changed checkout, a write into the profile directory), a failure the
+list and the result lines do not both name, a runner/tool error, an expired
+deadline or a failed clone operation records `unread`; the next lane tick
+retries it. A red record says that its failure list is complete
+(`failures_complete`), and one that does not is read again: a missing name would
+let a head merge past its own failure. Records are keyed by repository and
 tree, with a commit index, so another commit with the same tree reuses the
 reading.
 

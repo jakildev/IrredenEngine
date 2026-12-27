@@ -37,6 +37,7 @@ if [[ -f mode-cap ]] && (( $(wc -c < cap.txt) > 12000 )); then
 fi
 if (( failed )); then
   printf 'FAIL  %s (exit 1)\\n' "$name"
+  printf 'run_all.sh: failed: %s\\n' "$name" >&2
   exit 1
 fi
 printf 'PASS  %s\\n' "$name"
@@ -265,6 +266,18 @@ class TrialMergeCase(unittest.TestCase):
         self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip, names, head=head),
                          {names[0]: "pass"})
         self.assertEqual(self.suites(tip, names, head=head), want)
+
+    def test_a_red_trial_record_with_no_complete_failure_list_answers_nothing(self):
+        head, tip = self.skewed_pair()
+        record = self.take(head, tip)
+        for name in ("reused", "failures_complete"):
+            record.pop(name, None)
+        master_reading.write_tree_record(self.fleet, "example/repo", record)
+        self.assertIsNone(trial.read_trial(self.fleet, "example/repo", head, tip))
+        before = self.runs()
+        again = self.take(head, tip)
+        self.assertEqual((again["verdict"], again.get("reused")), ("red", None))
+        self.assertGreater(self.runs(), before)
 
     def test_a_tier_record_that_names_no_passes_answers_for_none(self):
         _head, tip = self.skewed_pair()

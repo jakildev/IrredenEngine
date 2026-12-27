@@ -78,6 +78,7 @@ def _read_suites(clone, suites, deadline, env, runner, clock):
         "suites": list(suites),
         "failed_suites": failed,
         "passed_suites": passed,
+        "failures_complete": verdict == "red",
         "elapsed_seconds": round(clock() - started, 3),
     }
     if error:
@@ -129,7 +130,7 @@ def read_trial(fleet_root: Path, repository: str, head: str, tip: str) -> dict |
         return None
     tree = index.get("tree") if isinstance(index, dict) else None
     record = reading.read_tree_record(fleet_root, repository, str(tree or ""))
-    if record is None:
+    if record is None or not reading.names_every_failure(record):
         return None
     return dict(record, head=head, tip=tip)
 
@@ -179,6 +180,7 @@ def take_trial(
                     str(name) for name in selected.get("failed_suites") or []
                 ],
                 "passed_suites": reading.fixture_passed(selected),
+                "failures_complete": verdict == "red",
                 "elapsed_seconds": float(selected.get("elapsed_seconds") or 0),
                 "attempted_at": reading._utc_now(),
                 "delivered_issue": None,

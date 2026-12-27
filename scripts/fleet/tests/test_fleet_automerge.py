@@ -19,6 +19,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -81,6 +82,7 @@ if [[ -f mode-cap ]] && (( $(wc -c < cap.txt) > 12000 )); then
 fi
 if (( failed )); then
   printf 'FAIL  test_probe.sh (exit 1)\\n'
+  printf 'run_all.sh: failed: test_probe.sh\\n' >&2
   exit 1
 fi
 printf 'run_all.sh: 1 suite(s) — 1 passed, 0 failed, 0 skipped\\n'
@@ -3635,6 +3637,53 @@ class MergeThroughIncident(SuiteCase):
         self.assertEqual(pending["merged_through"]["incidents"], [900])
         stub = lane.recorded_assessment(pending)
         self.assertIn("merged through suite incident #900", lane.audit_comment(stub, 0))
+
+
+    def real_suites(self):
+        """`(repo, head, tip)` for the real runner over two tier suites:
+        test_shared.sh fails everywhere on `tip`, and test_new.sh leaves a file
+        in the profile directory only where head and tip meet."""
+        repo = self.dir / "engine"
+        tests = repo / "scripts" / "fleet" / "tests"
+        tests.mkdir(parents=True)
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
+                                  check=True).stdout.strip()
+
+        def commit(name):
+            (repo / name).write_text(f"{name}\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-m", name)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-b", "master")
+        git("config", "user.name", "fleet test")
+        git("config", "user.email", "fleet-test@invalid")
+        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+            shutil.copy(SUBJECT.parent / name, repo / "scripts/fleet" / name)
+        (tests / "test_shared.sh").write_text(
+            "if [[ -f ../../../on-tip ]]; then exit 1; fi\n", encoding="utf-8")
+        (tests / "test_new.sh").write_text(
+            "if [[ -f ../../../on-tip && -f ../../../on-head ]]; then\n"
+            '    echo stray > "$USERPROFILE/stray"\nfi\n', encoding="utf-8")
+        (tests / "tier_fast.txt").write_text("test_new.sh\ntest_shared.sh\n", encoding="utf-8")
+        base = commit("base")
+        tip = commit("on-tip")
+        git("checkout", "-B", "head-side", base)
+        head = commit("on-head")
+        git("remote", "add", "origin", str(repo))
+        return repo, head, tip
+
+    def test_a_failure_of_another_kind_is_not_hidden_by_a_shared_one(self):
+        repo, head, tip = self.real_suites()
+        self.set_heads({"10": eligible_pr(10, head)}, master_tip=tip, master_red=[900],
+                       tracker_bodies={"900": SUITE_INCIDENT})
+        self.env["FLEET_ENGINE_ROOT"] = str(repo)
+        del self.env["FLEET_TRIAL_MERGE_FIXTURE"]
+        self.refused("trial unread: runner did not produce a usable reading: "
+                     "test_new.sh (wrote into the profile directory)")
+        self.assertNotIn("statuses", self.state())
 
 
 class TipBrokenWithNoIncident(SuiteCase):
