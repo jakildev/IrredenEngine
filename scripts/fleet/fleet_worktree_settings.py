@@ -22,10 +22,10 @@ on stderr as well, on a line that starts with `conflict: `.
 import contextlib
 import ctypes
 import errno
-import glob
 import hashlib
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -66,6 +66,7 @@ VERSIONS_KEPT = 10
 # latest versions and of an unfinished exchange, the file being exchanged, and that
 # file's name once the exchange has displaced the old settings on Windows.
 RECORD_SUFFIX = ".refresh"
+TEMPORARY_PREFIX = ".fleet-"
 TEMPORARY_SUFFIX = ".tmp"
 DISPLACED_SUFFIX = ".displaced"
 
@@ -419,9 +420,20 @@ def _beside(path, name):
 
 
 def _delete_temporaries(path, keep=None):
-    """Delete the temporary files of `path` except `keep` and its displaced form."""
-    for name in glob.glob(f"{glob.escape(_beside(path, '.'))}*{TEMPORARY_SUFFIX}*"):
-        if keep is None or not name.startswith(keep):
+    """Delete the temporary files of `path` except `keep` and its displaced form.
+
+    Only a name that `_new_temporary` made, whole, with or without one of the suffixes
+    used here: an editor's unfinished save and a person's backup can stand beside
+    `path` under names that begin the same way.
+    """
+    own = re.compile(
+        re.escape(_beside(path, TEMPORARY_PREFIX))
+        + "[0-9]+-[0-9]+" + re.escape(TEMPORARY_SUFFIX)
+        + f"({re.escape(DISPLACED_SUFFIX)}|{re.escape(RECORD_SUFFIX)})?"
+    )
+    folder = os.path.dirname(path)
+    for name in (os.path.join(folder, entry) for entry in os.listdir(folder)):
+        if own.fullmatch(name) and (keep is None or not name.startswith(keep)):
             with contextlib.suppress(OSError):
                 os.unlink(name)
 
@@ -522,7 +534,9 @@ def _replace_file(target, text, draft):
 
 def _new_temporary(path):
     # The time as well, because an old file can carry a process id in use again.
-    return _beside(path, f".{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}")
+    return _beside(
+        path, f"{TEMPORARY_PREFIX}{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}"
+    )
 
 
 def _publish(path, settings, versions, live, shared, pending, create):

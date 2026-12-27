@@ -1188,6 +1188,36 @@ except PermissionError:
     print(get(), files())
 ')" "{} ['settings.local.json']" \
     "T9a: a failed exchange leaves the old bytes and no temporary file"
+for base in /repo /other; do
+    assert_eq "$(generator_case '
+put("{}")
+g.refresh(path, *rest)
+own = os.path.join(folder, ".settings.local.json.fleet-1-2.tmp")
+for name in (own, own + g.DISPLACED_SUFFIX, own + g.RECORD_SUFFIX):
+    open(name, "w").close()
+others = [
+    os.path.join(folder, f".settings.local.json.{name}") for name in (
+        "backup.tmp.bak", "1-2.tmp", "fleet-1-2.tmp.bak", "fleet-1-2.tmp.refresh.bak",
+        "fleet-1-2-3.tmp", "fleet-mine.tmp",
+    )
+]
+for name in others:
+    open(name, "w").close()
+save = json.loads(get())
+save["permissions"]["deny"] = ["late"]
+draft = os.path.join(folder, ".settings.local.json.editor.tmp")
+with open(draft, "w", encoding="utf-8") as f:
+    json.dump(save, f)
+    f.flush()
+    print(g.refresh(path, "'"$base"'", *rest[1:]))
+os.replace(draft, path)
+g.refresh(path, "'"$base"'", *rest[1:])
+print(json.loads(get())["permissions"]["deny"], [name for name in others if not os.path.exists(name)])
+print(len(files()) == 1 + len(others))
+')" "$([[ "$base" == /other ]] && echo True || echo False)
+['late'] []
+True" "T9l: only the fleet's own leftovers are deleted, not an editor's draft or a backup (read root: $base)"
+done
 if [[ "$(uname -s)" != MINGW* && "$(uname -s)" != MSYS* ]]; then
     assert_eq "$(generator_case '
 os.umask(0o022)
