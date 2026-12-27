@@ -107,7 +107,7 @@ if sub == "comment":
     body = take("--body")
     record.write(f"comment {number} {len(body)}\n")
     if os.environ.get("STUB_FAIL_COMMENT"):
-        die("comment refused", 1)
+        die("comment refused (HTTP 403)", 1)
     sys.exit(0)
 
 die(f"unknown subcommand {sub!r}")
@@ -317,11 +317,11 @@ class Failures(_SweepCase):
         self.assertEqual(self.mutating(calls), ["add 115 fleet:stalled"],
                          "no comment may follow a failed label add")
 
-    def test_failed_comment_is_reported_and_never_retried(self):
+    def test_failed_comment_is_reported_and_skipped_on_later_sweeps(self):
         proc, calls = self.run_sweep(
             [_pr(116, ["fleet:wip"], idle_days=8)], fail="comment")
         self.assertEqual(len(self.mutating(calls)), 2)
-        self.assertIn("not retried", proc.stderr)
+        self.assertIn("stall comment failed", proc.stderr)
         # Second run: the label landed, so the PR is out of the candidate set
         # and the lost comment is never re-attempted.
         _, calls2 = self.run_sweep(

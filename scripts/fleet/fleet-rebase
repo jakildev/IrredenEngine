@@ -464,7 +464,7 @@ post_repair_failure_once() {
         log "$repo_key#$pr: repair-failure comment refused by public-text gate: $public_text_error"
         return 0
     fi
-    if gh pr comment "$pr" --repo "$slug" --body "$comment" \
+    if python3 "$FLEET_LIB_DIR/fleet_gh_fallback.py" post --once -- pr comment "$pr" --repo "$slug" --body "$comment" \
         >/dev/null 2>&1; then
         write_repair_record "$repo_key" "$pr" "$head" "$status" true
     fi

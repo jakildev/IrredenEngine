@@ -229,8 +229,8 @@ def revert_orphan_label(repo: str, number: int) -> bool:
         return False
     # Comment is best-effort — the label revert is the load-bearing action.
     try:
-        subprocess.run(
-            fleet_github.argv(["pr", "comment", str(number), "--repo", repo,
+        fleet_github.run(
+            fleet_github.comment_args("pr", str(number), "--repo", repo,
                                "--body",
                                "Amendment reconciler at fleet-up boot: no worktree owns this "
                                "PR's branch, so the prior agent's iteration was interrupted "
@@ -239,7 +239,7 @@ def revert_orphan_label(repo: str, number: int) -> bool:
                                "feedback-pickup path resumes on the next dispatcher tick.\n\n"
                                "Source: `scripts/fleet/fleet-reconcile-amendments` "
                                "(invoked from `fleet-up` Step 1.7).\n\n"
-                               "— fleet-up reconciler"], GH_OVERRIDE),
+                               "— fleet-up reconciler"), GH_OVERRIDE,
             capture_output=True, text=True, timeout=30, check=False,
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):

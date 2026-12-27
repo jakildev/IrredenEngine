@@ -113,9 +113,9 @@ for issue in issues:
 
     # Comment and close
     fleet_github.run(
-        ["issue", "comment", issue_num, "--repo", repo,
-         "--body", f"Auto-closed: addressed by merged PR #{pr_num} (per `fleet:nit-of-pr` → PR cross-reference)."],
-        check=True, timeout=15
+        fleet_github.comment_args("issue", issue_num, "--repo", repo,
+         "--body", f"Auto-closed: addressed by merged PR #{pr_num} (per `fleet:nit-of-pr` → PR cross-reference)."),
+        check=True, timeout=15, once=True
     )
     fleet_github.run(
         ["issue", "close", issue_num, "--repo", repo],

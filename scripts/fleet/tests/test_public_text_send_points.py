@@ -8,7 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CALL_RE = re.compile(
-    r"\bgh\s+(issue|pr)\s+(create|edit|comment)\b"
+    r"fleet_github\.(comment)_args\("
+    r"|fleet_gh_fallback\.py[\"']? post --once -- (issue|pr) (comment)\b"
+    r"|\bgh\s+(issue|pr)\s+(create|edit|comment)\b"
     r"|\bgh\s+api\s+[^\n]*(?:issues|pulls)/[^\n]*/comments\b"
     r"|fleet_github\.run\(\s*\[\s*['\"](issue|pr)['\"]\s*,\s*['\"](create|edit|comment)['\"]"
     r"|fleet_github\.argv\(\s*\[\s*['\"](issue|pr)['\"]\s*,\s*['\"](create|edit|comment)['\"]"
@@ -21,6 +23,11 @@ BASH_FUNCTION_RE = re.compile(r"^([A-Za-z_]\w*)\s*\(\)\s*\{", re.MULTILINE)
 # Each exempt sender constructs text exclusively from public-repository state,
 # or is an owner-only/manual lane whose input is governed at its own boundary.
 EXEMPT = {
+    ("fleet_host_gap.py", "notify"): (1, "fixed notice and validated UTC beat"),
+    ("fleet-automerge", "_post_trial_comment"): (1, "trial evidence from this repository"),
+    ("fleet-automerge", "run_audit"): (1, "repository merge audit"),
+    ("fleet-migrate-plan-files", "post_comment"): (1, "owner-run plan migration"),
+    ("fleet-stalled-sweep", "stamp_pr"): (1, "fixed text and idle days"),
     ("fleet-claim", "gh_release_label"): (2, "label-only edits send no text"),
     ("fleet-claim", "_amend_label_remove_fenced"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_mark_sweep_cooldown"): (1, "label-only edit sends no text"),
@@ -56,6 +63,8 @@ EXEMPT = {
 }
 
 PROTECTED = {
+    ("fleet_close_delivered.py", "apply"): 1,
+    ("fleet_master_ci.py", "_comment"): 1,
     ("fleet-claim", "cmd_decline"): 1,
     ("fleet-claim", "reconcile_escalate_drift"): 2,
     ("fleet-issue", "cmd_set_field"): 2,

@@ -100,7 +100,8 @@ def issue_comments(repo, number):
 
 
 def post_comment(repo, number, body):
-    gh(["issue", "comment", str(number), "--repo", repo, "--body-file", "-"], stdin=body)
+    gh(fleet_github.comment_args("issue", str(number), "--repo", repo,
+                                   "--body-file", "-"), stdin=body)
 
 
 def plan_files(plans_dir):

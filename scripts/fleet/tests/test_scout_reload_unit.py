@@ -44,13 +44,12 @@ class TestSourceSurface(unittest.TestCase):
         self.assertIn("fleet-state-scout", names)
 
     def test_contains_the_import_closure(self):
-        # The five modules imported at load time (fleet-state-scout:54-71).
         # fleet_stack_base and fleet_gh_poll are named individually because
         # they are the two whose merged fixes are known to have landed inert.
         names = {p.name for p in _mod._source_surface()}
         for expected in ("fleet_stack_base.py", "fleet_gh_poll.py",
                          "fleet_blocked_by.py", "fleet_branch_match.py",
-                         "fleet_poll_topology.py"):
+                         "fleet_poll_topology.py", "fleet_gh_fallback.py"):
             self.assertIn(expected, names)
 
     def test_excludes_subprocess_reloaded_siblings(self):

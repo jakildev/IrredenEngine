@@ -252,6 +252,14 @@ class Env(unittest.TestCase):
         with pinned_clock(instant):
             return self.run_report(*args)
 
+    def test_last_and_open_sleep_gaps(self):
+        gap = {"start": 0, "end": 3600, "seconds": 3600}
+        (self.root / "state/host-gap.json").write_text(json.dumps({"last": gap, "open": gap}))
+        _, report = self.run_report()
+        text = fleet_health.render_text(report)
+        for key in ("last", "open"):
+            self.assertIn(f"Sleep gap ({key}) 1970-01-01T00:00:00Z to 1970-01-01T01:00:00Z", text)
+
     def test_public_text_term_file_is_informational(self):
         rc, report = self.run_report()
         self.assertFalse(report["public_text_terms"]["configured"])

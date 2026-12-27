@@ -20,18 +20,12 @@ sessions alike. This file is the overview; each mechanism has one owner:
 
 ## Workflow: parallel agents + PRs
 
-1. **Never commit to `master`.** Fleet workers branch `claude/<issue>-<topic>`
-   (Codex: `codex/<issue>-<topic>`); Cursor / ad-hoc work `claude/<area>-<topic>`.
-2. **Commit and open PRs only via `commit-and-push`** (branches if needed,
-   runs `simplify`, pushes, `gh pr create`).
-3. **After a PR opens, `start-next-task`** resets the worktree; unrelated
-   commits never pile onto one PR branch.
-4. **A separate reviewer agent** (`review-pr`, its own worktree) reviews every PR.
-5. **Never `--force` push to `master`; never `--no-verify`** unless the
-   human asks.
-6. **The task queue is GitHub Issues.** Pick the next unblocked
-   `fleet:queued` issue for your class (`fleet-queue-list`); never invent
-   work. Author PRs never carry `.fleet/status/*.md` edits.
+Workers branch from the assigned base as `codex/<issue>-<topic>` or `claude/<issue>-<topic>`. Follow the [author pipeline](AUTHOR-PIPELINE.md) through independent review and scratch reset. Keep scout-owned `.fleet/status/*.md` out of author PRs.
+
+### Host setup
+
+Keep a laptop on mains with its lid open, or use mains with an external display, keyboard and mouse for [closed-lid operation](https://support.apple.com/en-us/102501). An owner can instead run `sudo pmset -a disablesleep 1` (undo with `0`). Never pack a running laptop in a bag.
+On a second host, set `FLEET_WATCH_HOST=mac` (or `linux` or `windows`) in `fleet-up.conf` and restart. Each dispatcher publishes only a UTC time and status under its own `refs/fleet/beat/<token>`. Use distinct tokens. After 15 minutes of unchanged running status, the watcher sends a desktop notice. Set `FLEET_WATCH_ISSUE` to a standing engine issue number for an App comment too. Check `fleet-health` for sleep gaps and beat age.
 
 ### Who merges
 
@@ -62,7 +56,7 @@ one account collide unless one forces `FLEET_TEST_HOST`.
 
 Claim liveness is heartbeat- and dispatch-derived and judged only on the
 owning host: 30 min TTL for PR labels, 2 h for issue claims, a 12 h backstop
-for another host's amending/issue claim, and a 30 min `fleet:sweep-cooldown`
+for another host's PR, planning or issue claim, and a 30 min `fleet:sweep-cooldown`
 after an age-only sweep ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 
 ### Who takes the claim

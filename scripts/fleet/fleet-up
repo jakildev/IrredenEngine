@@ -2207,6 +2207,8 @@ else
     printf '%s\n' "$MODE" > "$HOME/.fleet/state/dispatch-mode"
     # The host profile beside it, for the architect panes (architect-protocol
     # startup) and fleet-health; rewritten on every boot for the same reason.
+    rm -f "$HOME/.fleet/state/host-stopping"
+    FLEET_WATCH_HOST="${FLEET_WATCH_HOST:-}" python3 "$ENGINE/scripts/fleet/fleet_host_gap.py" warn || true
     printf '%s\n' "$HOST_PROFILE" > "$HOME/.fleet/state/host-profile"
     dispatcher_log="$HOME/.fleet/logs/dispatcher.log"
     # Persistent daemon: bash parses its function bodies once at exec, so it

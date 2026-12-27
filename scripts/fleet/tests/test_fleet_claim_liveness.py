@@ -106,6 +106,16 @@ class ClaimVerdicts(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_heartbeat_only_excludes_ten_hours_asleep(self):
+        from unittest.mock import patch
+        state = Path(self.fx.dirs["state"])
+        with patch.object(lv.fleet_host_gap, "boot_id", return_value="test"), \
+                patch.object(lv.fleet_host_gap.time, "monotonic", return_value=5000):
+            lv.fleet_host_gap.tick(state, NOW - 36010, 4990, "test")
+            for elapsed, expected in ((36060, lv.LIVE), (36001 + TTL, lv.CANNOT_VOUCH)):
+                self.fx.heartbeat("pool-9", elapsed)
+                self.assertEqual(self.fx.verdict("fleet:claim-mac-pool-9", 500)[0], expected)
+
     def test_fresh_heartbeat_with_matching_id_is_live(self):
         self.fx.claim_lock("500", "pool-9", "D1")
         self.fx.current("pool-9", "D1")

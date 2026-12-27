@@ -87,6 +87,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
 import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_host_gap  # noqa: E402
 import fleet_task_class  # noqa: E402
 from fleet_host_load import describe as describe_host_load  # noqa: E402
 from fleet_host_load import report as host_load_report  # noqa: E402
@@ -1201,6 +1202,7 @@ def render_text(report):
     for m in a["merged_prs"]:
         where = "" if m["repo"] == "engine" else f" in {m['repo']}"
         o.append(f"    merged PR #{m['pr']} ({m['class']}){where} at {m['ts']}")
+    o.extend(report.get("host_gap", []))
     decision_rounds = report["decision_rounds"]
     o.append("")
     o.append("## Owner decision rounds")
@@ -1409,6 +1411,8 @@ def build_report(args):
         "streaks": collect_streaks(state_dir),
         "alerts": alerts,
         "worktree_leaks": worktrees,
+        "host_gap": fleet_host_gap.health(state_dir, report_now.timestamp(),
+                                          conf.get("FLEET_WATCH_HOST")),
         "render_watch": render_watch,
         "decision_rounds": decision_rounds,
         "github": collect_github(state_dir / "gh-accounting", since, now_utc()),

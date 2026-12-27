@@ -121,5 +121,14 @@ STUB_AGE=30 "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine 2>&1 | sed
 removed_has $'910\tfleet:reviewing-mac-opus-reviewer' && bad "fresh no-marker label swept inside grace" || ok "fresh no-marker label spared by grace (claim/marker race)"
 
 echo
+echo '[{"number":920,"labels":[{"name":"fleet:reviewing-linux-pool-2"},{"name":"fleet:resolving-linux-pool-3"}]}]' > "$PRS_JSON"
+for age in 7200 46800; do
+    : > "$REMOVED_FILE"
+    STUB_AGE=$age "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine
+    for tag in reviewing resolving; do
+        if removed_has "fleet:$tag-linux"; then removed=1; else removed=0; fi
+        if (( removed == (age > 43200) )); then ok "$tag cross-host age $age"; else bad "$tag cross-host age $age"; fi
+    done
+done
 echo "PASS: $PASS  FAIL: $FAIL"
 [[ "$FAIL" -eq 0 ]]

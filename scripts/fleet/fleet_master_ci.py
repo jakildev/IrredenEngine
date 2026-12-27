@@ -486,9 +486,8 @@ def _create_host_tracker(workflow: str, reading: dict, git_root: Path) -> int:
 
 
 def _comment(number: int, body: str, git_root: Path) -> None:
-    _send_body([
-        "issue", "comment", str(number), "--repo", ENGINE_REPO,
-    ], body, git_root)
+    args = fleet_github.comment_args("issue", str(number), "--repo", ENGINE_REPO)
+    _send_body(args, body, git_root)
 
 
 def post_public_comment(number: int, body: str, git_root: Path) -> None:

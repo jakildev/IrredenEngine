@@ -216,7 +216,16 @@ if [[ -f "$DISPATCHER_PID_FILE" ]]; then
         echo "fleet-down: stopping fleet-dispatcher (pid $dispatcher_pid)"
         kill -TERM "$dispatcher_pid" 2>/dev/null || true
     fi
+    for ((attempt=0; attempt<30; attempt++)); do
+        [[ -n "$dispatcher_pid" ]] && kill -0 "$dispatcher_pid" 2>/dev/null || break
+        sleep 1
+    done
     rm -f "$DISPATCHER_PID_FILE"
+fi
+
+if [[ -f "$HOME/.fleet/state/host-gap.json" ]] && ! kill -0 "${dispatcher_pid:-}" 2>/dev/null; then
+    python3 "${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}/scripts/fleet/fleet_host_gap.py" stop \
+        || echo "fleet-down: could not publish stopped beat" >&2
 fi
 
 PERF_CAPTURE_PID_FILE="$HOME/.fleet/state/perf-capture.pid"

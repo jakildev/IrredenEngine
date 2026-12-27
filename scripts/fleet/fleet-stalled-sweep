@@ -241,10 +241,8 @@ def list_open_prs(repo: str) -> list[dict] | None:
 def stamp_pr(repo: str, number: int, idle_seconds: int, dry_run: bool) -> bool:
     """Add `fleet:stalled`, then comment. Label first, and only once.
 
-    The reverse order turns a persistently failing label add into one duplicate
-    comment per sweep, forever; this way a failed comment is lost permanently,
-    which is the cheaper of the two. The comment is never retried for the same
-    reason — the label is what makes the PR drop out of the candidate set.
+    An uncertain post can be retried once after two successful lookups find
+    no match. The label excludes the PR from later sweeps even if posting fails.
     """
     days = idle_seconds // (24 * 60 * 60)
     if dry_run:
@@ -255,9 +253,12 @@ def stamp_pr(repo: str, number: int, idle_seconds: int, dry_run: bool) -> bool:
                   f"{repo}#{number} --add-label {STALLED_LABEL}"):
         return False
     log(f"{repo}#{number}: idle {days}d → {STALLED_LABEL}")
-    run_gh(gh_argv(["pr", "comment", str(number), "--repo", repo,
-                    "--body", COMMENT_TEMPLATE.format(days=days)]),
-           f"{repo}#{number} stall comment (not retried)")
+    result = fleet_github.run(
+        fleet_github.comment_args("pr", str(number), "--repo", repo,
+                                  "--body", COMMENT_TEMPLATE.format(days=days)),
+        "FLEET_STALLED_SWEEP_GH_BIN", capture_output=True, timeout=30)
+    if result.returncode:
+        warn(f"{repo}#{number} stall comment failed")
     return True
 
 
