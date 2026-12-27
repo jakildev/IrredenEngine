@@ -19,7 +19,6 @@ import importlib.util
 import io
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -3661,7 +3660,7 @@ class MergeThroughIncident(SuiteCase):
         git("config", "user.name", "fleet test")
         git("config", "user.email", "fleet-test@invalid")
         for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
-            shutil.copy(SUBJECT.parent / name, repo / "scripts/fleet" / name)
+            (repo / "scripts/fleet" / name).write_bytes((SUBJECT.parent / name).read_bytes())
         (tests / "test_shared.sh").write_text(
             "if [[ -f ../../../on-tip ]]; then exit 1; fi\n", encoding="utf-8")
         (tests / "test_new.sh").write_text(
