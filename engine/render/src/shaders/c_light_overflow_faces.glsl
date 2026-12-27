@@ -142,7 +142,8 @@ void main() {
     }
 
     const uint entryBase = uint(overflowScratchLayout.z) + gid * kFaceSortRecordWords;
-    const uint packedCell = overflowEntryCell(overflowScratch[entryBase + 0u]);
+    const uint cellWord = overflowScratch[entryBase + 0u];
+    const uint packedCell = overflowEntryCell(cellWord);
     const uint colorPacked = overflowScratch[entryBase + 1u];
     const int  rawDist = int(overflowScratch[entryBase + 2u]);
     const uint voxelContacts = overflowScratch[entryBase + 3u];
@@ -171,7 +172,8 @@ void main() {
     // face's own world pos + normal (an overflow face owns no precomputed
     // canvasSunShadow texel), Lambert on the world normal. The sun-shadow darkens
     // only the directional term so a self-shadowed sliver keeps its ambient floor.
-    const uint contacts = aoEnabled != 0 ? overflowContactCount(pos3D, faceId) : 0u;
+    const uint contacts = aoEnabled != 0 && !overflowEntryIsCutFace(cellWord)
+        ? overflowContactCount(pos3D, faceId) : 0u;
     const float ao = voxelContactAO(contacts);
     overflowScratch[entryBase + 3u] =
         packOverflowVoxelContacts(overflowVoxelIndex(voxelContacts), contacts);

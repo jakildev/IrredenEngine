@@ -137,7 +137,8 @@ kernel void c_light_overflow_faces(
     }
 
     const uint entryBase = uint(layout.z) + gid * kFaceSortRecordWords;
-    const uint packedCell = overflowEntryCell(overflowScratch[entryBase + 0u]);
+    const uint cellWord = overflowScratch[entryBase + 0u];
+    const uint packedCell = overflowEntryCell(cellWord);
     const uint colorPacked = overflowScratch[entryBase + 1u];
     const int  rawDist = int(overflowScratch[entryBase + 2u]);
     const uint voxelContacts = overflowScratch[entryBase + 3u];
@@ -161,7 +162,7 @@ kernel void c_light_overflow_faces(
         cell, rawDist, faceId, voxelFrameData.perAxisStoreFrame
     );
 
-    const uint contacts = sunFrameData.aoEnabled != 0
+    const uint contacts = sunFrameData.aoEnabled != 0 && !overflowEntryIsCutFace(cellWord)
         ? overflowContactCount(
               pos3D, faceId, voxelFrameData, occlusionGrid,
               perAxisDistancesX, perAxisDistancesY, perAxisDistancesZ
