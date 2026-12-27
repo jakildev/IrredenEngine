@@ -340,6 +340,73 @@ STALE_AT="$PAST_TTL_AT" FRESH_AT="$PAST_BACKSTOP_AT" CLEANUP_OWN_HOST=1 sweep >/
 assert_eq "$(swept)" 1 "--own-host sweeps this host's 61-minute-old dead label"
 assert_eq "$(swept_other)" 0 "--own-host leaves another host's 13-hour-old label"
 
+echo "T12: a failed removal never takes the label of a later claim"
+# GitHub as state: LIVE_LABEL exists while this host's label is on umbrella 70,
+# and GH_EDIT_FAILS makes every label edit fail.
+LIVE_LABEL="$TMPROOT/live-label"
+GH_EDIT_FAILS=0
+gh() {
+    case "${1:-} ${2:-}" in
+        "issue edit")
+            (( GH_EDIT_FAILS )) && return 1
+            [[ "$*" == *"issue edit 70 "*"--remove-label $MINE"* ]] && rm -f "$LIVE_LABEL"
+            sweep_gh "$@"
+            ;;
+        "issue list")
+            if [[ -e "$LIVE_LABEL" ]]; then sweep_gh "$@"; else echo "[]"; fi
+            ;;
+        *) sweep_gh "$@" ;;
+    esac
+}
+follower() { STALE_AT="$1" cmd_cleanup --gh --own-host 2>&1; }
+queued() { find "$FLEET_ORPHANS_DIR" -name '*stewarding*' 2>/dev/null | wc -l | tr -d ' '; }
+label_state() { [[ -e "$LIVE_LABEL" ]] && echo present || echo absent; }
+# The same pane claims umbrella 70 again under a live dispatch.
+reclaim() {
+    touch "$LIVE_LABEL"
+    printf '%s\n' '{"umbrella":70,"repo":"engine","agent":"epic-steward","dispatch_id":"D2"}' > "$STAMP"
+    printf 'D2\n' > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
+    steward_record epic-steward
+}
+end_pass() { rm -f "$STAMP" "$FLEET_STATE_DIR/dispatch/pane-2.json"; }
+
+end_pass
+touch "$LIVE_LABEL"
+GH_EDIT_FAILS=1
+out=$(follower "$PAST_BACKSTOP_AT")
+assert_eq "$(label_state)" present "the follower's removal of the dead label fails"
+case "$out" in
+    *"WARN could not remove stale '$MINE'"*) ok "the failed sweep is reported" ;;
+    *) bad "sweep output missing the failure line: $out" ;;
+esac
+assert_eq "$(queued)" 0 "the failed sweep queues no removal by name"
+GH_EDIT_FAILS=0
+# The authoritative host's sweep takes the dead label, then the pane claims again.
+rm -f "$LIVE_LABEL"
+reclaim
+follower "$(ago 10)" >/dev/null
+assert_eq "$(label_state)" present "the new live claim survives the follower's next run"
+
+end_pass
+follower "$PAST_BACKSTOP_AT" >/dev/null
+assert_eq "$(label_state)" absent "a dead label left by a failed sweep goes on the next one"
+
+touch "$LIVE_LABEL"
+GH_EDIT_FAILS=1
+cmd_steward_release 70 epic-steward >/dev/null 2>&1 || true
+assert_eq "$(queued)" 1 "a failed steward-release queues its removal"
+GH_EDIT_FAILS=0
+reclaim
+follower "$(ago 10)" >/dev/null
+assert_eq "$(label_state)" present "a queued release leaves the pane's new live claim"
+assert_eq "$(queued)" 0 "the overtaken release is dropped from the queue"
+end_pass
+GH_EDIT_FAILS=1
+cmd_steward_release 70 epic-steward >/dev/null 2>&1 || true
+GH_EDIT_FAILS=0
+follower "$(ago 10)" >/dev/null
+assert_eq "$(label_state)" absent "a queued release with no new claim is still replayed"
+
 echo
 echo "================================"
 echo "  PASS: $PASS    FAIL: $FAIL"

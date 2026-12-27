@@ -4485,8 +4485,10 @@ for issue in issues:
                 echo "cleanup --gh: removed stale '$label_name' on $repo issue#$issue_num (age: $((age / 60))m)"
                 total_removed=$((total_removed + 1))
             else
-                write_orphan_sentinel "$repo" "$issue_num" "$label_name" \
-                    "cleanup --gh: steward remove-label failed"
+                # Never queued for replay_orphans: a replay removes by name, so
+                # it would take the label of a pass that claimed in between. The
+                # next sweep judges age and owner again.
+                echo "cleanup --gh: WARN could not remove stale '$label_name' on $repo issue#$issue_num; the next sweep judges it again" >&2
             fi
         done <<< "$steward_plan"
     done
@@ -4818,6 +4820,16 @@ except Exception:
 
         if [[ -z "$repo" || -z "$issue" || -z "$label" ]]; then
             echo "replay_orphans: malformed sentinel $sentinel; removing" >&2
+            rm -f "$sentinel" 2>/dev/null || true
+            continue
+        fi
+
+        # A failed steward-release queues its removal, and the same pane can
+        # claim the umbrella again before the replay.
+        if [[ "$label" == fleet:stewarding-* ]] \
+                && _claim_owner_live "$label" "$(_ns_of_repo "$repo")" "$issue" \
+                    "${FLEET_CLAIM_STALE_SECS_STEWARD:-3600}"; then
+            echo "replay_orphans: dropped the queued remove of '$label' on $repo#$issue — claimed again (owner live: ${_OWNER_LIVE_ARM:-?})"
             rm -f "$sentinel" 2>/dev/null || true
             continue
         fi
