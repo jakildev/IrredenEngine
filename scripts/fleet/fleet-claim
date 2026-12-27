@@ -1327,7 +1327,9 @@ for name in sorted(set(names)):
 # _read_claim_decision <repo> <target> <label> <prefix>
 #   Read live labels independently of the add response and apply the shared
 #   same-prefix/cross-lane contender policy. The candidate must itself be
-#   visible; otherwise the snapshot cannot admit it.
+#   visible; otherwise the snapshot cannot admit it. A sole holder wins only
+#   while the same read still owes it the work (_review_admission_reason); if
+#   not, prints `stale`, with the reason on stderr.
 _read_claim_decision() {
     local repo="$1" target="$2" label="$3" prefix="$4" all_labels
     all_labels=$(_fetch_live_labels "$repo" "$target" "$label") || return 2
@@ -1351,7 +1353,14 @@ _read_claim_decision() {
     if [[ -n "$matching" ]]; then
         mapfile -t matching_arr <<< "$matching"
     fi
-    _claim_decision "$label" ${matching_arr[@]+"${matching_arr[@]}"}
+    local decision reason
+    decision=$(_claim_decision "$label" ${matching_arr[@]+"${matching_arr[@]}"})
+    if [[ "$decision" == win && "$prefix" == "fleet:reviewing-" ]] \
+            && ! reason=$(_review_admission_reason --names <<< "$all_labels"); then
+        _report_review_refusal "$target" "$reason"
+        decision=stale
+    fi
+    printf '%s\n' "$decision"
 }
 
 # _acquire_label_on <repo> <pr-or-issue> <label> <label-prefix>
@@ -1434,6 +1443,10 @@ _acquire_label_on() {
                 fi
                 break
                 ;;
+            stale)
+                gh_release_label "$repo" "$target" "$label" "$persistent_pr_owner" || true
+                return 1
+                ;;
             *)  # lose
                 echo "fleet-claim: lost tie-break on $repo#$target; yielding to an existing ${prefix}* holder" >&2
                 gh_release_label "$repo" "$target" "$label" "$persistent_pr_owner" || true
@@ -1467,15 +1480,16 @@ _acquire_label_on() {
 # fetch_issue_info <issue-number>
 #   Prints tab-separated lines on stdout:
 #     state<TAB><OPEN|CLOSED>
-#     labels<TAB><space-joined-label-names>
+#     labels<TAB><space-joined-label-names>, whitespace inside a name as %20
 #     body<TAB><base64-encoded-body>
 #     complete<TAB>1
+#     document<TAB><JSON of the state and the exact label names>
 #   Body is base64-encoded so multi-line markdown survives a single
 #   `read` loop. Empty stdout means the fetch failed (issue not found,
 #   gh not on PATH, etc.) — the caller decides how to degrade. A parsed
 #   document missing a requested field still prints, with that field
-#   defaulted to empty; `complete` is emitted only when state, labels and
-#   body are all present and well-typed, so a caller that must not read an
+#   defaulted to empty; `complete` and `document` are emitted only when state,
+#   labels and body are all present and well-typed, so a caller that must not read an
 #   omitted field as "no labels" gates on it. gh's stderr is discarded
 #   unless the caller names a file in _FETCH_ISSUE_ERR.
 fetch_issue_info() {
@@ -1503,7 +1517,7 @@ state = d.get("state", "") or ""
 labels = [l.get("name", "") for l in d.get("labels", []) if isinstance(l, dict)]
 body = d.get("body", "") or ""
 print("state\t" + state)
-print("labels\t" + " ".join(labels))
+print("labels\t" + " ".join("%20".join(name.split()) for name in labels))
 print("body\t" + base64.b64encode(body.encode("utf-8")).decode("ascii"))
 raw_state, raw_labels = d.get("state"), d.get("labels")
 if (isinstance(raw_state, str) and raw_state
@@ -1512,6 +1526,8 @@ if (isinstance(raw_state, str) and raw_state
                 for l in raw_labels)
         and "body" in d and (d["body"] is None or isinstance(d["body"], str))):
     print("complete\t1")
+    print("document\t" + json.dumps(
+        {"state": raw_state, "labels": [{"name": l["name"]} for l in raw_labels]}))
 ' | tr -d '\r'
 }
 
@@ -3170,6 +3186,35 @@ cmd_pr_release() {
     _cmd_pr_label_release "fleet:claim-" "pr-release" "$@"
 }
 
+# _review_admission_reason [--names]
+#   Judge a dispatched review or plan review on one live label read (stdin, in
+#   the form fleet_launch_admission.py takes); nonzero prints why it is refused.
+#   The dispatcher states the candidate as FLEET_CLAIM_ADMIT=<kind>:<lane>.
+#   Unset for every other claimant of the shared review lock (smoke, verdict
+#   replay, a reviewer re-taking a swept claim to publish), which owes no such
+#   reason.
+_review_admission_reason() {
+    local admit="${FLEET_CLAIM_ADMIT:-}"
+    [[ -n "$admit" ]] || return 0
+    python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "${admit%%:*}" --lane "${admit#*:}" "$@" 2>&1
+}
+
+_report_review_refusal() {  # $1 = target, $2 = _review_admission_reason's output
+    local admit="$FLEET_CLAIM_ADMIT" reason="${2//$'\r'/}"
+    echo "fleet-claim review-claim: refused ${admit%%:*} #$1 for ${admit#*:}: ${reason##*$'\n'}" >&2
+}
+
+# _review_admission_gate <target>
+#   Refuse on the labels _cross_lane_precheck just read, before any is POSTed.
+#   The confirmation reads judge again (_read_claim_decision).
+_review_admission_gate() {
+    local reason
+    reason=$(_review_admission_reason \
+        <<< "$(_issue_info_field document "${CROSS_LANE_INFO:-}")") && return 0
+    _report_review_refusal "$1" "$reason"
+    return 1
+}
+
 cmd_review_claim() {
     local rc=0
     _cross_lane_precheck "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}" || rc=$?
@@ -3178,6 +3223,7 @@ cmd_review_claim() {
         return 0
     fi
     [[ "$rc" -eq 0 ]] || return "$rc"
+    _review_admission_gate "${1:-}" || return 1
     _cmd_pr_label_claim "fleet:reviewing-" "review-claim" "$@"
 }
 cmd_review_release() {
@@ -5820,7 +5866,7 @@ for repo in repos:
 # drafts. Work in progress is the fleet:wip label alone, so a draft without it
 # is always wrong on a fleet PR. A first hand-off leaves only the author
 # labels, so those mark a PR as the fleet's as well as the labels the review
-# lane reads (fleet-state-scout's REVIEW_VERDICT_LABELS, RECHECK_LABELS and
+# lane reads (fleet_launch_admission's REVIEW_VERDICT_LABELS, RECHECK_LABELS and
 # OPUS_REVIEWER_FLAG_LABELS). An unlabelled draft may be an outside
 # contributor's and is left alone.
 R15_AUTHOR_PREFIXES = ("fleet:author-", "fleet:authored-on-")
@@ -8027,7 +8073,10 @@ commands:
                                 and skips (3) and (5).
   review-claim <pr> <agent>     atomically claim a PR for review/smoke
                                 work via a
-                                fleet:reviewing-<host>-<agent> label.
+                                fleet:reviewing-<host>-<agent> label. With
+                                FLEET_CLAIM_ADMIT=<review|planreview>:<lane>
+                                it is refused when the live labels no longer
+                                give that lane the work.
   review-release <pr> <agent> [--require-verdict]
                                 release a review claim; normal reviewer
                                 completion requires the verdict guard.

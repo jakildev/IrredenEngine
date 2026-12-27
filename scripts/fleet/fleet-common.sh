@@ -304,6 +304,28 @@ declare -A FLEET_CLAIM_EXCLUDES=(
     [fleet:claim-]="fleet:amending- fleet:resolving-"
 )
 
+# How long the merger lane leaves a target that a live claim holds before it
+# looks again. A released claim need not change the merger projection, so only
+# this deadline is sure to bring the target back.
+FLEET_MERGER_HELD_RETRY_SECONDS="${FLEET_MERGER_HELD_RETRY_SECONDS:-300}"
+[[ "$FLEET_MERGER_HELD_RETRY_SECONDS" =~ ^[1-9][0-9]*$ ]] || FLEET_MERGER_HELD_RETRY_SECONDS=300
+
+# Ask for one tier-0 merger pass in $2 seconds unless an earlier deadline is
+# already pending. $1 = the fleet state dir. The dispatcher arms the trigger at
+# the deadline.
+fleet_defer_tier0() {
+    local at existing staged pending="$1/merger-retry-at"
+    at=$(( $(date +%s) + $2 ))
+    existing=$(cat "$pending" 2>/dev/null || true)
+    if [[ "$existing" =~ ^[0-9]+$ ]] && (( existing <= at )); then
+        return 0
+    fi
+    mkdir -p "$1"
+    staged=$(mktemp "$1/.merger-retry.XXXXXX") || return 1
+    printf '%s\n' "$at" > "$staged"
+    mv "$staged" "$pending"
+}
+
 # The dispatch identity a PRE-CLAIM carries. fleet-dispatcher
 # takes a target's claim BEFORE fleet-dispatch-wrap mints the iteration's real
 # FLEET_DISPATCH_ID, so the ownership record fleet-claim writes on the

@@ -199,6 +199,7 @@ def thread(slug, line):
 
 
 def live_state(slug, line, need_head):
+    """(the target's REST record, the PR a head wait is judged on)."""
     kind, _, number, *base = line.split(":")
     if kind in ("task", "stack", "plan", "planreview"):
         item = api(slug, f"issues/{number}")
@@ -209,7 +210,7 @@ def live_state(slug, line, need_head):
         raise ValueError("unreadable labels")
     if need_head and not re.fullmatch("[0-9a-f]{40}", pr["head"]["sha"]):
         raise ValueError("unreadable PR head")
-    return item["labels"], pr
+    return item, pr
 
 
 def live_run(slug, value):
@@ -219,13 +220,18 @@ def live_run(slug, value):
     return status
 
 
-def withheld(slug, line, role):
+def check(slug, line, role):
+    """(whether a wait holds, the target it was judged on). The second is None
+    when no wait is recorded, else the `{state, labels}` document that
+    fleet_launch_admission.py reads: a label change clears a wait, but the new
+    labels can still bar the lane, so a launch owes them a second look."""
     matching = [row for row in thread(slug, line) if row[2][:2] == (role, line)]
     if not matching:
-        return False
-    labels, pr = live_state(slug, line, any(row[2][2] == "head" for row in matching))
-    return any(holds(row, time.time(), labels, pr, lambda value: live_run(slug, value))
+        return False, None
+    item, pr = live_state(slug, line, any(row[2][2] == "head" for row in matching))
+    held = any(holds(row, time.time(), item["labels"], pr, lambda value: live_run(slug, value))
                for row in matching)
+    return held, {"state": item["state"].upper(), "labels": item["labels"]}
 
 
 def receipt_path(state, line, agent):
@@ -233,7 +239,8 @@ def receipt_path(state, line, agent):
 
 
 def publish(slug, line, role, agent, mode, value, comment, state):
-    labels, pr = live_state(slug, line, mode != "run")
+    item, pr = live_state(slug, line, mode != "run")
+    labels = item["labels"]
     if mode == "auto":
         if pr.get("mergeable") is not True:
             return 3
@@ -274,7 +281,12 @@ def publish(slug, line, role, agent, mode, value, comment, state):
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "check":
-            sys.exit(10 if withheld(*sys.argv[2:]) else 0)
+            held, document = check(*sys.argv[2:])
+            if held:
+                sys.exit(10)
+            if document:
+                print(json.dumps(document))
+            sys.exit(0)
         sys.exit(publish(*sys.argv[2:]))
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError,
             subprocess.TimeoutExpired) as error:

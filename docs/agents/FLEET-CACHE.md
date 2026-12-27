@@ -95,7 +95,7 @@ the mirrored wording. Stays direct: all writes, `gh pr diff --name-only`,
 | sonnet-reviewer | `candidate_prs` (review-skip filter applied; targets with a live `fleet:reviewing-*` claim excluded; `verdict_replay: true` marks an interrupted current-head fleet review, dispatched as `verdict-replay:<repo>:<N>`) |
 | opus-reviewer | `flagged_prs` (`fleet:needs-opus-recheck`), `plan_review` (both repos; targets with a live `fleet:reviewing-*` claim excluded) |
 | smoke-worker | `smoke_pending_prs` (engine + game, tagged with `repo`, engine first; host-agnostic — the dispatcher applies the host) |
-| merger | `prs` (engine + game, approved or non-MERGEABLE, tagged with `repo`), `merger_candidates` (the PRs tier-0 can name as `merge:` targets, with `signal`) |
+| merger | `prs` (engine + game, approved or non-MERGEABLE, tagged with `repo`), `merger_candidates` (the PRs tier-0 can name as `merge:` targets, with `signal`), `merger_held` (`repo` + `number` of each PR that only a live claim or an interrupted review keeps from being one) |
 | triage | `issues` (trusted-author engine issues with no state label, oldest first), `triggers` (the stable wake records); served only where `FLEET_TRIAGE=1` |
 
 For the target-bound lanes the slice is the dispatcher's input
