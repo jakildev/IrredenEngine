@@ -496,18 +496,17 @@ def _write_new(path, text, mode=0o600):
         f.write(text.encode())
 
 
-def _limited_mode(path, shared):
-    """(the mode of `path`, that mode without what it gives others beyond `shared`)."""
-    mode = os.stat(path).st_mode & 0o777
-    return mode, mode & (shared | ~SHARED_BITS)
-
-
 def _limit_mode(path, shared):
-    """Take from everyone but the owner of `path` each permission not in `shared`."""
+    """Close `path` to everyone but its owner if it gives them more than `shared`.
+
+    It then gives them nothing, not just what `shared` allows: another process can
+    replace or restrict the file after its mode is read, and only a mode that gives
+    others nothing cannot undo that.
+    """
     with contextlib.suppress(FileNotFoundError):
-        mode, limited = _limited_mode(path, shared)
-        if limited != mode:
-            os.chmod(path, limited)
+        mode = os.stat(path).st_mode & 0o777
+        if mode & SHARED_BITS & ~shared:
+            os.chmod(path, mode & ~SHARED_BITS)
 
 
 def _replace_file(target, text, draft):
@@ -567,7 +566,8 @@ def _publish(path, settings, versions, live, shared, pending, create):
         if create:
             _move_to_new(temporary, path)
         else:
-            os.chmod(temporary, _limited_mode(path, shared)[1])
+            mode = os.stat(path).st_mode & 0o777
+            os.chmod(temporary, mode & (shared | ~SHARED_BITS))
             _exchange(temporary, path)
     except OSError:
         if not pending and not os.path.exists(f"{temporary}{DISPLACED_SUFFIX}"):

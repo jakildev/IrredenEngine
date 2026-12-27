@@ -1354,6 +1354,30 @@ True 0o600 []
 1 1" "T9j: ...also when the file was made private between two refreshes ($layout)"
     done
     LAYOUT=""
+    # The refresh finds a file that gives others too much, and right before it changes
+    # the mode, the writer saves a private value: in a new file, or in the same one.
+    for by_rename in True False; do
+        assert_eq "$(private_case '
+save_env(LOCAL="1")
+os.chmod(path, 0o640)
+refresh(path, *rest)
+os.chmod(path, 0o644)
+real, saves = {name: getattr(os, name) for name in ("chmod", "fchmod")}, []
+def late(name):
+    def change(*arguments):
+        if not saves:
+            saves.append(1)
+            save_env('"$by_rename"', SECRET="1")
+            real["chmod"](path, 0o600)
+        real[name](*arguments)
+    return change
+for name in real:
+    setattr(os, name, late(name))
+print(refresh(path, *rest), len(saves), mode(), sorted(exposed))
+env("SECRET")
+')" "False 1 0o600 []
+1" "T9k: so does a value saved while the file is being closed to others (by rename: $by_rename)"
+    done
 fi
 
 echo "T10: one worktree that cannot be written does not stop the others"

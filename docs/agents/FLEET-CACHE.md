@@ -324,9 +324,10 @@ Put the right value into the live file, then delete that one.
 
 A refresh keeps the live file's mode, except that it never gives others a permission
 that a file merged into it, now or in an earlier refresh, withheld. A live file that
-is opened to others again is therefore closed by the next refresh. The record, the
-conflict files and every temporary file can hold the same `env` values, so only their
-owner can read them. On native Windows they get the access rights of the folder instead.
+gives them one, such as a file opened to others again, is closed to everyone but its
+owner by the next refresh. The record, the conflict files and every temporary file can
+hold the same `env` values, so only their owner can read them. On native Windows they
+get the access rights of the folder instead.
 
 A run that was interrupted, or that found either file open in another process, is
 continued on the next tick from the record and the displaced file, so delete
