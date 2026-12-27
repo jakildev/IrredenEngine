@@ -1047,6 +1047,9 @@ BUDGET_CAUSE = "- budget"
 # The report line of a finish whose record was swept before it released: its
 # owner had ended, and what other processes wrote to the record went with it.
 OWNER_GONE_CAUSE = "- owner-gone"
+# The report line of a finish that could not read its record. The hold cannot
+# be told quiet, and the stops recorded then may be another window's.
+RECORD_UNREAD_CAUSE = "- record-unread"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -1937,6 +1940,14 @@ def reported_events(record: Path) -> list[str]:
     return lines
 
 
+def own_record(path: Path) -> tuple[dict | None, str]:
+    """The record of the window at `path` for its own finish; else None and the cause to report."""
+    try:
+        return read_present(path / "record.json"), OWNER_GONE_CAUSE
+    except (OSError, ValueError):
+        return None, RECORD_UNREAD_CAUSE
+
+
 def close_hold(record: dict, released_at: float) -> list[str]:
     """Release the window's runtimes; returns every cause its hold did not stay quiet."""
     failures = [f"{tag} uncovered" for tag in uncovered_leases(record, released_at)]
@@ -1949,9 +1960,9 @@ def close_hold(record: dict, released_at: float) -> list[str]:
         # The wait for coverage ran outside the lock. An owner that ended during
         # it has had its record swept, with the events written to it, and the
         # stops recorded now may be a later window's.
-        current = read_json(path / "record.json")
+        current, cause = own_record(path)
         if current is None:
-            failures.append(OWNER_GONE_CAUSE)
+            failures.append(cause)
         lost = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(release_runtimes(current or {}))]
     failures.extend(line for line in lost if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
@@ -1962,22 +1973,30 @@ def close_hold(record: dict, released_at: float) -> list[str]:
 
 
 def cmd_finish(args: argparse.Namespace) -> int:
+    """Close the hold of a command that ran, and report whether it stayed quiet.
+
+    A finish that has no record to read, or cannot read it, reports a breach
+    and releases nothing: the record stays as it is, and its stops wait for a
+    finish run again or for the sweep that follows the owner's end.
+    """
     path = RECORDS / args.record
-    record = read_json(path / "record.json")
-    if not record:
-        return args.command_exit
-    record["path"] = str(path)
-    released_at = time.time()
-    over_budget = budget_ended(record)
-    failures = close_hold(record, released_at)
-    if over_budget:
-        failures.append(BUDGET_CAUSE)
+    record, cause = own_record(path)
+    if record is None:
+        failures = [cause]
+    else:
+        record["path"] = str(path)
+        released_at = time.time()
+        over_budget = budget_ended(record)
+        failures = close_hold(record, released_at)
+        if over_budget:
+            failures.append(BUDGET_CAUSE)
     if args.report:
         write_report(args.report, "BREACH" if failures else "GUARDED", failures)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
-    with contextlib.suppress(FileNotFoundError):
-        update_record(args.record, phase="released", released_at=now())
+    if record is not None:
+        with contextlib.suppress(FileNotFoundError):
+            update_record(args.record, phase="released", released_at=now())
     if args.command_exit != 0:
         return args.command_exit
     return 76 if failures else 0

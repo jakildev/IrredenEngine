@@ -221,7 +221,10 @@ queued benchmark's own.
   window whose owner ended holds until its record is removed, so no window is
   admitted while that removal fails. A record that is there and cannot be read
   counts as a window that holds: no sweep continues a runtime and no barrier
-  begins a hold beside it, and the barrier's refusal names it. A
+  begins a hold beside it, and the barrier's refusal names it. A finish that
+  cannot read its own record releases nothing and ends `BREACH` with
+  `- record-unread`; its stops wait for a finish run again, or for the sweep
+  that follows the owner's end. A
   runtime that died while stopped, collected by its parent or not, ends the hold
   `BREACH` with `<tag> runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as

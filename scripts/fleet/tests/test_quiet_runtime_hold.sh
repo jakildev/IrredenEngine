@@ -498,8 +498,8 @@ PY
 # lease has registered another runtime since, one whose lease is gone, and one
 # asked for by the stopped lease itself. Then the reads those rules rest on,
 # each failing in turn: the stop's own entry, the list of kept stops, a link in
-# the requester's line of parents, a window's record, and the removal of an
-# ended owner's record.
+# the requester's line of parents, a window's record, the removal of an ended
+# owner's record, and a finish's read of its own record.
 case_undelivered() {
     CASE="$TMP_ROOT/undelivered"
     mkdir -p "$CASE"
@@ -507,7 +507,7 @@ case_undelivered() {
     for moment in sweep unreadable expiry own-finish lease-dropped stop-refused next-barrier \
             next-unwritable next-refused next-lost next-replaced next-dropped own-lease \
             own-dropped own-reused own-above own-gap own-unlisted own-unstatable \
-            late-finish late-refuse late-unswept unread; do
+            late-finish late-refuse late-unswept unread finish-unread finish-retried; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -685,6 +685,28 @@ elif moment == "unread":
         print("barrier", run("barrier", second)[0])
     run("refuse", second)
     print("finish", run("finish", window, "0", "--report", report)[0])
+    wait_while(lambda: stopped(runtime.pid))
+    print("continued", not stopped(runtime.pid))
+    print("stop-left", stop.exists() or bool(kept_stops()))
+elif moment in ("finish-unread", "finish-retried"):
+    # The command ran, and its finish cannot read the window's record. The
+    # stops are then recovered by a finish run again, or by the sweep that
+    # follows the owner's end.
+    print("held", quiet.enter_hold(window, []))
+    wait_while(lambda: not stopped(runtime.pid))
+    print("stopped", stopped(runtime.pid))
+    record = quiet.RECORDS / window / "record.json"
+    with io_error(OPEN, lambda path: path == str(record)):
+        print("finish", run("finish", window, "0", "--report", report)[0])
+    print("stopped-after", stopped(runtime.pid))
+    print("stop-after", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
+    print("still-held", (quiet.read_json(record) or {}).get("phase") == "held")
+    if moment == "finish-retried":
+        print("retry", run("finish", window, "0", "--report", report + ".retry")[0])
+    else:
+        owner.kill()
+        owner.wait()
+        run("status")
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
     print("stop-left", stop.exists() or bool(kept_stops()))
@@ -1413,6 +1435,25 @@ assert_contains "$out" "finish 0" "unread: the hold stayed quiet"
 assert_contains "$(read_case undelivered/unread.report)" "GUARDED" "unread: and reads GUARDED"
 assert_contains "$out" "continued True" "unread: its finish continues the runtime"
 assert_contains "$out" "stop-left False" "unread: and clears the stop"
+for moment in finish-unread finish-retried; do
+    out="$(read_case "undelivered/$moment.out")"
+    assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
+    assert_contains "$out" "finish 76" \
+        "$moment: a finish that cannot read its record exits 76 after a command that passed"
+    assert_contains "$(read_case "undelivered/$moment.report")" "BREACH" \
+        "$moment: and its report reads BREACH"
+    assert_contains "$(read_case "undelivered/$moment.report")" "- record-unread" \
+        "$moment: and names the cause"
+    assert_contains "$out" "stopped-after True" "$moment: it releases nothing"
+    assert_contains "$out" "stop-after True" "$moment: and the stop stays recorded"
+    assert_contains "$out" "still-held True" "$moment: under a record that still reads held"
+    assert_contains "$out" "continued True" "$moment: the runtime is then continued"
+    assert_contains "$out" "stop-left False" "$moment: and the stop cleared"
+done
+assert_contains "$(read_case undelivered/finish-retried.out)" "retry 0" \
+    "finish-retried: by the finish run again, which stays quiet"
+assert_contains "$(read_case undelivered/finish-retried.report.retry)" "GUARDED" \
+    "finish-retried: and reads GUARDED"
 out="$(read_case undelivered/stop-refused.out)"
 assert_contains "$out" "held True" "stop-refused: the hold begins"
 assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"

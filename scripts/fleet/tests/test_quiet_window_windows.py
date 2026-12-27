@@ -1183,6 +1183,26 @@ class RecordScanTest(unittest.TestCase):
             with mock.patch.object(self.helper, "HOLDS_RUNTIMES", False):
                 self.assertIsNone(self.helper.holding_window(other.name, own))
 
+    def finish(self, record, report):
+        argv = ["finish", record.name, "0", "--report", str(report)]
+        args = self.helper.parser().parse_args(argv)
+        with mock.patch.object(self.helper.sys, "stderr", io.StringIO()):
+            return args.func(args), report.read_text(encoding="utf-8").split("\n")[:2]
+
+    def test_a_finish_that_cannot_read_its_record_reports_a_breach_and_leaves_it(self):
+        record = self.open_record()
+        self.helper.update_record(record.name, phase="held", held_at=self.helper.now())
+        report = record.parent.parent / "report"
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- record-unread"]))
+        self.assertEqual(self.helper.read_json(record / "record.json")["phase"], "held")
+
+    def test_a_finish_with_no_record_reports_its_owner_gone(self):
+        record = self.open_record()
+        report = record.parent.parent / "report"
+        self.assertTrue(self.helper.retire_record(record))
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- owner-gone"]))
+
     def test_absent_is_true_only_for_a_path_known_to_be_gone(self):
         record = self.open_record()
         self.assertFalse(self.helper.absent(record / "record.json"))
