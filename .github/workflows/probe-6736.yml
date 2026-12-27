@@ -1,0 +1,46 @@
+name: Probe clone freshness loop
+
+on:
+  push:
+    branches: [probe/6736-clone-freshness-loop]
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: before
+            ref: 5446658208fe3ee3dd1fb2fd90cebeafa60df362
+          - arm: before-index-time-kept
+            ref: 5446658208fe3ee3dd1fb2fd90cebeafa60df362
+          - arm: master
+            ref: 136b9bfe2220b724e0275229917a7ebba6edb951
+          - arm: prototype
+            ref: probe/6736-clone-freshness-loop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Loop
+        env:
+          ARM: ${{ matrix.arm }}
+        run: |
+          suite=scripts/fleet/tests/test_clone_freshness.sh
+          if [[ "$ARM" == before-index-time-kept ]]; then
+            sed -i -E '/saved-index"/s/^( *)cp /\1cp -p /' "$suite"
+            git diff
+          fi
+          git --version; stat -f -c 'fs=%T' "${TMPDIR:-/tmp}"
+          mkdir "$RUNNER_TEMP/logs"
+          one() { bash "$1" > "$RUNNER_TEMP/logs/$2" 2>&1 || true; }
+          export -f one
+          seq 100 | xargs -P 4 -I{} bash -c 'one "$0" {}' "$suite"
+          cd "$RUNNER_TEMP/logs"
+          echo "ARM $ARM runs=$(ls | wc -l) finished=$(grep -l '^PASS: ' * | wc -l) red=$(grep -L 'FAIL: 0$' * | wc -l)"
+          grep -h 'FAIL: ' * | grep -v '^PASS: ' | sed -E 's/^ *(FAIL: [^/]{0,90}).*/\1/' | sort | uniq -c | sort -rn | sed "s/^/ASSERT $ARM /" || true

@@ -641,9 +641,9 @@ COUNTER4="$FLEET_STATE_DIR/.clone4-freshness-skip"
 ALERT4="$FLEET_ALERTS_DIR/clone-freshness-clone4"
 
 half_apply() {  # $1 = clone, $2 = commit whose files land
-    cp "$1/.git/index" "$TMPROOT/saved-index"
+    cp -p "$1/.git/index" "$TMPROOT/saved-index"
     git_q "$1" read-tree -m -u HEAD "$2"
-    cp "$TMPROOT/saved-index" "$1/.git/index"
+    cp -p "$TMPROOT/saved-index" "$1/.git/index"
 }
 
 fresh_clone_at() {  # $1 = commit
@@ -861,6 +861,27 @@ out=$(run_path tick)
     && ok "parked remedy unchanged" || fail "parked remedy: $(alert_field "$ALERT4" remedy)"
 unset FLEET_FRESHNESS_SKIP_ESCALATE_N
 reset_skip_counter
+
+# --- T36: equal-sized edits inside one second --------------------------------
+echo "T36: an index copy keeps the time git tells stale entries by"
+F4=$(git -C "$PUSHER4" rev-parse HEAD)
+one_second() {  # $1 = clone: files and index as if all written in one second
+    (cd "$1" && git ls-files -z | while IFS= read -r -d '' f; do [[ ! -e "$f" ]] || touch -t 202001010000.00 "$f"; done)
+    touch -t 202001010000.00 "$1/.git/index"
+}
+for kind in upstream live; do
+    from=$E4 to=$F4 want=$F4
+    [[ $kind == live ]] && from=$A4 to=$C4 want=""
+    fresh_clone_at "$from"
+    git -C "$CLONE4" config core.checkStat minimal
+    one_second "$CLONE4"
+    git_q "$CLONE4" update-index --refresh
+    half_apply "$CLONE4" "$to"
+    [[ $kind == live ]] && echo "keep v9" > "$CLONE4/keep"
+    one_second "$CLONE4"
+    got=$(_half_applied_target "$CLONE4" "$from" || true)
+    [[ "$got" == "$want" ]] && ok "$kind: an equal-sized change is seen" || fail "$kind: matched '$got', want '$want'"
+done
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"
