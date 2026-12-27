@@ -2,11 +2,13 @@
 """A setting written in fleet-up.conf reaches the program that reads it.
 
 fleet-up and fleet-dispatcher run as written, under a BASH_ENV hook that
-wraps `exit` to record each script's final state. fleet-up stops at its tmux or
-claude check, so the hook then runs its own scout launch step against a stub
-scout. The dispatcher's children are recorded by a python3 stub.
+wraps `exit`: it records each script's final state, then runs more of that
+script's own code there. fleet-up stops where it fetches the engine clone, so
+the hook runs its scout launch step against a stub scout. The dispatcher's
+children are recorded by a python3 stub.
 """
 
+import concurrent.futures
 import json
 import os
 import re
@@ -18,10 +20,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import NamedTuple
 
 FLEET = Path(__file__).resolve().parents[1]
-FLEET_UP = FLEET / "fleet-up"
-DISPATCHER = FLEET / "fleet-dispatcher"
 SAMPLE = FLEET / "fleet-up.conf.sample"
 BASH = shutil.which("bash") or "bash"
 
@@ -43,12 +44,10 @@ GATE_SETTINGS = {
     "FLEET_DISPATCHER_USAGE_GATE_GITHUB_GRAPHQL": "0.53",
 }
 
-# The shell programs that source the conf.
-SOURCING_PROGRAMS = ("fleet-up", "fleet-dispatcher", "fleet-gh-token")
-
 HOOK = r"""
 case "${0##*/}" in
     fleet-up|fleet-dispatcher) ;;
+    fleet-gh-token) date() { echo 1000; }; return 0 ;;
     *) return 0 ;;
 esac
 exit() {
@@ -57,16 +56,29 @@ exit() {
         unset -f exit
         printf '%s\n' "${ENGINE:-}" "${GAME:-}" > "$PROBE_DIR/roots"
         export -p > "$PROBE_DIR/exported"
-        if [[ "${0##*/}" == fleet-up ]]; then
-            reap_stale_scout() { return 0; }
-            scout_cmd=fleet-state-scout
-            SCOUT_STARTUP_TIMEOUT_SECONDS=1
-            _gh_daemon_env=()
-            source "$PROBE_DIR/launch.sh" >/dev/null
+        if [[ -f "$PROBE_DIR/drive.sh" ]]; then
+            ( set +e; source "$PROBE_DIR/drive.sh"; echo end ) > "$PROBE_DIR/observed"
         fi
     fi
     builtin exit "$rc"
 }
+"""
+
+
+# Starts the scout the way fleet-up does.
+SCOUT_LAUNCH = """
+reap_stale_scout() { return 0; }
+scout_cmd=fleet-state-scout
+SCOUT_STARTUP_TIMEOUT_SECONDS=1
+_gh_daemon_env=()
+source "$PROBE_DIR/launch.sh"
+"""
+
+# The daemon's first tick, up to the wait a failed sign-in ends it with.
+FIRST_TICK = """
+fleet_select_github_identity() { return 1; }
+sleep() { exit 0; }
+main
 """
 
 
@@ -90,16 +102,36 @@ def parse_env(path):
     return env
 
 
+# One idle pool pane, for the drives that launch into it.
+TMUX_STUB = r"""
+[ -n "$STUB_PANE" ] || exit 1
+case "$1 $*" in
+    list-panes*) echo '%1|pool|zsh' ;;
+    *pane_current_path*) echo /nowhere/pool-1 ;;
+    send-keys*) echo "$*" >> "$PROBE_DIR/sent.log" ;;
+esac
+"""
+
+# Waits for its caller to be stopped, so a watchdog never fires under load.
+SLEEP_STUB = r"""
+echo "$1" >> "$PROBE_DIR/sleeps.log"
+exec >/dev/null 2>&1
+n=0
+while [ $n -lt 200 ] && kill -0 $PPID; do /bin/sleep 0.05; n=$((n + 1)); done
+"""
+
+
 def write_stub(path, body):
     path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
     path.chmod(0o755)
 
 
 class Probe:
-    """One hermetic host: a HOME, a conf and the stubs both programs see."""
+    """One hermetic host: a HOME, a conf and the stubs the programs see."""
 
-    def __init__(self, root, settings, caller_env=None):
+    def __init__(self, root, settings, caller_env=None, fleet=FLEET):
         self.root = Path(root)
+        self.fleet = Path(fleet)
         self.home = self.root / "home"
         self.stubs = self.root / "stubs"
         self.out = self.root / "out"
@@ -112,28 +144,43 @@ class Probe:
             "".join(f"{k}={shlex.quote(v)}\n" for k, v in settings.items()),
             encoding="utf-8")
         (self.out / "hook.sh").write_text(HOOK, encoding="utf-8")
-        launch = re.search(r'^if \[\[ -z "\$scout_cmd" \]\]; then$.*?^fi$',
-                           FLEET_UP.read_text(encoding="utf-8"), re.M | re.S)
-        (self.out / "launch.sh").write_text(launch.group(0) + "\n", encoding="utf-8")
+        fleet_up = (self.fleet / "fleet-up").read_text(encoding="utf-8")
+        for name, step in (
+                ("launch.sh", r'^if \[\[ -z "\$scout_cmd" \]\]; then$.*?^fi$'),
+                ("campaigns.sh", r'^FLEET_CAMPAIGNS=.*?(?=^if \[\[ -d "\$GAME/)')):
+            text = re.search(step, fleet_up, re.M | re.S).group(0)
+            (self.out / name).write_text(text + "\n", encoding="utf-8")
         write_stub(self.stubs / "fleet-state-scout",
                    'env > "$PROBE_DIR/scout.tmp" && mv "$PROBE_DIR/scout.tmp" '
                    '"$PROBE_DIR/scout.env"\n')
         write_stub(self.stubs / "python3",
                    'env > "$PROBE_DIR/child.env"\n'
+                   'case "$1" in *fleet_host_gap.py) exit 0 ;; esac\n'
                    f'exec {shlex.quote(sys.executable)} "$@"\n')
-        write_stub(self.stubs / "gh", "exit 1\n")
+        write_stub(self.stubs / "tmux", TMUX_STUB)
+        write_stub(self.stubs / "claude", 'echo "$2" >> "$PROBE_DIR/claude.log"\n')
+        write_stub(self.stubs / "sleep", SLEEP_STUB)
+        write_stub(self.stubs / "openssl", 'cat >/dev/null; echo "$*"\n')
+        write_stub(self.stubs / "curl", 'printf "%s\\n" "$@" > "$PROBE_DIR/observed"; exit 1\n')
+        write_stub(self.stubs / "fleet-claim", 'echo "$*" >> "$PROBE_DIR/claims.log"; exit 1\n')
+        for name in ("gh", "pgrep"):
+            write_stub(self.stubs / name, "exit 1\n")
         self.env = {
             "HOME": str(self.home),
             "PATH": os.pathsep.join((str(self.stubs), "/usr/bin", "/bin")),
             "FLEET_CONF": str(self.conf),
             "BASH_ENV": str(self.out / "hook.sh"),
             "PROBE_DIR": str(self.out),
+            "FLEET_LOAD_AVG": "0",
+            "FLEET_SESSION": "fleet-config-routes",
             **(caller_env or {}),
         }
 
-    def _run(self, *argv):
-        return subprocess.run([BASH, *argv], env=self.env, capture_output=True,
-                              text=True, timeout=60, check=False)
+    def _run(self, program, *argv, drive=""):
+        if drive:
+            (self.out / "drive.sh").write_text(drive, encoding="utf-8")
+        return subprocess.run([BASH, str(self.fleet / program), *argv], env=self.env,
+                              capture_output=True, text=True, timeout=60, check=False)
 
     def python(self, *argv):
         """A program's output, with this probe's own paths taken out."""
@@ -143,7 +190,7 @@ class Probe:
 
     def fleet_up(self):
         """The environment the scout launches with."""
-        result = self._run(str(FLEET_UP))
+        result = self._run("fleet-up", drive=SCOUT_LAUNCH)
         scout_env = self.out / "scout.env"
         deadline = time.monotonic() + 20
         while not scout_env.exists():
@@ -153,12 +200,23 @@ class Probe:
         return parse_env(scout_env)
 
     def dispatcher(self):
-        """The environment the dispatcher's children get."""
-        result = self._run(str(DISPATCHER), "--gate-status", "shared")
+        """The environment of the first child a daemon tick starts."""
+        result = self._run("fleet-dispatcher", "--gate-status", "shared", drive=FIRST_TICK)
         child = self.out / "child.env"
         if not child.exists():
             raise AssertionError(f"the dispatcher ran no child:\n{result.stderr}")
         return parse_env(child)
+
+    def drive(self, drive):
+        """What the drive's program does with this conf."""
+        argv = ("--gate-status", "shared") if drive.program == "fleet-dispatcher" else ()
+        result = self._run(drive.program, *argv, drive=drive.script)
+        observed = self.out / "observed"
+        text = observed.read_text(encoding="utf-8") if observed.exists() else ""
+        if not text or (drive.script and not text.endswith("end\n")):
+            raise AssertionError(f"{drive.program} was not driven to its end:\n"
+                                 f"{drive.script}\n{text}\n{result.stderr}")
+        return text.replace(str(self.root), "")
 
     def roots(self):
         return (self.out / "roots").read_text(encoding="utf-8").splitlines()
@@ -180,9 +238,9 @@ class Case(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.probes = 0
 
-    def probe(self, settings, caller_env=None):
+    def probe(self, settings, caller_env=None, fleet=FLEET):
         self.probes += 1
-        return Probe(self.tmp / str(self.probes), settings, caller_env)
+        return Probe(self.tmp / str(self.probes), settings, caller_env, fleet)
 
 
 class ScoutLaunch(Case):
@@ -236,67 +294,137 @@ class ConfOnlySettings(Case):
                 self.assertEqual(probe.roots()[0], engine)
 
 
-QUOTED = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')"""
-SEPARATOR = re.compile(rf"({QUOTED})|\s*(?:;+|&&|\|\||(?<!\S)(?:then|do|else)(?!\S))\s*")
-SHELL_ASSIGNMENT = re.compile(
-    r"\s*(?:(?:local|readonly|declare|typeset)\s+(?:-\w+\s+)*)?"
-    rf"([A-Za-z_]\w*)(?:\[[^]]*\])?\+?=(?:\(.*\)|(?:{QUOTED}|[^\s\"'])*)\s*$")
-ARRAY_OPEN = re.compile(r"\s*(?:\w+\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=\(\s*$")
-# Statements that use no value: no-ops, removals, and messages to the terminal.
-INERT = re.compile(
-    r"\s*(?::|true|unset|(?:echo|printf|log)\b(?!\s+-v)(?!.*(?:\||>(?!\s*&2))))(?=\s|$)")
+class Drive(NamedTuple):
+    """Program code that behaves differently for each of these settings.
 
-
-def shell_statements(text):
-    """(statement, the array it is an element of or None), heredocs and comments dropped."""
-    heredoc = array = None
-    for line in text.replace("\\\n", " ").splitlines():
-        if heredoc:
-            heredoc = None if line.strip() == heredoc else heredoc
-            continue
-        line = re.sub(r"(?:^|\s)#(?:\s.*)?$", "", line)
-        opened = re.search(r"(?<!<)<<-?\s*[\"']?([A-Za-z_]\w*)", line)
-        heredoc = opened and opened.group(1)
-        if array:
-            if line.strip() == ")":
-                array = None
-            else:
-                yield line, array
-            continue
-        start = ARRAY_OPEN.match(line)
-        if start:
-            array = start.group(1)
-            continue
-        for statement in SEPARATOR.sub(lambda m: m.group(1) or "\n", line).split("\n"):
-            yield statement, None
-
-
-def consumed_after_sourcing(text):
-    """Names whose value a shell program uses below the line that sources the conf.
-
-    An assignment only passes a value on, so its inputs count when the assigned
-    name does. A default, a no-op or a message uses nothing.
+    The script runs in the program's final state and prints what that code does.
+    It must not name a setting: only the program may read the conf.
     """
-    source = re.search(r'^\s*source "\$(?:FLEET_)?CONF"$', text, re.M)
-    feeds, used = {}, set()
-    for statement, array in shell_statements(text[source.end():]):
-        if INERT.match(statement):
-            continue
-        names = set(re.findall(r"\$\{?[#!]?([A-Za-z_]\w*)", statement))
-        if "((" in statement:
-            names |= set(re.findall(r"[A-Za-z_]\w*", statement))
-        assigned = SHELL_ASSIGNMENT.match(statement)
-        target = array or (assigned and assigned.group(1))
-        if target:
-            feeds.setdefault(target, set()).update(names)
-        else:
-            used |= names
-    pending = list(used)
-    while pending:
-        fresh = feeds.get(pending.pop(), set()) - used
-        used |= fresh
-        pending.extend(fresh)
-    return used
+
+    program: str
+    settings: dict
+    script: str = ""
+    base: dict = {}
+
+
+def worker_slice(model, count):
+    tasks = [{"issue": f"#{n}", "model": model, "effort": None, "owner": "free",
+              "blocked": False, "repo": "engine"} for n in range(1, count + 1)]
+    body = json.dumps({"tasks_open": tasks, "feedback_prs": [], "needs_plan": []})
+    return ('mkdir -p "$STATE_DIR/projections" "$DISPATCH_DIR" "$TRIGGERS_DIR"\n'
+            f"echo '{body}' > \"$STATE_DIR/projections/worker.json\"\n")
+
+
+DRIVES = (
+    Drive("fleet-dispatcher", {
+        "FLEET_SMOKE_WORKER": "0", "FLEET_EPIC_STEWARD": "1", "FLEET_DESIGN_ANSWERER": "1",
+        "FLEET_CATCHUP_ON_BOOT": "1", "FLEET_DISPATCH_ROLES": "worker",
+    }, """
+mkdir -p "$TRIGGERS_DIR"
+for role in "${ALL_DISPATCHABLE_ROLES[@]}"; do
+    : > "$TRIGGERS_DIR/$role"
+    echo "$role served: $(count_panes_reserved_for_other_roles none)"
+    rm "$TRIGGERS_DIR/$role"
+done
+"""),
+    Drive("fleet-dispatcher", {
+        "FLEET_MODEL_FABLE": "probe-model", "FLEET_MODEL_OPUS": "probe-model",
+        "FLEET_MODEL_SONNET": "probe-model", "FLEET_MODEL_MERGER": "probe-model",
+        "FLEET_MODEL_OPUS_REVIEWER": "probe-model", "FLEET_MODEL_DESIGN_ANSWERER": "probe-model",
+        "FLEET_MODEL_FABLE_FALLBACK": "probe-model",
+        "FLEET_EFFORT_WORKER": "low", "FLEET_EFFORT_OPUS_WORKER": "low",
+        "FLEET_EFFORT_OPUS_REVIEWER": "low", "FLEET_EFFORT_MERGER": "low",
+        "FLEET_EFFORT_SONNET_REVIEWER": "low", "FLEET_EFFORT_SMOKE_WORKER": "low",
+        "FLEET_EFFORT_EPIC_STEWARD": "low", "FLEET_EFFORT_DESIGN_ANSWERER": "low",
+    }, """
+for role in "${ALL_DISPATCHABLE_ROLES[@]}"; do build_dispatch_command "$role" pane-1; done
+"""),
+    Drive("fleet-dispatcher", {
+        "FLEET_CAP_MODE": "strict", "FLEET_CONCURRENCY_SMOKE_WORKER": "3",
+        "FLEET_CONCURRENCY_EPIC_STEWARD": "3", "FLEET_CONCURRENCY_DESIGN_ANSWERER": "3",
+    }, """
+for role in worker smoke-worker epic-steward design-answerer; do
+    for active in 1 4; do
+        role_dispatch_capacity "$role" "$active" 5
+        echo "$role with $active running may start $DISPATCH_ROLE_HEADROOM more"
+    done
+done
+"""),
+    Drive("fleet-dispatcher", {"FLEET_CONCURRENCY_MODEL_FABLE": "0"},
+          worker_slice("fable", 1) + """
+resolve_worker_class worker
+echo "class=$DISPATCH_CLASS defer=$DISPATCH_DEFER"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_TARGET_DISPATCH_CAP": "2"}, """
+DISPATCH_CLASS=opus
+target_dispatch_note task:engine:1 2
+claim_target task:engine:1 pool-1
+echo "$CLAIM_TARGET_ERROR"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_TARGET_DISPATCH_COUNT_TTL": "3000000000"}, """
+target_dispatch_note task:engine:1 2
+touch -t 202001010000 "$(target_dispatch_count_file task:engine:1)"
+target_dispatch_count task:engine:1
+"""),
+    Drive("fleet-dispatcher", {"FLEET_DISPATCHER_USAGE_RETEST_SECONDS": "5000"}, """
+mkdir -p "$USAGE_DIR"
+echo '{"observed_at": 990000, "rateLimitType": "five_hour"}' > "$USAGE_DIR/five_hour.json"
+export FLEET_USAGE_NOW=1000000
+usage_retest_acquire "closed retest=available retest-record=five_hour.json" pane-1
+echo "retest $?"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_DISPATCH_MIN_GAP_SECONDS": "1000000"}, """
+export STUB_PANE=1
+mkdir -p "$TRIGGERS_DIR" "$DISPATCH_DIR"
+: > "$TRIGGERS_DIR/epic-steward"
+LAST_DISPATCH_EPOCH=$(( $(date +%s) - 1000 ))
+dispatch_role epic-steward
+echo "launched $LAST_ROLE_DISPATCH_COUNT"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_DISPATCHER_CLAIM_SETTLE_SECONDS": "1000000"},
+          worker_slice("opus", 3) + """
+echo '{"class":"opus","dispatched_epoch":'$(( $(date +%s) - 1000 ))'}' > "$DISPATCH_DIR/pane-1.json"
+DISPATCH_CLASS=sonnet CLAIM_WALK_REFUSAL_TOTAL=0
+elect_next_class worker probe
+echo "claimable $claim_headroom"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_DISPATCHER_CLAIM_REFUSE_TTL": "1000000"}, """
+CLAIM_REFUSED_AT[probe]=$(( $(date +%s) - 1000 ))
+claim_refusal_standing probe
+echo "refusal standing $?"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_DISPATCHER_CLAIM_ATTEMPTS_PER_TICK": "2"},
+          worker_slice("opus", 5) + """
+export STUB_PANE=1
+: > "$TRIGGERS_DIR/worker"
+dispatch_role worker
+grep -c '^claim ' "$PROBE_DIR/claims.log"
+"""),
+    Drive("fleet-dispatcher", {"FLEET_DISPATCHER_RATE429_DELAY": "1000000"}, """
+mkdir -p "$RATE_LIMIT_DIR"
+echo $(( $(date +%s) - 1000 )) > "$RATE_LIMIT_DIR/pane-1.throttle.ts"
+pane_in_rate_limit_cooldown pane-1
+echo "cooling down $?"
+"""),
+    Drive("fleet-up", {"FLEET_BUILD_WORKERS": "7"}, "env | grep '^IR_FLEET_'\n"),
+    Drive("fleet-up", {"FLEET_MODEL_PROBE": "0", "FLEET_MODEL_PROBE_TIMEOUT": "7"}, """
+sort -u "$PROBE_DIR/claude.log" "$PROBE_DIR/sleeps.log"
+"""),
+    Drive("fleet-up", {"FLEET_CAMPAIGNS": "probe-campaign"}, """
+mkdir -p "$ENGINE/docs/design/campaigns"
+: > "$ENGINE/docs/design/campaigns/probe-campaign.md"
+ensure_worktree() { echo "worktree $2"; }
+migrate_legacy_worker_worktrees() { return 0; }
+source "$PROBE_DIR/campaigns.sh"
+"""),
+    Drive("fleet-gh-token", {
+        "FLEET_GH_APP_ID": "2", "FLEET_GH_APP_INSTALLATION_ID": "2",
+        "FLEET_GH_APP_KEY_PATH": "/dev/zero",
+    }, base={
+        "FLEET_GH_APP_ID": "1", "FLEET_GH_APP_INSTALLATION_ID": "1",
+        "FLEET_GH_APP_KEY_PATH": "/dev/null",
+    }),
+)
 
 
 # fleet-master-red's own question: is a revert due for this incident now?
@@ -323,54 +451,87 @@ class SampleCoverage(Case):
         )
         return [probe.python(*run) for run in runs]
 
-    def unrouted(self, sample_text, extra_shell=""):
+    def undriven(self, drives, fleet=FLEET):
+        """The drives' settings that change nothing their program does."""
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            def observe(drive, extra):
+                return pool.submit(self.probe(drive.base | extra, fleet=fleet).drive, drive)
+
+            runs = [(drive, observe(drive, {}), observe(drive, {}),
+                     {name: observe(drive, {name: value})
+                      for name, value in drive.settings.items()}) for drive in drives]
+        for drive, first, second, _ in runs:
+            self.assertEqual(first.result(), second.result(),
+                             f"not repeatable, so it proves nothing:\n{drive.script}")
+        return {name for _, unset, _, by_name in runs
+                for name, run in by_name.items() if run.result() == unset.result()}
+
+    def unrouted(self, sample_text, drives=DRIVES, fleet=FLEET):
         settings = sample_settings(sample_text)
         # The probe's own root must exist in no form the sample suggests.
         if "FLEET_ENGINE_ROOT" in settings:
             settings["FLEET_ENGINE_ROOT"] = str(self.tmp / "engine")
-        consumed = set()
-        for program in SOURCING_PROGRAMS:
-            text = (FLEET / program).read_text(encoding="utf-8")
-            consumed |= consumed_after_sourcing(f"{text}\n{extra_shell}\n")
-        up = self.probe(settings)
-        arrived = [up.fleet_up(), up.exported(), self.probe(settings).dispatcher()]
-        missing = sorted(
-            name for name, value in settings.items()
-            if name not in consumed and not any(env.get(name) == value for env in arrived))
+        up = self.probe(settings, fleet=fleet)
+        arrived = [up.fleet_up(), up.exported(),
+                   self.probe(settings, fleet=fleet).dispatcher()]
+        missing = {name for name, value in settings.items()
+                   if not any(env.get(name) == value for env in arrived)}
+        wanted = [drive._replace(settings={name: value for name, value in drive.settings.items()
+                                           if name in missing}) for drive in drives]
+        wanted = [drive for drive in wanted if drive.settings]
+        missing -= {name for drive in wanted for name in drive.settings} - self.undriven(
+            wanted, fleet)
         unset = self.conf_reader_outputs({})
-        return [name for name in missing if self.conf_reader_outputs({name: "1"}) == unset]
+        return [name for name in sorted(missing)
+                if self.conf_reader_outputs({name: "1"}) == unset]
+
+    def fleet_with(self, shell):
+        """The fleet scripts, with a line added where each program loads the conf."""
+        fleet = self.tmp / "fleet"
+        fleet.mkdir()
+        for path in FLEET.iterdir():
+            (fleet / path.name).symlink_to(path)
+        for name in ("fleet-up", "fleet-dispatcher"):
+            text = (FLEET / name).read_text(encoding="utf-8")
+            load = '    source "$FLEET_CONF"\n'
+            self.assertEqual(text.count(load), 1)
+            (fleet / name).unlink()
+            (fleet / name).write_text(text.replace(load, f"{load}{shell}\n"), encoding="utf-8")
+        return fleet
 
     def test_every_sample_setting_has_a_route(self):
         self.assertEqual(self.unrouted(SAMPLE.read_text(encoding="utf-8")), [])
 
     def test_an_unconsumed_setting_is_named(self):
-        sample = "# FLEET_SYNTHETIC=1\n"
-        self.assertEqual(self.unrouted(sample), ["FLEET_SYNTHETIC"])
-        self.assertEqual(self.unrouted(sample, ': "${FLEET_SYNTHETIC:-}"'), ["FLEET_SYNTHETIC"])
+        self.assertEqual(self.unrouted("# FLEET_SYNTHETIC=1\n"), ["FLEET_SYNTHETIC"])
 
-    def test_a_reference_that_uses_nothing_is_not_a_route(self):
-        for reference in (
-                ': "${FLEET_SYNTHETIC:-}"',
-                '# uses "$FLEET_SYNTHETIC"',
-                'FLEET_SYNTHETIC="${FLEET_SYNTHETIC:-1}"',
-                '_synthetic_copy="$FLEET_SYNTHETIC"',
-                'if true; then _synthetic_copy="$FLEET_SYNTHETIC"; fi',
-                '_synthetic_list=(\n    "$FLEET_SYNTHETIC"\n)',
-                'echo "synthetic: $FLEET_SYNTHETIC" >&2',
-                "unset FLEET_SYNTHETIC",
-                'cat <<EOF >/dev/null\n$FLEET_SYNTHETIC\nEOF'):
-            with self.subTest(reference=reference):
-                self.assertNotIn("FLEET_SYNTHETIC",
-                                 consumed_after_sourcing(f'source "$CONF"\n{reference}\n'))
+    def test_only_a_setting_with_an_effect_is_routed(self):
+        inert = (
+            ': "${NAME:-}"',
+            'if [[ "${NAME:-0}" == 1 ]]; then :; fi',
+            'case "${NAME:-0}" in 1) true ;; esac',
+            '(( ${NAME:-0} > 0 )) || true',
+            'NAME="${NAME:-1}"',
+            '_synthetic_copy="${NAME:-}"',
+            'echo "synthetic: ${NAME:-}" >&2',
+            'printf "%s" "${NAME:-}" | cat >/dev/null',
+        )
+        shell = [form.replace("NAME", f"FLEET_SYNTHETIC_{n}") for n, form in enumerate(inert)]
+        shell.append('if [[ "${FLEET_SYNTHETIC_USED:-0}" == 1 ]]; then FLEET_CAP_MODE=strict; fi')
+        names = [f"FLEET_SYNTHETIC_{n}" for n in range(len(inert))]
+        settings = dict.fromkeys([*names, "FLEET_SYNTHETIC_USED"], "1")
+        capacity = next(drive for drive in DRIVES if "FLEET_CAP_MODE" in drive.settings)
+        self.assertEqual(
+            self.unrouted("".join(f"# {name}=1\n" for name in settings),
+                          [capacity._replace(settings=settings)],
+                          self.fleet_with("\n".join(shell))),
+            names)
 
-    def test_a_reference_that_uses_the_value_is_a_route(self):
-        for reference in (
-                'if [[ "${FLEET_SYNTHETIC:-0}" == 1 ]]; then',
-                '_synthetic_copy="${FLEET_SYNTHETIC:-1}"\n(( _synthetic_copy > 0 ))',
-                'FLEET_SYNTHETIC="$FLEET_SYNTHETIC" run-something'):
-            with self.subTest(reference=reference):
-                self.assertIn("FLEET_SYNTHETIC",
-                              consumed_after_sourcing(f'source "$CONF"\n{reference}\n'))
+    def test_drives_name_no_setting_and_cover_only_the_sample(self):
+        documented = set(sample_settings(SAMPLE.read_text(encoding="utf-8")))
+        for drive in DRIVES:
+            self.assertEqual(set(drive.settings) - documented, set())
+            self.assertEqual([name for name in documented if name in drive.script], [])
 
     def test_the_conf_reading_programs_are_driven(self):
         unset = self.conf_reader_outputs({})

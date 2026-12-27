@@ -157,7 +157,6 @@
 # FLEET_CONCURRENCY_WORKER=4         # unified worker lane (any model class)
 # FLEET_CONCURRENCY_SONNET_REVIEWER=4
 # FLEET_CONCURRENCY_OPUS_REVIEWER=1
-# FLEET_CONCURRENCY_QUEUE_MANAGER=1
 # FLEET_CONCURRENCY_MERGER=1
 # FLEET_CONCURRENCY_SMOKE_WORKER=1   # concurrent cap for the smoke-only worker role
 # FLEET_CONCURRENCY_EPIC_STEWARD=1   # concurrent cap for the epic-steward role
