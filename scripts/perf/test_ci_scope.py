@@ -282,6 +282,15 @@ class CensusTest(unittest.TestCase):
             "include": ["engine/a.cpp", "engine/a.hpp"], "recipe": ["engine/data/"]})
         self.assertEqual(build_input_census.uncovered_paths(census), [])
 
+    def test_selected_target_and_rule(self):
+        self.write("build/test/Test.dir/t.cpp.o.d", f"t.cpp.o: {self.root}/test/t.cpp\n")
+        output = self.root / "inputs.json"
+        with patch.object(Path, "cwd", return_value=self.root), patch("builtins.print"):
+            result = build_input_census.check_inputs(
+                ("Test",), lambda path: not path.startswith("test/"), "job", "rule", output)
+        self.assertEqual(result, 1)
+        self.assertEqual(json.loads(output.read_text())["uncovered"], ["test/t.cpp"])
+
     def test_a_read_outside_the_build_roots_is_uncovered(self):
         self.write("shared/table.inc")
         self.depfile("engine/a.cpp", "shared/table.inc")

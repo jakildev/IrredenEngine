@@ -62,6 +62,7 @@ fi
 # and the alternative is a silent false clean.
 OUT_OF_TREE_SUBJECTS=(
     'test/**/*_test.sh'
+    'test/CMakeLists.txt'
     '.codex/**'
     'cmake/run_clang_format_changed.cmake'
     'cmake/run_clang_format_changed_standalone.cmake'
@@ -76,6 +77,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/script/third_party/luajit/resolve_git_ref.cmake'
     'cmake/ir_functions.cmake'
     'cmake/ir_dependency_pins.cmake'
+    'cmake/prefab_header_compile_baseline.txt'
     'cmake/prefab_header_expectation.sh'
     'engine/audio/CMakeLists.txt'
     'engine/audio/patches/**'
@@ -195,6 +197,8 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/package-smoke.py'
     'scripts/perf/README.md'
     'scripts/perf/chunk_gate_controls.py'
+    'scripts/perf/build_input_census.py'
+    'scripts/perf/prefab_header_scope.py'
     'scripts/perf/ci_gate.py'
     'scripts/perf/ci_pair.py'
     'scripts/perf/collider_controls.py'

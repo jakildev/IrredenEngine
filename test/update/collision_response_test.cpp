@@ -1,3 +1,5 @@
+#include "common/scoped_temp_dir.hpp"
+
 #include <gtest/gtest.h>
 
 #include <irreden/ir_entity.hpp>
@@ -2401,7 +2403,8 @@ TEST_P(CollisionSleepTest, SleeperRoundTripRestoresAuthoredStateAwake) {
     }
     ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
     const vec3 savedTranslation = translation(body);
-    const std::string path = testing::TempDir() + "/collision_sleep_round_trip.irws";
+    const IRTest::ScopedTempDir directory("collision-sleep");
+    const std::string path = (directory / "round_trip.irws").string();
     ASSERT_TRUE(IRWorld::saveWorld(path).ok());
 
     m_entity_manager.destroyAllEntities();
