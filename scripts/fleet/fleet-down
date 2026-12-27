@@ -162,16 +162,16 @@ trap 'rm -f "$SHUTDOWN_FLAG"' EXIT
 
 # stop_scout <pid-file> <script>
 stop_scout() {
-    local pid_file="$1" script="$2" grace=5 polls=10 scout_pid recorded
+    local pid_file="$1" script="$2" grace=5 polls=10 scout_pid
     (( FORCE == 0 )) || { grace=0; polls=0; }
     if fleet_native_pid_host; then
         fleet_stop_windows_scouts fleet-down "$pid_file" "$script" "$grace" || true
         return 0
     fi
     [[ -f "$pid_file" ]] || return 0
-    scout_pid=$(cat "$pid_file" 2>/dev/null || true)
-    scout_pid=${scout_pid//[[:space:]]/}
-    if [[ -n "$scout_pid" ]] && kill -0 "$scout_pid" 2>/dev/null; then
+    scout_pid=$(fleet_pid_record "$pid_file")
+    # kill reads 0 and a negative number as a process group.
+    if [[ "$scout_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$scout_pid" 2>/dev/null; then
         echo "fleet-down: stopping fleet-state-scout (pid $scout_pid)"
         kill -TERM "$scout_pid" 2>/dev/null || true
         while (( polls > 0 )) && kill -0 "$scout_pid" 2>/dev/null; do
@@ -186,8 +186,7 @@ stop_scout() {
     # Another scout may have published its pid during the wait. Reading first
     # leaves that file where it is; the drop covers one published after the read.
     # An empty file names nobody: a scout may have opened it and not yet written.
-    recorded=$(cat "$pid_file" 2>/dev/null || true)
-    if [[ -n "$scout_pid" && "${recorded//[[:space:]]/}" == "$scout_pid" ]] \
+    if [[ -n "$scout_pid" && "$(fleet_pid_record "$pid_file")" == "$scout_pid" ]] \
         && _fleet_drop_pid_file "$pid_file" "$scout_pid"; then
         return 0
     fi

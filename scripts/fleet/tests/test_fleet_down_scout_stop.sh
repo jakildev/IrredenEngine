@@ -111,6 +111,11 @@ out=$(PS_PUBLISH="22 $PID_FILE" down msys)
 assert_eq "$(stops)" "0" "W6 leaves a scout that starts during the look running"
 assert_contains "$out" "pid-file=22" "W6 keeps the file that scout writes during the look"
 
+printf '547\n92\n' > "$PID_FILE"
+printf '54792 python3 /tools/server.py\n' > "$PS_TABLE"
+out=$(down msys)
+assert_contains "$out" "pid-file=removed" "W6 does not join two lines into a live pid"
+
 echo "W7: the pid file stays when the process table cannot be read"
 printf '54792\n' > "$PID_FILE"
 printf '54792 %s\n' "$ROW" > "$PS_TABLE"
@@ -243,6 +248,36 @@ echo "P5: a pid file whose process is gone is dropped"
 echo garbage > "$PID_FILE"
 out=$(down linux-gnu)
 assert_contains "$out" "pid-file=removed" "P5 drops it"
+
+# down_logged <record> <kill status> — the posix arm over a pid file holding
+# <record>, with every signal logged to $KILL_LOG instead of sent.
+KILL_LOG="$TMPROOT/kill.log"
+down_logged() {
+    printf 'kill() { echo "$*" >> "%s"; return %s; }\n' "$KILL_LOG" "$2" > "$TMPROOT/kill-env"
+    : > "$KILL_LOG"
+    printf -- "$1" > "$PID_FILE"
+    BASH_ENV="$TMPROOT/kill-env" down_racing --force --keep-claims
+}
+
+echo "P5: only a single positive pid is signalled"
+rm -f "$RACE"/*
+printf '#!/bin/sh\nexit 0\n' > "$RACE/sleep"
+for record in '46\n495\n' '46 495\n' '0\n' '-1\n'; do
+    out=$(down_logged "$record" 0)
+    assert_eq "$(cat "$KILL_LOG")" "" "P5 '$record' signals nothing"
+    assert_contains "$out" "pid-file=removed" "P5 '$record' is dropped"
+done
+out=$(down_logged ' \t46495 \r\n' 0)
+assert_contains "$(cat "$KILL_LOG")" "-TERM 46495" "P5 whitespace around a pid is allowed"
+cat > "$RACE/mv" <<STUB
+#!/usr/bin/env bash
+[[ "\$*" != *".drop."* ]] || printf '46\n495\n' > "$PID_FILE"
+exec "$(command -v mv)" "\$@"
+STUB
+out=$(down_logged '46495\n' 1)
+assert_eq "$(cat "$PID_FILE" 2>/dev/null)" $'46\n495' "P5 a different record with the same digits is put back"
+assert_eq "$(taken)" "" "P5 no taken file is left"
+rm -f "$RACE"/*
 
 echo "P6: a pid file a scout has opened and not yet written is kept"
 rm -f "$PID_FILE"

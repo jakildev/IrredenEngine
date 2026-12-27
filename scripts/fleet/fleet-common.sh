@@ -923,6 +923,16 @@ _fleet_publish_pid_file() {
     rm -f "$1"
 }
 
+# fleet_pid_record <pid-file> — the file's content without the whitespace around
+# it, or nothing when it cannot be read. Whitespace inside stays: removing it
+# would join two numbers into the pid of a process the file never named.
+fleet_pid_record() {
+    local record
+    record=$(cat "$1" 2>/dev/null || true)
+    record=${record#"${record%%[![:space:]]*}"}
+    printf '%s' "${record%"${record##*[![:space:]]}"}"
+}
+
 # _fleet_drop_pid_file <pid-file> <pid> — remove the file if it still records
 # <pid>; fail, leaving the file in place, when it records anything else. The
 # rename takes the file before its content is read, so a scout that publishes
@@ -931,15 +941,14 @@ _fleet_publish_pid_file() {
 # A taken file that cannot be put back stays as <pid-file>.drop.$$, and every
 # later call fails after trying again, so the caller reads the file afresh.
 _fleet_drop_pid_file() {
-    local pid_file="$1" pid="$2" taken="$1.drop.$$" recorded
+    local pid_file="$1" pid="$2" taken="$1.drop.$$"
     if [[ -e "$taken" ]]; then
         _fleet_publish_pid_file "$taken" "$pid_file" || true
         return 1
     fi
     [[ -e "$pid_file" ]] || return 0
     mv -f "$pid_file" "$taken" 2>/dev/null || return 1
-    recorded=$(cat "$taken" 2>/dev/null || true)
-    if [[ "${recorded//[[:space:]]/}" == "$pid" ]]; then
+    if [[ "$(fleet_pid_record "$taken")" == "$pid" ]]; then
         rm -f "$taken"
         return 0
     fi
@@ -972,8 +981,7 @@ fleet_stop_windows_scouts() {
     want=$(_fleet_path_identity "$script")
     while :; do
         # Read before the table: a pid written after it would look dead.
-        file_pid=$(cat "$pid_file" 2>/dev/null || true)
-        file_pid=${file_pid//[[:space:]]/}
+        file_pid=$(fleet_pid_record "$pid_file")
         if ! processes=$(_fleet_windows_processes); then
             echo "$caller: cannot read the Windows process table; a fleet-state-scout may still be running" >&2
             return 1
