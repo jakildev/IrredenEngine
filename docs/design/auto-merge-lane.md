@@ -323,10 +323,12 @@ can merge through the incident (§ Merging through a suite incident). A failing
 suite the full reading does not answer for, such as one outside the tier, is
 delivered to the incident by name. Its record stays with the named-suite
 readings, and a failed delivery is retried on the next assessment; three in a
-row write the `suite-incident-unread-<repository>` alert. No failure
-status, comment or collision search covers such a suite; any other failed suite
-is the head's as above. A tip that cannot be read makes the trial unread. A PR
-that closes an open incident is not compared: it has to pass every suite.
+row write the `suite-incident-unread-<repository>` alert. An open incident may
+have only some of the tip's failures, so the lane delivers the others before a
+head merges through it, and refuses the head while it cannot. No failure
+status, comment or collision search covers a suite the tip fails; any other
+failed suite is the head's as above. A tip that cannot be read makes the trial
+unread. A PR that closes an open incident is not compared: it has to pass every suite.
 
 The ordinary check-rollup gate ignores the status context because this last
 gate owns it; only a red trial's failed status routes the head to its author

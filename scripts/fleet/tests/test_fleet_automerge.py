@@ -3052,6 +3052,44 @@ class SuiteCase(AutomergeCase):
 
     TIER = [SUITE_A, SUITE_B, "test_fixture_c.py"]
 
+    def setUp(self):
+        """The suite incident is a real tracker over the stub's state: `told`
+        lists each write as `(issue, commit, suites)`, and one that names a
+        suite in `undeliverable` fails."""
+        super().setUp()
+        self.told, self.undeliverable, notes = [], set(), []
+        ci, owner = lane.fleet_master_ci, {"login": "jakildev", "type": "User"}
+
+        def trackers(_workflow):
+            state = self.state()
+            return [{"number": n, "state": "open", "user": owner,
+                     "body": state["tracker_bodies"][str(n)]}
+                    for n in state.get("master_red", [])]
+
+        def send_body(args, text, _git_root):
+            (row,) = ci._event_rows({"body": text}, [])
+            if self.undeliverable & set(row["failed_suites"]):
+                raise ci.MasterCiError("no answer")
+            number = 900
+            if args[1] == "create":
+                state = self.state()
+                state.update(master_red=[number], tracker_bodies={str(number): text})
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+            else:
+                number = int(args[2])
+                notes.append((number, {"body": text, "user": owner}))
+            self.told.append((number, row["id"], row["failed_suites"]))
+            return mock.Mock(stdout=f"https://github.com/{SLUG}/issues/{number}\n")
+
+        def comments(number):
+            return [note for issue, note in notes if issue == number]
+
+        for name, stub in (("_trackers", trackers), ("_comments", comments),
+                           ("_send_body", send_body)):
+            patch = mock.patch.object(ci, name, stub)
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def trial(self, failed=(), suites=None, **readings):
         """The tier fails `failed` on every trial tree. `suites` maps a commit,
         or `head:tip`, to the host's one-suite readings there."""
@@ -3303,6 +3341,7 @@ class MergeThroughIncident(SuiteCase):
         self.assertNotIn("refused", err)
         (merge,) = self.events("merge")
         self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SUITE_A]})
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
         self.assertEqual([row["state"] for row in self.state()["statuses"]], ["success"])
         (comment,) = self.state()["pulls"]["10"]["comments"]
         self.assertIn(f"trial tree 777777777 fails only {SUITE_A}, as master's tip does, "
@@ -3386,20 +3425,6 @@ class TipBrokenWithNoIncident(SuiteCase):
             MASTER_TIP: {"verdict": "red", "suites": self.TIER, "failed_suites": [SUITE_A]},
         }), encoding="utf-8")
         self.set_heads({"10": eligible_pr(10, HEAD_A)})
-        self.opened = []
-
-        def create(_workflow, reading, _git_root):
-            self.opened.append(reading["commit"])
-            self.delivered = reading["failed_suites"]
-            state = self.state()
-            state.update(master_red=[900], tracker_bodies={"900": SUITE_INCIDENT})
-            self.state_file.write_text(json.dumps(state), encoding="utf-8")
-            return 900
-
-        for name, stub in (("_trackers", lambda _workflow: []), ("_create_host_tracker", create)):
-            patch = mock.patch.object(lane.fleet_master_ci, name, stub)
-            patch.start()
-            self.addCleanup(patch.stop)
 
     def test_the_head_waits_unblamed_and_merges_once_the_incident_is_open(self):
         self.broken_tip(SUITE_A)
@@ -3407,7 +3432,7 @@ class TipBrokenWithNoIncident(SuiteCase):
         self.refused(f"PR #10: refused: {reason}")
         self.assertNotIn("statuses", self.state())
         self.assertEqual(self.gh_calls("pr comment"), [])
-        self.assertEqual(self.opened, [MASTER_TIP])
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
         record = lane.fleet_master_reading.read_commit_record(
             self.home / ".fleet", SLUG, MASTER_TIP)
         self.assertEqual((record["verdict"], record["delivered_issue"]), ("red", 900))
@@ -3437,34 +3462,55 @@ class TipBrokenWithNoIncident(SuiteCase):
         self.refused(f"PR #10: refused: master {MASTER_TIP[:9]} fails {SLOW_SUITE} "
                      "without this head")
         self.assertNotIn("statuses", self.state())
-        self.assertEqual((self.opened, self.delivered), ([MASTER_TIP], [SLOW_SUITE]))
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
         record = self.tip_record()
         self.assertEqual((record["verdict"], record["suites"], record["delivered_issue"]),
                          ("green", self.TIER, None))
         self.auto()
         (merge,) = self.events("merge")
         self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SLOW_SUITE]})
-        self.assertEqual(self.opened, [MASTER_TIP])
+        self.assertEqual(len(self.told), 1)
 
     def test_an_unread_tier_does_not_keep_the_tips_failure_back(self):
         self.slow_suite_broken_on_the_tip({MASTER_TIP: {"verdict": "unread"}})
         self.refused(f"fails {SLOW_SUITE} without this head")
-        self.assertEqual((self.opened, self.delivered), ([MASTER_TIP], [SLOW_SUITE]))
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
         self.assertEqual(self.tip_record()["verdict"], "unread")
 
     def test_a_failure_that_cannot_be_delivered_is_tried_again_and_alerts(self):
         self.slow_suite_broken_on_the_tip()
-        error = lane.fleet_master_ci.MasterCiError("no answer")
+        self.undeliverable = {SLOW_SUITE}
         alert = self.home / ".fleet" / "alerts" / f"suite-incident-unread-{SLUG.replace('/', '_')}"
-        with mock.patch.object(lane.fleet_master_ci, "_trackers", side_effect=error):
-            for attempt in range(3):
-                self.assertFalse(alert.exists(), attempt)
-                err = self.refused(f"fails {SLOW_SUITE} without this head")
-                self.assertEqual("not delivered: no answer" in err, attempt == 0)
+        for attempt in range(3):
+            self.assertFalse(alert.exists(), attempt)
+            err = self.refused(f"fails {SLOW_SUITE} without this head")
+            self.assertEqual("not delivered: no answer" in err, attempt == 0)
         self.assertTrue(alert.exists())
+        self.undeliverable.clear()
         self.refused(f"fails {SLOW_SUITE} without this head")
-        self.assertEqual(self.opened, [MASTER_TIP])
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
         self.assertFalse(alert.exists())
+
+    def test_an_incident_opened_by_half_the_failures_gets_the_rest_before_a_merge(self):
+        self.broken_tip(SUITE_A)
+        self.trial(failed=[SUITE_A], suites={
+            MASTER_TIP: {SUITE_A: "fail", SLOW_SUITE: "fail"},
+            f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: "fail"}})
+        both = f"{SUITE_A}@1 {SLOW_SUITE}@2"
+        self.set_heads({"10": self.red_head()}, self.head_run(failed=both),
+                       self.master_run(failed=both))
+        self.undeliverable = {SLOW_SUITE}
+        self.refused(f"fails {SUITE_A}, {SLOW_SUITE} without this head")
+        self.refused(f"master {MASTER_TIP[:9]} fails {SLOW_SUITE}, "
+                     "which the suite incident does not have yet")
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
+        self.assertNotIn("statuses", self.state())
+        self.undeliverable.clear()
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"],
+                         {"incidents": [900], "suites": [SUITE_A, SLOW_SUITE]})
+        self.assertEqual(self.told[1:], [(900, MASTER_TIP, [SLOW_SUITE])])
 
     def test_a_dry_run_gives_the_same_reason_and_opens_nothing(self):
         self.broken_tip(SUITE_A)
@@ -3472,16 +3518,16 @@ class TipBrokenWithNoIncident(SuiteCase):
         state = self.state()
         del state["master_red"]
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
-        self.opened.clear()
+        self.told.clear()
         dry = self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertIn(f"fails {SUITE_A} without this head", dry.stdout)
         self.assertIn("0 would merge", dry.stdout)
-        self.assertEqual(self.opened, [])
+        self.assertEqual(self.told, [])
 
     def test_only_the_heads_own_suite_is_blamed_on_it(self):
         self.broken_tip(SUITE_A, SUITE_B)
         self.refused(f"trial red: {SUITE_B}")
-        self.assertEqual(self.opened, [MASTER_TIP])
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
         (status,) = self.state()["statuses"]
         self.assertEqual(status["state"], "failure")
         (comment,) = self.state()["pulls"]["10"]["comments"]
@@ -3492,7 +3538,7 @@ class TipBrokenWithNoIncident(SuiteCase):
         self.broken_tip(SUITE_A, readings={SUITE_B: "pass"})
         self.refused(f"trial unread: host suite reading: no usable reading of {SUITE_A}")
         self.assertNotIn("statuses", self.state())
-        self.assertEqual(self.opened, [])
+        self.assertEqual(self.told, [])
 
 
 class QueueCompleteness(AutomergeCase):
