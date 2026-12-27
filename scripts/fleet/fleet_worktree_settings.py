@@ -73,6 +73,9 @@ DISPLACED_SUFFIX = ".displaced"
 # person deletes such a file.
 CONFLICT_SUFFIX = ".conflict-"
 
+# The permission bits that let anyone but the owner at a file.
+SHARED_BITS = 0o077
+
 # The allows every fleet agent needs beyond the user-level
 # ~/.claude/settings.json entries. A rule deleted here stays in every existing
 # file, where it reads as a person's grant, unless SUPERSEDED_ALLOWS names it.
@@ -330,21 +333,26 @@ def _text(settings):
 
 
 def _read_existing(settings_file):
-    """(bytes, parsed settings); bytes None without a file, settings None where malformed."""
+    """(bytes, parsed settings, permission bits for others) of one and the same file.
+
+    Bytes None without a file, settings None where malformed. The bits are read after
+    the bytes, because a writer may restrict the file before it writes.
+    """
     for attempt in range(PARSE_ATTEMPTS):
         if attempt:
             time.sleep(PARSE_RETRY_SECONDS)
         try:
             with open(settings_file, "rb") as f:
                 raw = f.read()
+                shared = os.fstat(f.fileno()).st_mode & SHARED_BITS
         except FileNotFoundError:
-            return None, {}
+            return None, {}, SHARED_BITS
         try:
             settings = json.loads(raw)
         except ValueError:
             continue
-        return raw, settings if isinstance(settings, dict) else None
-    return raw, None
+        return raw, settings if isinstance(settings, dict) else None, shared
+    return raw, None, shared
 
 
 def _rename_with_flag(source, target, darwin_flag, linux_flag):
@@ -488,11 +496,16 @@ def _write_new(path, text, mode=0o600):
         f.write(text.encode())
 
 
-def _limit_mode(path, other):
-    """Take from `path` each permission that `other` does not give."""
+def _limited_mode(path, shared):
+    """(the mode of `path`, that mode without what it gives others beyond `shared`)."""
+    mode = os.stat(path).st_mode & 0o777
+    return mode, mode & (shared | ~SHARED_BITS)
+
+
+def _limit_mode(path, shared):
+    """Take from everyone but the owner of `path` each permission not in `shared`."""
     with contextlib.suppress(FileNotFoundError):
-        mode = os.stat(path).st_mode & 0o777
-        limited = mode & os.stat(other).st_mode
+        mode, limited = _limited_mode(path, shared)
         if limited != mode:
             os.chmod(path, limited)
 
@@ -513,30 +526,31 @@ def _new_temporary(path):
     return _beside(path, f".{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}")
 
 
-def _publish(path, settings, versions, live, pending, create):
+def _publish(path, settings, versions, live, shared, pending, create):
     """Exchange the file at `path` for `settings`.
 
-    `versions` and `live` are what `_merge_saves` found, and `pending` says whether
-    `settings` holds a save that the live file does not. The record is written
+    `versions`, `live` and `shared` are what `_merge_saves` found, and `pending` says
+    whether `settings` holds a save that the live file does not. The record is written
     first, in one step that also retires the previous one: from then on its newest
     version carries the saves that one still held. The exchange decides what the
     record means, and nothing here looks at the displaced file: `_merge_saves` does,
     in this run or in a later one.
 
     OSError when no exchange took place; FileExistsError or FileNotFoundError when
-    the file appeared or went away since it was read. An old file keeps its mode. A
-    new one gets the umask's, unless it holds a save: the mode that save had is not
-    known then, so only the owner can read it.
+    the file appeared or went away since it was read. Others get no permission that
+    is not in `shared`, whatever the file at `path` gives them by now. Within that, an
+    old file keeps its mode and a new one gets the umask's.
     """
     temporary = _new_temporary(path)
     version, content = _split_version(settings)
     try:
         # The record last: a file that no record names holds no save.
-        _write_new(temporary, _text(settings), 0o666 if create and not pending else 0o600)
+        _write_new(temporary, _text(settings), 0o600 | (shared & 0o066 if create else 0))
         record = {
             "temporary": os.path.basename(temporary),
             "inode": os.stat(temporary).st_ino,
             "live": live,
+            "shared": shared,
             "versions": {**versions, version: content},
         }
         _replace_file(
@@ -553,23 +567,26 @@ def _publish(path, settings, versions, live, pending, create):
         if create:
             _move_to_new(temporary, path)
         else:
-            os.chmod(temporary, os.stat(path).st_mode & 0o777)
+            os.chmod(temporary, _limited_mode(path, shared)[1])
             _exchange(temporary, path)
     except OSError:
         if not pending and not os.path.exists(f"{temporary}{DISPLACED_SUFFIX}"):
             with contextlib.suppress(OSError):
-                _settle(path, versions, live)
+                _settle(path, versions, live, shared)
         raise
 
 
-def _settle(path, versions, live):
+def _settle(path, versions, live, shared):
     """End the exchange: `live` is the live file and no other file holds a save."""
     record = _read_record(path)
-    if record is not None and record["temporary"] is not None:
+    if record is not None and (
+        record["temporary"] is not None or record["shared"] != shared
+    ):
         if versions:
             record = {
                 "temporary": None,
                 "live": live,
+                "shared": shared,
                 "versions": dict(list(versions.items())[-VERSIONS_KEPT:]),
             }
             _replace_file(
@@ -668,13 +685,16 @@ def _apply_save(path, settings, saved, known, versions):
     return _apply_edit(settings, start, saved)
 
 
-def _merge_saves(path, live):
-    """(versions by number, the live number and content, all saves merged, exchanged).
+def _merge_saves(path, live, shared):
+    """(versions by number, live number and content, all saves merged, shared, exchanged).
 
     `live` is the parsed live file, None where it is malformed. That is no save, so
-    it then counts as unchanged. `exchanged` is whether the record's exchange took
-    place. The versions are those `_apply_save` compares with, the newest last. The
-    record's `live` is what the last run read from the live file.
+    it then counts as unchanged. `shared` is what its mode gives to others. It is
+    returned less what any other file merged here withheld from them, now or in an
+    earlier run: a value stays as private as the most private file it can have come
+    from, so these permissions only ever shrink. `exchanged` is whether the record's
+    exchange took place. The versions are those `_apply_save` compares with, the newest
+    last. The record's `live` is what the last run read from the live file.
 
     With a record, saves can be in three places, oldest first: those the newest
     version carries, those in the displaced file, and those made in the live file
@@ -689,8 +709,9 @@ def _merge_saves(path, live):
     if record is None:
         number, live = _split_version(live or {})
         # What else was in the file under that number is not known.
-        return {}, (number, live), live, False
+        return {}, (number, live), live, shared, False
     versions = record["versions"]
+    shared &= record["shared"]
     known = tuple(record["live"])
     merged = known[1]
     exchanged = False
@@ -717,12 +738,13 @@ def _merge_saves(path, live):
             known = "", {}
         # Absent where the live file was created: that displaces nothing.
         if exchanged and os.path.exists(displaced):
-            # Its mode is part of the save, and can have changed right before the
-            # exchange. The live file does not hold what was saved in it yet.
-            _limit_mode(path, displaced)
+            # A mode restricted right before the exchange covers what is live already,
+            # and so does not wait for the writer.
+            _limit_mode(path, os.stat(displaced).st_mode)
             if not _wait_until_closed(displaced):
                 raise OSError(errno.EBUSY, "still open in another process", displaced)
-            _, saved = _read_existing(displaced)
+            _, saved, displaced_shared = _read_existing(displaced)
+            shared &= displaced_shared
             if saved is not None:
                 # `versions` lacks the newest here: the writer of this file cannot
                 # have read the version that displaced it.
@@ -734,7 +756,7 @@ def _merge_saves(path, live):
     else:
         merged = _apply_save(path, merged, live, known[1], versions)
         number, live = _split_version(live)
-    return versions, (number, live), merged, exchanged
+    return versions, (number, live), merged, shared, exchanged
 
 
 def _apply_edit(settings, start, edited):
@@ -777,8 +799,11 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
     changed = False
     for _ in range(MERGE_ATTEMPTS):
-        raw, parsed = _read_existing(settings_file)
-        versions, live, merged, exchanged = _merge_saves(settings_file, parsed)
+        raw, parsed, shared = _read_existing(settings_file)
+        versions, live, merged, shared, exchanged = _merge_saves(
+            settings_file, parsed, shared
+        )
+        _limit_mode(settings_file, shared)
         changed = changed or exchanged
         number, content = live
         inputs = repo_root, worktree, engine_root, tool_shell, number
@@ -790,7 +815,7 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
             and _text(settings).encode() == raw
             and render(versions[number], *inputs) == settings
         ):
-            _settle(settings_file, versions, live)
+            _settle(settings_file, versions, live, shared)
             return changed
         numbers = [int(known) for known in (number, *versions) if known.isdecimal()]
         settings["env"][VERSION_ENTRY] = str(max(numbers, default=0) + 1)
@@ -798,7 +823,7 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
             if raw is not None and not _wait_until_closed(settings_file):
                 raise OSError(errno.EBUSY, "still open in another process", settings_file)
             _publish(
-                settings_file, settings, versions, live,
+                settings_file, settings, versions, live, shared,
                 pending=merged != content, create=raw is None,
             )
         except (FileExistsError, FileNotFoundError):

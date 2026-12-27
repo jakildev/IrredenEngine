@@ -1198,15 +1198,17 @@ g.refresh(path, "/other", *rest[1:])
 print(fresh, oct(os.stat(path).st_mode & 0o777))
 ')" "0o644 0o600" "T9b: a new file is 0644 and an existing one keeps its mode"
     # private_case <python> — the folder is looked at before every line the generator
-    # runs, so a file that others can read for a moment only is seen as well.
+    # runs, so a file that others can read for a moment only is seen as well. `exposed`
+    # has the kinds of file in which they could read a value named SECRET.
     private_case() {
         conflict_case '
 os.umask(0o022)
-seen, readable = set(), set()
+seen, readable, exposed = set(), set(), set()
 def look(*_):
     for name in os.listdir(folder):
         try:
-            mode = os.stat(os.path.join(folder, name)).st_mode & 0o777
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                mode, text = os.fstat(f.fileno()).st_mode & 0o777, f.read()
         except FileNotFoundError:
             continue
         kind = next(
@@ -1216,6 +1218,8 @@ def look(*_):
         seen.add(kind)
         if mode & 0o077:
             readable.add(kind)
+            if "SECRET" in text:
+                exposed.add(kind)
     return look
 def trace(frame, *_):
     return look if frame.f_code.co_filename == g.__file__ else None
@@ -1271,6 +1275,85 @@ print(refresh(path, *rest), mode(), sorted(readable))
 env("SECRET")
 ')" "True 0o600 []
 1" "T9e: so does a save whose live file was deleted before it was merged"
+    for LAYOUT in "" displaced; do
+        layout="layout: ${LAYOUT:-of this system}"
+        assert_eq "$(private_case '
+save_env(SECRET="1")
+os.chmod(path, 0o600)
+render = g.render
+def replaced(*arguments):
+    g.render = render
+    save_env(PUBLIC="1")
+    return render(*arguments)
+g.render = replaced
+print(refresh(path, *rest), mode(), sorted(exposed))
+env("SECRET", "PUBLIC")
+')" "True 0o600 []
+1 1" "T9f: a value read from a private file stays private when a readable save replaces that file ($layout)"
+        for text in '{"env": {"LOCAL": "1", "SECRET": "1"}}' ''; do
+            assert_eq "$(private_case '
+save_env(LOCAL="1")
+g._has_open_writer = has_open_writer
+def begin():
+    writer = open(path, "r+", encoding="utf-8")
+    def finish(_):
+        g.time.sleep = lambda seconds: None
+        os.fchmod(writer.fileno(), 0o600)
+        writer.write("""'"$text"'""")
+        writer.close()
+    g.time.sleep = finish
+at_exchange[len(calls) + 1] = begin
+print(refresh(path, *rest), mode(), sorted(exposed))
+env("SECRET")
+')" "True 0o600 []
+$([[ -n "$text" ]] && echo 1 || echo None)" \
+                "T9g: so does a file that its writer makes private after the exchange (saved: ${text:-nothing}, $layout)"
+        done
+        assert_eq "$(private_case '
+save_env(LOCAL="1")
+g._has_open_writer = has_open_writer
+g.CLOSE_RETRY_SECONDS = 0.01
+def begin():
+    global writer
+    writer = open(path, "r+", encoding="utf-8")
+    os.chmod(path, 0o600)
+at_exchange[len(calls) + 1] = begin
+try:
+    refresh(path, *rest)
+except OSError as error:
+    print(error.strerror, mode())
+writer.close()
+')" "still open in another process 0o600" \
+            "T9h: the live file does not wait for the writer to become private ($layout)"
+        assert_eq "$(private_case '
+save_env(LOCAL="1")
+refresh(path, *rest)
+load()
+os.chmod(path, 0o600)
+edit(SECRET="1")
+refresh(path, *rest)
+save_loaded()
+print(refresh(path, *rest), mode(), sorted(exposed))
+env("SECRET", "EDITOR")
+')" "True 0o600 []
+1 1" "T9i: a private value that a readable save from an older version lacks stays private ($layout)"
+        assert_eq "$(private_case '
+save_env(LOCAL="1")
+refresh(path, *rest)
+load()
+edit(SECRET="1")
+refresh(path, *rest)
+os.chmod(path, 0o600)
+exposed.clear()
+print(refresh(path, *rest))
+save_loaded()
+print(refresh(path, *rest), mode(), sorted(exposed))
+env("SECRET", "EDITOR")
+')" "False
+True 0o600 []
+1 1" "T9j: ...also when the file was made private between two refreshes ($layout)"
+    done
+    LAYOUT=""
 fi
 
 echo "T10: one worktree that cannot be written does not stop the others"
