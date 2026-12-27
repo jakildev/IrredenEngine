@@ -92,6 +92,29 @@ class RatchetTightenTest(unittest.TestCase):
                 MODULE.remote_branch_oid()
 
 
+class EnabledTest(unittest.TestCase):
+    CONF_LINES = (
+        ('"all"', True),
+        ('"ratchet"', True),
+        ('"all ratchet"', True),
+        ('"rebless"', False),
+        ('"docs"', False),
+        ('""', False),
+        ('"all', False),
+        ('"all bogus"', False),
+    )
+
+    def test_the_conf_file_class_list_decides(self):
+        with tempfile.TemporaryDirectory() as home:
+            conf = Path(home) / ".fleet" / "fleet-up.conf"
+            conf.parent.mkdir()
+            with mock.patch.dict("os.environ", {"HOME": home, "USERPROFILE": home}):
+                for value, expected in self.CONF_LINES:
+                    with self.subTest(value=value):
+                        conf.write_text(f"FLEET_AUTOMERGE_CLASSES={value}\n")
+                        self.assertIs(MODULE.enabled(), expected)
+
+
 class MainPolicyTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
