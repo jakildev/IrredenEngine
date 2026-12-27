@@ -23,6 +23,7 @@ BASH_FUNCTION_RE = re.compile(r"^([A-Za-z_]\w*)\s*\(\)\s*\{", re.MULTILINE)
 EXEMPT = {
     ("fleet-claim", "gh_release_label"): (2, "label-only edits send no text"),
     ("fleet-claim", "_amend_label_remove_fenced"): (1, "label-only edit sends no text"),
+    ("fleet-claim", "_amend_settle_tiers"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_mark_sweep_cooldown"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_clear_sweep_cooldown"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_sweep_stale_prefix_holders"): (1, "label-only edits send no text"),

@@ -465,6 +465,8 @@ except Exception:
 # _amend_snapshot_path <pr>
 #   The local amend-snapshot sidecar for <pr>: the per-claim ownership record
 #   written by _write_amend_ownership and removed by cmd_amending_release.
+#   Keyed by number alone, which both fleet repositories share; a reader of
+#   the baseline compares the record's `repo` first.
 #   Expanded at CALL time, never at load time — test_fleet_claim_acquire.sh
 #   sources this script as a library and sets FLEET_AMEND_SNAPSHOTS_DIR
 #   afterwards, so a top-level constant would write into the live ~/.fleet.
@@ -764,14 +766,188 @@ _amend_label_remove_fenced() {
 #   (architect pane, no fleet-dispatch-wrap) routes to the pane-heartbeat
 #   fallback, not to a confirmed orphan; the dispatcher's pre-claim passes
 #   FLEET_PRECLAIM_DISPATCH_ID so its window is vouched for instead.
+#
+#   `repo`, `head` and `labels` are the PR as this claim found it, the baseline
+#   _amend_answered compares against. With <keep-baseline> 1 (a claim that never
+#   left the PR) a recorded baseline carries over: a pass that pushed and then
+#   re-acquired would otherwise read as unanswered. A failed read stamps the
+#   record without `head` and `labels`; it never refuses the claim.
 _write_amend_ownership() {
-    local pr="$1" agent="$2" snap
+    local pr="$1" agent="$2" keep_baseline="${3:-0}" snap repo live="" baseline="" attempt
     [[ "$pr" =~ ^[0-9]+$ ]] || return 0
     snap=$(_amend_snapshot_path "$pr")
+    repo=$(repo_from_ns)
     mkdir -p "$(dirname "$snap")" 2>/dev/null || true
-    printf '{"pr":%s,"agent":"%s","acquired_epoch":%s,"dispatch_id":"%s","nonce":"%s"}\n' \
-        "$pr" "$agent" "$(date +%s)" "${FLEET_DISPATCH_ID:-}" "$$-$RANDOM-$RANDOM" \
-        > "$snap" 2>/dev/null || true
+    if [[ "$keep_baseline" == 1 ]]; then
+        baseline=$(SNAP="$snap" REPO="$repo" AGENT="$agent" python3 -c '
+import json, os
+try:
+    with open(os.environ["SNAP"]) as fh:
+        d = json.load(fh)
+    if (d.get("repo") == os.environ["REPO"] and d.get("agent") == os.environ["AGENT"]
+            and d.get("head") and isinstance(d.get("labels"), list)):
+        print(json.dumps({"head": d["head"], "labels": d["labels"]}))
+except (OSError, ValueError, AttributeError):
+    pass
+' 2>/dev/null | tr -d '\r' || true)
+    fi
+    if [[ -z "$baseline" ]]; then
+        for attempt in 1 2; do
+            live=$(_amend_live_pr "$repo" "$pr") && break
+            live=""
+        done
+    fi
+    SNAP="$snap" REPO="$repo" PR="$pr" AGENT="$agent" BASELINE="$baseline" LIVE="$live" \
+        NONCE="$$-$RANDOM-$RANDOM" python3 -c '
+import json, os, time
+env = os.environ
+record = {"pr": int(env["PR"]), "agent": env["AGENT"], "acquired_epoch": int(time.time()),
+          "dispatch_id": env.get("FLEET_DISPATCH_ID", ""), "nonce": env["NONCE"],
+          "repo": env["REPO"]}
+if env["BASELINE"]:
+    record.update(json.loads(env["BASELINE"]))
+elif env["LIVE"]:
+    live = json.loads(env["LIVE"])
+    record.update(head=live["headRefOid"], labels=[l["name"] for l in live["labels"]])
+staged = "%s.tmp-%s" % (env["SNAP"], env["NONCE"])
+with open(staged, "w") as fh:
+    json.dump(record, fh, separators=(",", ":"))
+os.replace(staged, env["SNAP"])
+' 2>/dev/null || rm -f "$snap" 2>/dev/null || true
+}
+
+# _amend_live_pr <repo> <pr>
+#   The PR's live head and labels as one JSON document; exit 1 on a failed or
+#   incomplete read.
+_amend_live_pr() {
+    local json
+    json=$(gh pr view "$2" --repo "$1" --json headRefOid,labels 2>/dev/null) || return 1
+    printf '%s' "$json" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    ok = (isinstance(d["headRefOid"], str) and d["headRefOid"]
+          and all(isinstance(l["name"], str) for l in d["labels"]))
+except (ValueError, KeyError, TypeError):
+    ok = False
+sys.exit(0 if ok else 1)
+' || return 1
+    printf '%s\n' "$json"
+}
+
+# _amend_answered <repo> <pr> [<claim-label>]
+#   The one definition of "this fix pass answered the verdict": the head
+#   differs from the head at the claim, or a re-review label is on now that was
+#   not on at the claim. Sets
+#     _AMEND_VERDICT  answered | unanswered | unknown | no-record
+#     _AMEND_WHY      the reason, for the caller's log
+#     _AMEND_TIERS    verdict tiers on both at the claim and now
+#   With <claim-label>, a record of another claim or a label no longer on the
+#   PR is `unknown`: whoever held the PR since may have drawn a new verdict.
+#   Every caller keeps the tiers on `unknown`: that costs one more feedback
+#   pass, while a wrong removal hides a verdict.
+_AMEND_VERDICT=""
+_AMEND_WHY=""
+_AMEND_TIERS=""
+_amend_answered() {
+    local repo="$1" pr="$2" label="${3:-}" snap live="" line=""
+    snap=$(_amend_snapshot_path "$pr")
+    _AMEND_VERDICT=no-record
+    _AMEND_WHY="this host has no record of the claim"
+    _AMEND_TIERS=""
+    [[ -f "$snap" ]] || return 0
+    live=$(_amend_live_pr "$repo" "$pr") || live=""
+    line=$(SNAP="$snap" REPO="$repo" LABEL="$label" OWN="fleet:amending-$(derive_host)-" \
+        LIVE="$live" python3 -c '
+import json, os
+TIERS = ("human:needs-fix", "human:blocker", "fleet:needs-fix", "fleet:has-nits")
+REREVIEW = ("fleet:changes-made", "human:re-review")
+env = os.environ
+def judge():
+    try:
+        with open(env["SNAP"]) as fh:
+            rec = json.load(fh)
+        repo = rec.get("repo")
+    except (OSError, ValueError, AttributeError):
+        return "unknown", (), "the claim record is unreadable"
+    if repo and repo != env["REPO"]:
+        return "no-record", (), "the claim record is for %s" % repo
+    label = env["LABEL"]
+    if label and label != env["OWN"] + str(rec.get("agent")):
+        return "unknown", (), "the claim record belongs to %s%s" % (env["OWN"], rec.get("agent"))
+    head, then = rec.get("head"), rec.get("labels")
+    if not repo or not head or not isinstance(then, list):
+        return "unknown", (), "the claim record has no head and labels to compare"
+    if not env["LIVE"]:
+        return "unknown", (), "the live head and labels could not be read"
+    live = json.loads(env["LIVE"])
+    now = {l["name"] for l in live["labels"]}
+    tiers = [t for t in TIERS if t in then and t in now]
+    if label and label not in now:
+        return "unknown", tiers, "%s is no longer on the PR" % label
+    if live["headRefOid"] != head:
+        return "answered", tiers, "the head moved since the claim"
+    asked = [l for l in REREVIEW if l in now and l not in then]
+    if asked:
+        return "answered", tiers, "%s was added since the claim" % asked[0]
+    return "unanswered", tiers, "no push and no re-review request since the claim"
+verdict, tiers, why = judge()
+print("%s\t%s\t%s" % (verdict, " ".join(tiers) or "-", why))
+' 2>/dev/null | tr -d '\r' || true)
+    IFS=$'\t' read -r _AMEND_VERDICT _AMEND_TIERS _AMEND_WHY <<< "$line" || true
+    [[ "$_AMEND_TIERS" == - ]] && _AMEND_TIERS=""
+    if [[ -z "$_AMEND_VERDICT" ]]; then
+        _AMEND_VERDICT=unknown
+        _AMEND_WHY="the claim record could not be judged"
+    fi
+    return 0
+}
+
+# _amend_settle_tiers <repo> <pr> <claim-label>
+#   The end of a claim, inside the amend lock and before <claim-label> comes
+#   off, so no reader finds a free PR with an answered tier. Removes only tiers
+#   the record holds; one added during the pass is a new verdict. A failed
+#   removal is not queued for replay, which could erase a later verdict.
+_amend_settle_tiers() {
+    local repo="$1" pr="$2" label="$3" tier
+    _amend_answered "$repo" "$pr" "$label"
+    if [[ "$_AMEND_VERDICT" != answered ]]; then
+        if [[ -n "$_AMEND_TIERS" ]]; then
+            echo "fleet-claim: kept [$_AMEND_TIERS] on PR#$pr: $_AMEND_WHY"
+        elif [[ "$_AMEND_VERDICT" != unanswered ]]; then
+            echo "fleet-claim: left any verdict tier on PR#$pr in place: $_AMEND_WHY"
+        fi
+        return 0
+    fi
+    for tier in $_AMEND_TIERS; do
+        if ! _amend_lock_owned "$pr"; then
+            echo "fleet-claim: amend lock on PR#$pr was stolen; its verdict tiers are left in place"
+            return 0
+        fi
+        if gh issue edit "$pr" --repo "$repo" --remove-label "$tier" >/dev/null 2>&1; then
+            echo "fleet-claim: cleared '$tier' on PR#$pr: $_AMEND_WHY"
+        else
+            echo "fleet-claim: WARN could not remove '$tier' from PR#$pr; the feedback lane will offer it again" >&2
+        fi
+    done
+}
+
+# _amend_drop_own_record <repo> <pr> <agent>
+#   Remove the ownership record unless it names another claim: the record of a
+#   later claimant is that claim's baseline.
+_amend_drop_own_record() {
+    SNAP="$(_amend_snapshot_path "$2")" REPO="$1" AGENT="$3" python3 -c '
+import json, os, sys
+try:
+    with open(os.environ["SNAP"]) as fh:
+        d = json.load(fh)
+    foreign = (d.get("agent") != os.environ["AGENT"]
+               or d.get("repo", os.environ["REPO"]) != os.environ["REPO"])
+except (OSError, ValueError, AttributeError):
+    foreign = False
+sys.exit(1 if foreign else 0)
+' 2>/dev/null || return 0
+    rm -f "$(_amend_snapshot_path "$2")" 2>/dev/null || true
 }
 
 # _claim_owner_live <label> <ns> <number> <ttl-secs>
@@ -2651,7 +2827,7 @@ _steward_stamp_path() {
 }
 
 _stamp_label_claim_liveness() {
-    local prefix="$1" target="$2" agent="$3"
+    local prefix="$1" target="$2" agent="$3" keep_baseline="${4:-0}"
     case "$prefix" in
         fleet:stewarding-)
             # A steward dispatch has no target, so this stamp is the only tie
@@ -2680,7 +2856,7 @@ _stamp_label_claim_liveness() {
             fi
             mkdir -p "$HEARTBEATS_DIR"
             touch "$HEARTBEATS_DIR/$agent" 2>/dev/null || true
-            _write_amend_ownership "$target" "$agent"
+            _write_amend_ownership "$target" "$agent" "$keep_baseline"
             ;;
         fleet:reviewing-|fleet:resolving-|fleet:planning-)
             mkdir -p "$CLAIMS_DIR"
@@ -2861,7 +3037,7 @@ _amend_live_feedback_gate() {
 #   Refresh an already-held claim only after the caller's remaining gates pass.
 _confirm_incumbent_claim() {
     local prefix="$1" cmd_name="$2" target="$3" agent="${4:-unknown}"
-    _stamp_label_claim_liveness "$prefix" "$target" "$agent" || return 1
+    _stamp_label_claim_liveness "$prefix" "$target" "$agent" 1 || return 1
     echo "${cmd_name} acquired: $(repo_from_ns) PR#$target ($agent; already held)"
 }
 
@@ -3101,10 +3277,28 @@ _amending_label_still_held() {
     return 1
 }
 cmd_amending_release() {
-    # Drop the ownership record written by _write_amend_ownership, so R7's
-    # grace-period guard resets on clean release.
-    rm -f "$(_amend_snapshot_path "${1:-0}")" 2>/dev/null || true
+    # The record goes with the claim, so R7's grace-period guard resets on
+    # clean release. Settling reads it, so that runs first.
+    local pr="${1:-}" agent="${2:-unknown}" repo
+    repo=$(repo_from_ns)
+    if [[ "$pr" =~ ^[0-9]+$ && -n "$repo" ]]; then
+        if _amend_lock_acquire "$pr"; then
+            _amend_settle_tiers "$repo" "$pr" "fleet:amending-$(derive_host)-${agent}"
+            _amend_lock_owned "$pr" && _amend_drop_own_record "$repo" "$pr" "$agent"
+            _amend_lock_release "$pr"
+        else
+            echo "fleet-claim: left any verdict tier on PR#$pr in place: the amend lock is held"
+            _amend_drop_own_record "$repo" "$pr" "$agent"
+        fi
+    fi
     _cmd_pr_label_release "fleet:amending-" "amending-release" "$@"
+}
+# cmd_amending_answered <pr>
+#   Print `<verdict><TAB><why>` from _amend_answered for the claim this host
+#   has on record, whichever agent holds it. The verdict is data: exit 0.
+cmd_amending_answered() {
+    _amend_answered "$(repo_from_ns)" "$1"
+    printf '%s\t%s\n' "$_AMEND_VERDICT" "$_AMEND_WHY"
 }
 # Steward claims target the umbrella ISSUE, not a PR — same labels endpoint,
 # same sole-holder tie-break. Per-epic mutex for the epic-steward role; no FS
@@ -3655,6 +3849,7 @@ _cleanup_sweep_label() {
     fi
     local _remove_rc=0
     if [[ "$label_name" == fleet:amending-* ]]; then
+        _amend_settle_tiers "$repo" "$target_num" "$label_name"
         _amend_label_remove_fenced "$repo" "$target_num" "$label_name" || _remove_rc=$?
     else
         gh issue edit "$target_num" --repo "$repo" \
@@ -5228,8 +5423,7 @@ for repo in repos:
                    "from": "fleet:sonnet", "to": "fleet:opus"})
 
 # ---- R10: this host's dead amending label ----
-# The amend claim consumed the PR's feedback tier, so once its owner dies the
-# label is the only mark on the PR, and every lane reads it as a live owner:
+# Every lane reads the label as a live owner, whatever tier stands beside it:
 # the amend lane never projects the PR and the review lane skips it. Only
 # `cleanup --gh` reaps it otherwise, and that runs on the authoritative poller
 # alone; reconcile runs on every host. Same-host labels only — every liveness
@@ -7291,6 +7485,13 @@ case "${1:-}" in
         }
         cmd_amending_release "$2" "$3"
         ;;
+    amending-answered)
+        if [[ ! "${2:-}" =~ ^[0-9]+$ ]]; then
+            echo "usage: fleet-claim [--repo <ns>] amending-answered <pr-number>" >&2
+            exit 2
+        fi
+        cmd_amending_answered "$2"
+        ;;
     steward-claim)
         require_agent_token "steward-claim" "${3:-}" || {
             echo "usage: fleet-claim [--repo <ns>] steward-claim <umbrella-issue> <agent>" >&2
@@ -7656,7 +7857,20 @@ commands:
                                 refuses the same way until it is
                                 older than the stale bound.
   amending-release <pr> <agent>
-                                release an amendment claim.
+                                release an amendment claim. A verdict
+                                tier (fleet:needs-fix, fleet:has-nits,
+                                human:needs-fix, human:blocker) that was
+                                on the PR at the claim comes off first
+                                when the pass answered it: the head
+                                moved, or fleet:changes-made /
+                                human:re-review was added. Otherwise,
+                                or when that cannot be told, it stays.
+                                cleanup --gh and reconcile R10 end a
+                                dead owner's claim the same way.
+  amending-answered <pr>        print that verdict for the claim this
+                                host has on record: answered,
+                                unanswered, unknown or no-record, a
+                                tab, and the reason. Read-only.
   pr-claim <pr> <agent>          persistently own an open PR across sessions.
                                 Blocks foreign amendment/conflict claims;
                                 allows review. No TTL or heartbeat expiry.
@@ -7908,7 +8122,7 @@ _stamp_dispatch_outcome() {
 # Also excluded: every read-only arm (claim-base, check, list, host,
 # branch-check, find-stackable-blockers, stack-base, stack-pr-state,
 # check-stale, reservation-of, worktree-for-task, list-reservations,
-# reservation-role, molecule list|show) and `reclaim`, a removed stub.
+# reservation-role, amending-answered, molecule list|show) and `reclaim`, a removed stub.
 #
 # planning-claim/-release are included deliberately: the dispatcher takes the
 # pre-claim itself with FLEET_CLAIM_FLAG unset, so the stamp is a

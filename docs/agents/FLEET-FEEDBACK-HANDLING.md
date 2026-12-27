@@ -275,22 +275,23 @@ dispatcher degrades it while Fable's usage window is walled, so amend it
 
 ## AMEND path
 
-### Step b — remove the feedback label
+### Step b — leave the verdict tier on
 
-```
-fleet-pr-clear-feedback-labels <N>
-```
-
-Idempotent: it removes only labels present (plain `gh pr edit
---remove-label X --remove-label Y` aborts on the first absent label after
-stripping the earlier ones). For `human:needs-fix` / `human:blocker` also,
-as separate calls because the removals may be absent:
+A verdict tier stays on for the whole pass: the claim keeps other panes and
+reviewers off, and its release clears the tier once the pass has answered
+(Step e). For `fleet:design-unblocked`, run `fleet-pr-clear-feedback-labels
+<N>` now; it keeps an unanswered tier. For `human:needs-fix` /
+`human:blocker`, as separate calls because the removals may be absent:
 
 ```
 gh pr edit <N> --add-label "fleet:human-amending"
 gh pr edit <N> --remove-label "fleet:approved"
 fleet-pr-clear-feedback-labels <N> --labels "fleet:human-deferred"
 ```
+
+A human tier outranks the `fleet:design-blocked` and `fleet:needs-human`
+parks, so a pass that parks without a push also names it:
+`fleet-pr-clear-feedback-labels <N> --labels "human:needs-fix,human:blocker"`.
 
 #### Worker-only: reserve the worktree for the in-flight amendment
 
@@ -336,16 +337,17 @@ and `--discard` is right only when every commit reports `SUPERSEDED`.
 Reconcile the PR body in the same pass: re-derive every count in
 `## Summary` / `## Test plan` / `## Acceptance evidence`.
 
-### Step e — swap the in-progress label, then release the claim
+### Step e — ask for the re-review, then release the claim
 
-Label swap first, so the PR is never label-less between claim release and
-re-review:
+Re-read the thread first: a tier re-added while it was on leaves no event.
+Label swap next, so the PR is never label-less before the re-review:
 
 - `human:needs-fix` / `human:blocker`:
   `gh pr edit <N> --remove-label "fleet:human-amending" --add-label "fleet:changes-made"`
-- `fleet:needs-fix`: `gh pr edit <N> --add-label "fleet:changes-made"`
-- `fleet:has-nits` — no label; `auto-rereview.yml` swaps `fleet:approved`
-  for `human:re-review` on your push. Never re-add `fleet:approved`.
+- `fleet:needs-fix`, and `fleet:has-nits` answered without a push (a body
+  edit, every nit declined): `gh pr edit <N> --add-label "fleet:changes-made"`
+- `fleet:has-nits` with a push — no label; `auto-rereview.yml` swaps
+  `fleet:approved` for `human:re-review`. Never re-add `fleet:approved`.
 - `fleet:design-unblocked` — no label to add; a finished PR still carrying
   `fleet:wip` goes through `fleet-transition hand-to-review <N>`.
 
@@ -356,14 +358,16 @@ fleet-claim amending-release <N> <your-worktree-basename>
 gh pr comment <N> --body "Addressed feedback: <bullet list of what changed>"
 ```
 
-One line per finding: what it was, then what changed or why it was
+The release clears the tiers the claim found when the head moved or a
+re-review label was added since; else it keeps them and prints why.
+In the comment, one line per finding: what it was, then what changed or why it was
 declined. New readings go in the body's evidence table, never here
 (`commit-and-push` `procedures/pr-body.md` § "What the page is for").
 
 ### Step f — leave the verdict label to the reviewer
 
-Remove a stale `fleet:needs-fix` if present; never stamp
-`fleet:approved`. If clearing would leave no verdict label, add
+If the release kept a tier this pass did answer, remove it with `--labels`;
+never stamp `fleet:approved`. If that leaves no verdict label, add
 `fleet:changes-made` so the PR re-enters review.
 
 ### Step g — downstream propagation is automatic
@@ -373,11 +377,8 @@ sync` propagates sooner, optionally.
 
 ### Step h — release the amendment reservation
 
-```
-fleet-claim release-worktree <your-worktree-basename>
-```
-
-Idempotent; safe on every path.
+`fleet-claim release-worktree <your-worktree-basename>` — idempotent, safe on
+every path.
 
 ### Step i — exit
 

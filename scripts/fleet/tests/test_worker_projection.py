@@ -911,9 +911,8 @@ class AmendingClaimBarsReviewerPickup(unittest.TestCase):
     """A worker amending a fleet:needs-fix PR holds a host-suffixed
     fleet:amending-<host>-<agent> claim for the whole fix. Reviewers must
     not review a diff mid-amend; the claim is a REVIEW_SKIP_PREFIXES match —
-    without it, the worker clearing fleet:needs-fix to start fixing leaves
-    the PR with no skip label, so a reviewer poll could claim and review it
-    mid-rewrite."""
+    fleet:needs-fix is not a skip label, and fleet:changes-made goes on before
+    the release, so nothing else keeps a reviewer poll off mid-rewrite."""
 
     def _sonnet(self, prs):
         return project_sonnet_reviewer(_state(prs))
@@ -932,6 +931,28 @@ class AmendingClaimBarsReviewerPickup(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.assertEqual(len(self._sonnet([
             _pr(101, labels=["fleet:changes-made"])])), 1)
+
+
+class AmendingClaimBarsWorkerFeedbackPickup(unittest.TestCase):
+    """The verdict tier stays on for the whole amend, so the claim label is
+    what keeps a second pane, or another host, from being offered the PR. It
+    bars the human tiers too, unlike the reviewing and resolving claims."""
+
+    def _both(self, labels):
+        state = _state([_pr(101, labels=labels)])
+        return ([i for i in project_worker(state) if i["kind"] == "pr"],
+                slice_worker(state)["feedback_prs"])
+
+    def test_claimed_pr_is_offered_at_neither_site_until_release(self):
+        for tier in ("fleet:needs-fix", "fleet:has-nits", "fleet:design-unblocked",
+                     "human:needs-fix", "human:blocker"):
+            for claim in ("fleet:amending-mac-pool-2", "fleet:amending-linux-pool-2"):
+                with self.subTest(tier=tier, claim=claim):
+                    self.assertEqual(self._both([tier, claim]), ([], []))
+            with self.subTest(tier=tier, claim=None):
+                projected, sliced = self._both([tier])
+                self.assertEqual([i["labels"] for i in projected], [[tier]])
+                self.assertEqual(len(sliced), 1)
 
 
 class ReviewClaimBarsWorkerFeedbackPickup(unittest.TestCase):
