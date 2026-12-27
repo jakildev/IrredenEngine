@@ -1602,6 +1602,8 @@ class RecordScanTest(unittest.TestCase):
         return path
 
     def test_a_status_names_a_window_that_holds_where_the_lock_cannot_be_opened(self):
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("the hold lock is a no-op where no runtime is stopped")
         self.switch_clock()
         self.assertEqual(self.enable(), 0)
         stop = self.lease("pane", os.getpid()) / self.helper.RUNTIME_HELD_FILE
@@ -1888,14 +1890,20 @@ class RecordScanTest(unittest.TestCase):
                 self.assertEqual("QUIET-" in said, expected == 75)
 
     def off_during(self, name, **budget):
-        """The barrier past its deadline whose switch goes off inside the last call of `name`."""
+        """The barrier past its deadline whose switch goes off inside the last call of `name`.
+
+        Its try at the hold is refused by a mock: where no runtime is stopped, the
+        other window would not refuse it.
+        """
         clock = self.clock_at(100.0)
         self.hold(self.open_record())
         record = self.open_record()
         self.helper.update_record(record.name, **budget)
         past = lambda *_: clock[0] >= 106.0  # noqa: E731
-        with self.before(name, self.disable, past), mock.patch.object(
-            self.helper.time, "sleep", lambda _: clock.__setitem__(0, 106.0)
+        with (
+            self.before(name, self.disable, past),
+            mock.patch.object(self.helper, "enter_hold", return_value=False),
+            mock.patch.object(self.helper.time, "sleep", lambda _: clock.__setitem__(0, 106.0)),
         ):
             return self.barrier(record)
 
