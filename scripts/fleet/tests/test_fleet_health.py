@@ -1075,6 +1075,55 @@ class RenderWatchHealth(Env):
                 self.assertIn(f"render watch {label} at bbbbbbbbb: no display",
                               report["warnings"])
 
+    def launched(self, instant):
+        marker = self.root / "state" / "seen-hashes" / "render-watch.last-run"
+        marker.parent.mkdir(exist_ok=True)
+        epoch = dt.datetime.fromisoformat(instant.replace("Z", "+00:00")).timestamp()
+        marker.write_text(f"{int(epoch)}\n")
+
+    def completed(self, instant):
+        (self.root / "state" / "render-watch-status.json").write_text(json.dumps({
+            "commit": "b" * 40, "outcome": "green", "completed_at": instant,
+        }))
+
+    def assert_watch_line(self, line, last_launch):
+        _, report = self.run_report_at("2026-09-09T04:06:00Z")
+        self.assertEqual(report["render_watch"]["last_launch_at"], last_launch)
+        self.assertIn(f"## Render watch\n  {line}\n", fleet_health.render_text(report))
+
+    def test_enabled_watch_shows_a_launch_with_no_sweep_result(self):
+        self.enable()
+        self.launched("2026-09-09T03:00:00Z")
+        self.assert_watch_line(
+            "on  last-launch=2026-09-09T03:00:00Z  last-completed=unknown outcome=unknown",
+            "2026-09-09T03:00:00Z")
+
+    def test_disabled_watch_reads_off(self):
+        self.assert_watch_line(
+            "off  last-launch=unknown  last-completed=unknown outcome=unknown", None)
+
+    def test_unreadable_marker_reads_unknown(self):
+        self.enable()
+        (self.root / "state" / "seen-hashes").mkdir(exist_ok=True)
+        (self.root / "state" / "seen-hashes" / "render-watch.last-run").write_text("soon\n")
+        self.assert_watch_line(
+            "on  last-launch=unknown  last-completed=unknown outcome=unknown", None)
+
+    def test_completed_sweep_shows_without_a_launch_marker(self):
+        self.enable()
+        self.completed("2026-09-01T00:00:00Z")
+        self.assert_watch_line(
+            "on  last-launch=unknown  last-completed=2026-09-01T00:00:00Z outcome=green", None)
+
+    def test_launch_newer_than_the_last_completed_sweep_shows_both(self):
+        self.enable()
+        self.completed("2026-09-01T00:00:00Z")
+        self.launched("2026-09-08T00:00:00Z")
+        self.assert_watch_line(
+            "on  last-launch=2026-09-08T00:00:00Z  "
+            "last-completed=2026-09-01T00:00:00Z outcome=green",
+            "2026-09-08T00:00:00Z")
+
 
 class DecisionRoundHealth(Env):
 

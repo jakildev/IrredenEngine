@@ -23,9 +23,10 @@ a stretch of autonomous running:
   * Worktree leaks: any worktree of the fleet clones outside the pool layout,
     from `fleet-worktree-sweep` (listing only; clear them with its --prune).
     The render watch's owned worktree under the fleet root is excluded.
-  * Is the scheduled render watch healthy? The newest control record warns
-    while red or older than three enabled intervals; a failed run warns until
-    a later status replaces it.
+  * Is the scheduled render watch healthy? Whether this host's conf turns it
+    on, when the scout last launched it and when a sweep last completed. The
+    newest control record warns while red or older than three enabled
+    intervals; a failed run warns until a later status replaces it.
   * Why is an owed performance capture waiting? The lane's durable status
     names the owed count, oldest wait, hold reason, last idle time, and whether
     a request has waited through a complete capture window.
@@ -704,7 +705,7 @@ def collect_worktree_leaks():
 
 
 def collect_render_watch(state_dir, conf):
-    """Newest cached sweep and last runner status for the opt-in watch."""
+    """Newest cached sweep, last launch and last runner status for the opt-in watch."""
     enabled = conf.get("FLEET_RENDER_WATCH") == "1"
     try:
         interval = int(conf.get("FLEET_RENDER_WATCH_INTERVAL_SECS") or 6 * 60 * 60)
@@ -745,8 +746,14 @@ def collect_render_watch(state_dir, conf):
             status = None
     except (OSError, ValueError):
         status = None
+    try:
+        marker = Path(state_dir) / "seen-hashes" / "render-watch.last-run"
+        launched = dt.datetime.fromtimestamp(int(marker.read_text().strip()), dt.timezone.utc)
+        last_launch_at = launched.strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OSError, ValueError, OverflowError):
+        last_launch_at = None
     return {"enabled": enabled, "interval_s": interval, "preset": preset,
-            "newest": newest, "status": status}
+            "newest": newest, "status": status, "last_launch_at": last_launch_at}
 
 
 def collect_decision_rounds(state_dir, conf, now):
@@ -1203,6 +1210,14 @@ def render_text(report):
         where = "" if m["repo"] == "engine" else f" in {m['repo']}"
         o.append(f"    merged PR #{m['pr']} ({m['class']}){where} at {m['ts']}")
     o.extend(report.get("host_gap", []))
+    watch = report["render_watch"]
+    status = watch["status"] or {}
+    o.append("")
+    o.append("## Render watch")
+    o.append(f"  {'on' if watch['enabled'] else 'off'}  "
+             f"last-launch={watch['last_launch_at'] or 'unknown'}  "
+             f"last-completed={status.get('completed_at') or 'unknown'} "
+             f"outcome={status.get('outcome') or 'unknown'}")
     decision_rounds = report["decision_rounds"]
     o.append("")
     o.append("## Owner decision rounds")
