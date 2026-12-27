@@ -1,6 +1,7 @@
 """Hermetic merge-tree readings and collision search for fleet_trial_merge."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ if (( failed )); then
   printf 'FAIL  %s (exit 1)\\n' "$name"
   exit 1
 fi
+printf 'PASS  %s\\n' "$name"
 printf 'run_all.sh: 1 suite(s) — 1 passed, 0 failed, 0 skipped\\n'
 """
 
@@ -242,10 +244,55 @@ class TrialMergeCase(unittest.TestCase):
                                ["test_probe.sh", "test_outside.sh"], head=head),
             {"test_probe.sh": "fail"})
 
+    def test_a_skipped_suite_is_no_pass_in_either_reading(self):
+        tests = self.repo / "scripts/fleet/tests"
+        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+            shutil.copy(ROOT / name, self.repo / "scripts/fleet" / name)
+        names = ["test_passes.sh", "test_skips.sh"]
+        (tests / names[0]).write_text("exit 0\n", encoding="utf-8")
+        (tests / names[1]).write_text("exit 3\n", encoding="utf-8")
+        (tests / "tier_fast.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
+        tip = self.commit("real runner")
+        (self.repo / "head-file").write_text("head\n", encoding="utf-8")
+        head = self.commit("head")
+        want = {names[0]: "pass", names[1]: "skip"}
+
+        self.assertEqual(self.suites(tip, names), want)
+
+        result = self.take(head, tip)
+        self.assertEqual((result["verdict"], result["suites"]), ("green", names))
+        self.assertEqual(result["passed_suites"], names[:1])
+        self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip, names, head=head),
+                         {names[0]: "pass"})
+        self.assertEqual(self.suites(tip, names, head=head), want)
+
+    def test_a_tier_record_that_names_no_passes_answers_for_none(self):
+        _head, tip = self.skewed_pair()
+        result = self.take(self.base, tip)
+        self.assertEqual(result["passed_suites"], ["test_probe.sh"])
+        del result["passed_suites"]
+        master_reading.write_tree_record(self.fleet, "example/repo", result)
+        self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip, ["test_probe.sh"],
+                                            head=self.base), {})
+
+    def test_a_delivered_failure_survives_a_later_reading(self):
+        _head, tip = self.skewed_pair()
+        self.assertEqual(trial.delivered_suites(self.fleet, "example/repo", tip), {})
+        self.suites(tip, ["test_outside.sh"])
+        trial.mark_suites_delivered(self.fleet, "example/repo", tip, ["test_outside.sh"], 900)
+        self.suites(tip, ["test_gone.sh"])
+        self.assertEqual(trial.delivered_suites(self.fleet, "example/repo", tip),
+                         {"test_outside.sh": 900})
+        self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip,
+                                            ["test_outside.sh", "test_gone.sh"]),
+                         {"test_outside.sh": "pass", "test_gone.sh": "absent"})
+
     def test_a_suite_with_no_usable_reading_raises_and_is_read_again(self):
         head, tip = self.skewed_pair()
         answers = {"a timeout": [(124, "")],
                    "a flaky failure": [(1, "FAIL  test_outside.sh (exit 1)\n"), (0, "")],
+                   "a failure, then a skip": [(1, "FAIL  test_outside.sh (exit 1)\n"),
+                                              (0, "SKIP  test_outside.sh\n")],
                    "a changed checkout": [
                        (1, "FAIL  test_outside.sh (mutated host worktree)\n")]}
         for name, replies in answers.items():

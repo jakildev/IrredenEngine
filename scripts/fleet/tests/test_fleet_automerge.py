@@ -3244,6 +3244,22 @@ class SupersededSuiteRun(SuiteCase):
                     self.auto()
                     self.assertEqual(len(self.events("merge")), 1)
 
+    def test_a_named_suite_the_trial_skips_refuses(self):
+        pair = f"{HEAD_A}:{MASTER_TIP}"
+        skipped = {pair: {SLOW_SUITE: "skip", SUITE_A: "skip"}}
+        for name, suite, readings in (("outside the tier", SLOW_SUITE, {}),
+                                      ("in the tier", SUITE_A, {"skipped_suites": [SUITE_A]})):
+            with self.subTest(name):
+                self.trial(suites=skipped, **readings)
+                self.set_heads({"10": self.red_head()}, self.head_run(failed=f"{suite}@1"),
+                               self.master_run(failed=f"{suite}@2"))
+                self.refused(f"trial unread: {suite} is skipped on the trial tree")
+
+    def test_a_suite_the_base_skips_is_the_heads_own(self):
+        self.cancelled_base({SUITE_A: "fail", SUITE_B: "skip"})
+        self.refused(self.TODAY, f"does not fail {SUITE_B} (host reading)")
+        self.assertEqual(self.trials_taken(), [])
+
     def test_an_all_checks_verdict_short_of_success_refuses(self):
         self.trial()
         self.set_heads({"10": self.red_head(checks=[check_run(9, "perf-gate", "failure")])},
@@ -3374,6 +3390,7 @@ class TipBrokenWithNoIncident(SuiteCase):
 
         def create(_workflow, reading, _git_root):
             self.opened.append(reading["commit"])
+            self.delivered = reading["failed_suites"]
             state = self.state()
             state.update(master_red=[900], tracker_bodies={"900": SUITE_INCIDENT})
             self.state_file.write_text(json.dumps(state), encoding="utf-8")
@@ -3398,6 +3415,56 @@ class TipBrokenWithNoIncident(SuiteCase):
         (merge,) = self.events("merge")
         self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SUITE_A]})
         self.assertEqual([row["state"] for row in self.state()["statuses"]], ["success"])
+
+    def slow_suite_broken_on_the_tip(self, readings=None):
+        """The head's superseded run names a suite outside the tier, which the
+        tip and the trial fail while the tier is green on both."""
+        self.broken_tip()
+        self.trial(suites={commit: {SLOW_SUITE: "fail"}
+                           for commit in (MASTER_TIP, f"{HEAD_A}:{MASTER_TIP}")})
+        self.reading_fixture.write_text(json.dumps({
+            "default": {"verdict": "green", "suites": self.TIER}, **(readings or {})}),
+            encoding="utf-8")
+        self.set_heads({"10": self.red_head()}, self.head_run(failed=f"{SLOW_SUITE}@1"),
+                       self.master_run(failed=f"{SLOW_SUITE}@2"))
+
+    def tip_record(self):
+        return lane.fleet_master_reading.read_commit_record(
+            self.home / ".fleet", SLUG, MASTER_TIP)
+
+    def test_a_suite_outside_the_tier_opens_the_incident_too(self):
+        self.slow_suite_broken_on_the_tip()
+        self.refused(f"PR #10: refused: master {MASTER_TIP[:9]} fails {SLOW_SUITE} "
+                     "without this head")
+        self.assertNotIn("statuses", self.state())
+        self.assertEqual((self.opened, self.delivered), ([MASTER_TIP], [SLOW_SUITE]))
+        record = self.tip_record()
+        self.assertEqual((record["verdict"], record["suites"], record["delivered_issue"]),
+                         ("green", self.TIER, None))
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SLOW_SUITE]})
+        self.assertEqual(self.opened, [MASTER_TIP])
+
+    def test_an_unread_tier_does_not_keep_the_tips_failure_back(self):
+        self.slow_suite_broken_on_the_tip({MASTER_TIP: {"verdict": "unread"}})
+        self.refused(f"fails {SLOW_SUITE} without this head")
+        self.assertEqual((self.opened, self.delivered), ([MASTER_TIP], [SLOW_SUITE]))
+        self.assertEqual(self.tip_record()["verdict"], "unread")
+
+    def test_a_failure_that_cannot_be_delivered_is_tried_again_and_alerts(self):
+        self.slow_suite_broken_on_the_tip()
+        error = lane.fleet_master_ci.MasterCiError("no answer")
+        alert = self.home / ".fleet" / "alerts" / f"suite-incident-unread-{SLUG.replace('/', '_')}"
+        with mock.patch.object(lane.fleet_master_ci, "_trackers", side_effect=error):
+            for attempt in range(3):
+                self.assertFalse(alert.exists(), attempt)
+                err = self.refused(f"fails {SLOW_SUITE} without this head")
+                self.assertEqual("not delivered: no answer" in err, attempt == 0)
+        self.assertTrue(alert.exists())
+        self.refused(f"fails {SLOW_SUITE} without this head")
+        self.assertEqual(self.opened, [MASTER_TIP])
+        self.assertFalse(alert.exists())
 
     def test_a_dry_run_gives_the_same_reason_and_opens_nothing(self):
         self.broken_tip(SUITE_A)

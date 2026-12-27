@@ -20,8 +20,9 @@ import fleet_master_reading as reading
 DEFAULT_DEADLINE_SECONDS = 300
 PASS = "pass"
 FAIL = "fail"
+SKIP = "skip"
 ABSENT = "absent"
-SUITE_READINGS = (PASS, FAIL, ABSENT)
+SUITE_READINGS = (PASS, FAIL, SKIP, ABSENT)
 
 
 class TrialMergeError(RuntimeError):
@@ -69,13 +70,14 @@ def _checkout_tree(clone, tree, parents, deadline, env, runner, clock):
 
 def _read_suites(clone, suites, deadline, env, runner, clock):
     started = clock()
-    verdict, failed, error = reading.run_suites(
+    verdict, failed, passed, error = reading.run_suites(
         clone, suites, deadline, env, runner, clock
     )
     result = {
         "verdict": verdict,
         "suites": list(suites),
         "failed_suites": failed,
+        "passed_suites": passed,
         "elapsed_seconds": round(clock() - started, 3),
     }
     if error:
@@ -176,6 +178,7 @@ def take_trial(
                 "failed_suites": [
                     str(name) for name in selected.get("failed_suites") or []
                 ],
+                "passed_suites": reading.fixture_passed(selected),
                 "elapsed_seconds": float(selected.get("elapsed_seconds") or 0),
                 "attempted_at": reading._utc_now(),
                 "delivered_issue": None,
@@ -322,8 +325,8 @@ def find_collision(
 
 
 def _read_suite(clone, suite, deadline, env, runner, clock):
-    """`pass`, `fail` or `absent` for one suite of a prepared checkout, else
-    what went wrong. A failure counts only when a second run repeats it. The
+    """One of SUITE_READINGS for one suite of a prepared checkout, else what
+    went wrong. A failure counts only when a second run repeats it. The
     whole deadline is the suite's timeout: a suite outside the fast tier may
     need minutes."""
     if not (clone / reading.RUNNER.parent / suite).is_file():
@@ -336,7 +339,8 @@ def _read_suite(clone, suite, deadline, env, runner, clock):
             clone, deadline, env, clock,
         )
         if result.returncode == 0:
-            return PASS if attempt == 0 else "it failed once and passed once"
+            value = PASS if suite in reading.passed_suites(result) else SKIP
+            return value if attempt == 0 else f"it failed once, then read {value}"
         failures = reading._failures(result)
         if (result.returncode != 1 or [name for name, _kind in failures] != [suite]
                 or not failures[0][1].startswith("exit ")):
@@ -350,19 +354,37 @@ def _suite_record_path(fleet_root, repository, commit, head):
     return Path(fleet_root) / "trial-merge" / key / "suites" / f"{name}.json"
 
 
-def known_suites(
-    fleet_root: Path, repository: str, commit: str, suites: list[str], *,
-    head: str | None = None,
-) -> dict[str, str]:
-    """`{suite: pass | fail | absent}` for each of `suites` that a record
-    already answers on `commit`, or on `head` merged onto it."""
+def _suite_record(fleet_root, repository, commit, head):
     try:
         record = json.loads(
             _suite_record_path(fleet_root, repository, commit, head).read_text(encoding="utf-8")
         )
     except (OSError, ValueError):
-        record = {}
-    recorded = record.get("readings") if isinstance(record, dict) else None
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def delivered_suites(fleet_root: Path, repository: str, commit: str) -> dict[str, int]:
+    """`{suite: incident}` for the failures on `commit` an incident has."""
+    return dict(_suite_record(fleet_root, repository, commit, None).get("delivered") or {})
+
+
+def mark_suites_delivered(
+    fleet_root: Path, repository: str, commit: str, suites: list[str], issue: int
+) -> None:
+    record = _suite_record(fleet_root, repository, commit, None)
+    record["delivered"] = {**(record.get("delivered") or {}), **dict.fromkeys(suites, issue)}
+    reading._write_atomic(_suite_record_path(fleet_root, repository, commit, None), record)
+
+
+def known_suites(
+    fleet_root: Path, repository: str, commit: str, suites: list[str], *,
+    head: str | None = None,
+) -> dict[str, str]:
+    """`{suite: one of SUITE_READINGS}` for each of `suites` that a record
+    already answers on `commit`, or on `head` merged onto it. A tier reading
+    answers only for the suites it says passed or failed."""
+    recorded = _suite_record(fleet_root, repository, commit, head).get("readings")
     known = {
         name: value
         for name, value in (recorded if isinstance(recorded, dict) else {}).items()
@@ -374,9 +396,8 @@ def known_suites(
         else reading.read_commit_record(fleet_root, repository, commit)
     )
     if reading.record_covers(tier, []):
-        failed = set(tier.get("failed_suites") or [])
-        for name in tier.get("suites") or []:
-            known[name] = FAIL if name in failed else PASS
+        known.update(dict.fromkeys(tier.get("passed_suites") or [], PASS))
+        known.update(dict.fromkeys(tier.get("failed_suites") or [], FAIL))
     return {name: known[name] for name in suites if name in known}
 
 
@@ -394,7 +415,7 @@ def read_suites(
     env: dict | None = None,
     reference_repo: Path | None = None,
 ) -> dict[str, str]:
-    """`{suite: pass | fail | absent}` for every one of `suites` on `commit`,
+    """`{suite: one of SUITE_READINGS}` for every one of `suites` on `commit`,
     or on `head` merged onto it. Raises TrialMergeError when any of them has no
     usable reading; the ones read before it are kept for the next call."""
     known = known_suites(fleet_root, repository, commit, suites, head=head)
@@ -429,13 +450,15 @@ def read_suites(
                 raise TrialMergeError(f"no usable reading of {suite} on {where}: {value}")
             known[suite] = value
     finally:
+        prior = _suite_record(fleet_root, repository, commit, head)
         reading._write_atomic(
             _suite_record_path(fleet_root, repository, commit, head),
             {
+                **prior,
                 "repository": repository,
                 "commit": commit,
                 "head": head,
-                "readings": known,
+                "readings": {**(prior.get("readings") or {}), **known},
                 "attempted_at": reading._utc_now(),
             },
         )

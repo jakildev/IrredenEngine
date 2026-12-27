@@ -319,7 +319,11 @@ A suite the trial fails is first read on the tip alone: one that fails there is
 merges, so a merge made any other way can leave the tip broken with no incident
 open. The lane then takes the tip's full reading, which opens the incident, and
 refuses the head for this run with a reason that names `master`; the next run
-can merge through the incident (§ Merging through a suite incident). No failure
+can merge through the incident (§ Merging through a suite incident). A failing
+suite the full reading does not answer for, such as one outside the tier, is
+delivered to the incident by name. Its record stays with the named-suite
+readings, and a failed delivery is retried on the next assessment; three in a
+row write the `suite-incident-unread-<repository>` alert. No failure
 status, comment or collision search covers such a suite; any other failed suite
 is the head's as above. A tip that cannot be read makes the trial unread. A PR
 that closes an open incident is not compared: it has to pass every suite.
@@ -352,7 +356,9 @@ when all of these hold:
    red for a reason the base never had. With no hosted run, the lane runs the
    named suites on the base commit in the reading clone.
 4. The trial of the head on `master`'s tip passes the fast tier and each named
-   suite. A named suite outside the tier is run on the trial tree as well.
+   suite. A named suite outside the tier is run on the trial tree as well. One
+   the runner skips has not passed, though the runner exits 0: the trial is
+   unread.
 5. The `all-checks` verdict, computed as gate 4 computes a pending one but with
    that run counted as passed, is `success`.
 
@@ -364,8 +370,9 @@ off. A refusal keeps gate 4's reason and adds the condition that failed.
 
 Named-suite readings live in their own records beside the trial index, never
 in the tree's record: a few suites must not pass for a full reading. A tree's
-full reading does answer for the suites it lists. A failure counts only when a
-second run repeats it.
+full reading does answer for the suites it lists as passed or failed; one it
+skipped, or a record that lists no passes, is read by name. A failure counts
+only when a second run repeats it.
 
 ### Merging through a suite incident
 
