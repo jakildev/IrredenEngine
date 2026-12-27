@@ -244,6 +244,18 @@ echo garbage > "$PID_FILE"
 out=$(down linux-gnu)
 assert_contains "$out" "pid-file=removed" "P5 drops it"
 
+echo "P6: a pid file a scout has opened and not yet written is kept"
+rm -f "$PID_FILE"
+exec 7> "$PID_FILE"
+out=$(down linux-gnu --force --keep-claims)
+echo "$REPLACEMENT" >&7
+exec 7>&-
+assert_contains "$out" "a fleet-state-scout may be starting" "P6 says why"
+assert_contains "$out" "rc=0" "P6 the rest of the shutdown still runs"
+assert_eq "$(cat "$PID_FILE" 2>/dev/null)" "$REPLACEMENT" "P6 the finished write is readable at the pid file"
+assert_eq "$(taken)" "" "P6 takes nothing"
+rm -f "$PID_FILE"
+
 echo "S1: the shutdown sentinel is gone once fleet-down returns"
 [[ -e "$FLAG" ]] && bad "S1 no sentinel is left behind" || ok "S1 no sentinel is left behind"
 

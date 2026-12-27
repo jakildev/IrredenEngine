@@ -10,6 +10,8 @@ json.loads.
 
 Covers:
   - write_atomic round-trips and leaves no temp behind (success + error paths);
+  - write_pid_file publishes scout.pid the same way, and still records the pid
+    when the replace is refused;
   - the cross-PROCESS race: many writers hammering one target with distinct
     complete payloads never expose a partial/spliced file to a raw reader;
   - read_json_retry returns on valid input, recovers when the file becomes valid
@@ -190,6 +192,37 @@ class TestWriteAtomic(unittest.TestCase):
                         "reader saw a payload that was not any writer's complete output")
         # No temp files survive a clean run.
         self.assertEqual(sorted(glob.glob(str(self.tmp / "*.tmp"))), [])
+
+
+class TestWritePidFile(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.pid_file = Path(self._dir.name) / "scout.pid"
+        self.pid_file.write_text("11\n")
+        self.own = f"{_mod.os.getpid()}\n"
+
+    def test_old_pid_is_readable_until_the_new_one_is(self):
+        seen = []
+        real_replace = _mod.os.replace
+
+        def spy_replace(src, dst):
+            seen.append((self.pid_file.read_text(), Path(src).read_text()))
+            real_replace(src, dst)
+
+        with patch.object(_mod, "PID_FILE", self.pid_file), \
+                patch.object(_mod.os, "replace", side_effect=spy_replace):
+            _mod.write_pid_file()
+        self.assertEqual(seen, [("11\n", self.own)])
+        self.assertEqual(self.pid_file.read_text(), self.own)
+
+    def test_refused_replace_still_records_the_pid(self):
+        with patch.object(_mod, "PID_FILE", self.pid_file), \
+                patch.object(_mod.os, "replace", side_effect=PermissionError("in use")) as replace:
+            _mod.write_pid_file()
+        replace.assert_called_once()
+        self.assertEqual(self.pid_file.read_text(), self.own)
+        self.assertEqual([p.name for p in self.pid_file.parent.iterdir()], ["scout.pid"])
 
 
 class TestReadJsonRetry(unittest.TestCase):

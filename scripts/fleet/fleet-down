@@ -185,13 +185,16 @@ stop_scout() {
     fi
     # Another scout may have published its pid during the wait. Reading first
     # leaves that file where it is; the drop covers one published after the read.
+    # An empty file names nobody: a scout may have opened it and not yet written.
     recorded=$(cat "$pid_file" 2>/dev/null || true)
-    if [[ "${recorded//[[:space:]]/}" == "$scout_pid" ]] \
+    if [[ -n "$scout_pid" && "${recorded//[[:space:]]/}" == "$scout_pid" ]] \
         && _fleet_drop_pid_file "$pid_file" "$scout_pid"; then
         return 0
     fi
     if [[ -e "$pid_file.drop.$$" ]]; then
         echo "fleet-down: cannot write $pid_file; $pid_file.drop.$$ names pid $(cat "$pid_file.drop.$$" 2>/dev/null || true)" >&2
+    elif [[ -e "$pid_file" && ! -s "$pid_file" ]]; then
+        echo "fleet-down: left $pid_file; it is empty, so a fleet-state-scout may be starting"
     elif [[ -e "$pid_file" ]]; then
         echo "fleet-down: left $pid_file; it now names pid $(cat "$pid_file" 2>/dev/null || true)"
     fi
