@@ -406,33 +406,47 @@ for _attempt in $(seq 1 400); do
     builtin kill -0 "$(cat "$IR_LOCK_ROOT/session.pid")" 2>/dev/null || break
     sleep 0.05
 done
+# With STUB_CLAUDE_STAYS the dispatch goes on for that many seconds more.
+[[ -z "${STUB_CLAUDE_STAYS:-}" ]] || sleep "$STUB_CLAUDE_STAYS"
 EOF
 chmod +x "$STANDIN_BIN"/*
 
 # run_standin <name> [VAR=value ...] — runs the wrapper against the stand-in
-# lock tool on its own lock root. A wrapper still running after 30 s is let go
-# by killing the parker it waits for, and the run returns 124.
+# lock tool on its own lock root and returns its exit status, or 124 when it
+# still runs after STANDIN_BOUND_SECS.
+#
+# The run is a job with a process group of its own (`set -m`), which holds
+# every process the run starts. A watcher in the group lives exactly as long as
+# this suite does, so the group's number is the run's for as long as the suite
+# can signal it, and ends the group if the suite is gone. The bound ends the
+# whole group; no number read from a file is signalled. With job control on a
+# job keeps the suite's stdin, hence the redirect.
 run_standin() {
     STANDIN_LOCKS="$TMPROOT/standin-$1"; mkdir -p "$STANDIN_LOCKS"
     shift
-    ( export IR_LOCK_ROOT="$STANDIN_LOCKS" PATH="$STANDIN_BIN:$PATH" "$@"
-      cd "$WT" && "$WRAP" pane-3 sonnet high worker "" live 2>"$STANDIN_LOCKS/stderr" ) &
-    local wrap_pid=$! started=$SECONDS
-    while kill -0 "$wrap_pid" 2>/dev/null; do
-        if (( SECONDS - started >= 30 )); then
-            kill -KILL "$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)" 2>/dev/null
-            wait "$wrap_pid"
-            return 124
-        fi
-        sleep 0.1
-    done
-    wait "$wrap_pid"
-}
-standin_parker_gone() {
-    local pid
+    local group pid rc=124 deadline=$(( SECONDS + ${STANDIN_BOUND_SECS:-30} ))
+    set -m
+    ( ( while builtin kill -0 "$$" 2>/dev/null; do sleep 1; done; builtin kill -KILL 0 ) &
+      export IR_LOCK_ROOT="$STANDIN_LOCKS" PATH="$STANDIN_BIN:$PATH" "$@"
+      cd "$WT" && "$WRAP" pane-3 sonnet high worker "" live 2>"$STANDIN_LOCKS/stderr"
+      echo "$?" > "$STANDIN_LOCKS/rc"
+      wait ) </dev/null &
+    group=$!
+    set +m
+    while [[ ! -s "$STANDIN_LOCKS/rc" ]] && (( SECONDS < deadline )); do sleep 0.1; done
+    [[ ! -s "$STANDIN_LOCKS/rc" ]] || rc=$(cat "$STANDIN_LOCKS/rc")
+    # Read before the group is ended, which ends a parker the wrapper left.
+    STANDIN_PARKER_GONE=0
     pid=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
-    [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null
+    [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null && STANDIN_PARKER_GONE=1
+    kill -KILL -- "-$group" 2>/dev/null
+    wait "$group" 2>/dev/null
+    STANDIN_GROUP_LEFT=0
+    ! kill -0 -- "-$group" 2>/dev/null || STANDIN_GROUP_LEFT=1
+    return "$rc"
 }
+# True when the parker had ended by the time the wrapper returned or was stopped.
+standin_parker_gone() { (( STANDIN_PARKER_GONE )); }
 
 run_standin lease-ends-it
 assert_eq "$?" "0" "the wrapper returns without its signal reaching the parker"
@@ -507,6 +521,31 @@ assert_eq "$?" "0" "the wrapper returns"
 [[ -s "$STANDIN_LOCKS/ended-in-kill" ]] && ok "the parker ended inside the wrapper's kill" \
   || bad "the parker did not end inside the wrapper's kill"
 assert_reused_number_untouched "ended in the kill"
+
+echo "T5l: a wrapper still blocked at the bound is ended with its group, and no number from a file is signalled"
+# Records what run_standin signals. A signal for the number the ended parker
+# left in its file is recorded and not sent.
+kill() {
+    echo "$*" >> "$TMPROOT/supervisor-signals"
+    if [[ "$1" != -0 && "${*: -1}" == "$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)" ]]; then
+        return 0
+    fi
+    builtin kill "$@"
+}
+blocked_started=$SECONDS
+STANDIN_BOUND_SECS=8 run_standin blocked STUB_PARKER_ENDS=1 STUB_CLAUDE_STAYS=60
+blocked_rc=$?
+unset -f kill
+assert_eq "$blocked_rc" "124" "the run returns 124"
+(( SECONDS - blocked_started <= 20 )) && ok "it returns at its bound" \
+  || bad "the run took $(( SECONDS - blocked_started )) s against a bound of 8"
+standin_parker_gone && ok "the parker had ended while the wrapper stayed blocked" \
+  || bad "the parker was still there at the bound"
+stale_parker=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
+sent_to_stale=$(grep -E "(^| )${stale_parker:-none}\$" "$TMPROOT/supervisor-signals" | grep -v '^-0 ' | tr '\n' ';')
+assert_eq "$sent_to_stale" "" "the parker's old number is not signalled"
+assert_contains "$(cat "$TMPROOT/supervisor-signals")" "-KILL -- -" "the run's group is what is ended"
+assert_eq "$STANDIN_GROUP_LEFT" "0" "nothing of the run outlives it"
 rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
 
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
