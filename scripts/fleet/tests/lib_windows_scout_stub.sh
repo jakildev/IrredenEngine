@@ -22,6 +22,10 @@
 #   PS_RECYCLE    `<pid> <command line>`: <pid> exits once a query has listed
 #                 it, and Windows gives its pid to a process with that command
 #                 line
+#   PS_UNREADABLE `<pid> <n> null|empty|bare`: from the n-th query on, Windows
+#                 gives no command line for <pid>. `null` is what the caller's own
+#                 query makes of that, `empty` a row that ends after the creation
+#                 time, `bare` such a row without a creation time (0)
 #   PS_PUBLISH    `<pid> <pid file>`: the scout <pid> writes its pid file while
 #                 a query is running, after the caller has read the file
 #   PS_MOVE_PUBLISH  a pid a scout writes to the target just before a file move
@@ -65,21 +69,27 @@ case "$*" in
     *Get-CimInstance*)
         [[ -z "${PS_BROKEN:-}" ]] || exit 1
         [[ -z "${PS_PUBLISH:-}" ]] || printf '%s\n' "${PS_PUBLISH%% *}" > "${PS_PUBLISH#* }"
+        queries=$(grep Get-CimInstance "$PS_LOG" | grep -vc 'Kill()')
         if [[ -n "${PS_EXITS:-}" ]]; then
-            queries=$(grep Get-CimInstance "$PS_LOG" | grep -vc 'Kill()')
             (( queries < ${PS_EXITS#* } )) || drop_row "${PS_EXITS% *}"
         fi
+        read -r blank_pid blank_from blank_as <<<"${PS_UNREADABLE:-}"
         if [[ "$*" =~ ProcessId=([0-9]+) ]]; then
             sed -n "s/^${BASH_REMATCH[1]} //p" "$PS_TABLE"
         else
             while read -r pid row; do
-                shown=$row
+                shown=$row since=$(born "$row")
                 case "$*" in
                     *'-replace "[\r\n]+", " "'*) ;;  # a table row is one line
                     *'-replace "\s+", " "'*) shown=$(printf '%s' "$row" | tr -s '[:space:]' ' ') ;;
                     *-replace*) exit 2 ;;
                 esac
-                printf '%s %s %s\r\n' "$pid" "$(born "$row")" "$shown"
+                if [[ "$pid" == "$blank_pid" ]] && (( queries >= blank_from )); then
+                    shown=""
+                    [[ "$blank_as" != bare ]] || since=0
+                    [[ "$blank_as" != null || "$*" != *'if (-not $line) { $line = "?" }'* ]] || shown="?"
+                fi
+                printf '%s %s %s\r\n' "$pid" "$since" "$shown"
             done < "$PS_TABLE"
         fi
         if [[ -n "${PS_RECYCLE:-}" ]] && grep -q "^${PS_RECYCLE%% *} " "$PS_TABLE"; then

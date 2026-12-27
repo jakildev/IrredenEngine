@@ -958,15 +958,17 @@ fleet_scout_daemon_script() {
 }
 
 # _fleet_windows_processes — `<windows pid> <creation time> <command line>` for
-# every live process on the host, the command line only for a Python one. Line
-# breaks become a space to keep one row per process; every other character
-# stays, because two checkouts' paths may differ only in their spacing. Fails
-# when the process table cannot be read, which is not the same as empty.
+# every live process on the host, the command line only for a Python one, and `?`
+# for a Python one whose command line Windows does not give, as it does for a
+# process that is exiting or belongs to an elevated session. Line breaks become a
+# space to keep one row per process; every other character stays, because two
+# checkouts' paths may differ only in their spacing. Fails when the process table
+# cannot be read, which is not the same as empty.
 _fleet_windows_processes() {
     local table
     # shellcheck disable=SC2016  # PowerShell variables, not bash ones
     table=$(powershell -NoProfile -Command \
-        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | ForEach-Object { $born = 0; if ($_.CreationDate) { $born = $_.CreationDate.ToFileTimeUtc() }; $line = ""; if ($_.Name -like "python*") { $line = $_.CommandLine -replace "[\r\n]+", " " }; [string]$_.ProcessId + " " + $born + " " + $line }' \
+        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | ForEach-Object { $born = 0; if ($_.CreationDate) { $born = $_.CreationDate.ToFileTimeUtc() }; $line = ""; if ($_.Name -like "python*") { $line = $_.CommandLine -replace "[\r\n]+", " "; if (-not $line) { $line = "?" } }; [string]$_.ProcessId + " " + $born + " " + $line }' \
         2>/dev/null) || return 1
     printf '%s\n' "${table//$'\r'/}"
 }
@@ -1047,7 +1049,11 @@ _fleet_drop_pid_file() {
 # under this home, so it can name a stranger or another checkout's live scout.
 # A scout that cannot be placed is not stopped either: one started by a relative
 # path, which is relative to a directory or drive its command line does not give,
-# or one whose command line cannot be read with certainty.
+# or one whose command line cannot be read with certainty. A process is a pid and
+# a creation time, and what one poll learned about it holds for the later ones, so
+# a scout whose command line Windows stops giving is still that scout. A Python
+# process that never gave one counts as a scout only when the pid file names it:
+# any host may run others, and they must not stop every launch.
 # The first <grace-polls> polls (a second apart, default 0) only watch, for a
 # caller that has already asked the scout to exit; the next
 # FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
@@ -1060,9 +1066,10 @@ _fleet_drop_pid_file() {
 fleet_stop_windows_scouts() {
     local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
     local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 announced=" "
-    local want processes pid born cmdline found file_pid file_pid_alive survivor i
+    local want processes pid born cmdline found kind file_pid file_pid_alive survivor i
     local unpublished="$pid_file.drop.$$"
     local -a pids births unplaced
+    local -A seen=()  # pid -> `<creation time> ours|unplaced|other`
     want=$(_fleet_path_identity "$script")
     while :; do
         # Read before the table: a pid written after it would look dead.
@@ -1078,17 +1085,33 @@ fleet_stop_windows_scouts() {
         while read -r pid born cmdline; do
             [[ "$pid" =~ ^[0-9]+$ && "$born" =~ ^[0-9]+$ ]] || continue
             [[ "$pid" != "$file_pid" ]] || file_pid_alive=1
-            [[ -n "$cmdline" ]] || continue  # a fork per process is slow on MSYS
-            found=$(fleet_scout_daemon_script "$cmdline") || continue
-            # One leading slash, either way round, is the root of whatever drive
-            # a native process is on; two are a share, except in //?/ and //./.
-            if [[ "$found" != [A-Za-z]:/* && "$found" != //[!/.?]* ]]; then
-                unplaced+=("$pid")
-                continue
+            if [[ -n "$cmdline" && "$cmdline" != "?" ]]; then
+                kind=other
+                if found=$(fleet_scout_daemon_script "$cmdline"); then
+                    # One leading slash, either way round, is the root of whatever
+                    # drive a native process is on; two are a share, except in
+                    # //?/ and //./.
+                    if [[ "$found" != [A-Za-z]:/* && "$found" != //[!/.?]* ]]; then
+                        kind=unplaced
+                    elif [[ "$(_fleet_path_identity "$found")" == "$want" ]]; then
+                        kind=ours
+                    fi
+                fi
+            elif [[ -n "${seen[$pid]-}" ]]; then
+                # No creation time (0) does not show that the process is another.
+                [[ "$born" != 0 ]] || born=${seen[$pid]% *}
+                [[ "${seen[$pid]% *}" == "$born" ]] || continue  # a recycled pid
+                kind=${seen[$pid]#* }
+            elif [[ "$cmdline" == "?" && "$pid" == "$file_pid" ]]; then
+                kind=unplaced
+            else
+                continue  # not a Python process; a fork for each is slow on MSYS
             fi
-            [[ "$(_fleet_path_identity "$found")" == "$want" ]] || continue
-            pids+=("$pid")
-            births+=("$born")
+            seen[$pid]="$born $kind"
+            case "$kind" in
+                ours) pids+=("$pid"); births+=("$born") ;;
+                unplaced) unplaced+=("$pid") ;;
+            esac
         done <<<"$processes"
         if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )); then
             if (( file_pid_alive )); then

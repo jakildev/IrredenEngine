@@ -160,6 +160,19 @@ assert_absent "$out" "cannot write" "W10 and is the only record"
 assert_eq "$(find "$TMPROOT/home/.fleet/state" -name 'scout.pid.*')" "" "W10 no taken file is left"
 assert_contains "$out" "rc=0" "W10 the rest of the shutdown still runs"
 
+echo "W11: a scout whose command line Windows stops giving is still stopped"
+for as in null empty bare; do
+    for named in 54792 ""; do
+        case_name="W11 command line $as, pid file '${named:-none}'"
+        rm -f "$PID_FILE"
+        [[ -z "$named" ]] || printf '%s\n' "$named" > "$PID_FILE"
+        printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+        out=$(PS_UNREADABLE="54792 2 $as" down msys)
+        assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 54792" "$case_name: the grace ends with a stop"
+        assert_contains "$out" "pid-file=removed" "$case_name: and no pid file"
+    done
+done
+
 # start_scout <shell body> — a process outside this shell's job table, so a
 # dead one is reaped at once and never reads as alive. Sets SCOUT_PID once the
 # body is running.

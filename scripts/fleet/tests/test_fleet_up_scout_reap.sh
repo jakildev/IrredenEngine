@@ -215,6 +215,55 @@ assert_contains "$out" "not launching fleet-state-scout" "T11 says it did not"
 assert_contains "$out" "launch-step=done" "T11 the rest of fleet-up still runs"
 assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T11 the file still names the survivor"
 
+echo "T23: a scout whose command line Windows stops giving is still that scout"
+STRANGER="$PY C:/tools/server.py"
+RELATIVE="$PY scripts/fleet/fleet-state-scout"
+# name_scout <pid or nothing> — make that the launch step's pid file.
+name_scout() {
+    rm -f "$LAUNCH_PID_FILE"
+    [[ -z "$1" ]] || printf '%s\n' "$1" > "$LAUNCH_PID_FILE"
+}
+for as in null empty bare; do
+    for named in 4242 ""; do
+        case_name="T23 command line $as, pid file '${named:-none}'"
+        name_scout "$named"
+        table "4242 $LAUNCH_ROW"
+        out=$(PS_UNREADABLE="4242 2 $as" PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 launch)
+        assert_absent "$out" "launched fleet-state-scout" "$case_name: none starts beside the survivor"
+        assert_contains "$out" "still running (windows pid 4242)" "$case_name: and it is named"
+        assert_eq "$(cat "$LAUNCH_PID_FILE" 2>/dev/null)" "4242" "$case_name: and the file names it"
+
+        name_scout "$named"
+        out=$(PS_UNREADABLE="4242 2 $as" PS_EXITS="4242 3" PS_IMMORTAL=4242 launch)
+        assert_contains "$out" "launched fleet-state-scout" "$case_name: one starts once it is gone"
+
+        [[ "$as" != bare ]] || continue
+        name_scout "$named"
+        table "4242 $LAUNCH_ROW"
+        out=$(PS_UNREADABLE="4242 2 $as" PS_RECYCLE="4242 $STRANGER" launch)
+        assert_eq "$(stops)" "0" "$case_name: a process that took its pid is not stopped"
+        assert_contains "$out" "launched fleet-state-scout" "$case_name: and does not hold up the launch"
+    done
+    table "4242 $LAUNCH_ROW" "11 $RELATIVE"
+    name_scout ""
+    out=$(PS_UNREADABLE="11 2 $as" PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 launch)
+    assert_contains "$out" "does not show its checkout (windows pid 11)" "T23 one that cannot be placed stays so ($as)"
+done
+name_scout 4242
+table "4242 $LAUNCH_ROW"
+out=$(PS_UNREADABLE="4242 1 null" launch)
+assert_eq "$(stops)" "0" "T23 a python process that never showed its command line is not stopped"
+assert_absent "$out" "launched fleet-state-scout" "T23 and holds up the launch when the pid file names it"
+assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T23 and keeps its pid file"
+name_scout ""
+out=$(PS_UNREADABLE="4242 1 null" launch)
+assert_contains "$out" "launched fleet-state-scout" "T23 and does not when no pid file names it"
+name_scout 22
+table "4242 $LAUNCH_ROW" "22 $PY C:/other/scripts/fleet/fleet-state-scout"
+out=$(PS_UNREADABLE="22 2 null" launch)
+assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "T23 another checkout's scout stays another checkout's"
+assert_contains "$out" "launched fleet-state-scout" "T23 and does not hold up the launch"
+
 echo "T20: a scout started with options is replaced like any other"
 for row in "$LAUNCH_ROW --interval 5" "$LAUNCH_ROW --interval=5" \
            "$PY -uX utf8 $LAUNCH_SCRIPT --interval 5" "$PY -W \"ignore:a b\" -- $LAUNCH_SCRIPT" \
