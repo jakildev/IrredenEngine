@@ -1197,6 +1197,80 @@ os.chmod(path, 0o600)
 g.refresh(path, "/other", *rest[1:])
 print(fresh, oct(os.stat(path).st_mode & 0o777))
 ')" "0o644 0o600" "T9b: a new file is 0644 and an existing one keeps its mode"
+    # private_case <python> — the folder is looked at before every line the generator
+    # runs, so a file that others can read for a moment only is seen as well.
+    private_case() {
+        conflict_case '
+os.umask(0o022)
+seen, readable = set(), set()
+def look(*_):
+    for name in os.listdir(folder):
+        try:
+            mode = os.stat(os.path.join(folder, name)).st_mode & 0o777
+        except FileNotFoundError:
+            continue
+        kind = next(
+            (kind for kind in (".tmp.refresh", ".tmp", ".conflict-", ".refresh") if kind in name),
+            "live",
+        )
+        seen.add(kind)
+        if mode & 0o077:
+            readable.add(kind)
+    return look
+def trace(frame, *_):
+    return look if frame.f_code.co_filename == g.__file__ else None
+def refresh(*arguments):
+    sys.settrace(trace)
+    try:
+        return g.refresh(*arguments)
+    finally:
+        sys.settrace(None)
+        look()
+def mode():
+    return oct(os.stat(path).st_mode & 0o777)
+'"$1"
+    }
+    for by_rename in True False; do
+        assert_eq "$(private_case '
+save_env(LOCAL="after")
+os.chmod(path, 0o600)
+def save():
+    save_env('"$by_rename"', LOCAL="before")
+    os.chmod(path, 0o600)
+at_exchange[len(calls) + 1] = save
+print(refresh(path, *rest), mode())
+print(sorted(seen), sorted(readable))
+')" "conflict: two saves disagree on a value, both are in CONFLICT
+True 0o600
+['.conflict-', '.refresh', '.tmp', '.tmp.refresh', 'live'] []" \
+            "T9c: nothing beside a private file is readable by others at any moment (by rename: $by_rename)"
+    done
+    for by_rename in True False; do
+        assert_eq "$(private_case '
+save_env(LOCAL="1")
+def save():
+    if '"$by_rename"':
+        save_env(LOCAL="1", SECRET="1")
+    os.chmod(path, 0o600)
+at_exchange[len(calls) + 1] = save
+refresh(path, *rest)
+env("SECRET")
+print(mode(), [kind for kind in sorted(readable) if kind not in ("live", ".tmp")])
+')" "$([[ "$by_rename" == True ]] && echo 1 || echo None)
+0o600 []" "T9d: a file made private right before the exchange stays private (saved as well: $by_rename)"
+    done
+    assert_eq "$(private_case '
+save_env(LOCAL="1")
+os.chmod(path, 0o600)
+def save():
+    save_env(LOCAL="1", SECRET="1")
+    os.chmod(path, 0o600)
+at_exchange[len(calls) + 1] = save
+after_exchange[len(calls) + 1] = lambda: os.unlink(path)
+print(refresh(path, *rest), mode(), sorted(readable))
+env("SECRET")
+')" "True 0o600 []
+1" "T9e: so does a save whose live file was deleted before it was merged"
 fi
 
 echo "T10: one worktree that cannot be written does not stop the others"

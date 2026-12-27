@@ -477,11 +477,30 @@ def _wait_until_closed(path):
     return False
 
 
+def _write_new(path, text, mode=0o600):
+    """Create `path` with `mode`, less the umask. FileExistsError where it exists.
+
+    Every file written here can hold environment values that the settings file keeps
+    private, so by default only its owner may read it, from the first byte on.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    with open(os.open(path, flags, mode), "wb") as f:
+        f.write(text.encode())
+
+
+def _limit_mode(path, other):
+    """Take from `path` each permission that `other` does not give."""
+    with contextlib.suppress(FileNotFoundError):
+        mode = os.stat(path).st_mode & 0o777
+        limited = mode & os.stat(other).st_mode
+        if limited != mode:
+            os.chmod(path, limited)
+
+
 def _replace_file(target, text, draft):
-    """Write `target` in one step, by way of the file `draft`."""
+    """Write `target` in one step, by way of the file `draft`. Only its owner can read it."""
     try:
-        with open(draft, "wb") as f:
-            f.write(text.encode())
+        _write_new(draft, text)
         os.replace(draft, target)
     except OSError:
         with contextlib.suppress(OSError):
@@ -505,15 +524,15 @@ def _publish(path, settings, versions, live, pending, create):
     in this run or in a later one.
 
     OSError when no exchange took place; FileExistsError or FileNotFoundError when
-    the file appeared or went away since it was read. A new file gets the umask's
-    mode, an old one keeps its own.
+    the file appeared or went away since it was read. An old file keeps its mode. A
+    new one gets the umask's, unless it holds a save: the mode that save had is not
+    known then, so only the owner can read it.
     """
     temporary = _new_temporary(path)
     version, content = _split_version(settings)
     try:
         # The record last: a file that no record names holds no save.
-        with open(temporary, "wb") as f:
-            f.write(_text(settings).encode())
+        _write_new(temporary, _text(settings), 0o666 if create and not pending else 0o600)
         record = {
             "temporary": os.path.basename(temporary),
             "inode": os.stat(temporary).st_ino,
@@ -698,6 +717,9 @@ def _merge_saves(path, live):
             known = "", {}
         # Absent where the live file was created: that displaces nothing.
         if exchanged and os.path.exists(displaced):
+            # Its mode is part of the save, and can have changed right before the
+            # exchange. The live file does not hold what was saved in it yet.
+            _limit_mode(path, displaced)
             if not _wait_until_closed(displaced):
                 raise OSError(errno.EBUSY, "still open in another process", displaced)
             _, saved = _read_existing(displaced)

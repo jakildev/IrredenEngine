@@ -322,6 +322,10 @@ stands, and both are kept in `.settings.local.json.conflict-<digest>` beside the
 live file. The dispatcher logs one `worktree settings conflict:` line that names it.
 Put the right value into the live file, then delete that one.
 
+A refresh keeps the live file's mode. The record, the conflict files and every
+temporary file can hold the same `env` values, so only their owner can read them. On
+native Windows they get the access rights of the folder instead.
+
 A run that was interrupted, or that found either file open in another process, is
 continued on the next tick from the record and the displaced file, so delete
 neither by hand. A file that is saved on every attempt is also left for the next
