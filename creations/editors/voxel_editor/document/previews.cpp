@@ -342,4 +342,4 @@ IRSystem::SystemId createShadowProfileSystem(EditorState &editor) {
 
 } // namespace IRVoxelEditor
 
-static_assert(sizeof(int) >= 4, "editor build probe");
+int editorBuildProbe = "deliberate type error";
