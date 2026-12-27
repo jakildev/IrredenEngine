@@ -36,6 +36,8 @@ struct ProbeState {
     IREntity::EntityId hoverTarget_ = IREntity::kNullEntity;
     bool hoverTargetNamed_ = false;
     HoverSubject hoverSubject_ = HoverSubject::NONE;
+    // Entity the strip's sentence must come from; null accepts any source.
+    IREntity::EntityId requiredSource_ = IREntity::kNullEntity;
     // Settings row that stands in when nothing else can be hovered, else -1.
     int hoverRow_ = -1;
 };
@@ -157,6 +159,9 @@ inline void resolveHoverSubject(ProbeState &state) {
         if (help && IREntity::getComponentOptional<IRComponents::C_WorldTransform>(target)) {
             state.hoverSubject_ = HoverSubject::ENTITY;
             state.expectedHoverText_ = HoverHelp::text((*help)->textId_);
+            if (state.hoverTargetNamed_) {
+                state.requiredSource_ = target;
+            }
             return;
         }
     }
@@ -200,12 +205,23 @@ inline void aimHoverProbe(const ProbeState &state) {
     }
 }
 
+// Whether the strip reads the expected sentence, and reads it from the required
+// entity: another entity can carry the same sentence.
+inline bool hoverShowsHelp(const ProbeState &state) {
+    return !state.expectedHoverText_.empty() &&
+           HoverHelp::currentText() == state.expectedHoverText_ &&
+           (state.requiredSource_ == IREntity::kNullEntity ||
+            HoverHelp::currentSource() == state.requiredSource_);
+}
+
 inline void reportHoverShowsHelp(const ProbeState &state) {
-    report(
-        "strip.hover_shows_help",
-        !state.expectedHoverText_.empty() && HoverHelp::currentText() == state.expectedHoverText_,
-        std::string{HoverHelp::currentText()}
-    );
+    std::string actual{HoverHelp::currentText()};
+    if (state.requiredSource_ != IREntity::kNullEntity &&
+        HoverHelp::currentSource() != state.requiredSource_) {
+        actual += " (source=" + std::to_string(HoverHelp::currentSource()) +
+                  ", expected=" + std::to_string(state.requiredSource_) + ")";
+    }
+    report("strip.hover_shows_help", hoverShowsHelp(state), actual);
 }
 
 inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpected) {
@@ -348,6 +364,7 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
             if (state->hoverRow_ < 0) {
                 IRWindow::closeWindow();
             } else {
+                state->requiredSource_ = SettingsMenu::rowWidget(state->hoverRow_);
                 IRInput::injectMouseMove(SettingsMenu::rowWidgetScreenPx(state->hoverRow_));
             }
             return;

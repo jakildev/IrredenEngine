@@ -196,7 +196,7 @@ TEST_F(SettingsMenuResetTest, RowBuilderPublishesHelpOnlyForTheDescribedRow) {
             hitbox,
             IREntity::getComponent<IRComponents::C_Widget>(entity)
         );
-        EXPECT_EQ(hoverHelp.resolveText(), "A described setting.");
+        EXPECT_EQ(hoverHelp.resolve().text_, "A described setting.");
         hitbox.hovered_ = false;
     }
 }

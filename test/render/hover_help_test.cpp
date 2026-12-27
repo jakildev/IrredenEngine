@@ -46,6 +46,23 @@ class HoverHelpTest : public testing::Test {
         return entity;
     }
 
+    // One frame of the strip, up to the draw: there is no GUI canvas here.
+    static void tickStrip() {
+        IRSystem::System<IRSystem::HOVER_HELP> system;
+        system.help_ = &IRPrefab::HoverHelp::state();
+        IREntity::forEachComponent<IRComponents::C_HoverHelp>(
+            [&system](IREntity::EntityId &entity, IRComponents::C_HoverHelp &help) {
+                const auto widget = IREntity::getComponentOptional<IRComponents::C_Widget>(entity);
+                const auto hitbox =
+                    IREntity::getComponentOptional<IRComponents::C_HitBox2DGui>(entity);
+                if (widget && hitbox) {
+                    system.tick(entity, help, **hitbox, **widget);
+                }
+            }
+        );
+        system.endTick();
+    }
+
     IREntity::EntityManager m_entityManager;
     IRSystem::SystemManager m_systemManager;
     std::optional<IRCommand::CommandManager> m_commandManager;
@@ -69,7 +86,7 @@ TEST_F(HoverHelpTest, SmallestDescribedHoveredWidgetWins) {
         IREntity::getComponent<IRComponents::C_HitBox2DGui>(large),
         IREntity::getComponent<IRComponents::C_Widget>(large)
     );
-    EXPECT_EQ(system.resolveText(), "small");
+    EXPECT_EQ(system.resolve().text_, "small");
 }
 
 TEST_F(HoverHelpTest, BoundActionDescriptionIsTheWidgetFallback) {
@@ -82,7 +99,7 @@ TEST_F(HoverHelpTest, BoundActionDescriptionIsTheWidgetFallback) {
     IRPrefab::Widget::bindAction(button, "test.action");
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.resolveText(), "Action description");
+    EXPECT_EQ(system.resolve().text_, "Action description");
 }
 
 TEST_F(HoverHelpTest, SceneEntityUsesItsOwnSentenceThenSceneDefault) {
@@ -90,10 +107,10 @@ TEST_F(HoverHelpTest, SceneEntityUsesItsOwnSentenceThenSceneDefault) {
     IRPrefab::HoverHelp::set(scene, "Scene sentence");
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.sceneText(scene), "Scene sentence");
+    EXPECT_EQ(system.resolveScene(scene).text_, "Scene sentence");
     IRPrefab::HoverHelp::clear(scene);
     IRPrefab::HoverHelp::setSceneDefault("Scene default");
-    EXPECT_EQ(system.sceneText(scene), "Scene default");
+    EXPECT_EQ(system.resolveScene(scene).text_, "Scene default");
 }
 
 TEST_F(HoverHelpTest, UndescribedWidgetShadowsDescribedSceneEntity) {
@@ -105,7 +122,7 @@ TEST_F(HoverHelpTest, UndescribedWidgetShadowsDescribedSceneEntity) {
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
 
-    EXPECT_EQ(system.resolveText(), "Fixture");
+    EXPECT_EQ(system.resolve().text_, "Fixture");
 }
 
 TEST_F(HoverHelpTest, UndescribedSceneEntityWithoutDefaultUsesIdleLine) {
@@ -114,7 +131,7 @@ TEST_F(HoverHelpTest, UndescribedSceneEntityWithoutDefaultUsesIdleLine) {
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
 
-    EXPECT_EQ(system.resolveText(), "Fixture");
+    EXPECT_EQ(system.resolve().text_, "Fixture");
 }
 
 TEST_F(HoverHelpTest, ClearRejectsUnknownEntity) {
@@ -136,7 +153,7 @@ TEST_F(HoverHelpTest, SceneSentenceWalksEightParents) {
     }
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.sceneText(leaf), "Ancestor sentence");
+    EXPECT_EQ(system.resolveScene(leaf).text_, "Ancestor sentence");
 }
 
 TEST_F(HoverHelpTest, IdleLineIncludesRegisteredHelpKey) {
@@ -218,6 +235,53 @@ TEST_F(HoverHelpTest, ProbeFailsANamedTargetItCannotReadInsteadOfFallingBack) {
     ASSERT_FALSE(IREntity::entityExists(described));
     Probe::resolveHoverSubject(destroyedBeforeAim);
     expectNothingToHover(destroyedBeforeAim);
+}
+
+TEST_F(HoverHelpTest, ProbeRequiresTheNamedTargetToSupplyTheSentence) {
+    namespace Probe = IRPrefab::Presentation::detail;
+    // Both widgets are under the pointer and carry the same sentence, but the
+    // strip reads only the enabled one.
+    const auto disabled = widget({20, 10}, true, "Save the file.");
+    IREntity::getComponent<IRComponents::C_Widget>(disabled).disabled_ = true;
+    const auto enabled = widget({20, 10}, true, "Save the file.");
+
+    const auto probePasses = [this](IREntity::EntityId named) {
+        IRPrefab::HoverHelp::setProbeTarget(named);
+        Probe::ProbeState state;
+        Probe::selectHoverTarget(state);
+        Probe::resolveHoverSubject(state);
+        tickStrip();
+        EXPECT_EQ(IRPrefab::HoverHelp::currentText(), "Save the file.");
+        return Probe::hoverShowsHelp(state);
+    };
+    EXPECT_FALSE(probePasses(disabled));
+    EXPECT_TRUE(probePasses(enabled));
+    EXPECT_EQ(IRPrefab::HoverHelp::currentSource(), enabled);
+    EXPECT_TRUE(probePasses(IREntity::kNullEntity));
+}
+
+TEST_F(HoverHelpTest, ProbeRequiresTheNamedSceneEntityToSupplyTheSentence) {
+    namespace Probe = IRPrefab::Presentation::detail;
+    const auto named = IREntity::createEntity();
+    IRPrefab::HoverHelp::set(named, "Arena wall");
+    const auto twin = IREntity::createEntity();
+    IRPrefab::HoverHelp::set(twin, "Arena wall");
+    const auto childOfNamed = IREntity::createEntity();
+    IREntity::setParent(childOfNamed, named);
+
+    IRPrefab::HoverHelp::setProbeTarget(named);
+    Probe::ProbeState state;
+    Probe::selectHoverTarget(state);
+    Probe::resolveHoverSubject(state);
+
+    m_hoverDetect->previousHoveredEntity_ = twin;
+    tickStrip();
+    EXPECT_EQ(IRPrefab::HoverHelp::currentText(), "Arena wall");
+    EXPECT_FALSE(Probe::hoverShowsHelp(state));
+
+    m_hoverDetect->previousHoveredEntity_ = childOfNamed;
+    tickStrip();
+    EXPECT_TRUE(Probe::hoverShowsHelp(state));
 }
 
 TEST_F(HoverHelpTest, ProbeFallsBackWhenNoTargetIsNamed) {

@@ -80,6 +80,10 @@ inline std::string_view currentText() {
     return state().currentText_;
 }
 
+inline IREntity::EntityId currentSource() {
+    return state().currentSource_;
+}
+
 inline IRMath::ivec4 stripRect() {
     return state().stripRect_;
 }

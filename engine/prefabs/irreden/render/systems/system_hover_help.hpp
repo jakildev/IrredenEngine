@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace IRSystem {
 
@@ -32,6 +33,12 @@ inline constexpr int kHoverHelpStripHeightPx = 20;
 inline constexpr int kHoverHelpTextInsetPx = 4;
 
 template <> struct System<HOVER_HELP> {
+    // A strip sentence and the entity it belongs to, if any.
+    struct ResolvedHelp {
+        std::string text_;
+        IREntity::EntityId source_ = IREntity::kNullEntity;
+    };
+
     IREntity::EntityId smallestWidget_ = IREntity::kNullEntity;
     std::uint64_t smallestArea_ = 0;
     IRPrefab::Widget::WidgetTheme theme_;
@@ -77,7 +84,9 @@ template <> struct System<HOVER_HELP> {
 
     void endTick() {
         auto &help = *help_;
-        help.currentText_ = resolveText();
+        ResolvedHelp resolved = resolve();
+        help.currentText_ = std::move(resolved.text_);
+        help.currentSource_ = resolved.source_;
         help.stripRect_ = IRMath::ivec4(0);
         if (!stripVisible(help) || help.currentText_.empty() || canvas_ == nullptr) {
             return;
@@ -117,9 +126,9 @@ template <> struct System<HOVER_HELP> {
             IRComponents::C_Widget>("HoverHelp");
     }
 
-    std::string resolveText() const {
+    ResolvedHelp resolve() const {
         if (smallestWidget_ != IREntity::kNullEntity) {
-            return std::string{entityText(smallestWidget_)};
+            return {std::string{entityText(smallestWidget_)}, smallestWidget_};
         }
 
         const IREntity::EntityId topWidget = IRPrefab::Widget::topmostHoveredWidget();
@@ -129,33 +138,33 @@ template <> struct System<HOVER_HELP> {
             if (action) {
                 const auto info = IRCommand::actions().findAction((*action)->actionId_);
                 if (info && !info->description_.empty()) {
-                    return info->description_;
+                    return {info->description_, topWidget};
                 }
             }
-            return idleText();
+            return {idleText()};
         }
 
         const IREntity::EntityId scene = hoveredSceneEntity();
         if (scene != IREntity::kNullEntity) {
-            const std::string_view text = sceneText(scene);
-            if (!text.empty()) {
-                return std::string{text};
+            ResolvedHelp resolved = resolveScene(scene);
+            if (!resolved.text_.empty()) {
+                return resolved;
             }
         }
-        return idleText();
+        return {idleText()};
     }
 
-    std::string_view sceneText(IREntity::EntityId scene) const {
+    ResolvedHelp resolveScene(IREntity::EntityId scene) const {
         for (int depth = 0; depth <= 8 && scene != IREntity::kNullEntity; ++depth) {
             const std::string_view value = entityText(scene);
             if (!value.empty()) {
-                return value;
+                return {std::string{value}, scene};
             }
             scene = IREntity::getParentEntityFromArchetype(
                 IREntity::getEntityManager().getEntityArchetype(scene)
             );
         }
-        return help_->sceneDefault_;
+        return {help_->sceneDefault_};
     }
 
     std::string idleLine() const {
