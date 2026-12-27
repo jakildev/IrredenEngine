@@ -47,9 +47,12 @@ not be compared against them.
 - The arguments of P, S1 and S2 are the ones `chunk_gate_controls.py` and
   `million_controls.py` pass. P's zoom-4 cases leave out `--zoom 4`, which is
   the preset's default, and its tree predates the `spawn_order` field.
-- D, C8 and C4M differ only in the sun shadow record pool. The pool changes
-  the GPU's work and not the chunk gate, so all three count for Reading 1.
-  The per-arm table below uses default-pool runs only.
+- D, C8 and C4M used `647f5adac` plus the uncommitted sun record capacity
+  option in `scripts/perf/chunk_gate_controls.py` and the corresponding edits in
+  `scripts/perf/test_chunk_gate_controls.py`. The runs differ only in the sun
+  shadow record pool. All three count for Reading 1 because the pool affects
+  GPU work while the chunk gate behaves the same. The per-arm table below
+  uses default-pool runs only.
 - The million control at 45° and the grid-order arm at zoom 4 are the same
   scene. One is run for 300 frames by `million_controls.py` and the other for
   60 by `chunk_gate_controls.py`.
@@ -155,8 +158,10 @@ value of the runs is 0.5 ms or more.
 
 **Ruling: the follow-up is filed, as #6663, blocked on #6533.** The middle
 value is 0.713 ms. Four of the five runs are at or above 0.5 ms, and the three
-runs with a manifest have a middle value of 0.622 ms. The extra work is the
-same in every run: 273,382 more slots a frame, at 2.4 to 2.9 ns a slot. #6533
+runs with a manifest have a middle value of 0.622 ms. Scattered order rebuilds
+273,382 extra slots per frame in every run. Dividing the time difference by
+those extra slots gives 1.6 to 4.3 ns per extra slot. Dividing each arm's
+whole scope time by all its slots gives 2.4 to 2.9 ns per slot. #6533
 makes this rebuild faster for both orders, so #6663 measures again after it.
 
 The frame-mean half, as planned, for the record:
@@ -190,8 +195,11 @@ The frame-mean half, as planned, for the record:
   default pool (7.8 against 8.7 ms). That is the sun record pool and not a
   benefit of the order: see
   [surface-draw-allocation-order](../surface-draw-allocation-order.md).
-- **C4M** holds every sun record, which more than doubles the GPU's work. Its
-  frame means compare record pools, not storage orders.
+- **C4M** holds every sun record. The moving grid-order arm at zoom 16
+  goes from a GPU envelope of 8.03 to 8.76 ms at the default pool to 13.09 ms
+  with C4M, about 1.5 to 1.6 times as long. The other arms in the table take
+  at least twice as long on the GPU. The C4M frame means include the cost of
+  changing the record pool.
 
 ## Reading 3: dispatch width
 
@@ -294,7 +302,7 @@ from before them:
 |---|---|---|
 | Moving transform propagation, for #6532 | on master as `2cc167845` | The moving arms' UPDATE time |
 | Batched dynamic voxel child updates, for #6534 | on master as `ad26768f3` | The moving arms' `UpdateVoxelSetChildren` |
-| Chunk bound rebuilds on the job workers, #6533 | not on master | `BuildLightOcclusionGrid::Refresh`, the scope Reading 2 uses |
+| Chunk bound rebuilds on the job workers, #6533 | on master as `702740d28` | `BuildLightOcclusionGrid::Refresh`, the scope Reading 2 uses |
 | No exact sun-shadow search far past the record ceiling, #6607 | not in the measured trees | `perAxisSurfaceFb` in grid order |
 
 None of them edits the frozen chunk gate, so Reading 1 does not depend on them.
