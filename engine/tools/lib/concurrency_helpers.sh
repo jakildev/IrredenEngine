@@ -402,7 +402,10 @@ ir_quiet_park() {
 # ir_quiet_session <tag> <holder-pid> — replaces the calling shell with the
 # session parker of the lease <tag>, so a signal to that shell's pid reaches
 # the parker itself. It ends when the holder dies or the lease is replaced.
+# The caller's traps go first: bash holds a trapped signal until the current
+# command ends, and an `exec` that is still expanding its arguments never does.
 ir_quiet_session() {
+    trap - EXIT INT TERM HUP
     local tag="$1" pid="$2"
     local runtime=()
     [[ -z "$_IR_RUNTIME_ROOT" ]] || runtime=(--runtime-root "$_IR_RUNTIME_ROOT")
