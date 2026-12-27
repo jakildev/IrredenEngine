@@ -53,7 +53,8 @@ mkdir -p "$HOME" "$FLEET_ENGINE_ROOT" "$STUB_BIN"
 # STUB_FAIL: `head` refuses every read that asks for headRefOid; `remove`
 # refuses --remove-label for a verdict tier.
 # STUB_GATE: `head` parks a read that asks for headRefOid, `claim` parks the
-# removal of an amending label, each until $STUB_DATA/open-<gate> exists.
+# removal of an amending label, `tier` that of a verdict tier, each until
+# $STUB_DATA/open-<gate> exists.
 cat > "$STUB_BIN/gh" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys, time
@@ -134,6 +135,8 @@ if verb in (["pr", "view"], ["issue", "view"]):
 elif verb in (["pr", "edit"], ["issue", "edit"]):
     if (opt("--remove-label") or "").startswith("fleet:amending-"):
         gate("claim")
+    if opt("--remove-label") in TIERS:
+        gate("tier")
     pr = load(repo, argv[2])
     for flag, value in zip(argv, argv[1:]):
         if flag == "--remove-label":
@@ -245,11 +248,11 @@ await() {  # <file> [<ticks of 10 ms>]
     return 1
 }
 # A re-acquire by dispatch D3 that arrives while this agent's release is parked
-# at the removal of the claim label. Sets reacquire_rc.
-reacquire_during_release() {
-    STUB_GATE=claim "$FLEET_CLAIM" amending-release "$PR" "$AGENT" >/dev/null 2>&1 &
+# at <gate>. Sets reacquire_rc.
+reacquire_during_release() {  # <gate>
+    STUB_GATE="$1" "$FLEET_CLAIM" amending-release "$PR" "$AGENT" >/dev/null 2>&1 &
     local release_pid=$!
-    await "$STUB_DATA/arrived-claim" || bad "setup: the release never reached its claim-label removal"
+    await "$STUB_DATA/arrived-$1" || bad "setup: the release never reached gate $1"
     ( rc=0
       FLEET_DISPATCH_ID=D3 "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" >/dev/null 2>&1 || rc=$?
       printf '%s\n' "$rc" > "$TMPROOT/reacquire.part"
@@ -258,7 +261,7 @@ reacquire_during_release() {
     await "$STUB_DATA/viewed-D3" || bad "setup: the re-acquire never read the labels"
     # Long enough for a re-acquire that does not wait for the release to finish.
     await "$STUB_DATA/reacquire.rc" 200 || true
-    : > "$STUB_DATA/open-claim"
+    : > "$STUB_DATA/open-$1"
     wait "$release_pid" "$claim_pid" || true
     reacquire_rc=$(cat "$STUB_DATA/reacquire.rc")
 }
@@ -384,13 +387,13 @@ assert_eq "$rc" 1 "a release fails while a stalled holder's removal is in flight
 assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "that release touches no label"
 
 arm fleet:needs-fix
-claim; reacquire_during_release
+claim; reacquire_during_release claim
 assert_eq "$reacquire_rc" 0 "a re-acquire during an unanswered release succeeds"
 assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "that re-acquire holds the claim label once both are done"
 assert_eq "$(baseline)" "D3 h0 $CLAIM_LABEL fleet:needs-fix" "that re-acquire has its own record"
 
 arm fleet:needs-fix
-claim; push; reacquire_during_release
+claim; push; reacquire_during_release tier
 assert_eq "$reacquire_rc" 1 "a re-acquire during an answered release finds no tier and is refused"
 assert_eq "$(labels)" "" "that re-acquire leaves no claim label"
 
