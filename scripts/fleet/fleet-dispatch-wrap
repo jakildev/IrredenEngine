@@ -549,6 +549,7 @@ if [[ -z "${IR_LOCK_ROOT:-}" ]]; then
         export IR_LOCK_ROOT="/tmp/irreden-${USER:-$(id -un)}/locks"
     fi
 fi
+unset FLEET_QUIET_LEASE_ID
 _quiet_lease_active=0
 _quiet_session_pid=""
 quiet_lease_cleanup() {
@@ -561,7 +562,8 @@ quiet_lease_cleanup() {
 }
 trap quiet_lease_cleanup EXIT
 if command -v ir-acquire >/dev/null 2>&1; then
-    if ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$$" >/dev/null 2>&1; then
+    if _lease_id=$(ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$$" --print-id 2>/dev/null); then
+        export FLEET_QUIET_LEASE_ID="${_lease_id%$'\r'}"
         _quiet_lease_active=1
         # Samples this dispatch's process tree through every quiet window, so
         # a window outlives any one held call. It ends with this shell, which
@@ -671,6 +673,9 @@ if [[ "$FLEET_RUNTIME" == codex ]]; then
         --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
     rc=$?
 else
+    if [[ -n "${FLEET_QUIET_LEASE_ID:-}" ]]; then
+        ir-acquire --quiet-launch "$IR_QUIET_OWNER" "$FLEET_QUIET_LEASE_ID" || true
+    fi
     claude "${CLAUDE_ARGS[@]}" "$PROMPT" | fleet-claude-stream
     rc="${PIPESTATUS[0]}"
 fi

@@ -5,6 +5,12 @@ validator apply. Open it for a change to the perf gate, its baselines or a
 capture script, or to a per-frame hot path. A row added here also adds its
 name to this page's line in the index's area table.
 
+For timing captures, read the first line of `quiet.report` for the verdict.
+Under the [quiet-window guarantee](../../engine/tools/README.md#quiet-window-guarantee),
+`GUARDED` permits measured activity overlapping seconds [600, 612) after each
+runtime launch. Each `exempt` line shows a sample that may include unrelated
+work. The guard adds no wait for a young session.
+
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Perf gate | measured frame-time cells against the most recent capture of the head's SKU on the `perf-baseline` branch whose `ref_ms` is within 1.20× of the head's (one slug spans runner classes, #3924), raw except calibration-scaled frame averages for measured classes in `CLASS_MATCH_SCALE_FROM`; report-less cells fail as infrastructure errors. A pull request goes red in three steps: a cell over the threshold against the stored capture, then a base-and-head pair measured on the same runner, then a second pair with the same cell over it. A pull request with no measured code (no build input, no file of the gate itself; `ci_scope.py`) runs the controls and is not graded. Also the gate's own resolution / exit-mapping / branch-writer logic | `bash scripts/perf/perf_grid_matrix.sh` then `scripts/perf/compare_perf_runs.py`; `python3 scripts/perf/tests/test_baseline_layouts.py`, `test_ci_pair.py`, `python3 scripts/perf/test_ci_scope.py`, `scripts/perf/tests/test_baseline_writer.sh`, `bash test/tools/normalization_test.sh` | perf-gate.yml |

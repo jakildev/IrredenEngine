@@ -142,13 +142,17 @@ while [[ $# -gt 0 ]]; do
             ir_quiet_status "$@"
             exit $?
             ;;
+        --quiet-launch)
+            python3 "$IR_QUIET_HELPER" launch "$2" "$3"
+            exit $?
+            ;;
         --quiet-lease)
             shift
             tag="${1:-}"
             action="${2:-}"
             shift 2 || true
             case "$action" in
-                create) ir_quiet_lease_create "$tag" "${1:-$$}" ;;
+                create) ir_quiet_lease_create "$tag" "${1:-$$}" "${@:2}" ;;
                 drop) ir_quiet_lease_drop "$tag" ;;
                 *) echo "ir-acquire --quiet-lease: expected create|drop" >&2; exit 2 ;;
             esac
