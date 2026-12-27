@@ -208,23 +208,23 @@ printf 'human:hold' > "$GUARD_DIR/label.txt"
 # ERR and REACHED (how many times the real gh ran).
 guard_run() {
     local how="$1" who="$2" input="$3"; shift 4
-    local -a envs=(env -u GH_TOKEN -u FLEET_GH_SHIM -u FLEET_DISPATCH_ID -u FLEET_RUNTIME "${ACCT_SCRUB[@]}"
-                   HOME="$TMPROOT/home" PATH="$REAL:$STUBS:$base_path")
-    [[ "$who" == owner ]] || envs+=(FLEET_DISPATCH_ID=fixture FLEET_RUNTIME="$who")
+    local -a launch_env=(env -u GH_TOKEN -u FLEET_GH_SHIM -u FLEET_DISPATCH_ID -u FLEET_RUNTIME "${ACCT_SCRUB[@]}"
+                         HOME="$TMPROOT/home" PATH="$REAL:$STUBS:$base_path")
+    [[ "$who" == owner ]] || launch_env+=(FLEET_DISPATCH_ID=fixture FLEET_RUNTIME="$who")
     [[ "$input" == - ]] && input=/dev/null
     local -a cmd
     case "$how" in
         shell)    cmd=("$SHIM") ;;
         accounted)
-            envs+=(FLEET_GH_ACCOUNTING=1 FLEET_GH_LAUNCHER="$SCRIPT_DIR/gh-accounting-bin/gh"
-                   FLEET_GH_REAL="$SHIM" FLEET_GH_PYTHON="$GUARD_PY" FLEET_GH_EVENT_ROOT="$GUARD_DIR/events")
+            launch_env+=(FLEET_GH_ACCOUNTING=1 FLEET_GH_LAUNCHER="$SCRIPT_DIR/gh-accounting-bin/gh"
+                         FLEET_GH_REAL="$SHIM" FLEET_GH_PYTHON="$GUARD_PY" FLEET_GH_EVENT_ROOT="$GUARD_DIR/events")
             cmd=("$SHIM") ;;
         python)   cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_github.py" launch) ;;
         fallback) cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_gh_fallback.py" rest --) ;;
     esac
     : > "$GH_REAL_CALLS"
     RC=0
-    ERR=$("${envs[@]}" "${cmd[@]}" "$@" 2>&1 >/dev/null < "$input") || RC=$?
+    ERR=$("${launch_env[@]}" "${cmd[@]}" "$@" 2>&1 >/dev/null < "$input") || RC=$?
     REACHED=$(wc -l < "$GH_REAL_CALLS" | tr -d ' ')
 }
 
