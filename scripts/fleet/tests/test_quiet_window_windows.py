@@ -4,8 +4,8 @@
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
 reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding and
 quiet-time cases run on every host; the ended-process cases read a Linux stat
-line and run everywhere but native Windows; the classes gated on native Windows
-drive real MSYS processes.
+line and run everywhere but native Windows, and their macOS twins read libproc
+there; the classes gated on native Windows drive real MSYS processes.
 """
 
 import argparse
@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -488,11 +489,56 @@ class EndedProcessTest(unittest.TestCase):
         self.assertTrue(self.read("T", lambda helper: helper.runtime_alive(row)))
         self.assertFalse(self.read("Z", lambda helper: helper.runtime_alive(row)))
 
+    def test_an_ended_process_is_known_to_have_ended(self):
+        self.assertTrue(self.read("Z", lambda helper: helper.process_ended(self.PID)))
+        self.assertTrue(self.read("X", lambda helper: helper.process_ended(self.PID)))
+        for state in ("T", "S", "R"):
+            self.assertFalse(self.read(state, lambda helper: helper.process_ended(self.PID)))
+
+    def test_a_process_that_cannot_be_read_is_not_known_to_have_ended(self):
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            with mock.patch.object(helper.platform, "system", return_value="Linux"), \
+                    mock.patch.object(helper.Path, "read_text", side_effect=PermissionError), \
+                    mock.patch.object(helper, "pid_alive", return_value=True):
+                self.assertIsNone(helper.process_start(self.PID))
+                self.assertFalse(helper.process_ended(self.PID))
+
     def test_a_launcher_that_has_ended_is_not_pinned_by_its_pid_alone(self):
         self.assertEqual(
             self.read("S", lambda helper: helper.pin_launcher(self.PID, "")),
             (self.PID, "", self.START))
         self.assertIsNone(self.read("Z", lambda helper: helper.pin_launcher(self.PID, "")))
+
+
+@unittest.skipUnless(platform.system() == "Darwin", "reads libproc")
+class DarwinEndedProcessTest(unittest.TestCase):
+    """What macOS itself says of a process with no readable start stamp."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+
+    def test_a_running_process_has_not_ended(self):
+        self.assertFalse(self.helper.process_ended(os.getpid()))
+
+    def test_a_killed_child_has_ended_before_and_after_it_is_collected(self):
+        child = subprocess.Popen(["sleep", "60"])
+        child.kill()
+        deadline = time.monotonic() + 10
+        while self.helper.process_start(child.pid) is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIsNone(self.helper.process_start(child.pid))
+        self.assertTrue(self.helper.process_ended(child.pid))
+        child.wait()
+        self.assertTrue(self.helper.process_ended(child.pid))
+
+    def test_a_process_of_another_user_is_not_known_to_have_ended(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every process")
+        self.assertIsNone(self.helper.process_start(1))
+        self.assertFalse(self.helper.process_ended(1))
 
 
 class OverlappingHoldTest(unittest.TestCase):

@@ -7,6 +7,7 @@ import argparse
 import contextlib
 import ctypes
 import ctypes.wintypes
+import errno
 import functools
 import json
 import math
@@ -35,6 +36,8 @@ DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 LEDGER = ROOT / "ledger"
 HOLD_LOCK = ROOT / "hold.lock"
+# Stops no process could undo before their lease was disposed of.
+STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
 # The report line of a runtime that died while a window had it stopped.
@@ -426,6 +429,33 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
     return None
 
 
+def process_ended(pid: int) -> bool:
+    """Whether `pid` names no running process: none, or one that has ended and is not yet collected.
+
+    False for a process this one may not read, as another user's or one outside
+    its sandbox: that is not known to have ended.
+    """
+    if not pid_alive(pid):
+        return True
+    system = platform.system()
+    if os.name != "nt" and system == "Linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            return stat[stat.rfind(")") + 2 :].split()[0] in ("Z", "X")
+        except FileNotFoundError:
+            # Gone since the probe, or an entry hidden from this user.
+            return not pid_alive(pid)
+        except (OSError, IndexError):
+            return False
+    if os.name != "nt" and system == "Darwin":
+        info = ProcBsdInfo()
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        ctypes.set_errno(0)
+        size = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+        return size != ctypes.sizeof(info) and ctypes.get_errno() == errno.ESRCH
+    return False
+
+
 def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
     """The launcher pinned to its start stamp; None when it is already gone.
 
@@ -620,7 +650,8 @@ def discard_lease(path: Path, meta: dict | None = None) -> None:
 
     With `meta`, only while the lease at `path` is still the one it describes.
     The stop is recorded inside the lease, so one disposed of with a stop still
-    standing would leave its runtime with nothing that knows to continue it.
+    standing would leave its runtime with nothing that knows to continue it. A
+    stop this process cannot undo is kept outside the lease instead.
 
     The rename leaves no moment at which a parker's row write can land in a
     half-deleted lease. Windows refuses it while a file inside is held open, so
@@ -630,7 +661,8 @@ def discard_lease(path: Path, meta: dict | None = None) -> None:
     with hold_lock():
         if meta is not None and read_json(path / "lease.json") != meta:
             return
-        let_runtime_go(path)
+        if not let_runtime_go(path):
+            keep_stop(path)
         try:
             DROPPED.mkdir(parents=True, exist_ok=True)
             replace_retrying_sharing_violation(str(path), dropped)
@@ -1049,60 +1081,102 @@ def stop_runtimes(record: dict) -> None:
             continue
         if meta.get("tag") == record.get("owner") or not runtime_alive(row):
             continue
+        stop = path / RUNTIME_HELD_FILE
         try:
-            replace_json(path / RUNTIME_HELD_FILE, {**row, "window": record["id"]})
+            replace_json(stop, {**row, "window": record["id"]})
             os.kill(int(row["pid"]), signal.SIGSTOP)
         except (OSError, ValueError):
-            continue
+            # Nothing was stopped, so no record is left for a reader to undo.
+            stop.unlink(missing_ok=True)
 
 
-def continue_runtime(held: dict) -> bool:
+CONTINUED, GONE, UNDELIVERED = "continued", "gone", "undelivered"
+
+
+def continue_runtime(held: dict) -> str:
     """Continue the runtime of the stop record `held`; the caller has the hold lock.
 
-    False when that runtime died while it was stopped: its session did not come
-    back from the hold.
+    GONE when that runtime died while it was stopped, or its pid names another
+    process now: its session did not come back from the hold. UNDELIVERED when
+    it still runs and this process may not read or signal it, as a reader in a
+    sandbox or under another user may not. The stop is then another reader's to
+    undo, and its record must stay.
     """
-    if not runtime_alive(held):
-        return False
     try:
-        os.kill(int(held["pid"]), signal.SIGCONT)
-    except (OSError, ValueError):
-        return False
+        pid = int(held["pid"])
+    except (KeyError, TypeError, ValueError):
+        return GONE
+    start_time = process_start(pid)
+    if start_time is None:
+        return GONE if process_ended(pid) else UNDELIVERED
+    if start_time != held.get("start_time"):
+        return GONE
+    try:
+        os.kill(pid, signal.SIGCONT)
+    except ProcessLookupError:
+        return GONE
+    except OSError:
+        return UNDELIVERED
+    return CONTINUED
+
+
+def settle_stop(stop: Path, tag: str) -> bool:
+    """Continue the runtime of the stop recorded at `stop` outside its window's finish.
+
+    The caller has the hold lock. True once the record is gone; False, with the
+    record left where it is, when this process could not reach the runtime. A
+    runtime that died while it was stopped is written to the window that
+    stopped it, whose report then names it. The stop record goes last, so a
+    cleanup that is cut short leaves the finish one of the two to read. A window
+    that is itself gone has no report.
+    """
+    held = read_json(stop)
+    if held:
+        outcome = continue_runtime(held)
+        if outcome == UNDELIVERED:
+            return False
+        if outcome == GONE:
+            record = RECORDS / str(held.get("window") or "-")
+            # A cleanup cut short after this write leaves the stop for the next
+            # reader, which must not write the loss again.
+            written = f"{tag} {RUNTIME_GONE}" in reported_events(record)
+            if (record / "record.json").exists() and not written:
+                write_event(record, RUNTIME_GONE, tag)
+    stop.unlink(missing_ok=True)
     return True
 
 
-def let_runtime_go(path: Path) -> None:
-    """Continue the lease's stopped runtime outside its window's finish.
+def let_runtime_go(path: Path) -> bool:
+    """`settle_stop` for the stop the lease at `path` carries."""
+    return settle_stop(path / RUNTIME_HELD_FILE, path.name)
 
-    The caller has the hold lock. A runtime that died while it was stopped is
-    written to the window that stopped it, whose report then names it. The stop
-    record goes last, so a cleanup that is cut short leaves the finish one of
-    the two to read. A window that is itself gone has no report.
+
+def keep_stop(path: Path) -> None:
+    """Put the stop of a lease that is going where every sweep still finds it.
+
+    The caller has the hold lock.
     """
     held = read_json(path / RUNTIME_HELD_FILE)
-    if not held:
-        return
-    if not continue_runtime(held):
-        record = RECORDS / str(held.get("window") or "-")
-        # A cleanup cut short after this write leaves the stop for the next
-        # reader, which must not write the loss again.
-        written = f"{path.name} {RUNTIME_GONE}" in reported_events(record)
-        if (record / "record.json").exists() and not written:
-            write_event(record, RUNTIME_GONE, path.name)
-    (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
+    if held:
+        STOPS.mkdir(parents=True, exist_ok=True)
+        atomic_json(STOPS / f"{uuid.uuid4().hex}.json", {**held, "tag": path.name})
 
 
 def release_runtimes(window: str) -> list[str]:
     """Continue the runtimes `window` stopped; the caller has the hold lock.
 
-    Returns the tags whose runtime died stopped.
+    Returns the tags whose runtime died stopped. One that could not be reached
+    keeps its stop record, for the next sweep of a reader that can.
     """
     lost = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
         held = read_json(path / RUNTIME_HELD_FILE)
         if not held or held.get("window") != window:
             continue
-        if not continue_runtime(held):
+        outcome = continue_runtime(held)
+        if outcome == UNDELIVERED:
+            continue
+        if outcome == GONE:
             lost.append(path.name)
         (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
     return lost
@@ -1112,12 +1186,13 @@ def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
     """Continue each stopped runtime whose window no longer holds; every lease's by default.
 
     A window's owner does this when its command ends; an owner that was killed
-    never does.
+    never does. A stop whose lease is gone waits for no window.
     """
     if paths is None:
         paths = LEASES.iterdir() if LEASES.exists() else []
     stopped = [path for path in paths if (path / RUNTIME_HELD_FILE).exists()]
-    if not stopped:
+    kept = sorted(STOPS.glob("*.json")) if STOPS.exists() else []
+    if not stopped and not kept:
         return
     with hold_lock():
         # Read inside the lock: a window marks itself held and stops its
@@ -1131,6 +1206,10 @@ def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
             window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
             if window not in holding:
                 let_runtime_go(path)
+        for stop in kept:
+            settle_stop(stop, str((read_json(stop) or {}).get("tag") or "-"))
+        with contextlib.suppress(OSError):
+            STOPS.rmdir()
 
 
 def excluded_roots(

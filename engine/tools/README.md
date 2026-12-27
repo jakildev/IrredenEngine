@@ -202,7 +202,10 @@ queued benchmark's own.
   off, once that window no longer holds, whether its owner was killed or it
   passed its cap; so do the lease's session parker when it ends, and every
   removal of the lease: a drop, the sweep of a dead holder's lease, a new
-  lease on the tag. One that died while stopped,
+  lease on the tag. A reader that may not signal or read the runtime, as one
+  in a sandbox or under another user may not, leaves the stop where it is for
+  the next reader that can; when the lease itself is going, the stop moves to
+  `quiet/stops/`, which every sweep also reads. One that died while stopped,
   collected by its parent or not, ends the hold `BREACH` with `<tag>
   runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as
