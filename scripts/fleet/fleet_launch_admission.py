@@ -11,7 +11,8 @@ judged the same way when it is elected and when it is launched:
   * `fleet-dispatcher` runs the `merge` arm on the live pull request, since the
     merger lane takes no claim, every arm with `--parking` before its dispatch
     cap parks a target for the human, and every arm again on the labels its
-    decline-wait check reads, the last reading before a launch.
+    decline-wait check reads, the last reading before a launch. That one also
+    names the launching pane's own claim (`--holder`), which must still be live.
 
 CLI: reads a target's `{state, labels}` document from stdin (`gh pr|issue view
 --json state,labels`, or what `fleet_decline.py check` prints), or with `--names`
@@ -226,10 +227,21 @@ def park_refusal(labels):
     return None
 
 
-def refusal(kind, state, labels, lane=None, parking=False):
+def ownership_refusal(labels, holder):
+    """Why the pane that took the claim label `holder` no longer owns the
+    target, or None. Another claim beside it is no loss: a claim is granted to a
+    sole holder, so a later claimant that sees it withdraws."""
+    if holder in labels:
+        return None
+    taken = park_refusal(labels)
+    return f"own claim [{holder}] is no longer live" + (f"; {taken}" if taken else "")
+
+
+def refusal(kind, state, labels, lane=None, parking=False, holder=None):
     """(exit status, reason) for a `kind` target that may not launch, or be
-    parked when `parking`; (0, None) when it may. A settled reason outranks a
-    claim: releasing the claim would not make that target eligible."""
+    parked when `parking`; (0, None) when it may. `holder` is the claim label
+    the launch relies on, once one is taken. A settled reason outranks a claim:
+    releasing the claim would not make that target eligible."""
     def lane_refusal(names):
         if kind == "review":
             return review_refusal(names, lane)
@@ -242,7 +254,8 @@ def refusal(kind, state, labels, lane=None, parking=False):
     settled = lane_refusal(without_claims(labels))
     if settled:
         return STALE_EXIT, settled
-    held = lane_refusal(labels) or (park_refusal(labels) if parking else None)
+    held = (lane_refusal(labels) or (park_refusal(labels) if parking else None)
+            or (ownership_refusal(labels, holder) if holder else None))
     return (HELD_EXIT, held) if held else (0, None)
 
 
@@ -270,6 +283,8 @@ def main(argv=None):
     parser.add_argument("--lane", choices=(SONNET_LANE, OPUS_LANE))
     parser.add_argument("--parking", action="store_true",
                         help="also refuse a target that a live claim holds")
+    parser.add_argument("--holder", metavar="LABEL",
+                        help="also refuse a target that no longer carries this claim label")
     parser.add_argument("--names", action="store_true",
                         help="stdin is an open target's label names, one per line")
     args = parser.parse_args(argv)
@@ -281,7 +296,7 @@ def main(argv=None):
     except ValueError as exc:
         print(f"live labels unreadable: {exc}")
         return UNREADABLE_EXIT
-    status, reason = refusal(args.kind, state, labels, args.lane, args.parking)
+    status, reason = refusal(args.kind, state, labels, args.lane, args.parking, args.holder)
     if reason:
         print(reason)
     return status

@@ -651,7 +651,8 @@ assert_eq "$(grep -c '^review-claim 77 ' "$FLEET_CLAIM_LOG")" "2" \
 echo "T25b6: the real claim refuses a stale review candidate and the walk goes on"
 # The real fleet-claim over a gh stub holding each target's live labels, one per
 # line, in $LIVE_LABELS/<N>. $LIVE_WAITS/<N> is its comment thread, and
-# $LIVE_LABELS/<N>.wait the labels the decline-wait check reads, if they differ.
+# $LIVE_LABELS/<N>.wait the labels that replace the live ones as the decline-wait
+# check reads them.
 REAL_CLAIM_BIN="$TMPROOT/real-claim-bin"; mkdir -p "$REAL_CLAIM_BIN"
 export LIVE_LABELS="$TMPROOT/live-labels"; mkdir -p "$LIVE_LABELS"
 export LIVE_POSTS="$TMPROOT/live-posts"
@@ -671,7 +672,7 @@ case "${1:-} ${2:-}" in
         n="${2#*/issues/}"; cat "$LIVE_WAITS/${n%%/*}" 2>/dev/null || echo '[]' ;;
     "api repos/"*"/actions/runs/9") echo '{"status":"in_progress"}' ;;
     "api repos/"*/pulls/+([0-9])|"api repos/"*/issues/+([0-9]))
-        n="${2##*/}"; [[ -f "$LIVE_LABELS/$n.wait" ]] && n="$n.wait"
+        n="${2##*/}"; [[ ! -f "$LIVE_LABELS/$n.wait" ]] || mv "$LIVE_LABELS/$n.wait" "$LIVE_LABELS/$n"
         printf '{"state":"open","labels":%s}\n' "$(emit "$n")" ;;
     "api repos/"*)
         n="${2#*/issues/}"; n="${n%%/*}"; posted=""
@@ -777,7 +778,7 @@ rm -f "$FLEET_STATE_DIR/dispatch"/*.json
 echo "T25b7: the labels that clear a decline wait are judged before the launch"
 write_slice sonnet-reviewer '{"candidate_prs":[{"number":86,"repo":"engine","labels":[]}]}'
 write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":87,"repo":"engine","labels":[]}]}'
-waited() {  # $1 = lane, $2 = kind, $3 = number, $4 = the target's one label, $5... = as the wait check reads it
+waited() {  # $1 = lane, $2 = kind, $3 = number, $4 = the target's one label, $5... = its labels from the wait check on
     local lane="$1" kind="$2" label="$4"; num="$3"; shift 4
     rm -rf "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/dispatch"/*.json
     live "$num" "$label"; live "$num.wait" "$@"
@@ -790,22 +791,38 @@ waited() {  # $1 = lane, $2 = kind, $3 = number, $4 = the target's one label, $5
 refused_after_wait() {  # $1 = reason
     assert_eq "$(grep ' claim of ' <<< "$out" | grep -cF "$1")" "1" "$1: named once"
     assert_eq "$(count_dispatches "$out")$charge" "00" "$1: no launch and no charge"
-    assert_absent "$(cat "$LIVE_LABELS/$num")" "fleet:reviewing-" "$1: the provisional claim is released"
+    assert_absent "$(cat "$LIVE_LABELS/$num")" "$OWN_CLAIM" "$1: the provisional claim is released"
+    [[ ! -e "$TMPROOT/live-claims/_prlabel-reviewing-pool-1" ]] \
+        && ok "$1: the local claim marker is cleared" || bad "$1: the local claim marker is cleared"
 }
-waited sonnet-reviewer review 86 "" ""
+OWN_CLAIM=fleet:reviewing-mac-pool-1 OTHER_CLAIM=fleet:reviewing-linux-pool-8
+waited sonnet-reviewer review 86 "" "$OWN_CLAIM"
 assert_eq "$(count_dispatches "$out")$charge" "00" "review: unchanged labels leave the wait standing"
-waited sonnet-reviewer review 86 "" fleet:needs-fix
+waited sonnet-reviewer review 86 "" fleet:needs-fix "$OWN_CLAIM"
 refused_after_wait "live verdict label [fleet:needs-fix] and no re-review label"
-waited sonnet-reviewer review 86 "" fleet:changes-made fleet:amending-linux-pool-8
+waited sonnet-reviewer review 86 "" fleet:changes-made "$OWN_CLAIM" fleet:amending-linux-pool-8
 refused_after_wait "live label [fleet:amending-linux-pool-8] bars review"
-waited sonnet-reviewer review 86 "" fleet:changes-made
+waited sonnet-reviewer review 86 "" fleet:changes-made "$OWN_CLAIM"
 assert_eq "$(count_dispatches "$out")$charge" "11" "review: a change that still owes the review launches once"
-waited opus-reviewer planreview 87 fleet:plan-review fleet:plan-review
+waited opus-reviewer planreview 87 fleet:plan-review fleet:plan-review "$OWN_CLAIM"
 assert_eq "$(count_dispatches "$out")$charge" "00" "plan review: unchanged labels leave the wait standing"
-waited opus-reviewer planreview 87 fleet:plan-review fleet:queued
+waited opus-reviewer planreview 87 fleet:plan-review fleet:queued "$OWN_CLAIM"
 refused_after_wait "required label [fleet:plan-review] is not live"
-waited opus-reviewer planreview 87 fleet:plan-review fleet:plan-review fleet:opus
+waited opus-reviewer planreview 87 fleet:plan-review fleet:plan-review fleet:opus "$OWN_CLAIM"
 assert_eq "$(count_dispatches "$out")$charge" "11" "plan review: a change that still owes the review launches once"
+
+echo "T25b8: a claim that changed hands by the wait check launches nothing"
+for owed in "sonnet-reviewer review 86 fleet:changes-made" "opus-reviewer planreview 87 fleet:plan-review"; do
+    read -r lane kind num label <<< "$owed"
+    was=""; [[ "$kind" == review ]] || was="$label"
+    waited "$lane" "$kind" "$num" "$was" "$label" fleet:opus "$OTHER_CLAIM"
+    refused_after_wait "own claim [$OWN_CLAIM] is no longer live; live claim [$OTHER_CLAIM] holds the target"
+    assert_contains "$(cat "$LIVE_LABELS/$num")" "$OTHER_CLAIM" "$kind: the new holder keeps its claim"
+    waited "$lane" "$kind" "$num" "$was" "$label" fleet:opus
+    refused_after_wait "own claim [$OWN_CLAIM] is no longer live"
+    waited "$lane" "$kind" "$num" "$was" "$label" fleet:opus "$OWN_CLAIM" "$OTHER_CLAIM"
+    assert_eq "$(count_dispatches "$out")$charge" "11" "$kind: a late claimant beside the confirmed one does not stop the launch"
+done
 rm -rf "$LIVE_WAITS" "$LIVE_LABELS"/8[67]* "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/dispatch"/*.json
 
 echo "T25b5: worker refusal walks report, escalate, survive idle ticks, and clear on grant"

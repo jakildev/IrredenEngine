@@ -825,7 +825,7 @@ rm -f "$RL_DIR/pane-1.ts"
 rm -f "$COUNTS_DIR/review-engine-42"
 echo "[]" > "$FIX/wait.json"
 jq -cn --arg date "$(date -u +%FT%TZ)" '[{id:1,user:{login:"jakildev"},created_at:$date,body:"declined: sonnet-reviewer/sonnet @mac-pool-2 [wait-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] hold\nfleet-wait [\"review:engine:42\",[]]"}]' > "$FIX/racing.json"
-echo '{"state":"open","labels":[],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$FIX/pull.json"
+echo '{"state":"open","labels":[{"name":"fleet:reviewing-mac-pool-3"}],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$FIX/pull.json"
 echo '{"candidate_prs":[{"number":42},{"number":43}]}' > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
 : > "$CLAIM_LOG"
 assign_review() { "$DISPATCHER" --assign sonnet-reviewer pool-3 2>/dev/null; }
@@ -835,7 +835,7 @@ assert_contains "$(cat "$CLAIM_LOG")" "review-release 42 pool-3" "wait released 
 assert_eq "$(WAIT_FAILURE=1 assign_review)" "target=" "unreadable thread halts walk"
 assert_contains "$(cat "$CLAIM_LOG")" "review-release 42 pool-3" "read failure releases claim"
 [[ ! -e "$COUNTS_DIR/review-engine-42" ]] && ok "no charge on either skip" || bad "charged skip"
-echo '{"state":"open","labels":[],"head":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}' > "$FIX/pull.json"
+echo '{"state":"open","labels":[{"name":"fleet:reviewing-mac-pool-3"}],"head":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}' > "$FIX/pull.json"
 assert_eq "$(assign_review)" "target=review:engine:42" "moved head immediately offered"
 
 echo "T27: a wait skip lasts exactly one projection generation"
@@ -843,7 +843,7 @@ export FLEET_STATE_DIR="$TMPROOT/wait-state"
 mkdir -p "$FLEET_STATE_DIR"/{triggers,projections,dispatch}
 echo '{"candidate_prs":[{"number":42}]}' > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
 mv "$FIX/pull.json" "$FIX/moved.json"
-pull '{"state":"open","labels":[],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+pull '{"state":"open","labels":[{"name":"fleet:reviewing-mac-pool-3"}],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
 : > "$CLAIM_LOG"
 cat > "$STUB_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash

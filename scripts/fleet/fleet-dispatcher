@@ -3575,14 +3575,16 @@ TARGET_UNREADABLE="live target state unreadable"
 
 # Judge the parsed review, plan-review or merge target on one live reading.
 # $1 = the lane launching it; $2 = 1 when the dispatch cap would park it, which a
-# live claim also refuses; $3 = the reading, a {state, labels} document. Exit 0 =
-# the work is still owed; TARGET_STALE_RC = settled, TARGET_HELD_RC = only a live
-# claim bars it, both with the reason on stdout; anything else = not judged.
+# live claim also refuses; $3 = the reading, a {state, labels} document; $4 = the
+# claim label the launch relies on, once it is taken. Exit 0 = the work is still
+# owed; TARGET_STALE_RC = settled, TARGET_HELD_RC = only a live claim bars it or
+# $4 is gone, both with the reason on stdout; anything else = not judged.
 judge_target() {
     local reason rc=0
     local -a rule_args=("$FLEET_TARGET_KIND")
     [[ "$FLEET_TARGET_KIND" != review ]] || rule_args+=(--lane "$1")
     (( ! $2 )) || rule_args+=(--parking)
+    [[ -z "${4:-}" ]] || rule_args+=(--holder "$4")
     reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "${rule_args[@]}" \
         <<< "$3" 2>/dev/null) || rc=$?
     printf '%s\n' "${reason//$'\r'/}"
@@ -3622,7 +3624,7 @@ spend_refused_merge_line() {
 # breaker + --replan) are spelled out here. $3 = the lane launching it, which
 # review-claim needs to judge the live labels; optional elsewhere.
 claim_target() {
-    local target="$1" agent="$2" lane="${3:-}" rc=0 n admit="" capped=0 judged=0 reading=""
+    local target="$1" agent="$2" lane="${3:-}" rc=0 n admit="" capped=0 judged=0 reading="" holder=""
     CLAIM_WAIT_RC=0
     CLAIM_TARGET_ERROR=""
     fleet_parse_target "$target" || { CLAIM_TARGET_ERROR="invalid target"; return 1; }
@@ -3741,9 +3743,12 @@ claim_target() {
     if [[ -n "$lane" ]]; then
         reading=$(python3 "$FLEET_LIB_DIR/fleet_decline.py" check \
             "$(plan_repo_slug "$FLEET_TARGET_REPO")" "$target" "$lane" | tr -d '\r') || CLAIM_WAIT_RC=$?
-        # The label change that clears a wait can itself bar the lane.
+        # The label change that clears a wait can itself bar the lane, and the
+        # claim just confirmed can already be gone or another agent's.
         if [[ -n "$reading" && "$FLEET_TARGET_KIND" == @(review|planreview|merge) ]]; then
-            CLAIM_TARGET_ERROR=$(judge_target "$lane" 0 "$reading") || CLAIM_WAIT_RC=$?
+            holder="${FLEET_TARGET_LABEL[$FLEET_TARGET_KIND]}"
+            [[ -z "$holder" ]] || holder+="$(host_key)-$agent"
+            CLAIM_TARGET_ERROR=$(judge_target "$lane" 0 "$reading" "$holder") || CLAIM_WAIT_RC=$?
             if (( CLAIM_WAIT_RC == TARGET_STALE_RC || CLAIM_WAIT_RC == TARGET_HELD_RC )); then
                 spend_refused_merge_line "$target" "$CLAIM_WAIT_RC"
                 return "$CLAIM_WAIT_RC"
