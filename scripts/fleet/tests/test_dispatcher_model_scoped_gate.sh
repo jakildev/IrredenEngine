@@ -34,6 +34,7 @@ unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME FLEET_MODE
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 if [[ ! -x "$DISPATCHER" ]]; then

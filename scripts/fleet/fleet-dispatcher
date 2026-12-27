@@ -2934,6 +2934,26 @@ usage_gate_open() {
     usage_gate_route_open "$status"
 }
 
+export FLEET_LOAD_RATIO FLEET_LOAD_SECONDS FLEET_LOAD_FLOOR
+LOAD_GATE=open
+LOAD_ALERT_LOGGED=
+sample_load_gate() {
+    local alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatcher-load"
+    LOAD_GATE=$(python3 "$FLEET_LIB_DIR/fleet_host_load.py" "${1:-tick}" "$(dispatcher_now)" | tr -d '\r') || LOAD_GATE=open
+    log_gate_transition load "$LOAD_GATE" "host load gate" "keeping triggers" "launches resumed"
+    if [[ "$LOAD_GATE" == closed:* ]] && (( ${LOAD_GATE#*:} >= 1800 )); then
+        if [[ -z "$LOAD_ALERT_LOGGED" ]]; then
+            LOAD_ALERT_LOGGED=1
+            log "WARNING: host load gate closed for 30 minutes; see fleet-health"
+        fi
+        mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+        printf 'host load gate closed for %ss; see fleet-health\n' "${LOAD_GATE#*:}" > "$alert" 2>/dev/null || true
+    else
+        LOAD_ALERT_LOGGED=
+        [[ ! -f "$alert" ]] || rm -f "$alert" 2>/dev/null || true
+    fi
+}
+
 quiet_gate_status() {
     if ! command -v ir-acquire >/dev/null 2>&1; then
         echo "off"
@@ -4326,7 +4346,7 @@ dispatch_role() {
     if [[ ! -f "$trigger_file" ]]; then
         return
     fi
-    if ! quiet_gate_open; then
+    if [[ "$LOAD_GATE" == closed:* ]] || ! quiet_gate_open; then
         return
     fi
 
@@ -4624,6 +4644,7 @@ dispatch_role() {
     while IFS= read -r pane_id; do
         restore_elected_class
         [[ -n "$pane_id" ]] || continue
+        [[ "$LOAD_GATE" != closed:* ]] || break
         # Role-cap headroom: stop once this tick's launches have consumed the
         # role's remaining cap slots (cap - active at tick start). Records
         # written this tick aren't in that count, so bound by launches.
@@ -4962,6 +4983,12 @@ dispatch_role() {
         if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_FALLBACK" ]]; then
             mark_same_provider_review "$target_arg"
         fi
+        # Only a successful launch consumes a place below the load floor.
+        if [[ "$LOAD_GATE" == floor:1 ]]; then
+            sample_load_gate launched
+        elif [[ "$LOAD_GATE" == floor:* ]]; then
+            LOAD_GATE="floor:$(( ${LOAD_GATE#*:} - 1 ))"
+        fi
         LAST_DISPATCH_EPOCH=$now_epoch
         cap_release_forget "$role"
         dispatched=$((dispatched + 1))
@@ -4979,6 +5006,7 @@ dispatch_role() {
     # Publish this call's pane count for the dry-run gate in main(). `dispatched`
     # is final here; every post-loop return path below carries this value.
     LAST_ROLE_DISPATCH_COUNT=$dispatched
+    [[ "$LOAD_GATE" != closed:* ]] || return 0
     # The lane deferred and ran only for its pins; the deferral keeps the trigger.
     [[ -z "$pin_only" ]] || return
 
@@ -5589,6 +5617,7 @@ main() {
         # this tick's Codex launches.
         codex_usage_probe
 
+        sample_load_gate
         # Fleet-wide usage gate. Closed → skip the dispatch_role pass
         # entirely; triggers stay in place for next tick. The
         # rearm_periodic_meta_triggers above still runs so the trigger
@@ -5754,6 +5783,7 @@ case "${1:-}" in
                 "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
                 cleanup_stale_dispatches
             fi
+            sample_load_gate
             if [[ -n "${FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN:-}" ]] \
                 && ! usage_gate_open; then
                 continue
@@ -5779,6 +5809,7 @@ case "${1:-}" in
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
         for (( _tick = 0; _tick < ${2:-1}; _tick++ )); do
+            sample_load_gate
             codex_usage_probe
             for _role in "${DISPATCHED_ROLES[@]}"; do
                 dispatch_role "$_role"
@@ -5977,8 +6008,9 @@ case "${1:-}" in
         case "${2:-all}" in
             all|shared|daemon) usage_gate_status "${2:-all}" ;;
             claude|scoped) usage_gate_status "$2" "${3:-}" ;;
+            load) python3 "$FLEET_LIB_DIR/fleet_host_load.py" status "$(dispatcher_now)" ;;
             quiet) quiet_gate_status ;;
-            *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet] [<model>]" >&2; exit 2 ;;
+            *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet|load] [<model>]" >&2; exit 2 ;;
         esac
         exit 0
         ;;
