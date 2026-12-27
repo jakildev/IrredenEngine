@@ -68,15 +68,19 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - **A build tree with no records needs one targeted build.** `fleet-build
   --target <T>` writes the record even when nothing needs compiling. A build
   without `--target`, and a raw `cmake --build`, write none.
-- **A failed build records nothing**, including for the targets that finished
-  under `-- -k`. Rerun `fleet-build --target <T>` for each one you need.
+- **A failed or interrupted build leaves no records in its directory**, for any
+  target: it may have staged part of one it was not asked for. That covers
+  targets that finished under `-- -k`. Rerun `fleet-build --target <T>` for each
+  one you need. A build that succeeds keeps the other targets' records.
 - **Builds of one directory run one at a time.** The second waits, so a record
   never covers a build that started later. A raw `cmake --build` takes no lock
   and can still change files under a current record.
 - Files staged from outside a creation are read from the generated makefiles,
-  so a tree configured by an older engine version is checked in full.
-- A dry run (`-- -n`) or a native option the module does not know writes no
-  record. Neither does a target with no executable, such as `help`.
+  so a tree configured by an older engine version is checked in full. Every
+  file in a staged directory counts, as do linked directories.
+- A dry run (`-- -n`) or a native option the module does not know counts as a
+  build that did not finish. A target with no executable, such as `help`, gets
+  no record of its own.
 - An edit made while the build runs is newer than its start, so the target
   still reads as stale.
 - The check compares file times: it does not see a deleted input.

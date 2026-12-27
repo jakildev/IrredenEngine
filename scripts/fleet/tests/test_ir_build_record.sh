@@ -274,4 +274,59 @@ second=0; wait "$SECOND_PID" || second=$?
 assert_eq "$first $second" "143 0" "T12: exit statuses of the signalled build and the next"
 assert_eq "$(verdict alpha)" "current" "T12: the second build's record stands"
 
+echo "T13: a failed build of anything else drops the record too"
+STAGED_SHADER="$BUILD/creations/pair/shaders/a.glsl"
+for args in "" "--target all" "--target beta"; do
+    label="T13 '${args:-no target}'"
+    : > "$HOOK"
+    build zero "$label before" --target alpha
+    before="$(mtime "$ALPHA_EXE")"
+    cat > "$HOOK" <<HOOK_EOF
+file(WRITE "$STAGED_SHADER" "half staged")
+message(FATAL_ERROR "staging failed")
+HOOK_EOF
+    # shellcheck disable=SC2086  # word splitting builds the argument list
+    build nonzero "$label" $args
+    assert_eq "$(mtime "$ALPHA_EXE")" "$before" "$label: the executable was not relinked"
+    assert_contains "$(verdict alpha)" "did not finish" "$label: alpha is refused"
+done
+
+echo "T14: a build that succeeds brings back the other records, but none from a failed one"
+: > "$HOOK"
+build zero T14 --target beta
+assert_eq "$(recorded alpha) $(recorded beta)" "no yes" "T14: alpha needs its own build"
+build zero "T14 alpha" --target alpha
+assert_eq "$(verdict beta)" "current" "T14: beta stays current beside alpha's build"
+build zero "T14 default"
+assert_eq "$(verdict alpha) $(verdict beta)" "current current" "T14: both survive a default build"
+
+echo "T15: everything copy_directory stages is checked, through links too"
+LINKED="$FIXTURE/elsewhere"
+mkdir -p "$LINKED/deep" "$FIXTURE/assets/shared/docs"
+echo "one" > "$LINKED/deep/scene.txt"
+echo "one" > "$FIXTURE/assets/shared/docs/note.md"
+echo "one" > "$FIXTURE/assets/shared/.hidden"
+ln -s "$LINKED" "$FIXTURE/assets/shared/linked"
+build zero T15 --target alpha
+assert_eq "$(verdict alpha)" "current" "T15: current after the build"
+edit_and_rebuild "T15 document" "$FIXTURE/assets/shared/docs/note.md"
+edit_and_rebuild "T15 hidden file" "$FIXTURE/assets/shared/.hidden"
+# MSYS makes a copy where the host allows no links.
+if [[ -L "$FIXTURE/assets/shared/linked" ]]; then
+    edit_and_rebuild "T15 linked directory" "$LINKED/deep/scene.txt"
+    assert_eq "$(tail -1 "$BUILD/creations/pair/shared/linked/deep/scene.txt")" "// edited" \
+        "T15 linked directory: the edit was staged"
+fi
+
+echo "T16: a build that cannot start a record leaves no earlier one behind"
+STUBS="$FIXTURE/stubs"
+mkdir -p "$STUBS"
+printf '#!/usr/bin/env bash\necho "no python here" >&2\nexit 1\n' > "$STUBS/python3"
+chmod +x "$STUBS/python3"
+build zero "T16 before" --target alpha
+assert_eq "$(recorded alpha)" "yes" "T16: recorded before"
+PATH="$STUBS:$PATH" build zero T16 --target beta
+assert_contains "$(cat "$BUILD_LOG")" "could not start a build record" "T16: the build says so"
+assert_eq "$(recorded alpha) $(recorded beta)" "no no" "T16: neither target is certified"
+
 summarize "ir-build record tests (real cmake)"

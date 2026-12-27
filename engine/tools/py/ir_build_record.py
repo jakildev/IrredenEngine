@@ -12,11 +12,13 @@ modification time. A shader edit is staged without relinking, so a current
 executable can be older than its newest input. An edit made while the build
 runs is newer than the start and still reads as stale.
 
-``begin`` deletes the records of the targets it is given, so a failed or
-interrupted build leaves them without one. A dry run or any native option this
-module does not know never writes a record. The caller keeps every other build
-of the directory out from ``begin`` to ``publish``: a record says nothing about
-a build that ran beside its own.
+Any build can run any target's staging recipes: a default build does, and so
+does a target that depends on another. ``begin`` therefore sets every record of
+the directory aside, and ``publish`` brings back those of the targets it was not
+given. A failed or interrupted build leaves no record at all. Neither does a dry
+run, or a native option this module does not know. The caller keeps every other
+build of the directory out from ``begin`` to ``publish``: a record says nothing
+about a build that ran beside its own.
 
 Files staged from outside a creation are found in the makefiles CMake
 generated, so this works for a tree configured by any version of the engine.
@@ -25,8 +27,8 @@ The check compares file times. It does not see a deleted input or one whose
 modification time was restored.
 
 Usage:
-    ir_build_record.py begin   --build-dir DIR -- <cmake --build arguments>
-    ir_build_record.py publish --build-dir DIR --start-ns N -- <same arguments>
+    ir_build_record.py begin   --build-dir DIR
+    ir_build_record.py publish --build-dir DIR --start-ns N -- <cmake --build arguments>
     ir_build_record.py check   --build-dir DIR TARGET...
 
 ``begin`` prints the start in nanoseconds. ``check`` exits 1 when a target is
@@ -39,6 +41,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -91,8 +94,17 @@ class StaleBuild(Exception):
         self.newer = newer
 
 
+def _records_dir(build_dir: Path) -> Path:
+    return build_dir / STATE_DIR / "records"
+
+
+def _held_dir(build_dir: Path) -> Path:
+    """Where the records wait while a build runs."""
+    return build_dir / STATE_DIR / "held"
+
+
 def _record_path(build_dir: Path, target: str) -> Path:
-    return build_dir / STATE_DIR / "records" / f"{target}.json"
+    return _records_dir(build_dir) / f"{target}.json"
 
 
 def read_cache(build_dir: Path) -> dict[str, str]:
@@ -178,16 +190,25 @@ def _identity(exe: Path, build_dir: Path) -> dict[str, Any]:
             "size": info.st_size, "mtime_ns": info.st_mtime_ns}
 
 
-def begin(build_dir: Path, args: list[str]) -> int:
-    """Drop the named targets' records and return the build's start time.
+def _discard_held(build_dir: Path) -> None:
+    held = _held_dir(build_dir)
+    if held.exists():
+        shutil.rmtree(held)
+
+
+def begin(build_dir: Path) -> int:
+    """Set every record aside and return the build's start time.
+
+    Records still held from an earlier build belong to one that did not finish.
 
     The time is a new file's modification time in the build tree, so it comes
     from the clock that stamps the sources rather than the host's.
     """
     state = build_dir / STATE_DIR
     state.mkdir(parents=True, exist_ok=True)
-    for target in parse_build_args(args, {})[0]:
-        _record_path(build_dir, target).unlink(missing_ok=True)
+    _discard_held(build_dir)
+    if _records_dir(build_dir).exists():
+        os.replace(_records_dir(build_dir), _held_dir(build_dir))
     descriptor, name = tempfile.mkstemp(prefix="start.", dir=state)
     try:
         return os.fstat(descriptor).st_mtime_ns
@@ -200,13 +221,19 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
             environ: dict[str, str]) -> list[str]:
     """Record every named target with one executable; return notes on the rest.
 
-    A target with no executable (``help``, ``format-changed``) is not an error
-    and gets no note.
+    The records of the other targets come back as they were. A target with no
+    executable (``help``, ``format-changed``) is not an error and gets no note.
     """
     targets, certifies = parse_build_args(args, environ)
     if not certifies:
+        _discard_held(build_dir)
         return ["native build options do not prove the targets are up to date; "
-                "no build record written"]
+                "no build record written, and earlier ones dropped"]
+    _records_dir(build_dir).mkdir(parents=True, exist_ok=True)
+    for held in _held_dir(build_dir).glob("*.json"):
+        if held.stem not in targets:
+            os.replace(held, _records_dir(build_dir) / held.name)
+    _discard_held(build_dir)
     cache = read_cache(build_dir)
     notes = []
     for target in targets:
@@ -225,7 +252,6 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
             "executable": _identity(executables[0], build_dir),
         }
         path = _record_path(build_dir, target)
-        path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
                                          suffix=".tmp", delete=False) as stream:
             json.dump(record, stream, indent=2)
@@ -294,14 +320,36 @@ def _staged_paths(build_dir: Path, creation: Path) -> list[Path] | None:
     return list(staged) if readable else None
 
 
-def _walk(root: Path, *, code_only: bool) -> Iterator[Path]:
+def _links_into(path: Path, build_dir: Path) -> bool:
+    """True for a link to a build output, which the build itself keeps current."""
+    return path.is_symlink() and path.resolve().is_relative_to(build_dir)
+
+
+def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
+    """The input files under ``root``, linked directories included.
+
+    ``code_only`` leaves out what no compile reads. Without it every file
+    counts, hidden ones and documents too, as ``cmake -E copy_directory``
+    copies them all.
+    """
     if root.is_file():
         yield root
         return
-    for directory, dirs, files in os.walk(root):
+    visited: set[tuple[int, int]] = set()
+    for directory, dirs, files in os.walk(root, followlinks=True):
         here = Path(directory)
-        if "CMakeCache.txt" in files:
+        if _links_into(here, build_dir) or (code_only and "CMakeCache.txt" in files):
             dirs.clear()
+            continue
+        if here.is_symlink():
+            yield here
+        info = here.stat()
+        if (info.st_dev, info.st_ino) in visited:
+            dirs.clear()
+            continue
+        visited.add((info.st_dev, info.st_ino))
+        if not code_only:
+            yield from (here / name for name in files)
             continue
         dirs[:] = [d for d in dirs
                    if not d.startswith(".") and d not in _SKIPPED_DIRS
@@ -310,26 +358,33 @@ def _walk(root: Path, *, code_only: bool) -> Iterator[Path]:
             suffix = os.path.splitext(name)[1].lower()
             if name.startswith(".") or suffix == ".md":
                 continue
-            if not code_only or suffix in _CODE_SUFFIXES or name == _CMAKE_LISTS:
+            if suffix in _CODE_SUFFIXES or name == _CMAKE_LISTS:
                 yield here / name
 
 
-def _input_files(source_root: Path, creation: Path, staged: list[Path]) -> Iterator[Path]:
+def _input_files(source_root: Path, creation: Path, staged: list[Path],
+                 build_dir: Path) -> Iterator[Path]:
     for name in _SHARED_FILES:
         yield source_root / name
     yield source_root / "creations" / _CMAKE_LISTS
     for name in _SHARED_CODE_DIRS:
-        yield from _walk(source_root / name, code_only=True)
-    yield from _walk(creation, code_only=True)
+        yield from _walk(source_root / name, build_dir, code_only=True)
+    yield from _walk(creation, build_dir, code_only=True)
     for path in staged:
-        yield from _walk(path, code_only=False)
+        yield from _walk(path, build_dir, code_only=False)
 
 
-def _newest(paths: Iterator[Path]) -> tuple[int, Path | None]:
+def _newest(paths: Iterator[Path], build_dir: Path) -> tuple[int, Path | None]:
+    """The latest modification, a link counting as itself and as its target."""
     newest: tuple[int, Path | None] = (0, None)
     for path in paths:
         try:
-            modified = path.stat().st_mtime_ns
+            info = path.lstat()
+            modified = info.st_mtime_ns
+            if stat.S_ISLNK(info.st_mode):
+                if _links_into(path, build_dir):
+                    continue
+                modified = max(modified, path.stat().st_mtime_ns)
         except OSError:
             continue
         if modified > newest[0]:
@@ -359,7 +414,8 @@ def check_target(build_dir: Path, target: str) -> Path:
                     record["build_type"])
         identity = record["executable"]
     except FileNotFoundError:
-        raise StaleBuild(target, "no completed build of the target is recorded") from None
+        raise StaleBuild(target, "no completed build of the target is recorded, or a later "
+                         "build of the directory did not finish") from None
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise StaleBuild(target, f"the build record is not readable ({error!r})") from None
     if recorded != (RECORD_VERSION, target, source_root, cache.get("CMAKE_BUILD_TYPE", "")):
@@ -373,7 +429,8 @@ def check_target(build_dir: Path, target: str) -> Path:
     staged = _staged_paths(build_dir, creation)
     if staged is None:
         raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
-    modified, path = _newest(_input_files(Path(source_root), creation, staged))
+    modified, path = _newest(_input_files(Path(source_root), creation, staged, build_dir),
+                             build_dir)
     if modified > start_ns:
         raise StaleBuild(target, "an input changed after the recorded build started", path)
     return exe
@@ -395,7 +452,7 @@ def main(argv: list[str]) -> int:
     build_dir = options.build_dir.resolve()
 
     if options.command == "begin":
-        print(begin(build_dir, build_args))
+        print(begin(build_dir))
         return 0
     if options.command == "publish":
         for note in publish(build_dir, options.start_ns, build_args, dict(os.environ)):

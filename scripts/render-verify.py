@@ -1632,9 +1632,8 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             structural=structural_block,
             structural_only=structural_only,
         )
-        # An extra pass's labels carry its name; the default pass's do not.
         for row in default_rows:
-            row["qualified_label"] = f"default:{row['label']}"
+            row["comparison"] = f"{target} default:{row['label']}"
         rows.extend(default_rows)
         header_printed = _print_result_rows(default_rows, header=header_printed)
 
@@ -1712,6 +1711,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         # stays unambiguous in the report and its diff path.
         for r in extra_rows:
             r["label"] = f"{extra['name']}:{r['label']}"
+            r["comparison"] = f"{pass_target} {r['label']}"
         rows.extend(extra_rows)
         header_printed = _print_result_rows(extra_rows, header=header_printed)
 
@@ -1740,8 +1740,8 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     print()
     verify_common.report_differences(
         "[render-verify] ",
-        [f"{target} {row.get('qualified_label', row['label'])}: "
-         f"match={row['result']['match_pct']}% max_delta={row['result']['max_delta']}"
+        [f"{row['comparison']}: match={row['result']['match_pct']}% "
+         f"max_delta={row['result']['max_delta']}"
          for row in _differing_passes(rows)],
         getattr(args, "list_differences", False))
     skip_note = f" ({len(skipped)} skipped — references pending)" if skipped else ""

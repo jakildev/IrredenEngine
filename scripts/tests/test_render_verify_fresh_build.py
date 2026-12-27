@@ -20,7 +20,7 @@ from unittest.mock import patch
 _SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(_SCRIPTS), str(_SCRIPTS / "tests")]
 
-from build_tree_fixture import NEWER_NS, BuildTree  # noqa: E402
+from build_tree_fixture import NEWER_NS, OLDER_NS, BuildTree  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader(
     "render_verify_fresh_subject", str(_SCRIPTS / "render-verify.py"))
@@ -126,6 +126,35 @@ class StaleBuildTest(RenderFixture):
         tree.write("assets/demos/fake/sprite.png", NEWER_NS)
         self.assert_refused(*argv, mentions=(str(asset),))
 
+    def test_links_in_a_staged_directory_are_followed_once(self):
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
+        self.demo("fake", MAIN, shots=["a"], references=["a"])
+        staged = tree.write("assets/pack/a.txt").parent
+        scene = tree.write("elsewhere/deep/scene.txt")
+        output = tree.build / "generated"
+        output.mkdir()
+        (output / "new.txt").write_text("built\n")
+        links = {"linked": scene.parent.parent, "loop": staged,
+                 "output": output, "output.txt": output / "new.txt"}
+        try:
+            for name, to in links.items():
+                (staged / name).symlink_to(to, target_is_directory=to.is_dir())
+                os.utime(staged / name, ns=(OLDER_NS, OLDER_NS), follow_symlinks=False)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"no dated links on this host: {error}")
+        for directory in (staged, scene.parent.parent, scene.parent):
+            os.utime(directory, ns=(OLDER_NS, OLDER_NS))
+        tree.stage(MAIN, staged)
+
+        self.assertEqual(self.drive("--target", MAIN)[0], 0)
+        self.commands.clear()
+        tree.write("elsewhere/deep/scene.txt", NEWER_NS)
+        self.assert_refused("--target", MAIN, mentions=(
+            str(staged / "linked/deep/scene.txt"),))
+        tree.write("elsewhere/deep/scene.txt")
+        os.utime(staged / "linked", ns=(NEWER_NS, NEWER_NS), follow_symlinks=False)
+        self.assert_refused("--target", MAIN, mentions=(str(staged / "linked"),))
+
     def test_build_tree_that_does_not_say_what_it_stages_is_refused(self):
         tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
         self.demo("fake", MAIN, shots=["a"], references=["a"])
@@ -170,14 +199,16 @@ class DifferenceSummaryTest(RenderFixture):
 
     def setUp(self):
         super().setUp()
-        BuildTree(self.head, {MAIN: "creations/demos/fake",
+        BuildTree(self.head, {MAIN: "creations/demos/fake", EXTRA: "creations/demos/fake",
                               "IRFakeOther": "creations/demos/other"})
         self.demo("fake", MAIN, shots=self.SHOTS,
-                  references=["same", "a", "bad", "a__crop_eye"],
+                  references=["same", "a", "bad", "a__crop_eye", f"{EXTRA}/b"],
                   crops={"a": ["eye"]}, structural_only=["oracle"],
                   structural={"oracle": [{"metric": "hole_ratio"}]},
                   extra_runs=[{"name": "extra", "demo_args": [], "shots": ["pending"]},
-                              {"name": "again", "demo_args": [], "shots": ["same", "new"]}])
+                              {"name": "again", "demo_args": [], "shots": ["same", "new"]},
+                              {"name": "alternate", "target": EXTRA, "demo_args": [],
+                               "shots": ["b"]}])
         self.demo("other", "IRFakeOther", shots=["only"], references=["only"])
 
     def drive(self, *argv, **options):
@@ -201,11 +232,11 @@ class DifferenceSummaryTest(RenderFixture):
 
     def test_crops_and_extra_passes_are_named_with_their_pass(self):
         rc, out = self.drive("--target", MAIN, "--list-differences",
-                             results={"a__crop_eye": WITHIN, "same": WITHIN})
+                             results={"a__crop_eye": WITHIN, "same": WITHIN, "b": WITHIN})
         self.assertEqual(rc, 0)
         self.assertEqual([line.split(": match")[0] for line in self.listed(out)],
                          [f"~ {MAIN} default:same", f"~ {MAIN} default:a:eye",
-                          f"~ {MAIN} again:same"])
+                          f"~ {MAIN} again:same", f"~ {EXTRA} alternate:b"])
 
     def test_sweep_totals_the_differing_passes_of_every_demo(self):
         self.head.joinpath("creations/demos/other/test/references", BACKEND,
