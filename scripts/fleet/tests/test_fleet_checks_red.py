@@ -378,7 +378,7 @@ class OwnerBaselineStep(unittest.TestCase):
     """An approved head whose red `baseline-edits` waits for the owner's label,
     under a merge hold that says so."""
 
-    HOLD, RAISE = subject.fleet_merge_hold.LABEL, subject.fleet_baseline_status.OWNER_LABEL
+    HOLD, RAISE = "fleet:merge-hold", "human:baseline-raise"
     STATUS = {"__typename": "StatusContext", "context": "baseline-edits", "state": "FAILURE",
               "startedAt": "2026-11-10T12:07:00Z", "targetUrl": ""}
 
