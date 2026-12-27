@@ -224,7 +224,7 @@ jobs:
         run: |
           jobs=$(nproc)
           echo "nproc=$jobs, ctest --parallel $jobs"
-          ctest --preset linux-default-tests --parallel "$jobs"
+          ctest --preset linux-default-tests --parallel "$jobs" --repeat until-fail:10
 
       - name: Exercise native OpenGL sun-index readback
         run: |
