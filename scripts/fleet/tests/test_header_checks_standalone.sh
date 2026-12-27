@@ -92,6 +92,7 @@
 #   - a consumer-list entry whose component gained  → exit 0, notice names it;
 #     a consumer or was deleted                       UPDATE_RATCHET_BASELINES
 #     deletes its line and no other byte
+#   - a consumer-list entry not on its own line    → exit 1, names it
 #   - a consumerless component with no entry        → exit 1, outgrown entries
 #     beside it or not
 #   - a missing PROJECT_ROOT                        → exit 1 (usage guard)
@@ -1138,10 +1139,11 @@ write_tighten_list() {
         printf '# no newline at the end'
     } > "$SAVE_TIGHTEN/cmake/save_inventory_consumer_allowlist.cmake"
 }
-write_tighten_list '    "C_Kept|Kept (see C_FixtureSkipped)"'
+KEPT_ROW='    "C_Kept|Kept (see C_FixtureSkipped)" # kept; "C_Deleted|gone"'
+write_tighten_list "$KEPT_ROW"
 cp "$SAVE_TIGHTEN/cmake/save_inventory_consumer_allowlist.cmake" "$TMPROOT/tighten-expected"
-write_tighten_list '    "C_Deleted|gone"' '    "C_FixtureSkipped|has a consumer"' \
-    '    "C_Kept|Kept (see C_FixtureSkipped)"'
+write_tighten_list '    "C_Deleted|gone"' \
+    '    "C_FixtureSkipped|has a consumer" # inline; [reason] with a "quote"' "$KEPT_ROW"
 tighten_consumer_list "$SAVE_TIGHTEN" >/dev/null
 assert_eq "0" "$?" "tightening an improved tree exits 0"
 if cmp -s "$TMPROOT/tighten-expected" \
@@ -1166,9 +1168,9 @@ SAVE_SHARED_LINE="$TMPROOT/save-shared-line"
 make_fixture "$SAVE_SHARED_LINE"
 echo 'set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST "C_FixtureSkipped|kept" "C_Deleted|gone")' \
     > "$SAVE_SHARED_LINE/cmake/save_inventory_consumer_allowlist.cmake"
-save_shared_line_out=$(tighten_consumer_list "$SAVE_SHARED_LINE")
-assert_eq "1" "$?" "an outgrown entry that shares its line is not tightened"
-assert_contains "$save_shared_line_out" "C_Deleted" \
+save_shared_line_out=$(run_checker "$SAVE_SHARED_LINE")
+assert_eq "1" "$?" "an entry that shares its line fails the check, before it can land"
+assert_contains "$save_shared_line_out" "entry for C_FixtureSkipped is not a" \
     "the shared-line failure names the component"
 
 SAVE_NO_LIST="$TMPROOT/save-no-list"

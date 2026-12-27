@@ -412,8 +412,21 @@ class PrefabReportTest(unittest.TestCase):
                 self.responses[path] = saved
 
     def test_an_unexpected_response_leaves_the_file(self):
-        self.responses["actions/runs/1/jobs?per_page=100"] = "[]"
-        self.assert_left_alone("unexpected response")
+        for path, key in (
+            (next(iter(self.responses)), "workflow_runs"),
+            ("actions/runs/1/jobs?per_page=100", "jobs"),
+        ):
+            saved = self.responses[path]
+            without_id = [{"name": prefab.JOB, "conclusion": "success"}]
+            for body in (
+                "[]",
+                "null",
+                *(json.dumps({key: rows}) for rows in (None, {}, ["run"], without_id)),
+            ):
+                with self.subTest(path=path, body=body):
+                    self.responses[path] = body
+                    self.assert_left_alone("unexpected response")
+            self.responses[path] = saved
 
     def test_a_timeout_leaves_the_file(self):
         said = io.StringIO()
@@ -469,11 +482,11 @@ class NewUpdaterTest(TightenFixture):
         self.git("add", ".")
         self.git("commit", "-qm", "outgrown entries")
 
-    def path_with_failing_gh(self):
+    def path_with_gh(self, body):
         stubs = tempfile.TemporaryDirectory()
         self.addCleanup(stubs.cleanup)
         gh = Path(stubs.name) / "gh"
-        gh.write_text("#!/usr/bin/env python3\nraise SystemExit('HTTP 502')\n")
+        gh.write_text(f"#!/usr/bin/env python3\n{body}\n")
         gh.chmod(0o755)
         gh.with_suffix(".bat").write_text('@echo off\npython3 "%~dp0gh" %*\n')
         return os.pathsep.join((stubs.name, os.environ["PATH"]))
@@ -483,13 +496,23 @@ class NewUpdaterTest(TightenFixture):
         return f"# a comment\nset(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST\n{rows})\n"
 
     def test_consumer_list_tightens_while_an_unreadable_report_changes_nothing(self):
+        for body in (
+            "raise SystemExit('HTTP 502')",
+            """print('{"workflow_runs": null}')""",
+            """print('{"workflow_runs": [{}]}')""",
+        ):
+            with self.subTest(gh=body):
+                self.git("checkout", "-q", "--", ".")
+                self.assert_only_the_prefab_list_stays(self.path_with_gh(body))
+
+    def assert_only_the_prefab_list_stays(self, path):
         registered = {
             path: MODULE.ratchet_registry.BY_PATH[path] for path in (self.PREFAB, self.CONSUMERS)
         }
         with self.policy():
             entries = (*registered.values(), *MODULE.ratchet_registry.RATCHETS)
             paths = {**registered, **MODULE.ratchet_registry.BY_PATH}
-            unreadable = {"FLEET_GH_ACCOUNTING": "0", "PATH": self.path_with_failing_gh()}
+            unreadable = {"FLEET_GH_ACCOUNTING": "0", "PATH": path}
             with mock.patch.object(MODULE.ratchet_registry, "RATCHETS", entries), mock.patch.object(
                 MODULE.ratchet_registry, "BY_PATH", paths
             ), mock.patch.dict("os.environ", unreadable):

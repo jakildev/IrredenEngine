@@ -63,10 +63,16 @@ def gh_api(path: str) -> str:
 
 
 def gh_rows(path: str, key: str) -> list[dict]:
+    """The response's list of objects, each with an integer id."""
     try:
-        return json.loads(gh_api(path))[key]
+        rows = json.loads(gh_api(path))[key]
     except (ValueError, KeyError, TypeError) as exc:
         raise Unreadable(f"{path}: unexpected response") from exc
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("id"), int) for row in rows
+    ):
+        raise Unreadable(f"{path}: unexpected response")
+    return rows
 
 
 def newest_green_job() -> int:

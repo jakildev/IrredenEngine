@@ -405,6 +405,17 @@ foreach(entry IN LISTS IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)
         )
     endif()
     list(APPEND allowlisted_components "${component}")
+
+    # Tightening deletes a row by this pattern, so every row must match it.
+    set(allowlist_row_${component}
+        "\n[ \t]*\"${component}\\|[^\";\n]*\"[ \t\r]*(#[^\n]*)?\n")
+    if(NOT consumer_allowlist_text MATCHES "${allowlist_row_${component}}")
+        message(FATAL_ERROR
+            "Save inventory consumer census: the entry for ${component} is not a "
+            "quoted row on a line of its own in ${consumer_allowlist_file}. Only a "
+            "comment may follow it on that line."
+        )
+    endif()
 endforeach()
 
 set(consumer_source_globs
@@ -578,17 +589,8 @@ endif()
 if(UPDATE_RATCHET_BASELINES AND outgrown_components)
     set(tightened_text "${consumer_allowlist_text}")
     foreach(component IN LISTS outgrown_components)
-        set(text_before "${tightened_text}")
-        string(REGEX REPLACE
-            "\n[ \t]*\"${component}\\|[^\";\n]*\"[ \t\r]*\n" "\n"
+        string(REGEX REPLACE "${allowlist_row_${component}}" "\n"
             tightened_text "${tightened_text}")
-        if(tightened_text STREQUAL text_before)
-            message(FATAL_ERROR
-                "Save inventory consumer census: the entry for ${component} is not on "
-                "a line of its own in ${consumer_allowlist_file}, so it cannot be "
-                "deleted by itself."
-            )
-        endif()
     endforeach()
     file(WRITE "${consumer_allowlist_file}" "${tightened_text}")
 endif()
