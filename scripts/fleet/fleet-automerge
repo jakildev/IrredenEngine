@@ -625,6 +625,12 @@ def master_tip(slug):
     return str(tip)
 
 
+def stale_trial_reason(slug, tip):
+    """Why a trial taken on `tip` no longer answers for a merge, or None."""
+    live = master_tip(slug)
+    return None if live == tip else f"trial stale: master moved from {tip[:9]} to {live[:9]}"
+
+
 def collision_pull_request(slug, commit):
     rows = gh_json(["api", f"repos/{slug}/commits/{commit}/pulls"])
     if not isinstance(rows, list):
@@ -757,11 +763,9 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         except GhError as exc:
             result = dict(result, verdict="unread", error=str(exc))
     if take:
-        live_tip = master_tip(slug)
-        if live_tip != tip:
-            return result, (
-                f"trial stale: master moved from {tip[:9]} to {live_tip[:9]}"
-            ), False
+        stale = stale_trial_reason(slug, tip)
+        if stale:
+            return result, stale, False
     verdict = result.get("verdict")
     unread = verdict not in {"green", "red", "not-applicable"}
     count = fleet_master_reading.update_unread_streak(
@@ -2187,6 +2191,15 @@ def mode_auto(paths, slug):
                     continue
                 if not shared:
                     a.through = again.through
+                # Last, so that only the merge call itself is left for master
+                # to move in: --match-head-commit pins the head, not the base.
+                try:
+                    stale = stale_trial_reason(slug, a.trial["tip"])
+                except GhError as exc:
+                    stale = f"unreadable: {exc}"
+                if stale:
+                    log(f"PR #{number}: refused after the trial: {stale}")
+                    continue
             if a.computed:
                 log(f"PR #{number}: {a.computed}")
             outcome = merge_one(paths, slug, a, en.hold_secs)

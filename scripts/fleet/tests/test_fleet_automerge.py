@@ -3349,6 +3349,47 @@ class SupersededSuiteRun(SuiteCase):
                     (merge,) = self.events("merge")
                     self.assertEqual(merge["superseded_run"]["suites"], [SLOW_SUITE])
 
+    def test_master_moving_after_the_trial_waits_for_a_trial_on_the_new_tip(self):
+        new_tip = "8" * 40
+        for value in ("fail", "pass"):
+            with self.subTest(value=value):
+                self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: "pass"},
+                                   f"{HEAD_A}:{new_tip}": {SLOW_SUITE: value},
+                                   new_tip: {SLOW_SUITE: "pass"}})
+                self.failing(SLOW_SUITE)()
+
+                def advance():
+                    state = self.state()
+                    state["master_tip"] = new_tip
+                    self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+                err = self.auto_with_change_after_the_trial(advance)
+                self.assertIn("PR #10: refused after the trial: trial stale: master moved from "
+                              f"{MASTER_TIP[:9]} to {new_tip[:9]}", err)
+                self.assertEqual(self.events("merge"), [])
+                self.assertEqual(self.gh_calls("pr merge"), [])
+                if value == "fail":
+                    self.refused(f"trial red: {SLOW_SUITE}")
+                    for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                        record.unlink()
+                else:
+                    self.auto()
+                    (merge,) = self.events("merge")
+                    self.assertEqual(merge["superseded_run"]["suites"], [SLOW_SUITE])
+
+    def test_a_tip_unreadable_after_the_trial_refuses(self):
+        self.trial()
+        self.passing()
+
+        def lose_the_tip():
+            patch = mock.patch.object(lane, "master_tip", side_effect=lane.GhError("no answer"))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        err = self.auto_with_change_after_the_trial(lose_the_tip)
+        self.assertIn("PR #10: refused after the trial: unreadable: no answer", err)
+        self.assertEqual(self.gh_calls("pr merge"), [])
+
     def test_a_green_run_that_turns_red_after_the_trial_waits_for_its_reading(self):
         self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: "fail"},
                            MASTER_TIP: {SLOW_SUITE: "pass"}})
