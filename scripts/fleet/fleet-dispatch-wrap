@@ -551,13 +551,34 @@ if [[ -z "${IR_LOCK_ROOT:-}" ]]; then
 fi
 _quiet_lease_active=0
 _quiet_session_pid=""
+# Seconds a session parker gets to end by itself once its lease is dropped.
+QUIET_SESSION_END_SECS="${FLEET_QUIET_SESSION_END_SECS:-10}"
+
+# _quiet_session_gone <seconds> — true once the session parker has ended, false
+# when it is still alive after <seconds>.
+_quiet_session_gone() {
+    local polls=$(( $1 * 20 ))
+    while kill -0 "$_quiet_session_pid" 2>/dev/null; do
+        (( polls-- > 0 )) || return 1
+        sleep 0.05
+    done
+}
+
+# A signal can reach the parker's shell before that shell has become the
+# parker, and be lost there. So the parker's end is never awaited without a
+# bound: the signal is sent twice, then the lease goes, which ends a parker
+# that no signal reached, and the last resort cannot be ignored.
 quiet_lease_cleanup() {
-    if (( _quiet_lease_active )); then
-        kill "$_quiet_session_pid" 2>/dev/null || true
-        wait "$_quiet_session_pid" 2>/dev/null || true
-        ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
-        _quiet_lease_active=0
+    (( _quiet_lease_active )) || return 0
+    _quiet_lease_active=0
+    kill "$_quiet_session_pid" 2>/dev/null || true
+    _quiet_session_gone 1 || kill "$_quiet_session_pid" 2>/dev/null || true
+    ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
+    if ! _quiet_session_gone "$QUIET_SESSION_END_SECS"; then
+        echo "fleet-dispatch-wrap: session parker $_quiet_session_pid outlived its dropped lease; killing it" >&2
+        kill -KILL "$_quiet_session_pid" 2>/dev/null || true
     fi
+    wait "$_quiet_session_pid" 2>/dev/null || true
 }
 trap quiet_lease_cleanup EXIT
 if command -v ir-acquire >/dev/null 2>&1; then

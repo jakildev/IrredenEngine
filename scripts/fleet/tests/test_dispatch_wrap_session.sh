@@ -355,6 +355,93 @@ else
   bad "the session parker outlived the wrapper (pid '$_session_pid')"
 fi
 
+echo "T5g: a session parker that no signal reaches ends on its dropped lease"
+STANDIN_BIN="$TMPROOT/standin-bin"; mkdir -p "$STANDIN_BIN"
+cat > "$STANDIN_BIN/ir-acquire" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in lock tool. The lease is one file, and the session parker takes no
+# TERM: it ends when the lease is gone, or with STUB_PARKER_KEEPS set only when
+# it is killed outright.
+lease="$IR_LOCK_ROOT/lease"
+case "${1:-}" in
+    --quiet-lease)
+        case "${3:-}" in
+            create)
+                [[ $# -eq 4 && "$4" =~ ^[0-9]+$ ]] || exit 2
+                echo "$4" > "$lease"
+                ;;
+            drop)
+                [[ $# -eq 3 ]] || exit 2
+                rm -f "$lease"
+                ;;
+            *) exit 2 ;;
+        esac
+        ;;
+    --quiet-session)
+        [[ $# -eq 3 && "$3" =~ ^[0-9]+$ ]] || exit 2
+        trap '' TERM
+        echo "$$" > "$IR_LOCK_ROOT/session.pid"
+        while [[ -f "$lease" || -n "${STUB_PARKER_KEEPS:-}" ]]; do sleep 0.05; done
+        ;;
+    *) exit 2 ;;
+esac
+EOF
+cat > "$STANDIN_BIN/fleet-quiet-wait" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$STANDIN_BIN/claude" <<'EOF'
+#!/usr/bin/env bash
+# Ends once the parker refuses TERM, so the wrapper's signal is always lost.
+for _attempt in $(seq 1 400); do
+    [[ -s "$IR_LOCK_ROOT/session.pid" ]] && break
+    sleep 0.05
+done
+EOF
+chmod +x "$STANDIN_BIN"/*
+
+# run_standin <name> [VAR=value ...] — runs the wrapper against the stand-in
+# lock tool on its own lock root. A wrapper still running after 30 s is let go
+# by killing the parker it waits for, and the run returns 124.
+run_standin() {
+    STANDIN_LOCKS="$TMPROOT/standin-$1"; mkdir -p "$STANDIN_LOCKS"
+    shift
+    ( export IR_LOCK_ROOT="$STANDIN_LOCKS" PATH="$STANDIN_BIN:$PATH" "$@"
+      cd "$WT" && "$WRAP" pane-3 sonnet high worker "" live 2>"$STANDIN_LOCKS/stderr" ) &
+    local wrap_pid=$! started=$SECONDS
+    while kill -0 "$wrap_pid" 2>/dev/null; do
+        if (( SECONDS - started >= 30 )); then
+            kill -KILL "$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)" 2>/dev/null
+            wait "$wrap_pid"
+            return 124
+        fi
+        sleep 0.1
+    done
+    wait "$wrap_pid"
+}
+standin_parker_gone() {
+    local pid
+    pid=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
+    [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null
+}
+
+run_standin lease-ends-it
+assert_eq "$?" "0" "the wrapper returns without its signal reaching the parker"
+[[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "the lease is dropped" || bad "the lease is still there"
+standin_parker_gone && ok "the parker ended" || bad "the parker outlived the wrapper"
+assert_absent "$(cat "$STANDIN_LOCKS/stderr")" "outlived its dropped lease" \
+  "a parker that ends on the drop is not reported"
+
+echo "T5h: a session parker that outlives its dropped lease is killed and named"
+run_standin nothing-ends-it STUB_PARKER_KEEPS=1 FLEET_QUIET_SESSION_END_SECS=1
+assert_eq "$?" "0" "the wrapper returns although the parker ignores the drop"
+standin_parker_gone && ok "the parker was killed" || bad "the parker outlived the wrapper"
+assert_contains "$(cat "$STANDIN_LOCKS/stderr")" \
+  "session parker $(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null) outlived its dropped lease" \
+  "the line names the parker's pid"
+[[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "the lease is dropped all the same" || bad "the lease is still there"
+rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
+
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
 rm -f "$SIDECAR"
 STUB_BRANCH="claude/123-foo" STUB_DIRTY=1 STUB_CLAUDE_RC=0 run_wrap "claude-opus-4-8[1m]" xhigh worker
