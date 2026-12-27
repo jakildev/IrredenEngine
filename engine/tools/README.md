@@ -205,7 +205,9 @@ queued benchmark's own.
   lease on the tag. A reader that may not signal or read the runtime, as one
   in a sandbox or under another user may not, leaves the stop where it is for
   the next reader that can; when the lease itself is going, the stop moves to
-  `quiet/stops/`, which every sweep also reads. One that died while stopped,
+  `quiet/stops/`, which every sweep also reads. A stop still pending when
+  another window reaches its barrier is left as it is, and waits out that
+  window's hold. One that died while stopped,
   collected by its parent or not, ends the hold `BREACH` with `<tag>
   runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as

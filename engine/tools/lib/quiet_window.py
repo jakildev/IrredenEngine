@@ -1082,6 +1082,11 @@ def stop_runtimes(record: dict) -> None:
         if meta.get("tag") == record.get("owner") or not runtime_alive(row):
             continue
         stop = path / RUNTIME_HELD_FILE
+        # A stop no reader has been able to undo yet. Its runtime is stopped
+        # already, and its record is the only way back to it: a second stop
+        # here would replace the record, and remove it if the signal is refused.
+        if stop.exists():
+            continue
         try:
             replace_json(stop, {**row, "window": record["id"]})
             os.kill(int(row["pid"]), signal.SIGSTOP)
@@ -1183,10 +1188,12 @@ def release_runtimes(window: str) -> list[str]:
 
 
 def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
-    """Continue each stopped runtime whose window no longer holds; every lease's by default.
+    """Continue each stopped runtime no window holds any longer; every lease's by default.
 
     A window's owner does this when its command ends; an owner that was killed
-    never does. A stop whose lease is gone waits for no window.
+    never does. While a window that stops runtimes holds, every lease's stop
+    stays: its own, and one left by an earlier window that no reader could
+    undo before this hold began. A stop whose lease is gone waits for no window.
     """
     if paths is None:
         paths = LEASES.iterdir() if LEASES.exists() else []
@@ -1197,15 +1204,11 @@ def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
     with hold_lock():
         # Read inside the lock: a window marks itself held and stops its
         # runtimes within one hold of it.
-        holding = set()
-        if not disabled_row():
-            holding = {
-                Path(row["path"]).name for row in record_rows() if row["state"] == "held"
-            }
-        for path in stopped:
-            window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
-            if window not in holding:
-                let_runtime_go(path)
+        holding = not disabled_row() and any(
+            row["state"] == "held" and stops_runtimes(row) for row in record_rows()
+        )
+        for path in [] if holding else stopped:
+            let_runtime_go(path)
         for stop in kept:
             settle_stop(stop, str((read_json(stop) or {}).get("tag") or "-"))
         with contextlib.suppress(OSError):

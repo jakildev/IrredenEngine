@@ -491,12 +491,13 @@ PY
 # may not. The stop must stay for a reader that can, and the runtime is not
 # written off as gone. The moments: a sweep after the owner is killed, the
 # same with the runtime unreadable, a sweep past the cap, the window's own
-# finish, a lease drop, and a stop that was itself refused.
+# finish, a lease drop, a stop that was itself refused, and a second window
+# that reaches its barrier while the first one's stop is still pending.
 case_undelivered() {
     CASE="$TMP_ROOT/undelivered"
     mkdir -p "$CASE"
     local moment
-    for moment in sweep unreadable expiry own-finish lease-dropped stop-refused; do
+    for moment in sweep unreadable expiry own-finish lease-dropped stop-refused next-barrier; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -536,12 +537,12 @@ def wait_while(condition):
 
 
 @contextlib.contextmanager
-def restricted(pid, refused=signal.SIGCONT, unreadable=False):
+def restricted(pid, refused=(signal.SIGCONT,), unreadable=False):
     """This process as one that may not send `refused` to `pid`, or may not read it either."""
     kill, start = quiet.os.kill, quiet.process_start
 
     def kill_refused(target, sent):
-        if target == pid and sent == refused:
+        if target == pid and sent in refused:
             raise PermissionError(errno.EPERM, "Operation not permitted")
         return kill(target, sent)
 
@@ -583,7 +584,7 @@ def after_refusal():
 
 
 if moment == "stop-refused":
-    with restricted(runtime.pid, refused=signal.SIGSTOP):
+    with restricted(runtime.pid, refused=(signal.SIGSTOP,)):
         print("held", quiet.enter_hold(window, []))
     time.sleep(0.5)
     print("stopped", stopped(runtime.pid))
@@ -593,13 +594,19 @@ else:
     print("held", quiet.enter_hold(window, []))
     wait_while(lambda: not stopped(runtime.pid))
     print("stopped", stopped(runtime.pid))
-    if moment in ("sweep", "unreadable"):
+    if moment in ("sweep", "unreadable", "next-barrier"):
         owner.kill()
         owner.wait()
     elif moment == "expiry":
         time.sleep(2.2)
-    with restricted(runtime.pid, unreadable=moment == "unreadable"):
-        if moment == "own-finish":
+    refused = (signal.SIGCONT, signal.SIGSTOP) if moment == "next-barrier" else (signal.SIGCONT,)
+    with restricted(runtime.pid, refused, unreadable=moment == "unreadable"):
+        if moment == "next-barrier":
+            run("status")
+            _, second = run("record-create", "--pid", suite_pid, "--maximum", "120", *WINDOW)
+            print("second held", quiet.enter_hold(second, []))
+            print("first-stop-kept", (quiet.read_json(stop) or {}).get("window") == window)
+        elif moment == "own-finish":
             print("finish", run("finish", window, "0", "--report", report)[0])
         elif moment == "lease-dropped":
             run("lease-drop", "pane")
@@ -607,6 +614,13 @@ else:
         else:
             run("status")
         after_refusal()
+    if moment == "next-barrier":
+        # A reader that could continue it leaves it stopped while the second
+        # window holds.
+        run("status")
+        time.sleep(0.5)
+        print("stopped-through-second", stopped(runtime.pid))
+        print("second finish", run("finish", second, "0", "--report", report)[0])
     run("status")
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
@@ -862,7 +876,7 @@ assert_contains "$(read_case orphan-readers/barrier.out)" "barrier 75" \
     "barrier: the benchmark that read is itself refused, the session being uncovered"
 
 echo "A continue the first reader cannot deliver"
-for moment in sweep unreadable expiry own-finish lease-dropped; do
+for moment in sweep unreadable expiry own-finish lease-dropped next-barrier; do
     out="$(read_case "undelivered/$moment.out")"
     assert_contains "$out" "held True" "$moment: the hold begins"
     assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
@@ -881,6 +895,13 @@ assert_contains "$(read_case undelivered/expiry.out)" "finish 76" "expiry: the h
 assert_contains "$(read_case undelivered/expiry.report)" "- cap" "expiry: for its cap"
 assert_absent "$(read_case undelivered/expiry.report)" "runtime-gone" \
     "expiry: and not for a runtime that came back"
+out="$(read_case undelivered/next-barrier.out)"
+assert_contains "$out" "second held True" "next-barrier: a second window reaches its hold"
+assert_contains "$out" "first-stop-kept True" "next-barrier: its barrier leaves the first window's stop as it was"
+assert_contains "$out" "stopped-through-second True" \
+    "next-barrier: a reader that could continue the runtime leaves it stopped while the second holds"
+assert_contains "$out" "second finish 0" "next-barrier: the second hold stayed quiet"
+assert_contains "$(read_case undelivered/next-barrier.report)" "GUARDED" "next-barrier: and reads GUARDED"
 out="$(read_case undelivered/stop-refused.out)"
 assert_contains "$out" "held True" "stop-refused: the hold begins"
 assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"
