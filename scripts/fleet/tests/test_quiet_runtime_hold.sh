@@ -505,11 +505,13 @@ case_undelivered() {
     CASE="$TMP_ROOT/undelivered"
     mkdir -p "$CASE"
     local moment
-    for moment in sweep unreadable expiry own-finish lease-dropped stop-refused next-barrier \
+    for moment in sweep unreadable expiry own-finish lease-dropped lease-dropped-unstatable \
+            stop-refused next-barrier refuse-unread refuse-reread refuse-unsettled \
             next-unwritable next-refused next-lost next-replaced next-dropped own-lease \
             own-dropped own-reused own-above own-gap own-unlisted own-unstatable \
             late-finish late-refuse late-unswept unread finish-unread finish-retried \
-            finish-reread finish-reread-lost finish-unlisted finish-unlisted-lost; do
+            finish-reread finish-reread-lost finish-unlisted finish-unlisted-lost \
+            finish-unmarked; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -690,6 +692,41 @@ elif moment == "unread":
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
     print("stop-left", stop.exists() or bool(kept_stops()))
+elif moment.startswith("refuse-"):
+    # A refusal reaches a window that holds, and cannot read its record, at its
+    # start (`refuse-unread`) or inside the hold lock (`refuse-reread`), or
+    # cannot read the stop (`refuse-unsettled`). The record then stays: the
+    # window still holds, no second one is admitted beside it, and the sweep
+    # after its owner's end settles the stop.
+    print("held", quiet.enter_hold(window, []))
+    wait_while(lambda: not stopped(runtime.pid))
+    print("stopped", stopped(runtime.pid))
+    record = quiet.RECORDS / window / "record.json"
+    opened = []
+
+    def second_open(path):
+        opened.extend([path] * (path == str(record)))
+        return path == str(record) and len(opened) == 2
+
+    failing = {
+        "refuse-unread": io_error(OPEN, lambda path: path == str(record), once=True),
+        "refuse-reread": io_error(OPEN, second_open),
+        "refuse-unsettled": io_error(OPEN, lambda path: path == str(stop)),
+    }[moment]
+    with failing:
+        print("refuse", run("refuse", window)[0])
+    print("stopped-after", stopped(runtime.pid))
+    print("stop-after", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
+    print("still-held", (quiet.read_json(record) or {}).get("phase") == "held")
+    _, second = run("record-create", "--pid", suite_pid, "--maximum", "120", *WINDOW)
+    print("second unreached", quiet.enter_hold(second, []))
+    run("refuse", second)
+    owner.kill()
+    owner.wait()
+    run("status")
+    wait_while(lambda: stopped(runtime.pid))
+    print("continued", not stopped(runtime.pid))
+    print("stop-left", stop.exists() or bool(kept_stops()))
 elif moment.startswith("finish-"):
     # The command ran, and its finish cannot read the window's record: at its
     # start, or (`finish-reread`) only inside the hold lock, which is the first
@@ -697,7 +734,9 @@ elif moment.startswith("finish-"):
     # finish run again, or by the sweep that follows the owner's end. In
     # `finish-unlisted` the record reads and the directory of leases cannot be
     # listed. Where the moment ends in `-lost` the runtime has died stopped,
-    # and the finish run again has to say so.
+    # and the finish run again has to say so. In `finish-unmarked` the one read
+    # that fails is the last: the hold is closed, and the record cannot be read
+    # again to be marked released.
     print("held", quiet.enter_hold(window, []))
     wait_while(lambda: not stopped(runtime.pid))
     print("stopped", stopped(runtime.pid))
@@ -707,26 +746,31 @@ elif moment.startswith("finish-"):
     if moment.endswith("-lost"):
         runtime.kill()
         runtime.wait()
-    waited = []
-    wait = quiet.uncovered_leases
+    waited, closed = [], []
+    wait, close = quiet.uncovered_leases, quiet.close_hold
 
-    def wait_for_coverage(*args):
-        try:
-            return wait(*args)
-        finally:
-            waited.append(True)
+    def noting(step, reached):
+        def call(*args):
+            try:
+                return step(*args)
+            finally:
+                reached.append(True)
+        return call
 
-    quiet.uncovered_leases = wait_for_coverage
+    quiet.uncovered_leases = noting(wait, waited)
+    quiet.close_hold = noting(close, closed)
     failing = io_error(OPEN, lambda path: path == str(record) and bool(waited or not inside),
                        once=inside)
     if unlisted:
         failing = io_error(LISTING, lambda path: path == str(quiet.LEASES))
+    if moment == "finish-unmarked":
+        failing = io_error(OPEN, lambda path: path == str(record) and bool(closed), once=True)
     with failing:
         try:
             print("finish", run("finish", window, "0", "--report", report)[0])
         except OSError as error:
             print("finish raised", error)
-    quiet.uncovered_leases = wait
+    quiet.uncovered_leases, quiet.close_hold = wait, close
     print("stopped-after", stopped(runtime.pid))
     print("stop-after", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
     print("still-held", (quiet.read_json(record) or {}).get("phase") == "held")
@@ -736,6 +780,8 @@ elif moment.startswith("finish-"):
         run("status")
     else:
         print("retry", run("finish", window, "0", "--report", report + ".retry")[0])
+    # A record released with no linger may be swept at once.
+    print("released", (quiet.read_json(record) or {}).get("phase", "released") == "released")
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
     print("stop-left", stop.exists() or bool(kept_stops()))
@@ -843,13 +889,16 @@ else:
                     print("barrier", run("barrier", second)[0])
         elif moment == "own-finish":
             print("finish", run("finish", window, "0", "--report", report)[0])
-        elif moment == "lease-dropped":
-            run("lease-drop", "pane")
+        elif moment.startswith("lease-dropped"):
+            # In `lease-dropped-unstatable` the stop cannot be examined, and is
+            # still not removed with its lease.
+            with io_error(STAT, lambda path: path == str(stop), wanted=moment != "lease-dropped"):
+                run("lease-drop", "pane")
             print("lease-gone", not quiet.lease_path("pane").exists())
         else:
             run("status")
         after_refusal()
-    if moment == "lease-dropped":
+    if moment.startswith("lease-dropped"):
         run("status")
         time.sleep(0.5)
         print("stopped-through-hold", stopped(runtime.pid))
@@ -965,7 +1014,7 @@ def kill(pid, sent):
         raise ProcessLookupError(pid)
     if sent:
         kinds.add("kill")
-        world.reach()
+        world.reach("signal")
         if not world.deliverable:
             raise PermissionError(errno.EPERM, "Operation not permitted")
         world.stopped = sent == signal.SIGSTOP
@@ -1059,7 +1108,9 @@ def finish_sequence(fail_at, fault, loss):
     The runtime runs on (`alive`), has died stopped (`recorded`), or has died
     and another reader has moved the loss from the stop to the window
     (`written`). Its lease is in the hold's snapshot, covered throughout, with
-    one busy sample the hold let pass, which a GUARDED report has to show.
+    one busy sample the hold let pass, which a GUARDED report has to show. A
+    GUARDED report also says the hold is over: the record released or swept,
+    no stop recorded, the runtime running.
     """
     real["rmtree"](quiet.ROOT, ignore_errors=True)
     vars(world).clear()
@@ -1091,8 +1142,14 @@ def finish_sequence(fail_at, fault, loss):
     want = {"GUARDED": 0, "BREACH": 76}.get(text.partition("\n")[0])
     if world.struck == reports[0]:
         want = 76
+    phase = (quiet.read_json(quiet.RECORDS / window / "record.json") or {}).get(
+        "phase", "released")
+    stops = [*quiet.ROOT.rglob("runtime-held.json"), *(quiet.ROOT / "stops").glob("*.json")]
+    # A signal this process was refused leaves the stop to a reader that can
+    # send it, and the sweep below is one.
+    over = phase == "released" and (world.struck == "signal" or not (stops or world.stopped))
     answered = first is not None and first[0] == want and (
-        want != 0 or "pane exempt sample" in text)
+        want != 0 or ("pane exempt sample" in text and over))
     run("finish", window, "0", "--report", str(reports[1]))
     run("status")
     texts = [report.read_text() if report.exists() else "" for report in reports]
@@ -1398,7 +1455,8 @@ assert_contains "$(read_case orphan-readers/barrier.out)" "barrier 75" \
     "barrier: the benchmark that read is itself refused, the session being uncovered"
 
 echo "A continue the first reader cannot deliver"
-for moment in sweep unreadable expiry own-finish lease-dropped next-barrier next-unwritable \
+for moment in sweep unreadable expiry own-finish lease-dropped lease-dropped-unstatable \
+        next-barrier next-unwritable \
         next-refused next-lost next-replaced next-dropped own-lease own-dropped own-reused \
         own-above own-gap own-unlisted own-unstatable; do
     out="$(read_case "undelivered/$moment.out")"
@@ -1411,12 +1469,26 @@ for moment in sweep unreadable expiry own-finish lease-dropped next-barrier next
         || assert_contains "$out" "continued True" "$moment: a reader that can reach it continues it"
     assert_contains "$out" "stop-left False" "$moment: the stop is then cleared"
 done
-assert_contains "$(read_case undelivered/lease-dropped.out)" "lease-gone True" \
-    "lease-dropped: the lease is disposed of all the same"
-assert_contains "$(read_case undelivered/lease-dropped.out)" "stopped-through-hold True" \
-    "lease-dropped: a capable reader leaves its runtime stopped until the window releases"
-assert_contains "$(read_case undelivered/lease-dropped.report)" "pane lease-dropped" \
-    "lease-dropped: the report names the dropped lease"
+for moment in lease-dropped lease-dropped-unstatable; do
+    assert_contains "$(read_case "undelivered/$moment.out")" "lease-gone True" \
+        "$moment: the lease is disposed of all the same"
+    assert_contains "$(read_case "undelivered/$moment.out")" "stopped-through-hold True" \
+        "$moment: a capable reader leaves its runtime stopped until the window releases"
+    assert_contains "$(read_case "undelivered/$moment.report")" "pane lease-dropped" \
+        "$moment: the report names the dropped lease"
+done
+for moment in refuse-unread refuse-reread refuse-unsettled; do
+    out="$(read_case "undelivered/$moment.out")"
+    assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
+    assert_contains "$out" "refuse 0" "$moment: the refusal returns"
+    assert_contains "$out" "still-held True" "$moment: and leaves a record it could not settle"
+    assert_contains "$out" "stopped-after True" "$moment: it continues nothing"
+    assert_contains "$out" "stop-after True" "$moment: and the stop stays recorded"
+    assert_contains "$out" "second unreached False" "$moment: no second window is admitted beside it"
+    assert_contains "$out" "continued True" \
+        "$moment: the sweep after the owner's end continues the runtime"
+    assert_contains "$out" "stop-left False" "$moment: and clears the stop"
+done
 assert_contains "$(read_case undelivered/own-finish.out)" "finish 0" \
     "own-finish: the hold itself stayed quiet"
 assert_contains "$(read_case undelivered/own-finish.report)" "GUARDED" "own-finish: and reads GUARDED"
@@ -1581,6 +1653,21 @@ for moment in finish-reread-lost finish-unlisted-lost; do
     assert_contains "$(read_case "undelivered/$moment.report.retry")" "pane runtime-gone" \
         "$moment: and its report names the lost runtime"
 done
+out="$(read_case undelivered/finish-unmarked.out)"
+assert_contains "$out" "stopped True" "finish-unmarked: the runtime is stopped"
+assert_contains "$out" "finish 76" \
+    "finish-unmarked: a finish that cannot read its record again at the release exits 76"
+assert_contains "$(read_case undelivered/finish-unmarked.report)" "BREACH" \
+    "finish-unmarked: and its report reads BREACH, not GUARDED over a record left held"
+assert_contains "$(read_case undelivered/finish-unmarked.report)" "- release-unwritten" \
+    "finish-unmarked: and names the cause"
+assert_contains "$out" "stopped-after False" "finish-unmarked: the hold was closed, so the runtime runs"
+assert_contains "$out" "stop-after False" "finish-unmarked: and its stop is gone"
+assert_contains "$out" "still-held True" "finish-unmarked: the record still reads held"
+assert_contains "$out" "retry 0" "finish-unmarked: the finish run again stays quiet"
+assert_contains "$(read_case undelivered/finish-unmarked.report.retry)" "GUARDED" \
+    "finish-unmarked: and reads GUARDED"
+assert_contains "$out" "released True" "finish-unmarked: over a record it has released"
 out="$(read_case undelivered/stop-refused.out)"
 assert_contains "$out" "held True" "stop-refused: the hold begins"
 assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"
@@ -1605,7 +1692,7 @@ for loss in recorded written; do
         "$loss: with no fault the finish names the runtime that died stopped and leaves no stop"
 done
 assert_contains "$out" "finish that did not exit by its report: none" \
-    "a finish refused any one step still writes its report and exits by it"
+    "a finish refused any one step still writes its report and exits by it, and reads GUARDED only over a hold it closed"
 assert_contains "$out" "read GUARDED over a lost runtime: none" \
     "no fault in a finish lets it, or the finish run again, read GUARDED over a runtime that died stopped"
 assert_contains "$out" "loss never named: none" \

@@ -936,6 +936,14 @@ def disabled_row() -> dict | None:
     return read_json(DISABLED)
 
 
+def switch_off() -> bool | None:
+    """Whether the host's switch is off; None when its file is there and cannot be read."""
+    try:
+        return read_present(DISABLED) is not None
+    except (OSError, ValueError):
+        return None
+
+
 def seconds_value(text: str) -> float | None:
     """A configured number of seconds; None when it is not one."""
     try:
@@ -1071,6 +1079,9 @@ LEASES_UNREAD_CAUSE = "- leases-unread"
 # one prints when the report itself could not be written.
 RELEASE_UNWRITTEN_CAUSE = "- release-unwritten"
 REPORT_UNWRITTEN_CAUSE = "- report-unwritten"
+# The report line of a finish that could not read the host's switch, and so
+# cannot say the windows were on for the whole hold.
+SWITCH_UNREAD_CAUSE = "- switch-unread"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -1336,14 +1347,17 @@ def keep_stop(path: Path) -> bool:
     """Move the stop of the lease at `path` where every sweep still finds it.
 
     The caller has the hold lock. False when it could not be moved; it is then
-    still in the lease.
+    still in the lease. A stop that cannot be examined is taken to be there: a
+    lease removed over one would take its runtime's only record with it.
     """
     stop = path / RUNTIME_HELD_FILE
-    if not stop.exists():
+    if absent(stop):
         return True
     try:
         STOPS.mkdir(parents=True, exist_ok=True)
         os.replace(stop, STOPS / f"{uuid.uuid4().hex}.json")
+    except FileNotFoundError:
+        return absent(stop)
     except OSError:
         return False
     return True
@@ -1842,8 +1856,14 @@ def cmd_record_create(args: argparse.Namespace) -> int:
 
 
 def update_record(record_id: str, **values: object) -> dict:
+    """Write `values` to the record and its ledger entry; returns the record.
+
+    FileNotFoundError when the record is gone. One that is there and cannot be
+    read raises what its read raised: it has not been swept, and a caller must
+    not take it for one that has.
+    """
     path = RECORDS / record_id / "record.json"
-    record = read_json(path)
+    record = read_present(path)
     if not record:
         raise FileNotFoundError(record_id)
     record.update(values)
@@ -2009,7 +2029,7 @@ def cmd_barrier(args: argparse.Namespace) -> int:
 
 
 def uncovered_leases(record: dict, released_at: float) -> list[str]:
-    """Wait for each held lease's sample past the release; returns a report line per lease without one.
+    """Wait for each held lease's sample past the release; returns a line per lease without one.
 
     A sweep that fails is tried again until the wait ends, since a later one
     that reads is the whole evidence. When the last one failed, that is a line
@@ -2136,7 +2156,10 @@ def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
     failures.extend(line for line in gone if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
-    if disabled_row():
+    off = switch_off()
+    if off is None:
+        failures.append(SWITCH_UNREAD_CAUSE)
+    elif off:
         failures.append("- disabled")
     return failures, closed
 
@@ -2170,7 +2193,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
             update_record(args.record, phase="released", released_at=now())
         except FileNotFoundError:
             pass
-        except OSError:
+        except (OSError, ValueError):
             failures.append(RELEASE_UNWRITTEN_CAUSE)
     if args.report:
         try:
@@ -2190,21 +2213,29 @@ def cmd_refuse(args: argparse.Namespace) -> int:
     """End a record whose command never ran.
 
     A refusal creates no directory for its report: the caller's own output
-    directory would then exist before the retry that creates it.
+    directory would then exist before the retry that creates it. A record that
+    cannot be read, or whose hold left a recorded stop unsettled, stays where
+    it is: its window may hold, and the sweep after its owner's end settles it.
     """
-    record = read_json(RECORDS / args.record / "record.json")
+    path = RECORDS / args.record
+    record, cause = own_record(path)
     if args.report and Path(args.report).parent.is_dir():
         write_report(
             args.report, "REFUSED", [BUDGET_CAUSE] if record and budget_ended(record) else []
         )
+    ended = record is not None or cause == OWNER_GONE_CAUSE
     if record:
         write_ledger(args.record, record, ended_at=now())
         with hold_lock():
             # Read again inside the lock: a record swept since may have been
             # followed by a window whose stops these now are.
-            current = read_json(RECORDS / args.record / "record.json") or {}
-            release_runtimes({**current, "path": str(RECORDS / args.record)})
-    retire_record(RECORDS / args.record)
+            current, cause = own_record(path)
+            if current is None:
+                ended = cause == OWNER_GONE_CAUSE
+            else:
+                ended = release_runtimes({**current, "path": str(path)})[1]
+    if ended:
+        retire_record(path)
     return 0
 
 

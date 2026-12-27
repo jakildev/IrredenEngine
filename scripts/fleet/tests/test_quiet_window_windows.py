@@ -1203,6 +1203,99 @@ class RecordScanTest(unittest.TestCase):
         self.assertTrue(self.helper.retire_record(record))
         self.assertEqual(self.finish(record, report), (76, ["BREACH", "- owner-gone"]))
 
+    def refuse(self, record):
+        args = self.helper.parser().parse_args(["refuse", record.name])
+        return args.func(args)
+
+    def test_a_refusal_that_cannot_read_its_record_leaves_it(self):
+        record = self.open_record()
+        self.hold(record)
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.refuse(record), 0)
+        self.assertEqual(self.phase(record), "held")
+        self.assertEqual(self.refuse(record), 0)
+        self.assertFalse(record.exists())
+
+    def test_a_refusal_whose_read_inside_the_lock_fails_leaves_the_record(self):
+        record = self.open_record()
+        self.hold(record)
+        own, reads = self.helper.own_record, []
+
+        def second_read_fails(path):
+            reads.append(path)
+            return own(path) if len(reads) == 1 else (None, self.helper.RECORD_UNREAD_CAUSE)
+
+        with mock.patch.object(self.helper, "own_record", second_read_fails):
+            self.assertEqual(self.refuse(record), 0)
+        self.assertEqual(self.phase(record), "held")
+
+    def test_a_stop_that_cannot_be_examined_is_kept_with_its_lease_removed(self):
+        lease = self.helper.lease_path("pane")
+        lease.mkdir(parents=True)
+        stop = lease / self.helper.RUNTIME_HELD_FILE
+        self.helper.atomic_json(stop, {"pid": 1, "tag": "pane"})
+
+        def failing(real):
+            def call(path, *args, **kwargs):
+                if isinstance(path, (str, os.PathLike)) and os.fspath(path) == str(stop):
+                    raise OSError(5, "Input/output error")
+                return real(path, *args, **kwargs)
+
+            return call
+
+        with mock.patch.object(os, "stat", failing(os.stat)):
+            with mock.patch.object(os, "lstat", failing(os.lstat)):
+                self.assertTrue(self.helper.keep_stop(lease))
+        kept = [self.helper.read_json(entry)["pid"] for entry in self.helper.STOPS.iterdir()]
+        self.assertEqual(kept, [1])
+        self.assertTrue(self.helper.absent(stop))
+        self.assertTrue(self.helper.keep_stop(lease))
+
+    def test_an_update_tells_a_record_it_cannot_read_from_one_that_is_gone(self):
+        record = self.open_record()
+        with self.failing("open", record / "record.json"):
+            with self.assertRaises(OSError) as raised:
+                self.helper.update_record(record.name, phase="held")
+        self.assertNotIsInstance(raised.exception, FileNotFoundError)
+        (record / "record.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.helper.update_record(record.name, phase="held")
+        self.assertTrue(self.helper.retire_record(record))
+        with self.assertRaises(FileNotFoundError):
+            self.helper.update_record(record.name, phase="held")
+
+    def test_a_finish_that_cannot_reread_its_record_at_the_release_is_no_guarded_one(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        close = self.helper.close_hold
+        with contextlib.ExitStack() as faults:
+
+            def close_then_fail(*args):
+                result = close(*args)
+                faults.enter_context(self.failing("open", record / "record.json"))
+                return result
+
+            with mock.patch.object(self.helper, "close_hold", close_then_fail):
+                self.assertEqual(
+                    self.finish(record, report), (76, ["BREACH", "- release-unwritten"])
+                )
+        self.assertEqual(self.phase(record), "held")
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_a_switch_that_cannot_be_read_ends_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.assertIs(self.helper.switch_off(), False)
+        with self.failing("open", self.helper.DISABLED):
+            self.assertIsNone(self.helper.switch_off())
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- switch-unread"]))
+        self.assertEqual(self.phase(record), "released")
+        self.helper.atomic_json(self.helper.DISABLED, {"reason": "test"})
+        self.assertIs(self.helper.switch_off(), True)
+
     def hold(self, record):
         stamp = self.helper.now()
         self.helper.update_record(

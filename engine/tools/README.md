@@ -236,7 +236,10 @@ drain limit and settling rules unchanged.
   window whose owner ended holds until its record is removed, so no window is
   admitted while that removal fails. A record that is there and cannot be read
   counts as a window that holds: no sweep continues a runtime and no barrier
-  begins a hold beside it, and the barrier's refusal names it. A finish that
+  begins a hold beside it, and the barrier's refusal names it. A refusal that
+  cannot read its record, or that leaves a recorded stop unsettled, leaves the
+  record where it is, for the sweep after its owner's end. A stop that cannot
+  be examined counts as there: it is kept when its lease is removed. A finish that
   cannot read its own record releases nothing and ends `BREACH` with
   `- record-unread`; its stops wait for a finish run again, or for the sweep
   that follows the owner's end. The record reads released only once its hold
@@ -245,7 +248,9 @@ drain limit and settling rules unchanged.
   One that could not read every event or exempt sample written to its window
   ends `BREACH` with `- events-unread`. One whose sweeps of the leases failed
   until its wait for coverage ended adds `- leases-unread`, and one that could
-  not mark its record released adds `- release-unwritten`. No read or write
+  not mark its record released adds `- release-unwritten`: a record it cannot
+  read again at that point is not one that was swept. One that cannot read the
+  host's switch adds `- switch-unread`. No read or write
   that fails keeps a finish from its report; one that cannot write the report
   itself exits 76 and prints `- report-unwritten`. A finish writes a runtime's
   loss to its window before it removes the stop, so one cut short there still
