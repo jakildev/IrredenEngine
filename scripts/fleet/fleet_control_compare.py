@@ -48,8 +48,8 @@ _UNITTEST_HEADER_RE = re.compile(r"^(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+) \((
 _SETUPS = ("setUpClass", "setUpModule")
 _TEARDOWNS = ("tearDownClass", "tearDownModule")
 _FAILED_IMPORT = "unittest.loader._FailedTest"
-# mktemp's and tempfile's random names, for a temp path outside the run's own
-# directory: a suite can pin its root, and macOS's bare `mktemp` ignores TMPDIR.
+# mktemp's and tempfile's default random names, for a temp path outside the
+# run's own directory that no recorded `mktemp` call made.
 _RANDOM_NAME_RES = (
     (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
     (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
@@ -69,10 +69,10 @@ def read_nul_list(path):
     return [entry for entry in raw.split("\0") if entry]
 
 
-def read_roots(path):
-    """Every spelling of a root, longest first so `/private/var/x` is
-    replaced before the `/var/x` inside it."""
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
+def read_masked(path):
+    """The lines of `path`, longest first so `/private/var/x` is replaced
+    before the `/var/x` inside it."""
+    lines = read_output(path).splitlines()
     return sorted({line for line in lines if line}, key=len, reverse=True)
 
 
@@ -110,23 +110,34 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
     return hits
 
 
-def mask(name, roots, temp_roots):
-    """Each of `roots` and `temp_roots` spells a directory made for this control
-    alone, so its text cannot occur inside an unrelated path. That of a shared
-    root such as `/tmp` can: `/var/tmp/x` holds it.
+class Volatile(NamedTuple):
+    """The text of one run that another run of the same suite would not repeat.
+
+    Each root spells a directory made for this control alone, so its text cannot
+    occur inside an unrelated path. That of a shared root such as `/tmp` can:
+    `/var/tmp/x` holds it.
     """
-    for root in roots:
+
+    stage_roots: list
+    temp_roots: list  # the same directory in both runs, so only what is in it varies
+    made_names: list  # the last path component of each name `mktemp` gave out
+
+
+def mask(name, volatile):
+    for root in volatile.stage_roots:
         name = name.replace(root, "<stage>")
-    for root in temp_roots:
-        name = re.sub(re.escape(root) + r"(?:/+[^/\s]*)?", "/<tmp>", name)
+    for made in volatile.made_names:
+        name = re.sub(rf"(?<![A-Za-z0-9]){re.escape(made)}(?![A-Za-z0-9])", "<tmp>", name)
+    for root in volatile.temp_roots:
+        name = re.sub(re.escape(root) + r"/+[^/\s]+", "/<tmp>", name)
     for pattern, replacement in _RANDOM_NAME_RES:
         name = pattern.sub(replacement, name)
     return name
 
 
-def bash_failures(text, roots, temp_roots):
+def bash_failures(text, volatile):
     matches = (_BASH_FAIL_RE.match(line) for line in text.splitlines())
-    return Counter(mask(match.group(1), roots, temp_roots) for match in matches if match)
+    return Counter(mask(match.group(1), volatile) for match in matches if match)
 
 
 class Failures(NamedTuple):
@@ -181,7 +192,7 @@ def hidden_at_least(hiders, seen_elsewhere):
     )
 
 
-def compare(kind, old_text, new_text, old_roots, new_roots, temp_roots, old_tally, new_tally):
+def compare(kind, old_text, new_text, old_volatile, new_volatile, old_tally, new_tally):
     """Sort the suite's cases into kinds. Each tally is (total, failed, skipped)."""
     old_total, old_failed, skipped = old_tally
     new_total, new_failed, _ = new_tally
@@ -189,8 +200,8 @@ def compare(kind, old_text, new_text, old_roots, new_roots, temp_roots, old_tall
         old = unittest_failures(old_text, old_failed)
         new = unittest_failures(new_text, new_failed)
     else:
-        old = Failures(bash_failures(old_text, old_roots, temp_roots))
-        new = Failures(bash_failures(new_text, new_roots, temp_roots))
+        old = Failures(bash_failures(old_text, old_volatile))
+        new = Failures(bash_failures(new_text, new_volatile))
     only = old.cases - new.cases
     only_count = sum(only.values())
     both = old.cases & new.cases
@@ -263,17 +274,18 @@ def main(argv=None):
 
     comp = commands.add_parser("compare", help="print the count of each kind, then case names")
     comp.add_argument("--kind", required=True, choices=("bash", "python"))
-    comp.add_argument("--temp-roots", required=True, help="spellings of each run's TMPDIR")
+    comp.add_argument("--temp-roots", required=True, help="spellings of the runs' TMPDIR")
     for side in ("old", "new"):
         comp.add_argument(f"--{side}-output", required=True)
         comp.add_argument(f"--{side}-roots", required=True)
+        comp.add_argument(f"--{side}-made", required=True, help="names mktemp gave out")
         comp.add_argument(f"--{side}-tally", required=True, type=_tally, metavar="T,F,S")
     args = parser.parse_args(argv)
 
     if args.command == "scan":
         for path in unstaged_paths(
             read_output(args.output),
-            read_roots(args.roots),
+            read_masked(args.roots),
             read_nul_list(args.unstaged),
             args.stage,
             args.suite_dir,
@@ -281,14 +293,14 @@ def main(argv=None):
             print(path)
         return 0
 
+    temp_roots = read_masked(args.temp_roots)
     try:
         result = compare(
             args.kind,
             read_output(args.old_output),
             read_output(args.new_output),
-            read_roots(args.old_roots),
-            read_roots(args.new_roots),
-            read_roots(args.temp_roots),
+            Volatile(read_masked(args.old_roots), temp_roots, read_masked(args.old_made)),
+            Volatile(read_masked(args.new_roots), temp_roots, read_masked(args.new_made)),
             args.old_tally,
             args.new_tally,
         )

@@ -568,12 +568,15 @@ bad "writes \$OWN/out"
 bad "error \"could not copy /srv/input to \$OWN/out\""
 bad "asks for \$PY_TEMP/own-\$\$/out"
 bad "finds nothing in \${TMPDIR:-/tmp}"
+bad "reads \${TMPDIR:-/tmp}-cache/out"
+SHARED_TEMP=\${TMPDIR:-/tmp}
+bad "writes \$(mktemp -u "\${SHARED_TEMP%/fleet-control.*}/ir-control-explicit.XXXXXX")/out"
 summarize
 FIXTURE
 )
 control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
-assert_contains "$OUT" "fails on the working tree too: 6" "... all six"
+assert_contains "$OUT" "fails on the working tree too: 8" "... all eight"
 
 # The stage's own name, `old` or `new`, is what differs between the runs.
 OUTSIDE_SUITE=$(new_suite test_zz_outside.sh <<FIXTURE
@@ -589,33 +592,37 @@ control "$OUTSIDE_SUITE" HEAD
 assert_eq "$RC" "0" "names that differ in a path holding the shared temp root's text do not match"
 assert_contains "$OUT" "MEANINGFUL: 2 of 2 cases fail only at HEAD" "... both of them"
 
-# The comparator alone, on the three spellings native Windows has for a run's
+# The comparator alone, on the three spellings native Windows has for the runs'
 # temp directory, so every host covers them.
-# compare_names <name at the ref> <name on the tree>
+# compare_names <name> [<TEMP>] — in <name>, STAGE is each run's stage root, TEMP
+# the temp directory, NAME a name that differs between the runs, and MADE one
+# that mktemp gave out.
 COMPARE_DIR="$TMPROOT/compare"
-RUN_TEMP=/msys-tmp/fleet-control.Ab12Cd/temp
+RUN_TEMP=/msys-tmp/fleet-control.Ab12Cd/tmp
 mkdir -p "$COMPARE_DIR"
 printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
 printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
-for side in old new; do
-    printf '%s\n' "$RUN_TEMP/$side" "C:/msys64$RUN_TEMP/$side" "/c/msys64$RUN_TEMP/$side"
-done > "$COMPARE_DIR/temp.roots"
+printf '%s\n' "$RUN_TEMP" "C:/msys64$RUN_TEMP" "/c/msys64$RUN_TEMP" > "$COMPARE_DIR/temp.roots"
+printf 'made by.x1Y2z3\n' > "$COMPARE_DIR/old.made"
+printf 'made by.p4Q5r6\n' > "$COMPARE_DIR/new.made"
 compare_names() {
-    printf '  FAIL: %s\n' "$1" > "$COMPARE_DIR/old.out"
-    printf '  FAIL: %s\n' "$2" > "$COMPARE_DIR/new.out"
+    local name="${1//TEMP/${2:-$RUN_TEMP}}" old new
+    old=${name//NAME/own.aaa} new=${name//NAME/own.bbb}
+    old=${old//STAGE//stage/old} new=${new//STAGE//stage/new}
+    printf '  FAIL: %s\n' "${old//MADE/made by.x1Y2z3}" > "$COMPARE_DIR/old.out"
+    printf '  FAIL: %s\n' "${new//MADE/made by.p4Q5r6}" > "$COMPARE_DIR/new.out"
     run python3 "$SCRIPT_DIR/fleet_control_compare.py" compare --kind bash \
         --old-output "$COMPARE_DIR/old.out" --old-roots "$COMPARE_DIR/old.roots" --old-tally 1,1,0 \
         --new-output "$COMPARE_DIR/new.out" --new-roots "$COMPARE_DIR/new.roots" --new-tally 1,1,0 \
+        --old-made "$COMPARE_DIR/old.made" --new-made "$COMPARE_DIR/new.made" \
         --temp-roots "$COMPARE_DIR/temp.roots"
 }
 for drive in '' C:/msys64 /c/msys64; do
-    compare_names "writes $drive$RUN_TEMP/old/own.aaa/out" "writes $drive$RUN_TEMP/new/own.bbb/out"
+    compare_names "writes TEMP/NAME/out" "$drive$RUN_TEMP"
     assert_contains "$OUT" "both writes /<tmp>/out" "names under $drive$RUN_TEMP match"
 done
-# TEMP is the run's temp directory and NAME a random name in it.
 while IFS= read -r line; do
-    old=${line//TEMP/$RUN_TEMP/old} new=${line//TEMP/$RUN_TEMP/new}
-    compare_names "${old//NAME/own.aaa}" "${new//NAME/own.bbb}"
+    compare_names "$line"
     assert_contains "$OUT" "both ${line//TEMP\/NAME//<tmp>}" "$line matches"
 done <<'NAMES'
 runs --out=TEMP/NAME/out
@@ -627,21 +634,34 @@ searches /usr/lib:TEMP/NAME/out
 doesn't read /srv/x or TEMP/NAME/out when it's off
 writes "/srv/a\" b" and TEMP/NAME/out
 NAMES
-# None of these is in the run's temp directory, whatever text it shares with one.
+# A name mktemp gave out is known wherever it is, and in a name built on it.
 while IFS= read -r line; do
-    compare_names "${line//NAME/own.aaa}" "${line//NAME/own.bbb}"
-    assert_contains "$OUT" "only ${line//NAME/own.aaa}" "$line keeps its full path"
+    compare_names "$line"
+    assert_contains "$OUT" "both ${line//MADE/<tmp>}" "$line matches"
 done <<'NAMES'
+writes /msys-tmp/MADE/out
+writes "/srv/a b/MADE"
+writes /srv/data/MADE-cache/MADE.log
+NAMES
+# None of these is in the temp directory or from mktemp, whatever text it shares.
+while IFS= read -r line; do
+    compare_names "$line"
+    kept=${line//TEMP/$RUN_TEMP} kept=${kept//NAME/own.aaa}
+    assert_contains "$OUT" "only ${kept//MADE/made by.x1Y2z3}" "$line keeps its full path"
+done <<'NAMES'
+writes TEMP-cache/NAME/out
+writes /srv/data/MADEx/out
+writes /srv/data/xMADE/out
 writes /srv/data/NAME/out
 writes /msys-tmp/NAME/out
 writes /var//msys-tmp/NAME/out
-writes /msys-tmp/fleet-control.Zz98Yx/temp/old/NAME/out
+writes /msys-tmp/fleet-control.Zz98Yx/tmp/NAME/out
 writes C:/work/output=/msys-tmp/NAME/out
 writes "C:/work/My output=/msys-tmp/NAME/out"
 writes C:/work/My\ output=/msys-tmp/NAME/out
 writes "/srv/a\" b=/msys-tmp/NAME/out"
 NAMES
-compare_names "writes /stage/old/msys-tmp/own.aaa" "writes /stage/new/msys-tmp/own.bbb"
+compare_names "writes STAGE/msys-tmp/NAME"
 assert_contains "$OUT" "only writes <stage>/msys-tmp/own.aaa" "a name under a stage root keeps the rest of its path"
 
 echo "--- the result separates the kinds ---"
