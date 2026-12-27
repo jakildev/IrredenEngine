@@ -22,7 +22,8 @@ the first red one. A reading is a hosted master run or a host reading of the
 merge.
 
 - A hosted run that succeeded with a skipped job is not a green reading, and
-  neither is a host reading that did not cover the incident's failed suites.
+  neither is a host reading in which one of the incident's failed suites did not
+  pass.
 - A red on other suites is not a red reading of this break.
 - The range starts at the incident's first red evidence. A later red or green
   does not move it.
@@ -38,7 +39,8 @@ the culprit is the later merge, not the pull request it collided with.
 - Several candidates on a `fleet-tests.yml` incident are bisected: the failed
   suites run on candidate trees (`fleet_trial_merge.read_suites`) until
   a merge and its first parent have both been read on this host. A suite the
-  tree does not have cannot fail there.
+  tree does not have cannot fail there. A suite that was skipped has no reading,
+  and without a failure beside it the search stops unread.
 - Several candidates on any other workflow stay unresolved. No other workflow
   can be read on the host in bounded time.
 
@@ -57,8 +59,15 @@ Red evidence is commented when its failed suites differ, by name, from the
 incident's newest evidence, or when that evidence is green. Every merge onto a
 red master is red on the same suites, and repeating that says nothing. The
 repeated reading still counts as delivered to the incident and still refreshes
-the alert. Because the incident no longer lists every red commit, a hosted
-green run cannot clear a commit that this host's own record reads red.
+the alert. A host reading is compared over the suites it read: a known failure
+outside its tier is neither repeated nor withdrawn by it.
+
+A repeat is recorded without a comment: its marker, with its commit, is added to
+the post that holds the newest evidence, which can be the incident body. The
+order of evidence therefore follows the newest red commit, not the newest
+commented one, and a late green on an earlier commit clears nothing. The record
+is on GitHub, not in a host's state, so every host reads it and a run stays
+known after its incident closes.
 
 ## Order
 

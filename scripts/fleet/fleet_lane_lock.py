@@ -1,46 +1,75 @@
-"""The state-dir lock every user of the merge lane's reading clone holds."""
+"""Locks the kernel keeps: one holder at a time, free again when it exits or dies."""
 
 import os
-import shutil
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 
-def pid_alive(pid):
+def _try_lock(handle):
     try:
-        os.kill(int(pid), 0)
-    except (OSError, ValueError):
+        if os.name == "nt":
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         return False
     return True
 
 
-class LaneLock:
-    """A pid-stamped lock directory. `held` is False when a live process has
-    it; a dead holder's directory is taken over."""
+def _unlock(handle):
+    if os.name == "nt":
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+class FileLock:
+    """An exclusive lock on the file at `path`. The file is never removed: a
+    caller that made a new one would lock beside the holder of the old one."""
 
     def __init__(self, path):
         self.path = path
+        self._handle = None
+
+    def acquire(self):
+        """Take the lock without waiting. False when another caller has it."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = self.path.open("a+b", buffering=0)
+        try:
+            if self.path.stat().st_size == 0:
+                handle.write(b"\0")
+            if _try_lock(handle):
+                self._handle, handle = handle, None
+                return True
+        finally:
+            if handle is not None:
+                handle.close()
+        return False
+
+    def release(self):
+        if self._handle is not None:
+            _unlock(self._handle)
+            self._handle.close()
+            self._handle = None
+
+
+class LaneLock:
+    """The lock every user of the merge lane's reading clone holds. `held` is
+    False when another process has it."""
+
+    def __init__(self, path):
+        self._lock = FileLock(path)
         self.held = False
 
     def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self.path.mkdir()
-        except FileExistsError:
-            holder = ""
-            try:
-                holder = (self.path / "pid").read_text().strip()
-            except OSError:
-                pass
-            if holder and pid_alive(holder):
-                return self
-            shutil.rmtree(self.path, ignore_errors=True)
-            try:
-                self.path.mkdir()
-            except FileExistsError:
-                return self
-        (self.path / "pid").write_text(f"{os.getpid()}\n")
-        self.held = True
+        self.held = self._lock.acquire()
         return self
 
     def __exit__(self, *exc):
-        if self.held:
-            shutil.rmtree(self.path, ignore_errors=True)
+        self._lock.release()
+        self.held = False

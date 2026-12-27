@@ -29,6 +29,7 @@ import fleet_lane_lock  # noqa: E402
 import fleet_master_ci as master_ci  # noqa: E402
 import fleet_master_reading as master_reading  # noqa: E402
 import fleet_trial_merge  # noqa: E402
+from fleet_merge_class import SUITE_WORKFLOW  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
 PROG = "fleet-master-red"
@@ -51,7 +52,7 @@ class Paths:
         self.state = Path(os.environ.get("FLEET_STATE_DIR") or self.fleet / "state")
         self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
         # The suite search runs in the merge lane's reading clone.
-        self.lock = self.state / "automerge.lock.d"
+        self.lock = self.state / "automerge.lock"
 
 
 class Unread(RuntimeError):
@@ -108,14 +109,14 @@ def recorded_reading(sha, workflow, suites, evidence, gate, fleet_root):
             found = _red(row["failed_suites"], suites, source)
             if found:
                 return found
-    if workflow == master_ci.SUITE_WORKFLOW:
+    if workflow == SUITE_WORKFLOW:
         record = master_reading.read_commit_record(fleet_root, master_ci.ENGINE_REPO, sha) or {}
         if record.get("verdict") == "red":
             found = _red(record.get("failed_suites"), suites, "fleet-host reading")
             if found:
                 return found
         elif (record.get("verdict") == "green" and suites
-              and suites <= master_ci.suite_names(record.get("suites"))):
+              and suites <= master_ci.suite_names(record.get("passed_suites"))):
             return {"verdict": "green", "source": "fleet-host reading"}
     run = gate.master_run_at(workflow, sha)
     grade = gate.run_grade(run)
@@ -208,6 +209,9 @@ def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock):
                 raise Unread("the search deadline expired")
             found = read_suites(sha, suites, left)
             failed = [name for name in suites if found[name] == fleet_trial_merge.FAIL]
+            skipped = [name for name in suites if found[name] == fleet_trial_merge.SKIP]
+            if skipped and not failed:
+                raise Unread(f"{', '.join(skipped)} skipped on {sha[:9]}")
             named = ": " + ", ".join(f"`{name}`" for name in failed) if failed else ""
             readings[sha] = {"verdict": "red" if failed else "green",
                              "source": f"fleet-host suite run{named}"}
@@ -247,7 +251,7 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     if culprit is None:
         if base is None:
             reason = f"none of the last {WALK_LIMIT} merges before the red has a green reading."
-        elif workflow != master_ci.SUITE_WORKFLOW:
+        elif workflow != SUITE_WORKFLOW:
             reason = f"`{workflow}` has no suites to read on the candidates."
         elif not suites:
             reason = "the red reading names no failed suite."
@@ -286,7 +290,7 @@ def run_auto(paths, read_suites=None, now=None, clock=time.monotonic):
         except master_ci.MasterCiError as exc:
             log(f"incident list unreadable: {exc}")
             return 1
-        if not any(row["workflow"] == master_ci.SUITE_WORKFLOW for row in incidents):
+        if not any(row["workflow"] == SUITE_WORKFLOW for row in incidents):
             master_reading.update_unread_streak(
                 paths.state, paths.alerts, master_ci.ENGINE_REPO, "", False, channel=PROG)
         gate = fleet_gate_reader.GateReader(master_ci.ENGINE_REPO)

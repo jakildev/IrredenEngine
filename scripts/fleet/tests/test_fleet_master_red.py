@@ -118,6 +118,7 @@ class ReplayCase(unittest.TestCase):
         self.github = FakeGitHub()
         self.suite_calls = []
         self.suite_answers = {}
+        self.suite_skips = {}
         env = patch.dict(os.environ, {
             "HOME": str(self.root), "FLEET_ENGINE_ROOT": str(self.root / "engine"),
         })
@@ -153,7 +154,9 @@ class ReplayCase(unittest.TestCase):
         if commit not in self.suite_answers:
             raise master_red.Unread("no scripted suite reading")
         failed = self.suite_answers[commit]
-        return {name: "fail" if name in failed else "pass" for name in suites}
+        skipped = self.suite_skips.get(commit, ())
+        return {name: "fail" if name in failed else "skip" if name in skipped else "pass"
+                for name in suites}
 
     def run_tool(self, now=NOW):
         stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -257,11 +260,14 @@ class FirstBreak(ReplayCase):
         self.assertEqual(self.candidates(), ["#6257", "#6245", "#6256"])
 
     def test_a_host_green_bounds_the_range_only_when_it_covers_the_suites(self):
-        def record(suites):
+        def record(suites, skipped=()):
             master_reading._publish_record(
                 self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[6245], "tree", "green",
-                suites, [], 1.0)
+                suites, [], 1.0, passed=[name for name in suites if name not in skipped])
         record(["test_other.py"])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
+        record([*SUITES, "test_other.py"], skipped=SUITES[:1])
         self.run_tool()
         self.assertEqual(self.candidates(), ["#6245", "#6256"])
         record([*SUITES, "test_other.py"])
@@ -279,6 +285,21 @@ class FirstBreak(ReplayCase):
         self.assert_not_isolated()
         self.assertIn("do not go from green to red", self.section())
 
+    def test_a_skipped_suite_on_the_first_parent_names_nobody(self):
+        self.suite_answers = {self.sha[6257]: [], self.sha[6245]: [],
+                              self.sha[6256]: ["test_registry.py"]}
+        self.suite_skips = {self.sha[6245]: ["test_registry.py"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertIn("no usable reading", self.section())
+        self.assertNotIn("Green on its first parent", self.section())
+
+    def test_a_failed_suite_is_red_beside_a_skipped_one(self):
+        self.script_suites()
+        self.suite_skips = {self.sha[6245]: ["test_paths.sh"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+
     def test_an_unread_search_backs_off_then_retries_hourly(self):
         alert = self.root / ".fleet" / "alerts" / "fleet-master-red-unread-jakildev_IrredenEngine"
         for _tick in range(master_red.SEARCH_ATTEMPTS):
@@ -294,10 +315,9 @@ class FirstBreak(ReplayCase):
         self.assertFalse(alert.exists())
 
     def test_a_busy_reading_clone_stands_the_run_down(self):
-        lock = master_red.Paths().lock
-        lock.mkdir(parents=True)
-        (lock / "pid").write_text(str(os.getpid()), encoding="utf-8")
-        self.assertEqual(self.run_tool(), 0)
+        with master_red.fleet_lane_lock.LaneLock(master_red.Paths().lock) as lock:
+            self.assertTrue(lock.held)
+            self.assertEqual(self.run_tool(), 0)
         self.assertEqual(self.github.writes, [])
 
     def test_an_unreadable_run_writes_nothing(self):

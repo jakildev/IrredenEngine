@@ -56,8 +56,10 @@ class FakeGitHub:
         self.comments = {int(key): list(value) for key, value in (comments or {}).items()}
         self.calls = []
         self.sent = []
+        self.edits = []
         self.fail_lookup = False
         self.compare_status = None
+        self.history = ""
         self.list_barrier = None
 
     def __call__(self, args, **_kwargs):
@@ -94,6 +96,9 @@ class FakeGitHub:
         if args[:1] == ["api"] and "/compare/" in args[1]:
             base, head = args[1].rsplit("/", 1)[1].split("...", 1)
             status = self.compare_status or ("identical" if base == head else "ahead")
+            if self.history:
+                order = self.history.index(head[0]) - self.history.index(base[0])
+                status = "ahead" if order > 0 else "behind" if order else "identical"
             return _done(json.dumps({"status": status}))
         if args[:2] == ["issue", "create"]:
             body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
@@ -107,8 +112,19 @@ class FakeGitHub:
             number = int(args[2])
             body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
             self.sent.append(("comment", body, list(args)))
-            self.comments.setdefault(number, []).append({"body": body, **FLEET_APP})
+            self.comments.setdefault(number, []).append(
+                {"id": 5000 + len(self.sent), "body": body, **FLEET_APP})
             return _done("https://example.invalid/comment\n")
+        if args[:3] == ["api", "--method", "PATCH"]:
+            path = args[3].removeprefix("repos/jakildev/IrredenEngine/")
+            posts = {f"issues/{row['number']}": row for row in self.issues}
+            posts.update((f"issues/comments/{row['id']}", row)
+                         for rows in self.comments.values() for row in rows if "id" in row)
+            field = args[args.index("-F") + 1]
+            assert field.startswith("body=@"), field
+            posts[path]["body"] = Path(field[len("body=@"):]).read_text(encoding="utf-8")
+            self.edits.append(path)
+            return _done("{}")
         raise AssertionError(f"unexpected call: {args}")
 
 
@@ -383,7 +399,7 @@ class TrackerCase(unittest.TestCase):
             self.assertEqual(self.call(fake, again), 900)
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
         with patch.dict(DETAILS, failed_suites=["test_one.py@8"]):
-            self.assertEqual(self.call(fake, again), 900)
+            self.assertEqual(self.call(fake, dict(again, databaseId=702)), 900)
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
 
     def test_host_red_on_the_same_suites_adds_no_comment_and_names_the_incident(self):
@@ -407,20 +423,94 @@ class TrackerCase(unittest.TestCase):
         self.assertEqual([kind for kind, _body, _args in fake.sent],
                          ["create", "comment", "comment"])
 
-    def test_hosted_green_cannot_clear_a_host_red_that_added_no_comment(self):
+    def upsert(self, fake, run, conclusion):
+        with patch.object(tracker.fleet_github, "run", fake):
+            return tracker.upsert_tracker_result(
+                "fleet-tests.yml", run, DETAILS, conclusion, ROOT.parent, state_dir=self.root)
+
+    def test_a_late_green_cannot_clear_a_repeated_red_on_a_later_commit(self):
+        """The red on C repeats A's suites, then a green on B arrives."""
+        hosted_red = dict(RUN, databaseId=702, headSha="c" * 40)
+        hosted_green = dict(RUN, databaseId=701, headSha="b" * 40)
+        host_green = {"commit": "b" * 40, "verdict": "green", "failed_suites": [],
+                      "suites": ["test_one.py", "test_two.sh"]}
+        suites = ("test_one.py", "test_two.sh")
+        for red_source in ("host", "hosted"):
+            for green_source in ("host", "hosted"):
+                if (red_source, green_source) == ("hosted", "hosted"):
+                    continue  # The scout reads only the newest hosted run.
+                with self.subTest(red=red_source, green=green_source):
+                    fake = FakeGitHub()
+                    fake.history = "abc"
+                    self.call_host(fake, self.host_reading("a" * 40, *suites))
+                    if red_source == "host":
+                        self.call_host(fake, self.host_reading("c" * 40, *suites))
+                    else:
+                        self.assertFalse(self.upsert(fake, hosted_red, "red").stale)
+                    self.assertEqual(fake.edits, ["issues/900"])
+                    if green_source == "host":
+                        late = self.call_host(fake, host_green)
+                    else:
+                        late = self.upsert(fake, hosted_green, "green")
+                    self.assertTrue(late.stale)
+                    self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
+
+    def test_a_green_after_the_repeated_red_is_recorded(self):
         fake = FakeGitHub()
+        fake.history = "abcd"
         self.call_host(fake, self.host_reading("a" * 40, "test_one.py"))
-        repeat = self.host_reading("b" * 40, "test_one.py")
-        self.call_host(fake, repeat)
-        tracker.fleet_master_reading._write_atomic(
-            tracker.fleet_master_reading.reading_paths(
-                self.root / ".fleet", tracker.ENGINE_REPO)[2] / f"{'b' * 40}.json", repeat)
-        green = dict(RUN, databaseId=701, headSha="b" * 40)
-        with patch.object(tracker.fleet_github, "run", fake), \
-                patch.dict(tracker.os.environ, HOME=str(self.root)):
-            update = tracker.upsert_tracker_result(
-                "fleet-tests.yml", green, DETAILS, "green", ROOT.parent, state_dir=self.root)
-        self.assertTrue(update.stale)
+        self.call_host(fake, self.host_reading("c" * 40, "test_one.py"))
+        green = dict(RUN, databaseId=703, headSha="d" * 40)
+        self.assertTrue(self.upsert(fake, green, "green").applied)
+
+    def test_a_repeat_is_recorded_once_on_the_newest_evidence(self):
+        fake = FakeGitHub()
+        self.call(fake)
+        self.call_host(fake, self.host_reading("b" * 40, "test_one.py"))
+        self.call_host(fake, self.host_reading("c" * 40, "test_one.py"))
+        self.call_host(fake, self.host_reading("c" * 40, "test_one.py"))
+        self.assertEqual(fake.edits, ["issues/comments/5002"])
+        (comment,) = fake.comments[900]
+        self.assertTrue(comment["body"].startswith(tracker._host_marker("b" * 40, "red")))
+        self.assertEqual([(row["source"], row["commit"]) for row in
+                          tracker._event_rows(fake.issues[0], fake.comments[900])],
+                         [("run", "a" * 40), ("host", "b" * 40), ("host", "c" * 40)])
+
+    def test_a_named_reading_repeating_hosted_suites_is_recorded_once(self):
+        fake = FakeGitHub()
+        self.call(fake)
+        named = dict(self.host_reading("b" * 40, "test_one.py", "test_two.sh"), named_only=True)
+        for _tick in range(2):
+            self.assertEqual(self.call_host(fake, named).issue, 900)
+        self.assertEqual(fake.edits, ["issues/900"])
+
+    def test_a_failure_outside_the_tier_is_not_repeated_on_every_merge(self):
+        fake = FakeGitHub()
+        fake.history = "abc"
+        for index, commit in enumerate("abc"):
+            tier = {"commit": commit * 40, "verdict": "red", "failed_suites": ["test_one.py"],
+                    "suites": ["test_one.py", "test_other.py"]}
+            self.call_host(fake, tier)
+            self.call(fake, dict(RUN, databaseId=700 + index, headSha=commit * 40))
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
+        self.assertEqual(fake.edits, ["issues/comments/5002"] * 4)
+        wider = {"commit": "d" * 40, "verdict": "red",
+                 "failed_suites": ["test_one.py", "test_other.py"],
+                 "suites": ["test_one.py", "test_other.py"]}
+        self.assertTrue(self.call_host(fake, wider).applied)
+
+    def test_a_repeated_run_keeps_its_commit_and_opens_nothing_once_closed(self):
+        fake = FakeGitHub()
+        self.call(fake)
+        again = dict(RUN, databaseId=701, headSha="b" * 40)
+        self.call(fake, again)
+        self.call(fake, again)
+        self.assertEqual(fake.edits, ["issues/900"])
+        self.assertEqual([(row["id"], row["commit"]) for row in
+                          tracker._event_rows(fake.issues[0], [])],
+                         [(700, "a" * 40), (701, "b" * 40)])
+        fake.issues[0]["state"] = "closed"
+        self.assertIsNone(self.call(fake, again))
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
 
     def test_two_empty_read_contenders_create_exactly_one_incident(self):
@@ -602,7 +692,8 @@ class MarkerAuthors(unittest.TestCase):
 
     def test_a_run_marker_counts_only_from_the_fleet(self):
         def events(author):
-            return tracker._events({"body": ""}, [{"body": self.MARKER, **author}])
+            rows = tracker._event_rows({"body": ""}, [{"body": self.MARKER, **author}])
+            return [(row["id"], row["conclusion"]) for row in rows]
 
         for author in (self.OWNER, FLEET_APP):
             with self.subTest(author=author):
