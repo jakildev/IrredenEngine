@@ -1,0 +1,19 @@
+{
+  "demo": "default",
+  "target": "IRCreationDefault",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": ["default_view"],
+  "structural_only": ["default_view"],
+  "structural": {
+    "default_view": [
+      {
+        "metric": "clip",
+        "roi": [1408, 380, 1024, 1400],
+        "roi_at": [3840, 2160],
+        "min_occupancy": 0.05
+      }
+    ]
+  },
+  "notes": "The sheet is in motion while the capture runs, so the shot has no reference image. The ROI spans the sheet's whole vertical travel at the default view and excludes the perf statistics on the right, so a missing or mostly absent sheet fails. A partly clipped sheet can still pass."
+}

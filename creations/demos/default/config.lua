@@ -30,6 +30,8 @@ local config_2kfullscreen = {
     start_recording_on_first_key_press = false,
     profiling_enabled = true,
     gui_scale = 1, -- 1 = full res, higher = bigger GUI trixels
+    gui_font = "builtin",
+    gui_font_size = 12,
     -- false (default): the GUI composites at screen resolution with anti-aliased
     -- trixel edges. true: it composites into the game-resolution framebuffer and
     -- upscales with it (pixel art; wants gui_scale >= 2 to read as trixels).
@@ -64,10 +66,12 @@ local config_1080_windowed = {
     video_capture_audio_wav_enabled = true,
     video_capture_audio_sync_offset_ms = 0.0,
     screenshot_output_dir = "save_files/screenshots",
-    start_updates_on_first_key_press = true,
-    start_recording_on_first_key_press = true,
-    profiling_enabled = true,
+    start_updates_on_first_key_press = false,
+    start_recording_on_first_key_press = false,
+    profiling_enabled = false,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 12,
     hovered_trixel_visible = true,
     -- END
 
@@ -99,13 +103,15 @@ local config_1080_windowed_vertical = {
     video_capture_audio_wav_enabled = true,
     video_capture_audio_sync_offset_ms = 0.0,
     screenshot_output_dir = "save_files/screenshots",
-    start_updates_on_first_key_press = true,
-    start_recording_on_first_key_press = true,
+    start_updates_on_first_key_press = false,
+    start_recording_on_first_key_press = false,
     profiling_enabled = false,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 12,
     hovered_trixel_visible = true,
     -- END
 
 }
 
-config = config_1080_windowed_vertical
+config = config_1080_windowed

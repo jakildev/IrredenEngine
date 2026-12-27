@@ -89,7 +89,7 @@ IREntity.createEntityBatchVoxelPeriodicIdle(
         local radial_xy = math.sqrt(x_norm_centered * x_norm_centered + y_norm_centered * y_norm_centered)
 
         -- Start all voxels from a flat baseline (z = 0) and then animate outward.
-        local phase = 0.0
+        local phase = tau * 0.25
 
         -- Keep this fully continuous for smoother spatial evolution (no integer-cycle banding).
         local raw_period =
@@ -121,4 +121,8 @@ IREntity.createEntityBatchVoxelPeriodicIdle(
     function(params)
         return C_Modifiers.new()
     end
+)
+
+IRGui.setSceneHelp(
+    "One of 16,384 voxels. Its colour comes from its grid position and its bob from a sine wave."
 )

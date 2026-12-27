@@ -12,7 +12,7 @@
     {
       "name": "IRCreationDefault",
       "display": "Default creation",
-      "description": "Launches the default Lua gameplay and rendering reference scene.",
+      "description": "A sheet of 16,384 voxels rippling on sine waves, each coloured by its grid position. The scene, key bindings and config are written in Lua. Press = to zoom in on single voxels and - to zoom back out.",
       "presets": [
         {
           "name": "Interactive",
@@ -24,6 +24,23 @@
             "--auto-screenshot",
             "5"
           ]
+        }
+      ],
+      "source": [
+        {"path": "creations/demos/default/main.lua", "note": "the scene: one batch call"},
+        {"path": "creations/demos/default/commands.lua", "note": "key bindings as data"},
+        {"path": "creations/demos/default/main_lua.cpp", "note": "pipelines and the suite calls"}
+      ]
+    },
+    {
+      "name": "IRCreationDefaultCpp",
+      "display": "Default creation (C++ template)",
+      "description": "The C++-only template: builds its pipelines from the engine suites. Checked by pipeline-verify.",
+      "tier": "fixture",
+      "presets": [
+        {
+          "name": "Interactive",
+          "args": []
         }
       ]
     }

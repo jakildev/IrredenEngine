@@ -28,23 +28,20 @@
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 
-// Input + prefab command bindings live in scripts/commands.lua via the
+// Input + prefab command bindings live in commands.lua via the
 // IRCommand / IRInput Lua surface; see docs/design/lua-input-commands.md.
 
 namespace {
 
-constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {1.0f, vec2(0.0f, 0.0f), 0.0f, "default_zoom1"},
-};
-
-int g_autoWarmupFrames = 0;
+constexpr IRVideo::AutoScreenshotShot kDefaultView{1.0f, vec2(0.0f, 0.0f), 0.0f, "default_view"};
+constexpr IRVideo::AutoScreenshotShot kShots[] = {kDefaultView};
 
 } // namespace
 
@@ -56,16 +53,21 @@ int main(int argc, char **argv) {
 
     IRDefaultCreation::registerLuaBindings();
     IREngine::init(argc, argv);
-    g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     initSystems();
+    // IRCommand.registerSuite binds the settings menu's key but registers no row.
+    IRPrefab::Text::registerTextScaleSetting();
     IREngine::runScript("commands.lua");
     IREngine::runScript("main.lua");
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
     IREngine::gameLoop();
 
     return 0;
 }
 
 void initSystems() {
+    IRRender::setCullingMinimapEnabled(false);
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
+
     std::list<IRSystem::SystemId> updatePipeline = {
         IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
         IRSystem::createSystem<IRSystem::PERIODIC_IDLE>(),
@@ -97,13 +99,9 @@ void initSystems() {
             {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()}}
         )
     );
-    renderPipeline.insert(
-        renderPipeline.end(),
-        {IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>(),
-         IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-         IRSystem::System<IRSystem::PERF_HUD>::create(),
-         IRSystem::System<IRSystem::HELP_OVERLAY>::create()}
-    );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
     // The minimap is created between the tail's stages, so the tail comes from
     // two calls.
     renderPipeline.splice(
@@ -116,10 +114,13 @@ void initSystems() {
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
-            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>()},
+            {.with_ =
+                 {IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
+                  IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()},
              .omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}}
         )
     );
-    IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
+    IREngine::appendCaptureSystems(renderPipeline, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
