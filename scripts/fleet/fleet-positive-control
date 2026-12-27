@@ -65,11 +65,12 @@
 # tally and the exit status stay as they are, because a fix for such a write
 # leaves them at <ref>.
 #
-# A `mktemp` ahead of the real one on PATH records each name it gives out, so
+# A `mktemp` ahead of the real one on PATH records each path it gives out, so
 # that a failure naming one has one name in both runs. A bash suite can put other
-# text that varies into a case name (a pid, a name from another allocator), which
-# makes one failure look like two. So a control where each run has a failure the
-# other lacks is a setup failure, and its diagnostic lists both sets of names.
+# text that varies into a case name (a pid, a name from another allocator, a temp
+# file's name under another directory), which makes one failure look like two. So
+# a control where each run has a failure the other lacks is a setup failure, and
+# its diagnostic lists both sets of names.
 #
 # Accepted bash tally forms
 # -------------------------
@@ -384,17 +385,29 @@ spellings_of() {
 }
 write_roots() { spellings_of "$WORK/$1" "$WORK_AS_MADE/$1" > "$WORK/$1.roots"; }
 REAL_MKTEMP=$(command -v mktemp)
+NATIVE_SPELLING=":"
+if command -v cygpath >/dev/null 2>&1; then
+    NATIVE_SPELLING="$(printf '%q' "$(command -v cygpath)") -m"
+fi
 
 # write_mktemp <file> <record> — a `mktemp` that appends a line to <record> for
-# each name it gives out: the name's last component, then its own arguments,
-# tab-separated. It carries both paths itself and needs nothing on PATH, since a
-# suite can run it under an environment of its own.
+# each path it gives out: the path, its directory as `pwd`, `pwd -P` and cygpath
+# spell it, then its own arguments, tab-separated. The directory is read at the
+# call, because the suite can remove it later. The script carries every path it
+# uses and needs nothing on PATH, since a suite can run it under an environment
+# of its own.
 write_mktemp() {
     cat > "$1" <<SHIM
 #!/bin/sh
 made=\$($(printf '%q' "$REAL_MKTEMP") "\$@") || exit
+case \$made in
+    */*) dir=\${made%/*}/ ;;
+    *) dir=. ;;
+esac
+places=\$(CDPATH= cd -- "\$dir" 2>/dev/null &&
+    printf '%s\t%s\t%s' "\$PWD" "\$(pwd -P)" "\$($NATIVE_SPELLING "\$PWD")") || places=\$(printf '\t\t')
 args=\$(printf '\t%s' "\$@")
-printf '%s%s\n' "\${made##*/}" "\$args" >> $(printf '%q' "$2")
+printf '%s\t%s%s\n' "\$made" "\$places" "\$args" >> $(printf '%q' "$2")
 printf '%s\n' "\$made"
 SHIM
     chmod +x "$1"

@@ -567,12 +567,17 @@ bad "writes \$(mktemp -u)"
 bad "writes \$OWN/out"
 bad "error \"could not copy /srv/input to \$OWN/out\""
 bad "finds nothing in \$T"
+mktemp --version > /dev/null 2>&1 || true
+DIR=\$(mktemp -d)
+trap 'rmdir "\$DIR"' EXIT
+bad "resolves \$(cd "\$DIR" && pwd -P)/out"
+bad "converts \$(cygpath -m "\$DIR" 2>/dev/null || printf '%s' "\$DIR")/out"
 summarize
 FIXTURE
 )
 control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
-assert_contains "$OUT" "fails on the working tree too: 5" "... all five"
+assert_contains "$OUT" "fails on the working tree too: 7" "... all seven"
 
 # The stage's own name, `old` or `new`, is what differs between the runs.
 OUTSIDE_SUITE=$(new_suite test_zz_outside.sh <<FIXTURE
@@ -580,6 +585,8 @@ $FIXTURE_HEAD
 T=\${TMPDIR:-/tmp}
 bad "reads /mirror\$T/own.\${ROOT##*/}/out"
 bad "reads \"/srv/a\\\\\" b=\$T/own.\${ROOT##*/}/out\""
+MADE=\$(mktemp -u "\$T/made.XXXXXX")
+bad "copies to /srv/data/\${MADE##*/}/out"
 summarize
 FIXTURE
 )
@@ -589,6 +596,8 @@ for stage in "at the ref: old" "on the working tree: new"; do
     own="own.${stage#*: }/out"
     assert_contains "$OUT" "only ${stage%: *}: reads /mirror${TMPDIR:-/tmp}/$own" "... and the refusal gives the full name (${stage#*: })"
     assert_contains "$OUT" "only ${stage%: *}: reads \"/srv/a\\\" b=${TMPDIR:-/tmp}/$own\"" "... the quoted one too (${stage#*: })"
+    copied="only ${stage%: *}: copies to /srv/data/made\.[A-Za-z0-9]{6}/out"
+    assert_eq "$(grep -cE "$copied" <<< "$OUT" || true)" "1" "... and a temp file's name under another directory (${stage#*: })"
 done
 
 # Two assertions, one failing on each tree, that differ only in the template or
@@ -651,14 +660,25 @@ assert_eq "$RC" "2" "a name that varies at the ref alone is a setup failure too"
 assert_absent "$OUT" "MEANINGFUL" "... and is never called coverage"
 
 # The comparator alone. In a name, STAGE is each run's stage root, NAME text
-# that differs between the runs, and MADE a name that `mktemp "made by.XXXXXX"`
-# gave out.
+# that differs between the runs, and MADE the last component of what
+# `mktemp -d "/tmp/made by.XXXXXX"` gave out. INNER is the same for a file made in
+# that directory, and ROOTED for one made in the stage.
 COMPARE_DIR="$TMPROOT/compare"
 mkdir -p "$COMPARE_DIR"
 printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
 printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
-printf 'made by.x1Y2z3\t/srv/made by.XXXXXX\n' > "$COMPARE_DIR/old.made"
-printf 'made by.p4Q5r6\t/srv/made by.XXXXXX\n' > "$COMPARE_DIR/new.made"
+# write_made <side> <generated characters> — the record of those three calls, on a
+# host where `pwd`, `pwd -P` and cygpath each spell /tmp in their own way.
+write_made() {
+    local made="made by.$2"
+    printf '%s\t%s\t%s\t%s\t%s\n' \
+        "/tmp/$made" /tmp /private/tmp C:/msys64/tmp "/tmp/made by.XXXXXX" \
+        "/tmp/$made/in.$2" "/tmp/$made" "/private/tmp/$made" "C:/msys64/tmp/$made" "/tmp/$made/in.XXXXXX" \
+        "/stage/$1/own.$2" "/stage/$1" "/stage/$1" "" "/stage/$1/own.XXXXXX" \
+        > "$COMPARE_DIR/$1.made"
+}
+write_made old x1Y2z3
+write_made new p4Q5r6
 # compare_names <name>... — runs that each fail every one of the names.
 compare_names() {
     local name
@@ -666,32 +686,50 @@ compare_names() {
     : > "$COMPARE_DIR/new.out"
     for name in "$@"; do
         name="  FAIL: $name"
-        sed 's#STAGE#/stage/old#g; s#NAME#ownaaa#g; s#MADE#made by.x1Y2z3#g' <<< "$name" >> "$COMPARE_DIR/old.out"
-        sed 's#STAGE#/stage/new#g; s#NAME#ownbbb#g; s#MADE#made by.p4Q5r6#g' <<< "$name" >> "$COMPARE_DIR/new.out"
+        sed 's#STAGE#/stage/old#g; s#NAME#ownaaa#g; s#MADE#made by.x1Y2z3#g; s#INNER#in.x1Y2z3#g; s#ROOTED#own.x1Y2z3#g' <<< "$name" >> "$COMPARE_DIR/old.out"
+        sed 's#STAGE#/stage/new#g; s#NAME#ownbbb#g; s#MADE#made by.p4Q5r6#g; s#INNER#in.p4Q5r6#g; s#ROOTED#own.p4Q5r6#g' <<< "$name" >> "$COMPARE_DIR/new.out"
     done
     run python3 "$SCRIPT_DIR/fleet_control_compare.py" compare --kind bash \
         --old-output "$COMPARE_DIR/old.out" --old-roots "$COMPARE_DIR/old.roots" --old-tally "$#,$#,0" \
         --new-output "$COMPARE_DIR/new.out" --new-roots "$COMPARE_DIR/new.roots" --new-tally "$#,$#,0" \
         --old-made "$COMPARE_DIR/old.made" --new-made "$COMPARE_DIR/new.made"
 }
-# A name mktemp gave out is known wherever it is, and in a name built on it.
+# A path mktemp gave out is known in every spelling, and in a path built on it.
 MATCHING=(
-    'writes C:/msys64/tmp/MADE/out'
     'writes /tmp/MADE/out'
-    'writes "/srv/a b/MADE"'
+    'writes /private/tmp/MADE/out'
+    'writes C:/msys64/tmp/MADE/out'
+    'writes C:\msys64\tmp\MADE\out'
+    'writes /c/msys64/tmp/MADE/out'
+    'writes "/tmp/MADE"'
     'runs --out=/tmp/MADE/out'
-    'writes /srv/data/MADE-cache/MADE.log'
+    'error "could not copy /srv/input to /tmp/MADE/out"'
+    'writes /tmp/MADE-cache/out'
+    'writes /tmp/MADE/INNER/out'
+    'writes C:\msys64\tmp\MADE\INNER'
+    'writes STAGE/ROOTED/out'
     'reads STAGE/docs'
 )
 compare_names "${MATCHING[@]}"
 for line in "${MATCHING[@]}"; do
-    line=${line//MADE/made by.<tmp>}
+    line=${line//MADE/made by.<tmp>} line=${line//INNER/in.<tmp>} line=${line//ROOTED/own.<tmp>}
     assert_contains "$OUT" "both ${line//STAGE/<stage>}" "$line matches"
 done
-# None of these is a name mktemp gave out, whatever text it shares with one.
+# None of these is a path mktemp gave out, whatever text it shares with one.
 DISTINCT=(
-    'writes /srv/data/MADEx/out'
-    'writes /srv/data/xMADE/out'
+    'writes /srv/data/MADE/out'
+    'writes D:/msys64/tmp/MADE/out'
+    'writes C:/tmp/MADE/out'
+    'writes ../tmp/MADE/out'
+    'writes /mirror/tmp/MADE/out'
+    'writes /var//tmp/MADE/out'
+    'writes C:/work/output=/tmp/MADE/out'
+    'writes "C:/work/My output=/tmp/MADE/out"'
+    'writes "/srv/a\" b=/tmp/MADE/out"'
+    'writes /srv/a\ /tmp/MADE/out'
+    'writes /tmp/other/INNER/out'
+    'writes /tmp/MADEx/out'
+    'writes /tmp/xMADE/out'
     'writes /srv/data/NAME/out'
     'writes /srv/tmp.srcsNAME/out'
     'writes /srv/tmpv1NAME/out'
@@ -704,19 +742,24 @@ DISTINCT=(
 )
 compare_names "${DISTINCT[@]}"
 for line in "${DISTINCT[@]}"; do
-    kept=${line//NAME/ownaaa} kept=${kept//STAGE/<stage>}
+    kept=${line//NAME/ownaaa} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.x1Y2z3}
     assert_contains "$OUT" "only at the ref: ${kept//MADE/made by.x1Y2z3}" "$line keeps its full path"
+    kept=${line//NAME/ownbbb} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.p4Q5r6}
+    assert_contains "$OUT" "only on the working tree: ${kept//MADE/made by.p4Q5r6}" "... in both runs"
 done
 
-# label_of <name> [<mktemp argument>...] — what stands for the name in a case.
+# label_of <name> [<mktemp argument>...] — what stands in a case for a name that
+# mktemp gave out in /tmp.
 label_of() {
     python3 - "$SCRIPT_DIR" "$@" <<'PY' | tr -d '\r'
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from fleet_control_compare import made_labels
+from fleet_control_compare import Volatile
 
-print(made_labels("\t".join(sys.argv[2:])).get(sys.argv[2], "(not masked)"))
+made, *args = sys.argv[2:]
+record = "\t".join([f"/tmp/{made}", "/tmp", "/tmp", "", *args])
+print(Volatile([], record).mask(f"/tmp/{made}").removeprefix("/tmp/"))
 PY
 }
 assert_eq "$(label_of alpha.x1Y2z3 -d alpha.XXXXXX)" "alpha.<tmp>" "the template's fixed text stays"
@@ -727,7 +770,7 @@ assert_eq "$(label_of tmp.x1Y2z3a4B5 -d)" "tmp.<tmp>" "a name made without a tem
 assert_eq "$(label_of tmp.x1Y2z3a4B5 -p XXX)" "tmp.<tmp>" "... in a directory that reads like one"
 assert_eq "$(label_of alpha.x1Y2z3a4 -d -t alpha)" "alpha<tmp>" "BSD -t <prefix>"
 assert_eq "$(label_of alpha.XXXXXX.x1Y2z3a4 -t alpha.XXXXXX)" "alpha.XXXXXX<tmp>" "BSD -t <template>"
-assert_eq "$(label_of alpha.x1Y2z3 -talpha)" "(not masked)" "a name no argument accounts for"
+assert_eq "$(label_of alpha.x1Y2z3 -talpha)" "alpha.x1Y2z3" "a name no argument accounts for is not masked"
 
 echo "--- the result separates the kinds ---"
 KINDS_SUITE=$(new_suite test_zz_kinds.py <<'FIXTURE'

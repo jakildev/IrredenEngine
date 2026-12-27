@@ -18,9 +18,10 @@ failures differ in their reason.
 
 Two things in a bash name are masked, because they differ between the runs of an
 otherwise identical failure and are known exactly: the stage roots, and the
-characters `mktemp` generated. The rest of a `mktemp` name stays, with the call's
-place among those that used the same template, so that two temp files keep two
-names. No other text is masked for looking temporary.
+characters `mktemp` generated, in the path it gave out. The rest of that path
+stays, with the call's place among those that used the same template there, so
+that two temp files keep two names. The same characters under another directory
+stay too, and no text is masked for looking temporary.
 
 A bash name can still vary for a reason nothing here knows, so a failure only the
 working tree has may be one the ref has under another name. The two runs are then
@@ -61,6 +62,10 @@ _FAILED_IMPORT = "unittest.loader._FailedTest"
 _LAST_X_RUN_RE = re.compile(r"(.*?)(X+)([^X]*)")
 _DEFAULT_PREFIX = "tmp."  # what `mktemp` without a template starts a name with
 _DEFAULT_TEMPLATE = _DEFAULT_PREFIX + "X" * 10
+_DRIVE_RE = re.compile(r"[A-Za-z]:/")
+# Where a path can start in a case name: at a word, after opening punctuation or an
+# option's `=`. Anywhere else, the text ahead of it can be part of the path.
+_PATH_START = r"""(?<!\S)(?<!\\\s)(["'`(\[{<]*(?:-[\w-]*=["'`]?)?)"""
 
 
 class CompareError(Exception):
@@ -137,49 +142,63 @@ def fixed_parts(made, args):
     return max(found, key=lambda parts: len("".join(parts)), default=None)
 
 
-def made_labels(record):
-    """What stands for each name in a `mktemp` record, whose lines hold the last
-    component of a name and the arguments that made it, tab-separated."""
-    parts = {}
-    for line in record.splitlines():
-        made, *args = line.split("\t")
-        if made:
-            parts[made] = fixed_parts(made, args)
-    totals = Counter(parts.values())
-    seen = Counter()
-    labels = {}
-    for made, fixed in parts.items():
-        if fixed is None:
-            continue
-        seen[fixed] += 1
-        place = f" {seen[fixed]} of {totals[fixed]}" if totals[fixed] > 1 else ""
-        labels[made] = f"{fixed[0]}<tmp{place}>{fixed[1]}"
-    return labels
+def spellings(given, places):
+    """Every way a suite can print the path `mktemp` gave out as `given`, where
+    `places` are the spellings of the directory it is in."""
+    made = given.rpartition("/")[2]
+    found = {given, *(f"{place.rstrip('/')}/{made}" for place in places if place)}
+    for path in list(found):
+        if _DRIVE_RE.match(path):
+            found |= {path.replace("/", "\\"), f"/{path[0].lower()}{path[2:]}"}
+    return found
 
 
-class Volatile(NamedTuple):
-    """The text known to differ between one run and another of the same suite."""
+class Volatile:
+    """The text known to differ between one run and another of the same suite:
+    the stage roots, and each path in a `mktemp` record. A record line holds the
+    path as given out, three spellings of its directory (empty when unknown) and
+    the arguments that made it, tab-separated."""
 
-    stage_roots: list
-    made_labels: dict
+    def __init__(self, stage_roots, record):
+        self.stage_roots = stage_roots
+        # (pattern, replacement) pairs, a directory ahead of what was made in it.
+        self.made = []
+        calls = []
+        for line in record.splitlines():
+            if line.count("\t") < 4:  # text such as the first lines of `mktemp --help`
+                continue
+            given, logical, physical, native, *args = line.split("\t")
+            made = given.rpartition("/")[2]
+            fixed = fixed_parts(made, args)
+            if fixed:
+                calls.append((given, made, (logical, physical, native), fixed))
+        totals = Counter((places, fixed) for _, _, places, fixed in calls)
+        seen = Counter()
+        for given, made, places, fixed in calls:
+            seen[places, fixed] += 1
+            total = totals[places, fixed]
+            place = f" {seen[places, fixed]} of {total}" if total > 1 else ""
+            label = f"{fixed[0]}<tmp{place}>{fixed[1]}"
+            masked = {self.mask(path) for path in spellings(given, places)}
+            self.made += [
+                (
+                    re.compile(rf"{_PATH_START}{re.escape(path)}(?![A-Za-z0-9])"),
+                    path.removesuffix(made) + label,
+                )
+                for path in masked
+            ]
 
-
-def mask(name, volatile):
-    for root in volatile.stage_roots:
-        name = name.replace(root, "<stage>")
-    if not volatile.made_labels:
+    def mask(self, name):
+        for root in self.stage_roots:
+            name = name.replace(root, "<stage>")
+        for pattern, replacement in self.made:
+            name = pattern.sub(lambda match, text=replacement: match.group(1) + text, name)
         return name
-    made = "|".join(map(re.escape, sorted(volatile.made_labels, key=len, reverse=True)))
-    return re.sub(
-        rf"(?<![A-Za-z0-9])(?:{made})(?![A-Za-z0-9])",
-        lambda match: volatile.made_labels[match.group()],
-        name,
-    )
 
 
 def bash_failures(text, volatile):
     matches = (_BASH_FAIL_RE.match(line) for line in text.splitlines())
-    return Counter(mask(match.group(1), volatile) for match in matches if match)
+    return Counter(volatile.mask(match.group(1)) for match in matches if match)
 
 
 class Failures(NamedTuple):
@@ -350,8 +369,8 @@ def main(argv=None):
             args.kind,
             read_output(args.old_output),
             read_output(args.new_output),
-            Volatile(read_masked(args.old_roots), made_labels(read_output(args.old_made))),
-            Volatile(read_masked(args.new_roots), made_labels(read_output(args.new_made))),
+            Volatile(read_masked(args.old_roots), read_output(args.old_made)),
+            Volatile(read_masked(args.new_roots), read_output(args.new_made)),
             args.old_tally,
             args.new_tally,
         )
