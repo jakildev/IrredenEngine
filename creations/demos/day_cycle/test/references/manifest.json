@@ -1,0 +1,28 @@
+{
+  "demo": "day_cycle",
+  "target": "IRDayCycle",
+  "sweep_backends": ["macos-debug", "windows-debug", "linux-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": [
+    "day_noon_zoom2",
+    "day_noon_zoom4",
+    "default_view"
+  ],
+  "structural_only": [
+    "day_noon_zoom2",
+    "day_noon_zoom4",
+    "default_view"
+  ],
+  "structural": {
+    "day_noon_zoom2": [
+      {"metric": "clip", "roi": [864, 512, 832, 480], "roi_at": [2560, 1440], "min_occupancy": 0.35, "max_edge_touch_frac": 0.05}
+    ],
+    "day_noon_zoom4": [
+      {"metric": "clip", "roi": [480, 328, 1600, 912], "roi_at": [2560, 1440], "min_occupancy": 0.38, "max_edge_touch_frac": 0.05}
+    ],
+    "default_view": [
+      {"metric": "clip", "roi": [864, 512, 832, 480], "roi_at": [2560, 1440], "min_occupancy": 0.35, "max_edge_touch_frac": 0.05}
+    ]
+  },
+  "notes": "The sun position depends on how many updates ran before a capture, so every shot is gated structurally: each ROI is the floor and cubes' screen box, which must stay filled and clear of its own border. default_view is the plain-launch pose."
+}
