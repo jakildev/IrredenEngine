@@ -209,6 +209,11 @@ def merge_refusal(labels):
     return None
 
 
+def without_claims(labels):
+    """`labels` as they stand once every live claim is released."""
+    return {label for label in labels if not label.startswith(CLAIMS)}
+
+
 def park_refusal(labels):
     """The live claim that makes a target its holder's work, so not one to park
     for the human, or None. A launch does not ask this: the claim itself settles
@@ -232,7 +237,7 @@ def refusal(kind, state, labels, lane=None, parking=False):
 
     if state != "OPEN":
         return STALE_EXIT, f"live state is {state}"
-    settled = lane_refusal({label for label in labels if not label.startswith(CLAIMS)})
+    settled = lane_refusal(without_claims(labels))
     if settled:
         return STALE_EXIT, settled
     held = lane_refusal(labels) or (park_refusal(labels) if parking else None)

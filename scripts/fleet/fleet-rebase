@@ -28,7 +28,7 @@
 # remaining on its own: this script re-reads at most UNKNOWN_REFRESH_BUDGET
 # such rows per run over REST (`pulls/<N>`, which also kicks the
 # computation) and targets only one that comes back CONFLICTING; a row
-# still UNKNOWN, or over budget, is logged and skipped, with a retry
+# still UNKNOWN, unreadable, or over budget, is logged and skipped, with a retry
 # deadline so tier-0 re-reads it once GitHub has had its grace.
 #
 # Eligibility for the rebase pass (deliberately conservative — tier-0 must
@@ -86,9 +86,9 @@
 #                         per merger launch and keeps the trigger while any
 #                         remain
 # This script writes target lines only when llm_remaining > 0.
-# Cooldown, UNKNOWN and live-claim deferrals persist their next eligibility
-# epoch in state/merger-retry-at; the dispatcher wakes tier-0 once at that
-# deadline.
+# Cooldown, UNKNOWN and held-candidate (the slice's `merger_held`) deferrals
+# persist their next eligibility epoch in state/merger-retry-at; the dispatcher
+# wakes tier-0 once at that deadline.
 #
 # Usage:
 #   fleet-rebase --auto [--rearm-trigger] [--dry-run]
@@ -1589,9 +1589,7 @@ refresh_one_stale_head
 #   label cleanup only, no branch work.
 # - stale-cooldown: fleet:merger-cooldown on a MERGEABLE base==master PR —
 #   label cleanup only, no branch work (see cleanup_stale_cooldown).
-# - skip-labels: parked with another agent/human; neither tier touches it. One
-#   that only a live claim parks also leaves a retry deadline: its release need
-#   not change the projection.
+# - skip-labels: parked with another agent/human; neither tier touches it.
 # - cooling: a PR the LLM pass would otherwise act on, but its
 #   fleet:merger-cooldown is younger than the cooldown — no re-arm yet.
 # - llm-other: a PR the LLM merger's step-3 candidate rule admits and no
@@ -1603,9 +1601,6 @@ refresh_one_stale_head
 mapfile -t PR_LINES < <(python3 - "$SLICE" <<'PYEOF'
 import datetime
 import json, os, re, sys
-
-sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
-from fleet_gate_reader import CLAIM_PREFIXES
 
 skip_re = re.compile(os.environ["FLEET_REBASE_SKIP_RE"])
 cooldown_secs = int(os.environ.get("FLEET_MERGER_COOLDOWN_SECONDS", "600"))
@@ -1649,21 +1644,14 @@ def llm_verdict(labels, mergeable, pr):
         return "cooling"
     return "llm-other"
 
-
-def claim_only_park(labels, base, mergeable):
-    """True for a merge candidate that nothing but a live claim keeps from this
-    pass."""
-    if mergeable not in ("CONFLICTING", "UNKNOWN") and not (
-            "fleet:approved" in labels and base != "master"):
-        return False
-    barred = [label for label in labels if skip_re.search(label)]
-    return bool(barred) and all(label.startswith(CLAIM_PREFIXES) for label in barred)
-
 try:
     with open(sys.argv[1]) as f:
         data = json.load(f)
 except Exception:
     sys.exit(0)
+
+if data.get("merger_held"):
+    retry_deadlines.append(int(now.timestamp()) + HELD_RETRY_SECS)
 
 seen_heads = set()
 for pr in data.get("prs", []):
@@ -1673,8 +1661,6 @@ for pr in data.get("prs", []):
     head = pr.get("headRefName", "") or ""
     base = pr.get("baseRefName", "") or "master"
     mergeable = pr.get("mergeable", "")
-    if claim_only_park(labels, base, mergeable):
-        retry_deadlines.append(int(now.timestamp()) + HELD_RETRY_SECS)
     # Malformed record: a missing or whitespace-bearing field would shift
     # the space-separated columns downstream — leave it for the LLM pass.
     if (not repo or number in ("", None) or not head
@@ -1794,6 +1780,7 @@ for line in "${PR_LINES[@]:-}"; do
             UNKNOWN_REFRESHES_LEFT=$((UNKNOWN_REFRESHES_LEFT - 1))
             if ! _resolved=$(refresh_unknown "$repo_key" "$pr"); then
                 log "$repo_key#$pr: mergeable UNKNOWN; refresh failed — skipped, not counted"
+                note_retry_at $(( $(date +%s) + UNKNOWN_GRACE_SECONDS ))
                 continue
             fi
             case "$_resolved" in

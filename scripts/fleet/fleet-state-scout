@@ -99,6 +99,7 @@ from fleet_launch_admission import (
     merge_refusal,
     review_refusal,
     review_skip_label,
+    without_claims,
 )
 from fleet_model_field import MODEL_CLASSES, declared_class
 from fleet_stack_base import needs_orphan_check, unsafe_base_reason
@@ -5299,19 +5300,28 @@ def slice_merger(state):
     # tier-0 could hand to the LLM pass, each tagged with its
     # `_merger_candidate_signal`. `prs` stays the role's full read, less a PR
     # whose interrupted review is pinned to a head tier-0 would move.
-    out = {"prs": [], "merger_candidates": []}
+    #
+    # `merger_held` names every PR that would be a candidate but for a live
+    # claim or an interrupted review. Neither ending need change the
+    # projection, so tier-0 keeps a retry deadline while a row is here. Tier-0
+    # cannot find these in `prs`, which leaves some of them out.
+    out = {"prs": [], "merger_candidates": [], "merger_held": []}
     for repo_key in ("engine", "game"):
         repo_state = state["repos"].get(repo_key, {})
         for pr in repo_state.get("prs", []):
-            if fleet_review_replay.transaction_pending(pr):
-                continue
             labels = set(pr["labels"])
             mergeable = pr.get("mergeable")
             base_ref = pr.get("baseRefName", "master")
+            pinned = fleet_review_replay.transaction_pending(pr)
+            candidate = None if pinned else _merger_candidate_signal(
+                labels, mergeable, base_ref, pr.get("checks"))
+            if not candidate and _merger_candidate_signal(
+                    without_claims(labels), mergeable, base_ref, pr.get("checks")):
+                out["merger_held"].append({"repo": repo_key, "number": pr["number"]})
+            if pinned:
+                continue
             approved = "fleet:approved" in labels
             blocked = mergeable not in (None, "", "MERGEABLE", "UNKNOWN")
-            candidate = _merger_candidate_signal(labels, mergeable, base_ref,
-                                                 pr.get("checks"))
             if approved or blocked or candidate:
                 out["prs"].append(_slice_pr_with_repo(repo_key, pr))
             if candidate:

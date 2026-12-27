@@ -249,7 +249,8 @@ class InterruptedTransactionOwnsThePr(unittest.TestCase):
                 self.assertEqual(worker["feedback_prs"] + worker["semantic_conflict_prs"], [])
                 self.assertEqual(slice_opus_reviewer(state)["flagged_prs"], [])
                 self.assertEqual(_scout.slice_smoke_worker(state)["smoke_pending_prs"], [])
-                self.assertEqual(_scout.slice_merger(state), {"prs": [], "merger_candidates": []})
+                merger = _scout.slice_merger(state)
+                self.assertEqual((merger["prs"], merger["merger_candidates"]), ([], []))
 
     def test_control_the_same_prs_without_it_reach_other_lanes(self):
         reached = set()

@@ -25,14 +25,20 @@ This harness locks in the behavior:
     merges without waiting for smoke, so an approved conflicting PR is
     merger work whatever smoke it still owes.
   - The slice's `merger_candidates` names every PR tier-0 could hand to
-    the LLM pass as a `merge:<repo>:<N>` target.
+    the LLM pass as a `merge:<repo>:<N>` target, and `merger_held` every PR
+    that only a claim or an interrupted review keeps out of that table.
 """
 import importlib.machinery
 import importlib.util
+import itertools
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fleet_decline import CLAIMS  # noqa: E402
 
 _SCRIPT = Path(__file__).parent.parent / "fleet-state-scout"
 _loader = importlib.machinery.SourceFileLoader("fleet_state_scout", str(_SCRIPT))
@@ -902,6 +908,47 @@ class MergerCandidates(unittest.TestCase):
         # An unrecognised state the slice would otherwise drop still rides
         # `prs` when it is a candidate.
         self.assertEqual([pr["number"] for pr in out["prs"]], [99])
+
+
+class MergerHeld(unittest.TestCase):
+    """`merger_held` is what tier-0 waits for: a PR is there exactly while
+    ending its claims and its interrupted review would make it a candidate."""
+
+    BASES = ("master", "claude/parent")
+    MERGEABLE = ("CONFLICTING", "UNKNOWN", "MERGEABLE")
+    LABELS = ([], ["fleet:approved"], ["fleet:changes-made"], ["fleet:needs-fix"],
+              ["fleet:semantic-conflict"], ["fleet:approved", "fleet:gated"])
+
+    @staticmethod
+    def _slice(labels, pinned=False, **fields):
+        pr = _pr(101, labels=labels, **fields)
+        if pinned:
+            pr["pending_fleet_review"] = {"head": "a" * 40}
+        out = slice_merger(_state([pr]))
+        return ([c["number"] for c in out["merger_candidates"]], out["merger_held"])
+
+    def test_a_barred_pr_is_held_exactly_when_the_free_one_is_a_candidate(self):
+        seen = set()
+        claims = [[]] + [[f"{prefix}mac-pool-2"] for prefix in CLAIMS]
+        for base, mergeable, labels, claim, pinned in itertools.product(
+                self.BASES, self.MERGEABLE, self.LABELS, claims, (False, True)):
+            fields = {"base": base, "mergeable": mergeable}
+            free, _ = self._slice(labels, **fields)
+            candidates, held = self._slice(labels + claim, pinned, **fields)
+            with self.subTest(labels=labels + claim, pinned=pinned, **fields):
+                if free and not candidates:
+                    self.assertEqual(held, [{"repo": "engine", "number": 101}])
+                else:
+                    self.assertEqual(held, [])
+                self.assertFalse(pinned and candidates)
+                seen.add((bool(candidates), bool(held)))
+        self.assertEqual(seen, {(True, False), (False, True), (False, False)})
+
+    def test_a_claim_moves_the_pr_from_one_table_to_the_other(self):
+        fields = {"mergeable": "UNKNOWN"}
+        self.assertEqual(self._slice([], **fields), ([101], []))
+        self.assertEqual(self._slice(["fleet:amending-mac-pool-2"], **fields),
+                         ([], [{"repo": "engine", "number": 101}]))
 
 
 class ReduceChecks(unittest.TestCase):

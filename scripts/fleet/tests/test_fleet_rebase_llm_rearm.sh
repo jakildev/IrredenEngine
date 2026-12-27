@@ -24,8 +24,8 @@
 #   T4: CONFLICTING + fleet:merger-cooldown updated just now → cooling, no
 #       re-arm.
 #   T5: CONFLICTING + fleet:merger-cooldown updated 20 min ago → re-arms.
-#   T6: UNKNOWN never counts on the cached value: unrefreshable → skipped,
-#       no trigger; refreshed to CONFLICTING → a target; refreshed to
+#   T6: UNKNOWN never counts on the cached value: unrefreshable → skipped with
+#       a retry deadline, no trigger; refreshed to CONFLICTING → a target; refreshed to
 #       MERGEABLE → human; still null → skipped with a retry deadline;
 #       merged → dropped; the refresh budget is two per run.
 #   T7: MERGEABLE + fleet:merger-cooldown (no other skip label) →
@@ -170,11 +170,15 @@ unknown_row() {  # $1 = number, $2 = updatedAt age (s)
 }
 reset_stub
 write_slice "[$(unknown_row 502 600)]"
+rm -f "$FLEET_STATE_DIR/merger-retry-at"
 T6a=$(run_rebase)
 assert_contains "$T6a" "mergeable UNKNOWN; refresh failed — skipped, not counted" "T6a unrefreshable UNKNOWN is logged and skipped"
 assert_contains "$T6a" "llm_remaining=0 human_remaining=0 cooling=0 unknown_skipped=1" "T6a stale UNKNOWN alone is not remaining"
 assert_absent "$T6a" "re-armed merger trigger" "T6a no re-arm logged"
 assert_trigger_absent "T6a no trigger written"
+deadline=$(cat "$FLEET_STATE_DIR/merger-retry-at" 2>/dev/null || echo 0)
+(( deadline > $(date +%s) )) && ok "T6a an unreadable row leaves tier-0 a retry deadline" \
+    || bad "T6a an unreadable row must leave tier-0 a retry deadline (got $deadline)"
 assert_contains "$(cat "$GH_STUB_LOG")" "api repos/jakildev/IrredenEngine/pulls/502 --jq" "T6a the row was re-read over REST"
 
 reset_stub
@@ -306,45 +310,80 @@ else
     bad "a new empty projection must cancel an obsolete deadline"
 fi
 
-echo "T11b: a candidate that only a live claim parks comes back after the release"
-held_row() {  # $1 = mergeable, $2 = base, $3... = labels
-    local mergeable="$1" base="$2" names
-    shift 2
-    names=$(printf '"%s",' "$@")
-    write_slice "[{\"repo\":\"engine\",\"number\":506,\"headRefName\":\"claude/506-x\",\"baseRefName\":\"$base\",\"mergeable\":\"$mergeable\",\"updatedAt\":\"$(iso_ago 3600)\",\"labels\":[${names%,}]}]"
+echo "T11b: a candidate that only a claim or an interrupted review bars comes back"
+RETRY_AT="$FLEET_STATE_DIR/merger-retry-at"
+# The scout's own slice of one PR: a hand-written slice can hold a row the scout
+# leaves out. $1 = mergeable, $2 = base, $3 = pinned|free (an interrupted
+# review), $4... = labels
+scout_slice() {
+    python3 - "$SCRIPT_DIR/fleet-state-scout" "$@" > "$FLEET_STATE_DIR/projections/merger.json" <<'PYEOF'
+import importlib.machinery, importlib.util, json, sys
+
+script, mergeable, base, pinned, *labels = sys.argv[1:]
+loader = importlib.machinery.SourceFileLoader("fleet_state_scout", script)
+scout = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(scout)
+pr = {"number": 506, "title": "t", "headRefName": "claude/506-x", "baseRefName": base,
+      "mergeable": mergeable, "updatedAt": "2026-01-01T00:00:00Z", "labels": labels}
+if pinned == "pinned":
+    pr["pending_fleet_review"] = {"head": "a" * 40}
+print(json.dumps(scout.slice_merger({"repos": {"engine": {"prs": [pr]}}})))
+PYEOF
 }
-t11b() {  # $1 = due|none, then held_row's arguments
-    local want="$1" began due
-    shift
-    reset_stub
-    rm -f "$FLEET_STATE_DIR/merger-retry-at"
-    held_row "$@"
+# assert_held "<label>" — run tier-0: no target, and a deadline 300 s away.
+assert_held() {
+    local began due
+    rm -f "$RETRY_AT"
     began=$(date +%s)
     run_rebase >/dev/null
-    due=$(cat "$FLEET_STATE_DIR/merger-retry-at" 2>/dev/null || echo 0)
-    if [[ "$want" == due ]]; then
-        (( due >= began + 300 && due <= $(date +%s) + 300 )) && ok "$*: looked at again in 300 s" \
-            || bad "$*: must be looked at again in 300 s (began $began, due $due)"
-    else
-        assert_eq "$due" "0" "$*: no deadline"
-    fi
+    due=$(cat "$RETRY_AT" 2>/dev/null || echo 0)
+    (( due >= began + 300 && due <= $(date +%s) + 300 )) && ok "$1: looked at again in 300 s" \
+        || bad "$1: must be looked at again in 300 s (began $began, due $due)"
+    assert_trigger_absent "$1: no trigger written"
+}
+elapse_deadline() {
+    printf '1\n' > "$RETRY_AT"
+    dispatch_due
+    [[ -f "$TRIGGER" && ! -s "$TRIGGER" ]] && ok "the deadline wakes tier-0" || bad "the deadline must wake tier-0"
+    rm -f "$TRIGGER"
+}
+# A hold that outlives the first deadline, then ends with no other change.
+# $1 = mergeable, $2 = base, $3 = pinned|free, $4 = the claim label or "",
+# $5... = labels that stay
+t11b() {
+    local mergeable="$1" base="$2" pinned="$3" claim="$4" name="$*"
+    shift 4
+    reset_stub
+    pull_fixture 506 open false false
+    scout_slice "$mergeable" "$base" "$pinned" ${claim:+"$claim"} "$@"
+    assert_held "$name"
+    elapse_deadline
+    assert_held "$name, still held at the deadline"
+    elapse_deadline
+    scout_slice "$mergeable" "$base" free "$@"
+    run_rebase >/dev/null
+    assert_trigger_llm "$name: named again after the release" "merge:engine:506"
+}
+t11b UNKNOWN master free fleet:amending-mac-pool-3
+t11b CONFLICTING master free fleet:amending-mac-pool-3 fleet:changes-made
+t11b CONFLICTING master free fleet:claim-mac-pool-3
+t11b UNKNOWN claude/505-x free fleet:amending-mac-pool-3
+t11b CONFLICTING master pinned ""
+t11b UNKNOWN master pinned fleet:reviewing-mac-pool-3
+
+# assert_not_held <scout_slice's arguments>
+assert_not_held() {
+    reset_stub
+    rm -f "$RETRY_AT"
+    scout_slice "$@"
+    run_rebase >/dev/null
+    assert_eq "$(cat "$RETRY_AT" 2>/dev/null || true)" "" "$*: no deadline"
     assert_trigger_absent "$*: no trigger written"
 }
-t11b due CONFLICTING master fleet:approved fleet:amending-mac-pool-3
-t11b due CONFLICTING master fleet:changes-made fleet:claim-mac-pool-3
-t11b due UNKNOWN master fleet:amending-mac-pool-3
-t11b due MERGEABLE claude/505-x fleet:approved fleet:amending-mac-pool-3
-t11b none CONFLICTING master fleet:needs-fix fleet:amending-mac-pool-3
-t11b none MERGEABLE master fleet:approved fleet:amending-mac-pool-3
-t11b due CONFLICTING master fleet:amending-mac-pool-3
-printf '1\n' > "$FLEET_STATE_DIR/merger-retry-at"
-dispatch_due
-[[ -f "$TRIGGER" && ! -s "$TRIGGER" ]] && ok "the deadline wakes tier-0" || bad "the deadline must wake tier-0"
-rm -f "$TRIGGER"
-held_row CONFLICTING master fleet:changes-made
-run_rebase >/dev/null
-assert_trigger_llm "the released PR is named again" "merge:engine:506"
-rm -f "$FLEET_STATE_DIR/merger-retry-at" "$TRIGGER"
+assert_not_held CONFLICTING master free fleet:needs-fix fleet:amending-mac-pool-3
+assert_not_held CONFLICTING master pinned fleet:needs-fix
+assert_not_held MERGEABLE master free fleet:approved fleet:amending-mac-pool-3
+rm -f "$RETRY_AT" "$TRIGGER"
 
 echo "T12: deadline publication during consumption survives"
 export FLEET_TEST_REAL_CAT
