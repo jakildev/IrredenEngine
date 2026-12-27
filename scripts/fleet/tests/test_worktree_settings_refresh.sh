@@ -383,7 +383,7 @@ except OSError:
 ')" "True True ['settings.local.json']" \
     "T8e: a file saved on every attempt keeps its last save and counts as a failure"
 
-echo "T8f-T8n: a save at the replacement boundary"
+echo "T8f-T8o: a save at the replacement boundary"
 # boundary_case <python> — `at_exchange` maps the number of a file exchange to
 # what happens right before it, when every check ahead of it has been made.
 boundary_case() {
@@ -490,13 +490,93 @@ print(attempt(), *result())
 assert_eq "$(open_writer_case '
 writers = []
 at_exchange[1] = at_exchange[2] = lambda: writers.append(opened())
-print(attempt(), len(os.listdir(folder)))
-for name, writer in zip(("one", "two"), writers):
-    finish(writer, name)
-saved = [json.load(open(os.path.join(folder, name), encoding="utf-8")) for name in os.listdir(folder)]
-print(sorted(settings["permissions"]["deny"][0] for settings in saved))
-')" "deferred 2
-['one', 'two']" "T8n: with a writer on each side of the exchange, both files are kept"
+print(attempt())
+finish(writers[0], "one")
+print(attempt())
+finish(writers[1], "two")
+print(attempt(), *result())
+')" "deferred
+deferred
+True ['one', 'two'] True ['settings.local.json']" \
+    "T8n: with a writer on each side of the exchange, a later run keeps both saves"
+assert_eq "$(open_writer_case '
+handles = []
+at_exchange[1] = lambda: handles.append(opened())
+at_exchange[2] = lambda: handles.append(open(path, encoding="utf-8"))
+print(attempt())
+finish(handles[0])
+handles[1].close()
+print(attempt(), *result())
+')" "deferred
+True ['held'] True ['settings.local.json']" \
+    "T8o: so does one after a writer on the old file and a reader on the new one"
+
+echo "T8p-T8s: a file that an unfinished exchange left behind"
+# leftover_case <python> — `interrupt(settings)` stops a refresh after its first
+# exchange, with the old file under the temporary name and `settings` saved in it.
+leftover_case() {
+    boundary_case '
+def interrupt(settings=None):
+    put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"]}, "env": {"OLD": "1"}}))
+    def stop():
+        if settings is not None:
+            left = [name for name in os.listdir(folder) if name.endswith(".tmp")]
+            with open(os.path.join(folder, left[0]), "w", encoding="utf-8") as f:
+                f.write(settings)
+        raise OSError("interrupted")
+    at_exchange[2] = stop
+    closed, g._wait_until_closed = g._wait_until_closed, lambda name: name == path
+    try:
+        g.refresh(path, *rest)
+    except OSError as error:
+        print(error, len(os.listdir(folder)))
+    g._wait_until_closed = closed
+def kept():
+    settings = json.loads(get())
+    permissions = settings["permissions"]
+    return "Bash(old-allow:*)" in permissions["allow"], permissions.get("deny"), permissions.get("ask"), settings["env"].get("OLD"), os.listdir(folder)
+'"$1"
+}
+assert_eq "$(leftover_case '
+interrupt(json.dumps({"permissions": {"deny": ["late"], "ask": ["old-ask"]}, "env": {"OLD": "2"}}))
+print(g.refresh(path, *rest), *kept())
+')" "interrupted 3
+True False ['late'] ['old-ask'] 2 ['settings.local.json']" \
+    "T8p: what a save added, removed and changed in it reaches the live file"
+assert_eq "$(leftover_case '
+interrupt()
+settings = json.loads(get())
+settings["permissions"]["allow"].remove("Bash(old-allow:*)")
+settings["permissions"]["ask"].append("new-ask")
+settings["env"]["OLD"] = "3"
+put(json.dumps(settings))
+print(g.refresh(path, *rest), *kept())
+')" "interrupted 3
+True False None ['old-ask', 'new-ask'] 3 ['settings.local.json']" \
+    "T8q: without a save in it, later edits of the live file stand"
+assert_eq "$(leftover_case '
+interrupt("{not json")
+g.PARSE_RETRY_SECONDS = 0
+print(g.refresh(path, *rest), *kept())
+')" "interrupted 3
+False True None ['old-ask'] 1 ['settings.local.json']" \
+    "T8r: malformed content in it removes nothing from the live file"
+assert_eq "$(leftover_case '
+interrupt(json.dumps({"permissions": {"deny": ["late"]}}))
+real_replace = g._replace_file
+def fail(*args):
+    raise OSError("no space")
+g._replace_file = fail
+try:
+    g.refresh(path, *rest)
+except OSError as error:
+    print(error, len(os.listdir(folder)))
+g._replace_file = real_replace
+print(g.refresh(path, *rest), *kept())
+')" "interrupted 3
+no space 3
+True False ['late'] [] None ['settings.local.json']" \
+    "T8s: it stays until its save has been written"
 
 echo "T9: a file is replaced in one step"
 assert_eq "$(generator_case '
@@ -539,7 +619,17 @@ print("status", status)
 ' | sed 's,.*/pool,pool,')" "pool-1
 pool-2: held open
 pool-3
-status 1" "T10: the others are written, the failure is named, and the exit status is 1"
+status 1" "T10a: the others are written, the failure is named, and the exit status is 1"
+assert_eq "$(generator_case '
+os.makedirs(f"{root}/.claude/worktrees/pool-1")
+sys.stderr = sys.stdout
+with g._only_run(root):
+    print(g.main([root, f"{root}/none", ""]), os.listdir(f"{root}/.claude/worktrees/pool-1"))
+print(g.main([root, f"{root}/none", ""]))
+' | sed 's,^/.*/pool,pool,; s,: .*holds the lock.*,: locked,')" "worktree settings: locked
+1 []
+pool-1
+0" "T10b: a second run at the same time writes nothing and fails"
 
 echo "T11: the dispatcher's miss counting"
 REFRESH_BLOCK="$TMPROOT/refresh-block.sh"

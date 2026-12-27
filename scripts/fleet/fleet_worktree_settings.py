@@ -18,8 +18,10 @@ line. A worktree that cannot be written is named on stderr, the others are still
 written, and the exit status is 1.
 """
 
+import contextlib
 import ctypes
 import errno
+import glob
 import json
 import os
 import signal
@@ -46,8 +48,12 @@ MERGE_ATTEMPTS = 5
 CLOSE_ATTEMPTS = 5
 CLOSE_RETRY_SECONDS = 0.1
 
-# How often the two files of an exchange trade places before both are kept.
-EXCHANGE_LIMIT = 4
+# How often the two files of an exchange trade places before both are kept. Odd,
+# so the older one, which its writer opened first, ends up as the live file.
+EXCHANGE_LIMIT = 3
+
+TEMPORARY_SUFFIX = ".tmp"
+BASELINE_SUFFIX = ".baseline"
 
 # The allows every fleet agent needs beyond the user-level
 # ~/.claude/settings.json entries. A rule deleted here stays in every existing
@@ -368,6 +374,26 @@ def _unlink_if_present(path):
         pass
 
 
+def _leftover_prefix(path):
+    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.")
+
+
+def _baseline_of(temporary):
+    """The file beside `temporary` with the bytes that were generated.
+
+    A person's entries are the same in it and in the file it was generated from.
+    So whichever of the two an unfinished exchange leaves as `temporary`, a
+    difference from this one is a save, apart from what `render` rewrites anyway.
+    """
+    return f"{temporary}{BASELINE_SUFFIX}"
+
+
+def _discard(temporary):
+    # In this order: a temporary file without a baseline holds no save.
+    _unlink_if_present(temporary)
+    _unlink_if_present(_baseline_of(temporary))
+
+
 def _has_open_writer(path):
     """Whether a process holds `path` open and could still write to it.
 
@@ -442,12 +468,16 @@ def _replace_file(path, data, expected):
 
     A new file gets the umask's mode, an old one keeps its own.
     """
-    temporary = os.path.join(
-        os.path.dirname(path), f".{os.path.basename(path)}.{os.getpid()}.tmp"
-    )
+    # The time as well, because a leftover can carry a process id that is in use again.
+    unique = f"{os.getpid()}-{time.time_ns()}"
+    temporary = f"{_leftover_prefix(path)}{unique}{TEMPORARY_SUFFIX}"
+    baseline = _baseline_of(temporary)
     try:
-        with open(temporary, "wb") as f:
-            f.write(data)
+        # Ahead of the temporary file, so whatever interrupts an exchange leaves
+        # both. A first write displaces no file and needs none.
+        for name in (temporary,) if expected is None else (baseline, temporary):
+            with open(name, "wb") as f:
+                f.write(data)
         if expected is None:
             # Unlike a rename, a link fails when a save created the file first.
             os.link(temporary, path)
@@ -458,20 +488,20 @@ def _replace_file(path, data, expected):
         os.chmod(temporary, os.stat(path).st_mode & 0o777)
         _exchange(temporary, path)
     except (FileExistsError, FileNotFoundError):
-        _unlink_if_present(temporary)
+        _discard(temporary)
         return False
     except BaseException:
-        _unlink_if_present(temporary)
+        _discard(temporary)
         raise
     # From here the temporary file can be the only copy of a save, so an error
-    # leaves it in place.
+    # leaves it in place for `_leftover_saves` of a later run.
     placed = data
     for exchanges in range(EXCHANGE_LIMIT):
         # In this order: a writer can save and close between the two.
         closed = _wait_until_closed(temporary)
         displaced = _read_bytes(temporary)
         if closed and displaced == expected:
-            os.unlink(temporary)
+            _discard(temporary)
             return exchanges == 0
         _exchange(temporary, path)
         # Another writer may have opened or saved `placed` meanwhile, so that file
@@ -480,21 +510,69 @@ def _replace_file(path, data, expected):
     raise OSError(errno.EBUSY, f"still open in another process, as is {temporary}", path)
 
 
+def _leftover_saves(path):
+    """(temporary file, baseline, saved settings) for each exchange that did not finish.
+
+    OSError while a writer still has such a file open, because its save is not
+    complete. Baseline and saved are equal where the file holds no save.
+    """
+    saves = []
+    pattern = f"{glob.escape(_leftover_prefix(path))}*{TEMPORARY_SUFFIX}"
+    for temporary in sorted(glob.glob(pattern)):
+        if not _wait_until_closed(temporary):
+            raise OSError(errno.EBUSY, "still open in another process", temporary)
+        _, saved = _read_existing(temporary)
+        raw_baseline, baseline = _read_existing(_baseline_of(temporary))
+        if raw_baseline is None or not saved:
+            # Never exchanged, or malformed, which counts as no settings here too.
+            saved = baseline
+        saves.append((temporary, baseline, saved))
+    return saves
+
+
+def _merge_save(current, baseline, saved):
+    """`current` plus what `saved` added to, removed from or changed in `baseline`.
+
+    A value that `current` changed as well keeps its current state.
+    """
+    merged = dict(current)
+    for key in {**baseline, **saved}:
+        was, now, mine = baseline.get(key), saved.get(key), current.get(key)
+        if now == was:
+            continue
+        kinds = {type(value) for value in (was, now, mine) if value is not None}
+        if kinds == {dict}:
+            merged[key] = _merge_save(_as_dict(mine), _as_dict(was), _as_dict(now))
+        elif kinds == {list}:
+            was, now, mine = _as_list(was), _as_list(now), _as_list(mine)
+            merged[key] = [item for item in mine if item in now or item not in was]
+            merged[key] += [item for item in now if item not in was and item not in mine]
+        elif mine == was:
+            merged[key] = now
+            if now is None:
+                del merged[key]
+    return merged
+
+
 def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     """Bring one settings file up to date. True when its bytes changed.
 
-    A save that arrives during the merge is merged in turn. OSError when the file
-    is saved on every attempt or stays open in another process; the last save is
-    then left in place.
+    A save that arrives during the merge is merged in turn, and so is one that an
+    unfinished exchange left in a temporary file. OSError when the file is saved on
+    every attempt or stays open in another process; the last save is then left in
+    place.
     """
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
+    leftovers = _leftover_saves(settings_file)
     for _ in range(MERGE_ATTEMPTS):
         raw, existing = _read_existing(settings_file)
+        for _, baseline, saved in leftovers:
+            existing = _merge_save(existing, baseline, saved)
         data = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
-        if data == raw:
-            return False
-        if _replace_file(settings_file, data, raw):
-            return True
+        if data == raw or _replace_file(settings_file, data, raw):
+            for temporary, _, _ in leftovers:
+                _discard(temporary)
+            return data != raw
     raise OSError(f"{settings_file} was saved during each of {MERGE_ATTEMPTS} merges")
 
 
@@ -518,6 +596,29 @@ def fleet_worktrees(engine_root, game_root):
     return [(path, root) for path, root in candidates if os.path.isdir(path)]
 
 
+@contextlib.contextmanager
+def _only_run(engine_root):
+    """Held while the files are written. OSError when another run holds it.
+
+    A second run would take the first one's temporary files for leftovers. The
+    system drops the lock when its holder ends.
+    """
+    lock = f"{engine_root}/.claude/.worktree-settings.lock"
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    with open(lock, "ab") as f:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise OSError(error.errno, "another run holds the lock", lock) from error
+        yield
+
+
 def main(argv):
     if len(argv) not in (2, 3):
         print(
@@ -527,6 +628,15 @@ def main(argv):
         return 2
     engine_root, game_root = argv[:2]
     tool_shell = argv[2] if len(argv) == 3 else ""
+    try:
+        with _only_run(engine_root):
+            return _refresh_all(engine_root, game_root, tool_shell)
+    except OSError as error:
+        print(f"worktree settings: {error}", file=sys.stderr)
+        return 1
+
+
+def _refresh_all(engine_root, game_root, tool_shell):
     status = 0
     for worktree, repo_root in fleet_worktrees(engine_root, game_root):
         settings_file = f"{worktree}/.claude/settings.local.json"

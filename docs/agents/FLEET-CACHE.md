@@ -305,7 +305,10 @@ the existing files keep it. A save that arrives during a refresh is merged in
 turn: the new file is exchanged with the old one in one step, and a displaced
 file that holds a newer save, or that a writer still has open, goes back. A file
 that is saved on every attempt or stays open is left for the next tick, and so is
-one on a file system without that exchange.
+one on a file system without that exchange. When both files of an exchange stay
+open, or a run is interrupted, the second one stays beside the live file as
+`.settings.local.json.<pid>-<time>.tmp`. The next run merges a save it holds and then
+deletes it. One run writes at a time.
 
 The refresh runs the merged blob, not the file on disk. It is withheld while the
 main clone's copy differs from `origin/master` (an uncommitted edit, another
