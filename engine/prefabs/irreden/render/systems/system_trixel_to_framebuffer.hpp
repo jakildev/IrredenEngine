@@ -1268,9 +1268,7 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
     // backing texel spans whole framebuffer pixels; the continuous zoom policy
     // places with `IRMath::cameraRasterGatherTranslation` instead.
     static vec2 snappedGatherTranslation(const vec2 &cameraTrixelOffset, const vec2 &zoomLevel) {
-        const IRMath::CameraSubPixelOffsets sub =
-            IRMath::cameraSubPixelOffsets(cameraTrixelOffset, zoomLevel, ivec2(1));
-        return vec2(sub.framebufferGamePxOffset_);
+        return IRRender::gatherTranslation(nullptr, cameraTrixelOffset, vec2(0.0f), zoomLevel, 1);
     }
 
     // IRPrefab::PerAxisCanvas::scatterCameraOffset, under the name this

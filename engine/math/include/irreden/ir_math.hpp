@@ -1586,8 +1586,9 @@ constexpr vec2 pos2DIsoToPos2DGameResolution(const vec2 position, const vec2 zoo
 /// Camera sub-pixel decomposition for the trixel-canvas → framebuffer →
 /// screen blit chain. See @ref cameraSubPixelOffsets.
 struct CameraSubPixelOffsets {
-    /// Game-pixel offset for the trixel-canvas-to-framebuffer placement
-    /// (the gather centre `TRIXEL_TO_FRAMEBUFFER` hands `placeGatherQuad`).
+    /// Game-pixel offset for the trixel-canvas-to-framebuffer placement,
+    /// signed for the screen. A framebuffer whose Y counts up needs it
+    /// converted, as `IRRender::gatherTranslation` does.
     ivec2 framebufferGamePxOffset_;
 
     /// Screen-pixel residual for the framebuffer-to-screen upscale blit
