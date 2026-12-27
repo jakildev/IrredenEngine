@@ -52,13 +52,19 @@ template <> struct System<HOVER_HELP> {
                       : &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
     }
 
+    // Whether the strip can read this widget once the pointer is over it.
+    static bool
+    readable(const IRComponents::C_HitBox2DGui &hitbox, const IRComponents::C_Widget &widget) {
+        return hitbox.enabled_ && widget.visible_ && !widget.disabled_;
+    }
+
     void tick(
         IREntity::EntityId entity,
         const IRComponents::C_HoverHelp &,
         const IRComponents::C_HitBox2DGui &hitbox,
         const IRComponents::C_Widget &widget
     ) {
-        if (!hitbox.enabled_ || !hitbox.hovered_ || !widget.visible_ || widget.disabled_) {
+        if (!hitbox.hovered_ || !readable(hitbox, widget)) {
             return;
         }
         const auto area =
@@ -211,7 +217,7 @@ template <> struct System<HOVER_HELP> {
              IRCommand::getCommandManager().getCommandRegistrations()) {
             if (registration.name == helpName) {
                 if (!value.empty()) {
-                    value += " · ";
+                    value += IRPrefab::HoverHelp::kIdleSeparator;
                 }
                 value += IRCommand::keyButtonToString(registration.button) + " help";
                 break;
@@ -220,7 +226,7 @@ template <> struct System<HOVER_HELP> {
         const std::string &hint = help_->idleHint_;
         if (!hint.empty()) {
             if (!value.empty()) {
-                value += " · ";
+                value += IRPrefab::HoverHelp::kIdleSeparator;
             }
             value += hint;
         }

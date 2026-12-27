@@ -296,18 +296,33 @@ def _has_presentation_suite(text: str) -> bool:
     return cpp_suite or (lua_suite and "Presentation::renderSystems(" in text)
 
 
+_SETTING_CALLS = (
+    # Each pattern with the argument count at which the call carries a description.
+    (re.compile(r"\b(?:Settings::|IRSettings\.)registerBool\s*\("), 4),
+    (re.compile(r"\b(?:Settings::|IRSettings\.)registerEnum\s*\("), 5),
+    (re.compile(r"\b(?:Settings::|IRSettings\.)registerFloat\s*\("), 6),
+)
+
+
 def _call_count(
-    sources: list[tuple[str, str]], pattern: re.Pattern[str], minimum_args: int
+    sources: list[tuple[str, str]],
+    pattern: re.Pattern[str],
+    minimum_args: int,
+    *,
+    described: bool = False,
 ) -> int:
-    """Count calls selected by ``pattern`` that lack the requested arguments."""
-    missing = 0
+    """Count calls selected by ``pattern`` that lack the requested arguments.
+
+    With ``described``, count the calls that have them instead.
+    """
+    count = 0
     for path, text in sources:
         masked = mask_source(path, text)
         for match in pattern.finditer(masked):
             arguments = call_arguments(masked, match.end() - 1, lua=path.endswith(".lua"))
-            if arguments is None or len(arguments) < minimum_args:
-                missing += 1
-    return missing
+            has_them = arguments is not None and len(arguments) >= minimum_args
+            count += has_them == described
+    return count
 
 
 def _raw_string_literals(text: str) -> list[str]:
@@ -409,18 +424,15 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 elif rule == "R5":
                     row[rule] = int(not any(token in masked_sources for token in (
                         "HoverHelp::set(", "HoverHelp::setSceneDefault(",
-                        "IRGui.setHelp(", "IRGui.setSceneHelp(")))
+                        "IRGui.setHelp(", "IRGui.setSceneHelp("))
+                        and not any(_call_count(source_files, pattern, minimum, described=True)
+                                    for pattern, minimum in _SETTING_CALLS))
                 elif rule == "R6":
-                    setting_calls = (
-                        (re.compile(r"\b(?:Settings::|IRSettings\.)registerBool\s*\("), 4),
-                        (re.compile(r"\b(?:Settings::|IRSettings\.)registerEnum\s*\("), 5),
-                        (re.compile(r"\b(?:Settings::|IRSettings\.)registerFloat\s*\("), 6),
-                    )
                     row[rule] = int(not _has_presentation_suite(masked_sources)
                                     or "EscapeKey::CLOSE" in masked_sources
                                     or "EscapeKey::UNBOUND" in masked_sources
                                     or any(_call_count(source_files, pattern, minimum) > 0
-                                           for pattern, minimum in setting_calls))
+                                           for pattern, minimum in _SETTING_CALLS))
                 elif rule == "R7":
                     config = _config_text(creation, texts)
                     row[rule] = int(bool(re.search(

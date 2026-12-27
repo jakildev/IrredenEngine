@@ -11,6 +11,10 @@
 
 namespace IRPrefab::HoverHelp {
 
+// Between the parts of the strip's idle line. ASCII: the bundled fonts have no
+// glyph for typographic separators.
+inline constexpr std::string_view kIdleSeparator = " | ";
+
 inline IRComponents::C_HoverHelpState &state() {
     return IREntity::singleton<IRComponents::C_HoverHelpState>();
 }
@@ -19,6 +23,8 @@ inline void ensureStateSingleton() {
     state();
 }
 
+// Help sentences are fixed text: the table never shrinks, so a sentence that
+// changes every frame grows it without limit.
 inline std::uint32_t intern(std::string_view text) {
     auto &value = state();
     const auto found = value.textIds_.find(std::string{text});

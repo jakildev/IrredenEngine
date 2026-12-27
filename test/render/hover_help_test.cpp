@@ -7,6 +7,7 @@
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/help_overlay.hpp>
 #include <irreden/render/hover_help.hpp>
+#include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/utf8.hpp>
 #include <irreden/render/widget_actions.hpp>
 #include <irreden/input/systems/system_entity_hover_detect.hpp>
@@ -143,7 +144,55 @@ TEST_F(HoverHelpTest, IdleLineIncludesRegisteredHelpKey) {
     IRPrefab::HelpOverlay::registerToggleCommand();
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.idleLine(), "Fixture · F1 help");
+    EXPECT_EQ(system.idleLine(), "Fixture | F1 help");
+    EXPECT_TRUE(IRPrefab::Presentation::detail::idleLineHasHelpKey(system.idleLine()));
+    IRPrefab::HoverHelp::setIdleHint("Drag to look");
+    EXPECT_EQ(system.idleLine(), "Fixture | F1 help | Drag to look");
+}
+
+TEST_F(HoverHelpTest, ProbeAimsAtTheCentreOfAWidgetsGuiRect) {
+    const auto button = widget({20, 10}, false, "button");
+    IREntity::setComponent(button, IRComponents::C_GuiPosition{IRMath::ivec2(100, 40)});
+    const auto aim = IRPrefab::Presentation::detail::widgetAimPoint(button);
+    ASSERT_TRUE(aim.has_value());
+    EXPECT_EQ(*aim, IRMath::vec2(110.0f, 45.0f));
+
+    const auto scene = IREntity::createEntity();
+    EXPECT_FALSE(IRPrefab::Presentation::detail::widgetAimPoint(scene).has_value());
+}
+
+TEST_F(HoverHelpTest, ProbeSkipsWidgetsTheStripWouldNotRead) {
+    const auto hidden = widget({20, 10}, false, "hidden");
+    IREntity::getComponent<IRComponents::C_Widget>(hidden).visible_ = false;
+    const auto disabled = widget({20, 10}, false, "disabled");
+    IREntity::getComponent<IRComponents::C_Widget>(disabled).disabled_ = true;
+    const auto unhittable = widget({20, 10}, false, "unhittable");
+    IREntity::getComponent<IRComponents::C_HitBox2DGui>(unhittable).enabled_ = false;
+    const auto visible = widget({20, 10}, false, "visible");
+
+    EXPECT_EQ(IRPrefab::Presentation::detail::chooseHoverTarget(), visible);
+}
+
+TEST_F(HoverHelpTest, ProbeUsesANamedTargetAsNamed) {
+    const auto hidden = widget({20, 10}, false, "hidden");
+    IREntity::getComponent<IRComponents::C_Widget>(hidden).visible_ = false;
+    widget({20, 10}, false, "visible");
+    IRPrefab::HoverHelp::setProbeTarget(hidden);
+
+    EXPECT_EQ(IRPrefab::Presentation::detail::chooseHoverTarget(), hidden);
+}
+
+TEST_F(HoverHelpTest, ProbeSettingsRowSkipsTheTextScaleRow) {
+    std::vector<IRComponents::SettingEntry> settings(3);
+    settings[0].name_ = IRPrefab::Text::kTextScaleSettingName;
+    settings[0].description_ = "Engine row";
+    settings[1].name_ = "UNDESCRIBED";
+    settings[2].name_ = "DESCRIBED";
+    settings[2].description_ = "Creation row";
+    EXPECT_EQ(IRPrefab::Presentation::detail::firstCreationDescribedRow(settings), 2);
+
+    settings.pop_back();
+    EXPECT_EQ(IRPrefab::Presentation::detail::firstCreationDescribedRow(settings), -1);
 }
 
 TEST_F(HoverHelpTest, OverwideTextIsCutWithEllipsis) {
