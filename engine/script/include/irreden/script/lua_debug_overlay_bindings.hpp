@@ -46,7 +46,6 @@
 // `worldToScreen` (a C++ alias of `IRRender::worldPos3DToMouseScreenPx` that no
 // current creation needs from Lua).
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_math.hpp>

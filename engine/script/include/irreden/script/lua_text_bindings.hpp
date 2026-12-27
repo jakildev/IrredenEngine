@@ -20,7 +20,6 @@
 // `measure` and `measureCaption` part on an `IRText.Size`: free text draws it in
 // that lattice set, a widget draws it in the default font while one draws natively.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_math.hpp>

@@ -22,6 +22,12 @@ FetchContent_Declare(
     GIT_TAG ${IR_PIN_SOL2_TAG}
 )
 FetchContent_MakeAvailable(sol2)
+# sol2 checks the type of a value coming from Lua only where this is set, and
+# reads the setting at its first include. Without the check a wrong value is read
+# as the bound type: nil written to a vec3 member crashes. The define sits on the
+# sol2 target, not on IrredenEngineScripting, so a target that links sol2 alone
+# (ir_lua_codegen) compiles the same inline bodies. Never define it in a source file.
+target_compile_definitions(sol2 INTERFACE SOL_ALL_SAFETIES_ON=1)
 target_link_libraries(
     IrredenEngineScripting PUBLIC
     lua

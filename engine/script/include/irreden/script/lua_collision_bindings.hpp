@@ -25,7 +25,6 @@
 // name — so gameplay layers (player / enemy / projectile / pickup) can be
 // plain bit constants a creation defines.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_system.hpp>

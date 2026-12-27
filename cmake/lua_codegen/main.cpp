@@ -23,7 +23,6 @@
 // engine-component registry in system_dsl.cpp. Other C++-bound types stay in
 // EVAL.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include "system_dsl.hpp"
