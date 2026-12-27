@@ -105,6 +105,10 @@ out=$(bash "$d/run_all.sh" --timeout= 2>&1); rc=$?
 assert_eq "$rc" "2" "T8 empty --timeout= rejected"
 out=$(bash "$d/run_all.sh" --timeout abc 2>&1); rc=$?
 assert_eq "$rc" "2" "T8 non-numeric --timeout rejected"
+for value in 1000000 99999999999999999999; do
+    out=$(bash "$d/run_all.sh" --timeout "$value" 2>&1); rc=$?
+    assert_eq "$rc" "2" "T8 --timeout $value is past the longest deadline"
+done
 
 echo "T9: --help exits 0 and prints the usage block"
 d=$(new_sandbox t9)
@@ -509,7 +513,6 @@ else
 fi
 assert_eq "$(ls "$TMPROOT/t30tmp")" "" "T30 no clone is left behind"
 
-left_under() { find "$1" -mindepth 1 | wc -l | tr -d ' '; }
 new_dir() { mkdir -p "$1" && (cd "$1" && pwd -P); }
 
 echo "T31: every suite starts with USERPROFILE on an empty directory of the runner's"
@@ -603,190 +606,5 @@ printf '%s\n' '#!/usr/bin/env bash' "export USERPROFILE='$own_profile'" ': > "$U
 out=$(bash "$d/run_all.sh" 2>&1); rc=$?
 assert_eq "$rc" "0" "T34 the run passes"
 assert_eq "$(left_under "$own_profile")" "1" "T34 the write went to the suite's own directory"
-
-# A suite that outlives TERM, as does its child, and whose grandchild heads a process group
-# of its own. Each records its pid; the grandchild then signals ready. On TERM
-# the child starts one process more, so a process table read after the first
-# signal would show it.
-write_tree_fixture() {  # $1 = sandbox dir
-    local d="$1"
-    mkdir "$d/fixture"
-    cat > "$d/test_tree.sh" <<'EOF'
-#!/usr/bin/env bash
-echo "tree suite output"
-echo "suite $$" >> "$TREE_DIR/pids"
-trap : TERM
-bash "$FIXTURE_DIR/tree-child" 2>/dev/null &
-while kill -0 "$!" 2>/dev/null; do wait "$!"; done
-EOF
-    cat > "$d/fixture/tree-child" <<'EOF'
-#!/usr/bin/env bash
-echo "child $$" >> "$TREE_DIR/pids"
-trap '[[ -e "$TREE_DIR/termed" ]] || { : > "$TREE_DIR/termed"; bash "$FIXTURE_DIR/tree-late" & }' TERM
-[[ -z "${TREE_OWN_GROUP:-}" ]] || set -m
-bash "$FIXTURE_DIR/tree-grandchild" &
-set +m
-for (( i = 0; i < 300; i++ )); do sleep 0.2; done
-EOF
-    cat > "$d/fixture/tree-grandchild" <<'EOF'
-#!/usr/bin/env bash
-echo "grandchild $$" >> "$TREE_DIR/pids"
-: > "$TREE_DIR/ready"
-sleep 60
-exit
-EOF
-    cat > "$d/fixture/tree-late" <<'EOF'
-#!/usr/bin/env bash
-echo "late $$" >> "$TREE_DIR/pids"
-sleep 120
-exit
-EOF
-    # The deadline falls once the tree is up, however slow the host is.
-    cat > "$d/fixture/sleep" <<'EOF'
-#!/usr/bin/env bash
-[[ "$1" == "$TREE_DEADLINE" ]] || exec "$REAL_SLEEP" "$@"
-for (( i = 0; i < 1200; i++ )); do
-    [[ ! -e "$TREE_DIR/ready" ]] || exit 0
-    "$REAL_SLEEP" 0.05
-done
-EOF
-    chmod +x "$d/fixture/sleep"
-}
-tree_env() {  # $1 = sandbox dir, $2 = the run's name
-    local d="$1"
-    export TREE_DIR="$TMPROOT/tree-$2" FIXTURE_DIR="$d/fixture" TREE_DEADLINE=3
-    mkdir -p "$TREE_DIR/tmp"
-    : > "$TREE_DIR/pids"
-}
-tree_pid() { sed -n "s/^$1 //p" "$TREE_DIR/pids" | head -n 1; }
-tree_running() {
-    local role pid
-    while read -r role pid; do
-        kill -0 "$pid" 2>/dev/null && echo "$role $pid"
-    done < "$TREE_DIR/pids"
-}
-# Allows a second for the last exits, then prints what still runs and ends it:
-# a subject that leaks must not leave the leak on this host.
-tree_survivors() {
-    local tries left role pid
-    for (( tries = 0; tries < 20; tries++ )); do
-        left=$(tree_running)
-        [[ -n "$left" ]] || return 0
-        sleep 0.05
-    done
-    echo "$left"
-    while read -r role pid; do kill -KILL "$pid" 2>/dev/null; done <<<"$left"
-}
-start_bystander() {
-    bash "$FIXTURE_DIR/tree-late" 2>/dev/null &
-    bystander=$!
-    until grep -q "^late $bystander$" "$TREE_DIR/pids"; do sleep 0.05; done
-    : > "$TREE_DIR/pids"
-}
-end_bystander() {  # $1 = case label
-    if kill -0 "$bystander" 2>/dev/null; then
-        ok "$1 a process the runner did not start is left alone"
-    else
-        bad "$1 a process the runner did not start is left alone"
-    fi
-    pkill -KILL -P "$bystander" 2>/dev/null
-    kill -KILL "$bystander" 2>/dev/null
-    wait "$bystander" 2>/dev/null
-}
-export REAL_SLEEP
-REAL_SLEEP=$(command -v sleep)
-tree_repo=$(new_repo_sandbox tree)
-write_tree_fixture "$tree_repo"
-commit_sandbox "$tree_repo"
-# A sandbox can refuse the process table; the runner then reports that and ends
-# the suite by process group, so the fixture keeps to one group.
-if { ps -ax -o pid= || ps -e; } >/dev/null 2>&1; then
-    export TREE_OWN_GROUP=1
-else
-    unset TREE_OWN_GROUP
-fi
-
-# Prints the row of process role $1 in the timed-out suite's result block $2.
-tree_row() { grep -nE "^ *$(tree_pid "$1") " <<<"$2" | head -n 1; }
-echo "T35: a suite killed at its deadline is reported with the processes it was running"
-for arm in serial jobs; do
-    tree_env "$tree_repo" "deadline-$arm"
-    start_bystander
-    jobs_arg=()
-    [[ "$arm" == serial ]] || jobs_arg=(--jobs 2)
-    out=$(PATH="$FIXTURE_DIR:$PATH" TMPDIR="$TREE_DIR/tmp" \
-        bash "$tree_repo/run_all.sh" ${jobs_arg[@]+"${jobs_arg[@]}"} --timeout 3 2>&1); rc=$?
-    assert_eq "$rc" "1" "T35 $arm: the run fails"
-    assert_contains "$out" "FAIL  test_tree.sh (timed out after 3s)" "T35 $arm: the suite is reported as timed out"
-    block=$(sed -n 's/^      | //p' <<<"$out")
-    if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
-        assert_eq "$(head -n 1 <<<"$block")" "running at the deadline (pid, parent pid, elapsed, command):" \
-            "T35 $arm: the result block opens with the process tree"
-        suite_row=$(tree_row suite "$block")
-        child_row=$(tree_row child "$block")
-        grandchild_row=$(tree_row grandchild "$block")
-        if [[ "$child_row" =~ ^[0-9]+:\ *$(tree_pid child)\ +$(tree_pid suite)\ +[^\ ].*\ .*tree-child$ ]]; then
-            ok "T35 $arm: the child's row gives its pid, its parent, its age and its command"
-        else
-            bad "T35 $arm: the child's row gives its pid, its parent, its age and its command ($child_row)"
-        fi
-        if [[ "$grandchild_row" =~ ^[0-9]+:\ *$(tree_pid grandchild)\ +$(tree_pid child)\ +[^\ ].*\ .*tree-grandchild$ ]]; then
-            ok "T35 $arm: ... and so does the grandchild's, from a group of its own"
-        else
-            bad "T35 $arm: ... and so does the grandchild's, from a group of its own ($grandchild_row)"
-        fi
-        rows="${suite_row%%:*} ${child_row%%:*} ${grandchild_row%%:*}"
-        assert_eq "$rows" "$(tr ' ' '\n' <<<"$rows" | sort -n | tr '\n' ' ' | sed 's/ $//')" \
-            "T35 $arm: a parent comes before its children"
-        assert_contains "$suite_row" "test_tree.sh" "T35 $arm: the suite itself is the first of them"
-    else
-        assert_eq "$(head -n 1 <<<"$block")" "running at the deadline: the process table could not be read" \
-            "T35 $arm: the result block says that no tree could be read"
-    fi
-    [[ -e "$TREE_DIR/termed" ]] && ok "T35 $arm: the child was asked to end" || bad "T35 $arm: the child was asked to end"
-    assert_absent "$block" "tree-late" "T35 $arm: the tree was read before the first signal"
-    assert_contains "${block#*tree-child}" "tree suite output" "T35 $arm: the suite's own output follows"
-    assert_eq "$(tree_survivors)" "" "T35 $arm: nothing the suite started survives"
-    end_bystander "T35 $arm:"
-done
-
-echo "T35b: with no process table a hung suite is still ended and reported"
-d=$(new_sandbox t35b)
-mkdir "$TMPROOT/t35b-bin"
-printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/t35b-bin/ps"
-chmod +x "$TMPROOT/t35b-bin/ps"
-printf '#!/usr/bin/env bash\nsleep 60 &\necho $! > "%s/child.pid"\nwait\n' "$d" > "$d/test_hang.sh"
-out=$(PATH="$TMPROOT/t35b-bin:$PATH" bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
-assert_eq "$rc" "1" "T35b the run fails"
-assert_contains "$out" "      | running at the deadline: the process table could not be read" "T35b the result block says so"
-child_pid=$(cat "$d/child.pid" 2>/dev/null)
-if [[ -n "$child_pid" ]] && ! kill -0 "$child_pid" 2>/dev/null; then
-    ok "T35b the suite's child is gone"
-else
-    bad "T35b the suite's child is gone (pid '$child_pid')"
-    [[ -n "$child_pid" ]] && kill "$child_pid" 2>/dev/null
-fi
-
-echo "T36: a stopped run leaves nothing it started, whatever its deadline"
-for arm in timed untimed jobs; do
-    tree_env "$tree_repo" "stop-$arm"
-    start_bystander
-    case "$arm" in
-        timed)   stop_args=(--timeout 600) ;;
-        untimed) stop_args=(--timeout 0) ;;
-        jobs)    stop_args=(--jobs 2 --timeout 600) ;;
-    esac
-    TMPDIR="$TREE_DIR/tmp" bash "$tree_repo/run_all.sh" "${stop_args[@]}" >/dev/null 2>&1 &
-    runner_pid=$!
-    for (( i = 0; i < 600; i++ )); do [[ ! -e "$TREE_DIR/ready" ]] || break; sleep 0.1; done
-    kill -TERM "$runner_pid"
-    wait "$runner_pid" 2>/dev/null; rc=$?
-    assert_eq "$rc" "143" "T36 $arm: the exit status is the signal's"
-    [[ -e "$TREE_DIR/termed" ]] && ok "T36 $arm: the child was asked to end first" \
-        || bad "T36 $arm: the child was asked to end first"
-    assert_eq "$(tree_survivors)" "" "T36 $arm: nothing the suite started survives, the child that ignores TERM included"
-    assert_eq "$(left_under "$TREE_DIR/tmp")" "0" "T36 $arm: the runner's directory is removed"
-    end_bystander "T36 $arm:"
-done
 
 summarize "run_all.sh tests"

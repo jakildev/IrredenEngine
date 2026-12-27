@@ -18,12 +18,14 @@ fi
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
-# Builds a sandbox dir holding a copy of the runner; caller adds fixtures.
+# Builds a sandbox dir holding a copy of the runner and of its helper; caller
+# adds fixtures.
 new_sandbox() {  # $1 = sandbox name -> echoes the dir
     local d="$TMPROOT/$1"
     mkdir -p "$d"
     cp "$RUNNER" "$d/run_all.sh"
     chmod +x "$d/run_all.sh"
+    [[ ! -f "$SCRIPT_DIR/suite_anchor.py" ]] || cp "$SCRIPT_DIR/suite_anchor.py" "$d/"
     echo "$d"
 }
 
@@ -54,3 +56,5 @@ annotation_of() { printf '%s\n' "$1" | grep -a '^::error title=fleet-tests faile
 result_lines() {
     printf '%s\n' "$1" | grep -aE '^(PASS|FAIL|SKIP)  ' | sed -E 's/ \(wall [0-9]+s\)$//' | sort
 }
+# How many entries directory $1 holds, at any depth.
+left_under() { find "$1" -mindepth 1 | wc -l | tr -d ' '; }

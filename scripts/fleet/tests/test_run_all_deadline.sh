@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Tests for run_all.sh: what a deadline reports, and that it leaves no process of the suite running.
+#
+# Hermetic: every case runs a copy of run_all.sh beside SYNTHETIC fixture
+# suites in a temp dir, as test_run_all.sh does.
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$SCRIPT_DIR/lib_preflight.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all.sh
+source "$SCRIPT_DIR/lib_run_all.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_processes.sh
+source "$SCRIPT_DIR/lib_run_all_processes.sh"
+
+# Prints the row of process role $1 in the timed-out suite's result block $2.
+tree_row() { grep -nE "^ *$(tree_pid "$1") " <<<"$2" | head -n 1; }
+echo "T35: a suite killed at its deadline is reported with the processes it was running"
+for arm in serial jobs; do
+    tree_env "$tree_repo" "deadline-$arm"
+    start_bystander
+    jobs_arg=()
+    [[ "$arm" == serial ]] || jobs_arg=(--jobs 2)
+    out=$(PATH="$FIXTURE_DIR:$PATH" TMPDIR="$TREE_DIR/tmp" \
+        bash "$tree_repo/run_all.sh" ${jobs_arg[@]+"${jobs_arg[@]}"} --timeout 3 2>&1); rc=$?
+    assert_eq "$rc" "1" "T35 $arm: the run fails"
+    assert_contains "$out" "FAIL  test_tree.sh (timed out after 3s)" "T35 $arm: the suite is reported as timed out"
+    block=$(sed -n 's/^      | //p' <<<"$out")
+    if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+        assert_eq "$(head -n 1 <<<"$block")" "running at the deadline (pid, parent pid, elapsed, command):" \
+            "T35 $arm: the result block opens with the process tree"
+        suite_row=$(tree_row suite "$block")
+        child_row=$(tree_row child "$block")
+        grandchild_row=$(tree_row grandchild "$block")
+        if [[ "$child_row" =~ ^[0-9]+:\ *$(tree_pid child)\ +$(tree_pid suite)\ +[^\ ].*\ .*tree-child$ ]]; then
+            ok "T35 $arm: the child's row gives its pid, its parent, its age and its command"
+        else
+            bad "T35 $arm: the child's row gives its pid, its parent, its age and its command ($child_row)"
+        fi
+        if [[ "$grandchild_row" =~ ^[0-9]+:\ *$(tree_pid grandchild)\ +$(tree_pid child)\ +[^\ ].*\ .*tree-grandchild$ ]]; then
+            ok "T35 $arm: ... and so does the grandchild's, from a group of its own"
+        else
+            bad "T35 $arm: ... and so does the grandchild's, from a group of its own ($grandchild_row)"
+        fi
+        rows="${suite_row%%:*} ${child_row%%:*} ${grandchild_row%%:*}"
+        assert_eq "$rows" "$(tr ' ' '\n' <<<"$rows" | sort -n | tr '\n' ' ' | sed 's/ $//')" \
+            "T35 $arm: a parent comes before its children"
+        assert_contains "$suite_row" "test_tree.sh" "T35 $arm: the suite itself is the first of them"
+    else
+        assert_eq "$(head -n 1 <<<"$block")" "running at the deadline: the process table could not be read" \
+            "T35 $arm: the result block says that no tree could be read"
+    fi
+    [[ -e "$TREE_DIR/termed" ]] && ok "T35 $arm: the child was asked to end" || bad "T35 $arm: the child was asked to end"
+    assert_absent "$block" "tree-late" "T35 $arm: the tree was read before the first signal"
+    assert_contains "${block#*tree-child}" "tree suite output" "T35 $arm: the suite's own output follows"
+    assert_eq "$(tree_survivors)" "" "T35 $arm: nothing the suite started survives"
+    end_bystander "T35 $arm:"
+done
+
+echo "T35a: a deadline written with a leading zero is enforced as the decimal it is"
+tree_env "$tree_repo" deadline-zero
+export TREE_DEADLINE=8
+out=$(PATH="$FIXTURE_DIR:$PATH" bash "$tree_repo/run_all.sh" --timeout 08 2>&1); rc=$?
+assert_eq "$rc" "1" "T35a the run fails"
+assert_contains "$out" "FAIL  test_tree.sh (timed out after 8s)" "T35a the suite is ended at its eighth second"
+assert_eq "$(tree_survivors)" "" "T35a nothing the suite started survives"
+
+echo "T35b: with no process table a hung suite is still ended and reported"
+d=$(new_sandbox t35b)
+mkdir "$TMPROOT/t35b-bin"
+printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/t35b-bin/ps"
+chmod +x "$TMPROOT/t35b-bin/ps"
+printf '#!/usr/bin/env bash\nsleep 60 &\necho $! > "%s/child.pid"\nwait\n' "$d" > "$d/test_hang.sh"
+out=$(PATH="$TMPROOT/t35b-bin:$PATH" bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
+assert_eq "$rc" "1" "T35b the run fails"
+assert_contains "$out" "      | running at the deadline: the process table could not be read" "T35b the result block says so"
+child_pid=$(cat "$d/child.pid" 2>/dev/null)
+if [[ -n "$child_pid" ]] && ! kill -0 "$child_pid" 2>/dev/null; then
+    ok "T35b the suite's child is gone"
+else
+    bad "T35b the suite's child is gone (pid '$child_pid')"
+    [[ -n "$child_pid" ]] && kill "$child_pid" 2>/dev/null
+fi
+
+if anchors_work; then
+    echo "T35c: a process that lost its parent and left the group is reported and ended at the deadline"
+    d=$(new_repo_sandbox t35c)
+    write_detach_fixture "$d"
+    commit_sandbox "$d"
+    for arm in serial jobs; do
+        tree_env "$d" "detach-$arm"
+        start_bystander
+        jobs_arg=()
+        [[ "$arm" == serial ]] || jobs_arg=(--jobs 2)
+        out=$(PATH="$FIXTURE_DIR:$PATH" bash "$d/run_all.sh" ${jobs_arg[@]+"${jobs_arg[@]}"} --timeout 3 2>&1)
+        assert_contains "$out" "FAIL  test_detach.sh (timed out after 3s)" "T35c $arm: the suite is timed out"
+        assert_contains "$(tree_row detached "$(sed -n 's/^      | //p' <<<"$out")")" "sleep 60" \
+            "T35c $arm: the process is in the tree"
+        assert_eq "$(tree_survivors)" "" "T35c $arm: it does not survive"
+        end_bystander "T35c $arm:"
+    done
+else
+    echo "T35c: not run: this host ties no process to a suite once its parent has ended"
+fi
+
+if [[ "$(uname -s)" == Darwin ]] && anchors_work; then
+    echo "T35d: a process is taken for a suite's by its own mark alone"
+    marked_of() { printf '%s\n' "$@" | python3 -B "$SCRIPT_DIR/suite_anchor.py" marked fleet-test.mark | tr '\n' ' '; }
+    sandbox-exec -p '(version 1)(allow default)(deny mach-lookup (global-name "fleet-test.mark"))' sleep 60 &
+    with_mark=$!
+    sandbox-exec -p '(version 1)(allow default)(deny mach-lookup (global-name "fleet-test.other"))' sleep 60 &
+    with_other=$!
+    sandbox-exec -p '(version 1)(allow default)(deny mach-lookup)' sleep 60 &
+    with_none=$!
+    sleep 60 & plain=$!
+    true & ended=$!
+    wait "$ended"
+    for (( i = 0; i < 100; i++ )); do [[ -z "$(marked_of "$with_mark")" ]] || break; sleep 0.05; done
+    assert_eq "$(marked_of "$with_mark" "$with_other" "$with_none" "$plain" "$ended" 1)" "$with_mark " \
+        "T35d another mark, a sandbox that refuses every name, no sandbox and an ended process do not count"
+    kill -KILL "$with_mark" "$with_other" "$with_none" "$plain"
+    wait 2>/dev/null
+fi
+
+summarize "run_all.sh deadline tests"

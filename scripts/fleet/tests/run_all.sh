@@ -11,8 +11,8 @@
 # is therefore skipped (it is sourced, never executed).
 #
 # Each suite runs in its own process with the tests directory as cwd —
-# matching how the suites are run by hand — and is timeout-guarded in plain
-# bash, so one hung suite cannot wedge CI on a host with no `timeout`. A `RUN`
+# matching how the suites are run by hand — and is timeout-guarded by this
+# script, so one hung suite cannot wedge CI on a host with no `timeout`. A `RUN`
 # line is printed immediately before each suite starts, so a hang is
 # diagnosable from which suite's result line never follows. The result block of
 # a suite killed at its deadline opens with the processes it was running then,
@@ -66,8 +66,8 @@
 #                       above one, and a filesystem that records access times.
 #   --list              Print the discovered suite list; run nothing.
 #   --timeout <secs>    Per-suite timeout (default 120; 360 on native
-#                       Windows). 0 disables. An explicit value is literal
-#                       on every host.
+#                       Windows), at most 999999. 0 disables. An explicit
+#                       value is literal on every host.
 #   -h, --help          Show this help.
 #
 # A suite that cannot find its subject under test should print
@@ -111,6 +111,10 @@ if [[ -f "$dispatch_wrap" ]]; then
                  | sed -E 's/^[^F]*//; s/=$//' | sort -u)
 fi
 scrub_args+=(-u 'BASH_FUNC_gh%%')
+# A Python that starts in the C locale exports these to the program it becomes.
+for scrub_name in LC_CTYPE __CF_USER_TEXT_ENCODING; do
+    [[ -n "${!scrub_name+set}" ]] || scrub_args+=(-u "$scrub_name")
+done
 gh_accounting="$TESTS_DIR/../fleet_github.py"
 if [[ -f "$gh_accounting" ]]; then
     while IFS= read -r scrub_name; do
@@ -173,7 +177,9 @@ if [[ -z "$per_timeout" ]]; then
 else
     timeout_source="--timeout"
 fi
-[[ "$per_timeout" =~ ^[0-9]+$ ]] || die_usage "--timeout takes a non-negative integer"
+# Leading zeros go: bash arithmetic would read the value as octal.
+[[ "$per_timeout" =~ ^0*([0-9]{1,6})$ ]] || die_usage "--timeout takes whole seconds, 0 to 999999"
+per_timeout=${BASH_REMATCH[1]}
 
 discovered_suites=()
 for f in "$TESTS_DIR"/test_*.sh "$TESTS_DIR"/test_*.py; do
@@ -279,16 +285,27 @@ fi
 # are found in the process table, by parentage and by group. Each is known by
 # its pid together with its start time, so a number that has passed to another
 # process is not taken for the suite's.
+#
+# A process in another group whose parent has ended has neither link, so the
+# leader is also an anchor that such a process cannot leave: see find_anchor.
+# Where a host has no anchor (native Windows, or a macOS sandbox that allows no
+# second one inside it), such a process is owned only if an earlier reading of
+# the table saw it below the suite.
 
 # Reads the process table once and writes one row per process the caller owns
 # to file $2: pid, tab, pid/start time, tab, the line shown to a reader. $1 is
 # `shell` for everything below the calling shell, or `parent` for everything
-# below the calling shell's parent, leaving the caller out. A process named in
-# the rows file by an earlier call stays owned when its parent has ended.
+# below the calling shell's parent, leaving the caller out. $3 is the mark of
+# the suite, or of the run for `shell`. A process named in the rows file by an
+# earlier call stays owned when its parent has ended. The leaders and workers in
+# $work/held get no row of their own.
 # Fails when the table cannot be read within five seconds.
-owned_processes() {
-    local reader tries=0
+owned_processes() (
+    tries=0
     rm -f "$2.done"
+    # The body is a subshell, and leaves itself and all it starts out: a process
+    # the caller started to wait for the reading would be in every reading.
+    sh -c 'echo "$PPID"' > "$2.reader"
     (
         # MSYS ps has no -o. Its `-e` rows lead with the pid, the parent pid and
         # the group, after a state letter on some, and give no elapsed time.
@@ -300,11 +317,15 @@ owned_processes() {
             echo unread > "$2.done"
             exit
         fi
-        sh -c 'echo "$PPID"' > "$2.reader"
+        : > "$2.marked"
+        [[ "$anchor" != mark ]] || awk '{ print $1 }' "$2.table" \
+            | python3 -B "$ANCHOR_TOOL" marked "$3" > "$2.marked"
         touch "$2"
-        LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" '
+        LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$(ls "$work/held" | tr '\n' ' ')" '
+            BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
             FILENAME == ARGV[1] { reader = $1; next }
-            FILENAME == ARGV[2] { split($0, known_row, "\t"); known[known_row[2]] = 1; next }
+            FILENAME == ARGV[2] { marked[$1] = 1; next }
+            FILENAME == ARGV[3] { split($0, known_row, "\t"); known[known_row[2]] = 1; next }
             {
                 sub(/^[^0-9]*/, "")
                 if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/) next
@@ -330,7 +351,7 @@ owned_processes() {
             }
             function show(p, depth,   i) {
                 shown[p] = 1
-                if (!ended[p])
+                if (!ended[p] && !(p in held))
                     printf "%s\t%s\t%7s %7s %11s  %*s%s\n", p, key[p], p, parent[p], elapsed[p], depth * 2, "", command[p]
                 for (i = 1; i <= count; i++)
                     if (parent[order[i]] == p && (order[i] in owned) && !(order[i] in shown)) show(order[i], depth + 1)
@@ -348,7 +369,7 @@ owned_processes() {
                     for (i = 1; i <= count; i++) {
                         p = order[i]
                         if ((p in owned) || (p in left_out) || p == root || p == runner) continue
-                        if (parent[p] == root || (parent[p] in owned) || (group[p] in heads) || (key[p] in known)) {
+                        if (parent[p] == root || (parent[p] in owned) || (group[p] in heads) || (p in marked) || (key[p] in known)) {
                             owned[p] = heads[p] = 1; grew = 1
                         }
                     }
@@ -357,7 +378,7 @@ owned_processes() {
                     if ((order[i] in owned) && !(parent[order[i]] in owned)) show(order[i], 0)
                 for (i = 1; i <= count; i++)
                     if ((order[i] in owned) && !(order[i] in shown)) show(order[i], 0)
-            }' "$2.reader" "$2" "$2.table" > "$2.new" \
+            }' "$2.reader" "$2.marked" "$2" "$2.table" > "$2.new" \
             && mv -f "$2.new" "$2" && echo read > "$2.done" || echo unread > "$2.done"
     ) </dev/null >/dev/null 2>&1 &
     reader=$!
@@ -367,26 +388,33 @@ owned_processes() {
     done
     if [[ ! -s "$2.done" ]]; then
         kill -KILL "$reader" 2>/dev/null
-        return 1
+        exit 1
     fi
     [[ "$(cat "$2.done")" == read ]]
-}
+)
 
 # Ends the processes in rows file $2, which owned_processes has just read for
-# scope $1: TERM, then KILL for what still runs after $3 seconds. Fails when a
-# process is left, or when the table can no longer be read.
+# scope $1 and mark $3: TERM, then KILL for what still runs after $4 seconds.
+# Fails when a process is left, or when the table can no longer be read.
 end_owned() {
-    local signal=TERM deadline=$((SECONDS + $3)) kills=0
-    while [[ -s "$2" ]]; do
-        if [[ "$signal" == KILL ]]; then
-            [[ $kills -lt 20 ]] || return 1
-            kills=$((kills + 1))
+    local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0
+    # A process that starts another and ends while the table is being read can
+    # leave both out of that reading, so one empty reading proves nothing.
+    while [[ $empty -lt 2 ]]; do
+        if [[ -s "$2" ]]; then
+            empty=0
+            if [[ "$signal" == KILL ]]; then
+                [[ $kills -lt 20 ]] || return 1
+                kills=$((kills + 1))
+            fi
+            [[ "$signal" == sent ]] || kill "-$signal" $(cut -f1 "$2") 2>/dev/null
+            [[ "$signal" == KILL ]] || signal=sent
+        else
+            empty=$((empty + 1))
         fi
-        [[ "$signal" == sent ]] || kill "-$signal" $(cut -f1 "$2") 2>/dev/null
-        [[ "$signal" == KILL ]] || signal=sent
         sleep 0.1
         [[ $SECONDS -lt $deadline ]] || signal=KILL
-        owned_processes "$1" "$2" || return 1
+        owned_processes "$1" "$2" "$3" || return 1
     done
 }
 
@@ -401,18 +429,24 @@ signal_group() {
 # directory $2 is running, then ends it. It ignores TERM, so a group-wide signal
 # leaves it there to escalate.
 watch_deadline() {
-    local tries=0
+    local tries=0 left="$1" ends=$((SECONDS + $1))
     trap '' TERM
-    sleep "$1"
+    # Unlike this shell the sleep can be ended, which stop_run does. When the
+    # suite does it, by a signal to its group, the deadline still stands.
+    until (trap - TERM; exec sleep "$left"); do
+        left=$((ends - SECONDS))
+        [[ $left -gt 0 && ! -e "$work/stopping" ]] || break
+    done
+    [[ ! -e "$work/stopping" ]] || return 0
     # `due` comes before the look at `status`, and the leader writes `status`
     # before it looks at `due`: either the leader waits for this watcher, or
     # this watcher sees that the suite has ended.
     : > "$2/due"
     [[ ! -e "$2/status" ]] || return 0
     : > "$2/timed-out"
-    if owned_processes parent "$2/rows"; then
+    if owned_processes parent "$2/rows" "$mark.${2##*/}"; then
         cut -f3 "$2/rows" > "$2/tree"
-        ! end_owned parent "$2/rows" 5 || return 0
+        ! end_owned parent "$2/rows" "$mark.${2##*/}" 5 || return 0
     fi
     signal_group TERM "$2"
     while [[ ! -e "$2/status" && $tries -lt 50 ]]; do
@@ -427,19 +461,51 @@ watch_deadline() {
 lead_suite() {
     local secs="$1" dir="$2" watcher=""
     shift 2
-    # Job control off: the suite and the watcher stay in this shell's group.
-    set +m
     # Caught, not ignored: a suite could not trap a signal ignored at its start.
     trap : TERM
-    sh -c 'echo "$PPID"' > "$dir/leader"
-    if [[ "$secs" -gt 0 ]]; then
-        watch_deadline "$secs" "$dir" &
-        watcher=$!
+    echo "$$" > "$dir/leader"
+    if [[ ! -e "$work/stopping" ]]; then
+        if [[ "$secs" -gt 0 ]]; then
+            watch_deadline "$secs" "$dir" &
+            watcher=$!
+        fi
+        "$@" > "$dir/output" 2>&1 </dev/null
+        echo "$?" > "$dir/status"
+        [[ ! -e "$dir/due" ]] || wait "$watcher"
     fi
-    "$@" > "$dir/output" 2>&1 </dev/null
-    echo "$?" > "$dir/status"
-    [[ ! -e "$dir/due" ]] || wait "$watcher"
+    # The anchor has to outlive what it anchors, so in a stopped run the leader
+    # waits here for stop_run to end it. Nothing is ever written to the pipe,
+    # and a read that is a builtin leaves no process for stop_run to wait on.
+    [[ ! -e "$work/stopping" ]] || read -r -t 60 _ <> "$work/hold"
     signal_group KILL "$dir"
+}
+
+# Sets `anchor` to the way this host ties a suite's processes to its leader:
+#   subreaper  Linux: a process whose parent has ended becomes the leader's
+#              child, so parentage finds it.
+#   mark       macOS: the leader runs in a sandbox that refuses one made-up
+#              service name. Every process below it keeps that refusal, but for
+#              the programs mark_profile lets out.
+#   none       neither works here.
+find_anchor() {
+    anchor=none
+    case "$(uname -s 2>/dev/null)" in
+        Linux)
+            ! python3 -B "$ANCHOR_TOOL" lead true || anchor=subreaper ;;
+        Darwin)
+            [[ -z "$(sandbox-exec -p "$(mark_profile "$mark")" sh -c \
+                'echo "$$" | python3 -B "$1" marked "$2"' sh "$ANCHOR_TOOL" "$mark")" ]] \
+                || anchor=mark ;;
+    esac
+} 2>/dev/null
+
+# The sandbox profile that refuses the names given and nothing else. A sandboxed
+# process may start neither a set-uid program such as ps nor a second sandbox,
+# so both leave this one.
+mark_profile() {
+    printf '(version 1)(allow default)'
+    printf '(deny mach-lookup (global-name "%s"))' "$@"
+    printf '(allow process-exec (with no-sandbox) (file-mode #o4000) (literal "/usr/bin/sandbox-exec"))'
 }
 
 # Runs the command after $1 as a suite owned by this shell, with its files in
@@ -448,17 +514,23 @@ lead_suite() {
 # not be handled until the suite ended.
 run_owned() {
     local dir="$1" leader rc=0
+    local -a anchored=()
     shift
-    mkdir -p "$dir" "$work/leaders" || exit 1
+    mkdir -p "$dir" || exit 1
+    case "$anchor" in
+        subreaper) anchored=(python3 -B "$ANCHOR_TOOL" lead) ;;
+        mark) anchored=(sandbox-exec -p "$(mark_profile "$mark" "$mark.${dir##*/}")") ;;
+    esac
     set -m
     # This shell and the new one both move the leader to its group, and macOS
     # can fail the second of the two moves with a message on stderr.
-    { lead_suite "$per_timeout" "$dir" "$@" </dev/null >/dev/null 2>&1 & } 2>/dev/null
+    { ${anchored[@]+"${anchored[@]}"} "$BASH" -c "$leader_script" "$PROG" "$per_timeout" "$dir" "$@" \
+        </dev/null >/dev/null 2>&1 & } 2>/dev/null
     leader=$!
     set +m
-    : > "$work/leaders/$leader"
+    : > "$work/held/$leader"
     wait "$leader" 2>/dev/null || rc=$?
-    rm -f "$work/leaders/$leader"
+    rm -f "$work/held/$leader"
     if [[ -e "$dir/timed-out" ]]; then
         return 124
     fi
@@ -478,25 +550,27 @@ deadline_tree() {
     awk -v most="$TREE_ROWS" 'NR <= most; END { if (NR > most) printf "... %d more\n", NR - most }' "$1/tree"
 }
 
-# Ends every process this runner started, then exits with status $1.
+# Ends every process this runner started, then exits with status $1. The leaders
+# and workers go last: a leader is the anchor of its suite, and a worker that
+# ended first could leave a leader nobody has recorded.
 stop_run() {
-    local leader
+    local pid
     trap '' HUP INT TERM
+    # No worker takes another suite, and no leader starts the one it was given.
+    : > "$work/stopping"
+    if ! { owned_processes shell "$work/stop" "$mark" && end_owned shell "$work/stop" "$mark" 2; } 2>/dev/null; then
+        # In the background, for a full pipe would block the write.
+        echo "$PROG: stopped without a full process table; a process outside the suites' groups may still run" >&2 &
+        disown
+        exec 2>/dev/null
+        for pid in $(ls "$work/held"); do kill -TERM -- "-$pid"; done
+        kill -TERM $(jobs -p)
+        sleep 2
+    fi
     # Bash reports each killed job on stderr, and a full pipe there would block.
     exec 2>/dev/null
-    if ! { owned_processes shell "$work/stop" && end_owned shell "$work/stop" 2; }; then
-        for leader in "$work/leaders"/*; do
-            [[ -e "$leader" ]] || continue
-            kill -TERM -- "-${leader##*/}" 2>/dev/null
-        done
-        kill -TERM $(jobs -p) 2>/dev/null
-        sleep 2
-        for leader in "$work/leaders"/*; do
-            [[ -e "$leader" ]] || continue
-            kill -KILL -- "-${leader##*/}" 2>/dev/null
-        done
-        kill -KILL $(jobs -p) 2>/dev/null
-    fi
+    for pid in $(ls "$work/held"); do kill -KILL -- "-$pid"; done
+    kill -KILL $(jobs -p)
     exit "$1"
 }
 
@@ -556,7 +630,16 @@ checkout_changed() {  # $1 = checkout, or empty for none; $2 = its state at star
 work=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 work=$(cd "$work" && pwd -P)
-mkdir "$work/profile" "$work/owned" || exit 1
+mkdir "$work/profile" "$work/owned" "$work/held" || exit 1
+mkfifo "$work/hold" 2>/dev/null
+ANCHOR_TOOL="$TESTS_DIR/suite_anchor.py"
+mark="fleet-run-all.${work##*/}"
+find_anchor
+# A leader is a new shell, so it is handed the functions and values it uses.
+leader_script="set -uo pipefail
+$(declare -p work anchor ANCHOR_TOOL mark)
+$(declare -f owned_processes end_owned signal_group watch_deadline lead_suite)
+lead_suite \"\$@\""
 trap 'stop_run 129' HUP
 trap 'stop_run 130' INT
 trap 'stop_run 143' TERM
@@ -778,7 +861,7 @@ run_available() {
     local clone="$1" state="$2" limit="$3" i name
     shift 3
     for i in "$@"; do
-        [[ ! -e "$work/stopped" ]] || return 0
+        [[ ! -e "$work/stopped" && ! -e "$work/stopping" ]] || return 0
         [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || continue
         name=$(basename "${suites[$i]}")
         printf 'RUN   %s\n' "$name" | print_block
@@ -796,6 +879,7 @@ start_worker() {
     set -m
     run_worker "$@" </dev/null &
     set +m
+    : > "$work/held/$!"
 }
 
 # Fails the run when the checkout the clones came from has changed. No one
