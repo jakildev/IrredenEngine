@@ -19,8 +19,11 @@
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/ir_constants.hpp>
+#include <irreden/ir_time.hpp>
+#include <irreden/common/settings_registry.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/math/sdf.hpp>
 
 #include <irreden/asset/rig_format.hpp>
@@ -59,6 +62,8 @@
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
 #include <irreden/render/fog_of_war.hpp>
@@ -67,26 +72,71 @@
 #include <irreden/common/command_suite_capture.hpp>
 
 namespace {
-int g_autoWarmupFrames = 0;
+struct C_SkeletalDemoSway {
+    vec3 axis_;
+    float amplitude_;
+    float phase_;
+    vec4 rest_;
+};
+
+constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(0.0f, -73.0f), 0.0f, "default_view"};
+constexpr IRVideo::AutoScreenshotShot kShots[] = {
+    {1.0f, vec2(0, 0), 0.0f, "zoom1"},
+    {2.0f, vec2(0, 0), 0.0f, "zoom2"},
+    {4.0f, vec2(0, 0), 0.0f, "zoom4"},
+    {4.0f, vec2(0, 0), IRMath::kHalfPi, "zoom4_yaw90"},
+    kDefaultView,
+};
+
+struct SwayState {
+    float speed_ = 1.0f;
+    float phase_ = 0.0f;
+};
 } // namespace
 
-void initSystems();
-void initCommands();
+void initSystems(SwayState &sway);
+void initCommands(SwayState &sway);
 void initEntities();
 
 int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: skeletal_demo");
     IREngine::init(argc, argv);
-    g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
-    initSystems();
-    initCommands();
+    SwayState sway;
+    initSystems(sway);
+    initCommands(sway);
     initEntities();
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
     IREngine::gameLoop();
     return 0;
 }
 
-void initSystems() {
+void initSystems(SwayState &sway) {
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
     std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate();
+    if (IREngine::args().autoScreenshotWarmupFrames() == 0) {
+        const auto swaySystem =
+            IRSystem::createSystem<C_Joint, C_LocalTransform, C_SkeletalDemoSway>(
+                "SkeletalDemoSway",
+                [&sway](
+                    const C_Joint &,
+                    C_LocalTransform &transform,
+                    const C_SkeletalDemoSway &joint
+                ) {
+                    const float angle = joint.amplitude_ * IRMath::sin(sway.phase_ + joint.phase_);
+                    transform.rotation_ =
+                        IRMath::quatMul(joint.rest_, IRMath::quatAxisAngle(joint.axis_, angle));
+                },
+                [&sway]() {
+                    // Integrating the phase lets a speed change hold or resume the current pose.
+                    sway.phase_ +=
+                        static_cast<float>(IRTime::deltaTime(IRTime::Events::UPDATE)) * sway.speed_;
+                    if (sway.phase_ >= IRMath::kTwoPi) {
+                        sway.phase_ -= IRMath::kTwoPi;
+                    }
+                }
+            );
+        IRSystem::insertBefore(updatePipeline, IRSystem::PROPAGATE_TRANSFORM, swaySystem);
+    }
     for (IRSystem::SystemId system : IRPrefab::Fog::revealSystems()) {
         IRSystem::insertBefore(updatePipeline, IRSystem::UPDATE_VOXEL_SET_CHILDREN, system);
     }
@@ -103,36 +153,36 @@ void initSystems() {
             IRPrefab::Pipeline::stage<IRSystem::FOG_TO_TRIXEL>(),
         })
     );
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
     renderPipeline.splice(
         renderPipeline.end(),
-        IRPrefab::Pipeline::present(
-            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>()}}
-        )
+        IRPrefab::Pipeline::present({
+            .with_ = {
+                IRPrefab::Pipeline::stage<IRSystem::SPRITE_TO_SCREEN>(),
+                IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>(),
+            },
+        })
     );
 
-    // `static`: appendAutoScreenshotIfRequested forwards this table into
-    // createAutoScreenshotSystem's process-lifetime CyclingState, which keeps
-    // the `shots_` POINTER, so the table must outlive the game loop
-    // (auto_screenshot.hpp contract). A plain function-local `constexpr`
-    // array dies at scope exit, leaving `shots_` dangling → garbage
-    // `shot.label_` (null) → fmt crash on the first capture frame. Static
-    // storage duration matches the other demos; appendAutoScreenshotIfRequested
-    // itself no-ops when `g_autoWarmupFrames <= 0`, so the table costs nothing
-    // to declare either way.
-    static constexpr IRVideo::AutoScreenshotShot kShots[] = {
-        {1.0f, vec2(0, 0), 0.0f, "zoom1"},
-        {2.0f, vec2(0, 0), 0.0f, "zoom2"},
-        {4.0f, vec2(0, 0), 0.0f, "zoom4"},
-        {4.0f, vec2(0, 0), IRMath::kHalfPi, "zoom4_yaw90"},
-    };
-    IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
+    IREngine::appendCaptureSystems(renderPipeline, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
-void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+void initCommands(SwayState &sway) {
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands();
+    IRPrefab::Settings::registerFloat(
+        "Animation speed",
+        0.0f,
+        3.0f,
+        [&sway]() { return sway.speed_; },
+        [&sway](float speed) { sway.speed_ = speed; },
+        "How fast the rigs move; 0 holds the pose"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -215,8 +265,11 @@ static void createSnake(vec3 worldPos) {
             (i == 0) ? vec3(1.0f, 1.0f, 0.0f) : vec3(0.0f, 0.0f, static_cast<float>(kSegLen));
         const vec4 rot = (i == kNumJoints / 2) ? kBendPose : kIdentity;
 
-        IREntity::EntityId joint =
-            IREntity::createEntity(C_Joint{}, C_LocalTransform{localPos, rot});
+        IREntity::EntityId joint = IREntity::createEntity(
+            C_Joint{},
+            C_LocalTransform{localPos, rot},
+            C_SkeletalDemoSway{vec3(1.0f, 0.0f, 0.0f), 0.09f, 0.35f * i, rot}
+        );
         if (i == 0) {
             IREntity::setParent(joint, rigRoot);
         } else {
@@ -230,6 +283,10 @@ static void createSnake(vec3 worldPos) {
     }
     const int snakeVoxels = vs.numVoxels_;
     IREntity::setComponent(rigRoot, skeleton);
+    IRPrefab::HoverHelp::set(
+        rigRoot,
+        "Snake: thirty joints in a chain; each voxel follows one bone."
+    );
     IR_LOG_INFO("Snake: entity={} joints={} voxels={}", rigRoot, kNumJoints, snakeVoxels);
     verifyRigRoundTrip(skeleton, "snake", kNumJoints);
 }
@@ -243,10 +300,13 @@ static void createDesk(vec3 worldPos) {
     const Color legColor{130, 80, 45, 255};
 
     // Tabletop: wide flat BOX
-    IREntity::createEntity(
+    constexpr const char *kDeskHelp = "Desk: static shapes with no skeleton.";
+    const IREntity::EntityId tabletop = IREntity::createEntity(
         C_LocalTransform{worldPos + vec3(0.0f, 0.0f, 0.0f)},
         C_ShapeDescriptor{IRMath::SDF::ShapeType::BOX, vec4(14.0f, 1.0f, 8.0f, 0.0f), tableColor}
     );
+    IRPrefab::HoverHelp::set(tabletop, kDeskHelp);
+    IRPrefab::HoverHelp::setProbeTarget(tabletop);
     // Four legs: cylinders at each corner
     constexpr float kR = 0.8f;
     constexpr float kH = 6.0f;
@@ -258,10 +318,11 @@ static void createDesk(vec3 worldPos) {
         {6.0f, kH * 0.5f + 0.5f, 3.0f},
     };
     for (const auto &off : legOffsets) {
-        IREntity::createEntity(
+        const IREntity::EntityId leg = IREntity::createEntity(
             C_LocalTransform{worldPos + off},
             C_ShapeDescriptor{IRMath::SDF::ShapeType::CYLINDER, legParams, legColor}
         );
+        IRPrefab::HoverHelp::set(leg, kDeskHelp);
     }
     IR_LOG_INFO("Desk: static entity at ({},{},{})", worldPos.x, worldPos.y, worldPos.z);
 }
@@ -309,6 +370,12 @@ static void createLamp(vec3 worldPos) {
 
         IREntity::EntityId joint =
             IREntity::createEntity(C_Joint{}, C_LocalTransform{localPos, rot});
+        if (i == 1 || i == 2) {
+            IREntity::setComponent(
+                joint,
+                C_SkeletalDemoSway{vec3(1.0f, 0.0f, 0.0f), 0.25f, 0.6f * i, rot}
+            );
+        }
         if (i == 0) {
             IREntity::setParent(joint, rigRoot);
         } else {
@@ -323,6 +390,7 @@ static void createLamp(vec3 worldPos) {
     const int lampVoxels = vs.numVoxels_;
     IREntity::setComponent(rigRoot, skeleton);
     IR_LOG_INFO("Lamp: entity={} joints={} voxels={}", rigRoot, kNumJoints, lampVoxels);
+    IRPrefab::HoverHelp::set(rigRoot, "Lamp: four joints.");
     verifyRigRoundTrip(skeleton, "lamp", kNumJoints);
 }
 
@@ -431,8 +499,13 @@ static void createCross(vec3 worldPos) {
         skeleton.joints_.push_back(jointIds[i]);
         skeleton.bindPose_.push_back(IRMath::SQT{vec3(1.0f), kIdentity, defs[i].bindPos_});
     }
+    IREntity::setComponent(
+        jointIds[0],
+        C_SkeletalDemoSway{vec3(0.0f, 1.0f, 0.0f), 0.4f, 0.0f, defs[0].rot_}
+    );
     const int crossVoxels = vs.numVoxels_;
     IREntity::setComponent(rigRoot, skeleton);
+    IRPrefab::HoverHelp::set(rigRoot, "Cross: nine joints on four arms.");
     IR_LOG_INFO("Cross: entity={} joints=9 voxels={}", rigRoot, crossVoxels);
     verifyRigRoundTrip(skeleton, "cross", 9);
 }
@@ -456,6 +529,10 @@ void initEntities() {
         }
     );
     IREntity::setComponent(floorEntity, C_LightBlocker{false, false, 0.0f});
+    IRPrefab::HoverHelp::set(
+        floorEntity,
+        "Floor: a static surface that receives the rigs' shadows."
+    );
 
     // Canvas setup: fog of war.
     IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
