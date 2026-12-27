@@ -936,8 +936,7 @@ TEST_F(LuaFogBindingsActiveCanvasTest, EvalRevealFaceTakesTheColumnTopThePositio
             IRPrefab::Fog::losColumnPoint(facePoint, face),
             face
         );
-        const auto [ownState, faceState, faceBand] =
-            wallReads.call<std::tuple<float, float, float>>(z);
+        const auto [ownState, faceState, faceBand] = wallReads.call<float, float, float>(z);
         EXPECT_FLOAT_EQ(cppOwn, 0.0f);
         EXPECT_FLOAT_EQ(cppFace.state_, 1.0f);
         EXPECT_FLOAT_EQ(ownState, cppOwn);
@@ -948,8 +947,7 @@ TEST_F(LuaFogBindingsActiveCanvasTest, EvalRevealFaceTakesTheColumnTopThePositio
     fog.losPublished_ = false;
     for (const float z : {-4.0f, -2.0f, 2.0f}) {
         SCOPED_TRACE(z);
-        const auto [ownState, faceState, faceBand] =
-            wallReads.call<std::tuple<float, float, float>>(z);
+        const auto [ownState, faceState, faceBand] = wallReads.call<float, float, float>(z);
         (void)faceBand;
         EXPECT_FLOAT_EQ(faceState, ownState) << "no published field: the term never fires";
     }
