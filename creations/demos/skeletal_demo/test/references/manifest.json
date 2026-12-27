@@ -1,0 +1,23 @@
+{
+  "demo": "skeletal_demo",
+  "target": "IRSkeletalDemo",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": ["zoom1", "zoom2", "zoom4", "zoom4_yaw90", "default_view"],
+  "structural_only": ["zoom1", "zoom2", "zoom4", "zoom4_yaw90", "default_view"],
+  "structural": {
+    "zoom1": [{"metric": "clip", "min_occupancy": 0.01}],
+    "zoom2": [{"metric": "clip", "min_occupancy": 0.01}],
+    "zoom4": [{"metric": "clip", "min_occupancy": 0.01}],
+    "zoom4_yaw90": [{"metric": "clip", "min_occupancy": 0.01}],
+    "default_view": [
+      {
+        "metric": "clip",
+        "roi": [640, 360, 1280, 720],
+        "roi_at": [2560, 1440],
+        "min_occupancy": 0.05
+      }
+    ]
+  },
+  "notes": "The last screenshot uses the interactive camera pose. Its clip gate checks that the scene is framed without tying the interactive animation to a pixel reference."
+}
