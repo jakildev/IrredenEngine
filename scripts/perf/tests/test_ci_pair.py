@@ -17,6 +17,33 @@ import ci_gate  # noqa: E402
 import ci_pair  # noqa: E402
 
 WORKFLOW = PERF.parents[1] / ".github/workflows/perf-gate.yml"
+SETTLE_FRAME_MS = {"IRPerfGrid": 400.0, "IRLuaPerfGrid": 400.0, "IRLuaPerfGridEval": 6400.0}
+FRAME_SERIES = "--- Frame times (ms) ---\n" + "400.0 " * 60 + "\n"
+
+# Stands in for fleet-run and ir-perf-grid: logs the launch with its shader cache,
+# then writes the report or run directory the caller reads.
+FAKE_TOOL = """#!{python}
+import json, os, sys
+from pathlib import Path
+name, args = Path(sys.argv[0]).name, sys.argv[1:]
+if args == ["ref"]:
+    print(json.dumps({{"ms": 90.0}}))
+    sys.exit()
+root = Path({root!r})
+with open(root / "log", "a") as log:
+    log.write(json.dumps([name, args, os.environ.get("MESA_SHADER_CACHE_DIR")]) + "\\n")
+if name == "fleet-run":
+    report = root / json.loads({binaries!r})[args[2]] / "save_files/profile_report.txt"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    frames = int(args[args.index("--auto-profile") + 1])
+    frame_ms = json.loads({frame_ms!r})[args[2]]
+    report.write_text("--- Frame times (ms) ---\\n" + f"{{frame_ms}} " * frames)
+else:
+    run = root / "save_files/perf" / ("abc-" + args[-1])
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text(json.dumps(
+        {{"cells": [{{"id": args[-1]}}], "frames": 60, "finished_at": "fixture"}}))
+"""
 
 
 class PairTest(unittest.TestCase):
@@ -47,6 +74,9 @@ class PairTest(unittest.TestCase):
         self.command_patch = patch.object(ci_pair, "checked", self.command)
         self.command_patch.start()
         self.addCleanup(self.command_patch.stop)
+        settle_patch = patch.object(ci_gate, "launch_frames", self.settle)
+        settle_patch.start()
+        self.addCleanup(settle_patch.stop)
         self.build()
         self.first = self.matrix("ci")
 
@@ -96,12 +126,16 @@ class PairTest(unittest.TestCase):
             (directory / f"{cell_id}.txt").write_text(
                 "Frame time: avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n"
                 "Steady frame time (first 15 of 60 frames excluded): "
-                "avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n")
+                "avg=10ms p50=10ms p95=10ms p99=10ms min=10ms max=10ms\n" + FRAME_SERIES)
         (directory / "manifest.json").write_text(json.dumps({
             "git_sha": sha[:9], "git_dirty": False, "frames": 60, "finished_at": "fixture",
             "cells": [{"id": cell_id, "status": "ok", "exit_status": 0,
                        "report": f"{cell_id}.txt"} for cell_id in cell_ids]}))
         return directory
+
+    def settle(self, root, target, frames, environment):
+        self.calls.append(["settle", target, frames, environment])
+        return [SETTLE_FRAME_MS[target]] * frames
 
     def command(self, command, root, *, capture=False):
         self.calls.append(command)
@@ -114,7 +148,7 @@ class PairTest(unittest.TestCase):
         if command[0] == "ir-perf-grid":
             self.matrix(command[-1], "--eval-comparison" in command)
             return None
-        if command[0] in ("fleet-run", "ccache"):
+        if command[0] == "ccache":
             return None
         return self.real_checked(command, root, capture=capture)
 
@@ -133,6 +167,24 @@ class PairTest(unittest.TestCase):
         self.assertEqual(len(list(output.glob("*.md"))), 3)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def steps(self):
+        return ["build" if c[:2] == ["cmake", "--build"] else
+                f"settle {c[1]}" if c[0] == "settle" else c[-1] for c in self.calls
+                if c[0] in ("settle", "ir-perf-grid") or c[:2] == ["cmake", "--build"]]
+
+    def assert_settles_last_long_enough_on_the_normal_cache(self):
+        for _, target, frames, environment in (c for c in self.calls if c[0] == "settle"):
+            self.assertGreaterEqual(frames * SETTLE_FRAME_MS[target] / 1000,
+                                    ci_gate.SETTLE_SECONDS)
+            self.assertEqual(environment, {})
+
+    def test_every_binary_settles_between_its_build_and_the_first_timed_cell(self):
+        ci_pair.run_pair(self.root, self.base, self.first)
+        settled = [f"settle {target}" for target in ci_pair.TARGET_BINARIES]
+        self.assertEqual(self.steps(), ["build", *settled, "pair-base",
+                                        "build", *settled, "pair-head-return"])
+        self.assert_settles_last_long_enough_on_the_normal_cache()
 
     def test_build_failure_restores_head_and_retains_provenance(self):
         self.fail_base = True
@@ -183,16 +235,15 @@ class PairTest(unittest.TestCase):
         self.assertEqual(spread.count("| +0.0% |"), 8)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
 
-    def test_a_warm_launch_of_every_target_precedes_each_matrix(self):
-        self.confirm()
-        steps = ["build" if c[:2] == ["cmake", "--build"] else
-                 f"warm {c[3]}" if c[0] == "fleet-run" else c[-1]
-                 for c in self.calls
-                 if c[0] in ("fleet-run", "ir-perf-grid") or c[:2] == ["cmake", "--build"]]
-        warm = [f"warm {target}" for target in ci_gate.GATE_TARGET_BINARIES]
-        self.assertEqual(steps, [
-            "build", *warm, "pair-base", "pair-base-eval",
-            "build", *warm, "pair-head-return", "pair-head-return-eval"])
+    def test_both_confirming_pairs_settle_every_gate_binary_before_each_matrix(self):
+        settled = [f"settle {target}" for target in ci_gate.GATE_TARGET_BINARIES]
+        for measure, prefix in ((self.confirm, "pair"), (self.reproduce, "pair-again")):
+            self.calls.clear()
+            measure()
+            self.assertEqual(self.steps(), [
+                "build", *settled, f"{prefix}-base", f"{prefix}-base-eval",
+                "build", *settled, f"{prefix}-head-return", f"{prefix}-head-return-eval"])
+            self.assert_settles_last_long_enough_on_the_normal_cache()
 
     def reproduce(self):
         first_pair = json.loads(
@@ -217,8 +268,6 @@ class PairTest(unittest.TestCase):
                 (self.root / record["directory"] / "manifest.json").read_text())
             self.assertEqual(len({cell["id"] for cell in manifest["cells"]}), 8)
         self.assertEqual(sum(c == ci_gate.GATE_BUILD_COMMAND for c in self.calls), 2)
-        self.assertEqual(sum(c[0] == "fleet-run" for c in self.calls),
-                         2 * len(ci_gate.GATE_TARGET_BINARIES))
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
 
     def test_a_second_pair_whose_base_build_fails_is_an_error(self):
@@ -275,6 +324,78 @@ class PairTest(unittest.TestCase):
                 ci_pair.build(self.root, ["cmake", "--build", "build"])
         self.assertEqual([c for c in self.calls if c[0] == "ccache"],
                          [["ccache", "--zero-stats"], ["ccache", "--show-stats"]])
+
+
+class SettleTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_matrix(self, diagnostic_base=""):
+        tools = self.root / "bin"
+        tools.mkdir()
+        binaries = json.dumps({target: path.parent.as_posix()
+                               for target, path in ci_gate.GATE_TARGET_BINARIES.items()})
+        for name in ("fleet-run", "ir-perf-grid"):
+            (tools / name).write_text(FAKE_TOOL.format(
+                python=sys.executable, root=str(self.root), binaries=binaries,
+                frame_ms=json.dumps(SETTLE_FRAME_MS)))
+            (tools / name).chmod(0o755)
+        environment = {**os.environ, "DIAGNOSTIC_BASE": diagnostic_base,
+                       "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        environment.pop("MESA_SHADER_CACHE_DIR", None)
+        subprocess.run([sys.executable, str(PERF / "ci_gate.py"), "matrix", "--label", "ci"],
+                       cwd=self.root, env=environment, check=True, stdout=subprocess.DEVNULL)
+        return [json.loads(line) for line in (self.root / "log").read_text().splitlines()]
+
+    def assert_settled_first(self, log, targets, matrices):
+        self.assertEqual([name for name, _, _ in log],
+                         ["fleet-run"] * len(targets) + ["ir-perf-grid"] * matrices)
+        settles, timed = log[:len(targets)], log[len(targets):]
+        self.assertEqual([args[2] for _, args, _ in settles], list(targets))
+        caches = {cache for _, _, cache in settles}
+        self.assertEqual(len(caches), 1)
+        self.assertFalse(Path(caches.pop()).exists())
+        self.assertEqual({cache for _, _, cache in timed}, {None})
+
+    def test_the_first_head_settles_every_gate_binary_on_a_throwaway_cache(self):
+        self.assert_settled_first(self.run_matrix(), ci_gate.GATE_TARGET_BINARIES, 2)
+
+    def test_a_diagnostic_head_settles_only_the_binaries_it_built(self):
+        self.assert_settled_first(self.run_matrix("abc123"), ci_gate.TARGET_BINARIES, 1)
+
+    def settle(self, frame_ms, estimate_ms, targets):
+        launches = []
+
+        def launch(root, target, frames, environment):
+            launches.append((target, frames))
+            return [frame_ms[target]] * frames
+
+        with patch.object(ci_gate, "launch_frames", launch):
+            ci_gate.settle_binaries(self.root, targets, estimate_ms)
+        return launches
+
+    def test_a_short_launch_is_repeated_at_the_measured_frame_time(self):
+        launches = self.settle({"IRPerfGrid": 200.0}, 400.0, ["IRPerfGrid"])
+        self.assertEqual(launches, [("IRPerfGrid", 91), ("IRPerfGrid", 181)])
+
+    def test_later_binaries_are_sized_from_the_measured_one(self):
+        frame_ms = {"IRPerfGrid": 500.0, "IRLuaPerfGrid": 500.0, "IRLuaPerfGridEval": 8000.0}
+        launches = self.settle(frame_ms, 400.0, frame_ms)
+        self.assertEqual(launches, [("IRPerfGrid", 91), ("IRLuaPerfGrid", 81),
+                                    ("IRLuaPerfGridEval", 7)])
+
+    def test_a_binary_that_never_reaches_the_floor_is_an_error(self):
+        with patch.object(ci_gate, "launch_frames", lambda *_: [100.0]):
+            with self.assertRaisesRegex(ValueError, "did not reach"):
+                ci_gate.settle_binaries(self.root, ["IRPerfGrid"], 400.0)
+
+    def test_a_failed_settle_launch_is_an_error(self):
+        failed = subprocess.CompletedProcess(["fleet-run"], 124, stdout="killed")
+        with patch.object(ci_gate.subprocess, "run", return_value=failed):
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci_gate.launch_frames(self.root, "IRPerfGrid", 5, {})
 
 
 class WorkflowTest(unittest.TestCase):
@@ -379,4 +500,4 @@ class EvalMergeTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(buffer=True)

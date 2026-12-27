@@ -614,8 +614,9 @@ grades each one with the same thresholds and load rules, on the frame mean.
 Step 3 exists because two measurements of one program on one runner can differ
 by more than the threshold: some runs of a cell hold a stretch of slower frames,
 and it can fall on one side of a pair only. The first head matrix is in neither
-pair, because it alone pays the cold shader cache; an unrecorded launch of each
-target precedes every matrix of a pair.
+pair, because it alone pays the cold shader cache. Each side of a pair is a fresh
+build, so it settles its binaries first ("The slow block in a hosted first
+launch" below), which also warms the shader cache.
 
 The comment carries the table of each comparison made and names the outcome. A
 head whose stored comparison was red earns no `perf:improved`. A pair that
@@ -657,15 +658,21 @@ An empty diagnostic input retains the existing baseline-publishing behavior.
 
 On a hosted runner the first launch of a freshly linked executable carries 6 to
 13 s of frames about 1.3 times slower than the rest, from a runner process that
-takes one hardware thread. `slow_block_census.py` counts such launches:
+takes one hardware thread. So the gate gives every binary it has just linked an
+untimed launch of at least 35 s before the first timed cell: `ci_gate.py matrix`
+for the head and each baseline capture, `ci_pair.py` for each rebuilt side. The
+job log has a `perf-gate: settled` line for each one. The head's launches use a
+throwaway shader cache, so its first timed cell still pays the cold shader
+compile. `slow_block_census.py` counts the launches that carry a block:
 
 ```bash
 python3 scripts/perf/slow_block_census.py save_files/perf/<run>
 python3 scripts/perf/slow_block_census.py --history origin/perf-baseline
 ```
 
-Read a hosted per-cell delta near the threshold beside this count. Cause and
-control: [`docs/perf/hosted-launch-block.md`](../../docs/perf/hosted-launch-block.md).
+Captures from before the gate settled its binaries carry the block, so read a
+hosted per-cell delta against one of them beside this count. Cause and control:
+[`docs/perf/hosted-launch-block.md`](../../docs/perf/hosted-launch-block.md).
 
 ## Windows ship-host baseline
 

@@ -58,10 +58,14 @@ def frame_series(text: str) -> list[float]:
     return values
 
 
+def lower_quartile(series: list[float]) -> float:
+    return sorted(series)[len(series) // 4]
+
+
 def measure(source: str, cell: str, series: list[float]) -> Launch:
     """`slow_ratio` is the median slow frame over the median of the launch's other
     frames; `excess_share` is the part of its frame time the slow frames add."""
-    limit = SLOW_RATIO * sorted(series)[len(series) // 4]
+    limit = SLOW_RATIO * lower_quartile(series)
     slow = [index for index, ms in enumerate(series) if index > 0 and ms > limit]
     slow_ms = sum(series[index] for index in slow)
     if not slow:

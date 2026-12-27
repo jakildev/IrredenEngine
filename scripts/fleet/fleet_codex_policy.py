@@ -151,6 +151,7 @@ def check(path, role):
              (["python3", "scripts/perf/sdf_controls.py", "--release"], "allow"),
              (["python3", "scripts/perf/sun_depth_slab_capture.py", "--output", "o"], "allow"),
              (["python3", "scripts/package-smoke.py", "--target", "IRShapeDebug"], "allow"),
+             (["python3", "scripts/perf/ci_gate.py", "build"], None),
              (["python3", "-c", "print(1)"], None),
              (["fleet-jobs", "start", "render-verify", "--", "--target", "IRShapeDebug"], "allow"),
              (["fleet-jobs", "start", "light-verify", "--", "--if-changed"], "allow"),

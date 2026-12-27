@@ -200,7 +200,9 @@ assert_eq "$(printf '%s\n' "$lock_arms" | grep -c .)" "18" \
 missing=""
 while read -r arm; do
     [[ -n "$arm" ]] || continue
-    printf '%s' "$stamp_block" | grep -qE "(^|[|\\\\ ])${arm}\)?([|\\\\]|\$| )" \
+    # No pipe: `grep -q` exits at its first match, and under pipefail the
+    # writer's SIGPIPE then reads as a missing arm.
+    grep -qE "(^|[|\\\\ ])${arm}\)?([|\\\\]|\$| )" <<< "$stamp_block" \
         || missing="${missing:+$missing }$arm"
 done <<< "$lock_arms"
 assert_eq "$missing" "" "every acquire/release arm appears in the stamping set"
