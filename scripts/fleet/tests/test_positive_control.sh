@@ -572,12 +572,13 @@ DIR=\$(mktemp -d)
 trap 'rmdir "\$DIR"' EXIT
 bad "resolves \$(cd "\$DIR" && pwd -P)/out"
 bad "converts \$(cygpath -m "\$DIR" 2>/dev/null || printf '%s' "\$DIR")/out"
+bad "completes \$(cd "\$DIR" && printf '%s/%s' "\$PWD" "\$(mktemp -u relative.XXXXXX)")/out"
 summarize
 FIXTURE
 )
 control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
-assert_contains "$OUT" "fails on the working tree too: 7" "... all seven"
+assert_contains "$OUT" "fails on the working tree too: 8" "... all eight"
 
 # The stage's own name, `old` or `new`, is what differs between the runs.
 OUTSIDE_SUITE=$(new_suite test_zz_outside.sh <<FIXTURE
@@ -587,6 +588,7 @@ bad "reads /mirror\$T/own.\${ROOT##*/}/out"
 bad "reads \"/srv/a\\\\\" b=\$T/own.\${ROOT##*/}/out\""
 MADE=\$(mktemp -u "\$T/made.XXXXXX")
 bad "copies to /srv/data/\${MADE##*/}/out"
+bad "moves to \$(cd "\$T" && mktemp -u relative.XXXXXX)/out"
 summarize
 FIXTURE
 )
@@ -598,6 +600,8 @@ for stage in "at the ref: old" "on the working tree: new"; do
     assert_contains "$OUT" "only ${stage%: *}: reads \"/srv/a\\\" b=${TMPDIR:-/tmp}/$own\"" "... the quoted one too (${stage#*: })"
     copied="only ${stage%: *}: copies to /srv/data/made\.[A-Za-z0-9]{6}/out"
     assert_eq "$(grep -cE "$copied" <<< "$OUT" || true)" "1" "... and a temp file's name under another directory (${stage#*: })"
+    moved="only ${stage%: *}: moves to relative\.[A-Za-z0-9]{6}/out"
+    assert_eq "$(grep -cE "$moved" <<< "$OUT" || true)" "1" "... and a relative one (${stage#*: })"
 done
 
 # Two assertions, one failing on each tree, that differ only in the template or
@@ -662,12 +666,13 @@ assert_absent "$OUT" "MEANINGFUL" "... and is never called coverage"
 # The comparator alone. In a name, STAGE is each run's stage root, NAME text
 # that differs between the runs, and MADE the last component of what
 # `mktemp -d "/tmp/made by.XXXXXX"` gave out. INNER is the same for a file made in
-# that directory, and ROOTED for one made in the stage.
+# that directory, ROOTED for one made in the stage, and BARE for what
+# `mktemp bare.XXXXXX` gave out in /srv/work.
 COMPARE_DIR="$TMPROOT/compare"
 mkdir -p "$COMPARE_DIR"
 printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
 printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
-# write_made <side> <generated characters> — the record of those three calls, on a
+# write_made <side> <generated characters> — the record of those four calls, on a
 # host where `pwd`, `pwd -P` and cygpath each spell /tmp in their own way.
 write_made() {
     local made="made by.$2"
@@ -675,6 +680,7 @@ write_made() {
         "/tmp/$made" /tmp /private/tmp C:/msys64/tmp "/tmp/made by.XXXXXX" \
         "/tmp/$made/in.$2" "/tmp/$made" "/private/tmp/$made" "C:/msys64/tmp/$made" "/tmp/$made/in.XXXXXX" \
         "/stage/$1/own.$2" "/stage/$1" "/stage/$1" "" "/stage/$1/own.XXXXXX" \
+        "bare.$2" /srv/work /srv/work "" bare.XXXXXX \
         > "$COMPARE_DIR/$1.made"
 }
 write_made old x1Y2z3
@@ -686,15 +692,16 @@ compare_names() {
     : > "$COMPARE_DIR/new.out"
     for name in "$@"; do
         name="  FAIL: $name"
-        sed 's#STAGE#/stage/old#g; s#NAME#ownaaa#g; s#MADE#made by.x1Y2z3#g; s#INNER#in.x1Y2z3#g; s#ROOTED#own.x1Y2z3#g' <<< "$name" >> "$COMPARE_DIR/old.out"
-        sed 's#STAGE#/stage/new#g; s#NAME#ownbbb#g; s#MADE#made by.p4Q5r6#g; s#INNER#in.p4Q5r6#g; s#ROOTED#own.p4Q5r6#g' <<< "$name" >> "$COMPARE_DIR/new.out"
+        sed 's#STAGE#/stage/old#g; s#NAME#ownaaa#g; s#MADE#made by.x1Y2z3#g; s#INNER#in.x1Y2z3#g; s#ROOTED#own.x1Y2z3#g; s#BARE#bare.x1Y2z3#g' <<< "$name" >> "$COMPARE_DIR/old.out"
+        sed 's#STAGE#/stage/new#g; s#NAME#ownbbb#g; s#MADE#made by.p4Q5r6#g; s#INNER#in.p4Q5r6#g; s#ROOTED#own.p4Q5r6#g; s#BARE#bare.p4Q5r6#g' <<< "$name" >> "$COMPARE_DIR/new.out"
     done
     run python3 "$SCRIPT_DIR/fleet_control_compare.py" compare --kind bash \
         --old-output "$COMPARE_DIR/old.out" --old-roots "$COMPARE_DIR/old.roots" --old-tally "$#,$#,0" \
         --new-output "$COMPARE_DIR/new.out" --new-roots "$COMPARE_DIR/new.roots" --new-tally "$#,$#,0" \
         --old-made "$COMPARE_DIR/old.made" --new-made "$COMPARE_DIR/new.made"
 }
-# A path mktemp gave out is known in every spelling, and in a path built on it.
+# The absolute path of what mktemp made is known in every spelling, and in a path
+# built on it.
 MATCHING=(
     'writes /tmp/MADE/out'
     'writes /private/tmp/MADE/out'
@@ -708,14 +715,17 @@ MATCHING=(
     'writes /tmp/MADE/INNER/out'
     'writes C:\msys64\tmp\MADE\INNER'
     'writes STAGE/ROOTED/out'
+    'writes /srv/work/BARE/out'
     'reads STAGE/docs'
 )
 compare_names "${MATCHING[@]}"
 for line in "${MATCHING[@]}"; do
     line=${line//MADE/made by.<tmp>} line=${line//INNER/in.<tmp>} line=${line//ROOTED/own.<tmp>}
+    line=${line//BARE/bare.<tmp>}
     assert_contains "$OUT" "both ${line//STAGE/<stage>}" "$line matches"
 done
-# None of these is a path mktemp gave out, whatever text it shares with one.
+# None of these is the absolute path of something mktemp made, whatever text it
+# shares with one.
 DISTINCT=(
     'writes /srv/data/MADE/out'
     'writes D:/msys64/tmp/MADE/out'
@@ -730,6 +740,11 @@ DISTINCT=(
     'writes /tmp/other/INNER/out'
     'writes /tmp/MADEx/out'
     'writes /tmp/xMADE/out'
+    'writes MADE/out'
+    'writes BARE/out'
+    'writes ./BARE/out'
+    'writes data/BARE/out'
+    'writes /srv/data/BARE/out'
     'writes /srv/data/NAME/out'
     'writes /srv/tmp.srcsNAME/out'
     'writes /srv/tmpv1NAME/out'
@@ -742,9 +757,9 @@ DISTINCT=(
 )
 compare_names "${DISTINCT[@]}"
 for line in "${DISTINCT[@]}"; do
-    kept=${line//NAME/ownaaa} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.x1Y2z3}
+    kept=${line//NAME/ownaaa} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.x1Y2z3} kept=${kept//BARE/bare.x1Y2z3}
     assert_contains "$OUT" "only at the ref: ${kept//MADE/made by.x1Y2z3}" "$line keeps its full path"
-    kept=${line//NAME/ownbbb} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.p4Q5r6}
+    kept=${line//NAME/ownbbb} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.p4Q5r6} kept=${kept//BARE/bare.p4Q5r6}
     assert_contains "$OUT" "only on the working tree: ${kept//MADE/made by.p4Q5r6}" "... in both runs"
 done
 

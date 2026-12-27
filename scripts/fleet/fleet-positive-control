@@ -66,11 +66,11 @@
 # leaves them at <ref>.
 #
 # A `mktemp` ahead of the real one on PATH records each path it gives out, so
-# that a failure naming one has one name in both runs. A bash suite can put other
-# text that varies into a case name (a pid, a name from another allocator, a temp
-# file's name under another directory), which makes one failure look like two. So
-# a control where each run has a failure the other lacks is a setup failure, and
-# its diagnostic lists both sets of names.
+# that a failure naming its absolute path has one name in both runs. A bash suite
+# can put other text that varies into a case name (a pid, a name from another
+# allocator, a temp file's name in a relative path or under another directory),
+# which makes one failure look like two. So a control where each run has a failure
+# the other lacks is a setup failure, and its diagnostic lists both sets of names.
 #
 # Accepted bash tally forms
 # -------------------------

@@ -18,10 +18,11 @@ failures differ in their reason.
 
 Two things in a bash name are masked, because they differ between the runs of an
 otherwise identical failure and are known exactly: the stage roots, and the
-characters `mktemp` generated, in the path it gave out. The rest of that path
-stays, with the call's place among those that used the same template there, so
-that two temp files keep two names. The same characters under another directory
-stay too, and no text is masked for looking temporary.
+characters `mktemp` generated, in the absolute path of what it made. The rest of
+that path stays, with the call's place among those that used the same template
+there, so that two temp files keep two names. The same characters under another
+directory or in a relative path stay too, and no text is masked for looking
+temporary.
 
 A bash name can still vary for a reason nothing here knows, so a failure only the
 working tree has may be one the ref has under another name. The two runs are then
@@ -63,6 +64,7 @@ _LAST_X_RUN_RE = re.compile(r"(.*?)(X+)([^X]*)")
 _DEFAULT_PREFIX = "tmp."  # what `mktemp` without a template starts a name with
 _DEFAULT_TEMPLATE = _DEFAULT_PREFIX + "X" * 10
 _DRIVE_RE = re.compile(r"[A-Za-z]:/")
+_ABSOLUTE_RE = re.compile(r"/|[A-Za-z]:[/\\]")
 # Where a path can start in a case name: at a word, after opening punctuation or an
 # option's `=`. Anywhere else, the text ahead of it can be part of the path.
 _PATH_START = r"""(?<!\S)(?<!\\\s)(["'`(\[{<]*(?:-[\w-]*=["'`]?)?)"""
@@ -143,10 +145,13 @@ def fixed_parts(made, args):
 
 
 def spellings(given, places):
-    """Every way a suite can print the path `mktemp` gave out as `given`, where
-    `places` are the spellings of the directory it is in."""
+    """Every absolute spelling of the path `mktemp` gave out as `given`, where
+    `places` are the spellings of the directory it is in. A relative `given` is not
+    one: a case name does not say which directory it was printed from."""
     made = given.rpartition("/")[2]
-    found = {given, *(f"{place.rstrip('/')}/{made}" for place in places if place)}
+    found = {f"{place.rstrip('/')}/{made}" for place in places if place}
+    if _ABSOLUTE_RE.match(given):
+        found.add(given)
     for path in list(found):
         if _DRIVE_RE.match(path):
             found |= {path.replace("/", "\\"), f"/{path[0].lower()}{path[2:]}"}
