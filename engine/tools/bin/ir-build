@@ -122,28 +122,6 @@ done
 WORKTREE_ROOT="$(ir_worktree_root)"
 BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_MODE")}"
 
-# --- Build record ---
-#
-# The start is taken before the configure and the build, so an input edited
-# while either runs is newer than the recorded build.
-ir_record_warn() {
-    echo "${IR_BUILD_TOOL_NAME:-ir-build}: warning: $1; --no-build verifier" \
-         "runs will refuse these targets" >&2
-}
-RECORD_START=""
-if ! RECORD_START="$(python3 "$IR_BUILD_RECORD" begin --build-dir "$BUILD_DIR" \
-        -- ${build_args[@]+"${build_args[@]}"} | tr -d '\r')"; then
-    RECORD_START=""
-    ir_record_warn "could not start a build record"
-fi
-
-ir_publish_record() {
-    [[ -n "$RECORD_START" ]] || return 0
-    python3 "$IR_BUILD_RECORD" publish --build-dir "$BUILD_DIR" \
-        --start-ns "$RECORD_START" -- ${build_args[@]+"${build_args[@]}"} ||
-        ir_record_warn "could not write the build record"
-}
-
 # --- Drop member-less static archives ---
 #
 # An interrupted or raced `ar` leaves an archive with a symbol table and no
@@ -163,6 +141,29 @@ ir_remove_memberless_archives() {
     done < <(find "$BUILD_DIR" -name '*.a' -type f)
 }
 ir_remove_memberless_archives
+
+# --- Build record ---
+#
+# The start is taken before the configure and the build, so an input edited
+# while either runs is newer than the recorded build. Taking it creates the
+# build dir, which the archive sweep must not see on a first build.
+ir_record_warn() {
+    echo "${IR_BUILD_TOOL_NAME:-ir-build}: warning: $1; --no-build verifier" \
+         "runs will refuse these targets" >&2
+}
+RECORD_START=""
+if ! RECORD_START="$(python3 "$IR_BUILD_RECORD" begin --build-dir "$BUILD_DIR" \
+        -- ${build_args[@]+"${build_args[@]}"} | tr -d '\r')"; then
+    RECORD_START=""
+    ir_record_warn "could not start a build record"
+fi
+
+ir_publish_record() {
+    [[ -n "$RECORD_START" ]] || return 0
+    python3 "$IR_BUILD_RECORD" publish --build-dir "$BUILD_DIR" \
+        --start-ns "$RECORD_START" -- ${build_args[@]+"${build_args[@]}"} ||
+        ir_record_warn "could not write the build record"
+}
 
 # --- Auto-configure if the build tree doesn't exist yet ---
 if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]]; then
