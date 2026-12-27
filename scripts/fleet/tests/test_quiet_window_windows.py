@@ -1398,33 +1398,96 @@ class RecordScanTest(unittest.TestCase):
             self.helper.read_json(path) for path in sorted(self.helper.LEDGER.glob("switch-*.json"))
         ]
 
-    def open_time_after_a_wait_in(self, name):
-        """The seconds a 20 s hold spent, its switch off at +1 s and an enable begun at +2 s
-        that waits 10 s inside `name` before the switch goes."""
+    def switch_clock(self):
+        """A hold from +0 s whose switch goes off at +1 s, at +2 s; the clock, and `now` patched."""
         clock = [100.0]
-        delayed = getattr(self.helper, name)
+        patched = mock.patch.object(self.helper, "now", lambda: clock[0])
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.hold(self.open_record())
+        clock[0] = 101.0
+        self.disable()
+        clock[0] = 102.0
+        return clock
+
+    def spent(self, stamp):
+        return self.helper.spent_seconds(self.helper.closed_spans(1000.0, stamp))
+
+    def open_time_after_a_wait_in(self, name):
+        """What the hold has spent 8 s after its switch went, the enable begun at +2 s having
+        waited 10 s inside `name`: every call of that helper, or the switch's removal."""
+        clock = self.switch_clock()
+        removed = []
+        unlink = Path.unlink
+
+        def removal(path, *args, **kwargs):
+            if path != self.helper.DISABLED:
+                return unlink(path, *args, **kwargs)
+            if name == "unlink":
+                clock[0] += 10
+            unlink(path, *args, **kwargs)
+            removed.append(clock[0])
 
         def late(*args):
             clock[0] += 10
             return delayed(*args)
 
-        with mock.patch.object(self.helper, "now", lambda: clock[0]):
-            self.hold(self.open_record())
-            clock[0] = 101.0
-            self.disable()
-            clock[0] = 102.0
-            with mock.patch.object(self.helper, name, late):
-                self.assertEqual(self.enable(), 0)
-            self.assertEqual(
-                self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 112.0}]
-            )
-            return self.helper.spent_seconds(self.helper.closed_spans(1000.0, 120.0))
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(Path, "unlink", removal))
+            if name != "unlink":
+                delayed = getattr(self.helper, name)
+                stack.enter_context(mock.patch.object(self.helper, name, late))
+            self.assertEqual(self.enable(), 0)
+        self.assertGreaterEqual(removed[0], 112.0)
+        self.assertEqual(
+            self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": removed[0]}]
+        )
+        return self.spent(removed[0] + 8)
 
     def test_an_enable_that_waits_for_the_hold_lock_charges_none_of_the_wait(self):
         self.assertEqual(self.open_time_after_a_wait_in("hold_lock"), 9.0)
 
     def test_an_enable_that_is_slow_to_tell_its_windows_charges_none_of_that(self):
         self.assertEqual(self.open_time_after_a_wait_in("note_switch"), 9.0)
+
+    def test_an_enable_whose_ledger_writes_are_slow_charges_none_of_them(self):
+        self.assertEqual(self.open_time_after_a_wait_in("atomic_json"), 9.0)
+
+    def test_an_enable_whose_removal_of_the_switch_is_slow_charges_none_of_it(self):
+        self.assertEqual(self.open_time_after_a_wait_in("unlink"), 9.0)
+
+    def test_an_enable_cut_short_before_the_removal_is_made_good_by_the_next(self):
+        clock = self.switch_clock()
+        with self.failing("unlink", self.helper.DISABLED):
+            self.assertEqual(self.enable(), 1)
+        self.assertIs(self.helper.switch_off(), True)
+        self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
+        clock[0] = 105.0
+        self.assertEqual(self.spent(105.0), 1.0)
+        clock[0] = 110.0
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(
+            sorted(entry["enabled_at"] for entry in self.switch_entries()), [102.0, 110.0]
+        )
+        self.assertEqual(self.spent(118.0), 9.0)
+
+    def test_an_enable_cut_short_after_the_removal_keeps_the_open_time_written_before_it(self):
+        self.switch_clock()
+        write, written = self.helper.atomic_json, []
+
+        def once(path, value):
+            if path.name.startswith("switch-"):
+                written.append(value)
+                if len(written) > 1:
+                    raise OSError(28, "No space left on device")
+            return write(path, value)
+
+        with mock.patch.object(self.helper, "atomic_json", once):
+            self.assertEqual(self.enable(), 0)
+        self.assertIs(self.helper.switch_off(), False)
+        self.assertEqual(len(written), 2)
+        self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
+        self.assertEqual(self.spent(110.0), 9.0)
 
     def test_an_enable_that_leaves_the_switch_off_writes_no_open_time(self):
         self.hold(self.open_record())

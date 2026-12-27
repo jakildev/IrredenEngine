@@ -1779,6 +1779,14 @@ def cmd_disable(args: argparse.Namespace) -> int:
     return 0
 
 
+def credit_open_time(entry: Path, disabled: dict) -> None:
+    """Write at `entry` that the gate was open from the switch's start until now."""
+    try:
+        atomic_json(entry, {"disabled_at": disabled["at"], "enabled_at": now()})
+    except OSError as error:
+        print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
+
+
 def cmd_enable(_: argparse.Namespace) -> int:
     """Put the switch back on; 1, with the switch left off, where a holding window was not told.
 
@@ -1801,19 +1809,20 @@ def cmd_enable(_: argparse.Namespace) -> int:
                 )
                 return 1
             # The gate is open until the switch is removed, so the open time
-            # ends here: the wait for the lock and the telling are part of it.
-            # The entry goes first. Left behind by a removal that fails, it adds
-            # nothing while the switch is off, and the next enable writes its own.
+            # ends there: the wait for the lock, the telling and the entry's own
+            # write are part of it. The entry is written twice. Before the
+            # removal, so that an enable cut short between the two leaves the
+            # time up to here credited; left behind by a removal that fails, it
+            # adds nothing while the switch is off. And after it, with the moment
+            # the switch went.
             disabled = disabled_row()
+            entry = None
             if disabled and (ledger_entries() or rows):
-                try:
-                    atomic_json(
-                        LEDGER / f"switch-{uuid.uuid4().hex}.json",
-                        {"disabled_at": disabled["at"], "enabled_at": now()},
-                    )
-                except OSError as error:
-                    print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
+                entry = LEDGER / f"switch-{uuid.uuid4().hex}.json"
+                credit_open_time(entry, disabled)
             DISABLED.unlink(missing_ok=True)
+            if entry:
+                credit_open_time(entry, disabled)
     except OSError as error:
         print(f"ir-acquire: quiet switch left off: {error}", file=sys.stderr)
         return 1
