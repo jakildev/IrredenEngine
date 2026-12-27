@@ -901,12 +901,17 @@ _fleet_stop_windows_process() {
 # _fleet_publish_pid_file <new-file> <pid-file> — move <new-file> to <pid-file>
 # unless a scout has published there, in which case the scout's file stays and
 # <new-file> goes. Fails, keeping <new-file>, when the move fails and no file is
-# there. File.Move is one rename that refuses an existing target, so no scout can
-# publish in between; `mv -n` may look first and rename after, and a hard link
-# needs a filesystem that has them. The paths travel in the environment, which
-# leaves nothing to quote.
+# there. Each arm is one step that refuses an existing target, so no scout can
+# publish in between; `mv -n` may look first and rename after. On Windows that
+# is File.Move, because a hard link needs a filesystem that has them. The paths
+# travel in the environment, which leaves nothing to quote.
 _fleet_publish_pid_file() {
     local from="$1" to="$2"
+    if ! fleet_native_pid_host; then
+        ln "$from" "$to" 2>/dev/null || [[ -e "$to" ]] || return 1
+        rm -f "$from"
+        return 0
+    fi
     if command -v cygpath >/dev/null 2>&1; then
         from=$(cygpath -w "$from")
         to=$(cygpath -w "$to")
@@ -948,7 +953,7 @@ _fleet_drop_pid_file() {
 # to stop: Windows recycles pids fast, and the file is shared by every checkout
 # under this home, so it can name a stranger or another checkout's live scout.
 # A scout started by a relative path is not stopped either: the path is relative
-# to that process's directory, which its command line does not give.
+# to that process's directory or drive, which its command line does not give.
 # The first <grace-polls> polls (a second apart, default 0) only watch, for a
 # caller that has already asked the scout to exit; the next
 # FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
@@ -982,7 +987,9 @@ fleet_stop_windows_scouts() {
             [[ "$pid" != "$file_pid" ]] || file_pid_alive=1
             [[ -n "$cmdline" ]] || continue  # a fork per process is slow on MSYS
             found=$(fleet_scout_daemon_script "$cmdline") || continue
-            if [[ "$found" != /* && "$found" != [A-Za-z]:/* ]]; then
+            # One leading slash, either way round, is the root of whatever drive
+            # a native process is on; two are a share, except in //?/ and //./.
+            if [[ "$found" != [A-Za-z]:/* && "$found" != //[!/.?]* ]]; then
                 unplaced+=("$pid")
                 continue
             fi

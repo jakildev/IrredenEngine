@@ -35,6 +35,7 @@ cleanup() {
 }
 trap cleanup EXIT
 TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/scout-reap.XXXXXX")
+TMPROOT=$(cd "$TMPROOT" && pwd -P)
 
 BLOCK="$TMPROOT/scout-reap-block.sh"
 sed -n '/^reap_stale_scout() {/,/^}/p' "$FLEET_UP" > "$BLOCK"
@@ -78,7 +79,7 @@ mkdir -p "$LAUNCH_HOME/.fleet/state"
 : > "$LAUNCH_HOME/.fleet/state/state.json"
 printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/fleet-state-scout"
 chmod +x "$STUB_BIN/fleet-state-scout"
-LAUNCH_ROW="$PY $STUB_BIN/fleet-state-scout"
+LAUNCH_ROW="$PY $(windows_path "$STUB_BIN/fleet-state-scout")"
 launch() {
     : > "$PS_LOG"
     PATH="$STUB_BIN:$PATH" HOME="$LAUNCH_HOME" FLEET_SCOUT_REAP_OSTYPE=msys "$BASH" -c '
@@ -217,9 +218,12 @@ mkdir -p "$TMPROOT/clone" "$TMPROOT/home-bin"
 if MSYS=winsymlinks:nativestrict ln -s "$TMPROOT/clone/fleet-state-scout" \
     "$TMPROOT/home-bin/fleet-state-scout" 2>/dev/null; then
     rm -f "$PID_FILE"
-    table "77 python3 $TMPROOT/home-bin/fleet-state-scout"
-    out=$(OURS="$TMPROOT/clone/fleet-state-scout" reap msys)
+    table "77 python3 $(windows_path "$TMPROOT/clone/fleet-state-scout")"
+    out=$(OURS="$TMPROOT/home-bin/fleet-state-scout" reap msys)
     assert_contains "$(cat "$PS_LOG")" "killed 77" "T13 resolves the link"
+    identity() { "$BASH" -c 'source "$1"; _fleet_path_identity "$2"' _ "$COMMON_SH" "$1"; }
+    assert_eq "$(identity "$TMPROOT/home-bin/fleet-state-scout")" \
+        "$(identity "$TMPROOT/clone/fleet-state-scout")" "T13 the link and its target are one script"
 else
     echo "  SKIP: T13 needs symlink rights on this host"
 fi
@@ -296,9 +300,27 @@ table "33 $PY C:/other/scripts/fleet/fleet-state-scout"
 out=$(launch)
 assert_contains "$out" "launched fleet-state-scout" "T17 launches once it is gone"
 
+BACKSLASHED=${STUB_BIN//\//\\}
+for spelling in "\\c$BACKSLASHED\\fleet-state-scout" "$BACKSLASHED\\fleet-state-scout" \
+                "/c$STUB_BIN/fleet-state-scout" "\\\\?\\C:$BACKSLASHED\\fleet-state-scout"; do
+    printf '11\n' > "$LAUNCH_PID_FILE"
+    table "11 $PY $spelling"
+    out=$(launch)
+    shown=${spelling//"$BACKSLASHED"/...}
+    shown=${shown//"$STUB_BIN"/...}
+    assert_eq "$(stops)" "0" "T17 a script on an unknown drive is not stopped: $shown"
+    assert_absent "$out" "launched fleet-state-scout" "T17 and holds up the launch: $shown"
+    assert_contains "$out" "started by a relative path (windows pid 11)" "T17 and is named: $shown"
+    assert_eq "$(cat "$LAUNCH_PID_FILE")" "11" "T17 and keeps its pid file: $shown"
+done
+table "11 $PY \\\\server\\share\\scripts\\fleet\\fleet-state-scout"
+out=$(launch)
+assert_eq "$(stops)" "0" "T17 a scout on a network share is another checkout's"
+assert_contains "$out" "launched fleet-state-scout" "T17 and does not hold up the launch"
+
 echo "T18: a pid file is dropped only while it records the pid that was checked"
 drop() {
-    PATH="$STUB_BIN:$PATH" "$BASH" -c 'source "$1"; _fleet_drop_pid_file "$2" "$3"; echo "rc=$?"' _ \
+    PATH="$STUB_BIN:$PATH" FLEET_SCOUT_REAP_OSTYPE=msys "$BASH" -c 'source "$1"; _fleet_drop_pid_file "$2" "$3"; echo "rc=$?"' _ \
         "$COMMON_SH" "$PID_FILE" "$1"
 }
 printf '22\n' > "$PID_FILE"

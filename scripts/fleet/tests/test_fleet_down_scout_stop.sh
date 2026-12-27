@@ -21,6 +21,7 @@ source "$SCRIPT_DIR/tests/lib_windows_scout_stub.sh"
 
 SCOUT_PID=""
 TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/scout-down.XXXXXX")
+TMPROOT=$(cd "$TMPROOT" && pwd -P)
 cleanup() {
     [[ -n "$SCOUT_PID" ]] && kill -KILL "$SCOUT_PID" 2>/dev/null
     rm -rf "$TMPROOT"
@@ -39,7 +40,7 @@ chmod +x "$BIN"/*
 export PS_LOG="$TMPROOT/powershell.log" PS_TABLE="$TMPROOT/table"
 PID_FILE="$TMPROOT/home/.fleet/state/scout.pid"
 FLAG="$TMPROOT/home/.fleet/shutdown-in-progress"
-ROW="python3 $BIN/fleet-state-scout"
+ROW="python3 $(windows_path "$BIN/fleet-state-scout")"
 
 # down <ostype> [fleet-down args] — prints fleet-down's output, its exit code
 # and what became of scout.pid.
@@ -95,7 +96,7 @@ assert_eq "$(sed -n 3p "$PS_LOG")" "killed 54792" "W5 stops it on the first look
 assert_contains "$out" "pid-file=removed" "W5 drops the pid file"
 
 echo "W6: a pid file naming a live process that is no scout of ours is kept"
-for row in "python3 /other/fleet-state-scout" "$ROW --print-surface" "python3 /tools/server.py"; do
+for row in "python3 C:/other/fleet-state-scout" "$ROW --print-surface" "python3 /tools/server.py"; do
     printf '54792\n' > "$PID_FILE"
     printf '54792 %s\n' "$row" > "$PS_TABLE"
     out=$(down msys)
@@ -105,7 +106,7 @@ for row in "python3 /other/fleet-state-scout" "$ROW --print-surface" "python3 /t
 done
 
 printf '11\n' > "$PID_FILE"
-printf '22 python3 /other/fleet-state-scout\n' > "$PS_TABLE"
+printf '22 python3 C:/other/fleet-state-scout\n' > "$PS_TABLE"
 out=$(PS_PUBLISH="22 $PID_FILE" down msys)
 assert_eq "$(stops)" "0" "W6 leaves a scout that starts during the look running"
 assert_contains "$out" "pid-file=22" "W6 keeps the file that scout writes during the look"
@@ -177,6 +178,71 @@ assert_contains "$out" "exits when its tick ends" "P2 says so"
 assert_contains "$out" "pid-file=$SCOUT_PID" "P2 keeps the file"
 kill -KILL "$SCOUT_PID" 2>/dev/null
 SCOUT_PID=""
+
+# down_racing [fleet-down args] — the posix arm with $RACE ahead on PATH, over a
+# clean slate of taken files.
+RACE="$TMPROOT/race-bin"
+REPLACEMENT=$$
+down_racing() {
+    rm -f "$PID_FILE".drop.*
+    chmod +x "$RACE"/*
+    PATH="$RACE:$PATH" down linux-gnu "$@"
+}
+taken() { find "$TMPROOT/home/.fleet/state" -name 'scout.pid.drop.*'; }
+
+echo "P3: a pid another scout publishes during the wait keeps its file"
+# The first poll's sleep: the replacement publishes, then the old scout exits.
+# The script's later sleeps do nothing.
+mkdir -p "$RACE"
+cat > "$RACE/sleep" <<STUB
+#!/usr/bin/env bash
+old=\$(cat "$TMPROOT/old-pid" 2>/dev/null) || exit 0
+rm "$TMPROOT/old-pid"
+echo $REPLACEMENT > "$PID_FILE"
+kill -KILL "\$old" 2>/dev/null
+while kill -0 "\$old" 2>/dev/null; do "$(command -v sleep)" 0.05; done
+STUB
+printf '#!/bin/sh\nexit 1\n' > "$RACE/ln"
+start_scout "trap '' TERM"
+echo "$SCOUT_PID" > "$TMPROOT/old-pid"
+out=$(down_racing)
+SCOUT_PID=""
+assert_contains "$out" "pid-file=$REPLACEMENT" "P3 keeps the replacement's file, hard links or not"
+assert_contains "$out" "now names pid $REPLACEMENT" "P3 says so"
+assert_contains "$out" "rc=0" "P3 the rest of the shutdown still runs"
+assert_eq "$(taken)" "" "P3 takes nothing"
+
+echo "P4: a pid published just before the file is taken is put back"
+rm -f "$RACE"/*
+cat > "$RACE/mv" <<STUB
+#!/usr/bin/env bash
+[[ "\$*" != *".drop."* ]] || echo $REPLACEMENT > "$PID_FILE"
+exec "$(command -v mv)" "\$@"
+STUB
+echo garbage > "$PID_FILE"
+out=$(down_racing)
+assert_contains "$out" "pid-file=$REPLACEMENT" "P4 the replacement's file is back"
+assert_eq "$(taken)" "" "P4 no taken file is left"
+cat > "$RACE/ln" <<STUB
+#!/usr/bin/env bash
+echo 33 > "$PID_FILE"
+exec "$(command -v ln)" "\$@"
+STUB
+echo garbage > "$PID_FILE"
+out=$(down_racing)
+assert_contains "$out" "pid-file=33" "P4 and never over a newer one"
+assert_eq "$(taken)" "" "P4 no taken file is left then either"
+printf '#!/bin/sh\nexit 1\n' > "$RACE/ln"
+echo garbage > "$PID_FILE"
+out=$(down_racing)
+assert_contains "$out" "names pid $REPLACEMENT" "P4 a file that cannot be put back is named"
+assert_eq "$(cat "$(taken)")" "$REPLACEMENT" "P4 and kept"
+rm -f "$PID_FILE".drop.*
+
+echo "P5: a pid file whose process is gone is dropped"
+echo garbage > "$PID_FILE"
+out=$(down linux-gnu)
+assert_contains "$out" "pid-file=removed" "P5 drops it"
 
 echo "S1: the shutdown sentinel is gone once fleet-down returns"
 [[ -e "$FLAG" ]] && bad "S1 no sentinel is left behind" || ok "S1 no sentinel is left behind"

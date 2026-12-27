@@ -5,8 +5,11 @@
 #     install_windows_scout_stub <bin-dir>
 #
 # writes `powershell` and an instant `sleep` into <bin-dir>, for a subject run
-# with FLEET_SCOUT_REAP_OSTYPE=msys and <bin-dir> first on PATH. The stub reads
-# its state from the environment:
+# with FLEET_SCOUT_REAP_OSTYPE=msys and <bin-dir> first on PATH. On a host with
+# no `cygpath` it writes one that mounts / at C:/, so a script in a temp dir has
+# the drive spelling a native process shows; `-w` prints the path as it is, for
+# the stub's own file move. `windows_path <path>` gives a row that spelling.
+# The powershell stub reads its state from the environment:
 #
 #   PS_TABLE      file of `<pid> <command line>` rows, the live process table
 #   PS_LOG        file every invocation is appended to, and `killed <pid>` for
@@ -29,6 +32,10 @@
 # does, after the `-replace` it asks for on the command line. The bare
 # `Stop-Process -Id` call ends whatever holds the pid. A call the stub does not
 # model fails closed.
+windows_path() {
+    if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf 'C:%s' "$1"; fi
+}
+
 install_windows_scout_stub() {
     local bin="${1:?install_windows_scout_stub requires a bin dir}"
     mkdir -p "$bin"
@@ -92,6 +99,19 @@ case "$*" in
     *) echo "stub: unmodelled powershell call: $*" >&2; exit 2 ;;
 esac
 STUB
+    if ! command -v cygpath >/dev/null 2>&1; then
+        cat > "$bin/cygpath" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "-w "*) printf '%s\n' "$2" ;;
+    "-m /c/"*) printf 'C:/%s\n' "${2#/c/}" ;;
+    "-m //"*) printf '%s\n' "$2" ;;
+    "-m /"*) printf 'C:%s\n' "$2" ;;
+    *) echo "stub: unmodelled cygpath call: $*" >&2; exit 2 ;;
+esac
+STUB
+        chmod +x "$bin/cygpath"
+    fi
     printf '#!/bin/sh\nexit 0\n' > "$bin/sleep"
     chmod +x "$bin/powershell" "$bin/sleep"
 }
