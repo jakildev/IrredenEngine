@@ -197,7 +197,8 @@ class PartialOp(unittest.TestCase):
         raw = [{"number": 10, "title": "epic", "updated_at": "2026-12-01T00:00:00Z",
                 "labels": [{"name": name} for name in labels or ["fleet:epic"]],
                 "body": f"## Children\n\n{row}\n- [ ] #12 sibling\n"}]
-        with patch.object(_mod, "_rest_list", return_value=raw):
+        with patch.object(_mod, "_rest_list", return_value=raw), \
+             patch.object(_mod, "run_capture", return_value="[]"):
             epics = fetch_epics("jakildev/IrredenEngine")
         for entry in epics[0]["checklist"]:
             entry["closed"] = closed and entry["number"] == 11
@@ -356,7 +357,8 @@ class EpicFetch(unittest.TestCase):
              "created_at": "2026-10-18T11:55:00Z",
              "body": "## Children\n- [ ] #13"},
         ]
-        with patch.object(_mod, "_rest_list", return_value=raw_epics):
+        with patch.object(_mod, "_rest_list", return_value=raw_epics), \
+             patch.object(_mod, "run_capture", return_value="[]"):
             epics = fetch_epics(
                 "jakildev/IrredenEngine",
                 now=datetime(2026, 10, 18, 12, 0, tzinfo=timezone.utc),
@@ -447,6 +449,87 @@ class BackrefScan(unittest.TestCase):
                 patch.object(_mod, "_note_page_cap") as note:
             _mod.fetch_epic_backrefs("jakildev/IrredenEngine")
         self.assertTrue(note.call_args[0][4])
+
+
+class LedgerDistribution(unittest.TestCase):
+    repo = "jakildev/IrredenEngine"
+    link = f"https://github.com/{repo}/issues/10#issuecomment-51"
+    item = {"kind": "design", "op": "distribute", "repo": "engine",
+            "epic": 10, "proposal": 51}
+
+    def setUp(self):
+        cache = patch.object(_mod, "_proposal_cache", {}, create=True)
+        cache.start()
+        self.addCleanup(cache.stop)
+        reader = patch.object(_mod, "run_capture")
+        self.read = reader.start()
+        self.addCleanup(reader.stop)
+
+    def _ledger(self, value):
+        return {"id": 30, "user": {"login": "jakildev"},
+                "body": f"## Steward ledger\n\nproposal-pending: {value}\n\n### Decisions"}
+
+    def _poll(self, revision, *, labelled=False, prs=None, body=""):
+        labels = ["fleet:epic"] + (["fleet:steward-proposal"] if labelled else [])
+        raw = {"number": 10, "updated_at": revision, "body": body,
+               "labels": [{"name": name} for name in labels]}
+        with patch.object(_mod, "_rest_list", return_value=[raw]):
+            state = _state(epics=fetch_epics(self.repo), prs=prs)
+        encoded = json.dumps(state)
+        self.assertNotIn("Steward ledger", encoded)
+        follower = json.loads(encoded)
+        result = slice_epic_steward(follower)
+        self.assertEqual(result["triggers"], project_epic_steward(state))
+        self.assertEqual(project_epic_steward(follower), result["triggers"])
+        return result
+
+    def test_answer_without_pr_fires_once_per_package(self):
+        self.read.return_value = json.dumps([self._ledger(self.link)])
+        self.assertEqual(self._poll("a", labelled=True)["triggers"], [])
+        answered = self._poll("b")
+        self.assertEqual(answered["triggers"], [self.item])
+        self.assertEqual(answered["design_prs"], [])
+        self.assertEqual(self._poll("b"), answered)
+        self.assertEqual(self.read.call_count, 2)
+        self.read.return_value = json.dumps([self._ledger(f"none — distributed {self.link}")])
+        self.assertEqual(self._poll("c")["triggers"], [])
+        self.assertEqual(self._poll("c")["triggers"], [])
+        self.assertEqual(self.read.call_count, 3)
+        self.read.return_value = json.dumps([self._ledger(f"[next]({self.link}2)")])
+        later = self._poll("d")["triggers"]
+        self.assertEqual(later, [dict(self.item, proposal=512)])
+        self.assertNotEqual(stable_hash(later), stable_hash(answered["triggers"]))
+
+    def test_newest_fleet_ledger_across_pages_and_failed_revision_retry(self):
+        app = dict(self._ledger(self.link), id=31, user={"type": "Bot"},
+                   performed_via_github_app={"owner": {"login": "jakildev"}})
+        foreign = dict(self._ledger("none"), id=32, user={"login": "other"},
+                       author_association="COLLABORATOR")
+        pages = json.dumps([self._ledger("none")]) + "\n" + json.dumps([app, foreign])
+        self.read.side_effect = [pages, None, pages]
+        self.assertEqual(self._poll("a")["triggers"], [self.item])
+        self.read.assert_called_once_with(
+            ["gh", "api", f"repos/{self.repo}/issues/10/comments?per_page=100", "--paginate"])
+        self.assertEqual(self._poll("b")["triggers"], [])
+        self.assertEqual(self._poll("b")["triggers"], [self.item])
+
+    def test_rejects_foreign_ledger_wrong_target_and_history(self):
+        for revision, row in enumerate([
+            dict(self._ledger(self.link), user={"login": "other"}, author_association="MEMBER"),
+            self._ledger(self.link.replace("/10#", "/11#")),
+            self._ledger(self.link.replace(self.repo, "other/repo")),
+            self._ledger(f"see {self.link}"),
+            self._ledger(f"\n### Events\nproposal-pending: {self.link}"),
+        ]):
+            self.read.return_value = json.dumps([row])
+            self.assertEqual(self._poll(str(revision))["triggers"], [])
+
+    def test_parked_prs_supply_all_distribution_items(self):
+        self.read.return_value = json.dumps([self._ledger(self.link)])
+        prs = [_pr(n, labels=["fleet:design-proposed"]) for n in (20, 21)]
+        result = self._poll("a", prs=prs, body="## Children\n- [ ] #1 child")
+        self.assertEqual([item["pr"] for item in result["triggers"]], [20, 21])
+        self.assertEqual([pr["number"] for pr in result["design_prs"]], [20, 21])
 
 
 class DesignOp(unittest.TestCase):

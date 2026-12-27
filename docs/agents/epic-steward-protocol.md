@@ -139,8 +139,10 @@ and amendments go to the downstream repo only.
 
 Scope: `fleet:design-blocked` PRs whose backing issue (`Closes #N`, or
 branch match) is on a claimed umbrella's checklist, plus
-`fleet:design-proposed` PRs whose umbrella no longer carries
-`fleet:steward-proposal` (an answered proposal).
+distribution on a claimed umbrella once `fleet:steward-proposal` is absent.
+Each parked `fleet:design-proposed` PR supplies a trigger. Without one,
+the scout emits a single `distribute` trigger with the ledger's proposal
+comment ID, even for an umbrella without a checklist.
 
 Read the worker's `## NEEDS-DESIGN` comment and classify every question:
 
@@ -176,21 +178,30 @@ Any novel →
       Options: <the worker's options, plus the steward's, if any>
       Recommendation: <steward's pick + one-line why, or "none">
    ```
-3. `fleet-transition design-propose <PR-#>` — the PR leaves the
-   review/merger/reconcile surfaces until the proposal resolves.
+3. With the umbrella label already set, write the proposal comment's
+   permalink in the ledger header's `proposal-pending` field, including
+   for packages with no PR. Use a bare URL or Markdown link.
+4. For each affected PR run `fleet-transition design-propose <PR-#>` to
+   park it until the proposal resolves.
 
 The responder answers inline on the umbrella and removes
 `fleet:steward-proposal`: the dispatched design-answerer lane when the
 fleet serves it ([`design-answerer-protocol.md`](design-answerer-protocol.md)),
 otherwise the human or **escalation-target**. A product call the answerer
 will not make gains `fleet:needs-human` beside the proposal label and waits
-for the human. That removal re-fires the
-projection: the umbrella's `fleet:design-proposed` PRs resurface, the
-questions are now derivable (the answers are the deciding sentences), and
-distribution is the all-derivable path — amend each child plan citing the
-answers, post `## Steward direction`, stamp `fleet:needs-macos-host` when
-the residual is macOS-only, `fleet-transition design-unblock` (its remove
-set clears `fleet:design-proposed`).
+for the human. Removal wakes the steward for distribution.
+
+Under the umbrella claim, re-read the live ledger and thread. Match the
+linked package (or the parked PR's proposal for a legacy ledger) to an
+explicit answer from the responder. Never infer a ruling from silence or
+label removal. If the ledger now points elsewhere, leave that package alone.
+Check Decisions and the affected work for steps already completed.
+
+Apply the answer to the affected work, including any umbrella or issue
+changes it directs. For parked PRs follow the all-derivable path above,
+citing the answer. Record each decision with its answer link. On either
+route, set `proposal-pending` to `none` only after the whole package is
+distributed. A repeat pass finishes only outstanding steps.
 
 ### Flow b — post-merge follow-up
 
