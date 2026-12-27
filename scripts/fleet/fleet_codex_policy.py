@@ -65,13 +65,12 @@ def rules(worktree, role):
     # withheld. A prefix sees the comments flag only where it leads.
     rule(["gh", ["pr", "issue"], "view", ["--comments", "-c"]], "forbidden")
     rule(["gh", "pr", "merge"], "forbidden")
-    # The tier-0 auto-merge executor is the daemon's alone (FLEET.md "Who
-    # merges"); every role is refused the bare and checkout-relative forms.
-    executor = "scripts/fleet/fleet-automerge"
-    for form in (["fleet-automerge"], [executor], ["./" + executor], [str(worktree / executor)],
-                 ["python3", executor], ["python3", "./" + executor],
-                 ["python3", str(worktree / executor)]):
-        rule(form, "forbidden")
+    for name in ("fleet-automerge", "fleet-master-red"):
+        rule([name], "forbidden")
+        executor = f"scripts/fleet/{name}"
+        for path in (executor, "./" + executor, str(worktree / executor)):
+            rule([path], "forbidden")
+            rule(["python3", path], "forbidden")
     rule(["gh", "pr", "create"], "forbidden" if role in REVIEW_ROLES else "allow")
     rule(["gh", "auth", "status"], "allow")
     # Fleet wrappers enforce their own assignment scope and network timeouts.
@@ -82,7 +81,7 @@ def rules(worktree, role):
     # fleet-luajit execs an interpreter, so an allow would run any Lua file
     # outside the sandbox; it gets no rule and runs inside it.
     excluded = {"fleet-up", "fleet-down", "fleet-dispatcher", "fleet-babysit", "fleet-rebase",
-                "fleet-automerge", "fleet-dispatch-wrap", "fleet-state-scout",
+                "fleet-automerge", "fleet-master-red", "fleet-dispatch-wrap", "fleet-state-scout",
                 "fleet-claude-stream", "fleet-runtime", "fleet-jobs", "fleet-luajit"}
     for entry in settings.get("permissions", {}).get("allow", []):
         if entry.startswith("Bash(fleet-") and entry.endswith(":*)"):

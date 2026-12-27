@@ -84,7 +84,6 @@ import base64
 import datetime as dt
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -135,7 +134,7 @@ AUDIT_COMMENT_PREFIX = "Auto-merged (class="
 AUDIT_STEPS = ("label", "comment", "nit-close")
 MAX_AUDIT_ATTEMPTS = 3
 MAX_MERGE_REFUSALS = 3
-REVERT_TITLE_PREFIX = 'Revert "'
+REVERT_TITLE_PREFIX = mc.REVERT_TITLE_PREFIX
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
 GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
@@ -301,23 +300,7 @@ def gh_lines(args):
 
 # --- ledger ------------------------------------------------------------------------------
 
-def read_ledger(path):
-    events = []
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict) and entry.get("event"):
-                    events.append(entry)
-    except OSError:
-        pass
-    return events
+read_ledger = mc.read_ledger
 
 
 def append_event(path, **fields):
@@ -2048,7 +2031,7 @@ def reconcile(paths, slug):
             continue
         body = str(r.get("body") or "")
         for pr, merge in sorted(pending.items()):
-            if re.search(rf"Reverts {re.escape(slug)}#{pr}(?!\d)", body):
+            if mc.reverts(body, slug, pr):
                 append_event(paths.ledger, event="rollback", repo=slug, pr=pr,
                              revert_pr=int(r["number"]), merge_sha=merge.get("merge_sha"),
                              revert_merge_sha=(r.get("mergeCommit") or {}).get("oid"))

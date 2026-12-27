@@ -469,6 +469,16 @@ def culprit_section(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def culprit_readings(post: dict | None) -> list[str]:
+    """Both readings from a named section, in the order the writer emits them."""
+    if not post or not post["culprit"]:
+        return []
+    lines = post["body"].splitlines()
+    red = [line for line in lines if line.startswith("- Red on that merge: ")]
+    green = [line for line in lines if line.startswith("- Green on its first parent: ")]
+    return red + green if len(red) == len(green) == 1 else []
+
+
 def _public_text(body: str, git_root: Path) -> None:
     findings = fleet_public_text.find_public_text(
         body, "engine", git_root=git_root
