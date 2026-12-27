@@ -89,6 +89,12 @@
 #     lowered count, a same-domain include, or a render path that exists only
 #     under engine/render/include → exit 0; an empty scope or a duplicate
 #     baseline path → exit 1
+#   - a consumer-list entry whose component gained  → exit 0, notice names it;
+#     a consumer or was deleted                       UPDATE_RATCHET_BASELINES
+#     deletes its line and no other byte
+#   - a consumer-list entry not on its own line    → exit 1, names it
+#   - a consumerless component with no entry        → exit 1, outgrown entries
+#     beside it or not
 #   - a missing PROJECT_ROOT                        → exit 1 (usage guard)
 #   - a tracked test .cpp absent from the          → exit 1, names the path
 #     IrredenEngineTest list                          (a commented-out entry reads as absent)
@@ -1066,19 +1072,24 @@ save_allowlisted_rc=$?
 assert_eq "0" "$save_allowlisted_rc" \
     "reasoned baseline entry for a consumerless component exits 0"
 
-# --- baseline entries fail once their reason disappears --------------------
+# --- an entry the code has outgrown is a notice, not a failure ---------------
+tighten_consumer_list() {
+    git -C "$1" add -A
+    cmake -DPROJECT_ROOT="$1" -DUPDATE_RATCHET_BASELINES=ON \
+        -P "$1/cmake/run_save_inventory_population_check.cmake" 2>&1
+}
+
 SAVE_STALE_CONSUMER="$TMPROOT/save-stale-consumer"
 make_fixture "$SAVE_STALE_CONSUMER"
 echo 'void consumeSkipped(IRComponents::C_FixtureSkipped &);' \
     >> "$SAVE_STALE_CONSUMER/engine/src/components_fixture.cpp"
 save_stale_consumer_out=$(run_checker "$SAVE_STALE_CONSUMER")
 save_stale_consumer_rc=$?
-assert_eq "1" "$save_stale_consumer_rc" \
-    "baseline entry whose component gains a consumer exits 1"
-assert_contains "$save_stale_consumer_out" "C_FixtureSkipped: stale consumerless" \
-    "stale-consumer failure names the component"
-assert_contains "$save_stale_consumer_out" "component now has a" \
-    "stale-consumer failure explains that a real consumer appeared"
+assert_eq "0" "$save_stale_consumer_rc" \
+    "baseline entry whose component gains a consumer exits 0"
+assert_contains "$save_stale_consumer_out" \
+    "C_FixtureSkipped: stale consumerless baseline entry; component now has a consumer" \
+    "stale-consumer notice names the component and says a consumer appeared"
 
 SAVE_STALE_DELETED="$TMPROOT/save-stale-deleted"
 make_fixture "$SAVE_STALE_DELETED"
@@ -1088,11 +1099,87 @@ rm "$SAVE_STALE_DELETED/engine/include/irreden/components_fixture.hpp.bak"
 write_save_inventory "$SAVE_STALE_DELETED" C_FixtureSaved
 save_stale_deleted_out=$(run_checker "$SAVE_STALE_DELETED")
 save_stale_deleted_rc=$?
-assert_eq "1" "$save_stale_deleted_rc" \
-    "baseline entry whose component is deleted exits 1"
+assert_eq "0" "$save_stale_deleted_rc" \
+    "baseline entry whose component is deleted exits 0"
 assert_contains "$save_stale_deleted_out" \
     "C_FixtureSkipped: stale consumerless baseline entry; component was deleted" \
-    "stale-deletion failure names the component"
+    "stale-deletion notice names the component and says it was deleted"
+
+# An outgrown entry does not hide a component that lost its consumer.
+SAVE_STALE_AND_NEW="$TMPROOT/save-stale-and-new"
+make_fixture "$SAVE_STALE_AND_NEW"
+echo 'void consumeSkipped(IRComponents::C_FixtureSkipped &);' \
+    > "$SAVE_STALE_AND_NEW/engine/src/components_fixture.cpp"
+save_stale_and_new_list=$(cat "$SAVE_STALE_AND_NEW/cmake/save_inventory_consumer_allowlist.cmake")
+save_stale_and_new_out=$(run_checker "$SAVE_STALE_AND_NEW")
+save_stale_and_new_rc=$?
+assert_eq "1" "$save_stale_and_new_rc" \
+    "an unlisted consumerless component beside an outgrown entry exits 1"
+assert_contains "$save_stale_and_new_out" "C_FixtureSaved: no tracked C++ or Lua consumer" \
+    "the unlisted component is named beside an outgrown entry"
+tighten_consumer_list "$SAVE_STALE_AND_NEW" >/dev/null
+assert_eq "1" "$?" "tightening a failing tree exits 1"
+assert_eq "$save_stale_and_new_list" \
+    "$(cat "$SAVE_STALE_AND_NEW/cmake/save_inventory_consumer_allowlist.cmake")" \
+    "tightening a failing tree leaves the list alone"
+
+# Two adjacent outgrown entries go; every other byte stays.
+SAVE_TIGHTEN="$TMPROOT/save-tighten"
+make_fixture "$SAVE_TIGHTEN"
+echo 'struct C_Kept {};' >> "$SAVE_TIGHTEN/engine/include/irreden/components_fixture.hpp"
+write_save_inventory "$SAVE_TIGHTEN" C_FixtureSaved C_FixtureSkipped C_Kept
+echo 'void consumeSkipped(IRComponents::C_FixtureSkipped &);' \
+    >> "$SAVE_TIGHTEN/engine/src/components_fixture.cpp"
+write_tighten_list() {
+    {
+        echo '# header; with [brackets], "quotes" and a $sign'
+        echo 'set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST'
+        for row in "$@"; do echo "$row"; done
+        echo ')'
+        printf '# no newline at the end'
+    } > "$SAVE_TIGHTEN/cmake/save_inventory_consumer_allowlist.cmake"
+}
+KEPT_ROW='    "C_Kept|Kept (see C_FixtureSkipped)" # kept; "C_Deleted|gone"'
+write_tighten_list "$KEPT_ROW"
+cp "$SAVE_TIGHTEN/cmake/save_inventory_consumer_allowlist.cmake" "$TMPROOT/tighten-expected"
+write_tighten_list '    "C_Deleted|gone"' \
+    '    "C_FixtureSkipped|has a consumer" # inline; [reason] with a "quote"' "$KEPT_ROW"
+tighten_consumer_list "$SAVE_TIGHTEN" >/dev/null
+assert_eq "0" "$?" "tightening an improved tree exits 0"
+if cmp -s "$TMPROOT/tighten-expected" \
+    "$SAVE_TIGHTEN/cmake/save_inventory_consumer_allowlist.cmake"; then
+    ok "tightening deletes the outgrown lines and nothing else"
+else
+    bad "tightening deletes the outgrown lines and nothing else"
+fi
+
+# The last entry can go too: the emptied list still parses.
+echo 'void consumeKept(IRComponents::C_Kept &);' \
+    >> "$SAVE_TIGHTEN/engine/src/components_fixture.cpp"
+tighten_consumer_list "$SAVE_TIGHTEN" >/dev/null
+assert_absent "$(cat "$SAVE_TIGHTEN/cmake/save_inventory_consumer_allowlist.cmake")" \
+    '"C_Kept|' "tightening deletes the last entry"
+save_emptied_out=$(run_checker "$SAVE_TIGHTEN")
+assert_eq "0" "$?" "an emptied consumer list still passes"
+assert_contains "$save_emptied_out" "and 0 in the consumerless baseline" \
+    "an emptied consumer list is still read"
+
+SAVE_SHARED_LINE="$TMPROOT/save-shared-line"
+make_fixture "$SAVE_SHARED_LINE"
+echo 'set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST "C_FixtureSkipped|kept" "C_Deleted|gone")' \
+    > "$SAVE_SHARED_LINE/cmake/save_inventory_consumer_allowlist.cmake"
+save_shared_line_out=$(run_checker "$SAVE_SHARED_LINE")
+assert_eq "1" "$?" "an entry that shares its line fails the check, before it can land"
+assert_contains "$save_shared_line_out" "entry for C_FixtureSkipped is not a" \
+    "the shared-line failure names the component"
+
+SAVE_NO_LIST="$TMPROOT/save-no-list"
+make_fixture "$SAVE_NO_LIST"
+echo '# set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)' \
+    > "$SAVE_NO_LIST/cmake/save_inventory_consumer_allowlist.cmake"
+save_no_list_out=$(run_checker "$SAVE_NO_LIST")
+assert_eq "1" "$?" "a consumer list file that sets no list exits 1"
+assert_contains "$save_no_list_out" "must set" "the missing list explains itself"
 
 # --- malformed, duplicate, and reasonless baselines fail closed ------------
 SAVE_DUPLICATE_BASELINE="$TMPROOT/save-duplicate-baseline"

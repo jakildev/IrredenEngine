@@ -75,6 +75,7 @@ _NEVER_ELIGIBLE = frozenset({
 _POPULATION_GLOBS = ("scripts/*.py", "scripts/tests/*.py")
 _POPULATION_FILES = (
     "scripts/fleet/fleet_codex_doctor.py",
+    "scripts/fleet/fleet_github.py",
     "scripts/fleet/lint_rules_commands.py",
     "scripts/perf/compare_perf_runs.py",
     "scripts/perf/quiet_guard.py",

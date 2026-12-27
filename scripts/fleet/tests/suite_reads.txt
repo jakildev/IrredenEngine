@@ -27,6 +27,9 @@ cmake/prefab_header_compile_baseline.txt                         test_format_cha
 cmake/prefab_header_compile_baseline.txt                         test_quality_files_gitignore.sh
 cmake/prefab_header_expectation.sh                               test_format_changed_diff_root.sh
 cmake/prefab_header_expectation.sh                               test_quality_files_gitignore.sh
+cmake/report_prefab_header_compile.cmake                         test_format_changed_diff_root.sh
+cmake/report_prefab_header_compile.cmake                         test_format_changed_standalone.sh
+cmake/report_prefab_header_compile.cmake                         test_quality_files_gitignore.sh
 cmake/run_clang_format_changed.cmake                             test_format_changed_standalone.sh
 cmake/run_clang_format_changed.cmake                             test_quality_files_gitignore.sh
 cmake/run_clang_format_changed_standalone.cmake                  test_format_changed_diff_root.sh
@@ -211,4 +214,5 @@ scripts/ratchet_registry.py                                      test_fleet_auto
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
 scripts/tests/run_all.sh                                         test_suite_annotation_producers.py
+scripts/tighten_prefab_header_baseline.py                        test_prefab_header_compile_target.sh
 test/**/*_test.sh                                                test_shell_suites_reachable.sh

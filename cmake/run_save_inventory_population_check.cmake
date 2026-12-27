@@ -11,6 +11,8 @@
 # one appears, its save policy must be decided explicitly rather than silently
 # allowlisted here.
 
+cmake_minimum_required(VERSION 3.20)
+
 if(NOT DEFINED PROJECT_ROOT OR PROJECT_ROOT STREQUAL "")
     message(FATAL_ERROR "PROJECT_ROOT is required.")
 endif()
@@ -375,8 +377,12 @@ if(decision_count EQUAL 0 OR tuple_count EQUAL 0)
     )
 endif()
 
+# The text is matched rather than the variable: set() with no values, an empty
+# list, leaves the variable undefined.
+file(READ "${consumer_allowlist_file}" consumer_allowlist_text)
 include("${consumer_allowlist_file}")
-if(NOT DEFINED IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)
+if(NOT consumer_allowlist_text MATCHES
+   "(^|\n)[ \t]*set\\([ \t\r\n]*IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST[ \t\r\n)]")
     message(FATAL_ERROR
         "Save inventory consumer census: ${consumer_allowlist_file} must set "
         "IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST."
@@ -399,12 +405,24 @@ foreach(entry IN LISTS IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)
         )
     endif()
     list(APPEND allowlisted_components "${component}")
+
+    # Tightening deletes a row by this pattern, so every row must match it.
+    set(allowlist_row_${component}
+        "\n[ \t]*\"${component}\\|[^\";\n]*\"[ \t\r]*(#[^\n]*)?\n")
+    if(NOT consumer_allowlist_text MATCHES "${allowlist_row_${component}}")
+        message(FATAL_ERROR
+            "Save inventory consumer census: the entry for ${component} is not a "
+            "quoted row on a line of its own in ${consumer_allowlist_file}. Only a "
+            "comment may follow it on that line."
+        )
+    endif()
 endforeach()
 
+set(consumer_source_globs
+    "*.c" "*.cc" "*.cpp" "*.cxx" "*.h" "*.hpp" "*.hxx" "*.ipp"
+    "*.inl" "*.tpp" "*.inc" "*.ixx" "*.m" "*.mm" "*.lua")
 execute_process(
-    COMMAND git -C "${PROJECT_ROOT}" ls-files --
-        "*.c" "*.cc" "*.cpp" "*.cxx" "*.h" "*.hpp" "*.hxx" "*.ipp"
-        "*.inl" "*.tpp" "*.inc" "*.ixx" "*.m" "*.mm" "*.lua"
+    COMMAND git -C "${PROJECT_ROOT}" ls-files -- ${consumer_source_globs}
     RESULT_VARIABLE git_ls_files_result
     OUTPUT_VARIABLE tracked_source_output
     ERROR_VARIABLE git_ls_files_error
@@ -444,28 +462,40 @@ if(consumer_source_count EQUAL 0)
     )
 endif()
 
+# One search for every component; -a keeps a source file git takes for binary.
+set(component_patterns "")
+foreach(component IN LISTS live_components)
+    list(APPEND component_patterns -e "${component}")
+endforeach()
+execute_process(
+    COMMAND git -C "${PROJECT_ROOT}" grep -o -w -F -a
+        --no-color --no-line-number --no-column
+        ${component_patterns} -- ${consumer_source_globs}
+    RESULT_VARIABLE git_grep_result
+    OUTPUT_VARIABLE component_use_output
+    ERROR_VARIABLE git_grep_error
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(NOT git_grep_result EQUAL 0 AND NOT git_grep_result EQUAL 1)
+    message(FATAL_ERROR
+        "Save inventory consumer census could not search for component names: "
+        "${git_grep_error}"
+    )
+endif()
+string(REPLACE "\r" "" component_use_output "${component_use_output}")
+string(REPLACE "\n" ";" component_uses "${component_use_output}")
+list(REMOVE_DUPLICATES component_uses)
+foreach(component_use IN LISTS component_uses)
+    if(component_use MATCHES "^(.*):(C_[A-Za-z0-9_]+)$")
+        list(APPEND "candidate_source_files_${CMAKE_MATCH_2}" "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+
 set(consumerless_components "")
 set(components_with_consumers 0)
 foreach(component IN LISTS live_components)
     set(has_consumer FALSE)
-    execute_process(
-        COMMAND git -C "${PROJECT_ROOT}" grep -l -w -- "${component}"
-        RESULT_VARIABLE git_grep_result
-        OUTPUT_VARIABLE candidate_source_output
-        ERROR_VARIABLE git_grep_error
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
-    if(NOT git_grep_result EQUAL 0 AND NOT git_grep_result EQUAL 1)
-        message(FATAL_ERROR
-            "Save inventory consumer census could not search for ${component}: "
-            "${git_grep_error}"
-        )
-    endif()
-    string(REPLACE "\r" "" candidate_source_output "${candidate_source_output}")
-    string(REPLACE "\n" ";" candidate_source_files "${candidate_source_output}")
-    list(FILTER candidate_source_files EXCLUDE REGEX "^$")
-
-    foreach(source_path IN LISTS candidate_source_files)
+    foreach(source_path IN LISTS "candidate_source_files_${component}")
         list(FIND eligible_source_files "${source_path}" eligible_source_index)
         if(eligible_source_index EQUAL -1)
             continue()
@@ -527,22 +557,22 @@ foreach(component IN LISTS live_components)
     endif()
 endforeach()
 
+set(outgrown_components "")
 foreach(component IN LISTS allowlisted_components)
-    list(FIND live_components "${component}" live_index)
-    list(FIND consumerless_components "${component}" consumerless_index)
-    if(live_index EQUAL -1)
-        string(APPEND failures
-            "\n${component}: stale consumerless baseline entry; component was deleted"
-            "\n  remedy: remove its entry from ${consumer_allowlist_file}.")
-    elseif(consumerless_index EQUAL -1)
-        string(APPEND failures
-            "\n${component}: stale consumerless baseline entry; component now has a consumer"
-            "\n  remedy: remove its entry from ${consumer_allowlist_file}.")
+    if(NOT component IN_LIST live_components)
+        set(outgrown_reason "component was deleted")
+    elseif(NOT component IN_LIST consumerless_components)
+        set(outgrown_reason "component now has a consumer")
+    else()
+        continue()
     endif()
+    list(APPEND outgrown_components "${component}")
+    message(STATUS
+        "${component}: stale consumerless baseline entry; ${outgrown_reason}; "
+        "master tightening will delete its line")
 endforeach()
 
 list(LENGTH consumerless_components consumerless_count)
-list(LENGTH allowlisted_components allowlist_count)
 
 message(STATUS
     "Save inventory population check scanned ${live_count} component name(s) "
@@ -552,12 +582,15 @@ message(STATUS
     "${consumer_source_count} eligible tracked source file(s)."
 )
 
-if(NOT consumerless_count EQUAL allowlist_count)
-    string(APPEND failures
-        "\nconsumerless baseline size mismatch: measured ${consumerless_count}, "
-        "listed ${allowlist_count}.")
-endif()
-
 if(NOT failures STREQUAL "")
     message(FATAL_ERROR "Save inventory population check failed:${failures}")
+endif()
+
+if(UPDATE_RATCHET_BASELINES AND outgrown_components)
+    set(tightened_text "${consumer_allowlist_text}")
+    foreach(component IN LISTS outgrown_components)
+        string(REGEX REPLACE "${allowlist_row_${component}}" "\n"
+            tightened_text "${tightened_text}")
+    endforeach()
+    file(WRITE "${consumer_allowlist_file}" "${tightened_text}")
 endif()
