@@ -13,7 +13,7 @@
     {
       "name": "IRShapeDebug",
       "display": "Shape debug",
-      "description": "Runs the SDF shape-debug and render-verification reference scene.",
+      "description": "Eight signed distance field (SDF) shapes sit above their voxel twins, alongside a row of tilted pairs. Zoom in on the blue cube in the level-of-detail stack to see it turn into a cone and then a sphere. Press Escape to try the debug overlays.",
       "package": true,
       "presets": [
         {
@@ -30,5 +30,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/shape_debug/scenes/default_scene.cpp", "note": "the default scene: both rows, the detail stack and the tilted pairs"},
+    {"path": "engine/prefabs/irreden/voxel/components/component_shape_descriptor.hpp", "note": "the SDF shape component"}
+  ]
 }

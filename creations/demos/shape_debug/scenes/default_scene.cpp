@@ -30,6 +30,7 @@
 #include <irreden/common/components/component_rotation_mode.hpp>
 #include <irreden/common/rotation_mode.hpp>
 #include <irreden/render/entity_canvas.hpp>
+#include <irreden/render/hover_help_state.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/widgets.hpp>
 
@@ -104,6 +105,7 @@ void SceneBuilder::initAoContactProbeScene() {
 
 void SceneBuilder::initCullEvictTestScene() {
     IR_LOG_INFO("--- cull-invalidation fixture scene ---");
+    IRPrefab::Widget::defaultTheme().font_ = IRRender::kInvalidFontId;
     initCullEvictScene(m_state);
     setupCanvasLighting();
 }
@@ -132,6 +134,7 @@ void SceneBuilder::initLoadPrefabScene() {
 }
 
 void SceneBuilder::initDefaultScene() {
+    namespace HoverHelp = IRPrefab::HoverHelp;
     constexpr float kSpacingX = 16.0f;
     constexpr float kRowSeparationY = 12.0f;
 
@@ -258,7 +261,7 @@ void SceneBuilder::initDefaultScene() {
 
         IR_LOG_INFO("--- {} ---", tc.label_);
 
-        createVoxelPoolShape(
+        const EntityId voxel = createVoxelPoolShape(
             vec3(xPos, 0.0f, 0.0f),
             tc.type_,
             tc.params_,
@@ -266,7 +269,13 @@ void SceneBuilder::initDefaultScene() {
             tc.halfExtent_
         );
 
-        createSDFShape(vec3(xPos, kRowSeparationY, 0.0f), tc.type_, tc.params_, tc.color_);
+        const EntityId sdf =
+            createSDFShape(vec3(xPos, kRowSeparationY, 0.0f), tc.type_, tc.params_, tc.color_);
+        HoverHelp::set(voxel, "Compare this voxel shape with its SDF twin above.");
+        HoverHelp::set(sdf, "Compare this SDF shape with its voxel twin below.");
+        if (i == 0) {
+            HoverHelp::setProbeTarget(sdf);
+        }
     }
 
     // LOD demonstration. The engine LOD filter is an inclusive band
@@ -320,7 +329,12 @@ void SceneBuilder::initDefaultScene() {
         C_ShapeDescriptor desc{v.type_, v.params_, v.color_};
         desc.lodMin_ = v.lodMin_;
         desc.lodMax_ = v.lodMax_;
-        IREntity::createEntity(C_LocalTransform{vec3(0.0f, kLodFixtureY, 0.0f)}, desc);
+        const EntityId variant =
+            IREntity::createEntity(C_LocalTransform{vec3(0.0f, kLodFixtureY, 0.0f)}, desc);
+        HoverHelp::set(
+            variant,
+            "Zoom in to see this detail stack change from cube to cone to sphere."
+        );
     }
 
     // Single-LOD control: default band (always visible), constant across the
@@ -380,17 +394,21 @@ void SceneBuilder::initDefaultScene() {
         float angleRad = IRMath::radians(rf.angleDeg_);
         vec4 rot = IRMath::quatAxisAngle(rf.axis_, angleRad);
 
-        createSDFShape(vec3(xBase, kRotFixtureY, 0.0f), rf.type_, rf.params_, rf.color_);
+        const EntityId upright =
+            createSDFShape(vec3(xBase, kRotFixtureY, 0.0f), rf.type_, rf.params_, rf.color_);
 
         C_ShapeDescriptor desc{rf.type_, rf.params_, rf.color_};
         if (m_state.depthColor_)
             desc.flags_ |= IRRender::SHAPE_FLAG_DEPTH_COLOR;
         else if (m_state.checkerboard_)
             desc.flags_ |= IRRender::SHAPE_FLAG_CHECKERBOARD;
-        IREntity::createEntity(
+        const EntityId tilted = IREntity::createEntity(
             C_LocalTransform{vec3(xBase + kRotPairSpacing, kRotFixtureY, 0.0f), rot},
             desc
         );
+        for (const auto member : {upright, tilted}) {
+            HoverHelp::set(member, "Compare the upright shape with its rotated twin in this pair.");
+        }
     }
 
     // Floor so AO / sun-shadow lighting has a surface to fall on. +Z is
@@ -407,7 +425,9 @@ void SceneBuilder::initDefaultScene() {
     );
     IREntity::setComponent(floorEntity, C_LightBlocker{false, false, 0.0f});
 
+    HoverHelp::set(floorEntity, "The floor catches shadows from the shapes above it.");
     if (m_state.scene_ == Scene::GUI_TEST || m_state.scene_ == Scene::CONTINUOUS_ZOOM_GUI_TEST) {
+        IRPrefab::Widget::defaultTheme().font_ = IRRender::kInvalidFontId;
         initHoverParityFixture(m_state);
     }
     if (m_state.scene_ == Scene::GUI_TEST) {
