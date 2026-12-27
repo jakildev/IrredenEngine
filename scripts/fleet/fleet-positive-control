@@ -301,8 +301,11 @@ git_at_suite() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$TEST_DIR_ABS" "$@"; }
 TEST_TOP=$(git_at_suite rev-parse --show-toplevel 2>/dev/null) || TEST_TOP=""
 [[ "$TEST_TOP" == "$REPO_TOP" ]] || die "test file is outside the repo: $TEST_FILE"
 # Where the suite sits relative to the repo, so it lands in the same spot in
-# the staged tree and its own $(dirname $0)/.. resolution still works.
-TEST_REL=$(git_at_suite rev-parse --show-prefix)$(basename "$TEST_FILE")
+# the staged tree and its own $(dirname $0)/.. resolution still works. The prefix
+# is empty at the top of the repo, so only git's status tells a failure from that,
+# and an assignment keeps the status of its last substitution alone.
+TEST_PREFIX=$(git_at_suite rev-parse --show-prefix) || die "git cannot place the test file in the repo: $TEST_FILE"
+TEST_REL=$TEST_PREFIX$(basename "$TEST_FILE")
 TEST_DIR_REL=$(dirname "$TEST_REL")
 
 # Dispatch by extension, exactly as tests/run_all.sh does. The suites carry no

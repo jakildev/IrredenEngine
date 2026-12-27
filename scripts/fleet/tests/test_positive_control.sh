@@ -364,6 +364,20 @@ refused_as_outside "$TMPROOT/no-repo/test_x.sh" "a suite in no repository"
 refused_as_outside "$FIX-sibling/test_x.sh" "a suite in a repository whose path starts with this one's"
 refused_as_outside "$FIX/nested/test_x.sh" "a suite in another repository inside this one"
 rm -rf "${FIX:?}/nested"
+
+# A git that answers everything but the prefix lookup.
+NO_PREFIX_BIN="$TMPROOT/no-prefix-bin"
+mkdir -p "$NO_PREFIX_BIN"
+cat > "$NO_PREFIX_BIN/git" <<STUB
+#!/usr/bin/env bash
+for arg in "\$@"; do [[ "\$arg" != --show-prefix ]] || exit 128; done
+exec "$(command -v git)" "\$@"
+STUB
+chmod +x "$NO_PREFIX_BIN/git"
+PATH="$NO_PREFIX_BIN:$PATH" control "$VAC" HEAD
+assert_eq "$RC" "2" "a failed prefix lookup is a setup failure, not a verdict"
+assert_contains "$OUT" "git cannot place the test file in the repo: $VAC" "... and names the suite"
+assert_absent "$OUT" "  staged " "... before anything is staged"
 rm -f "$VAC"
 
 echo "--- a suite that does distinguish the ref is reported MEANINGFUL ---"
