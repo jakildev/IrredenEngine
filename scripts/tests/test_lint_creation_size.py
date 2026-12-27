@@ -192,102 +192,33 @@ class CreationSizeTest(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertIn("::warning", output)
 
-    SEAM_ROOT = "creations/demos/seam"
-    SEAM_MAIN = f"{SEAM_ROOT}/main.cpp"
+    def test_entry_cap_overrides_the_baseline_in_every_mode(self):
+        root = "creations/demos/large"
+        rel = f"{root}/main.cpp"
+        self.add(rel, 2000)
+        self.seed({rel: 3000}, {root: 3000})
+        self.assertEqual(self.run_main()[0], 0)
 
-    def seam_tree(self, total, main_lines=1100):
-        """A guarded creation of `total` lines, recorded at 1200."""
-        self.paths.clear()
-        self.add(self.SEAM_MAIN, main_lines)
-        self.add(f"{self.SEAM_ROOT}/seam.cpp", total - main_lines)
-        self.seed({self.SEAM_MAIN: 1100}, {self.SEAM_ROOT: 1200})
+        for name in ("main.cpp", "main_lua.cpp"):
+            rel = f"{root}/{name}"
+            self.paths.clear()
+            self.add(rel, 2001)
+            self.seed({rel: 3000}, {root: 3000})
+            baseline_before = self.baseline.read_text()
+            for args in ((), ("--against", "base"), ("--update-baseline",)):
+                with self.subTest(name=name, args=args):
+                    result, output, _ = self.run_main(*args)
+                    self.assertEqual(result, 1)
+                    self.assertIn(f"{rel}: 2001 lines, entry cap 2000", output)
+                    self.assertEqual(self.baseline.read_text(), baseline_before)
 
-    def seam_against(self, base_total, headroom, base_main=1100):
-        """Exit code and output under a tight base that held `base_total`."""
-        output = io.StringIO()
-        with patch.object(lint, "SEAM_HEADROOM", headroom):
-            counts = lint.scan_tree()
-            baseline = lint.load_baseline()
-            current = lint.budgets(counts, baseline)
-            base = {
-                "files": {self.SEAM_MAIN: base_main},
-                "directories": {self.SEAM_ROOT: base_total},
-            }
-            base_budgets = {
-                "files": {self.SEAM_MAIN: 1100},
-                "directories": dict(current["directories"]),
-            }
-            with patch.object(
-                lint, "scan_ref", return_value=(base, base_budgets, baseline)
-            ), patch.dict(
-                os.environ,
-                {"RATCHET_TIGHT_BASE": "1", "RATCHET_ALLOW_BASELINE_RAISE": "0"},
-            ), redirect_stdout(output):
-                result = lint.report_against("base", counts, current, baseline)
-        return result, output.getvalue()
-
-    def seam_flat(self, headroom):
-        with patch.object(lint, "SEAM_HEADROOM", headroom):
-            return self.run_main()
-
-    def test_seam_headroom_admits_recorded_total_plus_one_under_a_tight_base(self):
-        self.seam_tree(1201)
-        result, output = self.seam_against(1190, {self.SEAM_ROOT: 100})
-        self.assertEqual(result, 0, output)
-        self.assertNotIn("::", output)
-        result, output = self.seam_against(1190, {})
-        self.assertEqual(result, 1)
-        self.assertIn(f"::error file={self.SEAM_ROOT}", output)
-        self.assertIn("1201 lines, budget 1190 (+11)", output)
-
-    def test_seam_headroom_is_spent_across_seams_not_per_seam(self):
-        headroom = {self.SEAM_ROOT: 100}
-        self.seam_tree(1300)
-        for base_total in (1190, 1290):
-            result, output = self.seam_against(base_total, headroom)
-            self.assertEqual(result, 0, output)
-            self.assertNotIn("::", output)
-        self.assertEqual(self.seam_flat(headroom)[0], 0)
-        self.seam_tree(1311)
-        for base_total in (1190, 1290):
-            result, output = self.seam_against(base_total, headroom)
-            self.assertEqual(result, 1)
-            self.assertIn("1311 lines, budget 1300 (+11)", output)
-        self.assertEqual(self.seam_flat(headroom)[0], 1)
-
-    def test_seam_headroom_applies_to_the_flat_run(self):
-        self.seam_tree(1211)
-        self.assertEqual(self.seam_flat({self.SEAM_ROOT: 100})[0], 0)
-        result, output, _ = self.seam_flat({})
-        self.assertEqual(result, 1)
-        self.assertIn("1211 lines, budget 1200 (+11)", output)
-
-    def test_seam_headroom_leaves_file_budgets_alone(self):
-        headroom = {self.SEAM_ROOT: 100}
-        for main_lines, expected in ((1110, 0), (1111, 1)):
-            self.seam_tree(1250, main_lines=main_lines)
-            for result, output in (
-                self.seam_against(1250, headroom, base_main=1110),
-                self.seam_flat(headroom)[:2],
-            ):
-                self.assertEqual(result, expected, output)
-                self.assertIn(f"{main_lines} lines, budget 1100", output)
-                self.assertNotIn(f"directory {self.SEAM_ROOT}", output)
-
-    def test_update_keeps_the_recorded_total_of_a_seam_directory(self):
-        headroom = {self.SEAM_ROOT: 100}
-        for args in (("--update-baseline",), ("--update-baseline", "--at-wall")):
-            for total in (1290, 1150):
-                self.seam_tree(total, main_lines=1050)
-                with patch.object(lint, "SEAM_HEADROOM", headroom):
-                    result, _, errors = self.run_main(*args)
-                self.assertEqual(result, 0, errors)
-                updated = json.loads(self.baseline.read_text())
-                self.assertEqual(updated["directories"], {self.SEAM_ROOT: 1200})
-                self.assertEqual(updated["files"], {self.SEAM_MAIN: 1050})
-        self.seam_tree(1290, main_lines=1050)
-        with patch.object(lint, "SEAM_HEADROOM", {}):
-            self.assertEqual(self.run_main("--update-baseline")[0], 1)
+    def test_entry_cap_spares_baselined_non_entry_sources(self):
+        root = "creations/demos/large"
+        sources = {f"{root}/main_state.hpp": 3000, f"{root}/helper.cpp": 3000}
+        for rel, lines in sources.items():
+            self.add(rel, lines)
+        self.seed(sources, {root: sum(sources.values())})
+        self.assertEqual(self.run_main()[0], 0)
 
     def test_directory_total_raise_fails(self):
         root = "creations/demos/large"

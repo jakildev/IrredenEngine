@@ -22,10 +22,8 @@ A cleanup without a ratchet regrows; this objective is the ratchets.
 - [x] A committed check holds the module include graph to the documented
   layering.
 - [ ] No tracked creation source grows past a recorded line budget, budgets
-  only lower, and no creation entry file exceeds 2,000 lines. Today five
-  exceed it: `voxel_editor/main.cpp` 13,196, `shape_debug/main.cpp` 7,477,
-  `fog_demo/main.cpp` 5,951, `canvas_stress/main.cpp` 4,514,
-  `perf_grid/main.cpp` 2,550.
+  only lower, and no creation entry file exceeds 2,000 lines. The creation
+  size ratchet enforces the entry cap for every tracked `main*.cpp`.
 - [ ] The lit render pipeline's stage order has one engine-owned definition
   and no creation hand-lists a stage that definition owns. Today 18 copies
   exist, two of them ordering the same pair of stages oppositely.
@@ -64,13 +62,10 @@ Ratchets that verify: `prefab-header-compile` in `engine-tests.yml`;
 resolved includes (epic #5698 closed 2026-12-23, PR #6216);
 `scripts/lint_duplicate_functions.py`, 20 clusters inside its baseline.
 
-Creations hold 77,596 lines of C++ in 174 files. Four entry files exceed 2,000
-lines: `voxel_editor/main.cpp` 9,611 (13,086 before PR #6156),
-`shape_debug/main.cpp` 8,000, `fog_demo/main.cpp` 5,682 and
-`canvas_stress/main.cpp` 4,223. `scripts/lint_creation_size.py` ratchets every
-file and directory total. Epic #6266 (24 children, #6268–#6290 and #6292,
-filed 2026-12-23) splits the four files in move-only seams and then makes the
-cap a rule no baseline entry can admit. Stage order: `kWorldRender` is the one
+Epic #6266 split the four oversized entry files in move-only seams.
+`scripts/lint_creation_size.py` ratchets file and directory totals and
+enforces the 2,000-line entry cap independently of the baseline.
+Stage order: `kWorldRender` is the one
 definition, and creations still hand-list 101 suite stages in 29 files and
 keep 7 empty-tick systems; 30 of those calls, in 20 files, name a
 `kWorldRender` stage (17 are `VOXEL_TO_TRIXEL_STAGE_1`). Epic #6267 (12
@@ -104,3 +99,4 @@ C++ features gcc 13 accepts and Apple clang rejects.
 | 2026-12-23 | sweep | re-verified against master `f980aa72e`. Pin row ticked: one manifest (`cmake/ir_dependency_pins.cmake`, PR #5820, 2026-12-12) and `scripts/lint_dependency_pins.py` in CI (PR #5597, 2026-12-11), 17 declarations of 16 dependencies and 20 pages passing; RtAudio and RtMidi pinned to commit archives (PR #5302). Build-description row ticked: thirteen Bazel files → 0 (PR #5299, 2026-12-09). Rules row stays open: the sweeps run in CI (`rules-sweep.yml`, PR #5606, 2026-12-13) and `cpp-systems.md` went five → none (PRs #5291, #5593), but `cpp-ecs.md` holds one entry, `cpp-lua-enums.md` two and `cpp-ecs-smells.md` five headers. Shader row stays open: 15 Metal programs generated, 52 `ir_*` twins without a content check (epic #5466, 11 of 18 children closed) |
 | 2026-12-23 | #6266, #6267 | epics filed for the two creation rows. Line budget: `voxel_editor/main.cpp` 13,086 → 9,611 (PR #6156, 2026-12-19); four entry files remain over 2,000 lines; #6266 holds the remaining seams in 24 children. Stage order: hand-listed suite stages 120 → 101, empty-tick systems 23 → 7; #6267 holds the adoption in 12 children. Neither creation checkbox ticks |
 | 2026-12-24 | #6267 | stage order: hand-listed suite stages 101 → 0, empty-tick systems 7 → 0. `scripts/lint_creation_pipelines.py` budgets every tracked creation C++ file at zero, so no baseline entry admits either. Measured on this change over master `bd1150421`; the stage-order checkbox is left for the next sweep to verify |
+| 2026-12-26 | #6292 | entry files over 2,000 lines: four → zero. `wc -l` on master `9abb4dcb7` measured 876 for `voxel_editor`, 1,316 for `shape_debug`, 1,080 for `fog_demo`, and 855 for `canvas_stress`. The creation-size lint enforces the cap, and the temporary seam allowance is retired. The checkbox is left for the next sweep to verify |

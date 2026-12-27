@@ -64,9 +64,10 @@ reads. Both list files with `git ls-files`, so an ignored subtree is unread.
    raw `createSystem<IRSystem::X>()` whose `X` has a row in a suite table, or
    an empty-tick pseudo-system. A new file starts at zero; Lua is outside it.
 2. **Creation size ratchet.** A class cap of 1,000 lines for a creation source
-   file, new files included (132 of 144 are under it today), the 12 files
-   above it baselined at their recorded size, a 10-line warning band, and a
-   recorded total per creation directory so lines cannot move sideways.
+   file, with shrink-only budgets for oversized files and their creation
+   directories and a 10-line warning band for those budgets. The entry
+   files split by the seam work now fit within the hard 2,000-line cap for
+   every tracked `main*.cpp`. The temporary directory allowance has ended.
 
 Neither lands first. A ratchet a worker cannot satisfy produces budget raises
 and copied helpers, so each waits for the seam that makes compliance possible

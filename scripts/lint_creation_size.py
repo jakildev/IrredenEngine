@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Ratchet tracked creation C++ source toward a 1,000-line file cap and a flat
-per-creation count of IRArgs argument declarations."""
+"""Ratchet tracked creation C++ source size and IRArgs declarations, and
+enforce a hard 2,000-line cap on creation entry files."""
 
 import argparse
 import io
@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import ratchet_against
@@ -16,15 +17,8 @@ import ratchet_against
 REPO = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).resolve().with_name("lint_creation_size_baseline.json")
 FILE_CAP = 1_000
+ENTRY_CAP = 2_000
 WARN_BAND = 10
-# Lines a directory may hold above its recorded total while its entry file is
-# split: a move adds includes and declarations. File budgets get no allowance.
-SEAM_HEADROOM = {
-    "creations/editors/voxel_editor": 700,
-    "creations/demos/shape_debug": 600,
-    "creations/demos/fog_demo": 500,
-    "creations/demos/canvas_stress": 250,
-}
 SOURCE_SUFFIXES = {".cpp", ".hpp"}
 FLAG_DECLARATION = re.compile(
     r'\.(?:flag|integer|number|string|optionalInt|numbers|enumValue)\(\s*"(--[^"]*)"'
@@ -120,7 +114,7 @@ def budgets(counts, baseline):
     }
     active_roots = {creation_root(rel) for rel in baseline["files"]}
     directory_budgets = {
-        root: baseline["directories"][root] + SEAM_HEADROOM.get(root, 0)
+        root: baseline["directories"][root]
         for root in active_roots
         if root in counts["directories"] and root in baseline["directories"]
     }
@@ -196,9 +190,7 @@ def write_baseline(counts, prior, path=None, at_wall=False):
     roots = sorted({creation_root(rel) for rel in oversized})
     directory_totals = {root: counts["directories"][root] for root in roots}
     for root, lines in directory_totals.items():
-        if root in SEAM_HEADROOM and root in prior["directories"]:
-            directory_totals[root] = prior["directories"][root]
-        elif root in prior["directories"] and lines > prior["directories"][root]:
+        if root in prior["directories"] and lines > prior["directories"][root]:
             if at_wall and lines <= prior["directories"][root] + WARN_BAND:
                 directory_totals[root] = prior["directories"][root]
             else:
@@ -308,13 +300,6 @@ def report_against(ref, counts, current_budgets, baseline, repo=None):
             if name in base_counts[kind]
         }
         floors = dict.fromkeys(head, FILE_CAP if kind == "files" else 0)
-        if kind == "directories":
-            # The base's measured total would take the headroom back.
-            floors.update(
-                (name, base[name][1])
-                for name in SEAM_HEADROOM
-                if name in head and name in base
-            )
         graded_budgets[kind] = {
             name: ratchet_against.effective_budget(budget, base.get(name), floors[name])
             for name, (_, budget) in head.items()
@@ -382,6 +367,18 @@ def main(argv=None):
     if args.at_wall and not args.update_baseline:
         parser.error("--at-wall requires --update-baseline")
     counts = scan_tree()
+    oversized_entries = [
+        (rel, lines)
+        for rel, lines in counts["files"].items()
+        if lines > ENTRY_CAP and fnmatchcase(Path(rel).name, "main*.cpp")
+    ]
+    if oversized_entries:
+        for rel, lines in oversized_entries:
+            print(
+                f"::error file={rel}::entry file {rel}: {lines} lines, "
+                f"entry cap {ENTRY_CAP}"
+            )
+        return 1
     baseline = load_baseline()
     if args.update_baseline:
         return write_baseline(counts, baseline, at_wall=args.at_wall)
