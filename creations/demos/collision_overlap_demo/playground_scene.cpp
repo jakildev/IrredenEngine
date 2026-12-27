@@ -5,13 +5,14 @@
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
-#include <irreden/ir_render.hpp>
 #include <irreden/ir_script.hpp>
 #include <irreden/ir_window.hpp>
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/render/components/component_name.hpp>
+#include <irreden/render/hover_help_state.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
@@ -131,9 +132,9 @@ bool occupies(Shape shape, vec3 cell, ivec3 size) {
     return false;
 }
 
-void spawnSolid(vec3 floorCenter, ivec3 size, Color color, float colliderHeight) {
+IREntity::EntityId spawnSolid(vec3 floorCenter, ivec3 size, Color color, float colliderHeight) {
     const float drawnHeight = static_cast<float>(size.z);
-    IREntity::createEntity(
+    return IREntity::createEntity(
         C_Name{"Arena solid"},
         C_LocalTransform{floorCenter - vec3(0.0f, 0.0f, 0.5f * drawnHeight)},
         C_ColliderIso3DAABB{
@@ -158,23 +159,26 @@ void spawnArena() {
     for (const int side : {-1, 1}) {
         const int height = side > 0 ? kBackWallHeight : kFrontWallHeight;
         const float center = kWallCenter * static_cast<float>(side);
-        spawnSolid(
+        const auto xWall = spawnSolid(
             vec3(center, 0.0f, 0.0f),
             ivec3(kWallThickness, kOuter, height),
             kWallColor,
             kWallColliderHeight
         );
-        spawnSolid(
+        const auto yWall = spawnSolid(
             vec3(0.0f, center, 0.0f),
             ivec3(kInterior, kWallThickness, height),
             kWallColor,
             kWallColliderHeight
         );
+        IRPrefab::HoverHelp::set(xWall, "Arena wall");
+        IRPrefab::HoverHelp::set(yWall, "Arena wall");
     }
 
     struct Obstacle {
         vec2 center_;
         ivec3 size_;
+        bool probeTarget_ = false;
     };
     constexpr std::array kObstacles{
         Obstacle{vec2(-36.0f, -30.0f), ivec3(16, 16, 6)},
@@ -182,16 +186,21 @@ void spawnArena() {
         Obstacle{vec2(-30.0f, 30.0f), ivec3(28, 8, 8)},
         Obstacle{vec2(36.0f, 34.0f), ivec3(14, 14, 12)},
         Obstacle{vec2(2.0f, 2.0f), ivec3(10, 10, 10)},
-        Obstacle{vec2(-52.0f, 4.0f), ivec3(6, 6, 12)},
+        // The launch grid leaves this obstacle's center visible during the probe.
+        Obstacle{vec2(-52.0f, 4.0f), ivec3(6, 6, 12), true},
         Obstacle{vec2(50.0f, 0.0f), ivec3(8, 8, 5)},
     };
     for (const Obstacle &obstacle : kObstacles) {
-        spawnSolid(
+        const auto entity = spawnSolid(
             vec3(obstacle.center_, 0.0f),
             obstacle.size_,
             kObstacleColor,
             static_cast<float>(obstacle.size_.z)
         );
+        IRPrefab::HoverHelp::set(entity, "Obstacle");
+        if (obstacle.probeTarget_) {
+            IRPrefab::HoverHelp::setProbeTarget(entity);
+        }
     }
 }
 
@@ -229,7 +238,7 @@ void spawnBodies() {
         C_PlaygroundBody body;
         body.ordinal_ = ordinal;
         body.baseColor_ = color;
-        IREntity::createEntity(
+        const auto entity = IREntity::createEntity(
             C_Name{std::string(recipe.name_) + " " + std::to_string(ordinal)},
             C_LocalTransform{position},
             C_Velocity3D{launch.x, launch.y, 0.0f},
@@ -241,6 +250,11 @@ void spawnBodies() {
             response,
             std::move(voxels),
             body
+        );
+        IRPrefab::HoverHelp::set(
+            entity,
+            std::string(recipe.name_) + " body. It flashes yellow for a fifth of a second "
+                                        "when it hits a wall, an obstacle or another body."
         );
     }
 }
@@ -316,25 +330,24 @@ IRSystem::SystemId createSummarySystem(const HitTracker *hits, bool longevity) {
 
 std::optional<Config> readPreset(const std::string &path) {
     if (path.empty()) {
-        return std::nullopt;
+        return Config{};
     }
     IRScript::LuaScript script{path.c_str()};
-    const sol::table table = script.getTable("playground");
-    if (!table.valid()) {
+    if (script.getTable("explainer").valid()) {
         return std::nullopt;
     }
-    return Config{.longevity_ = table.get_or("longevity", false)};
+    const sol::table table = script.getTable("playground");
+    return Config{.longevity_ = table.valid() && table.get_or("longevity", false)};
 }
 
 void spawn() {
     spawnArena();
     spawnBodies();
-    IRRender::setCameraZoom(kShots[0].zoom_);
-    IRRender::setCameraPosition2DIso(kShots[0].cameraIso_);
+    IRPrefab::Presentation::applyDefaultView(kShots[0]);
 }
 
-std::list<IRSystem::SystemId> createUpdatePipeline(const Config &config) {
-    Simulation simulation = createSimulation(kBodyCount);
+std::list<IRSystem::SystemId> createUpdatePipeline(const Config &config, bool &relaunchRequested) {
+    Simulation simulation = createSimulation(kBodyCount, &relaunchRequested);
     std::list<IRSystem::SystemId> pipeline = std::move(simulation.systems_);
     pipeline.push_back(createAppearanceSystem());
     pipeline.push_back(createSummarySystem(simulation.hits_, config.longevity_));

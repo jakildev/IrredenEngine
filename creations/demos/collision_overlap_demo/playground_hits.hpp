@@ -185,7 +185,7 @@ struct Simulation {
 // A body hit is a new body pair, or a velocity the response changed. The second
 // covers the floor plane, which is no entity and so files no contact record. A
 // body that did both in one update counts two hits and flashes once.
-inline Simulation createSimulation(std::size_t bodies) {
+inline Simulation createSimulation(std::size_t bodies, bool *relaunchRequested = nullptr) {
     using namespace IRComponents;
     auto owner = std::make_unique<HitTracker>(bodies);
     HitTracker *hits = owner.get();
@@ -225,7 +225,7 @@ inline Simulation createSimulation(std::size_t bodies) {
         ),
         IRSystem::createSystem<C_PlaygroundBody, C_Velocity3D, C_CollisionResponse>(
             "PlaygroundHits",
-            [hits](
+            [hits, relaunchRequested](
                 IREntity::EntityId entity,
                 C_PlaygroundBody &body,
                 C_Velocity3D &velocity,
@@ -240,9 +240,14 @@ inline Simulation createSimulation(std::size_t bodies) {
                     hits->addHit();
                     body.flashTicks_ = kFlashTicks;
                 }
-                if (response.resting_) {
-                    ++body.relaunches_;
-                    velocity.velocity_ = launchVelocity(body.ordinal_, body.relaunches_);
+                if (response.resting_ || (relaunchRequested && *relaunchRequested)) {
+                    velocity.velocity_ = launchVelocity(body.ordinal_, ++body.relaunches_);
+                }
+            },
+            nullptr,
+            [relaunchRequested]() {
+                if (relaunchRequested) {
+                    *relaunchRequested = false;
                 }
             }
         ),
