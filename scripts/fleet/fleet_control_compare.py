@@ -13,9 +13,21 @@ Case identity
 -------------
 bash: the text after `FAIL:`, with repeated names counted. python: the test id,
 so every failing subtest of one method is one case and the count never exceeds
-`Ran N`. Stage roots and temp names are masked, because they differ between the
-two runs of an otherwise identical failure. A case that fails on both stages is
-not coverage even when the two failures differ in their reason.
+`Ran N`. A case that fails on both stages is not coverage even when the two
+failures differ in their reason.
+
+Two things in a bash name are masked, because they differ between the runs of an
+otherwise identical failure and are known exactly: the stage roots, and the
+characters `mktemp` generated, in the absolute path of what it made. The rest of
+that path stays, with the call's place among those that used the same template
+there, so that two temp files keep two names. The same characters under another
+directory or in a relative path stay too, and no text is masked for looking
+temporary.
+
+A bash name can still vary for a reason nothing here knows, so a failure only the
+working tree has may be one the ref has under another name. The two runs are then
+not comparable, and only a working tree whose every failure the ref shares gives
+a count of ref-only cases.
 
 A setUpClass or setUpModule that raises, and a module the loader could not
 import, are not cases: they hide the tests behind them. `Ran N` leaves out the
@@ -36,7 +48,6 @@ import os
 import posixpath
 import re
 import sys
-import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
@@ -49,11 +60,14 @@ _UNITTEST_HEADER_RE = re.compile(r"^(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+) \((
 _SETUPS = ("setUpClass", "setUpModule")
 _TEARDOWNS = ("tearDownClass", "tearDownModule")
 _FAILED_IMPORT = "unittest.loader._FailedTest"
-# mktemp's and tempfile's random names, for a suite that pins its own temp root.
-_RANDOM_NAME_RES = (
-    (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
-    (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
-)
+_LAST_X_RUN_RE = re.compile(r"(.*?)(X+)([^X]*)")
+_DEFAULT_PREFIX = "tmp."  # what `mktemp` without a template starts a name with
+_DEFAULT_TEMPLATE = _DEFAULT_PREFIX + "X" * 10
+_DRIVE_RE = re.compile(r"[A-Za-z]:/")
+_ABSOLUTE_RE = re.compile(r"/|[A-Za-z]:[/\\]")
+# Where a path can start in a case name: at a word, after opening punctuation or an
+# option's `=`. Anywhere else, the text ahead of it can be part of the path.
+_PATH_START = r"""(?<!\S)(?<!\\\s)(["'`(\[{<]*(?:-[\w-]*=["'`]?)?)"""
 
 
 class CompareError(Exception):
@@ -69,10 +83,10 @@ def read_nul_list(path):
     return [entry for entry in raw.split("\0") if entry]
 
 
-def read_roots(path):
-    """Every spelling of a stage root, longest first so `/private/var/x` is
-    replaced before the `/var/x` inside it."""
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
+def read_masked(path):
+    """The lines of `path`, longest first so `/private/var/x` is replaced
+    before the `/var/x` inside it."""
+    lines = read_output(path).splitlines()
     return sorted({line for line in lines if line}, key=len, reverse=True)
 
 
@@ -110,20 +124,86 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
     return hits
 
 
-def mask(name, roots):
-    for root in roots:
-        name = name.replace(root, "<stage>")
-    temp_roots = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
-    for root in sorted(temp_roots, key=len, reverse=True):
-        name = re.sub(re.escape(root) + r"/+[^/\s]+", "/<tmp>", name)
-    for pattern, replacement in _RANDOM_NAME_RES:
-        name = pattern.sub(replacement, name)
-    return name
+def fixed_parts(made, args):
+    """The text before and after the characters that `mktemp <args>` generated in
+    `made`, or None when no argument accounts for the name."""
+    suffixes = {"", *args, *(arg.partition("=")[2] for arg in args)}
+    found = []
+    for template in (*(arg.rpartition("/")[2] for arg in args), _DEFAULT_TEMPLATE):
+        match = _LAST_X_RUN_RE.fullmatch(template)
+        if not match:
+            continue
+        head, generated, tail = match.groups()
+        rest = made[len(head) + len(generated) :]
+        if made.startswith(head) and rest.startswith(tail) and rest[len(tail) :] in suffixes:
+            found.append((head, rest))
+    # BSD's `-t <prefix>` appends the generated characters to its argument.
+    for prefix in (*args, _DEFAULT_PREFIX):
+        if prefix and made.startswith(prefix):
+            found.append((prefix, ""))
+    return max(found, key=lambda parts: len("".join(parts)), default=None)
 
 
-def bash_failures(text, roots):
+def spellings(given, places):
+    """Every absolute spelling of the path `mktemp` gave out as `given`, where
+    `places` are the spellings of the directory it is in. A relative `given` is not
+    one: a case name does not say which directory it was printed from."""
+    made = given.rpartition("/")[2]
+    found = {f"{place.rstrip('/')}/{made}" for place in places if place}
+    if _ABSOLUTE_RE.match(given):
+        found.add(given)
+    for path in list(found):
+        if _DRIVE_RE.match(path):
+            found |= {path.replace("/", "\\"), f"/{path[0].lower()}{path[2:]}"}
+    return found
+
+
+class Volatile:
+    """The text known to differ between one run and another of the same suite:
+    the stage roots, and each path in a `mktemp` record. A record line holds the
+    path as given out, three spellings of its directory (empty when unknown) and
+    the arguments that made it, tab-separated."""
+
+    def __init__(self, stage_roots, record):
+        self.stage_roots = stage_roots
+        # (pattern, replacement) pairs, a directory ahead of what was made in it.
+        self.made = []
+        calls = []
+        for line in record.splitlines():
+            if line.count("\t") < 4:  # text such as the first lines of `mktemp --help`
+                continue
+            given, logical, physical, native, *args = line.split("\t")
+            made = given.rpartition("/")[2]
+            fixed = fixed_parts(made, args)
+            if fixed:
+                calls.append((given, made, (logical, physical, native), fixed))
+        totals = Counter((places, fixed) for _, _, places, fixed in calls)
+        seen = Counter()
+        for given, made, places, fixed in calls:
+            seen[places, fixed] += 1
+            total = totals[places, fixed]
+            place = f" {seen[places, fixed]} of {total}" if total > 1 else ""
+            label = f"{fixed[0]}<tmp{place}>{fixed[1]}"
+            masked = {self.mask(path) for path in spellings(given, places)}
+            self.made += [
+                (
+                    re.compile(rf"{_PATH_START}{re.escape(path)}(?![A-Za-z0-9])"),
+                    path.removesuffix(made) + label,
+                )
+                for path in masked
+            ]
+
+    def mask(self, name):
+        for root in self.stage_roots:
+            name = name.replace(root, "<stage>")
+        for pattern, replacement in self.made:
+            name = pattern.sub(lambda match, text=replacement: match.group(1) + text, name)
+        return name
+
+
+def bash_failures(text, volatile):
     matches = (_BASH_FAIL_RE.match(line) for line in text.splitlines())
-    return Counter(mask(match.group(1), roots) for match in matches if match)
+    return Counter(volatile.mask(match.group(1)) for match in matches if match)
 
 
 class Failures(NamedTuple):
@@ -178,7 +258,7 @@ def hidden_at_least(hiders, seen_elsewhere):
     )
 
 
-def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally):
+def compare(kind, old_text, new_text, old_volatile, new_volatile, old_tally, new_tally):
     """Sort the suite's cases into kinds. Each tally is (total, failed, skipped)."""
     old_total, old_failed, skipped = old_tally
     new_total, new_failed, _ = new_tally
@@ -186,9 +266,10 @@ def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally
         old = unittest_failures(old_text, old_failed)
         new = unittest_failures(new_text, new_failed)
     else:
-        old = Failures(bash_failures(old_text, old_roots))
-        new = Failures(bash_failures(new_text, new_roots))
+        old = Failures(bash_failures(old_text, old_volatile))
+        new = Failures(bash_failures(new_text, new_volatile))
     only = old.cases - new.cases
+    tree_only = new.cases - old.cases
     only_count = sum(only.values())
     both = old.cases & new.cases
     if kind == "bash" and new_failed:
@@ -202,6 +283,16 @@ def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally
                     f"the tally counts {failed} failure(s) {where} but {named} "
                     "`FAIL: <name>` line(s) were printed"
                 )
+        if only and tree_only:
+            raise CompareError(
+                "each run has a failure the other lacks, and they may be one failure "
+                "under two names:\n"
+                + "\n".join(
+                    f"  only {where}: {name}"
+                    for where, cases in (("at the ref", only), ("on the working tree", tree_only))
+                    for name in sorted(cases.elements())
+                )
+            )
     elif kind == "bash":
         # Nothing to match against, so the tally is the authority and the
         # names are shown only when they account for it.
@@ -263,13 +354,14 @@ def main(argv=None):
     for side in ("old", "new"):
         comp.add_argument(f"--{side}-output", required=True)
         comp.add_argument(f"--{side}-roots", required=True)
+        comp.add_argument(f"--{side}-made", required=True, help="record of mktemp calls")
         comp.add_argument(f"--{side}-tally", required=True, type=_tally, metavar="T,F,S")
     args = parser.parse_args(argv)
 
     if args.command == "scan":
         for path in unstaged_paths(
             read_output(args.output),
-            read_roots(args.roots),
+            read_masked(args.roots),
             read_nul_list(args.unstaged),
             args.stage,
             args.suite_dir,
@@ -282,8 +374,8 @@ def main(argv=None):
             args.kind,
             read_output(args.old_output),
             read_output(args.new_output),
-            read_roots(args.old_roots),
-            read_roots(args.new_roots),
+            Volatile(read_masked(args.old_roots), read_output(args.old_made)),
+            Volatile(read_masked(args.new_roots), read_output(args.new_made)),
             args.old_tally,
             args.new_tally,
         )

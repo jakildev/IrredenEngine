@@ -1240,6 +1240,16 @@ class RecordScanTest(unittest.TestCase):
             self.assertEqual(self.finish(record, report), (76, ["BREACH", "- events-unread"]))
         self.assertEqual(self.phase(record), "released")
 
+    def test_an_exempt_sample_is_reported_and_one_that_cannot_be_read_is_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        entry = record / "exemptions" / "one.json"
+        self.helper.atomic_json(entry, {"tag": "pane", "detail": "0.900 1-2"})
+        report = record.parent.parent / "report"
+        with self.failing("open", entry):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- events-unread"]))
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", "pane exempt 0.900 1-2"]))
+
     def test_leases_that_cannot_be_listed_end_the_hold_a_breach(self):
         record = self.open_record()
         self.hold(record)

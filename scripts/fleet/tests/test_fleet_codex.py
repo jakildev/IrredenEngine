@@ -235,7 +235,7 @@ class Transport(unittest.TestCase):
             self.assertIn("index.lock denied", data["reason"])
             self.assertEqual(data["worktree"], str(worktree))
 
-    def _run_without_display(self, role):
+    def _run_without_display(self, role, **env):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             worktree = root / ".claude/worktrees/pool-1"
@@ -259,12 +259,22 @@ class Transport(unittest.TestCase):
                     patch.object(codex.subprocess, "Popen", side_effect=launch) as popen, \
                     patch.object(codex.sys, "stderr", stderr), \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
-                                                  "FLEET_DISPATCH_TARGET": target},
+                                                  "FLEET_DISPATCH_TARGET": target, **env},
                                clear=True):
                 rc = codex.run(args)
             cooldown = root / "state/runtime-cooldown/codex.json"
             data = json.loads(cooldown.read_text()) if cooldown.is_file() else None
             return rc, popen.called, stderr.getvalue(), data
+
+    def test_quiet_stamp_launch_error_still_starts_codex(self):
+        with patch.object(codex.subprocess, "run", side_effect=FileNotFoundError()) as stamp:
+            rc, launched, _, _ = self._run_without_display(
+                "opus-reviewer", IR_QUIET_OWNER="owner", FLEET_QUIET_LEASE_ID="lease")
+        stamp.assert_called_once_with(
+            [sys.executable, str(codex.ROOT / "engine/tools/lib/quiet_window.py"),
+             "launch", "owner", "lease"], check=False)
+        self.assertTrue(launched)
+        self.assertEqual(rc, 0)
 
     def test_missing_display_cools_provider_without_launching_model(self):
         for role in codex.DISPLAY_ROLES:

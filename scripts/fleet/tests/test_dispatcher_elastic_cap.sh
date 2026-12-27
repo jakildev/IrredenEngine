@@ -39,6 +39,7 @@ unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME FLEET_CAP_
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 if [[ ! -x "$DISPATCHER" ]]; then
@@ -104,6 +105,7 @@ chmod +x "$STUB_BIN/fleet-claim"
 export GH_LOG="$TMPROOT/gh.log"; : > "$GH_LOG"
 cat > "$STUB_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 printf '%s\n' "$*" >> "$GH_LOG"
 exit 1
 EOF

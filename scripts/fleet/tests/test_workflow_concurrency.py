@@ -30,7 +30,7 @@ POLICY = {
     "demo-presentation.yml": PR_REPLACE,
     "dependency-pins.yml": BRANCH_REPLACE,
     "duplicate-functions.yml": PR_REPLACE,
-    "engine-tests.yml": BRANCH_REPLACE,
+    "engine-tests.yml": PUSH_FINISHES,
     "fleet-tests.yml": PUSH_FINISHES,
     "format-check.yml": PR_REPLACE,
     "glsl-front-end.yml": BRANCH_REPLACE,
@@ -325,6 +325,7 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
 
     def test_suite_cancel_arm_mutations_fail(self):
         for name, block in (
+            ("engine-tests.yml", _TOP_CONCURRENCY_RE),
             ("fleet-tests.yml", _TOP_CONCURRENCY_RE),
         ):
             text = self.workflow(name)

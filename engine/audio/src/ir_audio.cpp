@@ -230,6 +230,14 @@ void seekSound(SoundHandle handle, double seconds) {
     getAudioManager().getAudioPlayback().seek(handle, seconds);
 }
 
+void setSoundPlaybackRate(SoundHandle handle, float rate) {
+    getAudioManager().getAudioPlayback().setPlaybackRate(handle, rate);
+}
+
+std::optional<float> soundPlaybackRate(SoundHandle handle) {
+    return getAudioManager().getAudioPlayback().playbackRate(handle);
+}
+
 std::optional<double> soundPosition(SoundHandle handle) {
     return getAudioManager().getAudioPlayback().position(handle);
 }

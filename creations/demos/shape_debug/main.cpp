@@ -71,10 +71,7 @@
 #include <irreden/render/systems/system_sprites_to_screen.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/cursor_pivot.hpp>
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
-#include <irreden/render/settings_menu.hpp>
-#include <irreden/render/text_scale_setting.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
@@ -627,7 +624,11 @@ int main(int argc, char **argv) {
     }
     // After initEntities: the tint setters re-apply over the shapes it created.
     registerDemoSettings(g_state);
-    IRPrefab::Text::registerTextScaleSetting();
+    IRPrefab::Presentation::registerCommands();
+    if (g_state.scene_ == Scene::DEFAULT && !IREngine::args().isScriptedRun() &&
+        g_state.spinShapeType_.empty() && g_state.initialZoom_ == 0.0f) {
+        IRPrefab::Presentation::applyDefaultView(defaultViewShot());
+    }
     if (g_state.textScale_ >= 0) {
         IRPrefab::Text::setTextScale(g_state.textScale_);
     }
@@ -715,12 +716,12 @@ std::vector<IRPrefab::Pipeline::Stage> presentStages() {
     std::vector<IRPrefab::Pipeline::Stage> stages{
         stage<IRSystem::DEBUG_OVERLAY>(),
         stage<IRSystem::SPRITE_TO_SCREEN>(),
+        stage<IRSystem::SCREEN_TEXT>(),
     };
     if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE ||
         g_state.scene_ == Scene::NATIVE_TEXT_FALLBACK || g_state.scene_ == Scene::GUI_TEST) {
         // The framebuffer pass draws the text while the GUI is pixelated.
         stages.push_back(stage<IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER>());
-        stages.push_back(stage<IRSystem::SCREEN_TEXT>());
     }
     if (g_state.gatherFilterFixture_ || g_state.scene_ == Scene::LOD_ZOOM_PROFILE) {
         stages.push_back(stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>());
@@ -820,7 +821,7 @@ void initSystems() {
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
     // Settings menu rides the INPUT pipeline: polling the widgets in INPUT
     // means a toggle applies before the same frame renders.
-    std::list<IRSystem::SystemId> inputPipeline = IRPrefab::SettingsMenu::inputSystems();
+    auto inputPipeline = IRPrefab::Presentation::inputSystems();
     if (g_state.scene_ == Scene::GUI_TEST) {
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>());
         inputPipeline.push_back(IRSystem::createSystem<IRSystem::WIDGET_APPLY_TEXT_INPUT>());
@@ -866,12 +867,6 @@ void initSystems() {
         IRSystem::findSystem(IRSystem::BAKE_SUN_SHADOW_MAP);
     const IRSystem::SystemId computeLightVolumeId =
         IRSystem::findSystem(IRSystem::COMPUTE_LIGHT_VOLUME);
-    // Registry-driven command help overlay, F1. TEXT_TO_TRIXEL first —
-    // shape_debug had no GUI text before, and the overlay needs its GUI-canvas
-    // clear plus the shared text GPU resources. Both land before
-    // TRIXEL_TO_FRAMEBUFFER composites the gui canvas. The overlay is hidden by
-    // default and an empty gui canvas composites to nothing, so `--auto-screenshot`
-    // captures stay byte-identical.
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
     if (g_state.scene_ == Scene::NATIVE_TEXT_SAMPLE) {
         auto scratch = std::make_unique<IRRender::RectFillScratch>();
@@ -882,22 +877,15 @@ void initSystems() {
         IRSystem::setSystemParams(system, std::move(scratch));
         renderPipeline.push_back(system);
     }
-    // Player-facing frame-rate HUD, F3, bottom-right; ahead of the help
-    // overlay so an open command list paints over everything else.
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::PerfHud::systems());
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::HelpOverlay::systems());
-    // Settings-menu widgets draw on the same GUI canvas, after the
-    // overlay so an open menu paints over it. Both are default-off and own no
-    // entities until opened, so captures stay byte-identical.
-    std::list<IRSystem::SystemId> menuRenderSystems = IRPrefab::SettingsMenu::renderSystems();
+    auto presentation = IRPrefab::Presentation::renderSystems();
     if (g_state.scene_ == Scene::GUI_TEST) {
         // The native widget fixture's text input; the dropdown renderer stays last.
-        menuRenderSystems.insert(
-            std::prev(menuRenderSystems.end()),
+        presentation.insert(
+            std::prev(presentation.end()),
             IRSystem::createSystem<IRSystem::WIDGET_RENDER_TEXT_INPUT>()
         );
     }
-    renderPipeline.splice(renderPipeline.end(), menuRenderSystems);
+    renderPipeline.splice(renderPipeline.end(), presentation);
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present({.with_ = presentStages()})
@@ -1191,6 +1179,7 @@ void initSystems() {
         );
     }
 
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
@@ -1218,26 +1207,25 @@ void initCommands() {
         IRInput::PRESSED,
         IRInput::kKeyButtonF11
     );
-    // F1 lists every command registered above — including the camera bundle
-    // and the two culling toggles — with its description.
-    IRPrefab::HelpOverlay::registerToggleCommand();
-    // F3 shows the frame-rate HUD.
-    IRPrefab::PerfHud::registerToggleCommand();
-    // Escape opens the settings menu built from registerDemoSettings().
-    IRPrefab::SettingsMenu::registerToggleCommand();
-    // Rotation-pivot mode cycle: swap which Ctrl+middle-drag chord
-    // latches the clicked surface point, so the screen-center default and the
-    // cursor latch can be compared live under the SAME gesture instead of
-    // across a restart. F9 sits with the other F-key demo toggles.
-    IRCommand::createCommand(IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButtonF9, []() {
-        const bool cursorLatched = !IRPrefab::Camera::cursorPivotByDefault();
-        IRPrefab::Camera::setCursorPivotByDefault(cursorLatched);
-        IR_LOG_INFO(
-            "[rotation-pivot] Ctrl+middle-drag now rotates about {}; "
-            "Ctrl+Shift+middle-drag takes the other.",
-            cursorLatched ? "the CURSOR-latched surface point" : "the SCREEN-CENTER default focus"
-        );
-    });
+    IRCommand::createCommand(
+        IRInput::KEY_MOUSE,
+        IRInput::PRESSED,
+        IRInput::kKeyButtonF6,
+        []() {
+            const bool cursorLatched = !IRPrefab::Camera::cursorPivotByDefault();
+            IRPrefab::Camera::setCursorPivotByDefault(cursorLatched);
+            IR_LOG_INFO(
+                "[rotation-pivot] Ctrl+middle-drag now rotates about {}; "
+                "Ctrl+Shift+middle-drag takes the other.",
+                cursorLatched ? "the CURSOR-latched surface point"
+                              : "the SCREEN-CENTER default focus"
+            );
+        },
+        IRInput::kModifierNone,
+        IRInput::kModifierNone,
+        "SWAP PIVOT CHORD",
+        "Swap which middle-drag chord turns the view about the point under the pointer"
+    );
 }
 void initEntities() {
     SceneBuilder scenes{g_state};

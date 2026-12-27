@@ -90,6 +90,8 @@ else
     fleet_install_maybe_refresh() { :; }  # helper not installed yet — no-op
     fleet_model_tag() { printf '%s' "$1"; }  # raw-id label fallback
     fleet_surface_hash() { return 1; }  # no digest helper — re-exec disabled
+    fleet_native_pid_host() { return 1; }  # no native stop — POSIX reap only
+    fleet_pid_record() { LC_ALL=C tr '\000' '?' <"$1"; }  # NUL must not join digits
 fi
 unset _FLEET_COMMON_SH
 
@@ -729,7 +731,7 @@ FABLE_TAG="$(fleet_model_tag "$FLEET_MODEL_FABLE")"
 # $1 = main repo, $2 = worktree subpath, $3 = scratch branch; non-zero leaves it untouched.
 heal_worktree_registration() {
     local repo="$1" subpath="$2" scratch="$3" wt="$repo/$subpath"
-    local dotgit admin suffix main_spelling expected_main worktree_name alert tracked status prune_output
+    local dotgit admin suffix main_spelling worktree_name alert tracked status prune_output
     dotgit="$wt/.git"
     worktree_name=$(basename "$wt")
     alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/fleet-up-healed-dirty-$worktree_name"
@@ -747,8 +749,9 @@ heal_worktree_registration() {
         return 1
     fi
     main_spelling="${admin%"$suffix"}"
-    expected_main=$(canonicalize_path_spelling "$repo")
-    if [[ "$(canonicalize_path_spelling "$main_spelling")" != "$expected_main" ]]; then
+    # Directory identity, not a string compare: git's spelling of the clone and
+    # the shell's differ on native Windows.
+    if [[ ! "$main_spelling" -ef "$repo" ]]; then
         echo "fleet-up: cannot heal $wt — gitdir belongs to another clone: $admin" >&2
         return 1
     fi
@@ -1825,49 +1828,30 @@ if command -v fleet-state-scout >/dev/null 2>&1; then
 elif [[ -x "$ENGINE/scripts/fleet/fleet-state-scout" ]]; then
     scout_cmd="$ENGINE/scripts/fleet/fleet-state-scout"
 fi
-# reap_stale_scout <pid-file> — stop the scout a previous launch left
-# behind, so two scouts never poll against each other, then drop the file.
-#
-# scout.pid holds the scout's own os.getpid(). On Linux/macOS that is the
-# pid bash's kill speaks. On native Windows it is a Windows pid, and bash's
-# kill speaks MSYS pids: `kill -0` cannot see it, so the previous scout
-# would survive every launch and each one would add a poller. There the
-# reap goes through PowerShell, and only when the pid's command line still
-# names fleet-state-scout — Windows recycles pids fast, and a stale file
-# must never stop a stranger. FLEET_SCOUT_REAP_OSTYPE overrides the
-# platform probe so the arms are testable from one host.
+# reap_stale_scout <pid-file> <script> — stop the scout a previous launch left
+# behind, so two scouts never poll against each other. On native Windows that
+# is every daemon running <script>, whether or not the pid file names it, and a
+# failure means one may still be running.
 reap_stale_scout() {
-    local pid_file="$1" old_pid cmdline
+    local pid_file="$1" script="$2" old_pid
+    if fleet_native_pid_host; then
+        fleet_stop_windows_scouts fleet-up "$pid_file" "$script"
+        return
+    fi
     [[ -f "$pid_file" ]] || return 0
-    old_pid=$(cat "$pid_file" 2>/dev/null || true)
-    if [[ "$old_pid" =~ ^[0-9]+$ ]]; then
-        case "${FLEET_SCOUT_REAP_OSTYPE:-$OSTYPE}" in
-            msys*|cygwin*)
-                cmdline=$(powershell -NoProfile -Command \
-                    "(Get-CimInstance Win32_Process -Filter 'ProcessId=$old_pid').CommandLine" \
-                    2>/dev/null || true)
-                if [[ "$cmdline" == *fleet-state-scout* ]]; then
-                    echo "fleet-up: stopping previous fleet-state-scout (windows pid $old_pid)"
-                    powershell -NoProfile -Command "Stop-Process -Id $old_pid -Force" \
-                        2>/dev/null || true
-                    sleep 1
-                fi
-                ;;
-            *)
-                if kill -0 "$old_pid" 2>/dev/null; then
-                    kill -TERM "$old_pid" 2>/dev/null || true
-                    sleep 1
-                fi
-                ;;
-        esac
+    old_pid=$(fleet_pid_record "$pid_file")
+    # kill reads 0 as this script's own process group.
+    if [[ "$old_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$old_pid" 2>/dev/null; then
+        kill -TERM "$old_pid" 2>/dev/null || true
+        sleep 1
     fi
     rm -f "$pid_file"
 }
 if [[ -z "$scout_cmd" ]]; then
     echo "fleet-up: fleet-state-scout not found — skipping state cache daemon"
+elif ! reap_stale_scout "$HOME/.fleet/state/scout.pid" "$(type -P "$scout_cmd")"; then
+    echo "fleet-up: WARNING: not launching fleet-state-scout beside one that may still be running; stop it, then re-run fleet-up" >&2
 else
-    scout_pid_file="$HOME/.fleet/state/scout.pid"
-    reap_stale_scout "$scout_pid_file"
     mkdir -p "$HOME/.fleet/state" "$HOME/.fleet/logs"
     scout_log="$HOME/.fleet/logs/state-scout.log"
     # Persistent daemon: it binds its modules at import, so it self-reloads at
@@ -2223,6 +2207,8 @@ else
     printf '%s\n' "$MODE" > "$HOME/.fleet/state/dispatch-mode"
     # The host profile beside it, for the architect panes (architect-protocol
     # startup) and fleet-health; rewritten on every boot for the same reason.
+    rm -f "$HOME/.fleet/state/host-stopping"
+    FLEET_WATCH_HOST="${FLEET_WATCH_HOST:-}" python3 "$ENGINE/scripts/fleet/fleet_host_gap.py" warn || true
     printf '%s\n' "$HOST_PROFILE" > "$HOME/.fleet/state/host-profile"
     dispatcher_log="$HOME/.fleet/logs/dispatcher.log"
     # Persistent daemon: bash parses its function bodies once at exec, so it

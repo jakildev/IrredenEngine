@@ -31,17 +31,20 @@ HEADER_TU="$TU_DIR/0123abcd.cpp"
 echo "namespace IRPrefabHeaderCompile {}" >"$DUMMY_TU"
 echo "#include <irreden/example/example.hpp>" >"$HEADER_TU"
 
-# Fails for a header TU and succeeds for the dummy, logging every source it is
-# handed.
+# Logs every source it is handed. The dummy compiles; a header TU prints a line
+# and exits STUB_HEADER_RC.
 STUB=./stub-compiler
 cat >"$STUB" <<'STUB_EOF'
 #!/usr/bin/env bash
 source_arg="${!#}"
 printf '%s\n' "$source_arg" >>"$STUB_LOG"
-[[ "$source_arg" == *prefab_header_dummy.cpp ]]
+[[ "$source_arg" == *prefab_header_dummy.cpp ]] && exit 0
+echo "stub compiler output"
+exit "$STUB_HEADER_RC"
 STUB_EOF
 chmod +x "$STUB"
 export STUB_LOG="$WORKDIR/stub.log"
+export STUB_HEADER_RC=1
 
 backslash_path() {
     local spelled=${1//\//\\}
@@ -50,9 +53,14 @@ backslash_path() {
 }
 
 run_wrapper() {
+    local source_tu=$1 mode=${2:-fail} strict=${3:-1}
     : >"$STUB_LOG"
     rc=0
-    output=$(bash "$WRAPPER" fail 1 "$DUMMY_TU" "$STUB" -c "$1" 2>&1) || rc=$?
+    output=$(bash "$WRAPPER" "$mode" "$strict" "$DUMMY_TU" "$STUB" -c "$source_tu" 2>&1) || rc=$?
+}
+
+record_state() {
+    if [[ -e "$TU_DIR/0123abcd.stale" ]]; then echo present; else echo absent; fi
 }
 
 for spelling in forward backslash; do
@@ -72,5 +80,39 @@ done
 # spelling.
 run_wrapper "$(backslash_path "$DUMMY_TU")"
 assert_eq "$rc" 2 "backslash dummy TU is not treated as a source TU"
+
+# --- a baselined header that compiles is an improvement -----------------------
+for spelling in forward backslash; do
+    source_tu=$HEADER_TU
+    [[ "$spelling" == backslash ]] && source_tu=$(backslash_path "$HEADER_TU")
+    rm -f "$TU_DIR/0123abcd.stale"
+    STUB_HEADER_RC=0 run_wrapper "$source_tu"
+    assert_eq "$rc" 0 "$spelling source path: a baselined header that compiles exits 0"
+    assert_eq "$output" \
+        "engine/prefabs/irreden/example/example.hpp now compiles; master tightening will delete its line from cmake/prefab_header_compile_baseline.txt." \
+        "$spelling source path: one line names the header and its baseline file"
+    assert_eq "$(record_state)" present "$spelling source path: the stale entry is recorded"
+done
+
+run_wrapper "$HEADER_TU"
+assert_eq "$rc" 0 "a header that fails again is confirmed"
+assert_eq "$(record_state)" absent "a header that fails again clears its record"
+
+STUB_HEADER_RC=0 run_wrapper "$HEADER_TU" fail 0
+assert_eq "$rc" 0 "non-GNU: a baselined header that compiles exits 0"
+assert_contains "$output" "baseline differs on this non-GNU compiler" \
+    "non-GNU: the difference is a warning"
+assert_eq "$(record_state)" absent "non-GNU: no stale entry is recorded"
+
+# --- an unlisted header that stops compiling is a regression ------------------
+STUB_HEADER_RC=3 run_wrapper "$HEADER_TU" pass
+assert_eq "$rc" 3 "pass mode: a compile failure exits with the compiler's status"
+assert_contains "$output" "stub compiler output" \
+    "pass mode: a compile failure prints the compiler's output"
+assert_eq "$(cat "$STUB_LOG")" "$HEADER_TU" "pass mode: the dummy does not stand in"
+
+STUB_HEADER_RC=0 run_wrapper "$HEADER_TU" pass
+assert_eq "$rc" 0 "pass mode: a header that compiles exits 0"
+assert_eq "$(record_state)" absent "pass mode: a header that compiles records nothing"
 
 summarize "prefab-header expectation wrapper tests"

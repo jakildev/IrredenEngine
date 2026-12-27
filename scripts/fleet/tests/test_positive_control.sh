@@ -25,8 +25,6 @@ LIB_PREFLIGHT="$SCRIPT_DIR/tests/lib_preflight.sh"
 
 # shellcheck source=lib_assert.sh
 source "$LIB_ASSERT"
-# shellcheck source=../fleet-common.sh
-source "$SCRIPT_DIR/fleet-common.sh"
 
 TMPROOT=""
 cleanup() {
@@ -255,43 +253,6 @@ else
     printf '        %s\n' "${UNADOPTED[@]}"
 fi
 
-# --- containment computation survives mixed Windows path spellings ----------
-# `git rev-parse --show-toplevel` yields REPO_ROOT in the Windows drive form
-# (C:/Users/<account>) while `cd ... && pwd` yields TEST_ABS in the MSYS2 POSIX
-# drive form (/c/Users/<account>) on the same native-Windows host. A raw
-# prefix-strip of one off the other is a no-op, so every test file would read as "outside the
-# repo". Mirrors the wrapper's own REPO_ROOT/TEST_ABS/TEST_REL derivation
-# (fleet-positive-control) against literal path strings — hermetic, with no
-# live git spelling dependence.
-test_rel() {
-    local root_raw="$1" test_dir_raw="$2" test_base="$3"
-    local root test_abs test_rel
-    root=$(canonicalize_path_spelling "$root_raw")
-    test_abs=$(canonicalize_path_spelling "$test_dir_raw")/$test_base
-    test_rel=${test_abs#"$root"/}
-    if [[ "$test_rel" == "$test_abs" ]]; then
-        printf 'OUTSIDE'
-    else
-        printf '%s' "$test_rel"
-    fi
-}
-
-echo "--- the containment computation matches across mixed root/suite spellings ---"
-assert_eq "$(test_rel 'C:/Users/<account>/src/IrredenEngine' \
-                       '/c/Users/<account>/src/IrredenEngine/scripts/fleet/tests' \
-                       'test_derive_host.sh')" \
-          "scripts/fleet/tests/test_derive_host.sh" \
-          "Windows-form root + MSYS-form suite dir -> relative path (was OUTSIDE)"
-# reverse spelling (defensive symmetry): MSYS-form root + Windows-form suite dir
-assert_eq "$(test_rel '/c/Users/<account>/src/IrredenEngine' \
-                       'C:/Users/<account>/src/IrredenEngine/scripts/fleet/tests' \
-                       'test_derive_host.sh')" \
-          "scripts/fleet/tests/test_derive_host.sh" \
-          "MSYS-form root + Windows-form suite dir -> relative path"
-# a genuinely outside suite still reports OUTSIDE, same-spelling or not
-assert_eq "$(test_rel 'C:/Users/<account>/src/IrredenEngine' '/c/somewhere/else' 'test_x.sh')" \
-          "OUTSIDE" "an unrelated suite dir still reads as outside the repo"
-
 # --- the wrapper: fleet-positive-control ------------------------------------
 echo "--- usage errors exit 2 ---"
 run "$WRAPPER"
@@ -329,6 +290,10 @@ assert_contains "$OUT" "needs a pathspec" "the equals form names the missing val
 # a small one of their own: staging it costs nothing, and no fixture is written
 # into the live tree. Each suite below is untracked there, which is the real
 # new-test/old-code flow: the ref does not hold it, the working tree does.
+#
+# It stays under mktemp's own directory. On native Windows that is an MSYS mount
+# point, which git and the shell spell differently, so every verdict below also
+# shows the wrapper finding the suite inside its repository.
 FIX="$TMPROOT/fixture"
 FIX_TESTS="$FIX/scripts/fleet/tests"
 mkdir -p "$FIX_TESTS" "$FIX/docs/agents" "$FIX/.github/workflows"
@@ -369,6 +334,50 @@ chmod +x "$VAC"
 control "$VAC" HEAD
 assert_eq "$RC" "1" "a vacuous suite exits 1"
 assert_contains "$OUT" "VACUOUS" "the vacuous verdict names itself"
+
+echo "--- the suite is placed by the repository that holds it ---"
+set +e
+OUT=$(cd "$FIX/docs" && GIT_DIR="$FIX/.git" GIT_WORK_TREE="$FIX" \
+    "$WRAPPER" "../scripts/fleet/tests/$(basename "$VAC")" HEAD 2>&1)
+RC=$?
+set -e
+assert_eq "$RC" "1" "a relative path from a subdirectory reaches a verdict with GIT_DIR exported"
+
+TOP_SUITE="$FIX/test_zz_tmp_top.sh"
+printf 'echo "PASS: 1  FAIL: 0"\n' > "$TOP_SUITE"
+control "$TOP_SUITE" HEAD
+assert_eq "$RC" "1" "a suite at the top of the repo reaches a verdict"
+rm -f "$TOP_SUITE"
+
+# refused_as_outside <suite> <label>
+refused_as_outside() {
+    control "$1" HEAD
+    assert_eq "$RC" "2" "$2 is refused"
+    assert_contains "$OUT" "test file is outside the repo: $1" "... as outside the repo"
+    assert_absent "$OUT" "  staged " "... before anything is staged"
+}
+mkdir -p "$TMPROOT/no-repo" "$FIX-sibling" "$FIX/nested"
+git init -q "$FIX-sibling"
+git init -q "$FIX/nested"
+for dir in "$TMPROOT/no-repo" "$FIX-sibling" "$FIX/nested"; do cp "$VAC" "$dir/test_x.sh"; done
+refused_as_outside "$TMPROOT/no-repo/test_x.sh" "a suite in no repository"
+refused_as_outside "$FIX-sibling/test_x.sh" "a suite in a repository whose path starts with this one's"
+refused_as_outside "$FIX/nested/test_x.sh" "a suite in another repository inside this one"
+rm -rf "${FIX:?}/nested"
+
+# A git that answers everything but the prefix lookup.
+NO_PREFIX_BIN="$TMPROOT/no-prefix-bin"
+mkdir -p "$NO_PREFIX_BIN"
+cat > "$NO_PREFIX_BIN/git" <<STUB
+#!/usr/bin/env bash
+for arg in "\$@"; do [[ "\$arg" != --show-prefix ]] || exit 128; done
+exec "$(command -v git)" "\$@"
+STUB
+chmod +x "$NO_PREFIX_BIN/git"
+PATH="$NO_PREFIX_BIN:$PATH" control "$VAC" HEAD
+assert_eq "$RC" "2" "a failed prefix lookup is a setup failure, not a verdict"
+assert_contains "$OUT" "git cannot place the test file in the repo: $VAC" "... and names the suite"
+assert_absent "$OUT" "  staged " "... before anything is staged"
 rm -f "$VAC"
 
 echo "--- a suite that does distinguish the ref is reported MEANINGFUL ---"
@@ -548,18 +557,235 @@ assert_contains "$OUT" "VACUOUS: none of 3 cases" "the vacuous verdict counts th
 assert_contains "$OUT" "fails on the working tree too: 1" "the shared failure is under its own heading"
 assert_absent "$OUT" "MEANINGFUL" "a shared failure is never called coverage"
 
-# The stage root and mktemp names differ between the runs of one failure.
+# The stage root and temp names differ between the runs of one failure.
 NAMES_SUITE=$(new_suite test_zz_names.sh <<FIXTURE
 $FIXTURE_HEAD
+T=\${TMPDIR:-/tmp}
+OWN=\$(mktemp -u "\$T/own-prefix.XXXXXX")
 bad "reads \$ROOT/docs/agents/FLEET.md"
 bad "writes \$(mktemp -u)"
-bad "writes \$(mktemp -u "\${TMPDIR:-/tmp}/own-prefix.XXXXXX")/out"
+bad "writes \$OWN/out"
+bad "error \"could not copy /srv/input to \$OWN/out\""
+bad "finds nothing in \$T"
+mktemp --version > /dev/null 2>&1 || true
+DIR=\$(mktemp -d)
+trap 'rmdir "\$DIR"' EXIT
+bad "resolves \$(cd "\$DIR" && pwd -P)/out"
+bad "converts \$(cygpath -m "\$DIR" 2>/dev/null || printf '%s' "\$DIR")/out"
+bad "completes \$(cd "\$DIR" && printf '%s/%s' "\$PWD" "\$(mktemp -u relative.XXXXXX)")/out"
 summarize
 FIXTURE
 )
 control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
-assert_contains "$OUT" "fails on the working tree too: 3" "... all three"
+assert_contains "$OUT" "fails on the working tree too: 8" "... all eight"
+
+# The stage's own name, `old` or `new`, is what differs between the runs.
+OUTSIDE_SUITE=$(new_suite test_zz_outside.sh <<FIXTURE
+$FIXTURE_HEAD
+T=\${TMPDIR:-/tmp}
+bad "reads /mirror\$T/own.\${ROOT##*/}/out"
+bad "reads \"/srv/a\\\\\" b=\$T/own.\${ROOT##*/}/out\""
+MADE=\$(mktemp -u "\$T/made.XXXXXX")
+bad "copies to /srv/data/\${MADE##*/}/out"
+bad "moves to \$(cd "\$T" && mktemp -u relative.XXXXXX)/out"
+summarize
+FIXTURE
+)
+control "$OUTSIDE_SUITE" HEAD
+assert_eq "$RC" "2" "names that differ in a path holding the temp root's text do not match"
+for stage in "at the ref: old" "on the working tree: new"; do
+    own="own.${stage#*: }/out"
+    assert_contains "$OUT" "only ${stage%: *}: reads /mirror${TMPDIR:-/tmp}/$own" "... and the refusal gives the full name (${stage#*: })"
+    assert_contains "$OUT" "only ${stage%: *}: reads \"/srv/a\\\" b=${TMPDIR:-/tmp}/$own\"" "... the quoted one too (${stage#*: })"
+    copied="only ${stage%: *}: copies to /srv/data/made\.[A-Za-z0-9]{6}/out"
+    assert_eq "$(grep -cE "$copied" <<< "$OUT" || true)" "1" "... and a temp file's name under another directory (${stage#*: })"
+    moved="only ${stage%: *}: moves to relative\.[A-Za-z0-9]{6}/out"
+    assert_eq "$(grep -cE "$moved" <<< "$OUT" || true)" "1" "... and a relative one (${stage#*: })"
+done
+
+# Two assertions, one failing on each tree, that differ only in the template or
+# the call that made the temp name.
+TEMPLATES_SUITE=$(new_suite test_zz_templates.sh <<FIXTURE
+$FIXTURE_HEAD
+DATA=\$(mktemp -d "\${TMPDIR:-/tmp}/fixture-data.XXXXXX")
+trap 'rm -rf "\$DATA"' EXIT
+ALPHA=\$(mktemp -u "\$DATA/alpha.XXXXXX")
+BETA=\$(mktemp -u "\$DATA/beta.XXXXXX")
+ONE=\$(mktemp -u)
+TWO=\$(mktemp -u)
+planted "writes \$ALPHA/out"
+planted "writes \$ONE/out"
+if [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]]; then bad "writes \$BETA/out"; bad "writes \$TWO/out"
+else ok "writes \$BETA/out"; ok "writes \$TWO/out"; fi
+summarize
+FIXTURE
+)
+control "$TEMPLATES_SUITE" HEAD
+assert_eq "$RC" "2" "two assertions on two temp names are not one shared failure"
+assert_absent "$OUT" "VACUOUS" "... so there is no verdict"
+for only in "at the ref: writes .*/alpha\.<tmp>/out" "at the ref: writes .*/tmp\.<tmp 1 of 2>/out" \
+    "on the working tree: writes .*/beta\.<tmp>/out" "on the working tree: writes .*/tmp\.<tmp 2 of 2>/out"; do
+    assert_eq "$(grep -c "only $only" <<< "$OUT" || true)" "1" "the refusal lists: $only"
+done
+
+echo "--- a name that changes from run to run is refused, not counted ---"
+# None of these names comes from the `mktemp` on the suite's PATH.
+UNSTABLE_SUITE=$(new_suite test_zz_unstable.sh <<FIXTURE
+$FIXTURE_HEAD
+T=\${TMPDIR:-/tmp}
+MKTEMP=\$(PATH=/usr/bin:/bin; command -v mktemp)
+bad "writes \$("\$MKTEMP" -u "\$T/explicit.XXXXXX")/out"
+bad "asks for \$T/own-\$\$/out"
+bad "reads \$(python3 -c 'import tempfile; print(tempfile.mktemp())' | tr -d '\r')"
+bad "fails the same way in every run"
+summarize
+FIXTURE
+)
+control "$UNSTABLE_SUITE" HEAD
+assert_eq "$RC" "2" "a shared failure whose name varies is a setup failure"
+assert_absent "$OUT" "MEANINGFUL" "... and is never called coverage"
+for unstable in "writes " "asks for " "reads "; do
+    assert_contains "$OUT" "only at the ref: $unstable" "the case '$unstable...' is named for the ref"
+    assert_contains "$OUT" "only on the working tree: $unstable" "... and for the working tree"
+done
+assert_absent "$OUT" "only at the ref: fails the same way" "a case that matches is not"
+
+# One assertion fails on both trees and its name varies at the ref alone.
+HALF_STABLE_SUITE=$(new_suite test_zz_half_stable.sh <<FIXTURE
+$FIXTURE_HEAD
+if [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]]; then bad "write check (stable)"
+else bad "write check (\$\$)"; fi
+summarize
+FIXTURE
+)
+control "$HALF_STABLE_SUITE" HEAD
+assert_eq "$RC" "2" "a name that varies at the ref alone is a setup failure too"
+assert_absent "$OUT" "MEANINGFUL" "... and is never called coverage"
+
+# The comparator alone. In a name, STAGE is each run's stage root, NAME text
+# that differs between the runs, and MADE the last component of what
+# `mktemp -d "/tmp/made by.XXXXXX"` gave out. INNER is the same for a file made in
+# that directory, ROOTED for one made in the stage, and BARE for what
+# `mktemp bare.XXXXXX` gave out in /srv/work.
+COMPARE_DIR="$TMPROOT/compare"
+mkdir -p "$COMPARE_DIR"
+printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
+printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
+# write_made <side> <generated characters> — the record of those four calls, on a
+# host where `pwd`, `pwd -P` and cygpath each spell /tmp in their own way.
+write_made() {
+    local made="made by.$2"
+    printf '%s\t%s\t%s\t%s\t%s\n' \
+        "/tmp/$made" /tmp /private/tmp C:/msys64/tmp "/tmp/made by.XXXXXX" \
+        "/tmp/$made/in.$2" "/tmp/$made" "/private/tmp/$made" "C:/msys64/tmp/$made" "/tmp/$made/in.XXXXXX" \
+        "/stage/$1/own.$2" "/stage/$1" "/stage/$1" "" "/stage/$1/own.XXXXXX" \
+        "bare.$2" /srv/work /srv/work "" bare.XXXXXX \
+        > "$COMPARE_DIR/$1.made"
+}
+write_made old x1Y2z3
+write_made new p4Q5r6
+# compare_names <name>... — runs that each fail every one of the names.
+compare_names() {
+    local name
+    : > "$COMPARE_DIR/old.out"
+    : > "$COMPARE_DIR/new.out"
+    for name in "$@"; do
+        name="  FAIL: $name"
+        sed 's#STAGE#/stage/old#g; s#NAME#ownaaa#g; s#MADE#made by.x1Y2z3#g; s#INNER#in.x1Y2z3#g; s#ROOTED#own.x1Y2z3#g; s#BARE#bare.x1Y2z3#g' <<< "$name" >> "$COMPARE_DIR/old.out"
+        sed 's#STAGE#/stage/new#g; s#NAME#ownbbb#g; s#MADE#made by.p4Q5r6#g; s#INNER#in.p4Q5r6#g; s#ROOTED#own.p4Q5r6#g; s#BARE#bare.p4Q5r6#g' <<< "$name" >> "$COMPARE_DIR/new.out"
+    done
+    run python3 "$SCRIPT_DIR/fleet_control_compare.py" compare --kind bash \
+        --old-output "$COMPARE_DIR/old.out" --old-roots "$COMPARE_DIR/old.roots" --old-tally "$#,$#,0" \
+        --new-output "$COMPARE_DIR/new.out" --new-roots "$COMPARE_DIR/new.roots" --new-tally "$#,$#,0" \
+        --old-made "$COMPARE_DIR/old.made" --new-made "$COMPARE_DIR/new.made"
+}
+# The absolute path of what mktemp made is known in every spelling, and in a path
+# built on it.
+MATCHING=(
+    'writes /tmp/MADE/out'
+    'writes /private/tmp/MADE/out'
+    'writes C:/msys64/tmp/MADE/out'
+    'writes C:\msys64\tmp\MADE\out'
+    'writes /c/msys64/tmp/MADE/out'
+    'writes "/tmp/MADE"'
+    'runs --out=/tmp/MADE/out'
+    'error "could not copy /srv/input to /tmp/MADE/out"'
+    'writes /tmp/MADE-cache/out'
+    'writes /tmp/MADE/INNER/out'
+    'writes C:\msys64\tmp\MADE\INNER'
+    'writes STAGE/ROOTED/out'
+    'writes /srv/work/BARE/out'
+    'reads STAGE/docs'
+)
+compare_names "${MATCHING[@]}"
+for line in "${MATCHING[@]}"; do
+    line=${line//MADE/made by.<tmp>} line=${line//INNER/in.<tmp>} line=${line//ROOTED/own.<tmp>}
+    line=${line//BARE/bare.<tmp>}
+    assert_contains "$OUT" "both ${line//STAGE/<stage>}" "$line matches"
+done
+# None of these is the absolute path of something mktemp made, whatever text it
+# shares with one.
+DISTINCT=(
+    'writes /srv/data/MADE/out'
+    'writes D:/msys64/tmp/MADE/out'
+    'writes C:/tmp/MADE/out'
+    'writes ../tmp/MADE/out'
+    'writes /mirror/tmp/MADE/out'
+    'writes /var//tmp/MADE/out'
+    'writes C:/work/output=/tmp/MADE/out'
+    'writes "C:/work/My output=/tmp/MADE/out"'
+    'writes "/srv/a\" b=/tmp/MADE/out"'
+    'writes /srv/a\ /tmp/MADE/out'
+    'writes /tmp/other/INNER/out'
+    'writes /tmp/MADEx/out'
+    'writes /tmp/xMADE/out'
+    'writes MADE/out'
+    'writes BARE/out'
+    'writes ./BARE/out'
+    'writes data/BARE/out'
+    'writes /srv/data/BARE/out'
+    'writes /srv/data/NAME/out'
+    'writes /srv/tmp.srcsNAME/out'
+    'writes /srv/tmpv1NAME/out'
+    'writes /tmp/NAME/out'
+    'writes /var//tmp/NAME/out'
+    'writes C:/work/output=/tmp/NAME/out'
+    'writes "C:/work/My output=/tmp/NAME/out"'
+    'writes "/srv/a\" b=/tmp/NAME/out"'
+    'writes STAGE/tmp/NAME'
+)
+compare_names "${DISTINCT[@]}"
+for line in "${DISTINCT[@]}"; do
+    kept=${line//NAME/ownaaa} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.x1Y2z3} kept=${kept//BARE/bare.x1Y2z3}
+    assert_contains "$OUT" "only at the ref: ${kept//MADE/made by.x1Y2z3}" "$line keeps its full path"
+    kept=${line//NAME/ownbbb} kept=${kept//STAGE/<stage>} kept=${kept//INNER/in.p4Q5r6} kept=${kept//BARE/bare.p4Q5r6}
+    assert_contains "$OUT" "only on the working tree: ${kept//MADE/made by.p4Q5r6}" "... in both runs"
+done
+
+# label_of <name> [<mktemp argument>...] — what stands in a case for a name that
+# mktemp gave out in /tmp.
+label_of() {
+    python3 - "$SCRIPT_DIR" "$@" <<'PY' | tr -d '\r'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from fleet_control_compare import Volatile
+
+made, *args = sys.argv[2:]
+record = "\t".join([f"/tmp/{made}", "/tmp", "/tmp", "", *args])
+print(Volatile([], record).mask(f"/tmp/{made}").removeprefix("/tmp/"))
+PY
+}
+assert_eq "$(label_of alpha.x1Y2z3 -d alpha.XXXXXX)" "alpha.<tmp>" "the template's fixed text stays"
+assert_eq "$(label_of alpha.x1Y2z3.log alpha.XXXXXX.log)" "alpha.<tmp>.log" "... after the generated characters too"
+assert_eq "$(label_of alpha.x1Y2z3.log --suffix=.log alpha.XXXXXX)" "alpha.<tmp>.log" "... and from --suffix=<text>"
+assert_eq "$(label_of alpha.x1Y2z3.log --suffix .log alpha.XXXXXX)" "alpha.<tmp>.log" "... and from --suffix <text>"
+assert_eq "$(label_of tmp.x1Y2z3a4B5 -d)" "tmp.<tmp>" "a name made without a template"
+assert_eq "$(label_of tmp.x1Y2z3a4B5 -p XXX)" "tmp.<tmp>" "... in a directory that reads like one"
+assert_eq "$(label_of alpha.x1Y2z3a4 -d -t alpha)" "alpha<tmp>" "BSD -t <prefix>"
+assert_eq "$(label_of alpha.XXXXXX.x1Y2z3a4 -t alpha.XXXXXX)" "alpha.XXXXXX<tmp>" "BSD -t <template>"
+assert_eq "$(label_of alpha.x1Y2z3 -talpha)" "alpha.x1Y2z3" "a name no argument accounts for is not masked"
 
 echo "--- the result separates the kinds ---"
 KINDS_SUITE=$(new_suite test_zz_kinds.py <<'FIXTURE'

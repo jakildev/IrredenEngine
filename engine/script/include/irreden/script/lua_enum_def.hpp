@@ -1,9 +1,6 @@
 #ifndef LUA_ENUM_DEF_H
 #define LUA_ENUM_DEF_H
 
-#ifndef SOL_ALL_SAFETIES_ON
-#define SOL_ALL_SAFETIES_ON 1
-#endif
 #include <sol/sol.hpp>
 
 #include <cstddef>

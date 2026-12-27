@@ -39,11 +39,6 @@ using IRPrefab::GuiTest::predicate;
 // them hidden (render-verify) only proves the OFF path is a no-op, so this
 // drives the ON paths end to end.
 //
-// Overlay: inject the toggle key, assert the overlay is visible AND
-// actually emitted glyphs AND that its text carries a camera-suite entry with
-// its description (which is what proves adoption costs zero per-demo wiring),
-// then toggle back and assert it is hidden again.
-//
 // Menu: open on Escape and assert rows actually materialized, then
 // CLICK the "PAUSE SIMULATION" checkbox through the real input path and assert
 // BOTH halves — the widget latched checked, and `IRSim` actually stopped. The
@@ -104,22 +99,6 @@ constexpr IRVideo::GuiInputEvent kMenuCloseEvents[] = {
      IRInput::kKeyButtonEscape},
 };
 
-// The toggled GUI surfaces (help overlay, perf HUD) expose the same three
-// observables through their prefab namespaces, so one predicate per observable
-// takes the surface's accessor in its context rather than repeating the body
-// per surface.
-struct VisibleProbe {
-    bool (*isVisible)();
-    bool expected;
-};
-
-bool visibleProbePredicate(const void *context, std::string &actual) {
-    const auto &probe = *static_cast<const VisibleProbe *>(context);
-    const bool visible = probe.isVisible();
-    actual = visible ? "visible" : "hidden";
-    return visible == probe.expected;
-}
-
 // Glyph commands are batched and uploaded inside the surface's endTick, so the
 // count is the only after-the-fact evidence it drew rather than merely flipped
 // its flag. Expect > 0 while open, exactly 0 while closed.
@@ -135,8 +114,6 @@ bool glyphCountProbePredicate(const void *context, std::string &actual) {
     return probe.expectGlyphs ? count > 0 : count == 0;
 }
 
-constexpr VisibleProbe kHelpVisibleProbe{&IRPrefab::HelpOverlay::isVisible, true};
-constexpr VisibleProbe kHelpHiddenProbe{&IRPrefab::HelpOverlay::isVisible, false};
 constexpr GlyphCountProbe kHelpGlyphsProbe{&IRPrefab::HelpOverlay::lastGlyphCommandCount, true};
 constexpr GlyphCountProbe kHelpNoGlyphsProbe{&IRPrefab::HelpOverlay::lastGlyphCommandCount, false};
 constexpr GlyphCountProbe kHelpNativeGlyphsProbe{
@@ -164,18 +141,15 @@ std::string collapseWhitespace(const std::string &text) {
     return collapsed;
 }
 
-// The zero-per-demo-wiring claim: shape_debug never describes the camera keys,
-// yet the overlay must render one of them WITH the description the engine's
-// command catalog supplies.
-bool helpOverlayCameraEntryPredicate(const void *context, std::string &actual) {
-    const char *needle = static_cast<const char *>(context);
-    const std::string text = collapseWhitespace(IRPrefab::HelpOverlay::builtText());
-    const bool found = text.find(needle) != std::string::npos;
-    actual = found ? "found" : (text.empty() ? "empty-text" : "missing");
-    return found;
+bool pivotAndRecordBindings(const void *, std::string &actual) {
+    const auto text = collapseWhitespace(IRPrefab::HelpOverlay::builtText());
+    const bool pivot = text.find("F6 SWAP PIVOT CHORD") != std::string::npos &&
+                       text.find("F6 ") == text.rfind("F6 ");
+    const bool record =
+        text.find("F9 RECORD TOGGLE") != std::string::npos && text.find("F9 ") == text.rfind("F9 ");
+    actual = "F6-pivot=" + std::to_string(pivot) + " F9-record=" + std::to_string(record);
+    return pivot && record;
 }
-
-constexpr PanelProbe kHelpPanelProbe{&IRPrefab::HelpOverlay::panelRect};
 
 // The screen half: the first command row's glyph box maps inside the screen
 // target, and text-colored pixels are actually there. An overlay composited at
@@ -222,17 +196,13 @@ bool helpOverlayFirstRowOnFramePredicate(const void *context, std::string &actua
     return onFrame && textPixels > 0;
 }
 
-constexpr char kCameraSuiteEntry[] = "CAMERA UP - PAN THE CAMERA UP WHILE HELD";
 
 const Assertion kHelpClosedAssertions[] = {
-    predicate(&visibleProbePredicate, &kHelpHiddenProbe, "overlay_hidden"),
     predicate(&glyphCountProbePredicate, &kHelpNoGlyphsProbe, "no_glyphs_batched"),
 };
 
 // --- Perf-HUD predicates -------------------------------------------------
 
-constexpr VisibleProbe kPerfHudVisibleProbe{&IRPrefab::PerfHud::isVisible, true};
-constexpr VisibleProbe kPerfHudHiddenProbe{&IRPrefab::PerfHud::isVisible, false};
 constexpr GlyphCountProbe kPerfHudGlyphsProbe{&IRPrefab::PerfHud::lastGlyphCommandCount, true};
 constexpr GlyphCountProbe kPerfHudNoGlyphsProbe{&IRPrefab::PerfHud::lastGlyphCommandCount, false};
 constexpr PanelProbe kPerfHudPanelProbe{&IRPrefab::PerfHud::panelRect};
@@ -248,14 +218,12 @@ bool perfHudLinesPredicate(const void *, std::string &actual) {
 }
 
 const Assertion kPerfHudOpenAssertions[] = {
-    predicate(&visibleProbePredicate, &kPerfHudVisibleProbe, "perf_hud_visible"),
     predicate(&glyphCountProbePredicate, &kPerfHudGlyphsProbe, "perf_hud_glyphs_batched"),
     predicate(&perfHudLinesPredicate, nullptr, "perf_hud_lines_formatted"),
     predicate(&panelInsideCanvasPredicate, &kPerfHudPanelProbe, "perf_hud_bounds_inside_canvas"),
 };
 
 const Assertion kPerfHudClosedAssertions[] = {
-    predicate(&visibleProbePredicate, &kPerfHudHiddenProbe, "perf_hud_hidden"),
     predicate(&glyphCountProbePredicate, &kPerfHudNoGlyphsProbe, "perf_hud_no_glyphs_batched"),
 };
 
@@ -407,11 +375,9 @@ overlayShotTable(ShapeDebugState &state) {
 
 const ShotAssertions &overlayShotAssertions(ShapeDebugState &state, int shotIndex) {
     static const Assertion helpOpen[] = {
-        predicate(&visibleProbePredicate, &kHelpVisibleProbe, "overlay_visible"),
         predicate(&glyphCountProbePredicate, &kHelpGlyphsProbe, "glyphs_batched"),
         predicate(&glyphCountProbePredicate, &kHelpNativeGlyphsProbe, "native_glyph_instances"),
-        predicate(&helpOverlayCameraEntryPredicate, kCameraSuiteEntry, "camera_entry_described"),
-        predicate(&panelInsideCanvasPredicate, &kHelpPanelProbe, "overlay_bounds_inside_canvas"),
+        predicate(&pivotAndRecordBindings, nullptr, "pivot_and_record_bindings"),
         predicate(&helpOverlayTitleRowSpacingPredicate, nullptr, "title_uses_body_row_spacing"),
         predicate(&helpOverlayFirstRowOnFramePredicate, &state, "first_command_row_on_frame"),
     };

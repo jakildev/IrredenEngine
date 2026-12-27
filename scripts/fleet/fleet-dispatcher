@@ -1761,7 +1761,7 @@ assess_target_completion() {
     out=$(python3 "$FLEET_LIB_DIR/fleet_completion.py" assess \
         --claim-label "${FLEET_TARGET_LABEL[$FLEET_TARGET_KIND]:-fleet:claim-}$(host_key)-$agent" \
         --host-agent "$(host_key)-$agent" --since "$since" \
-        --number "$FLEET_TARGET_NUM" --repo "$FLEET_TARGET_REPO" \
+        --target "$target" --state-dir "$STATE_DIR" --number "$FLEET_TARGET_NUM" --repo "$FLEET_TARGET_REPO" \
         --issue-json "$ASSESS_TMP/$key.issue.json" \
         --comments-json "$ASSESS_TMP/$key.comments.json" \
         ${timeline_arg[@]+"${timeline_arg[@]}"} \
@@ -1893,7 +1893,9 @@ expire_abandon_pins() {
     for pin in "$STATE_DIR/abandon-pin"/*; do
         [[ -f "$pin" ]] || continue
         agent="${pin##*/}"
-        (( now - $(abandon_pin_epoch "$agent") >= ttl )) || continue
+        local pin_age
+        pin_age=$(python3 "$FLEET_LIB_DIR/fleet_host_gap.py" age "$(abandon_pin_epoch "$agent")" "$now" | tr -d '\r') || continue
+        (( pin_age >= ttl )) || continue
         if target=$(fleet_abandon_pin_target "$agent"); then
             abandon_release "$target" "$agent" "pinned resume not served within ${ttl}s"
         else
@@ -2396,7 +2398,8 @@ cleanup_stale_dispatches() {
                 noop)      claimed=no ;;
                 declined)
                     claimed=no
-                    remember_decline "$target" "$updated" "$detail" "$role" "$shadow" "$runtime"
+                    [[ "$detail" == "wait receipt" || "$detail" == "declined this iteration: [wait-"* ]] ||
+                        remember_decline "$target" "$updated" "$detail" "$role" "$shadow" "$runtime"
                     rm -f "$STATE_DIR/abandoned/$(fleet_target_key "$target")"
                     ;;
                 abandoned) claimed=no; handle_abandoned_target "$target" "$agent" "$role" ;;
@@ -2934,6 +2937,33 @@ usage_gate_open() {
     usage_gate_route_open "$status"
 }
 
+export FLEET_LOAD_RATIO FLEET_LOAD_SECONDS FLEET_LOAD_FLOOR
+LOAD_GATE=open
+LOAD_ALERT_LOGGED=
+sample_load_gate() {
+    local alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatcher-load"
+    LOAD_GATE=$(python3 "$FLEET_LIB_DIR/fleet_host_load.py" "${1:-tick}" "$(dispatcher_now)" | tr -d '\r') || LOAD_GATE=open
+    # A floor refill permits a launch without ending the pressure episode.
+    local pressure=open age=0
+    if [[ "$LOAD_GATE" == closed:* || "$LOAD_GATE" == floor:* ]]; then
+        age=${LOAD_GATE##*:}
+        pressure="closed:$age"
+        [[ "$LOAD_GATE" != floor:* ]] || LOAD_GATE=${LOAD_GATE%:*}
+    fi
+    log_gate_transition load "$pressure" "host load gate" "holding launches above floor" "launches resumed"
+    if (( age >= 1800 )); then
+        if [[ -z "$LOAD_ALERT_LOGGED" ]]; then
+            LOAD_ALERT_LOGGED=1
+            log "WARNING: host load gate closed for 30 minutes; see fleet-health"
+        fi
+        mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+        printf 'host load gate closed for %ss; see fleet-health\n' "$age" > "$alert" 2>/dev/null || true
+    else
+        LOAD_ALERT_LOGGED=
+        [[ ! -f "$alert" ]] || rm -f "$alert" 2>/dev/null || true
+    fi
+}
+
 quiet_gate_status() {
     if ! command -v ir-acquire >/dev/null 2>&1; then
         echo "off"
@@ -3226,6 +3256,7 @@ merger_trigger_pop() {  # $1 = target line
 # python producer runs once per class, not once per pane.
 PICKS_CACHE_KEY=""
 PICKS_CACHE=""
+declare -A WAIT_GENERATION=()
 
 # A claim fleet-claim refused inside the last CLAIM_REFUSE_TTL_SECONDS is not
 # re-attempted: a refusal is almost always "held elsewhere" or "blocked
@@ -3529,16 +3560,16 @@ mark_same_provider_review() {  # $1 = review target
         || log "could not add fleet:same-provider-review for $1; the review continues"
 }
 
-# Take the planning-claim for one needs-plan issue under <agent>. Exit 0 =
-# granted. $1 = repo, $2 = issue number, $3 = agent.
-# Take the lane claim for one dispatch target under <agent>. Exit 0 =
-# granted; anything else (held elsewhere, blocked live, wrong class, a dup
-# PR, gh down) = not this item, try the next. The kind → subcommand table is
+# Take the lane claim for one dispatch target under <agent>. A nonzero
+# CLAIM_WAIT_RC leaves the grant uncharged and held for the caller: only
+# the pin owner knows whether to resume or salvage before release.
+# The kind → subcommand table is
 # fleet-common.sh's FLEET_TARGET_CLAIM; the two arms that need more than the
 # subcommand (a task claim's class gate and stack base, planning's circuit
 # breaker + --replan) are spelled out here.
 claim_target() {
-    local target="$1" agent="$2" rc=0 n
+    local target="$1" agent="$2" lane="${3:-}" rc=0 n
+    CLAIM_WAIT_RC=0
     CLAIM_TARGET_ERROR=""
     fleet_parse_target "$target" || { CLAIM_TARGET_ERROR="invalid target"; return 1; }
     # Dispatch cap: a target that has already burned the cap's worth of
@@ -3577,12 +3608,8 @@ claim_target() {
                 >/dev/null 2>"$claim_error_file" || rc=$?
             ;;
         merge)
-            # Claimless: tier-0 named the PR and the in-flight records already
-            # excluded a running iteration on it. Granting pops the line so a
-            # later tick never re-launches this emission; tier-0 re-emits the
-            # PR if it still needs judgment after the iteration.
-            merger_trigger_pop "$target"
-            ;;
+            # The trigger line stays pending until the live wait check succeeds.
+            : ;;
         plan)
             # exit 0 = sole holder (assigned); 1 = a cross-host dispatcher or
             # the architect holds it (next line); 3 = a `## Plan` comment
@@ -3628,6 +3655,19 @@ claim_target() {
         return "$rc"
     fi
     rm -f "$claim_error_file"
+    # Ownership closes the gap between another pane's wait POST and release.
+    # The cap ledger counts grants only after this read, including on a pin.
+    if [[ -n "$lane" ]]; then
+        python3 "$FLEET_LIB_DIR/fleet_decline.py" check "$(plan_repo_slug "$FLEET_TARGET_REPO")" \
+            "$target" "$lane" || CLAIM_WAIT_RC=$?
+        if (( CLAIM_WAIT_RC != 0 )); then
+            (( CLAIM_WAIT_RC == 10 )) || return 3
+            WAIT_GENERATION[$lane|$target]="$generation"
+            log "$lane: withholding $target on a live decline wait"
+        fi
+        [[ "$lane" != merger ]] || merger_trigger_pop "$target"
+        (( CLAIM_WAIT_RC == 0 )) || return 1
+    fi
     target_dispatch_note "$target" "$n"
     return 0
 }
@@ -3637,7 +3677,7 @@ claim_target() {
 # The resume launches on the sidecar's provider and model, so those gate it,
 # not the lane's election. Exit 0 = assigned (ASSIGNMENT, ASSIGN_PINNED,
 # ASSIGN_PIN_EPOCH, and ASSIGN_PIN_MODEL or the ASSIGN_* Codex route set);
-# 4 = that provider or model is closed — the pin stands and the pane is held
+# 4 = closed route or unreadable wait — the pin stands and the pane is held
 # like a reserved one; 1 = no pin, or the pin could not be served: the target
 # is released (salvaged, handed off) and the pane takes normal assignment.
 ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
@@ -3673,11 +3713,18 @@ assign_pinned_target() {
         return 1
     fi
     ASSIGN_PIN_EPOCH=$(abandon_pin_epoch "$agent")
-    if ! DISPATCH_CLASS="${class:-$DISPATCH_CLASS}" claim_target "$target" "$agent"; then
+    if ! DISPATCH_CLASS="${class:-$DISPATCH_CLASS}" claim_target "$target" "$agent" worker; then
         claude_auth_canary_rollback "$pane_key"
-        log "worker: pinned re-acquire of $target under $agent refused: $CLAIM_TARGET_ERROR"
         ASSIGN_RUNTIME="" ASSIGN_CLASS="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_PIN_MODEL=""
-        abandon_release "$target" "$agent" "pinned re-acquire refused ($CLAIM_TARGET_ERROR)" 1
+        ASSIGN_PIN_EPOCH="" ASSIGN_AUTH_PRECHECKED=""
+        if (( CLAIM_WAIT_RC == 10 )); then
+            abandon_release "$target" "$agent" "pinned resume withheld by a live decline wait"
+        elif (( CLAIM_WAIT_RC != 0 )); then
+            return 4
+        else
+            log "worker: pinned re-acquire of $target under $agent refused: $CLAIM_TARGET_ERROR"
+            abandon_release "$target" "$agent" "pinned re-acquire refused ($CLAIM_TARGET_ERROR)" 1
+        fi
         return 1
     fi
     rm -f "$(fleet_abandon_pin_file "$agent")"
@@ -3757,8 +3804,7 @@ ASSIGN_TARGET_EFFORT=""
 # flight, refused, or none listed), 2 (no projection slice for the role — the
 # scout may not have written it yet; the caller keeps the legacy plain
 # launch), or 3 (this tick's claim budget ran out mid-walk — the caller keeps
-# the trigger), or 4 (the pane's abandon pin waits on a closed provider or
-# model — the caller holds the pane, see assign_pinned_target). A worker
+# the trigger), or 4 (hold the pane for a retry, see assign_pinned_target). A worker
 # pane's pin is served before any election: it is not a lane candidate and
 # costs no claim attempt. Never claims outside live mode: dry-run/review-only
 # iterations do no lane work, so a claim there would only strand a lock.
@@ -3771,11 +3817,19 @@ assign_for_pane() {
     ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
     [[ "$DISPATCH_MODE" == "live" ]] || return 1
     [[ -n "${ROLE_TARGET_BOUND[$role]+x}" ]] || return 1
+    local slice="$STATE_DIR/projections/$role.json" generation
+    # A follower can publish a new slice on a run completion while the
+    # leader's generated_at stays the same. Memoize only this atomic file.
+    generation=$(python3 -c 'import os, sys
+try:
+    stat = os.stat(sys.argv[1])
+    print(stat.st_ino, stat.st_ctime_ns)
+except OSError:
+    pass' "$slice" | tr -d '\r')
     if [[ "$role" == worker ]]; then
         assign_pinned_target "$agent" "$pane_key" || pin_rc=$?
         (( pin_rc == 1 )) || return "$pin_rc"
     fi
-    local slice="$STATE_DIR/projections/$role.json"
     [[ -f "$slice" ]] || return 2
     if [[ "$role" == worker && -n "$PROMOTE_PENDING" ]]; then
         PROMOTE_PENDING=""
@@ -3848,6 +3902,13 @@ walk_claim_candidates() {
         [[ -n "$line" ]] || continue
         [[ "$inflight" == *"\"target\":\"$line\""* ]] && continue
         refusal_key="$role|$DISPATCH_CLASS|$line"
+        if [[ -n "${WAIT_GENERATION[$role|$line]:-}" ]]; then
+            if [[ "${WAIT_GENERATION[$role|$line]}" == "$generation" ]]; then
+                [[ "$role" != merger ]] || merger_trigger_pop "$line"
+                continue
+            fi
+            unset "WAIT_GENERATION[$role|$line]"
+        fi
         if claim_refusal_standing "$refusal_key"; then
             note_claim_walk_refusal "${CLAIM_REFUSED_REASON[$refusal_key]:-no reason given}"
             continue
@@ -3943,13 +4004,21 @@ walk_claim_candidates() {
             return 3
         fi
         CLAIM_ATTEMPTS_LEFT=$(( CLAIM_ATTEMPTS_LEFT - 1 ))
-        if claim_target "$line" "$agent"; then
+        if claim_target "$line" "$agent" "$role"; then
             ASSIGNMENT="$line" ASSIGN_TARGET_EFFORT="$target_effort"
             unset "CLAIM_REFUSED_AT[$refusal_key]" "CLAIM_REFUSED_REASON[$refusal_key]"
             [[ "${ASSIGN_RUNTIME:-claude}" == claude ]] || claude_auth_canary_rollback "$pane_key"
             return 0
         else
             claim_rc=$?
+        fi
+        if (( CLAIM_WAIT_RC != 0 )); then
+            fleet_release_assignment "$line" "$agent"
+            (( CLAIM_WAIT_RC == 10 )) && continue
+            ASSIGN_BLOCK_REASON="wait-read-failed"
+            CLAIM_ATTEMPTS_LEFT=0
+            claude_auth_canary_rollback "$pane_key"
+            return 3
         fi
         if [[ "${CLAIM_REFUSED_REASON[$refusal_key]:-}" != "$CLAIM_TARGET_ERROR" ]]; then
             log "$role: claim of $line under $agent refused (rc=$claim_rc): $CLAIM_TARGET_ERROR"
@@ -4326,7 +4395,7 @@ dispatch_role() {
     if [[ ! -f "$trigger_file" ]]; then
         return
     fi
-    if ! quiet_gate_open; then
+    if [[ "$LOAD_GATE" == closed:* ]] || ! quiet_gate_open; then
         return
     fi
 
@@ -4624,6 +4693,7 @@ dispatch_role() {
     while IFS= read -r pane_id; do
         restore_elected_class
         [[ -n "$pane_id" ]] || continue
+        [[ "$LOAD_GATE" != closed:* ]] || break
         # Role-cap headroom: stop once this tick's launches have consumed the
         # role's remaining cap slots (cap - active at tick start). Records
         # written this tick aren't in that count, so bound by launches.
@@ -4962,6 +5032,12 @@ dispatch_role() {
         if [[ "$target_arg" == review:* && -n "$ASSIGN_REVIEW_FALLBACK" ]]; then
             mark_same_provider_review "$target_arg"
         fi
+        # Only a successful launch consumes a place below the load floor.
+        if [[ "$LOAD_GATE" == floor:1 ]]; then
+            sample_load_gate launched
+        elif [[ "$LOAD_GATE" == floor:* ]]; then
+            LOAD_GATE="floor:$(( ${LOAD_GATE#*:} - 1 ))"
+        fi
         LAST_DISPATCH_EPOCH=$now_epoch
         cap_release_forget "$role"
         dispatched=$((dispatched + 1))
@@ -4979,6 +5055,7 @@ dispatch_role() {
     # Publish this call's pane count for the dry-run gate in main(). `dispatched`
     # is final here; every post-loop return path below carries this value.
     LAST_ROLE_DISPATCH_COUNT=$dispatched
+    [[ "$LOAD_GATE" != closed:* ]] || return 0
     # The lane deferred and ran only for its pins; the deferral keeps the trigger.
     [[ -z "$pin_only" ]] || return
 
@@ -5529,7 +5606,11 @@ main() {
             break
         fi
 
-        if ! fleet_select_github_identity app; then
+        local auth_ok=1
+        fleet_select_github_identity app || auth_ok=0
+        FLEET_WATCH_HOST="${FLEET_WATCH_HOST:-}" FLEET_WATCH_ISSUE="${FLEET_WATCH_ISSUE:-}" \
+            FLEET_ENGINE_ROOT="$ENGINE" python3 "$FLEET_LIB_DIR/fleet_host_gap.py" tick || true
+        if (( ! auth_ok )); then
             GITHUB_APP_AUTH_FAILURES=$((GITHUB_APP_AUTH_FAILURES + 1))
             if (( GITHUB_APP_AUTH_FAILURES == 1 )); then
                 log "GitHub App authentication unavailable; skipping tick"
@@ -5589,6 +5670,7 @@ main() {
         # this tick's Codex launches.
         codex_usage_probe
 
+        sample_load_gate
         # Fleet-wide usage gate. Closed → skip the dispatch_role pass
         # entirely; triggers stay in place for next tick. The
         # rearm_periodic_meta_triggers above still runs so the trigger
@@ -5754,6 +5836,7 @@ case "${1:-}" in
                 "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
                 cleanup_stale_dispatches
             fi
+            sample_load_gate
             if [[ -n "${FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN:-}" ]] \
                 && ! usage_gate_open; then
                 continue
@@ -5779,6 +5862,7 @@ case "${1:-}" in
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
         for (( _tick = 0; _tick < ${2:-1}; _tick++ )); do
+            sample_load_gate
             codex_usage_probe
             for _role in "${DISPATCHED_ROLES[@]}"; do
                 dispatch_role "$_role"
@@ -5977,8 +6061,9 @@ case "${1:-}" in
         case "${2:-all}" in
             all|shared|daemon) usage_gate_status "${2:-all}" ;;
             claude|scoped) usage_gate_status "$2" "${3:-}" ;;
+            load) python3 "$FLEET_LIB_DIR/fleet_host_load.py" status "$(dispatcher_now)" ;;
             quiet) quiet_gate_status ;;
-            *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet] [<model>]" >&2; exit 2 ;;
+            *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet|load] [<model>]" >&2; exit 2 ;;
         esac
         exit 0
         ;;

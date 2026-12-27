@@ -1,7 +1,7 @@
 #ifndef IR_TEST_SCOPED_TEMP_DIR_H
 #define IR_TEST_SCOPED_TEMP_DIR_H
 
-// PURPOSE: A uniquely named directory under the temp directory, created on
+// PURPOSE: A uniquely named directory under a chosen parent, created on
 //   construction and removed on destruction, so two test processes (two
 //   worktrees running the suite on one host, or two ctest jobs) never share or
 //   delete each other's files. The name is `ir-<label>-<pid>-<stamp>-<n>`.
@@ -28,8 +28,11 @@ class ScopedTempDir {
   public:
     /// @p label names the directory for whoever inspects a leftover; keep it
     /// to filename-safe characters.
-    explicit ScopedTempDir(const std::string &label = "test")
-        : m_path(std::filesystem::temp_directory_path() / uniqueName(label)) {
+    explicit ScopedTempDir(
+        const std::string &label = "test",
+        const std::filesystem::path &parent = std::filesystem::temp_directory_path()
+    )
+        : m_path(parent / uniqueName(label)) {
         std::filesystem::create_directories(m_path);
     }
 

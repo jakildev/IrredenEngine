@@ -86,6 +86,9 @@ SKIPPED_SUFFIXES = (".md", ".json", ".sample", ".txt")
 
 # file -> (fetches the detector finds, how the author of each is settled)
 READS = {
+    "fleet_decline.py": (
+        2, "records checks from_fleet before parsing and deleting duplicates, "
+           "the issue read uses labels only"),
     "fleet-automerge": (
         4, "approval provenance counts only a lane account's review; comment_present "
            "counts a marker only from the fleet's accounts (from_fleet); the red-master "
@@ -141,7 +144,8 @@ READS = {
     "fleet-start-next-task": (
         1, "the --jq program selects on the author before it takes the title"),
     "fleet-state-scout": (
-        12, "screens each thread before caching it (_screen_cached_thread); the open-PR "
+        13, "_pending_proposal reads only the newest is_steward_ledger match; "
+            "screens each thread before caching it (_screen_cached_thread); the open-PR "
             "list keeps insider_rows of its reviews; the issue lists pass through "
             "_drop_outside_issues; a blocker's own row gives its state only; the GraphQL "
             "query asks for the rate limit only"),
@@ -162,7 +166,7 @@ READS = {
     "fleet_codex_policy.py": (
         5, "no fetch: commands its policy rules name and its policy check is asked about"),
     "fleet_gh_fallback.py": (
-        4, "a transport: of a thread it serves only the comment census, and projects "
+        5, "comment recovery requires from_fleet. The comment census projects "
            "the association that census selects on; an issue's text goes to a caller "
            "listed here; one is an error message and one a comment"),
     "fleet_guard_bash.py": (

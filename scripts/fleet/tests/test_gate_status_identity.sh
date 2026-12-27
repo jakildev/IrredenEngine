@@ -158,4 +158,15 @@ json=$(GATE_UNCONFIGURED=1 status --json)
 assert_eq "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1])["codex_usage"]; print(d["limit_reached"], d["windows"]["primary"]["used_percent"])' "$json")" \
     "True 96" "JSON carries the Codex gate reading"
 
+export FLEET_LOAD_AVG=30 FLEET_LOAD_CORES=14 FLEET_LOAD_OFFERED=6
+printf '[{"at":%s,"awake":1,"load":30,"cores":14,"offered":6,"bound":28,"closed_since":%s}]' \
+    "$NOW" "$NOW" > "$FLEET_STATE_DIR/host-load.json"
+before=$(cat "$FLEET_STATE_DIR/host-load.json")
+out=$(GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "Host load (1m): 30.0 cores=14 offered=6 gate=closed" "closed load gate"
+json=$(GATE_UNCONFIGURED=1 status --json)
+assert_eq "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["host_load"]["gate"])' "$json")" \
+    closed "JSON names load hold"
+assert_eq "$(cat "$FLEET_STATE_DIR/host-load.json")" "$before" "no record mutation"
+
 summarize "fleet-gate-status identity labelling"

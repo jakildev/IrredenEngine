@@ -23,8 +23,13 @@ cmake/ir_dependency_pins.cmake                                   test_quality_fi
 cmake/ir_functions.cmake                                         test_format_changed_diff_root.sh
 cmake/ir_functions.cmake                                         test_format_changed_standalone.sh
 cmake/ir_functions.cmake                                         test_quality_files_gitignore.sh
+cmake/prefab_header_compile_baseline.txt                         test_format_changed_diff_root.sh
+cmake/prefab_header_compile_baseline.txt                         test_quality_files_gitignore.sh
 cmake/prefab_header_expectation.sh                               test_format_changed_diff_root.sh
 cmake/prefab_header_expectation.sh                               test_quality_files_gitignore.sh
+cmake/report_prefab_header_compile.cmake                         test_format_changed_diff_root.sh
+cmake/report_prefab_header_compile.cmake                         test_format_changed_standalone.sh
+cmake/report_prefab_header_compile.cmake                         test_quality_files_gitignore.sh
 cmake/run_clang_format_changed.cmake                             test_format_changed_standalone.sh
 cmake/run_clang_format_changed.cmake                             test_quality_files_gitignore.sh
 cmake/run_clang_format_changed_standalone.cmake                  test_format_changed_diff_root.sh
@@ -190,6 +195,7 @@ scripts/dev/canvas-stress-capture                                test_lint_pytho
 scripts/dev/canvas-stress-rotate-jitter-sweep                    test_lint_python_registry.py
 scripts/dev/perf-grid-rotate-sweep                               test_lint_python_registry.py
 scripts/dev/shape-rotate-jitter-sweep                            test_lint_python_registry.py
+scripts/fleet/fleet-common.sh                                    test_fleet_down_scout_stop.sh
 scripts/lint_creation_manifests.py                               test_workflow_markdown_paths.py
 scripts/lint_dependency_pins.py                                  test_lint_dependency_pins.py
 scripts/lint_duplicate_functions.py                              test_lint_duplicate_functions.py
@@ -197,6 +203,11 @@ scripts/lint_include_layering.py                                 test_lint_inclu
 scripts/lint_instruction_refs.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_size.py
+scripts/perf/ci_gate.py                                          test_prefab_header_scope.py
+scripts/perf/ci_scope.py                                         test_prefab_header_scope.py
+scripts/perf/compare_perf_runs.py                                test_prefab_header_scope.py
+scripts/perf/slow_block_census.py                                test_prefab_header_scope.py
+scripts/perf/test_ci_scope.py                                    test_prefab_header_scope.py
 scripts/ratchet_against.py                                       test_lint_duplicate_functions.py
 scripts/ratchet_against.py                                       test_lint_include_layering.py
 scripts/ratchet_against.py                                       test_lint_instruction_refs.py
@@ -208,4 +219,5 @@ scripts/ratchet_registry.py                                      test_fleet_auto
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
 scripts/tests/run_all.sh                                         test_suite_annotation_producers.py
+scripts/tighten_prefab_header_baseline.py                        test_prefab_header_compile_target.sh
 test/**/*_test.sh                                                test_shell_suites_reachable.sh

@@ -207,8 +207,8 @@ def apply(action, host):
             why = "the close failed: " + " ".join(closed.stderr.split())
     if why is not None:
         return f"R13 left {repo} #{number} open: {why} (the next pass retries)"
-    commented = _gh(["issue", "comment", str(number), "--repo", repo, "--body-file", "-"],
-                    input=body).returncode == 0
+    args = fleet_github.comment_args("issue", str(number), "--repo", repo, "--body-file", "-")
+    commented = _gh(args, input=body).returncode == 0
     line = f"R13 closed {repo} #{number}, delivered by PR #{pr_number} ({merge_sha[:9]})"
     if not commented:
         line += "; its comment failed (not retried)"

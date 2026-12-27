@@ -5,8 +5,10 @@ of its inputs so the hermetic suite pins every arm:
 
 - `classify_paths` maps a PR's complete changed-file set to the narrowest path
   class that holds it (`auto:rebless`, `auto:docs`, `auto:mixed`, `auto:all`;
-  `human` for an empty set); `grant` says whether that class is enabled by the
-  human-owned configuration.
+  `human` for an empty set or one `owner_path_reason` holds); `grant` says
+  whether that class is enabled by the human-owned configuration.
+- `owner_path_reason` holds a set that touches an objective file for the owner,
+  under every class list. The lane and the digest both call it.
 - `author_block_reason` admits only a PR opened by a lane account from a
   branch of the repository itself. The repository is public: a pull request
   from anyone else, or from a fork, is never the lane's to merge.
@@ -16,10 +18,12 @@ of its inputs so the hermetic suite pins every arm:
   the lane waits for it. `covers` lets a drift test prove the predicate stays
   a superset of the scout's and `fleet-rebase`'s park sets.
 - `master_red_block_reason` holds the lane while a red-master tracker is open,
-  for every PR except one that closes it (`closing_numbers` reads which).
+  for every PR except one that closes it (`closing_numbers` reads which), and
+  `master_red_gate` applies the owner's red-master policy to it: which open
+  incidents a PR may merge through when its trial adds no failure to master's.
 - `read_enablement` parses `~/.fleet/fleet-up.conf` for the enabled classes,
   the repos the lane may merge in, the lane accounts, the smoke-debt policy,
-  and the hold window. It
+  the hold window, the trial switch and the red-master policy. It
   is the only enablement input: no CLI flag and no environment variable can
   turn a class or a repo on, and anything malformed means an empty enabled set.
 - `summarize_paths` is what a merge touched, for the ledger and the digest.
@@ -46,10 +50,15 @@ REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
 SMOKE_DEBT_POLICIES = ("merge", "wait")
+MASTER_RED_POLICIES = ("through", "hold")
+# The one workflow whose failures are itemized by suite and can be read again
+# on this host, by file name as an incident's marker spells it.
+SUITE_WORKFLOW = "fleet-tests.yml"
 
 _REFERENCES_RE = re.compile(r"(?:^|/)test/references/")
 _SCREENSHOTS_PREFIX = "docs/pr-screenshots/"
-_DOCS_EXCLUDED_PREFIXES = (".claude/", "docs/design/objectives/", "docs/agents/")
+OBJECTIVES_PREFIX = "docs/design/objectives/"
+_DOCS_EXCLUDED_PREFIXES = (".claude/", OBJECTIVES_PREFIX, "docs/agents/")
 _DOCS_EXCLUDED_BASENAME = "CLAUDE.md"
 _SMOKE_DEBT_RE = re.compile(r"fleet:needs-[a-z0-9]+-smoke")
 # A bare account, a `name[bot]` actor, or gh's `app/<slug>` spelling of an App.
@@ -58,7 +67,7 @@ _LOGIN_RE = re.compile(r"(?:app/)?[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?")
 # The trees a digest reader scans an auto-merge for: the fleet's own tooling,
 # checks and instructions, and any agent-instruction file.
 _CONTROL_PREFIXES = (".claude/", ".github/", "scripts/fleet/", "docs/agents/",
-                     "docs/design/objectives/")
+                     OBJECTIVES_PREFIX)
 _INSTRUCTION_BASENAMES = ("CLAUDE.md", "AGENTS.md")
 _TWO_SEGMENT_AREAS = ("engine", "creations", "docs", "scripts")
 MAX_AREAS = 4
@@ -244,13 +253,26 @@ class Verdict:
         return self.kind != "human"
 
 
-def classify_paths(paths):
+def owner_path_reason(touched):
+    """Why only the owner merges a change to these paths, or None. `touched`
+    holds both sides of a rename: moving an objective out of its directory
+    changes it as much as an edit does."""
+    path = next((p for p in touched if p.startswith(OBJECTIVES_PREFIX)), None)
+    return path and f"{path} is an objective file, which only the owner merges"
+
+
+def classify_paths(paths, renamed_from=()):
     """The narrowest path class that holds a complete changed-file set. `all`
     holds any path, so one path outside rebless, docs, and ratchet makes the set
-    `auto:all`; an empty set belongs to no class."""
+    `auto:all`; an empty set belongs to no class, and neither does one that
+    `owner_path_reason` holds. `renamed_from`, the old paths of its renames,
+    feeds that rule alone."""
     paths = list(paths)
     if not paths:
         return Verdict("human", "no changed files")
+    reason = owner_path_reason([*paths, *renamed_from])
+    if reason:
+        return Verdict("human", reason)
     used = set()
     for path in paths:
         if path in _ratchet_paths():
@@ -368,6 +390,24 @@ def master_red_block_reason(open_trackers, closes):
             "only a PR that closes it merges")
 
 
+def master_red_gate(open_trackers, closes, enablement):
+    """`(through, reason)`: the open suite incidents a PR may merge through on
+    its trial's word, in order, and why red master holds it, or None.
+    `open_trackers` maps each incident to the workflow its marker names, or
+    None. The trial reads suites, so it can vouch for no other workflow: under
+    `through` an incident for one holds every PR but its own fix, a suite fix
+    included. A PR that closes any open incident merges through none, so its
+    trial has to be green. Under `hold` closing any open incident passes."""
+    closes = set(closes)
+    others = {n for n, workflow in open_trackers.items() if workflow != SUITE_WORKFLOW}
+    if enablement.master_red_through and others and not others & closes:
+        return (), master_red_block_reason(others, closes)
+    if (enablement.master_red_through and enablement.trial_enabled
+            and open_trackers and not closes & set(open_trackers)):
+        return tuple(sorted(open_trackers)), None
+    return (), master_red_block_reason(open_trackers, closes)
+
+
 def _check_run_start(item):
     """A check run's start time, "" when it has none to order by. GitHub
     writes year 1 for a run that never started."""
@@ -426,7 +466,7 @@ def profile_class(paths):
     paths = list(paths)
     if not paths:
         return "code"
-    if any(p.startswith("docs/design/objectives/") for p in paths):
+    if any(p.startswith(OBJECTIVES_PREFIX) for p in paths):
         return "objective"
     if any(p.startswith(".claude/") for p in paths):
         return "claude"
@@ -480,6 +520,7 @@ class Enablement:
     authors: frozenset = frozenset()  # lower-cased lane accounts; empty = the repo owner
     smoke_waits: bool = False       # the lane leaves a PR alone while smoke is owed
     trial_enabled: bool = True      # the lane reads the head merged onto master's tip
+    master_red_through: bool = False  # a suite incident holds only a PR that adds a failure
 
     @property
     def enabled(self):
@@ -531,12 +572,14 @@ def _logins(values, name, problems):
 def read_enablement(conf_path):
     """The lane's configuration from the daemon's conf file alone. A missing,
     unreadable or malformed file enables nothing; a malformed hold, repo list
-    account list or trial switch also enables nothing, because the knobs are read as one
-    contract. `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo
+    account list, trial switch or red-master policy also enables nothing, because the
+    knobs are read as one contract. `FLEET_AUTOMERGE_REPOS` unset or empty means the engine repo
     alone; `FLEET_AUTOMERGE_AUTHORS` unset or empty means each repository's
     owner (`lane_authors`); `FLEET_AUTOMERGE_SMOKE_DEBT` is `merge` (the
     default: smoke debt never holds a merge) or `wait`.
-    `FLEET_AUTOMERGE_TRIAL` is `on` by default and accepts only `on` or `off`."""
+    `FLEET_AUTOMERGE_TRIAL` is `on` by default and accepts only `on` or `off`.
+    `FLEET_AUTOMERGE_MASTER_RED` is `through` (the default: a suite incident
+    holds only a PR whose trial adds a failure) or `hold`."""
     problems = []
     try:
         with open(conf_path, encoding="utf-8") as f:
@@ -565,7 +608,13 @@ def read_enablement(conf_path):
         problems.append("FLEET_AUTOMERGE_TRIAL is malformed (not one quoted or bare word)")
     elif trial_raw not in ("on", "off"):
         problems.append(f"FLEET_AUTOMERGE_TRIAL is not on or off: {trial_raw!r}")
+    red_raw = values.get("FLEET_AUTOMERGE_MASTER_RED", "through")
+    if red_raw is None:
+        problems.append("FLEET_AUTOMERGE_MASTER_RED is malformed (not one quoted or bare word)")
+    elif red_raw not in MASTER_RED_POLICIES:
+        problems.append(f"FLEET_AUTOMERGE_MASTER_RED is not through or hold: {red_raw!r}")
     if problems:
         return Enablement(frozenset(), 0, tuple(problems))
     return Enablement(frozenset(classes), hold, (), frozenset(repos) or DEFAULT_REPOS,
-                      frozenset(authors), smoke_raw == "wait", trial_raw != "off")
+                      frozenset(authors), smoke_raw == "wait", trial_raw != "off",
+                      red_raw == "through")

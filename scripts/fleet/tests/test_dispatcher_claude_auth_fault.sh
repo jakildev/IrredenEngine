@@ -5,6 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 source "$SCRIPT_DIR/tests/lib_assert.sh"
 source "$SCRIPT_DIR/tests/lib_hermetic.sh"
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
@@ -43,6 +44,7 @@ exit 0
 SH
 cat > "$TMPROOT/bin/gh" <<'SH'
 #!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 printf '%s\n' "$*" >> "$GH_LOG"
 if [[ "$*" == "api repos/jakildev/IrredenEngine/issues/6238" ]]; then
     printf '%s\n' '{"labels":[{"name":"fleet:claim-mac-pool-2"}],"updated_at":"2026-12-24T00:00:00Z"}'

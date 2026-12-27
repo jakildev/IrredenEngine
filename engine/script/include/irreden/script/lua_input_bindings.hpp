@@ -45,7 +45,6 @@
 // one is: a script handed the synthetic-input surface stands in for the user.
 // Contract: docs/design/native-file-dialog.md "Dropped files".
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_input.hpp>

@@ -23,6 +23,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 [[ -x "$DISPATCHER" ]] || { echo "test setup: fleet-dispatcher not found at $DISPATCHER" >&2; exit 1; }
 
@@ -97,7 +98,7 @@ case "$*" in
     *) echo "unexpected test claim: $*" >&2; exit 99 ;;
 esac
 CLAIMEOF
-printf '#!/usr/bin/env bash\nexit 99\n' > "$STUB_BIN/gh"
+printf '#!/usr/bin/env bash\n[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] || exit 99\necho "[]"\n' > "$STUB_BIN/gh"
 chmod +x "$STUB_BIN/fleet-claim" "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$REPO_ROOT/engine/tools/bin:$PATH"
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME

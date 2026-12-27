@@ -323,6 +323,12 @@
 # state.json read) inside one minute, which trips Anthropic's short-window
 # 429 ("Server is temporarily limiting requests (not your usage limit)").
 #
+# Hold new launches at sustained load per logical core. Reopen below
+# 75% of the ratio. The floor always permits this many live dispatches.
+# FLEET_LOAD_RATIO=2.0             # 0 disables
+# FLEET_LOAD_SECONDS=60
+# FLEET_LOAD_FLOOR=2
+
 # FLEET_DISPATCH_MIN_GAP_SECONDS is a MINIMUM wall-clock gap between any two
 # claude launches, across all roles and panes. It spreads the burst (with a
 # 10s poll, launches land ~one per tick); a lone steady-state dispatch whose
@@ -604,8 +610,10 @@
 # malformed value enables nothing. Classes: `rebless` (reference re-blesses
 # and PR screenshots), `docs` (Markdown outside the instruction tiers),
 # `ratchet` (registered debt baselines only; also enables
-# fleet-ratchet-tighten), and `all` (every path, the fleet's own tooling, CI
-# and instructions included: the review verdict becomes the merge decision).
+# fleet-ratchet-tighten), and `all` (every path except objective files, the
+# fleet's own tooling, CI and instructions included: the review verdict
+# becomes the merge decision). No class admits a PR that touches a file under
+# docs/design/objectives/: the owner merges it, and fleet-decisions lists it.
 # Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
 # enablement, and grant the fleet's GitHub App "Contents: read & write"
@@ -634,6 +642,12 @@
 # `on` (default) runs the fast fleet tier on the exact head-on-master trial
 # tree before merging. `off` is the owner's fail-open switch for this gate.
 # FLEET_AUTOMERGE_TRIAL="on"
+# `through` (default): while every open fleet:master-red incident is for the
+# suite workflow, a PR still merges when its trial fails no suite that master's
+# tip passes. An incident for any other workflow holds every PR but its own fix.
+# `hold`: only a PR that closes the incident merges. A lane with the trial off
+# merges nothing through an incident.
+# FLEET_AUTOMERGE_MASTER_RED="through"
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------
 # These settings are read/exported by fleet-dispatcher. Restart the dispatcher
@@ -671,3 +685,9 @@
 # FLEET_CAPTURE_IDLE_SECONDS=900
 # FLEET_CAPTURE_WINDOW="00:00-07:00"
 # FLEET_CAPTURE_OVERDUE_SECONDS=7200
+
+# Watch another dispatcher from this host, independent of host profile.
+# Use mac, linux or windows, with one fleet per token. Restart after editing.
+# FLEET_WATCH_HOST=mac
+# Optional standing engine issue for GitHub App notifications.
+# FLEET_WATCH_ISSUE=123

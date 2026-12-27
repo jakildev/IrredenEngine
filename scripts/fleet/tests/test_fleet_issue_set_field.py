@@ -81,6 +81,12 @@ def main(argv):
         print(json.dumps({k: shaped[k] for k in fields}))
         return
     if argv[:1] == ["api"] and argv[2:] == ["--paginate"]:
+        if argv[1].endswith("/comments?per_page=100") or "/comments?per_page=100&since=" in argv[1]:
+            if state.pop("lookup_error", False):
+                save(state)
+                die("lookup interrupted")
+            print(json.dumps(state.get("comments", [])))
+            return
         rows = state.get("rest", {})
         if argv[1] not in rows:
             die("Not Found (HTTP 404)", 1)
@@ -103,8 +109,16 @@ def main(argv):
             text = f.read()
         if argv[1] == "comment":
             if state.get("fail_comment"):
-                die("comment refused", 1)
+                die("GraphQL: comment refused", 1)
             record("comment", int(argv[2]), text)
+            state.setdefault("comments", []).append({
+                "user": {"login": "jakildev"}, "body": text,
+                "created_at": "2099-01-01T00:00:00Z", "html_url": "https://example.invalid/c"})
+            timed_out = state.pop("timeout", False)
+            state["lookup_error"] = state.pop("lose_read", False)
+            save(state)
+            if timed_out:
+                sys.exit(124)
         else:
             record("edit", int(argv[2]), text)
             state["issues"][key]["body"] = text
@@ -260,6 +274,24 @@ class BlockedByWrites(SetFieldCase):
 
 
 class HostWrites(SetFieldCase):
+    def test_timeout_and_second_invocation(self):
+        for lose_read in (False, True):
+            self.log.write_text("")
+            self.set_issue(LF_BODY, extra={"timeout": True, "lose_read": lose_read})
+            args = ("--host", "macos", "--reason", "capture")
+            first = self.run_tool(*args)
+            self.assertEqual(first.returncode != 0, lose_read)
+            self.assertEqual(self.run_tool(*args).returncode, 0)
+            self.assertEqual([w["kind"] for w in self.writes()], ["comment", "edit"])
+            self.assertIn("**Host:** macos", self.body())
+
+    def test_only_latest_field_record_counts(self):
+        self.set_issue(LF_BODY + "**Host:** linux\n")
+        for host in ("macos", "linux", "macos"):
+            result = self.run_tool("--host", host, "--reason", "switch")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([w["kind"] for w in self.writes()], ["comment", "edit"] * 3)
+
     def test_host_is_inserted_above_the_first_heading(self):
         result = self.run_tool("--host", "macos", "--reason", "Metal-only capture")
         self.assertEqual(result.returncode, 0, result.stderr)

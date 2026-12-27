@@ -20,24 +20,18 @@ sessions alike. This file is the overview; each mechanism has one owner:
 
 ## Workflow: parallel agents + PRs
 
-1. **Never commit to `master`.** Fleet workers branch `claude/<issue>-<topic>`
-   (Codex: `codex/<issue>-<topic>`); Cursor / ad-hoc work `claude/<area>-<topic>`.
-2. **Commit and open PRs only via `commit-and-push`** (branches if needed,
-   runs `simplify`, pushes, `gh pr create`).
-3. **After a PR opens, `start-next-task`** resets the worktree; unrelated
-   commits never pile onto one PR branch.
-4. **A separate reviewer agent** (`review-pr`, its own worktree) reviews every PR.
-5. **Never `--force` push to `master`; never `--no-verify`** unless the
-   human asks.
-6. **The task queue is GitHub Issues.** Pick the next unblocked
-   `fleet:queued` issue for your class (`fleet-queue-list`); never invent
-   work. Author PRs never carry `.fleet/status/*.md` edits.
+Workers branch from the assigned base as `codex/<issue>-<topic>` or `claude/<issue>-<topic>`. Follow the [author pipeline](AUTHOR-PIPELINE.md) through independent review and scratch reset. Keep scout-owned `.fleet/status/*.md` out of author PRs.
+
+### Host setup
+
+Keep a laptop on mains with its lid open, or use mains with an external display, keyboard and mouse for [closed-lid operation](https://support.apple.com/en-us/102501). An owner can instead run `sudo pmset -a disablesleep 1` (undo with `0`). Never pack a running laptop in a bag.
+On a second host, set `FLEET_WATCH_HOST=mac` (or `linux` or `windows`) in `fleet-up.conf` and restart. Each dispatcher publishes only a UTC time and status under its own `refs/fleet/beat/<token>`. Use distinct tokens. After 15 minutes of unchanged running status, the watcher sends a desktop notice. Set `FLEET_WATCH_ISSUE` to a standing engine issue number for an App comment too. Check `fleet-health` for sleep gaps and beat age.
 
 ### Who merges
 
 The human merges, and so does `fleet-automerge`, the merger ladder's first
 rung, for an approved, all-green, master-based PR a lane account opened (default the repo owner; never a fork), in a
-class enabled in `fleet-up.conf` (default none; `all` is every path), in an enabled repo (default engine): [`docs/design/auto-merge-lane.md`](../design/auto-merge-lane.md). A PR whose head is in a fork gets no fleet lane at all — no record, review, checkout, capture or merge; a human reads it ([`fleet-tooling-contracts.md` § Pull requests from forks](../design/fleet-tooling-contracts.md#pull-requests-from-forks)).
+class enabled in `fleet-up.conf` (default none; `all` is every path except objective files under `docs/design/objectives/`, which only the owner merges), in an enabled repo (default engine): [`docs/design/auto-merge-lane.md`](../design/auto-merge-lane.md). A PR whose head is in a fork gets no fleet lane at all — no record, review, checkout, capture or merge; a human reads it ([`fleet-tooling-contracts.md` § Pull requests from forks](../design/fleet-tooling-contracts.md#pull-requests-from-forks)).
 `fleet-rebase` only rebases and re-arms the LLM merger pass; no LLM role merges; roles read the lane's partition with `fleet-merge-preview`. Branch protection requires only the lint contexts, so reconcile R12 takes `fleet:approved` off a master-based PR whose head fails a check of its own, or one it could not compare with master for 4 h: `fleet:needs-fix` the first time, `fleet:needs-human` on a later head; a stack child keeps it ([`fleet:checks-red`](fleet-labels-reference.md)).
 
 ### Claims
@@ -62,7 +56,7 @@ one account collide unless one forces `FLEET_TEST_HOST`.
 
 Claim liveness is heartbeat- and dispatch-derived and judged only on the
 owning host: 30 min TTL for PR labels, 2 h for issue claims, a 12 h backstop
-for another host's amending/issue claim, and a 30 min `fleet:sweep-cooldown`
+for another host's PR, planning or issue claim, and a 30 min `fleet:sweep-cooldown`
 after an age-only sweep ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 
 ### Who takes the claim
@@ -85,10 +79,10 @@ in both cap modes, never borrowed over under elastic.
 When a target-bound pane exits, `scripts/fleet/fleet_completion.py` reads the target:
 **finished** for timeline progress or an open task PR; **noop** for a released
 claim with only claim-label churn; **handoff** for a `review` that left its own unpublished review on the head; **declined** for a `declined: <role>/<class>
-@<host>-<agent> <reason>` comment; **abandoned** for a standing claim with no
+@<host>-<agent> <reason>` comment or local wait receipt; **abandoned** for a standing claim with no
 record; or **unknown** when the timeline is unreadable. `fleet-claim decline` writes the record and releases.
 Declines are role-scoped: unmarked ones last 30 minutes (`sandbox` bars only its recorded runtime); `--objection` and
-issue-only `--delivered-by <PR>` last seven days. Noop, declined, and abandoned exits count as empty for
+issue-only `--delivered-by <PR>` last seven days. [Shared waits](FLEET-RUNTIME.md#the-dispatch-target--one-item-per-launch) last at most seven days. Noop, declined, and abandoned exits count as empty for
 backoff; marker-vouched mutation claims release on the first abandonment.
 Other kinds keep the claim once only when the pane can resume: a
 reservation, or a same-role, same-target sidecar, which pins the pane to that one
@@ -384,9 +378,9 @@ Write the body to a scratch file with the Write tool, then run `gh pr create --t
 
 ## Rate-limit handling
 
-Both gates auto-resume; there is no "wait for reset" command. Canonical
-implementation and thresholds: `scripts/fleet/fleet-dispatcher`
-(`usage_gate_status()`, "Usage gate" header); change `fleet-gate-status` too.
+Gates resume automatically. Keep `fleet-gate-status` in sync with `fleet-dispatcher`.
+
+- **Host load** — after 60 awake seconds at ≥2× logical cores, hold launches above two live sessions until load falls below 1.5×. See `FLEET_LOAD_*` in `fleet-up.conf.sample` and `fleet-health --json` for the last hour.
 
 - **Fleet-wide usage gate** — `fleet-claude-stream` latches every `rate_limit_event`
   into `~/.fleet/state/usage/<type>.json` (with the observing `model`); the wall's

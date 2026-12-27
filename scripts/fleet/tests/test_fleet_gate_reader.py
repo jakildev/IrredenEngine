@@ -1,6 +1,7 @@
 """Tests for the shared stale-check classifier."""
 
 import base64
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -277,6 +278,7 @@ class BaseReading(unittest.TestCase):
                     mock.patch.object(reader, "completed_master_runs", return_value=[red]), \
                     mock.patch.object(subject, "gh_api", return_value=comparison):
                 self.assertEqual(reader.base_reading("workflow.yml", "base"), expected)
+                self.assertIsNone(reader.reading_at("workflow.yml", "base"))
 
     def test_a_failed_run_github_never_started_has_no_grade(self):
         reader = subject.GateReader("owner/repo")
@@ -808,6 +810,65 @@ class UnbuiltHead(unittest.TestCase):
                                side_effect=subject.Unreadable("HTTP 502")), \
                 self.assertRaises(subject.Unreadable):
             self.state()
+
+
+class TouchedPaths(unittest.TestCase):
+    ROWS = [{"filename": "docs/b.md", "previous_filename": "docs/a.md"},
+            {"filename": "engine/c.cpp"}]
+
+    def read(self, rows, count, reader=None):
+        def api(path):
+            self.reads.append(path)
+            answer = rows if "/pulls/7/files?" in path else {"changed_files": count}
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(subject, "gh_api", api):
+            return (reader or subject.GateReader("owner/repo")).touched_paths(7)
+
+    def setUp(self):
+        self.reads = []
+
+    def test_a_rename_gives_both_paths_and_counts_once(self):
+        self.assertEqual(self.read(self.ROWS, 2), ["docs/b.md", "docs/a.md", "engine/c.cpp"])
+
+    def test_a_list_that_is_not_the_whole_change_is_unreadable(self):
+        for rows, count, text in ((self.ROWS, 3, "2 of 3"), (self.ROWS, None, "2 of ?"),
+                                  ([], 0, "0 of 0"), (None, 2, "0 of 2")):
+            with self.subTest(text=text), self.assertRaisesRegex(
+                    subject.Unreadable, re.escape(f"listed {text} changed files")):
+                self.read(rows, count)
+
+    def test_the_longest_list_github_serves_is_whole_only_at_its_own_count(self):
+        def read(count):
+            def api(path):
+                if "/pulls/7/files?" not in path:
+                    return {"changed_files": count}
+                page = int((re.search(r"[?&]page=(\d+)", path) or [0, 1])[1])
+                self.assertLessEqual(page, 30)
+                return [{"filename": f"engine/{page}_{row}.cpp"} for row in range(100)]
+
+            with mock.patch.object(subject, "gh_api", api):
+                return subject.GateReader("owner/repo").touched_paths(7)
+
+        self.assertEqual(len(set(read(3000))), 3000)
+        for count in (3001, None):
+            with self.subTest(count=count), self.assertRaisesRegex(
+                    subject.Unreadable, "more than 3000 items"):
+                read(count)
+
+    def test_one_reader_asks_once_whatever_the_answer(self):
+        reader = subject.GateReader("owner/repo")
+        self.read(self.ROWS, 2, reader)
+        self.read(self.ROWS, 2, reader)
+        self.assertEqual(reader.changed_files(7), (["docs/b.md", "engine/c.cpp"], 2))
+        self.assertEqual(len(self.reads), 2)
+        reader = subject.GateReader("owner/repo")
+        for rows in (subject.Unreadable("HTTP 502"), self.ROWS):
+            with self.assertRaisesRegex(subject.Unreadable, "HTTP 502"):
+                self.read(rows, 2, reader)
+        self.assertEqual(len(self.reads), 4)
 
 
 class DeferredReadings(unittest.TestCase):

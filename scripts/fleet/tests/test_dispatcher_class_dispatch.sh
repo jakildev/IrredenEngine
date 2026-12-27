@@ -36,6 +36,7 @@ unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 if [[ ! -x "$DISPATCHER" ]]; then
@@ -218,6 +219,12 @@ fi
 exit 1
 EOF
 chmod +x "$STUB_BIN/fleet-claim"
+cat > "$STUB_BIN/gh" <<'WAITGH'
+#!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+exit 99
+WAITGH
+chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
 
 plan_assign() {
@@ -1023,6 +1030,7 @@ rm -f "$FLEET_STATE_DIR/dispatch"/*.json "$FLEET_STATE_DIR/triggers/worker" \
 export GH_LOG="$TMPROOT/gh.log"
 cat > "$STUB_BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 printf '%s\n' "$*" >> "$GH_LOG"
 exit 0
 GHEOF

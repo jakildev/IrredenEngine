@@ -25,6 +25,7 @@ unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME \
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 [[ -x "$DISPATCHER" ]] || { echo "SKIP: fleet-dispatcher not found at $DISPATCHER" >&2; exit 3; }
 source "$(dirname "$0")/lib_assert.sh"
@@ -91,6 +92,25 @@ exit 0
 EOF
 printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_BIN/pgrep"
 chmod +x "$STUB_BIN/fleet-claim" "$STUB_BIN/tmux" "$STUB_BIN/pgrep"
+cat > "$STUB_BIN/gh" <<'WAITGH'
+#!/usr/bin/env bash
+case "$*" in
+    "api repos/"*"/issues/3763/comments?per_page=100 --paginate")
+        case "$STUB_THREAD" in
+            failed) exit 1 ;;
+            waiting)
+                jq -cn --arg date "$(date -u +%FT%TZ)" '[{id:1,user:{login:"jakildev"},created_at:$date,
+                    body:"declined: worker/opus @mac-pool-1 [wait-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] hold\nfleet-wait [\"feedback:engine:3763\",[]]"}]'
+                exit 0 ;;
+        esac ;;
+    "api repos/"*"/pulls/3763")
+        echo '{"state":"open","labels":[],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+        exit 0 ;;
+esac
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+exit 99
+WAITGH
+chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
 
 TARGET="feedback:engine:3763"
@@ -196,13 +216,32 @@ reset
 abandon >/dev/null
 "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
 [[ -f "$PIN" ]] && ok "control: a fresh pin survives the cleanup pass" || bad "a fresh pin was expired"
+# Give both the recorder and the subprocess reader the same fixture boot on macOS.
+printf '%s\n' '#!/usr/bin/env bash' '[[ "$*" == "-n kern.bootsessionuuid" ]] || exit 2' 'echo fixture-boot' > "$STUB_BIN/sysctl"
+chmod +x "$STUB_BIN/sysctl"
+if PYTHONPATH="$SCRIPT_DIR" python3 - <<'PY'
+import os, time, fleet_host_gap as gap
+from pathlib import Path
+if not gap.boot_id():
+    raise SystemExit(1)
+gap.tick(Path(os.environ["FLEET_STATE_DIR"]), time.time()-36000, time.monotonic(), gap.boot_id())
+PY
+then
+    printf '%s\n%s\nworker\n' "$TARGET" "$(( $(date +%s) - 36060 ))" > "$PIN"
+    "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
+    [[ -f "$PIN" ]] && ok "ten hours asleep spare a pin" || bad "sleep expired pin"
+    pin_age=37900
+else
+    pin_age=1900
+fi
 mkdir -p "${PIN%/*}"
-printf '%s\n%s\nworker\n' "$TARGET" "$(( $(date +%s) - 1900 ))" > "$PIN"
+printf '%s\n%s\nworker\n' "$TARGET" "$(( $(date +%s) - pin_age ))" > "$PIN"
 out=$("$DISPATCHER" --complete-dispatches 2>&1 >/dev/null | tr -d '\r' || true)
 assert_contains "$out" "pinned resume not served within 1800s by pool-2 — claim released" "the stale pin is released"
 assert_eq "$(cat "$FLEET_CLAIM_LOG")" "amending-release 3763 pool-2" "the claim is released"
 [[ ! -f "$PIN" && ! -f "$SIDECAR" ]] && ok "pin and sidecar cleared" || bad "pin or sidecar left after expiry"
 
+rm -f "$FLEET_STATE_DIR/host-gap.json"
 echo "=== T9: the second abandon releases, and the release clears the pin ==="
 reset
 abandon >/dev/null
@@ -256,5 +295,37 @@ assert_eq "$(count "$out" 'dispatching ')" 0 "nothing launched during the Codex 
 assert_contains "$out" "a reserved pane is held" "the pinned pane is held like a reserved one"
 [[ -f "$PIN" ]] && ok "the pin is kept for the resume" || bad "the pin was lost"
 assert_absent "$(cat "$FLEET_CLAIM_LOG")" "amending-claim" "no re-acquire while held"
+
+echo "=== T13: a failed thread read holds the dirty pane for a later resume ==="
+PANE="$FLEET_ENGINE_ROOT/.claude/worktrees/pool-2"
+git init -q "$PANE"
+git -C "$PANE" -c user.name=Fixture -c user.email=fixture@example.org commit -qm base --allow-empty
+CHARGE="$FLEET_STATE_DIR/target-dispatch-counts/feedback-engine-3763"
+reset
+write_slice "$EMPTY_SLICE"
+echo "unfinished edit" > "$PANE/work"
+abandon >/dev/null
+out=$(STUB_THREAD=failed tick 1)
+assert_contains "$out" "a reserved pane is held" "unreadable thread holds the pane"
+assert_absent "$(cat "$FLEET_CLAIM_LOG")" "amending-release" "incumbent claim survives"
+[[ -f "$PIN" && -f "$SIDECAR" && -f "$TRIGGER" ]] && ok "resume remains armed" || bad "lost resume state"
+[[ ! -e "$CHARGE" && ! -s "$SEND_LOG" ]] && ok "no charge or launch" || bad "dispatched on failed read"
+assert_eq "$(cat "$PANE/work")" "unfinished edit" "work stays in place"
+out=$(tick 1)
+assert_contains "$out" "dispatching worker -> %2 [target=$TARGET]" "resume on the next successful read"
+
+echo "=== T14: a standing wait salvages the dirty pane before release ==="
+reset
+echo "waiting edit" > "$PANE/work"
+abandon >/dev/null
+out=$(STUB_THREAD=waiting tick 1)
+assert_eq "$(count "$(cat "$FLEET_CLAIM_LOG")" 'amending-release 3763 pool-2')" 1 "release the incumbent once"
+[[ ! -e "$PIN" && ! -e "$SIDECAR" ]] && ok "retired resume" || bad "stale resume state"
+[[ ! -e "$CHARGE" && ! -s "$SEND_LOG" ]] && ok "no charge or launch" || bad "dispatched on wait"
+assert_eq "$(git -C "$PANE" status --porcelain)" "" "pane clean after salvage"
+patch=$(echo "$FLEET_STATE_DIR"/salvage/feedback-engine-3763-engine-*.patch)
+assert_contains "$(cat "$HANDOFF" 2>/dev/null)" "$patch" "handoff names the patch"
+git -C "$PANE" apply "$patch" && ok "patch applies" || bad "cannot restore the patch"
+assert_eq "$(cat "$PANE/work" 2>/dev/null)" "waiting edit" "patch restores the edit"
 
 summarize "dispatcher abandon pin"

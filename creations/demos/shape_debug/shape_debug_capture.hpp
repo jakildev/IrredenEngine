@@ -25,6 +25,8 @@ struct CaptureCallbacks {
     void (*continuousZoomAssert_)(int, bool);
 };
 
+const IRVideo::AutoScreenshotShot &defaultViewShot();
+
 void appendAutoScreenshotSystem(
     ShapeDebugState &state,
     std::list<IRSystem::SystemId> &renderPipeline,

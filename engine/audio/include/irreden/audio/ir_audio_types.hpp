@@ -87,6 +87,10 @@ using SoundHandle = unsigned int;
 /// Sentinel handle: returned when a play call could not start a sound.
 constexpr SoundHandle kInvalidSoundHandle = 0;
 
+/// The range `setSoundPlaybackRate` clamps to; 1.0 plays a sound as recorded.
+constexpr float kMinSoundPlaybackRate = 0.125f;
+constexpr float kMaxSoundPlaybackRate = 8.0f;
+
 /// Category mixer buses for file playback, one `ma_sound_group` each under the
 /// playback engine. A closed categorical set (creature / environment / ability
 /// / UI sounds, plus the streamed-music `MUSIC` bus). The integer values double

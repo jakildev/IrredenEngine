@@ -198,6 +198,8 @@ template <> struct System<COMPUTE_VOXEL_AO> {
                 tex.distances_.second
                     ->bindAsImage(0, TextureAccess::READ_ONLY, TextureFormat::R32I);
                 tex.ao_.second->bindAsImage(1, TextureAccess::WRITE_ONLY, TextureFormat::RGBA8);
+                tex.entityIds_.second
+                    ->bindAsImage(5, TextureAccess::READ_ONLY, TextureFormat::RG32UI);
                 for (int sourceAxis = 0; sourceAxis < C_PerAxisTrixelCanvases::kAxisCount;
                      ++sourceAxis) {
                     axes.axes_[sourceAxis].distances_.second->bindAsImage(

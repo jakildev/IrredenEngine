@@ -118,112 +118,6 @@ except Exception:
     fi
 fi
 
-# Scope-shipped pre-flight: detect issues whose scope already landed in a
-# merged PR. Posts a comment on the issue, adds the fleet:scope-shipped
-# label so future triage passes skip it, and removes it from the pending
-# list. Mutating the projection file lets the label-stamping pass below
-# skip scope-shipped issues without re-querying.
-if [[ -f "$PROJECTION_FILE" ]] && command -v gh >/dev/null 2>&1; then
-    scope_shipped_out=$(FLEET_PROJ_FILE="$PROJECTION_FILE" INGEST_SELF="${BASH_SOURCE[0]}" python3 - << 'SCOPE_PY' 2>>"$LOG_FILE"
-import json, os, sys
-
-# Import the genuine-reference predicate from the sibling module. realpath
-# resolves the ~/bin/fleet-queue-ingest install symlink back to the versioned
-# scripts/fleet/ copy, where fleet_scope_shipped.py lives next to this script.
-sys.path.insert(0, os.path.dirname(os.path.realpath(os.environ['INGEST_SELF'])))
-import fleet_github
-from fleet_scope_shipped import select_shipped_pr
-
-REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
-
-proj_path = os.environ['FLEET_PROJ_FILE']
-try:
-    data = json.load(open(proj_path))
-    pending = data.get('pending_issues', [])
-except Exception:
-    print('0,0')
-    sys.exit(0)
-
-kept, shipped = [], 0
-for issue in pending:
-    n = issue.get('number', 0)
-    repo = REPO_SLUGS.get(issue.get('repo', 'engine'), 'jakildev/IrredenEngine')
-    if not n:
-        kept.append(issue)
-        continue
-    # GitHub strips the '#' and matches the bare token n anywhere (titles,
-    # bodies, comments, line numbers, relevance) — so the search is a coarse
-    # candidate set, not a reference match. select_shipped_pr() verifies a
-    # genuine word-boundary #n cross-reference in title/body before trusting it.
-    # 'files' feeds the layers 8-9 non-shipping-diff guard (a steward docs/.fleet-only
-    # PR that names #n but ships no code scope); it rides the same query, no extra call.
-    r = fleet_github.run(
-        ['pr', 'list', '--repo', repo, '--state', 'merged',
-         '--search', f'#{n}', '--json', 'number,title,body,url,mergedAt,files',
-         '--limit', '5'],
-        capture_output=True, text=True, timeout=15,
-    )
-    try:
-        prs = json.loads(r.stdout or '[]') if r.returncode == 0 else []
-    except Exception:
-        prs = []
-    best = select_shipped_pr(prs, n)
-    if best is None:
-        kept.append(issue)
-        continue
-    merged_date = best.get('mergedAt', '')[:10]
-    comment = (
-        f"Scope check: this issue's scope appears to have landed in "
-        f"\"{best['title']}\" (#{best['number']}, merged {merged_date}). "
-        "Skipping ingest; please close this issue if the scope is fully "
-        "addressed. — fleet-queue-ingest"
-    )
-    cr = fleet_github.run(
-        ['issue', 'comment', str(n), '--repo', repo, '--body', comment],
-        capture_output=True, timeout=15,
-    )
-    if cr.returncode != 0:
-        kept.append(issue)
-        continue
-    fleet_github.run(
-        ['issue', 'edit', str(n), '--repo', repo,
-         '--add-label', 'fleet:scope-shipped'],
-        capture_output=True, timeout=15,
-    )
-    shipped += 1
-
-data['pending_issues'] = kept
-tmp_path = proj_path + '.tmp'
-try:
-    with open(tmp_path, 'w') as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp_path, proj_path)
-except Exception:
-    try:
-        os.unlink(tmp_path)
-    except Exception:
-        pass
-
-print(f'{shipped},{len(kept)}')
-SCOPE_PY
-    )
-    if [[ -n "$scope_shipped_out" ]]; then
-        IFS=',' read -r shipped_count kept_count <<< "$scope_shipped_out"
-        if [[ "${shipped_count:-0}" -gt 0 ]]; then
-            log "scope-shipped: skipped $shipped_count issue(s) with merged PR coverage; $kept_count remaining"
-        fi
-        # The early exit is scoped to the STAMPING pass. The unblock and
-        # retract passes below read their own projection lists and are
-        # unrelated to scope-shipped coverage, so exiting here while either
-        # has work would silently skip it.
-        if [[ "${kept_count:-0}" == "0" ]] && [[ "${shipped_count:-0}" -gt "0" ]] \
-            && [[ "${unblock_count:-0}" == "0" ]] && [[ "${retract_count:-0}" == "0" ]]; then
-            log "scope-shipped: all pending issues have merged coverage — nothing to stamp"
-            exit 0
-        fi
-    fi
-fi
-
 # Label-stamping pass: for each pending human:approved issue, fetch live
 # body + labels, then add `fleet:queued` plus the model-affinity label
 # parsed from the **Model:** body field. Per-issue live re-fetch is what
@@ -237,16 +131,17 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 
 stamping_out=$(FLEET_PROJ_FILE="$PROJECTION_FILE" INGEST_SELF="${BASH_SOURCE[0]}" python3 - << 'STAMP_PY' 2>>"$LOG_FILE"
-import json, os, re, sys
+import json, os, re, subprocess, sys
 
 # Shared blocker parser — one routine for scout/ingest/claim so the
 # three can't disagree. realpath resolves the ~/bin symlink back to the
-# scripts/fleet dir the module ships in (same pattern as the SCOPE_PY block).
+# scripts/fleet dir the module ships in.
 sys.path.insert(0, os.path.dirname(os.path.realpath(os.environ['INGEST_SELF'])))
 import fleet_github
 import fleet_trust
 from fleet_blocked_by import blocker_ref_records, has_blocked_by_field
 from fleet_model_field import declared_class
+from fleet_scope_shipped import select_shipped_pr
 
 REPO_SLUGS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
 
@@ -314,12 +209,69 @@ plan_bounced = 0
 failed = 0
 blocker_cache = {}
 
+# Keep the scout projection intact for retries. A failed scope write
+# must neither queue that issue nor block unrelated work.
+kept = []
 for issue in pending:
     n = issue.get('number', 0)
     repo = REPO_SLUGS.get(issue.get('repo', 'engine'), 'jakildev/IrredenEngine')
     if not n:
         continue
 
+    # GitHub strips the '#' and matches the bare token n anywhere (titles,
+    # bodies, comments, line numbers, relevance) — so the search is a coarse
+    # candidate set, not a reference match. select_shipped_pr() verifies a
+    # genuine word-boundary #n cross-reference in title/body before trusting it.
+    # 'files' feeds the layers 8-9 non-shipping-diff guard (a steward docs/.fleet-only
+    # PR that names #n but ships no code scope); it rides the same query, no extra call.
+    r = fleet_github.run(
+        ['pr', 'list', '--repo', repo, '--state', 'merged',
+         '--search', f'#{n}', '--json', 'number,title,body,url,mergedAt,files',
+         '--limit', '5'],
+        capture_output=True, text=True, timeout=15,
+    )
+    try:
+        prs = json.loads(r.stdout or '[]') if r.returncode == 0 else []
+    except Exception:
+        prs = []
+    best = select_shipped_pr(prs, n)
+    if best is None:
+        kept.append(issue)
+        continue
+    merged_date = best.get('mergedAt', '')[:10]
+    comment = (
+        f"Scope check: this issue's scope appears to have landed in "
+        f"\"{best['title']}\" (#{best['number']}, merged {merged_date}). "
+        "Skipping ingest; please close this issue if the scope is fully "
+        "addressed. — fleet-queue-ingest"
+    )
+    cr = fleet_github.run(
+        fleet_github.comment_args("issue", str(n), '--repo', repo, '--body', comment),
+        capture_output=True, timeout=15, once=True,
+    )
+    if cr.returncode != 0:
+        failed += 1
+        print(f'WARN issue {repo}#{n}: scope-shipped comment failed', file=sys.stderr)
+        continue
+    try:
+        label = fleet_github.run(
+            ['issue', 'edit', str(n), '--repo', repo,
+             '--add-label', 'fleet:scope-shipped'],
+            capture_output=True, timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        failed += 1
+        print(f'WARN issue {repo}#{n}: scope-shipped label timed out', file=sys.stderr)
+        continue
+    if label.returncode:
+        failed += 1
+        print(f'WARN issue {repo}#{n}: scope-shipped label failed', file=sys.stderr)
+        continue
+    print(f"scope-shipped: skipped {repo}#{n} with merged PR coverage", file=sys.stderr)
+
+for issue in kept:
+    n = issue['number']
+    repo = REPO_SLUGS.get(issue.get('repo', 'engine'), 'jakildev/IrredenEngine')
     r = fleet_github.run(
         ['issue', 'view', str(n), '--repo', repo,
          '--json', 'title,body,labels,comments'],
@@ -486,11 +438,15 @@ for issue in pending:
             f"adding `fleet:needs-plan` to route it through PLANNING-PROTOCOL.md "
             "before it can queue. — fleet-queue-ingest"
         )
-        fleet_github.run(
-            ['issue', 'comment', str(n), '--repo', repo,
-             '--body', comment],
-            capture_output=True, timeout=15,
+        cr = fleet_github.run(
+            fleet_github.comment_args("issue", str(n), '--repo', repo,
+             '--body', comment),
+            capture_output=True, timeout=15, once=True,
         )
+        if cr.returncode:
+            failed += 1
+            print(f'WARN issue {repo}#{n}: planning gate comment failed', file=sys.stderr)
+            continue
         er = fleet_github.run(
             ['issue', 'edit', str(n), '--repo', repo,
              '--add-label', 'fleet:needs-plan'],
@@ -657,17 +613,24 @@ for issue in data.get('retract_issues', []):
         continue
     gate_list = ', '.join(f'`{g}`' for g in gates)
     fleet_github.run(
-        ['issue', 'comment', str(n), '--repo', repo, '--body',
+        fleet_github.comment_args("issue", str(n), '--repo', repo, '--body',
          f'{gate_list} landed after this issue was queued. Removed '
          '`fleet:queued` so it leaves the worker pickup set until the gate '
          'clears — a planning queue-block held ingest but not pickup (#2740). '
          'The gate label itself is untouched; clearing it re-queues the issue '
-         'automatically.\n\n— fleet-queue-ingest'],
+         'automatically.\n\n— fleet-queue-ingest'),
         capture_output=True, timeout=15,
     )
     retracted += 1
     print(f'INFO issue {repo}#{n}: {", ".join(gates)} landed after queuing — '
           f'removed fleet:queued (gate labels untouched)', file=sys.stderr)
+
+if failed:
+    # The scout consumes the projection edge at spawn, before writes finish.
+    try:
+        os.unlink(os.path.expanduser('~/.fleet/state/seen-hashes/queue-manager-ingest'))
+    except FileNotFoundError:
+        pass
 
 print(f'{stamped},{skipped_already},{failed},{blocked_marked},{unblocked},{unblock_still},{plan_bounced},{revise_reconciled},{plan_race_reconciled},{retracted},{retract_skipped}')
 STAMP_PY

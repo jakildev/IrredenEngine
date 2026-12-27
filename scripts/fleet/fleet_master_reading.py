@@ -21,10 +21,9 @@ DEFAULT_DEADLINE_SECONDS = 300
 FAST_MANIFEST = Path("scripts/fleet/tests/tier_fast.txt")
 RUNNER = Path("scripts/fleet/tests/run_all.sh")
 UNREAD_THRESHOLD = 3
-FAIL_RE = re.compile(
-    r"^FAIL  (?P<name>\S+) \((?P<kind>exit \d+|timed out after \d+s|mutated host worktree)\)",
-    re.MULTILINE,
-)
+FAIL_RE = re.compile(r"^FAIL  (?P<name>\S+) \((?P<kind>[^)\n]+)\)", re.MULTILINE)
+FAILED_LIST_RE = re.compile(rf"^{re.escape(RUNNER.name)}: failed: (.+)$", re.MULTILINE)
+PASS_RE = re.compile(r"^PASS  (\S+)", re.MULTILINE)
 
 
 class MasterReadingError(RuntimeError):
@@ -168,10 +167,25 @@ def _failures(result: subprocess.CompletedProcess) -> list[tuple[str, str]]:
     return [(match.group("name"), match.group("kind")) for match in FAIL_RE.finditer(text)]
 
 
-def run_suites(clone, suites, deadline, env, runner, clock) -> tuple[str, list[str], str]:
-    """Run and confirm a full tier or one named suite in a prepared checkout."""
+def _listed_failures(result: subprocess.CompletedProcess) -> set[str]:
+    """The names in the runner's closing list, which has every failed suite."""
+    return set(" ".join(FAILED_LIST_RE.findall(result.stderr or "")).split())
+
+
+def passed_suites(result: subprocess.CompletedProcess) -> list[str]:
+    """The suites the runner says passed. Its exit status cannot tell: a run
+    whose suites were all skipped exits 0 too."""
+    return sorted(set(PASS_RE.findall(result.stdout or "")))
+
+
+def run_suites(
+    clone, suites, deadline, env, runner, clock
+) -> tuple[str, list[str], list[str], str]:
+    """`(verdict, failed, passed, error)` of a full tier or one named suite in
+    a prepared checkout, each failure confirmed by a second run. A suite in
+    neither list was skipped."""
     if not suites:
-        return "not-applicable", [], ""
+        return "not-applicable", [], [], ""
     command = [shutil.which("bash") or "bash", str(RUNNER)]
     if suites == _manifest_suites(clone / FAST_MANIFEST):
         command.extend(["--tier", "fast"])
@@ -181,15 +195,19 @@ def run_suites(clone, suites, deadline, env, runner, clock) -> tuple[str, list[s
         raise MasterReadingError("partial reads run exactly one suite at a time")
     full = runner(command, clone, deadline, env, clock)
     failures = _failures(full)
+    passed = passed_suites(full)
     if full.returncode == 0:
-        return "green", [], ""
+        return "green", [], passed, ""
     failed = sorted({name for name, _kind in failures})
-    if not (
-        full.returncode == 1
-        and failures
-        and all(kind.startswith("exit ") for _name, kind in failures)
-    ):
-        return "unread", failed, "runner did not produce a usable reading"
+    unusable = [f"{name} ({kind})" for name, kind in failures if not kind.startswith("exit ")]
+    listed = _listed_failures(full)
+    unusable += [
+        f"{name} (not in both failure reports)"
+        for name in sorted(listed.symmetric_difference(failed))
+    ]
+    if full.returncode != 1 or not failures or unusable:
+        detail = f": {', '.join(unusable)}" if unusable else ""
+        return "unread", failed, passed, f"runner did not produce a usable reading{detail}"
     confirmed = []
     for name in failed:
         timeout = max(1, min(30, math.ceil(_remaining(deadline, clock))))
@@ -216,8 +234,8 @@ def run_suites(clone, suites, deadline, env, runner, clock) -> tuple[str, list[s
         ):
             confirmed.append(name)
     if confirmed == failed:
-        return "red", failed, ""
-    return "unread", failed, "runner did not produce a usable reading"
+        return "red", failed, passed, ""
+    return "unread", failed, passed, "runner did not produce a usable reading"
 
 
 def reading_paths(fleet_root: Path, repository: str) -> tuple[Path, Path, Path]:
@@ -244,13 +262,19 @@ def read_tree_record(fleet_root: Path, repository: str, tree: str) -> dict | Non
     return payload if isinstance(payload, dict) else None
 
 
+def names_every_failure(record: dict) -> bool:
+    """False for a red record that does not say its failure list is complete.
+    Such a list may lack a suite that failed."""
+    return record.get("verdict") != "red" or record.get("failures_complete") is True
+
+
 def record_covers(record: dict | None, suites: list[str]) -> bool:
     """Whether a usable tree record answers every requested suite."""
     if not isinstance(record, dict) or record.get("verdict") not in {
         "green",
         "red",
         "not-applicable",
-    }:
+    } or not names_every_failure(record):
         return False
     if record.get("verdict") == "not-applicable":
         return not suites
@@ -285,6 +309,7 @@ def _publish_record(
     failed_suites: list[str],
     elapsed: float,
     error: str = "",
+    passed: list[str] | None = None,
 ) -> dict:
     record = {
         "repository": repository,
@@ -293,6 +318,8 @@ def _publish_record(
         "verdict": verdict,
         "suites": suites,
         "failed_suites": failed_suites,
+        "passed_suites": passed or [],
+        "failures_complete": verdict == "red",
         "elapsed_seconds": round(elapsed, 3),
         "attempted_at": _utc_now(),
         "delivered_issue": None,
@@ -303,6 +330,13 @@ def _publish_record(
     write_tree_record(fleet_root, repository, record)
     _write_atomic(commits / f"{commit}.json", record)
     return record
+
+
+def fixture_passed(selected: dict) -> list[str]:
+    """The suites a fixture's tier reading passed: all but the ones it lists
+    as failed or skipped."""
+    other = {*(selected.get("failed_suites") or []), *(selected.get("skipped_suites") or [])}
+    return [str(name) for name in selected.get("suites") or [] if name not in other]
 
 
 def fixture_reading(
@@ -329,6 +363,7 @@ def fixture_reading(
             [str(name) for name in selected.get("failed_suites") or []],
             float(selected.get("elapsed_seconds") or 0),
             str(selected.get("error") or ""),
+            fixture_passed(selected),
         )
     except (OSError, TypeError, ValueError, KeyError) as exc:
         return _publish_record(
@@ -440,7 +475,7 @@ def take_reading(
                 [],
                 clock() - started,
             )
-        verdict, failed, error = run_suites(
+        verdict, failed, passed, error = run_suites(
             clone, suites, deadline, child_env, runner, clock
         )
         return _publish_record(
@@ -453,6 +488,7 @@ def take_reading(
             failed,
             clock() - started,
             error,
+            passed,
         )
     except (MasterReadingError, OSError, TimeoutError, subprocess.SubprocessError) as exc:
         return _publish_record(
@@ -478,7 +514,11 @@ def update_unread_streak(
     logger=print,
     threshold: int = UNREAD_THRESHOLD,
     channel: str = "master-reading",
+    detail: str = "",
 ) -> int:
+    """Count consecutive unread attempts on `commit` in `channel`; `threshold`
+    of them write one alert, with `detail` as its error line. A read one clears
+    both."""
     key = _repo_key(repository)
     counter = Path(state_dir) / f"{channel}-unread" / f"{key}.json"
     alert_tag = "fleet-automerge" if channel == "master-reading" else channel
@@ -504,7 +544,7 @@ def update_unread_streak(
             f"{channel} unread: {repository}@{commit}\n"
             f"repository={repository}\ncommit={commit}\ncount={count}\n"
             f"updated_at={_utc_now()}\n"
-        )
+        ) + (f"error={detail}\n" if detail else "")
         try:
             _write_atomic(alert, payload)
         except OSError:

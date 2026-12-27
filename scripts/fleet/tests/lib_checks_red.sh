@@ -256,11 +256,15 @@ elif argv[:1] == ["api"] and argv[1].endswith("/events") and "--paginate" in arg
     n = argv[1].split("/issues/")[1].split("/")[0]
     for e in [] if flag_file("events-lag") else load("events.json", {}).get(n, []):
         print(json.dumps(e))
-elif argv[:1] == ["api"] and "/comments?per_page=100" in argv[1] and "--slurp" in argv:
+elif argv[:1] == ["api"] and "/comments?per_page=100" in argv[1] and "--paginate" in argv:
     if flag_file("comments-unreadable"):
         fail("gh: Bad Gateway (HTTP 502)")
     n = argv[1].split("/issues/")[1].split("/")[0]
-    print(json.dumps([load("comments.json", {}).get(n, [])]))
+    rows = load("comments.json", {}).get(n, [])
+    if "&since=" in argv[1]:
+        since = argv[1].split("&since=")[1]
+        rows = [row for row in rows if row["created_at"] >= since]
+    print(json.dumps([rows] if "--slurp" in argv else rows))
 elif len(argv) == 3 and argv[2] == "--paginate" and re.match(
         SLUG + r"/pulls/\d+/reviews\?per_page=100$", argv[1]):
     if flag_file("reviews-fail"):

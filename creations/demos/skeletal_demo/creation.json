@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Skeletal demo",
-  "description": "Procedural skeletal voxel entities with rig construction and round-trip verification.",
+  "description": "A thirty-joint snake ripples, a four-joint lamp nods, and a branching cross sways beside a static desk. Hover over each model to see how its voxels follow its joints, and use Animation speed to slow down or hold the pose.",
   "group": "physics",
   "tags": [
     "physics"
@@ -11,7 +11,7 @@
     {
       "name": "IRSkeletalDemo",
       "display": "Skeletal demo",
-      "description": "Builds and renders skeletal voxel entities with saved rig validation.",
+      "description": "A thirty-joint snake ripples, a four-joint lamp nods, and a branching cross sways beside a static desk. Hover over each model to see how its voxels follow its joints, and use Animation speed to slow down or hold the pose.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/skeletal_demo/main.cpp", "note": "three rigs and the sway system"},
+    {"path": "engine/prefabs/irreden/render/systems/system_update_joint_matrices.hpp", "note": "joint transforms to GPU matrices"}
+  ]
 }

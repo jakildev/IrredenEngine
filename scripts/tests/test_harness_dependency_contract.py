@@ -7,8 +7,8 @@ holds that list as the list of record and derives the real importer set from
 the source, so a script that grows a dependency the workflow does not install
 fails here instead of on a bare host.
 
-Population includes the harness scripts, its tests, and the perf modules
-those tests exercise. Perf modules imported after a ``sys.path`` insert
+Population includes the harness scripts, its tests, and the fleet and perf
+modules they exercise. Modules imported after a ``sys.path`` insert
 must be in the population, so their imports are checked as local source
 rather than classified as third-party packages.
 
@@ -75,6 +75,13 @@ _NEVER_ELIGIBLE = frozenset({
 _POPULATION_GLOBS = ("scripts/*.py", "scripts/tests/*.py")
 _POPULATION_FILES = (
     "scripts/fleet/fleet_codex_doctor.py",
+    "scripts/fleet/fleet_codex_usage.py",
+    "scripts/fleet/fleet_decline.py",
+    "scripts/fleet/fleet_gh_fallback.py",
+    "scripts/fleet/fleet_github.py",
+    "scripts/fleet/fleet_github_identity.py",
+    "scripts/fleet/fleet_runtime.py",
+    "scripts/fleet/fleet_trust.py",
     "scripts/fleet/lint_rules_commands.py",
     "scripts/perf/compare_perf_runs.py",
     "scripts/perf/quiet_guard.py",

@@ -19,15 +19,11 @@ if ! command -v git >/dev/null 2>&1; then
     exit 0
 fi
 
-PASS=0
-FAIL=0
+source "$SCRIPT_DIR/tests/lib_assert.sh"
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup EXIT
 TMPROOT=$(mktemp -d)
-
-ok()   { echo "  ok: $1";   PASS=$((PASS+1)); }
-fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 
 # Deterministic commit identity + dates so SHAs don't depend on wall-clock.
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=t@t
@@ -53,7 +49,7 @@ classify() {  # $1 = repo  BEFORE AFTER BASE_SHA — echoes the decision line
 }
 
 expect() {  # $1 = label  $2 = got  $3 = want
-    if [[ "$2" == "$3" ]]; then ok "$1 -> $2"; else fail "$1: got '$2' want '$3'"; fi
+    if [[ "$2" == "$3" ]]; then ok "$1 -> $2"; else bad "$1: got '$2' want '$3'"; fi
 }
 
 # --- T1: stacked child retargeted after parent SQUASH-merge ------------------
@@ -128,7 +124,7 @@ BEFORE=$(git -C "$R" rev-parse HEAD)
 GIT_COMMITTER_DATE="2026-02-02T00:00:00 +0000" \
     git -C "$R" commit -q --amend --no-edit
 AFTER=$(git -C "$R" rev-parse HEAD)
-[[ "$AFTER" != "$BEFORE" ]] || fail "T5 setup: AFTER SHA should differ from BEFORE"
+[[ "$AFTER" != "$BEFORE" ]] || bad "T5 setup: AFTER SHA should differ from BEFORE"
 expect "T5" "$(classify "$R" "$BEFORE" "$AFTER" "$BASE_SHA")" "rebase_only=true"
 
 add_at() {  # $1 = repo  $2 = (possibly nested) path  $3 = content  $4 = msg
@@ -195,6 +191,54 @@ AFTER=$(git -C "$R" rev-parse HEAD)
 expect "T9" "$(classify "$R" "$BEFORE" "$AFTER" "$BASE_SHA")" \
     "rebase_only=false"$'\n'"docs_only=true"
 
-echo
-echo "PASS=$PASS FAIL=$FAIL"
-[[ "$FAIL" -eq 0 ]]
+review=$'rebase_only=false\ndocs_only=false'
+R=$(new_repo merges)
+git -C "$R" checkout -qb feature
+add_at "$R" logic.py $'if active:\n    work()\n    finish()' feature
+BEFORE=$(git -C "$R" rev-parse HEAD)
+dedent() {
+    printf 'if active:\n    work()\nfinish()\n' > "$R/logic.py"
+}
+dedent
+git -C "$R" commit -qa --amend --no-edit
+expect "force-pushed dedent" "$(classify "$R" "$BEFORE" HEAD master)" "$review"
+git -C "$R" checkout -q master
+add "$R" upstream.py upstream
+git -C "$R" checkout -qb merged "$BEFORE"
+git -C "$R" merge -q --no-edit master
+MERGED=$(git -C "$R" rev-parse HEAD)
+expect "clean merge" "$(classify "$R" "$BEFORE" HEAD master)" "rebase_only=true"
+add "$R" notes.md docs
+expect "merge plus docs" "$(classify "$R" "$BEFORE" HEAD master)" $'rebase_only=false\ndocs_only=true'
+dedent
+git -C "$R" commit -qam dedent
+expect "merge plus docs and dedent" "$(classify "$R" "$BEFORE" HEAD master)" "$review"
+git -C "$R" checkout -qb indentation "$MERGED"
+dedent
+git -C "$R" commit -qam dedent
+expect "merge plus dedent" "$(classify "$R" "$BEFORE" HEAD master)" "$review"
+git -C "$R" checkout -qb code "$MERGED"
+add "$R" extra.py code
+expect "merge plus code" "$(classify "$R" "$BEFORE" HEAD master)" "$review"
+git -C "$R" checkout -qb binary "$MERGED"
+printf '\0binary' > "$R/data.bin"
+git -C "$R" add data.bin
+git -C "$R" commit -qm binary
+expect "merge plus binary" "$(classify "$R" "$BEFORE" HEAD master)" "$review"
+git -C "$R" checkout -qb edited "$MERGED"
+echo 'finish()' >> "$R/logic.py"
+git -C "$R" commit -qa --amend --no-edit
+expect "edit inside merge" "$(classify "$R" "$BEFORE" HEAD master)" "$review"
+git -C "$R" checkout -q master
+add "$R" more.py more
+git -C "$R" checkout -qb again "$MERGED"
+git -C "$R" merge -q --no-edit master
+expect "second clean merge" "$(classify "$R" "$MERGED" HEAD master)" "rebase_only=true"
+git -C "$R" checkout -q master
+add_at "$R" logic.py 'upstream()' conflict
+git -C "$R" checkout -q again
+if git -C "$R" merge -q --no-edit master; then exit 1; fi
+add_at "$R" logic.py 'resolved()' resolution
+expect "changed resolution" "$(classify "$R" "$MERGED" HEAD master)" "$review"
+
+summarize

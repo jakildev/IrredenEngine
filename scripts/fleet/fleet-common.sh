@@ -66,6 +66,9 @@ detect_engine_root() {
 #
 # Canonical form: /<lowercase-drive>/<rest> with forward slashes, e.g. both
 # `C:/Users/<account>` and `/c/Users/<account>` map to `/c/Users/<account>`.
+# An MSYS mount point is a third spelling it leaves alone: `/tmp/x` stays
+# `/tmp/x` while git's `C:/msys64/tmp/x` becomes `/c/msys64/tmp/x`. Compare two
+# paths git printed (`rev-parse --show-toplevel`, `--show-prefix`) instead.
 # On macOS/Linux every path
 # is returned byte-unchanged: no POSIX absolute path begins with a `<letter>:`
 # drive, and the single-letter-top-dir branch only rewrites an UPPERCASE drive
@@ -93,6 +96,19 @@ canonicalize_path_spelling() {
         return 0
     fi
     printf '%s' "$p"
+}
+
+# canonicalize_mounted_path — canonicalize_path_spelling for an absolute path
+# that may sit under an MSYS mount point. There the shell's /tmp/x and git's
+# C:/msys64/tmp/x name one directory, and only the mount table joins them;
+# cygpath reads it and names the drive path for both. Hosts without cygpath get
+# canonicalize_path_spelling alone.
+canonicalize_mounted_path() {
+    local p=$1 native
+    if command -v cygpath >/dev/null 2>&1 && native=$(cygpath -am "$p" 2>/dev/null); then
+        p=$native
+    fi
+    canonicalize_path_spelling "$p"
 }
 
 # fleet_worktree_registered <dir> — succeed only when Git recognizes <dir>
@@ -833,4 +849,342 @@ fleet_env_override_names() {
         esac
     done
     printf '%s' "${names[*]-}"
+}
+
+# fleet_native_pid_host — true where a pid written by a native Python daemon is
+# a Windows pid, which bash's kill (MSYS pids) can neither see nor signal.
+# FLEET_SCOUT_REAP_OSTYPE overrides the platform probe so every arm is testable
+# from one host.
+fleet_native_pid_host() {
+    case "${FLEET_SCOUT_REAP_OSTYPE:-$OSTYPE}" in
+        msys*|cygwin*) return 0 ;;
+    esac
+    return 1
+}
+
+# _fleet_path_identity <path> — one lowercase spelling per file: symlinks
+# followed, so a scout started through ~/bin and the same scout after a
+# self-reload (which execs the resolved path) compare equal.
+_fleet_path_identity() {
+    local p
+    p=$(canonicalize_path_spelling "$1")
+    [[ ! -e "$p" ]] || p=$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")
+    ! command -v cygpath >/dev/null 2>&1 || p=$(cygpath -m "$p")
+    printf '%s' "$p" | tr '[:upper:]' '[:lower:]'
+}
+
+# _fleet_split_windows_argv <command line> — decode it into the caller's array
+# `tokens` as the C runtime decodes it for a native process: a blank outside
+# quotes ends an argument; 2n backslashes before a quote are n backslashes and
+# the quote delimits; one more makes the quote text; any other backslash is
+# text. The program name comes first and has no escapes. Fails, with the
+# arguments before that point in `tokens`, at a quote left open and at a doubled
+# quote inside quotes, which C runtimes read in different ways.
+_fleet_split_windows_argv() {
+    local rest arg="" started=0 quoted=0 slashes
+    local program=$'^[ \t]*(([^ \t"]|"[^"]*")+)(.*)$' blanks=$'^[ \t]+'
+    local bare=$'^[^ \t"\\\\]+' inside='^[^"\\]+' escape='^(\\+)("?)'
+    tokens=()
+    [[ "$1" =~ $program ]] || return 1
+    tokens+=("${BASH_REMATCH[1]//\"/}")
+    rest=${BASH_REMATCH[3]}
+    while [[ -n "$rest" ]]; do
+        if (( ! quoted )) && [[ "$rest" =~ $blanks ]]; then
+            (( ! started )) || tokens+=("$arg")
+            arg="" started=0
+            rest=${rest:${#BASH_REMATCH[0]}}
+            continue
+        fi
+        started=1
+        if [[ "$rest" =~ $escape ]]; then
+            slashes=${BASH_REMATCH[1]}
+            rest=${rest:${#slashes}}
+            if [[ -n "${BASH_REMATCH[2]}" ]]; then
+                if (( ${#slashes} % 2 )); then
+                    arg+=${slashes:0:${#slashes} / 2}'"'
+                    rest=${rest:1}
+                    continue
+                fi
+                slashes=${slashes:0:${#slashes} / 2}
+            fi
+            arg+=$slashes
+        elif [[ "$rest" == '"'* ]]; then
+            (( ! quoted )) || [[ "$rest" != '""'* ]] || return 1
+            quoted=$((1 - quoted))
+            rest=${rest:1}
+        else
+            (( quoted )) && [[ "$rest" =~ $inside ]] || [[ "$rest" =~ $bare ]]
+            arg+=${BASH_REMATCH[0]}
+            rest=${rest:${#BASH_REMATCH[0]}}
+        fi
+    done
+    (( ! quoted )) || return 1
+    (( ! started )) || tokens+=("$arg")
+}
+
+# fleet_scout_daemon_script <command line> — print the script path when the
+# command line is a scout daemon's, `?` when it may be one but cannot be read
+# with certainty, else fail. The options before the script follow CPython's own
+# grammar: single letters that group, the last of which may take a value, and
+# -c, -m or a lone `-` in place of a script. An option outside that grammar, or
+# an argument that cannot be decoded, gives `?`, so a form nobody listed can
+# neither select a process to stop nor hide a scout. Keep both functions in sync
+# with split_windows_argv and is_scout_daemon_argv in fleet-health;
+# test_fleet_up_scout_reap.sh runs the pairs over one list and checks them
+# against a real interpreter.
+fleet_scout_daemon_script() {
+    local flags='[bBdEiIOPqRsStuvx]*' unquoted=${1//\"/} name script decoded=1 i=1
+    local -a tokens=()
+    # Windows finds the script under any case of its name.
+    [[ "${unquoted,,}" == *fleet-state-scout* ]] || return 1
+    _fleet_split_windows_argv "$1" || decoded=0
+    name=${tokens[0]-}
+    name=${name##*[\\/]}
+    [[ "${name,,}" == python* ]] || return 1
+    while [[ "${tokens[i]-}" == -?* ]]; do
+        if [[ "${tokens[i]}" =~ ^-(${flags}[cmhV?]|-version$|-help) ]]; then
+            return 1
+        elif [[ "${tokens[i]}" =~ ^-(${flags}[WX]|-check-hash-based-pycs)$ ]]; then
+            i=$((i + 2))
+        elif [[ "${tokens[i]}" =~ ^-${flags}([WX].*)?$ ]]; then
+            i=$((i + 1))
+        elif [[ "${tokens[i]}" == -- ]]; then
+            i=$((i + 1))
+            break
+        else
+            printf '?'
+            return 0
+        fi
+    done
+    if (( i >= ${#tokens[@]} && ! decoded )); then
+        printf '?'
+        return 0
+    fi
+    script=${tokens[i]-}
+    script=${script//\\//}
+    name=${script##*/}
+    [[ "${name,,}" == fleet-state-scout ]] || return 1
+    for (( i++; i < ${#tokens[@]}; i++ )); do
+        case "${tokens[i]}" in
+            --once|--print-surface|--exit-with-parent|-h|--help) return 1 ;;
+        esac
+    done
+    (( decoded )) || script='?'
+    printf '%s' "$script"
+}
+
+# _fleet_windows_processes — `<windows pid> <creation time> <command line>` for
+# every live process on the host, the command line only for a Python one, and `?`
+# for a Python one whose command line Windows does not give, as it does for a
+# process that is exiting or belongs to an elevated session. Line breaks become a
+# space to keep one row per process; every other character stays, because two
+# checkouts' paths may differ only in their spacing. Fails when the process table
+# cannot be read, which is not the same as empty.
+_fleet_windows_processes() {
+    local table
+    # shellcheck disable=SC2016  # PowerShell variables, not bash ones
+    table=$(powershell -NoProfile -Command \
+        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | ForEach-Object { $born = 0; if ($_.CreationDate) { $born = $_.CreationDate.ToFileTimeUtc() }; $line = ""; if ($_.Name -like "python*") { $line = $_.CommandLine -replace "[\r\n]+", " "; if (-not $line) { $line = "?" } }; [string]$_.ProcessId + " " + $born + " " + $line }' \
+        2>/dev/null) || return 1
+    printf '%s\n' "${table//$'\r'/}"
+}
+
+# _fleet_stop_windows_process <windows pid> <creation time> — end that process
+# and no other. Windows can hand the pid to a new process at any moment after
+# the table was read, so the open handle comes first: it pins the pid, the
+# creation time then proves whose it is, and Kill goes through the same handle.
+_fleet_stop_windows_process() {
+    # shellcheck disable=SC2016  # PowerShell variables, not bash ones
+    powershell -NoProfile -Command "\$id = $1; \$born = $2; "'$ErrorActionPreference = "Stop"; $p = Get-Process -Id $id; if ($null -eq $p.Handle) { exit 1 }; $now = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -OperationTimeoutSec 20; if ($null -eq $now -or $now.CreationDate.ToFileTimeUtc() -ne $born) { exit 1 }; $p.Kill()' \
+        >/dev/null 2>&1
+}
+
+# _fleet_publish_pid_file <new-file> <pid-file> — move <new-file> to <pid-file>
+# unless a scout has published there, in which case the scout's file stays and
+# <new-file> goes. Fails, keeping <new-file>, when the move fails and no file is
+# there. Each arm is one step that refuses an existing target, so no scout can
+# publish in between; `mv -n` may look first and rename after. On Windows that
+# is File.Move, because a hard link needs a filesystem that has them. The paths
+# travel in the environment, which leaves nothing to quote.
+_fleet_publish_pid_file() {
+    local from="$1" to="$2"
+    if ! fleet_native_pid_host; then
+        ln "$from" "$to" 2>/dev/null || [[ -e "$to" ]] || return 1
+        rm -f "$from"
+        return 0
+    fi
+    if command -v cygpath >/dev/null 2>&1; then
+        from=$(cygpath -w "$from")
+        to=$(cygpath -w "$to")
+    fi
+    # shellcheck disable=SC2016  # PowerShell variables, not bash ones
+    FLEET_MOVE_FROM="$from" FLEET_MOVE_TO="$to" powershell -NoProfile -Command \
+        '$ErrorActionPreference = "Stop"; [System.IO.File]::Move($env:FLEET_MOVE_FROM, $env:FLEET_MOVE_TO)' \
+        >/dev/null 2>&1 || [[ -e "$2" ]] || return 1
+    rm -f "$1"
+}
+
+# fleet_pid_record <pid-file> — the file's content without the whitespace around
+# it, or nothing when it cannot be read. Whitespace inside stays, and a NUL byte,
+# which bash would drop from the captured text, reads as `?`: removing either
+# would join two numbers into the pid of a process the file never named.
+fleet_pid_record() {
+    local record
+    record=$(cat "$1" 2>/dev/null | LC_ALL=C tr '\000' '?' || true)
+    record=${record#"${record%%[![:space:]]*}"}
+    printf '%s' "${record%"${record##*[![:space:]]}"}"
+}
+
+# _fleet_drop_pid_file <pid-file> <pid> — remove the file if it still records
+# <pid>; fail, leaving the file in place, when it records anything else. The
+# rename takes the file before its content is read, so a scout that publishes
+# its own pid meanwhile writes a new file, which is never touched. Windows
+# refuses the rename while a writer has the file open; that is a failure too.
+# A taken file that cannot be put back stays as <pid-file>.drop.$$, and every
+# later call fails after trying again, so the caller reads the file afresh.
+_fleet_drop_pid_file() {
+    local pid_file="$1" pid="$2" taken="$1.drop.$$"
+    if [[ -e "$taken" ]]; then
+        _fleet_publish_pid_file "$taken" "$pid_file" || true
+        return 1
+    fi
+    [[ -e "$pid_file" ]] || return 0
+    mv -f "$pid_file" "$taken" 2>/dev/null || return 1
+    if [[ "$(fleet_pid_record "$taken")" == "$pid" ]]; then
+        rm -f "$taken"
+        return 0
+    fi
+    _fleet_publish_pid_file "$taken" "$pid_file" || true
+    return 1
+}
+
+# fleet_stop_windows_scouts <caller> <pid-file> <script> [<grace-polls>]
+# Stop every scout daemon running <script>, and drop the pid file only once none
+# is left and the pid it records is dead. The pid file never selects a process
+# to stop: Windows recycles pids fast, and the file is shared by every checkout
+# under this home, so it can name a stranger or another checkout's live scout.
+# A scout that cannot be placed is not stopped either: one started by a relative
+# path, which is relative to a directory or drive its command line does not give,
+# or one whose command line cannot be read with certainty. A process is a pid and
+# a creation time, and what one poll learned about it holds for the later ones, so
+# a scout whose command line Windows stops giving is still that scout. A Python
+# process that never gave one, whatever held its pid before, counts as a scout
+# only when the pid file names it: any host may run others, and they must not
+# stop every launch.
+# The first <grace-polls> polls (a second apart, default 0) only watch, for a
+# caller that has already asked the scout to exit; the next
+# FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
+# table again because a self-reload replaces the process under a new pid.
+# Returns 1 when a scout of this checkout may still be running: with the pid
+# file naming a survivor when one outlives the polls, with the file naming a
+# live process when a scout that cannot be placed is left, and with the file
+# untouched when the process table cannot be read. Where the pid file cannot be
+# written, the message names the file that holds the pid instead.
+fleet_stop_windows_scouts() {
+    local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
+    local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 announced=" "
+    local want processes pid born known was cmdline found kind file_pid file_pid_alive survivor i
+    local unpublished="$pid_file.drop.$$"
+    local -a pids births unplaced
+    local -A seen=()  # pid -> `<creation time> ours|unplaced|other`
+    want=$(_fleet_path_identity "$script")
+    while :; do
+        # Read before the table: a pid written after it would look dead.
+        file_pid=$(fleet_pid_record "$pid_file")
+        if ! processes=$(_fleet_windows_processes); then
+            echo "$caller: cannot read the Windows process table; a fleet-state-scout may still be running" >&2
+            return 1
+        fi
+        pids=()
+        births=()
+        unplaced=()
+        file_pid_alive=0
+        while read -r pid born cmdline; do
+            [[ "$pid" =~ ^[0-9]+$ && "$born" =~ ^[0-9]+$ ]] || continue
+            [[ "$pid" != "$file_pid" ]] || file_pid_alive=1
+            # Another creation time is another process, so nothing learned about
+            # the pid holds for it. 0 means Windows gave none: that neither
+            # clears a possible scout nor vouches for anything else.
+            known=${seen[$pid]-}
+            was=${known% *}
+            if [[ "$known" == *" other" ]]; then
+                (( born != 0 && born == was )) || known=""
+            elif (( born != was && born != 0 && was != 0 )); then
+                known=""
+            fi
+            if [[ -n "$cmdline" && "$cmdline" != "?" ]]; then
+                kind=other
+                if found=$(fleet_scout_daemon_script "$cmdline"); then
+                    # One leading slash, either way round, is the root of whatever
+                    # drive a native process is on; two are a share, except in
+                    # //?/ and //./.
+                    if [[ "$found" != [A-Za-z]:/* && "$found" != //[!/.?]* ]]; then
+                        kind=unplaced
+                    elif [[ "$(_fleet_path_identity "$found")" == "$want" ]]; then
+                        kind=ours
+                    fi
+                fi
+            elif [[ -n "$known" ]]; then
+                born=$was
+                kind=${known#* }
+            elif [[ "$cmdline" == "?" && "$pid" == "$file_pid" ]]; then
+                kind=unplaced
+            else
+                continue  # not a Python process; a fork for each is slow on MSYS
+            fi
+            seen[$pid]="$born $kind"
+            case "$kind" in
+                ours) pids+=("$pid"); births+=("$born") ;;
+                unplaced) unplaced+=("$pid") ;;
+            esac
+        done <<<"$processes"
+        if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )); then
+            # The table was judged by the pid read before it. A pid published
+            # since, or one held in a file that could not be put back, may be a
+            # scout the table did not show as one, so only an unchanged record
+            # ends the search.
+            if (( ! file_pid_alive )); then
+                ! _fleet_drop_pid_file "$pid_file" "$file_pid" || [[ -e "$pid_file" ]] || return 0
+            elif [[ ! -e "$unpublished" && "$(fleet_pid_record "$pid_file")" == "$file_pid" ]]; then
+                echo "$caller: left $pid_file; windows pid $file_pid is alive and is not this checkout's fleet-state-scout"
+                return 0
+            fi
+        fi
+        (( poll < limit )) || break
+        if (( poll >= grace )); then
+            (( ${#pids[@]} > 0 || ${#unplaced[@]} == 0 )) || break
+            for (( i = 0; i < ${#pids[@]}; i++ )); do
+                pid=${pids[i]}
+                if [[ "$announced" != *" $pid "* ]]; then
+                    echo "$caller: stopping fleet-state-scout (windows pid $pid)"
+                    announced+="$pid "
+                fi
+                _fleet_stop_windows_process "$pid" "${births[i]}" || true
+            done
+        fi
+        poll=$((poll + 1))
+        sleep 1
+    done
+    survivor=""
+    if (( ${#pids[@]} > 0 )); then
+        echo "$caller: fleet-state-scout still running (windows pid ${pids[*]})" >&2
+        [[ " ${pids[*]} " == *" $file_pid "* ]] || survivor=${pids[0]}
+    fi
+    if (( ${#unplaced[@]} > 0 )); then
+        echo "$caller: left a fleet-state-scout whose command line does not show its checkout (windows pid ${unplaced[*]}); stop it by hand if it is this one's" >&2
+        (( ${#pids[@]} > 0 || file_pid_alive )) || survivor=${unplaced[0]}
+    fi
+    if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )) && [[ ! -e "$unpublished" ]]; then
+        echo "$caller: $pid_file is still being written; a fleet-state-scout may be starting" >&2
+    fi
+    if [[ -n "$survivor" ]] && _fleet_drop_pid_file "$pid_file" "$file_pid"; then
+        printf '%s\n' "$survivor" > "$unpublished"
+        _fleet_publish_pid_file "$unpublished" "$pid_file" || true
+    fi
+    if [[ -e "$unpublished" ]]; then
+        echo "$caller: cannot write $pid_file; $unpublished names windows pid $(fleet_pid_record "$unpublished")" >&2
+    else
+        echo "$caller: $pid_file names windows pid $(fleet_pid_record "$pid_file")" >&2
+    fi
+    return 1
 }

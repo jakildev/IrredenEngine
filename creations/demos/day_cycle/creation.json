@@ -12,7 +12,7 @@
     {
       "name": "IRDayCycle",
       "display": "Day cycle",
-      "description": "Shows continuous day-cycle lighting alongside boundary and timer events.",
+      "description": "A sun crosses the sky over a floor and three cubes in a 20-second day, sweeping their shadows across the ground while the sky warms at dawn and dusk. Try pausing the day, or changing how fast it passes in settings.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/day_cycle/main.cpp", "note": "the sun tick and the clock settings"},
+    {"path": "engine/prefabs/irreden/common/sim_clock.hpp", "note": "pause and time scale"}
+  ]
 }

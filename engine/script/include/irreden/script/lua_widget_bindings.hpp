@@ -63,7 +63,6 @@
 // not `(x, y, w, h)` — the binding composes the ivec2s, so Lua authors in
 // plain ints (no per-creation math usertype needed).
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_entity.hpp>

@@ -1058,7 +1058,8 @@ def finish_sequence(fail_at, fault, loss):
 
     The runtime runs on (`alive`), has died stopped (`recorded`), or has died
     and another reader has moved the loss from the stop to the window
-    (`written`). Its lease is in the hold's snapshot, covered throughout.
+    (`written`). Its lease is in the hold's snapshot, covered throughout, with
+    one busy sample the hold let pass, which a GUARDED report has to show.
     """
     real["rmtree"](quiet.ROOT, ignore_errors=True)
     vars(world).clear()
@@ -1071,6 +1072,8 @@ def finish_sequence(fail_at, fault, loss):
         "covered_through": 1e12})
     _, window = run("record-create", "--pid", suite_pid, *WINDOW)
     quiet.enter_hold(window, ["pane"])
+    quiet.atomic_json(quiet.RECORDS / window / "exemptions" / "one.json",
+                      {"tag": "pane", "detail": "sample"})
     world.dead = loss != "alive"
     if loss == "written":
         with quiet.hold_lock():
@@ -1088,7 +1091,8 @@ def finish_sequence(fail_at, fault, loss):
     want = {"GUARDED": 0, "BREACH": 76}.get(text.partition("\n")[0])
     if world.struck == reports[0]:
         want = 76
-    answered = first is not None and first[0] == want
+    answered = first is not None and first[0] == want and (
+        want != 0 or "pane exempt sample" in text)
     run("finish", window, "0", "--report", str(reports[1]))
     run("status")
     texts = [report.read_text() if report.exists() else "" for report in reports]

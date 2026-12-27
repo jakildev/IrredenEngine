@@ -15,7 +15,6 @@
 // layer) is C++-only; entity sees IComponentDataLuaTyped only via the
 // virtual interface, so the layering stays one-way (script → entity).
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/entity/i_component_data.hpp>

@@ -19,6 +19,7 @@ unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME \
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 if [[ ! -x "$DISPATCHER" ]]; then
     echo "SKIP: fleet-dispatcher not found at $DISPATCHER" >&2
@@ -98,6 +99,12 @@ exit 0
 STUB
 printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_BIN/pgrep"
 chmod +x "$STUB_BIN"/*
+cat > "$STUB_BIN/gh" <<'WAITGH'
+#!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+exit 99
+WAITGH
+chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
 
 # --- Fixture ----------------------------------------------------------------

@@ -15,13 +15,15 @@
 //   3. The discrete boundary + timer events firing alongside the continuous
 //      query (logged on the tick they cross).
 //
-// No reference images are committed: a wall-clock fixed-step loop makes a
-// time-varying scene non-deterministic by frame count, so render-verify has
-// no per-phase reference to pin (the wall-clock lighting_sun_orbit demo
-// likewise commits none).
+// The viewer pauses the day or changes its speed through the sim clock: the
+// PAUSE TIME command and the `Paused` / `Time scale` settings.
+//
+// The render references are structural gates: the sun position depends on how
+// many updates ran before a capture, so there is no stable per-pixel image.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_input.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
@@ -32,9 +34,11 @@
 
 #include <irreden/render/camera.hpp>
 #include <irreden/render/camera_controls.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/presentation.hpp>
 
 // Sim-clock substrate.
 #include <irreden/common/sim_clock.hpp>
@@ -44,12 +48,15 @@
 
 // Scene components.
 #include <irreden/common/command_suite_capture.hpp>
+#include <irreden/common/settings_registry.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 // Scene systems.
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 
 #include <list>
 
@@ -68,12 +75,53 @@ constexpr std::uint64_t kNoonPhaseOffset = kDayPeriodTicks / 2;
 // pipeline next to the cycle.
 constexpr std::uint64_t kQuarterDayTicks = kDayPeriodTicks / 4;
 
+constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(0, 0), 0.0f, "default_view"};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {2.0f, vec2(0, 0), 0.0f, "day_noon_zoom2"},
     {4.0f, vec2(0, 0), 0.0f, "day_noon_zoom4"},
+    kDefaultView,
 };
 
+constexpr float kMinTimeScale = 0.25f;
+constexpr float kMaxTimeScale = 8.0f;
+
+constexpr IRInput::KeyMouseButtons kPauseKey = IRInput::kKeyButtonSpace;
+
 int g_autoWarmupFrames = 0;
+bool g_pauseTapPending = false;
+
+void setDayPaused(bool paused) {
+    if (paused) {
+        IRSim::pause();
+    } else {
+        IRSim::resume();
+    }
+}
+
+// Space is also the held modifier of the Space + left-drag camera pan, so a press
+// only arms the toggle: a left click before the release makes it a pan, and a
+// release without one is a tap. Commands dispatch before the UPDATE pipeline, so
+// a press and release seen in one tick still toggles.
+void resolvePauseTap() {
+    if (!g_pauseTapPending) {
+        return;
+    }
+    if (IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED)) {
+        g_pauseTapPending = false;
+        return;
+    }
+    if (IRInput::checkKeyMouseButton(kPauseKey, IRInput::RELEASED)) {
+        g_pauseTapPending = false;
+        setDayPaused(!IRSim::isPaused());
+    }
+}
+
+// The settings slider clamps what it reads into its range and writes the result
+// back, so reporting a paused clock's 0 would restart it. A paused clock reports
+// the rate that resume() restores.
+float sliderTimeScale() {
+    return IRSim::isPaused() ? 1.0f : IRSim::timeScale();
+}
 
 // Reads the continuous day fraction and steers the global sun + sky. This is
 // the demo's whole point: every visible lighting cue below is a pure function
@@ -129,21 +177,24 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
     IREngine::gameLoop();
     return 0;
 }
 
 void initSystems() {
-    // Sim-clock systems lead the UPDATE pipeline so CYCLE_BOUNDARY_DETECT /
-    // TIMER_FIRE observe the freshly advanced tick the same frame; the voxel /
-    // transform systems follow.
+    // The pause tap settles before the clock advances. The sim-clock systems come
+    // next so CYCLE_BOUNDARY_DETECT / TIMER_FIRE observe the freshly advanced tick
+    // the same frame; the voxel / transform systems follow.
     std::list<IRSystem::SystemId> updatePipeline = {
+        IRSystem::createFrameSystem("DayCyclePauseTap", resolvePauseTap),
         IRSystem::createSystem<IRSystem::SIM_CLOCK_ADVANCE>(),
         IRSystem::createSystem<IRSystem::CYCLE_BOUNDARY_DETECT>(),
         IRSystem::createSystem<IRSystem::TIMER_FIRE>(),
     };
     updatePipeline.splice(updatePipeline.end(), IRPrefab::Pipeline::voxelUpdate());
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::RENDERING_VELOCITY_2D_ISO>());
@@ -151,19 +202,54 @@ void initSystems() {
         renderPipeline.end(),
         IRPrefab::Pipeline::worldRender({IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()})
     );
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    // TEXT_TO_TRIXEL owns the text resources the presentation overlays batch into.
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({
+            .with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()},
+        })
+    );
 
     // Runs first so the lighting passes pick up the new sun.
     renderPipeline.push_front(IRSystem::createFrameSystem("DayCycleSunTick", driveSunFromDayCycle));
 
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
 void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    IRPrefab::Settings::registerBool(
+        "Paused",
+        [] { return IRSim::isPaused(); },
+        setDayPaused,
+        "Hold the sun where it is"
+    );
+    IRPrefab::Settings::registerFloat(
+        "Time scale",
+        kMinTimeScale,
+        kMaxTimeScale,
+        sliderTimeScale,
+        IRSim::setTimeScale,
+        "How fast the day passes; 1 is a 20-second day"
+    );
+
+    IRCommand::createCommand(
+        IRInput::KEY_MOUSE,
+        IRInput::PRESSED,
+        kPauseKey,
+        [] { g_pauseTapPending = true; },
+        IRInput::kModifierNone,
+        IRInput::kModifierNone,
+        "PAUSE TIME",
+        "Pause or resume the day"
+    );
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands();
 }
 
 void initEntities() {
@@ -180,7 +266,7 @@ void initEntities() {
     // surface a standing entity rests on is the most-negative end.
     constexpr float kFloorTopSurfaceZ = kFloorCenterZ - kFloorThicknessZ * 0.5f;
 
-    IREntity::createEntity(
+    const IREntity::EntityId floor = IREntity::createEntity(
         C_LocalTransform{vec3{0.0f, 0.0f, kFloorCenterZ}},
         C_VoxelSetNew{
             IRMath::ivec3{48, 48, kFloorThicknessZ},
@@ -188,6 +274,9 @@ void initEntities() {
             true
         }
     );
+    IRPrefab::HoverHelp::set(floor, "Ground slab. Its shading follows the sun.");
+    constexpr const char *kCubeHelp =
+        "Cube. Its shadow sweeps across the ground as the day passes.";
     const IRMath::Color cubeColors[] = {
         IRMath::Color{200, 120, 90, 255},
         IRMath::Color{110, 190, 210, 255},
@@ -198,12 +287,13 @@ void initEntities() {
     // clear of the floor's top face. Their transforms are untouched, which is
     // what makes the exemplar's difference attributable.
     for (int i : {0, 2}) {
-        IREntity::createEntity(
+        const IREntity::EntityId cube = IREntity::createEntity(
             C_LocalTransform{
                 vec3{static_cast<float>(i * 12 - 12), static_cast<float>(i * 8 - 8), -4.0f}
             },
             C_VoxelSetNew{IRMath::ivec3{6, 6, 12}, cubeColors[i], true}
         );
+        IRPrefab::HoverHelp::set(cube, kCubeHelp);
     }
     // GROUND exemplar. Its translation IS the floor's top surface, with
     // no half-height term: a GROUND-anchored body's ground-contact face sits
@@ -211,10 +301,12 @@ void initEntities() {
     // is spelled `translation.z = kFloorTopSurfaceZ` and nothing else. The two
     // control cubes above still carry the hand-computed z the CENTER anchor
     // forces, and still float — that gap is the demonstration.
-    IREntity::createEntity(
+    const IREntity::EntityId centerCube = IREntity::createEntity(
         C_LocalTransform{vec3{0.0f, 0.0f, kFloorTopSurfaceZ}},
         C_VoxelSetNew{IRMath::ivec3{6, 6, 12}, cubeColors[1], EntityAnchor::GROUND}
     );
+    IRPrefab::HoverHelp::set(centerCube, kCubeHelp);
+    IRPrefab::HoverHelp::setProbeTarget(centerCube);
 
     // Materialize the sim clock singleton, then the generic day cycle + a
     // quarter-day recurring timer. cycleFraction("day") starts at 0.5 (noon)

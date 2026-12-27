@@ -7,6 +7,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
+export FLEET_LOAD_AVG=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 [[ -x "$DISPATCHER" ]] || { echo "test setup: fleet-dispatcher not found" >&2; exit 1; }
 source "$(dirname "$0")/lib_assert.sh"
@@ -69,7 +70,12 @@ exit 0
 TMUXEOF
 printf '#!/usr/bin/env bash\nexit 1\n' > "$BIN/pgrep"
 printf '#!/usr/bin/env bash\nexit 99\n' > "$BIN/fleet-claim"
-printf '#!/usr/bin/env bash\nexit 99\n' > "$BIN/gh"
+cat > "$BIN/gh" <<'WAITGH'
+#!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+exit 99
+WAITGH
+chmod +x "$BIN/gh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/codex"
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"

@@ -23,6 +23,18 @@ trampoline catch `std::exception` in-process and forward `what()` through
 `LUAJIT_UNWIND_EXTERNAL` independently, so a binding that wants propagation can
 flip the sol2 macro without rebuilding LuaJIT.
 
+sol2 compiles its type checks on Lua values only when `SOL_ALL_SAFETIES_ON` is
+set, and it reads the macro at its first include. A `#define` in a header
+therefore depends on include order: a source file that reached sol2 another way
+first would compile every binding unchecked, and a `nil` written to a `vec3`
+member would be read through a null userdata pointer. The macro also selects
+the bodies of inline templates, so two source files that disagree break the
+one-definition rule. The `sol2` CMake target carries it for that reason, which
+also covers `ir_lua_codegen`, a consumer that does not link the script library.
+With it on, `sol::function` is `sol::protected_function`. One call shape differs
+from the unchecked type: several return values are requested as `call<A, B>()`,
+because `call<std::tuple<A, B>>()` asks Lua for a single value.
+
 ## Three component declaration kinds
 
 A Lua-typed component (runtime `IRComponent.register`) is one

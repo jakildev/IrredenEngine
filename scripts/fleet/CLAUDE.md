@@ -99,9 +99,10 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
   dotted path `git -C <root> show "<rev>:./<path>"` (`./` is cwd-relative).
 - **A pid file a Python daemon writes holds a Windows pid on native Windows**
   (`os.getpid()`), which bash's `kill` / `kill -0` (MSYS pids) cannot see.
-  Probe or stop it natively (`reap_stale_scout` in `fleet-up`, `fleet-health`'s
-  `_windows_pid_alive`), and check the command line before stopping a pid
-  Windows may have recycled.
+  Probe or stop it natively (`fleet_stop_windows_scouts` in `fleet-common.sh`,
+  `fleet-health`'s `_windows_pid_alive`), re-check the process's identity
+  through an open handle before killing a pid Windows may have recycled, and
+  remove the pid file only once the pid it records is dead.
 - **`--help` and docstrings track the code.** A `--help` that slices its own
   header derives the end from the first non-`#` line or ships a regression
   test; adding or removing an enumerated pass/subcommand/sweep updates every
@@ -116,7 +117,8 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
 - **Path-containment checks normalize before the literal match.** Collapse
   `.`/`..`/repeated slashes (`normalize_path` in `fleet-guard-worktree-edit`)
   and canonicalize platform spellings (`canonicalize_path_spelling` in
-  `fleet-common.sh`) first; ship the escape shapes (`..`-relative,
+  `fleet-common.sh`; it leaves an MSYS mount point such as `/tmp` alone, so
+  compare git's own output there) first; ship the escape shapes (`..`-relative,
   `..`-embedded-absolute, allowlist-prefix rides like `/tmp/../…`) as
   hermetic cases with the guard.
 - **Worktree scoping is assignment-derived, not cwd-derived.** `fleet-up` bakes

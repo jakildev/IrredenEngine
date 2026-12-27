@@ -24,16 +24,21 @@ if [[ "$name" == "test_fleet_test_subjects.py" && -f subject-under-test \
       && ! -f subject-registered ]]; then
     printf '%s\n' "RUN   $name" "FAIL  $name (exit 1)" \
         "run_all.sh: 1 suite(s) — 0 passed, 1 failed, 0 skipped"
+    echo "run_all.sh: failed: $name" >&2
     exit 1
 fi
 if [[ -f probe-fail ]]; then
     printf '%s\n' "RUN   $name" "FAIL  $name (exit 1)" \
         "run_all.sh: 1 suite(s) — 0 passed, 1 failed, 0 skipped"
+    echo "run_all.sh: failed: $name" >&2
     exit 1
 fi
 printf '%s\n' "RUN   $name" "PASS  $name" \
     "run_all.sh: 1 suite(s) — 1 passed, 0 failed, 0 skipped"
 """
+
+
+LISTED = "run_all.sh: failed: test_probe.py\n"
 
 
 def run(*args, cwd=None):
@@ -165,7 +170,7 @@ class MasterReadingCase(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "tree\n", "")
             if "--tier" in args:
                 output = "FAIL  test_probe.py (exit 1)\n"
-                return subprocess.CompletedProcess(args, 1, output, "")
+                return subprocess.CompletedProcess(args, 1, output, LISTED)
             if "--only" in args:
                 output = "FAIL  test_probe.py (exit 1)\n"
                 return subprocess.CompletedProcess(args, 1, output, "")
@@ -295,12 +300,17 @@ class MasterReadingCase(unittest.TestCase):
                 self.assertIn(phase, result["error"])
 
     def test_unusable_runner_results_are_unread(self):
+        probe = "FAIL  test_probe.py (exit 1)\n"
         cases = {
-            "exit-two": (2, "runner error\n"),
-            "timed-out": (1, "FAIL  test_probe.py (timed out after 30s)\n"),
-            "mutated": (1, "FAIL  test_probe.py (mutated host worktree)\n"),
+            "exit-two": (2, "runner error\n", ""),
+            "timed-out": (1, "FAIL  test_probe.py (timed out after 30s)\n", LISTED),
+            "mutated": (1, "FAIL  test_probe.py (mutated host worktree)\n", LISTED),
+            "unknown-kind": (1, probe + "FAIL  test_new.sh (a new kind)\n",
+                             "run_all.sh: failed: test_probe.py test_new.sh\n"),
+            "listed-only": (1, probe, "run_all.sh: failed: test_probe.py test_new.sh\n"),
+            "no-list": (1, probe, ""),
         }
-        for name, (returncode, output) in cases.items():
+        for name, (returncode, output, errors) in cases.items():
             with self.subTest(name=name):
                 commit = self.commit(name, name=f"test_{name}.py")
 
@@ -309,10 +319,19 @@ class MasterReadingCase(unittest.TestCase):
                         confirmation = "FAIL  test_probe.py (exit 1)\n"
                         return subprocess.CompletedProcess(args, 1, confirmation, "")
                     if "--tier" in args:
-                        return subprocess.CompletedProcess(args, returncode, output, "")
+                        return subprocess.CompletedProcess(args, returncode, output, errors)
                     return reading._run_process(args, cwd, deadline, env, clock)
 
                 self.assertEqual(self.take(commit, runner=runner)["verdict"], "unread")
+
+    def test_a_red_record_with_no_complete_failure_list_is_read_again(self):
+        commit = self.commit("red", failing=True)
+        record = self.take(commit)
+        self.assertTrue(reading.record_covers(record, record["suites"]))
+        del record["failures_complete"]
+        self.assertFalse(reading.record_covers(record, record["suites"]))
+        reading.write_tree_record(self.fleet, reading.ENGINE_REPO, record)
+        self.assertTrue(self.take(commit)["failures_complete"])
 
     def test_failure_that_passes_confirmation_is_unread(self):
         commit = self.commit("transient failure")
@@ -320,7 +339,7 @@ class MasterReadingCase(unittest.TestCase):
         def runner(args, cwd, deadline, env, clock):
             if "--tier" in args:
                 output = "FAIL  test_probe.py (exit 1)\n"
-                return subprocess.CompletedProcess(args, 1, output, "")
+                return subprocess.CompletedProcess(args, 1, output, LISTED)
             if "--only" in args:
                 return subprocess.CompletedProcess(args, 0, "PASS  test_probe.py\n", "")
             return reading._run_process(args, cwd, deadline, env, clock)

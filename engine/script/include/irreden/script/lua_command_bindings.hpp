@@ -14,7 +14,6 @@
 // `lua_pipeline_bindings.hpp`. Command keys come from the stringized ids in
 // `IRCommand::kCommandInfo`, so C++ and Lua identifiers cannot drift.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/common/command_suite_registry.hpp>

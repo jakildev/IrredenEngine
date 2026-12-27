@@ -6,6 +6,7 @@ The read-only half of the fleet-unblock skill
 samples, the dispatcher log tail and one open-issue plus one open-PR listing
 per repo, and prints:
 
+  waits      shared decline conditions still holding after six hours
   dispatch   cache age, pool utilisation, last dispatch, idle ticks since it
   queue      per repo: claimable here / host-pinned away / ghost / in-flight /
              blocked / in progress
@@ -409,7 +410,7 @@ def untriaged_section(open_issues):
 
 
 def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
-           alerts_dir=None, now=None, runtime_env=None):
+           alerts_dir=None, now=None, runtime_env=None, state_dir=None):
     now = now or datetime.now(timezone.utc)
     alerts_dir = alerts_dir or Path(
         os.environ.get("FLEET_ALERTS_DIR", Path.home() / ".fleet/alerts"))
@@ -460,6 +461,15 @@ def survey(state, issues_by_repo, prs_by_repo, host, usage_dir, log_path,
             "untriaged": untriaged_section(open_issues),
             "dependents": dependent_impacts(open_issues, open_prs, key),
         }
+    directory = Path(state_dir or os.environ.get("FLEET_STATE_DIR") or Path(usage_dir).parent)
+    try:
+        waits = json.loads((directory / "waits.json").read_text())
+    except (OSError, ValueError):
+        waits = []
+    report["overdue_waits"] = [
+        dict(wait, age_seconds=int(now.timestamp() - wait["created"])) for wait in waits
+        if wait["target"].split(":")[1] in issues_by_repo
+        and now.timestamp() - wait["created"] > 6 * 3600]
     return report
 
 
@@ -469,6 +479,9 @@ def render(report):
     out = []
     d = report["dispatch"]
     out.append(f"fleet-survey  host={report['host']}  cache age {d['cache_age_s']}s")
+    for wait in report.get("overdue_waits", []):
+        out.append(f"  {wait['target']} {wait['role']} waiting {wait['age_seconds']/3600:.1f}h "
+                   f"on {wait['mode']} {wait['value']}")
     out.append("\n## Dispatch")
     out.append(f"  last dispatch: {d['last_dispatch'] or '(none in log tail)'}; "
                f"idle ticks since: {d['idle_ticks']}")
@@ -613,7 +626,7 @@ def main(argv=None):
     report = survey(state, issues, prs, args.host or fleet_task_class._current_host(),
                     args.usage_dir or fleet_home / "state" / "usage", log_path,
                     args.alerts_dir or os.environ.get("FLEET_ALERTS_DIR") or fleet_home / "alerts",
-                    now=now, runtime_env=runtime_env)
+                    now=now, runtime_env=runtime_env, state_dir=state_path.parent)
     print(json.dumps(report, indent=2) if args.json else render(report))
     return 0
 

@@ -196,6 +196,13 @@ void pauseSound(SoundHandle handle);
 /// Moves a playing or paused sound to @p seconds, clamped to `[0, duration]`;
 /// a non-finite @p seconds is a no-op.
 void seekSound(SoundHandle handle, double seconds);
+/// Sets how fast a sound plays: 1.0 is as recorded, 0.5 half speed and an
+/// octave down (pitch follows the rate). Clamped to
+/// `[kMinSoundPlaybackRate, kMaxSoundPlaybackRate]`; a non-finite @p rate is a
+/// no-op. `soundPosition` advances at the new rate.
+void setSoundPlaybackRate(SoundHandle handle, float rate);
+/// The sound's playback rate, or `nullopt` for a handle that is not live.
+std::optional<float> soundPlaybackRate(SoundHandle handle);
 /// Seconds on the sound's own timeline of the audio most recently handed to
 /// the output device (output latency not included): continuous while playing,
 /// constant while paused or prepared. A creation that follows a sound derives

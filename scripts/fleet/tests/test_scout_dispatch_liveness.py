@@ -158,6 +158,7 @@ class TestDispatchLiveness(unittest.TestCase):
                 results = [subprocess.CompletedProcess([], 0, usage, "")]
                 if quiet is not None:
                     results.append(subprocess.CompletedProcess([], 0, quiet, ""))
+                results.append(subprocess.CompletedProcess([], 0, "open", ""))
                 with patch.object(_mod.subprocess, "run", side_effect=results):
                     self.assertEqual(_mod._dispatch_gate_open(), expected)
 
@@ -186,12 +187,13 @@ class TestDispatchLiveness(unittest.TestCase):
         (self.state / "dispatcher.pid").write_text("123\n")
         (self.state / "dispatch").mkdir()
         quiet_status = ["off"]
+        load_status = ["open"]
 
         def run_stub(argv, **_kwargs):
             names = {Path(part).name for part in argv}
             if "fleet-dispatcher" in names:
                 scope = argv[-1]
-                output = "open" if scope == "all" else quiet_status[0]
+                output = {"all": "open", "quiet": quiet_status[0], "load": load_status[0]}[scope]
                 return subprocess.CompletedProcess(argv, 0, output + "\n", "")
             if "fleet_task_class.py" in names:
                 lane = argv[-1]
@@ -208,6 +210,12 @@ class TestDispatchLiveness(unittest.TestCase):
             _mod.run_dispatch_liveness_lanes()
             for lane in _mod.DISPATCH_LIVENESS_ROLES:
                 self.assertTrue((self.alerts / f"dispatch-liveness-{lane}").exists())
+            load_status[0] = "closed:host load"
+            _mod.run_dispatch_liveness_lanes()
+            for lane in _mod.DISPATCH_LIVENESS_ROLES:
+                self.assertFalse((self.alerts / f"dispatch-liveness-{lane}").exists())
+            load_status[0] = "open"
+            _mod.run_dispatch_liveness_lanes()
             quiet_status[0] = "held owner=benchmark"
             _mod.run_dispatch_liveness_lanes()
             for lane in _mod.DISPATCH_LIVENESS_ROLES:

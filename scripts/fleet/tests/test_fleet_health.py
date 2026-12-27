@@ -17,6 +17,7 @@ import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SUBJECT = Path(__file__).resolve().parents[1] / "fleet-health"
 if not SUBJECT.is_file():
@@ -31,6 +32,8 @@ fleet_health.__file__ = str(SUBJECT)
 exec(compile(SUBJECT.read_text(), str(SUBJECT), "exec"), fleet_health.__dict__)  # noqa: S102
 fleet_github = fleet_health.fleet_github
 sys.path.insert(0, str(SUBJECT.parent))
+import fleet_host_load  # noqa: E402
+
 try:
     from fleet_perf_capture import write_capture_status  # noqa: E402
 except ImportError:
@@ -249,6 +252,14 @@ class Env(unittest.TestCase):
         with pinned_clock(instant):
             return self.run_report(*args)
 
+    def test_last_and_open_sleep_gaps(self):
+        gap = {"start": 0, "end": 3600, "seconds": 3600}
+        (self.root / "state/host-gap.json").write_text(json.dumps({"last": gap, "open": gap}))
+        _, report = self.run_report()
+        text = fleet_health.render_text(report)
+        for key in ("last", "open"):
+            self.assertIn(f"Sleep gap ({key}) 1970-01-01T00:00:00Z to 1970-01-01T01:00:00Z", text)
+
     def test_public_text_term_file_is_informational(self):
         rc, report = self.run_report()
         self.assertFalse(report["public_text_terms"]["configured"])
@@ -320,6 +331,49 @@ class Env(unittest.TestCase):
         self.assertIn("reason=none reason-value=none", fleet_health.render_text(report))
         self.assertFalse(any("performance capture lane" in item
                              for item in report["warnings"]))
+
+
+class HostLoad(Env):
+    def test_live_load_without_record(self):
+        with patch.object(fleet_host_load, "current", return_value=(None, 14, None)):
+            _, report = self.run_report()
+        self.assertIn("Host load (1m): unavailable cores=14", fleet_health.render_text(report))
+        self.assertIn("Last hour: no load readings", fleet_health.render_text(report))
+        self.assertEqual(report["host_load"]["gate"], "open")
+        self.assertFalse((self.root / "state/host-load.json").exists())
+
+    def test_hour_and_independent_warnings(self):
+        host = fleet_host_load
+        now = int(dt.datetime.fromisoformat(fixture_clock(2).replace("Z", "+00:00")).timestamp())
+        record = self.root / "state/host-load.json"
+        for gate, offered in (("open", 14), ("closed", 14), ("open", 6)):
+            with self.subTest(gate=gate, offered=offered):
+                closed = gate == "closed"
+                load = 30 if closed else 3
+                rows = [host.Reading(t, t, load, 14, offered, 28,
+                                     high_since=now - 120 if closed else None,
+                                     pressure_since=now - 60 if closed and t >= now - 60 else None,
+                                     closed_since=now - 60 if closed and t >= now - 60 else None)
+                        for t in (now - 120, now - 60, now)]
+                rows[-1].offered = 14
+                rows.insert(0, host.Reading(now - 3601, 0, 100, 14, 6, 28))
+                record.write_text(json.dumps([vars(r) for r in rows]))
+                before = record.read_bytes()
+                with patch.object(host, "current", return_value=(load, 14, 14)):
+                    _, report = self.run_report_at(fixture_clock(2))
+                self.assertEqual(before, record.read_bytes())
+                self.assertEqual(report["host_load"]["gate"], gate)
+                hour = report["host_load"]["hour"]
+                self.assertEqual((hour["median"], hour["maximum"]), (load, load))
+                self.assertEqual(hour["high_share"], int(closed))
+                self.assertEqual(hour["closed_seconds"], 60 if closed else 0)
+                self.assertEqual(hour["longest_high_all_offered_seconds"], 120 if closed else 0)
+                warnings = " ".join(report["warnings"])
+                self.assertEqual("Host load gate closed" in warnings, closed)
+                self.assertEqual("Cores withheld" in warnings, offered < 14)
+                self.assertIn(f"cores=14 offered=14 gate={gate}", fleet_health.render_text(report))
+                _, later = self.run_report_at(fixture_clock(4))
+                self.assertEqual(later["host_load"]["hour"]["samples"], 0)
 
 
 class Dispatches(Env):
@@ -855,13 +909,20 @@ class DaemonsAndWindow(Env):
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"
             "Python.app/Contents/MacOS/Python /x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /x/fleet-state-scout --interval 5",
+            "/usr/bin/python3 -u /x/fleet-state-scout --interval=5",
+            "/usr/bin/python3 -uX utf8 /x/fleet-state-scout",
+            "/usr/bin/python3 --option-of-a-later-python /x/fleet-state-scout",
         ):
             self.assertTrue(m(argv), argv)
         for argv in (
             r"C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout",
             "/usr/bin/python3 /x/fleet-state-scout --print-surface",
             "/usr/bin/python3 /x/fleet-state-scout --once",
+            "/usr/bin/python3 /x/fleet-state-scout --interval 1 --exit-with-parent",
             "bash /x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 - /x/fleet-state-scout",
+            "/usr/bin/python3 -uc pass /x/fleet-state-scout",
             "/usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py",
         ):
             self.assertFalse(m(argv), argv)

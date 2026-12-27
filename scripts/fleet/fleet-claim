@@ -850,24 +850,15 @@ _label_host() {
     echo "${rest%%-*}"
 }
 
-# _amending_owner_live <label-name> [<pr>] [<repo>]
-#   _claim_owner_live for an amending label, at the PR-label TTL
-#   (FLEET_CLAIM_STALE_SECS). A non-amending label returns 1.
-_amending_owner_live() {
-    local label_name="$1" pr="${2:-}" repo="${3:-$(repo_from_ns)}"
-    _AMENDING_OWNER_DISPATCH=""
-    _AMENDING_SUPERSEDED_BY=""
-    [[ "$label_name" == fleet:amending-* ]] || return 1
-    _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" "$pr" \
-        "${FLEET_CLAIM_STALE_SECS:-1800}"
+_awake_age() {
+    if [[ -f "${FLEET_STATE_DIR:-$HOME/.fleet/state}/host-gap.json" ]]; then
+        python3 "$FLEET_LIB_DIR/fleet_host_gap.py" age "$1" "$2" | tr -d '\r'
+    else
+        echo "$(( $2 - $1 ))"
+    fi
 }
 
-# _crosshost_backstop_secs
-#   How long another host's fleet:amending-* / fleet:claim-* label survives a
-#   sweep on this host. Only the owning host can judge liveness, and
-#   `fleet-up` clears a returning host's own claims (reset-sweep-host-claims),
-#   so this only serves a host that went dark without `fleet-down`. It must
-#   outlast a live long task on the owning host.
+# No local evidence can vouch for a remote owner.
 _crosshost_backstop_secs() {
     echo "${FLEET_CLAIM_CROSSHOST_STALE_SECS:-43200}"
 }
@@ -913,11 +904,11 @@ _clear_sweep_cooldown() {
 #   claimant can take over instead of yielding forever. Returns 0 iff it
 #   removed >=1 holder (caller should re-attempt the claim), 1 otherwise.
 #
-#   Scoped to the transient PR-label claims (reviewing/resolving/amending).
+#   Scoped to the transient reviewing/resolving/amending/planning claims.
 #   Issue `fleet:claim-*` locks have their own longer-TTL + PR-existence sweep
 #   in cmd_cleanup_gh and must not be second-guessed from the claim hot path.
-#   Reuses the cleanup sweep's liveness predicate: a same-host amending label
-#   whose owner is live is never force-swept, and a cross-host amending label,
+#   Reuses the cleanup sweep's liveness predicate: a same-host label
+#   whose owner is live is never force-swept, and a remote claim,
 #   which this host cannot judge, waits out the cross-host backstop.
 #   For the amending prefix this decide-then-remove runs inside the per-PR
 #   amend lock that cmd_amending_claim holds across the whole acquire — the
@@ -926,7 +917,7 @@ _clear_sweep_cooldown() {
 _sweep_stale_prefix_holders() {
     local repo="$1" target="$2" prefix="$3" mine="$4"
     case "$prefix" in
-        fleet:reviewing-|fleet:resolving-|fleet:amending-) ;;
+        fleet:reviewing-|fleet:resolving-|fleet:amending-|fleet:planning-) ;;
         *) return 1 ;;
     esac
     command -v gh >/dev/null 2>&1 || return 1
@@ -948,15 +939,21 @@ _sweep_stale_prefix_holders() {
         added=$(label_added_epoch "$repo" "$target" "$h")
         [[ "$added" -gt 0 ]] || continue            # unknown age — leave it
         h_ttl="$stale_secs"
-        if [[ "$h" == fleet:amending-* && "$(_label_host "$h")" != "$this_host" ]]; then
+        local age=$(( now - added ))
+        if [[ "$(_label_host "$h")" == "$this_host" ]]; then
+            age=$(_awake_age "$added" "$now")
+            if [[ "$prefix" == fleet:planning- ]]; then
+                h_ttl="${FLEET_CLAIM_STALE_SECS_PLANNING:-3600}"
+            fi
+        else
             h_ttl=$(_crosshost_backstop_secs)
         fi
-        (( now - added < h_ttl )) && continue       # within TTL — legit holder
+        (( age < h_ttl )) && continue       # within TTL — legit holder
         # Verdict is data, not an error (see _claim_owner_live): 0 = live
         # owner, leave it; 1/2 both proceed to the removal below, which this
         # path already gates on the full TTL.
         local _alive_rc=0
-        _amending_owner_live "$h" "$target" "$repo" || _alive_rc=$?
+        _claim_owner_live "$h" "$(_ns_of_repo "$repo")" "$target" "$h_ttl" || _alive_rc=$?
         (( _alive_rc == 0 )) && continue            # same-host live owner
         local _rm_rc=0
         if [[ "$h" == fleet:amending-* ]]; then
@@ -1860,9 +1857,8 @@ sys.stdout.write(unsafe_base_reason(labels, files) or "")
                     echo "fleet-claim claim: $stackable_pr is not a stackable base ($stack_reject) — refusing claim" >&2
                     return 1
                 fi
-                # No base-ancestry containment gate: a native stack self-heals
-                # a base missing a merged blocker via `gh stack sync` / the
-                # server-side cascade.
+                # Most stacks deliver even on a base missing a merged blocker.
+                # A blocked worker can decline against that base head.
                 stackable_branch="$pr_head"
                 ;;
             "")
@@ -2483,7 +2479,7 @@ _issue_has_unswept_claim() {
         [[ "$scope" == "host" ]] && continue
         [[ -d "$CLAIMS_DIR/$(slugify "$issue_num")" ]] || continue
         added=$(label_added_epoch "$repo" "$issue_num" "$lbl")
-        if [[ "$added" -eq 0 ]] || (( now - added < stale_secs )); then
+        if [[ "$added" -eq 0 ]] || (( $(_awake_age "$added" "$now") < stale_secs )); then
             return 0
         fi
         _claim_owner_live "$lbl" "$(_ns_of_repo "$repo")" "$issue_num" "$stale_secs" && return 0
@@ -3284,17 +3280,9 @@ cmd_planning_claim() {
 }
 cmd_planning_release() { _cmd_pr_label_release "fleet:planning-" "planning-release" "${1:-}" "${2:-unknown}" "issue"; }
 
-# decline <kind> <N> [<agent>] --reason "<why>" [--objection | --delivered-by <PR>]
-# — the honest exit for a
-# dispatch target the iteration cannot work. Posts the `declined: <role>/
-# <class> @<host>-<agent> <reason>` record FIRST (the dispatcher's completion
-# contract, fleet_completion.py, reads it and remembers the item off that
-# verdict so this host does not re-elect it until it changes), then releases
-# the lane's claim through FLEET_TARGET_RELEASE — the kind table the
-# dispatcher claimed with. Comment before release: a crash between the two
-# leaves a labelled target over a readable record for the TTL reaper, never
-# a silent release. Not a dispatch-outcome stamp: a decline is the diligent
-# no-pick. <agent> defaults to the cwd's basename — the pane's worktree.
+# decline <kind> <N> [<agent>] --reason "<why>" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]
+# A shared wait must be confirmed before release. Another pane can take
+# the claim immediately and only sees the thread, never our local receipt.
 cmd_decline() {
     local kind="${1:-}" num="${2:-}"
     shift 2 2>/dev/null || true
@@ -3304,7 +3292,7 @@ cmd_decline() {
         agent="$1"
         shift
     fi
-    local reason="" objection=0 delivered_by="" delivered_by_set=0
+    local reason="" objection=0 delivered_by="" delivered_by_set=0 wait_mode="" wait_value=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --reason)
@@ -3315,6 +3303,17 @@ cmd_decline() {
                 reason="$2"; shift 2
                 ;;
             --reason=*) reason="${1#--reason=}"; shift ;;
+            --wait-head|--wait-head=*|--wait-run|--wait-run=*)
+                [[ -z "$wait_mode" ]] || return 2
+                wait_mode="${1#--wait-}"; wait_mode="${wait_mode%%=*}"
+                if [[ "$1" == *=* ]]; then
+                    wait_value="${1#*=}"; shift
+                else
+                    [[ $# -ge 2 ]] || return 2
+                    wait_value="$2"; shift 2
+                fi
+                [[ -n "$wait_value" ]] || return 2
+                ;;
             --objection) objection=1; shift ;;
             --delivered-by)
                 [[ $# -ge 2 ]] || {
@@ -3336,15 +3335,23 @@ cmd_decline() {
     # Empty for a claimless kind (`merge`): the comment is the whole record.
     local sub="${FLEET_TARGET_RELEASE[$kind]}"
     if [[ ! "$num" =~ ^[0-9]+$ ]]; then
-        echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR>]" >&2
+        echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]" >&2
         return 2
     fi
     if [[ -z "$reason" ]]; then
         echo "fleet-claim decline: --reason is required — the comment IS the record" >&2
         return 2
     fi
-    if [[ "$reason" =~ ^\[(objection|delivered-by\ \#[0-9]+)\]([[:space:]]|$) ]]; then
-        echo "fleet-claim decline: --reason starts with a reserved marker token; use the matching flag" >&2
+    if [[ -n "$wait_mode" ]] && (( objection || delivered_by_set )); then
+        echo "fleet-claim decline: a wait cannot accompany another marker" >&2
+        return 2
+    fi
+    if [[ "$wait_mode" == head && "$kind" =~ ^(task|plan|planreview)$ ]]; then
+        echo "fleet-claim decline: no PR head for $kind" >&2
+        return 2
+    fi
+    if [[ "$reason" == *fleet-wait* || "$reason" == *'[wait-'* || "$reason" =~ ^\[(objection|delivered-by\ \#[0-9]+)\]([[:space:]]|$) ]]; then
+        echo "fleet-claim decline: --reason contains a reserved marker token; use the matching flag" >&2
         return 2
     fi
     if (( delivered_by_set )) && [[ ! "$delivered_by" =~ ^[0-9]+$ ]]; then
@@ -3392,7 +3399,22 @@ cmd_decline() {
         fi
         return 1
     fi
-    if [[ -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
+    local wait_rc=3 line="$kind:${REPO_NS:-engine}:$num" base
+    if [[ "$kind" == merge && -z "$marker$wait_mode" ]]; then
+        wait_mode=auto
+    fi
+    if [[ -n "$wait_mode" ]]; then
+        if [[ "$kind" == stack ]]; then
+            base=$(sed -n 's/^stackable_pr=//p' "$CLAIMS_DIR/$(slugify "$num").meta") || return 2
+            [[ "$base" =~ ^[1-9][0-9]*$ ]] || return 2
+            line+=":$base"
+        fi
+        wait_rc=0
+        python3 "$FLEET_LIB_DIR/fleet_decline.py" publish "$repo" "$line" "${who%%/*}" \
+            "$host-$agent" "$wait_mode" "$wait_value" "$comment" "${FLEET_STATE_DIR:-$HOME/.fleet/state}" || wait_rc=$?
+        (( wait_rc == 0 || wait_rc == 3 )) || return "$wait_rc"
+    fi
+    if (( wait_rc == 3 )) && [[ -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
         gh api "repos/${repo}/issues/${num}/comments" \
             -f "body=${comment}" >/dev/null 2>&1 \
             || echo "fleet-claim decline: WARN could not post the declined: comment on ${repo}#${num}" >&2
@@ -3583,11 +3605,13 @@ _cleanup_sweep_label() {
     _amend_owner="$_AMENDING_OWNER_DISPATCH"
     _amend_superseded="$_AMENDING_SUPERSEDED_BY"
 
-    # Another host's amending label: this host cannot judge its owner, so it
+    # Another host's label: this host cannot judge its owner, so it
     # waits out the cross-host backstop rather than the PR-label TTL.
     local label_ttl="$stale_secs"
-    if [[ "$label_name" == fleet:amending-* && "$(_label_host "$label_name")" != "$this_host" ]]; then
+    if [[ "$(_label_host "$label_name")" != "$this_host" ]]; then
         label_ttl=$(_crosshost_backstop_secs)
+    else
+        age=$(_awake_age "$added_epoch" "$now")
     fi
 
     # Confirmed-orphan fast path for reviewing/resolving claims on PRs and
@@ -3604,7 +3628,7 @@ _cleanup_sweep_label() {
     # rather than a _prlabel-* marker, but a CONFIRMED-dead
     # verdict lands in the same orphan lane: the short grace instead
     # of the 30-min TTL. Cross-host labels can't be vouched for locally:
-    # reviewing/resolving stay on the full TTL, amending on the backstop.
+    # all wait for the cross-host backstop.
     local prlabel_orphan=0
     case "$label_name" in
         fleet:amending-*)
@@ -3769,8 +3793,8 @@ open_issue_claim_labels() {
 # cmd_cleanup_gh <repo> [<repo> ...]
 #   Five-pass GitHub label sweep — see help text for the full contract.
 #   With CLEANUP_OWN_HOST=1 (`cleanup --gh --own-host`, the follower form the
-#   scout spawns) it runs passes 1–2 over labels naming this host only and
-#   skips passes 3–5, which stay with the authoritative poller's full run.
+#   scout spawns) it runs passes 1, 2 and 4 over labels naming this host only and
+#   skips passes 3 and 5, which stay with the authoritative poller's full run.
 CLEANUP_OWN_HOST=0
 cmd_cleanup_gh() {
     if ! command -v gh >/dev/null 2>&1; then
@@ -3940,6 +3964,7 @@ for issue in issues:
                 if [[ "$claim_host" != "$this_host" ]]; then
                     (( age < crosshost_stale_secs )) && continue
                 else
+                    age=$(_awake_age "$added_epoch" "$now")
                     (( age < claim_issue_stale_secs )) && continue
                     local _live_rc=0
                     _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
@@ -3986,11 +4011,6 @@ for issue in issues:
         done <<< "$open_claim_plan"
     done
 
-    if (( CLEANUP_OWN_HOST )); then
-        echo "cleanup --gh --own-host: removed $total_removed stale label(s) naming $this_host"
-        return 0
-    fi
-
     # Third pass: sweep stale `fleet:stewarding-*` labels off open
     # fleet:epic issues. A stewardship session is one transient
     # epic-steward iteration; the TTL is looser than the PR-label sweep
@@ -3999,6 +4019,7 @@ for issue in issues:
     # claims live on issues.
     local steward_stale_secs="${FLEET_CLAIM_STALE_SECS_STEWARD:-3600}"
     for repo in "${repos[@]}"; do
+        (( CLEANUP_OWN_HOST )) && break
         local steward_plan
         steward_plan=$(gh issue list --repo "$repo" --state open \
             --label "fleet:epic" \
@@ -4027,6 +4048,9 @@ for issue in issues:
             [[ "$added_epoch" -eq 0 ]] && continue
 
             local age=$(( now - added_epoch ))
+            if [[ "$(_label_host "$label_name")" == "$this_host" ]]; then
+                age=$(_awake_age "$added_epoch" "$now")
+            fi
             [[ $age -lt $steward_stale_secs ]] && continue
             if _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
                     "$issue_num" "$steward_stale_secs"; then
@@ -4098,7 +4122,10 @@ for issue in issues:
             local _pha="${_prest#*-}"                # <host>-<agent>
             local _phost="${_pha%%-*}"               # <host>
             local _pagent="${_pha#*-}"               # <agent>
-            if [[ "$_phost" == "$this_host" ]]; then
+            if [[ "$_phost" != "$this_host" ]]; then
+                (( CLEANUP_OWN_HOST || age < crosshost_stale_secs )) && continue
+            else
+                age=$(_awake_age "$added_epoch" "$now")
                 local _pmarker="$CLAIMS_DIR/_prlabel-${_ptag}-${_pagent}"
                 if [[ ! -f "$_pmarker" || "$(cat "$_pmarker" 2>/dev/null)" != "$issue_num" ]]; then
                     planning_orphan=1
@@ -4113,7 +4140,7 @@ for issue in issues:
             local _planning_grace="${FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS:-120}"
             if (( planning_orphan )); then
                 [[ $age -lt $_planning_grace ]] && continue
-            elif [[ $age -lt $planning_stale_secs ]]; then
+            elif [[ "$_phost" == "$this_host" && $age -lt $planning_stale_secs ]]; then
                 continue
             fi
 
@@ -4138,6 +4165,11 @@ for issue in issues:
             fi
         done <<< "$planning_plan"
     done
+
+    if (( CLEANUP_OWN_HOST )); then
+        echo "cleanup --gh --own-host: removed $total_removed stale label(s) naming $this_host"
+        return 0
+    fi
 
     # Fifth pass: reap flag-token-consumed claim labels — a label whose
     # <agent> segment starts with '--' can only exist because a flag was
@@ -4408,7 +4440,8 @@ cmd_check_stale() {
         if [[ -f "$dir/created" ]]; then
             created=$(cat "$dir/created")
         fi
-        local age=$(( now - created ))
+        local age
+        age=$(_awake_age "$created" "$now")
         if [[ $age -ge $max_age ]]; then
             local slug
             slug=$(basename "$dir")
@@ -4437,7 +4470,8 @@ cmd_check_stale() {
         [[ -n "$wt" ]] || continue
         local epoch_n=$(( ${epoch:-0} ))
         [[ $epoch_n -gt 0 ]] || continue
-        local res_age=$(( now - epoch_n ))
+        local res_age
+        res_age=$(_awake_age "$epoch_n" "$now")
         [[ $res_age -ge $reservation_max_age ]] || continue
 
         local escalated_flag="$RESERVATIONS_DIR/$wt.escalated"
@@ -4663,6 +4697,7 @@ from fleet_branch_match import (
     PARKED_PR_LABELS,
 )
 import fleet_claim_liveness as liveness
+import fleet_host_gap
 
 work, host, now_s, ttl_s = sys.argv[1:5]
 repos = sys.argv[5].split() if sys.argv[5] else []
@@ -4787,7 +4822,7 @@ fs_by_task = {}
 for c in fs_claims:
     repo = c["repo"]
     fs_by_task[(repo, c["issue"])] = c
-    age = now - c.get("created", 0)
+    age = fleet_host_gap.age(state_dir, c.get("created", 0), now)
     op = has_open_pr(repo, c["issue"])
     if op is None:
         if age >= ttl:
@@ -7166,7 +7201,7 @@ case "${1:-}" in
         ;;
     decline)
         if [[ -z "${2:-}" || -z "${3:-}" ]]; then
-            echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR>]" >&2
+            echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]" >&2
             exit 2
         fi
         shift
@@ -7460,14 +7495,17 @@ commands:
                                 line:
                                 <url><TAB><headRefName><TAB><author><TAB><number>.
                                 Empty stdout means no eligible blocker.
-  decline <kind> <number> [agent] --reason "<why>" [--objection | --delivered-by <PR>]
+  decline <kind> <number> [agent] --reason "<why>" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]
                                 the honest exit for a dispatch target
                                 (FLEET_DISPATCH_TARGET) the iteration
                                 cannot work: posts the `declined:`
                                 record on the target, then releases the
                                 lane's claim via FLEET_TARGET_RELEASE
                                 (fleet-common.sh). Agent defaults to the
-                                cwd basename. No marker is temporary;
+                                cwd basename. Use --wait-head for a push
+                                or --wait-run for hosted CI. No marker
+                                waits on a mergeable merger target's
+                                head, otherwise it is temporary.
                                 --objection holds a lane objection seven
                                 days; --delivered-by names a merged PR that
                                 already shipped an issue target.
@@ -7569,11 +7607,9 @@ commands:
                                     nothing is ever re-added from
                                     local state. A dead writer's
                                     intent is retired by the next
-                                    lock holder. Cross-host amending
+                                    lock holder. Cross-host PR and planning
                                     labels wait out FLEET_CLAIM_
-                                    CROSSHOST_STALE_SECS (43200);
-                                    cross-host reviewing/resolving
-                                    labels age out on pure TTL,
+                                    CROSSHOST_STALE_SECS (43200),
                                 (2) fleet:claim-* labels off open
                                     issues where the claim is
                                     abandoned — age > TTL (default
@@ -7615,8 +7651,8 @@ commands:
                                 issues are preserved as a historical
                                 "who worked on this" record.
                                 --own-host (the scout's follower form)
-                                runs (1)-(2) over labels naming this
-                                host only and skips (3)-(5).
+                                runs (1), (2), (4) for this host
+                                and skips (3) and (5).
   review-claim <pr> <agent>     atomically claim a PR for review/smoke
                                 work via a
                                 fleet:reviewing-<host>-<agent> label.

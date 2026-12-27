@@ -53,4 +53,5 @@ IRSystem.appendSystem(IRTime.UPDATE, IRSystem.registerSystem({
 
 -- fadeOut(music, 1500) would ramp the music to silence and stop it; left out
 -- here so the loop keeps playing for the demo. pauseSound(music) holds its
--- position for a later startSound; stop(handle) stops and reclaims it.
+-- position for a later startSound; stop(handle) stops and reclaims it;
+-- setSoundPlaybackRate(music, 0.5) plays it at half speed, an octave down.

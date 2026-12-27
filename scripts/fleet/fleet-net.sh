@@ -146,6 +146,10 @@ gh() {
         "${run[@]}" "$@"
         return $?
     fi
+    if [[ "$2" == comment ]]; then
+        python3 "$_FLEET_NET_GH_FALLBACK" post -- "$@"
+        return $?
+    fi
     # Per-call temp dir removed on every path below — no trap: this file is
     # sourced into long-lived daemons that own their own traps.
     local tmp rc=0 frc=0

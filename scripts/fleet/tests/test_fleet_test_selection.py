@@ -346,8 +346,10 @@ class ReadCheck(Fixture):
 
     def test_a_cached_module_does_not_hide_the_second_reader(self):
         importer = ("import sys\nfrom pathlib import Path\n"
-                    "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))\nimport shared\n")
-        commit(self.root, {"scripts/shared.py": "",
+                    "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))\n"
+                    "from shared import VALUE\nassert VALUE == 42\n")
+        # Not empty: NTFS leaves the access time alone when a read returns no bytes.
+        commit(self.root, {"scripts/shared.py": "VALUE = 42\n",
                            fts.READS_FILE: READS + "scripts/**  test_opener.sh\n",
                            "scripts/fleet/tests/test_imports_a.py": importer,
                            "scripts/fleet/tests/test_imports_b.py": importer})
@@ -355,8 +357,10 @@ class ReadCheck(Fixture):
         listed.write_text("test_imports_a.py\ntest_imports_b.py\n")
         commit(self.root, {"scripts/fleet/tests/serial_suites.txt":
                            "test_imports_a.py  same clone\ntest_imports_b.py  same clone\n"})
-        _, out = self.run_suites("--suites", str(listed))
+        status, out = self.run_suites("--suites", str(listed))
+        self.assertEqual(status, 1, out)
         for suite in ("test_imports_a.py", "test_imports_b.py"):
+            self.assertRegex(out, rf"(?m)^FAIL  {re.escape(suite)} \(undeclared read\)")
             self.assertRegex(out, rf"(?m)^      \|   scripts/shared\.py  {re.escape(suite)}$")
 
 

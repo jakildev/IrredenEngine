@@ -71,7 +71,6 @@ trap cleanup EXIT
 # Shrink only.
 OWN_TALLY_BASELINE=(
     test_babysit_effort.sh
-    test_classify_auto_rereview.sh
     test_clone_freshness.sh
     test_derive_host.sh
     test_dispatcher_claimable_cap.sh

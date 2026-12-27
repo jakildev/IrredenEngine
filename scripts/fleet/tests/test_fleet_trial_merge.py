@@ -1,6 +1,7 @@
 """Hermetic merge-tree readings and collision search for fleet_trial_merge."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ import fleet_trial_merge as trial  # noqa: E402
 RUNNER = """#!/usr/bin/env bash
 set -u
 name=test_probe.sh
+[[ "${1:-}" == --only ]] && name=$2
 if [[ -n "${FLEET_TRIAL_COUNT:-}" ]]; then
   printf 'run\\n' >> "$FLEET_TRIAL_COUNT"
 fi
@@ -35,8 +37,10 @@ if [[ -f mode-cap ]] && (( $(wc -c < cap.txt) > 12000 )); then
 fi
 if (( failed )); then
   printf 'FAIL  %s (exit 1)\\n' "$name"
+  printf 'run_all.sh: failed: %s\\n' "$name" >&2
   exit 1
 fi
+printf 'PASS  %s\\n' "$name"
 printf 'run_all.sh: 1 suite(s) — 1 passed, 0 failed, 0 skipped\\n'
 """
 
@@ -189,6 +193,131 @@ class TrialMergeCase(unittest.TestCase):
         self.assertIn("test_probe.sh", result["suites"])
         self.assertEqual(result["tree"], tree)
 
+    def suites(self, commit, names, head=None, **over):
+        return trial.read_suites("example/repo", commit, names, str(self.repo), self.fleet,
+                                 head=head, env=self.env, **over)
+
+    def skewed_pair(self):
+        """`(head, tip)` that fail test_probe.sh only when merged, with a suite
+        outside the tier that behaves the same way."""
+        (self.repo / "scripts/fleet/tests/test_probe.sh").write_text("", encoding="utf-8")
+        (self.repo / "scripts/fleet/tests/test_outside.sh").write_text("", encoding="utf-8")
+        base = self.commit("suites")
+        self.checkout("master-side", base)
+        (self.repo / "subject").write_text("present\n", encoding="utf-8")
+        tip = self.commit("add subject")
+        self.checkout("head-side", base)
+        (self.repo / "checker").write_text("enabled\n", encoding="utf-8")
+        return self.commit("add checker"), tip
+
+    def runs(self):
+        return self.count.read_text(encoding="utf-8").count("run\n") if self.count.exists() else 0
+
+    def test_named_suites_are_read_on_a_commit_and_on_a_merged_tree_once(self):
+        head, tip = self.skewed_pair()
+        names = ["test_outside.sh", "test_gone.sh"]
+        self.assertEqual(self.suites(tip, names),
+                         {"test_outside.sh": "pass", "test_gone.sh": "absent"})
+        self.assertEqual(self.suites(tip, names, head=head),
+                         {"test_outside.sh": "fail", "test_gone.sh": "absent"})
+        before = self.runs()
+        self.assertEqual(self.suites(tip, names, head=head)["test_outside.sh"], "fail")
+        self.assertEqual(self.runs(), before)
+
+    def test_named_suites_are_never_the_trees_full_reading(self):
+        head, tip = self.skewed_pair()
+        self.suites(tip, ["test_probe.sh"])
+        self.assertIsNone(master_reading.read_commit_record(self.fleet, "example/repo", tip))
+        self.suites(tip, ["test_outside.sh"], head=head)
+        self.assertIsNone(trial.read_trial(self.fleet, "example/repo", head, tip))
+        before = self.runs()
+        self.assertEqual(self.take(head, tip)["verdict"], "red")
+        self.assertGreater(self.runs(), before)
+
+    def test_a_full_reading_answers_for_the_suites_it_names(self):
+        head, tip = self.skewed_pair()
+        self.take(head, tip)
+        before = self.runs()
+        self.assertEqual(self.suites(tip, ["test_probe.sh"], head=head), {"test_probe.sh": "fail"})
+        self.assertEqual(self.runs(), before)
+        self.assertEqual(
+            trial.known_suites(self.fleet, "example/repo", tip,
+                               ["test_probe.sh", "test_outside.sh"], head=head),
+            {"test_probe.sh": "fail"})
+
+    def test_a_skipped_suite_is_no_pass_in_either_reading(self):
+        tests = self.repo / "scripts/fleet/tests"
+        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+            shutil.copy(ROOT / name, self.repo / "scripts/fleet" / name)
+        names = ["test_passes.sh", "test_skips.sh"]
+        (tests / names[0]).write_text("exit 0\n", encoding="utf-8")
+        (tests / names[1]).write_text("exit 3\n", encoding="utf-8")
+        (tests / "tier_fast.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
+        tip = self.commit("real runner")
+        (self.repo / "head-file").write_text("head\n", encoding="utf-8")
+        head = self.commit("head")
+        want = {names[0]: "pass", names[1]: "skip"}
+
+        self.assertEqual(self.suites(tip, names), want)
+
+        result = self.take(head, tip)
+        self.assertEqual((result["verdict"], result["suites"]), ("green", names))
+        self.assertEqual(result["passed_suites"], names[:1])
+        self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip, names, head=head),
+                         {names[0]: "pass"})
+        self.assertEqual(self.suites(tip, names, head=head), want)
+
+    def test_a_red_trial_record_with_no_complete_failure_list_answers_nothing(self):
+        head, tip = self.skewed_pair()
+        record = self.take(head, tip)
+        for name in ("reused", "failures_complete"):
+            record.pop(name, None)
+        master_reading.write_tree_record(self.fleet, "example/repo", record)
+        self.assertIsNone(trial.read_trial(self.fleet, "example/repo", head, tip))
+        before = self.runs()
+        again = self.take(head, tip)
+        self.assertEqual((again["verdict"], again.get("reused")), ("red", None))
+        self.assertGreater(self.runs(), before)
+
+    def test_a_tier_record_that_names_no_passes_answers_for_none(self):
+        _head, tip = self.skewed_pair()
+        result = self.take(self.base, tip)
+        self.assertEqual(result["passed_suites"], ["test_probe.sh"])
+        del result["passed_suites"]
+        master_reading.write_tree_record(self.fleet, "example/repo", result)
+        self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip, ["test_probe.sh"],
+                                            head=self.base), {})
+
+    def test_a_reading_survives_a_later_one_of_another_suite(self):
+        _head, tip = self.skewed_pair()
+        self.suites(tip, ["test_outside.sh"])
+        self.suites(tip, ["test_gone.sh"])
+        self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip,
+                                            ["test_outside.sh", "test_gone.sh"]),
+                         {"test_outside.sh": "pass", "test_gone.sh": "absent"})
+
+    def test_a_suite_with_no_usable_reading_raises_and_is_read_again(self):
+        head, tip = self.skewed_pair()
+        answers = {"a timeout": [(124, "")],
+                   "a flaky failure": [(1, "FAIL  test_outside.sh (exit 1)\n"), (0, "")],
+                   "a failure, then a skip": [(1, "FAIL  test_outside.sh (exit 1)\n"),
+                                              (0, "SKIP  test_outside.sh\n")],
+                   "a changed checkout": [
+                       (1, "FAIL  test_outside.sh (mutated host worktree)\n")]}
+        for name, replies in answers.items():
+            replies = list(replies)
+
+            def runner(args, cwd, deadline, env, clock, replies=replies):
+                if any(str(arg).endswith("run_all.sh") for arg in args):
+                    rc, out = replies.pop(0)
+                    return subprocess.CompletedProcess(args, rc, out, "")
+                return master_reading._run_process(args, cwd, deadline, env, clock)
+            with self.subTest(name), self.assertRaisesRegex(trial.TrialMergeError,
+                                                            "no usable reading of test_outside"):
+                self.suites(tip, ["test_outside.sh"], head=head, runner=runner)
+        self.assertEqual(self.suites(tip, ["test_outside.sh"], head=head),
+                         {"test_outside.sh": "fail"})
+
     def test_merge_commit_reuses_the_tried_tree_without_running_a_suite(self):
         self.checkout("master-side", self.base)
         (self.repo / "tip-file").write_text("tip\n", encoding="utf-8")
@@ -322,6 +451,42 @@ class TrialMergeCase(unittest.TestCase):
             all("GH_TOKEN" not in row and "GITHUB_TOKEN" not in row
                 for row in suite_environments)
         )
+
+    def test_no_suite_sees_the_trials_git_identity(self):
+        head, tip = self.skewed_pair()
+        identity = {f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER")
+                    for what in ("NAME", "EMAIL")}
+        env = {name: value for name, value in self.env.items() if name not in identity}
+        # A host with no Git identity, where Git may not guess one either.
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0="user.useConfigOnly", GIT_CONFIG_VALUE_0="true")
+        suite_environments = []
+
+        def runner(args, cwd, deadline, env, clock):
+            if any(str(arg).endswith("run_all.sh") for arg in args):
+                suite_environments.append(dict(env))
+            return master_reading._run_process(args, cwd, deadline, env, clock)
+
+        def identity_seen():
+            seen = [sorted(identity & row.keys()) for row in suite_environments]
+            suite_environments.clear()
+            return seen
+
+        where = (str(self.repo), self.fleet)
+        over = {"env": env, "runner": runner}
+        result = trial.take_trial("example/repo", head, tip, *where, **over)
+        self.assertEqual(result["verdict"], "red", result.get("error"))
+        self.assertEqual(identity_seen(), [[], []])
+        self.assertEqual(trial.find_collision("example/repo", head, tip, ["test_probe.sh"],
+                                              *where, **over), tip)
+        self.assertEqual(set(map(tuple, identity_seen())), {()})
+        self.assertEqual(trial.read_suites("example/repo", tip, ["test_outside.sh"], *where,
+                                           head=head, **over), {"test_outside.sh": "fail"})
+        self.assertEqual(identity_seen(), [[], []])
+        clone, _records, _commits = master_reading.reading_paths(self.fleet, "example/repo")
+        author = subprocess.run(["git", "log", "-1", "--format=%an <%ae>|%cn <%ce>"], cwd=clone,
+                                text=True, capture_output=True, check=True).stdout.strip()
+        self.assertEqual(author, "|".join(["fleet trial merge <fleet-trial@invalid>"] * 2))
 
 
 if __name__ == "__main__":

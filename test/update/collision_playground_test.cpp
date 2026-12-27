@@ -23,11 +23,11 @@ namespace {
 using namespace IRComponents;
 
 struct World {
-    explicit World(int workers, std::size_t bodies = 4) {
+    explicit World(int workers, std::size_t bodies = 4, bool *relaunchRequested = nullptr) {
         if (workers > 0) {
             jobs_ = std::make_unique<IRJob::JobManager>(workers);
         }
-        Playground::Simulation simulation = Playground::createSimulation(bodies);
+        Playground::Simulation simulation = Playground::createSimulation(bodies, relaunchRequested);
         hits_ = simulation.hits_;
         systems_.registerPipeline(IRTime::Events::UPDATE, simulation.systems_);
     }
@@ -82,6 +82,35 @@ const C_ContactEvent &contact(IREntity::EntityId body) {
 }
 
 class CollisionPlaygroundTest : public ::testing::TestWithParam<int> {};
+
+TEST_P(CollisionPlaygroundTest, ARequestedRelaunchReachesAllBodiesForOneUpdate) {
+    bool relaunchRequested = false;
+    World world{GetParam(), 2, &relaunchRequested};
+    const auto first = spawnBody({.position_ = vec3(-15.0f, 0.0f, -10.0f)});
+    const auto second = spawnBody({.position_ = vec3(15.0f, 0.0f, -10.0f)});
+    IREntity::getComponent<C_PlaygroundBody>(second).ordinal_ = 1;
+
+    world.update();
+    EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(first).relaunches_, 0);
+    EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(second).relaunches_, 0);
+
+    relaunchRequested = true;
+    world.update();
+    EXPECT_EQ(
+        IREntity::getComponent<C_Velocity3D>(first).velocity_,
+        Playground::launchVelocity(0, 1)
+    );
+    EXPECT_EQ(
+        IREntity::getComponent<C_Velocity3D>(second).velocity_,
+        Playground::launchVelocity(1, 1)
+    );
+    EXPECT_FALSE(relaunchRequested);
+
+    world.update();
+    EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(first).relaunches_, 1);
+    EXPECT_EQ(IREntity::getComponent<C_PlaygroundBody>(second).relaunches_, 1);
+    EXPECT_EQ(world.hits_->hits(), 0);
+}
 
 // A wall the body's box is flush with keeps its event touching without a
 // response, so the visitor joins a contact set that is already open.

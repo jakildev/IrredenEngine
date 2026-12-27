@@ -1,41 +1,13 @@
 name: Auto re-review on push to approved PR
 
 # Fires when commits are pushed to a PR that already has fleet:approved.
-# Its classify-step contract is exercised by scripts/fleet/tests/test_auto_rereview_workflow.py.
-# Swaps the label to human:re-review so the fleet reviewers pick it up
-# again on their next poll. This means the human can edit an approved
-# PR and just `git push` — no skill invocation needed.
-#
-# Why filter on fleet:approved only (not all fleet verdict labels):
-#   - During fleet:needs-fix, the author agent is addressing feedback
-#     and pushing fixes via commit-and-push. Auto-swapping there would
-#     fight the fleet:changes-made label the author sets.
-#   - During fleet:wip, the author is actively working. No verdict yet.
-#   - fleet:approved is the only state where a human-pushed change
-#     unambiguously means "I edited after fleet was done — please look
-#     again."
-#
-# Why the mechanical-rebase guard (the `classify` step below):
-#   A push whose *content* is unchanged does not need re-review. Two
-#   producers of such pushes exist: GitHub's native stacked PRs
-#   re-target + rebase a child server-side when its parent merges (and
-#   on stack-wide cascade rebases), and the fleet merger does the same
-#   by hand for legacy pre-native stacks (see role-merger.md — "verdict
-#   labels survive a mechanical rebase that doesn't change the PR's
-#   content intent"). Either force-push fires `synchronize` but
-#   introduces no new content, so stripping fleet:approved there is
-#   wrong. We cannot rely on a label guard (e.g. the legacy
-#   `fleet:stacked-rebase`): the merger applies labels *after* it
-#   pushes — the synchronize event payload captures labels at push time
-#   and races ahead of it — and native rebases set no label at all. So we
-#   compare the PR's net-diff patch-id (reduced by `git patch-id --stable`,
-#   which is invariant across rebases/SHAs) before vs after the push, each
-#   tip against its *own* base. Identical patch-id => mechanical rebase =>
-#   skip. A rebase where master actually altered the effective diff (a
-#   *semantic* rebase) changes the patch-id and still triggers review. The
-#   classify logic lives in `scripts/fleet/classify-auto-rereview.sh` (with a
-#   test suite at `scripts/fleet/tests/test_classify_auto_rereview.sh`) so it
-#   is unit-testable against a git sandbox rather than buried in a `run:` block.
+# Tested by scripts/fleet/tests/test_auto_rereview_workflow.py.
+# A base merge or rebase can leave the PR's own patch unchanged.
+# classify-auto-rereview.sh compares verbatim patch IDs against each
+# head's own base so indentation changes still require review.
+# A queued run can outlive a review. Only swap a live approval when
+# neither the pushed nor the current head has a fleet approval.
+# Unreadable state conservatively requests review.
 #
 # Why the docs-only class (the `docs_only` output):
 #   A real content change whose net-changed files are ALL non-canon
@@ -97,8 +69,6 @@ jobs:
           AFTER: ${{ github.event.after }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          # The script prints exactly `rebase_only=true|false` on stdout (routed
-          # to $GITHUB_OUTPUT); its diagnostics go to stderr (the Actions log).
           bash "$SCRIPTS/fleet/classify-auto-rereview.sh" >> "$GITHUB_OUTPUT"
 
       # Docs-only delta (rebase_only=false, docs_only=true): every file whose
@@ -123,7 +93,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
+          AFTER: ${{ github.event.after }}
         run: |
+          pull="repos/$REPO/pulls/$PR"
+          if gh api "$pull" > "$RUNNER_TEMP/pull.json" &&
+             gh api "$pull/reviews?per_page=100" --paginate --slurp > "$RUNNER_TEMP/reviews.json" &&
+             python3 "$SCRIPTS/fleet/fleet_review_replay.py" skip-swap \
+               --pull "$RUNNER_TEMP/pull.json" --reviews "$RUNNER_TEMP/reviews.json" --after "$AFTER"
+          then
+            echo "Approval already cleared or pushed/live head approved. Skipping swap."
+            exit 0
+          fi
           gh pr edit "$PR" --repo "$REPO" \
             --remove-label "fleet:approved" \
             --add-label "human:re-review"

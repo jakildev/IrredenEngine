@@ -34,6 +34,7 @@ void registerLuaBindings() {
 
         registerLuaComponentPack(luaScript);
         luaScript.bindLuaText();
+        luaScript.bindLuaHoverHelp();
         luaScript.lua()["IRText"]["create"] =
             [](const std::string &text, int x, int y, sol::table opts, sol::this_state L) {
                 Color color = IRMath::IRColors::kWhite;
@@ -176,7 +177,7 @@ void registerLuaBindings() {
         luaScript.lua()["IRRender"]["glyphStepY"] = IRPrefab::Text::lineHeight(glyphSpec);
 
         // Expose IRCommand.{bindPrefab, createCommand, fire, fireByName}
-        // + the IRInput enum tables so scripts/commands.lua can declare
+        // + the IRInput enum tables so commands.lua can declare
         // the demo's input bindings.
         luaScript.bindLuaCommands();
     });

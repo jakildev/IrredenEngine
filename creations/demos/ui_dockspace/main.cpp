@@ -56,9 +56,116 @@ namespace Presentation = IRPrefab::Presentation;
 constexpr Presentation::Options kPresentationOptions{
     .widgets_ = Presentation::WidgetOwner::CREATION
 };
-constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {1.0f, IRMath::vec2(0.0f, 0.0f), 0.0f, "default_view"},
+constexpr IRVideo::AutoScreenshotShot kDefaultView{1.0f, IRMath::vec2(0), 0.0f, "default_view"};
+using Event = IRVideo::GuiInputEvent;
+using Rectangles = std::array<IRMath::ivec4, 4>;
+constexpr int kScene = 0;
+constexpr int kViewport = 1;
+constexpr int kProperties = 2;
+constexpr int kConsole = 3;
+constexpr int kResize = 24;
+
+struct DragTest {
+    std::array<IREntity::EntityId, 4> panels_{};
+    Rectangles before_{};
+    std::uint64_t revision_ = 0;
+    bool sawDrag_ = false;
+    Event events_[5]{};
+    IRVideo::GuiTestShot shots_[4]{
+        {kDefaultView},
+        {{1, {}, 0, "resize"}, events_, 4},
+        {{1, {}, 0, "swap"}, events_, 4},
+        {{1, {}, 0, "cancel"}, events_, 5},
+    };
+
+    Rectangles rectangles() const {
+        using IRPrefab::Layout::leafRect;
+        return {
+            leafRect(panels_[kScene]),
+            leafRect(panels_[kViewport]),
+            leafRect(panels_[kProperties]),
+            leafRect(panels_[kConsole])
+        };
+    }
+
+    void prepare(int shot) {
+        using namespace IRPrefab::Layout;
+        using IRRender::guiTrixelToScreenPx;
+        before_ = rectangles();
+        revision_ = revision();
+        sawDrag_ = false;
+        const auto scene = before_[kScene];
+        const auto console = before_[kConsole];
+        const auto right = before_[kProperties];
+        IRMath::vec2 start{scene.x + scene.z / 2, scene.y + 6};
+        IRMath::vec2 end{console.x + console.z / 2, console.y + console.w / 2};
+        if (shot == 1) {
+            start = IRMath::vec2(right.x - kSplitterThickness / 2, right.y + right.w / 2);
+            end = start + IRMath::vec2(kResize, 0);
+        }
+        events_[0] = {0, Event::Type::MOVE, guiTrixelToScreenPx(start)};
+        events_[1] =
+            {.frameOffset_ = 1, .type_ = Event::Type::PRESS, .button_ = IRInput::kMouseButtonLeft};
+        events_[2] = {2, Event::Type::MOVE, guiTrixelToScreenPx(end)};
+        if (shot == 3) {
+            events_[3] = {3, Event::Type::MOVE, guiTrixelToScreenPx({12, 12})};
+        }
+        const int release = shots_[shot].numInputs_ - 1;
+        events_[release] = {
+            .frameOffset_ = release,
+            .type_ = Event::Type::RELEASE,
+            .button_ = IRInput::kMouseButtonLeft
+        };
+    }
 };
+
+DragTest g_drag;
+
+void dragFrame(int shot, bool capture) {
+    using namespace IRPrefab::Layout;
+    namespace GuiTest = IRPrefab::GuiTest;
+    if (shot == 3 && getLayout().draggedPanelEntity_ == g_drag.panels_[kScene]) {
+        g_drag.sawDrag_ = true;
+    }
+    if (!capture)
+        return;
+    if (shot == 0) {
+        GuiTest::evaluate({}, shot, kDefaultView.label_, nullptr, 0);
+    } else {
+        constexpr const char *names[] =
+            {"", "splitter_drag_resizes", "panel_drag_swaps", "panel_drag_cancel_keeps_layout"};
+        const auto assertion = GuiTest::predicate(
+            [](const void *context, std::string &actual) {
+                const auto index = *static_cast<const int *>(context);
+                const auto after = g_drag.rectangles();
+                const auto &before = g_drag.before_;
+                if (index == 1) {
+                    const int left = after[kViewport].z - before[kViewport].z;
+                    const int right = after[kProperties].z - before[kProperties].z;
+                    actual = "width_deltas=" + std::to_string(left) + "," + std::to_string(right);
+                    return IRMath::abs(left - kResize) <= 1 && IRMath::abs(right + kResize) <= 1;
+                }
+                if (index == 2) {
+                    const bool swapped =
+                        after[kScene] == before[kConsole] && after[kConsole] == before[kScene];
+                    actual = "swapped=" + std::to_string(swapped) +
+                             ",revision_advanced=" + std::to_string(revision() > g_drag.revision_);
+                    return swapped && revision() > g_drag.revision_;
+                }
+                actual = "drag_seen=" + std::to_string(g_drag.sawDrag_) +
+                         ",active=" + std::to_string(isDraggingPanel()) +
+                         ",unchanged=" + std::to_string(after == before);
+                return g_drag.sawDrag_ && !isDraggingPanel() && after == before;
+            },
+            &shot,
+            names[shot]
+        );
+        GuiTest::evaluate({}, shot, g_drag.shots_[shot].render_.label_, &assertion, 1);
+    }
+    // The next shot starts after this capture, so its geometry includes the last drop.
+    if (shot + 1 < std::ssize(g_drag.shots_))
+        g_drag.prepare(shot + 1);
+}
 int g_autoWarmupFrames = 0;
 
 constexpr int kFirstDragFrame = 2;
@@ -149,7 +256,7 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
-    IRPrefab::Presentation::applyDefaultView(IRDockspaceDemo::kShots[0]);
+    IRPrefab::Presentation::applyDefaultView(IRDockspaceDemo::kDefaultView);
     IREngine::gameLoop();
     return 0;
 }
@@ -219,11 +326,17 @@ void initSystems() {
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
     );
 
-    IRVideo::appendAutoScreenshotIfRequested(
-        renderPipeline,
-        IRDockspaceDemo::g_autoWarmupFrames,
-        IRDockspaceDemo::kShots
-    );
+    if (IRDockspaceDemo::g_autoWarmupFrames > 0) {
+        using namespace IRDockspaceDemo;
+        renderPipeline.push_back(
+            IRVideo::createGuiTestSystem({
+                .warmupFrames_ = g_autoWarmupFrames,
+                .shots_ = g_drag.shots_,
+                .numShots_ = std::size(g_drag.shots_),
+                .onAssertFrame_ = dragFrame,
+            })
+        );
+    }
     // Finish the drag and restore idle input before the presentation probe takes the pointer.
     if (IREngine::args().helpProbeWarmupFrames() >= IRDockspaceDemo::kSplitterProbeFrames) {
         renderPipeline.push_back(IRDockspaceDemo::splitterResetProbe());
@@ -313,6 +426,7 @@ void initEntities() {
         "bottom"
     );
 
+    g_drag.panels_ = {leftPanel, centerPanel, rightPanel, bottomPanel};
     buildSplitters();
     for (const auto &node : getLayout().nodes_) {
         for (const auto splitter : node.splitterEntities_) {
