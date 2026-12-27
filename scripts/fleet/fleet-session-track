@@ -11,8 +11,8 @@ everything the human did after clearing (observed 2026-07-06: both
 architect sidecars still pinned their April 20 first-launch UUIDs while
 the panes had accumulated ~75 orphaned post-/clear sessions).
 
-Wired into each fleet worktree's .claude/settings.local.json by fleet-up
-(write_worktree_settings). Claude Code invokes it on every session start
+Wired into each fleet worktree's .claude/settings.local.json by
+fleet_worktree_settings.py. Claude Code invokes it on every session start
 (sources: startup, resume, clear, compact) with a JSON payload on stdin;
 it rewrites the sidecar with the payload's session_id so the sidecar
 always names the conversation the pane is actually in.

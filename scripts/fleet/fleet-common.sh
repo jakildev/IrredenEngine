@@ -736,6 +736,44 @@ fleet_install_maybe_refresh() {
     rmdir "$lock" 2>/dev/null || true
 }
 
+# --- Worktree settings -------------------------------------------------------
+
+# worktree_tool_shell — print the shell a pane's Bash tool should run under, or
+# nothing to leave the harness's own choice. The harness otherwise runs the host
+# user's login shell; under zsh, unquoted variables do not split and "$V:h" is a
+# history modifier, so bash-shaped commands misread without an error. Native
+# Windows already uses Git Bash, and macOS's system bash 3.2 lacks what the
+# fleet's commands assume.
+worktree_tool_shell() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    esac
+    if (( BASH_VERSINFO[0] >= 4 )) && [[ "$BASH" == /* && -x "$BASH" ]]; then
+        printf '%s\n' "$BASH"
+    fi
+}
+
+# fleet_write_worktree_settings <engine-root> <game-root> [<blob>] — bring every
+# fleet worktree's .claude/settings.local.json up to date with the engine clone's
+# generator. With <blob>, the program is that object of the clone, so an edit to
+# the file on disk cannot change what runs. Prints the absolute path of each
+# worktree whose file changed. Non-zero when any could not be written; stderr
+# names it.
+fleet_write_worktree_settings() {
+    local tool_shell statuses
+    tool_shell="$(worktree_tool_shell)"
+    if [[ -z "${3:-}" ]]; then
+        python3 "$1/scripts/fleet/fleet_worktree_settings.py" \
+            "$1" "$2" "$tool_shell" | tr -d '\r'
+        return "${PIPESTATUS[0]}"
+    fi
+    git -C "$1" cat-file blob "$3" | python3 - "$1" "$2" "$tool_shell" | tr -d '\r'
+    statuses=("${PIPESTATUS[@]}")
+    # Python exits 0 on the empty program a failed read leaves it.
+    (( statuses[1] == 0 )) || return "${statuses[1]}"
+    return "${statuses[0]}"
+}
+
 # --- Persistent-daemon source surface + reload gate ------------------------
 #
 # The two persistent fleet daemons (fleet-dispatcher, bash; fleet-state-scout,

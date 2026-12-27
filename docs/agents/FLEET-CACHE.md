@@ -290,6 +290,59 @@ after boot. The scout does not fetch its own source — new code reaches its
 disk only via the dispatcher's `advance_main_clone` or a human pull, so a
 dispatcher-down fleet does not self-heal.
 
+Worktree settings are refreshed as well. A session reads its worktree's
+`.claude/settings.local.json` when it starts, and
+`scripts/fleet/fleet_worktree_settings.py` generates that file. `fleet-up` runs
+the generator at start. The dispatcher runs it again, right after its reload
+check and before any dispatch, on the first tick after a boot and whenever the
+generator's blob on `origin/master` changes, so a merged hook or allow rule
+reaches each pane's next dispatch without a restart. A file whose bytes would
+not change is left alone, and each rewritten worktree gets one
+`worktree settings refreshed:` line in the dispatcher log. A person's allow,
+deny and ask rules, hooks and environment entries carry over; a rule or hook the
+fleet drops has to be named in `SUPERSEDED_ALLOWS` or `FLEET_HOOK_MARKERS`, or
+the existing files keep it.
+
+A save that arrives during a refresh is kept. The new file is exchanged with the
+old one in one step, and a save found in the displaced file is merged into the
+live one. Each written version carries a number, `FLEET_SETTINGS_VERSION` under
+`env`, and the record `.settings.local.json.refresh` beside the live file holds,
+for each of the latest numbers, what every content seen under it had in common. A
+save is compared with that, so several saves made under one number all keep what
+they added. One made under an older number puts the old hooks back until the next
+refresh, which then merges its changes. Where a file cannot show whether its
+editor removed an entry or never saw it, the entry stays, and where it cannot show
+whether an entry was put back or was never seen to go, it comes back. Such a
+removal has to be made once more, in the refreshed file, and so has changing a
+value back. A save without a number removes nothing; one that is just `{}` clears a
+person's entries.
+
+Where a save replaces an `env` value that another save had set, the later one
+stands, and both are kept in `.settings.local.json.conflict-<digest>` beside the
+live file. The dispatcher logs one `worktree settings conflict:` line that names it.
+Put the right value into the live file, then delete that one.
+
+A refresh keeps the live file's mode, except that it never gives others a permission
+that a file merged into it, now or in an earlier refresh, withheld. A live file that
+gives them one, such as a file opened to others again, is closed to everyone but its
+owner by the next refresh. The record, the conflict files and every temporary file can
+hold the same `env` values, so only their owner can read them. On native Windows they
+get the access rights of the folder instead.
+
+A run that was interrupted, or that found either file open in another process, is
+continued on the next tick from the record and the displaced file, so delete
+neither by hand. A file that is saved on every attempt is also left for the next
+tick, and so is one on a file system without that exchange. One run writes at a
+time.
+
+The refresh runs the merged blob, not the file on disk. It is withheld while the
+main clone's copy differs from `origin/master` (an uncommitted edit, another
+branch, a clone that is behind) or the ref cannot be read, and it is tried again
+on every tick. After about three minutes (`FLEET_SETTINGS_ESCALATE_N` ticks) the
+dispatcher logs the reason once and holds the alert
+`~/.fleet/alerts/dispatch-worktree-settings` until a refresh succeeds. A
+generator that fails is retried and reported the same way.
+
 A dispatcher reload re-reads `$FLEET_CONF` the way a restart does: the
 `exec` runs under the environment the daemon was **launched** with, not the
 one the old image accumulated, and a knob `fleet-up` exported from its own
