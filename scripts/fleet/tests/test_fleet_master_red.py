@@ -3,7 +3,7 @@
 GitHub is a fake at fleet_github.run that raises on a call it does not model.
 Master's history is a real repository under the case's temp root. Suite
 readings come from an injected reader that raises unless the case scripts it,
-so no case runs a suite.
+and the revert cases run a tiny local suite runner against both trees.
 """
 
 import datetime as dt
@@ -197,7 +197,8 @@ class ReplayCase(unittest.TestCase):
                 else "absent" if name in absent else "pass" for name in suites}
 
     def run_tool(self, now=NOW):
-        stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        seconds = now if now is not None else master_red.now_seconds()
+        stamp = dt.datetime.fromtimestamp(seconds, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with patch.object(master_ci.fleet_github, "run", self.github), \
                 patch.object(master_reading, "_utc_now", lambda: stamp), \
                 patch.object(master_red, "log", lambda _message: None):
@@ -801,6 +802,326 @@ class NotIsolated(ReplayCase):
         self.assert_not_isolated()
         self.assertIn("with no green reading found before them", self.section())
         self.assertEqual(self.suite_calls, [])
+
+
+class RevertHub(FakeGitHub):
+    def __init__(self):
+        super().__init__()
+        self.pulls = []
+        self.culprit_labels = []
+        self.closed = {6245: [81, 82]}
+        self.tasks = {n: {"state": "closed", "labels": [{"name": name} for name in
+                      ("fleet:queued", "fleet:in-progress", "fleet:claim-mac-pool-2")],
+                      "comments": []} for n in self.closed[6245]}
+
+    def read(self, endpoint):
+        path = endpoint.split("?")[0].split("/")[-1]
+        if path == "pulls":
+            if "state=open" in endpoint:
+                return [pr for pr in self.pulls if pr["state"] == "open"]
+            return [pr for pr in self.pulls if f":{pr['branch']}&" in endpoint]
+        if path == "comments" and f"/{INCIDENT}/" not in endpoint:
+            return self.tasks[int(endpoint.split("/")[-2])]["comments"]
+        if path == "6245" and "/issues/" in endpoint:
+            return {"labels": [{"name": name} for name in self.culprit_labels]}
+        if path.isdigit() and "/issues/" in endpoint:
+            return self.issues[0] if int(path) == INCIDENT else self.tasks[int(path)]
+        if path == "issues":
+            return [issue for issue in self.issues if issue["state"] == "open"]
+        return super().read(endpoint)
+
+    def __call__(self, args, **kwargs):
+        verb = args[:2]
+        if verb == ["pr", "view"]:
+            assert args[3:] == ["--repo", master_red.REPO, "--json", "closingIssuesReferences"]
+            return _done({"closingIssuesReferences": [
+                {"number": n} for n in self.closed[int(args[2])]]})
+        if verb == ["pr", "create"]:
+            assert args[2:6] == ["--repo", master_red.REPO, "--base", "master"]
+            assert args[6::2] == ["--head", "--title", "--body-file"]
+            self.pulls.append({"number": 901, "branch": args[7], "title": args[9],
+                               "body": Path(args[11]).read_text(encoding="utf-8"),
+                               "state": "open", "merged_at": None, "labels": []})
+            self.writes.append("create")
+            return _done("")
+        if verb == ["pr", "close"]:
+            assert args[2:6] == ["901", "--repo", master_red.REPO, "--comment"]
+            self.pulls[0].update(state="closed", comment=args[6])
+            self.writes.append("close")
+            return _done("")
+        if args[0] == "issue" and int(args[2]) in self.tasks:
+            task = self.tasks[int(args[2])]
+            assert args[3:5] == ["--repo", master_red.REPO]
+            if args[1] == "edit":
+                assert args[5] == "--remove-label"
+                task["labels"] = [row for row in task["labels"]
+                                  if row["name"] not in args[6].split(",")]
+            elif args[1] == "reopen":
+                task["state"] = "open"
+            else:
+                assert args[1] == "comment" and args[5] == "--body-file"
+                task["comments"].append({"body": Path(args[6]).read_text(encoding="utf-8"),
+                                         **FLEET_APP})
+            self.writes.append(args[1])
+            return _done("")
+        return super().__call__(args, **kwargs)
+
+
+class Revert(ReplayCase):
+    def setUp(self):
+        super().setUp()
+        self.github = RevertHub()
+        os.environ.update(master_red.fleet_trial_merge.TRIAL_IDENTITY)
+        os.environ.pop("FLEET_TRIAL_MERGE_FIXTURE", None)
+        self.tests = self.origin / master_reading.RUNNER.parent
+        self.tests.mkdir(parents=True)
+        (self.tests / "run_all.sh").write_text(
+            'file="scripts/fleet/tests/$2"\n'
+            'if grep -q fail "$file" || { grep -q dependent "$file" && test -f broken; }; then '
+            'echo "FAIL  $2 (exit 1)"; exit 1; fi\n'
+            'if grep -q skip "$file"; then exit 0; fi\necho "PASS  $2"\n', encoding="utf-8")
+        self.change(6257, "pass")
+        (self.tests / SUITES[1]).write_text("dependent", encoding="utf-8")
+        self.change(6245, "fail")
+        self.github.add_run(self.sha[6257], 1, "success", absent=SUITES[1:])
+        self.open_incident(6245, 2, failed=SUITES[:1])
+        self.issue = self.github.issues[0]
+        self.issue["created_at"] = self.github.runs[self.sha[6245]]["created_at"]
+        self.opened = dt.datetime.fromisoformat(
+            self.issue["created_at"].replace("Z", "+00:00")).timestamp()
+        self.ledger = self.root / ".fleet/logs/automerge-audit.log"
+        self.ledger.parent.mkdir(parents=True)
+        self.event = {"event": "merge", "repo": master_red.REPO, "pr": 6245,
+                      "merge_sha": self.sha[6245]}
+        self.ledger.write_text(json.dumps(self.event) + "\n", encoding="utf-8")
+        self.conf = self.root / ".fleet/fleet-up.conf"
+        self.conf.touch()
+        self.tick(1)
+        self.github.writes.clear()
+
+    def change(self, number, reading, suite=SUITES[0]):
+        (self.tests / suite).write_text(reading + "\n", encoding="utf-8")
+        self.git("add", ".")
+        self.merge(number)
+
+    def tick(self, minutes=61, status=0):
+        now = self.opened + 60 * minutes
+        with patch.dict(os.environ, {"FLEET_MASTER_RED_NOW": str(now)}):
+            self.assertEqual(self.run_tool(now=None), status)
+
+    def refused(self, message):
+        self.tick()
+        self.assertEqual(self.github.writes, ["comment"])
+        self.assertIn(message, self.github.comments[-1]["body"])
+        self.tick()
+        self.assertEqual(self.github.writes, ["comment"])
+
+    def test_proposal(self):
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+        pr, = self.github.pulls
+        self.assertEqual(pr["title"], 'Revert "a change (#6245)"')
+        self.assertTrue(master_red.mc.reverts(pr["body"], master_red.REPO, 6245))
+        self.assertFalse(master_red.mc.reverts(pr["body"], master_red.REPO, 624))
+        self.assertIn("Closes #900", pr["body"])
+        self.assertIn("fail → pass", pr["body"])
+        self.assertEqual(self.git("rev-parse", "master"), self.sha[6245])
+        self.assertEqual(self.git("rev-parse", pr["branch"] + "^{tree}"),
+                         self.git("rev-parse", self.sha[6257] + "^{tree}"))
+        self.github.writes.clear()
+        self.refused("already open")
+
+    def test_other_host_named_our_merge(self):
+        self.github.comments.clear()
+        self.assertEqual(self.on_other_host(self.opened + 60), 0)
+        self.assert_culprit(6245)
+        self.github.writes.clear()
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_another_host_merged(self):
+        self.ledger.unlink()
+        self.github.culprit_labels.append("fleet:auto-merged")
+        self.tick()
+        self.assertEqual(self.github.writes, [])
+
+    def test_partial_green_leaves_other_failures(self):
+        red = dict(conclusion="red", failed_suites=SUITES, commit="a", repeat=False,
+                   source="host", post=1)
+        green = dict(red, conclusion="green", failed_suites=SUITES[:1], commit="b", post=2)
+        later = dict(red, failed_suites=["test_other.py"], commit="c", post=3)
+        with patch.object(master_ci, "_compare_status", return_value="ahead"):
+            self.assertEqual(master_red.incident_suites([green, red, later]),
+                             ["test_other.py", SUITES[1]])
+        with patch.object(master_ci, "_compare_status", return_value="behind"):
+            self.assertEqual(master_red.incident_suites([red, green]), sorted(SUITES))
+
+    def test_bound(self):
+        self.tick(59)
+        self.tick(60)
+        self.conf.write_text("FLEET_MASTER_RED_REVERT_MINS=0", encoding="utf-8")
+        self.tick(600)
+        self.assertEqual(self.github.writes, [])
+        self.conf.write_text("FLEET_MASTER_RED_REVERT_MINS=59", encoding="utf-8")
+        self.tick(60)
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_no_single_culprit(self):
+        self.github.runs.pop(self.sha[6257])
+        self.github.comments.clear()
+        self.tick(1)
+        self.assert_not_isolated()
+        self.assertEqual(len(self.candidates()), 2)
+        self.github.writes.clear()
+        self.refused("no single culprit")
+
+    def test_outside_ledger(self):
+        self.ledger.unlink()
+        self.refused("ledger")
+
+    def test_incomplete_ledger(self):
+        with self.ledger.open("a", encoding="utf-8") as handle:
+            handle.write('{"event":"rollback"')
+        self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
+
+    def test_rolled_back(self):
+        with self.ledger.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(dict(self.event, event="rollback")) + "\n")
+        self.refused("ledger")
+
+    def test_conflict(self):
+        self.change(6256, "different")
+        self.refused("conflicts")
+
+    def test_no_change(self):
+        (self.tests / SUITES[1]).unlink()
+        self.change(6256, "pass")
+        self.refused("makes no change")
+
+    def test_tip_green(self):
+        with patch.object(master_red, "trial_reading", return_value={SUITES[0]: "pass"}):
+            self.refused("cannot be shown")
+
+    def test_later_failure(self):
+        self.change(6256, "fail", "test_other.py")
+        self.github.add_comment(master_ci._evidence(
+            "fleet-tests.yml", {"databaseId": 3, "headSha": self.sha[6256], "url": "url"},
+            {"failed_suites": ["test_other.py"]}, "red"))
+        self.refused("test_other.py still fail")
+
+    def test_approved_fix(self):
+        self.github.closed[33] = [INCIDENT]
+        self.github.pulls.append({"number": 33, "title": "fix", "state": "open",
+                                  "labels": [{"name": "fleet:approved"}]})
+        self.refused("approved fix")
+        self.github.pulls[0]["labels"].clear()
+        self.tick()
+        self.assertEqual(self.github.writes[-1], "create")
+
+    def test_skipped(self):
+        with patch.object(master_red, "trial_reading",
+                          side_effect=[{SUITES[0]: result} for result in ("fail", "skip") * 2]):
+            self.refused("test_registry.py skipped")
+
+    def test_tip_skip(self):
+        with patch.object(master_red, "trial_reading",
+                          side_effect=[{SUITES[0]: result} for result in ("skip", "pass") * 2]):
+            self.refused("test_registry.py skipped")
+
+    def break_added_suite(self):
+        (self.origin / "broken").touch()
+        self.git("add", ".")
+        self.merge(6256)
+        self.github.add_comment(master_ci._evidence(
+            "fleet-tests.yml", {"databaseId": 3, "headSha": self.sha[6256], "url": "url"},
+            {"failed_suites": [SUITES[1]]}, "red"))
+
+    def test_absent(self):
+        self.break_added_suite()
+        self.tick()
+        self.assertIn("fail → absent", self.github.pulls[0]["body"])
+
+    def test_resume_reverted_tree(self):
+        self.break_added_suite()
+        trial = master_red.fleet_trial_merge
+        read = trial._read_suite
+        calls = []
+
+        def interrupt(clone, suite, *args):
+            calls.append(suite)
+            if len(calls) == 4:
+                raise trial.TrialMergeError("deadline expired")
+            return read(clone, suite, *args)
+
+        with patch.object(trial, "_read_suite", interrupt):
+            self.tick(status=1)
+            self.assertEqual(self.github.writes, [])
+            self.assertEqual(calls, sorted(SUITES) * 2)
+            with patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2027-01-01T00:00:00Z",
+                                         "GIT_AUTHOR_DATE": "2027-01-01T00:00:00Z"}):
+                self.tick()
+        self.assertEqual(calls[4:], [sorted(SUITES)[1]])
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_rejected_revert_stays_closed_even_on_new_tip(self):
+        self.tick()
+        self.github.pulls[0]["state"] = "closed"
+        self.merge(6256)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_corrupt_record_does_not_stop_culprit_search(self):
+        self.github.comments.clear()
+        pending = master_red.Paths().pending
+        pending.mkdir(parents=True)
+        (pending / "bad.json").write_text("{", encoding="utf-8")
+        self.tick(1)
+        self.assert_culprit(6245)
+        self.assertTrue((pending / "bad.invalid").exists())
+
+    def test_unread_then_retry(self):
+        with patch.object(master_red, "trial_reading", side_effect=master_red.Unread()):
+            self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_moot(self):
+        self.tick()
+        self.issue["state"] = "closed"
+        self.tick()
+        self.tick()
+        self.assertEqual(self.github.writes, ["create", "close"])
+        self.assertIn("#900", self.github.pulls[0]["comment"])
+
+    def test_merged(self):
+        self.tick()
+        self.github.pulls[0].update(state="closed", merged_at="2026-12-24T05:00:00Z")
+        self.issue["state"] = "closed"
+        self.tick()
+        for task in self.github.tasks.values():
+            self.assertEqual(task["state"], "open")
+            self.assertEqual(task["labels"], [{"name": "fleet:queued"}])
+            self.assertIn("fail → pass", task["comments"][0]["body"])
+        self.github.writes.clear()
+        self.tick()
+        self.assertEqual(self.github.writes, [])
+
+
+class DaemonPolicy(unittest.TestCase):
+    def test_both_daemons_are_forbidden(self):
+        import fleet_codex_policy
+
+        tree = FLEET.parents[1]
+        for role in ("worker", "merger", *fleet_codex_policy.REVIEW_ROLES):
+            rules = fleet_codex_policy.rules(tree, role).splitlines()
+            forms = [line for line in rules if "fleet-automerge" in line]
+            self.assertEqual(len(forms), 7)
+            for line in forms:
+                self.assertIn('decision="forbidden"', line)
+                self.assertIn(line.replace("fleet-automerge", "fleet-master-red"), rules)
 
 
 class Bisection(unittest.TestCase):

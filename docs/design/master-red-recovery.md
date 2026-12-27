@@ -161,3 +161,47 @@ ahead of semantic conflicts and feedback (`fleet_task_class._candidates`).
 Until it closes, other merges are held or need a trial that adds no failure
 ([gate 8](auto-merge-lane.md#merging-through-a-suite-incident)), so resolving a
 conflict first gains little.
+
+## When the fix takes too long
+
+After an incident has been open longer than `FLEET_MASTER_RED_REVERT_MINS`
+in the daemon's `fleet-up.conf` (default 60 minutes, zero disables proposals),
+`fleet-master-red` can propose a revert for ordinary review. It never merges
+or pushes to master. An approved fix or an open revert of the same pull
+request takes precedence. An unapproved fix can race the revert.
+
+The standing section must name a culprit with a red reading and a green
+first parent. The host checks its own merge ledger for that exact commit,
+repository and pull request, and refuses a recorded rollback. The host that
+merged acts even when another host signed the section. A host without a
+ledger entry stays silent when the pull request carries `fleet:auto-merged`.
+
+In a disposable checkout the tool reverts the squash commit on the current
+master tip. It tests each suite with an unanswered red, using the same
+commit ordering and suite coverage as the incident. Both dates on the
+revert commit come from the tip. The host saves each result for this
+incident and commit pair, so an interrupted trial resumes with the missing
+suites. A new tip starts a new trial on both trees.
+
+- At least one suite must fail on the tip. Every suite must pass on the
+  reverted tree or be absent there because the revert removed it.
+- A skip on either tree prevents a proposal. An unreadable trial waits for
+  the next pass. The incident gets one comment per refusal reason.
+- The tool checks for changed evidence, a moving tip and competing fixes
+  again before pushing. Review still matters because an intermittent
+  failure can disappear between runs. Another workflow's incident can hold
+  the proposal at the ordinary merge gate.
+
+The proposing host records the branch and readings under
+`state/master-red-reverts/` before asking GitHub to open the pull request.
+It follows those branches even after the incident closes or proposals are
+disabled. Each pending record keeps a merger projection row until settlement.
+If the incident closes first, the tool closes the open revert with a comment.
+The lane independently checks the incident number in the generated branch
+name and refuses the revert if the incident is no longer open. A closed
+record prevents another proposal for the same incident and merge, even
+after a new tip. If the revert merges, it clears the delivered issues' stale claims
+and `fleet:in-progress`, reopens them and comments the readings. A marker
+on each issue lets a partial retry skip completed work. The branch stays
+for the usual cleanup. The merge lane records the rollback during its
+ordinary reconciliation.

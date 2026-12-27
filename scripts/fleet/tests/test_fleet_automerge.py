@@ -1892,6 +1892,15 @@ class SmokeDebt(AutomergeCase):
 class MasterRed(AutomergeCase):
     """An open red-master tracker holds the lane for every PR but its fix."""
 
+    def test_moot_revert_cannot_merge_even_if_close_failed(self):
+        revert = eligible_pr(10, HEAD_A, branch="fleet/revert-12-900-abcdef123456",
+                             title='Revert "change"', closes=[900])
+        self.set_state({"10": revert})
+        self.assert_refused("revert incident #900 is no longer open")
+        self.set_state({"10": revert}, master_red=[900])
+        self.run_tool("--auto", "--repo", SLUG)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [10])
+
     def test_open_tracker_holds_an_unrelated_pr(self):
         self.set_state({"10": eligible_pr(10, HEAD_A)}, master_red=[905, 900])
         self.assert_refused("master is red (#900, #905): only a PR that closes it merges")
