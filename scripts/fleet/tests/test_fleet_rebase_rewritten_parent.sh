@@ -353,7 +353,24 @@ HOOK
 chmod +x "$REMOTE/hooks/post-receive"
 
 git clone -q "$REMOTE" "$FLEET_ENGINE_ROOT"
-git -C "$FLEET_ENGINE_ROOT" config commit.gpgsign false
+clone_git() { git -C "$FLEET_ENGINE_ROOT" "$@"; }
+clone_git config commit.gpgsign false
+
+# The clone has local branches at the tip of every child and one commit below it,
+# notes on both commits, and settings that make a rebase move or copy them. They
+# stay on for the whole suite, so every restack in it is held to LOCAL_REFS.
+while IFS= read -r branch; do
+    for below in 0 1; do
+        clone_git branch --no-track "local/$branch-$below" "origin/$branch~$below"
+        clone_git notes add -f -m note "origin/$branch~$below" 2>/dev/null
+    done
+done < <(clone_git for-each-ref --format='%(refname:lstrip=3)' \
+    'refs/remotes/origin/child-*' 'refs/remotes/origin/top-*')
+clone_git config rebase.updateRefs true
+clone_git config notes.rewriteRef 'refs/notes/*'
+local_refs() { clone_git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/notes refs/stash; }
+LOCAL_REFS=$(local_refs)
+changed_local_refs() { comm -3 <(printf '%s\n' "$LOCAL_REFS") <(local_refs) | awk '{ print $1 }' | sort -u; }
 
 cat > "$TMPROOT/bin/gh" <<'GHSTUB'
 #!/usr/bin/env bash
@@ -438,10 +455,14 @@ assert_eq "$(cat "$FLEET_STATE_DIR/triggers/merger")" "merge:engine:705" \
 
 echo "T6: a child above a squash-merged ancestor keeps only its own commits"
 slice_for 706 top-clean middle
+T6=$("$REBASE" --auto --dry-run 2>&1 || true)
+assert_contains "$T6" "clean rebase onto origin/middle (dry-run; not pushed)" "a dry run replays the child"
+assert_eq "$(changed_local_refs)" "" "the dry run leaves local branches and notes alone"
 T6=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T6" "rebased onto origin/middle and pushed" "child above a squash is pushed"
 assert_contains "$T6" "engine#706: leaving out 2 commit(s) the parent holds only as content" \
     "the squash constituents it leaves out are reported"
+assert_eq "$(changed_local_refs)" "" "so does the restack"
 after=$(remote_sha top-clean)
 assert_eq "$(git -C "$AUTH" log --reverse --format=%s origin/middle.."$after")" $'top-1\ntop-2' \
     "only the child's commits are replayed"
@@ -559,7 +580,6 @@ out=$(PATH="$TMPROOT/old-git:$PATH" "$REBASE" --auto --rearm-trigger 2>&1 || tru
 assert_contains "$out" "rebased onto origin/middle and pushed" "the child is pushed"
 
 echo "T7e: a resolution git saved earlier does not settle a conflict"
-clone_git() { git -C "$FLEET_ENGINE_ROOT" "$@"; }
 clone_git config rerere.enabled true
 clone_git config rerere.autoupdate true
 clone_git fetch -q origin
@@ -578,6 +598,18 @@ clone_git checkout -q master
 refused_unpushed 749 top-resolved middle-line-15 "rebase onto origin/middle-line-15 conflicts"
 clone_git config --unset rerere.enabled
 clone_git config --unset rerere.autoupdate
+
+echo "T7f: an edit left in the scratch worktree does not reach the shared stash"
+clone_git config rebase.autoStash true
+scratch="$FLEET_REBASE_SCRATCH/engine"
+git -C "$scratch" checkout -q --detach "$(remote_sha top-clean)"
+sed '15s/.*/left behind/' "$AUTH/squashed.txt" > "$TMPROOT/left"
+cat "$TMPROOT/left" > "$scratch/squashed.txt"
+slice_for 750 top-clean middle-line-15
+"$REBASE" --auto --dry-run >/dev/null 2>&1 || true
+assert_eq "$(clone_git stash list)" "" "the stash is empty"
+git -C "$scratch" reset -q --hard
+clone_git config --unset rebase.autoStash
 
 echo "T8: a child holding only inherited commits above a squash is empty"
 slice_for 710 top-empty middle
@@ -629,5 +661,8 @@ before=$(remote_sha top-replayed-orphan)
 assert_contains "$(cat "$GH_STUB_LOG")" "the child conflicts while replaying onto master" \
     "the orphan is told why"
 assert_eq "$(remote_sha top-replayed-orphan)" "$before" "the orphan is not pushed"
+
+echo "T12: no run in this suite changed a local ref of the shared clone"
+assert_eq "$(changed_local_refs)" "" "local branches, notes and stashes are as they were"
 
 summarize

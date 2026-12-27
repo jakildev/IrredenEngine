@@ -773,11 +773,15 @@ park_orphaned_base() {
 # The apply backend is ruled out because it can rewrite the whitespace of a change.
 # rerere is off because it can stage a saved resolution, and a path it staged no
 # longer looks like a conflict to `take_retired_path_deletions`.
+# The scratch worktree shares its refs with the clone and every other worktree, so a
+# replay may not move their branches (updateRefs), copy their notes (notes.rewrite)
+# or add to their stash (autoStash).
 merge_git() {
     local wt="$1" drivers name setting count="${GIT_CONFIG_COUNT:-0}" rc=0
     shift
     local -a settings=(merge.default=text merge.union.driver=false
-        merge.renormalize=false rebase.backend=merge rerere.enabled=false)
+        merge.renormalize=false rebase.backend=merge rerere.enabled=false
+        rebase.updateRefs=false notes.rewrite.rebase=false rebase.autoStash=false)
     drivers=$(git -C "$wt" config --name-only --get-regexp '^merge\..*\.driver$') || rc=$?
     (( rc <= 1 )) || return 128
     while IFS= read -r name; do
