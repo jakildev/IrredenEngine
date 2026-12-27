@@ -541,7 +541,7 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8aj: a file that an unfinished exchange left behind"
+echo "T8p-T8ao: a file that an unfinished exchange left behind"
 for LAYOUT in "" displaced; do
 echo "  layout: ${LAYOUT:-of this system}"
 # leftover_case <python> — `interrupt(settings)` ends a refresh like a kill right
@@ -827,9 +827,9 @@ stale_case() {
 loaded = []
 def load():
     loaded.append(json.loads(get()))
-def save_loaded(by_rename=True, without=None):
+def save_loaded(by_rename=True, without=None, name="EDITOR"):
     settings = json.loads(json.dumps(loaded[-1]))
-    settings["env"]["EDITOR"] = "1"
+    settings["env"][name] = "1"
     if without:
         del settings["env"][without]
     target = os.path.join(root, "save") if by_rename else path
@@ -891,7 +891,83 @@ retry()
 True ['late'] ['old-ask'] 1 ['settings.local.json']
 True ['late'] ['old-ask'] None ['settings.local.json']
 False None None None ['settings.local.json']" \
-    "T8aj: a save without a number counts from the newest version, and an empty one clears it"
+    "T8aj: a save without a number applies its removals too, and an empty one clears the entries"
+# Two editors that loaded the same version. A refresh publishes the save of the
+# first one before the second one saves.
+for by_rename in True False; do
+    assert_eq "$(stale_case '
+retry()
+load()
+g.refresh(path, "/other", *rest[1:])
+save_loaded('"$by_rename"', name="FIRST")
+g.refresh(path, *rest)
+env("FIRST", "SECOND")
+save_loaded('"$by_rename"', without="OLD", name="SECOND")
+retry()
+env("FIRST", "SECOND")
+save_loaded('"$by_rename"', name="THIRD")
+retry()
+env("FIRST", "SECOND", "THIRD")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1 None
+True ['late'] ['old-ask'] None ['settings.local.json']
+1 1
+True ['late'] ['old-ask'] None ['settings.local.json']
+1 1 1" "T8ak: saves made from one version all survive the refreshes between them (by rename: $by_rename)"
+done
+assert_eq "$(stale_case '
+retry()
+load()
+edit(["late"], FIRST="1")
+g.refresh(path, "/other", *rest[1:])
+save_loaded(name="SECOND")
+retry()
+env("FIRST", "SECOND")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1 1" "T8al: so does one that the refresh finds under the number that it replaces"
+assert_eq "$(boundary_case '
+put(json.dumps({"env": {"OLD": "1"}}))
+first, second = json.loads(get()), json.loads(get())
+g.refresh(path, *rest)
+for settings, name in ((first, "FIRST"), (second, "SECOND")):
+    settings["env"][name] = "1"
+    put(json.dumps(settings))
+    g.refresh(path, *rest)
+print(*(json.loads(get())["env"].get(name) for name in ("OLD", "FIRST", "SECOND")))
+')" "1 1 1" "T8am: so do two made from the file that had no number yet"
+assert_eq "$(stale_case '
+retry()
+load()
+edit(["late"], NEWER="1")
+for number in range(g.VERSIONS_KEPT + 1):
+    g.refresh(path, f"/other-{number}", *rest[1:])
+for name in ("FIRST", "SECOND"):
+    save_loaded(without="OLD", name=name)
+    retry()
+env("FIRST", "SECOND", "NEWER")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1 1 1" "T8an: saves made from a version that is no longer kept add, and remove nothing"
+assert_eq "$(stale_case '
+retry()
+load()
+os.unlink(os.path.join(folder, ".settings.local.json.refresh"))
+for name in ("FIRST", "SECOND"):
+    save_loaded(name=name)
+    retry()
+env("FIRST", "SECOND")
+print(g.refresh(path, *rest))
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1 1
+False" "T8ao: so do saves made from a version whose record is gone"
 done
 LAYOUT=""
 assert_eq "$(LAYOUT=displaced; leftover_case '

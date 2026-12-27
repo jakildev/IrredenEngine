@@ -307,9 +307,11 @@ A save that arrives during a refresh is kept. The new file is exchanged with the
 old one in one step, and a save found in the displaced file is merged into the
 live one. Each written version carries a number, `FLEET_SETTINGS_VERSION` under
 `env`, and the record `.settings.local.json.refresh` beside the live file holds
-the latest versions. A save is therefore compared with the version its editor had
-loaded: one made from an older version puts the old hooks back until the next
-refresh, which then merges its changes. A run that was interrupted, or that found
+the latest versions as they were published. A save is therefore compared with the
+version its editor had loaded, and several saves made from one version all keep
+what they added. One made from an older version puts the old hooks back until the
+next refresh, which then merges its changes. Where a file cannot show whether its
+editor removed an entry or never saw it, the entry stays. A run that was interrupted, or that found
 either file open in another process, is continued on the next tick from the
 record and the displaced file, so delete neither by hand. A file that is saved on
 every attempt is also left for the next tick, and so is one on a file system
