@@ -7364,8 +7364,11 @@ def signal_handler(signum, _frame):
 
 def main():
     global POLL_CFG, LEADER_SERVER
+    # No abbreviations: fleet-common.sh and fleet-health tell a daemon from a
+    # probe by the exact option names on its command line.
     parser = argparse.ArgumentParser(
-        description="poll GitHub + git, write shared fleet state cache")
+        description="poll GitHub + git, write shared fleet state cache",
+        allow_abbrev=False)
     parser.add_argument("--once", action="store_true",
                         help="run one tick and exit (for testing)")
     parser.add_argument("--interval", type=int, default=POLL_SECONDS_DEFAULT,

@@ -206,6 +206,23 @@ assert_contains "$out" "not launching fleet-state-scout" "T11 says it did not"
 assert_contains "$out" "launch-step=done" "T11 the rest of fleet-up still runs"
 assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T11 the file still names the survivor"
 
+echo "T20: a scout started with an interval is replaced like any other"
+for options in "--interval 5" "--interval=5"; do
+    for named in 4242 ""; do
+        case_name="T20 '$options', pid file '${named:-none}'"
+        rm -f "$LAUNCH_PID_FILE"
+        [[ -z "$named" ]] || printf '%s\n' "$named" > "$LAUNCH_PID_FILE"
+        table "4242 $LAUNCH_ROW $options"
+        out=$(PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 launch)
+        assert_absent "$out" "launched fleet-state-scout" "$case_name: none starts beside a survivor"
+        assert_eq "$(cat "$LAUNCH_PID_FILE" 2>/dev/null)" "4242" "$case_name: the file names the survivor"
+        [[ -n "$named" ]] || rm -f "$LAUNCH_PID_FILE"
+        out=$(launch)
+        assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "$case_name: the old one is stopped"
+        assert_contains "$out" "launched fleet-state-scout" "$case_name: and then one starts"
+    done
+done
+
 echo "T12: an unreadable process table is not an empty one"
 printf '4242\n' > "$PID_FILE"
 table "4242 $PY $OURS"
@@ -245,9 +262,17 @@ C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout
 python3 fleet-state-scout
 "C:\Program Files\Python\python.exe" "C:\x y\fleet-state-scout"
 /x/Python.app/Contents/MacOS/Python /x/scripts/fleet/fleet-state-scout
+/usr/bin/python3 /x/fleet-state-scout --interval 5
+"C:\Program Files\Python\python.exe" "C:\x y\fleet-state-scout" --interval=5
+/usr/bin/python3 -u -X utf8 /x/fleet-state-scout --interval 5
 C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/fleet-state-scout --print-surface
 /usr/bin/python3 /x/fleet-state-scout --once
+/usr/bin/python3 /x/fleet-state-scout --interval 5 --once
+/usr/bin/python3 /x/fleet-state-scout --interval 1 --exit-with-parent
+/usr/bin/python3 /x/fleet-state-scout --help
+/usr/bin/python3 /x/server.py /x/fleet-state-scout
+/usr/bin/python3 -u
 bash /x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py
 python3
@@ -259,13 +284,19 @@ bash_says=$("$BASH" -c '
     done < "$2"' _ "$COMMON_SH" "$ARGVS" 2>/dev/null | tr -d '\n')
 {
     echo "import re, sys"
-    sed -n -e '/^_ARGV_TOKEN = /p' -e '/^def is_scout_daemon_argv(/,/^$/p' "$SCRIPT_DIR/fleet-health"
+    sed -n -e '/^_ARGV_[A-Z_]* = /p' -e '/^def is_scout_daemon_argv(/,/^$/p' "$SCRIPT_DIR/fleet-health"
     echo 'rows = open(sys.argv[1], encoding="utf-8").read().splitlines()'
     echo 'print("".join("1" if is_scout_daemon_argv(row) else "0" for row in rows))'
 } > "$TMPROOT/health_predicate.py"
 health_says=$(python3 "$TMPROOT/health_predicate.py" "$ARGVS" | tr -d '\r')
-assert_eq "$health_says" "11111000000" "T14 fleet-health's verdicts are the expected ones"
+assert_eq "$health_says" "1111111100000000000" "T14 fleet-health's verdicts are the expected ones"
 assert_eq "$bash_says" "$health_says" "T14 fleet-common.sh gives the same verdicts"
+assert_eq "$(sed -n 's/^    parser\.add_argument("\(--[a-z-]*\)".*/\1/p' "$SCRIPT_DIR/fleet-state-scout" | tr -d '\r' | tr '\n' ' ')" \
+    "--once --interval --print-surface --exit-with-parent " \
+    "T14 every scout option has a row above; class a new one in both predicates"
+mkdir -p "$TMPROOT/abbrev-home"
+HOME="$TMPROOT/abbrev-home" python3 "$SCRIPT_DIR/fleet-state-scout" --print-surf >/dev/null 2>&1
+assert_eq "$?" "2" "T14 the scout refuses an abbreviated option neither predicate would know"
 
 echo "T15: a pid recycled between the look and the stop is not killed"
 rm -f "$PID_FILE"

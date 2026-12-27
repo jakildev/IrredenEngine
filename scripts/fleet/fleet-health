@@ -239,21 +239,26 @@ def pid_alive(path):
 
 
 _ARGV_TOKEN = re.compile(r'"[^"]*"|\S+')
+_ARGV_NOT_A_POLLER = {"--once", "--print-surface", "--exit-with-parent", "-h", "--help"}
 
 
 def is_scout_daemon_argv(line):
-    """A scout daemon's argv is a bare python interpreter plus the script. A
-    run with arguments (--once, --print-surface) is a probe, not a poller, and
-    the MSYS `env.exe python3 ...` wrapper row on native Windows is the
-    daemon's parent, not a second daemon. The interpreter match ignores case:
-    a macOS framework build reports itself as `.../MacOS/Python`. Keep in sync
-    with fleet_scout_daemon_script in fleet-common.sh."""
-    tokens = [t.strip('"') for t in _ARGV_TOKEN.findall(line)]
-    if len(tokens) != 2:
+    """A scout daemon's argv is a python interpreter, its options, the script and
+    the script's. Every script option leaves it a daemon except those of a probe
+    and --exit-with-parent, a test harness's own scout. The MSYS
+    `env.exe python3 ...` wrapper row on native Windows is the daemon's parent,
+    not a second daemon. The interpreter match ignores case: a macOS framework
+    build reports itself as `.../MacOS/Python`. Keep in sync with
+    fleet_scout_daemon_script in fleet-common.sh."""
+    interpreter, *rest = [t.replace('"', "") for t in _ARGV_TOKEN.findall(line)] or [""]
+    while rest and rest[0].startswith("-"):
+        del rest[:2 if rest[0] in ("-W", "-X") else 1]
+    if not rest:
         return False
-    interpreter = re.split(r"[\\/]", tokens[0])[-1]
-    script = re.split(r"[\\/]", tokens[1])[-1]
-    return interpreter.lower().startswith("python") and script == "fleet-state-scout"
+    script, *options = [re.split(r"[\\/]", rest[0])[-1], *rest[1:]]
+    return (re.split(r"[\\/]", interpreter)[-1].lower().startswith("python")
+            and script == "fleet-state-scout"
+            and _ARGV_NOT_A_POLLER.isdisjoint(options))
 
 
 def scout_process_count():

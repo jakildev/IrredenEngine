@@ -862,15 +862,28 @@ _fleet_path_identity() {
 # is_scout_daemon_argv in fleet-health; test_fleet_up_scout_reap.sh runs both
 # over one argv list.
 fleet_scout_daemon_script() {
-    local re='^[[:space:]]*("[^"]*"|[^[:space:]"]+)[[:space:]]+("[^"]*"|[^[:space:]"]+)[[:space:]]*$'
-    local interpreter script
-    [[ "$1" =~ $re ]] || return 1
-    interpreter=${BASH_REMATCH[1]//\"/}
-    script=${BASH_REMATCH[2]//\"/}
+    local re='^[[:space:]]*("[^"]*"|[^[:space:]]+)(.*)$'
+    local rest="$1" interpreter script i=1
+    local -a tokens=()
+    while [[ "$rest" =~ $re ]]; do
+        tokens+=("${BASH_REMATCH[1]//\"/}")
+        rest=${BASH_REMATCH[2]}
+    done
+    interpreter=${tokens[0]-}
     interpreter=${interpreter//\\//}
-    script=${script//\\//}
     [[ "${interpreter##*/}" == [Pp][Yy][Tt][Hh][Oo][Nn]* ]] || return 1
+    while [[ "${tokens[i]-}" == -* ]]; do
+        [[ "${tokens[i]}" != -[WX] ]] || i=$((i + 1))
+        i=$((i + 1))
+    done
+    script=${tokens[i]-}
+    script=${script//\\//}
     [[ "${script##*/}" == fleet-state-scout ]] || return 1
+    for (( i++; i < ${#tokens[@]}; i++ )); do
+        case "${tokens[i]}" in
+            --once|--print-surface|--exit-with-parent|-h|--help) return 1 ;;
+        esac
+    done
     printf '%s' "$script"
 }
 
