@@ -389,6 +389,238 @@ else
   bad "the session parker outlived the wrapper (pid '$_session_pid')"
 fi
 
+echo "T5g: a session parker that no signal reaches ends on its dropped lease"
+STANDIN_BIN="$TMPROOT/standin-bin"; mkdir -p "$STANDIN_BIN"
+cat > "$STANDIN_BIN/ir-acquire" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in lock tool. The lease is one file, and the session parker takes no
+# TERM: it ends when the lease is gone, or with STUB_PARKER_KEEPS set only when
+# it is killed outright. STUB_PARKER_ENDS makes it end at once, and
+# STUB_PARKER_TAKES_TERM lets the first signal end it.
+lease="$IR_LOCK_ROOT/lease"
+case "${1:-}" in
+    --quiet-lease)
+        case "${3:-}" in
+            create)
+                [[ $# -eq 4 && "$4" =~ ^[0-9]+$ ]] || exit 2
+                echo "$4" > "$lease"
+                ;;
+            drop)
+                [[ $# -eq 3 ]] || exit 2
+                rm -f "$lease"
+                ;;
+            *) exit 2 ;;
+        esac
+        ;;
+    --quiet-session)
+        [[ $# -eq 3 && "$3" =~ ^[0-9]+$ ]] || exit 2
+        [[ -n "${STUB_PARKER_TAKES_TERM:-}" ]] || trap '' TERM
+        echo "$$" > "$IR_LOCK_ROOT/session.pid"
+        [[ -z "${STUB_PARKER_ENDS:-}" ]] || exit 0
+        while [[ -f "$lease" || -n "${STUB_PARKER_KEEPS:-}" ]]; do sleep 0.05; done
+        ;;
+    *) exit 2 ;;
+esac
+EOF
+cat > "$STANDIN_BIN/fleet-quiet-wait" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$STANDIN_BIN/claude" <<'EOF'
+#!/usr/bin/env bash
+# Ends once the parker refuses TERM, so the wrapper's signal is always lost.
+# With STUB_PARKER_ENDS it outlasts the parker: it ends once the wrapper's
+# shell has reaped it, which frees the parker's number.
+for _attempt in $(seq 1 400); do
+    [[ -s "$IR_LOCK_ROOT/session.pid" ]] && break
+    sleep 0.05
+done
+[[ -n "${STUB_PARKER_ENDS:-}" ]] || exit 0
+for _attempt in $(seq 1 400); do
+    builtin kill -0 "$(cat "$IR_LOCK_ROOT/session.pid")" 2>/dev/null || break
+    sleep 0.05
+done
+# With STUB_CLAUDE_STAYS the dispatch goes on for that many seconds more.
+[[ -z "${STUB_CLAUDE_STAYS:-}" ]] || sleep "$STUB_CLAUDE_STAYS"
+EOF
+chmod +x "$STANDIN_BIN"/*
+
+# run_standin <name> [VAR=value ...] — runs the wrapper against the stand-in
+# lock tool on its own lock root and returns its exit status, or 124 when it
+# still runs after STANDIN_BOUND_SECS.
+#
+# The run is a job with a process group of its own (`set -m`), which holds
+# every process the run starts. A watcher in the group lives exactly as long as
+# this suite does, so the group's number is the run's for as long as the suite
+# can signal it, and ends the group if the suite is gone. The bound ends the
+# whole group; no number read from a file is signalled. With job control on a
+# job keeps the suite's stdin, hence the redirect.
+run_standin() {
+    STANDIN_LOCKS="$TMPROOT/standin-$1"; mkdir -p "$STANDIN_LOCKS"
+    shift
+    local group pid rc=124 deadline=$(( SECONDS + ${STANDIN_BOUND_SECS:-30} ))
+    set -m
+    ( ( while builtin kill -0 "$$" 2>/dev/null; do sleep 1; done; builtin kill -KILL 0 ) &
+      export IR_LOCK_ROOT="$STANDIN_LOCKS" PATH="$STANDIN_BIN:$PATH" "$@"
+      cd "$WT" && "$WRAP" pane-3 sonnet high worker "" live 2>"$STANDIN_LOCKS/stderr"
+      echo "$?" > "$STANDIN_LOCKS/rc"
+      wait ) </dev/null &
+    group=$!
+    set +m
+    while [[ ! -s "$STANDIN_LOCKS/rc" ]] && (( SECONDS < deadline )); do sleep 0.1; done
+    [[ ! -s "$STANDIN_LOCKS/rc" ]] || rc=$(cat "$STANDIN_LOCKS/rc")
+    # Read before the group is ended, which ends a parker the wrapper left.
+    STANDIN_PARKER_GONE=0
+    pid=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
+    [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null && STANDIN_PARKER_GONE=1
+    kill -KILL -- "-$group" 2>/dev/null
+    wait "$group" 2>/dev/null
+    # A killed member takes a moment to end.
+    local tries=0
+    STANDIN_GROUP_LEFT=$(standin_group_running "$group")
+    while [[ "$STANDIN_GROUP_LEFT" != 0 && "$STANDIN_GROUP_LEFT" != unread ]] && (( tries++ < 100 )); do
+        sleep 0.1
+        STANDIN_GROUP_LEFT=$(standin_group_running "$group")
+    done
+    return "$rc"
+}
+# standin_group_running <group> — how many processes of the group still run, or
+# "unread" when ps cannot list process groups here: the count is then unknown,
+# never 0. One that has ended and waits to be collected is not running: its new
+# parent collects it in its own time, or never does in a container.
+standin_group_running() {
+    local rows
+    if ! rows=$(ps -eo pgid=,stat= 2>/dev/null); then
+        echo unread
+        return
+    fi
+    awk -v group="$1" '$1 == group && $2 !~ /^Z/ { n++ } END { print n + 0 }' <<<"$rows"
+}
+# standin_assert_nothing_left <left> <uname> — nothing of a run is left. MSYS ps
+# takes no -o and lists no process groups, so there an unread table is noted
+# and asserts nothing; on every other host it fails.
+standin_assert_nothing_left() {
+    case "$1:$2" in
+        unread:MINGW*|unread:MSYS*|unread:CYGWIN*)
+            echo "  note: what the run left is not read here: this ps lists no process groups" ;;
+        *) assert_eq "$1" "0" "nothing of the run outlives it" ;;
+    esac
+}
+# True when the parker had ended by the time the wrapper returned or was stopped.
+standin_parker_gone() { (( STANDIN_PARKER_GONE )); }
+
+run_standin lease-ends-it
+assert_eq "$?" "0" "the wrapper returns without its signal reaching the parker"
+[[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "the lease is dropped" || bad "the lease is still there"
+standin_parker_gone && ok "the parker ended" || bad "the parker outlived the wrapper"
+assert_absent "$(cat "$STANDIN_LOCKS/stderr")" "outlived its dropped lease" \
+  "a parker that ends on the drop is not reported"
+
+echo "T5h: a session parker that outlives its dropped lease is killed and named"
+run_standin nothing-ends-it STUB_PARKER_KEEPS=1 FLEET_QUIET_SESSION_END_SECS=1
+assert_eq "$?" "0" "the wrapper returns although the parker ignores the drop"
+standin_parker_gone && ok "the parker was killed" || bad "the parker outlived the wrapper"
+assert_contains "$(cat "$STANDIN_LOCKS/stderr")" \
+  "session parker $(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null) outlived its dropped lease" \
+  "the line names the parker's pid"
+[[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "the lease is dropped all the same" || bad "the lease is still there"
+
+# Every bash of a run that names this file in BASH_ENV reads it first, the
+# wrapper included. Its kill is the real one until the parker's number is free;
+# from then on it answers as the process that took the number would, alive to
+# every probe, and records what was sent there. With STUB_PARKER_ENDS_IN_KILL
+# set the parker ends, and its number is freed, after the wrapper has decided to
+# signal and before the signal goes out. A job spec is passed on: bash itself
+# keeps a job's signal from a number it has reaped.
+REUSED_PID_KILL="$TMPROOT/reused-pid-kill.bash"
+cat > "$REUSED_PID_KILL" <<'EOF'
+echo "${0##*/}" >> "${IR_LOCK_ROOT:-/dev/null}/kill-stand-in-read-by"
+kill() {
+    local parker
+    parker=$(cat "${IR_LOCK_ROOT:-}/session.pid" 2>/dev/null)
+    if [[ -n "${STUB_PARKER_ENDS_IN_KILL:-}" && -n "$parker" && "$1" != -0 ]] \
+        && [[ "${*: -1}" == "$parker" || "${*: -1}" == %* ]] \
+        && builtin kill -KILL "$parker" 2>/dev/null; then
+        while builtin kill -0 "$parker" 2>/dev/null; do sleep 0.05; done
+        echo "$*" >> "$IR_LOCK_ROOT/ended-in-kill"
+    fi
+    if [[ -n "$parker" && "${*: -1}" == "$parker" ]] && ! builtin kill -0 "$parker" 2>/dev/null; then
+        echo "$*" >> "$IR_LOCK_ROOT/sent-to-reused-number"
+        return 0
+    fi
+    builtin kill "$@"
+}
+EOF
+# assert_reused_number_untouched <case> — the checks both reuse cases share.
+assert_reused_number_untouched() {
+    assert_contains "$(cat "$STANDIN_LOCKS/kill-stand-in-read-by" 2>/dev/null)" "fleet-dispatch-wrap" \
+      "$1: the wrapper ran with the stand-in kill"
+    if [[ -e "$STANDIN_LOCKS/sent-to-reused-number" ]]; then
+        bad "$1: sent to the reused number: $(tr '\n' ';' < "$STANDIN_LOCKS/sent-to-reused-number")"
+    else
+        ok "$1: nothing is sent to the reused number"
+    fi
+    [[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "$1: the lease is dropped" || bad "$1: the lease is still there"
+    assert_absent "$(cat "$STANDIN_LOCKS/stderr")" "outlived its dropped lease" \
+      "$1: an ended parker is not reported as outliving its lease"
+}
+
+echo "T5i: a parker that ended during the dispatch is not signalled under its reused number"
+run_standin ended-early STUB_PARKER_ENDS=1 FLEET_QUIET_SESSION_END_SECS=1 BASH_ENV="$REUSED_PID_KILL"
+assert_eq "$?" "0" "the wrapper returns"
+assert_reused_number_untouched "ended early"
+
+echo "T5j: a parker the first signal ends is not signalled again under its reused number"
+run_standin ended-on-signal STUB_PARKER_TAKES_TERM=1 FLEET_QUIET_SESSION_END_SECS=1 BASH_ENV="$REUSED_PID_KILL"
+assert_eq "$?" "0" "the wrapper returns"
+standin_parker_gone && ok "the parker ended on the signal" || bad "the parker outlived the wrapper"
+assert_reused_number_untouched "ended on the signal"
+
+echo "T5k: a parker that ends between the wrapper's decision and its signal is not signalled under its reused number"
+run_standin ended-in-kill STUB_PARKER_ENDS_IN_KILL=1 FLEET_QUIET_SESSION_END_SECS=1 BASH_ENV="$REUSED_PID_KILL"
+assert_eq "$?" "0" "the wrapper returns"
+[[ -s "$STANDIN_LOCKS/ended-in-kill" ]] && ok "the parker ended inside the wrapper's kill" \
+  || bad "the parker did not end inside the wrapper's kill"
+assert_reused_number_untouched "ended in the kill"
+
+echo "T5l: a wrapper still blocked at the bound is ended with its group, and no number from a file is signalled"
+# Records what run_standin signals. A signal for the number the ended parker
+# left in its file is recorded and not sent.
+kill() {
+    echo "$*" >> "$TMPROOT/supervisor-signals"
+    if [[ "$1" != -0 && "${*: -1}" == "$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)" ]]; then
+        return 0
+    fi
+    builtin kill "$@"
+}
+blocked_started=$SECONDS
+STANDIN_BOUND_SECS=12 run_standin blocked STUB_PARKER_ENDS=1 STUB_CLAUDE_STAYS=60
+blocked_rc=$?
+unset -f kill
+assert_eq "$blocked_rc" "124" "the run returns 124"
+(( SECONDS - blocked_started <= 30 )) && ok "it returns at its bound" \
+  || bad "the run took $(( SECONDS - blocked_started )) s against a bound of 12"
+standin_parker_gone && ok "the parker had ended while the wrapper stayed blocked" \
+  || bad "the parker was still there at the bound"
+stale_parker=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
+sent_to_stale=$(grep -E "(^| )${stale_parker:-none}\$" "$TMPROOT/supervisor-signals" | grep -v '^-0 ' | tr '\n' ';')
+assert_eq "$sent_to_stale" "" "the parker's old number is not signalled"
+assert_contains "$(cat "$TMPROOT/supervisor-signals")" "-KILL -- -" "the run's group is what is ended"
+standin_assert_nothing_left "$STANDIN_GROUP_LEFT" "$(uname -s)"
+
+echo "T5m: a process table that cannot be listed is not read as an empty group"
+assert_eq "$( ps() { return 1; }; standin_group_running 4242 )" "unread" \
+  "a ps that fails reads unread, not 0"
+assert_eq "$( ps() { printf '4242 S\n4242 Z\n77 R\n'; }; standin_group_running 4242 )" "1" \
+  "a running member is counted and an ended one is not"
+assert_eq "$( ps() { printf '77 R\n'; }; standin_group_running 4242 )" "0" \
+  "a table with no member of the group reads 0"
+assert_eq "$( FAIL=0; standin_assert_nothing_left unread Linux >/dev/null; echo "$FAIL" )" "1" \
+  "off MSYS an unread table fails the leftover assertion"
+assert_eq "$( PASS=0; FAIL=0; standin_assert_nothing_left unread MINGW64_NT-10.0 >/dev/null; echo "$PASS:$FAIL" )" "0:0" \
+  "on MSYS it is noted, and neither passes nor fails"
+rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
+
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
 rm -f "$SIDECAR"
 STUB_BRANCH="claude/123-foo" STUB_DIRTY=1 STUB_CLAUDE_RC=0 run_wrap "claude-opus-4-8[1m]" xhigh worker

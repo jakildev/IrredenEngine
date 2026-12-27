@@ -552,13 +552,60 @@ fi
 unset FLEET_QUIET_LEASE_ID
 _quiet_lease_active=0
 _quiet_session_pid=""
+_quiet_session_ended=0
+# Seconds a session parker gets to end by itself once its lease is dropped.
+QUIET_SESSION_END_SECS="${FLEET_QUIET_SESSION_END_SECS:-10}"
+
+# _quiet_session_running — true while the session parker still runs. It reads
+# this shell's job table, never the process table: the shell reaps an ended
+# child by itself, and from then on the number can be another process's. An end
+# once seen stays seen.
+_quiet_session_running() {
+    local pid
+    (( _quiet_session_ended )) && return 1
+    for pid in $(jobs -pr); do
+        [[ "$pid" == "$_quiet_session_pid" ]] && return 0
+    done
+    _quiet_session_ended=1
+    return 1
+}
+
+# _quiet_session_signal <signal> — sent to the session parker only while it runs.
+# It names the job, never the number: for a job, bash checks that the process
+# still runs and signals it with child reaping blocked, so the number cannot be
+# freed between the two. A lookup followed by a kill of the number leaves that
+# gap open.
+_quiet_session_signal() {
+    kill "-$1" '%?--quiet-session' 2>/dev/null
+    return 0
+}
+
+# _quiet_session_gone <seconds> — true once the session parker has ended, false
+# when it still runs after <seconds>.
+_quiet_session_gone() {
+    local polls=$(( $1 * 20 ))
+    while _quiet_session_running; do
+        (( polls-- > 0 )) || return 1
+        sleep 0.05
+    done
+}
+
+# A signal can reach the parker's shell before that shell has become the
+# parker, and be lost there. So the parker's end is never awaited without a
+# bound: the signal is sent twice, then the lease goes, which ends a parker
+# that no signal reached, and the last resort cannot be ignored.
 quiet_lease_cleanup() {
-    if (( _quiet_lease_active )); then
-        kill "$_quiet_session_pid" 2>/dev/null || true
-        wait "$_quiet_session_pid" 2>/dev/null || true
-        ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
-        _quiet_lease_active=0
+    (( _quiet_lease_active )) || return 0
+    _quiet_lease_active=0
+    _quiet_session_signal TERM
+    _quiet_session_gone 1 || _quiet_session_signal TERM
+    ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
+    if ! _quiet_session_gone "$QUIET_SESSION_END_SECS"; then
+        echo "fleet-dispatch-wrap: session parker $_quiet_session_pid outlived its dropped lease; killing it" >&2
+        _quiet_session_signal KILL
     fi
+    _quiet_session_running && wait "$_quiet_session_pid" 2>/dev/null
+    return 0
 }
 trap quiet_lease_cleanup EXIT
 if command -v ir-acquire >/dev/null 2>&1; then
