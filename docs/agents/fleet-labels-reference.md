@@ -120,7 +120,7 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   the planning claim), **tier-0** (an approved child orphaned from a merged
   parent cannot be repaired), **reconcile R12** (a PR's later red head), or **dispatcher** at
   the per-target cap. Keeps `human:approved`; ingest, both planning projections, `fleet-claim
-  claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too. Not for a PR whose merge alone waits: that is `fleet:merge-hold`.
+  claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too. Not for a PR whose merge alone waits: that is a merge hold.
 - `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
 - `fleet:coding-improvement` — **anyone**, only for a validator-shaped
@@ -240,7 +240,7 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
 - `human:re-review` — **human** pushed commits and wants a re-review;
   cleared by the verdict edge.
 - `human:hold` — **human**: `fleet-automerge` never merges it. The fleet's `gh` launchers refuse a dispatched session's write to it; agents use the next label.
-- `fleet:merge-hold` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step`: only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. Never by hand: a label with no record is flagged. R17 lifts a met hold; the owner releases an owner step ([lane](../design/auto-merge-lane.md#merge-holds)).
+- `fleet:merge-hold-<comment id>` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step`: only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. Never by hand: a label with no record, `fleet:merge-hold` alone included, blocks and is flagged. R17 lifts a met hold; the owner releases an owner step ([lane](../design/auto-merge-lane.md#merge-holds)).
 - `human:baseline-raise` — **repository owner**: permits baseline growth; agents never apply or remove it, and Fleet holds until `baseline-edits` is current.
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
@@ -419,6 +419,6 @@ R12 (hand off an approved engine PR's own red checks, on the host whose master-C
 fresh), R13 (close a queued issue whose worker decline and branch match name one merged PR),
 R14 (drop a PR's host pin under a feedback tier applied after it), R15 (mark ready a
 fleet-labelled draft without `fleet:wip` / `human:wip`; failing repairs join the drift tracker) and
-R17 (lift a met `fleet:merge-hold`, put back one off without a release, flag one nothing can lift).
+R17 (lift a met `fleet:merge-hold-*`, flag one nothing can lift).
 R2 (same claim reading on a wip PR), R6, R11 (a same-repo `Blocked by:` ref that 404s) and R16 (an open
 issue a merged PR `Refs`; a green incident) are flag-only. Runs at `fleet-up` boot and queue-manager edges.

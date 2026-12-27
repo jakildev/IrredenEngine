@@ -754,7 +754,7 @@ assert_absent "$out" "close: gh issue close 204" \
     "open blocker suppresses the ready-to-run close command"
 cp "$TMP/state-baseline.json" "$TMP/fleet-home/state/state.json"
 
-# --- merge holds (fleet:merge-hold) -----------------------------------------
+# --- merge holds (fleet:merge-hold-<record id>) -----------------------------
 # Every PR here is approved and green, so without its hold each would be in a
 # merge queue: the human's with the lane off, the lane's with it on.
 python3 - "$TMP/api-default" "$TMP/hold-prs.json" << 'PYEOF'
@@ -764,7 +764,7 @@ import sys
 from pathlib import Path
 
 api, prs = Path(sys.argv[1]), []
-slug, label = "jakildev/IrredenEngine", "fleet:merge-hold"
+slug = "jakildev/IrredenEngine"
 since = (datetime.datetime.now(datetime.timezone.utc)
          - datetime.timedelta(days=3, hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 records = {
@@ -777,6 +777,7 @@ records = {
     607: "no hold",
 }
 for number, record in records.items():
+    label = f"fleet:merge-hold-{number}"
     labels = ["fleet:approved"] + [label] * (record != "no hold")
     prs.append({"number": number, "title": f"fleet: held {number}", "url": "u",
                 "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
@@ -785,13 +786,14 @@ for number, record in records.items():
     (api / f"repos_jakildev_IrredenEngine_pulls_{number}").write_text('{"changed_files": 1}')
     (api / f"repos_jakildev_IrredenEngine_pulls_{number}_files_per_page_100").write_text(
         '[{"filename": "engine/fixture.cpp"}]')
-    if isinstance(record, str):
-        continue
-    comments = [] if record is None else [{
-        "id": 1, "user": {"login": "jakildev", "type": "User"},
+    comments = [] if not isinstance(record, dict) else [{
+        "id": number, "created_at": since, "user": {"login": "jakildev", "type": "User"},
         "body": "<!-- fleet-merge-hold %s -->" % json.dumps(
-            {"v": 1, "event": number, "reason": "the baseline moves first", **record})}]
+            {"v": 1, "reason": "the baseline moves first", **record})}]
     stem = f"repos_jakildev_IrredenEngine_issues_{number}"
+    if isinstance(record, str):
+        (api / f"{stem}_comments_per_page_100").write_text("not a list")
+        continue
     (api / f"{stem}_events_per_page_100").write_text(json.dumps([
         {"id": number, "event": "labeled", "label": {"name": label}, "created_at": since}]))
     (api / f"{stem}_comments_per_page_100").write_text(json.dumps(comments))

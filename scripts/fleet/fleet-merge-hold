@@ -5,7 +5,7 @@
 # the hold is off and every other gate passes. Nobody merges it by hand.
 #
 # Usage:
-#   fleet-merge-hold set <PR> --reason <why> <condition> [--adopt] [--repo R]
+#   fleet-merge-hold set <PR> --reason <why> <condition> [--repo R]
 #       <condition> is exactly one of:
 #         --after-merge <PR>     that pull request has merged
 #         --after-close <issue>  that issue has closed

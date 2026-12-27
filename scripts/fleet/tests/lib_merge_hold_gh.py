@@ -14,11 +14,10 @@ State, built by `item` and `new_state`:
   {"next": int, "fail": [path fragments answered with HTTP 502],
    "items": {"<owner/repo>#<N>": {"pull": bool, "state", "merged_at", "head",
        "labels": [...], "events": [...], "comments": [...],
-       optional "moved": "<owner/repo>" for a transferred issue}},
-   optional "on_delete": {"label": <name>, optional "record": {...}, optional
-       "fail": [path fragments]}: a second session applies the label again, with
-       that record, just before the next label DELETE reaches GitHub, and the
-       fragments fail from then on}
+       optional "moved": "<owner/repo>" for a transferred issue,
+       optional "stale": {"events": [...], "comments": [...]}, what the lists
+       still answer when they lag behind their writes}},
+   optional "lost": [path fragments done as asked and then answered with HTTP 502]}
 """
 import contextlib
 import io
@@ -72,6 +71,12 @@ def label_off(state, key, name):
                           "label": {"name": name}, "created_at": STAMP})
 
 
+def lag(state, key):
+    """The event and comment lists of `key` answer as they are now from here on."""
+    row = state["items"][key]
+    row["stale"] = {"events": list(row["events"]), "comments": list(row["comments"])}
+
+
 def comment(state, key, body, login=FLEET):
     number = take_id(state)
     state["items"][key]["comments"].append(
@@ -101,13 +106,17 @@ def _page(rows, query):
 def _read(state, path):
     parts = urlsplit(path)
     words = parts.path.split("/")
+    if words[3:] == ["issues"] and set(parse_qs(parts.query)) == {"state", "labels", "per_page"}:
+        name = parse_qs(parts.query)["labels"][0]
+        return json.dumps([{"number": int(key.partition("#")[2])}
+                           for key, row in state["items"].items() if name in row["labels"]])
     repo, kind, number = "/".join(words[1:3]), words[3], words[4]
     row = state["items"].get(f"{repo}#{number}")
     if row is None or (kind == "pulls" and not row["pull"]):
         raise Failed("gh: Not Found (HTTP 404)")
     query = parse_qs(parts.query)
     if words[5:] in (["events"], ["comments"]) and kind == "issues":
-        return _page(row[words[5]], query)
+        return _page(row.get("stale", row)[words[5]], query)
     shown = {"number": int(number), "state": row["state"],
              "labels": [{"name": name} for name in row["labels"]]}
     if words[5:] or query or kind not in ("issues", "pulls"):
@@ -121,6 +130,13 @@ def _read(state, path):
 
 
 def answer(argv, stdin):
+    done = _answer(argv, stdin)
+    if any(fragment in " ".join(argv) for fragment in load().get("lost", ())):
+        raise Failed("gh: Bad Gateway (HTTP 502)")
+    return done
+
+
+def _answer(argv, stdin):
     state = load()
     target = next((word for word in argv if word.startswith("repos/")), "")
     write = argv[:2] in (["api", "-X"], ["pr", "comment"])
@@ -136,16 +152,14 @@ def answer(argv, stdin):
         label_on(state, key, argv[5].partition("=")[2])
         save(state)
         return "[]"
+    if argv[:3] == ["api", "-X", "DELETE"] and words[3:4] == ["labels"] and len(argv) == 4:
+        for held in state["items"]:
+            if unquote(words[4]) in state["items"][held]["labels"]:
+                label_off(state, held, unquote(words[4]))
+        save(state)
+        return "[]"
     if argv[:3] == ["api", "-X", "DELETE"] and words[5:6] == ["labels"] and len(argv) == 4:
         name = unquote(words[6])
-        again = state.pop("on_delete", None)
-        if again:
-            label_off(state, key, again["label"])
-            event = label_on(state, key, again["label"])
-            if again.get("record"):
-                record = {"v": 1, "event": event, **again["record"]}
-                comment(state, key, f"<!-- fleet-merge-hold {json.dumps(record)} -->\nheld")
-            state["fail"] += again.get("fail", [])
         if name not in state["items"][key]["labels"]:
             raise Failed("gh: Label does not exist (HTTP 404)")
         label_off(state, key, name)

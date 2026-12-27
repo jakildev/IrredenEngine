@@ -124,8 +124,6 @@ def api(path):
         fail("gh: Bad Gateway (HTTP 502)")
     if path == SLUG:
         return {"default_branch": "master"}
-    if re.match(r"repos/jakildev/\w+/issues/\d+/events\?per_page=100$", path):
-        return []  # R17: never under a merge hold
     match = re.match(SLUG + r"/pulls/(\d+)$", path)
     if match:
         read = live(match.group(1), advance=False)

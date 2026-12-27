@@ -30,8 +30,6 @@ PR = f"{REPO}#10"
 OLD, NEW = "a" * 40, "b" * 40
 WHY = ("--reason", "the baseline moves first")
 COMMENT = f"pr comment 10 --repo {REPO} --body-file -"
-DELETE = f"api -X DELETE repos/{REPO}/issues/10/labels/fleet%3Amerge-hold"
-NEWER = {"kind": "close", "repo": REPO, "number": 30, "reason": "a second session's"}
 CONDITIONS = {
     "merge": ("--after-merge", "#20"),
     "close": ("--after-close", "#30"),
@@ -69,7 +67,22 @@ class HoldCase(unittest.TestCase):
         return gh.load()["items"][key]
 
     def held(self):
-        return hold.LABEL in self.row()["labels"]
+        """The hold labels on the pull request."""
+        return [name for name in self.row()["labels"] if hold.is_hold(name)]
+
+    @staticmethod
+    def delete_calls(label):
+        name = label.replace(":", "%3A")
+        return [f"api -X DELETE repos/{REPO}/issues/10/labels/{name}",
+                f"api -X DELETE repos/{REPO}/labels/{name}"]
+
+    def forge(self, body, login="stranger"):
+        """A comment as it would arrive from `login`; its hold label's name."""
+        number = self.edit(lambda state: gh.comment(state, PR, body, login=login))
+        return f"{hold.LABEL}-{number}"
+
+    def put_on(self, label):
+        self.edit(lambda state: gh.label_on(state, PR, label))
 
     def run_ok(self, *args):
         status, out, err = gh.tool(hold, *args)
@@ -100,18 +113,16 @@ class HoldCase(unittest.TestCase):
 
 
 class Set(HoldCase):
-    def test_each_kind_adds_the_label_and_one_bound_record(self):
+    def test_each_kind_posts_one_record_and_adds_the_label_that_names_it(self):
         for kind, condition in CONDITIONS.items():
             with self.subTest(kind=kind):
                 self.setUp()
                 self.assertIn("held:", self.run_ok("set", "10", *WHY, *condition))
-                row = self.row()
-                self.assertIn(hold.LABEL, row["labels"])
-                record, = (hold.parse_record(c) for c in row["comments"])
-                self.assertEqual(record["kind"], kind)
-                self.assertEqual(record["event"], row["events"][-1]["id"])
-                self.assertIn(WHY[1], row["comments"][0]["body"])
-                self.assertEqual(len(gh.writes()), 2)
+                posted, = self.row()["comments"]
+                self.assertEqual(self.held(), [f"{hold.LABEL}-{posted['id']}"])
+                self.assertEqual(hold.parse_record(posted)["kind"], kind)
+                self.assertIn(WHY[1], posted["body"])
+                self.assertEqual([w.split()[0] for w in gh.writes()], ["pr", "api"])
 
     def test_the_record_names_its_item_by_repository(self):
         self.run_ok("set", "10", *WHY, "--after-close", f"{REPO}#30")
@@ -166,19 +177,42 @@ class Set(HoldCase):
         self.run_refused("set", "10", *WHY, *CONDITIONS["owner"], says="already held")
         self.assertEqual(len(gh.writes()), 2)
 
-    def test_a_bare_label_takes_a_record_only_on_request(self):
-        self.edit(lambda state: gh.label_on(state, PR, hold.LABEL))
-        self.run_refused("set", "10", *WHY, *CONDITIONS["merge"], says="--adopt")
-        self.run_ok("set", "10", *WHY, *CONDITIONS["merge"], "--adopt")
-        self.assertEqual([w.split()[0] for w in gh.writes()], ["pr"])
-        self.assertIn("waits for #20 to merge", self.run_ok("show", "10"))
+    def test_a_label_with_no_valid_record_is_refused_until_it_is_withdrawn(self):
+        for label in (hold.LABEL, f"{hold.LABEL}-999", f"{hold.LABEL}-soon"):
+            with self.subTest(label=label):
+                self.setUp()
+                self.put_on(label)
+                self.run_refused("set", "10", *WHY, *CONDITIONS["merge"], says="which is bare")
+                self.assertIn("has no record", self.run_ok("show", "10"))
+                self.run_ok("release", "10", "--withdraw")
+                self.set_hold("merge")
 
-    def test_a_failed_comment_leaves_the_merge_blocked_and_says_so(self):
+    def test_a_failed_comment_holds_nothing_and_says_so(self):
         self.edit(lambda state: state["fail"].append("pr comment"))
-        status, _, err = gh.tool(hold, "set", "10", *WHY, *CONDITIONS["merge"])
-        self.assertEqual(status, 1)
-        self.assertIn("blocks the merge without a complete record", err)
-        self.assertTrue(self.held())
+        self.run_refused("set", "10", *WHY, *CONDITIONS["merge"], says="was not posted",
+                         writes=[COMMENT])
+        self.assertEqual(self.held(), [])
+
+    def test_a_label_write_that_fails_or_loses_its_answer_can_be_run_again(self):
+        for how, held in (("fail", 0), ("lost", 1)):
+            with self.subTest(how=how):
+                self.setUp()
+                self.edit(lambda state, how=how: state.update({how: ["api -X POST"]}))
+                status, _, err = gh.tool(hold, "set", "10", *WHY, *CONDITIONS["close"])
+                self.assertEqual((status, len(self.held())), (1, held))
+                self.assertIn("may not be held", err)
+                self.edit(lambda state, how=how: state.update({how: []}))
+                self.set_hold("close")
+                self.assertEqual(len(self.held()), 1)
+                self.meet("close")
+                self.run_ok("release", "10")
+                self.assertEqual(self.held(), [])
+
+    def test_a_label_that_does_not_show_is_not_reported_as_held(self):
+        with mock.patch.object(hold, "labels_of", lambda _pull: set()):
+            status, out, err = gh.tool(hold, "set", "10", *WHY, *CONDITIONS["close"])
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("is not confirmed", err)
 
     def test_a_private_prerequisite_is_refused_on_a_public_pull_request(self):
         for flag, value in (("--after-merge", "game#7"),
@@ -196,11 +230,11 @@ class Release(HoldCase):
                 self.set_hold(kind)
                 self.run_refused("release", "10", says="stays held")
                 self.meet(kind)
+                label, = self.held()
                 before = len(gh.writes())
                 self.run_ok("release", "10")
-                self.assertEqual(gh.writes()[before:], [COMMENT, DELETE])
+                self.assertEqual(gh.writes()[before:], [COMMENT, *self.delete_calls(label)])
                 self.assertEqual(self.row()["labels"], ["fleet:approved"])
-                self.assertIsNone(hold.unreleased(REPO, 10))
 
     def test_an_owner_step_is_released_only_as_done(self):
         self.set_hold("owner")
@@ -212,67 +246,36 @@ class Release(HoldCase):
         self.set_hold("merge")
         self.run_refused("release", "10", "--owner-done", says="does not wait for an owner step")
 
-    def test_a_reapplied_label_does_not_inherit_the_old_record(self):
+    def test_a_reapplied_label_does_not_inherit_its_met_condition(self):
         self.set_hold("merge")
-        self.edit(lambda state: (gh.label_off(state, PR, hold.LABEL),
-                                 gh.label_on(state, PR, hold.LABEL)))
+        label, = self.held()
+        self.edit(lambda state: (gh.label_off(state, PR, label), gh.label_on(state, PR, label)))
         self.meet("merge")
-        self.run_refused("release", "10", says="has no record")
-        self.assertTrue(self.held())
+        self.run_refused("release", "10", says="taken off and put back")
+        self.assertEqual(self.held(), [label])
 
-    def replace_on_delete(self, **extra):
+    def test_a_label_another_pull_request_carries_stays_in_the_label_list(self):
         self.set_hold("merge")
         self.meet("merge")
-        self.edit(lambda state: state.update(on_delete={"label": hold.LABEL, **extra}))
-
-    def test_a_hold_set_between_the_read_and_the_removal_is_put_back(self):
-        self.replace_on_delete()
-        self.assertIn("put back", self.run_ok("release", "10"))
-        self.assertTrue(self.held())
-        self.run_refused("release", "10", says="has no record")
-
-    def test_a_replaced_hold_comes_back_with_its_record(self):
-        self.replace_on_delete(record=NEWER)
-        self.assertIn("waits for #30 to close", self.run_ok("release", "10"))
-        self.assertIn("waits for #30 to close (waiting", self.run_ok("show", "10"))
-        self.meet("close")
+        label, = self.held()
+        other = f"{REPO}#11"
+        self.edit(lambda state: (state["items"].update({other: gh.item()}),
+                                 gh.label_on(state, other, label)))
+        before = len(gh.writes())
         self.run_ok("release", "10")
-        self.assertIsNone(hold.unreleased(REPO, 10))
+        self.assertEqual(gh.writes()[before:], [COMMENT, self.delete_calls(label)[0]])
+        self.assertEqual(self.row(other)["labels"], [label])
 
-    def test_a_failed_check_after_the_removal_leaves_the_newer_hold_known(self):
-        for fail in ("/events", "/comments", "pulls/10", "api -X POST"):
-            with self.subTest(fail=fail):
-                self.setUp()
-                self.replace_on_delete(record=NEWER, fail=[fail])
-                self.assertIn("could not be ruled out", self.run_ok("release", "10"))
-                self.assertFalse(self.held())
-                self.edit(lambda state: state.update(fail=[]))
-                self.assertEqual(hold.unreleased(REPO, 10).record["number"], 30)
-                self.run_refused("set", "10", *WHY, *CONDITIONS["owner"],
-                                 says="without a release")
-                self.assertIn("put back", hold.restore(REPO, 10))
-                self.assertTrue(self.held())
-                self.assertIsNone(hold.restore(REPO, 10))
-
-    def test_a_record_shows_a_newer_hold_the_event_list_does_not_have_yet(self):
-        self.replace_on_delete(record=NEWER, fail=["pulls/10"])
-        self.run_ok("release", "10")
-
-        def lag(state):
-            row = state["items"][PR]
-            row["events"] = row["events"][:1]
-        self.edit(lag)
-        self.assertEqual(hold.unreleased(REPO, 10).record["number"], 30)
-
-    def test_a_removal_without_the_tool_is_no_release(self):
-        self.set_hold("owner")
-        self.edit(lambda state: gh.label_off(state, PR, hold.LABEL))
-        body = hold.release_body(self.row()["events"][0]["id"], "done")
-        self.edit(lambda state: gh.comment(state, PR, body, login="stranger"))
-        self.assertIsNotNone(hold.unreleased(REPO, 10))
-        self.assertIn("the owner: apply human:baseline-raise", hold.restore(REPO, 10))
+    def test_two_holds_are_released_apart(self):
+        self.set_hold("merge")
+        body = hold.record_body({"v": 1, "kind": "owner", "what": "x", "reason": "x"}, REPO)
+        owner = self.forge(body, login=gh.FLEET)
+        self.put_on(owner)
+        self.meet("merge")
+        self.assertIn("still held: only the owner releases it", self.run_ok("release", "10"))
+        self.assertEqual(self.held(), [owner])
         self.run_ok("release", "10", "--owner-done")
-        self.assertIsNone(hold.unreleased(REPO, 10))
+        self.assertEqual(self.held(), [])
 
     def test_a_release_that_cannot_be_recorded_keeps_the_label(self):
         self.set_hold("merge")
@@ -280,10 +283,6 @@ class Release(HoldCase):
         self.edit(lambda state: state["fail"].append("pr comment"))
         self.run_refused("release", "10", says="was not posted", writes=[COMMENT])
         self.assertTrue(self.held())
-
-    def test_a_pull_request_never_held_has_no_comment_read(self):
-        self.edit(lambda state: state["fail"].append("/comments"))
-        self.assertIsNone(hold.unreleased(REPO, 10))
 
     def test_an_unreadable_condition_stays_held(self):
         self.set_hold("merge")
@@ -293,27 +292,100 @@ class Release(HoldCase):
         self.assertTrue(self.held())
 
 
-class Trust(HoldCase):
-    def forge(self, body, login="stranger"):
-        return self.edit(lambda state: gh.comment(state, PR, body, login=login))
+class Interleaved(HoldCase):
+    """Two sessions on one pull request. The second one runs whole before one
+    GitHub call of the first, for every call the first makes."""
 
-    def test_an_outside_record_does_not_explain_a_bare_label(self):
-        event = self.edit(lambda state: gh.label_on(state, PR, hold.LABEL))
+    MET = ("release", "10")
+    CLOSE = ("set", "10", "--reason", "a second session's", *CONDITIONS["close"])
+
+    def orders(self, first, *second, stale=False, broken=False):
+        """`(first's status, second's, held kinds)` for each call of `first`.
+        `second` is a list of commands, and its status is the last one's.
+        `stale` freezes the event and comment lists where `second` starts;
+        `broken` fails every call `first` makes after `second` ran."""
+        at, outcomes = 0, []
+        while True:
+            self.setUp()
+            self.set_hold("merge")
+            self.meet("merge")
+            calls, other = [], []
+
+            def run(args, *rest, calls=calls, other=other, at=at, **kwargs):
+                calls.append(args)
+                if len(calls) == at + 1 and not other:
+                    other.append(None)
+                    if stale:
+                        self.edit(lambda state: gh.lag(state, PR))
+                    with mock.patch.object(fleet_github, "run", gh.run):
+                        for command in second:
+                            other[0] = gh.tool(hold, *command)[0]
+                elif other and broken:
+                    return subprocess.CompletedProcess(args, 1, "", "gh: (HTTP 502)")
+                return gh.run(args, *rest, **kwargs)
+
+            with mock.patch.object(fleet_github, "run", run):
+                status = gh.tool(hold, *first)[0]
+            if not other:
+                self.assertGreater(at, 2)
+                return outcomes
+            rows = {f"{hold.LABEL}-{row['id']}": hold.parse_record(row)
+                    for row in self.row()["comments"]}
+            outcomes.append((status, other[0], sorted(rows[n]["kind"] for n in self.held())))
+            at += 1
+
+    def test_a_release_never_takes_off_a_hold_set_meanwhile(self):
+        for stale in (False, True):
+            for broken in (False, True):
+                with self.subTest(stale=stale, broken=broken):
+                    outcomes = self.orders(self.MET, self.MET, self.CLOSE, stale=stale,
+                                           broken=broken)
+                    self.assertTrue(all(second == 0 for _, second, _ in outcomes), outcomes)
+                    for _, second, kinds in outcomes:
+                        self.assertEqual("close" in kinds, second == 0, outcomes)
+
+    def test_a_set_that_reports_a_hold_has_one(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                outcomes = self.orders(self.CLOSE, self.MET, stale=stale)
+                self.assertTrue(any(first == 0 for first, _, _ in outcomes))
+                for first, _, kinds in outcomes:
+                    self.assertEqual("close" in kinds, first == 0, outcomes)
+
+    def test_two_sets_at_once_leave_a_hold_for_each_that_reports_one(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale), \
+                    mock.patch.object(self, "set_hold"), mock.patch.object(self, "meet"):
+                outcomes = self.orders(("set", "10", *WHY, *CONDITIONS["owner"]), self.CLOSE,
+                                       stale=stale)
+                # The second set ran after the first one's last look, before its record.
+                self.assertEqual(outcomes[1], (1, 0, ["close"]))
+                for first, second, kinds in outcomes:
+                    want = ["close"] * (second == 0) + ["owner"] * (first == 0)
+                    self.assertEqual(kinds, want, outcomes)
+                    self.assertTrue(kinds)
+
+
+class Trust(HoldCase):
+    def test_an_outside_record_does_not_explain_a_label(self):
         self.meet("merge")
-        body = hold.record_body({"v": 1, "event": event, "kind": "merge", "repo": REPO,
-                                 "number": 20, "reason": "x"}, REPO)
-        self.forge(body)
-        self.run_refused("release", "10", says="has no record")
-        self.forge(body, login=gh.FLEET)
-        self.run_ok("release", "10")
+        body = hold.record_body({"v": 1, "kind": "merge", "repo": REPO, "number": 20,
+                                 "reason": "x"}, REPO)
+        for login, lifted in (("stranger", False), (gh.FLEET, True)):
+            self.edit(lambda state: state["items"][PR].update(labels=[]))
+            self.put_on(self.forge(body, login=login))
+            if lifted:
+                self.run_ok("release", "10")
+            else:
+                self.run_refused("release", "10", says="has no record")
 
     def test_a_forged_receipt_or_evidence_does_not_count(self):
         self.set_hold("reading")
-        event = self.row()["events"][-1]["id"]
+        bound_to = hold.record_id(self.held()[0])
         mine = self.edit(lambda state: gh.comment(state, PR, "Frame time: 4 ms."))
         theirs = self.forge("Frame time: 1 ms.")
 
-        def receipt(evidence, head=OLD, bound=event):
+        def receipt(evidence, head=OLD, bound=bound_to):
             return hold.receipt_body({"v": 1, "hold": bound, "head": head,
                                       "evidence": evidence}, "a frame time")
         self.forge(receipt(mine))
@@ -326,19 +398,9 @@ class Trust(HoldCase):
         self.run_ok("release", "10")
 
     def test_a_quoted_record_is_not_one(self):
-        event = self.edit(lambda state: gh.label_on(state, PR, hold.LABEL))
-        body = hold.record_body({"v": 1, "event": event, "kind": "owner", "what": "x",
-                                 "reason": "x"}, REPO)
-        self.forge("> " + body, login=gh.FLEET)
+        body = hold.record_body({"v": 1, "kind": "owner", "what": "x", "reason": "x"}, REPO)
+        self.put_on(self.forge("> " + body, login=gh.FLEET))
         self.assertIn("no record", self.run_ok("show", "10"))
-
-    def test_records_that_disagree_stay_held(self):
-        self.set_hold("merge")
-        event = self.row()["events"][-1]["id"]
-        self.meet("merge")
-        self.forge(hold.record_body({"v": 1, "event": event, "kind": "owner", "what": "x",
-                                     "reason": "x"}, REPO), login=gh.FLEET)
-        self.run_refused("release", "10", says="two records disagree")
 
     def test_a_reason_cannot_end_the_marker(self):
         self.run_ok("set", "10", "--reason", 'a --> b "quoted"', *CONDITIONS["merge"])
@@ -408,10 +470,10 @@ class Command(HoldCase):
                                   capture_output=True, timeout=120, check=False, **kwargs)
         done = command(SUBJECT, "set", "10", *WHY, *CONDITIONS["merge"])
         self.assertEqual(done.returncode, 0, done.stderr)
-        event = self.row()["events"][-1]["id"]
+        label, = self.held()
         self.meet("merge")
-        for bound, says in ((event - 1, "a newer hold was set"), (event, "R17 lifted")):
-            finding = {"apply": {"type": hold.LIFT, "repo": REPO, "pr": 10, "event": bound}}
+        for named, says in ((f"{hold.LABEL}-1", "any more"), (label, "R17 lifted")):
+            finding = {"apply": {"type": hold.LIFT, "repo": REPO, "pr": 10, "label": named}}
             done = command(ROOT / "fleet_merge_hold.py", "apply", input=json.dumps(finding))
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn(says, done.stdout)

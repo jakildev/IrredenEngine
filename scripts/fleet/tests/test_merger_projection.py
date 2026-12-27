@@ -442,7 +442,7 @@ class AutoMergeLaneWake(unittest.TestCase):
 
     def test_a_merge_hold_withdraws_the_row_until_it_is_released(self):
         free, held = (_lane_state([_ready(1, labels=["fleet:approved", *extra])])
-                      for extra in ((), ("fleet:merge-hold",)))
+                      for extra in ((), ("fleet:merge-hold-7",)))
         self.assertEqual(project_merger(held), [])
         self.assertEqual(_signals(free), {("engine", 1): "auto-merge"})
         self.assertNotEqual(_hash(held), _hash(free))
@@ -454,7 +454,7 @@ class AutoMergeLaneWake(unittest.TestCase):
             with self.subTest(over=over):
                 labels = over.pop("labels", ["fleet:approved"])
                 free, held = (_lane_state([_ready(1, labels=[*labels, *extra], **over)])
-                              for extra in ((), ("fleet:merge-hold",)))
+                              for extra in ((), ("fleet:merge-hold-7",)))
                 self.assertEqual(project_merger(held), project_merger(free))
                 candidates = [[(row["repo"], row["number"]) for row in
                                slice_merger(state)["merger_candidates"]] for state in (held, free)]
@@ -465,7 +465,7 @@ class AutoMergeLaneWake(unittest.TestCase):
         for label in ("fleet:needs-fix", "fleet:has-nits", "human:needs-fix"):
             with self.subTest(label=label):
                 free, held = (_state([_pr(1, labels=[label, *extra])])
-                              for extra in ((), ("fleet:merge-hold",)))
+                              for extra in ((), ("fleet:merge-hold-7",)))
                 self.assertTrue(project_worker(free))
                 self.assertEqual(project_worker(held), project_worker(free))
         for project, labels in ((_mod.project_sonnet_reviewer, []),
@@ -473,7 +473,7 @@ class AutoMergeLaneWake(unittest.TestCase):
                                 (_mod.project_opus_reviewer, ["fleet:needs-opus-recheck"])):
             with self.subTest(project=project.__name__, labels=labels):
                 free, held = (_state([_pr(1, labels=[*labels, *extra])])
-                              for extra in ((), ("fleet:merge-hold",)))
+                              for extra in ((), ("fleet:merge-hold-7",)))
                 self.assertTrue(project(free))
                 self.assertEqual(project(held), project(free))
 

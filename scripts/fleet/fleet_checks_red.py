@@ -479,14 +479,15 @@ def label_names(obj):
 def owner_baseline_step(live, labels):
     """Why a current red `baseline-edits` answer is the owner's to clear, or
     "". A hold that could not be read may say so, and nothing is written on it."""
-    if fleet_merge_hold.LABEL not in labels or fleet_baseline_status.OWNER_LABEL in labels:
+    if (not any(map(fleet_merge_hold.is_hold, labels))
+            or fleet_baseline_status.OWNER_LABEL in labels):
         return ""
-    hold = live.get("_merge_hold")
-    if hold is None:
+    holds = live.get("_merge_holds")
+    if holds is None:
         return "its merge hold could not be read"
-    record = hold.record or {}
-    if (record.get("kind") == fleet_merge_hold.OWNER
-            and _BASELINE_STEP_RE.search(record["what"])):
+    if any(hold.state == fleet_merge_hold.ACTIVE
+           and hold.record["kind"] == fleet_merge_hold.OWNER
+           and _BASELINE_STEP_RE.search(hold.record["what"]) for hold in holds):
         return f"its merge hold waits for the owner's {fleet_baseline_status.OWNER_LABEL}"
     return ""
 
@@ -859,11 +860,10 @@ def live_read(repo, number):
     else:
         ref = _gh_json(["api", f"repos/{repo}/git/ref/heads/{quote(base, safe='')}"])
         found["_baseline_base_tip"] = ((ref or {}).get("object") or {}).get("sha")
-    if fleet_merge_hold.LABEL in label_names(found):
-        try:
-            found["_merge_hold"], _ = fleet_merge_hold.fetch_hold(repo, number)
-        except (Unreadable, KeyError, TypeError):
-            found["_merge_hold"] = None
+    try:
+        found["_merge_holds"], _ = fleet_merge_hold.fetch_holds(repo, number, label_names(found))
+    except (Unreadable, KeyError, TypeError):
+        found["_merge_holds"] = None
     return found
 
 

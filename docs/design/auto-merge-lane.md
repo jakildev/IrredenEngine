@@ -85,7 +85,7 @@ shorter than GitHub's count, never reads as the lane's.
    own holds (`fleet:has-nits`, `fleet:needs-opus-recheck`,
    `fleet:changes-made`, `fleet:awaiting-upstream-review`,
    `fleet:human-amending`, `fleet:stalled`, `fleet:merger-cooldown`,
-   `fleet:sweep-cooldown`, `fleet:merge-hold`, `fleet:auto-merged`). A drift test fails when
+   `fleet:sweep-cooldown`, `fleet:merge-hold*`, `fleet:auto-merged`). A drift test fails when
    either existing park set gains a label the predicate lacks.
    `fleet:human-deferred` does not block. Smoke debt (`fleet:needs-*-smoke`)
    does not block either, the ledger rule of
@@ -177,10 +177,11 @@ merges nothing and exits 1.
 
 ### Merge holds
 
-`fleet:merge-hold` keeps an approved PR from merging and stops nothing else: it
-is in the lane's predicate and in no other skip set. `fleet-merge-hold set`
-adds the label and one comment with the reason and exactly one condition; the
-module docstring of `fleet_merge_hold.py` has the record format.
+A merge hold keeps an approved PR from merging and stops nothing else: its
+label is in the lane's predicate and in no other skip set. `fleet-merge-hold
+set` posts one comment with the reason and exactly one condition, then adds
+the label `fleet:merge-hold-<id of that comment>`; the module docstring of
+`fleet_merge_hold.py` has the record format.
 
 | Condition | Met when | Who lifts it |
 |---|---|---|
@@ -189,22 +190,24 @@ module docstring of `fleet_merge_hold.py` has the record format.
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
 | `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done` |
 
-- **A record belongs to one application of the label**, by the id of its
-  `labeled` event, so a label that comes back does not inherit a condition
-  that was met long ago.
+- **Each hold has a label name of its own.** GitHub removes a label by name, so
+  under one shared name a session that lifts one hold could take off a newer
+  one it never read. A release can take off only the hold it read, and the
+  label alone says whether a PR is held.
+- **A label that was taken off and put back is flagged**, so it does not lift
+  on a condition that was met long ago.
 - **Only the fleet's own comments count** as records, receipts or evidence:
   anyone can comment on a public PR.
-- **What cannot be read stays held.** R17 flags a bare label, two records that
-  disagree and a condition that can no longer be met; it lifts none of them.
+- **What cannot be read stays held.** R17 flags a label with no record, such as
+  the bare `fleet:merge-hold` a person can pick in the web page, and a condition
+  that can no longer be met; it lifts neither.
 - **An owner step has no automatic release.** Every fleet session posts under
   the owner's login, so no comment can stand for the owner's word.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
-- **A label that is off is no release.** GitHub removes a label by name, so a
-  session that lifts one hold can take off a newer one it never read. A release
-  first posts a comment naming the application it lifts, and the lane refuses a
-  PR whose newest application has none, or whose history it cannot read. The
-  releasing session and R17 put such a hold back with its record. Taking the
-  label off by hand is therefore no release either.
+- **The lane reads the labels once more right before each merge request**, with
+  trials on or off. GitHub's merge request pins the head and no label, so a
+  hold that lands between that read and the request is too late; set it before
+  the approval.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red
   `baseline-edits`. Any other failure of its own still does.

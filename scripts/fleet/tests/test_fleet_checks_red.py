@@ -378,7 +378,7 @@ class OwnerBaselineStep(unittest.TestCase):
     """An approved head whose red `baseline-edits` waits for the owner's label,
     under a merge hold that says so."""
 
-    HOLD, RAISE = "fleet:merge-hold", "human:baseline-raise"
+    HOLD, RAISE = "fleet:merge-hold-7", "human:baseline-raise"
     STATUS = {"__typename": "StatusContext", "context": "baseline-edits", "state": "FAILURE",
               "startedAt": "2026-11-10T12:07:00Z", "targetUrl": ""}
 
@@ -398,13 +398,15 @@ class OwnerBaselineStep(unittest.TestCase):
                 return {"statuses": [status]}
             return {"sha": ("1" if "ratchet_registry" in args[1] else "2") * 40}
 
-        def fetch(_repo, _number):
+        def fetch(_repo, _number, names):
             if isinstance(hold, Exception):
                 raise hold
-            return subject.fleet_merge_hold.Hold("active", 1, T_FAIL, hold), []
+            state = "active" if hold else "bare"
+            return [subject.fleet_merge_hold.Hold(state, name, hold) for name in names
+                    if name == self.HOLD], []
 
         with mock.patch.object(subject, "_gh_json", gh_json), \
-                mock.patch.object(subject.fleet_merge_hold, "fetch_hold", fetch), \
+                mock.patch.object(subject.fleet_merge_hold, "fetch_holds", fetch), \
                 clock_at(BOUND - 1):
             op, why, _, _ = subject.decide(
                 {"headRefOid": H1, "baseRefName": "master"},

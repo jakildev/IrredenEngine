@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The merge-only hold: `fleet:merge-hold` and the record that explains it.
+"""The merge-only hold: a `fleet:merge-hold-<id>` label and the record it names.
 
 The label keeps an approved pull request from merging and stops nothing else:
 `fleet_merge_class.label_block_reason` refuses it, and no review, amend,
-conflict or rebase lane reads it. A hold is the label plus one comment from the
-fleet that names a reason and exactly one condition:
+conflict or rebase lane reads it. `<id>` is the id of a comment from the fleet
+on the same pull request, the record, which gives a reason and exactly one
+condition:
 
 - `merge`: a pull request that has to merge. Closing it unmerged does not count.
 - `close`: an issue that has to close.
@@ -13,20 +14,18 @@ fleet that names a reason and exactly one condition:
   taken on and the comment that holds the evidence.
 - `owner`: a step only the repository's owner can take.
 
-The record is bound to one application of the label by the id of its `labeled`
-event. A label taken off and put back has a new id, so it cannot inherit an old
-record whose condition is already met. Records and receipts count only from the
-fleet's own accounts (`fleet_trust.from_fleet`), because anyone can comment on a
-public pull request. A label with no record, or with two that disagree, is
-reported and stays.
+Every hold has a label name of its own because GitHub removes a label by name
+and by nothing else. A release can therefore take off only the hold it read: a
+hold set meanwhile has another name and stays on. So the label alone says
+whether a pull request is held, and no history is needed to trust it.
 
-A label that is off is no proof of a release, because GitHub removes a label by
-name: a session that lifts one hold can take off a newer one it never read. So
-a release first posts a comment that names the application it lifts, and the
-merge lane refuses a pull request whose newest application has none
-(`unreleased`). No merge can pass between the removal and its check, whether or
-not the check succeeds. The releasing session puts such a hold back with its
-record, and so does reconcile.
+The record is posted before the label. A `set` that stops between the two holds
+nothing and says so, and a numbered label that is on always has its record.
+Records and receipts count only from the fleet's own accounts
+(`fleet_trust.from_fleet`), because anyone can comment on a public pull request.
+A label with no record (the bare `fleet:merge-hold` a person can pick in the web
+page, or a number that is no record here) and a label that was taken off and put
+back are reported and stay.
 
 `fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. It
 never lifts an owner step: every fleet session shares the owner's login, so no
@@ -40,6 +39,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -60,14 +60,14 @@ PROG = "fleet-merge-hold"
 VERSION = 1
 MERGE, CLOSE, READING, OWNER = "merge", "close", "reading", "owner"
 ITEM_KINDS = (MERGE, CLOSE)
-ACTIVE, BARE, AMBIGUOUS = "active", "bare", "ambiguous"
+ACTIVE, BARE, REAPPLIED = "active", "bare", "reapplied"
 MET, WAITING, BROKEN = "met", "waiting", "broken"
-# The two finding types reconcile hands to `apply`.
-LIFT, RESTORE = "lift_merge_hold", "restore_merge_hold"
+# The finding type reconcile hands to `apply`.
+LIFT = "lift_merge_hold"
 GH_TIMEOUT = 60
 # A pull request's whole history: the hold on a long-lived one can be far back.
 MAX_PAGES = 30
-# The event list can lag the label it describes.
+# A read can lag the write before it.
 POLLS = 5
 
 _RECORD_RE = re.compile(r"<!-- fleet-merge-hold (\{.*\}) -->")
@@ -75,7 +75,7 @@ _RECEIPT_RE = re.compile(r"<!-- fleet-merge-hold-reading (\{.*\}) -->")
 _RELEASE_RE = re.compile(r"<!-- fleet-merge-hold-release (\{.*\}) -->")
 _REF_RE = re.compile(r"(?:(?P<repo>[A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?)?#)?(?P<n>[1-9]\d*)")
 _SLUG_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
-_EVIDENCE_RE = re.compile(r"(?:.*#issuecomment-)?(\d+)")
+_COMMENT_RE = re.compile(r"(?:.*#issuecomment-)?(\d+)")
 
 
 class Refused(Exception):
@@ -84,11 +84,21 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Hold:
-    state: str           # ACTIVE | BARE | AMBIGUOUS
-    event: int           # the `labeled` event the label stands on
-    since: str           # when GitHub recorded it
+    state: str           # ACTIVE | BARE | REAPPLIED
+    label: str
     record: dict | None = None
     comment: int | None = None
+    since: str = ""      # when its record was posted
+
+
+def is_hold(label):
+    return label == LABEL or str(label).startswith(f"{LABEL}-")
+
+
+def record_id(label):
+    """The comment id a hold's label names, or None."""
+    number = label.removeprefix(f"{LABEL}-")
+    return int(number) if number.isdecimal() else None
 
 
 def _marker(pattern, row):
@@ -113,8 +123,7 @@ def _text(value):
 def parse_record(row):
     """The hold record in a REST comment row, or None."""
     found = _marker(_RECORD_RE, row)
-    if (not found or found.get("v") != VERSION or not isinstance(found.get("event"), int)
-            or not _text(found.get("reason"))):
+    if not found or found.get("v") != VERSION or not _text(found.get("reason")):
         return None
     if found.get("kind") in ITEM_KINDS:
         valid = (isinstance(found.get("number"), int) and _text(found.get("repo"))
@@ -129,46 +138,22 @@ def _terms(record):
     return tuple(record.get(key) for key in ("kind", "repo", "number", "what", "reason"))
 
 
-def label_events(events):
-    """The label's own events, oldest first."""
-    return sorted((e for e in events if isinstance(e, dict)
-                   and e.get("event") in ("labeled", "unlabeled")
-                   and (e.get("label") or {}).get("name") == LABEL), key=lambda e: e["id"])
-
-
-def hold_of(event, since, comments):
-    """The Hold of one application of the label, from the records bound to it."""
-    found = [(row.get("id"), record) for row in comments
-             if (record := parse_record(row)) and record["event"] == event]
-    state = AMBIGUOUS if len({_terms(r) for _, r in found}) > 1 else ACTIVE if found else BARE
-    comment, record = found[0] if state == ACTIVE else (None, None)
-    return Hold(state, event, since, record, comment)
-
-
-def read_hold(events, comments):
-    """The Hold a labelled pull request carries. Raises Unreadable when the
-    events do not show the label yet."""
-    rows = label_events(events)
-    if not rows or rows[-1]["event"] != "labeled":
-        raise Unreadable(f"the label history does not show {LABEL} yet")
-    return hold_of(rows[-1]["id"], rows[-1].get("created_at") or "", comments)
-
-
-def unreleased(repo, number):
-    """The newest Hold of a pull request whose label is off, when no release
-    names it, or None. A record also proves an application, because the event
-    list can lag behind it."""
-    applied = {e["id"]: e.get("created_at") or "" for e in label_events(events_of(repo, number))
-               if e["event"] == "labeled"}
-    if not applied:
-        return None
-    comments = comments_of(repo, number)
-    newest = max([*applied, *(r["event"] for row in comments if (r := parse_record(row)))])
-    released = [r["event"] for row in comments if (r := _marker(_RELEASE_RE, row))
-                and isinstance(r.get("event"), int)]
-    if max(released, default=0) >= newest:
-        return None
-    return hold_of(newest, applied.get(newest, ""), comments)
+def fetch_holds(repo, number, labels):
+    """`(holds, comments)` of a pull request that carries `labels`."""
+    names = sorted(filter(is_hold, labels))
+    if not names:
+        return [], []
+    comments, events = comments_of(repo, number), events_of(repo, number)
+    rows = {row.get("id"): row for row in comments}
+    applied = [(event.get("label") or {}).get("name") for event in events
+               if event.get("event") == "labeled"]
+    holds = []
+    for name in names:
+        row = rows.get(record_id(name)) or {}
+        record = parse_record(row)
+        state = (BARE if record is None else REAPPLIED if applied.count(name) > 1 else ACTIVE)
+        holds.append(Hold(state, name, record, row.get("id"), row.get("created_at") or ""))
+    return holds, comments
 
 
 def waits_for(record, repo):
@@ -230,7 +215,7 @@ def reading_state(hold, head, comments):
     """`(state, why)` of a reading condition."""
     evidence = {row.get("id") for row in comments if is_evidence(row)}
     receipts = [r for row in comments if (r := _marker(_RECEIPT_RE, row))
-                and r.get("hold") == hold.event]
+                and r.get("hold") == hold.comment]
     if any(r.get("head") == head and r.get("evidence") in evidence for r in receipts):
         return MET, "its reading is posted for the current head"
     if any(r.get("head") == head for r in receipts):
@@ -256,25 +241,24 @@ def events_of(repo, number):
     return gh_api_list(f"repos/{repo}/issues/{number}/events", max_pages=MAX_PAGES)
 
 
-def fetch_hold(repo, number):
-    """`(Hold, comments)` of a pull request known to carry the label."""
-    comments = comments_of(repo, number)
-    return read_hold(events_of(repo, number), comments), comments
+def judge(hold, head, comments):
+    """`(state, why)` for any hold, read live."""
+    if hold.state == BARE:
+        return BROKEN, (f"{hold.label} has no record of what it waits for; take it off and "
+                        f"use `{PROG} set`")
+    if hold.state == REAPPLIED:
+        return BROKEN, f"{hold.label} was taken off and put back"
+    return condition(hold, head, comments)
 
 
 def assess(repo, number):
-    """`(hold, state, why)` read live. `hold` is None when the pull request is
-    not open with the label on it."""
+    """`[(hold, state, why)]` read live; empty when the pull request is not
+    open or carries no hold."""
     pull = read_pull(repo, number)
-    if pull.get("state") != "open" or LABEL not in labels_of(pull):
-        return None, None, "it is not an open pull request with a merge hold"
-    hold, comments = fetch_hold(repo, number)
-    if hold.state == BARE:
-        return hold, BROKEN, (f"{LABEL} has no record of what it waits for; set it with "
-                              f"`{PROG} set`, or take it off")
-    if hold.state == AMBIGUOUS:
-        return hold, BROKEN, f"two records disagree about what {LABEL} waits for"
-    return hold, *condition(hold, pull["head"]["sha"], comments)
+    if pull.get("state") != "open":
+        return []
+    holds, comments = fetch_holds(repo, number, labels_of(pull))
+    return [(hold, *judge(hold, pull["head"]["sha"], comments)) for hold in holds]
 
 
 # --- writes --------------------------------------------------------------------
@@ -290,56 +274,37 @@ def _write(args, action):
     return done.returncode == 0
 
 
-def _add_label(repo, number):
-    if not _write(["api", "-X", "POST", f"repos/{repo}/issues/{number}/labels",
-                   "-f", f"labels[]={LABEL}"], f"adding {LABEL}"):
-        raise Refused(f"adding {LABEL} failed: {repo}#{number} was not found")
-
-
-def restore(repo, number):
-    """Put back a hold that is off without a release, with its record, and
-    return what was done, or None when there is none."""
-    pull = read_pull(repo, number)
-    if pull.get("state") != "open" or LABEL in labels_of(pull):
-        return None
-    lost = unreleased(repo, number)
-    if lost is None:
-        return None
-    _add_label(repo, number)
-    if lost.record is None:
-        return "put back a hold that was taken off without a release; it has no record"
-    applied = _settle(repo, number, lambda hold: True)
-    _post(repo, number, record_body({**lost.record, "event": applied.event}, repo))
-    return ("put back a hold that was taken off without a release: it waits for "
-            f"{waits_for(lost.record, repo)}")
+def _remove_label(repo, number, label):
+    """Take one label off; whether it was on. A numbered label that nothing
+    else carries leaves the repository's label list too."""
+    name = quote(label, safe="")
+    was_on = _write(["api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{name}"],
+                    f"removing {label}")
+    if label != LABEL:
+        try:
+            if gh_api(f"repos/{repo}/issues?state=all&labels={name}&per_page=1") == []:
+                _write(["api", "-X", "DELETE", f"repos/{repo}/labels/{name}"], "tidying")
+        except (Refused, Unreadable):
+            pass
+    return was_on
 
 
 def remove(repo, number, hold, why):
-    """Release `hold` and return what happened. The release is on record before
-    the label goes, and a newer hold the removal took with it is put back."""
-    _post(repo, number, release_body(hold.event, why))
-    removed = _write(["api", "-X", "DELETE",
-                      f"repos/{repo}/issues/{number}/labels/{quote(LABEL, safe='')}"],
-                     f"removing {LABEL}")
-    try:
-        newer = restore(repo, number)
-    except (Refused, Unreadable) as exc:
-        return (f"removed; a newer hold could not be ruled out ({exc}), and the lane checks "
-                "again before it merges")
-    return "; ".join(filter(None, ["removed" if removed else "it was already off", newer]))
+    """Release `hold`, and only it. Returns what happened."""
+    _post(repo, number, release_body(hold.label, why), once=True)
+    return "removed" if _remove_label(repo, number, hold.label) else "it was already off"
 
 
-def lift(repo, number, event=None):
-    """Lift a hold whose condition is met now; returns the line to print."""
-    hold, state, why = assess(repo, number)
+def lift(repo, number, label):
+    """Lift the hold `label` if its condition is met now; returns the line to
+    print."""
     name = f"{repo} PR#{number}"
-    if hold is None:
-        raise Refused(f"{name}: {why}")
-    if event is not None and hold.event != event:
-        raise Refused(f"{name}: a newer hold was set since the read")
-    if state != MET:
-        raise Refused(f"{name} stays held: {why}")
-    return f"lifted the merge hold on {name} ({why}): {remove(repo, number, hold, why)}"
+    for hold, state, why in assess(repo, number):
+        if hold.label == label:
+            if state != MET:
+                raise Refused(f"{name} stays held: {why}")
+            return f"lifted the merge hold on {name} ({why}): {remove(repo, number, hold, why)}"
+    raise Refused(f"{name} does not carry {label} any more")
 
 
 def _json(value):
@@ -356,7 +321,8 @@ def record_body(record, repo):
         f"<!-- fleet-merge-hold {_json(record)} -->",
         "**Merge hold.** Review and fixes go on as usual; the auto-merge lane waits.", "",
         f"- Waits for: {waits_for(record, repo)}",
-        f"- Reason: {record['reason']}", "", how, ""])
+        f"- Reason: {record['reason']}", "",
+        f"In force while the `{LABEL}-` label with this comment's id is on. {how}", ""])
 
 
 def receipt_body(receipt, what):
@@ -367,23 +333,25 @@ def receipt_body(receipt, what):
         "pull request.", ""])
 
 
-def release_body(event, why):
+def release_body(label, why):
     return "\n".join([
-        f"<!-- fleet-merge-hold-release {_json({'v': VERSION, 'event': event})} -->",
+        f"<!-- fleet-merge-hold-release {_json({'v': VERSION, 'hold': label})} -->",
         f"**Merge hold released:** {why}.", ""])
 
 
-def _post(repo, number, body):
-    """Post one comment. An identical earlier one counts as posted."""
+def _post(repo, number, body, once=False):
+    """Post one comment and return what `gh` printed, its URL. With `once` an
+    identical earlier comment counts as posted."""
     check_public(body, repo)
     try:
         done = fleet_github.run(
             fleet_github.comment_args("pr", str(number), "--repo", repo, "--body-file", "-"),
-            input=body, once=True, capture_output=True, text=True, timeout=GH_TIMEOUT)
+            input=body, once=once, capture_output=True, text=True, timeout=GH_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Refused(f"the comment was not posted: {exc}") from exc
     if done.returncode != 0:
         raise Refused(f"the comment was not posted: {' '.join(done.stderr.split())}")
+    return done.stdout.strip()
 
 
 def check_public(body, repo):
@@ -399,23 +367,19 @@ def check_public(body, repo):
             + "); hold on --reading with wording that can be published")
 
 
-def _settle(repo, number, ready):
-    """Poll the live hold until `ready(hold)`, or raise Refused."""
-    seen = "it could not be read"
+def _confirm(repo, number, label):
+    """Poll until the pull request shows `label`; its hold labels, or Refused."""
+    seen = "the label is not on"
     for attempt in range(POLLS):
         if attempt:
             time.sleep(float(os.environ.get("FLEET_MERGE_HOLD_POLL_SECS") or 2))
         try:
-            if LABEL not in labels_of(read_pull(repo, number)):
-                seen = "the label is not on"
-                continue
-            hold, _ = fetch_hold(repo, number)
+            labels = labels_of(read_pull(repo, number))
         except Unreadable as exc:
             seen = str(exc)
             continue
-        if ready(hold):
-            return hold
-        seen = f"it reads {hold.state}"
+        if label in labels:
+            return sorted(filter(is_hold, labels))
     raise Refused(f"the hold is not confirmed on {repo}#{number}: {seen}")
 
 
@@ -434,7 +398,9 @@ def parse_ref(text, default_repo):
 
 def build_record(args, repo):
     """The record the `set` arguments describe, its item checked live."""
-    record = {"v": VERSION, "reason": " ".join(args.reason.split())}
+    # The nonce tells this record from an equal one of an earlier hold.
+    record = {"v": VERSION, "nonce": secrets.token_hex(4),
+              "reason": " ".join(args.reason.split())}
     if os.environ.get(fleet_label_guard.DISPATCH_VAR):
         record["dispatch"] = os.environ[fleet_label_guard.DISPATCH_VAR]
     if not record["reason"]:
@@ -453,52 +419,53 @@ def build_record(args, repo):
 
 def cmd_set(args, repo):
     record = build_record(args, repo)
-    check_public(record_body(record, repo), repo)
+    body = record_body(record, repo)
+    check_public(body, repo)
     pull = read_pull(repo, args.pr)
     if pull.get("state") != "open":
         raise Refused(f"{repo}#{args.pr} is not open")
-    held = LABEL in labels_of(pull)
-    if held:
-        hold, _ = fetch_hold(repo, args.pr)
-        if hold.state == ACTIVE and _terms(hold.record) == _terms(record):
+    for hold in fetch_holds(repo, args.pr, labels_of(pull))[0]:
+        if hold.state != ACTIVE:
+            raise Refused(f"{repo}#{args.pr} carries {hold.label}, which is {hold.state}; "
+                          f"`{PROG} release {args.pr} --withdraw` takes it off")
+        if _terms(hold.record) == _terms(record):
             return f"already held: waits for {waits_for(record, repo)}"
-        if hold.state == ACTIVE:
-            raise Refused(f"{repo}#{args.pr} is already held, waiting for "
-                          f"{waits_for(hold.record, repo)}")
-        if hold.state == AMBIGUOUS or not args.adopt:
-            raise Refused(f"{repo}#{args.pr} carries {LABEL} with "
-                          + ("two records that disagree" if hold.state == AMBIGUOUS else
-                             "no record. If your own `set` stopped half way, run it again "
-                             "with --adopt"))
-    elif unreleased(repo, args.pr):
-        raise Refused(f"an earlier hold on {repo}#{args.pr} was taken off without a release; "
-                      "`fleet-claim reconcile --apply` puts it back")
+        raise Refused(f"{repo}#{args.pr} is already held, waiting for "
+                      f"{waits_for(hold.record, repo)}")
     if record["kind"] in ITEM_KINDS:
         state, why = item_state(record, read_item(record["repo"], record["number"]))
         if state != WAITING:
             raise Refused(f"nothing to wait for: {why}")
-    if not held:
-        _add_label(repo, args.pr)
+    posted = _COMMENT_RE.fullmatch(_post(repo, args.pr, body))
+    if not posted:
+        raise Refused("the merge is not held: the id of its record is unknown; run it again")
+    label = f"{LABEL}-{posted.group(1)}"
     try:
-        applied = _settle(repo, args.pr, lambda hold: True)
-        _post(repo, args.pr, record_body({**record, "event": applied.event}, repo))
-        _settle(repo, args.pr, lambda hold: hold.state == ACTIVE
-                and _terms(hold.record) == _terms(record))
-    except (Refused, Unreadable) as exc:
-        raise Refused(f"{exc}. {LABEL} may be on, and then it blocks the merge without a "
-                      f"complete record: `{PROG} show {args.pr}`") from exc
+        if not _write(["api", "-X", "POST", f"repos/{repo}/issues/{args.pr}/labels",
+                       "-f", f"labels[]={label}"], f"adding {label}"):
+            raise Refused(f"{repo}#{args.pr} was not found")
+        held = _confirm(repo, args.pr, label)
+    except Refused as exc:
+        raise Refused(f"the merge may not be held: {exc}. Run it again, or read "
+                      f"`{PROG} show {args.pr}`") from exc
+    # Of two sessions that set a hold at once the older record stands. When
+    # neither sees the other's label, both holds do.
+    if any(0 < (record_id(other) or 0) < record_id(label) for other in held):
+        _remove_label(repo, args.pr, label)
+        raise Refused(f"another session held {repo}#{args.pr} at the same time; "
+                      f"`{PROG} show {args.pr}`")
     return f"held: {repo}#{args.pr} waits for {waits_for(record, repo)}"
 
 
 def cmd_reading(args, repo):
-    match = _EVIDENCE_RE.fullmatch(args.evidence.strip())
+    match = _COMMENT_RE.fullmatch(args.evidence.strip())
     if not match:
         raise Refused("--evidence takes the URL or id of a comment on this pull request")
-    hold, _, why = assess(repo, args.pr)
-    if hold is None or hold.state != ACTIVE:
-        raise Refused(f"{repo}#{args.pr}: {why}")
-    if hold.record["kind"] != READING:
-        raise Refused(f"{repo}#{args.pr} waits for {waits_for(hold.record, repo)}, not a reading")
+    found = require_held(args, repo)
+    hold = next((hold for hold, _, _ in found
+                 if hold.state == ACTIVE and hold.record["kind"] == READING), None)
+    if hold is None:
+        raise Refused(f"{repo}#{args.pr} does not wait for a reading: {reasons(found)}")
     head = read_pull(repo, args.pr)["head"]["sha"]
     if len(args.head) < 7 or not head.startswith(args.head.lower()):
         raise Refused(f"the reading is of {args.head}, and the head is {head}")
@@ -507,38 +474,66 @@ def cmd_reading(args, repo):
                for row in comments_of(repo, args.pr)):
         raise Refused(f"comment {evidence} is not a fleet comment on {repo}#{args.pr}")
     _post(repo, args.pr, receipt_body(
-        {"v": VERSION, "hold": hold.event, "head": head, "evidence": evidence},
-        hold.record["what"]))
+        {"v": VERSION, "hold": hold.comment, "head": head, "evidence": evidence},
+        hold.record["what"]), once=True)
     return f"receipt posted on {repo}#{args.pr}; reconcile lifts the hold on its next pass"
 
 
+def require_held(args, repo):
+    found = assess(repo, args.pr)
+    if not found:
+        raise Refused(f"{repo}#{args.pr} is not an open pull request with a merge hold")
+    return found
+
+
+def reasons(found):
+    return "; ".join(why for _, _, why in found)
+
+
 def cmd_release(args, repo):
-    if not (args.owner_done or args.withdraw):
-        return lift(repo, args.pr)
+    """Release every hold the options cover; the others stay."""
     dispatched = fleet_label_guard.dispatched()
     if args.owner_done and dispatched:
         raise Refused("only the owner releases an owner step, outside a dispatched session")
-    hold, _, why = assess(repo, args.pr)
-    if hold is None:
-        raise Refused(f"{repo}#{args.pr}: {why}")
-    record = hold.record or {}
-    if args.owner_done and record.get("kind") != OWNER:
-        raise Refused(f"{repo}#{args.pr} does not wait for an owner step")
-    if args.withdraw and dispatched and (
-            record.get("kind") in (None, OWNER)
-            or record.get("dispatch") != os.environ.get(fleet_label_guard.DISPATCH_VAR)):
-        raise Refused("a dispatched session withdraws only a hold it set itself, and never "
-                      "an owner step")
-    done = "the owner's step is done" if args.owner_done else "withdrawn"
-    return f"{repo}#{args.pr}: {remove(repo, args.pr, hold, done)}"
+    found = require_held(args, repo)
+
+    def kind(hold):
+        return (hold.record or {}).get("kind")
+
+    def covered(hold, state):
+        if args.owner_done:
+            return kind(hold) == OWNER
+        if not args.withdraw:
+            return state == MET
+        return not dispatched or (
+            kind(hold) not in (None, OWNER) and hold.record.get("dispatch")
+            == os.environ.get(fleet_label_guard.DISPATCH_VAR))
+
+    chosen = [row for row in found if covered(*row[:2])]
+    if not chosen:
+        raise Refused(f"{repo}#{args.pr} " + (
+            "does not wait for an owner step" if args.owner_done else
+            "stays held: a dispatched session withdraws only a hold it set itself, and never an "
+            "owner step" if args.withdraw else f"stays held: {reasons(found)}"))
+    lines = []
+    for hold, _, why in chosen:
+        if args.owner_done or args.withdraw:
+            why = "the owner's step is done" if args.owner_done else "withdrawn"
+        lines.append(f"{why}: {remove(repo, args.pr, hold, why)}")
+    rest = [row for row in found if row not in chosen]
+    if rest:
+        lines.append(f"still held: {reasons(rest)}")
+    return f"{repo}#{args.pr}: {'; '.join(lines)}"
 
 
 def cmd_show(args, repo):
-    hold, state, why = assess(repo, args.pr)
-    if hold is None or hold.record is None:
-        return f"{repo}#{args.pr}: {why}"
-    return (f"{repo}#{args.pr}: held since {hold.since}, waits for "
-            f"{waits_for(hold.record, repo)} ({state}: {why}). Reason: {hold.record['reason']}")
+    found = assess(repo, args.pr)
+    if not found:
+        return f"{repo}#{args.pr} is not an open pull request with a merge hold"
+    return "\n".join(
+        f"{repo}#{args.pr}: {why}" if hold.record is None else
+        f"{repo}#{args.pr}: held since {hold.since}, waits for {waits_for(hold.record, repo)} "
+        f"({state}: {why}). Reason: {hold.record['reason']}" for hold, state, why in found)
 
 
 class Once(argparse.Action):
@@ -575,8 +570,6 @@ def build_parser():
     until.add_argument("--after-close", metavar="ISSUE", help="until this issue has closed")
     until.add_argument("--reading", metavar="WHAT", help="until this reading is posted here")
     until.add_argument("--owner-step", metavar="WHAT", help="until the owner has done this")
-    hold.add_argument("--adopt", action="store_true",
-                      help="finish a `set` that stopped after it added the label")
     reading = command("reading", cmd_reading, "Post the receipt for an awaited reading.")
     reading.add_argument("--evidence", required=True, metavar="COMMENT",
                          help="URL or id of the comment that holds the reading")
@@ -610,11 +603,7 @@ def main_apply():
     action = json.load(sys.stdin)["apply"]
     repo, number = action["repo"], action["pr"]
     try:
-        if action["type"] == RESTORE:
-            print(f"R17 on {repo} PR#{number}: "
-                  + (restore(repo, number) or "no hold is missing any more"))
-        else:
-            print("R17 " + lift(repo, number, action["event"]))
+        print("R17 " + lift(repo, number, action["label"]))
     except (Refused, Unreadable) as exc:
         print(f"R17 wrote less than planned on {repo} PR#{number}: {exc} "
               "(the next pass retries)")

@@ -52,8 +52,9 @@ REVERT_TITLE_PREFIX = 'Revert "'
 REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
-# The merge-only hold (fleet_merge_hold.py). It belongs in the lane's own group
-# below and in no other skip set, so review, amend and rebase work go on.
+# The merge-only hold (fleet_merge_hold.py): this name when a person applies it,
+# and `<this>-<record id>` for each hold the tool sets. Only the lane refuses
+# them; no other skip set does, so review, amend and rebase work go on.
 MERGE_HOLD_LABEL = "fleet:merge-hold"
 SMOKE_DEBT_POLICIES = ("merge", "wait")
 MASTER_RED_POLICIES = ("through", "hold")
@@ -131,7 +132,7 @@ BLOCKING_EXACT = frozenset({
     MERGE_HOLD_LABEL,
 })
 # Prefixes that refuse a grant: every human-owned label (human:hold included),
-# every design state, and every live claim lane.
+# every design state, every live claim lane, and every merge hold.
 BLOCKING_PREFIXES = (
     "human:",
     "fleet:design-",
@@ -139,6 +140,7 @@ BLOCKING_PREFIXES = (
     "fleet:amending-",
     "fleet:resolving-",
     "fleet:reviewing-",
+    f"{MERGE_HOLD_LABEL}-",
 )
 
 
