@@ -514,7 +514,11 @@ def update_unread_streak(
     logger=print,
     threshold: int = UNREAD_THRESHOLD,
     channel: str = "master-reading",
+    detail: str = "",
 ) -> int:
+    """Count consecutive unread attempts on `commit` in `channel`; `threshold`
+    of them write one alert, with `detail` as its error line. A read one clears
+    both."""
     key = _repo_key(repository)
     counter = Path(state_dir) / f"{channel}-unread" / f"{key}.json"
     alert_tag = "fleet-automerge" if channel == "master-reading" else channel
@@ -540,7 +544,7 @@ def update_unread_streak(
             f"{channel} unread: {repository}@{commit}\n"
             f"repository={repository}\ncommit={commit}\ncount={count}\n"
             f"updated_at={_utc_now()}\n"
-        )
+        ) + (f"error={detail}\n" if detail else "")
         try:
             _write_atomic(alert, payload)
         except OSError:

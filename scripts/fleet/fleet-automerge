@@ -648,14 +648,32 @@ def collision_pull_request(slug, commit):
     return int(number)
 
 
-def _post_trial_status(slug, head, state, description):
+def _post_trial_status(paths, slug, head, state, description):
+    """Post the head's `trial-merge` status unless it is the one posted last.
+    Consecutive refused writes alert: no engine PR merges without the status."""
+    description = description[:140]
+    posted = paths.state / "trial-merge-status" / repo_key(slug) / head
+    text = f"{state}\n{description}\n"
+    try:
+        if posted.read_text(encoding="utf-8") == text:
+            return
+    except (OSError, ValueError):
+        pass
+    endpoint = f"repos/{slug}/statuses/{head}"
     rc, _, err = gh([
-        "api", "-X", "POST", f"repos/{slug}/statuses/{head}",
+        "api", "-X", "POST", endpoint,
         "-f", f"state={state}", "-f", "context=trial-merge",
-        "-f", f"description={description[:140]}",
+        "-f", f"description={description}",
     ])
+    error = " ".join(err.split())[:200]
+    fleet_master_reading.update_unread_streak(
+        paths.state, paths.alerts, slug, "trial-merge", rc != 0, logger=log,
+        channel="trial-merge-status",
+        detail=f"trial-merge status write refused: POST {endpoint}: {error}",
+    )
     if rc != 0:
-        raise GhError(f"trial-merge status write failed: {err.strip()[:200]}")
+        raise GhError(f"trial-merge status write failed: {error}")
+    write_atomic(posted, text)
 
 
 def _trial_comment_marker(paths, slug, head, tip):
@@ -800,7 +818,7 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         also = f"; master {tip[:9]} fails {', '.join(shared)} too" if shared else ""
         if take:
             _post_trial_status(
-                slug, head, "success",
+                paths, slug, head, "success",
                 f"trial tree {tree} adds no failure to master{also}" if shared
                 else f"trial tree {tree} passed",
             )
@@ -810,11 +828,16 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         ), True
     if verdict in {"green", "red"}:
         failed = added
-        # A search names the first commit that breaks one set of suites.
+        # A finished search answers for one set of suites, and a head that fails
+        # on its merge base for one head and tip: another head can have the tree.
+        pair = [head, tip]
         searched = result.get("collision_suites") or result.get("failed_suites")
-        collision_commit = result.get("collision_commit") if searched == failed else None
+        known = result if searched == failed else {}
+        fails_on_base = known.get("fails_on_base") == pair
+        collision_commit = None if fails_on_base else known.get("collision_commit")
+        collision = known.get("collision_pr") if collision_commit else None
         collision_error = None
-        if take and not collision_commit:
+        if take and not collision_commit and not fails_on_base:
             elapsed = float(result.get("elapsed_seconds") or 0)
             try:
                 source = fleet_master_reading.origin_url(paths.engine_root)
@@ -826,29 +849,33 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
                     ),
                     reference_repo=reference,
                 )
-                if collision_commit is None:
-                    collision_error = "the head fails on its merge base"
+                fails_on_base = collision_commit is None
             except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
                     fleet_trial_merge.TrialMergeError) as exc:
                 collision_error = f"{type(exc).__name__}: {exc}"
-        collision = result.get("collision_pr") if collision_commit else None
+        if fails_on_base:
+            collision_error = "the head fails on its merge base"
         if take and not collision and collision_commit:
             try:
                 collision = collision_pull_request(slug, str(collision_commit))
             except GhError as exc:
                 collision_error = str(exc)
         if take:
-            if collision_commit:
-                result["collision_commit"] = collision_commit
-            if collision:
-                result["collision_pr"] = collision
-            if collision_error:
-                result["collision_error"] = collision_error
-            result["collision_suites"] = failed
+            search = {
+                "collision_suites": failed,
+                "collision_commit": collision_commit,
+                "collision_pr": collision,
+                "collision_error": collision_error,
+                "fails_on_base": pair if fails_on_base else None,
+            }
+            for name, value in search.items():
+                result.pop(name, None)
+                if value:
+                    result[name] = value
             fleet_master_reading.write_tree_record(paths.fleet, slug, result)
         if take:
             _post_trial_status(
-                slug, head, "failure",
+                paths, slug, head, "failure",
                 f"trial merge failed: {', '.join(failed)}"
                 + (f"; collision PR #{collision}" if collision else "; collision unknown"),
             )
@@ -955,7 +982,9 @@ def once(read):
 
 
 def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *,
-           paths=None, take_trial=False, tip_reader=None):
+           paths=None, take_trial=False, tip_reader=None, held_head=None):
+    """Judge one candidate. `held_head` is a head the lane will not try to
+    merge: it is judged from the readings on record and takes no trial."""
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", VIEW_FIELDS])
     missing = [f for f in ("state", "isDraft", "baseRefName", "headRefName", "mergeable",
                            "headRefOid", "labels",
@@ -966,6 +995,7 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     if missing:
         return Assessment(number, title, "human", f"unreadable field(s) {','.join(missing)}", False)
     head = view["headRefOid"]
+    take_trial = take_trial and head != held_head
     body = view.get("body") or ""
 
     files, renamed_from = pr_files(slug, number)
@@ -1694,10 +1724,10 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
     try:
         again = assess(slug, assessment.number, enablement, now, lambda: open_master_red(slug),
                        workflows, paths=paths, tip_reader=lambda: tip)
+        if again.head and again.head != assessment.head:
+            return f"the head moved from {assessment.head[:9]} to {again.head[:9]}"
         if not again.eligible:
             return again.reason
-        if again.head != assessment.head:
-            return f"the head moved from {assessment.head[:9]} to {again.head[:9]}"
         # A rerun can name other suites under the same run id.
         if again.superseded != assessment.superseded:
             return ("the failed suite run changed, and the trial may not answer for what it "
@@ -2193,13 +2223,17 @@ def mode_auto(paths, slug):
             if number in in_flight:
                 log(f"PR #{number}: refused: asynchronous merge in flight")
                 continue
+            held = latches.get(number)
+            # A workflow hold is not one of these: its outcome waits for a trial.
+            held_head = held.get("head") if held and refusal_held(held) else None
+            if (number, held_head) in holds:
+                held_head = None
             try:
                 a = assess(slug, number, en, now, master_red, workflows,
-                           paths=paths, take_trial=True)
+                           paths=paths, take_trial=True, held_head=held_head)
             except GhError as exc:
                 log(f"PR #{number}: refused: unreadable: {exc}")
                 continue
-            held = latches.get(number)
             if held and held.get("head") != a.head:
                 clear_latch(paths, slug, number, "the head changed")
                 held = None

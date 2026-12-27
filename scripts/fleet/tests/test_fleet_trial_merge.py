@@ -452,6 +452,42 @@ class TrialMergeCase(unittest.TestCase):
                 for row in suite_environments)
         )
 
+    def test_no_suite_sees_the_trials_git_identity(self):
+        head, tip = self.skewed_pair()
+        identity = {f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER")
+                    for what in ("NAME", "EMAIL")}
+        env = {name: value for name, value in self.env.items() if name not in identity}
+        # A host with no Git identity, where Git may not guess one either.
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0="user.useConfigOnly", GIT_CONFIG_VALUE_0="true")
+        suite_environments = []
+
+        def runner(args, cwd, deadline, env, clock):
+            if any(str(arg).endswith("run_all.sh") for arg in args):
+                suite_environments.append(dict(env))
+            return master_reading._run_process(args, cwd, deadline, env, clock)
+
+        def identity_seen():
+            seen = [sorted(identity & row.keys()) for row in suite_environments]
+            suite_environments.clear()
+            return seen
+
+        where = (str(self.repo), self.fleet)
+        over = {"env": env, "runner": runner}
+        result = trial.take_trial("example/repo", head, tip, *where, **over)
+        self.assertEqual(result["verdict"], "red", result.get("error"))
+        self.assertEqual(identity_seen(), [[], []])
+        self.assertEqual(trial.find_collision("example/repo", head, tip, ["test_probe.sh"],
+                                              *where, **over), tip)
+        self.assertEqual(set(map(tuple, identity_seen())), {()})
+        self.assertEqual(trial.read_suites("example/repo", tip, ["test_outside.sh"], *where,
+                                           head=head, **over), {"test_outside.sh": "fail"})
+        self.assertEqual(identity_seen(), [[], []])
+        clone, _records, _commits = master_reading.reading_paths(self.fleet, "example/repo")
+        author = subprocess.run(["git", "log", "-1", "--format=%an <%ae>|%cn <%ce>"], cwd=clone,
+                                text=True, capture_output=True, check=True).stdout.strip()
+        self.assertEqual(author, "|".join(["fleet trial merge <fleet-trial@invalid>"] * 2))
+
 
 if __name__ == "__main__":
     unittest.main()
