@@ -213,13 +213,18 @@ inline bool enumRowsStacked() {
 
 namespace detail {
 
+/// GUI-canvas point at the center of @p widget's rect.
+inline IRMath::vec2 widgetCenterGui(IREntity::EntityId widget) {
+    const GuiRect rect = widgetRect(widget);
+    return IRMath::vec2(rect.pos_) + IRMath::vec2(rect.size_) * 0.5f;
+}
+
 /// Screen pixel at the center of @p widget, or `ivec2(0)` for `kNullEntity`.
 inline IRMath::ivec2 widgetCenterScreenPx(IREntity::EntityId widget) {
     if (widget == IREntity::kNullEntity) {
         return IRMath::ivec2(0);
     }
-    const GuiRect rect = widgetRect(widget);
-    return IRRender::guiTrixelToScreenPx(IRMath::vec2(rect.pos_) + IRMath::vec2(rect.size_) * 0.5f);
+    return IRRender::guiTrixelToScreenPx(widgetCenterGui(widget));
 }
 
 } // namespace detail

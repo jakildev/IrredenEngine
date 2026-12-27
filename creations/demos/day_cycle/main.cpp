@@ -294,6 +294,11 @@ void initEntities() {
             C_VoxelSetNew{IRMath::ivec3{6, 6, 12}, cubeColors[i], true}
         );
         IRPrefab::HoverHelp::set(cube, kCubeHelp);
+        // The front cube: it hides the base of the center cube, which is where
+        // the help probe would aim for that one.
+        if (i == 0) {
+            IRPrefab::HoverHelp::setProbeTarget(cube);
+        }
     }
     // GROUND exemplar. Its translation IS the floor's top surface, with
     // no half-height term: a GROUND-anchored body's ground-contact face sits
@@ -306,7 +311,6 @@ void initEntities() {
         C_VoxelSetNew{IRMath::ivec3{6, 6, 12}, cubeColors[1], EntityAnchor::GROUND}
     );
     IRPrefab::HoverHelp::set(centerCube, kCubeHelp);
-    IRPrefab::HoverHelp::setProbeTarget(centerCube);
 
     // Materialize the sim clock singleton, then the generic day cycle + a
     // quarter-day recurring timer. cycleFraction("day") starts at 0.5 (noon)
