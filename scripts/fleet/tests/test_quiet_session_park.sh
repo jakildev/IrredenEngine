@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # A dispatched session's quiet window evidence when its held calls come and go.
 #
-# Every case owns a lock root and runs beside the others. Its lease holder is a
-# stand-in runtime that launches the real hook once per call, each in its own
-# process group, and runs the call only when the hook does not refuse it.
+# Every case owns a lock root and runs beside the others. In a case with held
+# calls the lease holder is a stand-in runtime that launches the real hook once
+# per call, each in its own process group, and runs the call only when the hook
+# does not refuse it.
 
 set -uo pipefail
 
@@ -341,10 +342,47 @@ PY
     close_case
 }
 
+# An ir-acquire whose owner token read lasts until <case>/release appears.
+mkdir -p "$TMP_ROOT/slow-token/bin" "$TMP_ROOT/slow-token/lib"
+cp "$REPO_ROOT/engine/tools/bin/ir-acquire" "$TMP_ROOT/slow-token/bin/"
+cat > "$TMP_ROOT/slow-token/lib/concurrency_helpers.sh" <<SH
+source "$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh"
+ir_owner_token_for_pid() {
+    touch "\$SLOW_TOKEN_CASE/reading"
+    until [[ -f "\$SLOW_TOKEN_CASE/release" ]]; do sleep .05; done
+}
+SH
+
+session_gone() { ! kill -0 "$SESSION_PID" 2>/dev/null; }
+
+case_term_in_token_read() {
+    CASE="$TMP_ROOT/term-in-token-read"
+    mkdir -p "$CASE/locks/quiet"
+    export IR_LOCK_ROOT="$CASE/locks" SLOW_TOKEN_CASE="$CASE"
+    sleep 300 &
+    HOLDER_PID=$!
+    ir-acquire --quiet-lease pane create "$HOLDER_PID"
+    "$TMP_ROOT/slow-token/bin/ir-acquire" --quiet-session pane "$HOLDER_PID" \
+        >"$CASE/session.out" 2>&1 &
+    SESSION_PID=$!
+    wait_until 30 test -f "$CASE/reading" && echo yes > "$CASE/was-reading"
+    kill -TERM "$SESSION_PID"
+    touch "$CASE/release"
+    if wait_until 20 session_gone; then
+        wait "$SESSION_PID"
+        echo "$?" > "$CASE/status"
+    else
+        echo "still running" > "$CASE/status"
+        kill -KILL "$SESSION_PID"
+    fi
+    kill "$HOLDER_PID"
+    wait 2>/dev/null
+}
+
 CASE_PIDS=()
 for spec in reentered heavy_bound killed_then_work "work_beside_end bound" \
         "work_beside_end kill" waiting waiting_then_work waiting_then_call \
-        between_calls short_quiet recycled_row; do
+        between_calls short_quiet recycled_row term_in_token_read; do
     # shellcheck disable=SC2086
     case_$spec &
     CASE_PIDS+=("$!")
@@ -438,6 +476,10 @@ assert_refused short-quiet
 echo "A leftover row whose pid names another live process"
 assert_eq "$(read_case recycled-row/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case recycled-row/report)" "pane busy" "work under that process is sampled"
+
+echo "A stop signal that lands while the session parker reads its owner token"
+assert_eq "$(read_case term-in-token-read/was-reading)" "yes" "the signal was sent inside the read"
+assert_eq "$(read_case term-in-token-read/status)" "143" "the session parker ends on the signal"
 
 if (( FAIL > 0 )); then
     for dir in "$TMP_ROOT"/*/; do
