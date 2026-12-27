@@ -98,8 +98,9 @@ def _tree_for(clone, head, tip, deadline, env, runner, clock):
 
 
 def _prepare(repository, head, tip, origin_url, fleet_root, deadline, env, runner, clock,
-             reference_repo):
-    clone, _records, _commits = reading.reading_paths(fleet_root, repository)
+             reference_repo, clone=None):
+    if clone is None:
+        clone, _records, _commits = reading.reading_paths(fleet_root, repository)
     reading._prepare_clone(
         clone,
         origin_url,
@@ -403,10 +404,12 @@ def read_suites(
     clock=time.monotonic,
     env: dict | None = None,
     reference_repo: Path | None = None,
+    clone: Path | None = None,
 ) -> dict[str, str]:
     """`{suite: one of SUITE_READINGS}` for every one of `suites` on `commit`,
     or on `head` merged onto it. Raises TrialMergeError when any of them has no
-    usable reading; the ones read before it are kept for the next call."""
+    usable reading; the ones read before it are kept for the next call. `clone`
+    is a caller's own checkout to read in, instead of the merge lane's."""
     known = known_suites(fleet_root, repository, commit, suites, head=head)
     missing = [name for name in suites if name not in known]
     if not missing:
@@ -424,7 +427,7 @@ def read_suites(
         child_env = _child_env(env)
         clone = _prepare(
             repository, head, commit, origin_url, fleet_root, deadline, child_env,
-            runner, clock, reference_repo,
+            runner, clock, reference_repo, clone,
         )
         if head:
             tree = _tree_for(clone, head, commit, deadline, child_env, runner, clock)

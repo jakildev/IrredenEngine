@@ -13,9 +13,7 @@ that closes the incident ends it.
 and edits it in place. It is a separate executable because reading a suite
 takes seconds to minutes in a checkout, and neither the scout's tick nor the
 incident body, which is written once, can wait for that. The dispatcher runs it
-after `fleet-automerge` in the merger tick's background chain. Both use the
-lane's reading clone, so both take the lane's lock, and whichever finds it held
-stands down.
+after `fleet-automerge` in the merger tick's background chain.
 
 An open incident is a row of the scout's merger projection, so it wakes that
 chain on a fleet with no pull request to act on. The row comes from the host's
@@ -23,13 +21,10 @@ master-CI alert, or from the queue on a host without one. It stays until the
 incident closes: the re-arm of an unchanged projection then runs the chain every
 30 minutes, which retries an unfinished search and picks up later readings.
 
-The lane's lock is a kernel lock on `automerge.lock`. A lane process started
-from an image without it uses the directory `automerge.lock.d` and can outlive a
-dispatcher reload. A holder therefore stands down while such a process lives, and
-occupies that name itself, with a symlink the other image can neither replace nor
-clear. A holder that was killed leaves the link; the next one clears it. Going back
-to an image without the kernel lock needs that link removed by hand. On Windows,
-where a symlink needs a privilege, only a directory that is already there is seen.
+The search shares no checkout and no lock with the merge lane. It reads in a
+clone of its own, `~/.fleet/master-red/clone`, under a kernel lock of its own, so
+neither waits for the other and a second run on the host stands down. The two
+share only the reading records, and those are replaced whole.
 
 **Candidates.** The first-parent merges after the newest green reading, up to
 the first red one. A reading is a hosted master run or a host reading of the
@@ -66,18 +61,24 @@ search then runs once an hour.
 
 A named culprit is not withdrawn while it is still a candidate.
 
-**One publisher.** The lane's lock covers one host, and two hosts can search at
-once. A section is signed with its host's writer id, and only that host edits it.
+**Two hosts.** The tool's lock covers one host, and two hosts can search at once.
+GitHub has no conditional edit or delete, so a host that acts on another host's
+comment acts on a body that may have changed since it read it. A section is
+therefore signed with its host's writer id, and only that host edits or deletes
+it.
 
-- Another host leaves a named culprit alone and does not search. Where none is
-  named it searches too, and when it finds the culprit it deletes the section and
-  posts its own. An edit of a deleted comment fails, so the replaced host cannot
-  write over the new section.
-- After a post the thread is read again. The section that names a culprit stands,
-  or else the oldest; a host deletes its own others and any that names none. An
-  overlap of two hosts so ends with one section.
-- A host that dies between those steps can leave no section, or a second one that
-  names a culprit. The next pass of any host, or of that one, repairs it.
+- The section that stands is the oldest one that names a culprit, or else the
+  oldest one. A host deletes its own section when another one stands. The oldest
+  named section is so never deleted, and a named culprit cannot get lost.
+- A host leaves a culprit that another host named alone and does not search. Where
+  none is named it searches too, and posts its own section only when it finds the
+  culprit. The other host then deletes the one it wrote.
+- The thread is read before a write, because a search takes minutes, and again
+  after it, because another host can write at the same time.
+
+A second section can so stand until the next pass of the host that wrote it. An
+unresolved section says that a comment which names a culprit replaces it. It stays
+when its host does not run again.
 
 ## Evidence on the incident
 

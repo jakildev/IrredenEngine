@@ -12,8 +12,12 @@ import time
 import uuid
 from pathlib import Path
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 import fleet_github
-import fleet_lane_lock
 import fleet_master_reading
 import fleet_public_text
 import fleet_trust
@@ -43,6 +47,10 @@ class MasterCiError(RuntimeError):
     """A read or write miss that must leave the master-CI lane due."""
 
 
+class LockHeld(MasterCiError):
+    """Another process on this host has the lock."""
+
+
 class TrackerUpdate:
     __slots__ = ("issue", "applied", "stale")
 
@@ -65,14 +73,41 @@ def writer_id(state_dir: Path) -> str:
     public and two hosts can share a platform; kept beside the tracker locks,
     because one id must mean one lock."""
     path = Path(state_dir) / "master-ci-locks" / "writer"
+
+    def saved() -> str:
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+        return text if WRITER_ID_RE.fullmatch(text) else ""
+
+    known = saved()
+    if known:
+        return known
+    with _TrackerLock("writer-id", state_dir, LOCK_WAIT_SECONDS):
+        if not saved():
+            _write_alert(path, uuid.uuid4().hex[:12] + "\n")
+        return saved()
+
+
+def _try_advisory_lock(handle) -> bool:
     try:
-        saved = path.read_text(encoding="utf-8").strip()
+        if os.name == "nt":
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        saved = ""
-    if WRITER_ID_RE.fullmatch(saved):
-        return saved
-    _write_alert(path, uuid.uuid4().hex[:12] + "\n")
-    return path.read_text(encoding="utf-8").strip()
+        return False
+    return True
+
+
+def _unlock_advisory(handle) -> None:
+    if os.name == "nt":
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class _TrackerLock:
@@ -80,20 +115,35 @@ class _TrackerLock:
         key = re.sub(r"[^A-Za-z0-9_.-]", "_", workflow)
         self.path = Path(state_dir) / "master-ci-locks" / f"{key}.lock"
         self.wait_seconds = wait_seconds
-        self.lock = fleet_lane_lock.FileLock(self.path)
+        self.handle = None
 
     def __enter__(self):
         deadline = time.monotonic() + self.wait_seconds
-        while not self.lock.acquire():
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = self.path.open("a+b", buffering=0)
+        if self.path.stat().st_size == 0:
+            self.handle.write(b"\0")
+        while True:
+            if _try_advisory_lock(self.handle):
+                return self
             if time.monotonic() >= deadline:
-                raise MasterCiError(
+                self.handle.close()
+                self.handle = None
+                raise LockHeld(
                     f"master-ci tracker lock for {self.path.stem} is held"
                 )
             time.sleep(0.05)
-        return self
 
     def __exit__(self, *_args):
-        self.lock.release()
+        if self.handle is not None:
+            _unlock_advisory(self.handle)
+            self.handle.close()
+            self.handle = None
+
+
+def tool_lock(tool: str, state_dir: Path) -> _TrackerLock:
+    """One run of `tool` on this host at a time. Raises LockHeld without waiting."""
+    return _TrackerLock(tool, state_dir, 0)
 
 
 def alert_path(alerts_dir: Path, workflow: str) -> Path:
@@ -390,7 +440,11 @@ def culprit_section(result: dict) -> str:
             f"- Green on its first parent: {green}",
         ]
     else:
-        lines.append(f"The culprit is not isolated yet: {result['reason']}")
+        lines += [
+            f"The culprit is not isolated yet: {result['reason']}",
+            "",
+            "Another comment that names a culprit replaces this one.",
+        ]
     base = result["base"]
     after = (f"after the last green reading, {_merge_label(base)}" if base
              else "with no green reading found before them")
@@ -599,45 +653,38 @@ def _culprit_posts(comments: list[dict]) -> list[dict]:
     return sorted(posts, key=lambda post: (post["culprit"] is None, post["id"]))
 
 
-def _delete_comment(comment_id: int) -> None:
-    """Fails when the comment is already gone, so one of two hosts succeeds."""
-    _run(["api", "--method", "DELETE", f"repos/{ENGINE_REPO}/issues/comments/{comment_id}"])
-
-
 def standing_culprit_post(comments: list[dict], writer: str) -> dict | None:
-    """The one section to keep, or None. Deletes the others `writer` may: its
-    own, and any that names no culprit. A writer only edits the section that
-    stands, so one deleted here is not about to name a culprit."""
+    """The section that stands, or None. Deletes `writer`'s other sections.
+
+    A named section leaves only behind an older named one, so the oldest named
+    one is never deleted, whatever the hosts read of each other."""
     posts = _culprit_posts(comments)
-    if not posts:
-        return None
-    standing, *others = posts
-    for post in others:
-        if post["writer"] == writer or not post["culprit"]:
-            _delete_comment(post["id"])
-    return standing
+    for post in posts[1:]:
+        if post["writer"] == writer:
+            _run(["api", "--method", "DELETE",
+                  f"repos/{ENGINE_REPO}/issues/comments/{post['id']}"])
+    return posts[0] if posts else None
 
 
 def put_culprit_section(number: int, body: str, git_root: Path, writer: str) -> bool:
     """Publish the section, as `writer`. False when nothing is to be written.
 
-    GitHub has no conditional edit, so only its writer edits a section. Another
-    host replaces it, and only to name a culprit where it names none: it deletes
-    the comment and posts its own. The thread is read here, because a search can
-    take minutes, and again after a post, because two hosts can post at once."""
+    GitHub has no conditional edit or delete, so a section is edited and deleted
+    only by its writer: anyone else would act on a body that may have changed
+    since it was read. A host adds its own beside another's only to name a
+    culprit where none is named; the other host then removes the one it wrote.
+    The thread is read here, because a search can take minutes, and again after
+    the write, because another host can write at the same time."""
     body = f"{body.rstrip()}\n\n<!-- fleet-master-red writer={writer} -->\n"
     standing = standing_culprit_post(_comments(number), writer)
     if standing and standing["writer"] == writer:
         if _plain(standing["body"]) == _plain(body):
             return False
         _edit_post(standing, body, git_root)
-        return True
-    if standing:
-        if standing["culprit"] or CULPRIT_MARKER_RE.match(body)[1] == "none":
-            return False
-        _public_text(body, git_root)
-        _delete_comment(standing["id"])
-    _comment(number, body, git_root)
+    elif standing and (standing["culprit"] or CULPRIT_MARKER_RE.match(body)[1] == "none"):
+        return False
+    else:
+        _comment(number, body, git_root)
     standing_culprit_post(_comments(number), writer)
     return True
 

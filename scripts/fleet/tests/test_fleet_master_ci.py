@@ -540,6 +540,20 @@ class TrackerCase(unittest.TestCase):
         self.assertEqual(tracker.writer_id(self.root), first)
         self.assertNotEqual(tracker.writer_id(self.root / "other"), first)
 
+    def test_two_processes_that_start_together_get_one_writer_id(self):
+        write, others = tracker._write_alert, []
+
+        def raced(path, text):
+            if not others:
+                others.append(pool.submit(tracker.writer_id, self.root))
+                threading.Event().wait(0.2)
+            write(path, text)
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                patch.object(tracker, "_write_alert", raced):
+            first = tracker.writer_id(self.root)
+            self.assertEqual(others[0].result(timeout=30), first)
+        self.assertEqual(tracker.writer_id(self.root), first)
+
     def test_a_green_after_the_repeated_red_is_recorded(self):
         fake = FakeGitHub()
         fake.history = "abcd"

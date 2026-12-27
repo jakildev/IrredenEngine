@@ -25,7 +25,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fleet_gate_reader  # noqa: E402
-import fleet_lane_lock  # noqa: E402
 import fleet_master_ci as master_ci  # noqa: E402
 import fleet_master_reading as master_reading  # noqa: E402
 import fleet_trial_merge  # noqa: E402
@@ -51,8 +50,8 @@ class Paths:
         )
         self.state = Path(os.environ.get("FLEET_STATE_DIR") or self.fleet / "state")
         self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
-        # The suite search runs in the merge lane's reading clone.
-        self.lock = self.state / "automerge.lock"
+        # Not the merge lane's clone, so a search and the lane never wait for each other.
+        self.clone = self.fleet / "master-red" / "clone"
 
 
 class Unread(RuntimeError):
@@ -179,6 +178,7 @@ def read_suites_on_host(paths, commit, suites, seconds):
             master_reading.origin_url(paths.engine_root), paths.fleet,
             deadline_seconds=seconds,
             reference_repo=master_reading.reference_repository(paths.engine_root),
+            clone=paths.clone,
         )
     except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
             OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -279,34 +279,39 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     return True
 
 
+def _update_all(paths, read_suites, now, clock):
+    try:
+        incidents = master_ci.open_incidents()
+    except master_ci.MasterCiError as exc:
+        log(f"incident list unreadable: {exc}")
+        return 1
+    if not any(row["workflow"] == SUITE_WORKFLOW for row in incidents):
+        master_reading.update_unread_streak(
+            paths.state, paths.alerts, master_ci.ENGINE_REPO, "", False, channel=PROG)
+    gate = fleet_gate_reader.GateReader(master_ci.ENGINE_REPO)
+    failed = 0
+    for row in incidents:
+        try:
+            gate.load_branch()
+            update_incident(paths, row, gate, read_suites, now, clock)
+        except (Unread, OSError, master_ci.MasterCiError,
+                fleet_gate_reader.Unreadable) as exc:
+            failed = 1
+            log(f"#{row['issue'].get('number')}: not updated: {exc}")
+    return failed
+
+
 def run_auto(paths, read_suites=None, now=None, clock=time.monotonic):
     now = time.time() if now is None else now
     if read_suites is None:
         def read_suites(commit, suites, seconds):
             return read_suites_on_host(paths, commit, suites, seconds)
-    with fleet_lane_lock.LaneLock(paths.lock) as lock:
-        if not lock.held:
-            log("the merge lane holds the reading clone; standing down")
-            return 0
-        try:
-            incidents = master_ci.open_incidents()
-        except master_ci.MasterCiError as exc:
-            log(f"incident list unreadable: {exc}")
-            return 1
-        if not any(row["workflow"] == SUITE_WORKFLOW for row in incidents):
-            master_reading.update_unread_streak(
-                paths.state, paths.alerts, master_ci.ENGINE_REPO, "", False, channel=PROG)
-        gate = fleet_gate_reader.GateReader(master_ci.ENGINE_REPO)
-        failed = 0
-        for row in incidents:
-            try:
-                gate.load_branch()
-                update_incident(paths, row, gate, read_suites, now, clock)
-            except (Unread, OSError, master_ci.MasterCiError,
-                    fleet_gate_reader.Unreadable) as exc:
-                failed = 1
-                log(f"#{row['issue'].get('number')}: not updated: {exc}")
-        return failed
+    try:
+        with master_ci.tool_lock(PROG, paths.state):
+            return _update_all(paths, read_suites, now, clock)
+    except master_ci.LockHeld:
+        log("another run holds the search clone; standing down")
+        return 0
 
 
 def main(argv=None):

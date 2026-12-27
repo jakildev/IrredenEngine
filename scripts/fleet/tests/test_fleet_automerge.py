@@ -808,15 +808,17 @@ class Enablement(AutomergeCase):
         self.assertIn("0 would merge", dry.stdout)
 
     def test_lock_held_elsewhere_stands_down(self):
-        import fleet_lane_lock
-        with fleet_lane_lock.LaneLock(self.state_dir / "automerge.lock") as lock:
-            self.assertTrue(lock.held)
-            result = self.run_tool("--auto", "--repo", SLUG)
+        lock = self.state_dir / "automerge.lock.d"
+        lock.mkdir()
+        (lock / "pid").write_text(f"{os.getpid()}\n")
+        result = self.run_tool("--auto", "--repo", SLUG)
         self.assertIn("holds the lock", result.stderr)
         self.assert_no_writes()
 
-    def test_a_lock_file_nobody_holds_does_not_stand_the_run_down(self):
-        (self.state_dir / "automerge.lock").write_bytes(b"\0")
+    def test_stale_lock_is_broken(self):
+        lock = self.state_dir / "automerge.lock.d"
+        lock.mkdir()
+        (lock / "pid").write_text("999999\n")
         self.run_tool("--auto", "--repo", SLUG)
         self.assertEqual(len(self.events("merge")), 1)
 

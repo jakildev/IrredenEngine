@@ -4385,7 +4385,7 @@ dispatch_role() {
             # alone; the dispatcher passes no class and no environment. It
             # runs once per repo: FLEET_AUTOMERGE_REPOS in that conf decides
             # which of them it may merge in (default engine only).
-            # fleet-master-red follows it: both use the lane's reading clone.
+            # fleet-master-red follows it, so it sees the readings of this tick.
             if command -v fleet-automerge >/dev/null 2>&1; then
                 nohup bash -c 'if command -v fleet-ratchet-tighten >/dev/null 2>&1; then \
                         fleet-ratchet-tighten \
