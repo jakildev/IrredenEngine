@@ -172,7 +172,7 @@ class RecordedListingTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.tree = self.build_tree()
 
     def build_tree(self, build=None):

@@ -15,7 +15,11 @@ NEWER_NS = START_NS + 10**9
 
 
 class BuildTree:
-    """``build`` configured from ``source``; every target starts out current."""
+    """``build`` configured from ``source``; every target starts out current.
+
+    ``source`` must be a real path: a link above it, such as macOS's ``/var``,
+    is an input too, and it is newer than these dates.
+    """
 
     def __init__(self, source: Path, creations: dict[str, str],
                  build: Path | None = None) -> None:

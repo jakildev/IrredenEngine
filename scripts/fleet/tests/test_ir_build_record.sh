@@ -55,9 +55,13 @@ OUTSIDE_ASSET="$FIXTURE/assets/shared/scene.txt"
 HOOK="$FIXTURE/hook.cmake"
 
 mkdir -p "$FIXTURE/engine/render/src/shaders" "$FIXTURE/engine/render/data" \
-    "$FIXTURE/engine/data" "$FIXTURE/assets/shared" "$FIXTURE/creations/pair"
+    "$FIXTURE/engine/data" "$FIXTURE/assets/shared" "$FIXTURE/creations/pair" \
+    "$FIXTURE/elsewhere/pack"
 echo "one" > "$SHADER"
 echo "one" > "$OUTSIDE_ASSET"
+echo "one" > "$FIXTURE/elsewhere/pack/scene.txt"
+ln -s "$FIXTURE/elsewhere/pack" "$FIXTURE/assets/pack"
+ln -s "$FIXTURE/elsewhere/pack/scene.txt" "$FIXTURE/assets/single.txt"
 : > "$UNUSED_HEADER"
 : > "$HOOK"
 cat > "$FIXTURE/CMakeLists.txt" <<CMAKE_EOF
@@ -70,7 +74,10 @@ CMAKE_EOF
 cat > "$FIXTURE/creations/pair/CMakeLists.txt" <<'CMAKE_EOF'
 foreach(name alpha beta)
     add_executable(${name} ${name}.c)
-    irreden_bundle_assets(${name} EXTRA_DIRS ${PROJECT_SOURCE_DIR}/assets/shared shared)
+    irreden_bundle_assets(${name} EXTRA_DIRS ${PROJECT_SOURCE_DIR}/assets/shared shared
+        ${PROJECT_SOURCE_DIR}/assets/pack pack)
+    add_custom_command(TARGET ${name}Assets POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/assets/single.txt ${CMAKE_CURRENT_BINARY_DIR}/single.txt)
     add_dependencies(${name} hook)
 endforeach()
 CMAKE_EOF
@@ -316,6 +323,25 @@ if [[ -L "$FIXTURE/assets/shared/linked" ]]; then
     edit_and_rebuild "T15 linked directory" "$LINKED/deep/scene.txt"
     assert_eq "$(tail -1 "$BUILD/creations/pair/shared/linked/deep/scene.txt")" "// edited" \
         "T15 linked directory: the edit was staged"
+
+    ln -s "$LINKED/deep/scene.txt" "$FIXTURE/assets/shared/linked.txt"
+    mkdir -p "$BUILD/generated"
+    echo "generated" > "$BUILD/generated/scene.txt"
+    # retarget <link in assets/> <its new target> <the staged copy>
+    retarget() {
+        local label="T15 $1 retargeted into the build directory"
+        build zero "$label: before" --target alpha
+        assert_eq "$(verdict alpha)" "current" "$label: current before"
+        ln -sfn "$2" "$FIXTURE/assets/$1"
+        assert_contains "$(verdict alpha)" "$FIXTURE/assets/$1" "$label: the link is refused by name"
+        build zero "$label" --target alpha
+        assert_eq "$(verdict alpha)" "current" "$label: a completed build clears it"
+        assert_eq "$(cat "$BUILD/creations/pair/$3")" "generated" "$label: the new file was staged"
+    }
+    retarget shared/linked.txt "$BUILD/generated/scene.txt" shared/linked.txt
+    retarget shared/linked "$BUILD/generated" shared/linked/scene.txt
+    retarget pack "$BUILD/generated" pack/scene.txt
+    retarget single.txt "$BUILD/generated/scene.txt" single.txt
 fi
 
 echo "T16: a build that cannot start a record leaves no earlier one behind"

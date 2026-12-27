@@ -77,7 +77,8 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   and can still change files under a current record.
 - Files staged from outside a creation are read from the generated makefiles,
   so a tree configured by an older engine version is checked in full. Every
-  file in a staged directory counts, as do linked directories.
+  file in a staged directory counts, and so does every symbolic link followed
+  to reach an input. Only what lies in the build directory is left out.
 - A dry run (`-- -n`) or a native option the module does not know counts as a
   build that did not finish. A target with no executable, such as `help`, gets
   no record of its own.

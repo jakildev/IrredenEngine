@@ -23,6 +23,11 @@ about a build that ran beside its own.
 Files staged from outside a creation are found in the makefiles CMake
 generated, so this works for a tree configured by any version of the engine.
 
+An input is what a build opens, by whatever path: the file, and every symbolic
+link followed to reach it. One rule leaves things out: what lies in the build
+directory is output, which only a build changes, so it is not compared. A link
+from the source tree to an output is still an input itself.
+
 The check compares file times. It does not see a deleted input or one whose
 modification time was restored.
 
@@ -82,6 +87,8 @@ _SHARED_FILES = (_CMAKE_LISTS, "CMakePresets.json", "CMakeUserPresets.json")
 _STAGE_COMMAND_RE = re.compile(r" -E copy(?:_[a-z_]+)? (.+)")
 _OPERAND_RE = re.compile(r'"[^"]*"|(?:\\ |[^\s"])+')
 _SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
+# More links than any system follows for one path; ends a link that names itself.
+_MAX_LINKS = 64
 
 
 class StaleBuild(Exception):
@@ -314,77 +321,84 @@ def _staged_paths(build_dir: Path, creation: Path) -> list[Path] | None:
         for operands in _STAGE_COMMAND_RE.findall(
                 rules.read_text(encoding="utf-8", errors="replace")):
             for word in _OPERAND_RE.findall(operands)[:-1]:
-                path = binary / word.strip('"').replace("\\ ", " ")
-                if not path.resolve().is_relative_to(build_dir):
-                    staged[path] = None
+                staged[binary / word.strip('"').replace("\\ ", " ")] = None
     return list(staged) if readable else None
 
 
-def _links_into(path: Path, build_dir: Path) -> bool:
-    """True for a link to a build output, which the build itself keeps current."""
-    return path.is_symlink() and path.resolve().is_relative_to(build_dir)
+def _follow(path: Path) -> tuple[list[Path], Path]:
+    """``(the links followed to open path, where it ends)``, each by its real location."""
+    links: list[Path] = []
+    here = Path(path.anchor)
+    pending = list(reversed(path.parts[1:]))
+    while pending:
+        part = pending.pop()
+        if part == "..":
+            here = here.parent
+            continue
+        here /= part
+        if len(links) == _MAX_LINKS or not here.is_symlink():
+            continue
+        links.append(here)
+        # Windows reports an absolute target in its extended-length form.
+        target = Path(os.readlink(here).removeprefix("\\\\?\\"))
+        here = Path(target.anchor) if target.is_absolute() else here.parent
+        pending += reversed(target.parts[1:] if target.is_absolute() else target.parts)
+    return links, here
+
+
+def _is_code_input(name: str) -> bool:
+    suffix = os.path.splitext(name)[1].lower()
+    return not name.startswith(".") and (suffix in _CODE_SUFFIXES or name == _CMAKE_LISTS)
 
 
 def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
-    """The input files under ``root``, linked directories included.
+    """The inputs a build opens at or under ``root``, links included.
 
     ``code_only`` leaves out what no compile reads. Without it every file
     counts, hidden ones and documents too, as ``cmake -E copy_directory``
     copies them all.
     """
-    if root.is_file():
-        yield root
-        return
-    visited: set[tuple[int, int]] = set()
-    for directory, dirs, files in os.walk(root, followlinks=True):
-        here = Path(directory)
-        if _links_into(here, build_dir) or (code_only and "CMakeCache.txt" in files):
-            dirs.clear()
+    visited: set[Path] = set()
+    pending = [root]
+    while pending:
+        links, end = _follow(pending.pop())
+        yield from (link for link in links if not link.is_relative_to(build_dir))
+        if end.is_relative_to(build_dir):
             continue
-        if here.is_symlink():
-            yield here
-        info = here.stat()
-        if (info.st_dev, info.st_ino) in visited:
-            dirs.clear()
+        if not end.is_dir():
+            yield end
             continue
-        visited.add((info.st_dev, info.st_ino))
-        if not code_only:
-            yield from (here / name for name in files)
-            continue
-        dirs[:] = [d for d in dirs
-                   if not d.startswith(".") and d not in _SKIPPED_DIRS
-                   and not (d == "references" and here.name == "test")]
-        for name in files:
-            suffix = os.path.splitext(name)[1].lower()
-            if name.startswith(".") or suffix == ".md":
+        for directory, dirs, files in os.walk(end):
+            here = Path(directory)
+            if (here in visited or here == build_dir
+                    or (code_only and "CMakeCache.txt" in files)):
+                dirs.clear()
                 continue
-            if suffix in _CODE_SUFFIXES or name == _CMAKE_LISTS:
-                yield here / name
+            visited.add(here)
+            if code_only:
+                dirs[:] = [d for d in dirs
+                           if not d.startswith(".") and d not in _SKIPPED_DIRS
+                           and not (d == "references" and here.name == "test")]
+                files = [name for name in files if _is_code_input(name)]
+            linked = [here / name for name in (*dirs, *files) if (here / name).is_symlink()]
+            pending += linked
+            yield from (here / name for name in files if here / name not in linked)
 
 
 def _input_files(source_root: Path, creation: Path, staged: list[Path],
                  build_dir: Path) -> Iterator[Path]:
-    for name in _SHARED_FILES:
-        yield source_root / name
-    yield source_root / "creations" / _CMAKE_LISTS
-    for name in _SHARED_CODE_DIRS:
+    for name in (*_SHARED_FILES, f"creations/{_CMAKE_LISTS}", *_SHARED_CODE_DIRS):
         yield from _walk(source_root / name, build_dir, code_only=True)
     yield from _walk(creation, build_dir, code_only=True)
     for path in staged:
         yield from _walk(path, build_dir, code_only=False)
 
 
-def _newest(paths: Iterator[Path], build_dir: Path) -> tuple[int, Path | None]:
-    """The latest modification, a link counting as itself and as its target."""
+def _newest(paths: Iterator[Path]) -> tuple[int, Path | None]:
     newest: tuple[int, Path | None] = (0, None)
     for path in paths:
         try:
-            info = path.lstat()
-            modified = info.st_mtime_ns
-            if stat.S_ISLNK(info.st_mode):
-                if _links_into(path, build_dir):
-                    continue
-                modified = max(modified, path.stat().st_mtime_ns)
+            modified = path.lstat().st_mtime_ns
         except OSError:
             continue
         if modified > newest[0]:
@@ -429,8 +443,7 @@ def check_target(build_dir: Path, target: str) -> Path:
     staged = _staged_paths(build_dir, creation)
     if staged is None:
         raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
-    modified, path = _newest(_input_files(Path(source_root), creation, staged, build_dir),
-                             build_dir)
+    modified, path = _newest(_input_files(Path(source_root), creation, staged, build_dir))
     if modified > start_ns:
         raise StaleBuild(target, "an input changed after the recorded build started", path)
     return exe

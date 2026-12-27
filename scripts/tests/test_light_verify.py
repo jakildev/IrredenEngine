@@ -40,7 +40,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.tree = self.build_tree()
         self.exe = self.tree.exe(TARGET)
         self.baselines = self.root / "creations/demos/lighting/test/references/test/light-verify"
@@ -529,7 +529,7 @@ class LightVerifyChangedGateTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(
             ["git", "-C", str(self.root), "config", "user.email", "test@example.com"],

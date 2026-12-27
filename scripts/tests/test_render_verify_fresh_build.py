@@ -7,6 +7,7 @@ replaced by a stub that writes the screenshots, so nothing is built or run.
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import json
 import os
 import shutil
@@ -41,7 +42,7 @@ class RenderFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.head = Path(self.temp.name) / "head"
+        self.head = Path(self.temp.name).resolve() / "head"
         self.commands = []
 
     def demo(self, name, target, *, shots, references=(), **manifest):
@@ -97,7 +98,7 @@ class StaleBuildTest(RenderFixture):
         self.assertEqual(self.commands, [])
 
     def test_parent_build_is_checked_against_the_parent_tree(self):
-        parent = Path(self.temp.name) / "parent"
+        parent = self.head.with_name("parent")
         tree = BuildTree(parent, {MAIN: "creations/demos/fake"})
         self.demo("fake", MAIN, shots=["a"], references=["a"])
         newer = self.head / "engine/render/newer.cpp"
@@ -114,7 +115,7 @@ class StaleBuildTest(RenderFixture):
             f"IRREDEN_BUILD_DIR={tree.build.resolve()} "))
 
     def test_parent_build_is_checked_for_assets_staged_from_outside_the_creation(self):
-        parent = Path(self.temp.name) / "parent"
+        parent = self.head.with_name("parent")
         tree = BuildTree(parent, {MAIN: "creations/demos/fake"})
         self.demo("fake", MAIN, shots=["a"], references=["a"])
         asset = tree.write("assets/demos/fake/sprite.png")
@@ -149,11 +150,95 @@ class StaleBuildTest(RenderFixture):
         self.assertEqual(self.drive("--target", MAIN)[0], 0)
         self.commands.clear()
         tree.write("elsewhere/deep/scene.txt", NEWER_NS)
-        self.assert_refused("--target", MAIN, mentions=(
-            str(staged / "linked/deep/scene.txt"),))
+        self.assert_refused("--target", MAIN, mentions=(str(scene),))
         tree.write("elsewhere/deep/scene.txt")
         os.utime(staged / "linked", ns=(NEWER_NS, NEWER_NS), follow_symlinks=False)
         self.assert_refused("--target", MAIN, mentions=(str(staged / "linked"),))
+
+    def test_every_step_from_a_staged_path_to_its_file_counts(self):
+        """Sweeps where the link sits, where each step lives, and which step changes.
+
+        A copy opens first -> second -> the file. A changed step outside the
+        build tree is refused; one inside it is build output and is not.
+        """
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
+        rules = next(tree.build.rglob("build.make"))
+        listing = tree.build / "CMakeFiles" / "TargetDirectories.txt"
+        unstaged = rules.read_text(), listing.read_text()
+
+        def link(path, to):
+            path.unlink(missing_ok=True)
+            path.symlink_to(to, target_is_directory=to.is_dir())
+            os.utime(path, ns=(OLDER_NS, OLDER_NS), follow_symlinks=False)
+
+        def is_current():
+            try:
+                _rv.verify_common.require_fresh_builds(tree.build.resolve(), [MAIN])
+            except SystemExit:
+                return False
+            return True
+
+        try:
+            link(self.head / "probe", self.head)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"no dated links on this host: {error}")
+
+        places = {"source": self.head / "elsewhere", "build": tree.build / "generated"}
+        shapes = ("linked file", "linked directory", "under a linked directory",
+                  "file link inside", "directory link inside")
+        cases = itertools.product(shapes, places, places, places,
+                                  ("first", "second", "file"))
+        for number, (shape, second_in, file_in, other_in, change) in enumerate(cases):
+            with self.subTest(shape=shape, second=second_in, file=file_in,
+                              other=other_in, change=change):
+                case = f"case{number}"
+                ends = [places[file_in] / case / "one", places[other_in] / case / "two"]
+                for end in ends:
+                    end.mkdir(parents=True)
+                    (end / "scene.txt").write_text(end.name)
+                    os.utime(end / "scene.txt", ns=(OLDER_NS, OLDER_NS))
+                scene = ends[0] / "scene.txt"
+                to_file = shape in ("linked file", "file link inside")
+                one, two = (end / "scene.txt" if to_file else end for end in ends)
+                second = places[second_in] / case / "second"
+                second.parent.mkdir(parents=True, exist_ok=True)
+                link(second, one)
+                pack = self.head / "assets" / case
+                pack.mkdir(parents=True)
+                first = pack / "first"
+                link(first, second)
+                rules.write_text(unstaged[0])
+                listing.write_text(unstaged[1])
+                tree.stage(MAIN, {"linked file": first, "linked directory": first,
+                                  "under a linked directory": first / "scene.txt"}.get(shape, pack))
+                self.assertTrue(is_current())
+
+                changed = {"first": first, "second": second, "file": scene}[change]
+                if change != "file":
+                    link(changed, two)
+                    opened = first if to_file else first / "scene.txt"
+                    self.assertEqual(opened.read_text(), "two")
+                os.utime(changed, ns=(NEWER_NS, NEWER_NS), follow_symlinks=False)
+                self.assertEqual(is_current(), changed.is_relative_to(tree.build))
+
+    def test_a_link_that_leads_nowhere_is_still_an_input(self):
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
+        self.demo("fake", MAIN, shots=["a"], references=["a"])
+        staged = tree.write("assets/pack/a.txt").parent
+        tree.stage(MAIN, staged)
+        for name, to in (("missing", "nowhere"), ("itself", "itself")):
+            with self.subTest(name):
+                path = staged / name
+                try:
+                    path.symlink_to(to)
+                    os.utime(path, ns=(OLDER_NS, OLDER_NS), follow_symlinks=False)
+                except (OSError, NotImplementedError) as error:
+                    self.skipTest(f"no dated links on this host: {error}")
+                self.assertEqual(self.drive("--target", MAIN)[0], 0)
+                self.commands.clear()
+                os.utime(path, ns=(NEWER_NS, NEWER_NS), follow_symlinks=False)
+                self.assert_refused("--target", MAIN, mentions=(str(path),))
+                path.unlink()
 
     def test_build_tree_that_does_not_say_what_it_stages_is_refused(self):
         tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
