@@ -2,7 +2,6 @@
 
 #include <irreden/ir_profile.hpp>
 
-#include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/render/components/component_entity_canvas.hpp>
 
 using namespace IRComponents;
@@ -11,17 +10,9 @@ using IRMath::vec3;
 
 namespace FogDemo {
 
-// --moving-observer analytic vision circle. The center orbits the
-// origin in sub-cell per-frame steps (orbit × angular-step ≈ 0.4 cell/frame
-// < 1 cell) so successive frames land on distinct sub-cell offsets — the case
-// that exposes per-cell popping if the reveal snapped to integers. The disc
-// edge uses the default antialiased softness (kFogVisionEdgeDefault).
-constexpr float kObserverOrbit = 8.0f;
-constexpr float kObserverAngularStep = 0.05f;
-
 // Fixed-camera sequence: identical shots so the auto-screenshot captures the
-// SAME view at successive frames. The player advances kWalkStepPerFrame (a
-// sub-voxel step) every render frame; the capture cadence samples roughly every
+// SAME view at successive frames. The observer advances a sub-voxel
+// step every render frame; the capture cadence samples roughly every
 // fifth frame, so consecutive stills show the disc + marker shifted ~1 cell —
 // but the underlying motion is sub-voxel, and the disc edge slices the low
 // landmarks into smooth crescents (revealing one, re-hiding another). A partial
@@ -195,41 +186,12 @@ void probeDetachedCanvas(const State &demo) {
     );
 }
 
-// Per-frame hook for --moving-observer: point the single analytic vision
-// circle at a smoothly-advancing float center. No grid write and no texture
-// upload — the shader evaluates the disc per pixel, so the reveal tracks the
-// sub-cell motion with a crisp, smoothly-sliding edge.
-void driveMovingObserver(State &demo) {
-    const float theta = static_cast<float>(demo.movingObserver_.frame_) * kObserverAngularStep;
-    const float cx = kObserverOrbit * IRMath::cos(theta);
-    const float cy = kObserverOrbit * IRMath::sin(theta);
-    IRPrefab::Fog::setVisionCircle(cx, cy, static_cast<float>(kRevealRadius));
-    ++demo.movingObserver_.frame_;
-}
-
-// Per-frame RENDER-front hook for --player-walk: advance the player's float
-// position a sub-voxel step, move the marker entity there (UPDATE's
-// PROPAGATE_TRANSFORM re-places it within a frame), and re-point the analytic
-// vision circle at it. Render-driven so the walk advances in lockstep with the
-// render-frame-counted auto-screenshot rather than the wall-clock UPDATE step.
+// Warmup frames run ahead of the first capture; the marker holds through them,
+// so the captured sequence begins at kWalkStart.
 void drivePlayerWalk(State &demo) {
-    // This hook fires every frame, INCLUDING the warmup frames that run before
-    // the first capture. Hold the marker at the start through warmup so the
-    // captured sequence begins at kWalkStartX (otherwise the warmup frames walk
-    // the player past the framed region before shot 0). The vision circle is
-    // still set during warmup so the disc is present in the very first capture.
-    if (demo.playerWalk_.frame_ < demo.capture_.warmupFrames_) {
-        IRPrefab::Fog::setVisionCircle(kWalkStartX, kWalkY, kWalkVisionRadius);
-        ++demo.playerWalk_.frame_;
-        return;
-    }
-    const int walkedFrames = demo.playerWalk_.frame_ - demo.capture_.warmupFrames_;
-    const float px = kWalkStartX + static_cast<float>(walkedFrames) * kWalkStepPerFrame;
-    IREntity::setComponent(
-        demo.playerWalk_.entity_,
-        C_LocalTransform{vec3(px, kWalkY, kWalkGroundZ)}
-    );
-    IRPrefab::Fog::setVisionCircle(px, kWalkY, kWalkVisionRadius);
+    demo.observer_.target_ =
+        demo.playerWalk_.frame_ < demo.capture_.warmupFrames_ ? kWalkStart : kWalkTarget;
+    stepObserver(demo);
     ++demo.playerWalk_.frame_;
 }
 

@@ -19,15 +19,12 @@
 // visible→explored→unexplored boundary at increasing magnification so the
 // per-state transitions are sampled at multiple pixel scales.
 //
-// `--moving-observer` swaps the static grid reveal for a per-frame
-// analytic VISION CIRCLE (`Fog::setVisionCircle`) orbiting the origin in
-// sub-cell steps. This is the vehicle for inspecting the SMOOTH reveal: the
-// disc is evaluated per pixel from the continuous world column, so its edge is
-// crisp at render resolution and slides smoothly across voxels (partial-voxel
-// reveal) as the float center moves — no grid write, no per-frame texture
-// upload, no per-cell popping. The default (no flag) static scene drives the
-// VOXELIZED grid reveal instead and owns the committed render-verify refs, so
-// the two reveal styles sit side by side in one demo.
+// A left click sends an observer walking to that ground point: its analytic
+// vision circle (`Fog::setVisionCircle`) reveals the ground it crosses and
+// `Fog::exploreRadius` keeps that ground remembered. The circle is evaluated
+// per pixel from the continuous world column, so its edge slides smoothly
+// across voxels as the observer moves. Until the first click the scene is the
+// static VOXELIZED grid reveal, which owns the committed render-verify refs.
 //
 // `--player-walk` is the detached-player payoff: an SDF pillar "player"
 // walks a straight line in sub-voxel per-frame steps while `setVisionCircle`
@@ -67,6 +64,7 @@
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/presentation.hpp>
 
 // Scene systems.
 #include <irreden/render/systems/system_entity_canvas_to_framebuffer.hpp>
@@ -76,7 +74,9 @@
 #include <irreden/render/systems/system_framebuffer_to_screen.hpp>
 #include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_to_framebuffer.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
@@ -97,15 +97,6 @@ using IRMath::vec3;
 using namespace FogDemo;
 
 namespace {
-
-// Three shots straddling the fog boundary at increasing magnification. All at
-// the origin so the visible→explored→unexplored rings stay centered; the
-// climbing zoom samples the per-state transitions at multiple pixel scales.
-constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {2.0f, vec2(0, 0), 0.0f, "fog_zoom2_origin"},
-    {4.0f, vec2(0, 0), 0.0f, "fog_zoom4_origin"},
-    {8.0f, vec2(0, 0), 0.0f, "fog_zoom8_origin"},
-};
 
 // The demo's one mutable object; its types live in fog_demo_state.hpp.
 State g_fogDemo;
@@ -172,11 +163,6 @@ int main(int argc, char **argv) {
     // --help / --auto-screenshot / --config-preset come for free and --help
     // exits before any window/GL/Metal init.
     IREngine::args().flag(
-        "--moving-observer",
-        "Per-frame analytic vision circle orbiting the origin (smooth reveal) "
-        "instead of the static grid reveal"
-    );
-    IREngine::args().flag(
         "--player-walk",
         "Walking detached-player marker with a tracking analytic vision circle "
         "(sub-voxel crescent reveal proof); skips the static grid reveal"
@@ -229,7 +215,7 @@ int main(int argc, char **argv) {
     IREngine::args().flag(
         "--edge-yaw-sweep",
         "The --edge-zoom cross-section under a continuous camera-yaw sweep "
-        "(per-axis rotation route, #2128 P4); implies --edge-zoom"
+        "(per-axis rotation route); implies --edge-zoom"
     );
     IREngine::args().flag(
         "--edge-zcost",
@@ -422,8 +408,7 @@ int main(int argc, char **argv) {
             g_fogDemo.capture_.warmupFrames_ > 0 &&
             ((overflow && occlusion == "none") || (!overflow && occlusion == "high-ground"));
         for (const char *flag :
-             {"--moving-observer",
-              "--player-walk",
+             {"--player-walk",
               "--edge-zoom",
               "--edge-sdf-blocker",
               "--detached-edge",
@@ -461,7 +446,6 @@ int main(int argc, char **argv) {
         IRRender::setSubdivisionMode(IRRender::SubdivisionMode::FULL);
         IRRender::setVoxelRenderSubdivisions(8);
     }
-    g_fogDemo.movingObserver_.enabled_ = IREngine::args().getFlag("--moving-observer");
     g_fogDemo.playerWalk_.enabled_ = IREngine::args().getFlag("--player-walk");
     g_fogDemo.edge_.zoom_ = IREngine::args().getFlag("--edge-zoom");
     g_fogDemo.edge_.sdfBlocker_ = IREngine::args().getFlag("--edge-sdf-blocker");
@@ -565,7 +549,6 @@ int main(int argc, char **argv) {
         g_fogDemo.channel_.enabled_ || g_fogDemo.manySources_.enabled_ ||
         g_fogDemo.entityReveal_.enabled_ || g_fogDemo.ceiling_.treatment_ ||
         g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE) {
-        g_fogDemo.movingObserver_.enabled_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
         g_fogDemo.edge_.zoom_ = false;
         g_fogDemo.edge_.sdfBlocker_ = false;
@@ -585,16 +568,15 @@ int main(int argc, char **argv) {
     // The reveal modes are mutually exclusive; precedence: --edge-zcost-asym, then
     // --edge-zcost-ceiling, then --edge-zcost, then --detached-edge, then
     // --edge-sdf-blocker, then --edge-zoom / --edge-yaw-sweep, then --edge-smooth,
-    // then --player-walk, then --moving-observer (each owns its own scene + shots).
+    // then --player-walk (each owns its own scene + shots).
     if (g_fogDemo.edge_.zCostAsym_) {
         if (g_fogDemo.edge_.zCostCeiling_ || g_fogDemo.edge_.zCost_ || g_fogDemo.detached_.edge_ ||
             g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ ||
-            g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_ ||
-            g_fogDemo.movingObserver_.enabled_) {
+            g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_) {
             IR_LOG_INFO(
                 "--edge-zcost-asym overrides --edge-zcost-ceiling / --edge-zcost / "
                 "--detached-edge / --edge-sdf-blocker / --edge-zoom / --edge-yaw-sweep / "
-                "--edge-smooth / --player-walk / --moving-observer"
+                "--edge-smooth / --player-walk"
             );
         }
         g_fogDemo.edge_.zCostCeiling_ = false;
@@ -605,15 +587,14 @@ int main(int argc, char **argv) {
         g_fogDemo.edge_.yawSweep_ = false;
         g_fogDemo.edge_.smooth_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
     } else if (g_fogDemo.edge_.zCostCeiling_) {
         if (g_fogDemo.edge_.zCost_ || g_fogDemo.detached_.edge_ || g_fogDemo.edge_.sdfBlocker_ ||
             g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ || g_fogDemo.edge_.smooth_ ||
-            g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
+            g_fogDemo.playerWalk_.enabled_) {
             IR_LOG_INFO(
                 "--edge-zcost-ceiling overrides --edge-zcost / --detached-edge / "
                 "--edge-sdf-blocker / --edge-zoom / --edge-yaw-sweep / --edge-smooth / "
-                "--player-walk / --moving-observer"
+                "--player-walk"
             );
         }
         g_fogDemo.edge_.zCost_ = false;
@@ -623,14 +604,13 @@ int main(int argc, char **argv) {
         g_fogDemo.edge_.yawSweep_ = false;
         g_fogDemo.edge_.smooth_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
     } else if (g_fogDemo.edge_.zCost_) {
         if (g_fogDemo.detached_.edge_ || g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.edge_.zoom_ ||
             g_fogDemo.edge_.yawSweep_ || g_fogDemo.edge_.smooth_ ||
-            g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
+            g_fogDemo.playerWalk_.enabled_) {
             IR_LOG_INFO(
                 "--edge-zcost overrides --detached-edge / --edge-sdf-blocker / --edge-zoom / "
-                "--edge-yaw-sweep / --edge-smooth / --player-walk / --moving-observer"
+                "--edge-yaw-sweep / --edge-smooth / --player-walk"
             );
         }
         g_fogDemo.detached_.edge_ = false;
@@ -639,14 +619,12 @@ int main(int argc, char **argv) {
         g_fogDemo.edge_.yawSweep_ = false;
         g_fogDemo.edge_.smooth_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
     } else if (g_fogDemo.detached_.edge_) {
         if (g_fogDemo.edge_.sdfBlocker_ || g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ ||
-            g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_ ||
-            g_fogDemo.movingObserver_.enabled_) {
+            g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_) {
             IR_LOG_INFO(
                 "--detached-edge overrides --edge-sdf-blocker / --edge-zoom / --edge-yaw-sweep / "
-                "--edge-smooth / --player-walk / --moving-observer"
+                "--edge-smooth / --player-walk"
             );
         }
         g_fogDemo.edge_.sdfBlocker_ = false;
@@ -654,39 +632,29 @@ int main(int argc, char **argv) {
         g_fogDemo.edge_.yawSweep_ = false;
         g_fogDemo.edge_.smooth_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
     } else if (g_fogDemo.edge_.sdfBlocker_) {
         if (g_fogDemo.edge_.zoom_ || g_fogDemo.edge_.yawSweep_ || g_fogDemo.edge_.smooth_ ||
-            g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
+            g_fogDemo.playerWalk_.enabled_) {
             IR_LOG_INFO(
                 "--edge-sdf-blocker overrides --edge-zoom / --edge-yaw-sweep / --edge-smooth / "
-                "--player-walk / --moving-observer"
+                "--player-walk"
             );
         }
         g_fogDemo.edge_.zoom_ = false;
         g_fogDemo.edge_.yawSweep_ = false;
         g_fogDemo.edge_.smooth_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
     } else if (g_fogDemo.edge_.zoom_) {
-        if (g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_ ||
-            g_fogDemo.movingObserver_.enabled_) {
-            IR_LOG_INFO("--edge-zoom overrides --edge-smooth / --player-walk / --moving-observer");
+        if (g_fogDemo.edge_.smooth_ || g_fogDemo.playerWalk_.enabled_) {
+            IR_LOG_INFO("--edge-zoom overrides --edge-smooth / --player-walk");
         }
         g_fogDemo.edge_.smooth_ = false;
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
     } else if (g_fogDemo.edge_.smooth_) {
-        if (g_fogDemo.playerWalk_.enabled_ || g_fogDemo.movingObserver_.enabled_) {
-            IR_LOG_INFO("--edge-smooth overrides --player-walk / --moving-observer");
+        if (g_fogDemo.playerWalk_.enabled_) {
+            IR_LOG_INFO("--edge-smooth overrides --player-walk");
         }
         g_fogDemo.playerWalk_.enabled_ = false;
-        g_fogDemo.movingObserver_.enabled_ = false;
-    } else if (g_fogDemo.playerWalk_.enabled_ && g_fogDemo.movingObserver_.enabled_) {
-        IR_LOG_INFO(
-            "--player-walk and --moving-observer are mutually exclusive; ignoring --moving-observer"
-        );
-        g_fogDemo.movingObserver_.enabled_ = false;
     }
 
     IR_LOG_INFO("Starting creation: fog_demo");
@@ -736,6 +704,7 @@ void initSystems() {
         updatePipeline.push_back(IRSystem::createSystem<IRSystem::REBUILD_DETACHED_VOXELS>());
     }
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
 
     // The lighting passes feed the trixel textures that FOG_TO_TRIXEL then
     // masks. FOG_TO_TRIXEL must sit immediately AFTER LIGHTING_TO_TRIXEL and
@@ -822,7 +791,11 @@ void initSystems() {
             probeLuaFogUpload(g_fogDemo);
         }));
     }
-    IRPrefab::Pipeline::StageOptions presentOptions{};
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+    IRPrefab::Pipeline::StageOptions presentOptions{
+        .with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}
+    };
     // --detached-edge composites the world-placed detached canvas (with its
     // cross-sectioned voxels from STAGE_1/2) onto the main framebuffer between
     // TRIXEL_TO_FRAMEBUFFER and FRAMEBUFFER_TO_SCREEN. Added only for that
@@ -834,31 +807,14 @@ void initSystems() {
     }
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present(presentOptions));
 
-    // --moving-observer: a once-per-frame beginTick hook (same idiom as the
-    // day_cycle sun hook) that re-points the analytic vision circle at the
-    // advancing float center. Pushed to the front so the new fog is current
-    // before VOXEL_TO_TRIXEL / FOG_TO_TRIXEL run this frame.
-    if (g_fogDemo.movingObserver_.enabled_) {
-        IRSystem::SystemId observerTickId =
-            IRSystem::createFrameSystem("FogMovingObserverTick", []() {
-                driveMovingObserver(g_fogDemo);
-            });
-        renderPipeline.push_front(observerTickId);
-    }
-
-    // --player-walk: same render-front placement as --moving-observer. The walk
-    // MUST advance per render frame, not per UPDATE tick: the UPDATE pipeline
-    // runs on a wall-clock fixed timestep, so a walk hook there races ahead of
-    // the auto-screenshot's render-frame warmup/settle/capture counting and the
-    // captured disc overshoots its framing. Driven here, one walk step lands per
-    // render frame, in lockstep with the capture counter. The marker entity's
-    // C_WorldTransform is refreshed by UPDATE's PROPAGATE_TRANSFORM at most one
-    // frame later — invisible at the sub-voxel per-frame step.
-    if (g_fogDemo.playerWalk_.enabled_) {
-        IRSystem::SystemId walkTickId =
-            IRSystem::createFrameSystem("FogPlayerWalkTick", []() { drivePlayerWalk(g_fogDemo); });
-        renderPipeline.push_front(walkTickId);
-    }
+    // The observer steps at the RENDER front, so this frame's fog passes read
+    // its new circle, and once per render frame: UPDATE runs on a wall-clock
+    // timestep, which would race ahead of the capture's render-frame counting.
+    renderPipeline.push_front(
+        g_fogDemo.playerWalk_.enabled_
+            ? IRSystem::createFrameSystem("FogPlayerWalkTick", []() { drivePlayerWalk(g_fogDemo); })
+            : IRSystem::createFrameSystem("FogObserverTick", []() { driveObserver(g_fogDemo); })
+    );
 
     if (g_fogDemo.occlusion_.scene_ != OcclusionScene::NONE &&
         g_fogDemo.capture_.warmupFrames_ > 0) {
@@ -1107,13 +1063,16 @@ void initSystems() {
         }
         renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(cfg));
     }
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
 void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    registerObserverControls(g_fogDemo);
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands();
 }
 
 void initEntities() {

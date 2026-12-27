@@ -15,6 +15,8 @@
 #include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/entity_canvas.hpp>
 #include <irreden/render/fog_of_war.hpp>
+#include <irreden/render/hover_help.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/voxel/components/component_joint.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
 #include <irreden/voxel/components/component_skeleton.hpp>
@@ -50,6 +52,15 @@ createFieldShape(vec3 position, IRRender::ShapeType type, vec4 params, Color col
 
 namespace FogDemo {
 
+// Three shots straddling the fog boundary at increasing magnification. All at
+// the origin so the visible→explored→unexplored rings stay centered; the
+// climbing zoom samples the per-state transitions at multiple pixel scales.
+const IRVideo::AutoScreenshotShot kShots[] = {
+    {2.0f, IRMath::vec2(0, 0), 0.0f, "fog_zoom2_origin"},
+    {4.0f, IRMath::vec2(0, 0), 0.0f, "fog_zoom4_origin"},
+    {8.0f, IRMath::vec2(0, 0), 0.0f, "fog_zoom8_origin"},
+};
+
 // The cross-section scenes' shared VOXEL ground slab. centerAroundOrigin
 // places the default 60×60×3 cells at [-29,30]²×[4,6], so the radius-9 vision disc is
 // fully interior and the whole cut arc runs through pool voxels the occlusion
@@ -73,7 +84,6 @@ void initSceneEntities(State &demo) {
     // straddling the disc renders the cut band BLACK along whatever arc segments
     // cross it (the two-black-bands artifact) instead of capping with the toned
     // cut colour.
-    constexpr float kFloorZ = 5.0f;
     const bool occlusionScene = demo.occlusion_.scene_ != OcclusionScene::NONE;
     const bool windowScene = demo.worldPan_.enabled_ || demo.depthSlab_.enabled_ ||
                              demo.exploredDecay_.enabled_ || demo.channel_.enabled_;
@@ -81,15 +91,20 @@ void initSceneEntities(State &demo) {
         !demo.ceiling_.treatment_ && !demo.edge_.zoom_ && !demo.edge_.smooth_ &&
         !demo.edge_.sdfBlocker_ && !demo.detached_.edge_ && !demo.edge_.zCost_ &&
         !demo.edge_.zCostAsym_ && !demo.edge_.zCostCeiling_) {
-        createFieldShape(
+        const IREntity::EntityId floor = createFieldShape(
             vec3(0.0f, 0.0f, kFloorZ),
             IRRender::ShapeType::BOX,
-            vec4(96.0f, 96.0f, 2.0f, 0.0f),
+            vec4(kFloorSize, kFloorSize, kFloorThickness, 0.0f),
             Color{150, 150, 160, 255}
+        );
+        IRPrefab::HoverHelp::set(
+            floor,
+            "Ground: the observer walks here when you send it. Ground it leaves dims but stays "
+            "mapped."
         );
     }
 
-    // The default + --moving-observer scenes dress the floor with SDF primitives
+    // The default scene dresses the floor with SDF primitives
     // and the column-cull pillar canary. --player-walk / --edge-zoom /
     // --edge-smooth / --detached-edge skip ALL of them: each wants a clean floor so
     // its own content (the gliding disc + marker / the boundary-straddling voxel
@@ -100,32 +115,45 @@ void initSceneEntities(State &demo) {
         !demo.edge_.zoom_ && !demo.edge_.smooth_ && !demo.edge_.sdfBlocker_ &&
         !demo.detached_.edge_ && !demo.edge_.zCost_ && !demo.edge_.zCostAsym_ &&
         !demo.edge_.zCostCeiling_) {
+        // Only the default scene opens on this pose. A rotated shot pivots on the
+        // surface drawn at screen centre before it, so a starting zoom applied to a
+        // fixture scene would shift that scene's first rotated capture.
+        IRPrefab::Presentation::applyDefaultView(kShots[0]);
+
         // A few simple SDF primitives sitting on the floor inside the visible
         // circle, so the bright (visible) region has recognizable content.
-        createShape(
+        const IREntity::EntityId block = createShape(
             vec3(0.0f, 0.0f, 0.0f),
             IRRender::ShapeType::BOX,
             vec4(7, 7, 7, 0),
             Color{100, 200, 220, 255}
         );
-        createShape(
+        IRPrefab::HoverHelp::set(
+            block,
+            "Block: things standing on the ground show only while in sight."
+        );
+        IRPrefab::HoverHelp::setProbeTarget(block);
+        const IREntity::EntityId sphere = createShape(
             vec3(-12.0f, 8.0f, 0.0f),
             IRRender::ShapeType::SPHERE,
             vec4(4, 4, 4, 0),
             Color{220, 180, 100, 255}
         );
-        createShape(
+        IRPrefab::HoverHelp::set(sphere, "Sphere: hidden until the vision circle reaches it.");
+        const IREntity::EntityId cylinder = createShape(
             vec3(12.0f, -8.0f, 0.0f),
             IRRender::ShapeType::CYLINDER,
             vec4(3, 3, 7, 0),
             Color{100, 220, 140, 255}
         );
-        createShape(
+        IRPrefab::HoverHelp::set(cylinder, "Cylinder: hidden again once the observer walks away.");
+        const IREntity::EntityId cone = createShape(
             vec3(10.0f, 10.0f, 0.0f),
             IRRender::ShapeType::CONE,
             vec4(4, 4, 8, 0),
             Color{220, 140, 100, 255}
         );
+        IRPrefab::HoverHelp::set(cone, "Cone: raise the vision radius to see it from farther off.");
 
         // Column-cull regression canary: a TALL voxel pillar standing on an
         // UNEXPLORED column (XY = (-22,-22), Euclidean distance ~31 > the reveal+band
@@ -495,14 +523,7 @@ void initSceneEntities(State &demo) {
             Color{220, 180, 90, 255}
         );
 
-        demo.playerWalk_.entity_ = IREntity::createEntity(
-            C_LocalTransform{vec3(kWalkStartX, kWalkY, kWalkGroundZ)},
-            C_ShapeDescriptor{
-                IRRender::ShapeType::CYLINDER,
-                vec4(1.5f, 1.5f, 5.0f, 0.0f),
-                Color{240, 80, 80, 255}
-            }
-        );
+        spawnObserver(demo, kWalkStart);
         return;
     }
 
@@ -813,15 +834,6 @@ void initSceneEntities(State &demo) {
             C_VoxelSetNew{IRMath::ivec3{5, 5, 4}, Color{130, 230, 150, 255}, true},
             C_FogField{}
         );
-        return;
-    }
-
-    // --moving-observer drives an analytic vision circle per-frame instead
-    // (see driveMovingObserver). Leave the grid all-unexplored: everything
-    // outside the moving disc reads as black, so the smooth circle stands
-    // alone against unrevealed terrain — the cleanest read of the sub-voxel
-    // edge with no grid memory competing.
-    if (demo.movingObserver_.enabled_) {
         return;
     }
 
