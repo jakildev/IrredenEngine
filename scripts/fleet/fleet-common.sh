@@ -1123,12 +1123,16 @@ fleet_stop_windows_scouts() {
             esac
         done <<<"$processes"
         if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )); then
-            if (( file_pid_alive )); then
+            # The table was judged by the pid read before it. A pid published
+            # since, or one held in a file that could not be put back, may be a
+            # scout the table did not show as one, so only an unchanged record
+            # ends the search.
+            if (( ! file_pid_alive )); then
+                ! _fleet_drop_pid_file "$pid_file" "$file_pid" || [[ -e "$pid_file" ]] || return 0
+            elif [[ ! -e "$unpublished" && "$(fleet_pid_record "$pid_file")" == "$file_pid" ]]; then
                 echo "$caller: left $pid_file; windows pid $file_pid is alive and is not this checkout's fleet-state-scout"
                 return 0
             fi
-            # A pid published since the read may be a scout the table missed.
-            ! _fleet_drop_pid_file "$pid_file" "$file_pid" || return 0
         fi
         (( poll < limit )) || break
         if (( poll >= grace )); then

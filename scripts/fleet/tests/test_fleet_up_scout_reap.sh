@@ -281,6 +281,24 @@ out=$(PS_UNREADABLE="22 2 null" launch)
 assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "T23 another checkout's scout stays another checkout's"
 assert_contains "$out" "launched fleet-state-scout" "T23 and does not hold up the launch"
 
+# A scout with a hidden command line replaces the pid file while the table is
+# being read; before that the file names a live server, another checkout's live
+# scout, a dead process or nothing.
+for named in 11 22 99 ""; do
+    case_name="T23 a hidden scout publishes during the query, pid file '${named:-none}'"
+    name_scout "$named"
+    table "11 $STRANGER" "22 $PY C:/other/scripts/fleet/fleet-state-scout" "4242 $LAUNCH_ROW"
+    out=$(PS_UNREADABLE="4242 1 null" PS_PUBLISH="4242 $LAUNCH_PID_FILE" launch)
+    assert_absent "$out" "launched fleet-state-scout" "$case_name: none starts beside it"
+    assert_eq "$(stops)" "0" "$case_name: and nothing is stopped"
+    assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "$case_name: and the file names it"
+done
+name_scout 11
+table "11 $STRANGER" "4242 $LAUNCH_ROW"
+out=$(PS_PUBLISH="4242 $LAUNCH_PID_FILE" launch)
+assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "T23 one with a visible command line is stopped"
+assert_contains "$out" "launched fleet-state-scout" "T23 and one starts once it is gone"
+
 echo "T24: every history of one pid over two polls"
 # 4141 is this checkout's scout and goes after the first poll, which brings the
 # second. 4242 is any process at the first and any process, the same or another,
@@ -312,6 +330,7 @@ _fleet_windows_processes() {
         row $second
     fi
 }
+_fleet_path_identity() { printf '%s' "${1,,}"; }  # these paths have one spelling
 _fleet_stop_windows_process() { [[ "$1" != 4242 ]] || kills+=" $2"; }
 _fleet_publish_pid_file() { mv -f "$1" "$2"; }
 sleep() { polls=$((polls + 1)); }  # between two polls
@@ -371,8 +390,91 @@ for part in 0 1 2 3; do
         > "$TMPROOT/history.$part.out" 2>&1 &
     histories[part]=$!
 done
+
+echo "T25: every moment at which the pid file can change"
+# 4242 is a scout whose command line Windows never gives, so only the pid file
+# tells it from a stranger. 11 is a live server, 22 another checkout's live scout,
+# 99 is dead. The clock ticks before each read of a pid file, while the table is
+# read and between two polls; 4242 publishes at one tick, and another pid may
+# replace it at a later one. With `stuck`, a file taken away cannot be put back.
+moments=()
+cat > "$TMPROOT/moments.sh" <<'MOMENTS'
+set -uo pipefail
+source "$1"
+pid_file="$2" ours="$3" py="$4" first="$5"
+eval "read_record() $(declare -f fleet_pid_record | tail -n +2)"
+# Callers read the record in a subshell, so the clock is a file.
+tick() {
+    local now
+    read -r now < "$pid_file.clock"
+    echo $((now + 1)) > "$pid_file.clock"
+    (( now != at1 )) || { echo 4242 > "$pid_file"; echo 4242 > "$pid_file.last"; }
+    [[ "$now" != "$at2" ]] || { echo "$second" > "$pid_file"; echo "$second" > "$pid_file.last"; }
+}
+fleet_pid_record() { tick; read_record "$1"; }
+_fleet_windows_processes() {
+    tick
+    (( ! mine )) || printf '4141 41 %s\n' "$py $ours"
+    printf '%s\n' "11 1 $py C:/tools/server.py" "22 2 $py C:/other/scripts/fleet/fleet-state-scout" "4242 3 ?"
+}
+_fleet_path_identity() { printf '%s' "${1,,}"; }  # these paths have one spelling
+_fleet_stop_windows_process() { [[ "$1" == 4141 ]] || echo "stopped $1"; mine=0; }
+_fleet_publish_pid_file() {
+    if [[ -e "$2" ]]; then rm -f "$1"; elif (( stuck )); then return 1; else mv "$1" "$2"; fi
+}
+sleep() { tick; }
+check() {
+    local mine="$1" rc=0 named last taken case_name="own=$1 stuck=$stuck first='$first' 4242@$at1 $second@$at2"
+    rm -f "$pid_file" "$pid_file.drop.$$"
+    [[ -z "$first" ]] || echo "$first" > "$pid_file"
+    echo "$first" > "$pid_file.last"
+    echo 0 > "$pid_file.clock"
+    FLEET_SCOUT_STOP_POLLS=5 fleet_stop_windows_scouts t "$pid_file" "$ours" > "$pid_file.out" 2>/dev/null || rc=$?
+    ! grep '^stopped ' "$pid_file.out" || echo "  $case_name"
+    named=$(read_record "$pid_file") last=$(read_record "$pid_file.last")
+    taken=$(read_record "$pid_file.drop.$$")
+    read -r ended < "$pid_file.clock"
+    case "$rc/$named$taken" in
+        0/|0/11|0/22) ;;
+        1/*) (( at1 < ended )) || echo "held up by nothing: $case_name" ;;
+        *) echo "rc=$rc file='$named' taken='$taken': $case_name" ;;
+    esac
+    case "$last" in 11|22|4242) [[ "$named" == "$last" || "$taken" == "$last" ]] || echo "lost $last, file='$named': $case_name" ;; esac
+    runs=$((runs + 1))
+}
+runs=0 stuck=0
+for own in 0 1; do
+    for (( at1 = 0; ; at1++ )); do
+        at2=never second=none
+        check "$own"
+        # A tick the run never reached is no publication, and later ones repeat it.
+        (( at1 < ended )) || break
+        for (( at2 = at1 + 1; ; at2++ )); do
+            for second in 99 11; do check "$own"; done
+            (( at2 < ended )) || break
+        done
+        [[ "$first" == 99 ]] || continue
+        stuck=1
+        for (( at2 = at1 + 1; ; at2++ )); do
+            check "$own"
+            (( at2 < ended )) || break
+        done
+        stuck=0
+    done
+done
+echo "first='$first' runs=$runs"
+MOMENTS
+for first in "" 99 11 22; do
+    PATH="$STUB_BIN:$PATH" FLEET_SCOUT_REAP_OSTYPE=msys \
+        "$BASH" "$TMPROOT/moments.sh" "$COMMON_SH" "$TMPROOT/moment.$first" "$OURS" "$PY" "$first" \
+        > "$TMPROOT/moment-report.$first" 2>&1 &
+    moments+=($!)
+done
+# T24 runs beside it.
 wait "${histories[@]}"
 assert_eq "$(cat "$TMPROOT"/history.?.out)" $'runs=144\nruns=152\nruns=160\nruns=160' "T24 a possible scout always holds up the launch, and nothing else is stopped"
+wait "${moments[@]}"
+assert_eq "$(cat "$TMPROOT"/moment-report.*)" $'first=\'\' runs=75\nfirst=\'11\' runs=97\nfirst=\'22\' runs=97\nfirst=\'99\' runs=161' "T25 one starts only beside a pid file that is gone or names a live process that is no scout"
 
 echo "T20: a scout started with options is replaced like any other"
 for row in "$LAUNCH_ROW --interval 5" "$LAUNCH_ROW --interval=5" \
