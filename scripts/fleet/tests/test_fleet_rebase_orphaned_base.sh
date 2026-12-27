@@ -42,7 +42,7 @@ printf 'parent\n' > "$AUTH/parent.txt"
 printf 'parent\n' > "$AUTH/conflict.txt"
 git -C "$AUTH" add parent.txt conflict.txt
 git -C "$AUTH" commit -q -m parent
-PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
+FORMER_PARENT_HEAD=$(git -C "$AUTH" rev-parse HEAD)
 git -C "$AUTH" push -q origin parent
 
 make_child() {
@@ -161,7 +161,7 @@ done
 HOOK
 chmod +x "$REMOTE/hooks/pre-receive"
 
-export PARENT_HEAD PARENT_MERGE
+export PARENT_HEAD PARENT_MERGE FORMER_PARENT_HEAD
 cat > "$TMPROOT/bin/gh" <<'GHSTUB'
 #!/usr/bin/env python3
 import json
@@ -185,6 +185,14 @@ if args[:2] == ["pr", "list"]:
     if mode == "offmaster":
         rows[0]["mergeCommit"] = {"oid": os.environ["OFF_MASTER_SHA"]}
     print(json.dumps(rows))
+    raise SystemExit(0)
+
+if args[:2] == ["api", "graphql"]:
+    print(json.dumps({"data": {"repository": {"pullRequests": {"nodes": [{
+        "isCrossRepository": False,
+        "timelineItems": {"nodes": [
+            {"beforeCommit": {"oid": os.environ["FORMER_PARENT_HEAD"]}}]},
+    }]}}}}))
     raise SystemExit(0)
 
 if args[:1] == ["api"]:

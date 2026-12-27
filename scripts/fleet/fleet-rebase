@@ -763,27 +763,44 @@ park_orphaned_base() {
     return 2
 }
 
-# True when `commit` is in the history of a merged pull request whose merge
-# commit is on the parent's side, so the squash there carries it. Returns 2 when
-# GitHub or the pull request's head cannot be read.
-# Content cannot answer this: an unrelated parent commit can make the same net
-# change as an inherited range with one of the child's own reverts on top.
-commit_was_merged_below_parent() {
-    local wt="$1" repo_slug="$2" parent="$3" head="$4" commit="$5"
-    local pulls rows number merge_sha pr_head
-    pulls=$(gh api "repos/$repo_slug/commits/$commit/pulls?per_page=100" 2>/dev/null) || return 2
-    rows=$(jq -r '.[] | select(.merged_at != null and .merge_commit_sha != null)
-        | [.number, .merge_commit_sha, .head.sha] | @tsv' <<< "$pulls" 2>/dev/null \
-        | tr -d '\r') || return 2
-    while IFS=$'\t' read -r number merge_sha pr_head; do
-        [[ -n "$number" ]] || continue
-        git -C "$wt" merge-base --is-ancestor "$merge_sha" "$parent" 2>/dev/null || continue
-        git -C "$wt" merge-base --is-ancestor "$merge_sha" "$head" 2>/dev/null && continue
-        if ! git -C "$wt" cat-file -e "${pr_head}^{commit}" 2>/dev/null; then
-            git -C "$wt" fetch origin "refs/pull/$number/head" 2>/dev/null || return 2
+# True when `commit` was once in the history of the parent branch: it is an
+# ancestor of a head that a force-push took off that branch. Everything below it
+# was then the parent's too, and none of it is the child's own. Returns 2 when
+# GitHub or one of those heads cannot be read.
+# Patch equivalence cannot answer this: a child commit that reverts something can
+# match an unrelated revert in the parent's history. Heads past the page limits
+# count as unproven.
+parent_branch_once_held() {
+    local wt="$1" repo_slug="$2" branch="$3" commit="$4"
+    local response heads former fetch_error
+    # shellcheck disable=SC2016  # GraphQL variables, not shell ones.
+    response=$(gh api graphql -f owner="${repo_slug%%/*}" -f name="${repo_slug#*/}" \
+        -f branch="$branch" -f query='
+        query($owner: String!, $name: String!, $branch: String!) {
+          repository(owner: $owner, name: $name) {
+            pullRequests(headRefName: $branch, last: 20) { nodes {
+              isCrossRepository
+              timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes {
+                ... on HeadRefForcePushedEvent { beforeCommit { oid } }
+              } }
+            } }
+          }
+        }' 2>/dev/null) || return 2
+    heads=$(jq -r '[.data.repository.pullRequests.nodes[]
+        | select(.isCrossRepository | not)
+        | .timelineItems.nodes[].beforeCommit.oid // empty] | reverse | .[]' \
+        <<< "$response" 2>/dev/null | tr -d '\r') || return 2
+    while IFS= read -r former; do
+        [[ -n "$former" ]] || continue
+        if ! git -C "$wt" cat-file -e "${former}^{commit}" 2>/dev/null; then
+            if ! fetch_error=$(git -C "$wt" fetch origin "$former" 2>&1); then
+                # GitHub no longer stores this head; another one may still prove it.
+                [[ "$fetch_error" == *"not our ref"* ]] || return 2
+                continue
+            fi
         fi
-        git -C "$wt" merge-base --is-ancestor "$commit" "$pr_head" 2>/dev/null && return 0
-    done <<< "$rows"
+        git -C "$wt" merge-base --is-ancestor "$commit" "$former" 2>/dev/null && return 0
+    done <<< "$heads"
     return 1
 }
 
@@ -801,16 +818,16 @@ parent_tree_absorbs() {
 # Returns 2 when the child has no commit of its own, 3 when the proof could not
 # be read, 1 when no boundary is safe.
 #
-# An unmatched commit below a matched one is either a constituent of a squash
-# the parent sits on, or the child's own change, which a replay from the
-# boundary would drop. Commit identity tells them apart: the history is linear,
-# so the last commit of a run being in a merged pull request puts the whole run
-# there. The parent-tree proof then refuses a parent that no longer holds what
-# those commits left, such as one that reverted the squash.
+# The last matched commit is only a candidate boundary: a replay from it drops
+# every commit below, so all of them must be inherited. One of the child's own
+# can hide there unmatched, or matched to an unrelated commit with the same
+# patch. In a linear history, the candidate having been on the parent branch
+# proves the whole prefix. An unmatched commit in it also needs the parent tree
+# to hold what the prefix left, which a parent that reverted the squash does not.
 derive_net_child_patch() {
-    local wt="$1" repo_slug="$2" parent="$3" head="$4"
-    local marked line marker commit merge_commits run_ends="" last proof_rc
-    local first_child="" last_unmatched="" last_match=""
+    local wt="$1" repo_slug="$2" parent="$3" head="$4" parent_branch="$5"
+    local marked line marker commit merge_commits
+    local first_child="" last_match="" unmatched_below=0 proof_rc=0
 
     marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
         --cherry-mark "$parent...$head" 2>/dev/null) || return 1
@@ -821,33 +838,31 @@ derive_net_child_patch() {
         case "$marker" in
             '=')
                 if [[ -n "$first_child" ]]; then
-                    run_ends+="$last_unmatched"$'\n'
+                    unmatched_below=1
                     first_child=""
                 fi
                 last_match="$commit"
                 ;;
             '+')
                 [[ -n "$first_child" ]] || first_child="$commit"
-                last_unmatched="$commit"
                 ;;
             *) return 1 ;;
         esac
     done <<< "$marked"
 
-    if [[ -n "$run_ends" ]]; then
-        # Only a linear history makes a run of the list a range of commits.
+    # Every commit matched: nothing is replayed, so no boundary needs a proof.
+    [[ -n "$first_child" ]] || (( unmatched_below )) || return 2
+
+    if [[ -n "$last_match" ]]; then
         merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 \
             "$parent..$head" 2>/dev/null) || return 1
         [[ -z "$merge_commits" ]] || return 1
-        parent_tree_absorbs "$wt" "$parent" "$last_match" || return 1
-        while IFS= read -r last; do
-            [[ -n "$last" ]] || continue
-            proof_rc=0
-            commit_was_merged_below_parent "$wt" "$repo_slug" "$parent" "$head" "$last" \
-                || proof_rc=$?
-            (( proof_rc != 2 )) || return 3
-            (( proof_rc == 0 )) || return 1
-        done <<< "$run_ends"
+        if (( unmatched_below )); then
+            parent_tree_absorbs "$wt" "$parent" "$last_match" || return 1
+        fi
+        parent_branch_once_held "$wt" "$repo_slug" "$parent_branch" "$last_match" || proof_rc=$?
+        (( proof_rc != 2 )) || return 3
+        (( proof_rc == 0 )) || return 1
     fi
     [[ -n "$first_child" ]] || return 2
 
@@ -881,9 +896,10 @@ attempt_orphaned_base() {
     fi
 
     local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-    derive_net_child_patch "$wt" "$repo_slug" "$parent_head_sha" "$head_sha" || derive_rc=$?
+    derive_net_child_patch "$wt" "$repo_slug" "$parent_head_sha" "$head_sha" "$base" \
+        || derive_rc=$?
     if (( derive_rc == 3 )); then
-        log "$repo_key#$pr: orphan repair could not read which pull request merged the inherited commits; deferring"
+        log "$repo_key#$pr: orphan repair could not read the parent branch's former heads; deferring"
         return 3
     fi
     if (( derive_rc == 2 )); then
@@ -1250,9 +1266,9 @@ attempt_pr() {
             log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
             return 1
         }
-        derive_net_child_patch "$wt" "$repo_slug" "$onto" "$head_sha" || derive_rc=$?
+        derive_net_child_patch "$wt" "$repo_slug" "$onto" "$head_sha" "$base" || derive_rc=$?
         if (( derive_rc == 3 )); then
-            log "$repo_key#$pr: could not read which pull request merged the inherited commits; deferring"
+            log "$repo_key#$pr: could not read the parent branch's former heads; deferring"
             return 3
         fi
         if (( derive_rc == 2 )); then
@@ -1260,7 +1276,7 @@ attempt_pr() {
             return 2
         fi
         if (( derive_rc != 0 )); then
-            log "$repo_key#$pr: cannot establish a patch-equivalent parent prefix; leaving for LLM"
+            log "$repo_key#$pr: cannot prove which commits came from the parent; leaving for LLM"
             return 1
         fi
         pre_files="$NET_CHILD_FILES"
