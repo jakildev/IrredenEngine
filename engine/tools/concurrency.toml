@@ -59,3 +59,8 @@ settle_sample_seconds = 2
 # How long a leased session with no held call must have stayed below settle_cpu
 # before the barrier counts it as waiting.
 settle_quiet_seconds = 120
+# Whether a hold stops the runtime process each lease registered, and continues
+# it at release: on | off. A model runtime works whenever a call it waits on
+# returns, and no hook gates that. Off, such a runtime is only sampled, so its
+# turn inside a hold ends the hold exit 76. Native Windows never stops one.
+hold_runtimes = "on"
