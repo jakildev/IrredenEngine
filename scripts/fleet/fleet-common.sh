@@ -898,13 +898,29 @@ _fleet_stop_windows_process() {
         >/dev/null 2>&1
 }
 
+# _fleet_publish_pid_file <new-file> <pid-file> — move <new-file> to <pid-file>
+# unless a scout has published there, in which case the scout's file stays and
+# <new-file> goes. Fails, keeping <new-file>, when no hard link can be made. The
+# link is the only step that writes <pid-file>: it creates the name with its
+# content and refuses an existing one, so no scout can publish in between.
+_fleet_publish_pid_file() {
+    ln "$1" "$2" 2>/dev/null || [[ -e "$2" ]] || return 1
+    rm -f "$1"
+}
+
 # _fleet_drop_pid_file <pid-file> <pid> — remove the file if it still records
 # <pid>; fail, leaving the file in place, when it records anything else. The
 # rename takes the file before its content is read, so a scout that publishes
 # its own pid meanwhile writes a new file, which is never touched. Windows
 # refuses the rename while a writer has the file open; that is a failure too.
+# A taken file that cannot be put back stays as <pid-file>.drop.$$, and every
+# later call fails after trying again, so the caller reads the file afresh.
 _fleet_drop_pid_file() {
     local pid_file="$1" pid="$2" taken="$1.drop.$$" recorded
+    if [[ -e "$taken" ]]; then
+        _fleet_publish_pid_file "$taken" "$pid_file" || true
+        return 1
+    fi
     [[ -e "$pid_file" ]] || return 0
     mv -f "$pid_file" "$taken" 2>/dev/null || return 1
     recorded=$(cat "$taken" 2>/dev/null || true)
@@ -912,9 +928,7 @@ _fleet_drop_pid_file() {
         rm -f "$taken"
         return 0
     fi
-    # `ln` refuses to replace a file published since the rename.
-    ln "$taken" "$pid_file" 2>/dev/null || [[ -e "$pid_file" ]] || mv -f "$taken" "$pid_file"
-    rm -f "$taken"
+    _fleet_publish_pid_file "$taken" "$pid_file" || true
     return 1
 }
 
@@ -932,11 +946,13 @@ _fleet_drop_pid_file() {
 # Returns 1 when a scout of this checkout may still be running: with the pid
 # file naming a survivor when one outlives the polls, with the file naming a
 # live process when a relative path hides whose scout is left, and with the file
-# untouched when the process table cannot be read.
+# untouched when the process table cannot be read. Where the pid file cannot be
+# written, the message names the file that holds the pid instead.
 fleet_stop_windows_scouts() {
     local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
     local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 announced=" "
     local want processes pid born cmdline found file_pid file_pid_alive survivor i
+    local unpublished="$pid_file.drop.$$"
     local -a pids births unplaced
     want=$(_fleet_path_identity "$script")
     while :; do
@@ -996,13 +1012,17 @@ fleet_stop_windows_scouts() {
         echo "$caller: left a fleet-state-scout started by a relative path (windows pid ${unplaced[*]}); its checkout is unknown, so stop it by hand if it is this one's" >&2
         (( ${#pids[@]} > 0 || file_pid_alive )) || survivor=${unplaced[0]}
     fi
-    if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )); then
+    if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )) && [[ ! -e "$unpublished" ]]; then
         echo "$caller: $pid_file is still being written; a fleet-state-scout may be starting" >&2
     fi
-    # noclobber: a pid published since the last read stays.
     if [[ -n "$survivor" ]] && _fleet_drop_pid_file "$pid_file" "$file_pid"; then
-        ( set -C; printf '%s\n' "$survivor" > "$pid_file" ) 2>/dev/null || true
+        printf '%s\n' "$survivor" > "$unpublished"
+        _fleet_publish_pid_file "$unpublished" "$pid_file" || true
     fi
-    echo "$caller: $pid_file names windows pid $(cat "$pid_file" 2>/dev/null || true)" >&2
+    if [[ -e "$unpublished" ]]; then
+        echo "$caller: cannot write $pid_file; $unpublished names windows pid $(cat "$unpublished" 2>/dev/null || true)" >&2
+    else
+        echo "$caller: $pid_file names windows pid $(cat "$pid_file" 2>/dev/null || true)" >&2
+    fi
     return 1
 }
