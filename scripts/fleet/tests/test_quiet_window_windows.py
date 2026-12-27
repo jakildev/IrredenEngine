@@ -1640,11 +1640,24 @@ class RecordScanTest(unittest.TestCase):
         self.addCleanup(patched.stop)
         return clock
 
-    def barrier(self, record, meanwhile=None):
+    def before(self, name, action, when=lambda *_: True):
+        """`name` of the helper, with `action` run once before its first call that `when` passes."""
+        real, ran = getattr(self.helper, name), []
+
+        def call(*args, **kwargs):
+            if not ran and when(*args, **kwargs):
+                ran.append(True)
+                action()
+            return real(*args, **kwargs)
+
+        return mock.patch.object(self.helper, name, call)
+
+    def barrier(self, record, meanwhile=None, as_it_stops=lambda: None):
         """The barrier's exit code for `record`, the stops it made, and what it said.
 
         With `meanwhile`, another holder has the hold lock when the barrier asks for it;
-        `meanwhile` runs then, and the holder lets go after it.
+        `meanwhile` runs then, and the holder lets go after it. `as_it_stops` runs
+        inside each stop.
         """
         args = self.helper.parser().parse_args(["barrier", record.name])
         lock = self.helper.hold_lock
@@ -1662,10 +1675,15 @@ class RecordScanTest(unittest.TestCase):
                 yield
 
         returned, stops, said = [], [], io.StringIO()
+
+        def stop(row):
+            as_it_stops()
+            stops.append(row)
+
         running = threading.Thread(target=lambda: returned.append(args.func(args)))
         with (
             mock.patch.object(self.helper, "hold_lock", asking),
-            mock.patch.object(self.helper, "stop_runtimes", stops.append),
+            mock.patch.object(self.helper, "stop_runtimes", stop),
             mock.patch.object(self.helper.sys, "stderr", said),
         ):
             if meanwhile is None:
@@ -1712,6 +1730,47 @@ class RecordScanTest(unittest.TestCase):
         record = self.open_record()
         returned, stops, _ = self.barrier(record, self.disable)
         self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
+
+    def test_a_barrier_whose_switch_read_runs_past_its_drain_limit_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        with self.before("switch_off", lambda: clock.__setitem__(0, 106.0)):
+            returned, stops, _ = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+
+    def test_a_barrier_whose_switch_read_runs_past_its_budget_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.update_record(
+            record.name, budget_ends_at=103.0, budget_seconds=5.0, budget_period_seconds=1000.0
+        )
+        with self.before("switch_off", lambda: clock.__setitem__(0, 104.0)):
+            returned, stops, said = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+        self.assertIn("QUIET-BUDGET", said)
+
+    def test_a_switch_that_goes_off_as_the_record_is_marked_held_stops_no_runtime(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        marking = lambda *_, **values: values.get("phase") == "held"  # noqa: E731
+        with self.before("update_record", self.disable, marking):
+            returned, stops, _ = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], [], "held"))
+        self.assertEqual(self.refuse(record), 0)
+        self.assertFalse(record.exists())
+
+    def test_a_switch_that_goes_off_as_the_runtimes_stop_has_them_continued(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        release, released = self.helper.release_runtimes, []
+
+        def releasing(row):
+            released.append(row["phase"])
+            return release(row)
+
+        with mock.patch.object(self.helper, "release_runtimes", releasing):
+            returned, stops, _ = self.barrier(record, as_it_stops=self.disable)
+        self.assertEqual((returned, stops, released), ([77], ["held"], ["held"]))
 
     def test_a_barrier_begins_no_hold_while_the_switch_cannot_be_read(self):
         clock = self.clock_at(100.0)

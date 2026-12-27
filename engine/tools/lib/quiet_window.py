@@ -2013,6 +2013,15 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
     cannot continue it: its benchmark writes to that runtime, and would wait on
     it inside the hold. False as well once `deadline` has passed, and while the
     switch is off or cannot be read: `cmd_barrier` then ends by its own checks.
+
+    The hold begins at `held_at`, the stamp taken after every read that can
+    refuse it; that stamp is what `deadline` bounds. The switch takes no lock,
+    so it is read three times: before the stamp, once the record reads held,
+    and after the last stop. A switch that went off before the second read
+    stops no runtime, and one that went off before the third has every stop
+    undone; the record then stays held with nothing stopped, for the caller's
+    refusal to retire. Off after the third, it is a switch turned off inside a
+    hold.
     """
     # Read before the lock wait: a lease that works during the wait is then
     # uncovered at the release.
@@ -2030,17 +2039,23 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         if own is None or not all([settle_stop(stop) for stop in own]):
             return False
         # The wait for this lock and the reads inside it can outlast what the
-        # caller checked before them, so both are read again last.
+        # caller checked before them, so both are read again, the time last.
+        if switch_off() is not False:
+            return False
         held_at = now()
-        if held_at >= deadline or switch_off() is not False:
+        if held_at >= deadline:
             return False
         # The record reads held before any runtime stops: a session parker lets
         # a stopped runtime go when its window is not held.
-        stop_runtimes(
-            update_record(
-                record_id, phase="held", barrier_at=barrier_at, held_at=held_at, snapshot=snapshot
-            )
+        held = update_record(
+            record_id, phase="held", barrier_at=barrier_at, held_at=held_at, snapshot=snapshot
         )
+        if switch_off() is not False:
+            return False
+        stop_runtimes(held)
+        if switch_off() is not False:
+            release_runtimes({**held, "path": str(RECORDS / record_id)})
+            return False
     return True
 
 
