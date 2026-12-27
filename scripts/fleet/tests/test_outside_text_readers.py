@@ -134,9 +134,6 @@ READS = {
     "fleet-queue-list": (
         2, "drops an outside account's issue (unvouched_rows), settled from the REST list"),
     "fleet-ratchet-grade": (1, "no fetch: the baseline checker's own --json"),
-    "fleet-rebase": (
-        1, "the GraphQL query asks for the commit ids of one pull request's force-pushes "
-           "only"),
     "fleet-render-watch": (1, "the tracker lookup requires author_trusted"),
     "fleet-review-verdict": (
         2, "one path in two spellings; the reviews go to fleet_review_replay.py, "

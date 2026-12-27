@@ -36,8 +36,8 @@ seq 1 20 | sed 's/^/line /' > "$AUTH/squashed.txt"
 printf 'shared\n' > "$AUTH/shared.txt"
 printf 'a\n' > "$AUTH/pair-a.txt"
 printf 'b\n' > "$AUTH/pair-b.txt"
-printf 'base\n' > "$AUTH/undone.txt"
-git -C "$AUTH" add base.txt squashed.txt shared.txt pair-a.txt pair-b.txt undone.txt
+for name in undone chance order fixup; do printf 'base\n' > "$AUTH/$name.txt"; done
+git -C "$AUTH" add .
 git -C "$AUTH" commit -q -m base
 git -C "$AUTH" push -q origin master
 
@@ -145,11 +145,12 @@ add_middle old-middle-pair
 # Two more bottoms end at the same content, in two commits and in one. Master
 # also holds an earlier change to that content and its revert, so a child commit
 # that restores the file matches the revert.
-set_undone() {
-    printf '%s\n' "$1" > "$AUTH/undone.txt"
-    git -C "$AUTH" add undone.txt
-    git -C "$AUTH" commit -q -m "$2"
+set_file() {
+    printf '%s\n' "$2" > "$AUTH/$1.txt"
+    git -C "$AUTH" add "$1.txt"
+    git -C "$AUTH" commit -q -m "$3"
 }
+set_undone() { set_file undone "$1" "$2"; }
 git -C "$AUTH" checkout -q -b old-undone "$OLD_PARENT~1"
 set_undone draft undone-1
 set_undone final undone-2
@@ -190,13 +191,30 @@ make_top top-undone none -undone
 make_top top-undone-matched undo -undone
 make_top top-undone-once none -undone-once
 make_top top-undone-once-matched undo -undone-once
-make_top top-unreadable none
-make_top top-orphan-unreadable none
-make_top top-two-parents none
 make_top top-orphan-revert revert
-make_top top-orphan-two-parents none
 git -C "$AUTH" checkout -q -b top-empty old-middle
 git -C "$AUTH" push -q origin top-empty
+
+# Each commit below these children's own has the same patch as one on the parent's
+# side, and one of them restores the content.
+make_restorer() {
+    git -C "$AUTH" checkout -q -b "$1" "$OLD_PARENT~1"
+    set_file "$2" final "$2-final"
+    set_file "$2" base "$2-restored"
+    [[ -z "${3:-}" ]] || git -C "$AUTH" cherry-pick "$3" >/dev/null
+    edit_shared top-1
+    git -C "$AUTH" push -q origin "$1"
+}
+make_restorer top-chance chance
+make_restorer top-chance-middle chance old-middle
+make_restorer top-order order
+
+# The parent of this child gets a second commit on the same line after its restack.
+git -C "$AUTH" checkout -q -b old-fixup "$OLD_PARENT~1"
+set_file fixup first fixup-first
+git -C "$AUTH" checkout -q -b top-fixup
+edit_shared top-1
+git -C "$AUTH" push -q origin top-fixup
 
 git -C "$AUTH" checkout -q master
 git -C "$AUTH" merge -q --squash old-bottom >/dev/null
@@ -210,6 +228,14 @@ set_undone final undone-early
 set_undone base undone-early-reverted
 git -C "$AUTH" merge -q --squash old-undone >/dev/null
 git -C "$AUTH" commit -q -m squash-undone
+MASTER_BEFORE_CHANCE=$(git -C "$AUTH" rev-parse HEAD)
+set_file chance final chance-final
+set_file chance base chance-restored
+set_file chance squashed squash-chance
+printf 'final\n' > "$AUTH/order.txt"
+printf 'order\n' > "$AUTH/order-other.txt"
+git -C "$AUTH" add order.txt order-other.txt
+git -C "$AUTH" commit -q -m order-final-with-another-file
 git -C "$AUTH" push -q origin master
 git -C "$AUTH" checkout -q -b middle master
 git -C "$AUTH" cherry-pick old-middle >/dev/null
@@ -221,24 +247,21 @@ git -C "$AUTH" revert --no-edit "$BOTTOM_MERGE" >/dev/null
 git -C "$AUTH" push -q origin middle-reverted
 make_top top-on-reverted none
 
-# GitHub records the head each force-push replaced and keeps it fetchable by SHA.
-# One recorded middle head has a commit that no child or branch holds, and one is
-# no longer stored.
-git -C "$AUTH" checkout -q -b old-middle-amended old-middle
-edit_shared middle-later
-git -C "$AUTH" push -q origin old-middle-amended
-git -C "$AUTH" push -q origin --delete old-middle-amended
-export FORMER_HEADS_DIR="$TMPROOT/former-heads"
-mkdir -p "$FORMER_HEADS_DIR"
-former_heads() {
-    local branch="$1"
-    shift
-    git -C "$AUTH" rev-parse "$@" > "$FORMER_HEADS_DIR/$branch"
-}
-former_heads parent "$OLD_PARENT"
-former_heads middle old-middle-amended old-middle-pair old-middle-undone old-middle-undone-once
-printf '%040d\n' 7 >> "$FORMER_HEADS_DIR/middle"
-former_heads middle-reverted old-middle-amended
+# The parent of `top-order` holds the child's two patches in the opposite order.
+git -C "$AUTH" checkout -q -b parent-order master
+set_file order base parent-restores-order
+set_file order final parent-finishes-order
+git -C "$AUTH" push -q origin parent-order
+
+git -C "$AUTH" checkout -q -b parent-fixup master
+git -C "$AUTH" cherry-pick old-fixup >/dev/null
+set_file fixup second fixup-second
+git -C "$AUTH" push -q origin parent-fixup
+
+# The middle's branch once held the commits of `top-revert` below its own, so the
+# child's revert was in a head that a force-push took off the parent branch.
+git -C "$AUTH" push -q --force origin top-revert~2:middle
+git -C "$AUTH" push -q --force origin middle
 
 cat > "$REMOTE/hooks/post-receive" <<'HOOK'
 #!/usr/bin/env bash
@@ -252,32 +275,12 @@ git -C "$FLEET_ENGINE_ROOT" config commit.gpgsign false
 cat > "$TMPROOT/bin/gh" <<'GHSTUB'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_STUB_LOG"
-# The branch's pull requests: the parent (90), one of a fork (70) and, when
-# SECOND_STATE is set, another of this repository (80).
 if [[ "$1 $2" == "pr list" ]]; then
     jq -nc --arg branch "$PARENT_BRANCH" --arg head "${PARENT_HEAD:-}" \
-        --arg merge "${PARENT_MERGE:-}" --arg second "${SECOND_STATE:-}" '
-        def pull($number; $state; $fork): {number: $number, state: $state,
-            headRefName: $branch, headRefOid: $head, isCrossRepository: $fork,
-            mergeCommit: (if $merge == "" then null else {oid: $merge} end)};
-        [pull(70; "OPEN"; true),
-         (select($second != "") | pull(80; $second; false)),
-         pull(90; if $merge == "" then "OPEN" else "MERGED" end; false)]'
-elif [[ "$1 $2" == "api graphql" ]]; then
-    [[ -z "${HEADS_UNREADABLE:-}" ]] || exit 1
-    number=""
-    for arg in "$@"; do
-        [[ "$arg" != number=* ]] || number=${arg#number=}
-    done
-    case "$number" in
-        90) heads=$(cat "$FORMER_HEADS_DIR/$PARENT_BRANCH") ;;
-        70|80) heads="${OTHER_HEAD:-}" ;;
-        *) exit 1 ;;
-    esac
-    jq -nc --arg heads "$heads" '
-        {data: {repository: {pullRequest: {timelineItems: {nodes:
-            ([$heads | split("\n")[] | select(. != "") | {beforeCommit: {oid: .}}]
-                + [{beforeCommit: null}])}}}}}'
+        --arg merge "${PARENT_MERGE:-}" '
+        [{number: 90, state: (if $merge == "" then "OPEN" else "MERGED" end),
+          headRefName: $branch, headRefOid: $head,
+          mergeCommit: (if $merge == "" then null else {oid: $merge} end)}]'
 elif [[ "$1" == api ]]; then
     printf '[[]]\n'
 elif [[ "$1 $2" == "pr view" ]]; then
@@ -354,6 +357,8 @@ echo "T6: a child above a squash-merged ancestor keeps only its own commits"
 slice_for 706 top-clean middle
 T6=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T6" "rebased onto origin/middle and pushed" "child above a squash is pushed"
+assert_contains "$T6" "engine#706: leaving out 2 commit(s) the parent holds only as content" \
+    "the squash constituents it leaves out are reported"
 after=$(remote_sha top-clean)
 assert_eq "$(git -C "$AUTH" log --reverse --format=%s origin/middle.."$after")" $'top-1\ntop-2' \
     "only the child's commits are replayed"
@@ -364,48 +369,43 @@ assert_eq "$(git -C "$AUTH" diff origin/middle "$after")" "$TOP_DIFF" \
 
 echo "T7: a child change below a matched commit is refused, never dropped"
 number=720
-for branch in top-edit top-revert top-whitespace top-pair-restore top-undone-matched \
-        top-undone-once-matched top-on-reverted; do
-    parent=middle
-    [[ "$branch" != top-on-reverted ]] || parent=middle-reverted
+for row in "top-edit middle" "top-revert middle" "top-whitespace middle" \
+        "top-pair-restore middle" "top-undone-matched middle" \
+        "top-undone-once-matched middle" "top-on-reverted middle-reverted" \
+        "top-chance middle" "top-chance-middle middle" "top-order parent-order"; do
+    read -r branch parent <<< "$row"
     slice_for "$number" "$branch" "$parent"
     before=$(remote_sha "$branch")
-    # Two other pull requests used the branch name and held the child's head: one
-    # of a fork, one closed here. Neither is the parent, so neither is proof.
-    out=$(SECOND_STATE=CLOSED OTHER_HEAD="$before" "$REBASE" --auto --rearm-trigger 2>&1 || true)
-    assert_contains "$out" "cannot prove which commits came from the parent" "$branch is refused"
+    # A tracking ref from before master got the matching commits must not decide.
+    git -C "$FLEET_ENGINE_ROOT" update-ref refs/remotes/origin/master "$MASTER_BEFORE_CHANCE"
+    out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+    assert_contains "$out" "cannot prove that a restack keeps every child change" "$branch is refused"
     assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
     number=$((number + 1))
 done
 
 for branch in top-pair top-undone top-undone-once; do
     slice_for "$number" "$branch" middle
-    out=$(SECOND_STATE=CLOSED "$REBASE" --auto --rearm-trigger 2>&1 || true)
+    out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
     assert_contains "$out" "rebased onto origin/middle and pushed" \
         "$branch, the same stack without the child's revert, is pushed"
     number=$((number + 1))
 done
 
-echo "T7b: two open pull requests on the parent branch prove nothing"
-slice_for 715 top-two-parents middle
-before=$(remote_sha top-two-parents)
-T7B=$(SECOND_STATE=OPEN "$REBASE" --auto --rearm-trigger 2>&1 || true)
-assert_contains "$T7B" "cannot prove which commits came from the parent" "an ambiguous parent is refused"
-assert_eq "$(remote_sha top-two-parents)" "$before" "the child of an ambiguous parent is not pushed"
+echo "T7b: a parent that changed the inherited lines again after its restack is no obstacle"
+slice_for 715 top-fixup parent-fixup
+T7B=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T7B" "rebased onto origin/parent-fixup and pushed" "the child is pushed"
+after=$(remote_sha top-fixup)
+assert_eq "$(git -C "$AUTH" log --format=%s origin/parent-fixup.."$after")" top-1 \
+    "only the child's commit is replayed"
+assert_eq "$(git -C "$AUTH" show "$after:fixup.txt")" second "the parent's later change stands"
 
 echo "T8: a child holding only inherited commits above a squash is empty"
 slice_for 710 top-empty middle
 T8=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T8" "every child commit is already present; nothing left to push" \
     "inherited-only child gets the close-or-rescope reason"
-
-echo "T8b: an unreadable head history defers, without a merger target"
-slice_for 713 top-unreadable middle
-before=$(remote_sha top-unreadable)
-T8B=$(HEADS_UNREADABLE=1 "$REBASE" --auto --rearm-trigger 2>&1 || true)
-assert_contains "$T8B" "could not read the parent pull request's former heads; deferring" \
-    "an unreadable record is deferred"
-assert_eq "$(remote_sha top-unreadable)" "$before" "the deferred child is not pushed"
 
 echo "T9: the orphan repair handles the same history once the middle merges"
 PARENT_HEAD=$(remote_sha middle)
@@ -419,7 +419,7 @@ git -C "$AUTH" commit -q -m later
 git -C "$AUTH" push -q origin master
 export PARENT_HEAD PARENT_MERGE
 slice_for 711 top-orphan middle
-T9=$(SECOND_STATE=CLOSED "$REBASE" --auto --rearm-trigger 2>&1 || true)
+T9=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T9" "repaired orphaned base from merged PR #90" "orphan above a squash is repaired"
 assert_eq "$(grep -E '^(pr edit|push)' "$GH_STUB_LOG")" \
     $'pr edit 711 --repo jakildev/IrredenEngine --base master\npush refs/heads/top-orphan' \
@@ -430,23 +430,12 @@ assert_eq "$(git -C "$AUTH" log --reverse --format=%s origin/master.."$after")" 
 assert_eq "$(git -C "$AUTH" diff origin/master "$after")" "$TOP_DIFF" \
     "the orphan's diff against master is its own"
 
-echo "T10: an orphan whose parent's head history is unreadable is deferred, not parked"
-slice_for 714 top-orphan-unreadable middle
-before=$(remote_sha top-orphan-unreadable)
-T10=$(HEADS_UNREADABLE=1 "$REBASE" --auto --rearm-trigger 2>&1 || true)
-assert_contains "$T10" "orphan repair could not read the parent pull request's former heads" "the orphan is deferred"
-assert_eq "$(grep -cE '^(pr edit|pr comment|push)' "$GH_STUB_LOG" || true)" 0 \
-    "the deferred orphan is not labelled, retargeted or pushed"
-
-echo "T11: an orphan is parked unless its one merged parent held the matched commit"
-for row in "716 top-orphan-revert CLOSED" "717 top-orphan-two-parents MERGED"; do
-    read -r number branch second <<< "$row"
-    slice_for "$number" "$branch" middle
-    before=$(remote_sha "$branch")
-    out=$(SECOND_STATE="$second" OTHER_HEAD="$before" "$REBASE" --auto --rearm-trigger 2>&1 || true)
-    assert_contains "$out" "parked for human repair" "$branch is parked"
-    assert_contains "$(cat "$GH_STUB_LOG")" "has no safe child boundary" "$branch is told why"
-    assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
-done
+echo "T10: an orphan with a change of its own below a matched commit is parked"
+slice_for 716 top-orphan-revert middle
+before=$(remote_sha top-orphan-revert)
+T10=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T10" "parked for human repair" "the orphan is parked"
+assert_contains "$(cat "$GH_STUB_LOG")" "has no safe child boundary" "the orphan is told why"
+assert_eq "$(remote_sha top-orphan-revert)" "$before" "the orphan is not pushed"
 
 summarize
