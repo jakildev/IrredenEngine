@@ -171,6 +171,7 @@ else
     # would compare equal forever and silently pretend the check was running.
     fleet_surface_hash() { return 1; }
     fleet_reload_gate() { return 1; }
+    fleet_write_worktree_settings() { return 1; }
     # The singleton lock refuses rather than falling back to the external
     # `mkdir`, which is not exclusive under uutils coreutils.
     fleet_pid_lock_acquire() { return 1; }
@@ -5347,6 +5348,96 @@ check_source_reload() {
         "$DAEMON_SELF" ${DAEMON_ARGV[@]+"${DAEMON_ARGV[@]}"}
 }
 
+# --- Worktree settings refresh ----------------------------------------------
+#
+# A session reads its worktree's .claude/settings.local.json when it starts, so
+# a merged hook or allow rule reaches the next dispatch only if that file is
+# rewritten first. The trigger is the generator's blob id on origin/master, held
+# in memory: a boot or a reload therefore applies once, and the generator leaves
+# a file alone when its bytes would not change.
+WORKTREE_SETTINGS_SOURCE="scripts/fleet/fleet_worktree_settings.py"
+# Consecutive identical misses before the alert. origin/master moves with any
+# worktree's fetch, while the clone's files follow at most once in 60 s, so an
+# ordinary merge misses for several ticks and then clears by itself.
+SETTINGS_ESCALATE_SECONDS=180
+SETTINGS_ESCALATE_N="${FLEET_SETTINGS_ESCALATE_N:-}"
+if ! [[ "$SETTINGS_ESCALATE_N" =~ ^[1-9][0-9]*$ ]]; then
+    SETTINGS_ESCALATE_N=$(( SETTINGS_ESCALATE_SECONDS / (POLL_INTERVAL_SECONDS > 0 ? POLL_INTERVAL_SECONDS : 1) ))
+    (( SETTINGS_ESCALATE_N >= 2 )) || SETTINGS_ESCALATE_N=2
+fi
+_settings_applied_blob=""
+_settings_miss_reason=""
+_settings_miss_count=0
+
+_settings_alert_path() {
+    echo "${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatch-worktree-settings"
+}
+
+# settings_refresh_warn <reason> <detail> — count consecutive misses for one
+# reason; at SETTINGS_ESCALATE_N log once and hold an alert until a refresh
+# succeeds.
+settings_refresh_warn() {
+    local reason="$1" detail="$2" alert
+    if [[ "$reason" != "$_settings_miss_reason" ]]; then
+        _settings_miss_reason="$reason"
+        _settings_miss_count=0
+    fi
+    _settings_miss_count=$((_settings_miss_count + 1))
+    (( _settings_miss_count >= SETTINGS_ESCALATE_N )) || return 0
+    alert="$(_settings_alert_path)"
+    if (( _settings_miss_count == SETTINGS_ESCALATE_N )); then
+        log "worktree settings not refreshed for $_settings_miss_count ticks ($reason): $detail; retrying every tick, alert at $alert"
+    fi
+    mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+    printf "worktree settings not refreshed: reason=%s count=%s detail='%s'\n" \
+        "$reason" "$_settings_miss_count" "${detail//\'/}" > "$alert" 2>/dev/null || true
+}
+
+settings_refresh_all_clear() {
+    _settings_miss_reason=""
+    _settings_miss_count=0
+    rm -f "$(_settings_alert_path)" 2>/dev/null || true
+}
+
+# refresh_worktree_settings — rewrite the fleet worktrees' settings when the
+# generator changed on origin/master. The generator runs from the clone's disk,
+# so it runs only while that file IS the merged one: an uncommitted edit or a
+# clone on another branch must not reach every session's hooks and allow list.
+refresh_worktree_settings() {
+    [[ -d "$ENGINE" ]] || return 0
+    local merged on_disk out line err_file rc=0
+    merged="$(git -C "$ENGINE" rev-parse --verify --quiet \
+        "refs/remotes/origin/master:$WORKTREE_SETTINGS_SOURCE" 2>/dev/null)" || merged=""
+    if [[ -z "$merged" ]]; then
+        settings_refresh_warn unreadable-ref \
+            "origin/master of $ENGINE has no readable $WORKTREE_SETTINGS_SOURCE"
+        return 0
+    fi
+    if [[ "$merged" == "$_settings_applied_blob" ]]; then
+        # A withheld change that was then reverted on master owes nothing.
+        [[ -z "$_settings_miss_reason" ]] || settings_refresh_all_clear
+        return 0
+    fi
+    on_disk="$(git -C "$ENGINE" hash-object -- "$WORKTREE_SETTINGS_SOURCE" 2>/dev/null)" || on_disk=""
+    if [[ "$on_disk" != "$merged" ]]; then
+        settings_refresh_warn clone-differs \
+            "$ENGINE/$WORKTREE_SETTINGS_SOURCE is not the copy on origin/master"
+        return 0
+    fi
+    err_file="$STATE_DIR/dispatcher-worktree-settings.err"
+    out="$(fleet_write_worktree_settings "$ENGINE" "$GAME" 2>"$err_file")" || rc=$?
+    while IFS= read -r line; do
+        [[ -z "$line" ]] || log "worktree settings refreshed: $line"
+    done <<<"$out"
+    if (( rc != 0 )); then
+        settings_refresh_warn generator-failed \
+            "exit $rc: $(tail -n 1 "$err_file" 2>/dev/null || true)"
+        return 0
+    fi
+    _settings_applied_blob="$merged"
+    settings_refresh_all_clear
+}
+
 release_dispatcher_lock() {
     if [[ -f "$LOCK_DIR/pid" ]]; then
         local recorded
@@ -5570,6 +5661,10 @@ main() {
         # dispatch pass — it `exec`s on success, so anything after it in this
         # tick is skipped, and no in-flight dispatch may be interrupted.
         check_source_reload
+
+        # Before any dispatch, so a session starting this tick reads the merged
+        # hooks and allow list.
+        refresh_worktree_settings
 
         rearm_due_merger
 

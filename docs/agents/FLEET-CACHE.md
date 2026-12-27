@@ -290,6 +290,27 @@ after boot. The scout does not fetch its own source — new code reaches its
 disk only via the dispatcher's `advance_main_clone` or a human pull, so a
 dispatcher-down fleet does not self-heal.
 
+Worktree settings are refreshed as well. A session reads its worktree's
+`.claude/settings.local.json` when it starts, and
+`scripts/fleet/fleet_worktree_settings.py` generates that file. `fleet-up` runs
+the generator at start. The dispatcher runs it again, right after its reload
+check and before any dispatch, on the first tick after a boot and whenever the
+generator's blob on `origin/master` changes, so a merged hook or allow rule
+reaches each pane's next dispatch without a restart. A file whose bytes would
+not change is left alone, and each rewritten worktree gets one
+`worktree settings refreshed:` line in the dispatcher log. A person's allow,
+deny and ask rules, hooks and environment entries carry over; a rule or hook the
+fleet drops has to be named in `SUPERSEDED_ALLOWS` or `FLEET_HOOK_MARKERS`, or
+the existing files keep it.
+
+The refresh runs only the merged generator. It is withheld while the main
+clone's copy differs from `origin/master` (an uncommitted edit, another branch,
+a clone that is behind) or the ref cannot be read, and it is tried again on
+every tick. After about three minutes (`FLEET_SETTINGS_ESCALATE_N` ticks) the
+dispatcher logs the reason once and holds the alert
+`~/.fleet/alerts/dispatch-worktree-settings` until a refresh succeeds. A
+generator that fails is retried and reported the same way.
+
 A dispatcher reload re-reads `$FLEET_CONF` the way a restart does: the
 `exec` runs under the environment the daemon was **launched** with, not the
 one the old image accumulated, and a knob `fleet-up` exported from its own

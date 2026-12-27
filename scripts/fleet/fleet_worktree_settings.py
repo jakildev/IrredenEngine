@@ -1,0 +1,376 @@
+"""Generate each fleet worktree's `.claude/settings.local.json`.
+
+Worktrees are separate projects to Claude Code, so the allow list, the hooks and
+the environment have to be written into each one. fleet-up runs this at start,
+and fleet-dispatcher runs it again when this file changes on origin/master; both
+go through `fleet_write_worktree_settings` in fleet-common.sh.
+
+Standard library only, and no import of another fleet module: the dispatcher
+takes this file's blob id as the identity of everything written here, so a value
+from a second file would change without a refresh.
+
+Usage: fleet_worktree_settings.py <engine-root> <game-root> [<tool-shell>]
+
+<tool-shell> is the shell for a session's Bash tool; empty leaves the harness's
+own choice. Prints the absolute path of each worktree whose file changed, one per
+line. A worktree that cannot be written is named on stderr, the others are still
+written, and the exit status is 1.
+"""
+
+import json
+import os
+import sys
+import time
+
+POOL_WORKTREES = tuple(f"pool-{n}" for n in range(1, 10))
+ENGINE_WORKTREES = (
+    "opus-architect", *POOL_WORKTREES, "queue-manager", "queue-manager-ingest",
+)
+CAMPAIGN_PREFIX = "campaign-"
+
+# How often, and how far apart, a file that does not parse is read again before
+# it counts as malformed. A live session may be writing it in place.
+PARSE_ATTEMPTS = 5
+PARSE_RETRY_SECONDS = 0.1
+
+# The allows every fleet agent needs beyond the user-level
+# ~/.claude/settings.json entries. A rule deleted here stays in every existing
+# file, where it reads as a person's grant, unless SUPERSEDED_ALLOWS names it.
+BASELINE_ALLOWS = [
+    # The bare tool name allows every path. `Edit(*)` is a narrower rule:
+    # Claude Code scopes it to the working directories and warns about it at
+    # startup.
+    "Edit",
+    "Bash(grep:*)",
+    "Bash(find:*)",
+    "Bash(head:*)",
+    "Bash(tail:*)",
+    "Bash(wc:*)",
+    "Bash(diff:*)",
+    "Bash(mkdir:*)",
+    "Bash(cp:*)",
+    "Bash(mv:*)",
+    "Bash(chmod:*)",
+    "Bash(touch:*)",   # heartbeat updates (witness reads file mtime)
+    "Bash(sort:*)",
+    "Bash(uniq:*)",
+    "Bash(tr:*)",
+    "Bash(cut:*)",
+    "Bash(sed:*)",
+    "Bash(awk:*)",
+    "Bash(xargs:*)",
+    "Bash(tee:*)",
+    "Bash(python3:*)",
+    "Bash(file:*)",
+    "Bash(stat:*)",
+    "Bash(realpath:*)",
+    "Bash(basename:*)",
+    "Bash(dirname:*)",
+    "Bash(fleet-claim:*)",
+    "Bash(fleet-build:*)",
+    "Bash(fleet-run:*)",
+    "Bash(fleet-run-targets:*)",
+    "Bash(fleet-help:*)",
+    "Bash(fleet-heartbeat:*)",
+    # Read wrappers and post-iteration helpers. A headless session has nobody to
+    # answer a permission prompt, so each tool the roles run needs a rule.
+    "Bash(fleet-issue:*)",
+    "Bash(fleet-pr:*)",
+    "Bash(fleet-pr-clear-feedback-labels:*)",
+    "Bash(fleet-iteration-summary:*)",
+    "Bash(fleet-worktree-busy-branches:*)",
+    "Bash(fleet-labels:*)",
+    # Role-protocol wrappers. Native Windows has no Bash-tool sandbox to approve
+    # them, so a missing rule there is a denial in the middle of a protocol. A
+    # prefix rule matches on word boundaries: `Bash(fleet-pr:*)` does not cover
+    # `fleet-pr-claim-feedback`, and each hyphenated tool needs its own entry.
+    "Bash(fleet-pr-claim-feedback:*)",
+    "Bash(fleet-pr-amend-push:*)",
+    "Bash(fleet-pr-checkout-detached:*)",
+    "Bash(fleet-transition:*)",
+    "Bash(fleet-review-verdict:*)",
+    "Bash(fleet-queue-list:*)",
+    "Bash(fleet-assert-worktree:*)",
+    "Bash(fleet-validate-stack:*)",
+    "Bash(fleet-plan-lint:*)",
+    "Bash(fleet-decisions:*)",
+    "Bash(fleet-epic-status:*)",
+    "Bash(fleet-nit-close-for-pr:*)",
+    "Bash(fleet-gate-status:*)",
+    "Bash(fleet-debug:*)",
+    "Bash(fleet-edit:*)",
+    "Bash(fleet-feedback:*)",
+    # The LuaJIT resolver for headless Lua validators on a host with no
+    # `luajit` on PATH.
+    "Bash(fleet-luajit:*)",
+    # Read-only env introspection: role docs print startup context from
+    # FLEET_* vars, but a `$VAR` expansion inside any command can never
+    # prefix-match an allowlist rule, so on sandbox-less hosts the idiom
+    # must be `printenv NAME` (literal argv, matchable) instead of
+    # `echo $NAME`.
+    "Bash(printenv:*)",
+    # The GitHub CLI: every role manages labels and posts reviews with it.
+    "Bash(gh:*)",
+    # Env-var-prefixed git for non-interactive rebase. `Bash(git:*)`
+    # in the user-level allowlist matches commands STARTING with `git`,
+    # so a `GIT_EDITOR=true git ...` prefix doesn't match. Add an
+    # explicit entry so `git rebase --continue` works without a prompt.
+    "Bash(GIT_EDITOR=true git:*)",
+    # Temp-dir lifecycle for agents that need isolated scratch space
+    # (e.g. testing fleet-claim with FLEET_CLAIMS_DIR=/tmp/fleet-...).
+    # The `rm -rf` pattern is intentionally narrowed to the `/tmp/fleet-`
+    # prefix — covers `mktemp -d -t fleet-...` outputs without giving
+    # blanket rm rights. Convention: fleet-owned temp dirs MUST live
+    # under `/tmp/fleet-<purpose>.<suffix>` so this allowlist works.
+    "Bash(mktemp:*)",
+    "Bash(rm -rf /tmp/fleet-:*)",
+]
+
+# Allow rules the fleet once wrote and no longer does. One found in an existing
+# file is the fleet's own entry, not a user grant, so it is not carried forward.
+SUPERSEDED_ALLOWS = {"Edit(*)"}
+
+# Keeps an architect's session sidecar on the pane's live conversation: /clear
+# starts a new session id, and the next start would otherwise resume the old one.
+# The hook does nothing without FLEET_SESSION_FILE, which only the architect
+# launchers export. The `command -v` guard covers a host whose ~/bin has no link
+# to the tool yet.
+SESSION_TRACK_CMD = (
+    "command -v fleet-session-track >/dev/null 2>&1"
+    " && fleet-session-track || true"
+)
+
+# The bound stays at least 60 s below the timeout registered with the hook: a
+# hook that reaches its timeout is killed and its call runs.
+QUIET_WAIT_CMD = (
+    "command -v fleet-quiet-wait >/dev/null 2>&1"
+    " && fleet-quiet-wait --park-seconds 900 || true"
+)
+
+# A hook group whose command holds one of these is the fleet's own, so a stale
+# variant is replaced rather than kept as a person's. Keep the old name of a
+# renamed hook script here: without it, every existing file keeps running the old
+# hook beside the new one.
+FLEET_HOOK_MARKERS = (
+    "fleet-session-track",
+    "fleet-guard-worktree-edit",
+    "fleet-guard-bash",
+    "fleet-quiet-wait",
+)
+
+
+def _guard_command(engine_root, script):
+    path = f"{engine_root}/scripts/fleet/{script}"
+    return f'[ -x "{path}" ] && "{path}" || true'
+
+
+def _as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else []
+
+
+def _allows(existing_allow):
+    # Inline `python3 -c` grants are one session's one-liners; the baseline's
+    # "Bash(python3:*)" covers every python3 use.
+    return BASELINE_ALLOWS + [
+        rule for rule in existing_allow
+        if isinstance(rule, str)
+        and rule not in BASELINE_ALLOWS
+        and rule not in SUPERSEDED_ALLOWS
+        and "python3 -c" not in rule
+    ]
+
+
+def _is_fleet_hook_group(group):
+    return any(
+        isinstance(hook, dict)
+        and any(marker in str(hook.get("command", "")) for marker in FLEET_HOOK_MARKERS)
+        for hook in _as_list(group.get("hooks"))
+    )
+
+
+def _hooks(existing_hooks, engine_root):
+    # The guards run from the engine clone by absolute path: a game-side worktree
+    # has no scripts/fleet of its own, and a ~/bin symlink can lag an install. The
+    # wrapper fails open on a missing script, because a hook must never wedge the
+    # fleet. An engine session also gets the edit guard from the checked-in project
+    # settings; two identical verdicts are harmless.
+    guard_cmd = _guard_command(engine_root, "fleet-guard-worktree-edit")
+    bash_guard_cmd = _guard_command(engine_root, "fleet-guard-bash")
+    hooks = {
+        "SessionStart": [
+            {"hooks": [{"type": "command", "command": SESSION_TRACK_CMD}]}
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": QUIET_WAIT_CMD,
+                        "timeout": 1500,
+                    }
+                ],
+            },
+            {
+                "matcher": "Edit|Write|MultiEdit",
+                "hooks": [{"type": "command", "command": guard_cmd}],
+            },
+            {
+                "matcher": "Bash",
+                "hooks": [{"type": "command", "command": bash_guard_cmd}],
+            },
+        ],
+    }
+    for event, groups in existing_hooks.items():
+        for group in _as_list(groups):
+            if isinstance(group, dict) and not _is_fleet_hook_group(group):
+                hooks.setdefault(event, []).append(group)
+    return hooks
+
+
+def _env(existing_env, worktree, tool_shell):
+    # FLEET_ASSIGNED_WORKTREE is the worktree identity the guards trust.
+    # CLAUDE_CODE_SHELL is the harness's setting for the Bash tool's shell alone;
+    # SHELL would reach every child program too.
+    env = dict(existing_env)
+    env["FLEET_ASSIGNED_WORKTREE"] = worktree
+    env.pop("CLAUDE_CODE_SHELL", None)
+    if tool_shell:
+        env["CLAUDE_CODE_SHELL"] = tool_shell
+    return env
+
+
+def _additional_directories(repo_root):
+    # The worktree itself is in scope without an entry. Beside it:
+    #   - repo_root: the main clone, so reading its sources or build tree does
+    #     not prompt.
+    #   - ~/.fleet: heartbeats, claims, logs, summaries. Every role writes there.
+    #   - /tmp: scratch directories.
+    #   - /private/tmp: what /tmp resolves to on macOS. A redirect is resolved
+    #     before the permission check sees it, so /tmp alone does not cover it.
+    #   - C:/msys64/tmp: the MSYS /tmp on native Windows, where the harness also
+    #     keeps its session scratchpad.
+    # An entry for another platform is inert. The scratch allowlist in
+    # fleet-guard-worktree-edit mirrors this list; extend both together.
+    home = os.path.expanduser("~")
+    return [repo_root, f"{home}/.fleet", "/tmp", "/private/tmp", "C:/msys64/tmp"]
+
+
+def render(existing, repo_root, worktree, engine_root, tool_shell):
+    """The settings text for one worktree, given the parsed existing file.
+
+    A person's allow, deny and ask rules, hooks and environment entries carry
+    over. Any other key is dropped: keeping one such as `disableAllHooks` would
+    let a session turn the guards off for good.
+    """
+    existing_permissions = _as_dict(existing.get("permissions"))
+    permissions = {
+        "additionalDirectories": _additional_directories(repo_root),
+        "allow": _allows(_as_list(existing_permissions.get("allow"))),
+        "defaultMode": "auto",
+    }
+    for key in ("deny", "ask"):
+        if isinstance(existing_permissions.get(key), list):
+            permissions[key] = existing_permissions[key]
+    settings = {
+        "permissions": permissions,
+        "env": _env(_as_dict(existing.get("env")), worktree, tool_shell),
+        "hooks": _hooks(_as_dict(existing.get("hooks")), engine_root),
+    }
+    return json.dumps(settings, indent=2) + "\n"
+
+
+def _read_existing(settings_file):
+    """(bytes, parsed settings); (None, {}) without a file, {} for a malformed one."""
+    for attempt in range(PARSE_ATTEMPTS):
+        if attempt:
+            time.sleep(PARSE_RETRY_SECONDS)
+        try:
+            with open(settings_file, "rb") as f:
+                raw = f.read()
+        except FileNotFoundError:
+            return None, {}
+        try:
+            return raw, _as_dict(json.loads(raw))
+        except ValueError:
+            continue
+    return raw, {}
+
+
+def _replace_file(path, data):
+    """Swap `data` in by rename; a new file gets the umask's mode, an old one keeps its own."""
+    temporary = os.path.join(
+        os.path.dirname(path), f".{os.path.basename(path)}.{os.getpid()}.tmp"
+    )
+    try:
+        with open(temporary, "wb") as f:
+            f.write(data)
+        if os.path.exists(path):
+            os.chmod(temporary, os.stat(path).st_mode & 0o777)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
+    """Bring one settings file up to date. True when its bytes changed."""
+    raw, existing = _read_existing(settings_file)
+    data = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
+    if data == raw:
+        return False
+    os.makedirs(os.path.dirname(settings_file), exist_ok=True)
+    _replace_file(settings_file, data)
+    return True
+
+
+def fleet_worktrees(engine_root, game_root):
+    """(worktree, the clone its sessions may read) for each fleet worktree present."""
+    engine_parent = f"{engine_root}/.claude/worktrees"
+    game_parent = f"{game_root}/.claude/worktrees"
+    campaigns = []
+    if os.path.isdir(engine_parent):
+        campaigns = sorted(
+            name for name in os.listdir(engine_parent) if name.startswith(CAMPAIGN_PREFIX)
+        )
+    candidates = [
+        (f"{engine_parent}/{name}", engine_root)
+        for name in (*ENGINE_WORKTREES, *campaigns)
+    ]
+    candidates.append((f"{game_parent}/game-architect", game_root))
+    # A pool session enters its game twin for a game task and still needs the
+    # engine clone's helper scripts and instructions.
+    candidates += [(f"{game_parent}/{name}", engine_root) for name in POOL_WORKTREES]
+    return [(path, root) for path, root in candidates if os.path.isdir(path)]
+
+
+def main(argv):
+    if len(argv) not in (2, 3):
+        print(
+            "usage: fleet_worktree_settings.py <engine-root> <game-root> [<tool-shell>]",
+            file=sys.stderr,
+        )
+        return 2
+    engine_root, game_root = argv[:2]
+    tool_shell = argv[2] if len(argv) == 3 else ""
+    status = 0
+    for worktree, repo_root in fleet_worktrees(engine_root, game_root):
+        settings_file = f"{worktree}/.claude/settings.local.json"
+        try:
+            if refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
+                print(worktree)
+        except OSError as error:
+            print(f"{worktree}: {error}", file=sys.stderr)
+            status = 1
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

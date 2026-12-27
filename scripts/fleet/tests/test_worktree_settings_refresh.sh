@@ -1,0 +1,425 @@
+#!/usr/bin/env bash
+# test_worktree_settings_refresh.sh — a change to the worktree settings
+# generator on origin/master reaches the fleet worktrees through a running
+# dispatcher.
+#
+# The E2E arms run a real fleet-dispatcher in a sandbox HOME over a fixture
+# clone with a local bare origin, push generator revisions to that origin, and
+# read the settings files, the log and the alert back:
+#
+#   - a merged revision rewrites each worktree's file to exactly what fleet-up's
+#     Step 3 writes there, keeps a person's entries, and logs one line per file
+#   - ticks without a new revision leave bytes and modification times alone
+#   - a clone that is briefly behind raises no alert; one with an uncommitted
+#     generator edit rewrites nothing, says so once, and holds an alert until
+#     the edit is gone
+#
+# Step 3 is run from fleet-up's own text, so a second generator there would
+# show. The unit arms drive the generator's read and write edges with a patched
+# clock and a failing rename, and the dispatcher's own refresh block with a
+# stubbed git and generator, for the miss counting no E2E arm reaches.
+#
+# The generator is a missing file at a ref that predates it. Every arm then
+# fails as an assertion, so a positive control still gets a full tally.
+
+set -uo pipefail
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$SCRIPT_DIR/lib_preflight.sh"
+FLEET_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+source "$SCRIPT_DIR/lib_assert.sh"
+
+DISPATCHER="$FLEET_DIR/fleet-dispatcher"
+FLEET_UP="$FLEET_DIR/fleet-up"
+COMMON="$FLEET_DIR/fleet-common.sh"
+GENERATOR_PATH="scripts/fleet/fleet_worktree_settings.py"
+for subject in "$DISPATCHER" "$FLEET_UP" "$COMMON"; do
+    if [[ ! -f "$subject" ]]; then
+        echo "SKIP: subject under test not found: $subject" >&2
+        exit 3
+    fi
+done
+
+TMPROOT=""
+DISP_PID=""
+stop_dispatcher() {
+    [[ -n "$DISP_PID" ]] || return 0
+    kill -TERM "$DISP_PID" 2>/dev/null
+    wait "$DISP_PID" 2>/dev/null
+    DISP_PID=""
+}
+cleanup() {
+    stop_dispatcher
+    [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"
+    return 0
+}
+trap cleanup EXIT
+# The physical path: git prints it, and the settings hold absolute paths.
+TMPROOT=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/fleet-settings-refresh.XXXXXX")" && pwd -P)
+
+# ======================================================================
+# Fixture: bare origin, the fleet's main clone, and an author's clone
+# ======================================================================
+export GIT_CONFIG_GLOBAL=/dev/null
+ORIGIN="$TMPROOT/origin.git"
+ENGINE_FIX="$TMPROOT/engine"
+# The spelling a native-Windows python prints, so logged paths compare equal.
+if command -v cygpath >/dev/null 2>&1; then ENGINE_FIX=$(cygpath -m "$ENGINE_FIX"); fi
+GAME_FIX="$ENGINE_FIX/creations/game"
+AUTHOR="$TMPROOT/author"
+SANDBOX_HOME="$TMPROOT/home"
+ALERT="$SANDBOX_HOME/.fleet/alerts/dispatch-worktree-settings"
+ADVANCE_MARKER="$SANDBOX_HOME/.fleet/state/.engine-clone-advanced"
+mkdir -p "$SANDBOX_HOME/.fleet/state" "$SANDBOX_HOME/.fleet/logs"
+
+fixture_git() {
+    git -c user.name=fixture -c user.email=fixture@example.invalid \
+        -c commit.gpgsign=false -c core.autocrlf=false "$@"
+}
+
+# set_park <generator-file> <seconds> — the hook change a revision carries.
+set_park() {
+    python3 - "$1" "$2" <<'PY'
+import re, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+path.write_bytes(re.sub(r"--park-seconds \d+", f"--park-seconds {sys.argv[2]}", text).encode())
+PY
+}
+
+# merge_revision <seconds> — put a generator revision on origin/master.
+merge_revision() {
+    set_park "$AUTHOR/$GENERATOR_PATH" "$1"
+    fixture_git -C "$AUTHOR" commit --quiet -am "park $1"
+    fixture_git -C "$AUTHOR" push --quiet origin master
+}
+
+fixture_git init --quiet --bare -b master "$ORIGIN"
+fixture_git init --quiet -b master "$AUTHOR"
+fixture_git -C "$AUTHOR" remote add origin "$ORIGIN"
+mkdir -p "$AUTHOR/scripts/fleet"
+if [[ -f "$FLEET_DIR/fleet_worktree_settings.py" ]]; then
+    cp "$FLEET_DIR/fleet_worktree_settings.py" "$AUTHOR/$GENERATOR_PATH"
+else
+    echo '# --park-seconds 0' >"$AUTHOR/$GENERATOR_PATH"
+fi
+set_park "$AUTHOR/$GENERATOR_PATH" 101
+fixture_git -C "$AUTHOR" add "$GENERATOR_PATH"
+fixture_git -C "$AUTHOR" commit --quiet -m "park 101"
+fixture_git -C "$AUTHOR" push --quiet origin master
+fixture_git clone --quiet "$ORIGIN" "$ENGINE_FIX"
+
+HAND="$ENGINE_FIX/.claude/worktrees/pool-1"
+CURRENT="$ENGINE_FIX/.claude/worktrees/queue-manager"
+CAMPAIGN="$ENGINE_FIX/.claude/worktrees/campaign-demo"
+GAME_POOL="$GAME_FIX/.claude/worktrees/pool-1"
+GAME_ARCH="$GAME_FIX/.claude/worktrees/game-architect"
+WORKTREES=("$HAND" "$CURRENT" "$CAMPAIGN" "$GAME_POOL" "$GAME_ARCH")
+mkdir -p "${WORKTREES[@]}"
+settings_of() { echo "$1/.claude/settings.local.json"; }
+
+STEP3="$TMPROOT/step3.sh"
+{
+    printf 'set -euo pipefail\nENGINE=%q\nGAME=%q\nFLEET_CAMPAIGN_SLUGS=(demo)\nsource %q\n' \
+        "$ENGINE_FIX" "$GAME_FIX" "$COMMON"
+    sed -n '/^# Step 3: write per-worktree/,/^# Step 3b:/p' "$FLEET_UP"
+} >"$STEP3"
+start_path() { HOME="$SANDBOX_HOME" "$BASH" "$STEP3"; }
+
+# park_of <worktree> — the seconds its quiet-wait hook carries, or "none".
+park_of() {
+    grep -o -- '--park-seconds [0-9]*' "$(settings_of "$1")" 2>/dev/null \
+        | awk '{print $2}' | grep . || echo none
+}
+parks() { local wt; for wt in "${WORKTREES[@]}"; do park_of "$wt"; done | sort -u | tr '\n' ' '; }
+
+# stamps — path, modification time and digest of every settings file.
+stamps() {
+    local wt files=()
+    for wt in "${WORKTREES[@]}"; do files+=("$(settings_of "$wt")"); done
+    python3 - "${files[@]}" <<'PY'
+import hashlib, os, sys
+for path in sys.argv[1:]:
+    data = open(path, "rb").read() if os.path.exists(path) else b""
+    stamp = os.stat(path).st_mtime_ns if data else 0
+    print(path, stamp, hashlib.sha256(data).hexdigest())
+PY
+}
+
+# save_settings <dir> / restore_settings <dir> — all files, by index.
+save_settings() {
+    local i; mkdir -p "$1"
+    for i in "${!WORKTREES[@]}"; do cp "$(settings_of "${WORKTREES[$i]}")" "$1/$i"; done
+}
+restore_settings() {
+    local i
+    for i in "${!WORKTREES[@]}"; do cp "$1/$i" "$(settings_of "${WORKTREES[$i]}")"; done
+}
+
+echo "T1: the start path writes every fleet worktree, the campaign one included"
+start_path
+assert_eq "$(for wt in "${WORKTREES[@]}"; do [[ -s "$(settings_of "$wt")" ]] && echo y; done | wc -l | tr -d ' ')" \
+    "${#WORKTREES[@]}" "T1a: Step 3 wrote ${#WORKTREES[@]} settings files"
+assert_eq "$(parks)" "101 " "T1b: ...with the generator on the clone's disk"
+
+# A person's entries, then a second pass so the file is in the generator's form.
+python3 - "$(settings_of "$HAND")" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    settings = json.load(f)
+settings["permissions"]["allow"].append("Bash(hand-allow:*)")
+settings["permissions"]["deny"] = ["Bash(hand-deny:*)"]
+settings["permissions"]["ask"] = ["Bash(hand-ask:*)"]
+settings["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "echo hand-hook"}]}]
+settings["env"]["HAND_ENV"] = "kept"
+settings["disableAllHooks"] = True
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(settings, f)
+PY
+start_path
+save_settings "$TMPROOT/seed"
+
+# ======================================================================
+# E2E
+# ======================================================================
+source "$SCRIPT_DIR/lib_daemon_reload.sh"
+stage_daemon_sandbox "$FLEET_DIR"
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$(command -v git)" >"$TMPROOT/bin/git"
+DLOG="$TMPROOT/dispatcher.log"
+TICKS="$TMPROOT/ticks.log"
+WAIT_LIMIT=15
+ESCALATE_N=8
+
+wait_ticks() {
+    local want=$(( $(ticks_of "$TICKS" 1) + $1 )) waited=0
+    while (( $(ticks_of "$TICKS" 1) < want && waited < $1 * 3 + WAIT_LIMIT )); do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    (( $(ticks_of "$TICKS" 1) >= want ))
+}
+wait_park() {
+    local waited=0
+    while [[ "$(parks)" != "$1 " ]]; do
+        (( waited < WAIT_LIMIT )) || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+refreshed_lines() { grep -c "worktree settings refreshed: $1\$" "$DLOG"; }
+withheld_lines() { grep -c "worktree settings not refreshed" "$DLOG"; }
+hold_advance() { date +%s >"$ADVANCE_MARKER"; }
+allow_advance() { rm -f "$ADVANCE_MARKER"; }
+alert_state() { if [[ -f "$ALERT" ]]; then echo present; else echo absent; fi; }
+
+env -i HOME="$SANDBOX_HOME" PATH="$SANDBOX_PATH" FLEET_ENGINE_ROOT="$ENGINE_FIX" \
+    GIT_CONFIG_GLOBAL=/dev/null FLEET_DISPATCHER_INTERVAL=1 \
+    FLEET_SETTINGS_ESCALATE_N="$ESCALATE_N" \
+    FLEET_TICK_LOG="$TICKS" FLEET_DAEMON_LOG="$DLOG" \
+    "$BASH" "$STAGE/fleet-dispatcher" >"$DLOG" 2>&1 &
+DISP_PID=$!
+if wait_ticks 2; then
+    ok "T2a: the sandboxed dispatcher ticks"
+else
+    bad "T2a: the sandboxed dispatcher ticks"
+    tail -15 "$DLOG" | sed 's/^/          | /'
+fi
+
+assert_eq "$(grep -c "worktree settings refreshed" "$DLOG")" "0" \
+    "T2b: a boot over current files rewrites none"
+
+echo "T3: a merged hook change reaches every worktree"
+# One worktree already holds the next revision's bytes, so nothing changes there.
+set_park "$(settings_of "$CURRENT")" 102
+merge_revision 102
+allow_advance
+wait_park 102
+assert_eq "$(parks)" "102 " "T3a: every file carries the merged hook command"
+wait_ticks 1
+save_settings "$TMPROOT/refreshed"
+settled=$(stamps)
+hand_file=$(<"$(settings_of "$HAND")")
+assert_contains "$hand_file" "Bash(hand-allow:*)" "T3b: a hand-added allow rule is still there"
+assert_contains "$hand_file" "Bash(hand-deny:*)" "T3c: a hand-added deny rule is still there"
+assert_contains "$hand_file" "Bash(hand-ask:*)" "T3d: a hand-added ask rule is still there"
+assert_contains "$hand_file" "echo hand-hook" "T3e: a hand-added hook is still there"
+assert_contains "$hand_file" "HAND_ENV" "T3f: a hand-added environment entry is still there"
+assert_absent "$hand_file" "disableAllHooks" "T3g: a switch that turns the guards off is not kept"
+for wt in "$HAND" "$CAMPAIGN" "$GAME_POOL" "$GAME_ARCH"; do
+    assert_eq "$(refreshed_lines "$wt")" "1" "T3h: one log line names ${wt#"$ENGINE_FIX/"}"
+done
+assert_eq "$(refreshed_lines "$CURRENT")" "0" "T3i: a worktree already up to date is not named"
+
+echo "T4: ticks without a new revision write nothing"
+before_ticks=$(ticks_of "$TICKS" 1)
+wait_ticks 3
+ran=$(( $(ticks_of "$TICKS" 1) - before_ticks ))
+if (( ran >= 3 )); then ok "T4a: two further ticks completed"; else bad "T4a: two further ticks completed (saw $ran)"; fi
+assert_eq "$(stamps)" "$settled" "T4b: bytes and modification times are unchanged"
+
+echo "T5: a clone that is briefly behind raises no alert"
+merge_revision 103
+hold_advance
+fixture_git -C "$ENGINE_FIX" fetch --quiet origin master
+wait_ticks 3
+assert_eq "$(parks)" "102 " "T5a: nothing is written while the clone is behind"
+allow_advance
+wait_park 103
+assert_eq "$(parks)" "103 " "T5b: the refresh follows once the clone advances"
+assert_eq "$(alert_state) $(withheld_lines)" "absent 0" "T5c: no alert file and no warning"
+
+echo "T6: an uncommitted generator edit never reaches a worktree"
+set_park "$ENGINE_FIX/$GENERATOR_PATH" 999
+merge_revision 104
+allow_advance
+wait_ticks $((ESCALATE_N + 3))
+assert_eq "$(parks)" "103 " "T6a: no file changes while the edit is there"
+assert_eq "$(withheld_lines)" "1" "T6b: the reason is logged once over $((ESCALATE_N + 3)) ticks"
+assert_contains "$(cat "$ALERT" 2>/dev/null)" "reason=clone-differs" "T6c: the alert file names the reason"
+fixture_git -C "$ENGINE_FIX" checkout --quiet -- "$GENERATOR_PATH"
+allow_advance
+wait_park 104
+wait_ticks 1
+assert_eq "$(parks)" "104 " "T6d: the refresh runs after the edit is reverted"
+assert_eq "$(withheld_lines) $(alert_state)" "1 absent" "T6e: ...and it clears the alert it raised"
+stop_dispatcher
+
+echo "T7: the refresh and the start path write the same bytes"
+fixture_git -C "$ENGINE_FIX" checkout --quiet HEAD~2
+restore_settings "$TMPROOT/seed"
+start_path
+for i in "${!WORKTREES[@]}"; do
+    if cmp -s "$TMPROOT/refreshed/$i" "$(settings_of "${WORKTREES[$i]}")" \
+        && [[ "$(park_of "${WORKTREES[$i]}")" == 102 ]]; then
+        ok "T7: ${WORKTREES[$i]#"$ENGINE_FIX/"}"
+    else
+        bad "T7: ${WORKTREES[$i]#"$ENGINE_FIX/"}"
+        diff "$TMPROOT/refreshed/$i" "$(settings_of "${WORKTREES[$i]}")" | head -10
+    fi
+done
+
+# ======================================================================
+# Unit: the generator's read and write edges
+# ======================================================================
+# generator_case <python> — run against the generator as `g`, with `path` a
+# settings file in a fresh worktree directory `root` and the arguments `rest`.
+generator_case() {
+    python3 -B - "$FLEET_DIR" "$(mktemp -d "$TMPROOT/unit.XXXXXX")" "$1" <<'PY' 2>&1 | tr -d '\r'
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import fleet_worktree_settings as g
+root = sys.argv[2]
+folder = os.path.join(root, ".claude")
+os.makedirs(folder)
+path = os.path.join(folder, "settings.local.json")
+rest = ("/repo", root, "/eng", "")
+def put(text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+def get():
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+exec(sys.argv[3])
+PY
+}
+
+echo "T8: a file caught half-written is read again"
+assert_eq "$(generator_case '
+whole = json.dumps({"permissions": {"allow": ["Bash(hand-allow:*)"]}})
+put(whole[:30])
+g.time.sleep = lambda seconds: put(whole)
+g.refresh(path, *rest)
+print("Bash(hand-allow:*)" in json.loads(get())["permissions"]["allow"])
+')" "True" "T8a: the rule missing from the first read survives"
+assert_eq "$(generator_case '
+naps = []
+put("{not json")
+g.time.sleep = naps.append
+g.refresh(path, *rest)
+print(len(naps) == g.PARSE_ATTEMPTS - 1, json.loads(get())["permissions"]["defaultMode"])
+')" "True auto" "T8b: a file that stays malformed gets the baseline after the last attempt"
+
+echo "T9: a file is replaced by a rename"
+assert_eq "$(generator_case '
+put("{}")
+def refuse(source, target):
+    json.loads(open(source, encoding="utf-8").read())
+    raise PermissionError("held open")
+g.os.replace = refuse
+try:
+    g.refresh(path, *rest)
+    print("no rename")
+except PermissionError:
+    print(get(), os.listdir(folder))
+')" "{} ['settings.local.json']" \
+    "T9a: a failed rename leaves the old bytes and no temporary file"
+if [[ "$(uname -s)" != MINGW* && "$(uname -s)" != MSYS* ]]; then
+    assert_eq "$(generator_case '
+os.umask(0o022)
+g.refresh(path, *rest)
+fresh = oct(os.stat(path).st_mode & 0o777)
+os.chmod(path, 0o600)
+g.refresh(path, "/other", *rest[1:])
+print(fresh, oct(os.stat(path).st_mode & 0o777))
+')" "0o644 0o600" "T9b: a new file is 0644 and an existing one keeps its mode"
+fi
+
+echo "T10: one worktree that cannot be written does not stop the others"
+assert_eq "$(generator_case '
+for name in ("pool-1", "pool-2", "pool-3"):
+    os.makedirs(f"{root}/.claude/worktrees/{name}")
+real = g.os.replace
+def flaky(source, target):
+    if "pool-2" in target:
+        raise PermissionError("held open")
+    real(source, target)
+g.os.replace = flaky
+sys.stderr = sys.stdout
+status = g.main([root, f"{root}/none", ""])
+print("status", status)
+' | sed 's,.*/pool,pool,')" "pool-1
+pool-2: held open
+pool-3
+status 1" "T10: the others are written, the failure is named, and the exit status is 1"
+
+echo "T11: the dispatcher's miss counting"
+REFRESH_BLOCK="$TMPROOT/refresh-block.sh"
+sed -n '/^# --- Worktree settings refresh/,/^release_dispatcher_lock() {$/p' "$DISPATCHER" \
+    | sed '$d' >"$REFRESH_BLOCK"
+# block_case <bash> — source the refresh block over stubs, then run <bash>.
+# MERGED and DISK are the two blob ids; GEN_RC is the generator's status.
+block_case() {
+    ENGINE="$TMPROOT" GAME="$TMPROOT/none" STATE_DIR="$TMPROOT" \
+        FLEET_ALERTS_DIR="$TMPROOT/unit-alerts" "$BASH" -c '
+set -euo pipefail
+POLL_INTERVAL_SECONDS=${POLL:-10}
+MERGED=a DISK=a GEN_RC=0
+git() { case "$3" in rev-parse) echo "$MERGED" ;; hash-object) echo "$DISK" ;; esac; }
+fleet_write_worktree_settings() { echo "cannot write pool-2" >&2; return "$GEN_RC"; }
+log() { echo "log: $*"; }
+ticks() { local i; for (( i = 0; i < $1; i++ )); do refresh_worktree_settings; done; }
+alert() { cat "$FLEET_ALERTS_DIR/dispatch-worktree-settings" 2>/dev/null || echo "no alert"; }
+source "$1"
+eval "$2"' _ "$REFRESH_BLOCK" "$1" 2>&1
+}
+assert_eq "$(for poll in 10 1 300; do POLL=$poll block_case 'echo "$SETTINGS_ESCALATE_N"'; done | tr '\n' ' ')" \
+    "18 180 2 " "T11a: the default threshold is 180 s of ticks, and never the first tick"
+assert_eq "$(FLEET_SETTINGS_ESCALATE_N=0 block_case 'echo "$SETTINGS_ESCALATE_N"')" "18" \
+    "T11b: a threshold that is not a positive integer falls back to the default"
+export FLEET_SETTINGS_ESCALATE_N=3
+out=$(block_case 'GEN_RC=1; ticks 2; alert; ticks 3; alert; GEN_RC=0; ticks 1; alert')
+assert_eq "$(printf '%s\n' "$out" | grep -c '^log: ')" "1" "T11c: a failing generator is logged once"
+assert_contains "$out" "count=5 detail='exit 1: cannot write pool-2'" \
+    "T11d: ...and the alert carries the count and the generator's own words"
+assert_eq "$(printf '%s\n' "$out" | grep -c '^no alert$')" "2" \
+    "T11e: no alert below the threshold, and none after a success"
+out=$(block_case 'ticks 1; MERGED=b; ticks 4; alert; MERGED=a; ticks 1; alert')
+assert_eq "$(printf '%s\n' "$out" | sed 's/ count.*//' | tail -2)" \
+    "worktree settings not refreshed: reason=clone-differs
+no alert" "T11f: a withheld change that is reverted on master clears its alert"
+out=$(block_case 'MERGED=; ticks 2; MERGED=b; ticks 2; alert')
+assert_eq "$out" "no alert" "T11g: a different reason starts the count again"
+unset FLEET_SETTINGS_ESCALATE_N
+
+summarize "worktree settings refresh"
