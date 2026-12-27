@@ -311,13 +311,14 @@ case_lost_past_cap() {
 
 # A runtime dies stopped, and another process lets its stop go around the
 # finish: while the finish releases, or cut short before or after the loss is
-# written to the window. In the last moment nothing else lets it go, and its
-# parent has not collected it when the finish reads it.
+# written to the window, or cut short after it and followed by a second reader.
+# In the last moment nothing else lets it go, and its parent has not collected
+# it when the finish reads it.
 case_lost_by_another() {
     CASE="$TMP_ROOT/lost-by-another"
     mkdir -p "$CASE"
     local moment
-    for moment in during-release cut-before-event cut-after-event unreaped; do
+    for moment in during-release cut-before-event cut-after-event cut-then-read unreaped; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -366,9 +367,10 @@ _, window = run("record-create", "--pid", owner_pid, "--linger", "0", "--maximum
 print("held", quiet.enter_hold(window, []))
 runtime.kill()
 if moment == "unreaped":
-    while not ended_unreaped(runtime.pid):
+    deadline = time.monotonic() + 60
+    while not ended_unreaped(runtime.pid) and time.monotonic() < deadline:
         time.sleep(0.05)
-    print("unreaped")
+    print("unreaped", ended_unreaped(runtime.pid))
 else:
     runtime.wait()
 
@@ -387,7 +389,7 @@ elif moment != "unreaped":
     write = quiet.write_event
 
     def write_cut_short(*args):
-        if moment == "cut-after-event":
+        if moment != "cut-before-event":
             write(*args)
         raise CutShort
 
@@ -396,7 +398,90 @@ elif moment != "unreaped":
         let_go()
     except CutShort:
         print("cut short")
+    if moment == "cut-then-read":
+        quiet.write_event = write
+        let_go()
 print("finish", run("finish", window, "0", "--report", report)[0])
+PY
+    done
+}
+
+# A window's owner is killed while the lease has no parker, so nothing of the
+# session or the window is left to undo the stop. Each reader does it alone:
+# another benchmark's barrier, a status call with the switch off, and another
+# lease's session parker once no record is left.
+case_orphan_readers() {
+    CASE="$TMP_ROOT/orphan-readers"
+    mkdir -p "$CASE"
+    local reader
+    for reader in barrier status-switched-off other-session; do
+        IR_LOCK_ROOT="$CASE/$reader" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
+            "$reader" "$$" >"$CASE/$reader.out" 2>&1 <<'PY'
+import contextlib
+import importlib.util
+import io
+import shutil
+import subprocess
+import sys
+import time
+
+helper, reader, suite_pid = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("quiet_window", helper)
+quiet = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(quiet)
+WINDOW = ("--linger", "0", "--maximum", "120", "--settle-cpu", ".03", "--settle-sample", "1",
+          "--settle-quiet", "4")
+
+
+def run(*args):
+    sys.argv = [helper, *args]
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        status = quiet.main()
+    return status, printed.getvalue().strip()
+
+
+def stopped(pid):
+    listed = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return listed.stdout.strip().startswith("T")
+
+
+def wait_while(condition):
+    deadline = time.monotonic() + 20
+    while condition() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+owner = subprocess.Popen(["sleep", "60"])
+runtime = subprocess.Popen(["sleep", "60"])
+run("lease-create", "pane", "--pid", suite_pid)
+run("lease-runtime", "pane", "--pid", str(runtime.pid))
+_, window = run("record-create", "--pid", str(owner.pid), "--drain", "45", *WINDOW)
+print("held", quiet.enter_hold(window, []))
+owner.kill()
+owner.wait()
+wait_while(lambda: not stopped(runtime.pid))
+print("stopped", stopped(runtime.pid))
+parker = None
+if reader == "barrier":
+    # The lease has no parker, so this barrier is refused when its drain ends.
+    _, second = run("record-create", "--pid", suite_pid, "--drain", "1", *WINDOW)
+    print("barrier", run("barrier", second)[0])
+elif reader == "status-switched-off":
+    run("disable")
+    run("status")
+else:
+    shutil.rmtree(quiet.RECORDS / window)
+    run("lease-create", "other", "--pid", suite_pid)
+    parker = subprocess.Popen(
+        [sys.executable, helper, "park", "other", "--session", "--launcher-pid", suite_pid])
+wait_while(lambda: stopped(runtime.pid))
+print("continued", not stopped(runtime.pid))
+print("stop-record", (quiet.lease_path("pane") / quiet.RUNTIME_HELD_FILE).exists())
+for process in (runtime, parker):
+    if process:
+        process.kill()
+        process.wait()
 PY
     done
 }
@@ -573,8 +658,8 @@ case_two_windows() {
 
 CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
-        stale_row requester owner_killed orphaned_stop lease_dropped runtime_lost lost_past_cap \
-        lost_by_another \
+        stale_row requester owner_killed orphaned_stop orphan_readers lease_dropped runtime_lost \
+        lost_past_cap lost_by_another \
         holder_killed tag_reused drop_during_stop unreaped_call two_windows; do
     # shellcheck disable=SC2086
     case_$spec &
@@ -629,6 +714,19 @@ assert_eq "$(read_case orphaned-stop/lease-kept)" "yes" "no lease was dropped fo
 assert_eq "$(read_case orphaned-stop/stop-cleared)" "yes" "the recorded stop is cleared"
 assert_eq "$(read_case orphaned-stop/park-rc)" "0" "the call's park ends with the window"
 
+echo "The same stop, with each reader alone to undo it"
+for reader in barrier status-switched-off other-session; do
+    assert_contains "$(read_case "orphan-readers/$reader.out")" "held True" "$reader: the hold begins"
+    assert_contains "$(read_case "orphan-readers/$reader.out")" "stopped True" \
+        "$reader: the runtime is stopped when the owner is killed"
+    assert_contains "$(read_case "orphan-readers/$reader.out")" "continued True" \
+        "$reader: it continues the runtime"
+    assert_contains "$(read_case "orphan-readers/$reader.out")" "stop-record False" \
+        "$reader: the recorded stop is cleared"
+done
+assert_contains "$(read_case orphan-readers/barrier.out)" "barrier 75" \
+    "barrier: the benchmark that read is itself refused, the session being uncovered"
+
 echo "A lease dropped while its runtime is stopped"
 assert_eq "$(read_case lease-dropped/stopped-inside)" "yes" "the runtime was stopped inside the hold"
 assert_eq "$(read_case lease-dropped/turn-after-drop)" "yes" "the drop continues it"
@@ -651,7 +749,7 @@ assert_contains "$(read_case lost-past-cap/report)" "pane runtime-gone" \
     "the lost runtime is still named by tag"
 
 echo "A runtime that dies stopped and is let go by another process around the finish"
-for moment in during-release cut-before-event cut-after-event unreaped; do
+for moment in during-release cut-before-event cut-after-event cut-then-read unreaped; do
     assert_contains "$(read_case "lost-by-another/$moment.out")" "held True" "$moment: the hold begins"
     assert_contains "$(read_case "lost-by-another/$moment.out")" "finish 76" "$moment: the hold exits 76"
     assert_eq "$(read_case "lost-by-another/$moment.report")" $'BREACH\npane runtime-gone' \
@@ -661,7 +759,9 @@ assert_contains "$(read_case lost-by-another/cut-before-event.out)" "cut short" 
     "cut-before-event: the cleanup was cut short"
 assert_contains "$(read_case lost-by-another/cut-after-event.out)" "cut short" \
     "cut-after-event: the cleanup was cut short"
-assert_contains "$(read_case lost-by-another/unreaped.out)" "unreaped" \
+assert_contains "$(read_case lost-by-another/cut-then-read.out)" "cut short" \
+    "cut-then-read: the cleanup was cut short"
+assert_contains "$(read_case lost-by-another/unreaped.out)" "unreaped True" \
     "unreaped: the finish read a runtime its parent had not collected"
 
 echo "A session whose holder and parker are killed while its runtime is stopped"

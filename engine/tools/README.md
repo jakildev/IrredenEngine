@@ -194,11 +194,12 @@ queued benchmark's own.
   refused meanwhile is read then. The lease that asked for the window keeps its
   runtime, because its benchmark writes to it. Each stop is recorded in the
   lease, with its window, before it is sent. The window that stopped a runtime
-  continues it. So does every read of the window records on the host (a status
-  call, a park, another benchmark's barrier) once that window no longer holds,
-  whether its owner was killed or it passed its cap; so do the lease's session
-  parker when it ends, and every removal of the lease: a drop, the sweep of a
-  dead holder's lease, a new lease on the tag. One that died while stopped,
+  continues it. So does every sweep of the leases on the host (a status call,
+  a park, a benchmark's barrier, any session's parker), with the switch on or
+  off, once that window no longer holds, whether its owner was killed or it
+  passed its cap; so do the lease's session parker when it ends, and every
+  removal of the lease: a drop, the sweep of a dead holder's lease, a new
+  lease on the tag. One that died while stopped,
   collected by its parent or not, ends the hold `BREACH` with `<tag>
   runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as

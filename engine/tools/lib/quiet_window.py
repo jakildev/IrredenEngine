@@ -438,6 +438,11 @@ def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | No
     own = process_start(os.getpid())
     if stamp is not None and own is not None and stamp > own:
         return None
+    # Where stamps are read, a launcher without one has ended and only waits to
+    # be collected; pinned by its pid alone it would be followed to whatever
+    # takes that pid. Windows cannot always map a launcher's pid to a stamp.
+    if stamp is None and own is not None and os.name != "nt":
+        return None
     return pid, owner_token, stamp
 
 
@@ -597,9 +602,9 @@ def hold_lock() -> Iterator[None]:
     """Serialize a window's entry to its hold with every stop and continue of a runtime.
 
     The kernel drops the lock with its process, so a killed helper leaves none.
-    It is not re-entrant: `discard_lease` and `record_rows` take it, so a caller
-    that holds it sweeps no lease and reads the records with `swept_records`.
-    Where no runtime is ever stopped there is nothing to serialize.
+    It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
+    undo a stop, so no caller that holds it may sweep leases. Where no runtime
+    is ever stopped there is nothing to serialize.
     """
     if not HOLDS_RUNTIMES:
         yield
@@ -699,8 +704,15 @@ def lease_state(parkers: list[dict], quiet_seconds: float = math.inf) -> str:
 
 
 def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
-    """Every live lease with its rows and its state under `quiet_seconds`."""
+    """Every live lease with its rows and its state under `quiet_seconds`.
+
+    The sweep also undoes each stop that outlived its window. Every status
+    read, park and barrier on the host sweeps, with the switch on or off, so a
+    stopped runtime waits on no one process: its window's owner can be killed,
+    and its own session parker can be gone.
+    """
     rows = []
+    live = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
         meta = read_json(path / "lease.json")
         if not meta:
@@ -710,10 +722,12 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
         ):
             discard_lease(path, meta)
             continue
+        live.append(path)
         parkers = live_parkers(path, meta)
         meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
+    release_ended_holds(live)
     return rows
 
 
@@ -764,19 +778,6 @@ def write_ledger(record_id: str, row: dict, ended_at: float | None = None) -> No
 
 
 def record_rows(owner: str | None = None) -> list[dict]:
-    """Every window's record, swept, once any stop that outlived its window is undone.
-
-    Each status read, park and barrier on the host comes through here, so a
-    stopped runtime waits on no one process: its window's owner can be killed,
-    and its own session parker can be gone.
-    """
-    rows = swept_records(owner)
-    release_ended_holds()
-    return rows
-
-
-def swept_records(owner: str | None = None) -> list[dict]:
-    """The records alone, for a caller that has the hold lock."""
     rows = []
     stamp = now()
     for path in RECORDS.iterdir() if RECORDS.exists() else []:
@@ -1078,7 +1079,10 @@ def let_runtime_go(path: Path) -> None:
         return
     if not continue_runtime(held):
         record = RECORDS / str(held.get("window") or "-")
-        if (record / "record.json").exists():
+        # A cleanup cut short after this write leaves the stop for the next
+        # reader, which must not write the loss again.
+        written = f"{path.name} {RUNTIME_GONE}" in reported_events(record)
+        if (record / "record.json").exists() and not written:
             write_event(record, RUNTIME_GONE, path.name)
     (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
 
@@ -1116,7 +1120,7 @@ def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
         holding = set()
         if not disabled_row():
             holding = {
-                Path(row["path"]).name for row in swept_records() if row["state"] == "held"
+                Path(row["path"]).name for row in record_rows() if row["state"] == "held"
             }
         for path in stopped:
             window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
@@ -1299,8 +1303,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                 {"state": "off"} if session and not any_record() else status_payload(args.tag)
             )
             closed = payload["state"] in CLOSED_STATES
+            # With no record the sweep was skipped, and a stop can outlive the
+            # last record.
             if session:
-                release_ended_holds([path])
+                release_ended_holds()
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
@@ -1546,7 +1552,7 @@ def holding_window(record_id: str) -> dict | None:
     One past its cap counts too: its command still runs, and its session's
     runtime must not be stopped under it.
     """
-    for row in swept_records():
+    for row in record_rows():
         if row["phase"] == "held" and Path(row["path"]).name != record_id:
             return row
     return None

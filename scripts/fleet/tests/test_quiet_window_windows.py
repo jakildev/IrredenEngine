@@ -454,13 +454,18 @@ class EndedProcessTest(unittest.TestCase):
     START = 22
 
     def read(self, state, call):
+        """`call` on a Linux host where PID reads `state` and every other process sleeps."""
         # Field N of the stat line reads N, so the start stamp, field 22, reads 22.
         fields = " ".join(str(number) for number in range(4, 53))
-        stat = f"{self.PID} (codex (exec)) {state} {fields}\n"
+
+        def stat(path, **_):
+            read = state if path.parent.name == str(self.PID) else "S"
+            return f"{path.parent.name} (codex (exec)) {read} {fields}\n"
+
         with tempfile.TemporaryDirectory() as temp:
             helper = load_helper(Path(temp))
             with mock.patch.object(helper.platform, "system", return_value="Linux"), \
-                    mock.patch.object(helper.Path, "read_text", return_value=stat), \
+                    mock.patch.object(helper.Path, "read_text", autospec=True, side_effect=stat), \
                     mock.patch.object(helper, "pid_alive", return_value=True):
                 return call(helper)
 
@@ -479,6 +484,12 @@ class EndedProcessTest(unittest.TestCase):
         row = {"pid": self.PID, "start_time": self.START}
         self.assertTrue(self.read("T", lambda helper: helper.runtime_alive(row)))
         self.assertFalse(self.read("Z", lambda helper: helper.runtime_alive(row)))
+
+    def test_a_launcher_that_has_ended_is_not_pinned_by_its_pid_alone(self):
+        self.assertEqual(
+            self.read("S", lambda helper: helper.pin_launcher(self.PID, "")),
+            (self.PID, "", self.START))
+        self.assertIsNone(self.read("Z", lambda helper: helper.pin_launcher(self.PID, "")))
 
 
 class EndedParkTest(unittest.TestCase):
