@@ -19,6 +19,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -443,8 +444,11 @@ def main():
             print(json.dumps({"status": status, "details": details}))
             return
         if parts[3] == "pulls" and parts[5] == "files":
-            if jq != ".[].filename": die("unmodeled jq " + str(jq))
-            print("\n".join(rec.get("files", []))); return
+            if jq != ".[] | [.filename, .previous_filename] | tojson":
+                die("unmodeled jq " + str(jq))
+            for name in rec.get("files", []):
+                print(json.dumps([name, rec.get("renamed", {}).get(name)]))
+            return
         if parts[3] == "issues" and parts[5] == "events":
             print(json.dumps(rec.get("events", []))); return
         if parts[3] == "issues" and parts[5] == "comments":
@@ -915,7 +919,7 @@ class Gates(AutomergeCase):
     def test_instruction_markdown_is_not_a_docs_merge(self):
         self.write_conf('FLEET_AUTOMERGE_CLASSES="rebless, docs"\n')
         for path in ("docs/agents/fixture-protocol.md", ".claude/commands/role-fixture.md",
-                     OBJECTIVE_FILE, "engine/fixture/CLAUDE.md"):
+                     "engine/fixture/CLAUDE.md"):
             with self.subTest(path=path):
                 self.gh_log.write_text("")
                 self.mutate(files=[DOCS_FILE, path])
@@ -1425,6 +1429,52 @@ class AllClass(AutomergeCase):
     def test_a_set_past_the_file_listing_still_refuses(self):
         self.set_state({"10": eligible_pr(10, HEAD_A, files=[CODE_FILE], changedFiles=3001)})
         self.assert_refused("changed-file count 3001 != listed 1")
+
+
+class ObjectiveFiles(AutomergeCase):
+    """An objective file keeps its pull request for the owner under any class
+    list; the same pull request without it merges."""
+
+    REASON = f"{OBJECTIVE_FILE} is an objective file, which only the owner merges"
+
+    def setUp(self):
+        super().setUp()
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
+
+    def assert_owners(self, **over):
+        self.gh_log.write_text("")
+        self.set_state({"10": eligible_pr(10, HEAD_A, **over)})
+        result = self.assert_refused(self.REASON)
+        self.assertNotIn("class=", result.stderr)
+        self.assertEqual(self.gh_calls(ASYNC_PUT), [])
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertRegex(dry.stdout, r"PR #10  human .*reason=" + re.escape(self.REASON))
+
+    def merge_event(self, **over):
+        self.set_state({"10": eligible_pr(10, HEAD_A, **over)})
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("merged=1", result.stderr)
+        return self.events("merge")[-1]
+
+    def test_one_objective_file_holds_the_pull_request(self):
+        for files in ([CODE_FILE, OBJECTIVE_FILE], [OBJECTIVE_FILE], [DOCS_FILE, OBJECTIVE_FILE]):
+            with self.subTest(files=files):
+                self.assert_owners(files=files)
+
+    def test_no_class_list_admits_it(self):
+        self.write_conf('FLEET_AUTOMERGE_CLASSES="rebless docs ratchet all"\n')
+        self.assert_owners(files=[CODE_FILE, OBJECTIVE_FILE])
+
+    def test_a_rename_out_of_the_directory_is_held(self):
+        self.assert_owners(files=[DOCS_FILE], renamed={DOCS_FILE: OBJECTIVE_FILE})
+
+    def test_the_same_pull_request_without_it_merges(self):
+        self.assertEqual(self.merge_event(files=[CODE_FILE])["class"], "all")
+
+    def test_another_rename_keeps_its_class_and_file_count(self):
+        event = self.merge_event(files=[DOCS_FILE, "README.md"], renamed={DOCS_FILE: CODE_FILE})
+        self.assertEqual((event["class"], event["files"], event["areas"]),
+                         ("docs", 2, ["(root)", "docs/design"]))
 
 
 class BranchLifecycle(AutomergeCase):

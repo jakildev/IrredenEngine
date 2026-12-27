@@ -288,6 +288,7 @@ class GateReader:
         self.started = {}
         self.unread_starts = set()
         self.not_started = {}
+        self.pull_files = {}
 
     def load(self):
         if self.gates is not None:
@@ -709,12 +710,36 @@ class GateReader:
         return any(run.get("status") in {"queued", "in_progress"}
                    for run in self.all_runs(sha))
 
+    def file_rows(self, number):
+        """`(GitHub's changed-file rows, its count of them)`, asked for once:
+        a failed read is the answer for the rest of the run too."""
+        if number not in self.pull_files:
+            try:
+                pull = gh_api(f"repos/{self.slug}/pulls/{number}")
+                rows = gh_api_list(f"repos/{self.slug}/pulls/{number}/files",
+                                   max_pages=owed_workflows.MAX_FILE_PAGES)
+                self.pull_files[number] = rows, (pull or {}).get("changed_files")
+            except Unreadable as exc:
+                self.pull_files[number] = exc
+        answer = self.pull_files[number]
+        if isinstance(answer, Unreadable):
+            raise answer
+        return answer
+
     def changed_files(self, number):
         """`(files, GitHub's count of them)`."""
-        pull = gh_api(f"repos/{self.slug}/pulls/{number}")
-        rows = gh_api_list(f"repos/{self.slug}/pulls/{number}/files",
-                           max_pages=owed_workflows.MAX_FILE_PAGES)
-        return [row["filename"] for row in rows], (pull or {}).get("changed_files")
+        rows, count = self.file_rows(number)
+        return [row["filename"] for row in rows], count
+
+    def touched_paths(self, number):
+        """Every changed file's path, and the old path of each renamed one.
+        Unreadable when GitHub's list is not the whole change."""
+        rows, count = self.file_rows(number)
+        if not rows or len(rows) != count:
+            raise Unreadable(f"GitHub listed {len(rows)} of "
+                             f"{'?' if count is None else count} changed files")
+        return [path for row in rows
+                for path in (row["filename"], row.get("previous_filename")) if path]
 
     def deferred_workflows(self):
         """OwedError when a workflow file cannot be read for the answer."""

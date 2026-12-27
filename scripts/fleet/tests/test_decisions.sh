@@ -26,6 +26,10 @@
 #     owed under FLEET_AUTOMERGE_SMOKE_DEBT=wait, red master) stays ready
 #     with the reason; a kill switch or a repo outside the opt-in prints no
 #     reading
+#   - objective files: a PR that touches one, by either side of a rename, is
+#     ready with the reason under every class list and ahead of a red master;
+#     one whose file list is unreadable or incomplete is never the lane's; the
+#     files are asked for once, and never with the lane off
 #   - outside pull requests: one opened by another account or from a fork is
 #     listed apart and counted, lane or no lane
 #   - auto-merged section: touched areas, the by-area roll-up and the
@@ -230,7 +234,7 @@ for number, files in spec.get("files", {}).items():
     put(f"repos/{slug}/pulls/{number}",
         {"changed_files": spec.get("changed_files", {}).get(number, len(files))})
     put_list(f"repos/{slug}/pulls/{number}/files?per_page=100",
-             [{"filename": name} for name in files])
+             [name if isinstance(name, dict) else {"filename": name} for name in files])
 for issue, events in spec.get("events", {}).items():
     put_list(f"repos/{slug}/issues/{issue}/events?per_page=100", events)
 PYEOF
@@ -265,6 +269,17 @@ runs["aaaaaaaaa1020000000000000000000000000000"] = [
 spec = {"workflows": {**{name: unfiltered for name in gates},
                       "format-check.yml": filtered, "header-checks.yml": filtered},
         "runs": runs,
+        # The PRs the lane's account, label and base predicates admit.
+        "files": {
+            **{number: ["engine/fixture.cpp"] for number in ("401", "402", "411", "412", "413")},
+            "421": ["engine/fixture.cpp", "docs/design/objectives/fixture.md"],
+            "422": [{"filename": "docs/design/fixture-moved.md", "status": "renamed",
+                     "previous_filename": "docs/design/objectives/fixture-moved.md"}],
+            "423": [{"filename": "docs/design/objectives-notes.md", "status": "renamed",
+                     "previous_filename": "docs/design/fixture-notes.md"}],
+            "425": ["engine/fixture.cpp"],
+        },
+        "changed_files": {"425": 2},
         "statuses": {
             "aaaaaaaaa4060000000000000000000000000000": {
                 "context": "baseline-edits",
@@ -318,6 +333,9 @@ if args[:1] == ["api"]:
     if len(args) != 2 or args[1].startswith("-"):
         sys.stderr.write(f"gh stub: unexpected api invocation: {' '.join(args)}\n")
         sys.exit(99)
+    if os.environ.get("GH_STUB_API_LOG"):
+        with open(os.environ["GH_STUB_API_LOG"], "a", encoding="utf-8") as fh:
+            fh.write(args[1] + "\n")
     if os.environ.get("GH_STUB_API_FAIL"):
         sys.stderr.write("gh: API rate limit exceeded (HTTP 403)\n")
         sys.exit(1)
@@ -2662,6 +2680,70 @@ assert_contains "$ready_section" "the auto-merge lane is paused while master is 
 assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
     "the PR list requests the closing references the red-master exemption reads"
 rm -f "$AM_LEDGER" "$AM_CURSOR"
+
+# A PR that touches an objective file is the owner's merge under every class
+# list. 422 shows one only as the old path of a rename; 424's file list is a
+# 404 and 425's is shorter than the PR's own count.
+python3 - "$TMP/lane-objective-prs.json" << 'EOF'
+import json
+import sys
+
+titles = {421: "docs: move an objective row", 422: "docs: retire an objective",
+          423: "docs: rename a near miss", 424: "engine: file list missing",
+          425: "engine: file list cut short"}
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump([{"number": number, "title": title, "url": "u", "baseRefName": "master",
+                "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+                "author": {"login": "jakildev"}, "isCrossRepository": False,
+                "labels": [{"name": "fleet:approved"}]} for number, title in titles.items()], f)
+EOF
+run_objective_lane() {
+    LANE_PRS="$TMP/lane-objective-prs.json" run_lane
+}
+row_of() {  # <section> <number>: the PR's row and its sub-lines
+    printf '%s\n' "$1" | awk -v row="engine PR #$2 " 'index($0, "PR #") {p = index($0, row)} p'
+}
+export GH_STUB_API_LOG="$TMP/api-reads"
+file_reads() {
+    grep -c '/pulls/4[0-9]*/files' "$GH_STUB_API_LOG"
+}
+LEFT="the auto-merge lane leaves this to you:"
+for classes in all rebless "rebless docs ratchet all"; do
+    printf 'FLEET_AUTOMERGE_CLASSES="%s"\n' "$classes" > "$LANE_CONF"
+    : > "$GH_STUB_API_LOG"
+    out=$(run_objective_lane)
+    assert_eq "$(file_reads)" "5" "[$classes] each PR's files are asked for once"
+    ready_section=$(section_of "$out" "## Merge queue: ready")
+    taking=$(section_of "$out" "## Merge queue: auto-merging")
+    assert_contains "$(row_of "$ready_section" 421)" "$LEFT docs/design/objectives/fixture.md is an objective file, which only the owner merges" "[$classes] an objective file is the owner's merge"
+    assert_contains "$(row_of "$ready_section" 422)" "$LEFT docs/design/objectives/fixture-moved.md is an objective file, which only the owner merges" "[$classes] so is an objective renamed out of the directory"
+    assert_contains "$(row_of "$ready_section" 424)" "$LEFT its changed files could not be read (GitHub listed 0 of ? changed files)" "[$classes] a missing file list is not the lane's"
+    assert_contains "$(row_of "$ready_section" 425)" "$LEFT its changed files could not be read (GitHub listed 1 of 2 changed files)" "[$classes] an incomplete file list is not the lane's"
+    for number in 421 422 424 425; do
+        assert_absent "$taking" "#$number" "[$classes] #$number is not under auto-merging"
+    done
+    if [[ "$classes" == rebless ]]; then
+        assert_contains "$out" "(5 ready to merge, 0 held)" "[$classes] every one is counted ready"
+    else
+        assert_contains "$out" "(4 ready to merge, 0 held, 1 auto-merging)" "[$classes] the four are counted ready"
+        assert_contains "$taking" "engine PR #423" "[$classes] a near-miss path stays the lane's"
+    fi
+done
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(GH_STUB_API_FAIL_PATH=repos_jakildev_IrredenEngine_pulls_423_files_per_page_100 run_objective_lane)
+assert_contains "$(row_of "$(section_of "$out" "## Merge queue: ready")" 423)" "$LEFT its changed files could not be read (gh api" "a failed file read is not the lane's"
+out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_objective_lane)
+ready_section=$(section_of "$out" "## Merge queue: ready")
+assert_contains "$(row_of "$ready_section" 421)" "is an objective file" "a red master does not hide the objective reason"
+assert_absent "$(row_of "$ready_section" 421)" "paused while master is red" "the row gives the reason that outlasts the red master"
+assert_contains "$(row_of "$ready_section" 423)" "paused while master is red" "the ordinary PR carries the pause"
+rm -f "$LANE_CONF"
+: > "$GH_STUB_API_LOG"
+out=$(run_objective_lane)
+assert_eq "$(file_reads)" "0" "with the lane off no PR's files are read"
+assert_contains "$out" "(5 ready to merge, 0 held)" "with the lane off the owner has every one"
+unset GH_STUB_API_LOG
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
 
 touch "$TMP/fleet-home/automerge.off"
 out=$(run_lane)

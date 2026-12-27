@@ -127,8 +127,9 @@ with its message as the reason instead: only a person can clear that one. The
 label-only form below (`fleet-review-verdict <edge> <N> --agent …`) is for smoke verdicts.
 
 On a lane account's PR in an enabled auto-merge class ([`FLEET.md`](FLEET.md)
-§ Who merges; under `all` that is every path, the fleet's own tooling and
-instructions included), `verdict-approve` is the merge decision: the tier-0
+§ Who merges; under `all` that is every path except objective files, the
+fleet's own tooling and instructions included), `verdict-approve` is the merge
+decision (a PR that touches `docs/design/objectives/` waits for the owner): the tier-0
 lane squash-merges it on the next merger tick with no human click, so grade
 it as if your approval were the merge. `verdict-approve-nits`
 holds it (`fleet:has-nits` refuses the lane) until the nits are cleared.

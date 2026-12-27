@@ -16,7 +16,8 @@
 # of every workflow it owes (fleet_owed_workflows: the long workflows skip a
 # stacked pull request, so a head pushed while stacked may never have been
 # built, whatever its checks say), a changed-file set in an
-# ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
+# ENABLED class (fleet_merge_class.classify_paths + grant; a set that touches
+# an objective file is the owner's under every class list), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
 # does not close, the hold window since the approval label, and a green fast-tier
@@ -24,7 +25,8 @@
 #
 # Enablement comes from the human-owned daemon configuration alone:
 # `FLEET_AUTOMERGE_CLASSES` in ~/.fleet/fleet-up.conf (default empty = lane
-# off; `all` admits any path), `FLEET_AUTOMERGE_REPOS` (the repo keys the lane
+# off; `all` admits any path except an objective file, under
+# docs/design/objectives/), `FLEET_AUTOMERGE_REPOS` (the repo keys the lane
 # may merge in; default `engine`), `FLEET_AUTOMERGE_AUTHORS` (the lane
 # accounts; default the repository's owner), `FLEET_AUTOMERGE_SMOKE_DEBT`
 # (`merge`, the default, or `wait`), `FLEET_AUTOMERGE_HOLD_SECS`
@@ -339,8 +341,12 @@ class Assessment:
 
 
 def pr_files(slug, number):
-    return gh_lines(["api", f"repos/{slug}/pulls/{number}/files", "--paginate",
-                     "--jq", ".[].filename"])
+    """`(files, renamed_from)`: each changed file's path, and the old path of
+    each renamed one."""
+    rows = [json.loads(line) for line in gh_lines(
+        ["api", f"repos/{slug}/pulls/{number}/files", "--paginate",
+         "--jq", ".[] | [.filename, .previous_filename] | tojson"])]
+    return [new for new, _ in rows], [old for _, old in rows if old]
 
 
 def is_pending_all_checks(item):
@@ -760,12 +766,12 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     head = view["headRefOid"]
     body = view.get("body") or ""
 
-    files = pr_files(slug, number)
+    files, renamed_from = pr_files(slug, number)
     if len(files) != int(view["changedFiles"]):
         return Assessment(number, title, "human",
                           f"changed-file count {view['changedFiles']} != listed {len(files)}",
                           False, head, body)
-    verdict = mc.classify_paths(files)
+    verdict = mc.classify_paths(files, renamed_from)
     kind = verdict.kind
 
     def refuse(reason):
