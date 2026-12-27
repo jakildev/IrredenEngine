@@ -55,9 +55,11 @@ mkdir -p "$HOME" "$FLEET_ENGINE_ROOT" "$STUB_BIN"
 # STUB_FAIL: `head` refuses every read that asks for headRefOid; `remove`
 # refuses --remove-label for a verdict tier; `relook` refuses every label read
 # of a claim after its first.
-# STUB_GATE: `head` parks a read that asks for headRefOid, `claim` parks the
-# removal of an amending label, `tier` that of a verdict tier, each until
-# $STUB_DATA/open-<gate> exists.
+# STUB_GATE: `head` parks a read that asks for headRefOid, `judge` one that
+# follows an earlier such read, `claim` parks the removal of an amending label,
+# `tier` that of a verdict tier, each until $STUB_DATA/open-<gate> exists.
+# STUB_WARN: every call also writes a diagnostic to stderr.
+# STUB_URL: the url a `pr view` reports.
 cat > "$STUB_BIN/gh" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys, time
@@ -113,6 +115,8 @@ def names(pr):
     return [{"name": label} for label in pr["labels"]]
 
 
+if os.environ.get("STUB_WARN"):
+    print("gh stub: a new release is available", file=sys.stderr)
 verb = argv[:2]
 repo = opt("--repo", "jakildev/IrredenEngine")
 if verb in (["pr", "view"], ["issue", "view"]):
@@ -121,6 +125,8 @@ if verb in (["pr", "view"], ["issue", "view"]):
         sys.exit(1)
     if "headRefOid" in fields:
         gate("head")
+        if os.path.exists(os.path.join(data, "looked")):
+            gate("judge")
     if verb == ["issue", "view"]:
         viewed = os.path.join(data, "viewed-" + os.environ.get("FLEET_DISPATCH_ID", ""))
         if fail == "relook" and os.path.exists(viewed):
@@ -128,14 +134,14 @@ if verb in (["pr", "view"], ["issue", "view"]):
         open(viewed, "w").close()
     pr = load(repo, number)
     full = {"state": "OPEN", "body": "", "labels": names(pr), "headRefOid": pr["head"],
-            "url": "https://github.com/%s/pull/%s" % (repo, number)}
+            "url": os.environ.get("STUB_URL", "https://github.com/%s/pull/%s" % (repo, number))}
+    if "headRefOid" in fields:
+        open(os.path.join(data, "looked"), "w").close()
     jq = opt("--jq")
     if jq is None:
         print(json.dumps({field: full[field] for field in fields.split(",")}))
     elif jq == ".labels[].name":
         print("\n".join(pr["labels"]))
-    elif jq == ".url, .labels[].name":
-        print("\n".join([full["url"]] + pr["labels"]))
     else:
         unmodelled()
 elif verb in (["pr", "edit"], ["issue", "edit"]):
@@ -584,5 +590,102 @@ assert_eq "$(labels)" "fleet:amending-linux-pool-7 fleet:needs-fix" "another cla
 arm fleet:needs-fix
 clear_default >/dev/null
 assert_eq "$(labels)" "" "with no claim anywhere the default set clears"
+
+arm fleet:needs-fix
+( unset GH_REPO; "$CLEAR" "$PR" ) >/dev/null 2>&1
+assert_eq "$(labels)" "" "without --repo it clears where gh points"
+
+arm fleet:needs-fix
+STUB_URL="https://github.com/someone/else/pull/$PR" "$CLEAR" "$PR" --repo someone/else >/dev/null 2>&1
+assert_eq "$(labels)" "fleet:needs-fix" "setup: a pull request elsewhere is not this one"
+pr_edit "$STUB_DATA/someone_else_$PR.json" 'pr["labels"] = ["fleet:needs-fix"]'
+"$CLEAR" "$PR" --repo someone/else >/dev/null 2>&1
+assert_eq "$(labels "$STUB_DATA/someone_else_$PR.json")" "" "outside the fleet repositories no claim is asked"
+
+arm fleet:needs-fix
+claim
+out=$(STUB_URL="no address" clear_default)
+assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "an unreadable repository keeps the tier"
+assert_contains "$out" "kept 1 label(s)" "the output says so"
+
+arm fleet:approved fleet:has-nits
+claim
+out=$(STUB_WARN=1 clear_default)
+assert_eq "$(labels)" "$CLAIM_LABEL fleet:approved fleet:has-nits" "a successful read with a warning keeps an unanswered tier"
+assert_contains "$out" "no push and no re-review request" "the warning is not taken for an answer"
+
+arm fleet:needs-fix
+claim; push
+STUB_WARN=1 clear_default >/dev/null
+assert_eq "$(labels)" "$CLAIM_LABEL" "a warning does not keep an answered tier"
+
+echo "=== the default clear is one section under the amend lock ==="
+# Start the default clear with <gate> armed and wait until it is parked there.
+park_clear() {  # <gate>
+    rm -f "$STUB_DATA/looked"
+    STUB_GATE="$1" "$CLEAR" "$PR" --repo jakildev/IrredenEngine >"$TMPROOT/clear.out" 2>&1 &
+    clear_pid=$!
+    await "$STUB_DATA/arrived-$1" || bad "setup: the clear never reached gate $1"
+}
+resume_clear() {  # <gate>
+    : > "$STUB_DATA/open-$1"
+    wait "$clear_pid" || true
+}
+
+arm fleet:needs-fix
+claim; park_clear head; release >/dev/null; resume_clear head
+assert_eq "$(labels)" "fleet:needs-fix" "a claim released without a push during the clear keeps its tier"
+assert_contains "$(cat "$TMPROOT/clear.out")" "the claim or the labels changed" "the output says why"
+
+# The claim's label is gone already, so only its record shows that it was there.
+arm fleet:needs-fix
+claim; pr_edit "$ENGINE_PR" "pr['labels'].remove('$CLAIM_LABEL')"
+park_clear head; release >/dev/null; resume_clear head
+assert_eq "$(labels)" "fleet:needs-fix" "so does a claim that had only its record left"
+
+arm fleet:needs-fix
+claim; push; park_clear head; release >/dev/null
+add_label fleet:needs-fix; claim D4
+pr_edit "$ENGINE_PR" 'pr["head"] = "h2"'; resume_clear head
+assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "a clear left over from an earlier claim leaves the next claim's tier"
+
+arm fleet:needs-fix
+claim; push; park_clear tier
+FLEET_AMEND_LOCK_WAIT_SECS=0 release >/dev/null; rc=$?
+assert_eq "$rc" 1 "a release waits for a clear that is removing a tier"
+expire_lock
+release >/dev/null; rc=$?
+assert_eq "$rc" 1 "a release that steals the clear's expired lock is refused"
+rc=0; FLEET_DISPATCH_ID=D4 "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" >/dev/null 2>&1 || rc=$?
+assert_eq "$rc" 1 "so is the next claim"
+resume_clear tier
+release >/dev/null
+assert_eq "$(labels)" "" "the clear and the release both finish"
+assert_eq "$(ls -A "$FLEET_AMEND_SNAPSHOTS_DIR")" "" "neither leaves a record, intent or lock"
+
+arm fleet:needs-fix
+claim; push; park_clear judge
+rm -rf "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock"; resume_clear judge
+assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "a clear that lost its lock removes nothing"
+assert_contains "$(cat "$TMPROOT/clear.out")" "the amend lock was stolen" "it says so"
+
+# Another host's claim leaves no record here; its label is all there is to see.
+arm fleet:needs-fix fleet:amending-linux-pool-7
+mkdir "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock"
+"$CLEAR" "$PR" --repo jakildev/IrredenEngine >"$TMPROOT/clear.out" 2>&1 &
+clear_pid=$!
+await "$STUB_DATA/looked" || bad "setup: the clear never looked at the PR"
+pr_edit "$ENGINE_PR" "pr['labels'].remove('fleet:amending-linux-pool-7')"
+rm -rf "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock"
+wait "$clear_pid" || true
+assert_eq "$(labels)" "fleet:needs-fix" "another host's claim that ends during the clear keeps its tier"
+
+arm fleet:needs-fix
+claim; push
+mkdir "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock"
+out=$(FLEET_AMEND_LOCK_WAIT_SECS=0 clear_default); rc=$?
+rm -rf "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock"
+assert_eq "$rc $(labels)" "0 $CLAIM_LABEL fleet:needs-fix" "a clear that cannot take the lock removes nothing"
+assert_contains "$out" "holds the amend lock" "it names the lock"
 
 summarize "verdict tier across an amend claim"

@@ -14,11 +14,12 @@
 # is the AMEND trigger set; override with --labels for other callers.
 #
 # A verdict tier (fleet:needs-fix, fleet:has-nits, human:needs-fix,
-# human:blocker) in the default set stays on while an amending claim has not
-# answered it (`fleet-claim amending-answered`): the pass has no answer yet, the
-# tier was added after the claim, or this host cannot tell. The claim's release
-# clears an answered tier. --labels names a disposition and always removes
-# what it names.
+# human:blocker) in the default set goes through `fleet-claim amending-clear`,
+# which decides and removes under the per-PR amend lock. A tier stays on while an
+# amending claim has not answered it: the pass has no answer yet, the tier was
+# added after the claim, the claim changed while this ran, or this host cannot
+# tell. The claim's release clears an answered tier. --labels names a
+# disposition and always removes what it names.
 #
 # Note: fleet:human-deferred is NOT in the default set — it is an
 # ESCALATE-path outcome, not a feedback trigger. It is cleared
@@ -100,71 +101,58 @@ if [[ -n "$repo_slug" ]]; then
     repo_args=(--repo "$repo_slug")
 fi
 
-# Read live labels in one call so the set is consistent against the
-# moment we decide what to remove. The URL names the repository when the
-# caller left it to the current git remote.
-if ! live=$(gh pr view "$pr_number" ${repo_args[@]+"${repo_args[@]}"} --json url,labels --jq '.url, .labels[].name' 2>&1); then
-    echo "fleet-pr-clear-feedback-labels: gh pr view failed:" >&2
-    echo "$live" >&2
-    exit 1
-fi
-live=$(printf '%s\n' "$live" | tr -d '\r')
-pr_url="${live%%$'\n'*}"
-live_labels=$(printf '%s\n' "$live" | sed 1d)
+removed=()
+failed=()
+kept=()
+hold_reason=""
 
 is_verdict_tier() {
     [[ ",$VERDICT_TIERS," == *",$1,"* ]]
 }
 
-# Set hold_reason, why a verdict tier stays, and answered_tiers, the ones that
-# may go even so. An empty hold_reason lets every tier go. A pull request outside
-# the two fleet repositories has no fleet claim to ask about.
-hold_reason=""
-answered_tiers=""
-ask_claim() {
-    local ns answer slug verdict="" tiers="" why=""
-    slug=$(printf '%s' "$pr_url" | tr '[:upper:]' '[:lower:]')
-    case "$slug" in
-        */jakildev/irredenengine/pull/*) ns=engine ;;
-        */jakildev/irreden/pull/*)       ns=game ;;
-        *) return 0 ;;
-    esac
-    answer=$(fleet-claim --repo "$ns" amending-answered "$pr_number" 2>/dev/null | tr -d '\r') || answer=""
-    IFS=$'\t' read -r verdict tiers why <<< "$answer" || true
-    case "$verdict" in
-        no-record) ;;
-        answered)
-            answered_tiers=" $tiers "
-            hold_reason="not on the PR when the claim began"
-            ;;
-        *) hold_reason="${why:-fleet-claim gave no verdict on the claim}" ;;
-    esac
+# Hand the verdict tiers to fleet-claim and note what it did; a tier still on
+# afterwards was kept. Outside the fleet repositories no claim exists, so the
+# tiers go like any other label.
+clear_tiers() {
+    local rows key value
+    hold_reason="fleet-claim gave no answer on the claim"
+    rows=$(fleet-claim amending-clear "$pr_number" ${repo_slug:+"$repo_slug"} | tr -d '\r') || return 0
+    hold_reason="added while the clear ran"
+    while IFS=$'\t' read -r key value; do
+        case "$key" in
+            removed) removed+=("$value") ;;
+            failed)  failed+=("$value") ;;
+            why)     hold_reason="$value" ;;
+            foreign) hold_reason="" ;;
+        esac
+    done <<< "$rows"
 }
+[[ "$labels_named" == 1 ]] || clear_tiers
+
+# One read of the live labels, after the tiers, so the rest of the set is
+# decided on one state. stderr stays out of it: a warning is no label.
+if ! live_labels=$(gh pr view "$pr_number" ${repo_args[@]+"${repo_args[@]}"} --json labels --jq '.labels[].name'); then
+    echo "fleet-pr-clear-feedback-labels: gh pr view failed" >&2
+    exit 1
+fi
+live_labels=$(printf '%s\n' "$live_labels" | tr -d '\r')
 
 # Convert the CSV target set into a newline-delimited list for grep.
 target_labels=$(echo "$labels_csv" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$')
 
-removed=()
-failed=()
-kept=()
-asked=0
 for label in $target_labels; do
-    if grep -Fxq -- "$label" <<< "$live_labels"; then
-        if [[ "$labels_named" == 0 ]] && is_verdict_tier "$label"; then
-            if [[ "$asked" == 0 ]]; then
-                ask_claim
-                asked=1
-            fi
-            if [[ -n "$hold_reason" && "$answered_tiers" != *" $label "* ]]; then
-                kept+=("$label")
-                continue
-            fi
-        fi
-        if gh pr edit "$pr_number" ${repo_args[@]+"${repo_args[@]}"} --remove-label "$label" >/dev/null 2>&1; then
-            removed+=("$label")
-        else
-            failed+=("$label")
-        fi
+    grep -Fxq -- "$label" <<< "$live_labels" || continue
+    if [[ -n "$hold_reason" ]] && is_verdict_tier "$label"; then
+        case " ${removed[*]-} ${failed[*]-} " in
+            *" $label "*) ;;
+            *) kept+=("$label") ;;
+        esac
+        continue
+    fi
+    if gh pr edit "$pr_number" ${repo_args[@]+"${repo_args[@]}"} --remove-label "$label" >/dev/null 2>&1; then
+        removed+=("$label")
+    else
+        failed+=("$label")
     fi
 done
 

@@ -199,7 +199,7 @@ their read-decide-act under a per-PR lock beside the record
 then the caller fails closed; a holder older than 10 min is stolen as
 crashed) and owned (a resumed stale holder releases nothing, stamps nothing,
 issues no removal, and fails). A removal already out cannot be recalled, so
-a sweep or release declares its label in an intent file that lasts as long as
+a sweep, release or tier clear declares it in an intent file that lasts as long as
 its lock, and while that writer is alive every claim refuses — the label's own
 agent included, since a claimant on another host sees only the GitHub label
 set and could take a second hold nothing local can revoke — and every other

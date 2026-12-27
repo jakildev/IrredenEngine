@@ -498,8 +498,9 @@ _file_fresh() {
 #   The per-PR linearization point shared by everything that decides on a
 #   fleet:amending-* label from local state and then acts on GitHub: the
 #   amending-claim (re-read the live labels, POST, stamp the ownership
-#   record), the amending-release, and the two sweeps that remove such a label
-#   (`cleanup --gh`'s PR-label pass and _acquire_label_on's force-sweep).
+#   record), the amending-release, the default clear of the verdict tiers, and
+#   the two sweeps that remove such a label (`cleanup --gh`'s PR-label pass and
+#   _acquire_label_on's force-sweep).
 #   Without it the sweep's decide-then-remove straddles the claim's
 #   read-then-stamp: cleanup judges a carried past-TTL label dead from the OLD
 #   ownership record, the dispatcher sees its own label still present, stamps
@@ -548,8 +549,8 @@ _file_fresh() {
 #   whose label it now is; a removal not yet issued is skipped.
 #
 #   A removal already OUT cannot be recalled, so nothing that could be
-#   invalidated by its landing is allowed to happen first: a sweep or release
-#   declares its label in an INTENT file beside the lock (`<pr>.sweep-<token>`:
+#   invalidated by its landing is allowed to happen first: a sweep, release or
+#   clear declares its label in an INTENT file beside the lock (`<pr>.sweep-<token>`:
 #   repo, label, writer pid) on ENTRY to its section — before the age lookup,
 #   not just before the gh call, so a holder stalled anywhere in the section is
 #   covered — and _amend_lock_release retires it, after the section's last
@@ -640,14 +641,15 @@ _amend_lock_release() {
 }
 
 # _amend_record_fingerprint <pr>
-#   Content hash of the ownership record, or `absent`. Every stamp carries a
-#   fresh nonce, so two stamps never hash alike.
+#   Content hash of the ownership record, `absent`, or `unreadable` for one
+#   that went away during the read. Every stamp carries a fresh nonce, so two
+#   stamps never hash alike.
 _amend_record_fingerprint() {
     local snap
     snap=$(_amend_snapshot_path "$1")
     [[ -f "$snap" ]] || { echo absent; return 0; }
     python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' \
-        "$snap" 2>/dev/null | tr -d '\r' || echo absent
+        "$snap" 2>/dev/null | tr -d '\r' || echo unreadable
 }
 
 # _amend_sweep_intent_write <repo> <pr> <label>
@@ -855,6 +857,14 @@ sys.exit(0 if ok else 1)
     printf '%s\n' "$json"
 }
 
+# _amend_label_names <live-json>
+#   The label names of an _amend_live_pr document, sorted, one per line.
+_amend_label_names() {
+    printf '%s' "$1" | python3 -c '
+import json, sys
+print("\n".join(sorted(l["name"] for l in json.load(sys.stdin)["labels"])))' 2>/dev/null | tr -d '\r'
+}
+
 # _amend_answered <repo> <pr> [<claim-label>]
 #   The one definition of "this fix pass answered the verdict": the head
 #   differs from the head at the claim, or a re-review label is on now that was
@@ -862,6 +872,7 @@ sys.exit(0 if ok else 1)
 #     _AMEND_VERDICT  answered | unanswered | unknown | no-record
 #     _AMEND_WHY      the reason, for the caller's log
 #     _AMEND_TIERS    verdict tiers on both at the claim and now
+#     _AMEND_LIVE     the live read it judged, empty when there was none
 #   With <claim-label>, a record of another claim or a label no longer on the
 #   PR is `unknown`: whoever held the PR since may have drawn a new verdict.
 #   Without it, `no-record` means that no amending claim is on the PR either; a
@@ -871,14 +882,17 @@ sys.exit(0 if ok else 1)
 _AMEND_VERDICT=""
 _AMEND_WHY=""
 _AMEND_TIERS=""
+_AMEND_LIVE=""
 _amend_answered() {
     local repo="$1" pr="$2" label="${3:-}" snap live="" line=""
     snap=$(_amend_snapshot_path "$pr")
     _AMEND_VERDICT=no-record
     _AMEND_WHY="this host has no record of the claim"
     _AMEND_TIERS=""
+    _AMEND_LIVE=""
     [[ -f "$snap" || -z "$label" ]] || return 0
     live=$(_amend_live_pr "$repo" "$pr") || live=""
+    _AMEND_LIVE="$live"
     line=$(SNAP="$snap" REPO="$repo" LABEL="$label" OWN="fleet:amending-$(derive_host)-" \
         LIVE="$live" python3 -c '
 import json, os
@@ -941,13 +955,22 @@ print("%s\t%s\t%s" % (verdict, " ".join(tiers) or "-", why))
     return 0
 }
 
+# _amend_tier_remove <repo> <pr> <tier>
+#   The one way a verdict tier is removed from inside the lock, under the
+#   caller's declared intent. Exit 0: removed. 1: the gh call failed; never
+#   queued for replay, which could erase a later verdict. 3: the lock was
+#   stolen, nothing was issued.
+_amend_tier_remove() {
+    _amend_lock_owned "$2" || return 3
+    gh issue edit "$2" --repo "$1" --remove-label "$3" >/dev/null 2>&1 || return 1
+}
+
 # _amend_settle_tiers <repo> <pr> <claim-label>
 #   The end of a claim, inside the amend lock and before <claim-label> comes
 #   off, so no reader finds a free PR with an answered tier. Removes only tiers
-#   the record holds; one added during the pass is a new verdict. A failed
-#   removal is not queued for replay, which could erase a later verdict.
+#   the record holds; one added during the pass is a new verdict.
 _amend_settle_tiers() {
-    local repo="$1" pr="$2" label="$3" tier
+    local repo="$1" pr="$2" label="$3" tier rc
     _amend_answered "$repo" "$pr" "$label"
     if [[ "$_AMEND_VERDICT" != answered ]]; then
         if [[ -n "$_AMEND_TIERS" ]]; then
@@ -958,15 +981,16 @@ _amend_settle_tiers() {
         return 0
     fi
     for tier in $_AMEND_TIERS; do
-        if ! _amend_lock_owned "$pr"; then
-            echo "fleet-claim: amend lock on PR#$pr was stolen; its verdict tiers are left in place"
-            return 0
-        fi
-        if gh issue edit "$pr" --repo "$repo" --remove-label "$tier" >/dev/null 2>&1; then
-            echo "fleet-claim: cleared '$tier' on PR#$pr: $_AMEND_WHY"
-        else
-            echo "fleet-claim: WARN could not remove '$tier' from PR#$pr; the feedback lane will offer it again" >&2
-        fi
+        rc=0
+        _amend_tier_remove "$repo" "$pr" "$tier" || rc=$?
+        case "$rc" in
+            0) echo "fleet-claim: cleared '$tier' on PR#$pr: $_AMEND_WHY" ;;
+            3)
+                echo "fleet-claim: amend lock on PR#$pr was stolen; its verdict tiers are left in place"
+                return 0
+                ;;
+            *) echo "fleet-claim: WARN could not remove '$tier' from PR#$pr; the feedback lane will offer it again" >&2 ;;
+        esac
     done
 }
 
@@ -3360,13 +3384,93 @@ cmd_amending_release() {
     _amend_lock_release "$pr"
     (( rc == 0 ))
 }
-# cmd_amending_answered <pr>
-#   Print `<verdict><TAB><tiers><TAB><why>` from _amend_answered for the claim
-#   this host has on record, whichever agent holds it; <tiers> is
-#   space-separated, `-` for none. The verdict is data: exit 0.
-cmd_amending_answered() {
-    _amend_answered "$(repo_from_ns)" "$1"
-    printf '%s\t%s\t%s\n' "$_AMEND_VERDICT" "${_AMEND_TIERS:--}" "$_AMEND_WHY"
+# The verdict tiers as one whole-line pattern; TIERS in _amend_answered is the same set.
+_AMEND_TIER_RE='human:(needs-fix|blocker)|fleet:(needs-fix|has-nits)'
+
+# cmd_amending_clear <pr> [<repo-slug>]
+#   Remove the verdict tiers that no unanswered claim holds: the ones a claim
+#   recorded once its pass has answered, or, with no claim anywhere, the ones on
+#   the PR. The claim is looked at before the lock and judged inside it; a
+#   record or label set that differs by then means that a claim began, ended or
+#   was replaced while this waited, and nothing is removed: the caller may be a
+#   leftover of the claim that ended. The record is read before the labels,
+#   because a release removes the label first.
+#   The repository is the one gh resolves for <repo-slug>, or without it, never
+#   the --repo namespace: the caller's own edits go where gh points.
+#   Prints one `removed<TAB><tier>` or `failed<TAB><tier>` row per tier it
+#   tried, and `why<TAB><reason>` when it may have left one on; `foreign` alone
+#   for a PR outside the fleet repositories, which has no claim to ask about.
+#   Exit 0: the rows are the answer.
+cmd_amending_clear() {
+    local pr="$1" slug="${2:-}" repo seen live labels
+    seen=$(_amend_record_fingerprint "$pr")
+    live=$(gh pr view "$pr" ${slug:+--repo "$slug"} --json url,headRefOid,labels 2>/dev/null) || live=""
+    repo=$(printf '%s' "$live" | FLEET_REPOS="$(REPO_NS=engine repo_from_ns) $(REPO_NS=game repo_from_ns)" python3 -c '
+import json, os, re, sys
+url = json.load(sys.stdin)["url"]
+name = re.fullmatch(r"https?://[^/]+/([^/]+/[^/]+)/pull/[0-9]+", url).group(1).lower()
+fleet = {repo.lower(): repo for repo in os.environ["FLEET_REPOS"].split()}
+print(fleet.get(name, "foreign"))' 2>/dev/null | tr -d '\r') || repo=""
+    if [[ -z "$repo" ]] || ! labels=$(_amend_label_names "$live"); then
+        printf 'why\tthe live head and labels could not be read\n'
+        return 0
+    fi
+    if [[ "$repo" == foreign ]]; then
+        printf 'foreign\n'
+        return 0
+    fi
+    grep -Eqx "$_AMEND_TIER_RE" <<< "$labels" || return 0
+    if ! _amend_lock_acquire "$pr"; then
+        printf 'why\tanother claim, release or sweep holds the amend lock\n'
+        return 0
+    fi
+    if [[ -n "$_AMEND_PENDING_SWEEP" ]]; then
+        printf 'why\ta change to %s by a stalled holder is still in flight\n' "$_AMEND_PENDING_SWEEP"
+    elif ! _amend_sweep_intent_write "$repo" "$pr" "verdict tiers"; then
+        printf 'why\tthe removal could not be declared beside the amend lock\n'
+    else
+        _amend_clear_tiers "$repo" "$pr" "$seen" "$labels"
+    fi
+    _amend_lock_release "$pr"
+}
+
+# _amend_clear_tiers <repo> <pr> <record-fingerprint> <labels>
+#   cmd_amending_clear's section inside the lock; the last two are the claim as
+#   it was before the lock.
+_amend_clear_tiers() {
+    local repo="$1" pr="$2" seen="$3" labels="$4" tiers tier rc
+    _amend_answered "$repo" "$pr"
+    case "$_AMEND_VERDICT" in
+        answered)
+            tiers="$_AMEND_TIERS"
+            _AMEND_WHY="not on the PR when the claim began"
+            ;;
+        no-record)
+            tiers=$(grep -Ex "$_AMEND_TIER_RE" <<< "$labels")
+            _AMEND_WHY=""
+            ;;
+        *)
+            printf 'why\t%s\n' "$_AMEND_WHY"
+            return 0
+            ;;
+    esac
+    if [[ "$_AMEND_LOCK_RECORD_FP" != "$seen" || "$(_amend_label_names "$_AMEND_LIVE")" != "$labels" ]]; then
+        printf 'why\tthe claim or the labels changed while the clear ran\n'
+        return 0
+    fi
+    for tier in $tiers; do
+        rc=0
+        _amend_tier_remove "$repo" "$pr" "$tier" || rc=$?
+        case "$rc" in
+            0) printf 'removed\t%s\n' "$tier" ;;
+            3)
+                printf 'why\tthe amend lock was stolen while the clear ran\n'
+                return 0
+                ;;
+            *) printf 'failed\t%s\n' "$tier" ;;
+        esac
+    done
+    [[ -z "$_AMEND_WHY" ]] || printf 'why\t%s\n' "$_AMEND_WHY"
 }
 # Steward claims target the umbrella ISSUE, not a PR — same labels endpoint,
 # same sole-holder tie-break. Per-epic mutex for the epic-steward role; no FS
@@ -7552,12 +7656,12 @@ case "${1:-}" in
         }
         cmd_amending_release "$2" "$3"
         ;;
-    amending-answered)
+    amending-clear)
         if [[ ! "${2:-}" =~ ^[0-9]+$ ]]; then
-            echo "usage: fleet-claim [--repo <ns>] amending-answered <pr-number>" >&2
+            echo "usage: fleet-claim amending-clear <pr-number> [<owner/repo>]" >&2
             exit 2
         fi
-        cmd_amending_answered "$2"
+        cmd_amending_clear "$2" "${3:-}"
         ;;
     steward-claim)
         require_agent_token "steward-claim" "${3:-}" || {
@@ -7937,12 +8041,15 @@ commands:
                                 under the per-PR amend lock; when the
                                 lock cannot be taken it changes nothing
                                 and exits 1.
-  amending-answered <pr>        print that verdict for the claim this
-                                host has on record: answered,
-                                unanswered, unknown or no-record; a
-                                tab; the verdict tiers on the PR both
-                                then and now (`-` for none); a tab; the
-                                reason. Read-only.
+  amending-clear <pr> [<owner/repo>]
+                                remove the verdict tiers that no
+                                unanswered claim holds, under the same
+                                lock. Keeps them when the claim or the
+                                labels change while it runs. Prints
+                                `removed` or `failed`, a tab and the
+                                tier, and `why`, a tab and the reason
+                                for a tier it left on. The backend of
+                                fleet-pr-clear-feedback-labels.
   pr-claim <pr> <agent>          persistently own an open PR across sessions.
                                 Blocks foreign amendment/conflict claims;
                                 allows review. No TTL or heartbeat expiry.
@@ -8191,10 +8298,11 @@ _stamp_dispatch_outcome() {
 # make a starved iteration look productive:
 #   cleanup   — the sanctioned zero-pick move, so this is the common case
 #   reconcile, clear-all, reset-sweep-host-claims — fleet-wide sweeps
+#   amending-clear — opens a feedback pass, whatever comes of it
 # Also excluded: every read-only arm (claim-base, check, list, host,
 # branch-check, find-stackable-blockers, stack-base, stack-pr-state,
 # check-stale, reservation-of, worktree-for-task, list-reservations,
-# reservation-role, amending-answered, molecule list|show) and `reclaim`, a removed stub.
+# reservation-role, molecule list|show) and `reclaim`, a removed stub.
 #
 # planning-claim/-release are included deliberately: the dispatcher takes the
 # pre-claim itself with FLEET_CLAIM_FLAG unset, so the stamp is a

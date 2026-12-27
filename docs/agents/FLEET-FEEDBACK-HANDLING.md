@@ -279,8 +279,8 @@ dispatcher degrades it while Fable's usage window is walled, so amend it
 
 A verdict tier stays on for the whole pass: the claim keeps other panes and
 reviewers off, and its release clears the tier once the pass has answered
-(Step e). For `fleet:design-unblocked`, run `fleet-pr-clear-feedback-labels
-<N>` now; it keeps an unanswered tier. For `human:needs-fix` /
+(Step e). For `fleet:design-unblocked`, now run `fleet-pr-clear-feedback-labels
+<N> --labels "fleet:design-unblocked"`. For `human:needs-fix` /
 `human:blocker`, as separate calls because the removals may be absent:
 
 ```
