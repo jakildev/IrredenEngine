@@ -190,8 +190,10 @@ else
 fi
 
 echo "T10: a dispatched session does not write the owner's human:hold label"
-# Every call goes through three launchers: the shim, `fleet_github.py launch`
-# (what the exported gh function runs), and the REST fallback. The real gh is
+# Every call goes through four launchers: the shim, the shim with accounting on
+# (a live pane, where it hands the call to the accounting launcher first),
+# `fleet_github.py launch` (what the exported gh function runs), and the REST
+# fallback. The real gh is
 # the stub above, so a call that reaches it is a write that got through.
 GUARD_PY=$(command -v python3)
 GUARD_DIR="$TMPROOT/guard"
@@ -213,6 +215,10 @@ guard_run() {
     local -a cmd
     case "$how" in
         shell)    cmd=("$SHIM") ;;
+        accounted)
+            envs+=(FLEET_GH_ACCOUNTING=1 FLEET_GH_LAUNCHER="$SCRIPT_DIR/gh-accounting-bin/gh"
+                   FLEET_GH_REAL="$SHIM" FLEET_GH_PYTHON="$GUARD_PY" FLEET_GH_EVENT_ROOT="$GUARD_DIR/events")
+            cmd=("$SHIM") ;;
         python)   cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_github.py" launch) ;;
         fallback) cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_gh_fallback.py" rest --) ;;
     esac
@@ -226,7 +232,7 @@ guard_run() {
 # every launcher and for both runtimes, naming the hold to use instead.
 refused() {
     local input="$1" what="$2" how who failed=""; shift 3
-    for how in shell python fallback; do
+    for how in shell accounted python fallback; do
         for who in claude codex; do
             guard_run "$how" "$who" "$input" -- "$@"
             [[ "$RC" != 0 && "$REACHED" == 0 && "$ERR" == *"fleet-merge-hold set"* ]] \
@@ -238,7 +244,7 @@ refused() {
 # allowed <input> <what> -- <gh args>: reaches the real gh for both runtimes.
 allowed() {
     local input="$1" what="$2" how who failed=""; shift 3
-    for how in shell python; do
+    for how in shell accounted python; do
         for who in claude codex; do
             guard_run "$how" "$who" "$input" -- "$@"
             [[ "$RC" == 0 && "$REACHED" == 1 ]] \
@@ -293,7 +299,7 @@ allowed - "an issue body edit"           -- api -X PATCH "$I" --input "$GUARD_DI
 allowed - "a GraphQL query of labels"    -- api graphql -f 'query=query{repository(owner:"o",name:"r"){labels(first:9){nodes{name}}}}'
 allowed - "creating the catalog entry"   -- label create human:hold "${R[@]}" --color ededed
 
-for how in shell python; do
+for how in shell accounted python; do
     failed=""
     guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label human:hold
     [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add"
