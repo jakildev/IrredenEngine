@@ -24,7 +24,8 @@ about a build that ran beside its own.
 A reader takes no lock, so a build can start while it scans, waits or runs a
 target. ``begin`` names each build in ``<build>/.ir-build/generation``. A proof
 keeps the name it read before anything else, and holds only while that is still
-the latest build. ``begin`` writes the name after it moves the records and before
+the latest build and each target still has the record and the executable the
+proof first read. ``begin`` writes the name after it moves the records and before
 anything in the tree changes, so a reader sees no record, a new name, or a tree
 that no later build has touched.
 
@@ -428,8 +429,21 @@ def _newest(paths: Iterator[Path]) -> tuple[int, Path | None]:
     return newest
 
 
-def _check_target(build_dir: Path, target: str) -> Path:
-    """The executable of ``target``, or ``StaleBuild`` when it is not current."""
+@dataclass(frozen=True)
+class _RecordedBuild:
+    """The build a target's record describes, and the executable it left."""
+
+    source_root: Path
+    start_ns: int
+    exe: Path
+    identity: dict[str, Any]
+
+
+def _recorded_build(build_dir: Path, target: str) -> _RecordedBuild:
+    """The recorded build whose executable is the one in the tree now.
+
+    Raises ``StaleBuild`` without one. It does not look at the inputs.
+    """
     cache = read_cache(build_dir)
     source_root = cache.get("CMAKE_HOME_DIRECTORY", "")
     if not source_root:
@@ -458,17 +472,20 @@ def _check_target(build_dir: Path, target: str) -> Path:
         raise StaleBuild(target, "the build record is for another source tree or configuration")
     if identity != _identity(exe, build_dir):
         raise StaleBuild(target, "the executable was replaced after the recorded build")
+    return _RecordedBuild(Path(source_root), start_ns, exe, identity)
 
-    creation = _creation_dir(exe, build_dir, Path(source_root))
+
+def _check_inputs(build_dir: Path, target: str, build: _RecordedBuild) -> None:
+    """Raise ``StaleBuild`` if an input of ``target`` is newer than ``build``."""
+    creation = _creation_dir(build.exe, build_dir, build.source_root)
     if creation is None:
         raise StaleBuild(target, "the target's source directory is not known")
     staged = _staged_paths(build_dir, creation)
     if staged is None:
         raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
-    modified, path = _newest(_input_files(Path(source_root), creation, staged, build_dir))
-    if modified > start_ns:
+    modified, path = _newest(_input_files(build.source_root, creation, staged, build_dir))
+    if modified > build.start_ns:
         raise StaleBuild(target, "an input changed after the recorded build started", path)
-    return exe
 
 
 @dataclass(frozen=True)
@@ -477,41 +494,45 @@ class Proof:
 
     build_dir: Path
     generation: str
-    executables: dict[str, Path]
-    identities: dict[str, dict[str, Any]]
+    builds: dict[str, _RecordedBuild]
 
     def confirm(self) -> None:
-        """Raise ``StaleBuild`` if anything was built since the proof began.
+        """Raise ``StaleBuild`` if a build started, or a target changed, since the proof began.
 
         A later build invalidates it whatever that build's outcome or targets:
-        it can stage files under a running executable.
+        it can stage files under a running executable. A raw ``cmake --build``
+        names no build, so the record and the executable are read again too.
         """
         latest = _generation(self.build_dir)
-        for target, exe in self.executables.items():
+        for target, build in self.builds.items():
             if latest != self.generation:
                 raise StaleBuild(target, "another build of the directory started "
                                  "after the target was checked")
             try:
-                unchanged = _identity(exe, self.build_dir) == self.identities[target]
+                unchanged = _recorded_build(self.build_dir, target) == build
             except OSError:
                 unchanged = False
             if not unchanged:
-                raise StaleBuild(target, "the executable was replaced after the target was checked")
+                raise StaleBuild(target, "the build tree changed after the target was checked")
 
 
 def prove(build_dir: Path, targets: list[str]) -> Proof:
-    """Proof that every target is current, or ``StaleBuild`` for the first that is not."""
+    """Proof that every target is current, or ``StaleBuild`` for the first that is not.
+
+    The scan of the inputs takes time, so the proof is confirmed after it: what
+    was read before the scan must still hold when it ends.
+    """
     generation = _generation(build_dir)
-    executables, identities = {}, {}
+    builds = {}
     for target in targets:
         try:
-            executables[target] = _check_target(build_dir, target)
-            identities[target] = _identity(executables[target], build_dir)
+            builds[target] = _recorded_build(build_dir, target)
+            _check_inputs(build_dir, target, builds[target])
         except OSError as error:
             raise StaleBuild(target, f"the build tree changed during the check ({error})") from None
         if not generation:
             raise StaleBuild(target, "the build tree does not name its latest build")
-    proof = Proof(build_dir, generation, executables, identities)
+    proof = Proof(build_dir, generation, builds)
     proof.confirm()
     return proof
 
@@ -541,7 +562,7 @@ def main(argv: list[str]) -> int:
     status = 0
     for target in options.targets:
         try:
-            exe = prove(build_dir, [target]).executables[target]
+            exe = prove(build_dir, [target]).builds[target].exe
             print(f"{target}: current ({exe})")
         except StaleBuild as stale:
             where = f": {stale.newer}" if stale.newer else ""

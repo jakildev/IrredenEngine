@@ -272,6 +272,28 @@ class RecordedListingTest(unittest.TestCase):
                              if (listings / f"{name}.txt").read_text() != text]
                 self.assertEqual(rewritten, list(_pv.CONFIGS)[:during] if argv else [])
 
+    def test_an_executable_replaced_during_the_check_is_never_launched(self):
+        self.assertEqual(self.drive("--record")[0], 0)
+        listings = self.tree.build / "pipeline-listings" / self.TARGET
+        before = {p.name: p.read_text() for p in listings.iterdir()}
+        record_module = _pv.verify_common.ir_build_record
+        newest = record_module._newest
+
+        def scan_then_relink(paths):
+            result = newest(paths)
+            self.tree.relink(self.TARGET, NEWER_NS)
+            return result
+
+        for argv in (("--record",), ()):
+            with self.subTest(argv=argv):
+                self.tree.relink(self.TARGET)
+                with patch.object(record_module, "_newest", side_effect=scan_then_relink):
+                    rc, out = self.drive(*argv, output=self.OTHER)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("executable was replaced", out)
+                self.assertEqual(self.launcher.call_count, 0)
+        self.assertEqual({p.name: p.read_text() for p in listings.iterdir()}, before)
+
     def test_build_and_launch_are_pinned_to_the_selected_directory(self):
         second = self.root / "second-build"
         self.build_tree(second)

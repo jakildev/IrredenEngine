@@ -21,7 +21,7 @@ from unittest.mock import patch
 _SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(_SCRIPTS), str(_SCRIPTS / "tests")]
 
-from build_tree_fixture import NEWER_NS, OLDER_NS, BuildTree  # noqa: E402
+from build_tree_fixture import NEWER_NS, OLDER_NS, START_NS, BuildTree  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader(
     "render_verify_fresh_subject", str(_SCRIPTS / "render-verify.py"))
@@ -369,21 +369,62 @@ class BuildDuringTheRunTest(RenderFixture):
                 self.assertEqual(self.commands, [])
                 self.assertEqual(self.effects("write"), set())
 
-    def test_a_relink_that_took_no_lock_is_refused_too(self):
-        argv = self.prepare("write")
-        self.on_launch = lambda _index: self.tree.relink(EXTRA, NEWER_NS)
-        with self.assertRaises(SystemExit) as raised:
-            self.drive(*argv)
-        self.assertIn("executable was replaced", str(raised.exception))
-        self.assertEqual(self.effects("write"), set())
+    def test_a_change_that_names_no_build_is_refused_whenever_it_comes(self):
+        """A raw ``cmake --build`` relinks without a new generation.
+
+        It comes during the scan of either target, or during any launch. What
+        the check read before must be what the tree holds afterwards.
+        """
+        second = self.tree.build / "bin" / EXTRA
+
+        def second_copy():
+            second.parent.mkdir(exist_ok=True)
+            shutil.copy2(self.tree.exe(EXTRA), second)
+
+        changes = {
+            "relinked main": lambda: self.tree.relink(MAIN, NEWER_NS),
+            "relinked extra": lambda: self.tree.relink(EXTRA, NEWER_NS),
+            "removed executable": lambda: self.tree.exe(EXTRA).unlink(),
+            "second executable": second_copy,
+            "record of another start": lambda: self.tree.record(MAIN).write_text(
+                self.tree.record(MAIN).read_text().replace(str(START_NS), str(NEWER_NS))),
+            "removed record": lambda: self.tree.record(MAIN).unlink(),
+        }
+        newest = record_module._newest
+        moments = [("scan", 0), ("scan", 1),
+                   *(("launch", index) for index in range(len(self.SHOTS)))]
+        for (name, change), (moment, during) in itertools.product(changes.items(), moments):
+            with self.subTest(change=name, moment=moment, during=during):
+                second.unlink(missing_ok=True)
+                self.tree.relink(MAIN)
+                self.tree.relink(EXTRA)
+                argv = self.prepare("write")
+                scans = itertools.count()
+
+                def scan(paths, scans=scans, moment=moment, during=during, change=change):
+                    result = newest(paths)
+                    if (moment, during) == ("scan", next(scans)):
+                        change()
+                    return result
+
+                self.on_launch = lambda index, moment=moment, during=during, change=change: (
+                    change() if (moment, during) == ("launch", index) else None)
+                with patch.object(record_module, "_newest", side_effect=scan), \
+                        self.assertRaises(SystemExit) as raised:
+                    self.drive(*argv)
+                self.assertIn("STALE-BUILD", str(raised.exception))
+                launched = during + 1 if moment == "launch" else 0
+                self.assertEqual(len(self.commands), launched)
+                self.assertEqual(self.effects("write"),
+                                 {*self.SHOTS[:max(launched - 1, 0)]} - {None})
 
     def test_no_step_of_a_starting_build_leaves_a_proof_that_holds(self):
-        """Every interleaving of begin's two steps with the three reads of a proof."""
+        """Every interleaving of begin's two steps with the four reads of a proof."""
         build = self.tree.build
         replace, generation = os.replace, record_module._generation
-        check = record_module._check_target
+        recorded = record_module._recorded_build
         # Steps 0..2 of begin's writes done before each of the proof's reads.
-        for before in itertools.combinations_with_replacement(range(3), 3):
+        for before in itertools.combinations_with_replacement(range(3), 4):
             with self.subTest(done_before_each_read=before):
                 self.prepare("compare")
                 writes = []
@@ -403,20 +444,20 @@ class BuildDuringTheRunTest(RenderFixture):
                     catch_up()
                     return generation(*args)
 
-                def check_target(*args, catch_up=catch_up):
+                def read_build(*args, catch_up=catch_up):
                     catch_up()
-                    return check(*args)
+                    return recorded(*args)
 
                 proof = None
                 with patch.object(record_module, "_generation", side_effect=read_generation), \
-                        patch.object(record_module, "_check_target", side_effect=check_target):
+                        patch.object(record_module, "_recorded_build", side_effect=read_build):
                     try:
                         proof = record_module.prove(build, [MAIN])
                     except record_module.StaleBuild:
                         pass
                 for move in writes[done:]:
                     replace(*move)
-                if before == (0, 0, 0):
+                if before == (0, 0, 0, 0):
                     self.assertIsNotNone(proof)
                 if proof is not None:
                     with self.assertRaises(record_module.StaleBuild):

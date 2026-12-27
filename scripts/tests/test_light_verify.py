@@ -243,6 +243,22 @@ class LightVerifyCompletionTest(unittest.TestCase):
         self.tree.relink(TARGET, NEWER_NS)
         self.assert_refused("replaced")
 
+    def test_executable_replaced_during_the_check_is_refused(self):
+        self.drive(baselines=True)
+        record_module = lv.verify_common.ir_build_record
+        newest = record_module._newest
+
+        def scan_then_relink(paths):
+            result = newest(paths)
+            self.tree.relink(TARGET, NEWER_NS)
+            return result
+
+        for update in (False, True):
+            with self.subTest(update=update), \
+                    patch.object(record_module, "_newest", side_effect=scan_then_relink):
+                self.tree.relink(TARGET)
+                self.assert_refused("replaced", update=update)
+
     def test_packaged_copy_is_neither_launched_nor_ambiguous(self):
         packaged = self.tree.build / "package" / TARGET / TARGET
         packaged.parent.mkdir(parents=True)

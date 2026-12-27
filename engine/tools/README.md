@@ -74,7 +74,8 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   one you need. A build that succeeds keeps the other targets' records.
 - **Builds of one directory run one at a time.** The second waits, so a record
   never covers a build that started later. A raw `cmake --build` takes no lock
-  and can still change files under a current record.
+  and can still stage files under a current record. If it relinks the target,
+  the target is refused, during a verifier run too.
 - **A verifier takes no lock, so do not build its directory while it runs.** A
   build that starts between its check and the end of a launch stops the run
   before that launch is graded or stored, even if the build succeeds. Run the
