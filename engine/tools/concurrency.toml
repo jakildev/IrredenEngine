@@ -64,3 +64,8 @@ settle_quiet_seconds = 120
 # returns, and no hook gates that. Off, such a runtime is only sampled, so its
 # turn inside a hold ends the hold exit 76. Native Windows never stops one.
 hold_runtimes = "on"
+
+[suites]
+# Half the online cores, at least one. Zero disables the pool.
+slots = "auto"
+wait_seconds = 240

@@ -112,7 +112,7 @@ In this order:
 - The **simplify skill**, for every diff type. Afterwards re-run `git
   status`; a clean tree means stop and report.
 - When the repo has `scripts/fleet/fleet_fast_tests.py`, run `python3
-  scripts/fleet/fleet_fast_tests.py` with a five-minute tool timeout. Any
+  scripts/fleet/fleet_fast_tests.py` with at least five minutes for the [slot wait and tests](../FLEET-RUNTIME.md#long-running-jobs). Retry on 75. Any
   non-zero result blocks the push; include its output in the PR test plan.
   If it names a failing suite, fetch and check that suite on `origin/master`.
   Rebase and re-run when the fix is already there. If master is still red,

@@ -82,6 +82,7 @@
 #   0  every selected suite passed or was skipped (or --list / --help)
 #   1  at least one suite failed, timed out, or none matched --only
 #   2  usage error
+#   75             suite slot wait expired before any suite ran
 #   129, 130, 143  a --jobs run stopped by HUP, INT or TERM, its suites included
 #
 # Source of truth: scripts/fleet/tests/run_all.sh in the engine repo.
@@ -343,6 +344,11 @@ if [[ "$jobs" -gt 1 ]]; then
     [[ -z "$checkout_dirt" ]] || die_usage \
         "--jobs above one tests the commit, and this checkout has uncommitted changes"
 fi
+suite_pool=off
+if [[ -f "$TESTS_DIR/../suite_slots.sh" ]]; then
+    source "$TESTS_DIR/../suite_slots.sh"
+    fleet_suite_enter
+fi
 SELECTION_TOOL="$TESTS_DIR/../fleet_test_selection.py"
 UNDECLARED_STATUS=4
 
@@ -580,20 +586,41 @@ make_clone() {  # $1 = destination
 # Runs the suites whose indices follow clone $1, skipping any another worker
 # has claimed, until none is left or a suite has changed its checkout.
 run_worker() {
-    local clone="$1" i name state
+    local clone="$1" i state
     shift
     cd "$clone$tests_rel" || return 1
     state=$(checkout_state "$clone") || return 1
-    for i in "$@"; do
-        [[ ! -e "$work/stopped" ]] || return 0
-        [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || continue
-        name=$(basename "${suites[$i]}")
-        printf 'RUN   %s\n' "$name" | print_block
-        run_suite "$i" "$clone$tests_rel" "$clone" "$state" > "$work/$i.block"
-        [[ "$suite_result" != mutated ]] || : > "$work/stopped"
-        print_block < "$work/$i.block"
-        printf '%s %s\n' "$suite_result" "$suite_id" > "$work/$i.result"
+    local extra=0
+    if [[ "$suite_pool" == held && "$clone" != "$work/clone0" ]]; then extra=1; fi
+    while [[ $# -gt 0 && ! -e "$work/stopped" ]]; do
+        i=$1
+        shift
+        [[ ! -e "$work/$i.claim" ]] || continue
+        if (( extra )); then
+            # A peer may win the claim during acquisition. Use the slot for
+            # the next available suite, then leave a poll interval free.
+            (
+                fleet_suite_wait "$work/$i.claim" || exit 1
+                for i in "$i" "$@"; do
+                    [[ ! -e "$work/stopped" ]] || exit 0
+                    run_claimed_suite "$i" && exit 0
+                done
+            ) && sleep 1
+        else
+            run_claimed_suite "$i"
+        fi
     done
+}
+
+run_claimed_suite() {
+    local i="$1" name
+    [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || return 1
+    name=$(basename "${suites[$i]}")
+    printf 'RUN   %s\n' "$name" | print_block
+    run_suite "$i" "$clone$tests_rel" "$clone" "$state" > "$work/$i.block"
+    [[ "$suite_result" != mutated ]] || : > "$work/stopped"
+    print_block < "$work/$i.block"
+    printf '%s %s\n' "$suite_result" "$suite_id" > "$work/$i.result"
 }
 
 # Without job control bash starts a background job with SIGINT ignored, and a

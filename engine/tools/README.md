@@ -65,6 +65,24 @@ Highest specificity wins:
 The values themselves (CPU budget, per-build cap, GPU exclusivity, perf
 target ms) are documented inline in `concurrency.toml`.
 
+## Fleet suite slots
+
+`ir-acquire suite PID COMMAND` probes one slot for a live caller. The
+launcher in `scripts/fleet/suite_slots.sh` polls once a second and reports
+holder PIDs, commands and ages on the first wait and at least once a minute.
+The pool is independent of CPU slots and benchmark quiet windows.
+`[suites] slots` (`IR_SUITE_SLOTS`) defaults to half the online cores,
+rounded down with a minimum of one. Zero disables it, including on hosted CI.
+`wait_seconds` (`IR_SUITE_WAIT`) defaults to 240. Expiry returns 75 before
+any suite runs. Tool errors warn and allow the run through.
+
+The runner, a positive control across both stages, or a direct Bash suite
+sourcing `lib_assert.sh` owns one slot until its process exits. Descendants
+inherit `IR_SUITE_HELD`. Extra parallel workers borrow a slot per suite and
+yield for one poll before borrowing again. They can wait while work remains
+because the first worker keeps running. Run Python suites through
+`run_all.sh --only` to participate.
+
 ## Lock model
 
 Lock dirs under `$XDG_RUNTIME_DIR/irreden/locks/` (Linux) or

@@ -1330,3 +1330,34 @@ ir_print_lock_state() {
         echo "perf lock: free"
     fi
 }
+
+# One probe, stamped for the caller. The caller sleeps between probes so
+# signals and a disappearing work queue can interrupt the wait.
+ir_suite_probe() {
+    local pid="$1" label="$2" slots bound cores token dir i now holders=""
+    slots=$(_ir_config suites slots IR_SUITE_SLOTS)
+    bound=$(_ir_config suites wait_seconds IR_SUITE_WAIT)
+    if [[ "$slots" == auto ]]; then
+        cores=$(ir_cpu_count)
+        slots=$((cores > 1 ? cores / 2 : 1))
+    fi
+    [[ "$slots" =~ ^(0|[1-9][0-9]*)$ && "$bound" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+    if [[ "$slots" == 0 ]]; then echo off; return 0; fi
+    mkdir -p "$IR_LOCK_ROOT/suites"
+    token=$(ir_owner_token_for_pid "$pid")
+    now=$(date +%s)
+    for ((i=0; i<slots; i++)); do
+        dir="$IR_LOCK_ROOT/suites/$i"
+        if _ir_try_lock "$dir" "$pid" "$token"; then
+            # No contender can take over while the new owner lives.
+            rm -f "$dir"/reap.*
+            printf '%s\n' "$label" > "$dir/command"
+            echo held
+            return 0
+        fi
+        _ir_lock_rec_read "$dir/owner" || return 1
+        _ir_read_line "$dir/command"
+        holders+=" pid=$_IR_REC_PID command=${_IR_LINE:-starting} age=$((now - ${_IR_REC_NONCE%%.*}))s"
+    done
+    echo "busy $bound$holders"
+}
