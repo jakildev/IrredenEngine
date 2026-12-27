@@ -8,6 +8,9 @@ With --gui-layout-check among the target args, also parses the GUI layout
 audit's lines and exits non-zero when a shot reports a finding (unless
 --allow-layout-findings) or never reports a summary.
 
+With --help-probe among the target args, also exits non-zero when the probe
+never logs its completion line.
+
 Usage:
     python3 scripts/gui-verify.py IRVoxelEditor
     python3 scripts/gui-verify.py IRVoxelEditor --warmup-frames 15 --timeout 60
@@ -28,6 +31,9 @@ from typing import Any
 import verify_common
 
 MATRIX_ID_RE = re.compile(r"[A-Za-z0-9_.-]+")
+HELP_PROBE_FLAG = "--help-probe"
+# Logged by IRPrefab::Presentation::detail::finishProbe().
+HELP_PROBE_COMPLETE = "HELP-PROBE-COMPLETE"
 
 
 def load_matrix(path: Path) -> list[dict[str, Any]]:
@@ -260,10 +266,18 @@ def main() -> None:
         and verify_common.report_gui_layout(
             output, "[gui-verify] ", allow_findings=args.allow_layout_findings)
     )
+    probe_incomplete = (
+        HELP_PROBE_FLAG in args.target_args and HELP_PROBE_COMPLETE not in output
+    )
+    if probe_incomplete:
+        print(
+            f"[gui-verify] help probe ended before its last step "
+            f"(no {HELP_PROBE_COMPLETE} line)"
+        )
 
     if not assertions:
         msg = "[gui-verify] no GUI-ASSERT lines found in output"
-        if run_rc != 0 or hung or missing_shots or layout_failed:
+        if run_rc != 0 or hung or missing_shots or layout_failed or probe_incomplete:
             print(msg)
             raise SystemExit(1)
         if not args.allow_no_assertions:
@@ -272,7 +286,14 @@ def main() -> None:
         print(msg + " (allowed by --allow-no-assertions)")
         return
 
-    if failures or missing_shots or run_rc != 0 or hung or layout_failed:
+    if (
+        failures
+        or missing_shots
+        or run_rc != 0
+        or hung
+        or layout_failed
+        or probe_incomplete
+    ):
         raise SystemExit(1)
 
 

@@ -19,9 +19,10 @@
 // occupies, or another panel's labels and buttons draw over it.
 //
 // The keymap lives at `<preferences>/keymaps/<creation>.keymap`
-// (`IRCommand::keymapPathFor`). A scripted run (`--auto-screenshot`, a GUI
-// test) only reads or writes it when `IR_PREFS_DIR` names a directory, so a
-// replay never touches a person's real bindings.
+// (`IRCommand::keymapPathFor`). A scripted run (`--auto-screenshot`,
+// `--help-probe`, `--auto-record`, a GUI test) only reads or writes it when
+// `IR_PREFS_DIR` names a directory, so a replay never touches a person's real
+// bindings.
 
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_args.hpp>
@@ -93,9 +94,9 @@ registerToggleAction(std::vector<IRCommand::KeyChord> defaults = {kDefaultToggle
 
 /// Whether this run may touch on-disk preferences: always for an interactive
 /// run, and for a scripted one only under an explicit `IR_PREFS_DIR`.
-inline bool userPreferencesAllowed() {
-    const bool scripted = IREngine::args().autoScreenshotWarmupFrames() > 0 ||
-                          IREngine::args().autoRecordFrames() > 0;
+inline bool userPreferencesAllowed(const IRArgs::Parser &args = IREngine::args()) {
+    const bool scripted = args.autoScreenshotWarmupFrames() > 0 || args.autoRecordFrames() > 0 ||
+                          args.getFlag("--help-probe");
     return !scripted || !IRUtility::envString(IRCommand::kPreferencesDirEnv).empty();
 }
 
