@@ -23,6 +23,14 @@ FAIL = "fail"
 SKIP = "skip"
 ABSENT = "absent"
 SUITE_READINGS = (PASS, FAIL, SKIP, ABSENT)
+# For the trial commit alone: a suite that reads the Git identity has to answer
+# as it does in the hosted run and in the reading after a merge.
+TRIAL_IDENTITY = {
+    "GIT_AUTHOR_NAME": "fleet trial merge",
+    "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
+    "GIT_COMMITTER_NAME": "fleet trial merge",
+    "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
+}
 
 
 class TrialMergeError(RuntimeError):
@@ -38,14 +46,6 @@ def _checked(result: subprocess.CompletedProcess, label: str) -> str:
 
 def _child_env(env):
     child_env = dict(os.environ if env is None else env)
-    child_env.update(
-        {
-            "GIT_AUTHOR_NAME": "fleet trial merge",
-            "GIT_AUTHOR_EMAIL": "fleet-trial@invalid",
-            "GIT_COMMITTER_NAME": "fleet trial merge",
-            "GIT_COMMITTER_EMAIL": "fleet-trial@invalid",
-        }
-    )
     child_env.pop("GH_TOKEN", None)
     child_env.pop("GITHUB_TOKEN", None)
     return child_env
@@ -56,7 +56,7 @@ def _checkout_tree(clone, tree, parents, deadline, env, runner, clock):
     for parent in parents:
         commit_args.extend(["-p", parent])
     synthetic = _checked(
-        runner(commit_args, clone, deadline, env, clock), "trial commit"
+        runner(commit_args, clone, deadline, {**env, **TRIAL_IDENTITY}, clock), "trial commit"
     )
     _checked(
         runner(["git", "reset", "--hard", synthetic], clone, deadline, env, clock),
@@ -188,7 +188,10 @@ def take_trial(
             if selected.get("error"):
                 record["error"] = str(selected["error"])
             if selected.get("collision_commit"):
-                record["collision_commit"] = str(selected["collision_commit"])
+                key = search_key(head, tip, record["failed_suites"])
+                record["collision_searches"] = {
+                    key: {"commit": str(selected["collision_commit"])}
+                }
             reading.write_tree_record(fleet_root, repository, record)
             _write_trial_index(fleet_root, repository, head, tip, tree)
             return record
@@ -252,6 +255,11 @@ def take_trial(
         reading.write_tree_record(fleet_root, repository, record)
         _write_trial_index(fleet_root, repository, head, tip, tree)
     return record
+
+
+def search_key(head: str, tip: str, failed_suites: list[str]) -> str:
+    """Names one collision search in a tree record's `collision_searches`."""
+    return " ".join([head, tip, *sorted(failed_suites)])
 
 
 def find_collision(

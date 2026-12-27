@@ -73,6 +73,7 @@ STACK_REFUSAL = ("GraphQL: This pull request is part of a stack and must be merg
                  "asynchronous merge REST API. (mergePullRequest)")
 REAL_TRIAL_RUNNER = """#!/usr/bin/env bash
 set -u
+[[ -z "${REAL_TRIAL_RUNS:-}" ]] || printf 'run\\n' >> "$REAL_TRIAL_RUNS"
 failed=0
 if [[ -f checker && -f subject ]] && ! grep -qx subject registry; then
   failed=1
@@ -237,6 +238,8 @@ def main():
     argv = sys.argv[1:]
     log(argv)
     state = load()
+    if state.get("status_fail") and argv[:3] == ["api", "-X", "POST"] and "/statuses/" in argv[3]:
+        die(state["status_fail"], 1)
     if argv[:2] == ["pr", "list"]:
         # Real `gh pr list` returns newest first and stops at --limit (default 30).
         st = opt(argv, "--state"); base = opt(argv, "--base"); label = opt(argv, "--label")
@@ -2835,6 +2838,197 @@ class TrialMergeGate(AutomergeCase):
 
         self.assert_change_during_trial_refuses(open_tracker, "master is red (#900)")
 
+    def test_a_head_that_moves_during_the_trial_is_the_logged_reason(self):
+        reviewed = eligible_pr(10, HEAD_B)["reviews"]
+        for name, reviews in (("reviewed", reviewed), ("not reviewed", [])):
+            def move_head(reviews=reviews):
+                state = self.state()
+                state["pulls"]["10"].update(head=HEAD_B, reviews=reviews)
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+            with self.subTest(name):
+                self.set_state({"10": eligible_pr(10, HEAD_A)})
+                self.assert_change_during_trial_refuses(
+                    move_head,
+                    "PR #10: refused at the merge request: the head moved from "
+                    f"{HEAD_A[:9]} to {HEAD_B[:9]}")
+
+    STATUS_REFUSAL = "Resource not accessible by integration (HTTP 403)"
+
+    def refuse_status(self, text):
+        state = self.state()
+        state["status_fail"] = text
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    def test_a_refused_status_write_alerts_once_and_merges_nothing(self):
+        alerts = self.home / ".fleet" / "alerts"
+        alert = alerts / "trial-merge-status-unread-jakildev_IrredenEngine"
+        red = {"suites": ["test_probe.py"], "failed_suites": ["test_probe.py"],
+               "collision_commit": "6" * 40}
+        for verdict, fields in (("green", {"suites": ["test_probe.py"]}), ("red", red)):
+            with self.subTest(verdict):
+                self.set_state({"10": eligible_pr(10, HEAD_A)})
+                self.trial(verdict, **fields)
+                self.refuse_status(self.STATUS_REFUSAL)
+                self.gh_log.write_text("")
+                logs = []
+                for run in range(1, 6):
+                    logs.append(self.run_in_process("--auto", "--repo", SLUG).stderr)
+                    self.assertEqual(alert.exists(), run >= 3, logs[-1])
+                self.assertEqual([p.name for p in alerts.iterdir()], [alert.name])
+                self.assertIn(
+                    f"error=trial-merge status write refused: POST repos/{SLUG}/statuses/"
+                    f"{HEAD_A}: stub gh: {self.STATUS_REFUSAL}\n",
+                    alert.read_text(encoding="utf-8"))
+                self.assertEqual([str(alert) in text for text in logs],
+                                 [False, False, True, False, False])
+                self.assertEqual(self.state().get("merges", 0), 0)
+                self.assertEqual(self.gh_calls("pr merge"), [])
+
+                self.refuse_status("")
+                self.run_in_process("--auto", "--repo", SLUG)
+                self.assertFalse(alert.exists())
+                self.assertEqual(len(self.state()["statuses"]), 1)
+                self.assertEqual(self.state().get("merges", 0), int(verdict == "green"))
+
+    def test_a_status_write_between_two_refusals_restarts_the_count(self):
+        alert = (self.home / ".fleet" / "alerts"
+                 / "trial-merge-status-unread-jakildev_IrredenEngine")
+        refusals = (self.STATUS_REFUSAL, self.STATUS_REFUSAL, "", self.STATUS_REFUSAL)
+        for run, refusal in enumerate(refusals):
+            self.set_state({"10": eligible_pr(10, HEAD_A)})
+            self.trial("green", suites=["test_probe.py"], tree=f"{run}" * 40)
+            self.refuse_status(refusal)
+            self.run_in_process("--auto", "--repo", SLUG)
+            self.assertFalse(alert.exists())
+
+    def real_lane(self, kind="head-alone"):
+        """One candidate, tried for real: the head of a `kind` of pair, by
+        default one that is red on its own merge base. Returns a function that
+        runs the lane and gives its log and the number of suite runs it made."""
+        repo, head, tip, _collision = self.real_trial_pair(kind)
+        self.set_state({"10": eligible_pr(10, head)}, master_tip=tip)
+        runs = self.dir / "suite-runs"
+        self.env.update(FLEET_ENGINE_ROOT=str(repo), REAL_TRIAL_RUNS=str(runs))
+        del self.env["FLEET_TRIAL_MERGE_FIXTURE"]
+
+        def auto():
+            runs.write_text("", encoding="utf-8")
+            result = self.run_in_process("--auto", "--repo", SLUG)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stderr, len(runs.read_text(encoding="utf-8").splitlines())
+        return auto
+
+    ALONE = ("trial red: test_probe.sh; collision unavailable: "
+             "the head fails on its merge base")
+
+    def test_a_head_that_fails_on_its_merge_base_is_searched_once(self):
+        auto = self.real_lane()
+        first, suite_runs = auto()
+        self.assertIn(self.ALONE, first)
+        self.assertGreater(suite_runs, 0)
+        for _ in range(2):
+            again, suite_runs = auto()
+            self.assertIn(self.ALONE, again)
+            self.assertEqual(suite_runs, 0)
+        self.assertEqual([row["state"] for row in self.state()["statuses"]], ["failure"])
+        self.assertEqual(len(self.state()["pulls"]["10"]["comments"]), 1)
+
+    def test_a_refused_status_is_posted_later_without_a_second_search(self):
+        auto = self.real_lane()
+        self.refuse_status(self.STATUS_REFUSAL)
+        auto()
+        self.assertNotIn("statuses", self.state())
+        self.refuse_status("")
+        log, suite_runs = auto()
+        self.assertIn(self.ALONE, log)
+        self.assertEqual(suite_runs, 0)
+        self.assertEqual([row["state"] for row in self.state()["statuses"]], ["failure"])
+
+    def test_a_search_that_ended_in_an_error_is_tried_again(self):
+        auto = self.real_lane()
+        with mock.patch.object(lane.fleet_trial_merge, "find_collision",
+                               side_effect=lane.fleet_trial_merge.TrialMergeError("no answer")):
+            self.assertIn("collision unavailable: TrialMergeError: no answer", auto()[0])
+        log, suite_runs = auto()
+        self.assertIn(self.ALONE, log)
+        self.assertGreater(suite_runs, 0)
+        self.assertEqual(auto()[1], 0)
+
+    def test_heads_that_share_a_merged_tree_are_each_searched_once(self):
+        # Head 10 breaks only with master's commit; 11 and 12 carry that commit's
+        # file themselves, so they fail alone and merge to the same tree.
+        auto = self.real_lane("pair-one")
+        repo = Path(self.env["FLEET_ENGINE_ROOT"])
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
+                                  check=True).stdout.strip()
+
+        def add_candidate(number):
+            state = self.state()
+            state["pulls"][str(number)] = eligible_pr(number, git("rev-parse", "HEAD"))
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        git("checkout", "master-side", "--", "subject")
+        git("commit", "-m", "the same file as master")
+        add_candidate(11)
+        git("commit", "--allow-empty", "-m", "same tree")
+        add_candidate(12)
+
+        for run in range(3):
+            log, suite_runs = auto()
+            self.assertEqual(log.count("trial red: test_probe.sh; collision PR #77"), 1, log)
+            self.assertEqual(log.count(self.ALONE), 2, log)
+            self.assertEqual(suite_runs > 0, run == 0, suite_runs)
+        self.assertEqual(len(self.state()["statuses"]), 3)
+        records = (self.home / ".fleet" / "master-reading").glob("*/records/*.json")
+        red = [path for path in records
+               if "collision_searches" in path.read_text(encoding="utf-8")]
+        self.assertEqual(len(red), 1, red)
+
+    def test_a_new_tip_is_a_new_search(self):
+        auto = self.real_lane()
+        auto()
+        repo = Path(self.env["FLEET_ENGINE_ROOT"])
+        state = self.state()
+        # The same files under another commit, so the merged tree stays the same.
+        state["master_tip"] = subprocess.run(
+            ["git", "commit-tree", f"{state['master_tip']}^{{tree}}", "-p", state["master_tip"],
+             "-m", "same tree"],
+            cwd=repo, text=True, capture_output=True, check=True).stdout.strip()
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        log, suite_runs = auto()
+        self.assertIn(self.ALONE, log)
+        self.assertGreater(suite_runs, 0)
+        self.assertEqual(auto()[1], 0)
+
+    def test_a_held_head_takes_no_trial_and_a_new_head_gets_one(self):
+        def tick(tip, head=HEAD_A, **over):
+            """The lane at `tip`: the trials it took and the statuses it posted."""
+            self.gh_log.write_text("")
+            self.set_state({"10": eligible_pr(10, head, **over)}, master_tip=tip)
+            with mock.patch.object(lane.fleet_trial_merge, "take_trial",
+                                   side_effect=lane.fleet_trial_merge.take_trial) as taken:
+                result = self.run_in_process("--auto", "--repo", SLUG)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return taken.call_count, len(self.state().get("statuses", [])), result.stderr
+
+        refused = {"merge_fail": "GraphQL: Pull request is not mergeable (mergePullRequest)"}
+        for run in range(3):
+            self.trial("green", suites=["test_probe.py"], tree=f"{run}" * 40)
+            self.assertEqual(tick(f"{run}" * 40, **refused)[:2], (1, 1))
+            self.assertEqual(len(self.gh_calls("pr merge")), 1)
+        for run in range(3, 5):
+            self.trial("green", suites=["test_probe.py"], tree=f"{run}" * 40)
+            taken, posted, log = tick(f"{run}" * 40, **refused)
+            self.assertEqual((taken, posted), (0, 0))
+            self.assertEqual(self.gh_calls("pr merge"), [])
+            self.assertNotIn("PR #10", log)
+
+        self.assertEqual(tick("5" * 40, head=HEAD_B)[:2], (1, 1))
+        self.assertEqual(self.state()["pulls"]["10"]["state"], "MERGED")
+
     def real_trial_pair(self, kind):
         repo = self.dir / f"trial-{kind}"
         repo.mkdir()
@@ -2869,6 +3063,15 @@ class TrialMergeGate(AutomergeCase):
             git("checkout", "-B", "head-side", base)
             (repo / "checker").write_text("enabled\n", encoding="utf-8")
             head = commit("add checker")
+        elif kind == "head-alone":
+            collision = None
+            git("checkout", "-B", "master-side", base)
+            (repo / "unrelated").write_text("master\n", encoding="utf-8")
+            tip = commit("unrelated")
+            git("checkout", "-B", "head-side", base)
+            (repo / "subject").write_text("present\n", encoding="utf-8")
+            (repo / "checker").write_text("enabled\n", encoding="utf-8")
+            head = commit("head fails alone")
         else:
             git("checkout", "-B", "cap-base", base)
             (repo / (".git" + "attributes")).write_text(

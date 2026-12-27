@@ -342,10 +342,26 @@ red trial posts failure, refuses the candidate, then checks the head on its
 merge base before bisecting master's first-parent commits to the current tip.
 It runs only the failed suites and names the first colliding pull request when
 one can be attributed. One comment per head and tip records the failed suites
-and either the collision or why it could not be named. An unread trial refuses
+and either the collision or why it could not be named. A finished search is kept
+for its head, tip and failed suites, also when heads share one merged tree, and
+is not repeated; a search that ended in an error is. A status equal to the one last posted on the head is not posted
+again. An unread trial refuses
 without posting a status; its channel-wide consecutive-attempt counter and
 `trial-merge-unread-<repository>` alert are separate from the post-merge
 reading's counter and alert. A usable reading clears them.
+
+The lane merges nothing without the status, so a refused status write refuses
+the head too. Three in a row, on any heads, write the
+`trial-merge-status-unread-<repository>` alert with the refused request and
+GitHub's answer, and the next accepted write clears it. The usual cause is a
+GitHub App without `Commit statuses: write`.
+
+A head held after refusals by GitHub (§ Transient failures and clearing) takes
+no trial and gets no status until the hold clears. A head under a workflow hold
+still takes one, because its outcome waits for a trial that passes.
+
+Only the synthetic commit is made under the trial's own Git identity. The suites
+run without it, as they do in the hosted run and in the post-merge reading.
 
 A suite the trial fails is first read on the tip alone: one that fails there is
 `master`'s failure, not the head's. The lane reads `master` only after its own
