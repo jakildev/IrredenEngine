@@ -153,15 +153,29 @@ during the hold and the measurement is contaminated. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
-`GUARDED` certifies this: for every lease in the snapshot, one process sampled
-the lease's process tree from before the barrier until after the release, and
-every sample was below `settle_cpu`; no lease was created or dropped; the cap
-was not reached; the switch was not flipped. That process is the lease's
-*session parker*, `ir-acquire --quiet-session <tag> <holder-pid>`, which
-`fleet-dispatch-wrap` runs for as long as the dispatch, so a hold does not
-depend on any one held call. The calls themselves are held by *call parks*: the
-`PreToolUse` hook's, a deferred `ir-acquire`'s, the wrapper's at launch, and a
-queued benchmark's own.
+### Quiet-window guarantee
+
+`GUARDED` requires one live sampler per snapshot lease to span the barrier
+through release. No lease may be created or dropped, the cap and budget must
+hold, and the switch must stay on. The session parker,
+`ir-acquire --quiet-session <tag> <holder-pid>`, runs for the whole dispatch.
+Call parks hold individual calls in a tool hook, a deferred
+`ir-acquire`, the wrapper at launch or a queued benchmark.
+
+During the hold, every sample must be below `settle_cpu` with one exception.
+A measured busy sample qualifies if its interval overlaps **[600, 612) seconds
+after runtime launch** for a positive duration. Touching either endpoint is
+insufficient. This interval occurs once per launch, including a resumed
+runtime. Pre-launch waits do not count. Re-parking and later holds do not
+restart the clock. Missing or invalid launch evidence and sampler errors
+never qualify.
+
+Each qualifying observation preserves coverage and appears as
+`<tag> exempt <cores> <from>-<to>` after the verdict, even on a breach.
+Adjacent samples and multiple parkers can all observe the same burst.
+The exception can hide unrelated work in the tree during that interval.
+It adds no dispatch delay for young sessions and leaves the 600-second
+drain limit and settling rules unchanged.
 
 - A lease passes the barrier when every live row it has reads parked and one of
   two things shows that it waits: a call park holds one of its calls, or its
@@ -174,8 +188,9 @@ queued benchmark's own.
   with the lease named. While a window is open, `ir-acquire --quiet-status`
   reads leases by the same rule.
 - A park that is killed and re-entered with nothing run between leaves the hold
-  `GUARDED`. Work in the tree ends it `BREACH` with `<tag> uncovered` and at
-  least one `<tag> busy <cores> <from>-<to>` line. A lease with no session
+  `GUARDED`. Other busy samples cause `BREACH` with
+  `<tag> busy <cores> <from>-<to>`. A lease without continuous coverage
+  also reads `<tag> uncovered`. A lease with no session
   parker is covered only by a call park that spans the hold.
 - `fleet-quiet-wait --park-seconds N` ends a hook's park after N seconds. If
   the window is still open it refuses the call with the `PreToolUse` deny
@@ -231,8 +246,8 @@ Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
 
 `ir-acquire --quiet-report <file> benchmark -- <cmd>` writes the verdict to a
 file, as env `IR_QUIET_REPORT_FILE` does: `GUARDED`, `UNGUARDED`, `REFUSED` or
-`BREACH`, then a cause a line. Named `quiet.report` at the top of the directory a
-batch writes into, it is the batch's hold record; one hold has one directory. The
+`BREACH`, then one line per cause or exempt sample. A batch keeps its
+`quiet.report` at the top of its directory. Each hold has one directory. The
 command may create that directory itself. A refusal does not create it, so the
 same command can be issued again.
 

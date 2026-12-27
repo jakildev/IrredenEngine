@@ -619,6 +619,15 @@ def settle_quiet(record: dict) -> float:
     return float(record.get("settle_quiet_seconds", math.inf))
 
 
+def coverage_start(entry: dict) -> float:
+    if "held_since" in entry:
+        return float(entry["held_since"])
+    # Parkers from older checkouts publish only the uninterrupted quiet run.
+    if entry.get("state") == "parked":
+        return float(entry.get("quiet_since", math.inf))
+    return math.inf
+
+
 def measured_quiet(row: dict) -> float:
     """Seconds of the row's current quiet run that its parker sampled.
 
@@ -907,10 +916,11 @@ def event(kind: str, tag: str, detail: str = "") -> None:
 def cmd_lease_create(args: argparse.Namespace) -> int:
     path = lease_path(args.tag)
     discard_lease(path)
+    lease_id = uuid.uuid4().hex
     atomic_json(
         path / "lease.json",
         {
-            "id": uuid.uuid4().hex,
+            "id": lease_id,
             "tag": args.tag,
             "holder_pid": args.pid,
             "owner_token": args.owner_token,
@@ -918,7 +928,45 @@ def cmd_lease_create(args: argparse.Namespace) -> int:
         },
     )
     event("lease-created", args.tag)
+    if getattr(args, "print_id", False):
+        print(lease_id)
     return 0
+
+
+def cmd_launch(args: argparse.Namespace) -> int:
+    path = lease_path(args.tag)
+    meta = read_json(path / "lease.json")
+    if not meta or meta.get("id") != args.lease_id:
+        return 1
+    # A separate, write-once file leaves the already running parker bound to
+    # immutable lease metadata. A late write cannot date a replacement lease.
+    with (path / f"launch-{args.lease_id}").open("x", encoding="utf-8") as handle:
+        json.dump({"at": time.time()}, handle)
+    return 0
+
+
+def launch_overlap(path: Path, meta: dict, started: float, finished: float) -> bool:
+    if not meta.get("id"):
+        return False
+    stamp = read_json(path / f"launch-{meta['id']}") or {}
+    launch = stamp.get("at")
+    return (
+        isinstance(launch, float)
+        and 0 < launch <= started < finished < math.inf
+        and meta["created_at"] <= launch
+        and started < launch + 612 and finished > launch + 600
+    )
+
+
+def record_exemption(tag: str, detail: str) -> bool:
+    """Only a held window may bridge the sample, including one that just passed its barrier."""
+    recorded = False
+    for record in record_rows():
+        if record.get("phase") == "held":
+            path = Path(record["path"]) / "exemptions" / f"{uuid.uuid4().hex}.json"
+            atomic_json(path, {"tag": tag, "detail": detail})
+            recorded = True
+    return recorded
 
 
 def cmd_lease_drop(args: argparse.Namespace) -> int:
@@ -1105,6 +1153,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
+                state.pop("held_since", None)
                 if state["state"] != "busy":
                     state["state"] = "busy"
                     state["quiet_since"] = now()
@@ -1113,6 +1162,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                 time.sleep(SESSION_POLL_SECONDS if session else FOLLOW_CALL_POLL_SECONDS)
                 continue
             if closed:
+                state.pop("held_since", None)
                 state["state"] = "busy"
                 state["quiet_since"] = now()
                 state["covered_through"] = now()
@@ -1134,6 +1184,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             records = [row for row in payload.get("records", []) if row["state"] != "expired"]
             sample = min(float(row["settle_sample_seconds"]) for row in records)
             threshold = min(float(row["settle_cpu"]) for row in records)
+            measured = True
             try:
                 cores, started, finished = sample_cores(
                     windows_native_pid(
@@ -1147,15 +1198,25 @@ def cmd_park(args: argparse.Namespace) -> int:
                     parks=parks,
                 )
             except (OSError, ValueError, subprocess.SubprocessError):
+                measured = False
                 cores, started, finished = threshold, time.time(), time.time()
             if cores < threshold:
                 if state["state"] != "parked":
                     state["quiet_since"] = started
                 state["state"] = "parked"
+                state.setdefault("held_since", started)
             else:
+                # Settling always restarts. Only hold coverage may bridge a spike.
+                exempt = (
+                    measured and math.isfinite(cores)
+                    and launch_overlap(path, meta, started, finished)
+                )
+                detail = f"{cores:.3f} {started:.6f}-{finished:.6f}"
+                if not (exempt and record_exemption(args.tag, detail)):
+                    event("busy", args.tag, detail)
+                    state.pop("held_since", None)
                 state["state"] = "busy"
                 state["quiet_since"] = finished
-                event("busy", args.tag, f"{cores:.3f} {started:.6f}-{finished:.6f}")
             state["covered_through"] = finished
             write_parker(parker_path, state)
             if session:
@@ -1383,8 +1444,7 @@ def coverage(record: dict, released_at: float) -> list[str]:
             row = by_tag.get(tag)
             parkers = row.get("parkers", []) if row else []
             covered = any(
-                entry.get("state") == "parked"
-                and float(entry.get("quiet_since", released_at + 1)) <= float(record["barrier_at"])
+                coverage_start(entry) <= float(record["barrier_at"])
                 and float(entry.get("covered_through", 0)) >= released_at
                 for entry in parkers
             )
@@ -1419,7 +1479,12 @@ def cmd_finish(args: argparse.Namespace) -> int:
     if over_budget:
         failures.append(BUDGET_CAUSE)
     if args.report:
-        write_report(args.report, "BREACH" if failures else "GUARDED", failures)
+        exemptions = []
+        for entry in sorted((path / "exemptions").glob("*.json")):
+            observation = read_json(entry)
+            if observation:
+                exemptions.append(f"{observation['tag']} exempt {observation['detail']}")
+        write_report(args.report, "BREACH" if failures else "GUARDED", failures + exemptions)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
     update_record(args.record, phase="released", released_at=now())
@@ -1452,6 +1517,11 @@ def parser() -> argparse.ArgumentParser:
     lease_create.add_argument("tag")
     lease_create.add_argument("--pid", type=int, required=True)
     lease_create.add_argument("--owner-token", default="")
+    lease_create.add_argument("--print-id", action="store_true")
+    launch = sub.add_parser("launch")
+    launch.add_argument("tag")
+    launch.add_argument("lease_id")
+    launch.set_defaults(func=cmd_launch)
     lease_create.set_defaults(func=cmd_lease_create)
     lease_drop = sub.add_parser("lease-drop")
     lease_drop.add_argument("tag")

@@ -381,7 +381,7 @@ ir_quiet_status() {
 
 ir_quiet_lease_create() {
     local pid="${2:-$$}"
-    python3 "$IR_QUIET_HELPER" lease-create "$1" --pid "$pid" \
+    python3 "$IR_QUIET_HELPER" lease-create "$1" --pid "$pid" "${@:3}" \
         --owner-token "$(ir_owner_token_for_pid "$pid")"
 }
 

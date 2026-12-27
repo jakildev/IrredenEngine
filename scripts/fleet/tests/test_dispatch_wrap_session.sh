@@ -89,6 +89,12 @@ cat > "$BIN/codex" <<'EOF'
 printf '%s\n' "$*" >> "$CODEX_ARGV_LOG"
 exit 1
 EOF
+# Only the lease fixtures put the real tool ahead of this stub. Other launches
+# must never create leases in the caller's lock root.
+cat > "$BIN/ir-acquire" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
 cat > "$BIN/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CLAUDE_ARGV_LOG"
@@ -327,7 +333,33 @@ rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
 echo "T5f: one session parker row while the runtime runs, none after the wrapper"
 QUIET_BIN="$TMPROOT/quiet-bin"; mkdir -p "$QUIET_BIN" "$TMPROOT/quiet-locks"
 ln -s "$SCRIPT_DIR/../../engine/tools/bin/ir-acquire" "$QUIET_BIN/ir-acquire"
-ln -s "$SCRIPT_DIR/fleet-quiet-wait" "$QUIET_BIN/fleet-quiet-wait"
+cat > "$QUIET_BIN/fleet-quiet-wait" <<'EOF'
+#!/usr/bin/env bash
+python3 - "$IR_LOCK_ROOT" <<'PY'
+import json, pathlib, sys, time
+root = pathlib.Path(sys.argv[1])
+for attempt in range(200):
+    rows = list(root.glob("quiet/leases/*/parkers/*/*.json"))
+    if rows:
+        break
+    time.sleep(.05)
+(root / "waiting").write_text(json.dumps([str(rows[0]), time.time()]))
+PY
+EOF
+cat > "$QUIET_BIN/check-launch" <<'EOF'
+#!/usr/bin/env bash
+python3 - "$IR_LOCK_ROOT" "$1" <<'PY'
+import json, pathlib, sys, time
+root = pathlib.Path(sys.argv[1])
+row, waited = json.loads((root / "waiting").read_text())
+lease = pathlib.Path(row).parents[2]
+meta = json.loads((lease / "lease.json").read_text())
+stamp = json.loads((lease / ("launch-" + meta["id"])).read_text())
+if meta["created_at"] < waited < stamp["at"] <= time.time() and pathlib.Path(row).exists():
+    (root / sys.argv[2]).touch()
+PY
+EOF
+chmod +x "$QUIET_BIN/fleet-quiet-wait" "$QUIET_BIN/check-launch"
 cat > "$QUIET_BIN/claude" <<'EOF'
 #!/usr/bin/env bash
 session_rows() { cat "$IR_LOCK_ROOT"/quiet/leases/*/parkers/*/*.json 2>/dev/null | grep -c '"session": true'; }
@@ -335,6 +367,7 @@ for _attempt in $(seq 1 200); do
     (( $(session_rows) > 0 )) && break
     sleep 0.05
 done
+check-launch claude-start
 session_rows > "$IR_LOCK_ROOT/rows-while-running"
 python3 -c 'import glob, json, sys
 print(json.load(open(glob.glob(sys.argv[1])[0]))["pid"])' \
@@ -346,6 +379,7 @@ chmod +x "$QUIET_BIN/claude"
   run_wrap sonnet high worker )
 assert_eq "$(tr -d ' \r' < "$TMPROOT/quiet-locks/rows-while-running")" "1" \
   "one session row while the runtime runs"
+[[ -f "$TMPROOT/quiet-locks/claude-start" ]] && ok "Claude launch after wait" || bad "Claude launch stamp"
 assert_eq "$(find "$TMPROOT/quiet-locks/quiet/leases" -name '*.json' | wc -l | tr -d ' ')" "0" \
   "no lease and no row after the wrapper exits"
 _session_pid=$(cat "$TMPROOT/quiet-locks/session.pid" 2>/dev/null)
@@ -667,6 +701,7 @@ if [[ -n "${STUB_CODEX_QUOTA:-}" ]]; then
     echo "You've hit your usage limit" >&2
     exit 1
 fi
+if [[ "$*" == *"resume"* ]]; then check-launch codex-resume; fi
 read -ra shell <<<"$STUB_TOOL_SHELL"
 PATH="$STUB_LOGIN_PATH:$PATH" "${shell[@]}" \
     'whence -w gh 2>/dev/null || type -t gh; gh issue view 7; echo "rc=$?"' >> "$STUB_TOOL_LOG" 2>&1
@@ -678,13 +713,16 @@ EOF
     { head -n 1 "$TMPROOT/git.saved"
       echo '[[ "$*" == *"--absolute-git-dir --git-common-dir"* ]] && { echo "$PWD/.git"; echo "$PWD/.git"; exit 0; }'
       tail -n +2 "$TMPROOT/git.saved"; } > "$BIN/git"
+    printf '%s' '{"session_id":"resume-test","role":"sonnet-reviewer","runtime":"codex","target":"review:engine:77","dispatch_id":"reused"}' > "$FLEET_SESSIONS_DIR/pool-9.session.json"
     ( cd "$CODEX_WT" && env -u 'BASH_FUNC_gh%%' -u FLEET_GH_ACTOR -u FLEET_GH_IDENTITY \
         -u FLEET_GH_LAUNCH_DEPTH FLEET_GH_ACCOUNTING=1 \
         FLEET_GH_LAUNCHER="$SCRIPT_DIR/gh-accounting-bin/gh" FLEET_GH_REAL="$CODEX_SHIM_DIR/gh" \
         FLEET_GH_PYTHON="$(command -v python3)" FLEET_GH_EVENT_ROOT="$CODEX_EVENTS" \
+        PATH="$QUIET_BIN:$PATH" IR_LOCK_ROOT="$TMPROOT/quiet-locks" IR_HOST_TOML="$TMPROOT/no-host.toml" \
         STUB_TOOL_SHELL="$tool_shell" STUB_LOGIN_PATH="$CODEX_SHIM_DIR:$CODEX_REAL_DIR" \
         "$WRAP" pane-9 gpt-5.6-terra high "$codex_role" "" live target=review:engine:77 codex sonnet \
         >/dev/null 2>>"$TMPROOT/stderr.log" )
+    [[ -f "$TMPROOT/quiet-locks/codex-resume" ]] && ok "Codex resume after wait" || bad "Codex resume stamp"
     tool_out="$(cat "$STUB_TOOL_LOG")"
     assert_absent "$tool_out" "function" "the tool shell sees no gh function"
     assert_contains "$tool_out" "REAL issue view 7" "the tool shell's raw gh reached the real gh"

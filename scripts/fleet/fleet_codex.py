@@ -301,6 +301,10 @@ def run(args):
     failure_messages = []
     with (log_dir / f"{sidecar.stem}-{time.time_ns()}.jsonl").open("w") as log, \
             tempfile.TemporaryFile(mode="w+") as errors:
+        if lease_id := env.pop("FLEET_QUIET_LEASE_ID", ""):
+            subprocess.run(
+                ["ir-acquire", "--quiet-launch", env["IR_QUIET_OWNER"], lease_id], check=False
+            )
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
         try:
             for line in proc.stdout:
