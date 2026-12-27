@@ -553,6 +553,11 @@ def main():
             return
         if parts[3] == "issues" and parts[5] == "events":
             print(json.dumps(rec.get("events", []))); return
+        if parts[3] == "issues" and argv[2:] == [] and parts[5] in (
+                "events?per_page=100", "comments?per_page=100"):
+            kind = parts[5].partition("?")[0]
+            if state.get("fail_read") == "hold_" + kind: die("gh: Bad Gateway (HTTP 502)", 1)
+            print(json.dumps(rec.get("hold_" + kind, []))); return
         if parts[3] == "issues" and parts[5] == "comments":
             if jq != ".[] | {body, user, performed_via_github_app} | tojson":
                 die("unmodeled jq " + str(jq))
@@ -3431,15 +3436,17 @@ class MergeHold(AutomergeCase):
                 gh.save(held)
             before = len(gh.writes())
             status, _, err = gh.tool(fleet_merge_hold, *args)
-            held = self.LABEL in gh.load()["items"][key]["labels"]
+            row = gh.load()["items"][key]
             wrote = len(gh.writes()) - before
-        self.set_label(held)
+        self.set_label(self.LABEL in row["labels"], hold_events=row["events"],
+                       hold_comments=row["comments"])
         return status, err, wrote
 
-    def set_label(self, held):
+    def set_label(self, held, **history):
         state = self.state()
         labels = state["pulls"]["10"]["labels"]
         labels[:] = [name for name in labels if name != self.LABEL] + [self.LABEL] * held
+        state["pulls"]["10"].update(history)
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
     def lane_pass(self):
@@ -3485,6 +3492,27 @@ class MergeHold(AutomergeCase):
                 self.assertNotEqual(status, 0)
                 self.assertEqual(wrote, 0, err)
         self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_merge_hold_a_release_took_off_unread_still_blocks(self):
+        """A second session replaces the hold between the release's last read and
+        its removal, and the release cannot read GitHub after it."""
+        def replaced(gh, state):
+            state["items"][f"{SLUG}#20"].update(state="closed", merged_at=gh.STAMP)
+            state.update(on_delete={
+                "label": self.LABEL, "fail": ["pulls/10"],
+                "record": {"kind": "close", "repo": SLUG, "number": 30, "reason": "newer"}})
+        status, err, _ = self.hold_tool("set", "10", "--reason", "it goes second",
+                                        *self.CONDITIONS["merge"])
+        self.assertEqual(status, 0, err)
+        status, err, _ = self.hold_tool("release", "10", change=replaced)
+        self.assertEqual(status, 0, err)
+        self.assertNotIn(self.LABEL, self.state()["pulls"]["10"]["labels"])
+        self.assert_refused(f"{self.LABEL} was taken off without a release")
+        self.assertEqual(self.gh_calls(ASYNC_PUT), [])
+
+    def test_an_unread_merge_hold_history_refuses(self):
+        self.set_state({"10": eligible_pr(10, HEAD_A)}, fail_read="hold_events")
+        self.assert_refused("merge-hold history unreadable")
 
     def test_a_merge_hold_added_during_the_trial_refuses_the_merge(self):
         trial_gate = lane.trial_gate

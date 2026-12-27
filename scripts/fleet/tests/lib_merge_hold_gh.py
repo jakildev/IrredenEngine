@@ -15,8 +15,10 @@ State, built by `item` and `new_state`:
    "items": {"<owner/repo>#<N>": {"pull": bool, "state", "merged_at", "head",
        "labels": [...], "events": [...], "comments": [...],
        optional "moved": "<owner/repo>" for a transferred issue}},
-   optional "on_delete": {"label": <name>}: a second session applies the label
-       again just before the next label DELETE reaches GitHub}
+   optional "on_delete": {"label": <name>, optional "record": {...}, optional
+       "fail": [path fragments]}: a second session applies the label again, with
+       that record, just before the next label DELETE reaches GitHub, and the
+       fragments fail from then on}
 """
 import contextlib
 import io
@@ -139,7 +141,11 @@ def answer(argv, stdin):
         again = state.pop("on_delete", None)
         if again:
             label_off(state, key, again["label"])
-            label_on(state, key, again["label"])
+            event = label_on(state, key, again["label"])
+            if again.get("record"):
+                record = {"v": 1, "event": event, **again["record"]}
+                comment(state, key, f"<!-- fleet-merge-hold {json.dumps(record)} -->\nheld")
+            state["fail"] += again.get("fail", [])
         if name not in state["items"][key]["labels"]:
             raise Failed("gh: Label does not exist (HTTP 404)")
         label_off(state, key, name)

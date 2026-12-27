@@ -29,6 +29,9 @@ REPO = "jakildev/IrredenEngine"
 PR = f"{REPO}#10"
 OLD, NEW = "a" * 40, "b" * 40
 WHY = ("--reason", "the baseline moves first")
+COMMENT = f"pr comment 10 --repo {REPO} --body-file -"
+DELETE = f"api -X DELETE repos/{REPO}/issues/10/labels/fleet%3Amerge-hold"
+NEWER = {"kind": "close", "repo": REPO, "number": 30, "reason": "a second session's"}
 CONDITIONS = {
     "merge": ("--after-merge", "#20"),
     "close": ("--after-close", "#30"),
@@ -125,7 +128,13 @@ class Set(HoldCase):
                 ((*WHY, "--reading", ""), 1),
                 ((*WHY, "--after-merge", ""), 1),
                 ((*WHY, "--after-close", "soon"), 1),
-                (("--reason", "  ", *CONDITIONS["merge"]), 1)):
+                (("--reason", "  ", *CONDITIONS["merge"]), 1),
+                ((*WHY, *CONDITIONS["merge"], "--after-merge", "#21"), 2),
+                ((*WHY, *CONDITIONS["merge"], "--after-merge=#20"), 2),
+                ((*WHY, "--after-close=#30", *CONDITIONS["close"]), 2),
+                ((*WHY, *CONDITIONS["reading"], "--reading", "another"), 2),
+                ((*WHY, *CONDITIONS["owner"], "--owner-step", "another"), 2),
+                ((*WHY, *WHY, *CONDITIONS["merge"]), 2)):
             with self.subTest(args=args):
                 self.run_refused("set", "10", *args, code=code)
         self.assertEqual(gh.writes(), [])
@@ -189,9 +198,9 @@ class Release(HoldCase):
                 self.meet(kind)
                 before = len(gh.writes())
                 self.run_ok("release", "10")
-                self.assertEqual(gh.writes()[before:], [
-                    f"api -X DELETE repos/{REPO}/issues/10/labels/fleet%3Amerge-hold"])
+                self.assertEqual(gh.writes()[before:], [COMMENT, DELETE])
                 self.assertEqual(self.row()["labels"], ["fleet:approved"])
+                self.assertIsNone(hold.unreleased(REPO, 10))
 
     def test_an_owner_step_is_released_only_as_done(self):
         self.set_hold("owner")
@@ -211,13 +220,70 @@ class Release(HoldCase):
         self.run_refused("release", "10", says="has no record")
         self.assertTrue(self.held())
 
-    def test_a_hold_set_between_the_read_and_the_removal_is_put_back(self):
+    def replace_on_delete(self, **extra):
         self.set_hold("merge")
         self.meet("merge")
-        self.edit(lambda state: state.update(on_delete={"label": hold.LABEL}))
+        self.edit(lambda state: state.update(on_delete={"label": hold.LABEL, **extra}))
+
+    def test_a_hold_set_between_the_read_and_the_removal_is_put_back(self):
+        self.replace_on_delete()
         self.assertIn("put back", self.run_ok("release", "10"))
         self.assertTrue(self.held())
         self.run_refused("release", "10", says="has no record")
+
+    def test_a_replaced_hold_comes_back_with_its_record(self):
+        self.replace_on_delete(record=NEWER)
+        self.assertIn("waits for #30 to close", self.run_ok("release", "10"))
+        self.assertIn("waits for #30 to close (waiting", self.run_ok("show", "10"))
+        self.meet("close")
+        self.run_ok("release", "10")
+        self.assertIsNone(hold.unreleased(REPO, 10))
+
+    def test_a_failed_check_after_the_removal_leaves_the_newer_hold_known(self):
+        for fail in ("/events", "/comments", "pulls/10", "api -X POST"):
+            with self.subTest(fail=fail):
+                self.setUp()
+                self.replace_on_delete(record=NEWER, fail=[fail])
+                self.assertIn("could not be ruled out", self.run_ok("release", "10"))
+                self.assertFalse(self.held())
+                self.edit(lambda state: state.update(fail=[]))
+                self.assertEqual(hold.unreleased(REPO, 10).record["number"], 30)
+                self.run_refused("set", "10", *WHY, *CONDITIONS["owner"],
+                                 says="without a release")
+                self.assertIn("put back", hold.restore(REPO, 10))
+                self.assertTrue(self.held())
+                self.assertIsNone(hold.restore(REPO, 10))
+
+    def test_a_record_shows_a_newer_hold_the_event_list_does_not_have_yet(self):
+        self.replace_on_delete(record=NEWER, fail=["pulls/10"])
+        self.run_ok("release", "10")
+
+        def lag(state):
+            row = state["items"][PR]
+            row["events"] = row["events"][:1]
+        self.edit(lag)
+        self.assertEqual(hold.unreleased(REPO, 10).record["number"], 30)
+
+    def test_a_removal_without_the_tool_is_no_release(self):
+        self.set_hold("owner")
+        self.edit(lambda state: gh.label_off(state, PR, hold.LABEL))
+        body = hold.release_body(self.row()["events"][0]["id"], "done")
+        self.edit(lambda state: gh.comment(state, PR, body, login="stranger"))
+        self.assertIsNotNone(hold.unreleased(REPO, 10))
+        self.assertIn("the owner: apply human:baseline-raise", hold.restore(REPO, 10))
+        self.run_ok("release", "10", "--owner-done")
+        self.assertIsNone(hold.unreleased(REPO, 10))
+
+    def test_a_release_that_cannot_be_recorded_keeps_the_label(self):
+        self.set_hold("merge")
+        self.meet("merge")
+        self.edit(lambda state: state["fail"].append("pr comment"))
+        self.run_refused("release", "10", says="was not posted", writes=[COMMENT])
+        self.assertTrue(self.held())
+
+    def test_a_pull_request_never_held_has_no_comment_read(self):
+        self.edit(lambda state: state["fail"].append("/comments"))
+        self.assertIsNone(hold.unreleased(REPO, 10))
 
     def test_an_unreadable_condition_stays_held(self):
         self.set_hold("merge")
@@ -345,8 +411,8 @@ class Command(HoldCase):
         event = self.row()["events"][-1]["id"]
         self.meet("merge")
         for bound, says in ((event - 1, "a newer hold was set"), (event, "R17 lifted")):
-            finding = {"apply": {"repo": REPO, "pr": 10, "event": bound}}
-            done = command(ROOT / "fleet_merge_hold.py", "lift", input=json.dumps(finding))
+            finding = {"apply": {"type": hold.LIFT, "repo": REPO, "pr": 10, "event": bound}}
+            done = command(ROOT / "fleet_merge_hold.py", "apply", input=json.dumps(finding))
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn(says, done.stdout)
         self.assertFalse(self.held())

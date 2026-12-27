@@ -4957,9 +4957,9 @@ cmd_check_stale() {
 # escalates like R2 when the repair keeps failing; R16 reports, and never acts
 # on, an open issue a merged PR names with `Refs` and a queued master-red
 # incident whose workflow is green again; R17 lifts a fleet:merge-hold whose
-# named condition is met, and flags one with no valid record or a condition that
-# can no longer be met. The periodic scout spawn
-# lives in fleet-state-scout.
+# named condition is met, puts back one that is off without a release, and flags
+# one with no valid record or a condition that can no longer be met. The
+# periodic scout spawn lives in fleet-state-scout.
 
 # reconcile_fs_claims_json
 #   Emit the host-local FS claim set as a JSON array, one object per claim
@@ -5932,10 +5932,19 @@ if incidents and checks_red.master_watch_fresh(state_dir, now=now):
 import fleet_merge_hold as merge_hold
 for repo in repos:
     for pr in repo_data[repo]["prs"]:
-        if merge_hold.LABEL not in labelset(pr):
-            continue
+        labels = labelset(pr)
         n = pr.get("number")
+        held = merge_hold.LABEL in labels
+        if not held and checks_red.APPROVED not in labels:
+            continue
         try:
+            if not held:
+                if merge_hold.unreleased(repo, n):
+                    add("R17", repo, n, "pr", ["label", "pr"],
+                        "merge hold taken off without a release; put it back",
+                        "newest application of the label has no release comment",
+                        apply={"type": merge_hold.RESTORE, "repo": repo, "pr": n})
+                continue
             hold, state, why = merge_hold.assess(repo, n)
         except merge_hold.Unreadable as exc:
             print("fleet-claim reconcile: R17 left the merge hold on %s PR#%s: %s"
@@ -5947,7 +5956,7 @@ for repo in repos:
             add("R17", repo, n, "pr", ["label", "pr"],
                 "merge hold met: %s; remove %s" % (why, merge_hold.LABEL),
                 "record bound to the label's current application, condition read live",
-                apply={"type": "lift_merge_hold", "repo": repo, "pr": n,
+                apply={"type": merge_hold.LIFT, "repo": repo, "pr": n,
                        "event": hold.event})
         else:
             add("R17", repo, n, "pr", ["label", "pr"],
@@ -6199,11 +6208,11 @@ PYEOF
                         printf 'R15:%s:pr:%s %s\n' "$m_repo" "$m_pr" "$m_outcome" >> "$work/repair-outcomes"
                     fi
                     ;;
-                lift_merge_hold)
+                lift_merge_hold|restore_merge_hold)
                     # R17: the module reads the hold and its condition again
-                    # before its one removal, and prints what it did.
+                    # before it writes, and prints what it did.
                     local l_line
-                    l_line=$(printf '%s' "$line" | python3 "$FLEET_LIB_DIR/fleet_merge_hold.py" lift 2>&1 \
+                    l_line=$(printf '%s' "$line" | python3 "$FLEET_LIB_DIR/fleet_merge_hold.py" apply 2>&1 \
                         | tr -d '\r') || true
                     echo "  reconcile --apply: $l_line"
                     ;;
@@ -8315,7 +8324,9 @@ commands:
                                         label after a second live read. No
                                         valid record, or a condition that can
                                         no longer be met: flag-only. Never
-                                        lifts an owner step.
+                                        lifts an owner step. On an approved PR,
+                                        a hold that is off with no release
+                                        comment is put back.
                                 R2 (orphaned WIP/feedback PR with no claim,
                                 read as R7 reads it for a WIP PR, naming any
                                 host pin that keeps it off this host;

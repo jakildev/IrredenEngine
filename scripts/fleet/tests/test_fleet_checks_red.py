@@ -374,6 +374,85 @@ class SuiteComparison(unittest.TestCase):
         self.assertIn("never started", why)
 
 
+class OwnerBaselineStep(unittest.TestCase):
+    """An approved head whose red `baseline-edits` waits for the owner's label,
+    under a merge hold that says so."""
+
+    HOLD, RAISE = subject.fleet_merge_hold.LABEL, subject.fleet_baseline_status.OWNER_LABEL
+    STATUS = {"__typename": "StatusContext", "context": "baseline-edits", "state": "FAILURE",
+              "startedAt": "2026-11-10T12:07:00Z", "targetUrl": ""}
+
+    def read(self, labels, hold=None, answer="failure", labelled=False, rollup=()):
+        """`(op, why)` for a head read by `live_read` itself. `hold` is the
+        active hold's record, or an exception its read raises."""
+        status = {"context": "baseline-edits", "state": answer,
+                  "description": subject.fleet_baseline_status.description(
+                      "master", labelled, "1" * 40, "2" * 40)}
+
+        def gh_json(args):
+            if args[0] == "pr":
+                return {"state": "OPEN", "headRefOid": H1, "baseRefName": "master",
+                        "mergeable": "MERGEABLE", "labels": [{"name": n} for n in labels],
+                        "statusCheckRollup": [*rollup, {**self.STATUS, "state": answer.upper()}]}
+            if args[1].endswith("/status"):
+                return {"statuses": [status]}
+            return {"sha": ("1" if "ratchet_registry" in args[1] else "2") * 40}
+
+        def fetch(_repo, _number):
+            if isinstance(hold, Exception):
+                raise hold
+            return subject.fleet_merge_hold.Hold("active", 1, T_FAIL, hold), []
+
+        with mock.patch.object(subject, "_gh_json", gh_json), \
+                mock.patch.object(subject.fleet_merge_hold, "fetch_hold", fetch), \
+                clock_at(BOUND - 1):
+            op, why, _, _ = subject.decide(
+                {"headRefOid": H1, "baseRefName": "master"},
+                subject.live_read(subject.ENGINE_SLUG, 5101), lambda: SENT_BACK, list,
+                lambda own: ("route", "", [[f[0], f[3]] for f in own]), set(), BY_NAME, {})
+        return op, why
+
+    @staticmethod
+    def owner(what="apply human:baseline-raise"):
+        return {"kind": "owner", "what": what, "reason": "the raise is right"}
+
+    def test_the_step_keeps_the_approval_through_to_the_merge(self):
+        held = [subject.APPROVED, self.HOLD]
+        self.assertEqual(self.read(held, self.owner()), (None, ""))
+        # The owner applies the label; the check has not answered for it yet.
+        self.assertIsNone(self.read([*held, self.RAISE], self.owner())[0])
+        released = [subject.APPROVED, self.RAISE]
+        self.assertIsNone(self.read(released, answer="success", labelled=True)[0])
+
+    def test_a_label_from_an_earlier_round_stays_while_the_step_waits(self):
+        op, why = self.read([subject.APPROVED, self.HOLD, subject.LABEL], self.owner())
+        self.assertIsNone(op)
+        self.assertIn("waits for the owner's human:baseline-raise", why)
+
+    def test_only_that_active_step_holds_the_route(self):
+        held = [subject.APPROVED, self.HOLD]
+        for name, args in {
+                "no hold": ([subject.APPROVED],),
+                "another owner step": (held, self.owner("apply human:baseline-raise-later")),
+                "another kind": (held, {**self.owner(), "kind": "reading"}),
+                "no record": (held, None),
+                "red with the label on": ([*held, self.RAISE], self.owner(), "failure", True),
+        }.items():
+            with self.subTest(name):
+                op, why = self.read(*args)
+                self.assertEqual(op, "route")
+                self.assertIn("failed baseline-edits", why)
+
+    def test_another_failure_still_routes_without_naming_the_step(self):
+        op, why = self.read([subject.APPROVED, self.HOLD], self.owner(), rollup=RED)
+        self.assertEqual(op, "route")
+        self.assertNotIn("baseline-edits", why)
+
+    def test_an_unread_hold_writes_nothing(self):
+        op, _ = self.read([subject.APPROVED, self.HOLD], subject.Unreadable("HTTP 502"))
+        self.assertIsNone(op)
+
+
 class IncidentReplays(unittest.TestCase):
     def test_0728_prior_route_with_no_base_reading_writes_nothing(self):
         actual = read(FakeGitHub(

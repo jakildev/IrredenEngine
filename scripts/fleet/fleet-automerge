@@ -9,7 +9,8 @@
 # public, and nobody else's pull request is the lane's to merge), the
 # canonical label predicate (fleet_merge_class.label_block_reason:
 # `fleet:approved` present, nothing parked, held, claimed or human-owned, and
-# no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
+# no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), no merge hold taken
+# off without a release that names it (fleet_merge_hold.unreleased), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
 # status is replaced by the verdict fleet_checks_aggregate computes from the
 # head's live checks and always-run gates at its first pull_request run,
@@ -104,6 +105,7 @@ import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import fleet_merge_hold  # noqa: E402
 import fleet_owed_workflows as owed_workflows  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_trial_merge  # noqa: E402
@@ -933,6 +935,16 @@ def approved_label_age(slug, number, now):
     return (now - max(stamped)).total_seconds()
 
 
+def merge_hold_block_reason(slug, number):
+    """Why a PR without the merge-hold label is still held, or None: a hold
+    was taken off, and no release names it."""
+    try:
+        lost = fleet_merge_hold.unreleased(slug, number)
+    except (fleet_gate_reader.Unreadable, KeyError, TypeError) as exc:
+        return f"merge-hold history unreadable: {exc}"
+    return lost and f"{mc.MERGE_HOLD_LABEL} was taken off without a release"
+
+
 def open_master_red(slug):
     """`{number: workflow}` of the open red-master incidents. The workflow is
     None unless the fleet opened the incident and its body carries exactly one
@@ -1057,6 +1069,9 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
         passed, computed = computed_all_checks(slug, number, head, workflows, owed, suite_run)
         if not passed:
             return refuse(computed)
+    reason = merge_hold_block_reason(slug, number)
+    if reason:
+        return refuse(reason)
     trial = None
     trial_summary = ""
     if enablement.trial_enabled:

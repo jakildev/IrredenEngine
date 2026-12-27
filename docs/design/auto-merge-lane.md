@@ -199,6 +199,15 @@ module docstring of `fleet_merge_hold.py` has the record format.
 - **An owner step has no automatic release.** Every fleet session posts under
   the owner's login, so no comment can stand for the owner's word.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
+- **A label that is off is no release.** GitHub removes a label by name, so a
+  session that lifts one hold can take off a newer one it never read. A release
+  first posts a comment naming the application it lifts, and the lane refuses a
+  PR whose newest application has none, or whose history it cannot read. The
+  releasing session and R17 put such a hold back with its record. Taking the
+  label off by hand is therefore no release either.
+- **An owner step that names `human:baseline-raise` keeps the approval.** Until
+  the owner applies that label, R12 does not send the PR back for a red
+  `baseline-edits`. Any other failure of its own still does.
 
 `fleet-decisions` lists an owner step under Decisions with its reason and age,
 the other holds on one status line, and no held PR in a merge queue. A reason
