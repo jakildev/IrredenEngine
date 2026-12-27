@@ -297,7 +297,9 @@ void main() {
         deltaT2 = pos3DtoPos2DIso(t2View) * scale;
     }
 
-    const bool gridCoversContact = (perAxis || cardinalFaceCanonicalVoxel) &&
+    // The occupancy grid still contains the hidden voxels beyond a fog cut.
+    const bool perAxisContact = perAxis && !decodeCutFace(imageLoad(trixelEntityIds, pixel).xy);
+    const bool gridCoversContact = (perAxisContact || cardinalFaceCanonicalVoxel) &&
         contactGridCoversFace(contactPos3D, faceId, t1, t2);
     float occlusion = 0.0;
     if (gridCoversContact) {
@@ -307,7 +309,7 @@ void main() {
             crossAxisContact(contactPos3D, faceId, t2) +
             crossAxisContact(contactPos3D, faceId, -t2)
         );
-    } else if (perAxis) {
+    } else if (perAxisContact) {
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t1, size);
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, -t1, size);
         occlusion += crossAxisContactOcclusionFromStore(pos3D, faceId, t2, size);

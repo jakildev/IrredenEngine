@@ -1,7 +1,9 @@
-"""Pin marked cardinal AO bindings and world-candidate lookup."""
+"""Pin voxel contact AO bindings and receiver eligibility across render routes."""
 
 import unittest
 from pathlib import Path
+
+from shader_contract_helpers import compact, extract_block, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "engine/render/src/shaders"
@@ -36,8 +38,11 @@ def assert_shader_contract(source):
         raise AssertionError("face-canonical AO must retain exactly four tangent candidates")
     if "if (cardinalFaceCanonicalVoxel)" not in source:
         raise AssertionError("marked cardinal pixels do not broadcast the face result")
-    if "(perAxis || cardinalFaceCanonicalVoxel) &&" not in source:
-        raise AssertionError("unmarked pixels must not query world-grid coverage")
+    if ("perAxisContact = perAxis && !decodeCutFace(imageLoad(trixelEntityIds, pixel).xy)"
+            not in compact(source)
+            or "(perAxisContact || cardinalFaceCanonicalVoxel) &&" not in source
+            or "else if (perAxisContact)" not in source):
+        raise AssertionError("cut faces must skip both grid and fallback contacts")
     if "contactGridCoversFace" not in source or "crossAxisContactOcclusionFromStore" not in source:
         raise AssertionError("out-of-window receivers must preserve the prior AO lookup")
 
@@ -48,7 +53,8 @@ def assert_overflow_contract(source):
         "voxelContactGridCovers(ownerCell,",
         "voxelContactGridBit(ownerCell,",
         "if (gridCovers) return gridContacts;",
-        "aoEnabled != 0",
+        "cellWord = overflowScratch[entryBase + 0u]",
+        "aoEnabled != 0 && !overflowEntryIsCutFace(cellWord)",
         "voxelContactAO(contacts)",
         "packOverflowVoxelContacts(",
     ):
@@ -58,12 +64,14 @@ def assert_overflow_contract(source):
 
 def assert_system_contract(source):
     binding = "bindAsImage(5, TextureAccess::READ_ONLY, TextureFormat::RG32UI)"
-    if source.count(binding) != 2:
-        raise AssertionError("entity IDs must bind for main AO and restore after per-axis AO")
-    main = source.find(binding)
+    callback = compact(extract_block(source, "dispatchPerAxisCells("))
+    axis_binding = f"tex.entityIds_.second->{binding}"
+    if source.count(binding) != 3 or axis_binding not in callback.replace(" ->", "->"):
+        raise AssertionError("per-axis AO must read the current axis's entity IDs")
+    main = source.find("canvasTextures.getTextureEntityIds()")
     per_axis = source.find("dispatchPerAxisAO(*perAxisCanvases_")
-    restore = source.rfind(binding)
-    if not (main < per_axis < restore):
+    restore = source.find("mainTextures.getTextureEntityIds()")
+    if not (0 <= main < source.find(binding) < per_axis < restore < source.rfind(binding)):
         raise AssertionError("slot 5 restore must follow the per-axis dispatches")
     if "worldOccupancyBuf_->bindBase(" not in source:
         raise AssertionError("AO must rebind world occupancy after geometry borrows slot 28")
@@ -89,6 +97,17 @@ def assert_lattice_contract(common, stage2):
 
 
 class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
+    def test_cut_faces_skip_grid_and_fallback_contacts(self):
+        source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
+        assert_shader_contract(source)
+        for guard, replacement in (
+            (" && !decodeCutFace(imageLoad(trixelEntityIds, pixel).xy)", ""),
+            ("perAxisContact ||", "perAxis ||"),
+            ("else if (perAxisContact)", "else if (perAxis)"),
+        ):
+            with self.subTest(guard=guard), self.assertRaises(AssertionError):
+                assert_shader_contract(replace_once(source, guard, replacement))
+
     def test_glsl_and_metal_share_face_canonical_contract(self):
         source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
         assert_shader_contract(source)
@@ -106,7 +125,11 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
             source = (SHADERS / name).read_text()
             with self.subTest(shader=name):
                 assert_overflow_contract(source)
-                for token in ("if (gridCovers) return gridContacts;", "aoEnabled != 0"):
+                for token in (
+                    "if (gridCovers) return gridContacts;",
+                    "aoEnabled != 0",
+                    " && !overflowEntryIsCutFace(cellWord)",
+                ):
                     with self.assertRaises(AssertionError):
                         assert_overflow_contract(source.replace(token, ""))
         lighting = LIGHTING_SYSTEM.read_text()
@@ -116,6 +139,10 @@ class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
     def test_entity_id_image_is_bound_and_restored(self):
         source = SYSTEM.read_text()
         assert_system_contract(source)
+        with self.assertRaises(AssertionError):
+            assert_system_contract(replace_once(
+                source, "tex.entityIds_.second", "mainTextures.getTextureEntityIds()"
+            ))
         restore = source.rfind("bindAsImage(5")
         mutant = source[:restore] + source[restore:].replace(
             "bindAsImage(5, TextureAccess::READ_ONLY, TextureFormat::RG32UI)",
