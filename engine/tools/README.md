@@ -148,8 +148,11 @@ lease has a quiet process tree. Exit 75 means the drain deadline expired and
 the command did not run. The benchmark takes its CPU budget before draining,
 then takes GPU and perf after the barrier. The barrier's held phase covers
 that post-barrier lock wait as well as command execution, so snapshotted
-leases must remain parked throughout both. Exit 76 means activity resumed
-during the hold and the measurement is contaminated. `ir-run` reports these as
+leases must remain parked throughout both. One window holds at a time: a
+benchmark that reaches its barrier inside another's hold goes on draining until
+that hold is released, and is refused if its drain deadline comes first. Exit 76
+means the hold does not certify the measurement: activity resumed inside it, or
+one of the other conditions below failed. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
@@ -190,8 +193,10 @@ queued benchmark's own.
   begins, and the release continues it (`SIGCONT`); a call that returned or was
   refused meanwhile is read then. The lease that asked for the window keeps its
   runtime, because its benchmark writes to it. Each stop is recorded in the
-  lease before it is sent, so a window whose owner was killed, a dropped lease
-  and an ending session parker each continue the runtime. One that died while
+  lease, with its window, before it is sent. The window that stopped a runtime
+  continues it; so do the session parker once that window no longer holds or
+  the parker itself ends, and every removal of the lease: a drop, the sweep of
+  a dead holder's lease, a new lease on the tag. One that died while
   stopped ends the hold `BREACH` with `<tag> runtime-gone`. `[quiet]
   hold_runtimes = "off"` (env `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime
   running and only sampled, as native Windows always does. `fleet_codex.py`

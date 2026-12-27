@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import ctypes.wintypes
 import functools
@@ -19,7 +20,13 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 ROOT = Path(os.environ["IR_LOCK_ROOT"]) / "quiet"
 RECORDS = ROOT / "records"
@@ -27,6 +34,12 @@ LEASES = ROOT / "leases"
 DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 LEDGER = ROOT / "ledger"
+HOLD_LOCK = ROOT / "hold.lock"
+RUNTIME_FILE = "runtime.json"
+RUNTIME_HELD_FILE = "runtime-held.json"
+# A held runtime is stopped with a signal no process can ignore; native Windows
+# has none, and a lease there keeps a runtime that is only sampled.
+HOLDS_RUNTIMES = fcntl is not None and hasattr(signal, "SIGSTOP")
 REQUIRED_RECORD_FIELDS = frozenset(
     {"pid", "phase", "requested_at", "linger_seconds", "max_seconds"}
 )
@@ -542,6 +555,11 @@ def sample_cores(
     time.sleep(duration)
     after, after_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
+    if platform.system() != "Windows":
+        # A stopped runtime reaps nothing: a call that exits under it keeps its
+        # own total, with those of the children it reaped, while the macOS
+        # process table no longer lists it.
+        after.update(cpu_times(before.keys() - after.keys()))
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
         # A child that was visible in the first snapshot and reaped before the
@@ -563,22 +581,48 @@ def lease_path(tag: str) -> Path:
     return LEASES / tag
 
 
-def discard_lease(path: Path) -> None:
-    """Move the lease aside in one step, then delete it.
+@contextlib.contextmanager
+def hold_lock() -> Iterator[None]:
+    """Serialize a window's entry to its hold with every stop and continue of a runtime.
+
+    The kernel drops the lock with its process, so a killed helper leaves none.
+    It is not re-entrant: `discard_lease` takes it, so no caller that holds it
+    may sweep leases. Where no runtime is ever stopped there is nothing to
+    serialize.
+    """
+    if not HOLDS_RUNTIMES:
+        yield
+        return
+    ROOT.mkdir(parents=True, exist_ok=True)
+    with HOLD_LOCK.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def discard_lease(path: Path, meta: dict | None = None) -> None:
+    """Continue the lease's stopped runtime, move the lease aside in one step, delete it.
+
+    With `meta`, only while the lease at `path` is still the one it describes.
+    The stop is recorded inside the lease, so one disposed of with a stop still
+    standing would leave its runtime with nothing that knows to continue it.
 
     The rename leaves no moment at which a parker's row write can land in a
     half-deleted lease. Windows refuses it while a file inside is held open, so
     the in-place delete covers a rename that never lands.
     """
     dropped = DROPPED / uuid.uuid4().hex
-    try:
-        DROPPED.mkdir(parents=True, exist_ok=True)
-        replace_retrying_sharing_violation(str(path), dropped)
-    except FileNotFoundError:
-        return
-    except OSError:
-        shutil.rmtree(path, ignore_errors=True)
-        return
+    with hold_lock():
+        if meta is not None and read_json(path / "lease.json") != meta:
+            return
+        continue_runtime(path)
+        try:
+            DROPPED.mkdir(parents=True, exist_ok=True)
+            replace_retrying_sharing_violation(str(path), dropped)
+        except FileNotFoundError:
+            return
+        except OSError:
+            shutil.rmtree(path, ignore_errors=True)
+            return
     shutil.rmtree(dropped, ignore_errors=True)
 
 
@@ -653,7 +697,7 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
         if not pid_alive(
             int(meta.get("holder_pid", 0)), str(meta.get("owner_token", ""))
         ):
-            discard_lease(path)
+            discard_lease(path, meta)
             continue
         parkers = live_parkers(path, meta)
         meta["state"] = lease_state(parkers, quiet_seconds)
@@ -924,18 +968,8 @@ def cmd_lease_create(args: argparse.Namespace) -> int:
 
 def cmd_lease_drop(args: argparse.Namespace) -> int:
     event("lease-dropped", args.tag)
-    path = lease_path(args.tag)
-    release_runtime(path)
-    discard_lease(path)
+    discard_lease(lease_path(args.tag))
     return 0
-
-
-RUNTIME_FILE = "runtime.json"
-RUNTIME_HELD_FILE = "runtime-held.json"
-
-# A held runtime is stopped with a signal no process can ignore; native Windows
-# has none, and a lease there keeps a runtime that is only sampled.
-HOLDS_RUNTIMES = os.name != "nt" and hasattr(signal, "SIGSTOP")
 
 
 def cmd_lease_runtime(args: argparse.Namespace) -> int:
@@ -947,9 +981,12 @@ def cmd_lease_runtime(args: argparse.Namespace) -> int:
     """
     path = lease_path(args.tag)
     meta = read_json(path / "lease.json")
-    if not meta or not HOLDS_RUNTIMES:
+    # A process with no readable start stamp has ended, and a row without one
+    # would match whatever takes its pid.
+    start_time = process_start(args.pid)
+    if not meta or not HOLDS_RUNTIMES or start_time is None:
         return 0
-    row = {"lease": meta.get("id", ""), "pid": args.pid, "start_time": process_start(args.pid) or 0}
+    row = {"lease": meta.get("id", ""), "pid": args.pid, "start_time": start_time}
     try:
         replace_json(path / RUNTIME_FILE, row)
     except FileNotFoundError:
@@ -959,18 +996,16 @@ def cmd_lease_runtime(args: argparse.Namespace) -> int:
 
 def runtime_alive(row: dict) -> bool:
     pid = int(row.get("pid", 0))
-    if not pid_alive(pid):
-        return False
-    start_time = int(row.get("start_time", 0))
-    return not start_time or process_start(pid) == start_time
+    return pid_alive(pid) and process_start(pid) == row.get("start_time")
 
 
 def stop_runtimes(record: dict) -> None:
-    """Stop every lease's registered runtime for the hold of `record`.
+    """Stop every lease's registered runtime for the hold of `record`; the caller has the hold lock.
 
     The lease that asked for the window keeps its runtime: its benchmark writes
-    to it. Each stop is written to the lease before it is sent, so a stop whose
-    window never releases it is still found and undone.
+    to it. Each stop is written to the lease before it is sent, with the window
+    it belongs to, so a stop whose window never releases it is still found and
+    undone.
     """
     if not HOLDS_RUNTIMES or record.get("hold_runtimes") == "off":
         return
@@ -982,14 +1017,14 @@ def stop_runtimes(record: dict) -> None:
         if meta.get("tag") == record.get("owner") or not runtime_alive(row):
             continue
         try:
-            replace_json(path / RUNTIME_HELD_FILE, row)
+            replace_json(path / RUNTIME_HELD_FILE, {**row, "window": record["id"]})
             os.kill(int(row["pid"]), signal.SIGSTOP)
         except (OSError, ValueError):
             continue
 
 
-def release_runtime(path: Path) -> bool:
-    """Continue the runtime a window stopped for the lease at `path`.
+def continue_runtime(path: Path) -> bool:
+    """Continue the runtime a window stopped for the lease at `path`; the caller has the hold lock.
 
     False when that runtime died while it was stopped: its session did not come
     back from the hold.
@@ -1003,42 +1038,36 @@ def release_runtime(path: Path) -> bool:
             os.kill(int(held["pid"]), signal.SIGCONT)
         except (OSError, ValueError):
             alive = False
-    try:
-        (path / RUNTIME_HELD_FILE).unlink()
-    except FileNotFoundError:
-        pass
+    (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
     return alive
 
 
-def release_runtimes() -> list[str]:
-    """Continue every stopped runtime; returns the tags whose runtime died stopped.
-
-    One window holds at a time: a benchmark takes its CPU slots before its
-    barrier, so the window that ends is the one that stopped them.
-    """
+def release_runtimes(window: str) -> list[str]:
+    """Continue the runtimes `window` stopped; returns the tags whose runtime died stopped."""
     lost = []
-    for path in LEASES.iterdir() if LEASES.exists() else []:
-        if not release_runtime(path):
-            lost.append(path.name)
+    with hold_lock():
+        for path in LEASES.iterdir() if LEASES.exists() else []:
+            held = read_json(path / RUNTIME_HELD_FILE)
+            if held and held.get("window") == window and not continue_runtime(path):
+                lost.append(path.name)
     return lost
 
 
-def release_ended_hold(path: Path, tag: str, payload: dict) -> None:
-    """Continue the lease's stopped runtime once no window holds.
+def release_ended_hold(path: Path) -> None:
+    """Continue the lease's stopped runtime once the window that stopped it no longer holds.
 
     A window's owner does this when its command ends; an owner that was killed
-    never does. `payload` may predate the stop, so the windows are read once
-    more before the runtime is let go.
+    never does.
     """
     if not (path / RUNTIME_HELD_FILE).exists():
         return
-
-    def holds(view: dict) -> bool:
-        return any(row["state"] == "held" for row in view.get("records", []))
-
-    if holds(payload) or holds(status_payload(tag)):
-        return
-    release_runtime(path)
+    with hold_lock():
+        window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
+        holding = not disabled_row() and any(
+            Path(row["path"]).name == window and row["state"] == "held" for row in record_rows()
+        )
+        if not holding:
+            continue_runtime(path)
 
 
 def excluded_roots(
@@ -1217,7 +1246,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             )
             closed = payload["state"] in CLOSED_STATES
             if session:
-                release_ended_hold(path, args.tag, payload)
+                release_ended_hold(path)
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
@@ -1280,8 +1309,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                 drop_rows(path, meta, keep=tuple(parks.values()))
     finally:
         # A session with no parker is uncovered; it is not left stopped as well.
-        if session and read_json(path / "lease.json") == meta:
-            release_runtime(path)
+        if session:
+            with hold_lock():
+                if read_json(path / "lease.json") == meta:
+                    continue_runtime(path)
         try:
             parker_path.unlink()
         except FileNotFoundError:
@@ -1455,6 +1486,40 @@ def refuse_ended_budget(record: dict) -> int:
     return 75
 
 
+def holding_window(record_id: str) -> dict | None:
+    """Another live window that has not released its hold.
+
+    One past its cap counts too: its command still runs, and its session's
+    runtime must not be stopped under it.
+    """
+    for row in record_rows():
+        if row["phase"] == "held" and Path(row["path"]).name != record_id:
+            return row
+    return None
+
+
+def enter_hold(record_id: str, snapshot: list[str]) -> bool:
+    """Mark the record held and stop the leases' runtimes; False while another window holds.
+
+    Two benchmarks can reach the barrier together where the CPU budget has a
+    slot for each, and take the exclusive locks only after it.
+    """
+    # Read before the lock wait: a lease that works during the wait is then
+    # uncovered at the release.
+    barrier_at = time.time()
+    with hold_lock():
+        if holding_window(record_id):
+            return False
+        # The record reads held before any runtime stops: a session parker lets
+        # a stopped runtime go when its window is not held.
+        stop_runtimes(
+            update_record(
+                record_id, phase="held", barrier_at=barrier_at, held_at=now(), snapshot=snapshot
+            )
+        )
+    return True
+
+
 def cmd_barrier(args: argparse.Namespace) -> int:
     record = read_json(RECORDS / args.record / "record.json") or {}
     if budget_ended(record):
@@ -1469,19 +1534,8 @@ def cmd_barrier(args: argparse.Namespace) -> int:
         if disabled_row():
             return 77
         leases = lease_rows(settle_quiet(record))
-        if all(row["state"] == "parked" for row in leases):
-            barrier_at = time.time()
-            # The record reads held before any runtime stops: a session parker
-            # lets a stopped runtime go when its window is not held.
-            stop_runtimes(
-                update_record(
-                    args.record,
-                    phase="held",
-                    barrier_at=barrier_at,
-                    held_at=now(),
-                    snapshot=[row["tag"] for row in leases],
-                )
-            )
+        parked = all(row["state"] == "parked" for row in leases)
+        if parked and enter_hold(args.record, [row["tag"] for row in leases]):
             return 0
         time.sleep(0.1)
     for row in lease_rows(settle_quiet(record)):
@@ -1492,6 +1546,13 @@ def cmd_barrier(args: argparse.Namespace) -> int:
                 f"ir-acquire: QUIET-REFUSED {detail}",
                 file=sys.stderr,
             )
+    holder = holding_window(args.record)
+    if holder:
+        print(
+            f"ir-acquire: QUIET-REFUSED window pid={holder['pid']}"
+            f" owner={holder.get('owner') or '-'} still holds",
+            file=sys.stderr,
+        )
     if budget_ended(record):
         return refuse_ended_budget(record)
     return 75
@@ -1541,7 +1602,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     released_at = time.time()
     over_budget = budget_ended(record)
     failures = coverage(record, released_at)
-    failures.extend(f"{tag} runtime-gone" for tag in release_runtimes())
+    failures.extend(f"{tag} runtime-gone" for tag in release_runtimes(args.record))
     if over_budget:
         failures.append(BUDGET_CAUSE)
     if args.report:
@@ -1567,8 +1628,8 @@ def cmd_refuse(args: argparse.Namespace) -> int:
         )
     if record:
         write_ledger(args.record, record, ended_at=now())
+    release_runtimes(args.record)
     shutil.rmtree(RECORDS / args.record, ignore_errors=True)
-    release_runtimes()
     return 0
 
 

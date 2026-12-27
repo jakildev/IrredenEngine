@@ -18,8 +18,13 @@ cleanup() {
     pids=$(jobs -p)
     # A stopped stand-in ignores the plain kill until it is continued.
     [[ -z "$pids" ]] || kill -CONT $pids 2>/dev/null
+    local pid_file pid
     for pid_file in "$TMP_ROOT"/*/runtime.pid; do
-        [[ -f "$pid_file" ]] && kill -KILL "$(cat "$pid_file")" 2>/dev/null
+        [[ -f "$pid_file" ]] || continue
+        pid=$(cat "$pid_file")
+        # A stand-in that ended may have given its pid to another process.
+        [[ "$(ps -o command= -p "$pid" 2>/dev/null)" == *"$TMP_ROOT/runtime.py"* ]] \
+            && kill -KILL "$pid" 2>/dev/null
     done
     [[ -z "$pids" ]] || kill $pids 2>/dev/null
     wait 2>/dev/null
@@ -65,16 +70,24 @@ import sys
 import time
 
 root = pathlib.Path(sys.argv[1])
-while not (root / "call-returned").exists():
-    time.sleep(0.05)
+
+
+def wait_for(name):
+    """Return once the case makes `name`; end when the case directory is gone."""
+    while not (root / name).exists():
+        if not root.exists():
+            sys.exit()
+        time.sleep(0.05)
+
+
+wait_for("call-returned")
 (root / "turn-started").write_text("started\n")
 # Runnable for the whole turn, so it is sampled at whatever share the host gives.
 end = time.monotonic() + 4
 while time.monotonic() < end:
     pass
 (root / "turn-done").write_text("done\n")
-while not (root / "end").exists():
-    time.sleep(0.05)
+wait_for("end")
 PY
 
 # wait_until <seconds> <command...>
@@ -109,13 +122,34 @@ open_case() {
     ir-acquire --quiet-session pane "$HOLDER_PID" >/dev/null 2>&1 &
 }
 
+# session_parker — the pid that writes the lease's session row.
+session_parker() {
+    python3 - "$IR_LOCK_ROOT/quiet/leases/pane/parkers" <<'PY'
+import json
+import pathlib
+import sys
+
+for path in pathlib.Path(sys.argv[1]).glob("*/*.json"):
+    row = json.loads(path.read_text())
+    if row.get("session"):
+        print(row["pid"])
+PY
+}
+
+# hold_until <held> <release> — a benchmark command: makes the first file, ends
+# at the second or when the case directory is gone.
+cat > "$TMP_ROOT/hold_until.sh" <<'HOLD'
+touch "$1"
+until [ -f "$2" ] || [ ! -d "$(dirname "$2")" ]; do sleep .05; done
+HOLD
+
 record_open() { compgen -G "$IR_LOCK_ROOT/quiet/records/*/record.json" >/dev/null; }
 
 # request_hold [<owner>] — a guarded benchmark that holds until <case>/release.
 request_hold() {
     IR_QUIET_OWNER="${1:-}" IR_QUIET_REPORT_FILE="$CASE/report" \
         ir-acquire --quiet-guard benchmark -- \
-        sh -c "touch '$CASE/held'; until [ -f '$CASE/release' ]; do sleep .05; done" \
+        sh "$TMP_ROOT/hold_until.sh" "$CASE/held" "$CASE/release" \
         >"$CASE/bench.out" 2>&1 &
     BENCH_PID=$!
     wait_until 30 record_open
@@ -226,9 +260,180 @@ case_runtime_lost() {
     end_case
 }
 
+case_holder_killed() {
+    open_case holder-killed
+    request_hold
+    call_returns
+    # A parker that outlives its launcher continues the runtime itself; with
+    # both gone, only the sweep of the dead lease is left to do it.
+    kill -KILL "$(session_parker)"
+    kill -KILL "$HOLDER_PID"
+    wait "$HOLDER_PID" 2>/dev/null
+    runtime_stopped && echo yes > "$CASE/stopped-before-sweep"
+    ir-acquire --quiet-status >/dev/null
+    [[ -d "$IR_LOCK_ROOT/quiet/leases/pane" ]] || echo yes > "$CASE/lease-swept"
+    wait_until 60 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after-sweep"
+    close_case
+}
+
+case_tag_reused() {
+    open_case tag-reused
+    request_hold
+    call_returns
+    ir-acquire --quiet-lease pane create "$HOLDER_PID"
+    wait_until 60 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after-reuse"
+    close_case
+}
+
+# The lease is dropped between the record of its stop and the signal.
+case_drop_during_stop() {
+    open_case drop-during-stop
+    python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" "$$" >"$CASE/driver.out" 2>&1 <<'PY'
+import contextlib
+import importlib.util
+import io
+import subprocess
+import sys
+import time
+
+helper, owner_pid = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("quiet_window", helper)
+quiet = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(quiet)
+
+create = ["record-create", "--pid", owner_pid, "--linger", "0", "--maximum", "120", "--drain", "45",
+          "--settle-cpu", ".03", "--settle-sample", "1", "--settle-quiet", "4"]
+printed = io.StringIO()
+with contextlib.redirect_stdout(printed):
+    sys.argv = [helper, *create]
+    quiet.main()
+write = quiet.replace_json
+drops = []
+
+
+def write_then_drop(path, value):
+    write(path, value)
+    if path.name == "runtime-held.json":
+        drops.append(subprocess.Popen([sys.executable, helper, "lease-drop", "pane"]))
+        time.sleep(2)
+
+
+quiet.replace_json = write_then_drop
+sys.argv = [helper, "barrier", printed.getvalue().strip()]
+print("barrier", quiet.main())
+print("drops", [drop.wait() for drop in drops])
+PY
+    touch "$CASE/call-returned"
+    wait_until 30 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after-drop"
+    end_case
+}
+
+# What one sample charges for a call that exits under a stopped runtime.
+case_unreaped_call() {
+    CASE="$TMP_ROOT/unreaped-call"
+    mkdir -p "$CASE"
+    IR_LOCK_ROOT="$CASE" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
+        >"$CASE/charged" 2>&1 <<'PY'
+import importlib.util
+import os
+import signal
+import subprocess
+import sys
+import time
+import types
+
+spec = importlib.util.spec_from_file_location("quiet_window", sys.argv[1])
+quiet = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(quiet)
+
+BURN = """
+import subprocess, sys, time
+def burn(seconds):
+    end = time.process_time() + seconds
+    while time.process_time() < end: pass
+"""
+# Each stand-in burns, reports ready, waits for its start line, then goes on.
+CALL = BURN + "burn(1); print('ready', flush=True); sys.stdin.readline(); burn(1)"
+CHILD = BURN + "burn(1); print('ready', flush=True); sys.stdin.readline()"
+PARENT = "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]])"
+RUNTIME = """
+import subprocess, sys, time
+call = subprocess.Popen([sys.executable, '-c', *sys.argv[1:]])
+print(call.pid, flush=True)
+time.sleep(600)
+"""
+
+
+def charged(*call):
+    runtime = subprocess.Popen([sys.executable, "-c", RUNTIME, *call], text=True,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    lines = [runtime.stdout.readline().strip() for _ in range(2)]
+    call_pid = next(line for line in lines if line != "ready")
+
+    def exit_inside_sample(_):
+        runtime.stdin.write("go\n")
+        runtime.stdin.flush()
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            state = subprocess.run(["ps", "-o", "stat=", "-p", call_pid],
+                                   capture_output=True, text=True, check=False).stdout
+            if state.strip().startswith("Z"):
+                return
+            time.sleep(0.1)
+        raise SystemExit("the call did not exit unreaped")
+
+    os.kill(runtime.pid, signal.SIGSTOP)
+    quiet.time = types.SimpleNamespace(time=time.time, sleep=exit_inside_sample)
+    try:
+        cores, started, finished = quiet.sample_cores(runtime.pid, set(), 1)
+        return cores * (finished - started)
+    finally:
+        runtime.kill()
+        runtime.wait()
+
+
+work = charged(CALL)
+print(f"work {'charged' if work > 0.8 else 'missed'} {work:.2f}")
+idle = charged(PARENT, CHILD)
+print(f"earlier work {'charged' if idle > 0.5 else 'left out'} {idle:.2f}")
+PY
+}
+
+# Two CPU slots let a second benchmark reach the barrier inside the first's hold.
+case_two_windows() {
+    export IR_CPU_BUDGET=2
+    open_case two-windows
+    request_hold
+    runtime_stopped && echo yes > "$CASE/stopped-inside"
+    # The timeout ends one that is let past the barrier and queues on the gpu lock.
+    IR_QUIET_DRAIN=0 ir-acquire --timeout 10 --quiet-guard benchmark -- touch "$CASE/refused-ran" \
+        >"$CASE/refused.out" 2>&1
+    echo "$?" > "$CASE/refused-rc"
+    runtime_stopped && echo yes > "$CASE/stopped-after-refusal"
+    ir-acquire --quiet-guard benchmark -- \
+        sh "$TMP_ROOT/hold_until.sh" "$CASE/second-held" "$CASE/second-release" \
+        >"$CASE/second.out" 2>&1 &
+    local second_pid=$!
+    sleep 4
+    [[ -f "$CASE/second-held" ]] && echo yes > "$CASE/second-overlapped"
+    [[ "$(grep -l '"phase": "held"' "$IR_LOCK_ROOT"/quiet/records/*/record.json | wc -l | tr -d ' ')" == 1 ]] \
+        && echo yes > "$CASE/one-held"
+    touch "$CASE/release"
+    wait "$BENCH_PID"
+    echo "$?" > "$CASE/rc"
+    wait_until 60 test -f "$CASE/second-held"
+    runtime_stopped && echo yes > "$CASE/stopped-in-second"
+    touch "$CASE/call-returned" "$CASE/second-release"
+    wait "$second_pid"
+    echo "$?" > "$CASE/second-rc"
+    wait_until 60 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after"
+    end_case
+}
+
 CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
-        stale_row requester owner_killed lease_dropped runtime_lost; do
+        stale_row requester owner_killed lease_dropped runtime_lost \
+        holder_killed tag_reused drop_during_stop unreaped_call two_windows; do
     # shellcheck disable=SC2086
     case_$spec &
     CASE_PIDS+=("$!")
@@ -285,6 +490,44 @@ assert_eq "$(read_case runtime-lost/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case runtime-lost/report)" "pane runtime-gone" "the lost runtime is named by tag"
 assert_contains "$(read_case runtime-lost/bench.out)" "QUIET-BREACH pane runtime-gone" \
     "the loss is printed with the breach"
+
+echo "A session whose holder and parker are killed while its runtime is stopped"
+assert_eq "$(read_case holder-killed/stopped-before-sweep)" "yes" "the runtime outlives them, stopped"
+assert_eq "$(read_case holder-killed/lease-swept)" "yes" "the next lease read sweeps the lease"
+assert_eq "$(read_case holder-killed/turn-after-sweep)" "yes" "the sweep continues the runtime"
+assert_eq "$(read_case holder-killed/rc)" "76" "the hold exits 76"
+assert_contains "$(read_case holder-killed/report)" "pane uncovered" "the lost session is named"
+
+echo "A lease tag taken again while the earlier lease's runtime is stopped"
+assert_eq "$(read_case tag-reused/stopped-inside)" "yes" "the runtime was stopped inside the hold"
+assert_eq "$(read_case tag-reused/turn-after-reuse)" "yes" "the new lease continues it"
+assert_eq "$(read_case tag-reused/rc)" "76" "the hold exits 76"
+
+echo "A lease dropped between the record of its stop and the signal"
+assert_contains "$(read_case drop-during-stop/driver.out)" "barrier 0" "the hold begins"
+assert_contains "$(read_case drop-during-stop/driver.out)" "drops [0]" "the drop ran inside the stop"
+assert_eq "$(read_case drop-during-stop/turn-after-drop)" "yes" "the runtime is not left stopped"
+
+echo "A call that exits under a stopped runtime, which cannot reap it"
+assert_contains "$(read_case unreaped-call/charged)" "work charged" \
+    "its work inside the sample is charged"
+assert_contains "$(read_case unreaped-call/charged)" "earlier work left out" \
+    "its child's work before the sample is not"
+
+echo "A second window that reaches its barrier inside the first's hold"
+assert_eq "$(read_case two-windows/stopped-inside)" "yes" "the first window stops the runtime"
+assert_eq "$(read_case two-windows/refused-rc)" "75" "a second one is refused at its drain deadline"
+assert_eq "$(read_case two-windows/refused-ran)" "" "its command does not run"
+assert_contains "$(read_case two-windows/refused.out)" "QUIET-REFUSED window pid=" \
+    "the refusal names the window that holds"
+assert_eq "$(read_case two-windows/stopped-after-refusal)" "yes" "its refusal leaves the runtime stopped"
+assert_eq "$(read_case two-windows/one-held)" "yes" "one that waits longer is not held meanwhile"
+assert_eq "$(read_case two-windows/second-overlapped)" "" "its command waits for the first's release"
+assert_eq "$(read_case two-windows/rc)" "0" "the first hold exits 0"
+assert_eq "$(read_case two-windows/report)" "GUARDED" "the first hold reads GUARDED"
+assert_eq "$(read_case two-windows/stopped-in-second)" "yes" "the second then stops the runtime"
+assert_eq "$(read_case two-windows/second-rc)" "0" "the second hold exits 0"
+assert_eq "$(read_case two-windows/turn-after)" "yes" "the runtime works after the second release"
 
 if (( FAIL > 0 )); then
     for dir in "$TMP_ROOT"/*/; do
