@@ -66,6 +66,9 @@ detect_engine_root() {
 #
 # Canonical form: /<lowercase-drive>/<rest> with forward slashes, e.g. both
 # `C:/Users/<account>` and `/c/Users/<account>` map to `/c/Users/<account>`.
+# An MSYS mount point is a third spelling it leaves alone: `/tmp/x` stays
+# `/tmp/x` while git's `C:/msys64/tmp/x` becomes `/c/msys64/tmp/x`. Compare two
+# paths git printed (`rev-parse --show-toplevel`, `--show-prefix`) instead.
 # On macOS/Linux every path
 # is returned byte-unchanged: no POSIX absolute path begins with a `<letter>:`
 # drive, and the single-letter-top-dir branch only rewrites an UPPERCASE drive

@@ -25,8 +25,6 @@ LIB_PREFLIGHT="$SCRIPT_DIR/tests/lib_preflight.sh"
 
 # shellcheck source=lib_assert.sh
 source "$LIB_ASSERT"
-# shellcheck source=../fleet-common.sh
-source "$SCRIPT_DIR/fleet-common.sh"
 
 TMPROOT=""
 cleanup() {
@@ -255,43 +253,6 @@ else
     printf '        %s\n' "${UNADOPTED[@]}"
 fi
 
-# --- containment computation survives mixed Windows path spellings ----------
-# `git rev-parse --show-toplevel` yields REPO_ROOT in the Windows drive form
-# (C:/Users/<account>) while `cd ... && pwd` yields TEST_ABS in the MSYS2 POSIX
-# drive form (/c/Users/<account>) on the same native-Windows host. A raw
-# prefix-strip of one off the other is a no-op, so every test file would read as "outside the
-# repo". Mirrors the wrapper's own REPO_ROOT/TEST_ABS/TEST_REL derivation
-# (fleet-positive-control) against literal path strings — hermetic, with no
-# live git spelling dependence.
-test_rel() {
-    local root_raw="$1" test_dir_raw="$2" test_base="$3"
-    local root test_abs test_rel
-    root=$(canonicalize_path_spelling "$root_raw")
-    test_abs=$(canonicalize_path_spelling "$test_dir_raw")/$test_base
-    test_rel=${test_abs#"$root"/}
-    if [[ "$test_rel" == "$test_abs" ]]; then
-        printf 'OUTSIDE'
-    else
-        printf '%s' "$test_rel"
-    fi
-}
-
-echo "--- the containment computation matches across mixed root/suite spellings ---"
-assert_eq "$(test_rel 'C:/Users/<account>/src/IrredenEngine' \
-                       '/c/Users/<account>/src/IrredenEngine/scripts/fleet/tests' \
-                       'test_derive_host.sh')" \
-          "scripts/fleet/tests/test_derive_host.sh" \
-          "Windows-form root + MSYS-form suite dir -> relative path (was OUTSIDE)"
-# reverse spelling (defensive symmetry): MSYS-form root + Windows-form suite dir
-assert_eq "$(test_rel '/c/Users/<account>/src/IrredenEngine' \
-                       'C:/Users/<account>/src/IrredenEngine/scripts/fleet/tests' \
-                       'test_derive_host.sh')" \
-          "scripts/fleet/tests/test_derive_host.sh" \
-          "MSYS-form root + Windows-form suite dir -> relative path"
-# a genuinely outside suite still reports OUTSIDE, same-spelling or not
-assert_eq "$(test_rel 'C:/Users/<account>/src/IrredenEngine' '/c/somewhere/else' 'test_x.sh')" \
-          "OUTSIDE" "an unrelated suite dir still reads as outside the repo"
-
 # --- the wrapper: fleet-positive-control ------------------------------------
 echo "--- usage errors exit 2 ---"
 run "$WRAPPER"
@@ -329,6 +290,10 @@ assert_contains "$OUT" "needs a pathspec" "the equals form names the missing val
 # a small one of their own: staging it costs nothing, and no fixture is written
 # into the live tree. Each suite below is untracked there, which is the real
 # new-test/old-code flow: the ref does not hold it, the working tree does.
+#
+# It stays under mktemp's own directory. On native Windows that is an MSYS mount
+# point, which git and the shell spell differently, so every verdict below also
+# shows the wrapper finding the suite inside its repository.
 FIX="$TMPROOT/fixture"
 FIX_TESTS="$FIX/scripts/fleet/tests"
 mkdir -p "$FIX_TESTS" "$FIX/docs/agents" "$FIX/.github/workflows"
@@ -369,6 +334,50 @@ chmod +x "$VAC"
 control "$VAC" HEAD
 assert_eq "$RC" "1" "a vacuous suite exits 1"
 assert_contains "$OUT" "VACUOUS" "the vacuous verdict names itself"
+
+echo "--- the suite is placed by the repository that holds it ---"
+set +e
+OUT=$(cd "$FIX/docs" && GIT_DIR="$FIX/.git" GIT_WORK_TREE="$FIX" \
+    "$WRAPPER" "../scripts/fleet/tests/$(basename "$VAC")" HEAD 2>&1)
+RC=$?
+set -e
+assert_eq "$RC" "1" "a relative path from a subdirectory reaches a verdict with GIT_DIR exported"
+
+TOP_SUITE="$FIX/test_zz_tmp_top.sh"
+printf 'echo "PASS: 1  FAIL: 0"\n' > "$TOP_SUITE"
+control "$TOP_SUITE" HEAD
+assert_eq "$RC" "1" "a suite at the top of the repo reaches a verdict"
+rm -f "$TOP_SUITE"
+
+# refused_as_outside <suite> <label>
+refused_as_outside() {
+    control "$1" HEAD
+    assert_eq "$RC" "2" "$2 is refused"
+    assert_contains "$OUT" "test file is outside the repo: $1" "... as outside the repo"
+    assert_absent "$OUT" "  staged " "... before anything is staged"
+}
+mkdir -p "$TMPROOT/no-repo" "$FIX-sibling" "$FIX/nested"
+git init -q "$FIX-sibling"
+git init -q "$FIX/nested"
+for dir in "$TMPROOT/no-repo" "$FIX-sibling" "$FIX/nested"; do cp "$VAC" "$dir/test_x.sh"; done
+refused_as_outside "$TMPROOT/no-repo/test_x.sh" "a suite in no repository"
+refused_as_outside "$FIX-sibling/test_x.sh" "a suite in a repository whose path starts with this one's"
+refused_as_outside "$FIX/nested/test_x.sh" "a suite in another repository inside this one"
+rm -rf "${FIX:?}/nested"
+
+# A git that answers everything but the prefix lookup.
+NO_PREFIX_BIN="$TMPROOT/no-prefix-bin"
+mkdir -p "$NO_PREFIX_BIN"
+cat > "$NO_PREFIX_BIN/git" <<STUB
+#!/usr/bin/env bash
+for arg in "\$@"; do [[ "\$arg" != --show-prefix ]] || exit 128; done
+exec "$(command -v git)" "\$@"
+STUB
+chmod +x "$NO_PREFIX_BIN/git"
+PATH="$NO_PREFIX_BIN:$PATH" control "$VAC" HEAD
+assert_eq "$RC" "2" "a failed prefix lookup is a setup failure, not a verdict"
+assert_contains "$OUT" "git cannot place the test file in the repo: $VAC" "... and names the suite"
+assert_absent "$OUT" "  staged " "... before anything is staged"
 rm -f "$VAC"
 
 echo "--- a suite that does distinguish the ref is reported MEANINGFUL ---"

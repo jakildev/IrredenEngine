@@ -116,7 +116,8 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
 - **Path-containment checks normalize before the literal match.** Collapse
   `.`/`..`/repeated slashes (`normalize_path` in `fleet-guard-worktree-edit`)
   and canonicalize platform spellings (`canonicalize_path_spelling` in
-  `fleet-common.sh`) first; ship the escape shapes (`..`-relative,
+  `fleet-common.sh`; it leaves an MSYS mount point such as `/tmp` alone, so
+  compare git's own output there) first; ship the escape shapes (`..`-relative,
   `..`-embedded-absolute, allowlist-prefix rides like `/tmp/../…`) as
   hermetic cases with the guard.
 - **Worktree scoping is assignment-derived, not cwd-derived.** `fleet-up` bakes
