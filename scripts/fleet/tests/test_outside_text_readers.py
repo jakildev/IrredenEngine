@@ -141,7 +141,8 @@ READS = {
     "fleet-start-next-task": (
         1, "the --jq program selects on the author before it takes the title"),
     "fleet-state-scout": (
-        12, "screens each thread before caching it (_screen_cached_thread); the open-PR "
+        13, "_pending_proposal reads only the newest is_steward_ledger match; "
+            "screens each thread before caching it (_screen_cached_thread); the open-PR "
             "list keeps insider_rows of its reviews; the issue lists pass through "
             "_drop_outside_issues; a blocker's own row gives its state only; the GraphQL "
             "query asks for the rate limit only"),
