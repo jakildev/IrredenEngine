@@ -380,16 +380,15 @@ def master_red_gate(open_trackers, closes, enablement):
     `open_trackers` maps each incident to the workflow its marker names, or
     None. The trial reads suites, so it can vouch for no other workflow: under
     `through` an incident for one holds every PR but its own fix, a suite fix
-    included. That fix may merge through the suite incidents, or the two fixes
-    would wait for each other. Under `hold` closing any open incident passes."""
+    included. A PR that closes any open incident merges through none, so its
+    trial has to be green. Under `hold` closing any open incident passes."""
     closes = set(closes)
-    suites = {n for n, workflow in open_trackers.items() if workflow == SUITE_WORKFLOW}
-    others = set(open_trackers) - suites
+    others = {n for n, workflow in open_trackers.items() if workflow != SUITE_WORKFLOW}
     if enablement.master_red_through and others and not others & closes:
         return (), master_red_block_reason(others, closes)
     if (enablement.master_red_through and enablement.trial_enabled
-            and suites and not suites & closes):
-        return tuple(sorted(suites)), None
+            and open_trackers and not closes & set(open_trackers)):
+        return tuple(sorted(open_trackers)), None
     return (), master_red_block_reason(open_trackers, closes)
 
 

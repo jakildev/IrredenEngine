@@ -3578,15 +3578,21 @@ class MergeThroughIncident(SuiteCase):
         self.auto()
         self.assertEqual(len(self.events("merge")), 1)
 
-    def test_another_workflows_fix_merges_through_the_suite_incident(self):
+    def test_another_workflows_fix_needs_a_green_trial_beside_the_suite_incident(self):
         both = {"900": SUITE_INCIDENT, "905": BUILD_INCIDENT}
         fix = eligible_pr(10, HEAD_A, closes=[905])
-        self.incident(SUITE_A, SUITE_B, pr=fix, bodies=both)
-        self.refused(f"trial red: {SUITE_B} (master's tip passes)")
         self.incident(SUITE_A, pr=fix, bodies=both)
+        self.refused(f"trial red: {SUITE_A}")
+        self.incident(pr=fix, bodies=both)
         self.auto()
         (merge,) = self.events("merge")
-        self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SUITE_A]})
+        self.assertNotIn("merged_through", merge)
+
+    def test_one_pr_that_fixes_both_incidents_merges_on_a_green_trial(self):
+        self.incident(pr=eligible_pr(10, HEAD_A, closes=[900, 905]),
+                      bodies={"900": SUITE_INCIDENT, "905": BUILD_INCIDENT})
+        self.auto()
+        self.assertEqual(len(self.events("merge")), 1)
 
     def test_an_incident_for_any_other_workflow_holds_every_pr(self):
         for name, bodies, extra in (

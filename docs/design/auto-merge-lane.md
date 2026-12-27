@@ -403,13 +403,16 @@ when its trial fails no suite that `master`'s tip passes. The lane reads the
 suites the trial fails on the tip itself and refuses for any that pass there,
 naming them; the collision search and the comment cover those suites alone.
 Condition 4 above then reads: passes each named suite, or the tip fails it too.
-A PR that closes the incident is judged as before, on a green trial.
+A PR that closes any open incident is judged as before, on a green trial.
 
 The trial vouches for suites and nothing else, so an incident for any other
 workflow, or one whose workflow cannot be read, holds every merge but its own
-fix: closing the suite incident beside it is not enough. That fix merges through
-an open suite incident like any other PR. Otherwise the two fixes would wait for
-each other, since its trial fails the suites `master` fails.
+fix: closing the suite incident beside it is not enough. That fix closes an
+incident, so its trial has to be green too. With both incidents open the two
+fixes can therefore wait for each other: the suite fix for the other incident,
+and the other fix for a trial that fails the suites `master` fails. The lane does
+not break that tie. One PR that closes both merges, `hold` lets the suite fix go
+first, or the owner merges one by hand.
 
 `FLEET_AUTOMERGE_MASTER_RED=through` is the default. `hold` gives gate 8 without
 the exception: any PR that closes one of the open incidents passes it, and no

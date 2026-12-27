@@ -382,7 +382,7 @@ class MergedThrough(unittest.TestCase):
                 trackers = {900: self.SUITES, 905: other}
                 self.assertEqual(self.gate(trackers), self.held(905))
                 self.assertEqual(self.gate(trackers, closes=[900]), self.held(905))
-                self.assertEqual(self.gate(trackers, closes=[905]), ((900,), None))
+                self.assertEqual(self.gate(trackers, closes=[905]), ((), None))
                 self.assertEqual(self.gate(trackers, closes=[900, 905]), ((), None))
                 self.assertEqual(self.gate({905: other}, closes=[905]), ((), None))
 
