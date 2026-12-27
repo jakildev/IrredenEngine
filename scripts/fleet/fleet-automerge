@@ -631,6 +631,21 @@ def stale_trial_reason(slug, tip):
     return None if live == tip else f"trial stale: master moved from {tip[:9]} to {live[:9]}"
 
 
+def refused_as_stale(slug, assessment):
+    """Whether master moved, or cannot be read, since the assessment's trial;
+    logged as this run's refusal. Read right before each merge request, since a
+    request pins the head and not the base."""
+    if not assessment.trial:
+        return False
+    try:
+        stale = stale_trial_reason(slug, assessment.trial["tip"])
+    except GhError as exc:
+        stale = f"unreadable: {exc}"
+    if stale:
+        log(f"PR #{assessment.number}: refused after the trial: {stale}")
+    return bool(stale)
+
+
 def collision_pull_request(slug, commit):
     rows = gh_json(["api", f"repos/{slug}/commits/{commit}/pulls"])
     if not isinstance(rows, list):
@@ -1679,7 +1694,10 @@ def record_refusal(paths, slug, assessment, error):
 
 def merge_one(paths, slug, assessment, hold_secs):
     """This run's one merge attempt: "merged", "pending" (an asynchronous
-    merge still in flight) or "failed"."""
+    merge still in flight), "failed", or "stale" (no trial covers master's tip,
+    so nothing more was requested and no refusal is counted)."""
+    if refused_as_stale(slug, assessment):
+        return "stale"
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
         f.write(assessment.body)
         body_path = f.name
@@ -1693,6 +1711,8 @@ def merge_one(paths, slug, assessment, hold_secs):
     synchronous = True
     if rc != 0 and STACK_REFUSAL in err:
         synchronous = False
+        if refused_as_stale(slug, assessment):
+            return "stale"
         log(f"PR #{assessment.number}: a stack member; merging through the asynchronous endpoint")
         status, detail = merge_async(slug, assessment)
         if status == "pending":
@@ -2191,19 +2211,10 @@ def mode_auto(paths, slug):
                     continue
                 if not shared:
                     a.through = again.through
-                # Last, so that only the merge call itself is left for master
-                # to move in: --match-head-commit pins the head, not the base.
-                try:
-                    stale = stale_trial_reason(slug, a.trial["tip"])
-                except GhError as exc:
-                    stale = f"unreadable: {exc}"
-                if stale:
-                    log(f"PR #{number}: refused after the trial: {stale}")
-                    continue
             if a.computed:
                 log(f"PR #{number}: {a.computed}")
             outcome = merge_one(paths, slug, a, en.hold_secs)
-            if outcome != "failed":
+            if outcome in ("merged", "pending"):
                 merged = int(outcome == "merged")
                 break
         sync_alert(paths, slug)

@@ -48,6 +48,7 @@ NOW = "2026-10-20T12:00:00Z"
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
 MASTER_TIP = "f" * 40
+NEW_TIP = "8" * 40
 REGISTRY_OID = "c" * 40
 CHECKER_OID = "d" * 40
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
@@ -3152,6 +3153,21 @@ class SuiteCase(AutomergeCase):
         with mock.patch.object(lane, "_post_trial_status", posted):
             return self.auto()
 
+    def auto_with_change_at_the_stack_refusal(self, change):
+        """Run once, calling `change` right after GitHub refuses the
+        synchronous merge of a stack member."""
+        gh = lane.gh
+
+        def answered(args, **kwargs):
+            rc, out, err = gh(args, **kwargs)
+            if args[:2] == ["pr", "merge"]:
+                self.assertIn(lane.STACK_REFUSAL, err)
+                change()
+            return rc, out, err
+
+        with mock.patch.object(lane, "gh", answered):
+            return self.auto()
+
     def trials_taken(self):
         """The head-on-tip trials recorded, one index file per tried pair."""
         return sorted(path.name for path in
@@ -3173,11 +3189,15 @@ class SupersededSuiteRun(SuiteCase):
     TODAY = "PR #10: refused: check fleet-tests is COMPLETED/FAILURE"
 
     def test_a_stack_bottom_red_from_its_base_merges_with_seven_open_children(self):
-        children = {str(n): eligible_pr(n, f"{n:040d}", base="stack-parent")
+        parent = self.red_head(stack=True, head_branch="stack-parent")
+        children = {str(n): eligible_pr(n, f"{n:040d}", base=parent["head_branch"])
                     for n in range(11, 18)}
         self.trial()
-        self.set_heads({"10": self.red_head(stack=True), **children},
-                       self.head_run(), self.master_run())
+        self.set_heads({"10": parent, **children}, self.head_run(), self.master_run())
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(fleet_github, "run", run_stub):
+            view = lane.gh_json(["pr", "view", "10", "--repo", SLUG, "--json", "headRefName"])
+            self.assertEqual(lane.open_children(SLUG, view["headRefName"]), list(range(11, 18)))
         self.auto()
         (merge,) = self.events("merge")
         self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
@@ -3325,9 +3345,9 @@ class SupersededSuiteRun(SuiteCase):
         self.assertEqual(self.events("merge"), [])
         self.assertEqual(self.gh_calls("pr merge"), [])
 
-    def failing(self, suite):
+    def failing(self, suite, **over):
         return lambda: self.set_heads(
-            {"10": self.red_head()}, self.head_run(failed=f"{suite}@1"),
+            {"10": self.red_head(**over)}, self.head_run(failed=f"{suite}@1"),
             self.master_run(failed=f"{SUITE_A}@2 {SLOW_SUITE}@3"))
 
     def passing(self):
@@ -3349,46 +3369,64 @@ class SupersededSuiteRun(SuiteCase):
                     (merge,) = self.events("merge")
                     self.assertEqual(merge["superseded_run"]["suites"], [SLOW_SUITE])
 
-    def test_master_moving_after_the_trial_waits_for_a_trial_on_the_new_tip(self):
-        new_tip = "8" * 40
+    def advance_master(self):
+        state = self.state()
+        state["master_tip"] = NEW_TIP
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    def lose_the_tip(self):
+        patch = mock.patch.object(lane, "master_tip", side_effect=lane.GhError("no answer"))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def waits_for_a_trial_on_the_new_tip(self, run, merge_calls, **over):
+        """`run` advances master during a run, which must merge nothing; the
+        next run answers for the named suite on the new tip."""
         for value in ("fail", "pass"):
             with self.subTest(value=value):
                 self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: "pass"},
-                                   f"{HEAD_A}:{new_tip}": {SLOW_SUITE: value},
-                                   new_tip: {SLOW_SUITE: "pass"}})
-                self.failing(SLOW_SUITE)()
-
-                def advance():
-                    state = self.state()
-                    state["master_tip"] = new_tip
-                    self.state_file.write_text(json.dumps(state), encoding="utf-8")
-
-                err = self.auto_with_change_after_the_trial(advance)
-                self.assertIn("PR #10: refused after the trial: trial stale: master moved from "
-                              f"{MASTER_TIP[:9]} to {new_tip[:9]}", err)
-                self.assertEqual(self.events("merge"), [])
-                self.assertEqual(self.gh_calls("pr merge"), [])
+                                   f"{HEAD_A}:{NEW_TIP}": {SLOW_SUITE: value},
+                                   NEW_TIP: {SLOW_SUITE: "pass"}})
+                self.failing(SLOW_SUITE, **over)()
+                self.assert_stale(run(self.advance_master), merge_calls,
+                                  f"trial stale: master moved from {MASTER_TIP[:9]} to "
+                                  f"{NEW_TIP[:9]}")
+                err = self.auto()
                 if value == "fail":
-                    self.refused(f"trial red: {SLOW_SUITE}")
+                    self.assertIn(f"trial red: {SLOW_SUITE}", err)
+                    self.assertEqual(self.events("merge"), [])
                     for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
                         record.unlink()
                 else:
-                    self.auto()
                     (merge,) = self.events("merge")
                     self.assertEqual(merge["superseded_run"]["suites"], [SLOW_SUITE])
+
+    def assert_stale(self, err, merge_calls, reason):
+        """The run merged nothing and counted no refusal by GitHub."""
+        self.assertIn(f"PR #10: refused after the trial: {reason}", err)
+        self.assertEqual(len(self.gh_calls("pr merge")), merge_calls)
+        self.assertNotIn("async_requests", self.state()["pulls"]["10"])
+        for event in ("merge", "merge-pending", "merge-failed"):
+            self.assertEqual(self.events(event), [])
+
+    def test_master_moving_after_the_trial_waits_for_a_trial_on_the_new_tip(self):
+        self.waits_for_a_trial_on_the_new_tip(self.auto_with_change_after_the_trial, 0)
+
+    def test_master_moving_at_the_stack_refusal_sends_no_asynchronous_request(self):
+        self.waits_for_a_trial_on_the_new_tip(self.auto_with_change_at_the_stack_refusal, 1,
+                                              stack=True)
 
     def test_a_tip_unreadable_after_the_trial_refuses(self):
         self.trial()
         self.passing()
+        self.assert_stale(self.auto_with_change_after_the_trial(self.lose_the_tip), 0,
+                          "unreadable: no answer")
 
-        def lose_the_tip():
-            patch = mock.patch.object(lane, "master_tip", side_effect=lane.GhError("no answer"))
-            patch.start()
-            self.addCleanup(patch.stop)
-
-        err = self.auto_with_change_after_the_trial(lose_the_tip)
-        self.assertIn("PR #10: refused after the trial: unreadable: no answer", err)
-        self.assertEqual(self.gh_calls("pr merge"), [])
+    def test_a_tip_unreadable_at_the_stack_refusal_sends_no_asynchronous_request(self):
+        self.trial()
+        self.set_heads({"10": eligible_pr(10, HEAD_A, stack=True)})
+        self.assert_stale(self.auto_with_change_at_the_stack_refusal(self.lose_the_tip), 1,
+                          "unreadable: no answer")
 
     def test_a_green_run_that_turns_red_after_the_trial_waits_for_its_reading(self):
         self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: "fail"},

@@ -295,9 +295,12 @@ from GitHub, fetches that exact commit and the candidate head into the owned
 reading clone, and builds their tree with `git merge-tree --write-tree`. It
 runs the fast tier from that synthetic merge tree under one 300-second budget,
 then re-reads master's tip and refuses a stale tree if it moved during the run.
-The tip is read once more as the last step before the merge call, which pins
-the head and not the base; a tip that moved or cannot be read refuses the head
-for this run, and the next assessment takes a trial on the new tip.
+The tip is read once more right before each merge request, a stack member's
+asynchronous one included, since a request pins the head and not the base. A
+tip that moved or cannot be read refuses the head for this run, with no
+`merge-failed` and no count toward the refusal hold, and the next assessment
+takes a trial on the new tip. Once GitHub has accepted an asynchronous request,
+the lane cannot hold it back when master moves.
 `FLEET_AUTOMERGE_TRIAL=on` is the default; `off` skips this gate. A repository
 without the fast-tier manifest keeps its existing merge behavior.
 
