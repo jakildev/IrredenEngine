@@ -23,6 +23,7 @@
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_input.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
@@ -84,13 +85,34 @@ constexpr IRVideo::AutoScreenshotShot kShots[] = {
 constexpr float kMinTimeScale = 0.25f;
 constexpr float kMaxTimeScale = 8.0f;
 
+constexpr IRInput::KeyMouseButtons kPauseKey = IRInput::kKeyButtonSpace;
+
 int g_autoWarmupFrames = 0;
+bool g_pauseTapPending = false;
 
 void setDayPaused(bool paused) {
     if (paused) {
         IRSim::pause();
     } else {
         IRSim::resume();
+    }
+}
+
+// Space is also the held modifier of the Space + left-drag camera pan, so a press
+// only arms the toggle: a left click before the release makes it a pan, and a
+// release without one is a tap. Commands dispatch before the UPDATE pipeline, so
+// a press and release seen in one tick still toggles.
+void resolvePauseTap() {
+    if (!g_pauseTapPending) {
+        return;
+    }
+    if (IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED)) {
+        g_pauseTapPending = false;
+        return;
+    }
+    if (IRInput::checkKeyMouseButton(kPauseKey, IRInput::RELEASED)) {
+        g_pauseTapPending = false;
+        setDayPaused(!IRSim::isPaused());
     }
 }
 
@@ -161,10 +183,11 @@ int main(int argc, char **argv) {
 }
 
 void initSystems() {
-    // Sim-clock systems lead the UPDATE pipeline so CYCLE_BOUNDARY_DETECT /
-    // TIMER_FIRE observe the freshly advanced tick the same frame; the voxel /
-    // transform systems follow.
+    // The pause tap settles before the clock advances. The sim-clock systems come
+    // next so CYCLE_BOUNDARY_DETECT / TIMER_FIRE observe the freshly advanced tick
+    // the same frame; the voxel / transform systems follow.
     std::list<IRSystem::SystemId> updatePipeline = {
+        IRSystem::createFrameSystem("DayCyclePauseTap", resolvePauseTap),
         IRSystem::createSystem<IRSystem::SIM_CLOCK_ADVANCE>(),
         IRSystem::createSystem<IRSystem::CYCLE_BOUNDARY_DETECT>(),
         IRSystem::createSystem<IRSystem::TIMER_FIRE>(),
@@ -217,8 +240,8 @@ void initCommands() {
     IRCommand::createCommand(
         IRInput::KEY_MOUSE,
         IRInput::PRESSED,
-        IRInput::kKeyButtonSpace,
-        [] { setDayPaused(!IRSim::isPaused()); },
+        kPauseKey,
+        [] { g_pauseTapPending = true; },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "PAUSE TIME",
