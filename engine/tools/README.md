@@ -210,7 +210,12 @@ queued benchmark's own.
   going, or has named another runtime since, the stop moves to `quiet/stops/`,
   which every finish and sweep also reads. A benchmark whose own session's
   runtime is still stopped does not begin its hold: its barrier continues the
-  runtime, or waits for a reader that can and is refused at its deadline. A
+  runtime, or waits for a reader that can and is refused at its deadline. That
+  holds for a stop kept under `quiet/stops/` with the session's tag too; once a
+  later lease has the tag, only for one that names a process above the
+  benchmark. A finish releases stops only while its own record still holds: one
+  whose owner ended while it waited for coverage finds its record swept,
+  releases nothing, and ends `BREACH` with `- owner-gone`. A
   runtime that died while stopped, collected by its parent or not, ends the hold
   `BREACH` with `<tag> runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as

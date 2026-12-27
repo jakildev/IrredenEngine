@@ -973,6 +973,9 @@ def write_report(path: str, outcome: str, causes: list[str]) -> None:
 
 
 BUDGET_CAUSE = "- budget"
+# The report line of a finish whose record was swept before it released: its
+# owner had ended, and what other processes wrote to the record went with it.
+OWNER_GONE_CAUSE = "- owner-gone"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -1260,17 +1263,21 @@ def excluded_roots(
     return roots | set(parks)
 
 
+def lineage(pid: int, parents: dict[int, int]) -> set[int]:
+    """`pid` and every process above it in `parents`."""
+    seen: set[int] = set()
+    while pid > 0 and pid not in seen:
+        seen.add(pid)
+        pid = parents.get(pid, 0)
+    return seen
+
+
 def is_ancestor(pid: int, runtime_roots: tuple[Path, ...]) -> bool:
     try:
         parents = process_parents(runtime_roots)
     except (OSError, ValueError, subprocess.SubprocessError):
         parents = {}
-    cursor = os.getppid()
-    ancestors = set()
-    while cursor > 0 and cursor not in ancestors:
-        ancestors.add(cursor)
-        cursor = parents.get(cursor, 0)
-    return pid in ancestors
+    return pid in lineage(os.getppid(), parents)
 
 
 def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, ...]) -> int:
@@ -1674,11 +1681,44 @@ def holding_window(record_id: str) -> dict | None:
     return None
 
 
-def requester_stop(record: dict) -> Path | None:
-    """The stop an earlier window left on the runtime of the lease that asked for `record`."""
+def requester_stops(record: dict) -> list[Path]:
+    """The stops an earlier window left on the runtime of the session that asked for `record`.
+
+    One is in the session's lease, or under `quiet/stops/` with the lease's tag
+    once that lease was disposed of: a command the runtime had already started
+    keeps the tag. A kept stop whose tag a later lease has taken is the
+    requester's only when it names a process above the requester. Where that
+    cannot be read, or the stop itself cannot, it counts: a hold that begins
+    with its own runtime stopped waits on it.
+    """
     owner = record.get("owner")
-    stop = lease_path(str(owner)) / RUNTIME_HELD_FILE if owner else None
-    return stop if stop is not None and stop.exists() else None
+    if not owner:
+        return []
+    lease = lease_path(str(owner))
+    stops = [lease / RUNTIME_HELD_FILE] if (lease / RUNTIME_HELD_FILE).exists() else []
+    later = (read_json(lease / "lease.json") or {}).get("id")
+    above: set[int] | None = None
+    for stop in STOPS.glob("*.json"):
+        held = read_json(stop)
+        if held is not None and held.get("tag") != owner:
+            continue
+        if held is not None and later is not None and held.get("lease") != later:
+            if above is None:
+                above = requester_lineage(record)
+            if above and held.get("pid") not in above:
+                continue
+        stops.append(stop)
+    return stops
+
+
+def requester_lineage(record: dict) -> set[int]:
+    """The process that asked for `record` and those above it; empty when it cannot be read."""
+    try:
+        pid = int(record.get("pid", 0))
+        parents = process_parents()
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return set()
+    return lineage(pid, parents) if pid in parents else set()
 
 
 def enter_hold(record_id: str, snapshot: list[str]) -> bool:
@@ -1694,8 +1734,8 @@ def enter_hold(record_id: str, snapshot: list[str]) -> bool:
     with hold_lock():
         if holding_window(record_id):
             return False
-        own = requester_stop(read_json(RECORDS / record_id / "record.json") or {})
-        if own is not None and not let_runtime_go(own.parent):
+        own = requester_stops(read_json(RECORDS / record_id / "record.json") or {})
+        if not all([settle_stop(stop) for stop in own]):
             return False
         # The record reads held before any runtime stops: a session parker lets
         # a stopped runtime go when its window is not held.
@@ -1740,7 +1780,7 @@ def cmd_barrier(args: argparse.Namespace) -> int:
             f" owner={holder.get('owner') or '-'} still holds",
             file=sys.stderr,
         )
-    if requester_stop(record):
+    if requester_stops(record):
         print(
             f"ir-acquire: QUIET-REFUSED {record['owner']} runtime still stopped by an earlier"
             " window, and not continued from here",
@@ -1798,7 +1838,13 @@ def close_hold(record: dict, released_at: float) -> list[str]:
     # first: a runtime works again as soon as it is released.
     with hold_lock():
         failures.extend(reported_events(path))
-        lost = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(release_runtimes(record))]
+        # The wait for coverage ran outside the lock. An owner that ended during
+        # it has had its record swept, with the events written to it, and the
+        # stops recorded now may be a later window's.
+        current = read_json(path / "record.json")
+        if current is None:
+            failures.append(OWNER_GONE_CAUSE)
+        lost = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(release_runtimes(current or {}))]
     failures.extend(line for line in lost if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
@@ -1822,7 +1868,8 @@ def cmd_finish(args: argparse.Namespace) -> int:
         write_report(args.report, "BREACH" if failures else "GUARDED", failures)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
-    update_record(args.record, phase="released", released_at=now())
+    with contextlib.suppress(FileNotFoundError):
+        update_record(args.record, phase="released", released_at=now())
     if args.command_exit != 0:
         return args.command_exit
     return 76 if failures else 0
@@ -1842,7 +1889,9 @@ def cmd_refuse(args: argparse.Namespace) -> int:
     if record:
         write_ledger(args.record, record, ended_at=now())
         with hold_lock():
-            release_runtimes(record)
+            # Read again inside the lock: a record swept since may have been
+            # followed by a window whose stops these now are.
+            release_runtimes(read_json(RECORDS / args.record / "record.json") or {})
     shutil.rmtree(RECORDS / args.record, ignore_errors=True)
     return 0
 

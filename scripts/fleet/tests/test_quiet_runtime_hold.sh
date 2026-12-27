@@ -502,13 +502,16 @@ case_undelivered() {
     mkdir -p "$CASE"
     local moment
     for moment in sweep unreadable expiry own-finish lease-dropped stop-refused next-barrier \
-            next-unwritable next-refused next-lost next-replaced next-dropped own-lease; do
+            next-unwritable next-refused next-lost next-replaced next-dropped own-lease \
+            own-dropped own-reused own-above late-finish late-refuse; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
 import errno
 import importlib.util
 import io
+import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -587,7 +590,14 @@ def disk_full_for_stops(full):
 
 
 owner = subprocess.Popen(["sleep", "120"])
-runtime = subprocess.Popen(["sleep", "120"])
+below = None
+if moment == "own-above":
+    # A runtime with a process below it, which asks for the second window.
+    runtime = subprocess.Popen([shutil.which("bash") or "bash", "-c", "sleep 120 & echo $!; wait"],
+                               stdout=subprocess.PIPE, text=True)
+    below = int(runtime.stdout.readline())
+else:
+    runtime = subprocess.Popen(["sleep", "120"])
 run("lease-create", "pane", "--pid", suite_pid)
 run("lease-runtime", "pane", "--pid", str(runtime.pid))
 stop = quiet.lease_path("pane") / quiet.RUNTIME_HELD_FILE
@@ -612,13 +622,45 @@ if moment == "stop-refused":
     time.sleep(0.5)
     print("stopped", stopped(runtime.pid))
     print("stop-record", stop.exists())
+elif moment in ("late-finish", "late-refuse"):
+    print("held", quiet.enter_hold(window, []))
+    wait_while(lambda: not stopped(runtime.pid))
+    print("stopped", stopped(runtime.pid))
+    _, second = run("record-create", "--pid", suite_pid, "--maximum", "120", *WINDOW)
+    # The owner ends, and the second window begins its hold, at the one point
+    # where the first window's command has read its record and does not yet
+    # have the hold lock: the wait for coverage, or the ledger write.
+    seam = "uncovered_leases" if moment == "late-finish" else "write_ledger"
+    unpatched = getattr(quiet, seam)
+    admitted = {}
+
+    def owner_ends_here(*args, **kwargs):
+        setattr(quiet, seam, unpatched)
+        owner.kill()
+        owner.wait()
+        admitted["second"] = quiet.enter_hold(second, [])
+        return unpatched(*args, **kwargs)
+
+    setattr(quiet, seam, owner_ends_here)
+    ending = ("finish", window, "0", "--report", report) if moment == "late-finish" else (
+        "refuse", window)
+    print("ended", run(*ending)[0])
+    print("second held", admitted.get("second"))
+    print("first-swept", not (quiet.RECORDS / window).exists())
+    print("stopped-after", stopped(runtime.pid))
+    print("stop-after", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
+    print("second finish", run("finish", second, "0", "--report", report + ".second")[0])
+    wait_while(lambda: stopped(runtime.pid))
+    print("continued", not stopped(runtime.pid))
+    print("stop-left", stop.exists() or bool(kept_stops()))
 else:
     # With no lease in the snapshot the finish waits for no parker's sample.
     print("held", quiet.enter_hold(window, []))
     wait_while(lambda: not stopped(runtime.pid))
     print("stopped", stopped(runtime.pid))
     following = moment.startswith("next-")
-    if moment in ("sweep", "unreadable", "own-lease") or following:
+    displaced = moment in ("own-dropped", "own-reused", "own-above")
+    if moment in ("sweep", "unreadable", "own-lease") or following or displaced:
         owner.kill()
         owner.wait()
     elif moment == "expiry":
@@ -653,6 +695,21 @@ else:
                             "--maximum", "120", *WINDOW, "--drain", "1")
             print("second unreached", quiet.enter_hold(second, []))
             print("barrier", run("barrier", second)[0])
+        elif displaced:
+            run("lease-drop", "pane")
+            print("lease-gone", not quiet.lease_path("pane").exists())
+            print("stop-moved", [quiet.read_json(entry).get("pid") for entry in kept_stops()]
+                  == [runtime.pid])
+            if moment != "own-dropped":
+                # A later lease takes the tag.
+                run("lease-create", "pane", "--pid", suite_pid)
+            _, second = run("record-create", "--pid", str(below or suite_pid), "--owner", "pane",
+                            "--maximum", "120", *WINDOW, "--drain", "1")
+            if moment == "own-reused":
+                print("second held", quiet.enter_hold(second, []))
+            else:
+                print("second unreached", quiet.enter_hold(second, []))
+                print("barrier", run("barrier", second)[0])
         elif moment == "own-finish":
             print("finish", run("finish", window, "0", "--report", report)[0])
         elif moment == "lease-dropped":
@@ -666,7 +723,7 @@ else:
         time.sleep(0.5)
         print("stopped-through-hold", stopped(runtime.pid))
         print("finish", run("finish", window, "0", "--report", report)[0])
-    elif moment in ("next-barrier", "next-unwritable", "next-dropped"):
+    elif moment in ("next-barrier", "next-unwritable", "next-dropped", "own-reused"):
         # A reader that could continue it leaves it stopped while the second
         # window holds.
         run("status")
@@ -686,10 +743,10 @@ else:
         print("both continued", not stopped(newer.pid) and not stopped(runtime.pid))
         newer.kill()
         newer.wait()
-    elif moment == "own-lease":
+    elif moment in ("own-lease", "own-dropped", "own-above"):
         print("second held", quiet.enter_hold(second, []))
         print("running-at-hold", not stopped(runtime.pid))
-        print("stop-at-hold", stop.exists())
+        print("stop-at-hold", stop.exists() or bool(kept_stops()))
         print("second finish", run("finish", second, "0", "--report", report)[0])
     run("status")
     wait_while(lambda: stopped(runtime.pid))
@@ -700,6 +757,9 @@ else:
 for process in (runtime, owner):
     process.kill()
     process.wait()
+if below:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(below, signal.SIGKILL)
 PY
     done
 }
@@ -1101,7 +1161,8 @@ assert_contains "$(read_case orphan-readers/barrier.out)" "barrier 75" \
 
 echo "A continue the first reader cannot deliver"
 for moment in sweep unreadable expiry own-finish lease-dropped next-barrier next-unwritable \
-        next-refused next-lost next-replaced next-dropped own-lease; do
+        next-refused next-lost next-replaced next-dropped own-lease own-dropped own-reused \
+        own-above; do
     out="$(read_case "undelivered/$moment.out")"
     assert_contains "$out" "held True" "$moment: the hold begins"
     assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
@@ -1125,7 +1186,7 @@ assert_contains "$(read_case undelivered/expiry.out)" "finish 76" "expiry: the h
 assert_contains "$(read_case undelivered/expiry.report)" "- cap" "expiry: for its cap"
 assert_absent "$(read_case undelivered/expiry.report)" "runtime-gone" \
     "expiry: and not for a runtime that came back"
-for moment in next-barrier next-unwritable next-dropped; do
+for moment in next-barrier next-unwritable next-dropped own-reused; do
     out="$(read_case "undelivered/$moment.out")"
     assert_contains "$out" "second held True" "$moment: a second window reaches its hold"
     assert_contains "$out" "stopped-through-second True" \
@@ -1169,6 +1230,48 @@ assert_contains "$out" "running-at-hold True" "own-lease: with the requester's r
 assert_contains "$out" "stop-at-hold False" "own-lease: and its stop cleared before the hold"
 assert_contains "$out" "second finish 0" "own-lease: the hold stayed quiet"
 assert_contains "$(read_case undelivered/own-lease.report)" "GUARDED" "own-lease: and reads GUARDED"
+for moment in own-dropped own-above; do
+    out="$(read_case "undelivered/$moment.out")"
+    assert_contains "$out" "lease-gone True" "$moment: the requester's lease is gone"
+    assert_contains "$out" "stop-moved True" "$moment: and its runtime's stop is kept outside it"
+    assert_contains "$out" "second unreached False" \
+        "$moment: its window does not begin while that runtime cannot be continued"
+    assert_contains "$out" "barrier 75" "$moment: the barrier is refused at its deadline"
+    assert_contains "$out" "QUIET-REFUSED pane runtime still stopped by an earlier window" \
+        "$moment: and the refusal names the stopped runtime"
+    assert_contains "$out" "second held True" "$moment: a reader that can continue it is admitted"
+    assert_contains "$out" "running-at-hold True" "$moment: with the requester's runtime running"
+    assert_contains "$out" "stop-at-hold False" "$moment: and its stop cleared before the hold"
+    assert_contains "$out" "second finish 0" "$moment: the hold stayed quiet"
+    assert_contains "$(read_case "undelivered/$moment.report")" "GUARDED" "$moment: and reads GUARDED"
+done
+out="$(read_case undelivered/own-reused.out)"
+assert_contains "$out" "lease-gone True" "own-reused: the earlier lease is gone"
+assert_contains "$out" "stop-moved True" "own-reused: and its runtime's stop is kept outside it"
+assert_contains "$out" "second held True" \
+    "own-reused: a kept stop that names no process above the requester does not hold back the tag's later lease"
+for moment in late-finish late-refuse; do
+    out="$(read_case "undelivered/$moment.out")"
+    assert_contains "$out" "held True" "$moment: the hold begins"
+    assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
+    assert_contains "$out" "second held True" \
+        "$moment: the owner ends before the release and another window begins its hold"
+    assert_contains "$out" "first-swept True" "$moment: the first window's record is swept"
+    assert_contains "$out" "stopped-after True" \
+        "$moment: the first window's command leaves the second window's runtime stopped"
+    assert_contains "$out" "stop-after True" "$moment: and its stop recorded"
+    assert_contains "$out" "second finish 0" "$moment: the second hold stayed quiet"
+    assert_contains "$(read_case "undelivered/$moment.report.second")" "GUARDED" \
+        "$moment: and reads GUARDED"
+    assert_contains "$out" "continued True" "$moment: its finish continues the runtime"
+    assert_contains "$out" "stop-left False" "$moment: and clears the stop"
+done
+assert_contains "$(read_case undelivered/late-finish.out)" "ended 76" \
+    "late-finish: a finish whose record was swept exits 76"
+assert_contains "$(read_case undelivered/late-finish.report)" "- owner-gone" \
+    "late-finish: and its report names the cause"
+assert_contains "$(read_case undelivered/late-refuse.out)" "ended 0" \
+    "late-refuse: a refusal whose record was swept still ends"
 out="$(read_case undelivered/stop-refused.out)"
 assert_contains "$out" "held True" "stop-refused: the hold begins"
 assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"
