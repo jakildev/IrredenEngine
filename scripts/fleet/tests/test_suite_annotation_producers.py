@@ -129,11 +129,50 @@ class SuiteAnnotationProducers(unittest.TestCase):
     def test_every_consumer_is_found(self):
         found = consumers(self.workflows)
         self.assertLessEqual(
-            {"fleet-tests.yml", "render-harness-tests.yml", "perf-gate.yml"}, set(found))
+            {"fleet-tests.yml", "render-harness-tests.yml"}, set(found))
         for name, runners in found.items():
             for runner in runners:
                 with self.subTest(workflow=name, runner=runner):
                     self.assertTrue((REPO / runner).is_file())
+
+    def test_perf_gate_runs_neither_controls_nor_suite_runners(self):
+        for command in run_commands(self.workflows["perf-gate.yml"]):
+            self.assertNotRegex(command, RUNNER_RE)
+            self.assertNotRegex(command, r"\b(?:test_\w+\.(?:py|sh)|normalization_test\.sh)\b")
+
+    def test_perf_controls_report_failures_through_the_fleet_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fleet = root / "scripts/fleet"
+            tests = fleet / "tests"
+            tests.mkdir(parents=True)
+            suite = "test_perf_gate_controls.py"
+            for name in ("run_all.sh", suite):
+                shutil.copy(REPO / "scripts/fleet/tests" / name, tests)
+            shutil.copy(REPO / "scripts/fleet/fleet_test_subjects.py", fleet)
+            nested = root / "scripts/perf/tests"
+            nested.mkdir(parents=True)
+            (nested / "test_good.sh").write_text("echo PASS")
+            normal = root / "test/tools/normalization_test.sh"
+            normal.parent.mkdir(parents=True)
+            normal.write_text("echo '1 passed'")
+            probe = nested.parent / "test_probe.py"
+            for program, reason in ((FAILING_SUITE, "boom"), ("", "no tests ran"),
+                                    (None, "no controls matched")):
+                with self.subTest(reason=reason):
+                    if program is None:
+                        probe.unlink()
+                    else:
+                        probe.write_text(program)
+                    runner = [shutil.which("bash") or "bash", str(tests / "run_all.sh")]
+                    result = subprocess.run(runner, cwd=root, capture_output=True,
+                                            text=True, timeout=30)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(reason, result.stdout)
+                    if program is not None:
+                        self.assertIn(probe.name, result.stdout)
+                    self.assertRegex(ANNOTATION_RE.findall(result.stdout)[0],
+                                     rf"^{re.escape(suite)}@\d+$")
 
     def test_every_runner_publishes_its_failed_suites(self):
         for runner in sorted(set().union(*consumers(self.workflows).values())):

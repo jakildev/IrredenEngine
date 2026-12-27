@@ -458,7 +458,7 @@ levers are then a smaller moving share, the cadence classes and the GPU step.
 | Build | `fleet-build --target IRCollisionOverlapDemo`, `fleet-build --release --target IRCollisionOverlapDemo` and `fleet-build --target IrredenEngineTest` green |
 | Unit tests | `ctest -R 'SweptAabbOverlap\|CollisionSwept\|CollisionResponse\|LuaCollision\|RhythmicLaunchRest'` passes with no test edit (45 cases in source); the counters change no result |
 | Collider scaling (new) | `ir-acquire benchmark -- python3 scripts/perf/collider_controls.py --release --output <dir>` writes a row per cell with the mean, min, max and upper bound, fills the "reading on master" column above and records rule 1's control as failing; a cell with no report, no marker and too few `Calls` is an error |
-| Perf gate | its `Gate controls` step (`bash scripts/tests/run_all.sh scripts/perf`, `.github/workflows/perf-gate.yml:83`) reports `PASS  test_collider_controls.py` with a non-zero test count |
+| Fleet Tests (`test_perf_gate_controls.py`) | Run `bash scripts/tests/run_all.sh scripts/perf` by hand and check for `PASS  test_collider_controls.py` with a non-zero test count |
 | Python lint, Format, Whitespace, Instruction size, Instruction refs, Fleet tool tests | clean on `scripts/` and the branch's changed lines; the index suite passes with the new row (`bash scripts/fleet/tests/run_all.sh --only validation_index`) |
 
 ## Evidence

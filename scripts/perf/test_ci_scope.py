@@ -19,7 +19,6 @@ import build_input_census  # noqa: E402
 import ci_scope  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/perf-gate.yml"
-CONTROLS_STEP = "Gate controls (baseline layout, exit mapping, writer, normalization)"
 CONTROLS_ONLY = ("scripts/perf/collider_controls.py", "scripts/perf/repeat_profile.py",
                  "scripts/perf/test_ci_scope.py", "scripts/perf/tests/test_ci_pair.py",
                  "scripts/tests/run_all.sh", "scripts/verify_common.py")
@@ -185,7 +184,7 @@ class CaptureInputsTest(unittest.TestCase):
         self.assertEqual(ci_scope.CAPTURE_INPUTS & set(CONTROLS_ONLY), set())
 
     def test_every_script_a_measuring_step_names_is_listed(self):
-        named = {path for name, text in workflow_steps() if name != CONTROLS_STEP
+        named = {path for _, text in workflow_steps()
                  for line in text.splitlines() if not line.lstrip().startswith("#")
                  for path in re.findall(r"(?:scripts|engine/tools)/[\w./-]+\.(?:py|sh)", line)}
         self.assertIn("scripts/perf/ci_compare_step.sh", named)
@@ -193,12 +192,12 @@ class CaptureInputsTest(unittest.TestCase):
 
 
 class WorkflowConditionTest(unittest.TestCase):
-    ALWAYS = ["Checkout", "Decide whether this head is graded", CONTROLS_STEP]
+    ALWAYS = ["Checkout", "Decide whether this head is graded"]
 
     def running(self, **context):
         return [name for name, text in workflow_steps() if step_runs(text, **context)]
 
-    def test_an_ungraded_head_runs_the_controls_and_nothing_else(self):
+    def test_an_ungraded_head_stops_after_classification(self):
         self.assertEqual(self.running(event="pull_request", graded="false", cache_dir="/c"),
                          self.ALWAYS)
 

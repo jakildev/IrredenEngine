@@ -78,6 +78,11 @@ cmake/save_inventory_consumer_allowlist.cmake                    test_format_cha
 cmake/save_inventory_consumer_allowlist.cmake                    test_quality_files_gitignore.sh
 cmake/write_quality_file_lists.cmake                             test_format_changed_diff_root.sh
 cmake/write_quality_file_lists.cmake                             test_format_changed_standalone.sh
+creations/demos/canvas_stress/config.lua                         test_perf_gate_controls.py
+creations/demos/perf_grid/config.lua                             test_perf_gate_controls.py
+creations/demos/perf_grid/configs/perf/million-profiling-off-blocking.lua test_perf_gate_controls.py
+creations/demos/perf_grid/configs/perf/million-profiling-off.lua test_perf_gate_controls.py
+creations/demos/perf_grid/configs/perf/million.lua               test_perf_gate_controls.py
 creations/editors/font_maker/creation.json                       test_workflow_markdown_paths.py
 creations/editors/voxel_editor/main.cpp                          test_lint_rules_sweeps.py
 creations/editors/voxel_editor/main.cpp                          test_validation_index.py
@@ -210,11 +215,13 @@ scripts/lint_include_layering.py                                 test_lint_inclu
 scripts/lint_instruction_refs.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_size.py
+scripts/perf/**                                                  test_perf_gate_controls.py
 scripts/perf/ci_gate.py                                          test_prefab_header_scope.py
 scripts/perf/ci_scope.py                                         test_prefab_header_scope.py
 scripts/perf/compare_perf_runs.py                                test_prefab_header_scope.py
 scripts/perf/slow_block_census.py                                test_prefab_header_scope.py
 scripts/perf/test_ci_scope.py                                    test_prefab_header_scope.py
+scripts/portable_paths.py                                        test_perf_gate_controls.py
 scripts/ratchet_against.py                                       test_lint_duplicate_functions.py
 scripts/ratchet_against.py                                       test_lint_include_layering.py
 scripts/ratchet_against.py                                       test_lint_instruction_refs.py
@@ -230,4 +237,6 @@ scripts/ratchet_registry.py                                      test_fleet_up_c
 scripts/tests/run_all.sh                                         test_suite_annotation_producers.py
 scripts/tighten_prefab_header_baseline.py                        test_prefab_header_compile_target.sh
 scripts/verify_common.py                                         test_fleet_plan_lint.sh
+scripts/verify_common.py                                         test_perf_gate_controls.py
 test/**/*_test.sh                                                test_shell_suites_reachable.sh
+test/tools/normalization_test.sh                                 test_perf_gate_controls.py
