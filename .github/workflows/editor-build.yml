@@ -45,7 +45,7 @@ jobs:
   editor-build:
     # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     env:
       # The entry engine-tests.yml's prefab-header-compile job saves: that job
       # compiles the engine library with the same preset, compiler and checkout
@@ -100,15 +100,24 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
+      - name: Build the engine library
+        run: time cmake --build build --target IrredenEngine --parallel "$(nproc)"
+
+      # An editor source peaks at 4.5 GB in g++ with full debug info and at
+      # 3.2 GB with line tables, so the editors switch to line tables and three
+      # compile at once; four exhaust the runner, which then hangs instead of
+      # failing. `/fast` builds a target without its dependencies: without it the
+      # changed flag would recompile the engine library outside the cache.
       - name: Build the editors
         env:
           TARGETS: ${{ steps.editors.outputs.targets }}
         run: |
-          echo "Building $TARGETS on $(nproc) cores"
+          echo "Building $TARGETS"
+          cmake build -DIRREDEN_DEBUG_INFO=LINES > /dev/null
           available="$RUNNER_TEMP/available-mib"
           while sleep 1; do awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo; done > "$available" &
           trap 'kill %1; echo "Lowest available memory: $(sort -n "$available" | head -1) MiB"' EXIT
-          time cmake --build build --target $TARGETS --parallel "$(nproc)"
+          time cmake --build build --target ${TARGETS// //fast }/fast --parallel 3
 
       - name: Report compiler cache
         if: ${{ always() }}
