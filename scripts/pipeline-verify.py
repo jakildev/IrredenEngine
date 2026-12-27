@@ -213,7 +213,7 @@ def _compare_files(recorded_file: Path, current_file: Path) -> int:
     return EXIT_FOR_VERDICT[verdict]
 
 
-def main(argv: list[str] | None = None) -> int:
+def argument_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", help="CMake target, e.g. IRAnalyticOracle.")
     ap.add_argument("--record", action="store_true",
@@ -231,6 +231,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="Extra argument appended to every run (repeatable).")
     ap.add_argument("--compare", nargs=2, metavar=("RECORDED", "CURRENT"),
                     help="Compare two files holding PIPELINE lines; launches nothing.")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argument_parser()
     args = ap.parse_args(argv)
 
     if args.compare:
