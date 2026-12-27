@@ -236,4 +236,161 @@ for wait_call in "ir_acquire_exclusive lock gpu" "ir_acquire_cpu 1" "_ir_lease_r
     assert_eq "$(bound_case 102 $wait_call)" "expired" "$name: a reading above the bound gives up"
 done
 
+export IR_QUIET_GUARD=off IR_CPU_BUDGET=4 IR_QUEUE_TIMEOUT=12
+place() {
+    local file pid
+    for file in "$IR_LOCK_ROOT/$1/queue"/[0-9]*; do
+        [[ -f "$file" ]] || continue
+        read -r pid < "$file"
+        [[ "$pid" == "$2" ]] && return 0
+    done
+    return 1
+}
+no_reservation() { ! place cpu "$bench"; }
+await_place() {
+    if wait_for 2 place "$1" "$2"; then
+        ok "$3 publishes its $1 place"
+    else
+        bad "$3 publishes its $1 place"
+    fi
+}
+hold_resource() {
+    local tag="$1"; shift
+    "$ACQUIRE" "$@" -- sh -c 'touch "$1.ready"; until test -e "$1.go"; do sleep .05; done' \
+        _ "$CASE/$tag" & HOLD=$!
+    PIDS+=("$HOLD")
+    wait_for 5 test -e "$CASE/$tag.ready" || bad "$tag acquired"
+}
+record_grant() {
+    local tag="$1"; shift
+    "$ACQUIRE" "$@" -- sh -c 'printf %s "$1" >> "$2"' _ "$tag" "$CASE/order" & REQUEST=$!
+    PIDS+=("$REQUEST")
+}
+
+case_root fifo
+hold_resource blocker gpu
+for n in 1 2 3 4 5; do
+    record_grant "$n" gpu
+    await_place gpu "$REQUEST" "waiter $n"
+done
+touch "$CASE/blocker.go"
+wait
+assert_eq "$(cat "$CASE/order")" 12345 "five GPU waiters run in arrival order"
+
+case_root nonblock
+mkdir -p "$IR_LOCK_ROOT/gpu/queue"
+printf '%s\n\n%s ordinary waiting 0\n' "$$" "$(date +%s)" > "$IR_LOCK_ROOT/gpu/queue/1"
+"$ACQUIRE" --nonblock gpu -- true
+assert_eq "$?" 1 "a live waiter alone makes a free GPU contended"
+printf '%s\n\n1 ordinary waiting 0\n' "$$" > "$IR_LOCK_ROOT/gpu/queue/1"
+"$ACQUIRE" --nonblock gpu -- true
+assert_eq "$?" 0 "an expired place with a reused live pid does not block"
+
+case_root departed
+hold_resource blocker gpu
+for how in TERM KILL timeout; do
+    "$ACQUIRE" --timeout 1 gpu -- false 2>"$CASE/$how.err" & queued=$!
+    await_place gpu "$queued" "$how waiter"
+    [[ "$how" == timeout ]] || kill -"$how" "$queued"
+    wait "$queued" 2>/dev/null
+    if [[ "$how" != KILL ]]; then
+        place gpu "$queued" && bad "$how leaves a place" || ok "$how drops its place"
+    fi
+done
+record_grant next gpu
+touch "$CASE/blocker.go"
+wait
+assert_eq "$(cat "$CASE/order")" next "departed waiters do not block the next grant"
+
+case_root mixed
+"$ACQUIRE" gpu -- bash -c '
+    "$IR_ACQUIRE_TOOL" --lease-release "$IR_RUN_LOCK_TOKEN" || exit 1
+    echo "$IR_RUN_LOCK_TOKEN" > "$1/token"
+    until test -e "$1/done"; do sleep .05; done' _ "$CASE" & lender=$!
+PIDS+=("$lender")
+wait_for 4 test -s "$CASE/token"
+hold_resource blocker gpu
+record_grant A gpu
+await_place gpu "$REQUEST" capture
+record_grant B benchmark
+bench=$REQUEST
+await_place gpu "$bench" benchmark
+assert_absent "$(slot_owners)" "$bench" "a benchmark waiting for GPU owns no slots"
+"$ACQUIRE" --timeout 1 cpu 2 -- true
+assert_eq "$?" 0 "a two-slot build runs while GPU is held"
+"$ACQUIRE" --lease-reacquire "$(cat "$CASE/token")" & borrower=$!
+await_place gpu "$borrower" reacquire
+record_grant D gpu
+await_place gpu "$REQUEST" last
+touch "$CASE/blocker.go"
+wait "$borrower" && printf C >> "$CASE/order"
+touch "$CASE/done"
+wait
+assert_eq "$(cat "$CASE/order")" ABCD "GPU, benchmark, reacquire and GPU share one queue"
+
+case_root streams
+export IR_CPU_BUDGET=14
+for n in 1 2 3 4 5 6; do
+    hold_resource "build$n" cpu 2
+done
+record_grant B benchmark
+await_place cpu "$REQUEST" benchmark
+for n in 1 2 3 4 5 6; do
+    record_grant x cpu 2
+    await_place cpu "$REQUEST" "later build $n"
+done
+touch "$CASE"/build{1,2,3,4,5,6}.go
+wait
+assert_eq "$(cat "$CASE/order")" Bxxxxxx "six build streams cannot pass a reserved benchmark"
+
+case_root gap
+export IR_CPU_BUDGET=3
+hold_resource hog cpu 2
+IR_RESERVATION_SECONDS=2 record_grant B benchmark
+bench=$REQUEST
+await_place cpu "$bench" benchmark
+record_grant x cpu 1
+wait "$REQUEST"
+assert_eq "$(cat "$CASE/order")" x "a build runs during the reservation gap"
+wait_for 2 no_reservation && ok "reservation lapsed" || bad "reservation lapsed"
+touch "$CASE/hog.go"
+wait
+
+for mode in normal guarded; do
+    case_root "miss-$mode"
+    hold_resource hog cpu 2
+    record_grant U benchmark
+    bench=$REQUEST
+    await_place cpu "$bench" benchmark
+    hold_resource capture gpu
+    touch "$CASE/hog.go"
+    wait_for 4 no_reservation || bad "GPU miss ends the reservation"
+    if [[ "$mode" == guarded ]]; then
+        record_grant D gpu
+        await_place gpu "$REQUEST" "intervening capture"
+        record_grant G --quiet-guard benchmark
+        await_place gpu "$REQUEST" "guarded slot holder"
+        expected=GUD
+    else
+        "$ACQUIRE" --timeout 2 cpu 2 -- true
+        assert_eq "$?" 0 "builds resume after a GPU miss"
+        record_grant D gpu
+        await_place gpu "$REQUEST" "late capture"
+        expected=UD
+    fi
+    touch "$CASE/capture.go"
+    wait
+    assert_eq "$(cat "$CASE/order")" "$expected" "GPU miss gives priority to $mode turn"
+done
+
+case_root perf
+hold_resource profiler perf
+record_grant B benchmark
+await_place perf "$REQUEST" benchmark
+"$ACQUIRE" --timeout 2 cpu 2 -- true
+assert_eq "$?" 0 "a perf miss releases the CPU reservation and slots"
+touch "$CASE/profiler.go"
+wait
+assert_eq "$(cat "$CASE/order")" B "benchmark runs after the perf holder"
+
 summarize "ir-acquire queue tests"

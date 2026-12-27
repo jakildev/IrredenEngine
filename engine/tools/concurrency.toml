@@ -38,6 +38,8 @@ workers = "auto"
 
 # How long ir-acquire blocks before giving up on a contended lock.
 queue_timeout_seconds = 600
+reservation_seconds = 300
+reservation_gap_seconds = 60
 
 [quiet]
 # Whether an unflagged `ir-acquire benchmark` raises the host-wide quiet

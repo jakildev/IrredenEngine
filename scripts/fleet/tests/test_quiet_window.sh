@@ -759,4 +759,32 @@ kill "$HOLDER_PID" 2>/dev/null || true
 wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
 
+sleep 30 & HOLDER_PID=$!
+"$IR_ACQUIRE" --quiet-lease early-gpu create "$HOLDER_PID"
+"$IR_ACQUIRE" gpu -- sh -c 'until test -f "$1/free"; do sleep .05; done' _ "$TMP_ROOT" &
+GPU_HOLD_PID=$!
+wait_for_file "$IR_LOCK_ROOT/gpu/lock/pid"
+IR_QUIET_OWNER=early-gpu "$IR_ACQUIRE" --timeout 8 gpu -- \
+    sh -c 'echo capture >> "$1"' _ "$TMP_ROOT/order" & BUILD_PID=$!
+for _attempt in $(seq 1 100); do
+    grep -qx "$BUILD_PID" "$IR_LOCK_ROOT"/gpu/queue/[0-9]* 2>/dev/null && break
+    sleep .05
+done
+assert_contains "$(cat "$IR_LOCK_ROOT"/gpu/queue/[0-9]*)" "$BUILD_PID" "capture queued before window"
+IR_QUIET_DRAIN=4 "$IR_ACQUIRE" --timeout 8 benchmark -- \
+    sh -c 'echo benchmark >> "$1"' _ "$TMP_ROOT/order" & BENCH_PID=$!
+for _attempt in $(seq 1 100); do
+    grep -q ' parked ' "$IR_LOCK_ROOT"/gpu/queue/[0-9]* 2>/dev/null && break
+    sleep .05
+done
+touch "$TMP_ROOT/free"
+wait "$GPU_HOLD_PID"; GPU_HOLD_PID=""
+wait "$BENCH_PID"; BENCH_PID=""
+wait "$BUILD_PID"; BUILD_PID=""
+assert_eq "$(cat "$TMP_ROOT/order")" $'benchmark\ncapture' "parked earlier GPU place lets the guard finish"
+"$IR_ACQUIRE" --quiet-lease early-gpu drop
+kill "$HOLDER_PID"
+wait "$HOLDER_PID" 2>/dev/null
+HOLDER_PID=""
+
 summarize "quiet-window tests"

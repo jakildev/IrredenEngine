@@ -11,22 +11,27 @@ with --tree first.
 """
 
 import argparse
+import hashlib
 import itertools
 import json
 import os
 import re
 import statistics
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from compare_perf_runs import parse_report
-from profile_matrix import run_rounds, write_cases, write_gpu_summary
+from profile_matrix import matrix_recipe, run_rounds, write_cases, write_gpu_summary
 from quiet_guard import add_quiet_guard_argument, quiet_guard_options
 from repeat_profile import (
     cmake_build_type,
+    demo_binary,
     overflow_failure,
     percentile,
     pivot_mismatch,
+    runtime_identity,
     yaw_pose_mismatch,
 )
 
@@ -272,6 +277,10 @@ def summarize(output: Path, selected: dict[str, list[str]]) -> None:
                 *deltas,
             ]
 
+    history = output / "resumes.txt"
+    if history.exists():
+        lines = ["Resumed at " + ", ".join(history.read_text().splitlines())
+                 + ". Drift across the break may affect cases unequally.", "", *lines]
     (output / "summary.md").write_text("\n".join(lines) + "\n")
 
     write_gpu_summary(
@@ -399,7 +408,9 @@ def verify_poses(output: Path) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--output", type=Path)
+    destination.add_argument("--resume", type=Path, help="finish a matrix with the same arguments")
     add_quiet_guard_argument(parser)
     parser.add_argument(
         "--tree",
@@ -443,6 +454,50 @@ def configured_trees(paths: list[Path]) -> dict[str, Path]:
     return trees
 
 
+def accepted_manifest(directory: Path) -> dict | None:
+    try:
+        manifest = json.loads((directory / "manifest.json").read_text())
+        run, = manifest["runs"]
+        if run["clean"] is not True or run["accepted"] is not True:
+            return None
+        digest = hashlib.sha256((directory / "run-1.txt").read_bytes()).hexdigest()
+        return manifest if digest == run["report_sha256"] else None
+    except (FileNotFoundError, KeyError, TypeError, ValueError):
+        return None
+
+
+def prepare_resume(output: Path, trees: dict[str, Path], recipe: dict) -> set[Path]:
+    recorded = json.loads((output / "cases.json").read_text())
+    if recorded != recipe or list(recorded["cases"]) != list(recipe["cases"]):
+        raise ValueError("Resume arguments or case order differ from cases.json")
+    current = {build: runtime_identity(demo_binary(tree, "IRPerfGrid"))
+               for build, tree in trees.items()}
+    for key in ("shader_sha256", "runtime_scripts_sha256", "host_power"):
+        if len({identity[key] for identity in current.values()}) != 1:
+            raise ValueError(f"Build trees disagree on {key} before resume")
+    completed = set()
+    partial = []
+    for directory in output.glob("*/round-*"):
+        manifest = accepted_manifest(directory)
+        if manifest is None:
+            partial.append(directory)
+            continue
+        build = directory.parent.name.split("-profiling-")[0]
+        for key, value in current[build].items():
+            if key not in manifest or manifest[key] != value:
+                raise ValueError(f"{directory}: {key} changed before resume")
+        completed.add(directory)
+
+    # Even a partial in the last round would be read by the first round's
+    # verifier. Move all of them only after the entire preflight succeeds.
+    for directory in partial:
+        directory.rename(directory.with_name(f"partial-{directory.name}-{uuid4().hex}"))
+    verify_artifacts(output, list(trees))
+    with (output / "resumes.txt").open("a") as history:
+        print(datetime.now(timezone.utc).isoformat(timespec="seconds"), file=history)
+    return completed
+
+
 def main() -> int:
     args = parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -464,17 +519,25 @@ def main() -> int:
         return 0
     if args.motion == "frozen":
         common = common_for(next(iter(selected)), args.frames)
-    output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    write_cases(
-        output,
-        args.rounds,
-        common,
-        selected,
+    output = (args.resume or args.output).resolve()
+    options = dict(
         trees={build: os.path.relpath(tree, root) for build, tree in trees.items()},
+        timeout=args.timeout,
+        quiet_guard=args.quiet_guard,
+        motion=args.motion,
     )
+    completed = set()
+    if args.resume:
+        recipe = matrix_recipe(args.rounds, common, selected, **options)
+        completed = prepare_resume(output, trees, recipe)
+    else:
+        output.mkdir(parents=True, exist_ok=False)
+        write_cases(output, args.rounds, common, selected, **options)
+    environment = os.environ.copy()
+    if not args.quiet_guard and environment.get("IR_QUIET_GUARD") != "on":
+        environment.setdefault("IR_QUEUE_TIMEOUT", "3600")
     environments = {
-        name: {**os.environ, "IRREDEN_BUILD_DIR": str(trees[name.split("-profiling-")[0]])}
+        name: {**environment, "IRREDEN_BUILD_DIR": str(trees[name.split("-profiling-")[0]])}
         for name in selected
     }
 
@@ -497,6 +560,7 @@ def main() -> int:
         after_round,
         environments,
         ["--timeout", str(args.timeout), *quiet_guard_options(args.quiet_guard)],
+        completed=completed,
     )
     print(output / "summary.md")
     return 0

@@ -83,6 +83,29 @@ Three resource types, plus the gate that serializes CPU slot walks:
 - `gpu/lock/` — single exclusive lock dir.
 - `perf/lock/` — single exclusive lock dir.
 
+Blocking GPU and perf requests, including GPU lease reacquisitions, take a
+numbered place under the resource's `queue/`. The first live waiter gets the
+next turn. A quiet-window park preserves the number but lets others pass.
+A heartbeat older than 30 seconds stops counting even if the pid is in use.
+A returning waiter refreshes its original number. `--nonblock` takes no place
+and refuses a queued exclusive lock. Older helpers share exclusion but do
+not participate in ordering.
+
+An unguarded benchmark waits for its GPU turn without occupying CPU slots.
+Once the GPU is free, a CPU reservation lets earlier builds finish and
+holds later builds back. A smaller build may still pass a larger build.
+The reservation lasts up to `[concurrency] reservation_seconds` (300,
+`IR_RESERVATION_SECONDS`), then lapses for `reservation_gap_seconds` (60,
+`IR_RESERVATION_GAP_SECONDS`). Captures may run while slots drain. Once
+enough are free the benchmark tries all three resources together. A miss
+releases everything, including the reservation, and later captures must
+wait. A guarded benchmark or a benchmark recovering a lent GPU can still
+finish ahead of it to release the CPU slots it needs.
+
+The `ir-run` queue line shows a holder's pid, age and command name when
+available. Matching nonempty `IR_QUIET_OWNER` values identify the same
+session. A CPU wait shows the oldest holder and number of occupied slots.
+
 Holding a lock means owning its `owner` file: the holder pid, its owner
 token (below), and a nonce. The record is written whole beside the lock dir
 and hard-linked in, so exactly one caller's `ln` wins. A dead holder's lock

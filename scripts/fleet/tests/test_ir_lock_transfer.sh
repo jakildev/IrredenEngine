@@ -482,6 +482,26 @@ done
 assert_eq "$good_rounds" "20" "stress: each of 20 SIGKILLed holders is reclaimed exactly once"
 assert_eq "$(ls -A "$stress_root/gpu")" "" "stress: no lock, record or released dir is left in gpu/"
 
+if have_pre_owner "mixed benchmarks"; then
+    mixed="$ROOT/mixed"
+    mkdir -p "$mixed"
+    critical='mkdir "$1/inside" || exit 7; echo "$2" >> "$1/order"; sleep .3; rmdir "$1/inside"'
+    IR_LOCK_ROOT="$mixed" IR_CPU_BUDGET=4 "$BASH" -c '
+        source "$1"
+        trap ir_release_all EXIT
+        export IR_QUIET_ACQUIRE_VERB=benchmark
+        ir_acquire_cpu 3 --timeout 10
+        ir_acquire_exclusive lock gpu --timeout 10
+        ir_acquire_exclusive lock perf --timeout 10
+        bash -c "$2" _ "$IR_LOCK_ROOT" old' _ "$PRE_OWNER" "$critical" & old=$!
+    IR_LOCK_ROOT="$mixed" IR_CPU_BUDGET=4 IR_QUIET_GUARD=off "$ACQUIRE" --timeout 10 benchmark -- \
+        bash -c "$critical" _ "$mixed" current & current=$!
+    wait "$old"; old_rc=$?
+    wait "$current"; new_rc=$?
+    assert_eq "$old_rc:$new_rc" 0:0 "both mixed-version benchmarks finish"
+    assert_eq "$(sort "$mixed/order")" $'current\nold' "mixed-version commands both enter alone"
+fi
+
 if (( BASH_VERSINFO[0] > 3 )) && [[ -z "${IR_LOCK_TRANSFER_INNER:-}" ]]; then
     sys_major=""
     [[ -x /bin/bash ]] && sys_major=$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null || true)

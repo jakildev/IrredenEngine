@@ -1,8 +1,10 @@
 """The million matrix must interleave honestly and refuse a moved fingerprint."""
 
 import contextlib
+import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +20,7 @@ from million_controls import (
     summarize,
     verify_artifacts,
 )
+from repeat_profile import runtime_identity
 
 REPORT = (
     "Frame time:   avg={mean:.2f}ms   p50=1.00ms   p95=2.00ms   p99={p99:.2f}ms   "
@@ -506,6 +509,103 @@ class CasesFileTest(unittest.TestCase):
         self.assertNotIn("common", recorded)
         self.assertEqual(set(recorded["case_common"]), set(recorded["cases"]))
         self.assertEqual(common, recorded["case_common"])
+
+
+class ResumeTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.tree = Path(temporary.name).resolve()
+        self.output = self.tree / "results"
+        demo = self.tree / "creations/demos/perf_grid"
+        for name in ("shaders", "scripts"):
+            (demo / name).mkdir(parents=True)
+        self.binary = demo / "IRPerfGrid"
+        self.binary.write_bytes(b"binary")
+        self.calls = []
+        self.stop_at = None
+
+    def launch(self, command, *, check, env):
+        directory = Path(command[command.index("--output") + 1])
+        self.calls.append((directory, env.get("IR_QUEUE_TIMEOUT")))
+        if len(self.calls) == self.stop_at:
+            directory.mkdir(parents=True)
+            (directory / "partial.log").touch()
+            raise InterruptedError
+        write_round(self.output, directory.parent.name, int(directory.name[6:]), 30.0)
+        path = directory / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest.update(runtime_identity(self.binary))
+        manifest["runs"][0].update(
+            clean=True, accepted=True,
+            report_sha256=hashlib.sha256((directory / "run-1.txt").read_bytes()).hexdigest(),
+        )
+        path.write_text(json.dumps(manifest))
+
+    def matrix(self, *extra, resume=False, environment=None, power="AC"):
+        argv = ["controls", "--resume" if resume else "--output", str(self.output),
+                "--tree", str(self.tree), "--rounds", "2", *extra]
+        with (
+            patch("sys.argv", argv),
+            patch.dict(os.environ, environment or {}, clear=True),
+            patch("million_controls.METAL_HOST", False),
+            patch("million_controls.cmake_build_type", return_value="Debug"),
+            patch("repeat_profile.host_power_source", return_value=power),
+            patch("profile_matrix.subprocess.run", side_effect=self.launch),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(), 0)
+
+    def test_resume_only_missing_in_reverse_round_and_keep_partial(self):
+        self.stop_at = 11
+        with self.assertRaises(InterruptedError):
+            self.matrix()
+        self.assertEqual({limit for _, limit in self.calls}, {"3600"})
+        self.calls.clear()
+        self.matrix(resume=True, environment={"IR_QUEUE_TIMEOUT": "71"})
+        self.assertEqual(self.calls, [
+            (self.output / f"debug-profiling-on-yaw{pose}/round-2", "71") for pose in ("45", "0")
+        ])
+        self.assertEqual(len(list(self.output.glob("*/partial-*/partial.log"))), 1)
+        self.assertIn("Resumed at ", (self.output / "summary.md").read_text())
+
+    def test_remeasure_missing_dirty_refused_unjudged_and_truncated(self):
+        self.matrix("--quiet-guard")
+        self.assertEqual({limit for _, limit in self.calls}, {None})
+        paths = [path for path, _ in self.calls[:5]]
+        (paths[0] / "run-1.txt").unlink()
+        for directory, key in zip(paths[1:4], ["clean", "accepted", "accepted"]):
+            path = directory / "manifest.json"
+            manifest = json.loads(path.read_text())
+            if directory == paths[3]:
+                del manifest["runs"][0][key]
+            else:
+                manifest["runs"][0][key] = False
+            path.write_text(json.dumps(manifest))
+        (paths[4] / "run-1.txt").write_text("truncated")
+        self.calls.clear()
+        self.matrix("--quiet-guard", resume=True)
+        self.assertEqual([path for path, _ in self.calls], paths)
+
+    def test_preflight_refuses_argument_and_runtime_drift_before_launch(self):
+        self.matrix()
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "arguments"):
+            self.matrix("--frames", "400", resume=True)
+        with self.assertRaisesRegex(ValueError, "host_power"):
+            self.matrix(resume=True, power="Battery")
+        for path, key in ((self.binary, "binary"), (self.binary.parent / "shaders/x", "shader"),
+                          (self.binary.parent / "scripts/x", "runtime_scripts")):
+            with self.subTest(key=key):
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, key):
+                    self.matrix(resume=True)
+                if path == self.binary:
+                    path.write_bytes(b"binary")
+                else:
+                    path.unlink()
+        self.assertEqual(self.calls, [])
 
 
 class FingerprintTest(unittest.TestCase):

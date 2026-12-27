@@ -630,6 +630,7 @@ acquire_prefix=()
 if [[ -n "$acquire_verb" ]]; then
     QUEUE_BOUND="$(ir_queue_timeout)"
     export IR_QUEUE_TIMEOUT="$QUEUE_BOUND"
+    export IR_ACQUIRE_COMMAND="${EXE_PATH##*/}"
     acquire_prefix=("$IR_ACQUIRE" "$acquire_verb" "--")
 fi
 
@@ -1310,7 +1311,7 @@ while true; do
             echo "ir-run: queued on the $acquire_verb lock for" \
                  "$((SECONDS - queue_start))s; the ${TIMEOUT}s run clock has" \
                  "not started (eligible contention bound IR_QUEUE_TIMEOUT=${QUEUE_BOUND}s;" \
-                 "quiet deferral excluded)"
+                 "quiet deferral excluded)$(ir_queue_blocker "$acquire_verb" "$PID")"
             queue_note=$((queue_note + 15))
         fi
         sleep 0.2
