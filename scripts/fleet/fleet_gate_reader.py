@@ -101,8 +101,9 @@ def gh_api_text(path):
     return run.stdout
 
 
-def gh_api_list(path, key=None, per_page=100, max_pages=3):
-    """Read a complete REST list, failing closed on a truncated tail."""
+def gh_api_list(path, key=None, per_page=100, max_pages=3, total=None):
+    """Read a complete REST list, failing closed on a truncated tail. `total`,
+    GitHub's own count of the items, proves a full last page complete."""
     items = []
     separator = "&" if "?" in path else "?"
     for page in range(1, max_pages + 1):
@@ -114,6 +115,8 @@ def gh_api_list(path, key=None, per_page=100, max_pages=3):
         items.extend(page_items)
         if len(page_items) < per_page:
             return items
+    if len(items) == total:
+        return items
     raise Unreadable(f"gh api {path}: more than {per_page * max_pages} items")
 
 
@@ -716,9 +719,10 @@ class GateReader:
         if number not in self.pull_files:
             try:
                 pull = gh_api(f"repos/{self.slug}/pulls/{number}")
+                count = (pull or {}).get("changed_files")
                 rows = gh_api_list(f"repos/{self.slug}/pulls/{number}/files",
-                                   max_pages=owed_workflows.MAX_FILE_PAGES)
-                self.pull_files[number] = rows, (pull or {}).get("changed_files")
+                                   max_pages=owed_workflows.MAX_FILE_PAGES, total=count)
+                self.pull_files[number] = rows, count
             except Unreadable as exc:
                 self.pull_files[number] = exc
         answer = self.pull_files[number]

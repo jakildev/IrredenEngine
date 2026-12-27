@@ -839,6 +839,24 @@ class TouchedPaths(unittest.TestCase):
                     subject.Unreadable, re.escape(f"listed {text} changed files")):
                 self.read(rows, count)
 
+    def test_the_longest_list_github_serves_is_whole_only_at_its_own_count(self):
+        def read(count):
+            def api(path):
+                if "/pulls/7/files?" not in path:
+                    return {"changed_files": count}
+                page = int((re.search(r"[?&]page=(\d+)", path) or [0, 1])[1])
+                self.assertLessEqual(page, 30)
+                return [{"filename": f"engine/{page}_{row}.cpp"} for row in range(100)]
+
+            with mock.patch.object(subject, "gh_api", api):
+                return subject.GateReader("owner/repo").touched_paths(7)
+
+        self.assertEqual(len(set(read(3000))), 3000)
+        for count in (3001, None):
+            with self.subTest(count=count), self.assertRaisesRegex(
+                    subject.Unreadable, "more than 3000 items"):
+                read(count)
+
     def test_one_reader_asks_once_whatever_the_answer(self):
         reader = subject.GateReader("owner/repo")
         self.read(self.ROWS, 2, reader)
