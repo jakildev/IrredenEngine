@@ -27,20 +27,26 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ matrix.ref }}
-      - name: Loop
+      - name: Aligned loop
         env:
           ARM: ${{ matrix.arm }}
         run: |
           suite=scripts/fleet/tests/test_clone_freshness.sh
           if [[ "$ARM" == before-index-time-kept ]]; then
             sed -i -E '/saved-index"/s/^( *)cp /\1cp -p /' "$suite"
-            git diff
           fi
-          git --version; stat -f -c 'fs=%T' "${TMPDIR:-/tmp}"
+          # The clone, the rewrite and the index copy: the first two inside one
+          # second, the copy at the start of the next.
+          sed -i -E \
+            -e 's/^half_apply\(\) \{/next_second() { python3 -c "import time; time.sleep(1.02 - time.time() % 1)"; }\n&/' \
+            -e 's/^( *)(git clone -q "\$ORIGIN4" "\$CLONE4")$/\1next_second\n\1\2/' \
+            -e 's/^( *)(cp (-p )?"\$TMPROOT\/saved-index" .*)$/\1next_second\n\1\2/' "$suite"
+          git diff
           mkdir "$RUNNER_TEMP/logs"
           one() { bash "$1" > "$RUNNER_TEMP/logs/$2" 2>&1 || true; }
           export -f one
-          seq 100 | xargs -P 4 -I{} bash -c 'one "$0" {}' "$suite"
+          seq 8 | xargs -P 4 -I{} bash -c 'one "$0" {}' "$suite"
           cd "$RUNNER_TEMP/logs"
           echo "ARM $ARM runs=$(ls | wc -l) finished=$(grep -l '^PASS: ' * | wc -l) red=$(grep -L 'FAIL: 0$' * | wc -l)"
+          grep -h '^PASS: ' * | sort | uniq -c | sed "s/^/TALLY $ARM /"
           grep -h 'FAIL: ' * | grep -v '^PASS: ' | sed -E 's/^ *(FAIL: [^/]{0,90}).*/\1/' | sort | uniq -c | sort -rn | sed "s/^/ASSERT $ARM /" || true
