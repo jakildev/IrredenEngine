@@ -1,0 +1,19 @@
+{
+  "demo": "modifier_demo",
+  "target": "IRModifierDemo",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": ["default_view"],
+  "structural_only": ["default_view"],
+  "structural": {
+    "default_view": [
+      {
+        "metric": "clip",
+        "roi": [640, 360, 1280, 720],
+        "roi_at": [2560, 1440],
+        "min_occupancy": 0.5
+      }
+    ]
+  },
+  "notes": "Structural only: how far each cube has slid depends on which modifiers ran and on the capture frame, so there is no pixel reference. The clip gate requires the floor to fill the middle half of the frame, which a blank or unframed capture fails."
+}

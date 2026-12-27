@@ -8,7 +8,7 @@ config = {
     monitor_index = -1,
     monitor_name = "",
     subdivision_mode = "full",
-    voxel_render_subdivisions = 2,
+    voxel_render_subdivisions = 1,
 
     video_capture_output_file = "capture.mp4",
     video_capture_fps = 60,
@@ -26,5 +26,7 @@ config = {
     start_recording_on_first_key_press = false,
     profiling_enabled = false,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 12,
     hovered_trixel_visible = false,
 }
