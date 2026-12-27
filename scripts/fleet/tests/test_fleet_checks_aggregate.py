@@ -1087,8 +1087,9 @@ class AlwaysRun(unittest.TestCase):
 
     def test_committed_tree(self):
         always = agg.always_run_workflows(REPO_ROOT)
-        for path in ("comment-refs.yml", "fleet-tests.yml", "instruction-size.yml",
-                     "no-plan-files.yml", "pr-closes-lint.yml", "whitespace.yml"):
+        for path in ("base-ratchets.yml", "comment-refs.yml", "fleet-tests.yml",
+                     "instruction-size.yml", "no-plan-files.yml", "pr-closes-lint.yml",
+                     "whitespace.yml"):
             self.assertIn(f".github/workflows/{path}", always)
         for path in ("engine-tests.yml", "perf-gate.yml", "python-lint.yml",
                      "auto-rereview.yml", "all-checks.yml", "dependency-pins.yml"):

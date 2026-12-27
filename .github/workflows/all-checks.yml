@@ -40,14 +40,12 @@ on:
   workflow_run:
     workflows:
       - Auto re-review on push to approved PR
+      - Base Ratchets
       - Baseline Edits Grader
       - Baseline Edits Label Trigger
       - Capture Evidence
       - Comment Refs
-      - Creation Size
-      - Cpp Portability
       - Dependency Pins
-      - Duplicate Functions
       - Engine Tests
       - Editor Build
       - Fleet Tests
@@ -55,8 +53,6 @@ on:
       - GLSL Front End
       - Header Checks
       - Home Paths
-      - Include Layering
-      - Instruction Refs
       - Instruction Size
       - Linux Package
       - No Plan Files
@@ -69,7 +65,6 @@ on:
       - Rules Sweep
       - Shader Parity
       - Whitespace
-      - Creation Pipelines
       - Demo presentation
     types: [completed]
   workflow_dispatch:

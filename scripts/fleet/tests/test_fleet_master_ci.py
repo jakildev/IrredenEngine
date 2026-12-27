@@ -223,6 +223,29 @@ class TrackerCase(unittest.TestCase):
         with patch.object(tracker.fleet_github, "run", fake):
             self.assertEqual(tracker.failed_run_details(700), DETAILS)
 
+    def test_the_ratchet_job_is_named_by_its_red_ratchets(self):
+        def step(name, conclusion="failure"):
+            return {"name": name, "conclusion": conclusion}
+
+        clean = [step("Set up job", "success"), step("Checkout", "success")]
+        for name, steps, expected in (
+            ("ratchet-tree", [*clean, step("one-ratchet"), step("green-one", "success"),
+                              step("two-ratchets")], ["one-ratchet", "two-ratchets"]),
+            ("ratchet-tree", [*clean, step("one-ratchet"), step("Post Checkout")],
+             ["one-ratchet"]),
+            ("ratchet-tree", [step("Set up job", "success"), step("Checkout"),
+                              step("one-ratchet", "skipped")], ["ratchet-tree"]),
+            ("ratchet-tree", None, ["ratchet-tree"]),
+            ("fleet-tests", [*clean, step("one-ratchet")], ["fleet-tests"]),
+        ):
+            job = {"id": 5, "name": name, "conclusion": "failure", "steps": steps}
+            notes = [{"title": tracker.SUITES_ANNOTATION_TITLE, "message": "test_one.py@1"}]
+            with self.subTest(name=name, steps=steps), patch.object(
+                    tracker, "_rest_list", side_effect=[[job], notes]):
+                self.assertEqual(tracker.failed_run_details(700), {
+                    "failed_jobs": expected, "failed_suites": ["test_one.py@1"],
+                    "has_skipped_job": False})
+
     def test_host_red_is_idempotent_and_uses_the_shared_alert(self):
         fake = FakeGitHub()
         reading = {
