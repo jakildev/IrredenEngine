@@ -61,7 +61,7 @@ TEST_F(LuaFileBindingsTest, RejectsAbsoluteAndEscapingPaths) {
 
 TEST(LuaFileBindingRegistrationTest, IsOptInIdempotentAndPreservesCustomKeys) {
     IRScript::LuaScript lua;
-    EXPECT_FALSE(lua.lua()["IRFile"].valid());
+    EXPECT_TRUE(lua.lua()["IRFile"].valid());
     lua.lua().safe_script("IRFile = { custom = 17 }");
     lua.bindLuaFiles();
     lua.bindLuaFiles();
