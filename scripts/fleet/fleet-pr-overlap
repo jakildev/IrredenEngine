@@ -24,7 +24,10 @@ is never read as part of a stack. A dependency cycle that never reaches a self
 issue grades by trial merge.
 
 Exit: 0 clean, 1 overlap or sequenced (informational), 3 block (do not publish),
-2 the tool could not grade (usage, environment, or verdict inputs that moved).
+2 the tool could not grade (usage, environment, or repeatedly moving verdict inputs).
+Only changes to the base, self closing issues or shared competitors and their
+sequencing trigger a second grade. Network reads retry once. Conflict suffixes
+identify moves, deletions and edits opposite an empty conflict side.
 
 `--check-git-version [TEXT]` only grades a git against the merge-tree floor
 this tool needs (exit 0 ok, 1 too old, 2 unreadable). It is the single owner
@@ -38,6 +41,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -144,20 +149,72 @@ def resolve_repo(requested):
     return actual
 
 
-def default_branch():
-    out = git("ls-remote", "--symref", "origin", "HEAD")
-    for line in out.splitlines():
-        match = re.match(r"^ref: refs/heads/(\S+)\tHEAD$", line)
-        if match:
-            return match.group(1)
-    raise OverlapError(f"cannot read origin's default branch from: {out!r}")
+def elapsed():
+    if sys.platform == "darwin":
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.time()
 
 
-def fetch_branch_tip(branch):
-    rc, _, err = git_status("fetch", "--quiet", "origin", branch)
-    if rc != 0:
-        raise OverlapError(f"git fetch origin {branch}: {err}")
-    return git("rev-parse", "FETCH_HEAD")
+def network_read(args, parse, *, clock=elapsed, github=False):
+    """Use files so a grandchild holding a pipe cannot stall timeout cleanup."""
+    for attempt in range(2):
+        argv = fleet_github.argv(args) if github else args
+        try:
+            deadline = clock() + NET_TIMEOUT
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                with subprocess.Popen(argv, stdout=out, stderr=err) as child:
+                    while child.poll() is None:
+                        remaining = deadline - clock()
+                        if remaining <= 0:
+                            child.kill()
+                            raise ValueError("timed out")
+                        try:
+                            child.wait(timeout=min(remaining, 0.5))
+                        except subprocess.TimeoutExpired:
+                            pass
+                if child.returncode:
+                    err.seek(0)
+                    raise ValueError(err.read().decode(errors="replace").strip())
+                out.seek(0)
+                return parse(out.read().decode())
+        except (OSError, ValueError, OverlapError) as exc:
+            if attempt:
+                command = ("gh " if github else "") + " ".join(args)
+                raise OverlapError(f"{command}: {exc}") from exc
+
+
+def parse_remote(text):
+    tips = {}
+    default = None
+    for line in text.splitlines():
+        value, _, ref = line.partition("\t")
+        if ref == "HEAD" and value.startswith("ref: refs/heads/"):
+            default = value.removeprefix("ref: refs/heads/")
+        elif ref.startswith("refs/heads/") and OID_RE.fullmatch(value):
+            tips[ref.removeprefix("refs/heads/")] = value
+        elif ref != "HEAD" or not OID_RE.fullmatch(value):
+            raise ValueError(f"unexpected remote ref: {line}")
+    if default not in tips:
+        raise ValueError("cannot read origin's default branch")
+    return default, tips
+
+
+class MissingHead(OverlapError):
+    """The advertised commit was no longer available at fetch time."""
+
+
+def ensure_commit(oid, ref, name):
+    if git_status("cat-file", "-e", f"{oid}^{{commit}}")[0] == 0:
+        return
+    try:
+        network_read(["git", "fetch", "--quiet", "--no-write-fetch-head", "--no-tags",
+                      "--refmap=", "origin", ref], str)
+    except OverlapError as exc:
+        raise OverlapError(f"{name} {exc}") from exc
+    if git_status("cat-file", "-e", f"{oid}^{{commit}}")[0]:
+        raise MissingHead(f"{name} head moved during the run (missing {oid})")
 
 
 class Gh:
@@ -168,16 +225,10 @@ class Gh:
         self.limit = limit
         self.pr_json = pr_json
 
-    def call(self, *args):
+    def call(self, *args, parse=json.loads):
         if self.pr_json is not None:
             raise OverlapError(f"gh call under --pr-json: gh {' '.join(args)}")
-        result = run(fleet_github.argv(args))
-        if result.returncode != 0:
-            raise OverlapError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
-        try:
-            return json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise OverlapError(f"gh {' '.join(args[:2])} returned invalid JSON: {exc}") from exc
+        return network_read(args, parse, github=True)
 
     def list_open(self):
         if self.pr_json is not None:
@@ -185,40 +236,40 @@ class Gh:
                 rows = json.loads(Path(self.pr_json).read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
                 raise OverlapError(f"cannot read --pr-json {self.pr_json}: {exc}") from exc
-            return rows, len(rows)
+            return validate_rows(rows), len(rows)
         rows = self.call(
             "pr", "list", "--repo", self.slug, "--state", "open",
             "--limit", str(self.limit), "--json", PR_FIELDS,
+            parse=lambda text: validate_rows(json.loads(text)),
         )
         owner, name = self.slug.split("/", 1)
-        probe = self.call(
+
+        def total_count(text):
+            try:
+                total = json.loads(text)["data"]["repository"]["pullRequests"]["totalCount"]
+                if type(total) is int and total >= 0:
+                    return total
+            except (KeyError, TypeError):
+                pass
+            raise ValueError("unexpected totalCount probe")
+
+        total = self.call(
             "api", "graphql", "-f", f"query={TOTAL_COUNT_QUERY}",
-            "-F", f"owner={owner}", "-F", f"name={name}",
+            "-F", f"owner={owner}", "-F", f"name={name}", parse=total_count,
         )
-        try:
-            total = probe["data"]["repository"]["pullRequests"]["totalCount"]
-        except (KeyError, TypeError) as exc:
-            raise OverlapError(f"totalCount probe returned an unexpected shape: {probe}") from exc
         return rows, total
 
     def issue_record(self, number):
         issue = self.call(
             "issue", "view", str(number), "--repo", self.slug, "--json", ISSUE_FIELDS,
+            parse=lambda text: self.parse_issue(number, json.loads(text)),
         )
-        # The body's `Blocked by:` line is followed from issue to issue, so
-        # only a trusted account's body is read.
-        fleet_trust.screen_issue(issue, self.slug, fleet_github.rest_reader(self.slug))
-        try:
-            state = issue["state"]
-            labels = {str(label["name"]) for label in issue["labels"]}
-            body = str(issue["body"] or "")
-            well_formed = (
-                int(issue["number"]) == number and state in ("OPEN", "CLOSED", "MERGED")
-            )
-        except (KeyError, TypeError, ValueError):
-            well_formed = False
-        if not well_formed:
-            raise OverlapError(f"issue #{number} read returned an unexpected record: {issue!r}")
+
+        rest = fleet_github.rest_reader(self.slug, bounded_read=network_read)
+        fleet_trust.screen_issue(issue, self.slug, rest)
+        state = issue["state"]
+        labels = {str(label["name"]) for label in issue["labels"]}
+        body = str(issue["body"] or "")
         # A `Blocked by:` line may name a pull request; `gh issue view` reports a
         # merged one as MERGED. It no longer blocks, which is what CLOSED means here.
         return {
@@ -227,9 +278,15 @@ class Gh:
             "blocked_by": frozenset(same_repo_issue_blockers(body, self.slug, number)),
         }
 
-
-def read_issue_records(gh, numbers):
-    return {number: gh.issue_record(number) for number in sorted(numbers)}
+    @staticmethod
+    def parse_issue(number, issue):
+        try:
+            if (int(issue["number"]) == number and issue["state"] in ("OPEN", "CLOSED", "MERGED")
+                    and "body" in issue and all("name" in label for label in issue["labels"])):
+                return issue
+        except (KeyError, TypeError, ValueError):
+            pass
+        raise OverlapError(f"issue #{number} read returned an unexpected record: {issue!r}")
 
 
 def read_issue_graph(gh, roots):
@@ -251,21 +308,6 @@ def live_master_red(issue_states):
     }
 
 
-def issue_delta(before, after):
-    delta = []
-    for number in sorted(before):
-        old, new = before[number], after[number]
-        if old["state"] != new["state"]:
-            delta.append(
-                f"issue #{number} state changed ({old['state']} → {new['state']})"
-            )
-        if old["master_red"] != new["master_red"]:
-            delta.append(f"issue #{number} {MASTER_RED_LABEL} changed")
-        if old["blocked_by"] != new["blocked_by"]:
-            delta.append(f"issue #{number} Blocked by references changed")
-    return delta
-
-
 def validate_rows(rows):
     if not isinstance(rows, list):
         raise OverlapError("PR list is not a JSON array")
@@ -284,6 +326,7 @@ def validate_rows(rows):
                 "changedFiles": int(row["changedFiles"]),
                 "files": {str(item["path"]) for item in files},
                 "files_count": len(files),
+                "renamed": any(item.get("changeType") == "RENAMED" for item in files),
                 "body": str(row["body"] or ""),
                 "labels": tuple(sorted(str(label["name"]) for label in labels)),
             }
@@ -300,65 +343,24 @@ def validate_rows(rows):
 def take_snapshot(gh):
     """One complete enumeration, or an error: never a truncated population."""
     rows, total = gh.list_open()
+    if len(rows) != total and len(rows) != gh.limit:
+        rows, total = gh.list_open()
     if len(rows) == gh.limit:
         raise OverlapError(
             f"gh pr list returned {len(rows)} rows at --limit {gh.limit}; "
             "the open set may be truncated, raise --limit"
         )
     if len(rows) != total:
-        rows, total = gh.list_open()
-        if len(rows) != total:
-            raise OverlapError(
-                f"open-PR enumeration is incomplete: {len(rows)} rows listed, "
-                f"totalCount {total}"
-            )
-    return validate_rows(rows)
+        raise OverlapError(
+            f"open-PR enumeration is incomplete: {len(rows)} rows listed, totalCount {total}"
+        )
+    return rows
 
 
-def verdict_inputs(row, slug, include_closing_issues=False):
-    """The mutable row fields grade reads; snapshot_delta must keep this in sync."""
-    inputs = {
-        "head": row["headRefOid"],
-        "base": row["baseRefName"],
-        "awaiting_infra": "fleet:awaiting-infra" in row["labels"],
-        "approved": APPROVED_LABEL in row["labels"],
-        "parked_until": frozenset(parked_until_issue_numbers(row["body"], slug)),
-    }
-    if include_closing_issues:
-        inputs["closing_issues"] = frozenset(same_repo_closing_issues(row["body"], slug))
-    return inputs
-
-
-def snapshot_delta(
-    before, after, slug, self_number=None, approval_read=False, chain_read=False
-):
-    """`approval_read`: the run grades by `fleet:approved`, so its edge is a moved input.
-
-    `chain_read`: the run follows park chains, so every PR's closing references are inputs.
-    """
-    delta = []
-    for number in sorted(set(after) - set(before)):
-        delta.append(f"+#{number}")
-    for number in sorted(set(before) - set(after)):
-        delta.append(f"-#{number}")
-    for number in sorted(set(before) & set(after)):
-        old, new = before[number], after[number]
-        closing_read = chain_read or number == self_number
-        old_inputs = verdict_inputs(old, slug, closing_read)
-        new_inputs = verdict_inputs(new, slug, closing_read)
-        if old_inputs["head"] != new_inputs["head"]:
-            delta.append(f"#{number} {old_inputs['head']} → {new_inputs['head']}")
-        if old_inputs["base"] != new_inputs["base"]:
-            delta.append(f"#{number} base changed ({old_inputs['base']} → {new_inputs['base']})")
-        if old_inputs["awaiting_infra"] != new_inputs["awaiting_infra"]:
-            delta.append(f"#{number} fleet:awaiting-infra changed")
-        if approval_read and old_inputs["approved"] != new_inputs["approved"]:
-            delta.append(f"#{number} {APPROVED_LABEL} changed")
-        if old_inputs["parked_until"] != new_inputs["parked_until"]:
-            delta.append(f"#{number} Parked-until references changed")
-        if old_inputs.get("closing_issues") != new_inputs.get("closing_issues"):
-            delta.append(f"#{number} closing references changed")
-    return delta
+def active_parks(row, slug):
+    if "fleet:awaiting-infra" not in row["labels"]:
+        return set()
+    return set(parked_until_issue_numbers(row["body"], slug))
 
 
 def same_repo_closing_issues(body, slug):
@@ -381,9 +383,7 @@ def same_repo_issue_blockers(body, slug, own_number):
 def parked_issue_numbers(competitors, slug):
     numbers = set()
     for row in competitors:
-        inputs = verdict_inputs(row, slug)
-        if inputs["awaiting_infra"]:
-            numbers.update(inputs["parked_until"])
+        numbers.update(active_parks(row, slug))
     return numbers
 
 
@@ -419,10 +419,9 @@ def sequenced_chains(competitors, self_issues, slug, issue_records, default):
         return {}
     parked, closers = {}, {}
     for row in competitors:
-        inputs = verdict_inputs(row, slug, True)
-        if inputs["awaiting_infra"] and inputs["parked_until"]:
-            parked[row["number"]] = inputs["parked_until"]
-        for issue in inputs["closing_issues"]:
+        if waits := active_parks(row, slug):
+            parked[row["number"]] = waits
+        for issue in same_repo_closing_issues(row["body"], slug):
             closers.setdefault(issue, set()).add(row["number"])
     parents = stack_parents(competitors, default)
     gates = {issue: f"#{issue}" for issue in self_issues}
@@ -482,19 +481,6 @@ def resolve_self(snapshot, args):
     return matches[0] if matches else None
 
 
-def fetch_pr_head(row):
-    """Fetch the PR head and require it to be the snapshot's OID."""
-    number = row["number"]
-    rc, _, err = git_status("fetch", "--quiet", "origin", f"refs/pull/{number}/head")
-    if rc != 0:
-        raise OverlapError(f"#{number} git fetch origin refs/pull/{number}/head: {err}")
-    fetched = git("rev-parse", "FETCH_HEAD")
-    if fetched != row["headRefOid"]:
-        raise OverlapError(
-            f"#{number} head moved during the run ({row['headRefOid']} → {fetched}); re-run"
-        )
-
-
 def installed_git_version():
     rc, out, err = git_status("--version")
     if rc != 0 or not out.strip():
@@ -545,6 +531,21 @@ def blob_oid_at(commit, path):
     return out.strip() if rc == 0 else None
 
 
+def changed_paths(base, head):
+    paths, moves = set(), {}
+    fields = iter(git("diff", "-M", "--name-status", "-z", f"{base}...{head}").split("\0"))
+    for status in fields:
+        if not status:
+            break
+        path = next(fields)
+        paths.add(path)
+        if status.startswith("R"):
+            dest = next(fields)
+            moves[path] = dest
+            paths.add(dest)
+    return paths, moves
+
+
 def widened_paths(row, default_tip, base_tip, branch_tips):
     """The branch delta from git, for a row whose GitHub `files` cannot stand in.
 
@@ -555,16 +556,12 @@ def widened_paths(row, default_tip, base_tip, branch_tips):
     the caller's base tip is dropped.
     """
     row_base = row["baseRefName"]
-    if row_base not in branch_tips:
-        try:
-            branch_tips[row_base] = fetch_branch_tip(row_base)
-        except OverlapError:
-            branch_tips[row_base] = None
-    row_base_tip = branch_tips[row_base]
-
+    row_base_tip = branch_tips.get(row_base)
+    if row_base_tip:
+        ensure_commit(row_base_tip, f"refs/heads/{row_base}", row_base)
     scoped = row_base_tip is not None and is_ancestor(row_base_tip, base_tip)
     merge_point = git("merge-base", row_base_tip if scoped else default_tip, row["headRefOid"])
-    paths = set(git("diff", "--name-only", f"{merge_point}..{row['headRefOid']}").splitlines())
+    paths, moves = changed_paths(merge_point, row["headRefOid"])
     if not scoped and base_tip != default_tip:
         paths = {
             path for path in paths
@@ -576,7 +573,7 @@ def widened_paths(row, default_tip, base_tip, branch_tips):
         f"GitHub files {row['files_count']} of {row['changedFiles']}, "
         f"base {row_base})"
     )
-    return paths
+    return paths, moves
 
 
 def conflict_paths(number, head_oid, other_oid, shared):
@@ -728,13 +725,39 @@ def carried_base(base_tip, head_oid):
     return oid if OID_RE.match(oid) else None
 
 
-def base_conflict_paths(head_oid, reference_oid, other_oid, conflicts):
+def base_conflict_paths(head_merge, reference_oid, other_oid, conflicts):
     """The conflicted paths whose conflicts `other_oid` already has with `reference_oid`."""
-    head_merge = attribution_merge(head_oid, other_oid)
     reference_merge = attribution_merge(reference_oid, other_oid)
     if head_merge is None or reference_merge is None:
         return set()
     return {path for path in conflicts if is_base_conflict(path, head_merge, reference_merge)}
+
+
+def conflict_detail(path, ours, theirs, merge):
+    if path in ours or path in theirs:
+        def action(moves):
+            return f"moved to {moves[path]}" if path in moves else "edited"
+        return f" (HEAD {action(ours)}, PR {action(theirs)})"
+    if merge is None:
+        return ""
+    tree, record = merge
+    stages = record.get(path, {})
+    if "1" in stages and ("2" in stages) != ("3" in stages):
+        return " (HEAD deleted, PR edited)" if "3" in stages else " (HEAD edited, PR deleted)"
+    merged = read_blob(f"{tree}:{path}")
+    details = []
+    for block in conflict_blocks(merged or b""):
+        left, separator = block.splitlines()[1:-1], b"======="
+        if separator not in left:
+            continue
+        index = left.index(separator)
+        left, right = left[:index], left[index + 1:]
+        if bool(left) == bool(right):
+            continue
+        removed, edited = ("PR", "HEAD") if left else ("HEAD", "PR")
+        lines = b" / ".join(left or right).decode(errors="replace")
+        details.append(f"{removed} deleted block, {edited} edited {lines!r}")
+    return f" ({'; '.join(details)})" if details else ""
 
 
 def print_rows(rows):
@@ -751,73 +774,91 @@ def read_body_file(path):
         raise OverlapError(f"cannot read --body-file {path}: {exc}") from exc
 
 
-def grade(args):
-    slug = resolve_repo(args.repo)
-    gh = Gh(slug, args.limit, args.pr_json)
-    head_oid = git("rev-parse", "HEAD")
-    default = default_branch()
+@dataclass
+class Reading:
+    base: str
+    tip: str
+    moves: dict
+    shared: dict
+    master_red: set
+    inputs: dict
+    stale: str = ""
 
-    drafted_body = read_body_file(args.body_file)
-    opening = take_snapshot(gh)
-    self_row = resolve_self(opening, args)
-    self_inputs = verdict_inputs(self_row, slug, True) if self_row else None
-    if self_inputs:
-        self_issues = self_inputs["closing_issues"]
-    elif drafted_body is not None:
-        self_issues = frozenset(same_repo_closing_issues(drafted_body, slug))
-    else:
-        self_issues = frozenset()
-    candidates = sorted(
-        (row for row in opening.values() if row is not self_row), key=lambda row: row["number"]
+
+def read_inputs(gh, args, head, drafted_body):
+    snapshot = take_snapshot(gh)
+    self_row = resolve_self(snapshot, args)
+    body = self_row["body"] if self_row else drafted_body
+    issues = same_repo_closing_issues(body or "", gh.slug)
+    candidates = [row for row in snapshot.values() if row is not self_row]
+    default, tips = network_read(
+        ["git", "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*"], parse_remote
     )
-    issue_roots = self_issues | parked_issue_numbers(candidates, slug) if self_issues else set()
-    opening_issues = read_issue_graph(gh, issue_roots)
-    master_red = live_master_red({
-        number: opening_issues[number] for number in self_issues
-    })
-    base = (args.base or (self_inputs["base"] if self_inputs else default)).removeprefix("origin/")
+    base = (args.base or (self_row["baseRefName"] if self_row else default)).removeprefix("origin/")
+    if base not in tips:
+        raise OverlapError(f"origin lacks branch {base}")
+    tip = tips[base]
+    ensure_commit(tip, f"refs/heads/{base}", base)
+    inputs = {"base": base, "closing issues": issues}
+    if self_row:
+        inputs[f"self #{self_row['number']}"] = self_row["baseRefName"]
+    if base != default:
+        inputs[f"origin/{base}"] = tip
+        parents = [r for r in candidates if not r["isCrossRepository"] and r["headRefName"] == base]
+        for parent in parents:
+            inputs[f"parent #{parent['number']}"] = parent["headRefOid"], parent["baseRefName"]
+        if not is_ancestor(tip, head):
+            slot = f"#{parents[0]['number']}" if parents else "(no open PR)"
+            stale = f"{slot} {base} stale (origin/{base} {tip[:9]} not in HEAD)"
+            return Reading(base, tip, {}, {}, set(), inputs, stale)
 
-    default_tip = fetch_branch_tip(default)
-    base_tip = default_tip if base == default else fetch_branch_tip(base)
-
-    if base != default and not is_ancestor(base_tip, head_oid):
-        parents = [
-            row for row in opening.values()
-            if not row["isCrossRepository"] and row["headRefName"] == base
-        ]
-        slot = f"#{parents[0]['number']}" if parents else "(no open PR)"
-        print(f"{slot} {base} stale (origin/{base} {base_tip[:9]} not in HEAD)")
-        print("VERDICT: block")
-        return EXIT_BLOCK
-
-    own = set(git("diff", "--name-only", f"{base_tip}...{head_oid}").splitlines())
-    reference = carried_base(base_tip, head_oid)
-
-    chains = sequenced_chains(candidates, self_issues, slug, opening_issues, default)
-    paths_by_number = {}
-    fetched = set()
-    branch_tips = {default: default_tip, base: base_tip}
-    for row in candidates:
-        if row["baseRefName"] != default or row["files_count"] != row["changedFiles"]:
-            fetch_pr_head(row)
-            fetched.add(row["number"])
-            paths_by_number[row["number"]] = widened_paths(row, default_tip, base_tip, branch_tips)
-        else:
-            paths_by_number[row["number"]] = row["files"]
-
-    rows = []
-    for row in candidates:
+    own, moves = changed_paths(tip, head)
+    intersections = {}
+    for row in sorted(candidates, key=lambda r: r["number"]):
         number = row["number"]
-        shared = own & paths_by_number[number]
-        if not shared:
+        paths, theirs = row["files"], {}
+        widen = (row["baseRefName"] != default or row["renamed"]
+                 or row["files_count"] != row["changedFiles"])
+        if not widen and not own & paths:
             continue
-        if number not in fetched:
-            fetch_pr_head(row)
+        ensure_commit(row["headRefOid"], f"refs/pull/{number}/head", f"#{number}")
+        if widen:
+            ensure_commit(tips[default], f"refs/heads/{default}", default)
+            paths, theirs = widened_paths(row, tips[default], tip, tips)
+        if own & paths:
+            intersections[number] = row, own & paths, theirs
+
+    roots = set()
+    if issues and intersections:
+        roots = issues | parked_issue_numbers(candidates, gh.slug)
+    records = read_issue_graph(gh, roots)
+    red = live_master_red({n: records[n] for n in issues if n in records})
+    chains = sequenced_chains(candidates, issues, gh.slug, records, default)
+    for n in red:
+        inputs[f"master-red #{n}"] = True
+    shared = {}
+    for number, (row, paths, theirs) in intersections.items():
+        chain = chains.get(number)
+        approved = bool(red) and APPROVED_LABEL in row["labels"]
+        upstream = is_ancestor(row["headRefOid"], tip)
+        inputs[f"#{number}"] = (
+            row["headRefOid"], row["baseRefName"], paths, chain, approved, upstream
+        )
+        shared[number] = row, paths, theirs, chain, approved, upstream
+    return Reading(base, tip, moves, shared, red, inputs)
+
+
+def trial_rows(reading, head_oid):
+    base, base_tip = reading.base, reading.tip
+    reference = carried_base(base_tip, head_oid)
+    rows = []
+    for number, competitor in reading.shared.items():
+        row, shared, theirs, chain, approved, upstream = competitor
         other = row["headRefOid"]
         if other == head_oid:
             rows.extend((number, path, "clean", " (same head)") for path in shared)
             continue
-        if is_ancestor(other, base_tip):
+        if upstream:
             rows.extend((number, path, "upstream", "") for path in shared)
             continue
         if is_ancestor(other, head_oid):
@@ -825,37 +866,68 @@ def grade(args):
                 f"#{number} ({row['headRefName']}) is in HEAD but not in --base {base}; "
                 f"pass --base {row['headRefName']} or rebase"
             )
-        if number in chains:
+        if chain:
             # Conflicts are expected until the prerequisite branch lands, so
             # sequenced descendants deliberately bypass the trial merge.
             rows.extend(
-                (number, path, "sequenced", f" ({chains[number]})") for path in shared
+                (number, path, "sequenced", f" ({chain})") for path in shared
             )
             continue
-        conflicts = conflict_paths(number, head_oid, other, shared)
+        aliases = {
+            path: {path, reading.moves.get(path, path), theirs.get(path, path)}
+            for path in shared
+        }
+        conflicts = conflict_paths(number, head_oid, other, set().union(*aliases.values()))
+        detail = attribution_merge(head_oid, other) if conflicts else None
         inherited = set()
         if conflicts and reference is not None:
-            inherited = base_conflict_paths(head_oid, reference, other, conflicts)
-        yields_to_fix = bool(master_red) and not verdict_inputs(row, slug)["approved"]
+            inherited = base_conflict_paths(detail, reference, other, conflicts)
+        yields_to_fix = reading.master_red and not approved
         for path in shared:
-            if path in inherited:
+            hits = aliases[path] & conflicts
+            if hits and hits <= inherited and hits == {path}:
                 suffix = f" (conflicts with {base} {reference[:9]} alone)"
                 rows.append((number, path, "base-conflict", suffix))
-            elif path in conflicts and yields_to_fix:
-                refs = ", ".join(f"#{issue}" for issue in sorted(master_red))
+            elif hits and yields_to_fix:
+                refs = ", ".join(f"#{issue}" for issue in sorted(reading.master_red))
                 rows.append((number, path, "sequenced", f" ({MASTER_RED_LABEL}: {refs})"))
+            elif hits:
+                suffix = conflict_detail(path, reading.moves, theirs, detail)
+                rows.append((number, path, "conflicts", suffix))
             else:
-                rows.append((number, path, "conflicts" if path in conflicts else "clean", ""))
+                rows.append((number, path, "clean", ""))
+    return rows
 
-    closing = take_snapshot(gh)
-    delta = snapshot_delta(
-        opening, closing, slug, self_row["number"] if self_row else None, bool(master_red),
-        bool(self_issues),
-    )
-    delta += issue_delta(opening_issues, read_issue_records(gh, opening_issues))
-    if delta:
-        raise OverlapError("verdict inputs moved during the run: " + ", ".join(delta))
 
+def grade(args):
+    gh = Gh(resolve_repo(args.repo), args.limit, args.pr_json)
+    head = git("rev-parse", "HEAD")
+    body = read_body_file(args.body_file)
+    opening = None
+    for _ in range(2):
+        try:
+            if opening is None:
+                opening = read_inputs(gh, args, head, body)
+            rows = [] if opening.stale else trial_rows(opening, head)
+            closing = read_inputs(gh, args, head, body)
+        except MissingHead as exc:
+            # An incomplete reading cannot serve as the next opening.
+            opening = None
+            delta = str(exc)
+            continue
+        before, after = opening.inputs, closing.inputs
+        if before == after:
+            break
+        delta = ", ".join(sorted(k for k in before.keys() | after.keys()
+                                 if before.get(k) != after.get(k)))
+        opening = closing
+    else:
+        raise OverlapError("verdict inputs moved during the run: " + delta)
+
+    if opening.stale:
+        print(opening.stale)
+        print("VERDICT: block")
+        return EXIT_BLOCK
     print_rows(rows)
     competitor_rows = [row for row in rows if row[2] != "upstream"]
     if any(verdict == "conflicts" for _, _, verdict, _ in competitor_rows):

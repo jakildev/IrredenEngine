@@ -385,11 +385,14 @@ def load_pages(text):
     return [row for page in docs for row in page]
 
 
-def rest_reader(slug):
+def rest_reader(slug, *, bounded_read=None):
     """`read(path)`: `repos/<slug>/<path>`, every page, as parsed JSON. None
-    when the read fails, so a caller tells it from an empty list."""
+    when the read fails, unless bounded_read supplies its own failure policy."""
     def read(path):
-        result = run(["api", f"repos/{slug}/{path}", "--paginate"],
+        args = ["api", f"repos/{slug}/{path}", "--paginate"]
+        if bounded_read is not None:
+            return bounded_read(args, load_pages, github=True)
+        result = run(args,
                      capture_output=True, text=True, encoding="utf-8")
         if result.returncode != 0:
             return None
