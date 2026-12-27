@@ -36,7 +36,6 @@ import os
 import posixpath
 import re
 import sys
-import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
@@ -49,20 +48,12 @@ _UNITTEST_HEADER_RE = re.compile(r"^(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+) \((
 _SETUPS = ("setUpClass", "setUpModule")
 _TEARDOWNS = ("tearDownClass", "tearDownModule")
 _FAILED_IMPORT = "unittest.loader._FailedTest"
-# mktemp's and tempfile's random names, for a suite that pins its own temp root.
+# mktemp's and tempfile's random names, for a temp path outside the run's own
+# directory: a suite can pin its root, and macOS's bare `mktemp` ignores TMPDIR.
 _RANDOM_NAME_RES = (
     (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
     (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
 )
-# A word as the shell reads one: a quoted span or an escaped space does not end it.
-# An apostrophe between two letters, as in `doesn't`, is not a quote.
-_WORD_RE = re.compile(
-    r"""(?:"[^"]*"|`[^`]*`|(?!(?<=\w)'\w)'(?:[^']|(?<=\w)'(?=\w))*'|\\\s|\S)+"""
-)
-# What may precede a temp root in its word: an opening such as `--out=`, never part
-# of a path. A slash, or the `>` of a masked `<stage>`, means a path already began,
-# as in `/var//tmp` or `"C:/my output=/tmp"`; a drive letter begins one too.
-_BEFORE_ROOT = r"""\A((?:[^/\\>]*[\s'"`(\[{<=:;,|])?)(?<!\b[A-Za-z]:)"""
 
 
 class CompareError(Exception):
@@ -120,15 +111,14 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
 
 
 def mask(name, roots, temp_roots):
-    """`temp_roots` are the shell's spellings of its temp directory. Python's own
-    is added: on native Windows it is `C:/msys64/tmp` where the shell says `/tmp`."""
+    """Each of `roots` and `temp_roots` spells a directory made for this control
+    alone, so its text cannot occur inside an unrelated path. That of a shared
+    root such as `/tmp` can: `/var/tmp/x` holds it.
+    """
     for root in roots:
         name = name.replace(root, "<stage>")
-    own = tempfile.gettempdir()
-    spellings = sorted({*temp_roots, own, os.path.realpath(own)}, key=len, reverse=True)
-    any_root = "|".join(map(re.escape, spellings))
-    temp_re = re.compile(rf"{_BEFORE_ROOT}(?:{any_root})/+[^/\s]+")
-    name = _WORD_RE.sub(lambda word: temp_re.sub(r"\1/<tmp>", word[0]), name)
+    for root in temp_roots:
+        name = re.sub(re.escape(root) + r"(?:/+[^/\s]*)?", "/<tmp>", name)
     for pattern, replacement in _RANDOM_NAME_RES:
         name = pattern.sub(replacement, name)
     return name
@@ -273,7 +263,7 @@ def main(argv=None):
 
     comp = commands.add_parser("compare", help="print the count of each kind, then case names")
     comp.add_argument("--kind", required=True, choices=("bash", "python"))
-    comp.add_argument("--temp-roots", required=True)
+    comp.add_argument("--temp-roots", required=True, help="spellings of each run's TMPDIR")
     for side in ("old", "new"):
         comp.add_argument(f"--{side}-output", required=True)
         comp.add_argument(f"--{side}-roots", required=True)

@@ -63,7 +63,8 @@
 # native-Windows program takes `~` from it and ignores the HOME a suite pins.
 # A run that leaves a file there is named in a note under its output; the
 # tally and the exit status stay as they are, because a fix for such a write
-# leaves them at <ref>.
+# leaves them at <ref>. TMPDIR is a directory of the run's own too, so that a
+# temp path in a failure's name can be told from every other path.
 #
 # Accepted bash tally forms
 # -------------------------
@@ -377,7 +378,11 @@ spellings_of() {
     done
 }
 write_roots() { spellings_of "$WORK/$1" "$WORK_AS_MADE/$1" > "$WORK/$1.roots"; }
-spellings_of "$(dirname "$WORK")" "$(dirname "$WORK_AS_MADE")" > "$WORK/temp.roots"
+# Not `$WORK/old.tmp`, which would hold the stage root's text.
+for side in old new; do
+    mkdir -p "$WORK/temp/$side"
+    spellings_of "$WORK/temp/$side" "$WORK_AS_MADE/temp/$side"
+done > "$WORK/temp.roots"
 
 # stage_commit <stage> <sha> — a repository at <sha> with SPECS checked out.
 stage_commit() {
@@ -478,11 +483,12 @@ fi
 # subject that expands `~` under a native-Windows program would read and write
 # the host's real home, whatever HOME the suite pins.
 run_suite() {
-    local stage="$1" out="$2" where="$3" profile="${2%.out}.profile"
+    local stage="$1" out="$2" where="$3" profile="${2%.out}.profile" temp="$WORK/temp/${1##*/}"
     RC=0
     mkdir -p "$profile"
     set -m
-    (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" && exec "${INTERP[@]}" "$stage/$TEST_REL") \
+    (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" TMPDIR="$temp" \
+        && exec "${INTERP[@]}" "$stage/$TEST_REL") \
         > "$out" 2>&1 < /dev/null &
     SUITE_PID=$!
     set +m

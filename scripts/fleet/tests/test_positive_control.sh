@@ -557,26 +557,49 @@ assert_contains "$OUT" "VACUOUS: none of 3 cases" "the vacuous verdict counts th
 assert_contains "$OUT" "fails on the working tree too: 1" "the shared failure is under its own heading"
 assert_absent "$OUT" "MEANINGFUL" "a shared failure is never called coverage"
 
-# The stage root and mktemp names differ between the runs of one failure.
+# The stage root and temp names differ between the runs of one failure.
 NAMES_SUITE=$(new_suite test_zz_names.sh <<FIXTURE
 $FIXTURE_HEAD
+OWN=\$(mktemp -u "\${TMPDIR:-/tmp}/own-prefix.XXXXXX")
+PY_TEMP=\$(python3 -c 'import tempfile; print(tempfile.gettempdir())' | tr -d '\r')
 bad "reads \$ROOT/docs/agents/FLEET.md"
 bad "writes \$(mktemp -u)"
-bad "writes \$(mktemp -u "\${TMPDIR:-/tmp}/own-prefix.XXXXXX")/out"
+bad "writes \$OWN/out"
+bad "error \"could not copy /srv/input to \$OWN/out\""
+bad "asks for \$PY_TEMP/own-\$\$/out"
+bad "finds nothing in \${TMPDIR:-/tmp}"
 summarize
 FIXTURE
 )
 control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
-assert_contains "$OUT" "fails on the working tree too: 3" "... all three"
+assert_contains "$OUT" "fails on the working tree too: 6" "... all six"
 
-# The comparator alone, on the three spellings of a native-Windows temp root, so
-# every host covers them. compare_names <name at the ref> <name on the tree>
+# The stage's own name, `old` or `new`, is what differs between the runs.
+OUTSIDE_SUITE=$(new_suite test_zz_outside.sh <<FIXTURE
+$FIXTURE_HEAD
+SHARED_TEMP=\${TMPDIR:-/tmp}
+SHARED_TEMP=\${SHARED_TEMP%/fleet-control.*}
+bad "reads /var\$SHARED_TEMP/own.\${ROOT##*/}/out"
+bad "reads \"/srv/a\\\\\" b=\$SHARED_TEMP/own.\${ROOT##*/}/out\""
+summarize
+FIXTURE
+)
+control "$OUTSIDE_SUITE" HEAD
+assert_eq "$RC" "0" "names that differ in a path holding the shared temp root's text do not match"
+assert_contains "$OUT" "MEANINGFUL: 2 of 2 cases fail only at HEAD" "... both of them"
+
+# The comparator alone, on the three spellings native Windows has for a run's
+# temp directory, so every host covers them.
+# compare_names <name at the ref> <name on the tree>
 COMPARE_DIR="$TMPROOT/compare"
+RUN_TEMP=/msys-tmp/fleet-control.Ab12Cd/temp
 mkdir -p "$COMPARE_DIR"
 printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
 printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
-printf '%s\n' /msys-tmp C:/msys64/msys-tmp /c/msys64/msys-tmp > "$COMPARE_DIR/temp.roots"
+for side in old new; do
+    printf '%s\n' "$RUN_TEMP/$side" "C:/msys64$RUN_TEMP/$side" "/c/msys64$RUN_TEMP/$side"
+done > "$COMPARE_DIR/temp.roots"
 compare_names() {
     printf '  FAIL: %s\n' "$1" > "$COMPARE_DIR/old.out"
     printf '  FAIL: %s\n' "$2" > "$COMPARE_DIR/new.out"
@@ -585,46 +608,41 @@ compare_names() {
         --new-output "$COMPARE_DIR/new.out" --new-roots "$COMPARE_DIR/new.roots" --new-tally 1,1,0 \
         --temp-roots "$COMPARE_DIR/temp.roots"
 }
-while IFS= read -r root; do
-    compare_names "writes $root/own.aaa/out" "writes $root/own.bbb/out"
-    assert_contains "$OUT" "both writes /<tmp>/out" "names under the temp root $root match"
-done < "$COMPARE_DIR/temp.roots"
-for before in "'" '"' '(' '--out=' 'out:'; do
-    compare_names "writes $before/msys-tmp/own.aaa/out" "writes $before/msys-tmp/own.bbb/out"
-    assert_contains "$OUT" "both writes $before/<tmp>/out" "a temp root right after $before matches"
+for drive in '' C:/msys64 /c/msys64; do
+    compare_names "writes $drive$RUN_TEMP/old/own.aaa/out" "writes $drive$RUN_TEMP/new/own.bbb/out"
+    assert_contains "$OUT" "both writes /<tmp>/out" "names under $drive$RUN_TEMP match"
 done
-# Each holds a temp root's text, or none, without being under one.
-for outside in /srv/data /var/msys-tmp /var//msys-tmp /var/x+/msys-tmp D:/msys-tmp ../msys-tmp \
-    /msys-tmp-other C:/work/output=/msys-tmp 'C:\work\output=/msys-tmp' --out=/work/lib:/msys-tmp \
-    '/work/a(b,c;/msys-tmp' C:/work/output=C:/msys64/msys-tmp; do
-    compare_names "writes $outside/own.aaa/out" "writes $outside/own.bbb/out"
-    assert_contains "$OUT" "only writes $outside/own.aaa/out" "a name under $outside keeps its full path"
-done
-# A quoted span or an escaped space does not end a word. NAME is the part that differs.
+# TEMP is the run's temp directory and NAME a random name in it.
+while IFS= read -r line; do
+    old=${line//TEMP/$RUN_TEMP/old} new=${line//TEMP/$RUN_TEMP/new}
+    compare_names "${old//NAME/own.aaa}" "${new//NAME/own.bbb}"
+    assert_contains "$OUT" "both ${line//TEMP\/NAME//<tmp>}" "$line matches"
+done <<'NAMES'
+runs --out=TEMP/NAME/out
+runs --out="TEMP/NAME/out"
+writes (TEMP/NAME/out)
+error "could not copy /srv/input to TEMP/NAME/out"
+copies "/srv/x y" to 'TEMP/NAME/out'
+searches /usr/lib:TEMP/NAME/out
+doesn't read /srv/x or TEMP/NAME/out when it's off
+writes "/srv/a\" b" and TEMP/NAME/out
+NAMES
+# None of these is in the run's temp directory, whatever text it shares with one.
 while IFS= read -r line; do
     compare_names "${line//NAME/own.aaa}" "${line//NAME/own.bbb}"
     assert_contains "$OUT" "only ${line//NAME/own.aaa}" "$line keeps its full path"
 done <<'NAMES'
+writes /srv/data/NAME/out
+writes /msys-tmp/NAME/out
+writes /var//msys-tmp/NAME/out
+writes /msys-tmp/fleet-control.Zz98Yx/temp/old/NAME/out
+writes C:/work/output=/msys-tmp/NAME/out
 writes "C:/work/My output=/msys-tmp/NAME/out"
-writes 'C:/work/My output=/msys-tmp/NAME/out'
-writes `C:/work/My output=/msys-tmp/NAME/out`
-writes "C:/work/My /msys-tmp/NAME/out"
-writes C:/work/"My output"/msys-tmp/NAME/out
 writes C:/work/My\ output=/msys-tmp/NAME/out
+writes "/srv/a\" b=/msys-tmp/NAME/out"
 NAMES
-while IFS= read -r line; do
-    compare_names "${line//NAME/own.aaa}" "${line//NAME/own.bbb}"
-    assert_contains "$OUT" "both ${line//\/msys-tmp\/NAME//<tmp>}" "$line matches"
-done <<'NAMES'
-says "cannot open /msys-tmp/NAME/out"
-runs --out="/msys-tmp/NAME/out"
-copies "/srv/x y" to "/msys-tmp/NAME/out"
-doesn't read /srv/x or /msys-tmp/NAME/out when it's off
-NAMES
-for inside in /msys-tmp =/msys-tmp; do
-    compare_names "writes /stage/old$inside/own.aaa" "writes /stage/new$inside/own.bbb"
-    assert_contains "$OUT" "only writes <stage>$inside/own.aaa" "$inside after a stage root keeps its full path"
-done
+compare_names "writes /stage/old/msys-tmp/own.aaa" "writes /stage/new/msys-tmp/own.bbb"
+assert_contains "$OUT" "only writes <stage>/msys-tmp/own.aaa" "a name under a stage root keeps the rest of its path"
 
 echo "--- the result separates the kinds ---"
 KINDS_SUITE=$(new_suite test_zz_kinds.py <<'FIXTURE'
