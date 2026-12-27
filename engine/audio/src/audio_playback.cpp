@@ -1,4 +1,5 @@
 #include <irreden/audio/audio_playback.hpp>
+#include <irreden/audio/sound_position_clock.hpp>
 
 #include <irreden/ir_profile.hpp>
 
@@ -32,24 +33,15 @@ using PlaybackClock = std::chrono::steady_clock;
 // Used when the engine reports no processing size.
 constexpr double kFallbackDevicePeriodSeconds = 0.010;
 
-// One live sound plus the main-thread state its position clock extrapolates
-// from. Every field but `sound_` is touched only on the main thread; the audio
-// thread is reached only through miniaudio's own cursor query.
+// One live sound plus its main-thread position clock. The audio thread is
+// reached only through miniaudio's own cursor query.
 struct LiveSound {
     // Heap-owned so the `ma_sound` address is stable while miniaudio's audio
     // thread references it.
     std::unique_ptr<ma_sound> sound_;
-    // Rate of the sound's own timeline (its source's frames per second).
-    double sampleRate_ = 0.0;
+    detail::SoundPositionClock clock_;
     // Prepared or paused: kept by the reaper while stopped.
     bool held_ = false;
-    // Timeline seconds played per second of output.
-    float playbackRate_ = 1.0f;
-    // The cursor the clock last saw change, and when it first saw it.
-    ma_uint64 lastCursor_ = 0;
-    PlaybackClock::time_point cursorSeenAt_{};
-    // The last position reported; the floor that keeps a playing read monotonic.
-    double lastPosition_ = 0.0;
 
     ma_sound *sound() {
         return sound_.get();
@@ -63,7 +55,7 @@ struct LiveSound {
         if (ma_sound_get_length_in_pcm_frames(sound(), &length) != MA_SUCCESS || length == 0) {
             return std::nullopt;
         }
-        return static_cast<double>(length) / sampleRate_;
+        return clock_.toSeconds(length);
     }
 
     ma_uint64 cursorFrames() const {
@@ -72,34 +64,8 @@ struct LiveSound {
         return cursor;
     }
 
-    // Re-anchors the clock on the cursor as it stands now.
-    void anchor(ma_uint64 cursor, PlaybackClock::time_point now) {
-        lastCursor_ = cursor;
-        cursorSeenAt_ = now;
-    }
-
-    // The playing read. The cursor steps once per mixer read (one device
-    // period of output, `playbackRate_` times that on the timeline); between
-    // steps the clock runs on `steady_clock`, capped at @p periodSeconds of
-    // output past the cursor so a stalled mixer cannot run it away.
-    double playingPosition(double periodSeconds) {
-        const PlaybackClock::time_point now = PlaybackClock::now();
-        const ma_uint64 cursor = cursorFrames();
-        if (cursor != lastCursor_) {
-            if (cursor < lastCursor_) {
-                // A loop wrap: the one backwards step without a seek.
-                lastPosition_ = 0.0;
-            }
-            anchor(cursor, now);
-        }
-        const double sinceStep = std::chrono::duration<double>(now - cursorSeenAt_).count();
-        double seconds = static_cast<double>(cursor) / sampleRate_ +
-                         IRMath::min(sinceStep, periodSeconds) * playbackRate_;
-        if (const std::optional<double> length = durationSeconds()) {
-            seconds = IRMath::min(seconds, *length);
-        }
-        lastPosition_ = IRMath::max(seconds, lastPosition_);
-        return lastPosition_;
+    double playingPosition(PlaybackClock::time_point now) {
+        return clock_.advance(cursorFrames(), durationSeconds(), now);
     }
 };
 } // namespace
@@ -179,13 +145,14 @@ struct AudioPlayback::Impl {
         ma_uint32 sampleRate = 0;
         ma_sound_get_data_format(sound.get(), nullptr, nullptr, &sampleRate, nullptr, 0);
 
-        LiveSound live;
-        live.sound_ = std::move(sound);
-        live.sampleRate_ = sampleRate > 0
-                               ? static_cast<double>(sampleRate)
-                               : static_cast<double>(ma_engine_get_sample_rate(&engine_));
-        live.held_ = !startNow;
-        live.anchor(0, PlaybackClock::now());
+        const auto timelineRate =
+            static_cast<double>(sampleRate > 0 ? sampleRate : ma_engine_get_sample_rate(&engine_));
+        LiveSound live{
+            std::move(sound),
+            detail::SoundPositionClock{timelineRate, devicePeriodSeconds_},
+            !startNow
+        };
+        live.clock_.anchor(0, PlaybackClock::now());
         if (startNow) {
             ma_sound_start(live.sound());
         }
@@ -342,7 +309,7 @@ void AudioPlayback::start(SoundHandle handle) {
         return;
     }
     live->held_ = false;
-    live->anchor(live->cursorFrames(), PlaybackClock::now());
+    live->clock_.anchor(live->cursorFrames(), PlaybackClock::now());
     ma_sound_start(live->sound());
 }
 
@@ -352,7 +319,7 @@ void AudioPlayback::pause(SoundHandle handle) {
         return;
     }
     if (ma_sound_is_playing(live->sound()) == MA_TRUE) {
-        live->playingPosition(m_impl->devicePeriodSeconds_);
+        live->playingPosition(PlaybackClock::now());
         ma_sound_stop(live->sound());
     }
     live->held_ = true;
@@ -372,15 +339,13 @@ void AudioPlayback::seek(SoundHandle handle, double seconds) {
     if (const std::optional<double> length = live->durationSeconds()) {
         target = IRMath::min(target, *length);
     }
-    // Non-negative, so adding a half and truncating rounds to the nearest frame.
-    const auto frame = static_cast<ma_uint64>(target * live->sampleRate_ + 0.5);
+    const ma_uint64 frame = live->clock_.toFrames(target);
     if (ma_sound_seek_to_pcm_frame(live->sound(), frame) != MA_SUCCESS) {
         return;
     }
     // miniaudio applies the seek at the mixer's next read; until then its
     // cursor reports the target, so the clock anchors there now.
-    live->anchor(frame, PlaybackClock::now());
-    live->lastPosition_ = static_cast<double>(frame) / live->sampleRate_;
+    live->clock_.seek(frame, PlaybackClock::now());
 }
 
 void AudioPlayback::setPlaybackRate(SoundHandle handle, float rate) {
@@ -392,13 +357,12 @@ void AudioPlayback::setPlaybackRate(SoundHandle handle, float rate) {
     if (live == nullptr) {
         return;
     }
-    // The time already run since the cursor last stepped was played at the
-    // old rate: fold it into the floor before the clock changes scale.
+    const PlaybackClock::time_point now = PlaybackClock::now();
     if (ma_sound_is_playing(live->sound()) == MA_TRUE) {
-        live->playingPosition(m_impl->devicePeriodSeconds_);
+        live->playingPosition(now);
     }
-    live->playbackRate_ = IRMath::clamp(rate, kMinSoundPlaybackRate, kMaxSoundPlaybackRate);
-    ma_sound_set_pitch(live->sound(), live->playbackRate_);
+    live->clock_.setRate(IRMath::clamp(rate, kMinSoundPlaybackRate, kMaxSoundPlaybackRate), now);
+    ma_sound_set_pitch(live->sound(), live->clock_.rate());
 }
 
 std::optional<float> AudioPlayback::playbackRate(SoundHandle handle) const {
@@ -406,7 +370,7 @@ std::optional<float> AudioPlayback::playbackRate(SoundHandle handle) const {
     if (live == nullptr) {
         return std::nullopt;
     }
-    return live->playbackRate_;
+    return live->clock_.rate();
 }
 
 std::optional<double> AudioPlayback::position(SoundHandle handle) {
@@ -415,13 +379,13 @@ std::optional<double> AudioPlayback::position(SoundHandle handle) {
         return std::nullopt;
     }
     if (ma_sound_is_playing(live->sound()) == MA_TRUE) {
-        return live->playingPosition(m_impl->devicePeriodSeconds_);
+        return live->playingPosition(PlaybackClock::now());
     }
     if (live->held_) {
-        return live->lastPosition_;
+        return live->clock_.heldPosition();
     }
     // Stopped by a fade or at its end, awaiting the reaper.
-    return static_cast<double>(live->cursorFrames()) / live->sampleRate_;
+    return live->clock_.toSeconds(live->cursorFrames());
 }
 
 std::optional<double> AudioPlayback::duration(SoundHandle handle) const {

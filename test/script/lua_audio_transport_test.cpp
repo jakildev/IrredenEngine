@@ -4,6 +4,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/audio/audio_manager.hpp>
+#include <irreden/script/lua_audio_bindings.hpp>
 #include <irreden/script/lua_script.hpp>
 
 #include <sol/sol.hpp>
@@ -110,9 +111,19 @@ TEST_F(LuaAudioTransportTest, PlaybackRateRaisesUnlessFiniteAndPositive) {
         ) << rate
           << ": " << error.what();
     }
-    EXPECT_TRUE(m_lua.lua()
-                    .safe_script("IRAudio.setSoundPlaybackRate(0, 1e9)", sol::script_pass_on_error)
-                    .valid());
+    EXPECT_TRUE(
+        m_lua.lua()
+            .safe_script("IRAudio.setSoundPlaybackRate(0, 1e100)", sol::script_pass_on_error)
+            .valid()
+    );
+}
+
+// The double range is wider than `float`: both ends still land on a bound.
+TEST_F(LuaAudioTransportTest, PlaybackRateIsClampedBeforeNarrowing) {
+    using IRScript::detail::soundPlaybackRateFromLua;
+    EXPECT_EQ(soundPlaybackRateFromLua(1e100), IRAudio::kMaxSoundPlaybackRate);
+    EXPECT_EQ(soundPlaybackRateFromLua(1e-100), IRAudio::kMinSoundPlaybackRate);
+    EXPECT_EQ(soundPlaybackRateFromLua(1.5), 1.5f);
 }
 
 TEST_F(LuaAudioTransportTest, BusRejectsFractionalAndStringValues) {

@@ -3,6 +3,7 @@
 #include "common/scoped_temp_dir.hpp"
 
 #include <irreden/audio/audio_playback.hpp>
+#include <irreden/audio/sound_position_clock.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -161,6 +162,63 @@ class AudioPlaybackTransportTest : public ::testing::Test {
     const std::filesystem::path m_tone_path = m_tempDir / "tone.wav";
     AudioPlayback playback{PlaybackOutput::SILENT};
 };
+
+// The clock under a cursor that does not move, on timestamps the test picks.
+class SoundPositionClockTest : public ::testing::Test {
+  protected:
+    static constexpr double kPeriodSeconds = 0.010;
+    static constexpr std::uint64_t kCursor = 48000;
+
+    static Clock::time_point at(int milliseconds) {
+        return Clock::time_point{} + std::chrono::milliseconds(milliseconds);
+    }
+
+    // Milliseconds of timeline past the cursor.
+    double pastCursorMs(int milliseconds) {
+        return (clock.advance(kCursor, std::nullopt, at(milliseconds)) - 1.0) * 1000.0;
+    }
+
+    void SetUp() override {
+        clock.seek(kCursor, at(0));
+    }
+
+    IRAudio::detail::SoundPositionClock clock{static_cast<double>(kToneSampleRate), kPeriodSeconds};
+};
+
+TEST_F(SoundPositionClockTest, SpeedingUpKeepsElapsedOutputAtTheOldRate) {
+    EXPECT_NEAR(pastCursorMs(5), 5.0, 1e-6);
+    clock.setRate(8.0f, at(5));
+    EXPECT_NEAR(pastCursorMs(5), 5.0, 1e-6);
+    EXPECT_NEAR(pastCursorMs(6), 13.0, 1e-6);
+    EXPECT_NEAR(pastCursorMs(10), 45.0, 1e-6);
+    EXPECT_NEAR(pastCursorMs(50), 45.0, 1e-6);
+}
+
+TEST_F(SoundPositionClockTest, SlowingDownKeepsMoving) {
+    clock.setRate(8.0f, at(0));
+    EXPECT_NEAR(pastCursorMs(5), 40.0, 1e-6);
+    clock.setRate(0.5f, at(5));
+    EXPECT_NEAR(pastCursorMs(5), 40.0, 1e-6);
+    EXPECT_NEAR(pastCursorMs(6), 40.5, 1e-6);
+    EXPECT_NEAR(pastCursorMs(10), 42.5, 1e-6);
+    EXPECT_NEAR(pastCursorMs(50), 42.5, 1e-6);
+}
+
+TEST_F(SoundPositionClockTest, RepeatedChangesShareOnePeriod) {
+    clock.setRate(2.0f, at(2));
+    clock.setRate(4.0f, at(4));
+    EXPECT_NEAR(pastCursorMs(5), 2.0 + 4.0 + 4.0, 1e-6);
+    clock.setRate(1.0f, at(20));
+    EXPECT_NEAR(pastCursorMs(30), 2.0 + 4.0 + 24.0, 1e-6);
+}
+
+TEST_F(SoundPositionClockTest, CursorStepRunsWhollyAtTheNewRate) {
+    clock.setRate(2.0f, at(5));
+    EXPECT_NEAR(pastCursorMs(9), 13.0, 1e-6);
+    const std::uint64_t stepped = kCursor + 960;
+    EXPECT_NEAR(clock.advance(stepped, std::nullopt, at(10)), 1.020, 1e-9);
+    EXPECT_NEAR(clock.advance(stepped, std::nullopt, at(13)), 1.026, 1e-9);
+}
 
 TEST_F(AudioPlaybackTransportTest, SilentOutputRunsTheMixer) {
     ASSERT_TRUE(playback.isInitialized());

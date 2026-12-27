@@ -106,6 +106,19 @@ inline void sendLuaMidiMessage(
     }
 }
 
+// Clamped before narrowing: a finite double past `float` range narrows to
+// infinity, which `setSoundPlaybackRate` ignores.
+inline float soundPlaybackRateFromLua(double rate) {
+    if (!IRMath::isFinite(rate) || rate <= 0.0) {
+        throw sol::error{"IRAudio.setSoundPlaybackRate: rate must be a finite number above 0"};
+    }
+    return static_cast<float>(IRMath::clamp(
+        rate,
+        static_cast<double>(IRAudio::kMinSoundPlaybackRate),
+        static_cast<double>(IRAudio::kMaxSoundPlaybackRate)
+    ));
+}
+
 inline void bindAudioApi(LuaScript &script) {
     sol::state &lua = script.lua();
 
@@ -228,12 +241,9 @@ inline void bindAudioApi(LuaScript &script) {
         IRAudio::seekSound(static_cast<IRAudio::SoundHandle>(handle), seconds);
     };
     audio["setSoundPlaybackRate"] = [](lua_Integer handle, double rate) {
-        if (!IRMath::isFinite(rate) || rate <= 0.0) {
-            throw sol::error{"IRAudio.setSoundPlaybackRate: rate must be a finite number above 0"};
-        }
         IRAudio::setSoundPlaybackRate(
             static_cast<IRAudio::SoundHandle>(handle),
-            static_cast<float>(rate)
+            soundPlaybackRateFromLua(rate)
         );
     };
     audio["soundPlaybackRate"] = [](lua_Integer handle) -> sol::optional<double> {
