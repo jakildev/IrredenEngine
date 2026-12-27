@@ -390,7 +390,7 @@ int main(int argc, char **argv) {
         IRCommand::createCommand(
             IRInput::KEY_MOUSE,
             IRInput::PRESSED,
-            IRInput::kKeyButtonSpace,
+            IRInput::kKeyButtonR,
             [&relaunchRequested]() { relaunchRequested = true; },
             IRInput::kModifierNone,
             IRInput::kModifierNone,

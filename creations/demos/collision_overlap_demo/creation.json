@@ -11,7 +11,7 @@
     {
       "name": "IRCollisionOverlapDemo",
       "display": "Collision overlap",
-      "description": "Three hundred voxel bodies bounce through a walled arena and flash yellow on impact. Press Space to relaunch them. The Explainer preset shows overlap enter and exit and a body stopping at an obstacle.",
+      "description": "Three hundred voxel bodies bounce through a walled arena and flash yellow on impact. Press R to relaunch them. The Explainer preset shows overlap enter and exit and a body stopping at an obstacle.",
       "presets": [
         {
           "name": "Interactive",
