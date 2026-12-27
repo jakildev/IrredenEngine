@@ -188,7 +188,10 @@ def take_trial(
             if selected.get("error"):
                 record["error"] = str(selected["error"])
             if selected.get("collision_commit"):
-                record["collision_commit"] = str(selected["collision_commit"])
+                key = search_key(head, tip, record["failed_suites"])
+                record["collision_searches"] = {
+                    key: {"commit": str(selected["collision_commit"])}
+                }
             reading.write_tree_record(fleet_root, repository, record)
             _write_trial_index(fleet_root, repository, head, tip, tree)
             return record
@@ -252,6 +255,11 @@ def take_trial(
         reading.write_tree_record(fleet_root, repository, record)
         _write_trial_index(fleet_root, repository, head, tip, tree)
     return record
+
+
+def search_key(head: str, tip: str, failed_suites: list[str]) -> str:
+    """Names one collision search in a tree record's `collision_searches`."""
+    return " ".join([head, tip, *sorted(failed_suites)])
 
 
 def find_collision(

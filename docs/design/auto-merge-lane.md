@@ -342,9 +342,9 @@ red trial posts failure, refuses the candidate, then checks the head on its
 merge base before bisecting master's first-parent commits to the current tip.
 It runs only the failed suites and names the first colliding pull request when
 one can be attributed. One comment per head and tip records the failed suites
-and either the collision or why it could not be named. A head that fails on its
-merge base is not searched again for the same head and tip; a search that ended
-in an error is. A status equal to the one last posted on the head is not posted
+and either the collision or why it could not be named. A finished search is kept
+for its head, tip and failed suites, also when heads share one merged tree, and
+is not repeated; a search that ended in an error is. A status equal to the one last posted on the head is not posted
 again. An unread trial refuses
 without posting a status; its channel-wide consecutive-attempt counter and
 `trial-merge-unread-<repository>` alert are separate from the post-merge

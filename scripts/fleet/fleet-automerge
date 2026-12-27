@@ -828,14 +828,13 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         ), True
     if verdict in {"green", "red"}:
         failed = added
-        # A finished search answers for one set of suites, and a head that fails
-        # on its merge base for one head and tip: another head can have the tree.
-        pair = [head, tip]
-        searched = result.get("collision_suites") or result.get("failed_suites")
-        known = result if searched == failed else {}
-        fails_on_base = known.get("fails_on_base") == pair
-        collision_commit = None if fails_on_base else known.get("collision_commit")
-        collision = known.get("collision_pr") if collision_commit else None
+        # Two heads can share this tree's record, and each has its own merge base.
+        searches = dict(result.get("collision_searches") or {})
+        key = fleet_trial_merge.search_key(head, tip, failed)
+        known = searches.get(key) or {}
+        fails_on_base = bool(known.get("fails_on_base"))
+        collision_commit = known.get("commit")
+        collision = known.get("pr")
         collision_error = None
         if take and not collision_commit and not fails_on_base:
             elapsed = float(result.get("elapsed_seconds") or 0)
@@ -861,17 +860,11 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
             except GhError as exc:
                 collision_error = str(exc)
         if take:
-            search = {
-                "collision_suites": failed,
-                "collision_commit": collision_commit,
-                "collision_pr": collision,
-                "collision_error": collision_error,
-                "fails_on_base": pair if fails_on_base else None,
-            }
-            for name, value in search.items():
-                result.pop(name, None)
-                if value:
-                    result[name] = value
+            if fails_on_base:
+                searches[key] = {"fails_on_base": True}
+            elif collision_commit:
+                searches[key] = {"commit": collision_commit, "pr": collision}
+            result["collision_searches"] = searches
             fleet_master_reading.write_tree_record(paths.fleet, slug, result)
         if take:
             _post_trial_status(

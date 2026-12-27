@@ -2902,11 +2902,11 @@ class TrialMergeGate(AutomergeCase):
             self.run_in_process("--auto", "--repo", SLUG)
             self.assertFalse(alert.exists())
 
-    def head_that_fails_alone(self):
-        """One candidate, tried for real, that is red on its own merge base.
-        Returns a function that runs the lane and gives its log and the number
-        of suite runs it made."""
-        repo, head, tip, _collision = self.real_trial_pair("head-alone")
+    def real_lane(self, kind="head-alone"):
+        """One candidate, tried for real: the head of a `kind` of pair, by
+        default one that is red on its own merge base. Returns a function that
+        runs the lane and gives its log and the number of suite runs it made."""
+        repo, head, tip, _collision = self.real_trial_pair(kind)
         self.set_state({"10": eligible_pr(10, head)}, master_tip=tip)
         runs = self.dir / "suite-runs"
         self.env.update(FLEET_ENGINE_ROOT=str(repo), REAL_TRIAL_RUNS=str(runs))
@@ -2923,7 +2923,7 @@ class TrialMergeGate(AutomergeCase):
              "the head fails on its merge base")
 
     def test_a_head_that_fails_on_its_merge_base_is_searched_once(self):
-        auto = self.head_that_fails_alone()
+        auto = self.real_lane()
         first, suite_runs = auto()
         self.assertIn(self.ALONE, first)
         self.assertGreater(suite_runs, 0)
@@ -2935,7 +2935,7 @@ class TrialMergeGate(AutomergeCase):
         self.assertEqual(len(self.state()["pulls"]["10"]["comments"]), 1)
 
     def test_a_refused_status_is_posted_later_without_a_second_search(self):
-        auto = self.head_that_fails_alone()
+        auto = self.real_lane()
         self.refuse_status(self.STATUS_REFUSAL)
         auto()
         self.assertNotIn("statuses", self.state())
@@ -2946,7 +2946,7 @@ class TrialMergeGate(AutomergeCase):
         self.assertEqual([row["state"] for row in self.state()["statuses"]], ["failure"])
 
     def test_a_search_that_ended_in_an_error_is_tried_again(self):
-        auto = self.head_that_fails_alone()
+        auto = self.real_lane()
         with mock.patch.object(lane.fleet_trial_merge, "find_collision",
                                side_effect=lane.fleet_trial_merge.TrialMergeError("no answer")):
             self.assertIn("collision unavailable: TrialMergeError: no answer", auto()[0])
@@ -2955,18 +2955,48 @@ class TrialMergeGate(AutomergeCase):
         self.assertGreater(suite_runs, 0)
         self.assertEqual(auto()[1], 0)
 
-    def test_the_merge_base_answer_is_for_one_head_and_tip(self):
-        auto = self.head_that_fails_alone()
-        auto()
+    def test_heads_that_share_a_merged_tree_are_each_searched_once(self):
+        # Head 10 breaks only with master's commit; 11 and 12 carry that commit's
+        # file themselves, so they fail alone and merge to the same tree.
+        auto = self.real_lane("pair-one")
         repo = Path(self.env["FLEET_ENGINE_ROOT"])
 
         def git(*args):
             return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
                                   check=True).stdout.strip()
 
+        def add_candidate(number):
+            state = self.state()
+            state["pulls"][str(number)] = eligible_pr(number, git("rev-parse", "HEAD"))
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        git("checkout", "master-side", "--", "subject")
+        git("commit", "-m", "the same file as master")
+        add_candidate(11)
         git("commit", "--allow-empty", "-m", "same tree")
+        add_candidate(12)
+
+        for run in range(3):
+            log, suite_runs = auto()
+            self.assertEqual(log.count("trial red: test_probe.sh; collision PR #77"), 1, log)
+            self.assertEqual(log.count(self.ALONE), 2, log)
+            self.assertEqual(suite_runs > 0, run == 0, suite_runs)
+        self.assertEqual(len(self.state()["statuses"]), 3)
+        records = (self.home / ".fleet" / "master-reading").glob("*/records/*.json")
+        red = [path for path in records
+               if "collision_searches" in path.read_text(encoding="utf-8")]
+        self.assertEqual(len(red), 1, red)
+
+    def test_a_new_tip_is_a_new_search(self):
+        auto = self.real_lane()
+        auto()
+        repo = Path(self.env["FLEET_ENGINE_ROOT"])
         state = self.state()
-        state["pulls"]["10"] = eligible_pr(10, git("rev-parse", "HEAD"))
+        # The same files under another commit, so the merged tree stays the same.
+        state["master_tip"] = subprocess.run(
+            ["git", "commit-tree", f"{state['master_tip']}^{{tree}}", "-p", state["master_tip"],
+             "-m", "same tree"],
+            cwd=repo, text=True, capture_output=True, check=True).stdout.strip()
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
         log, suite_runs = auto()
         self.assertIn(self.ALONE, log)
