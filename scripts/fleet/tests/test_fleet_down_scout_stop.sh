@@ -53,13 +53,13 @@ down() {
     echo "rc=$?"
     if [[ -f "$PID_FILE" ]]; then echo "pid-file=$(cat "$PID_FILE")"; else echo "pid-file=removed"; fi
 }
-stops() { grep -c Stop-Process "$PS_LOG"; }
+stops() { grep -c "^killed " "$PS_LOG"; }
 
 echo "W1: a scout inside a tick is stopped natively"
 printf '54792\n' > "$PID_FILE"
 printf '54792 %s\n' "$ROW" > "$PS_TABLE"
 out=$(down msys)
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 54792 -Force" "W1 stops it through PowerShell"
+assert_contains "$(cat "$PS_LOG")" "killed 54792" "W1 stops it through PowerShell"
 assert_eq "$(cat "$PS_TABLE")" "" "W1 leaves no scout"
 assert_contains "$out" "pid-file=removed" "W1 drops the pid file"
 assert_contains "$out" "rc=0" "W1 fleet-down completes"
@@ -91,8 +91,34 @@ echo "W5: --force stops the scout without the grace"
 printf '54792\n' > "$PID_FILE"
 printf '54792 %s\n' "$ROW" > "$PS_TABLE"
 out=$(down msys --force)
-assert_eq "$(sed -n 2p "$PS_LOG" | grep -c Stop-Process)" "1" "W5 stops it on the first look"
+assert_eq "$(sed -n 3p "$PS_LOG")" "killed 54792" "W5 stops it on the first look"
 assert_contains "$out" "pid-file=removed" "W5 drops the pid file"
+
+echo "W6: a pid file naming a live process that is no scout of ours is kept"
+for row in "python3 /other/fleet-state-scout" "$ROW --print-surface" "python3 /tools/server.py"; do
+    printf '54792\n' > "$PID_FILE"
+    printf '54792 %s\n' "$row" > "$PS_TABLE"
+    out=$(down msys)
+    assert_eq "$(stops)" "0" "W6 leaves '${row##*/}' running"
+    assert_contains "$out" "pid-file=54792" "W6 keeps the file for '${row##*/}'"
+    assert_contains "$out" "windows pid 54792 is alive" "W6 says why for '${row##*/}'"
+done
+
+echo "W7: the pid file stays when the process table cannot be read"
+printf '54792\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(PS_BROKEN=1 down msys)
+assert_contains "$out" "cannot read the Windows process table" "W7 says so"
+assert_contains "$out" "pid-file=54792" "W7 keeps the file"
+assert_contains "$out" "rc=0" "W7 the rest of the shutdown still runs"
+
+echo "W8: a pid recycled between the look and the stop is not killed"
+printf '54792\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(PS_RECYCLE="54792 python3 /tools/server.py" down msys --force)
+assert_contains "$out" "stopping fleet-state-scout (windows pid 54792)" "W8 chose the scout"
+assert_eq "$(stops)" "0" "W8 spares the process that took its pid"
+assert_contains "$out" "pid-file=54792" "W8 keeps the file while that process is alive"
 
 # start_scout <shell body> — a process outside this shell's job table, so a
 # dead one is reaped at once and never reads as alive. Sets SCOUT_PID once the

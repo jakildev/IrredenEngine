@@ -10,7 +10,7 @@
 # Windows that bash's kill (MSYS pids) cannot see. A reap that knows only
 # `kill -0` leaves every previous scout polling, one more per launch.
 #
-# T1-T14 are hermetic: `powershell` and `sleep` are PATH stubs. T15 runs on
+# All but T16 are hermetic: `powershell` and `sleep` are PATH stubs. T16 runs on
 # native Windows only and stops a decoy this suite starts, through the real
 # PowerShell; the stop matches on the decoy's temp path, never the live scout.
 
@@ -91,14 +91,14 @@ launch() {
     ' _ "$COMMON_SH" "$BLOCK" "$LAUNCH" 2>&1
 }
 table() { printf '%s\n' "$@" > "$PS_TABLE"; }
-stops() { grep -c Stop-Process "$PS_LOG"; }
+stops() { grep -c "^killed " "$PS_LOG"; }
 
 echo "T1: the windows arm stops the scout the pid file names"
 printf '4242\n' > "$PID_FILE"
 table "4242 $PY $OURS"
 out=$(reap msys)
 assert_contains "$out" "(windows pid 4242)" "T1 announces the stop"
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 4242 -Force" "T1 stops it through PowerShell"
+assert_contains "$(cat "$PS_LOG")" "killed 4242" "T1 stops it through PowerShell"
 assert_contains "$out" "pid-file=removed" "T1 drops the pid file"
 
 echo "T2: the windows arm leaves a recycled pid alone"
@@ -106,7 +106,8 @@ printf '4242\n' > "$PID_FILE"
 table '4242 C:\Python\python.exe C:\tools\server.py --profile default'
 out=$(reap cygwin)
 assert_eq "$(stops)" "0" "T2 never stops a stranger"
-assert_contains "$out" "pid-file=removed" "T2 still drops the stale file"
+assert_contains "$out" "pid-file=4242" "T2 keeps the file while that process is alive"
+assert_contains "$out" "reap-rc=0" "T2 does not hold up the launch"
 
 echo "T3: the windows arm with no process behind the pid"
 printf '4242\n' > "$PID_FILE"
@@ -146,15 +147,15 @@ echo "T7: a scout no pid file names is stopped"
 rm -f "$PID_FILE"
 table "54792 $PY C:\\x\\scripts\\fleet\\fleet-state-scout"
 out=$(reap msys)
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 54792 -Force" "T7 finds it in the process table"
+assert_contains "$(cat "$PS_LOG")" "killed 54792" "T7 finds it in the process table"
 assert_contains "$out" "pid-file=removed" "T7 leaves no pid file"
 
 echo "T8: a second scout beside the one the pid file names is stopped too"
 printf '6400\n' > "$PID_FILE"
 table "54792 $PY $OURS" "6400 $PY $OURS"
 out=$(reap msys)
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 54792 -Force" "T8 stops the unnamed one"
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 6400 -Force" "T8 stops the named one"
+assert_contains "$(cat "$PS_LOG")" "killed 54792" "T8 stops the unnamed one"
+assert_contains "$(cat "$PS_LOG")" "killed 6400" "T8 stops the named one"
 
 echo "T9: another checkout's scout, a probe run and the env wrapper are left alone"
 rm -f "$PID_FILE"
@@ -171,13 +172,13 @@ assert_contains "$out" "pid-file=11" "T9 keeps the file of a live scout"
 printf '12\n' > "$PID_FILE"
 out=$(reap msys)
 assert_eq "$(stops)" "0" "T9 a pid file naming a probe does not select it"
-assert_contains "$out" "pid-file=removed" "T9 drops a file that names no daemon"
+assert_contains "$out" "pid-file=12" "T9 keeps the file while the probe is alive"
 
 echo "T10: a self-reload that changes the pid under the stop is followed"
 printf '4242\n' > "$PID_FILE"
 table "4242 $PY $OURS"
 out=$(PS_RELOAD="4242 4343" reap msys)
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 4343 -Force" "T10 stops the replacement"
+assert_contains "$(cat "$PS_LOG")" "killed 4343" "T10 stops the replacement"
 assert_eq "$(cat "$PS_TABLE")" "" "T10 leaves no scout"
 
 echo "T11: a scout that cannot be stopped keeps a pid file naming it"
@@ -207,7 +208,7 @@ out=$(PS_BROKEN=1 launch)
 assert_absent "$out" "launched fleet-state-scout" "T12 starts no scout beside an unseen one"
 assert_contains "$out" "launch-step=done" "T12 the rest of fleet-up still runs"
 out=$(launch)
-assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 4242 -Force" "T12 a readable table stops the old scout"
+assert_contains "$(cat "$PS_LOG")" "killed 4242" "T12 a readable table stops the old scout"
 assert_contains "$out" "launched fleet-state-scout" "T12 and then starts the new one"
 
 echo "T13: a scout started through a symlink is this checkout's"
@@ -218,7 +219,7 @@ if MSYS=winsymlinks:nativestrict ln -s "$TMPROOT/clone/fleet-state-scout" \
     rm -f "$PID_FILE"
     table "77 python3 $TMPROOT/home-bin/fleet-state-scout"
     out=$(OURS="$TMPROOT/clone/fleet-state-scout" reap msys)
-    assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 77 -Force" "T13 resolves the link"
+    assert_contains "$(cat "$PS_LOG")" "killed 77" "T13 resolves the link"
 else
     echo "  SKIP: T13 needs symlink rights on this host"
 fi
@@ -253,7 +254,16 @@ health_says=$(python3 "$TMPROOT/health_predicate.py" "$ARGVS" | tr -d '\r')
 assert_eq "$health_says" "11111000000" "T14 fleet-health's verdicts are the expected ones"
 assert_eq "$bash_says" "$health_says" "T14 fleet-common.sh gives the same verdicts"
 
-echo "T15: a real decoy daemon on native Windows"
+echo "T15: a pid recycled between the look and the stop is not killed"
+rm -f "$PID_FILE"
+table "4242 $PY $OURS"
+out=$(PS_RECYCLE="4242 $PY C:/tools/server.py" reap msys)
+assert_contains "$out" "stopping fleet-state-scout (windows pid 4242)" "T15 chose the scout"
+assert_eq "$(stops)" "0" "T15 spares the process that took its pid"
+assert_eq "$(cat "$PS_TABLE")" "4242 $PY C:/tools/server.py" "T15 the replacement is still running"
+assert_contains "$out" "reap-rc=0" "T15 no scout is left"
+
+echo "T16: a real decoy daemon on native Windows"
 case "$OSTYPE" in
     msys*|cygwin*)
         mkdir -p "$TMPROOT/mine" "$TMPROOT/theirs"
@@ -284,17 +294,25 @@ DECOY
             "$BASH" -c 'source "$1"; fleet_stop_windows_scouts suite "$2" "$3"' _ \
                 "$COMMON_SH" "$PID_FILE" "$TMPROOT/$1/fleet-state-scout" 2>&1
         }
-        rm -f "$PID_FILE"
-        beating mine && ok "T15 the decoy runs" || bad "T15 the decoy runs"
+        "$BASH" -c 'source "$1"; _fleet_stop_windows_process "$2" 1' _ \
+            "$COMMON_SH" "$(cat "$TMPROOT/mine/pid")"
+        beating mine && ok "T16 a pid with another creation time is not killed" \
+            || bad "T16 a pid with another creation time is not killed"
+        cp "$TMPROOT/theirs/pid" "$PID_FILE"
+        beating mine && ok "T16 the decoy runs" || bad "T16 the decoy runs"
         out=$(real_stop mine)
-        assert_contains "$out" "(windows pid $(cat "$TMPROOT/mine/pid"))" "T15 names the decoy's own pid"
-        beating mine && bad "T15 the decoy is gone" || ok "T15 the decoy is gone"
-        beating theirs && ok "T15 another checkout's decoy still runs" \
-            || bad "T15 another checkout's decoy still runs"
+        assert_contains "$out" "(windows pid $(cat "$TMPROOT/mine/pid"))" "T16 names the decoy's own pid"
+        beating mine && bad "T16 the decoy is gone" || ok "T16 the decoy is gone"
+        beating theirs && ok "T16 another checkout's decoy still runs" \
+            || bad "T16 another checkout's decoy still runs"
+        [[ -f "$PID_FILE" ]] && ok "T16 the file naming that live decoy is kept" \
+            || bad "T16 the file naming that live decoy is kept"
         real_stop theirs >/dev/null
+        [[ -f "$PID_FILE" ]] && bad "T16 the file goes once that decoy is gone" \
+            || ok "T16 the file goes once that decoy is gone"
         wait
         ;;
-    *) echo "  SKIP: T15 needs native Windows" ;;
+    *) echo "  SKIP: T16 needs native Windows" ;;
 esac
 
 summarize "fleet-up scout reap"

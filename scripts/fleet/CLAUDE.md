@@ -100,9 +100,9 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
 - **A pid file a Python daemon writes holds a Windows pid on native Windows**
   (`os.getpid()`), which bash's `kill` / `kill -0` (MSYS pids) cannot see.
   Probe or stop it natively (`fleet_stop_windows_scouts` in `fleet-common.sh`,
-  `fleet-health`'s `_windows_pid_alive`), check the command line before
-  stopping a pid Windows may have recycled, and remove the pid file only once
-  the process is gone.
+  `fleet-health`'s `_windows_pid_alive`), re-check the process's identity
+  through an open handle before killing a pid Windows may have recycled, and
+  remove the pid file only once the pid it records is dead.
 - **`--help` and docstrings track the code.** A `--help` that slices its own
   header derives the end from the first non-`#` line or ships a regression
   test; adding or removing an enumerated pass/subcommand/sweep updates every

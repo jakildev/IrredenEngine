@@ -9,45 +9,68 @@
 # its state from the environment:
 #
 #   PS_TABLE      file of `<pid> <command line>` rows, the live process table
-#   PS_LOG        file every invocation is appended to
+#   PS_LOG        file every invocation is appended to, and `killed <pid>` for
+#                 every process a call ended
 #   PS_BROKEN     non-empty: the process query fails, as a wedged WMI does
-#   PS_IMMORTAL   a pid Stop-Process cannot end
+#   PS_IMMORTAL   a pid that cannot be ended
 #   PS_RELOAD     `<old> <new>`: stopping <old> finds it already replaced by the
 #                 same command line under <new>, as a self-reload does
 #   PS_EXITS      `<pid> <n>`: <pid> exits on its own before the n-th query
+#   PS_RECYCLE    `<pid> <command line>`: <pid> exits once a query has listed
+#                 it, and Windows gives its pid to a process with that command
+#                 line
 #
-# The query answers with CRLF rows, as PowerShell does. A call it does not
-# model fails closed.
+# A row's creation time is derived from its command line, so a pid whose row
+# changed is another process. The query answers with CRLF rows, as PowerShell
+# does. The bare `Stop-Process -Id` call ends whatever holds the pid. A call
+# the stub does not model fails closed.
 install_windows_scout_stub() {
     local bin="${1:?install_windows_scout_stub requires a bin dir}"
     mkdir -p "$bin"
     cat > "$bin/powershell" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$PS_LOG"
+born() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 drop_row() { sed "/^$1 /d" "$PS_TABLE" > "$PS_TABLE.new"; mv "$PS_TABLE.new" "$PS_TABLE"; }
+end_process() {
+    [[ "$1" != "${PS_IMMORTAL:-}" ]] || exit 1
+    echo "killed $1" >> "$PS_LOG"
+    if [[ -n "${PS_RELOAD:-}" && "$1" == "${PS_RELOAD% *}" ]]; then
+        sed "s/^$1 /${PS_RELOAD#* } /" "$PS_TABLE" > "$PS_TABLE.new"
+        mv "$PS_TABLE.new" "$PS_TABLE"
+    else
+        drop_row "$1"
+    fi
+}
 case "$*" in
+    *'Kill()'*)
+        [[ "$*" =~ ^-NoProfile\ -Command\ \$id\ =\ ([0-9]+)\;\ \$born\ =\ ([0-9]+)\; ]] || exit 2
+        pid=${BASH_REMATCH[1]} want=${BASH_REMATCH[2]}
+        row=$(sed -n "s/^$pid //p" "$PS_TABLE")
+        [[ -n "$row" && "$(born "$row")" == "$want" ]] || exit 1
+        end_process "$pid"
+        ;;
     *Get-CimInstance*)
         [[ -z "${PS_BROKEN:-}" ]] || exit 1
         if [[ -n "${PS_EXITS:-}" ]]; then
-            queries=$(grep -c Get-CimInstance "$PS_LOG")
+            queries=$(grep Get-CimInstance "$PS_LOG" | grep -vc 'Kill()')
             (( queries < ${PS_EXITS#* } )) || drop_row "${PS_EXITS% *}"
         fi
         if [[ "$*" =~ ProcessId=([0-9]+) ]]; then
             sed -n "s/^${BASH_REMATCH[1]} //p" "$PS_TABLE"
         else
-            sed 's/$/\r/' "$PS_TABLE"
+            while read -r pid row; do
+                printf '%s %s %s\r\n' "$pid" "$(born "$row")" "$row"
+            done < "$PS_TABLE"
+        fi
+        if [[ -n "${PS_RECYCLE:-}" ]] && grep -q "^${PS_RECYCLE%% *} " "$PS_TABLE"; then
+            drop_row "${PS_RECYCLE%% *}"
+            printf '%s\n' "$PS_RECYCLE" >> "$PS_TABLE"
         fi
         ;;
     *Stop-Process*)
         [[ "$*" =~ -Id\ ([0-9]+)\ -Force ]] || exit 2
-        pid=${BASH_REMATCH[1]}
-        [[ "$pid" != "${PS_IMMORTAL:-}" ]] || exit 1
-        if [[ -n "${PS_RELOAD:-}" && "$pid" == "${PS_RELOAD% *}" ]]; then
-            sed "s/^$pid /${PS_RELOAD#* } /" "$PS_TABLE" > "$PS_TABLE.new"
-            mv "$PS_TABLE.new" "$PS_TABLE"
-        else
-            drop_row "$pid"
-        fi
+        end_process "${BASH_REMATCH[1]}"
         ;;
     *) echo "stub: unmodelled powershell call: $*" >&2; exit 2 ;;
 esac

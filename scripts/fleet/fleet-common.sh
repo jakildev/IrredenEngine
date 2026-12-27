@@ -874,27 +874,33 @@ fleet_scout_daemon_script() {
     printf '%s' "$script"
 }
 
-# _fleet_windows_scout_daemons — `<windows pid> <path identity>` for every live
-# scout daemon on the host, whichever checkout it runs from. Fails when the
-# process table cannot be read, which is not the same as empty.
-_fleet_windows_scout_daemons() {
-    local table pid cmdline script
+# _fleet_windows_processes — `<windows pid> <creation time> <command line>` for
+# every live process on the host, the command line only for a Python one. Fails
+# when the process table cannot be read, which is not the same as empty.
+_fleet_windows_processes() {
+    local table
     # shellcheck disable=SC2016  # PowerShell variables, not bash ones
     table=$(powershell -NoProfile -Command \
-        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | Where-Object { $_.Name -like "python*" } | ForEach-Object { [string]$_.ProcessId + " " + $_.CommandLine }' \
+        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | ForEach-Object { $born = 0; if ($_.CreationDate) { $born = $_.CreationDate.ToFileTimeUtc() }; $line = ""; if ($_.Name -like "python*") { $line = $_.CommandLine -replace "\s+", " " }; [string]$_.ProcessId + " " + $born + " " + $line }' \
         2>/dev/null) || return 1
-    while read -r pid cmdline; do
-        [[ "$pid" =~ ^[0-9]+$ ]] || continue
-        script=$(fleet_scout_daemon_script "$cmdline") || continue
-        printf '%s %s\n' "$pid" "$(_fleet_path_identity "$script")"
-    done <<<"${table//$'\r'/}"
+    printf '%s\n' "${table//$'\r'/}"
+}
+
+# _fleet_stop_windows_process <windows pid> <creation time> — end that process
+# and no other. Windows can hand the pid to a new process at any moment after
+# the table was read, so the open handle comes first: it pins the pid, the
+# creation time then proves whose it is, and Kill goes through the same handle.
+_fleet_stop_windows_process() {
+    # shellcheck disable=SC2016  # PowerShell variables, not bash ones
+    powershell -NoProfile -Command "\$id = $1; \$born = $2; "'$ErrorActionPreference = "Stop"; $p = Get-Process -Id $id; if ($null -eq $p.Handle) { exit 1 }; $now = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -OperationTimeoutSec 20; if ($null -eq $now -or $now.CreationDate.ToFileTimeUtc() -ne $born) { exit 1 }; $p.Kill()' \
+        >/dev/null 2>&1
 }
 
 # fleet_stop_windows_scouts <caller> <pid-file> <script> [<grace-polls>]
 # Stop every scout daemon running <script>, and drop the pid file only once none
-# is left. The pid file never selects a process to stop: Windows recycles pids
-# fast, and the file is shared by every checkout under this home, so it can name
-# a stranger or another checkout's live scout. The latter keeps the file.
+# is left and the pid it records is dead. The pid file never selects a process
+# to stop: Windows recycles pids fast, and the file is shared by every checkout
+# under this home, so it can name a stranger or another checkout's live scout.
 # The first <grace-polls> polls (a second apart, default 0) only watch, for a
 # caller that has already asked the scout to exit; the next
 # FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
@@ -904,44 +910,52 @@ _fleet_windows_scout_daemons() {
 fleet_stop_windows_scouts() {
     local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
     local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 announced=" "
-    local want daemons pids pid identity file_pid file_names_other
+    local want processes pid born cmdline found file_pid file_pid_alive i
+    local -a pids births
     want=$(_fleet_path_identity "$script")
     while :; do
-        if ! daemons=$(_fleet_windows_scout_daemons); then
+        # Read before the table: a pid written after it would look dead.
+        file_pid=$(cat "$pid_file" 2>/dev/null || true)
+        file_pid=${file_pid//[[:space:]]/}
+        if ! processes=$(_fleet_windows_processes); then
             echo "$caller: cannot read the Windows process table; a fleet-state-scout may still be running" >&2
             return 1
         fi
-        file_pid=$(cat "$pid_file" 2>/dev/null || true)
-        file_pid=${file_pid//[[:space:]]/}
-        pids=""
-        file_names_other=0
-        while read -r pid identity; do
-            if [[ -n "$pid" && "$identity" == "$want" ]]; then
-                [[ -z "$pids" ]] || pids+=$'\n'
-                pids+=$pid
-            elif [[ -n "$pid" && "$pid" == "$file_pid" ]]; then
-                file_names_other=1
+        pids=()
+        births=()
+        file_pid_alive=0
+        while read -r pid born cmdline; do
+            [[ "$pid" =~ ^[0-9]+$ && "$born" =~ ^[0-9]+$ ]] || continue
+            [[ "$pid" != "$file_pid" ]] || file_pid_alive=1
+            [[ -n "$cmdline" ]] || continue  # a fork per process is slow on MSYS
+            found=$(fleet_scout_daemon_script "$cmdline") || continue
+            [[ "$(_fleet_path_identity "$found")" == "$want" ]] || continue
+            pids+=("$pid")
+            births+=("$born")
+        done <<<"$processes"
+        if (( ${#pids[@]} == 0 )); then
+            if (( file_pid_alive )); then
+                echo "$caller: left $pid_file; windows pid $file_pid is alive and is not this checkout's fleet-state-scout"
+            else
+                rm -f "$pid_file"
             fi
-        done <<<"$daemons"
-        if [[ -z "$pids" ]]; then
-            (( file_names_other )) || rm -f "$pid_file"
             return 0
         fi
         (( poll < limit )) || break
         if (( poll >= grace )); then
-            for pid in $pids; do
+            for i in "${!pids[@]}"; do
+                pid=${pids[i]}
                 if [[ "$announced" != *" $pid "* ]]; then
                     echo "$caller: stopping fleet-state-scout (windows pid $pid)"
                     announced+="$pid "
                 fi
-                powershell -NoProfile -Command "Stop-Process -Id $pid -Force" >/dev/null 2>&1 || true
+                _fleet_stop_windows_process "$pid" "${births[i]}" || true
             done
         fi
         poll=$((poll + 1))
         sleep 1
     done
-    [[ -n "$file_pid" && $'\n'"$pids"$'\n' == *$'\n'"$file_pid"$'\n'* ]] \
-        || printf '%s\n' "${pids%%$'\n'*}" > "$pid_file"
-    echo "$caller: fleet-state-scout still running (windows pid ${pids//$'\n'/, }); $pid_file names it" >&2
+    [[ " ${pids[*]} " == *" $file_pid "* ]] || printf '%s\n' "${pids[0]}" > "$pid_file"
+    echo "$caller: fleet-state-scout still running (windows pid ${pids[*]}); $pid_file names it" >&2
     return 1
 }
