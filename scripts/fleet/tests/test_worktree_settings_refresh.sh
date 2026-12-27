@@ -340,8 +340,8 @@ naps = []
 put("{not json")
 g.time.sleep = naps.append
 g.refresh(path, *rest)
-print(len(naps) == g.PARSE_ATTEMPTS - 1, json.loads(get())["permissions"]["defaultMode"])
-')" "True auto" "T8b: a file that stays malformed gets the baseline after the last attempt"
+print(len(naps) == 2 * (g.PARSE_ATTEMPTS - 1), json.loads(get())["permissions"]["defaultMode"])
+')" "True auto" "T8b: a file that stays malformed, live and once displaced, gets the baseline after the last attempt"
 
 assert_eq "$(generator_case '
 put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"]}}))
@@ -379,13 +379,20 @@ try:
     g.refresh(path, *rest)
     print("replaced")
 except OSError:
-    print(len(renders) == g.MERGE_ATTEMPTS, json.loads(get())["env"]["SAVE"] == str(len(renders)), os.listdir(folder))
-')" "True True ['settings.local.json']" \
-    "T8e: a file saved on every attempt keeps its last save and counts as a failure"
+    print(len(renders) == g.MERGE_ATTEMPTS)
+g.render = real
+g.refresh(path, *rest)
+print(json.loads(get())["env"]["SAVE"] == str(len(renders)), os.listdir(folder))
+')" "True
+True ['settings.local.json']" \
+    "T8e: a file saved on every attempt counts as a failure, and the next run has the last save"
 
 echo "T8f-T8o: a save at the replacement boundary"
 # boundary_case <python> — `at_exchange` maps the number of a file exchange to
-# what happens right before it, when every check ahead of it has been made.
+# what happens right before it, when every check ahead of it has been made, and
+# `after_exchange` to what happens right after it. LAYOUT=displaced puts the old
+# file where the Windows call puts it, by the two renames that call stands for.
+LAYOUT=""
 boundary_case() {
     generator_case '
 put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"]}}))
@@ -400,11 +407,17 @@ def save(name, by_rename):
         put(text)
 def result():
     return json.loads(get())["permissions"].get("deny"), "hooks" in json.loads(get()), os.listdir(folder)
-real, calls, at_exchange = g._exchange, [], {}
+def displace(source, target):
+    os.rename(target, source + ".displaced")
+    os.rename(source, target)
+real = displace if "'"$LAYOUT"'" else g._exchange
+calls, at_exchange, after_exchange = [], {}, {}
 def exchange(source, target):
     calls.append(1)
-    at_exchange.get(len(calls), lambda: None)()
+    number = len(calls)
+    at_exchange.get(number, lambda: None)()
     real(source, target)
+    after_exchange.get(number, lambda: None)()
 g._exchange = exchange
 '"$1"
 }
@@ -419,8 +432,8 @@ assert_eq "$(boundary_case '
 at_exchange[1] = lambda: save("first", True)
 at_exchange[2] = lambda: save("second", True)
 print(g.refresh(path, *rest), *result())
-')" "True ['second'] True ['settings.local.json']" \
-    "T8g: of two saves around the exchange, the newer one survives"
+')" "True ['first', 'second'] True ['settings.local.json']" \
+    "T8g: two saves that did not see each other both survive"
 assert_eq "$(boundary_case '
 def begin():
     writer = open(path, "w", encoding="utf-8")
@@ -476,10 +489,10 @@ True ['held'] True ['settings.local.json']" \
 assert_eq "$(open_writer_case '
 writers = []
 at_exchange[1] = lambda: writers.append(opened())
-print(attempt(), len(calls), os.listdir(folder))
+print(attempt(), len(calls), len(os.listdir(folder)))
 finish(writers[0])
 print(attempt(), *result())
-')" "deferred 2 ['settings.local.json']
+')" "deferred 1 3
 True ['held'] True ['settings.local.json']" \
     "T8l: so does one that opened it right before the exchange"
 assert_eq "$(open_writer_case '
@@ -489,7 +502,7 @@ print(attempt(), *result())
 ')" "True None True ['settings.local.json']" "T8m: a file closed without a save is refreshed in the same run"
 assert_eq "$(open_writer_case '
 writers = []
-at_exchange[1] = at_exchange[2] = lambda: writers.append(opened())
+at_exchange[1] = after_exchange[1] = lambda: writers.append(opened())
 print(attempt())
 finish(writers[0], "one")
 print(attempt())
@@ -502,7 +515,7 @@ True ['one', 'two'] True ['settings.local.json']" \
 assert_eq "$(open_writer_case '
 handles = []
 at_exchange[1] = lambda: handles.append(opened())
-at_exchange[2] = lambda: handles.append(open(path, encoding="utf-8"))
+after_exchange[1] = lambda: handles.append(open(path, encoding="utf-8"))
 print(attempt())
 finish(handles[0])
 handles[1].close()
@@ -511,26 +524,30 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8y: a file that an unfinished exchange left behind"
-# leftover_case <python> — `interrupt(settings)` stops a refresh after its first
-# exchange, with the old file under the temporary name and `settings` saved in it.
+echo "T8p-T8ab: a file that an unfinished exchange left behind"
+for LAYOUT in "" displaced; do
+echo "  layout: ${LAYOUT:-of this system}"
+# leftover_case <python> — `interrupt(settings)` ends a refresh like a kill right
+# after its exchange, with `settings` saved in the displaced file. No file is open
+# elsewhere here, and the lookup is slow on macOS, so only the case that has a
+# writer makes it.
 leftover_case() {
     boundary_case '
+has_open_writer, g._has_open_writer = g._has_open_writer, lambda name: False
+def displaced_file():
+    return [os.path.join(folder, name) for name in os.listdir(folder) if name.endswith((".tmp", ".displaced"))][0]
 def interrupt(settings=None):
     put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"]}, "env": {"OLD": "1"}}))
     def stop():
         if settings is not None:
-            left = [name for name in os.listdir(folder) if name.endswith(".tmp")]
-            with open(os.path.join(folder, left[0]), "w", encoding="utf-8") as f:
+            with open(displaced_file(), "w", encoding="utf-8") as f:
                 f.write(settings)
-        raise OSError("interrupted")
-    at_exchange[2] = stop
-    closed, g._wait_until_closed = g._wait_until_closed, lambda name: name == path
+        raise KeyboardInterrupt
+    after_exchange[1] = stop
     try:
         g.refresh(path, *rest)
-    except OSError as error:
-        print(error, len(os.listdir(folder)))
-    g._wait_until_closed = closed
+    except KeyboardInterrupt:
+        print("interrupted", len(os.listdir(folder)))
 def kept():
     settings = json.loads(get())
     permissions = settings["permissions"]
@@ -559,29 +576,29 @@ interrupt("{not json")
 g.PARSE_RETRY_SECONDS = 0
 print(g.refresh(path, *rest), *kept())
 ')" "interrupted 3
-False True None ['old-ask'] 1 ['settings.local.json']" \
+True True None ['old-ask'] 1 ['settings.local.json']" \
     "T8r: malformed content in it removes nothing from the live file"
 assert_eq "$(leftover_case '
 interrupt(json.dumps({"permissions": {"deny": ["late"]}}))
-real_replace = g._replace_file
-def fail(*args):
+publish = g._publish
+def fail(*args, **options):
     raise OSError("no space")
-g._replace_file = fail
+g._publish = fail
 try:
     g.refresh(path, *rest)
 except OSError as error:
     print(error, len(os.listdir(folder)))
-g._replace_file = real_replace
+g._publish = publish
 print(g.refresh(path, *rest), *kept())
 ')" "interrupted 3
 no space 3
-True False ['late'] [] None ['settings.local.json']" \
+True False ['late'] None None ['settings.local.json']" \
     "T8s: it stays until its save has been written"
 assert_eq "$(leftover_case '
 interrupt("{}")
 print(g.refresh(path, *rest), *kept())
 ')" "interrupted 3
-True False None [] None ['settings.local.json']" \
+True False None None None ['settings.local.json']" \
     "T8t: a save of an empty object in it clears the entries of the live file"
 
 # late_case <python> — a left-over file holds the save `late`. `edit(changes)`
@@ -609,14 +626,12 @@ def stopped(module, name, call, ahead):
             raise KeyboardInterrupt
         return value
     setattr(module, name, stop)
-    discard, g._discard = g._discard, lambda name: None if len(seen) >= call else discard(name)
     try:
         g.refresh(path, *rest)
         print("not stopped")
     except KeyboardInterrupt:
         print("stopped", json.loads(get())["permissions"].get("deny") if os.path.exists(path) else "no file")
     setattr(module, name, real_function)
-    g._discard = discard
 def retry():
     g.refresh(path, *rest)
     print(*kept())
@@ -653,10 +668,11 @@ assert_eq "$(late_case '
 at_exchange[len(calls) + 1] = lambda: edit(["newer"])
 retry()
 ')" "interrupted 3
-True ['newer', 'late'] ['old-ask'] 1 ['settings.local.json']" \
+True ['late', 'newer'] ['old-ask'] 1 ['settings.local.json']" \
     "T8x: a save during the recovery keeps both"
 assert_eq "$(late_case '
 g.CLOSE_RETRY_SECONDS = 0
+g._has_open_writer = has_open_writer
 writer = open(path, "r+", encoding="utf-8")
 for _ in range(3):
     try:
@@ -671,6 +687,74 @@ still open in another process 3
 still open in another process 3
 True ['late'] ['old-ask'] 1 ['settings.local.json']" \
     "T8y: a recovery that has to wait keeps one copy of the save, however often it is retried"
+assert_eq "$(late_case '
+at_exchange[len(calls) + 1] = lambda: edit(BEFORE="1", BOTH="before", LIVE="before")
+after_exchange[len(calls) + 1] = lambda: edit(AFTER="1", LIVE="after")
+retry()
+env = json.loads(get())["env"]
+print(*(env.get(name) for name in ("BEFORE", "AFTER", "BOTH", "LIVE")))
+')" "interrupted 3
+True None ['old-ask'] 1 ['settings.local.json']
+1 1 before after" \
+    "T8z: saves on both sides of a recovery's exchange both survive, and a removal after it stands"
+# Every step that changes the disk is once the last one that ran. `late` is then
+# removed where it has reached the live file, and has to reach it where it has not.
+assert_eq "$(late_case '
+import shutil
+template = os.path.join(root, "template")
+shutil.copytree(folder, template)
+steps = [(os, "replace"), (os, "rename"), (os, "unlink"), (os, "chmod"), (g, "_exchange")]
+originals = [getattr(module, name) for module, name in steps]
+def run(last):
+    count = []
+    def wrap(function):
+        def step(*args, **options):
+            if len(count) == last:
+                raise KeyboardInterrupt
+            value = function(*args, **options)
+            count.append(1)
+            return value
+        return step
+    for (module, name), function in zip(steps, originals):
+        setattr(module, name, wrap(function))
+    try:
+        g.refresh(path, *rest)
+        return True
+    except KeyboardInterrupt:
+        return False
+    finally:
+        for (module, name), function in zip(steps, originals):
+            setattr(module, name, function)
+wrong, last, applied = [], 0, set()
+while True:
+    shutil.rmtree(folder)
+    shutil.copytree(template, folder)
+    finished = run(last)
+    live = json.loads(get()) if os.path.exists(path) else None
+    was_applied = live is not None and "deny" in live["permissions"]
+    applied.add(was_applied)
+    if live is not None:
+        edit(NEW="1")
+    g.refresh(path, *rest)
+    settings = json.loads(get())
+    seen = settings["permissions"].get("deny"), settings["env"].get("OLD"), settings["env"].get("NEW"), len(os.listdir(folder))
+    want = None if was_applied else ["late"], "1", None if live is None else "1", 1
+    if seen != want:
+        wrong.append((last, seen, want))
+    if finished:
+        break
+    last += 1
+print(wrong, last > 4, sorted(applied))
+')" "interrupted 3
+[] True [False, True]" \
+    "T8aa: a recovery that ends after any of its steps applies the save exactly once"
+done
+LAYOUT=""
+assert_eq "$(LAYOUT=displaced; leftover_case '
+interrupt(json.dumps({"permissions": {"deny": ["late"]}, "env": {"OLD": "1"}}))
+print(displaced_file().endswith(".tmp.displaced"))
+')" "interrupted 3
+True" "T8ab: the displaced layout is the one these cases ran on"
 
 echo "T9: a file is replaced in one step"
 assert_eq "$(generator_case '

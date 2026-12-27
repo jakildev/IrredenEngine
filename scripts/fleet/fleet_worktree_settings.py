@@ -39,8 +39,8 @@ CAMPAIGN_PREFIX = "campaign-"
 PARSE_ATTEMPTS = 5
 PARSE_RETRY_SECONDS = 0.1
 
-# How often a file is merged again because it was saved during the merge, before
-# the worktree counts as one that cannot be written.
+# How often a file is merged, the pass that finds nothing left to write included,
+# before the worktree counts as one that cannot be written.
 MERGE_ATTEMPTS = 5
 
 # How often, and how far apart, a file that is open elsewhere is looked at again
@@ -48,12 +48,12 @@ MERGE_ATTEMPTS = 5
 CLOSE_ATTEMPTS = 5
 CLOSE_RETRY_SECONDS = 0.1
 
-# How often the two files of an exchange trade places before both are kept. Odd,
-# so the older one, which its writer opened first, ends up as the live file.
-EXCHANGE_LIMIT = 3
-
+# Beside the settings file, under its name with a leading dot: the record of an
+# exchange, the file being exchanged, and that file's name once the exchange has
+# displaced the old settings on Windows.
+RECORD_SUFFIX = ".refresh"
 TEMPORARY_SUFFIX = ".tmp"
-BASELINE_SUFFIX = ".baseline"
+DISPLACED_SUFFIX = ".displaced"
 
 # The allows every fleet agent needs beyond the user-level
 # ~/.claude/settings.json entries. A rule deleted here stays in every existing
@@ -355,11 +355,12 @@ def _move_to_new(temporary, path):
 def _exchange(temporary, path):
     """Swap two existing files in one step, so the file displaced from `path` is kept.
 
+    It is then at `temporary`, or on Windows at that name plus DISPLACED_SUFFIX.
     OSError where the system cannot do that. There is no fallback to a plain
     rename, because a rename deletes whatever was saved just before it.
     """
     if sys.platform == "win32":
-        displaced = f"{temporary}.displaced"
+        displaced = f"{temporary}{DISPLACED_SUFFIX}"
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         replaced = kernel32.ReplaceFileW(
             ctypes.c_wchar_p(path), ctypes.c_wchar_p(temporary),
@@ -367,11 +368,11 @@ def _exchange(temporary, path):
         )
         if not replaced:
             error = ctypes.WinError(ctypes.get_last_error())
-            # One of its failures leaves the old file under the displaced name.
-            if os.path.exists(displaced) and not os.path.exists(path):
-                os.rename(displaced, path)
+            # One of its failures moves the old file away and puts none in its place.
+            if os.path.exists(displaced):
+                with contextlib.suppress(OSError):
+                    os.rename(displaced, path)
             raise error
-        os.replace(displaced, temporary)
         return
     rename_swap, rename_exchange = 2, 2
     _rename_with_flag(temporary, path, rename_swap, rename_exchange)
@@ -382,32 +383,16 @@ def _read_bytes(path):
         return f.read()
 
 
-def _unlink_if_present(path):
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
+def _beside(path, name):
+    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}{name}")
 
 
-def _leftover_prefix(path):
-    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.")
-
-
-def _baseline_of(temporary):
-    """The file beside `temporary` with what the live file alone generates.
-
-    A difference between the two is a save that is not in the live file yet, apart
-    from what `render` rewrites anyway. Ahead of the exchange that is what the
-    generated file took over from a leftover. After it, `temporary` is the old
-    live file and differs only by what was saved in it during the exchange.
-    """
-    return f"{temporary}{BASELINE_SUFFIX}"
-
-
-def _discard(temporary):
-    # In this order: a temporary file without a baseline holds no save.
-    _unlink_if_present(temporary)
-    _unlink_if_present(_baseline_of(temporary))
+def _delete_temporaries(path, keep=None):
+    """Delete the temporary files of `path` except `keep` and its displaced form."""
+    for name in glob.glob(f"{glob.escape(_beside(path, '.'))}*{TEMPORARY_SUFFIX}*"):
+        if keep is None or not name.startswith(keep):
+            with contextlib.suppress(OSError):
+                os.unlink(name)
 
 
 def _has_open_writer(path):
@@ -469,150 +454,153 @@ def _wait_until_closed(path):
     return False
 
 
-def _replace_file(path, data, expected, baseline, leftovers):
-    """Put `data` at `path` if `path` holds `expected` (None: no file).
+def _publish(path, data, before, merged, create):
+    """Exchange the file at `path` for `data`, the rendered form of `merged`.
 
-    `data` differs from `baseline` by the saves found in the files `leftovers`.
-    The new temporary file takes their place before the exchange, so the exchange
-    is also the step that marks those saves as applied. Without it they stay
-    pending in the temporary file.
+    `before` is what the live file held when it was merged. The three are first
+    written to the record, in one step that also retires the previous record: from
+    then on `merged` carries the saves that one still held. The exchange decides
+    what the record means, and nothing here looks at the displaced file:
+    `_with_unsettled_saves` does, in this run or in a later one.
 
-    False when it holds anything else, with the newest save left at `path`.
-    OSError while another process keeps the file open.
-
-    A session or an editor saves without a lock this could take, so the check
-    comes after the swap, on the file the swap displaced. No program knows that file
-    by its new name, so none opens it again: once no writer has it open, its bytes
-    are final, and only then are they compared. A file that is still open or holds
-    a newer save is swapped back. It is the same file, so a writer that has it
-    open finishes in the right one.
-
-    A new file gets the umask's mode, an old one keeps its own.
+    OSError when no exchange took place; FileExistsError or FileNotFoundError when
+    the file appeared or went away since it was read. A new file gets the umask's
+    mode, an old one keeps its own.
     """
-    # The time as well, because a leftover can carry a process id that is in use again.
-    unique = f"{os.getpid()}-{time.time_ns()}"
-    temporary = f"{_leftover_prefix(path)}{unique}{TEMPORARY_SUFFIX}"
+    # The time as well, because an old file can carry a process id in use again.
+    temporary = _beside(path, f".{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}")
+    draft = f"{temporary}{RECORD_SUFFIX}"
+    record = json.dumps({
+        "temporary": os.path.basename(temporary),
+        "before": before,
+        "merged": merged,
+        "published": data,
+    })
     try:
-        # The baseline first: without one, a temporary file holds no save.
-        for name, content in ((_baseline_of(temporary), baseline), (temporary, data)):
+        # The record last: a file that no record names holds no save.
+        for name, content in ((temporary, data), (draft, record)):
             with open(name, "wb") as f:
-                f.write(content)
+                f.write(content.encode())
+        os.replace(draft, _beside(path, RECORD_SUFFIX))
     except BaseException:
-        _discard(temporary)
+        for name in (temporary, draft):
+            with contextlib.suppress(OSError):
+                os.unlink(name)
         raise
-    for leftover in leftovers:
-        _discard(leftover)
-    pending = data != baseline
+    _delete_temporaries(path, keep=temporary)
     try:
-        if expected is None:
+        if create:
             _move_to_new(temporary, path)
-            _discard(temporary)
-            return True
-        if not _wait_until_closed(path):
-            raise OSError(errno.EBUSY, "still open in another process", path)
-        os.chmod(temporary, os.stat(path).st_mode & 0o777)
-        _exchange(temporary, path)
-    except OSError as error:
-        # No other exception: it can come after the exchange, with a save displaced.
-        if not pending:
-            _discard(temporary)
-        if isinstance(error, (FileExistsError, FileNotFoundError)):
-            return False
+        else:
+            os.chmod(temporary, os.stat(path).st_mode & 0o777)
+            _exchange(temporary, path)
+    except OSError:
+        if merged == before and not os.path.exists(f"{temporary}{DISPLACED_SUFFIX}"):
+            _settle(path)
         raise
-    # From here the temporary file can be the only copy of a save, so an error
-    # leaves it in place for `_leftover_saves` of a later run.
-    placed = data
-    for exchanges in range(EXCHANGE_LIMIT):
-        # In this order: a writer can save and close between the two.
-        closed = _wait_until_closed(temporary)
-        displaced = _read_bytes(temporary)
-        if closed and displaced == expected:
-            if displaced != data or not pending:
-                _discard(temporary)
-            return exchanges == 0
-        _exchange(temporary, path)
-        # Another writer may have opened or saved `placed` meanwhile, so that file
-        # is checked in turn.
-        expected, placed = placed, displaced
-    raise OSError(errno.EBUSY, f"still open in another process, as is {temporary}", path)
 
 
-def _leftover_saves(path):
-    """(temporary file, baseline, saved settings) for each exchange that did not finish.
+def _settle(path):
+    # The record first: its removal is what ends the exchange.
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(_beside(path, RECORD_SUFFIX))
+    _delete_temporaries(path)
 
-    OSError while a writer still has such a file open, because its save is not
-    complete. Baseline and saved are equal where the file holds no save.
+
+def _with_unsettled_saves(path, current):
+    """(`current` plus the saves an exchange displaced, whether one took place).
+
+    `current` is what the live file holds. Without a record it is all there is.
+    With one, saves can be in three places, oldest first: those `merged` carries,
+    those in the displaced file, and those made in the live file since. Each is
+    the difference from what its writer started with, and a later one wins.
+
+    OSError while a writer still has the displaced file open, because its save is
+    not complete. No program knows that file by its new name, so none opens it
+    again: once it is closed its bytes are final.
     """
-    saves = []
-    pattern = f"{glob.escape(_leftover_prefix(path))}*{TEMPORARY_SUFFIX}"
-    for baseline in glob.glob(_baseline_of(pattern)):
-        # Alone it is what a run left that ended while it was cleaning up.
-        if not os.path.exists(baseline.removesuffix(BASELINE_SUFFIX)):
-            _unlink_if_present(baseline)
-    for temporary in sorted(glob.glob(pattern)):
-        if not _wait_until_closed(temporary):
-            raise OSError(errno.EBUSY, "still open in another process", temporary)
-        _, saved = _read_existing(temporary)
-        raw_baseline, baseline = _read_existing(_baseline_of(temporary))
-        baseline = baseline or {}
+    record_file = _beside(path, RECORD_SUFFIX)
+    try:
+        record = json.loads(_read_bytes(record_file))
+    except FileNotFoundError:
+        return current, False
+    except ValueError:
+        raise OSError(errno.EINVAL, "malformed", record_file) from None
+    before, merged, published = record["before"], record["merged"], record["published"]
+    temporary = os.path.join(os.path.dirname(path), record["temporary"])
+    displaced = f"{temporary}{DISPLACED_SUFFIX}"
+    has_displaced_name = os.path.exists(displaced)
+    unpublished = os.path.exists(temporary) and _read_bytes(temporary) == published.encode()
+    if unpublished and not has_displaced_name:
+        return _apply_edit(merged, before, current), False
+    if not has_displaced_name:
+        displaced = temporary
+    # Absent where the live file was created: that displaces nothing.
+    if os.path.exists(displaced):
+        if not _wait_until_closed(displaced):
+            raise OSError(errno.EBUSY, "still open in another process", displaced)
+        _, saved = _read_existing(displaced)
         # An empty object is a save that clears every entry; malformed content is none.
-        if raw_baseline is None or saved is None:
-            saved = baseline
-        saves.append((temporary, baseline, saved))
-    return saves
+        if saved is not None:
+            merged = _apply_edit(merged, before, saved)
+    # Both names exist where Windows moved the old file away and then failed. A live
+    # file is then one that somebody created from nothing.
+    live_start = {} if unpublished else json.loads(published)
+    return _apply_edit(merged, live_start, current), True
 
 
-def _merge_save(current, baseline, saved):
-    """`current` plus what `saved` added to, removed from or changed in `baseline`.
+def _apply_edit(settings, start, edited):
+    """`settings` with the changes that turned `start` into `edited`.
 
-    A value that `current` changed as well keeps its current state.
+    Where `settings` holds another value than `start`, the edit wins.
     """
-    merged = dict(current)
-    for key in {**baseline, **saved}:
-        was, now, mine = baseline.get(key), saved.get(key), current.get(key)
+    result = dict(settings)
+    for key in {**start, **edited}:
+        was, now, other = start.get(key), edited.get(key), settings.get(key)
         if now == was:
             continue
-        kinds = {type(value) for value in (was, now, mine) if value is not None}
+        kinds = {type(value) for value in (was, now, other) if value is not None}
         if kinds == {dict}:
-            merged[key] = _merge_save(_as_dict(mine), _as_dict(was), _as_dict(now))
+            result[key] = _apply_edit(_as_dict(other), _as_dict(was), _as_dict(now))
         elif kinds == {list}:
-            was, now, mine = _as_list(was), _as_list(now), _as_list(mine)
-            merged[key] = [item for item in mine if item in now or item not in was]
-            merged[key] += [item for item in now if item not in was and item not in mine]
-        elif mine == was:
-            merged[key] = now
-            if now is None:
-                del merged[key]
-    return merged
+            was, now, other = _as_list(was), _as_list(now), _as_list(other)
+            result[key] = [item for item in other if item in now or item not in was]
+            result[key] += [item for item in now if item not in was and item not in other]
+        else:
+            result[key] = now
+        if edited.get(key) is None and not result[key]:
+            del result[key]
+    return result
 
 
 def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     """Bring one settings file up to date. True when its bytes changed.
 
-    A save that arrives during the merge is merged in turn, and so is one that an
-    unfinished exchange left in a temporary file. OSError when the file is saved on
-    every attempt or stays open in another process; the last save is then left in
-    place.
+    A session or an editor saves without a lock this could take. So each pass
+    publishes by an exchange that keeps the old file, and the next pass merges what
+    was saved in it. The run ends on the pass that finds nothing left to write.
+    An interrupted run is continued the same way, and its rewrite is reported then.
+
+    OSError when the file is saved on every pass or stays open in another process.
+    Saves that are not in the live file yet are then kept beside it for the next run.
     """
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
+    changed = False
     for _ in range(MERGE_ATTEMPTS):
-        # Each time, because a failed attempt keeps its pending saves in a new file.
-        saves = _leftover_saves(settings_file)
-        raw, existing = _read_existing(settings_file)
-        merged = existing = existing or {}
-        for _, was, saved in saves:
-            merged = _merge_save(merged, was, saved)
-        data = render(merged, repo_root, worktree, engine_root, tool_shell).encode()
-        leftovers = [temporary for temporary, _, _ in saves]
-        if data == raw:
-            for temporary in leftovers:
-                _discard(temporary)
-            return False
-        baseline = data
-        if leftovers:
-            baseline = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
-        if _replace_file(settings_file, data, raw, baseline, leftovers):
-            return True
+        raw, current = _read_existing(settings_file)
+        current = current or {}
+        merged, exchanged = _with_unsettled_saves(settings_file, current)
+        changed = changed or exchanged
+        data = render(merged, repo_root, worktree, engine_root, tool_shell)
+        if data.encode() == raw:
+            _settle(settings_file)
+            return changed
+        try:
+            if raw is not None and not _wait_until_closed(settings_file):
+                raise OSError(errno.EBUSY, "still open in another process", settings_file)
+            _publish(settings_file, data, current, merged, create=raw is None)
+        except (FileExistsError, FileNotFoundError):
+            continue
     raise OSError(f"{settings_file} was saved during each of {MERGE_ATTEMPTS} merges")
 
 

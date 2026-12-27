@@ -301,14 +301,16 @@ not change is left alone, and each rewritten worktree gets one
 `worktree settings refreshed:` line in the dispatcher log. A person's allow,
 deny and ask rules, hooks and environment entries carry over; a rule or hook the
 fleet drops has to be named in `SUPERSEDED_ALLOWS` or `FLEET_HOOK_MARKERS`, or
-the existing files keep it. A save that arrives during a refresh is merged in
-turn: the new file is exchanged with the old one in one step, and a displaced
-file that holds a newer save, or that a writer still has open, goes back. A file
-that is saved on every attempt or stays open is left for the next tick, and so is
-one on a file system without that exchange. When both files of an exchange stay
-open, or a run is interrupted, the second one stays beside the live file as
-`.settings.local.json.<pid>-<time>.tmp`. The next run merges a save it holds and then
-deletes it. One run writes at a time.
+the existing files keep it.
+
+A save that arrives during a refresh is kept. The new file is exchanged with the
+old one in one step, and a save found in the displaced file is merged into the
+live one. Until that is done, the displaced file and the record
+`.settings.local.json.refresh` stay beside the live file. A run that was
+interrupted, or that found either file open in another process, is continued from
+them on the next tick, so delete neither by hand. A file that is saved on every
+attempt is also left for the next tick, and so is one on a file system without
+that exchange. One run writes at a time.
 
 The refresh runs the merged blob, not the file on disk. It is withheld while the
 main clone's copy differs from `origin/master` (an uncommitted edit, another
