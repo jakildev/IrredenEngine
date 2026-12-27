@@ -55,7 +55,7 @@ Sources (all read-only; nothing here mutates fleet state):
   ~/.fleet/logs/dispatcher.log, fleet-rebase.log, state-scout.log
   ~/.fleet/state/{dispatcher.pid,scout.pid,dispatch-mode,host-profile,dispatch/,
                   empty-streak/,runtime-cooldown/,runtime-problems/,state.json,
-                  gh-accounting/,perf-capture-status.json}
+                  gh-accounting/,host-load.json,perf-capture-status.json}
   ~/.fleet/sessions/*.session.json, ~/.fleet/alerts/, ~/.fleet/fleet-up.conf
   the host's process table (how many fleet-state-scout daemons are alive)
 
@@ -88,6 +88,8 @@ import fleet_alerts  # noqa: E402
 import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_task_class  # noqa: E402
+from fleet_host_load import describe as describe_host_load  # noqa: E402
+from fleet_host_load import report as host_load_report  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -1059,6 +1061,14 @@ def render_text(report):
     o = []
     win = report["window"]
     o.append(f"fleet-health — window since {win['since']} ({win['label']})")
+    host = report["host_load"]
+    o.append(describe_host_load(host))
+    hour = host["hour"]
+    if hour["samples"]:
+        o.append(f"Last hour: median={hour['median']:.2f} max={hour['maximum']:.2f} "
+                 f"at/above bound={hour['high_share']:.1%} closed={hour['closed_seconds']}s")
+    else:
+        o.append("Last hour: no load readings")
     d = report["daemons"]
     o.append("")
     o.append("## Daemons")
@@ -1323,6 +1333,7 @@ def build_report(args):
     decision_rounds = collect_decision_rounds(state_dir, conf, report_now)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
+        "host_load": host_load_report(state_dir, int(report_now.timestamp())),
         "daemons": daemons,
         "roles": roles,
         "dispatches": [
@@ -1352,6 +1363,12 @@ def build_report(args):
     report["warnings"] = derive_warnings(
         roles, triggers, rebase, runtimes, daemons, alerts, worktrees, automerge,
         render_watch, perf_capture, decision_rounds, report_now, dispatcher_started)
+    host = report["host_load"]
+    if host["gate"] == "closed":
+        report["warnings"].append("Host load gate closed: new launches held")
+    if host["withheld"]:
+        report["warnings"].append("Cores withheld in most readings over 10 minutes: "
+                                  "stop the fleet and sleep/wake the host once or restart it")
     return report
 
 

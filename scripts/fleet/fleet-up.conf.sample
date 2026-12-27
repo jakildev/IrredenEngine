@@ -323,6 +323,12 @@
 # state.json read) inside one minute, which trips Anthropic's short-window
 # 429 ("Server is temporarily limiting requests (not your usage limit)").
 #
+# Hold new launches at sustained load per logical core. Reopen below
+# 75% of the ratio. The floor always permits this many live dispatches.
+# FLEET_LOAD_RATIO=2.0             # 0 disables
+# FLEET_LOAD_SECONDS=60
+# FLEET_LOAD_FLOOR=2
+
 # FLEET_DISPATCH_MIN_GAP_SECONDS is a MINIMUM wall-clock gap between any two
 # claude launches, across all roles and panes. It spreads the burst (with a
 # 10s poll, launches land ~one per tick); a lone steady-state dispatch whose

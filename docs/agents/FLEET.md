@@ -384,9 +384,9 @@ Write the body to a scratch file with the Write tool, then run `gh pr create --t
 
 ## Rate-limit handling
 
-Both gates auto-resume; there is no "wait for reset" command. Canonical
-implementation and thresholds: `scripts/fleet/fleet-dispatcher`
-(`usage_gate_status()`, "Usage gate" header); change `fleet-gate-status` too.
+Gates resume automatically. Keep `fleet-gate-status` in sync with `fleet-dispatcher`.
+
+- **Host load** — after 60 awake seconds at ≥2× logical cores, hold launches above two live sessions until load falls below 1.5×. See `FLEET_LOAD_*` in `fleet-up.conf.sample` and `fleet-health --json` for the last hour.
 
 - **Fleet-wide usage gate** — `fleet-claude-stream` latches every `rate_limit_event`
   into `~/.fleet/state/usage/<type>.json` (with the observing `model`); the wall's

@@ -69,6 +69,7 @@ fleet-gate-status — read-only view of fleet-dispatcher gating.
   fleet-gate-status -h|--help  this help
 
 Reports:
+  • host load and launch gate
   • benchmark quiet window and host-wide switch
   • fleet-wide usage gate (5h / 7d / etc. rate-limit thresholds)
   • GitHub API quota (core / graphql / search pools, gated at 90%; search is
@@ -168,10 +169,12 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github
+import fleet_host_load
 from fleet_github_identity import LANES, quota_gate, user_environment
 from fleet_usage_retest import format_age, retest_status
 
 usage_dir = pathlib.Path(os.environ["USAGE_DIR"])
+host_load = fleet_host_load.report(usage_dir.parent, int(time.time()))
 ratelimit_dir = pathlib.Path(os.environ["RATE_LIMIT_DIR"])
 stale_s = int(os.environ.get("USAGE_STALE_SECONDS", "3600"))
 reset_grace_s = int(os.environ.get("RESET_GRACE_SECONDS", "600"))
@@ -506,6 +509,7 @@ active_cooldowns = [c for c in cooldowns if not c["expired"]]
 if emit_json:
     out = {
         "gate": gate_state,
+        "host_load": host_load,
         "quiet_window": quiet_window,
         "breaching": breaches,
         "scoped_breaching": scoped_breaches,
@@ -552,6 +556,7 @@ else:
     print("Codex usage gate: no reading yet")
 print()
 
+print(fleet_host_load.describe(host_load))
 quiet_state = quiet_window.get("state", "off")
 quiet_record = quiet_window.get("record") or {}
 quiet_switch = quiet_window.get("switch") or {}
