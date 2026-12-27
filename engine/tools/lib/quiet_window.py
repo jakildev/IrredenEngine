@@ -1027,6 +1027,11 @@ def runtime_alive(row: dict) -> bool:
     return pid_alive(pid) and process_start(pid) == row.get("start_time")
 
 
+def stops_runtimes(record: dict) -> bool:
+    """Whether a hold of `record` stops the other leases' runtimes: the host can, its switch on."""
+    return HOLDS_RUNTIMES and record.get("hold_runtimes") != "off"
+
+
 def stop_runtimes(record: dict) -> None:
     """Stop every lease's registered runtime for the hold of `record`; the caller has the hold lock.
 
@@ -1035,7 +1040,7 @@ def stop_runtimes(record: dict) -> None:
     it belongs to, so a stop whose window never releases it is still found and
     undone.
     """
-    if not HOLDS_RUNTIMES or record.get("hold_runtimes") == "off":
+    if not stops_runtimes(record):
         return
     for path in LEASES.iterdir() if LEASES.exists() else []:
         meta = read_json(path / "lease.json")
@@ -1547,23 +1552,24 @@ def refuse_ended_budget(record: dict) -> int:
 
 
 def holding_window(record_id: str) -> dict | None:
-    """Another live window that has not released its hold.
+    """Another live window that has not released its hold, where one of the two stops runtimes.
 
     One past its cap counts too: its command still runs, and its session's
-    runtime must not be stopped under it.
+    runtime must not be stopped under it. Two holds that stop nothing overlap:
+    two benchmarks with a CPU slot each reach the barrier together and queue
+    for the exclusive locks after it.
     """
+    own = read_json(RECORDS / record_id / "record.json") or {}
     for row in record_rows():
-        if row["phase"] == "held" and Path(row["path"]).name != record_id:
+        if row["phase"] != "held" or Path(row["path"]).name == record_id:
+            continue
+        if stops_runtimes(own) or stops_runtimes(row):
             return row
     return None
 
 
 def enter_hold(record_id: str, snapshot: list[str]) -> bool:
-    """Mark the record held and stop the leases' runtimes; False while another window holds.
-
-    Two benchmarks can reach the barrier together where the CPU budget has a
-    slot for each, and take the exclusive locks only after it.
-    """
+    """Mark the record held and stop the leases' runtimes; False while `holding_window` has one."""
     # Read before the lock wait: a lease that works during the wait is then
     # uncovered at the release.
     barrier_at = time.time()

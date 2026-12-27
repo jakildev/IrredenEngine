@@ -2,11 +2,14 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child, ended-park, launcher-pin, lease-binding and quiet-time cases run on every
-host; the classes gated on native Windows drive real MSYS processes.
+reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding and
+quiet-time cases run on every host; the ended-process cases read a Linux stat
+line and run everywhere but native Windows; the classes gated on native Windows
+drive real MSYS processes.
 """
 
 import argparse
+import contextlib
 import importlib.util
 import io
 import os
@@ -490,6 +493,59 @@ class EndedProcessTest(unittest.TestCase):
             self.read("S", lambda helper: helper.pin_launcher(self.PID, "")),
             (self.PID, "", self.START))
         self.assertIsNone(self.read("Z", lambda helper: helper.pin_launcher(self.PID, "")))
+
+
+class OverlappingHoldTest(unittest.TestCase):
+    """Two benchmarks with a CPU slot each reach the barrier, the first still held.
+
+    The second is kept out only where one of the two holds stops runtimes: it
+    would stop the runtime the first benchmark's session writes to.
+    """
+
+    WINDOW = ("--drain", "1", "--linger", "0", "--maximum", "120", "--settle-cpu", ".03",
+              "--settle-sample", "1", "--settle-quiet", "4")
+
+    def barriers(self, *switches, host_stops):
+        """Each barrier's exit code in turn, and what the last one wrote to stderr."""
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            if host_stops and not helper.HOLDS_RUNTIMES:
+                self.skipTest("this host stops no runtime")
+
+            def run(*args):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(sys, "argv", [str(HELPER_PATH), *args]), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    status = helper.main()
+                return status, out.getvalue().strip(), err.getvalue()
+
+            codes, said = [], ""
+            with mock.patch.object(helper, "HOLDS_RUNTIMES", host_stops):
+                for switch in switches:
+                    _, record, _ = run("record-create", "--pid", str(os.getpid()),
+                                       "--hold-runtimes", switch, *self.WINDOW)
+                    status, _, said = run("barrier", record)
+                    codes.append(status)
+            return codes, said
+
+    def test_a_hold_that_stops_runtimes_keeps_a_second_out(self):
+        codes, said = self.barriers("on", "on", host_stops=True)
+        self.assertEqual(codes, [0, 75])
+        self.assertIn("still holds", said)
+
+    def test_a_host_that_stops_no_runtime_lets_both_hold(self):
+        codes, said = self.barriers("on", "on", host_stops=False)
+        self.assertEqual(codes, [0, 0])
+        self.assertNotIn("still holds", said)
+
+    def test_a_switch_that_is_off_lets_both_hold(self):
+        codes, said = self.barriers("off", "off", host_stops=True)
+        self.assertEqual(codes, [0, 0])
+        self.assertNotIn("still holds", said)
+
+    def test_one_hold_that_stops_runtimes_is_enough_to_keep_the_other_out(self):
+        self.assertEqual(self.barriers("on", "off", host_stops=True)[0], [0, 75])
+        self.assertEqual(self.barriers("off", "on", host_stops=True)[0], [0, 75])
 
 
 class EndedParkTest(unittest.TestCase):

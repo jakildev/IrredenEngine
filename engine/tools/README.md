@@ -148,9 +148,12 @@ lease has a quiet process tree. Exit 75 means the drain deadline expired and
 the command did not run. The benchmark takes its CPU budget before draining,
 then takes GPU and perf after the barrier. The barrier's held phase covers
 that post-barrier lock wait as well as command execution, so snapshotted
-leases must remain parked throughout both. One window holds at a time: a
-benchmark that reaches its barrier inside another's hold goes on draining until
-that hold is released, and is refused if its drain deadline comes first. Exit 76
+leases must remain parked throughout both. Where a hold stops runtimes, one
+window holds at a time: a benchmark that reaches its barrier inside another's
+hold goes on draining until that hold is released, and is refused if its drain
+deadline comes first. Where neither hold stops one (native Windows, or
+`hold_runtimes = "off"`), two benchmarks with a CPU slot each pass the barrier
+together and queue on the exclusive locks after it. Exit 76
 means the hold does not certify the measurement: activity resumed inside it, or
 one of the other conditions below failed. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
