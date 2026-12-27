@@ -1026,6 +1026,9 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     closes = mc.closing_numbers(view, slug)
     trackers = master_red()
     if slug == fleet_master_reading.ENGINE_REPO:
+        revert = mc.REVERT_BRANCH.fullmatch(view["headRefName"])
+        if revert and int(revert[1]) not in trackers:
+            return refuse(f"revert incident #{revert[1]} is no longer open")
         through, reason = mc.master_red_gate(trackers, closes, enablement)
     else:
         through, reason = (), mc.master_red_block_reason(trackers, closes)

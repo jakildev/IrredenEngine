@@ -808,6 +808,7 @@ class RevertHub(FakeGitHub):
     def __init__(self):
         super().__init__()
         self.pulls = []
+        self.culprit_labels = []
         self.closed = {6245: [81, 82]}
         self.tasks = {n: {"state": "closed", "labels": [{"name": name} for name in
                       ("fleet:queued", "fleet:in-progress", "fleet:claim-mac-pool-2")],
@@ -821,6 +822,8 @@ class RevertHub(FakeGitHub):
             return [pr for pr in self.pulls if f":{pr['branch']}&" in endpoint]
         if path == "comments" and f"/{INCIDENT}/" not in endpoint:
             return self.tasks[int(endpoint.split("/")[-2])]["comments"]
+        if path == "6245" and "/issues/" in endpoint:
+            return {"labels": [{"name": name} for name in self.culprit_labels]}
         if path.isdigit() and "/issues/" in endpoint:
             return self.issues[0] if int(path) == INCIDENT else self.tasks[int(path)]
         if path == "issues":
@@ -874,11 +877,13 @@ class Revert(ReplayCase):
         self.tests.mkdir(parents=True)
         (self.tests / "run_all.sh").write_text(
             'file="scripts/fleet/tests/$2"\n'
-            'if grep -q fail "$file"; then echo "FAIL  $2 (exit 1)"; exit 1; fi\n'
+            'if grep -q fail "$file" || { grep -q dependent "$file" && test -f broken; }; then '
+            'echo "FAIL  $2 (exit 1)"; exit 1; fi\n'
             'if grep -q skip "$file"; then exit 0; fi\necho "PASS  $2"\n', encoding="utf-8")
         self.change(6257, "pass")
+        (self.tests / SUITES[1]).write_text("dependent", encoding="utf-8")
         self.change(6245, "fail")
-        self.github.add_run(self.sha[6257], 1, "success")
+        self.github.add_run(self.sha[6257], 1, "success", absent=SUITES[1:])
         self.open_incident(6245, 2, failed=SUITES[:1])
         self.issue = self.github.issues[0]
         self.issue["created_at"] = self.github.runs[self.sha[6245]]["created_at"]
@@ -926,6 +931,31 @@ class Revert(ReplayCase):
         self.github.writes.clear()
         self.refused("already open")
 
+    def test_other_host_named_our_merge(self):
+        self.github.comments.clear()
+        self.assertEqual(self.on_other_host(self.opened + 60), 0)
+        self.assert_culprit(6245)
+        self.github.writes.clear()
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_another_host_merged(self):
+        self.ledger.unlink()
+        self.github.culprit_labels.append("fleet:auto-merged")
+        self.tick()
+        self.assertEqual(self.github.writes, [])
+
+    def test_partial_green_leaves_other_failures(self):
+        red = dict(conclusion="red", failed_suites=SUITES, commit="a", repeat=False,
+                   source="host", post=1)
+        green = dict(red, conclusion="green", failed_suites=SUITES[:1], commit="b", post=2)
+        later = dict(red, failed_suites=["test_other.py"], commit="c", post=3)
+        with patch.object(master_ci, "_compare_status", return_value="ahead"):
+            self.assertEqual(master_red.incident_suites([green, red, later]),
+                             ["test_other.py", SUITES[1]])
+        with patch.object(master_ci, "_compare_status", return_value="behind"):
+            self.assertEqual(master_red.incident_suites([red, green]), sorted(SUITES))
+
     def test_bound(self):
         self.tick(59)
         self.tick(60)
@@ -965,19 +995,20 @@ class Revert(ReplayCase):
         self.refused("conflicts")
 
     def test_no_change(self):
+        (self.tests / SUITES[1]).unlink()
         self.change(6256, "pass")
         self.refused("makes no change")
 
     def test_tip_green(self):
-        with patch.object(master_red, "fresh_reading", return_value={SUITES[0]: "pass"}):
+        with patch.object(master_red, "trial_reading", return_value={SUITES[0]: "pass"}):
             self.refused("cannot be shown")
 
     def test_later_failure(self):
-        self.change(6256, "fail", SUITES[1])
+        self.change(6256, "fail", "test_other.py")
         self.github.add_comment(master_ci._evidence(
             "fleet-tests.yml", {"databaseId": 3, "headSha": self.sha[6256], "url": "url"},
-            {"failed_suites": [SUITES[1]]}, "red"))
-        self.refused("test_paths.sh still fail")
+            {"failed_suites": ["test_other.py"]}, "red"))
+        self.refused("test_other.py still fail")
 
     def test_approved_fix(self):
         self.github.closed[33] = [INCIDENT]
@@ -989,23 +1020,69 @@ class Revert(ReplayCase):
         self.assertEqual(self.github.writes[-1], "create")
 
     def test_skipped(self):
-        with patch.object(master_red, "fresh_reading",
+        with patch.object(master_red, "trial_reading",
                           side_effect=[{SUITES[0]: result} for result in ("fail", "skip") * 2]):
             self.refused("test_registry.py skipped")
 
     def test_tip_skip(self):
-        with patch.object(master_red, "fresh_reading",
+        with patch.object(master_red, "trial_reading",
                           side_effect=[{SUITES[0]: result} for result in ("skip", "pass") * 2]):
             self.refused("test_registry.py skipped")
 
+    def break_added_suite(self):
+        (self.origin / "broken").touch()
+        self.git("add", ".")
+        self.merge(6256)
+        self.github.add_comment(master_ci._evidence(
+            "fleet-tests.yml", {"databaseId": 3, "headSha": self.sha[6256], "url": "url"},
+            {"failed_suites": [SUITES[1]]}, "red"))
+
     def test_absent(self):
-        with patch.object(master_red, "fresh_reading",
-                          side_effect=[{SUITES[0]: result} for result in ("fail", "absent")]):
-            self.tick()
+        self.break_added_suite()
+        self.tick()
         self.assertIn("fail → absent", self.github.pulls[0]["body"])
 
+    def test_resume_reverted_tree(self):
+        self.break_added_suite()
+        trial = master_red.fleet_trial_merge
+        read = trial._read_suite
+        calls = []
+
+        def interrupt(clone, suite, *args):
+            calls.append(suite)
+            if len(calls) == 4:
+                raise trial.TrialMergeError("deadline expired")
+            return read(clone, suite, *args)
+
+        with patch.object(trial, "_read_suite", interrupt):
+            self.tick(status=1)
+            self.assertEqual(self.github.writes, [])
+            self.assertEqual(calls, sorted(SUITES) * 2)
+            with patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2027-01-01T00:00:00Z",
+                                         "GIT_AUTHOR_DATE": "2027-01-01T00:00:00Z"}):
+                self.tick()
+        self.assertEqual(calls[4:], [sorted(SUITES)[1]])
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_rejected_revert_stays_closed_even_on_new_tip(self):
+        self.tick()
+        self.github.pulls[0]["state"] = "closed"
+        self.merge(6256)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_corrupt_record_does_not_stop_culprit_search(self):
+        self.github.comments.clear()
+        pending = master_red.Paths().pending
+        pending.mkdir(parents=True)
+        (pending / "bad.json").write_text("{", encoding="utf-8")
+        self.tick(1)
+        self.assert_culprit(6245)
+        self.assertTrue((pending / "bad.invalid").exists())
+
     def test_unread_then_retry(self):
-        with patch.object(master_red, "fresh_reading", side_effect=master_red.Unread()):
+        with patch.object(master_red, "trial_reading", side_effect=master_red.Unread()):
             self.tick(status=1)
         self.assertEqual(self.github.writes, [])
         self.tick()

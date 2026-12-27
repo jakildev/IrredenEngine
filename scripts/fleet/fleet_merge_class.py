@@ -47,6 +47,7 @@ ALL_CLASS = "all"
 KNOWN_CLASSES = ("rebless", "docs", "ratchet", ALL_CLASS)
 KNOWN_REPOS = ("engine", "game")
 DEFAULT_REPOS = frozenset({"engine"})
+REVERT_BRANCH = re.compile(r"fleet/revert-\d+-(\d+)-[0-9a-f]{12}")
 REVERT_TITLE_PREFIX = 'Revert "'
 REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"

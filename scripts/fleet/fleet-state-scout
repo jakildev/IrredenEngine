@@ -4562,6 +4562,11 @@ def _automerge_takes(lane, pr, labels):
     return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"]) is None
 
 
+def pending_reverts():
+    state_dir = Path(os.environ.get("FLEET_STATE_DIR") or STATE_DIR)
+    return sorted(path.stem for path in (state_dir / "master-red-reverts").glob("*.json"))
+
+
 def project_merger(state):
     """Stable hash-input rows that represent work requiring a merger tick.
 
@@ -4592,6 +4597,8 @@ def project_merger(state):
                      if task.get("master_red"))
     items = [{"repo": "engine", "issue": number, "signal": "master-red"}
              for number in incidents]
+    items.extend({"repo": "engine", "revert": head, "signal": "master-red-revert"}
+                 for head in state.get("master_red_reverts", ()))
     for repo, repo_state in state["repos"].items():
         repo_prs = repo_state.get("prs", [])
         head_labels = _head_labels_map(repo_prs)
@@ -7257,6 +7264,7 @@ def tick_once():
     # it raised or cleared moves the queue-manager hash on the same tick.
     # state.json was emitted above and never carries it.
     state["master_ci_red"] = _master_ci_red_workflows()
+    state["master_red_reverts"] = pending_reverts()
     state["master_red_incidents"] = sorted(
         fleet_master_ci.alerted_issues(_alerts_dir()) or ())
     # Projection input only, read from the host's own conf every tick: the

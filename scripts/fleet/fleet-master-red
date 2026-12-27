@@ -57,8 +57,8 @@ class Paths:
         )
         self.state = Path(os.environ.get("FLEET_STATE_DIR") or self.fleet / "state")
         self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
-        # Not the merge lane's clone, so a search and the lane never wait for each other.
         self.pending = self.state / "master-red-reverts"
+        # A search and the merge lane must never reset one another's checkout.
         self.clone = self.fleet / "master-red" / "clone"
 
 
@@ -71,9 +71,9 @@ def log(message):
     print(f"[{stamp} {PROG}] {message}", file=sys.stderr, flush=True)
 
 
-def _git(root, *args):
+def _git(root, *args, env=None):
     try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+        done = subprocess.run(["git", "-C", str(root), *args], env=env, capture_output=True,
                               text=True, errors="replace", timeout=GIT_TIMEOUT, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unread(f"git {args[0]}: {type(exc).__name__}: {exc}") from exc
@@ -316,24 +316,26 @@ def update_incident(paths, row, gate, read_suites, now, clock):
 
 
 def incident_suites(events):
-    failed = set()
-    for event in events:
-        if event["repeat"]:
-            continue
-        if event["conclusion"] == "green":
-            failed.clear()
-        else:
-            failed.update(master_ci.suite_names(event["failed_suites"]))
-    return sorted(failed)
+    return sorted({
+        suite for event in events if event["conclusion"] == "red"
+        for suite in master_ci.suite_names(event["failed_suites"])
+        if not master_ci._answered(events, event["commit"], [suite])
+    })
 
 
 def lane_merge(paths, culprit):
+    """True for this host's live merge, None for another host's, False otherwise."""
     try:
         ledger = mc.read_ledger(paths.fleet / "logs/automerge-audit.log", strict=True)
     except ValueError as exc:
         raise Unread("the lane ledger is incomplete") from exc
     events = [row for row in ledger
-              if row.get("repo") == REPO and row.get("pr") == culprit["pr"]]
+              if row.get("repo") == REPO and row.get("pr") == culprit["pr"]
+              and row["event"] in ("merge", "rollback")]
+    if not events:
+        labels = master_ci._json(["api", f"repos/{REPO}/issues/{culprit['pr']}"])["labels"]
+        if any(label["name"] == "fleet:auto-merged" for label in labels):
+            return None
     return (any(row["event"] == "merge" and row.get("merge_sha") == culprit["sha"]
                 for row in events)
             and not any(row["event"] == "rollback" for row in events))
@@ -356,12 +358,11 @@ def pending_fix(number, pr):
     return None
 
 
-def fresh_reading(source, scratch, commit, suites):
-    # The trial cache also holds older readings of the tip. Only this pass
-    # can show that the failure still reproduces on this host.
+def trial_reading(source, records, commit, suites):
     try:
         return fleet_trial_merge.read_suites(
-            REPO, commit, suites, str(source), scratch, deadline_seconds=SEARCH_SECONDS)
+            REPO, commit, suites, str(source), records, clone=source.parent / "trial",
+            deadline_seconds=SEARCH_SECONDS)
     except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
             ValueError, subprocess.SubprocessError) as exc:
         raise Unread(str(exc)) from exc
@@ -407,10 +408,14 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
         raise
     if not _git(source, "diff", "--cached", "--name-only"):
         return "the revert makes no change to master's tip."
-    _git(source, "commit", "-m", title)
+    date = _git(source, "show", "-s", "--format=%cI", tip).strip()
+    _git(source, "commit", "-m", title,
+         env={**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date})
     head = _git(source, "rev-parse", "HEAD").strip()
-    before = fresh_reading(source, scratch, tip, suites)
-    after = fresh_reading(source, scratch, head, suites)
+    # Resume only this incident's paired trial, never an unrelated tip reading.
+    records = paths.pending / "trials" / str(number) / head
+    before = trial_reading(source, records, tip, suites)
+    after = trial_reading(source, records, head, suites)
     reason = check_readings(suites, before, after)
     if reason:
         return reason
@@ -435,7 +440,7 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
     _git(source, "push", url, f"HEAD:refs/heads/{branch}")
     # Record the intent before the request. A lost create response must
     # still leave the eventual merge or closure discoverable.
-    master_reading._write_atomic(paths.pending / f"{head}.json", {
+    master_reading._write_atomic(paths.pending / f"{number}-{pr}-{head}.json", {
         "branch": branch, "incident": number, "pr": pr, "readings": readings})
     master_ci._send_body(["pr", "create", "--repo", REPO, "--base", "master",
                           "--head", branch, "--title", title], body, root)
@@ -472,7 +477,12 @@ def propose(paths, row, now):
         subject = _git(paths.engine_root, "show", "-s", "--format=%s", sha).strip()
         match = SUBJECT_PR_RE.search(subject)
         culprit = {"sha": sha, "pr": int(match[1]) if match else None}
-        if not match or not lane_merge(paths, culprit):
+        if (paths.pending / f"{number}-{culprit['pr']}.closed").exists():
+            return
+        local = lane_merge(paths, culprit) if match else False
+        if local is None:
+            return
+        if not local:
             reason = "the lane ledger lacks this merge or already records its rollback."
         else:
             reason = pending_fix(number, culprit["pr"])
@@ -508,8 +518,18 @@ def restore_issues(paths, record, revert):
 
 def settle_proposals(paths):
     for path in paths.pending.glob("*.json"):
-        record = json.loads(path.read_text(encoding="utf-8"))
-        branch, incident = record["branch"], record["incident"]
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            branch, incident = record["branch"], record["incident"]
+            pr = record["pr"]
+            if (not isinstance(incident, int) or not isinstance(pr, int)
+                    or not mc.REVERT_BRANCH.fullmatch(branch)
+                    or not isinstance(record["readings"], str)):
+                raise ValueError("invalid proposal fields")
+        except (ValueError, KeyError, TypeError) as exc:
+            log(f"invalid revert record {path}: {exc}")
+            path.replace(path.with_suffix(".invalid"))
+            continue
         rows = master_ci._rest_list(
             f"repos/{REPO}/pulls?state=all&base=master&head={REPO.split('/')[0]}:{branch}&per_page=100")
         for row in rows:
@@ -525,7 +545,7 @@ def settle_proposals(paths):
                 master_ci._public_text(comment, paths.engine_root)
                 master_ci._run(["pr", "close", str(row["number"]), "--repo", REPO,
                                 "--comment", comment])
-            path.unlink()
+            path.replace(paths.pending / f"{incident}-{pr}.closed")
             break
 
 
@@ -542,14 +562,17 @@ def _update_all(paths, read_suites, now, clock):
     failed = 0
     try:
         settle_proposals(paths)
+        settled = True
     except (OSError, master_ci.MasterCiError) as exc:
         failed = 1
+        settled = False
         log(f"revert follow-up unread: {exc}")
     for row in incidents:
         try:
             gate.load_branch()
             update_incident(paths, row, gate, read_suites, now, clock)
-            propose(paths, row, now)
+            if settled:
+                propose(paths, row, now)
         except (Unread, OSError, master_ci.MasterCiError,
                 fleet_gate_reader.Unreadable) as exc:
             failed = 1
