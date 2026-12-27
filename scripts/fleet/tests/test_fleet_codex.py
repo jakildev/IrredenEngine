@@ -348,6 +348,13 @@ class Transport(unittest.TestCase):
                         self.assertEqual(
                             decisions(text, ["python3", form, "--quiet-guard"]), plain)
 
+    def test_hosted_gate_driver_gets_no_rule_in_any_role(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            for role in ("worker", "merger", "sonnet-reviewer"):
+                with self.subTest(role=role):
+                    self.assertNotIn("ci_gate.py", policy.rules(root, role))
+
     @unittest.skipUnless(shutil.which("codex"), "codex CLI absent; text-level case above")
     def test_package_smoke_gets_the_display_validator_decision(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -540,6 +547,9 @@ class Transport(unittest.TestCase):
             if all(re.search(pattern, text, re.M) for pattern in launches[path.suffix]):
                 drivers.add(rel)
         self.assertTrue(drivers)
+        # The hosted gate's own driver: its build phase runs cmake, and a prefix
+        # rule on the script would let that out of the sandbox too.
+        drivers.remove("scripts/perf/ci_gate.py")
         # This matrix reaches fleet-run through profile_matrix.run_rounds.
         drivers.add("scripts/perf/chunk_gate_controls.py")
         drivers.add("scripts/perf/sdf_controls.py")
