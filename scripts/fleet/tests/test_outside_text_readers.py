@@ -162,7 +162,7 @@ READS = {
     "fleet_codex_policy.py": (
         5, "no fetch: commands its policy rules name and its policy check is asked about"),
     "fleet_gh_fallback.py": (
-        4, "a transport: of a thread it serves only the comment census, and projects "
+        5, "comment recovery requires from_fleet. The comment census projects "
            "the association that census selects on; an issue's text goes to a caller "
            "listed here; one is an error message and one a comment"),
     "fleet_guard_bash.py": (

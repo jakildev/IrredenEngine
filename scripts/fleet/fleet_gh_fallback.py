@@ -73,9 +73,9 @@ import urllib.parse
 from pathlib import Path
 
 import fleet_github
+import fleet_runtime
 import fleet_trust
 from fleet_github_identity import current_identity, quota_path, read_quota
-from fleet_runtime import atomic_json
 
 REFUSAL_RE = re.compile(r"GraphQL: API rate limit (already )?exceeded")
 # Used when no future hourly reset has been sampled: long enough to span a
@@ -222,7 +222,7 @@ def latch_refusal(reason, usage_dir=None, now=None):
         resets_at = sampled_reset
     else:
         resets_at = now + FALLBACK_WINDOW_SECONDS
-    atomic_json(quota_path(usage, "graphql", identity, rejected=True), {
+    fleet_runtime.atomic_json(quota_path(usage, "graphql", identity, rejected=True), {
         "rateLimitType": "github_graphql",
         "status": "rejected",
         "utilization": 1.0,

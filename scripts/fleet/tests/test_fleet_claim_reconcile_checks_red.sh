@@ -179,6 +179,7 @@ for broken in comment-fails edit-fails; do
     out=$(reconcile --apply)
     assert_contains "$out" "$R12_AUTHOR: head 222222222 failed perf-gate" "$broken: the later head is the author's first round"
     assert_eq "$(labels_now)" "fleet:checks-red fleet:needs-fix" "$broken: and goes to the author"
+    assert_eq "$(commented)" 1 "$broken: one comment for the later head"
 done
 echo "--- control: the handoff completed before the same head went green"
 arm "fleet:approved" red "$H1"

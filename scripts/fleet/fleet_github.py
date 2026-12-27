@@ -47,6 +47,8 @@ import sys
 import time
 from pathlib import Path
 
+import fleet_gh_fallback
+
 ENV_ENABLED = "FLEET_GH_ACCOUNTING"
 ENV_REAL = "FLEET_GH_REAL"
 ENV_LAUNCHER = "FLEET_GH_LAUNCHER"
@@ -367,8 +369,7 @@ def comment_args(kind, *args):
 def run(args, override_var=None, env=None, *, once=False, **kwargs):
     """`subprocess.run` of `gh <args>` through the resolver."""
     if args[:2] in (["issue", "comment"], ["pr", "comment"]):
-        from fleet_gh_fallback import post_comment
-        return post_comment(args, override_var, env, once=once, **kwargs)
+        return fleet_gh_fallback.post_comment(args, override_var, env, once=once, **kwargs)
     return subprocess.run(argv(args, override_var, env), **kwargs)
 
 

@@ -147,7 +147,7 @@ run_case() {
         cp "$OVERLAP_SRC" "$sandbox/scripts/fleet-pr-overlap"
         cp "$SCRIPT_DIR/../fleet_blocked_by.py" "$sandbox/scripts/fleet_blocked_by.py"
         cp "$SCRIPT_DIR/../fleet_branch_match.py" "$sandbox/scripts/fleet_branch_match.py"
-        cp "$SCRIPT_DIR/../fleet_github.py" "$sandbox/scripts/fleet_github.py"
+        cp "$SCRIPT_DIR"/../fleet_{github,gh_fallback,github_identity,runtime,decline,codex_usage}.py "$sandbox/scripts/"
         cp "$SCRIPT_DIR/../fleet_trust.py" "$sandbox/scripts/fleet_trust.py"
         # perl, not `sed -i`: BSD sed takes the expression as a backup suffix
         # and leaves the floor unchanged, so the floor cases pass vacuously.

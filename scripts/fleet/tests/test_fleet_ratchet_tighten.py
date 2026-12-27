@@ -460,6 +460,12 @@ class NewUpdaterTest(TightenFixture):
         for rel in (
             "scripts/tighten_prefab_header_baseline.py",
             "scripts/fleet/fleet_github.py",
+            "scripts/fleet/fleet_gh_fallback.py",
+            "scripts/fleet/fleet_github_identity.py",
+            "scripts/fleet/fleet_runtime.py",
+            "scripts/fleet/fleet_decline.py",
+            "scripts/fleet/fleet_codex_usage.py",
+            "scripts/fleet/fleet_trust.py",
             "cmake/run_save_inventory_population_check.cmake",
         ):
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)

@@ -95,7 +95,7 @@ if args[:2] == ["issue", "view"]:
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[]}'))
 elif args[:2] == ["issue", "edit"]:
-    if os.environ.get("INTERRUPT") and args[2] in ("740", "754"):
+    if os.environ.get("INTERRUPT") and args[2] in ("740", "754") and "fleet:queued" not in args:
         sys.exit(1)
     with open(os.environ["EDIT_LOG"], "a") as f:
         f.write(" ".join(args) + "\n")
@@ -126,11 +126,22 @@ export PATH="$STUB_DIR:$PATH"
 edit_line() { grep -E "(^| )edit ${1}( |$)" "$EDIT_LOG" | head -1 || true; }
 
 cp "$PROJ" "$PROJ.orig"
+seen="$HOME/.fleet/state/seen-hashes/queue-manager-ingest"
+mkdir -p "$(dirname "$seen")"
 for pair in 740:fleet:needs-plan 754:fleet:scope-shipped; do
     n="${pair%%:*}"
-    printf '{"pending_issues":[{"number":%s,"repo":"engine"}]}' "$n" > "$PROJ"
-    INTERRUPT=1 bash "$INGEST" >/dev/null 2>&1 || true
-    bash "$INGEST" >/dev/null 2>&1 || true
+    : > "$EDIT_LOG"
+    : > "$seen"
+    printf '{"pending_issues":[{"number":%s,"repo":"engine"},{"number":746,"repo":"engine"}]}' "$n" > "$PROJ"
+    if INTERRUPT=1 bash "$INGEST" >/dev/null 2>&1 && [[ "$(edit_line 746)" == *fleet:queued* && -z "$(edit_line "$n")" ]]; then
+        ok "failed label for $n leaves unrelated work eligible"
+    else
+        bad "failed label for $n disrupted stamping"
+    fi
+    if [[ "$n" == 754 && -f "$seen" ]]; then
+        bad "scope failure consumed the retry"
+    fi
+    bash "$INGEST" >/dev/null 2>&1
     if [[ $(grep -c "issue comment $n " "$COMMENT_LOG") == 1 && "$(edit_line "$n")" == *"${pair#*:}"* ]]; then
         ok "one post and recovered label for $n"
     else
