@@ -31,6 +31,7 @@ POLICY = {
     "dependency-pins.yml": BRANCH_REPLACE,
     "duplicate-functions.yml": PR_REPLACE,
     "engine-tests.yml": PUSH_FINISHES,
+    "editor-build.yml": BRANCH_REPLACE,
     "fleet-tests.yml": PUSH_FINISHES,
     "format-check.yml": PR_REPLACE,
     "glsl-front-end.yml": BRANCH_REPLACE,
