@@ -260,6 +260,23 @@ case_runtime_lost() {
     end_case
 }
 
+stop_record_gone() { [[ ! -e "$IR_LOCK_ROOT/quiet/leases/pane/runtime-held.json" ]]; }
+
+# The window passes its cap with its command still running, so the session
+# parker lets the stop go, and finds the runtime dead, before the finish.
+case_lost_past_cap() {
+    export IR_QUIET_MAX=20
+    open_case lost-past-cap
+    request_hold
+    call_returns
+    kill -KILL "$RUNTIME_PID"
+    wait_until 60 stop_record_gone && echo yes > "$CASE/parker-let-go"
+    touch "$CASE/release"
+    wait "$BENCH_PID"
+    echo "$?" > "$CASE/rc"
+    end_case
+}
+
 case_holder_killed() {
     open_case holder-killed
     request_hold
@@ -432,7 +449,7 @@ case_two_windows() {
 
 CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
-        stale_row requester owner_killed lease_dropped runtime_lost \
+        stale_row requester owner_killed lease_dropped runtime_lost lost_past_cap \
         holder_killed tag_reused drop_during_stop unreaped_call two_windows; do
     # shellcheck disable=SC2086
     case_$spec &
@@ -490,6 +507,14 @@ assert_eq "$(read_case runtime-lost/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case runtime-lost/report)" "pane runtime-gone" "the lost runtime is named by tag"
 assert_contains "$(read_case runtime-lost/bench.out)" "QUIET-BREACH pane runtime-gone" \
     "the loss is printed with the breach"
+
+echo "A runtime that dies stopped under a window that then passes its cap"
+assert_eq "$(read_case lost-past-cap/stopped-inside)" "yes" "the runtime was stopped inside the hold"
+assert_eq "$(read_case lost-past-cap/parker-let-go)" "yes" "the session parker lets the stop go at the cap"
+assert_eq "$(read_case lost-past-cap/rc)" "76" "the hold exits 76"
+assert_contains "$(read_case lost-past-cap/report)" "- cap" "the cap is named"
+assert_contains "$(read_case lost-past-cap/report)" "pane runtime-gone" \
+    "the lost runtime is still named by tag"
 
 echo "A session whose holder and parker are killed while its runtime is stopped"
 assert_eq "$(read_case holder-killed/stopped-before-sweep)" "yes" "the runtime outlives them, stopped"

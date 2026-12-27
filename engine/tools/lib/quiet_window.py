@@ -37,6 +37,8 @@ LEDGER = ROOT / "ledger"
 HOLD_LOCK = ROOT / "hold.lock"
 RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
+# The report line of a runtime that died while a window had it stopped.
+RUNTIME_GONE = "runtime-gone"
 # A held runtime is stopped with a signal no process can ignore; native Windows
 # has none, and a lease there keeps a runtime that is only sampled.
 HOLDS_RUNTIMES = fcntl is not None and hasattr(signal, "SIGSTOP")
@@ -614,7 +616,7 @@ def discard_lease(path: Path, meta: dict | None = None) -> None:
     with hold_lock():
         if meta is not None and read_json(path / "lease.json") != meta:
             return
-        continue_runtime(path)
+        let_runtime_go(path)
         try:
             DROPPED.mkdir(parents=True, exist_ok=True)
             replace_retrying_sharing_violation(str(path), dropped)
@@ -938,15 +940,18 @@ def status_payload(owner: str | None) -> dict:
     }
 
 
+def write_event(record: Path, kind: str, tag: str, detail: str = "") -> None:
+    """Add one line to the report of the window at `record`."""
+    events = record / "events"
+    events.mkdir(parents=True, exist_ok=True)
+    name = f"{time.time_ns()}-{uuid.uuid4().hex}.json"
+    atomic_json(events / name, {"kind": kind, "tag": tag, "detail": detail, "at": now()})
+
+
 def event(kind: str, tag: str, detail: str = "") -> None:
-    stamp = now()
     for record in record_rows():
-        if record.get("phase") != "held":
-            continue
-        events = Path(record["path"]) / "events"
-        events.mkdir(parents=True, exist_ok=True)
-        name = f"{time.time_ns()}-{uuid.uuid4().hex}.json"
-        atomic_json(events / name, {"kind": kind, "tag": tag, "detail": detail, "at": stamp})
+        if record.get("phase") == "held":
+            write_event(Path(record["path"]), kind, tag, detail)
 
 
 def cmd_lease_create(args: argparse.Namespace) -> int:
@@ -1042,6 +1047,21 @@ def continue_runtime(path: Path) -> bool:
     return alive
 
 
+def let_runtime_go(path: Path) -> None:
+    """Continue the lease's stopped runtime outside its window's finish; holds the hold lock.
+
+    A runtime that died while it was stopped is written to the window that
+    stopped it, whose report then names it: the stop record that would have
+    told the finish is gone by then. A window that is itself gone has no report.
+    """
+    held = read_json(path / RUNTIME_HELD_FILE) or {}
+    if continue_runtime(path):
+        return
+    record = RECORDS / str(held.get("window") or "-")
+    if (record / "record.json").exists():
+        write_event(record, RUNTIME_GONE, path.name)
+
+
 def release_runtimes(window: str) -> list[str]:
     """Continue the runtimes `window` stopped; returns the tags whose runtime died stopped."""
     lost = []
@@ -1067,7 +1087,7 @@ def release_ended_hold(path: Path) -> None:
             Path(row["path"]).name == window and row["state"] == "held" for row in record_rows()
         )
         if not holding:
-            continue_runtime(path)
+            let_runtime_go(path)
 
 
 def excluded_roots(
@@ -1312,7 +1332,7 @@ def cmd_park(args: argparse.Namespace) -> int:
         if session:
             with hold_lock():
                 if read_json(path / "lease.json") == meta:
-                    continue_runtime(path)
+                    let_runtime_go(path)
         try:
             parker_path.unlink()
         except FileNotFoundError:
@@ -1602,7 +1622,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     released_at = time.time()
     over_budget = budget_ended(record)
     failures = coverage(record, released_at)
-    failures.extend(f"{tag} runtime-gone" for tag in release_runtimes(args.record))
+    failures.extend(f"{tag} {RUNTIME_GONE}" for tag in release_runtimes(args.record))
     if over_budget:
         failures.append(BUDGET_CAUSE)
     if args.report:
