@@ -145,6 +145,14 @@ class Dashboard(unittest.TestCase):
         self.assertFalse(json.loads(out)["umbrella"]["has_plan"])
 
 
+class StewardHolder(unittest.TestCase):
+    def test_the_holder_is_named_without_its_claim_token(self):
+        for label in ("fleet:stewarding-mac-pool-4.0a1b2c3d4", "fleet:stewarding-mac-pool-4"):
+            with self.subTest(label=label):
+                self.assertEqual(mod.steward_holder(["fleet:epic", label]), "mac-pool-4")
+        self.assertIsNone(mod.steward_holder(["fleet:epic"]))
+
+
 class UmbrellaAuthor(unittest.TestCase):
     """The umbrella's title and checklist are read only from a trusted account."""
 

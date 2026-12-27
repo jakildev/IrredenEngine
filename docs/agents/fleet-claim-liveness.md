@@ -52,12 +52,11 @@ older than the cooldown, logging `deferring <target>: claim swept <age>s ago`
 once. A won claim clears the label
 ([`fleet-labels-reference.md`](fleet-labels-reference.md) § `fleet:sweep-cooldown`).
 
-GitHub removes a label by name only, and a pane can win the same steward label
-again after a sweep judged it. So a sweep first posts
-`fleet:stewarding-<host>-sweep-<pid>-<n>`, which no steward claim can win
-against, judges the label again, removes it, and deletes its own label. One left
-by a sweep that died goes on that host's next sweep. A steward removal that
-failed is never replayed; the next sweep judges the label.
+GitHub removes a label by name only, and a removal can land after its client gave
+up on it. So every steward claim posts a label of its own,
+`fleet:stewarding-<host>-<agent>.<token>`, and a late or replayed removal can only
+hit the claim it was issued for. Removing one deletes the repository label:
+`gh label delete <label>`.
 
 ## Why an amending claim's marker is the dispatch, not the heartbeat
 

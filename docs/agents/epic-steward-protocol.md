@@ -114,7 +114,7 @@ umbrella bodies, the `## Steward ledger` and `## Plan corrections` comments.
    (argument: your worktree basename); re-touch before long reads.
 1. **Claim before touching:**
    `fleet-claim <claim-tool-flags> steward-claim <umbrella-#> <your-worktree-basename>`
-   — exit 0 holds `fleet:stewarding-<host>-<agent>`; exit 1 means another
+   — exit 0 holds `fleet:stewarding-<host>-<agent>.<token>`; exit 1 means another
    session holds it, skip the epic. `steward-release` at iteration end
    (close-out releases in flow d); stale claims TTL out via the cleanup pass.
 2. Work the claimed epic's flows in order a → d.

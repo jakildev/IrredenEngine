@@ -327,7 +327,7 @@ class StewardVerdicts(unittest.TestCase):
     """fleet:stewarding-*: the claim's stamp, the pane's current id and a live
     record in a steward-claiming role must all agree."""
 
-    LABEL = "fleet:stewarding-mac-pool-9"
+    LABEL = "fleet:stewarding-mac-pool-9.0a1b2c3d4"
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -346,6 +346,14 @@ class StewardVerdicts(unittest.TestCase):
     def test_matching_stamp_id_and_record_is_live(self):
         code, detail = self.fx.verdict(self.LABEL, 70)
         self.assertEqual((code, detail["arm"]), (lv.LIVE, "steward-dispatch"))
+
+    def test_only_a_whole_token_is_left_out_of_the_agent(self):
+        for label, agent in (("fleet:stewarding-mac-pool-9", "pool-9"),
+                             (self.LABEL, "pool-9"),
+                             ("fleet:stewarding-mac-pool-9.short", "pool-9.short"),
+                             ("fleet:amending-mac-pool-9.0a1b2c3d4", "pool-9.0a1b2c3d4")):
+            with self.subTest(label=label):
+                self.assertEqual(lv.parse_claim_label(label)[2], agent)
 
     def test_a_design_answerer_holding_the_umbrella_is_live(self):
         self.fx.dispatch(2, "pool-9", "", role="design-answerer")

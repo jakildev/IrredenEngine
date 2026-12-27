@@ -97,13 +97,18 @@ _DISPATCH_ONLY = frozenset({"planning", "reviewing", "resolving"})
 # answerer on the umbrella whose proposal it answers.
 STEWARD_CLAIM_ROLES = frozenset({"epic-steward", "design-answerer"})
 
+# The token that ends a stewarding label and names one claim.
+# keep in sync with fleet-claim's STEWARD_LABEL_RE
+_CLAIM_TOKEN_RE = re.compile(r"\.[0-9a-z]{9}$")
+
 _TARGET_RE = re.compile(r"^([a-z-]+):([a-z]+):(\d+)(?::|$)")
 
 
 def parse_claim_label(label):
     """``(kind, host, agent)`` for a claim label understood by this
     predicate, else None. The host is one of HOSTS; the agent is everything
-    after it and may itself contain dashes."""
+    after it, less a stewarding label's claim token, and may itself contain
+    dashes."""
     for kind in (*_DISPATCH_KINDS, "stewarding"):
         prefix = f"fleet:{kind}-"
         if not label.startswith(prefix):
@@ -111,7 +116,10 @@ def parse_claim_label(label):
         rest = label[len(prefix):]
         for host in HOSTS:
             if rest.startswith(host + "-") and len(rest) > len(host) + 1:
-                return kind, host, rest[len(host) + 1:]
+                agent = rest[len(host) + 1:]
+                if kind == "stewarding":
+                    agent = _CLAIM_TOKEN_RE.sub("", agent)
+                return kind, host, agent
         return None
     return None
 
