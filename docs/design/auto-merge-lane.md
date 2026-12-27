@@ -374,6 +374,11 @@ readings are compared by suite name, because a failure's identity differs
 between hosts. Anything unreadable refuses, and so does a lane with the trial
 off. A refusal keeps gate 4's reason and adds the condition that failed.
 
+A rerun keeps its run id and can name other suites, so the last read before the
+merge compares this evidence with what the trial was taken for. Any difference
+refuses the head for this run, a red run that turned green included; the next
+assessment starts from the new state.
+
 Named-suite readings live in their own records beside the trial index, never
 in the tree's record: a few suites must not pass for a full reading. A tree's
 full reading does answer for the suites it lists as passed or failed; one it

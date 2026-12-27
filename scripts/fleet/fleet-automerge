@@ -2171,6 +2171,12 @@ def mode_auto(paths, slug):
                 if not again.eligible or again.head != a.head:
                     log(f"PR #{number}: refused after the trial: {again.reason}")
                     continue
+                # The trial answered for the suites `a` read; a rerun can name
+                # others under the same run id.
+                if again.superseded != a.superseded:
+                    log(f"PR #{number}: refused after the trial: the failed suite run changed, "
+                        "and the trial may not answer for what it says now")
+                    continue
                 # Delivery was checked against the incidents `a` read; it says
                 # nothing about one opened since.
                 shared = a.trial.get("shared_suites")

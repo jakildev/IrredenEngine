@@ -3141,6 +3141,17 @@ class SuiteCase(AutomergeCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stderr
 
+    def auto_with_change_after_the_trial(self, change):
+        """Run once, calling `change` right after the trial's status is posted."""
+        post = lane._post_trial_status
+
+        def posted(*args):
+            post(*args)
+            change()
+
+        with mock.patch.object(lane, "_post_trial_status", posted):
+            return self.auto()
+
     def trials_taken(self):
         """The head-on-tip trials recorded, one index file per tried pair."""
         return sorted(path.name for path in
@@ -3304,6 +3315,52 @@ class SupersededSuiteRun(SuiteCase):
         self.cancelled_base({SUITE_A: "fail", SUITE_B: "skip"})
         self.refused(self.TODAY, f"does not fail {SUITE_B} (host reading)")
         self.assertEqual(self.trials_taken(), [])
+
+    def deferred_when_the_run_changes(self, before, after):
+        """Run once with the state `after()` sets replacing that of `before()`
+        after the trial; the head must wait."""
+        before()
+        err = self.auto_with_change_after_the_trial(after)
+        self.assertIn("PR #10: refused after the trial: the failed suite run changed", err)
+        self.assertEqual(self.events("merge"), [])
+        self.assertEqual(self.gh_calls("pr merge"), [])
+
+    def failing(self, suite):
+        return lambda: self.set_heads(
+            {"10": self.red_head()}, self.head_run(failed=f"{suite}@1"),
+            self.master_run(failed=f"{SUITE_A}@2 {SLOW_SUITE}@3"))
+
+    def passing(self):
+        self.set_heads({"10": eligible_pr(10, HEAD_A)})
+
+    def test_a_rerun_that_names_another_suite_after_the_trial_waits_for_its_reading(self):
+        for value in ("fail", "pass"):
+            with self.subTest(value=value):
+                self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: value},
+                                   MASTER_TIP: {SLOW_SUITE: "pass"}})
+                self.deferred_when_the_run_changes(self.failing(SUITE_A),
+                                                   self.failing(SLOW_SUITE))
+                if value == "fail":
+                    self.refused(f"trial red: {SLOW_SUITE}")
+                    for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                        record.unlink()
+                else:
+                    self.auto()
+                    (merge,) = self.events("merge")
+                    self.assertEqual(merge["superseded_run"]["suites"], [SLOW_SUITE])
+
+    def test_a_green_run_that_turns_red_after_the_trial_waits_for_its_reading(self):
+        self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {SLOW_SUITE: "fail"},
+                           MASTER_TIP: {SLOW_SUITE: "pass"}})
+        self.deferred_when_the_run_changes(self.passing, self.failing(SLOW_SUITE))
+        self.refused(f"trial red: {SLOW_SUITE}")
+
+    def test_a_red_run_that_turns_green_after_the_trial_is_not_recorded_as_superseded(self):
+        self.trial()
+        self.deferred_when_the_run_changes(self.failing(SUITE_A), self.passing)
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertNotIn("superseded_run", merge)
 
     def test_an_all_checks_verdict_short_of_success_refuses(self):
         self.trial()
@@ -3578,15 +3635,8 @@ class TipBrokenWithNoIncident(SuiteCase):
     def replace_incident_after_the_trial(self):
         """Run once with incident 900 replaced by 901 right after the trial's
         status is posted, when delivery is already settled."""
-        post = lane._post_trial_status
-
-        def posted(*args):
-            post(*args)
-            self.open_incident(901)
-
         self.open_incident(900)
-        with mock.patch.object(lane, "_post_trial_status", posted):
-            return self.auto()
+        return self.auto_with_change_after_the_trial(lambda: self.open_incident(901))
 
     def test_an_incident_replaced_after_delivery_is_not_merged_through(self):
         self.broken_tip(SUITE_A)
