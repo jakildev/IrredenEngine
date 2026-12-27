@@ -8,7 +8,8 @@ judged the same way when it is elected and when it is launched:
   * `fleet-claim review-claim` runs the `review` / `planreview` arm on the live
     labels it has already read, before it adds a label.
   * `fleet-dispatcher` runs the `merge` arm on the live pull request, since the
-    merger lane takes no claim.
+    merger lane takes no claim, and every arm before its dispatch cap parks a
+    target for the human.
 
 CLI: prints the reason and exits `STALE_EXIT` for a target that is confirmed
 stale. Exit 0 is the only "launch"; any other status (an incomplete document, a
@@ -102,6 +103,48 @@ HUMAN_GATE_LABELS = frozenset({"human:owned", "human:wip", "human:no-plan",
                                "fleet:no-plan", "fleet:needs-human"})
 PLAN_REVIEW_LABEL = "fleet:plan-review"
 
+# The labels that park a PR away from the merger entirely. The cross-host
+# smoke labels (`_SMOKE_PENDING_LABELS`) are deliberately NOT here: the human
+# merges without waiting for smoke, and a conflicting head must change before
+# anything merges, so a pending smoke never holds conflict work.
+# The scout's `_merger_action_signal` still keeps a smoke-pending PR off `merge-ready`.
+MERGER_PROJECTION_SKIP_LABELS = frozenset({
+    "fleet:wip", "human:wip",
+    "fleet:fork-of-other-pr", "fleet:design-blocked",
+    # Parked by the epic-steward pending a proposal answer on the
+    # umbrella — same not-the-merger's-business semantics as
+    # design-blocked; design-unblock re-surfaces it.
+    "fleet:design-proposed",
+    "fleet:needs-info",
+    # Blocked on a gated self-config edit no agent can push. The
+    # conflict itself is in the gated file, so the merger can never
+    # resolve or merge it — skip unconditionally (human-only). This is
+    # the merger-side counterpart of fleet:human-deferred's deliberate
+    # NON-skip (see the scout's _merger_action_signal): human-deferred marks an
+    # *approved, still-mergeable* PR; fleet:gated marks one a human must
+    # touch before it can merge.
+    "fleet:gated",
+    # Human-owes-a-fix labels — mirror role-merger.md step 3. NOT
+    # `FEEDBACK_LABELS`: that set carries `fleet:has-nits` (an
+    # approved+has-nits PR is still merge-ready, so the merger must
+    # see it) and omits `human:re-review` (a reviewer concern that
+    # IS the merger's cue to skip). Hand-list the four deliberately.
+    "human:needs-fix", "human:blocker",
+    "fleet:needs-fix", "human:re-review",
+    # The dispatch circuit breaker's park (fleet-dispatcher park_target):
+    # re-entry is the human removing the label, not the merger re-finding
+    # the same target on the next projection.
+    "fleet:needs-human",
+    "fleet:needs-perf-capture",
+})
+# The LLM merger pass's own skip set (role-merger.md step 3) on top of the
+# projection's: a PR another lane is rewriting, or one already handed to the
+# worker as a semantic conflict, is never a merge target. The projection's
+# stack-root wake shares only the mutation-claim prefixes: semantic-conflict
+# is merger-set state and must not move its hash.
+MERGER_LLM_SKIP_LABELS = frozenset({"fleet:semantic-conflict"})
+MERGER_LLM_SKIP_PREFIXES = ("fleet:amending-", "fleet:claim-")
+
 
 def review_skip_label(labels):
     """The label that bars either reviewer lane from the PR, or None: an
@@ -151,8 +194,12 @@ def plan_review_refusal(labels):
 
 
 def merge_refusal(labels):
+    """Why `labels` bar the LLM merger pass, or None. Tier-0's own gate counts
+    too: a target it would skip today is one it would no longer name."""
     for label in sorted(labels):
-        if REBASE_SKIP_LABEL_RE.search(label):
+        if (label in MERGER_PROJECTION_SKIP_LABELS or label in MERGER_LLM_SKIP_LABELS
+                or label.startswith(MERGER_LLM_SKIP_PREFIXES)
+                or REBASE_SKIP_LABEL_RE.search(label)):
             return f"live label [{label}] bars the merger"
     return None
 
@@ -169,7 +216,7 @@ def refusal(kind, state, labels, lane=None):
 
 
 def read_document(text):
-    """(state, labels) from `gh pr view --json state,labels`. Raises ValueError
+    """(state, labels) from `gh pr|issue view --json state,labels`. Raises ValueError
     unless both fields are complete, so a partial read is never an empty
     label set."""
     document = json.loads(text)

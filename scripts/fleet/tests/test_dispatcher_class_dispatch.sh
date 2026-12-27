@@ -659,7 +659,7 @@ cat > "$REAL_CLAIM_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
 emit() { awk 'BEGIN { printf "[" } { printf "%s{\"name\":\"%s\"}", (NR > 1 ? "," : ""), $0 } END { printf "]" }' "$LIVE_LABELS/$1"; }
 case "${1:-} ${2:-}" in
-    "issue view") printf '{"state":"OPEN","body":"","labels":%s}\n' "$(emit "$3")" ;;
+    "issue view"|"pr view") printf '{"state":"OPEN","body":"","labels":%s}\n' "$(emit "$3")" ;;
     "api repos/"*"/comments?per_page=100") echo '[]' ;;
     "api repos/"*)
         n="${2#*/issues/}"; n="${n%%/*}"; posted=""
@@ -712,6 +712,24 @@ assert_eq "$(grep -c 'opus-reviewer: claim of planreview:engine:84 .*required la
     "plan review: one line names the missing label"
 assert_contains "$out" "target=planreview:engine:85]" "plan review: the live plan launches"
 assert_eq "$(count_dispatches "$out")" "1" "plan review: nothing stale launches"
+mkdir -p "$FLEET_STATE_DIR/target-dispatch-counts"
+at_cap() { printf 9 > "$FLEET_STATE_DIR/target-dispatch-counts/$1"; }
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+at_cap planreview-engine-84; at_cap planreview-engine-85; live 85 fleet:plan-review
+out=$(live_tick opus-reviewer 1 opus)
+assert_contains "$out" "planreview:engine:84 under pool-1 refused (rc=4): required label [fleet:plan-review] is not live" \
+    "plan review at the cap: the stale one is refused on its live labels"
+assert_eq "$(cat "$LIVE_POSTS")" "85 fleet:needs-human" "plan review at the cap: only the live one is parked"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+at_cap review-engine-81; at_cap review-engine-83; live 81 fleet:needs-fix; live 83 ""
+write_slice sonnet-reviewer '{"candidate_prs":[
+  {"number":81,"repo":"engine","labels":[]},{"number":83,"repo":"engine","labels":[]}]}'
+out=$(live_tick sonnet-reviewer 1 sonnet)
+assert_contains "$out" "review:engine:81 under pool-1 refused (rc=4): live verdict label [fleet:needs-fix]" \
+    "review at the cap: the stale one is refused on its live labels"
+assert_eq "$(cat "$LIVE_POSTS")" "83 fleet:needs-human" "review at the cap: only the owed one is parked"
+assert_eq "$(count_dispatches "$out")" "0" "review at the cap: nothing launches"
+rm -rf "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/dispatch"/*.json
 
 echo "T25b5: worker refusal walks report, escalate, survive idle ticks, and clear on grant"
 STALE_REASON=$'clone stale\nroot behind\nrun fleet-up\n   git -C /tmp/x merge --ff-only origin/master   (or rerun fleet-up)'

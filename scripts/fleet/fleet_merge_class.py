@@ -109,7 +109,7 @@ WORKFLOW_RELEASE_EVENT = "workflow-hold-released"
 OWNER_OUTCOME = "owner"
 
 # Exact labels that refuse a grant. The first group mirrors
-# fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS, the second
+# fleet_launch_admission::MERGER_PROJECTION_SKIP_LABELS, the second
 # fleet-rebase::SKIP_LABEL_RE, the third the lane's own holds; the drift test
 # in tests/test_fleet_merge_class.py reads both sources and fails when either
 # gains a label this set lacks.

@@ -20,12 +20,15 @@
 #       dropped rather than blocking the lane; the next line launches
 #   T7: the per-target dispatch cap parks a target that keeps being launched
 #   T7b: the next tick after the park does not re-launch it
+#   T7c: at the cap, a target whose live labels already bar the merger is
+#       dropped without a park, and an unreadable one is kept without a park
 #   T8: the tier-0 chain tightens ratchets, then runs fleet-automerge once per
 #       repo key before fleet-rebase, passing no class or environment override
 #   T9: a failing or absent fleet-automerge still hands the tick to
 #       fleet-rebase (the chain is `;`, never `&&`)
 #   T10: a line whose live labels bar the merger is dropped at launch without a
-#       charge, and the next eligible line launches
+#       charge, and the next eligible line launches; every label that bars the
+#       scout's merge candidate bars the launch
 #   T11: a line GitHub will not describe keeps its place and launches once it
 #       can be read
 #
@@ -311,9 +314,30 @@ out=$(tick)
 assert_absent "$out" "dispatching merger" "no re-launch on the tick right after the park"
 assert_absent "$out" "dispatch circuit breaker" "nothing left to park a second time"
 
-echo "T10: a line whose live labels bar the merger is dropped; the next eligible line launches"
 live_pr() { printf '%s\n' "$2" > "$LIVE_PR_DIR/$1"; }  # $1 = <repo name>-<N>, $2 = document
 charged() { cat "$FLEET_STATE_DIR/target-dispatch-counts/$1" 2>/dev/null || echo 0; }
+
+echo "T7c: at the cap, only a target the live labels still give the merger is parked"
+for doc in '{"state":"OPEN","labels":[{"name":"fleet:semantic-conflict"}]}' fail; do
+    reset_state
+    mkdir -p "$FLEET_STATE_DIR/target-dispatch-counts"
+    echo 2 > "$FLEET_STATE_DIR/target-dispatch-counts/merge-engine-77"
+    live_pr IrredenEngine-77 "$doc"
+    printf 'merge:engine:77\n' > "$TRIGGER"
+    out=$(tick)
+    assert_absent "$(cat "$STUB_LOG")" "--method POST" "live ${doc:0:14}: no label is added"
+    assert_absent "$out" "circuit breaker" "live ${doc:0:14}: no park is reported"
+    assert_absent "$out" "dispatching merger" "live ${doc:0:14}: nothing launches"
+    if [[ "$doc" == fail ]]; then
+        assert_eq "$(cat "$TRIGGER" 2>/dev/null)" "merge:engine:77" "an unreadable target keeps its line at the cap"
+    else
+        assert_contains "$out" "live label [fleet:semantic-conflict] bars the merger" "the stale label is named at the cap"
+        [[ -e "$TRIGGER" ]] && bad "the stale line is spent at the cap" || ok "the stale line is spent at the cap"
+    fi
+done
+rm -f "$LIVE_PR_DIR"/*
+
+echo "T10: a line whose live labels bar the merger is dropped; the next eligible line launches"
 reset_state
 live_pr IrredenEngine-77 '{"state":"OPEN","labels":[{"name":"fleet:approved"},{"name":"fleet:semantic-conflict"}]}'
 live_pr irreden-78 '{"state":"OPEN","labels":[{"name":"fleet:amending-mac-pool-3"}]}'
@@ -331,6 +355,24 @@ assert_eq "$(charged merge-engine-77)$(charged merge-game-78)$(charged merge-eng
 assert_eq "$(charged merge-engine-80)" "1" "the launch is charged"
 [[ -e "$TRIGGER" ]] && bad "every line is spent: $(cat "$TRIGGER")" || ok "every line is spent"
 
+rm -f "$LIVE_PR_DIR"/*
+park_labels=$(PYTHONPATH="$SCRIPT_DIR" python3 -c 'import fleet_launch_admission as a
+print(*sorted(a.MERGER_PROJECTION_SKIP_LABELS | a.MERGER_LLM_SKIP_LABELS), sep="\n")' | tr -d '\r')
+assert_contains "$park_labels" "fleet:gated" "the shared set holds the gated park"
+assert_contains "$park_labels" "fleet:design-proposed" "the shared set holds the design-proposal park"
+reset_state
+wrong=""
+while IFS= read -r label; do
+    rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+    live_pr IrredenEngine-77 "{\"state\":\"OPEN\",\"labels\":[{\"name\":\"$label\"}]}"
+    printf 'merge:engine:77\n' > "$TRIGGER"
+    out=$(tick)
+    [[ "$out" == *"live label [$label] bars the merger"* && -z "$(records_targets)" && ! -e "$TRIGGER" ]] \
+        || wrong+=" $label"
+done <<< "$park_labels"
+assert_eq "$wrong" "" "each park label drops the line without a launch"
+assert_eq "$(charged merge-engine-77)" "0" "no park label charges a dispatch"
+
 echo "T11: a line GitHub will not describe is kept, and launches once it can be read"
 reset_state
 live_pr IrredenEngine-77 fail
@@ -339,10 +381,10 @@ printf 'merge:engine:77\nmerge:game:78\n' > "$TRIGGER"
 : > "$STUB_LOG"
 out=$("$DISPATCHER" --dispatch-role merger 3 2>&1 >/dev/null)
 assert_absent "$out" "dispatching merger" "an unreadable target is never launched"
-assert_eq "$(grep -c 'claim of merge:engine:77 .*live pull request state unreadable' <<< "$out")" "1" "a failed read is reported once over three ticks"
-assert_eq "$(grep -c 'claim of merge:game:78 .*live pull request state unreadable' <<< "$out")" "1" "a document with no label list is not an empty label set"
+assert_eq "$(grep -c 'claim of merge:engine:77 .*live target state unreadable' <<< "$out")" "1" "a failed read is reported once over three ticks"
+assert_eq "$(grep -c 'claim of merge:game:78 .*live target state unreadable' <<< "$out")" "1" "a document with no label list is not an empty label set"
 assert_eq "$(grep -c '^gh pr view 77 ' "$STUB_LOG")" "1" "ticks inside the refusal TTL do not re-read"
-assert_contains "$out" "merge-state-unreadable" "the kept trigger names its cause"
+assert_contains "$out" "target-state-unreadable" "the kept trigger names its cause"
 assert_eq "$(cat "$TRIGGER" 2>/dev/null)" $'merge:engine:77\nmerge:game:78' "both lines stay in the trigger"
 rm -f "$LIVE_PR_DIR"/*
 out=$(tick)

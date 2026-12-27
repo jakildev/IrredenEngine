@@ -79,8 +79,8 @@ shorter than GitHub's count, never reads as the lane's.
    present; refuses every `human:*` label (`human:hold` included), every
    `fleet:design-*`, every live `fleet:claim-*` / `fleet:amending-*` /
    `fleet:resolving-*` / `fleet:reviewing-*` claim, and the exact set that
-   unions `fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS`,
-   `fleet-rebase::SKIP_LABEL_RE`, the scout's LLM skip set, and the lane's
+   unions `fleet_launch_admission::MERGER_PROJECTION_SKIP_LABELS`,
+   `fleet-rebase::SKIP_LABEL_RE`, the admission module's LLM skip set, and the lane's
    own holds (`fleet:has-nits`, `fleet:needs-opus-recheck`,
    `fleet:changes-made`, `fleet:awaiting-upstream-review`,
    `fleet:human-amending`, `fleet:stalled`, `fleet:merger-cooldown`,
