@@ -412,8 +412,9 @@ EOF
 # gh_release_label <repo> <issue-or-pr> <label> [persistent-pr-owner]
 #   Retry-once-then-sentinel policy for removing a fleet:reviewing-* label.
 #   Exit 0 on successful removal (or label already absent). Exit 1 only
-#   after both attempts fail. Persistent PR ownership never queues a delayed
-#   removal: it could erase ownership reacquired before the orphan replay.
+#   after both attempts fail. Persistent PR ownership and a steward claim never
+#   queue a delayed removal: it could erase ownership reacquired before the
+#   orphan replay.
 gh_release_label() {
     local repo="$1" issue="$2" label="$3" persistent_pr_owner="${4:-0}"
     if gh issue edit "$issue" --repo "$repo" --remove-label "$label" >/dev/null 2>&1; then
@@ -425,6 +426,8 @@ gh_release_label() {
     fi
     if [[ "$persistent_pr_owner" == 1 ]]; then
         echo "fleet-claim: could not remove persistent owner [$label]; retry pr-release explicitly" >&2
+    elif [[ "$label" == fleet:stewarding-* ]]; then
+        echo "fleet-claim: WARN could not remove '$label' from $repo#$issue; this host's sweep removes it once it is past the steward TTL" >&2
     else
         write_orphan_sentinel "$repo" "$issue" "$label" "remove-label failed after retry"
     fi
@@ -459,7 +462,7 @@ try:
     print(int(dt.replace(tzinfo=datetime.timezone.utc).timestamp()))
 except Exception:
     print(0)
-' 2>/dev/null || echo 0
+' 2>/dev/null | tr -d '\r' || echo 0
 }
 
 # _amend_snapshot_path <pr>
@@ -1211,6 +1214,67 @@ _sweep_stale_prefix_holders() {
         fi
     done <<< "$holders"
     return "$swept"
+}
+
+# _steward_sweep_label <repo> <umbrella> <label> <added-epoch> <ttl-secs>
+#   Remove one stale fleet:stewarding-* label. GitHub removes a label by name
+#   only, and the same pane can claim the umbrella again under the same name
+#   after the caller judged it. So the removal runs behind a fence:
+#     1. Post a stewarding label of our own, named for this process and never
+#        used again. A steward-claim wins only as the sole stewarding holder, so
+#        none can win while the fence is up.
+#     2. Judge <label> again: still on, still the instance added at
+#        <added-epoch>, still no live owner. A claim that won before the fence
+#        fails this.
+#     3. Remove <label>, then delete the fence.
+#   It needs nothing from the host that owns <label>, so it holds between hosts.
+#   A sweep that dies with its fence up leaves a label whose process is gone;
+#   this host's next sweep deletes it (_steward_fence_dead).
+#   Exit 0: removed. 1: left for the next sweep, the reason in _STEWARD_KEPT.
+_STEWARD_KEPT=""
+_steward_sweep_label() {
+    local repo="$1" umbrella="$2" label="$3" added="$4" ttl="$5" fence live rc=1
+    fence="fleet:stewarding-$(derive_host)-sweep-"
+    # Not inside $(...): there BASHPID names a subshell that is already gone.
+    fence+="$BASHPID-$RANDOM"
+    _STEWARD_KEPT="could not post the sweep's own label"
+    gh api "repos/${repo}/issues/${umbrella}/labels" --method POST \
+        -f "labels[]=${fence}" >/dev/null 2>&1 || true
+    if live=$(_fetch_live_labels "$repo" "$umbrella" "$fence") \
+            && grep -qxF -- "$fence" <<< "$live"; then
+        if ! grep -qxF -- "$label" <<< "$live" \
+                || [[ "$(label_added_epoch "$repo" "$umbrella" "$label")" != "$added" ]]; then
+            _STEWARD_KEPT="released or claimed again since it was judged"
+        elif _claim_owner_live "$label" "$(_ns_of_repo "$repo")" "$umbrella" "$ttl"; then
+            _STEWARD_KEPT="its owner is live again"
+        elif gh issue edit "$umbrella" --repo "$repo" --remove-label "$label" >/dev/null 2>&1; then
+            rc=0
+        else
+            _STEWARD_KEPT="the removal failed"
+        fi
+    fi
+    # Also after a failed POST or read, which may still have landed.
+    _steward_fence_drop "$repo" "$fence" || true
+    return "$rc"
+}
+
+# _steward_fence_drop <repo> <fence-label>
+#   Deleting the repository label also takes it off the umbrella.
+_steward_fence_drop() {
+    gh label delete "$2" --repo "$1" --yes >/dev/null 2>&1 \
+        || gh label delete "$2" --repo "$1" --yes >/dev/null 2>&1
+}
+
+# _is_steward_fence <label>
+_is_steward_fence() {
+    [[ "$1" =~ ^fleet:stewarding-(mac|linux|windows)-sweep-[0-9]+-[0-9]+$ ]]
+}
+
+# _steward_fence_dead <fence-label>
+#   True when this host's sweep process that posted the fence is gone.
+_steward_fence_dead() {
+    local pid="${1#fleet:stewarding-*-sweep-}"
+    [[ "$(_label_host "$1")" == "$(derive_host)" ]] && ! kill -0 "${pid%%-*}" 2>/dev/null
 }
 
 # _claim_decision <mine> <matching-label>...
@@ -3522,7 +3586,25 @@ _amend_clear_tiers() {
 # other host sees). NOT fleet:claim-*: that class has issue-lifecycle
 # semantics (retained as audit trail, blocker/model gating in cmd_claim)
 # that mismatch a transient stewardship session.
-cmd_steward_claim()   { _cmd_pr_label_claim   "fleet:stewarding-" "steward-claim"   "${1:-}" "${2:-unknown}" "issue"; }
+#
+# An own label an earlier pass left behind is removed first. Adding it again
+# creates no `labeled` event, so the new claim would keep the dead pass's age
+# and _steward_sweep_label could not tell the two apart. If the leftover cannot
+# be ruled out, the claim is refused.
+cmd_steward_claim() {
+    local umbrella="${1:-}" agent="${2:-unknown}" repo own live
+    repo=$(repo_from_ns)
+    if [[ "$umbrella" =~ ^[0-9]+$ && -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
+        own="fleet:stewarding-$(derive_host)-${agent}"
+        live=$(_fetch_live_labels "$repo" "$umbrella" "") || return 1
+        if grep -qxF -- "$own" <<< "$live" \
+                && ! gh issue edit "$umbrella" --repo "$repo" --remove-label "$own" >/dev/null 2>&1; then
+            echo "steward-claim: could not clear '$own' left by an earlier pass on issue#$umbrella (refusing)" >&2
+            return 1
+        fi
+    fi
+    _cmd_pr_label_claim "fleet:stewarding-" "steward-claim" "$umbrella" "$agent" "issue"
+}
 cmd_steward_release() { _cmd_pr_label_release "fleet:stewarding-" "steward-release" "${1:-}" "${2:-unknown}" "issue"; }
 
 # Planning claims target a fleet:needs-plan ISSUE before a planner reads the
@@ -4456,9 +4538,17 @@ for issue in issues:
         while IFS=$'\t' read -r issue_num label_name; do
             [[ -z "$issue_num" || -z "$label_name" ]] && continue
 
-            local steward_host
+            local steward_host is_fence=0
             steward_host=$(_label_host "$label_name")
             if (( CLEANUP_OWN_HOST )) && [[ "$steward_host" != "$this_host" ]]; then
+                continue
+            fi
+            _is_steward_fence "$label_name" && is_fence=1
+            if (( is_fence )) && _steward_fence_dead "$label_name"; then
+                if _steward_fence_drop "$repo" "$label_name"; then
+                    echo "cleanup --gh: deleted '$label_name', left on $repo issue#$issue_num by a sweep that died"
+                    total_removed=$((total_removed + 1))
+                fi
                 continue
             fi
 
@@ -4480,15 +4570,20 @@ for issue in issues:
                 continue
             fi
 
-            if gh issue edit "$issue_num" --repo "$repo" \
-                    --remove-label "$label_name" >/dev/null 2>&1; then
+            # A fence name is never used again, so it needs no fence itself.
+            local steward_rc=0
+            if (( is_fence )); then
+                _STEWARD_KEPT="the removal failed"
+                _steward_fence_drop "$repo" "$label_name" || steward_rc=1
+            else
+                _steward_sweep_label "$repo" "$issue_num" "$label_name" \
+                    "$added_epoch" "$steward_stale_secs" || steward_rc=1
+            fi
+            if (( steward_rc == 0 )); then
                 echo "cleanup --gh: removed stale '$label_name' on $repo issue#$issue_num (age: $((age / 60))m)"
                 total_removed=$((total_removed + 1))
             else
-                # Never queued for replay_orphans: a replay removes by name, so
-                # it would take the label of a pass that claimed in between. The
-                # next sweep judges age and owner again.
-                echo "cleanup --gh: WARN could not remove stale '$label_name' on $repo issue#$issue_num; the next sweep judges it again" >&2
+                echo "cleanup --gh: WARN left '$label_name' on $repo issue#$issue_num: $_STEWARD_KEPT; the next sweep judges it again" >&2
             fi
         done <<< "$steward_plan"
     done
@@ -4824,12 +4919,10 @@ except Exception:
             continue
         fi
 
-        # A failed steward-release queues its removal, and the same pane can
-        # claim the umbrella again before the replay.
-        if [[ "$label" == fleet:stewarding-* ]] \
-                && _claim_owner_live "$label" "$(_ns_of_repo "$repo")" "$issue" \
-                    "${FLEET_CLAIM_STALE_SECS_STEWARD:-3600}"; then
-            echo "replay_orphans: dropped the queued remove of '$label' on $repo#$issue — claimed again (owner live: ${_OWNER_LIVE_ARM:-?})"
+        # Nothing queues a steward label any more, but an older fleet-claim did.
+        # A removal by name could take a newer claim; the sweep judges the label.
+        if [[ "$label" == fleet:stewarding-* ]]; then
+            echo "replay_orphans: dropped the queued remove of '$label' on $repo#$issue; the steward sweep judges it"
             rm -f "$sentinel" 2>/dev/null || true
             continue
         fi
@@ -8073,7 +8166,10 @@ commands:
                                     or design-answerer dispatch that
                                     stamped the claim still holds its
                                     pane; another host's label waits
-                                    out the 43200s backstop,
+                                    out the 43200s backstop. Removed
+                                    behind a fleet:stewarding-<host>-
+                                    sweep-<pid>-<n> label that keeps
+                                    claims off meanwhile,
                                 (4) stale fleet:planning-* labels off
                                     open fleet:needs-plan issues (age >
                                     FLEET_CLAIM_STALE_SECS_PLANNING,
