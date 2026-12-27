@@ -1393,6 +1393,48 @@ class RecordScanTest(unittest.TestCase):
         with mock.patch.object(self.helper, "window_events", enabled_first):
             self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
 
+    def switch_entries(self):
+        return [
+            self.helper.read_json(path) for path in sorted(self.helper.LEDGER.glob("switch-*.json"))
+        ]
+
+    def open_time_after_a_wait_in(self, name):
+        """The seconds a 20 s hold spent, its switch off at +1 s and an enable begun at +2 s
+        that waits 10 s inside `name` before the switch goes."""
+        clock = [100.0]
+        delayed = getattr(self.helper, name)
+
+        def late(*args):
+            clock[0] += 10
+            return delayed(*args)
+
+        with mock.patch.object(self.helper, "now", lambda: clock[0]):
+            self.hold(self.open_record())
+            clock[0] = 101.0
+            self.disable()
+            clock[0] = 102.0
+            with mock.patch.object(self.helper, name, late):
+                self.assertEqual(self.enable(), 0)
+            self.assertEqual(
+                self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 112.0}]
+            )
+            return self.helper.spent_seconds(self.helper.closed_spans(1000.0, 120.0))
+
+    def test_an_enable_that_waits_for_the_hold_lock_charges_none_of_the_wait(self):
+        self.assertEqual(self.open_time_after_a_wait_in("hold_lock"), 9.0)
+
+    def test_an_enable_that_is_slow_to_tell_its_windows_charges_none_of_that(self):
+        self.assertEqual(self.open_time_after_a_wait_in("note_switch"), 9.0)
+
+    def test_an_enable_that_leaves_the_switch_off_writes_no_open_time(self):
+        self.hold(self.open_record())
+        self.disable()
+        with mock.patch.object(self.helper, "write_event", side_effect=OSError(28, "No space")):
+            self.assertEqual(self.enable(), 1)
+        self.assertEqual(self.switch_entries(), [])
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(len(self.switch_entries()), 1)
+
     def hold(self, record):
         stamp = self.helper.now()
         self.helper.update_record(

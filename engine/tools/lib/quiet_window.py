@@ -1786,15 +1786,6 @@ def cmd_enable(_: argparse.Namespace) -> int:
     windows spent. A hold the switch was off in is not a quiet one, and its
     window learns that from its events alone once the switch is on again.
     """
-    disabled = disabled_row()
-    if disabled and (ledger_entries() or record_rows()):
-        try:
-            atomic_json(
-                LEDGER / f"switch-{uuid.uuid4().hex}.json",
-                {"disabled_at": disabled["at"], "enabled_at": now()},
-            )
-        except OSError as error:
-            print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
     try:
         # A window begins its hold, and a sweep lets runtimes go, inside this
         # lock: no window holds under the switch between the telling and the
@@ -1802,12 +1793,26 @@ def cmd_enable(_: argparse.Namespace) -> int:
         with hold_lock():
             if switch_off() is False:
                 return 0
-            if not note_switch(*scan_records()):
+            rows, unread = scan_records()
+            if not note_switch(rows, unread):
                 print(
                     "ir-acquire: quiet switch left off: a window that holds could not be told",
                     file=sys.stderr,
                 )
                 return 1
+            # The gate is open until the switch is removed, so the open time
+            # ends here: the wait for the lock and the telling are part of it.
+            # The entry goes first. Left behind by a removal that fails, it adds
+            # nothing while the switch is off, and the next enable writes its own.
+            disabled = disabled_row()
+            if disabled and (ledger_entries() or rows):
+                try:
+                    atomic_json(
+                        LEDGER / f"switch-{uuid.uuid4().hex}.json",
+                        {"disabled_at": disabled["at"], "enabled_at": now()},
+                    )
+                except OSError as error:
+                    print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
             DISABLED.unlink(missing_ok=True)
     except OSError as error:
         print(f"ir-acquire: quiet switch left off: {error}", file=sys.stderr)
